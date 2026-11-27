@@ -5,7 +5,8 @@
  *
  * Given the Epic's event chain and the scheduler queue rows, says whether the
  * Epic has settled (no running PRD, and no pending PRD other than ones held
- * on a preflight precondition or waiting only on such held rows) and which finished PRDs no
+ * on a preflight precondition or waiting only on such held rows or on another
+ * Epic's unfinished rows) and which finished PRDs no
  * validator has checked yet. No fs; only the pure lib/scheduler/cancelledRow
  * predicate, never the scheduler itself.
  */
@@ -39,7 +40,15 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   // A pending row is held when its preflight parked it, or when every one of its
   // unfinished dependencies is itself held. Held rows run on their own later, so
   // they do not hold back the settle digest; the digest names them instead.
+  // A dependency on another Epic's unfinished row (same project) also counts as
+  // held: that work runs on another session's schedule, not this Epic's.
   const byBare = new Map();
+  const epicRowSet = new Set(epicRows);
+  for (const r of rows) {
+    if (!r || r.slug == null || epicRowSet.has(r)) continue;
+    if (r.cwd != null && cwd != null && r.cwd !== cwd) continue;
+    byBare.set(bareSlug(String(r.slug)), r);
+  }
   for (const r of epicRows) if (r && r.slug != null) byBare.set(bareSlug(String(r.slug)), r);
   const isFinished = (r) => r.status === 'completed' || r.status === 'skipped';
   const heldMemo = new Map(); // row -> reason string | null
@@ -63,6 +72,10 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
       const dep = byBare.get(bareSlug(String(d)));
       if (!dep || isFinished(dep)) continue;
       anyUnfinished = true;
+      if (!epicRowSet.has(dep)) {
+        if (firstHeld == null) firstHeld = `${dep.slug} (another session)`;
+        continue;
+      }
       if (heldReasonOf(dep, seen) == null) { allHeld = false; break; }
       if (firstHeld == null) firstHeld = String(dep.slug);
     }

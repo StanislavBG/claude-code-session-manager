@@ -183,6 +183,33 @@ describe('runEpicSettle findings collection', () => {
     expect(d.sendPrompt).toHaveBeenCalledTimes(1);
   });
 
+  it('a preflight-held row and a cross-Epic wait do not mute a finished plan\'s REFUTED digest', async () => {
+    /** @type {any[]} */
+    const events = [
+      checkin('1390-page-order-wire', 1),
+      { id: 'v-wire', kind: 'response', at: at(2), text: 'page-order-wire — red gate', prdSlug: 'page-order-wire', validation: 'refuted' },
+    ];
+    const d = deps(events, [{ prd: '1390-page-order-wire', verdict: 'REFUTED', at: at(3), findings: [{ severity: 'Important', text: 'goal key missing', file: 'k.py' }] }]);
+    d.loadJobs = vi.fn(async () => [
+      { slug: '1388-evaluator-live-check', status: 'pending', epicId: EPIC, cwd: '/c', preflightHold: { nextAt: 'x' }, heldReason: 'waiting on precondition: grep' },
+      { slug: '1395-build-handoff', status: 'pending', epicId: EPIC, cwd: '/c', dependsOn: ['1278-build-kickoff'] },
+      { slug: '1278-build-kickoff', status: 'pending', epicId: 'other-epic', cwd: '/c', preflightHold: { nextAt: 'x' } },
+      { slug: '1394-validate-page-order', status: 'completed', epicId: EPIC, cwd: '/c' },
+    ]);
+    d.appendResponseEvent = vi.fn(async (_cwd, _epic, text, extra) => {
+      events.push({ id: 'dg', kind: 'response', at: at(9), text, ...extra });
+      return true;
+    });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-sent' });
+    // A later settle while the holds persist sends nothing new.
+    expect((await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).action).toBe('none');
+    expect(d.sendPrompt).toHaveBeenCalledTimes(1);
+    const text = d.sendPrompt.mock.calls[0][1];
+    expect(text).toContain('REFUTED (1):\n- page-order-wire — red gate');
+    expect(text).toContain('- 1388-evaluator-live-check — waiting on precondition: grep');
+    expect(text).toContain('- 1395-build-handoff — waiting on 1278-build-kickoff (another session)');
+  });
+
   it('treats a rejected send as sent', async () => {
     const d = deps([checkin('0001-a', 1), verdictEv('0001-a', 2)], []);
     d.sendPrompt = vi.fn(() => Promise.reject(new Error('boom')));

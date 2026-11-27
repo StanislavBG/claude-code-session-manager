@@ -143,6 +143,23 @@ test('a dependent of a non-held pending row does not settle', () => {
   expect(r.held[2].reason).toBe('waiting on 4-chain');
 });
 
+test('a row waiting on another Epic\'s unfinished row is held; cross-cwd rows are not deps', () => {
+  const jobs = [
+    { slug: '1278-kickoff', status: 'pending', epicId: 'e2', cwd: '/p', preflightHold: { nextAt: 'x' } },
+    { slug: '1290-other-running', status: 'running', epicId: 'e2', cwd: '/p' },
+    { slug: '1395-handoff', status: 'pending', epicId: 'e1', cwd: '/p', dependsOn: ['1278-kickoff'] },
+    { slug: '1396-next', status: 'pending', epicId: 'e1', cwd: '/p', dependsOn: ['other-running', 'handoff'] },
+  ];
+  const r = run([], jobs);
+  expect(r.settled).toBe(true);
+  expect(r.held).toEqual([
+    { slug: '1395-handoff', reason: 'waiting on 1278-kickoff (another session)' },
+    { slug: '1396-next', reason: 'waiting on 1290-other-running (another session)' },
+  ]);
+  const crossCwd = [{ slug: '9-x', status: 'pending', epicId: 'e2', cwd: '/other' }, { slug: '10-y', status: 'pending', epicId: 'e1', cwd: '/p', dependsOn: ['x'] }];
+  expect(run([], crossCwd).settled).toBe(false);
+});
+
 test('dependency cycles among pending rows are not held', () => {
   const jobs = [
     { slug: '1-a', status: 'pending', epicId: 'e1', dependsOn: ['b'] },

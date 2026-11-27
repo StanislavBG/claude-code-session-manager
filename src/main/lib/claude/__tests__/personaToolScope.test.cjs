@@ -34,6 +34,21 @@ describe('personaToolScopeEnv', () => {
       SM_SCHEDULER_JOB_MCP_TOOLS: JSON.stringify([t]),
     });
   });
+
+  // Same whole-server grant as personaToolScopeArgs: a scheduled architect job
+  // (mcpServers: session-manager-scheduler, no mcp__ tool) must be served the
+  // scheduler's tools, not '[]'.
+  it('grants a declared server named by no tool whole; a named one stays narrow', () => {
+    assert.deepEqual(
+      personaToolScopeEnv({ tools: ['Read', 'Agent'] }, { declaredServers: ['session-manager-scheduler'] }),
+      { SM_SCHEDULER_JOB_MCP_TOOLS: JSON.stringify(['mcp__session-manager-scheduler']) },
+    );
+    const t = 'mcp__session-manager-scheduler__session_manager_help';
+    assert.deepEqual(
+      personaToolScopeEnv({ tools: ['Read', t] }, { declaredServers: ['session-manager-scheduler'] }),
+      { SM_SCHEDULER_JOB_MCP_TOOLS: JSON.stringify([t]) },
+    );
+  });
 });
 
 describe('personaToolScope', () => {

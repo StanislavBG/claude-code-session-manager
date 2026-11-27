@@ -68,6 +68,26 @@ function mcpServerOf(tool) {
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 /**
+ * The scope's tools plus a server-level `mcp__<server>` grant for each
+ * declared server (persona `mcpServers:`) that the scope names no single tool
+ * of. A server named by an mcp__<server>__<tool> entry stays narrowed to it.
+ * @param {{ tools: string[] }} scope
+ * @param {readonly string[]|null|undefined} declaredServers
+ * @returns {string[]}
+ */
+function scopedTools(scope, declaredServers) {
+  const tools = [...scope.tools];
+  const mcpTools = tools.map(String).filter((t) => t.startsWith('mcp__'));
+  for (const d of Array.isArray(declaredServers) ? declaredServers : []) {
+    const n = String(d).trim();
+    if (!n || mcpTools.some((t) => mcpServerOf(t) === n)) continue;
+    const whole = `mcp__${n}`;
+    if (!tools.includes(whole)) tools.push(whole);
+  }
+  return tools;
+}
+
+/**
  * The argv that loads EXACTLY a job's MCP servers, fail-closed.
  *
  * Always pushes --strict-mcp-config (the CLI then ignores the user/project
@@ -118,15 +138,8 @@ function personaToolScopeArgs(scope, { mcpServers, declaredServers = [], packs =
   if (scope) {
     // The --agents tools array scopes MCP tools too (probe 2026-11-27, CLI
     // 2.1.330): a loaded server whose tools the array never names is invisible,
-    // even to ToolSearch. A server the persona DECLARES (mcpServers:) and names
-    // no single tool of is granted whole via the server-level `mcp__<server>`.
-    const tools = [...scope.tools];
-    for (const d of Array.isArray(declaredServers) ? declaredServers : []) {
-      const n = String(d).trim();
-      if (!n || !hasOwn(picked, n) || mcpTools.some((t) => mcpServerOf(t) === n)) continue;
-      const whole = `mcp__${n}`;
-      if (!tools.includes(whole)) tools.push(whole);
-    }
+    // even to ToolSearch — so declared servers are granted whole.
+    const tools = scopedTools(scope, (Array.isArray(declaredServers) ? declaredServers : []).filter((d) => hasOwn(picked, String(d).trim())));
     const def = {
       description: 'Headless run with a scheduler-enforced tool scope.',
       prompt: 'Tool scope is enforced by the scheduler.',
@@ -165,13 +178,16 @@ const JOB_MCP_TOOLS_ENV = 'SM_SCHEDULER_JOB_MCP_TOOLS';
  * Env fragment a scoped job carries so an out-of-process MCP server can tell
  * which MCP tools the scope admits. scripts/scheduler-mcp-server.cjs reads it
  * to list and serve only in-scope tools. The value is always a JSON array
- * string; '[]' means no MCP tool.
+ * string; '[]' means no MCP tool; a server-level `mcp__<server>` entry (a
+ * declared server granted whole, as in personaToolScopeArgs) admits all of
+ * that server's tools.
  * @param {{ tools: string[] }|null|undefined} scope
+ * @param {{ declaredServers?: readonly string[] }} [opts]
  * @returns {Record<string, string>} {} when unscoped
  */
-function personaToolScopeEnv(scope) {
+function personaToolScopeEnv(scope, { declaredServers = [] } = {}) {
   if (!scope) return {};
-  const mcp = scope.tools.map(String).filter((t) => t.startsWith('mcp__'));
+  const mcp = scopedTools(scope, declaredServers).map(String).filter((t) => t.startsWith('mcp__'));
   return { [JOB_MCP_TOOLS_ENV]: JSON.stringify(mcp) };
 }
 

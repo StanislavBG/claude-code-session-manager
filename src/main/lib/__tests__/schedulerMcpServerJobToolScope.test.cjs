@@ -69,6 +69,18 @@ test('listed: only in-scope tools, others refused naming tool and slug', async (
   expect(text(call)).not.toContain('session_manager_help');
 }, 30000);
 
+test('server-level entry: every tool listed, no scope refusal', async () => {
+  const { list, call } = await run(JSON.stringify(['mcp__session-manager-scheduler']));
+  expect(list).toEqual(TOOLS.map((t) => t.name));
+  expect(text(call)).not.toMatch(/outside the tool scope|malformed/);
+}, 30000);
+
+test('another server\'s server-level entry admits nothing here', async () => {
+  const { list, call } = await run(JSON.stringify(['mcp__blender']));
+  expect(list).toEqual([]);
+  expect(text(call)).toMatch(/^refused:/);
+}, 30000);
+
 test('empty array: no tools, call refused', async () => {
   const { list, call } = await run('[]');
   expect(list).toEqual([]);

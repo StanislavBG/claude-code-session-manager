@@ -1469,7 +1469,9 @@ const TOOLS = [
 ];
 
 // SM_SCHEDULER_JOB_MCP_TOOLS: JSON array of full mcp__<server>__<tool> names a
-// scoped job may use. Unset = no filter. Malformed = fail closed. Guardrail only.
+// scoped job may use; the server-level entry mcp__session-manager-scheduler
+// (persona declares this server, names none of its tools) admits every tool.
+// Unset = no filter. Malformed = fail closed. Guardrail only.
 function jobToolScope() {
   const raw = process.env.SM_SCHEDULER_JOB_MCP_TOOLS;
   if (raw === undefined) return null;
@@ -1478,6 +1480,7 @@ function jobToolScope() {
   if (!Array.isArray(parsed) || !parsed.every((e) => typeof e === 'string')) {
     return { names: new Set(), malformed: true };
   }
+  if (parsed.includes('mcp__session-manager-scheduler')) return null;
   const names = new Set();
   for (const entry of parsed) {
     if (!entry.startsWith('mcp__')) continue;

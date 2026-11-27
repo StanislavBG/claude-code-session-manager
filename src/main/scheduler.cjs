@@ -6784,7 +6784,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       SM_PROJECT_ROOT: cwd,
       SM_SCHEDULER_JOB_SLUG: job.slug,
       SM_SCHEDULER_JOB_MAY_QUEUE: job.agentType === 'architect' ? '1' : '0',
-      ...personaToolScopeEnv(personaToolScope),
+      ...personaToolScopeEnv(personaToolScope, { declaredServers: personaResolution.mcpServers || [] }),
       SM_SCHEDULER_JOB_RISK_TOOLS: JSON.stringify(jobRiskTools),
       // Names the Epic a tool-risk 'confirm' request belongs to (guard-tool-risk-policy.cjs).
       ...((job.epicId || job.sourcePromptId) ? { SM_SCHEDULER_JOB_EPIC_ID: job.epicId || job.sourcePromptId } : {}),

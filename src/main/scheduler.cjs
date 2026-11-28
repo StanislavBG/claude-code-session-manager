@@ -5038,16 +5038,6 @@ function planReviewSchemaForJob(job, rows) {
 }
 
 /**
- * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
- * save the round, auto-release an all-ok plan (an unusable review releases as
- * 'review-failed'), and send the planner's Epic ONE digest per (validateSlug,
- * round). Late path: a round whose digest was 'review-failed' may later get a
- * completed run with valid output; that run saves the review and sends ONE
- * second 'PLAN REVIEWED (late)' digest (no release — the plan already released).
- * The sent round + kind is persisted in the record (`digestSent`) so a restart
- * does not resend. Never throws.
- */
-/**
  * The reviewer's model for the review record: the log's result-event
  * modelUsage key, else the spawn-resolved model (job row, then run meta).
  */
@@ -5059,6 +5049,16 @@ function resolvePlanReviewModel(job, logPath, deps = {}) {
   return (deps.readSpawnMeta || readSpawnModelFromMeta)(logPath);
 }
 
+/**
+ * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
+ * save the round, auto-release an all-ok plan (an unusable review releases as
+ * 'review-failed'), and send the planner's Epic ONE digest per (validateSlug,
+ * round). Late path: a round whose digest was 'review-failed' may later get a
+ * completed run with valid output; that run saves the review and sends ONE
+ * second 'PLAN REVIEWED (late)' digest (no release — the plan already released).
+ * The sent round + kind is persisted in the record (`digestSent`) so a restart
+ * does not resend. Never throws.
+ */
 async function harvestPlanReview(job, epicId, logPath, deps = {}) {
   const store = deps.store || planReviewStore;
   try {

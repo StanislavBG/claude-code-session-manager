@@ -179,4 +179,19 @@ describe('plan review harvest', () => {
     await run(reviewJob({ model: 'sonnet' }), okReview, vi.fn(), () => extractModelFromLog(log));
     expect(readPlanReview(cwd, EPIC, '12-validate').reviews[0].model).toBe('sonnet');
   });
+
+  test('no modelUsage and no job model falls back to the run meta.json model', async () => {
+    const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
+    const runId = `meta-test-${process.pid}-${Date.now()}`;
+    const job = reviewJob({ runId });
+    const runDir = path.join(schedulerPaths.runsDir(), runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(runDir, `${job.slug}.meta.json`), JSON.stringify({ model: 'claude-haiku-5-5' }));
+      await run(job, okReview, vi.fn(), () => null);
+      expect(readPlanReview(cwd, EPIC, '12-validate').reviews[0].model).toBe('claude-haiku-5-5');
+    } finally {
+      fs.rmSync(runDir, { recursive: true, force: true });
+    }
+  });
 });

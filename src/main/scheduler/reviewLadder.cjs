@@ -44,8 +44,15 @@ function isRefireCapped(job) {
 }
 
 
+// A row the auto-fix guard refused for widening the job sandbox (environmentLimit
+// kind 'sandbox-widen'). No automated rung may re-land its kept branch.
+function isSandboxWidenPark(job) {
+  return job?.environmentLimit?.kind === 'sandbox-widen';
+}
+
 function selectResumeRecoveryTarget(job) {
   if (process.env.SM_RESUME_RECOVERY_DISABLE === '1') return null;
+  if (isSandboxWidenPark(job)) return null;
   if (!job || job.status !== 'needs_review') return null;
   if (job.verifierVerdict !== 'uncommitted_changes') return null;
   if (typeof job.sessionId !== 'string' || job.sessionId.length === 0) return null;
@@ -113,6 +120,7 @@ function isMechanicalRecoveryFutile(job, currentHeadSha) {
 
 function selectMechanicalRecoveryTarget(job, currentHeadSha = null) {
   if (process.env.SM_MECHANICAL_RECOVERY_DISABLE === '1') return null;
+  if (isSandboxWidenPark(job)) return null;
   if (!job || job.status !== 'needs_review') return null;
   if (!MECHANICALLY_RESOLVABLE_VERDICTS.has(job.verifierVerdict)) return null;
   if (job.mechanicalRecoveryAttempted === true) return null;
@@ -1105,6 +1113,7 @@ module.exports = {
   selectResumeRecoveryBatch,
   isRefireCapped,
   selectResumeRecoveryTarget,
+  isSandboxWidenPark,
   MECHANICALLY_RESOLVABLE_VERDICTS,
   isMechanicalRecoveryFutile,
   isHeadSensitiveFailureKind,

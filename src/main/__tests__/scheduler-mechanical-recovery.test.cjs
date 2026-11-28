@@ -108,6 +108,21 @@ test('selectMechanicalRecoveryTarget: wrong status is not eligible', () => {
   expect(selectMechanicalRecoveryTarget(eligibleJob({ status: 'completed' }))).toBeNull();
 });
 
+test('sandbox-widen park: both recovery selectors return null; without environmentLimit the row still gets a target', () => {
+  const { selectResumeRecoveryTarget, isSandboxWidenPark } = require('../scheduler/reviewLadder.cjs');
+  const limit = { environmentLimit: { kind: 'sandbox-widen' } };
+  for (const verdict of MECHANICALLY_RESOLVABLE_VERDICTS) {
+    expect(selectMechanicalRecoveryTarget(eligibleJob({ verifierVerdict: verdict, ...limit }))).toBeNull();
+  }
+  expect(isSandboxWidenPark(eligibleJob(limit))).toBe(true);
+  expect(selectResumeRecoveryTarget(eligibleJob(limit))).toBeNull();
+  expect(selectMechanicalRecoveryTarget(eligibleJob())).not.toBeNull();
+  // Resume rung only fires on uncommitted_changes rows — check the guard there too.
+  const resumeRow = eligibleJob({ verifierVerdict: 'uncommitted_changes', sessionId: 's1', uncommittedPaths: ['x.txt'] });
+  expect(selectResumeRecoveryTarget(resumeRow)).not.toBeNull();
+  expect(selectResumeRecoveryTarget({ ...resumeRow, ...limit })).toBeNull();
+});
+
 test('selectMechanicalRecoveryTarget: kill-switch SM_MECHANICAL_RECOVERY_DISABLE=1 always returns null', () => {
   process.env.SM_MECHANICAL_RECOVERY_DISABLE = '1';
   expect(selectMechanicalRecoveryTarget(eligibleJob())).toBeNull();

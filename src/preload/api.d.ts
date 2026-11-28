@@ -3887,7 +3887,7 @@ export interface SessionManagerAPI {
     /** Records an owner comment on a proposed Epic (desktop-only, remote deny). */
     ownerComment: (payload: PromptSessionsOwnerCommentPayload) => Promise<PromptSessionsOwnerCommentResult>;
     /** Sends a proposed Epic back with a comment (desktop-only, remote deny). */
-    sendBack: (payload: PromptSessionsSendBackPayload) => Promise<PromptSessionsOwnerCommentResult>;
+    sendBack: (payload: PromptSessionsSendBackPayload) => Promise<PromptSessionsSendBackResult>;
     /** Creates this Epic's isolated `git worktree` checkout
      *  (lib/epic/epicWorktreeMint.cjs) — resolves to the `worktree` field shape on
      *  success, or null on any failure (never rejects). */
@@ -3972,6 +3972,11 @@ export interface PromptSessionsSendBackPayload {
 
 export type PromptSessionsOwnerCommentResult =
   | { ok: true; delivery?: string; repliesLeft?: number }
+  | { ok: false; status?: number; error: string };
+
+/** sendBack result: an owner-comment result plus whether the Discussion record was saved. */
+export type PromptSessionsSendBackResult =
+  | { ok: true; delivery?: string; repliesLeft?: number; recorded?: { ok: boolean; error?: string } }
   | { ok: false; status?: number; error: string };
 
 export interface PromptSessionsCreateEpicPayload {

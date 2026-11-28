@@ -12,7 +12,7 @@
  * Discard archives the proposal (markCompleted) rather than deleting it, so a
  * rejected proposal stays auditable instead of vanishing.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePromptSessions, type PromptSession } from '../../state/promptSessions'
 import { approveAndStart } from '../../lib/inboundAutoApprove'
 import { EpicKindTag, EpicInboundTag } from './epic-primitives'
@@ -24,6 +24,12 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
   const [busy, setBusy] = useState(false)
   const [comment, setComment] = useState('')
   const show = useToast((s) => s.show)
+  // The trimmed comment already recorded for this Epic, so a retry after a failed
+  // approve does not append a second identical owner-comment card.
+  const recordedRef = useRef<string | null>(null)
+  useEffect(() => {
+    recordedRef.current = null
+  }, [epic.id])
   // A proposal from ANOTHER project (src/main/lib/feedback-remote/crossProjectFeedback.cjs).
   // This is the exact moment that fact matters: the sender's agent has never
   // read this codebase, so the claim below is unverified here.
@@ -38,10 +44,13 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
     if (busy || !trimmed) return
     setBusy(true)
     try {
-      const res = await window.api.promptSessions.ownerComment({ cwd: epic.cwd, epicId: epic.id, comment: trimmed, mode: 'approve' })
-      if (!res.ok) {
-        show('error', `Could not record the comment: ${res.error}`)
-        return
+      if (recordedRef.current !== trimmed) {
+        const res = await window.api.promptSessions.ownerComment({ cwd: epic.cwd, epicId: epic.id, comment: trimmed, mode: 'approve' })
+        if (!res.ok) {
+          show('error', `Could not record the comment: ${res.error}`)
+          return
+        }
+        recordedRef.current = trimmed
       }
       const intake = await composeApprovalOpening(epic, trimmed)
       const fresh = usePromptSessions.getState().sessions[epic.id] ?? epic
@@ -63,6 +72,9 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
         return
       }
       show('info', `Sent back to ${inbound?.label ?? 'the sending project'}.`)
+      if (res.recorded && !res.recorded.ok) {
+        show('error', `The comment was sent but not saved to Discussion: ${res.recorded.error ?? 'unknown error'}`)
+      }
       setComment('')
     } catch (err) {
       show('error', `Could not send back: ${err instanceof Error ? err.message : String(err)}`)

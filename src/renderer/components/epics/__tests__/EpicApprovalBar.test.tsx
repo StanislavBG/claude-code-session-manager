@@ -166,4 +166,28 @@ describe('EpicApprovalBar comment actions', () => {
     expect(show).toHaveBeenCalledWith('error', 'no replies left')
     expect((q(el, 'epic-approval-comment') as unknown as HTMLTextAreaElement).value).toBe('keep me')
   })
+
+  it('retry after a failed approve does not re-record the same comment; edited text records again', async () => {
+    approveProposed.mockImplementationOnce(() => null)
+    const el = await mount(epic())
+    type(el, 'same text')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(ownerComment).toHaveBeenCalledTimes(1)
+    approveProposed.mockImplementationOnce(() => null)
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(ownerComment).toHaveBeenCalledTimes(1)
+    expect(approveProposed).toHaveBeenCalledTimes(2)
+    type(el, 'edited text')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(ownerComment).toHaveBeenCalledTimes(2)
+  })
+
+  it('send-back whose Discussion record failed shows an error toast and still the success toast', async () => {
+    sendBack.mockResolvedValueOnce({ ok: true, recorded: { ok: false, error: 'disk full' } })
+    const el = await mount(inboundEpic())
+    type(el, 'note')
+    await click(q(el, 'epic-send-back'))
+    expect(show).toHaveBeenCalledWith('info', expect.stringContaining('sender'))
+    expect(show).toHaveBeenCalledWith('error', expect.stringMatching(/not saved to Discussion.*disk full/))
+  })
 })

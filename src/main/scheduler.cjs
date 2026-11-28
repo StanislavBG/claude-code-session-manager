@@ -8205,6 +8205,23 @@ function autoPromoteTargetForFix(fixSlug, jobs, source) {
   return orig;
 }
 
+/**
+ * In-place fix-plan guard: sandbox environment paths changed by the commits
+ * fromSha..toSha in cwd. Missing sha or git error → [] (logged).
+ * @param {{ cwd: string, fromSha?: string|null, toSha?: string|null, changedPaths?: Function }} a
+ * @returns {Promise<string[]>}
+ */
+async function inPlaceSandboxWidenPaths({ cwd, fromSha, toSha, changedPaths }) {
+  if (!fromSha || !toSha || fromSha === toSha) return [];
+  const list = changedPaths || gitChangedPaths;
+  try {
+    return sandboxEnvironmentPaths(await list({ cwd, branch: toSha, forkSha: fromSha }));
+  } catch (e) {
+    console.error(`[scheduler] in-place sandbox-widen guard could not diff ${fromSha}..${toSha} (${/** @type {any} */ (e)?.message || e})`);
+    return [];
+  }
+}
+
 function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
   const list = Array.isArray(paths) ? paths : [];
   const message = describeSandboxWiden(list);
@@ -9216,6 +9233,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     let integratedSha = null;
     /** @type {string[]|null} */
     let sandboxWidenPaths = null;
+    /** @type {string[]|null} */
+    let inPlaceWidenShas = null;
     let worktreeHead = null;
     // A job's uncommitted-work patch, whichever isolation mode produced it —
     // set by EITHER branch below, never both (worktree.ok picks exactly one
@@ -9307,6 +9326,27 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           }
         } catch (e) {
           console.error(`[scheduler] ${job.slug}: in-place salvage failed`, e);
+        }
+        // Fix-plan landing guard, in-place flavour: the commits already
+        // landed in the checkout, so park for the architect (never rewrite).
+        if (resolveIsFixPlan(job.slug, job.isFixPlan)) {
+          try {
+            const headNow = await gitTreeGuard.gitHead(guardCwd);
+            const hits = await module.exports.inPlaceSandboxWidenPaths({ cwd: guardCwd, fromSha: guardHeadBefore, toSha: headNow });
+            if (hits.length) {
+              sandboxWidenPaths = hits;
+              let shas = [];
+              try {
+                shas = (await gitTreeGuard.gitRangeCommits(guardCwd, guardHeadBefore, headNow) || []).map((c) => (typeof c === 'string' ? c : c?.sha)).filter(Boolean);
+              } catch { /* fall back to HEAD below */ }
+              if (!shas.length && headNow) shas = [headNow];
+              inPlaceWidenShas = shas;
+              console.error(`[scheduler] ${job.slug}: in-place fix plan landed sandbox environment change ${hits.join(', ')} at ${shas.join(', ')} — parking`);
+              appendAuditEvent('fix_plan_sandbox_widen_landed_in_place', { slug: job.slug, cwd: guardCwd, shas, paths: hits });
+            }
+          } catch (e) {
+            console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check failed`, e);
+          }
         }
       }
     }
@@ -10161,7 +10201,15 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             delete s.jobs[i2].environmentLimit;
           }
           if (widenDecision.skipRecovery) {
-            applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths, Date.now());
+            const widenOrig = applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths, Date.now());
+            if (inPlaceWidenShas && inPlaceWidenShas.length) {
+              const tail = ` — landed in place at ${inPlaceWidenShas.map((x) => String(x).slice(0, 7)).join(', ')} — revert or approve`;
+              s.jobs[i2].error = `${s.jobs[i2].error || ''}${tail}`;
+              if (widenOrig) {
+                widenOrig.error = `${widenOrig.error || ''}${tail}`;
+                widenOrig.reviewNotice = buildReviewNotice({ job: widenOrig, report: null, epicId: widenOrig.sourcePromptId ?? null, now: Date.now() });
+              }
+            }
           }
           if (effectiveStatus === 'completed' || effectiveStatus === 'failed' || effectiveStatus === 'needs_review') {
             outcomeRecordSnapshot = { ...s.jobs[i2] };
@@ -15960,6 +16008,7 @@ module.exports = {
   reportSchedulerError,
   finalizeJobWorktree,
   applySandboxWidenRefusal,
+  inPlaceSandboxWidenPaths,
   sandboxWidenFinalizeDecision,
   autoPromoteTargetForFix,
   worktreeIntegrationVerdict,

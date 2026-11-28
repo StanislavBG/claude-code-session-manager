@@ -116,3 +116,27 @@ test('reverify auto-promote skips a sandbox-widen original; ordinary original st
   const plain = { slug: '1567-foo', status: 'needs_review', statusHistory: [] };
   assert.equal(autoPromoteTargetForFix(fix.slug, [plain, fix], 'reverifyNeedsReview:auto-promote'), plain);
 });
+
+const { inPlaceSandboxWidenPaths } = require('../scheduler.cjs');
+
+test('inPlaceSandboxWidenPaths: hit returns env paths, diffs fromSha..toSha', async () => {
+  let seen = null;
+  const out = await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async (a) => { seen = a; return ['src/a.js', '.claude/environments/e.json']; } });
+  assert.deepEqual(out, ['.claude/environments/e.json']);
+  assert.equal(seen.forkSha, 'aaa');
+  assert.equal(seen.branch, 'bbb');
+});
+
+test('inPlaceSandboxWidenPaths: miss → []', async () => {
+  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async () => ['src/a.js'] }), []);
+});
+
+test('inPlaceSandboxWidenPaths: git error → []', async () => {
+  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async () => { throw new Error('boom'); } }), []);
+});
+
+test('inPlaceSandboxWidenPaths: missing fromSha → [] without diffing', async () => {
+  let called = false;
+  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: null, toSha: 'bbb', changedPaths: async () => { called = true; return ['.claude/environments/e.json']; } }), []);
+  assert.equal(called, false);
+});

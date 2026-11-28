@@ -32,7 +32,7 @@ const amendReview = {
   planFindings: [],
 };
 
-async function run(job, structured, sendPrompt) {
+async function run(job, structured, sendPrompt, readModelFromLog = () => null) {
   await notifyOriginatingTab(job, {
     parsePrdRaw: async () => ({ sourcePromptId: EPIC }),
     loadSessions: async () => ({ tabs: [] }),
@@ -41,6 +41,7 @@ async function run(job, structured, sendPrompt) {
     appendTranscriptTurn: async () => {},
     readResultFromLog: () => 'x',
     readStructuredFromLog: () => structured,
+    readModelFromLog,
     scheduleSettle: () => {},
     planReviewRows: rows(),
   });
@@ -48,9 +49,10 @@ async function run(job, structured, sendPrompt) {
 const digests = (send) => send.mock.calls.filter((c) => c[2] && c[2].heldKind === 'scheduler-notice');
 
 describe('plan review harvest', () => {
+  let extractModelFromLog;
   beforeAll(() => {
     clearMainModuleCache();
-    ({ notifyOriginatingTab } = require('../scheduler.cjs'));
+    ({ notifyOriginatingTab, extractModelFromLog } = require('../scheduler.cjs'));
     ({ readPlanReview } = require('../lib/scheduler/planReviewStore.cjs'));
   });
   beforeEach(() => {
@@ -157,5 +159,24 @@ describe('plan review harvest', () => {
     await run(reviewJob(), okReview, send);
     expect(digests(send)).toHaveLength(1);
     expect(readPlanReview(cwd, EPIC, '12-validate').reviews).toHaveLength(1);
+  });
+
+  test('model comes from the log result event modelUsage key', async () => {
+    const log = path.join(cwd, 'run.log');
+    fs.writeFileSync(log, [
+      JSON.stringify({ type: 'system', model: 'x' }),
+      JSON.stringify({ type: 'result', modelUsage: { 'claude-sonnet-5-5': { inputTokens: 1 } } }),
+    ].join('\n') + '\n');
+    expect(extractModelFromLog(log)).toBe('claude-sonnet-5-5');
+    await run(reviewJob({ model: 'sonnet' }), okReview, vi.fn(), (p) => extractModelFromLog(log));
+    expect(readPlanReview(cwd, EPIC, '12-validate').reviews[0].model).toBe('claude-sonnet-5-5');
+  });
+
+  test('a log without modelUsage falls back to the spawn model', async () => {
+    const log = path.join(cwd, 'run.log');
+    fs.writeFileSync(log, JSON.stringify({ type: 'result', structured_output: {} }) + '\n');
+    expect(extractModelFromLog(log)).toBeNull();
+    await run(reviewJob({ model: 'sonnet' }), okReview, vi.fn(), () => extractModelFromLog(log));
+    expect(readPlanReview(cwd, EPIC, '12-validate').reviews[0].model).toBe('sonnet');
   });
 });

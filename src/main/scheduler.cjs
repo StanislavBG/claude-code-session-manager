@@ -4215,6 +4215,48 @@ function extractStructuredOutputFromLog(logPath) {
 }
 
 /**
+ * extractModelFromLog(logPath) → string | null
+ *
+ * The model a run actually used: the first `modelUsage` key of the last
+ * `result` event in the run log. Null when the log or the key is absent.
+ */
+function extractModelFromLog(logPath) {
+  if (!logPath) return null;
+  try {
+    const tail = readTail(logPath, RESULT_TEXT_TAIL_BYTES);
+    if (!tail) return null;
+    const lines = tail.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line || !line.includes('"type":"result"')) continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (!parsed || parsed.type !== 'result') continue;
+        const mu = parsed.modelUsage;
+        const key = mu && typeof mu === 'object' && !Array.isArray(mu) ? Object.keys(mu)[0] : null;
+        return typeof key === 'string' && key ? key : null;
+      } catch {
+        // torn/partial line — keep scanning backward
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Spawn-resolved model from the run's <slug>.meta.json beside its log, or null. */
+function readSpawnModelFromMeta(logPath) {
+  if (!logPath) return null;
+  try {
+    const meta = JSON.parse(fs.readFileSync(logPath.replace(/\.log$/, '.meta.json'), 'utf8'));
+    return meta && typeof meta.model === 'string' && meta.model ? meta.model : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * resolveNotifyPrd(job, parsePrdRaw) → Promise<parsed PRD | null>
  *
  * Locate and parse a finishing job's PRD for the notification path, trying
@@ -4673,6 +4715,7 @@ async function notifyOriginatingTab(job, {
   appendTranscriptTurn = promptSessionTranscript.appendTurn,
   readResultFromLog = extractResultTextFromLog,
   readStructuredFromLog = extractStructuredOutputFromLog,
+  readModelFromLog = extractModelFromLog,
   writeVerdictsFile = writeJsonAtomic,
   scheduleSettle = defaultScheduleSettle,
   loadValidatorCriteria = loadValidatorCriteriaContext,
@@ -4859,7 +4902,7 @@ async function notifyOriginatingTab(job, {
       }
     }
     if (job.agentType === 'plan-reviewer' && (job.status === 'completed' || job.status === 'failed' || job.status === 'needs_review')) {
-      await harvestPlanReview(job, epicId, logPath, { readStructured: readStructuredFromLog, sendPrompt, rows: planReviewRows, store: planReviewStoreImpl });
+      await harvestPlanReview(job, epicId, logPath, { readStructured: readStructuredFromLog, readModel: readModelFromLog, sendPrompt, rows: planReviewRows, store: planReviewStoreImpl });
     }
     if (epicId) {
       // PRD 986: the check-in event is born validation:'unvalidated' — never
@@ -5004,6 +5047,18 @@ function planReviewSchemaForJob(job, rows) {
  * The sent round + kind is persisted in the record (`digestSent`) so a restart
  * does not resend. Never throws.
  */
+/**
+ * The reviewer's model for the review record: the log's result-event
+ * modelUsage key, else the spawn-resolved model (job row, then run meta).
+ */
+function resolvePlanReviewModel(job, logPath, deps = {}) {
+  let used = null;
+  try { used = (deps.readModel || extractModelFromLog)(logPath); } catch { used = null; }
+  if (typeof used === 'string' && used) return used;
+  if (typeof job.model === 'string' && job.model) return job.model;
+  return (deps.readSpawnMeta || readSpawnModelFromMeta)(logPath);
+}
+
 async function harvestPlanReview(job, epicId, logPath, deps = {}) {
   const store = deps.store || planReviewStore;
   try {
@@ -5043,7 +5098,7 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     if (late || checked.ok) {
       await store.savePlanReviewResult({
         cwd: job.cwd, epicId, validateSlug, round, reviewer: job.slug,
-        runId: job.runId || null, model: job.model || null, review: checked.value,
+        runId: job.runId || null, model: resolvePlanReviewModel(job, logPath, deps), review: checked.value,
       });
     }
     if (late) {
@@ -16240,6 +16295,7 @@ module.exports = {
   armSettleAfterValidatorBudgetKill,
   extractResultTextFromLog,
   extractStructuredOutputFromLog,
+  extractModelFromLog,
   resolveVerifyPrdPath,
   resolveFixPlanPath,
   resolveNotifyPrd,

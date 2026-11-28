@@ -14,11 +14,11 @@ function isClaudePath(p) {
   return typeof p === 'string' && p.split('/').some((seg) => seg === '.claude');
 }
 
-/** `.claude` followed by agents, commands, skills, hooks or settings*.json: every write there is refused (Bash, Edit, Write). */
+/** `.claude` followed by agents, commands, skills, hooks, environments or settings*.json: every write there is refused (Bash, Edit, Write). */
 function isProtectedClaudePath(p) {
   if (typeof p !== 'string') return false;
   const segs = p.split('/');
-  return segs.some((seg, i) => seg === '.claude' && (['agents', 'commands', 'skills', 'hooks'].includes(segs[i + 1]) || /^settings[^/]*\.json$/.test(segs[i + 1] ?? '')));
+  return segs.some((seg, i) => seg === '.claude' && (['agents', 'commands', 'skills', 'hooks', 'environments'].includes(segs[i + 1]) || /^settings[^/]*\.json$/.test(segs[i + 1] ?? '')));
 }
 
 /**
@@ -31,7 +31,7 @@ function sandboxWarnings(input) {
   const protectedPaths = files.filter(isProtectedClaudePath);
   if (protectedPaths.length > 0) {
     return [
-      `files lists ${protectedPaths.map((p) => `\`${p}\``).join(', ')} under .claude/agents, .claude/commands, .claude/skills, .claude/hooks or .claude/settings*.json — the job sandbox cannot write there (Bash, Edit and Write are all refused), so the job will fail. Remove the path from files; the architect must edit these inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
+      `files lists ${protectedPaths.map((p) => `\`${p}\``).join(', ')} under .claude/agents, .claude/commands, .claude/skills, .claude/hooks, .claude/environments or .claude/settings*.json — the job sandbox cannot write there (Bash, Edit and Write are all refused), so the job will fail. Remove the path from files; the architect must edit these inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
     ];
   }
   const bad = files.filter(isClaudePath);

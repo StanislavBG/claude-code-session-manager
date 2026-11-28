@@ -86,3 +86,11 @@ test('agents/commands paths warn with no verb, never recommend Write/Edit', () =
 test('other .claude paths with no verb -> []', () => {
   expect(sandboxWarnings(base({ files: ['.claude/launch.json'] }))).toEqual([]);
 });
+test('.claude/environments is protected; .claude/environment.md is not', () => {
+  const { isProtectedClaudePath } = require('../prdSandboxWarnings.cjs');
+  expect(isProtectedClaudePath('.claude/environments/headless-default.json')).toBe(true);
+  expect(isProtectedClaudePath('.claude/environment.md')).toBe(false);
+  const w = sandboxWarnings(base({ files: ['.claude/environments/headless-default.json'] }));
+  expect(w).toHaveLength(1);
+  expect(w[0]).toContain('.claude/environments');
+});

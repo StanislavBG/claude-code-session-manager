@@ -33,13 +33,16 @@ const BASE = Object.freeze({
 });
 const OK_DEPS = Object.freeze({ available: true, missing: [] });
 
+const ENV_DIRS = ['/home/u/proj/.claude/environments', '/home/u/wt/job-1/.claude/environments', '/home/u/.claude/session-manager/environments'];
+const ENV_DENY = ENV_DIRS.flatMap((d) => [`Edit(/${d}/**)`, `Write(/${d}/**)`]);
+
 function expectedDeny() {
   const out = [];
   for (const p of SANDBOX_SECRET_PATHS) {
     const abs = path.join('/home/u', p);
     out.push(`Read(/${abs})`, `Read(/${abs}/**)`, `Edit(/${abs})`, `Edit(/${abs}/**)`);
   }
-  return out;
+  return [...out, ...ENV_DENY];
 }
 
 describe('module shape', () => {
@@ -57,13 +60,13 @@ describe('deny rules', () => {
   it('emits four double-slash rules per secret path', () => {
     const r = buildJobSandboxSettings({ ...BASE, agentType: 'claude', deps: OK_DEPS });
     const deny = r.settings.permissions.deny;
-    assert.equal(deny.length, SANDBOX_SECRET_PATHS.length * 4);
+    assert.equal(deny.length, SANDBOX_SECRET_PATHS.length * 4 + ENV_DENY.length);
     assert.deepEqual(deny, expectedDeny());
     assert.ok(deny.includes('Read(//home/u/.npmrc)'));
     assert.ok(deny.includes('Read(//home/u/.ssh/**)'));
     assert.ok(deny.includes('Edit(//home/u/Self/secrets)'));
     assert.ok(deny.includes('Edit(//home/u/.claude/.credentials.json/**)'));
-    for (const rule of deny) assert.match(rule, /^(Read|Edit)\(\/\/home\/u\//);
+    for (const rule of deny) assert.match(rule, /^(Read|Edit|Write)\(\/\/home\/u\//);
   });
 });
 
@@ -88,6 +91,7 @@ describe('os-sandbox profiles', () => {
 
       const secretAbs = SANDBOX_SECRET_PATHS.map((p) => path.join('/home/u', p));
       assert.deepEqual(sb.filesystem.denyRead, secretAbs);
+      assert.deepEqual(sb.filesystem.denyWrite, ENV_DIRS);
       assert.deepEqual(sb.filesystem.allowWrite, [
         '/home/u/wt/job-1',
         '/home/u/proj/.git',

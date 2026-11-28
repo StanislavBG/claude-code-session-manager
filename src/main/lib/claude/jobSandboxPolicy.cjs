@@ -170,6 +170,25 @@ function denyRulesFor(abs) {
 }
 
 /**
+ * Environment-profile dirs a job must never write (its own sandbox boundary is the architect's call).
+ * @param {{ projectRoot?: string, worktreeDir?: string, homeDir?: string }} dirs
+ * @returns {string[]}
+ */
+function environmentDirs({ projectRoot, worktreeDir, homeDir }) {
+  const out = [];
+  if (projectRoot) out.push(path.join(projectRoot, '.claude', 'environments'));
+  if (worktreeDir) out.push(path.join(worktreeDir, '.claude', 'environments'));
+  if (homeDir) out.push(path.join(homeDir, '.claude', 'session-manager', 'environments'));
+  return [...new Set(out)];
+}
+
+/** @param {string} abs */
+function envWriteDenyRulesFor(abs) {
+  const p = `/${abs.replace(/^\/+/, '')}`;
+  return [`Edit(/${p}/**)`, `Write(/${p}/**)`];
+}
+
+/**
  * @param {Record<string, unknown>} args
  * @param {string} field
  * @returns {string}
@@ -234,7 +253,8 @@ function buildJobSandboxSettings(args) {
   // built-ins already deny every VAULT_FILE_ROOTS entry via SANDBOX_SECRET_PATHS).
   const secretRel = [...new Set([...baseRel, ...credentialFilePaths(profile)])];
   const secretAbs = secretRel.map((p) => path.join(homeDir, p));
-  const deny = secretAbs.flatMap(denyRulesFor);
+  const envDirs = environmentDirs({ projectRoot, worktreeDir, homeDir });
+  const deny = [...secretAbs.flatMap(denyRulesFor), ...envDirs.flatMap(envWriteDenyRulesFor)];
 
   /** @type {WouldBlock[]} */
   const wouldBlock = [];
@@ -290,6 +310,9 @@ function buildJobSandboxSettings(args) {
         // .git/config read-only itself. The roots come from the profile.
         allowWrite: expandRoots(profile.writeRoots, { worktreeDir, projectRoot, homeDir, tmpDir }),
         denyRead: secretAbs,
+        // Bash writes into the environment-profile dirs: `sandbox.filesystem.denyWrite`
+        // (confirmed in the native binary of Claude Code 2.1.332 next to allowWrite/denyRead).
+        denyWrite: envDirs,
       },
       credentials: { files: secretAbs.map((p) => ({ path: p, mode: 'deny' })) },
       // 'open' network: no allow-list at all.

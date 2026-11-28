@@ -27,6 +27,9 @@ const BASE = Object.freeze({
 const OK = Object.freeze({ available: true, missing: [] });
 const builtin = (id) => ({ id, profile: BUILTIN_ENVIRONMENTS[id] });
 
+const ENV_DIRS = ['/home/u/proj/.claude/environments', '/home/u/wt/job-1/.claude/environments', '/home/u/.claude/session-manager/environments'];
+const ENV_DENY = ENV_DIRS.flatMap((d) => [`Edit(/${d}/**)`, `Write(/${d}/**)`]);
+
 /** The exact argv the retired persona-keyed SANDBOX_PROFILES produced. */
 function legacyOsSandboxArgv(permissionMode, network) {
   const secretAbs = SANDBOX_SECRET_PATHS.map((p) => path.join('/home/u', p));
@@ -34,7 +37,7 @@ function legacyOsSandboxArgv(permissionMode, network) {
   const settings = {
     permissions: {
       allow: ['Read(//**)', 'Glob', 'Grep', 'Bash', 'Skill', 'Agent', 'ToolSearch', 'TodoWrite'],
-      deny: [...deny, 'WebFetch', 'WebSearch'],
+      deny: [...deny, ...ENV_DENY, 'WebFetch', 'WebSearch'],
     },
     sandbox: {
       enabled: true,
@@ -47,6 +50,7 @@ function legacyOsSandboxArgv(permissionMode, network) {
           '/home/u/proj/node_modules/.vite', '/home/u/proj/node_modules/.vitest',
         ],
         denyRead: secretAbs,
+        denyWrite: ENV_DIRS,
       },
       credentials: { files: secretAbs.map((p) => ({ path: p, mode: 'deny' })) },
       network: { allowedDomains: network, strictAllowlist: true },
@@ -108,7 +112,7 @@ describe('profile-driven argv', () => {
     expect(s.sandbox.filesystem.allowWrite).toEqual(['/home/u/wt/job-1', '/home/u/.gradle', '/opt/cache']);
     expect(s.sandbox.network).toEqual({ allowedDomains: ['example.com', '*.pypi.org'], strictAllowlist: true });
     expect(s.sandbox.filesystem.denyRead).toEqual(['/home/u/.ssh']);
-    expect(s.permissions.deny).toEqual(['Read(//home/u/.ssh)', 'Read(//home/u/.ssh/**)', 'Edit(//home/u/.ssh)', 'Edit(//home/u/.ssh/**)', 'WebSearch']);
+    expect(s.permissions.deny).toEqual(['Read(//home/u/.ssh)', 'Read(//home/u/.ssh/**)', 'Edit(//home/u/.ssh)', 'Edit(//home/u/.ssh/**)', ...ENV_DENY, 'WebSearch']);
     expect(r.summary).toEqual({ level: 'os-sandbox', profile: 'claude', environment: 'mine', network: ['example.com', '*.pypi.org'], reason: null });
   });
 
@@ -234,5 +238,19 @@ describe('sandboxChildEnv NODE_USE_ENV_PROXY', () => {
     expect(policy.sandboxChildEnv({ level: 'os-sandbox', summary: { network: [] } }, '/t').NODE_USE_ENV_PROXY).toBeUndefined();
     expect(policy.sandboxChildEnv({ level: 'os-sandbox', summary: { network: null } }, '/t').NODE_USE_ENV_PROXY).toBeUndefined();
     expect(policy.sandboxChildEnv({ level: 'tool-rules' }, '/t')).toEqual({});
+  });
+});
+
+describe('environment-profile dirs are unwritable', () => {
+  it('os-sandbox: Edit/Write deny rules plus sandbox denyWrite', () => {
+    const r = buildJobSandboxSettings({ ...BASE, agentType: 'dev-lead', environment: builtin('headless-default'), deps: OK });
+    expect(r.level).toBe('os-sandbox');
+    for (const rule of ENV_DENY) expect(r.settings.permissions.deny).toContain(rule);
+    expect(r.settings.sandbox.filesystem.denyWrite).toEqual(ENV_DIRS);
+  });
+  it('permissions-only: Edit/Write deny rules', () => {
+    const r = buildJobSandboxSettings({ ...BASE, agentType: 'nobody', environment: null });
+    expect(r.level).toBe('tool-rules');
+    for (const rule of ENV_DENY) expect(r.settings.permissions.deny).toContain(rule);
   });
 });

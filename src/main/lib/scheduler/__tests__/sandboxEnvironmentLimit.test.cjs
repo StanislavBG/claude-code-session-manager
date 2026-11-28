@@ -202,3 +202,18 @@ test('outside-write-roots: traceback block form', () => {
   const tb = `Traceback (most recent call last):\n  File "k.py", line 3, in <module>\n    open(p, "w")\n${KILN}\n`;
   expect(sandboxLimitFromStreamJson(stream(tb), { writeRoots: ROOTS })?.kind).toBe('outside-write-roots');
 });
+const COREUTILS = (p) => [
+  `touch: cannot touch '${p}': Read-only file system`,
+  `mkdir: cannot create directory '${p}': Read-only file system`,
+  `bash: ${p}: Read-only file system`,
+];
+test('outside-write-roots: coreutils/bash forms outside roots', () => {
+  for (const line of COREUTILS('/home/u/Self/data/x')) {
+    expect(sandboxLimitFromStreamJson(stream(line), { writeRoots: ROOTS })?.kind).toBe('outside-write-roots');
+  }
+});
+test('outside-write-roots: coreutils/bash forms inside roots are a miss', () => {
+  for (const line of COREUTILS('/home/u/wt/data/x')) {
+    expect(sandboxLimitFromStreamJson(stream(line), { writeRoots: ROOTS })).toBeNull();
+  }
+});

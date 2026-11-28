@@ -35,6 +35,8 @@ function detectSandboxEnvironmentLimit(text) {
 }
 
 const RO_PATH = /(?:Read-only file system|Errno 30)\]?:?\s*['"]?(\/[^'"\s]+)/i;
+/** coreutils/bash form: path quoted BEFORE the error (`touch: cannot touch '/x': Read-only file system`). */
+const RO_PATH_BEFORE = /['"]?(\/[^'"\s:]+)['"]?:\s*Read-only file system/i;
 
 /**
  * EROFS on an absolute path outside every sandbox write root = the sandbox
@@ -43,7 +45,7 @@ const RO_PATH = /(?:Read-only file system|Errno 30)\]?:?\s*['"]?(\/[^'"\s]+)/i;
  */
 function detectOutsideWriteRoots(line, writeRoots) {
   if (!Array.isArray(writeRoots) || writeRoots.length === 0) return null;
-  const m = RO_PATH.exec(line);
+  const m = RO_PATH.exec(line) || RO_PATH_BEFORE.exec(line);
   if (!m) return null;
   const p = nodePath.resolve(m[1]);
   const inside = writeRoots.some((r) => {

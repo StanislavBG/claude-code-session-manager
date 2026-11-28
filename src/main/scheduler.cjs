@@ -71,6 +71,7 @@ ensureCliCapsProbed().catch(() => {});
 const launchFailure = require('./lib/scheduler/launchFailure.cjs');
 const { isProtectedClaudePath, sandboxWarnings } = require('./lib/prd/prdSandboxWarnings.cjs');
 const { sandboxLimitFromStreamJson, environmentLimitStamp, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
+const { sandboxEnvironmentPaths, describeSandboxWiden } = require('./lib/scheduler/sandboxWidenGuard.cjs');
 const { decideVerifyDowngrade } = require('./lib/scheduler/refireCap.cjs');
 const { finalizeReasonFor } = require('./lib/scheduler/finalizeReason.cjs');
 const { shouldRunFlatSweep, FLAT_SWEEP_INTERVAL_MS } = require('./lib/scheduler/flatSweepThrottle.cjs');
@@ -8151,6 +8152,49 @@ function reportSchedulerError(message, slug, e) {
  *   mergeAutoResolved: string|null, mergeAutoResolvedPaths: string[]|null,
  *   uncommittedSnapshot: {sha: string, ref: string}|null}>}
  */
+/**
+ * Paths changed on `branch` since `forkSha` (or its merge-base with
+ * `baseBranch` when forkSha is missing). execFile, no shell. Throws on git error.
+ * @param {{ cwd: string, branch: string, forkSha?: string|null, baseBranch?: string|null }} a
+ * @returns {Promise<string[]>}
+ */
+async function gitChangedPaths({ cwd, branch, forkSha, baseBranch }) {
+  const run = (args) => new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+  });
+  let base = forkSha;
+  if (!base) {
+    if (!baseBranch) throw new Error('no forkSha or baseBranch');
+    base = (await run(['merge-base', baseBranch, branch])).trim();
+  }
+  const out = await run(['diff', '--name-only', `${base}..${branch}`]);
+  return out.split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+/**
+ * A fix plan's diff touched a sandbox environment file: park the fix row
+ * needs_review with an environmentLimit (stops the review ladder auto-fixing
+ * the fix) and park the original job it heals with a review notice naming
+ * the proposed change. Mutates in place; returns the original row or null.
+ * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now]
+ */
+function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
+  const list = Array.isArray(paths) ? paths : [];
+  const message = describeSandboxWiden(list);
+  const limit = { kind: 'sandbox-widen', evidence: list.join(', ') };
+  if (fixRow.status !== 'needs_review') transitionJob(fixRow, 'needs_review', { reason: message, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
+  fixRow.environmentLimit = { ...limit };
+  fixRow.error = message;
+  const orig = healTargetForFix(fixRow.slug, jobs);
+  if (!orig) return null;
+  const reason = `fix plan ${fixRow.slug} proposed a sandbox environment change (${list.join(', ')}) — not landed; needs the architect`;
+  if (orig.status !== 'needs_review') transitionJob(orig, 'needs_review', { reason, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
+  orig.environmentLimit = { ...limit };
+  orig.error = reason;
+  orig.reviewNotice = buildReviewNotice({ job: orig, report: null, epicId: orig.sourcePromptId ?? null, now });
+  return orig;
+}
+
 async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardCwd, carriedPaths, deps = {} }) {
   const jw = deps.jobWorktree || jobWorktree;
   const uncommitted = deps.uncommittedChanges || gitTreeGuard.uncommittedChanges;
@@ -8163,6 +8207,9 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
   let mergeAutoResolved = null;
   let mergeAutoResolvedPaths = null;
   let integratedSha = null;
+  /** @type {string[]|null} */
+  let sandboxWidenPaths = null;
+  const changedPaths = deps.changedPaths || gitChangedPaths;
   // The removal pins any uncommitted work as refs/sm-uncommitted/... before
   // deleting the checkout (PRD 2891); surfaced so spawnJob stamps it (PRD 2893).
   let uncommittedSnapshot = null;
@@ -8219,13 +8266,33 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
       // An interrupted run is continued later in the same session: record
       // what it left uncommitted so the continue prompt can name it.
       await recordInterruptLeftovers(job.slug, runId, { dirtyPaths: worktreeLeftoverDirty, salvagePatch });
-      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: true, worktreeHead, uncommittedSnapshot };
+      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: true, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
     }
     if (worktreeHead.action === 'diverged') {
       console.error(`[scheduler] ${job.slug}: worktree HEAD diverged from ${worktree.branch} — not integrating; commit pinned`);
       await pinUnlanded();
       await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
-      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot };
+      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+    }
+    // Fix-plan landing guard: an auto-fix may never create or widen a job
+    // sandbox environment. Its commits stay pinned on the job branch.
+    if (resolveIsFixPlan(job.slug, job.isFixPlan)) {
+      let changed = null;
+      try {
+        changed = await changedPaths({ cwd: guardCwd, branch: worktree.branch, forkSha: worktree.forkSha || null, baseBranch: worktree.baseBranch || null });
+      } catch (e) {
+        console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${e?.message || e}) — integrating normally`);
+      }
+      const hits = sandboxEnvironmentPaths(changed);
+      if (hits.length) {
+        sandboxWidenPaths = hits;
+        worktreeIntegrationFailure = 'sandbox-widen-refused';
+        console.error(`[scheduler] ${job.slug}: fix plan changes sandbox environment ${hits.join(', ')} — not integrating; branch ${worktree.branch} kept`);
+        appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: job.slug, cwd: guardCwd, branch: worktree.branch, paths: hits });
+        await pinUnlanded();
+        await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
+        return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+      }
     }
     const integration = await jw.integrateJobBranch({ cwd: guardCwd, branch: worktree.branch, slug: job.slug, carriedPaths, baseBranch: worktree.baseBranch, forkSha: worktree.forkSha || null });
     if (integration.ok && integration.reason === 'carried-wip-only') {
@@ -8259,7 +8326,7 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
       await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
     } catch { /* already reported above */ }
   }
-  return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, cancelled: false, worktreeHead, uncommittedSnapshot };
+  return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
 }
 
 /**
@@ -9120,6 +9187,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     let mergeAutoResolved = null;
     let mergeAutoResolvedPaths = null;
     let integratedSha = null;
+    /** @type {string[]|null} */
+    let sandboxWidenPaths = null;
     let worktreeHead = null;
     // A job's uncommitted-work patch, whichever isolation mode produced it —
     // set by EITHER branch below, never both (worktree.ok picks exactly one
@@ -9183,7 +9252,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         // Same point for the Artifacts store: declared artifactPaths + the
         // job's SM_ARTIFACTS_DIR staging folder. Never throws.
         await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId });
-        ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot } =
+        ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths } =
           await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths }));
       } else {
         // In-place run (non-git cwd, cap reached, env-disabled, or a carry-over
@@ -9897,6 +9966,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           // reason — surface that on the completed row's statusHistory
           // instead of the generic "run finished with exit 0" every other
           // completed run gets.
+          if (sandboxWidenPaths && sandboxWidenPaths.length) effectiveStatus = 'needs_review';
           const finalizeReason = finalizeReasonFor({ effectiveStatus, verifyResult, sigtermOverrideReason, exitCode: res.exitCode });
           // error/verifierVerdict are stamped BEFORE transitionJob() below —
           // needsReviewLedger's buildNeedsReviewEntryLine reads job.
@@ -10062,6 +10132,9 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           } else {
             delete s.jobs[i2].environmentLimit;
           }
+          if (sandboxWidenPaths && sandboxWidenPaths.length) {
+            applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths, Date.now());
+          }
           if (effectiveStatus === 'completed' || effectiveStatus === 'failed' || effectiveStatus === 'needs_review') {
             outcomeRecordSnapshot = { ...s.jobs[i2] };
           }
@@ -10088,7 +10161,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             // depth-cap check, so it must never fall through to either.
             // Snapshot only (no I/O inside mutate()); the actual git retry
             // happens outside mutate(), below.
-            const mTarget = reviewLadder.selectMechanicalRecoveryTarget(s.jobs[i2], finalizeHeadSha);
+            const mTarget = sandboxWidenPaths ? null : reviewLadder.selectMechanicalRecoveryTarget(s.jobs[i2], finalizeHeadSha);
             if (mTarget) {
               mechanicalRecoveryJob = { ...s.jobs[i2] };
               mechanicalRecoveryTarget = mTarget;
@@ -10101,7 +10174,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             // actual dispatch happens outside mutate(), below. Never sets
             // needsInvestigationNow — the two are mutually exclusive for the
             // same tick, mirroring the `else if` used outside mutate().
-            const target = reviewLadder.selectResumeRecoveryTarget(s.jobs[i2]);
+            const target = sandboxWidenPaths ? null : reviewLadder.selectResumeRecoveryTarget(s.jobs[i2]);
             if (target) {
               resumeRecoveryJob = { ...s.jobs[i2] };
               resumeRecoveryTarget = target;
@@ -15858,6 +15931,7 @@ module.exports = {
   recordTick,
   reportSchedulerError,
   finalizeJobWorktree,
+  applySandboxWidenRefusal,
   worktreeIntegrationVerdict,
   guardedTick,
   rescheduleIntervalTick,

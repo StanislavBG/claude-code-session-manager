@@ -13034,7 +13034,36 @@ async function runGateShadow(job) {
   try { criteriaFm = parsePrdFile(prdText).frontmatter.criteria; } catch { criteriaFm = null; }
   if (Array.isArray(criteriaFm) && criteriaFm.length) {
     try {
-      gateShadow.criteriaChecks = await runCriteriaChecks({ criteria: criteriaFm, cwd: job.cwd });
+      // keepBody mirrors runDispatchCriteriaChecks: each http body goes to a
+      // `<id>.park-rerun.txt` sidecar (never the dispatch `<id>.txt` the
+      // validator judged), rows never carry `body`, and the dispatch row's
+      // bodyPath is carried as dispatchBodyPath so buildOutcomeFromJob
+      // (which prefers these rows) keeps the reference. No retry: a park
+      // re-run is not a reload window.
+      const rows = await runCriteriaChecks({ criteria: criteriaFm, cwd: job.cwd, keepBody: true });
+      const epicId = job.epicId || job.sourcePromptId;
+      const canWrite = typeof epicId === 'string' && isSafeEpicId(epicId);
+      /** @type {Map<string, string>} */
+      const priorBody = new Map();
+      const priorRows = job.criteriaChecks && Array.isArray(job.criteriaChecks.results) ? job.criteriaChecks.results : [];
+      for (const p of priorRows) {
+        if (p && typeof p.id === 'string' && typeof p.bodyPath === 'string' && p.bodyPath) priorBody.set(p.id, p.bodyPath);
+      }
+      const ranAt = new Date().toISOString();
+      const shadowRows = [];
+      for (const r of rows) {
+        const { body, ...rest } = r;
+        /** @type {Record<string, unknown>} */
+        const row = { ...rest, ranAt, stage: 'park-rerun' };
+        if (typeof body === 'string' && canWrite) {
+          const bodyPath = await prdOutcomeRecord.writeCheckBody({ cwd: job.cwd, epicId, slug: job.slug, id: `${r.id}.park-rerun`, body });
+          if (bodyPath) row.bodyPath = bodyPath;
+        }
+        const dispatchBodyPath = priorBody.get(r.id);
+        if (dispatchBodyPath) row.dispatchBodyPath = dispatchBodyPath;
+        shadowRows.push(row);
+      }
+      gateShadow.criteriaChecks = shadowRows;
     } catch (e) {
       console.warn('[scheduler] criteria checks error', job.slug, e && e.message ? e.message : e);
     }

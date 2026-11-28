@@ -46,7 +46,7 @@ function git(args, cwd) { return execFileSync('git', args, { cwd, encoding: 'utf
 const dirtyFileScript = path.join(tmpHome, 'dirty-file.cjs');
 fs.writeFileSync(dirtyFileScript, 'require("fs").writeFileSync(process.argv[2], "dirtied\\n");\n');
 
-function setup(name, gateBody) {
+function setup(name, gateBody, criteria) {
   const cwd = path.join(tmpHome, name);
   fs.mkdirSync(cwd, { recursive: true });
   git(['init', '-q'], cwd);
@@ -74,10 +74,11 @@ function setup(name, gateBody) {
   // git truncates committer dates to whole seconds, so an un-backdated
   // startedAt is flaky — it can land AFTER the commit it is meant to predate.
   const job = { slug, status: 'needs_review', cwd, runId, verifierVerdict: 'transcript_errors', startedAt: new Date(Date.now() - 60_000).toISOString(), finishedAt: new Date().toISOString() };
+  if (criteria) job.epicId = 'gate-epic';
   fs.writeFileSync(queuePath, JSON.stringify({ jobs: [job] }, null, 2));
   const prdDir = resolveEpicPrdWriteDir(cwd, 'gate-epic');
   fs.mkdirSync(prdDir, { recursive: true });
-  fs.writeFileSync(path.join(prdDir, `${slug}.md`), `---\ntitle: T\ncwd: ${cwd}\nestimateMinutes: 5\ncreatedVia: scheduler-api\nissuedAt: 2026-09-25T00:00:00.000Z\n---\n${gateBody}\n`);
+  fs.writeFileSync(path.join(prdDir, `${slug}.md`), `---\ntitle: T\ncwd: ${cwd}\nestimateMinutes: 5\ncreatedVia: scheduler-api\nissuedAt: 2026-09-25T00:00:00.000Z\n${criteria ? `criteria: ${JSON.stringify(criteria)}\n` : ''}---\n${gateBody}\n`);
   return { cwd, slug, job, verdictsPath, queuePath };
 }
 
@@ -470,4 +471,77 @@ test('broken main pnpm node_modules: repair fails -> unavailable, non-definitive
   } finally {
     if (prev === undefined) delete process.env.SM_PNPM_BIN; else process.env.SM_PNPM_BIN = prev;
   }
+});
+
+// ── park re-run keeps http bodies (sidecar `<id>.park-rerun.txt`) ──
+const http = require('node:http');
+function listen(handler) {
+  return new Promise((resolve) => {
+    const srv = http.createServer(handler);
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+const closeSrv = (srv) => new Promise((r) => srv.close(() => r()));
+const GREEN = ac('timeout 30 node -e "process.exit(0)"');
+const httpCrit = (port) => [{ id: 'ac-1', statement: 's', check: { kind: 'http', spec: { url: `http://127.0.0.1:${port}/x`, status: 200 } } }];
+
+test('park re-run: http body goes to <id>.park-rerun.txt, no body key; dispatch bodyPath carried', async () => {
+  const srv = await listen((req, res) => { res.writeHead(200); res.end('hello-park'); });
+  try {
+    const port = /** @type {any} */ (srv.address()).port;
+    const t = setup('httpbody', GREEN, httpCrit(port));
+    t.job.criteriaChecks = { results: [{ id: 'ac-1', kind: 'http', ok: true, detail: 'd', bodyPath: '/x/ac-1.txt', stage: 'validator-dispatch' }] };
+    const rec = await runGateShadow(t.job);
+    const [row] = rec.criteriaChecks;
+    assert.equal(row.ok, true);
+    assert.ok(!('body' in row));
+    assert.ok(row.bodyPath.endsWith('ac-1.park-rerun.txt'), row.bodyPath);
+    assert.equal(fs.readFileSync(row.bodyPath, 'utf8'), 'hello-park');
+    assert.equal(row.stage, 'park-rerun');
+    assert.equal(typeof row.ranAt, 'string');
+    assert.equal(typeof row.bodyBytes, 'number');
+    assert.equal(row.dispatchBodyPath, '/x/ac-1.txt');
+  } finally { await closeSrv(srv); }
+});
+
+test('park re-run: closed port -> ok false, request failed, no bodyPath; dispatchBodyPath kept', async () => {
+  const srv = await listen(() => {});
+  const port = /** @type {any} */ (srv.address()).port;
+  await closeSrv(srv);
+  const t = setup('httpclosed', GREEN, httpCrit(port));
+  t.job.criteriaChecks = { results: [{ id: 'ac-1', kind: 'http', ok: true, detail: 'd', bodyPath: '/x/ac-1.txt', stage: 'validator-dispatch' }] };
+  const [row] = (await runGateShadow(t.job)).criteriaChecks;
+  assert.equal(row.ok, false);
+  assert.ok(row.detail.startsWith('request failed:'), row.detail);
+  assert.ok(!('bodyPath' in row));
+  assert.ok(!('body' in row));
+  assert.equal(row.dispatchBodyPath, '/x/ac-1.txt');
+});
+
+test('park re-run: no epicId -> no body, no bodyPath; command/file rows get ranAt + stage', async () => {
+  const srv = await listen((req, res) => { res.writeHead(200); res.end('b'); });
+  try {
+    const port = /** @type {any} */ (srv.address()).port;
+    const crit = [
+      ...httpCrit(port),
+      { id: 'ac-2', statement: 's', check: { kind: 'command', spec: 'node -e "process.exit(0)"' } },
+      { id: 'ac-3', statement: 's', check: { kind: 'file', spec: 'README.md' } },
+    ];
+    const t = setup('httpnoepic', GREEN, crit);
+    delete t.job.epicId;
+    const rows = (await runGateShadow(t.job)).criteriaChecks;
+    assert.equal(rows.length, 3);
+    for (const r of rows) {
+      assert.ok(!('body' in r));
+      assert.ok(!('bodyPath' in r));
+      assert.equal(r.stage, 'park-rerun');
+      assert.equal(typeof r.ranAt, 'string');
+    }
+    assert.equal(rows[0].ok, true);
+    assert.equal(rows[1].kind, 'command');
+    assert.equal(rows[1].ok, true);
+    assert.equal(rows[2].kind, 'file');
+    assert.equal(rows[2].ok, true);
+    assert.equal(typeof rows[2].detail, 'string');
+  } finally { await closeSrv(srv); }
 });

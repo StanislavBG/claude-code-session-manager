@@ -3884,6 +3884,10 @@ export interface SessionManagerAPI {
      *  additive step 1 of a two-PRD chain; a later PRD routes
      *  createPromptSession through this. */
     create: (payload: PromptSessionsCreateEpicPayload) => Promise<PromptSessionsCreateEpicResult>;
+    /** Records an owner comment on a proposed Epic (desktop-only, remote deny). */
+    ownerComment: (payload: PromptSessionsOwnerCommentPayload) => Promise<PromptSessionsOwnerCommentResult>;
+    /** Sends a proposed Epic back with a comment (desktop-only, remote deny). */
+    sendBack: (payload: PromptSessionsSendBackPayload) => Promise<PromptSessionsOwnerCommentResult>;
     /** Creates this Epic's isolated `git worktree` checkout
      *  (lib/epic/epicWorktreeMint.cjs) — resolves to the `worktree` field shape on
      *  success, or null on any failure (never rejects). */
@@ -3953,6 +3957,23 @@ export interface PromptSessionsMergeActiveIndexResult {
 }
 
 // ─────────────────────────────────── PromptSessions create-epic (main-side ensureEpic)
+export interface PromptSessionsOwnerCommentPayload {
+  cwd: string;
+  epicId: string;
+  comment: string;
+  mode: 'approve';
+}
+
+export interface PromptSessionsSendBackPayload {
+  cwd: string;
+  epicId: string;
+  comment: string;
+}
+
+export type PromptSessionsOwnerCommentResult =
+  | { ok: true; delivery?: string; repliesLeft?: number }
+  | { ok: false; status?: number; error: string };
+
 export interface PromptSessionsCreateEpicPayload {
   cwd: string;
   goalText: string;

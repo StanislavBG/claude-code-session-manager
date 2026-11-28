@@ -728,6 +728,10 @@ contextBridge.exposeInMainWorld('api', {
     archiveTranscript: (payload) => ipcRenderer.invoke('promptSessions:archiveTranscript', payload),
     /** Reopens a completed Epic in place (same id + claudeSessionId); never mints an Epic. */
     reopen: (payload) => ipcRenderer.invoke('promptSessions:reopen', payload),
+    /** Records an owner comment on a proposed Epic (desktop-only). */
+    ownerComment: (payload) => ipcRenderer.invoke('promptSessions:owner-comment', payload),
+    /** Sends a proposed Epic back to its asker with a comment (desktop-only). */
+    sendBack: (payload) => ipcRenderer.invoke('promptSessions:send-back', payload),
     /** Re-snapshots an Epic's persona and re-stamps its agentSnapshotId (audited); same id = no-op. */
     refreshAgentSnapshot: (payload) => ipcRenderer.invoke('epic:refresh-agent-snapshot', payload),
     /** Human-only purge of a completed Epic's data (lib/epic/epicPurge.cjs); the Purge button is its only caller. */

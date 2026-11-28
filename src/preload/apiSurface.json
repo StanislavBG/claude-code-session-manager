@@ -2494,6 +2494,20 @@
  },
  {
   "ns": "promptSessions",
+  "method": "ownerComment",
+  "channel": "promptSessions:owner-comment",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "promptSessions",
+  "method": "sendBack",
+  "channel": "promptSessions:send-back",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "promptSessions",
   "method": "reopen",
   "channel": "promptSessions:reopen",
   "kind": "invoke",

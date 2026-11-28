@@ -972,8 +972,9 @@ function threadRepliesUsed(cwd, yId) {
  * HUMAN-ONLY (desktop IPC; no admin route, no MCP tool). Sends a human's
  * comment on a still-`proposed` cross-project proposal Y back to the asking
  * Epic through the reply leg (thread lock, cap, deliverAuthorizedReply,
- * fallback). Y stays proposed and unstarted; its receipt is appended with
- * allowInactive. deps: as deliverAuthorizedReply.
+ * fallback). Y stays proposed and unstarted: deliverAuthorizedReply's own
+ * receipt append sites pass allowInactive: true, so no flag is passed here.
+ * deps: as deliverAuthorizedReply.
  */
 async function sendBackProposal({ cwd, epicId, comment } = {}, deps = {}) {
   const audit = deps.appendAudit || appendAuditEvent;
@@ -1014,7 +1015,6 @@ async function sendBackProposal({ cwd, epicId, comment } = {}, deps = {}) {
     const result = await deliverAuthorizedReply({
       replierCwd, yId: epicId, y, rt, legacy, eventMode: resolved.mode === 'event', threadField, targetCwd,
       message, outcome, referencePaths: [], hash: replyHash(outcome, message), sent: used,
-      allowInactive: true,
     }, deps);
     if (!result || !result.ok) return result;
     audit(SEND_BACK_AUDIT, {

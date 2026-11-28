@@ -514,7 +514,7 @@ async function hasImport(cwd, importId) {
  * readTaskUsageDays(cwd, { sinceDate, untilDate }) → ascending
  * [{ date, tasks, input_tokens, output_tokens, cache_read_input_tokens,
  *    cache_creation_input_tokens, costUsd, byModel }] for local dates
- * (YYYY-MM-DD, inclusive) that have at least one Task. `byModel` maps the
+ * (YYYY-MM-DD, inclusive) that have at least one Task. `byModel` maps
  * a key — the Task's `model` (or 'unknown') for provider 'anthropic' (missing =
  * 'anthropic'), else `${provider}/${model}` so providers never merge and never
  * collide with a transcript rollup model id — to { tasks, <USAGE_KEYS>, provider,

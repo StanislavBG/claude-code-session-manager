@@ -493,7 +493,7 @@ Each record is checked on its own (a strict schema), and one bad record does not
 | `caller` | no | Same shape as the run route. |
 | `exitCode` | no | int or `null`. |
 | `usage` | no | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` (ints ≥ 0). Other keys pass through. |
-| `costUsd` | no | ≥ 0 or `null`. Only for provider `anthropic` with `usage` does Session Manager price it again with `costOfUsage` and keep your figure as `cliCostUsd`. Otherwise it is stored as sent (`null` when omitted). |
+| `costUsd` | no | ≥ 0 or `null`. Your figure is always stored as `cliCostUsd` (`null` when omitted). `costUsd` is repriced with `costOfUsage` only for provider `anthropic` with `usage` (falling back to your figure if pricing yields none). In every other case (a non-Anthropic provider, or `anthropic` without `usage`) `costUsd` is stored as sent (`null` when omitted). |
 | `sessionId` | no | uuid. **Required** when `persisted: true`. |
 | `persisted` | no | `true` = the run kept its transcript (History then skips it, as for run Tasks). |
 | `prompt`, `output`, `envelope` | no | Stored in the body file (1 MiB caps). |
@@ -545,7 +545,7 @@ every call, success or failure, with this route. Set `provider` and the provider
 
 - `output` may be a file path or a reference string (for example where the image was saved).
 - `status` uses the same enum. An HTTP failure is `error`, with `exitCode: null` and the HTTP status and body in `envelope`.
-- History prices these rows from `costUsd`, since `costOfUsage` knows only Anthropic prices.
+- History lists such spend under `<provider>/<model>` (for example `google/gemini-2.5-flash-image`), priced from `costUsd`, since `costOfUsage` knows only Anthropic prices.
 - The fallback rule below does not apply to them. Session Manager cannot run these calls, so they are always imported.
 
 ## Fallback rule: direct `claude -p`, then import
@@ -572,7 +572,7 @@ When you do run directly:
 These tools are in `scripts/scheduler-mcp-server.cjs`. Each one is a thin wrapper over the GET routes, with
 the same parameters and the same responses:
 
-- `task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, limit?, offset? })` →
+- `task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset? })` →
   `GET /admin/tasks`. If `hasMore` is true, it adds a `note`: `partial list: returned N of TOTAL Tasks — pass a
   higher offset to see more`.
 - `task_get({ cwd, id, after? })` → `GET /admin/task`. If `id` is missing, or `after` is not an integer ≥ 0, the

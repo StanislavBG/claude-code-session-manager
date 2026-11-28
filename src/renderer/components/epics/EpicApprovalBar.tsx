@@ -17,13 +17,59 @@ import { usePromptSessions, type PromptSession } from '../../state/promptSession
 import { approveAndStart } from '../../lib/inboundAutoApprove'
 import { EpicKindTag, EpicInboundTag } from './epic-primitives'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
+import { composeApprovalOpening } from '../../lib/inboundOpeningPrompt'
+import { useToast } from '../../state/toast'
 
 export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
   const [busy, setBusy] = useState(false)
+  const [comment, setComment] = useState('')
+  const show = useToast((s) => s.show)
   // A proposal from ANOTHER project (src/main/lib/feedback-remote/crossProjectFeedback.cjs).
   // This is the exact moment that fact matters: the sender's agent has never
   // read this codebase, so the claim below is unverified here.
   const inbound = inboundFeedbackOrigin(epic)
+  const canSendBack = !!inbound && !!epic.source?.replyTo
+  const trimmed = comment.trim()
+  const commentDisabled = busy || trimmed.length === 0
+
+  // Record the comment BEFORE approving: main appends to the Epic's chain while
+  // it is still proposed, so the renderer's approve merge cannot race the append.
+  const onApproveWithComment = async () => {
+    if (busy || !trimmed) return
+    setBusy(true)
+    try {
+      const res = await window.api.promptSessions.ownerComment({ cwd: epic.cwd, epicId: epic.id, comment: trimmed, mode: 'approve' })
+      if (!res.ok) {
+        show('error', `Could not record the comment: ${res.error}`)
+        return
+      }
+      const intake = await composeApprovalOpening(epic, trimmed)
+      const fresh = usePromptSessions.getState().sessions[epic.id] ?? epic
+      if (approveAndStart(fresh, 'EpicApprovalBar', inbound ? 'inbound-proposal' : 'human', intake)) setComment('')
+    } catch (err) {
+      show('error', `Could not approve with comment: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onSendBack = async () => {
+    if (busy || !trimmed || !canSendBack) return
+    setBusy(true)
+    try {
+      const res = await window.api.promptSessions.sendBack({ cwd: epic.cwd, epicId: epic.id, comment: trimmed })
+      if (!res.ok) {
+        show('error', res.error)
+        return
+      }
+      show('info', `Sent back to ${inbound?.label ?? 'the sending project'}.`)
+      setComment('')
+    } catch (err) {
+      show('error', `Could not send back: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const onApprove = () => {
     if (busy) return
@@ -57,7 +103,8 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
       </div>
       <p className="mb-2.5 max-w-[760px] text-[12.5px] leading-relaxed text-fg-dim">
         Filed for you to decide on. Nothing has run and nothing has been spent. Approving sends the objective
-        above as this Epic&apos;s first prompt.
+        above as this Epic&apos;s first prompt. You can add a comment below as a correction to approve with, or
+        send it back to the sender.
       </p>
       {inbound && (
         <p
@@ -70,6 +117,15 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
           codebase, so verify the claim here before approving.
         </p>
       )}
+      <textarea
+        data-testid="epic-approval-comment"
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        maxLength={4000}
+        rows={3}
+        placeholder="Comment (optional): a correction, or what the sender should change"
+        className="mb-2.5 w-full max-w-[760px] rounded-md border border-line bg-bg-hi px-3 py-2 text-[12.5px] text-fg"
+      />
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -89,6 +145,26 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
         >
           Discard
         </button>
+        <button
+          type="button"
+          data-testid="epic-approve-with-comment"
+          onClick={() => void onApproveWithComment()}
+          disabled={commentDisabled}
+          className="rounded-md border border-accent px-3.5 py-2 text-[12.5px] font-semibold text-accent hover:bg-bg-elev disabled:opacity-50"
+        >
+          Approve with comment
+        </button>
+        {canSendBack && (
+          <button
+            type="button"
+            data-testid="epic-send-back"
+            onClick={() => void onSendBack()}
+            disabled={commentDisabled}
+            className="rounded-md border border-line bg-bg-hi px-3.5 py-2 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev disabled:opacity-50"
+          >
+            Send back with comment
+          </button>
+        )}
       </div>
     </div>
   )

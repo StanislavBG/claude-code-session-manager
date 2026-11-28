@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
+import { usePromptSessions, type PromptSession } from '../../../state/promptSessions'
+import { useChat } from '../../../state/chat'
+import { useToast } from '../../../state/toast'
+
+vi.mock('../../../lib/inboundOpeningPrompt', async (orig) => ({
+  ...(await orig<object>()),
+  composeApprovalOpening: vi.fn(async (_e: unknown, comment: string) => ({
+    openingPrompt: `OPENING\nOwner correction: ${comment}`,
+    sections: [],
+  })),
+}))
+
+let container: HTMLDivElement | null = null
+let root: Root | null = null
+let ownerComment: ReturnType<typeof vi.fn>
+let sendBack: ReturnType<typeof vi.fn>
+let approveProposed: ReturnType<typeof vi.fn>
+let markCompleted: ReturnType<typeof vi.fn>
+let send: ReturnType<typeof vi.fn>
+let show: ReturnType<typeof vi.fn>
+
+function epic(over: Record<string, unknown> = {}): PromptSession {
+  return {
+    id: 'e1',
+    cwd: '/p/recv',
+    claudeSessionId: 'e1',
+    status: 'proposed',
+    goalText: 'Do the thing',
+    tag: 'feature',
+    ...over,
+  } as unknown as PromptSession
+}
+
+const inboundEpic = () =>
+  epic({
+    source: {
+      producer: 'cross-project-feedback',
+      fromCwd: '/home/u/Projects/sender',
+      replyTo: { cwd: '/home/u/Projects/sender', epicId: 's1', claudeSessionId: 's1' },
+    },
+  })
+
+beforeEach(() => {
+  ownerComment = vi.fn(async () => ({ ok: true }))
+  sendBack = vi.fn(async () => ({ ok: true }))
+  ;(window as unknown as { api: unknown }).api = { promptSessions: { ownerComment, sendBack } }
+  approveProposed = vi.fn((id: string, _s: string, intake?: { openingPrompt: string }) => ({
+    ...usePromptSessions.getState().sessions[id],
+    status: 'active',
+    openingPrompt: intake?.openingPrompt,
+  }))
+  markCompleted = vi.fn(async () => {})
+  send = vi.fn()
+  show = vi.fn(() => 'id')
+  usePromptSessions.setState({ approveProposed, markCompleted } as never)
+  useChat.setState({ send } as never)
+  useToast.setState({ show } as never)
+})
+
+afterEach(() => {
+  if (root && container) {
+    act(() => root!.unmount())
+    container.remove()
+  }
+  container = null
+  root = null
+})
+
+async function mount(e: PromptSession) {
+  usePromptSessions.setState({ sessions: { [e.id]: e } } as never)
+  const { EpicApprovalBar } = await import('../EpicApprovalBar')
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  act(() => root!.render(createElement(EpicApprovalBar, { epic: e })))
+  return container
+}
+
+const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null
+
+function type(el: HTMLElement, text: string) {
+  const ta = q(el, 'epic-approval-comment') as unknown as HTMLTextAreaElement
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  act(() => {
+    setter.call(ta, text)
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function click(btn: HTMLButtonElement | null) {
+  await act(async () => {
+    btn!.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+describe('EpicApprovalBar comment actions', () => {
+  it('disables both comment buttons while the comment is empty', async () => {
+    const el = await mount(inboundEpic())
+    expect((q(el, 'epic-approval-comment') as unknown as HTMLTextAreaElement).maxLength).toBe(4000)
+    expect(q(el, 'epic-approve-with-comment')!.disabled).toBe(true)
+    expect(q(el, 'epic-send-back')!.disabled).toBe(true)
+    type(el, '   ')
+    expect(q(el, 'epic-approve-with-comment')!.disabled).toBe(true)
+    type(el, 'fix it')
+    expect(q(el, 'epic-approve-with-comment')!.disabled).toBe(false)
+    expect(q(el, 'epic-send-back')!.disabled).toBe(false)
+    expect(q(el, 'epic-approve')!.disabled).toBe(false)
+  })
+
+  it('approve with comment records first, then sends a prompt containing the comment', async () => {
+    const el = await mount(epic())
+    type(el, 'Use the v2 route instead.')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(ownerComment).toHaveBeenCalledWith({ cwd: '/p/recv', epicId: 'e1', comment: 'Use the v2 route instead.', mode: 'approve' })
+    expect(ownerComment.mock.invocationCallOrder[0]).toBeLessThan(approveProposed.mock.invocationCallOrder[0])
+    expect(approveProposed).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][0].prompt).toContain('Use the v2 route instead.')
+    expect(send.mock.calls[0][0].origin).toBe('human')
+  })
+
+  it('does not approve when ownerComment fails', async () => {
+    ownerComment.mockResolvedValueOnce({ ok: false, error: 'boom' })
+    const el = await mount(epic())
+    type(el, 'x')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(approveProposed).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(show).toHaveBeenCalledWith('error', expect.stringContaining('boom'))
+
+    ownerComment.mockRejectedValueOnce(new Error('ipc down'))
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(approveProposed).not.toHaveBeenCalled()
+    expect(show).toHaveBeenCalledWith('error', expect.stringContaining('ipc down'))
+  })
+
+  it('hides send-back for a non-inbound proposal', async () => {
+    const el = await mount(epic())
+    expect(q(el, 'epic-send-back')).toBeNull()
+    expect(q(el, 'epic-approve-with-comment')).not.toBeNull()
+  })
+
+  it('send-back success keeps the session proposed and never approves or discards', async () => {
+    const el = await mount(inboundEpic())
+    type(el, 'Please narrow the plan.')
+    await click(q(el, 'epic-send-back'))
+    expect(sendBack).toHaveBeenCalledWith({ cwd: '/p/recv', epicId: 'e1', comment: 'Please narrow the plan.' })
+    expect(approveProposed).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
+    expect(usePromptSessions.getState().sessions.e1.status).toBe('proposed')
+    expect(show).toHaveBeenCalledWith('info', expect.stringContaining('sender'))
+    expect((q(el, 'epic-approval-comment') as unknown as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('send-back failure toasts the error and keeps the comment', async () => {
+    sendBack.mockResolvedValueOnce({ ok: false, error: 'no replies left' })
+    const el = await mount(inboundEpic())
+    type(el, 'keep me')
+    await click(q(el, 'epic-send-back'))
+    expect(show).toHaveBeenCalledWith('error', 'no replies left')
+    expect((q(el, 'epic-approval-comment') as unknown as HTMLTextAreaElement).value).toBe('keep me')
+  })
+})

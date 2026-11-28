@@ -82,7 +82,7 @@ test('tasks:list forwards provider to listTasks', async () => {
   const res = await invoke('tasks:list', { cwd, provider: 'google' });
   expect(res.ok).toBe(true);
   expect(spy).toHaveBeenCalledWith(cwd, expect.objectContaining({ provider: 'google' }));
-  await expect(invoke('tasks:list', { cwd, bogus: 1 })).rejects.toThrow(/Unrecognized key/);
+  expect(() => invoke('tasks:list', { cwd, bogus: 1 })).toThrow(/Unrecognized key/);
 });
 
 test('tasks:get returns the task, or task:null when absent', async () => {

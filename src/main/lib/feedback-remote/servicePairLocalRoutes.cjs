@@ -84,7 +84,9 @@ function registerAdminRoute(adminHttp, { webRemote } = {}) {
       return;
     }
     const { pubKey: _omit, ...service } = r.service || {};
-    sendJson(res, 200, { ok: true, service });
+    // webRemote.confirmServiceSas wrote one 'service:replaced' audit row per entry; echo them so the agent sees its older keys revoked.
+    const replaced = Array.isArray(r.replaced) ? r.replaced : [];
+    sendJson(res, 200, { ok: true, service, replaced });
   });
 }
 

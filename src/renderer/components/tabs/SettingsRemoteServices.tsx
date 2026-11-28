@@ -104,6 +104,11 @@ function StartWorkControl({
   return (
     <div className="flex flex-col gap-1 mt-1 px-[18px]">
       <label className="text-[12px] text-fg-dim" htmlFor={id}>May start work it opens</label>
+      {service.startWorkResetAt && targets.length === 0 && (
+        <p data-testid="remote-service-start-work-reset" className="text-[11.5px] text-fg-dim">
+          Re-paired — the start-work grant was reset; turn it on again to keep auto-start
+        </p>
+      )}
       <select
         id={id}
         data-testid="remote-service-start-work-mode"

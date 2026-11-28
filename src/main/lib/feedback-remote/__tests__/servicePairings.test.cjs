@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeEach, afterEach, describe } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -73,6 +73,8 @@ test('confirmPending with relayClientId creates the service and consumes the pen
     lastSeenAt: clock,
     pairedVia: 'window',
     startWork: null,
+    startWorkResetAt: null,
+    replaced: [],
   });
   expect(store.listPending()).toEqual([]);
   expect(store.findByPubKey(PUBKEY)).toMatchObject({ serviceId: svc.serviceId });
@@ -315,4 +317,51 @@ test('a record saved before startWork existed reads as off', async () => {
   expect(reloaded.list()[0].serviceId).toBe(svc.serviceId);
   expect(reloaded.list()[0].startWork).toBeNull();
   expect(readFile().version).toBe(1);
+});
+
+describe('re-pair replaces same name + homeCwd', () => {
+  async function pair(input, key) {
+    const p = await store.createPending(input);
+    return store.confirmPending(p.pairingId, key);
+  }
+  test('one replaced record, no grant: no reset stamp', async () => {
+    const a = await pair(GOOD, 'KeyA0000000000000000');
+    const b = await pair(GOOD, 'KeyB0000000000000000');
+    expect(b.replaced).toEqual([{ serviceId: a.serviceId, hadStartWork: false }]);
+    expect(b.startWorkResetAt).toBeNull();
+    expect(store.list().map((s) => s.serviceId)).toEqual([b.serviceId]);
+    expect(readFile().services).toHaveLength(1);
+  });
+  test('several replaced, one with a grant: new record has no grant and a reset stamp', async () => {
+    const a = await pair(GOOD, 'KeyA0000000000000000');
+    const b = await pair({ ...GOOD, homeCwd: GOOD.homeCwd + '/' }, 'KeyB0000000000000000');
+    expect(b.replaced).toHaveLength(1);
+    await store.setStartWork(b.serviceId, ['*']);
+    const c0 = await store.createPending(GOOD);
+    const c = await store.confirmPending(c0.pairingId, 'KeyC0000000000000000');
+    expect(c.replaced).toEqual([{ serviceId: b.serviceId, hadStartWork: true }]);
+    expect(c.startWork).toBeNull();
+    expect(c.startWorkResetAt).toBe(new Date(clock).toISOString());
+    expect(store.list()).toHaveLength(1);
+    expect(store.list()[0].startWorkResetAt).toBe(new Date(clock).toISOString());
+    expect(a.serviceId).not.toBe(c.serviceId);
+  });
+  test('several stale records all go in one confirm', async () => {
+    const t = clock;
+    const stale = ['s1', 's2', 's3'].map((id, i) => ({ serviceId: id, name: GOOD.name, homeCwd: GOOD.homeCwd, scope: GOOD.scope, pubKey: `Old${i}000000000000000`, relayClientId: null, pairedAt: t, lastSeenAt: t, opened: [] }));
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify({ version: 1, pending: [], services: stale }));
+    store = createServicePairings({ filePath, now: () => clock });
+    const n = await pair(GOOD, 'KeyN0000000000000000');
+    expect(n.replaced.map((r) => r.serviceId)).toEqual(['s1', 's2', 's3']);
+    expect(store.list()).toHaveLength(1);
+  });
+  test('a different homeCwd or name is kept', async () => {
+    const a = await pair(GOOD, 'KeyA0000000000000000');
+    const b = await pair({ ...GOOD, homeCwd: OTHER }, 'KeyB0000000000000000');
+    const c = await pair({ ...GOOD, name: 'Other' }, 'KeyC0000000000000000');
+    expect(b.replaced).toEqual([]);
+    expect(c.replaced).toEqual([]);
+    expect(store.list().map((s) => s.serviceId).sort()).toEqual([a.serviceId, b.serviceId, c.serviceId].sort());
+  });
 });

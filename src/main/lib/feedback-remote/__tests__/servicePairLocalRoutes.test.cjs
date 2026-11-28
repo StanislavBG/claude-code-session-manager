@@ -63,7 +63,7 @@ test("Kiln's exact input is accepted", async () => {
 test('confirm succeeds and redacts pubKey', async () => {
   const out = await admin.invoke('POST', CONFIRM, { body: { pairingId: 'p1', sas: '123456' } });
   expect(out.status).toBe(200);
-  expect(out.json).toEqual({ ok: true, service: { serviceId: 's1', name: 'Kiln' } });
+  expect(out.json).toEqual({ ok: true, service: { serviceId: 's1', name: 'Kiln' }, replaced: [] });
   expect(wr.confirmServiceSasLocal).toHaveBeenCalledWith('p1', '123456');
 });
 
@@ -121,4 +121,10 @@ test('a request without the bearer token is 401 and creates no pairing', async (
   });
   expect(status).toBe(401);
   expect(wr.servicePairStartLocal).not.toHaveBeenCalled();
+});
+
+test('confirm echoes the replaced records of a re-pair', async () => {
+  wr.confirmServiceSasLocal.mockResolvedValueOnce({ ok: true, service: { serviceId: 's2', name: 'Kiln', pubKey: 'K' }, replaced: [{ serviceId: 's1', hadStartWork: true }] });
+  const out = await admin.invoke('POST', CONFIRM, { body: { pairingId: 'p1', sas: '123456' } });
+  expect(out.json).toEqual({ ok: true, service: { serviceId: 's2', name: 'Kiln' }, replaced: [{ serviceId: 's1', hadStartWork: true }] });
 });

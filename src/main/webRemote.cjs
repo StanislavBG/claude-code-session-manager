@@ -1325,6 +1325,11 @@ async function confirmServiceSas(pairingId, sas, { via } = {}) {
     await auditLog(new Date().toISOString(), 'service:confirm-sas', target.deviceId, undefined, 'error:confirm_failed', target);
     return { ok: false, error: e?.message ?? 'confirm_failed' };
   }
+  const { replaced = [], ...pinned } = service;
+  service = pinned;
+  for (const r of replaced) {
+    await auditLog(new Date().toISOString(), 'service:replaced', target.deviceId, undefined, `ok:${via === 'local' ? 'paired-locally:' : ''}old=${auditToken(r.serviceId)}:new=${auditToken(service.serviceId)}:grantReset=${r.hadStartWork ? 'yes' : 'no'}`, target);
+  }
   // The client may have disconnected while the store write ran.
   if (_clients.get(target.key) !== target || target.e2e.state !== 'pending_sas') return { ok: false, error: 'client_gone' };
   target.e2e = confirmSasLogic(target.e2e).next;
@@ -1332,7 +1337,7 @@ async function confirmServiceSas(pairingId, sas, { via } = {}) {
   target.pendingPairingId = null;
   await auditLog(new Date().toISOString(), 'service:confirm-sas', target.deviceId, undefined, `${via === 'local' ? 'ok:paired-locally:' : 'ok:'}service=${auditToken(service.serviceId)}`, target);
   finalizeE2eAuthenticated('paired service authenticated — SAS confirmed by owner', target);
-  return { ok: true, service };
+  return { ok: true, service, replaced };
 }
 
 // ─── Paired services: renderer IPC (pair start / list / revoke) ─────────────

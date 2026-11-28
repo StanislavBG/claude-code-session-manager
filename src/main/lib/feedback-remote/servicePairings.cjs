@@ -162,6 +162,7 @@ function publicService(s) {
     lastSeenAt: s.lastSeenAt,
     pairedVia: s.pairedVia === 'local' ? 'local' : 'window',
     startWork: startWorkOf(s.startWork),
+    startWorkResetAt: typeof s.startWorkResetAt === 'string' ? s.startWorkResetAt : null,
   };
 }
 
@@ -307,8 +308,19 @@ function createServicePairings({ filePath, now } = {}) {
           pairedVia: p.pairedVia === 'local' ? 'local' : 'window',
           opened: [],
         };
+        // Re-pair replaces: same name + same resolved homeCwd = the same service's older keys.
+        // The grant is deliberately not carried over — a new key is a new identity.
+        const home = path.resolve(p.homeCwd);
+        /** @type {{ serviceId: string, hadStartWork: boolean }[]} */
+        const replaced = [];
+        s.services = s.services.filter((x) => {
+          if (x.pubKey === key || x.name !== p.name || typeof x.homeCwd !== 'string' || path.resolve(x.homeCwd) !== home) return true;
+          replaced.push({ serviceId: x.serviceId, hadStartWork: startWorkOf(x.startWork) !== null });
+          return false;
+        });
+        if (replaced.some((r) => r.hadStartWork)) svc.startWorkResetAt = new Date(t).toISOString();
         s.services.push(svc);
-        return publicService(svc);
+        return { ...publicService(svc), replaced };
       });
     },
 

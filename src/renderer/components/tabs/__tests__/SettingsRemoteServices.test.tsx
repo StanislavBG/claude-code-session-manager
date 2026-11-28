@@ -116,6 +116,19 @@ describe('SettingsRemoteServices', () => {
     expect(rows[1].querySelector('[data-testid="remote-service-revoke"]')).not.toBeNull()
   })
 
+  it('shows the re-pair reset note only with startWorkResetAt and no grant', async () => {
+    const note = 'Re-paired — the start-work grant was reset; turn it on again to keep auto-start'
+    list = { ok: true, services: [
+      { ...service, serviceId: 'svc-r', startWorkResetAt: '2026-11-28T00:00:00.000Z', startWork: null },
+      { ...service, serviceId: 'svc-g', startWorkResetAt: '2026-11-28T00:00:00.000Z', startWork: { targets: ['*'] } },
+      { ...service, serviceId: 'svc-n', startWork: null },
+    ], pending: [], relayOrphans: [] }
+    await mount()
+    const notes = qa('remote-service-start-work-reset')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].textContent).toBe(note)
+  })
+
   it('is collapsed by default: one Pair a service… button, no form', async () => {
     await mount()
     expect(q('remote-service-pair')?.textContent).toContain('Pair a service…')

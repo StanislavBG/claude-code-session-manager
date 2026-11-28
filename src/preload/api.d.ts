@@ -2994,6 +2994,8 @@ export interface WebRemoteService {
   pairedVia?: 'window' | 'local';
   /** Owner grant: work this service opens in these projects ('*' = all) starts without a second approval. null = off. */
   startWork?: { targets: string[] } | null;
+  /** ISO time a re-pair replaced records that held a startWork grant (not carried over); null otherwise. */
+  startWorkResetAt?: string | null;
 }
 
 export interface WebRemotePendingService {

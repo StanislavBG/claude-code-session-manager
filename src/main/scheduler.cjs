@@ -8172,13 +8172,6 @@ async function gitChangedPaths({ cwd, branch, forkSha, baseBranch }) {
 }
 
 /**
- * A fix plan's diff touched a sandbox environment file: park the fix row
- * needs_review with an environmentLimit (stops the review ladder auto-fixing
- * the fix) and park the original job it heals with a review notice naming
- * the proposed change. Mutates in place; returns the original row or null.
- * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now]
- */
-/**
  * spawnJob finalize decision for a fix plan whose branch the auto-fix guard
  * refused for widening the job sandbox: park needs_review, no recovery rung,
  * no auto-promote. Non-empty paths only; otherwise the input is unchanged.
@@ -8194,6 +8187,7 @@ function sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus }) {
 /**
  * The original a completed fix plan may auto-promote, or null. A sandbox-widen
  * park is never auto-promoted — only an architect reset releases it.
+ * @param {string} fixSlug @param {any[]} jobs @param {string} source
  */
 function autoPromoteTargetForFix(fixSlug, jobs, source) {
   const orig = healTargetForFix(fixSlug, jobs);
@@ -8242,6 +8236,57 @@ async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranc
   }
 }
 
+/**
+ * In-place fix-plan guard decision: which commits in the run's range to judge.
+ * With a sibling in-place run overlapping, only this run's own attributed
+ * commits (ownShas) are checked; otherwise the whole range. Each checked
+ * commit's changed paths come from pathsForCommits(sha). Null for a non-fix
+ * job or no sandbox environment hit.
+ * @param {{ isFixPlan: boolean, rangeCommits: Array<string|{sha?: string}>|null|undefined, ownShas?: string[]|null, siblingOverlap: boolean, pathsForCommits: (sha: string) => (string[]|Promise<string[]>) }} a
+ * @returns {Promise<{ sandboxWidenPaths: string[], landedShas: string[] }|null>}
+ */
+async function inPlaceSandboxWidenDecision({ isFixPlan, rangeCommits, ownShas, siblingOverlap, pathsForCommits }) {
+  if (!isFixPlan) return null;
+  const range = (rangeCommits || []).map((c) => (typeof c === 'string' ? c : c?.sha)).filter(Boolean);
+  const own = new Set(ownShas || []);
+  const checked = siblingOverlap ? range.filter((sha) => own.has(/** @type {string} */ (sha))) : range;
+  const paths = new Set();
+  const landedShas = [];
+  for (const sha of checked) {
+    const hits = sandboxEnvironmentPaths(await pathsForCommits(/** @type {string} */ (sha)));
+    if (hits.length) { landedShas.push(/** @type {string} */ (sha)); hits.forEach((h) => paths.add(h)); }
+  }
+  if (!landedShas.length) return null;
+  return { sandboxWidenPaths: [...paths], landedShas };
+}
+
+/**
+ * True when another job in the same cwd ran (or is running) during
+ * [startIso, endMs] — the in-place sibling-overlap signal shared by the
+ * fix-plan guard and commit attribution.
+ * @param {any[]} jobs @param {{ slug: string, cwd: string, defaultCwd: string, startIso: string|null, endMs: number }} a
+ */
+function inPlaceSiblingOverlap(jobs, { slug, cwd, defaultCwd, startIso, endMs }) {
+  const myStart = Date.parse(startIso || "") || 0;
+  return (jobs || []).some((j) => {
+    if (j.slug === slug || (j.cwd || defaultCwd) !== cwd) return false;
+    if (j.status === 'running') return true;
+    const jStart = Date.parse(j.startedAt);
+    const jEnd = Date.parse(j.finishedAt);
+    if (!Number.isFinite(jStart) && !Number.isFinite(jEnd)) return false;
+    const s0 = Number.isFinite(jStart) ? jStart : jEnd;
+    const e0 = Number.isFinite(jEnd) ? jEnd : jStart;
+    return s0 <= endMs && e0 >= myStart;
+  });
+}
+
+/**
+ * A fix plan's diff touched a sandbox environment file: park the fix row
+ * needs_review with an environmentLimit (stops the review ladder auto-fixing
+ * the fix) and park the original job it heals with a review notice naming
+ * the proposed change. Mutates in place; returns the original row or null.
+ * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now]
+ */
 function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
   const list = Array.isArray(paths) ? paths : [];
   const message = describeSandboxWiden(list);
@@ -9346,17 +9391,32 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         if (resolveIsFixPlan(job.slug, job.isFixPlan)) {
           try {
             const headNow = await gitTreeGuard.gitHead(guardCwd);
-            const hits = await module.exports.inPlaceSandboxWidenPaths({ cwd: guardCwd, fromSha: guardHeadBefore, toSha: headNow });
-            if (hits.length) {
+            const rangeNow = headNow && guardHeadBefore && headNow !== guardHeadBefore
+              ? (await gitTreeGuard.gitRangeCommits(guardCwd, guardHeadBefore, headNow) || [])
+              : [];
+            const parsedGuardLog = parseLog(path.join(runDir, `${job.slug}.log`));
+            const ownShas = [...new Set([...(parsedGuardLog.transcriptCommitShas || []), ...(parsedGuardLog.transcriptCommitOutputShas || [])])];
+            const guardState = await readQueue().catch(() => ({ jobs: [] }));
+            const overlapNow = inPlaceSiblingOverlap(guardState.jobs, { slug: job.slug, cwd: guardCwd, defaultCwd, startIso: dispatchStartedAt, endMs: Date.now() });
+            const decision = await module.exports.inPlaceSandboxWidenDecision({
+              isFixPlan: true,
+              rangeCommits: rangeNow,
+              ownShas,
+              siblingOverlap: overlapNow,
+              pathsForCommits: async (sha) => {
+                try { return await gitChangedPaths({ cwd: guardCwd, branch: sha, forkSha: `${sha}^` }); } catch (e) {
+                  console.error(`[scheduler] ${job.slug}: in-place sandbox-widen guard could not diff ${sha} (${/** @type {any} */ (e)?.message || e})`);
+                  return [];
+                }
+              },
+            });
+            if (decision) {
+              const hits = decision.sandboxWidenPaths;
+              const shas = decision.landedShas;
               sandboxWidenPaths = hits;
-              let shas = [];
-              try {
-                shas = (await gitTreeGuard.gitRangeCommits(guardCwd, guardHeadBefore, headNow) || []).map((c) => (typeof c === 'string' ? c : c?.sha)).filter(Boolean);
-              } catch { /* fall back to HEAD below */ }
-              if (!shas.length && headNow) shas = [headNow];
               inPlaceWidenShas = shas;
               console.error(`[scheduler] ${job.slug}: in-place fix plan landed sandbox environment change ${hits.join(', ')} at ${shas.join(', ')} — parking`);
-              appendAuditEvent('fix_plan_sandbox_widen_landed_in_place', { slug: job.slug, cwd: guardCwd, shas, paths: hits });
+              appendAuditEvent('fix_plan_sandbox_widen_landed_in_place', { slug: job.slug, cwd: guardCwd, shas, paths: hits, siblingOverlap: overlapNow });
             }
           } catch (e) {
             console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check failed`, e);
@@ -9544,18 +9604,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           ...(parsedRunLog.transcriptCommitOutputShas || []),
         ])];
         const overlapState = await readQueue().catch(() => ({ jobs: [] }));
-        const myStart = Date.parse(dispatchStartedAt) || 0;
-        const myEnd = Date.now();
-        siblingOverlap = (overlapState.jobs || []).some((j) => {
-          if (j.slug === job.slug || (j.cwd || defaultCwd) !== guardCwd) return false;
-          if (j.status === 'running') return true;
-          const jStart = Date.parse(j.startedAt);
-          const jEnd = Date.parse(j.finishedAt);
-          if (!Number.isFinite(jStart) && !Number.isFinite(jEnd)) return false;
-          const s0 = Number.isFinite(jStart) ? jStart : jEnd;
-          const e0 = Number.isFinite(jEnd) ? jEnd : jStart;
-          return s0 <= myEnd && e0 >= myStart;
-        });
+        siblingOverlap = inPlaceSiblingOverlap(overlapState.jobs, { slug: job.slug, cwd: guardCwd, defaultCwd, startIso: dispatchStartedAt, endMs: Date.now() });
       }
       const attribution = gitTreeGuard.resolveRunCommitAttribution({
         ranInWorktree: Boolean(worktree.ok),
@@ -16038,6 +16087,8 @@ module.exports = {
   finalizeJobWorktree,
   applySandboxWidenRefusal,
   inPlaceSandboxWidenPaths,
+  inPlaceSandboxWidenDecision,
+  inPlaceSiblingOverlap,
   fixBranchSandboxWidenPaths,
   sandboxWidenFinalizeDecision,
   autoPromoteTargetForFix,

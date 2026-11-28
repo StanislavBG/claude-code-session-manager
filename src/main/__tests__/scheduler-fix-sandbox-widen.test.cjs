@@ -140,3 +140,36 @@ test('inPlaceSandboxWidenPaths: missing fromSha → [] without diffing', async (
   assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: null, toSha: 'bbb', changedPaths: async () => { called = true; return ['.claude/environments/e.json']; } }), []);
   assert.equal(called, false);
 });
+
+const { inPlaceSandboxWidenDecision } = require('../scheduler.cjs');
+const widenPaths = async (sha) => (sha === 'sib1' || sha === 'own1' ? ['.claude/environments/x.json'] : ['src/a.js']);
+
+test('inPlaceSandboxWidenDecision: sibling-only hit with overlap → null', async () => {
+  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: ['own0'], siblingOverlap: true, pathsForCommits: widenPaths }), null);
+});
+
+test('inPlaceSandboxWidenDecision: same range without overlap → hit', async () => {
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: ['own0'], siblingOverlap: false, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['sib1'] });
+});
+
+test('inPlaceSandboxWidenDecision: own commit hit → landedShas is that sha', async () => {
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [{ sha: 'own1' }, 'sib0'], ownShas: ['own1'], siblingOverlap: true, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['own1'] });
+});
+
+test('inPlaceSandboxWidenDecision: non-fix → null', async () => {
+  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: false, rangeCommits: ['own1'], ownShas: ['own1'], siblingOverlap: false, pathsForCommits: widenPaths }), null);
+});
+
+test('in-place guard calls inPlaceSandboxWidenDecision', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scheduler.cjs'), 'utf8');
+  const i = src.indexOf('Fix-plan landing guard, in-place flavour');
+  assert.ok(i > 0);
+  assert.match(src.slice(i, i + 3000), /module\.exports\.inPlaceSandboxWidenDecision\(/);
+});
+
+test('applySandboxWidenRefusal JSDoc sits on its function', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scheduler.cjs'), 'utf8');
+  assert.match(src, /park the original job it heals[\s\S]{0,300}\*\/\nfunction applySandboxWidenRefusal/);
+});

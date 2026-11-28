@@ -41,6 +41,7 @@ const PART_LABEL: Record<Exclude<AimPart, 'injection'>, string> = {
   persona: 'Persona',
   grounding: 'Grounding',
   reference: 'Reference',
+  'owner-correction': "Owner's correction",
   'job-type': 'Job type',
   goal: 'Goal',
 }

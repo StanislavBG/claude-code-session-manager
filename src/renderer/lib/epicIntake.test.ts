@@ -333,3 +333,41 @@ describe('toAimSections', () => {
     expect(toAimSections([e('bogus'), e('goal'), { ...e('actor'), part: 'nope' } as never])).toHaveLength(1)
   })
 })
+
+describe('composeEpicIntake ownerCorrection', () => {
+  const base = { title: 'T', goal: 'G', tag: 'feature' as const, referencePaths: ['/tmp/a.png'], inputSummary: 'grounded' }
+
+  it('emits one owner-correction section verbatim, after every input and before every mission', () => {
+    const { sections, openingPrompt } = composeEpicIntake({ ...base, ownerCorrection: '  Line one\n\n  Line two  ' })
+    const idx = sections.findIndex((s) => s.part === 'owner-correction')
+    expect(sections.filter((s) => s.part === 'owner-correction')).toHaveLength(1)
+    const s = sections[idx]
+    expect(s).toMatchObject({ kind: 'input', part: 'owner-correction', label: "Owner's correction" })
+    expect(s.text).toContain('Line one\n\n  Line two')
+    sections.forEach((o, i) => {
+      if (o.kind === 'input' && i !== idx) expect(i).toBeLessThan(idx)
+      if (o.kind === 'mission') expect(i).toBeGreaterThan(idx)
+    })
+    expect(openingPrompt.indexOf('Line one\n\n  Line two')).toBeLessThan(openingPrompt.indexOf('Goal: T'))
+    expect(openingPrompt.indexOf('Line one')).toBeGreaterThan(-1)
+  })
+
+  it('omits the section for undefined, empty or whitespace comments', () => {
+    const plain = composeEpicIntake(base)
+    for (const c of [undefined, '', '  \n\t ']) {
+      const r = composeEpicIntake({ ...base, ownerCorrection: c })
+      expect(r.sections.some((s) => s.part === 'owner-correction')).toBe(false)
+      expect(r.openingPrompt).toBe(plain.openingPrompt)
+    }
+  })
+
+  it('toAimSections round-trips a stored owner-correction section', () => {
+    const stored: EpicIntakeSection[] = [
+      { kind: 'mission', part: 'goal', label: 'Goal', text: 'G' },
+      { kind: 'input', part: 'owner-correction', label: "Owner's correction", text: 'fix X' },
+    ]
+    const out = toAimSections(stored)
+    expect(out[0]).toMatchObject({ kind: 'input', part: 'owner-correction', text: 'fix X' })
+    expect(out[1].part).toBe('goal')
+  })
+})

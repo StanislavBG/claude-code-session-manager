@@ -79,6 +79,9 @@ export interface EpicIntakeFields {
    * macro launches (SessionActionsBar).
    */
   contextInjections?: Partial<Record<keyof typeof CONTEXT_INJECTIONS, boolean>>
+  /** The approving human's correction, sent verbatim (trimmed only) as the
+   *  last Input entry. Omitted when absent or whitespace-only. */
+  ownerCorrection?: string
 }
 
 /**
@@ -91,7 +94,7 @@ export interface EpicIntakeFields {
  */
 export type AimSlot = 'actor' | 'input' | 'mission'
 export const AIM_SLOT_ORDER: readonly AimSlot[] = ['actor', 'input', 'mission']
-export const AIM_PARTS = ['persona', 'grounding', 'injection', 'reference', 'job-type', 'goal'] as const
+export const AIM_PARTS = ['persona', 'grounding', 'injection', 'reference', 'owner-correction', 'job-type', 'goal'] as const
 export type AimPart = typeof AIM_PARTS[number]
 
 export interface EpicIntakeSection {
@@ -124,6 +127,7 @@ const PART_SLOT: Record<AimPart, AimSlot> = {
   grounding: 'input',
   injection: 'input',
   reference: 'input',
+  'owner-correction': 'input',
   'job-type': 'mission',
   goal: 'mission',
 }
@@ -231,6 +235,7 @@ export function composeEpicIntake({
   agentPath,
   inputSummary,
   contextInjections,
+  ownerCorrection,
 }: EpicIntakeFields): EpicIntake {
   const trimmedTitle = singleLine(title.trim())
   const trimmedGoal = goal.trim()
@@ -281,6 +286,17 @@ export function composeEpicIntake({
 
   for (const p of referencePaths) {
     input.push({ kind: 'input', part: 'reference', label: 'Reference', text: `Reference: ${singleLine(p)}`, source: p })
+  }
+
+  // Verbatim — never singleLine: the human's line breaks are the message.
+  const correction = ownerCorrection?.trim()
+  if (correction) {
+    input.push({
+      kind: 'input',
+      part: 'owner-correction',
+      label: "Owner's correction",
+      text: `Owner's correction (from the human who approved this session; where it conflicts with the proposal below, it wins):\n${correction}`,
+    })
   }
 
   if (tag) {

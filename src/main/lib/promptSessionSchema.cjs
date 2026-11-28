@@ -73,7 +73,7 @@ const EpicIntakeSectionSchema = z.object({
   // renderer module). Optional because Epics minted before AIM sections carry
   // none. NEVER narrow the kind enum above — dropInvalidSessions in
   // ipcSchemas.cjs drops a whole stored Epic whose record fails this schema.
-  part: z.enum(['persona', 'grounding', 'injection', 'reference', 'job-type', 'goal']).optional(),
+  part: z.enum(['persona', 'grounding', 'injection', 'reference', 'owner-correction', 'job-type', 'goal']).optional(),
 });
 
 // Mirrors PromptSession's `worktree` field (src/renderer/state/

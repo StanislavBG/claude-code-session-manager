@@ -617,6 +617,8 @@ function isFailedUnverifiedShaped(job) {
 
 function isRescanCandidate(job) {
   if (!job || isCancelledRow(job) || isRefireCapped(job)) return false;
+  // A refused sandbox-widen row sets no excluded verdict; no heal rung may complete it.
+  if (isSandboxWidenPark(job)) return false;
   // Default-ELIGIBLE: every needs_review row is a heal candidate unless its
   // verdict is in RESCAN_EXCLUDED_VERDICTS. No runId requirement here — a row
   // without one still gets the evidence rung and the unresolvable annotation.

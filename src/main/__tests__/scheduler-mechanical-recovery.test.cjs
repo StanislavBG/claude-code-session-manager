@@ -123,6 +123,13 @@ test('sandbox-widen park: both recovery selectors return null; without environme
   expect(selectResumeRecoveryTarget({ ...resumeRow, ...limit })).toBeNull();
 });
 
+test('selectResumeRecoveryTarget: uncommitted_changes row gets a target; sandbox-widen twin gets null', () => {
+  const { selectResumeRecoveryTarget } = require('../scheduler/reviewLadder.cjs');
+  const row = eligibleJob({ verifierVerdict: 'uncommitted_changes', sessionId: 's1', uncommittedPaths: ['a.txt'] });
+  expect(selectResumeRecoveryTarget(row)).not.toBeNull();
+  expect(selectResumeRecoveryTarget({ ...row, environmentLimit: { kind: 'sandbox-widen' } })).toBeNull();
+});
+
 test('selectMechanicalRecoveryTarget: kill-switch SM_MECHANICAL_RECOVERY_DISABLE=1 always returns null', () => {
   process.env.SM_MECHANICAL_RECOVERY_DISABLE = '1';
   expect(selectMechanicalRecoveryTarget(eligibleJob())).toBeNull();

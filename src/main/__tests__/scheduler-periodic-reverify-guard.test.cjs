@@ -204,3 +204,15 @@ test('kill-switches still fully disable their respective paths', () => {
     else process.env.SM_MECHANICAL_RECOVERY_DISABLE = prevMechanical;
   }
 });
+
+test('isRescanCandidate: a sandbox-widen park is never a heal candidate; unix-socket keeps its result', () => {
+  const { isSandboxWidenPark } = require('../scheduler/reviewLadder.cjs');
+  const widen = { environmentLimit: { kind: 'sandbox-widen' } };
+  const nr = { slug: 'x', status: 'needs_review', verifierVerdict: 'transcript_errors', runId: 'r1' };
+  assert.equal(isRescanCandidate(nr), true);
+  assert.equal(isRescanCandidate({ ...nr, ...widen }), false);
+  assert.equal(isRescanCandidate({ ...nr, status: 'failed', ...widen }), false);
+  assert.equal(isRescanCandidate({ ...nr, environmentLimit: { kind: 'unix-socket' } }), isRescanCandidate(nr));
+  assert.equal(isSandboxWidenPark(null), false);
+  assert.equal(isSandboxWidenPark({}), false);
+});

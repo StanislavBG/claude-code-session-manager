@@ -455,6 +455,46 @@ describe('paired service clients', () => {
     }
   }
 
+  it('re-pair that keeps its relay client id never deletes that id on the relay', async () => {
+    await setup()
+    const https = require('node:https')
+    const origRequest = https.request
+    const calls = []
+    https.request = (opts, cb) => {
+      const { EventEmitter } = require('node:events')
+      calls.push({ method: opts.method, path: opts.path })
+      const req = new EventEmitter()
+      req.setTimeout = () => req
+      req.write = () => {}
+      req.destroy = (e) => req.emit('error', e)
+      req.end = () => setImmediate(() => {
+        const res = new EventEmitter()
+        res.statusCode = 200
+        cb(res)
+        res.emit('data', JSON.stringify({ ok: true }))
+        res.emit('end')
+      })
+      return req
+    }
+    try {
+      const { kp: oldKp, svc: oldSvc } = await pairedService()
+      await hello('svcOld', oldKp.e2ePublicKey, { role: 'service', clientId: RELAY_ID })
+      const { pairingId } = await store.createPending({ name: 'Kiln', homeCwd: HOME_CWD, scope: ['macro_list'] })
+      const kp = generateE2EKeyPair()
+      await hello('svcNew', kp.e2ePublicKey, { role: 'service', clientId: RELAY_ID })
+      const sas = deriveSas(kp.e2ePrivateKey, deviceKeys.pub, deviceId)
+      const ok = await webRemote.confirmServiceSas(pairingId, sas)
+      expect(ok.ok).toBe(true)
+      expect(ok.replaced).toEqual([{ serviceId: oldSvc.serviceId, hadStartWork: false }])
+      expect(webRemote._internal.getE2eState('svcNew').state).toBe('authenticated')
+      expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+      const rows = (await readAudit()).split('\n').filter((l) => l.includes('relay revoke failed') && l.includes(`old=${oldSvc.serviceId.slice(0, 8)}`))
+      expect(rows).toHaveLength(0)
+    } finally {
+      https.request = origRequest
+    }
+  })
+
   it('pair-start audits ok:paired-locally for the local path and ok for the window path', async () => {
     await setup()
     const https = require('node:https')

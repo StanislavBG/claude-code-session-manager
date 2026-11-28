@@ -1329,7 +1329,7 @@ async function confirmServiceSas(pairingId, sas, { via } = {}) {
   service = pinned;
   for (const r of replaced) {
     await auditLog(new Date().toISOString(), 'service:replaced', target.deviceId, undefined, `ok:${via === 'local' ? 'paired-locally:' : ''}old=${auditToken(r.serviceId)}:new=${auditToken(service.serviceId)}:grantReset=${r.hadStartWork ? 'yes' : 'no'}`, target);
-    const t = await tearDownService(r, { exceptKey: target.key, exceptPubKey: target.peerPubKey });
+    const t = await tearDownService(r, { exceptKey: target.key, exceptPubKey: target.peerPubKey, exceptRelayClientId: target.relayClientId });
     if (t.relayAttempted && !t.relayRevoked) {
       await auditLog(new Date().toISOString(), 'service:replaced', t.device?.deviceId, undefined, `error:relay revoke failed:old=${auditToken(r.serviceId)}`, null);
     }
@@ -1473,7 +1473,7 @@ async function deleteRelayClient(clientId, token) {
  * @param {{ serviceId: string, pubKey?: string, relayClientId?: string | null }} svc
  * @param {{ exceptKey?: string, exceptPubKey?: string }} [opts]
  */
-async function tearDownService(svc, { exceptKey, exceptPubKey } = {}) {
+async function tearDownService(svc, { exceptKey, exceptPubKey, exceptRelayClientId } = {}) {
   for (const c of [..._clients.values()]) {
     if (c.role !== 'service' || c.key === exceptKey) continue;
     if (exceptPubKey && c.peerPubKey === exceptPubKey) continue;
@@ -1481,9 +1481,11 @@ async function tearDownService(svc, { exceptKey, exceptPubKey } = {}) {
   }
   broadcastStatus();
   let relayRevoked = false;
-  const device = svc.relayClientId ? await pairedDevice() : null;
-  const relayAttempted = Boolean(svc.relayClientId && device);
-  if (relayAttempted) relayRevoked = (await deleteRelayClient(svc.relayClientId, device.deviceToken)).ok;
+  // A re-pair may keep its relay client id; never delete the id the new connection is using.
+  const relayId = svc.relayClientId && svc.relayClientId !== exceptRelayClientId ? svc.relayClientId : null;
+  const device = relayId ? await pairedDevice() : null;
+  const relayAttempted = Boolean(relayId && device);
+  if (relayAttempted) relayRevoked = (await deleteRelayClient(relayId, device.deviceToken)).ok;
   return { relayRevoked, relayAttempted, device };
 }
 

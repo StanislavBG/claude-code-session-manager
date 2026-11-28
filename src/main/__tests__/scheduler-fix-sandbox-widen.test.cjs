@@ -89,3 +89,30 @@ test('applySandboxWidenRefusal parks fix row and original with a notice', () => 
   const text = JSON.stringify(orig.reviewNotice);
   for (const p of paths) assert.ok(text.includes(p), `notice names ${p}`);
 });
+
+const { sandboxWidenFinalizeDecision, autoPromoteTargetForFix } = require('../scheduler.cjs');
+
+test('sandboxWidenFinalizeDecision: non-empty paths → park, skip recovery + promote', () => {
+  assert.deepEqual(
+    sandboxWidenFinalizeDecision({ sandboxWidenPaths: ['.claude/environments/x.json'], effectiveStatus: 'completed' }),
+    { effectiveStatus: 'needs_review', skipRecovery: true, skipAutoPromote: true },
+  );
+});
+
+test('sandboxWidenFinalizeDecision: null/empty paths → input unchanged', () => {
+  for (const p of [null, undefined, []]) {
+    assert.deepEqual(
+      sandboxWidenFinalizeDecision({ sandboxWidenPaths: p, effectiveStatus: 'completed' }),
+      { effectiveStatus: 'completed', skipRecovery: false, skipAutoPromote: false },
+    );
+  }
+});
+
+test('reverify auto-promote skips a sandbox-widen original; ordinary original still promotable', () => {
+  const fix = { slug: '1567-fix-foo', status: 'completed', isFixPlan: true, statusHistory: [] };
+  const orig = { slug: '1567-foo', status: 'needs_review', statusHistory: [], environmentLimit: { kind: 'sandbox-widen', evidence: 'x' } };
+  assert.equal(autoPromoteTargetForFix(fix.slug, [orig, fix], 'reverifyNeedsReview:auto-promote'), null);
+  assert.equal(orig.status, 'needs_review');
+  const plain = { slug: '1567-foo', status: 'needs_review', statusHistory: [] };
+  assert.equal(autoPromoteTargetForFix(fix.slug, [plain, fix], 'reverifyNeedsReview:auto-promote'), plain);
+});

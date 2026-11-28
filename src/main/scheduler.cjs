@@ -8178,6 +8178,33 @@ async function gitChangedPaths({ cwd, branch, forkSha, baseBranch }) {
  * the proposed change. Mutates in place; returns the original row or null.
  * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now]
  */
+/**
+ * spawnJob finalize decision for a fix plan whose branch the auto-fix guard
+ * refused for widening the job sandbox: park needs_review, no recovery rung,
+ * no auto-promote. Non-empty paths only; otherwise the input is unchanged.
+ * @param {{ sandboxWidenPaths: string[]|null|undefined, effectiveStatus: string }} a
+ */
+function sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus }) {
+  if (Array.isArray(sandboxWidenPaths) && sandboxWidenPaths.length) {
+    return { effectiveStatus: 'needs_review', skipRecovery: true, skipAutoPromote: true };
+  }
+  return { effectiveStatus, skipRecovery: false, skipAutoPromote: false };
+}
+
+/**
+ * The original a completed fix plan may auto-promote, or null. A sandbox-widen
+ * park is never auto-promoted — only an architect reset releases it.
+ */
+function autoPromoteTargetForFix(fixSlug, jobs, source) {
+  const orig = healTargetForFix(fixSlug, jobs);
+  if (!orig) return null;
+  if (reviewLadder.isSandboxWidenPark(orig)) {
+    console.log(`[scheduler] ${source}: skip ${orig.slug} via ${fixSlug} — sandbox-widen park, needs architect reset`);
+    return null;
+  }
+  return orig;
+}
+
 function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
   const list = Array.isArray(paths) ? paths : [];
   const message = describeSandboxWiden(list);
@@ -9966,7 +9993,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           // reason — surface that on the completed row's statusHistory
           // instead of the generic "run finished with exit 0" every other
           // completed run gets.
-          if (sandboxWidenPaths && sandboxWidenPaths.length) effectiveStatus = 'needs_review';
+          const widenDecision = sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus });
+          effectiveStatus = widenDecision.effectiveStatus;
           const finalizeReason = finalizeReasonFor({ effectiveStatus, verifyResult, sigtermOverrideReason, exitCode: res.exitCode });
           // error/verifierVerdict are stamped BEFORE transitionJob() below —
           // needsReviewLedger's buildNeedsReviewEntryLine reads job.
@@ -10132,7 +10160,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           } else {
             delete s.jobs[i2].environmentLimit;
           }
-          if (sandboxWidenPaths && sandboxWidenPaths.length) {
+          if (widenDecision.skipRecovery) {
             applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths, Date.now());
           }
           if (effectiveStatus === 'completed' || effectiveStatus === 'failed' || effectiveStatus === 'needs_review') {
@@ -10161,7 +10189,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             // depth-cap check, so it must never fall through to either.
             // Snapshot only (no I/O inside mutate()); the actual git retry
             // happens outside mutate(), below.
-            const mTarget = sandboxWidenPaths ? null : reviewLadder.selectMechanicalRecoveryTarget(s.jobs[i2], finalizeHeadSha);
+            const mTarget = widenDecision.skipRecovery ? null : reviewLadder.selectMechanicalRecoveryTarget(s.jobs[i2], finalizeHeadSha);
             if (mTarget) {
               mechanicalRecoveryJob = { ...s.jobs[i2] };
               mechanicalRecoveryTarget = mTarget;
@@ -10174,7 +10202,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             // actual dispatch happens outside mutate(), below. Never sets
             // needsInvestigationNow — the two are mutually exclusive for the
             // same tick, mirroring the `else if` used outside mutate().
-            const target = sandboxWidenPaths ? null : reviewLadder.selectResumeRecoveryTarget(s.jobs[i2]);
+            const target = widenDecision.skipRecovery ? null : reviewLadder.selectResumeRecoveryTarget(s.jobs[i2]);
             if (target) {
               resumeRecoveryJob = { ...s.jobs[i2] };
               resumeRecoveryTarget = target;
@@ -10234,8 +10262,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           // so the cross-group failure gate in pickNextBatch releases. Without
           // this, the queue stalls indefinitely behind a stale failure even
           // though the auto-recovery did its job.
-          if (effectiveStatus === 'completed' && resolveIsFixPlan(job.slug, job.isFixPlan)) {
-            const orig = healTargetForFix(job.slug, s.jobs);
+          if (effectiveStatus === 'completed' && !widenDecision.skipAutoPromote && resolveIsFixPlan(job.slug, job.isFixPlan)) {
+            const orig = autoPromoteTargetForFix(job.slug, s.jobs, 'spawnJob:auto-promote');
             if (orig) {
               const priorStatus = orig.status;
               const outcome = applyFixSuccessToOriginal(orig, job.slug, {
@@ -13708,7 +13736,7 @@ async function reverifyNeedsReview() {
   await mutate((s) => {
     for (const job of s.jobs) {
       if (job.status !== 'completed' || !resolveIsFixPlan(job.slug, job.isFixPlan)) continue;
-      const orig = healTargetForFix(job.slug, s.jobs);
+      const orig = autoPromoteTargetForFix(job.slug, s.jobs, 'reverifyNeedsReview:auto-promote');
       if (!orig) continue;
       const priorStatus = orig.status;
       const outcome = applyFixSuccessToOriginal(orig, job.slug, {
@@ -15932,6 +15960,8 @@ module.exports = {
   reportSchedulerError,
   finalizeJobWorktree,
   applySandboxWidenRefusal,
+  sandboxWidenFinalizeDecision,
+  autoPromoteTargetForFix,
   worktreeIntegrationVerdict,
   guardedTick,
   rescheduleIntervalTick,

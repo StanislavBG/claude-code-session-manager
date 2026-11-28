@@ -88,3 +88,36 @@ test('(d) dev-lead with the same valid object stays no_verdict_sentinel', { time
   assert.equal(v.verdict, 'no_verdict_sentinel');
   assert.equal(v.downgradeTo, 'needs_review');
 });
+
+// Regression: Self 1684/1685 (Epic bilko-wa-business-license-as-apple-s-name-identi-7188db6c,
+// 2026-11-28, app 0.145.0). Review PRDs minted before 0.146.0 still carry
+// `deliverable: artifact` + an artifactPaths entry under the git-ignored
+// plan-records/ folder. The reviewer returned a valid review, made no commit
+// and wrote no file; 0.145.0 judged that silent_no_op. The structured review
+// must win over the stale artifact declaration.
+test('(e) Self 1685 shape: legacy deliverable: artifact under plan-records + valid review is not silent_no_op', { timeout: 10_000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rv-plan-reviewer-1685-'));
+  try {
+    const epic = 'bilko-wa-business-license-as-apple-s-name-identi-7188db6c';
+    const slug = '1685-plan-review-validate-name-document-flow';
+    const record = `session-manager-operations/plan-records/${epic}/1681-validate-name-document-flow.plan-review.md`;
+    writeLog(tmp, slug, VALID);
+    const prdPath = path.join(tmp, `${slug}.md`);
+    fs.writeFileSync(prdPath, [
+      '---', 'title: "Plan review: validate-name-document-flow"', 'cwd: /tmp', 'agentType: plan-reviewer',
+      'disposition: new-head', 'deliverable: artifact', `artifactPaths: [${record}]`, '---', '# Goal', 'review.', '',
+    ].join('\n'));
+    const v = await verifyRun({
+      runDir: tmp,
+      prdPath,
+      queueEntry: { slug, status: 'running', agentType: 'plan-reviewer', cwd: tmp, deliverable: 'artifact', artifactPaths: [record] },
+      allJobs: [],
+      exitCode: 0,
+    });
+    assert.notEqual(v.verdict, 'silent_no_op');
+    assert.equal(v.verdict, 'pass_no_commit_plan_review');
+    assert.equal(v.downgradeTo ?? null, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

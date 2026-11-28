@@ -75,6 +75,9 @@ own repair state, and it works through the fix itself:</p>
   <li><strong>Out of tries,</strong> it is skipped, and its Session gets one short message.</li>
 </ol>
 
+<p>One fix is never made on its own: if an automatic fix tries to loosen a project's job sandbox,
+the fenced-in space work runs in, Session Manager holds it for you instead of landing it.</p>
+
 <p>Want to look anyway? In the Scheduler, the Review button under the work order opens the
 Session that wrote it. Questions that really need you come from the architect, in that Session's
 chat. Those questions show up in the Needs you list on Home.</p>

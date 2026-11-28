@@ -209,6 +209,7 @@ different algorithm.
 
 A needs_review park is the scheduler's self-heal state; the UI never presents it to the human as a question ([`needsHuman.ts`](../../src/renderer/lib/needsHuman.ts)).
 Auto-fix never runs on a row stamped `environmentLimit` (the job sandbox refused a `.claude/` write, an `AF_UNIX` socket, or a `/tmp` write — `lib/scheduler/sandboxEnvironmentLimit.cjs`): the investigation would hit the same wall, so `selectAutoFixTargets` skips it and the failed path emits `fail-environment`.
+Kinds: `claude-dir-write`, `unix-socket`, `readonly-tmp`, `outside-write-roots` (EROFS on an absolute path under no write root, e.g. a live data store), and `sandbox-widen`: a fix plan whose branch creates or edits `.claude/environments/*` (or `~/.claude/session-manager/environments/*`) is not landed (`lib/scheduler/sandboxWidenGuard.cjs`, audit event `fix_plan_sandbox_widen_refused`); the fix and its original both park `needs_review` stamped `sandbox-widen`, the original with a review notice. The architect then runs the step inline, or edits the environment by hand and resets the job.
 
 | # | Rung | Entry condition | Exit |
 | --- | --- | --- | --- |
@@ -626,6 +627,8 @@ allowlist network also get `NODE_USE_ENV_PROXY=1`: Node's `https` ignores `HTTPS
 and the proxy is the only route out.
 
 A `tool-rules` job has no write or network restriction beyond the secret deny rules.
+
+An `os-sandbox` job cannot write `.claude/environments/` (project root and worktree) or `~/.claude/session-manager/environments/` (`jobSandboxPolicy.cjs`). A write outside the write roots fails `EROFS` and is classified `outside-write-roots`; a fix plan that changes an environment file is refused as `sandbox-widen` (audit `fix_plan_sandbox_widen_refused`) — see §4. Either way the architect runs the step inline, or edits the environment by hand and resets the job.
 
 ### Personas today and next stage
 

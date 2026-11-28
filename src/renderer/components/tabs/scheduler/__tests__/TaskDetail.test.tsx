@@ -120,4 +120,13 @@ describe('TaskDetail', () => {
     await render('g1')
     expect(q('[data-testid="task-detail-provider"]')!.textContent).toBe('google')
   })
+
+  it('renders Provider through Fact with its explicit testId', async () => {
+    await render()
+    expect(q('[data-testid="task-detail-fact-model"]')!.textContent).toBe('sonnet')
+    const provider = q('[data-testid="task-detail-provider"]')!
+    expect(provider.tagName).toBe('DD')
+    expect(provider.previousElementSibling!.textContent).toBe('Provider')
+    expect(q('[data-testid="task-detail-fact-provider"]')).toBeNull()
+  })
 })

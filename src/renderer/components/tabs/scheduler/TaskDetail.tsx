@@ -30,11 +30,11 @@ function quotaState(t: TaskDetailRecord): string {
   return t.quota.resetsAt ? `rate limited · resets ${formatTaskStart(t.quota.resetsAt)}` : 'rate limited'
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, testId, children }: { label: string; testId?: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-fg-faint">{label}</dt>
-      <dd className="font-mono text-fg break-all" data-testid={`task-detail-fact-${label.replace(/\s+/g, '-').toLowerCase()}`}>{children}</dd>
+      <dd className="font-mono text-fg break-all" data-testid={testId ?? `task-detail-fact-${label.replace(/\s+/g, '-').toLowerCase()}`}>{children}</dd>
     </>
   )
 }
@@ -152,8 +152,7 @@ export function TaskDetail({ cwd, taskId, onClose }: TaskDetailProps) {
             <Fact label="Status">{task.status}</Fact>
             <Fact label="Exit code">{typeof task.exitCode === 'number' ? task.exitCode : '—'}</Fact>
             <Fact label="Agent">{task.agent ?? '—'}</Fact>
-            <dt className="text-fg-faint">Provider</dt>
-            <dd className="font-mono text-fg break-all" data-testid="task-detail-provider">{task.provider ?? 'anthropic'}</dd>
+            <Fact label="Provider" testId="task-detail-provider">{task.provider ?? 'anthropic'}</Fact>
             <Fact label="Model">{task.model ?? '—'}</Fact>
             <Fact label="Effort">{task.effort ?? '—'}</Fact>
             <Fact label="Mission">{task.missionId ?? '—'}</Fact>

@@ -75,6 +75,25 @@ const PLAN_REVIEW_SCHEMA = {
   },
 };
 
+/**
+ * planReviewSchemaFor — PLAN_REVIEW_SCHEMA narrowed to one plan: `prds[].prd`
+ * may only name a member slug and `prds` must hold exactly one entry per
+ * member, so the CLI's StructuredOutput validation rejects a mistyped or
+ * invented slug before parsePlanReview's `expected` check would throw the
+ * whole review away. An empty/missing list returns the base schema. Returns a
+ * deep copy; never mutates PLAN_REVIEW_SCHEMA.
+ * @param {string[]|null|undefined} members
+ */
+function planReviewSchemaFor(members) {
+  if (!Array.isArray(members) || members.length === 0) return PLAN_REVIEW_SCHEMA;
+  const schema = JSON.parse(JSON.stringify(PLAN_REVIEW_SCHEMA));
+  const prds = schema.properties.prds;
+  prds.items.properties.prd = { type: 'string', enum: [...members] };
+  prds.minItems = members.length;
+  prds.maxItems = members.length;
+  return schema;
+}
+
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
 function isPlainObject(v) {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -179,4 +198,4 @@ function isAllOk(review) {
   return review.planFindings.length === 0 && review.prds.every((p) => p && p.decision === 'ok');
 }
 
-module.exports = { PLAN_REVIEW_SCHEMA, PLAN_REVIEW_CHECKS, parsePlanReview, isAllOk };
+module.exports = { PLAN_REVIEW_SCHEMA, PLAN_REVIEW_CHECKS, parsePlanReview, isAllOk, planReviewSchemaFor };

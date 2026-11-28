@@ -30,4 +30,33 @@ describe('plan-reviewer spawn args', () => {
     const plain = sched.buildFinishProtocol({ reviewInRun: false });
     expect(plain).not.toContain(FINISH_PLAN_REVIEWER_COMMIT_LINE.trim());
   });
+
+  it('planReviewSchemaForJob pins the prd enum to the plan member slugs', () => {
+    const rows = [
+      { slug: '100-a', cwd: '/p', status: 'pending', dependsOn: [] },
+      { slug: '101-b', cwd: '/p', status: 'pending', dependsOn: ['100-a'] },
+      { slug: '102-validate-x', cwd: '/p', agentType: 'validator', planReview: 'required', dependsOn: ['101-b'] },
+      { slug: '103-plan-review-validate-x', cwd: '/p', agentType: 'plan-reviewer', status: 'running' },
+    ];
+    const job = rows[3];
+    const resolved = sched.resolvePlanReviewTarget(job, rows);
+    expect(resolved.validator.slug).toBe('102-validate-x');
+    expect(resolved.round).toBe(1);
+    expect(resolved.members.map((r) => r.slug).sort()).toEqual(['100-a', '101-b']);
+    const schema = sched.planReviewSchemaForJob(job, rows);
+    expect([...schema.properties.prds.items.properties.prd.enum].sort()).toEqual(['100-a', '101-b']);
+    expect(schema.properties.prds.minItems).toBe(2);
+    expect(schema.properties.prds.maxItems).toBe(2);
+    const args = sched.buildClaudeSpawnArgs({
+      model: 'opus', effort: null, sessionId: 's1', resume: false, systemPrompt: 'x',
+      toolScope: null, jsonSchema: schema,
+    });
+    expect(JSON.parse(args[args.indexOf('--json-schema') + 1]).properties.prds.items.properties.prd.enum.sort()).toEqual(['100-a', '101-b']);
+  });
+
+  it('planReviewSchemaForJob falls back to PLAN_REVIEW_SCHEMA with no validator row', () => {
+    const job = { slug: '9-plan-review-validate-gone-r2', cwd: '/p', agentType: 'plan-reviewer' };
+    expect(sched.resolvePlanReviewTarget(job, [job])).toBe(null);
+    expect(sched.planReviewSchemaForJob(job, [job])).toBe(PLAN_REVIEW_SCHEMA);
+  });
 });

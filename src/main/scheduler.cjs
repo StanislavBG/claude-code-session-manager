@@ -191,7 +191,7 @@ const agentSnapshot = require('./lib/claude/agentSnapshot.cjs');
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
 const { resolveHeadlessMcpServers } = require('./lib/claude/headlessMcpServers.cjs');
 const { buildPersonaToolScope, personaToolScopeArgs, personaToolScopeEnv, resolvedMcpServerNames, resolveSkillDeny } = require('./lib/claude/personaToolScope.cjs');
-const { PLAN_REVIEW_SCHEMA, parsePlanReview, isAllOk: isAllOkPlanReview } = require('./lib/scheduler/planReviewSchema.cjs');
+const { PLAN_REVIEW_SCHEMA, parsePlanReview, isAllOk: isAllOkPlanReview, planReviewSchemaFor } = require('./lib/scheduler/planReviewSchema.cjs');
 const { readSettingsModel } = require('./lib/claude/modelCatalog.cjs');
 const { VALIDATOR_VERDICT_SCHEMA, parseValidatorVerdict, verdictRowsFromStructured, expectedFromCriteria, formatCriteriaChecksSection } = require('./lib/scheduler/validatorVerdictSchema.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
@@ -4959,6 +4959,42 @@ function buildPlanReviewDigest({ validateSlug, round, outcome, review, error }) 
 }
 
 /**
+ * resolvePlanReviewTarget — the one lookup from a plan-reviewer job to its plan:
+ * the `planReview: 'required'` validator row named by the job's slug
+ * (`plan-review-<validate>[-r<n>]`), the review round, and the plan's member
+ * rows. Shared by the reviewer spawn (its --json-schema) and harvestPlanReview
+ * (its `expected` slugs) so the two sides cannot drift. null when the slug is
+ * not a plan-review slug or no validator row resolves. Never throws.
+ * @param {{ slug?: string, cwd?: string }} job
+ * @param {any[]} rows
+ */
+function resolvePlanReviewTarget(job, rows) {
+  if (!job || typeof job.slug !== 'string' || !Array.isArray(rows)) return null;
+  const m = /^plan-review-(.+?)(?:-r(\d+))?$/.exec(bareSlug(job.slug));
+  if (!m) return null;
+  const validator = rows.find((r) => r && r.agentType === 'validator' && r.planReview === 'required'
+    && bareSlug(r.slug) === m[1] && (!r.cwd || r.cwd === job.cwd));
+  if (!validator) return null;
+  return { validator, round: m[2] ? Number(m[2]) : 1, members: planReviewHold.planMembers(validator, rows) };
+}
+
+/**
+ * planReviewSchemaForJob — the --json-schema a plan-reviewer spawn passes:
+ * PLAN_REVIEW_SCHEMA narrowed to the plan's member slugs, or the base schema
+ * (one console.error line) when no validator row resolves.
+ * @param {{ slug?: string, cwd?: string }} job
+ * @param {any[]} rows
+ */
+function planReviewSchemaForJob(job, rows) {
+  const target = resolvePlanReviewTarget(job, rows);
+  if (!target) {
+    console.error('[scheduler] plan-reviewer spawn: no validate row for', job && job.slug, '— using base PLAN_REVIEW_SCHEMA');
+    return PLAN_REVIEW_SCHEMA;
+  }
+  return planReviewSchemaFor(target.members.map((r) => r.slug));
+}
+
+/**
  * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
  * save the round, auto-release an all-ok plan (an unusable review releases as
  * 'review-failed'), and send the planner's Epic ONE digest per (validateSlug,
@@ -4972,16 +5008,14 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
   const store = deps.store || planReviewStore;
   try {
     if (!epicId || !job.cwd || !isSafeEpicId(epicId)) return;
-    const m = /^plan-review-(.+?)(?:-r(\d+))?$/.exec(bareSlug(job.slug));
-    if (!m) return;
-    const round = m[2] ? Number(m[2]) : 1;
+    if (!/^plan-review-/.test(bareSlug(job.slug))) return;
     const rows = (deps.rows || (await readQueue()).jobs || []);
-    const validator = rows.find((r) => r && r.agentType === 'validator' && r.planReview === 'required'
-      && bareSlug(r.slug) === m[1] && (!r.cwd || r.cwd === job.cwd));
-    if (!validator) {
+    const target = resolvePlanReviewTarget(job, rows);
+    if (!target) {
       console.error('[scheduler] harvestPlanReview: no validate row for', job.slug);
       return;
     }
+    const { validator, round } = target;
     const validateSlug = validator.slug;
     const prior = store.readPlanReview(job.cwd, epicId, validateSlug);
     // digestSent entries: { round, kind: 'review-failed' | 'reviewed' | 'late' };
@@ -4993,7 +5027,7 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     if (sentEntry && sentEntry.kind !== 'review-failed') return;
     const late = !!sentEntry;
 
-    const members = planReviewHold.planMembers(validator, rows).map((r) => r.slug);
+    const members = target.members.map((r) => r.slug);
     let structured = null;
     try { structured = (deps.readStructured || extractStructuredOutputFromLog)(logPath); } catch { structured = null; }
     // Only a completed reviewer's output is parsed. A failed or needs_review
@@ -6703,6 +6737,13 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     spawnModel = planReviewHold.reviewerModelFor(personaResolution.model, plannerModel);
     job.model = spawnModel;
   }
+  /** @type {object|null} */
+  let planReviewJsonSchema = null;
+  if (isPlanReviewer) {
+    let queueRows = [];
+    try { queueRows = (await readQueue()).jobs || []; } catch (e) { console.error('[scheduler] plan-reviewer spawn: readQueue failed', job.slug, e); }
+    planReviewJsonSchema = planReviewSchemaForJob({ ...job, cwd }, queueRows);
+  }
   const personaToolScope = buildPersonaToolScope(personaResolution.tools, { loadout: personaResolution.loadout, disallowed: HEADLESS_DISALLOWED_TOOLS, structuredOutput: isValidator || isPlanReviewer });
   // Epic context packs (PRD 3154): the job's Epic's selected packs load as
   // --plugin-dir per pack, and their laws are appended AFTER the (already
@@ -7080,7 +7121,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       toolScope: personaToolScope,
       mcpServerNames: personaResolution.mcpServers || [],
       pluginDirArgs: packArgs.pluginDirArgs,
-      jsonSchema: isValidator ? VALIDATOR_VERDICT_SCHEMA : (isPlanReviewer ? PLAN_REVIEW_SCHEMA : null),
+      jsonSchema: isValidator ? VALIDATOR_VERDICT_SCHEMA : (isPlanReviewer ? planReviewJsonSchema : null),
       riskGuardSettingsPath,
       skillDeny: skillDeny.args,
       knownServers: mcpResolution.known,
@@ -16224,6 +16265,8 @@ module.exports = {
   INVESTIGATION_MAX_MS,
   buildResumeRecoveryPreamble,
   buildClaudeSpawnArgs,
+  resolvePlanReviewTarget,
+  planReviewSchemaForJob,
   jobRiskToolsClearance,
   HEADLESS_DISALLOWED_TOOLS,
   spawnResumeRecovery,

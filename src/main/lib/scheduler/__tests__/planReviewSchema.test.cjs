@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { PLAN_REVIEW_SCHEMA, PLAN_REVIEW_CHECKS, parsePlanReview, isAllOk } = require('../planReviewSchema.cjs');
+const { PLAN_REVIEW_SCHEMA, PLAN_REVIEW_CHECKS, parsePlanReview, isAllOk, planReviewSchemaFor } = require('../planReviewSchema.cjs');
 
 const finding = (over = {}) => ({ severity: 'Important', check: 'edge-case', text: 'x', ...over });
 const okPrd = (prd) => ({ prd, decision: 'ok', findings: [] });
@@ -77,5 +77,25 @@ describe('planReviewSchema', () => {
     assert.equal(isAllOk(review()), true);
     assert.equal(isAllOk(review({ planFindings: [finding()] })), false);
     assert.equal(isAllOk(review({ prds: [okPrd('a'), { prd: 'b', decision: 'block', findings: [finding()] }] })), false);
+  });
+
+  it('planReviewSchemaFor pins prd slugs to the members and one entry per member', () => {
+    const before = JSON.stringify(PLAN_REVIEW_SCHEMA);
+    const members = ['a', 'b'];
+    const s = planReviewSchemaFor(members);
+    assert.deepEqual(s.properties.prds.items.properties.prd, { type: 'string', enum: ['a', 'b'] });
+    assert.equal(s.properties.prds.minItems, 2);
+    assert.equal(s.properties.prds.maxItems, 2);
+    members.push('c');
+    assert.deepEqual(s.properties.prds.items.properties.prd.enum, ['a', 'b']);
+    assert.equal(JSON.stringify(PLAN_REVIEW_SCHEMA), before);
+    assert.notEqual(s, PLAN_REVIEW_SCHEMA);
+    assert.deepEqual(s.properties.planFindings, PLAN_REVIEW_SCHEMA.properties.planFindings);
+  });
+
+  it('planReviewSchemaFor returns the base schema for an empty or missing list', () => {
+    assert.equal(planReviewSchemaFor([]), PLAN_REVIEW_SCHEMA);
+    assert.equal(planReviewSchemaFor(undefined), PLAN_REVIEW_SCHEMA);
+    assert.equal(planReviewSchemaFor(null), PLAN_REVIEW_SCHEMA);
   });
 });

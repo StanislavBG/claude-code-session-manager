@@ -16,6 +16,27 @@ export interface InboundOpening {
 
 /** Never throws; null when there is nothing stored to compose from or any lookup fails. */
 export async function composeInboundOpening(epic: PromptSession): Promise<InboundOpening | null> {
+  return composeFromStored(epic)
+}
+
+/**
+ * Opening prompt for Approve with comment. Never throws, never null: falls back
+ * to the stored opening prompt / goal text when no stored sections compose, so
+ * the owner's comment always reaches the first prompt verbatim.
+ */
+export async function composeApprovalOpening(epic: PromptSession, comment: string): Promise<InboundOpening> {
+  const stored = await composeFromStored(epic, comment)
+  if (stored) return stored
+  const intake = composeEpicIntake({
+    title: '',
+    goal: epic.openingPrompt || epic.goalText,
+    tag: epic.tag,
+    ownerCorrection: comment,
+  })
+  return { openingPrompt: intake.openingPrompt, sections: intake.sections }
+}
+
+async function composeFromStored(epic: PromptSession, ownerCorrection?: string): Promise<InboundOpening | null> {
   try {
     const stored = epic.sections
     if (!stored || stored.length === 0) return null
@@ -56,6 +77,7 @@ export async function composeInboundOpening(epic: PromptSession): Promise<Inboun
       agentPath,
       inputSummary,
       contextInjections: epic.tag ? defaultContextInjectionsForTag(epic.tag) : undefined,
+      ownerCorrection,
     })
     return { openingPrompt: intake.openingPrompt, sections: intake.sections }
   } catch {

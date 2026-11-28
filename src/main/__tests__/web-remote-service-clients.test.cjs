@@ -401,6 +401,60 @@ describe('paired service clients', () => {
     expect(store.listPending()).toEqual([])
   })
 
+  for (const via of ['window', 'local']) {
+    for (const relayFails of [false, true]) {
+      it(`re-pair (${via}${relayFails ? ', relay delete fails' : ''}) tears down the replaced record and audits service:replaced`, async () => {
+        await setup()
+        const https = require('node:https')
+        const origRequest = https.request
+        const calls = []
+        https.request = (opts, cb) => {
+          const { EventEmitter } = require('node:events')
+          calls.push({ method: opts.method, path: opts.path })
+          const req = new EventEmitter()
+          req.setTimeout = () => req
+          req.write = () => {}
+          req.destroy = (e) => req.emit('error', e)
+          req.end = () => setImmediate(() => {
+            const res = new EventEmitter()
+            res.statusCode = relayFails ? 500 : 200
+            cb(res)
+            res.emit('data', JSON.stringify(relayFails ? { error: 'boom' } : { ok: true }))
+            res.emit('end')
+          })
+          return req
+        }
+        try {
+          const { kp: oldKp, svc: oldSvc } = await pairedService()
+          await hello('svcOld', oldKp.e2ePublicKey, { role: 'service', clientId: RELAY_ID })
+          expect(webRemote._internal.getE2eState('svcOld').state).toBe('authenticated')
+          const NEW_RELAY = '2c5f39cb-3fa2-4e4c-b4f6-f02ac6b8744c'
+          const { pairingId } = await store.createPending({ name: 'Kiln', homeCwd: HOME_CWD, scope: ['macro_list'], pairedVia: via })
+          const kp = generateE2EKeyPair()
+          await hello('svcNew', kp.e2ePublicKey, { role: 'service', clientId: NEW_RELAY })
+          const sas = deriveSas(kp.e2ePrivateKey, deviceKeys.pub, deviceId)
+          const ok = via === 'local' ? await webRemote.confirmServiceSasLocal(pairingId, sas) : await webRemote.confirmServiceSas(pairingId, sas)
+          expect(ok.ok).toBe(true)
+          expect(ok.replaced).toEqual([{ serviceId: oldSvc.serviceId, hadStartWork: false }])
+          expect(JSON.stringify(ok)).not.toContain(oldKp.e2ePublicKey)
+          expect(webRemote._internal.getE2eState('svcNew').state).toBe('authenticated')
+          expect(webRemote._internal.getE2eState('svcOld').state).toBe('idle')
+          expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([expect.stringContaining(`/clients/${RELAY_ID}`)])
+          const rows = (await readAudit()).split('\n').filter((l) => l.includes('service:replaced') && l.includes(`old=${oldSvc.serviceId.slice(0, 8)}`))
+          const okRows = rows.filter((l) => /result=ok:/.test(l))
+          expect(okRows).toHaveLength(1)
+          expect(okRows[0]).toContain(`new=${ok.service.serviceId.slice(0, 8)}`)
+          expect(okRows[0]).toContain('grantReset=no')
+          if (via === 'local') expect(okRows[0]).toContain('paired-locally')
+          const failRows = rows.filter((l) => l.includes('relay revoke failed'))
+          expect(failRows).toHaveLength(relayFails ? 1 : 0)
+        } finally {
+          https.request = origRequest
+        }
+      })
+    }
+  }
+
   it('pair-start audits ok:paired-locally for the local path and ok for the window path', async () => {
     await setup()
     const https = require('node:https')

@@ -1329,6 +1329,10 @@ async function confirmServiceSas(pairingId, sas, { via } = {}) {
   service = pinned;
   for (const r of replaced) {
     await auditLog(new Date().toISOString(), 'service:replaced', target.deviceId, undefined, `ok:${via === 'local' ? 'paired-locally:' : ''}old=${auditToken(r.serviceId)}:new=${auditToken(service.serviceId)}:grantReset=${r.hadStartWork ? 'yes' : 'no'}`, target);
+    const t = await tearDownService(r, { exceptKey: target.key, exceptPubKey: target.peerPubKey });
+    if (t.relayAttempted && !t.relayRevoked) {
+      await auditLog(new Date().toISOString(), 'service:replaced', t.device?.deviceId, undefined, `error:relay revoke failed:old=${auditToken(r.serviceId)}`, null);
+    }
   }
   // The client may have disconnected while the store write ran.
   if (_clients.get(target.key) !== target || target.e2e.state !== 'pending_sas') return { ok: false, error: 'client_gone' };
@@ -1337,7 +1341,7 @@ async function confirmServiceSas(pairingId, sas, { via } = {}) {
   target.pendingPairingId = null;
   await auditLog(new Date().toISOString(), 'service:confirm-sas', target.deviceId, undefined, `${via === 'local' ? 'ok:paired-locally:' : 'ok:'}service=${auditToken(service.serviceId)}`, target);
   finalizeE2eAuthenticated('paired service authenticated — SAS confirmed by owner', target);
-  return { ok: true, service, replaced };
+  return { ok: true, service, replaced: replaced.map((r) => ({ serviceId: r.serviceId, hadStartWork: r.hadStartWork })) };
 }
 
 // ─── Paired services: renderer IPC (pair start / list / revoke) ─────────────
@@ -1463,22 +1467,32 @@ async function deleteRelayClient(clientId, token) {
   return { ok: false, error: relayErrorOf(r) };
 }
 
+/**
+ * Tear down a service record already gone from the store: close its live clients (except the
+ * excluded one), then delete its relay client id when a paired device exists.
+ * @param {{ serviceId: string, pubKey?: string, relayClientId?: string | null }} svc
+ * @param {{ exceptKey?: string, exceptPubKey?: string }} [opts]
+ */
+async function tearDownService(svc, { exceptKey, exceptPubKey } = {}) {
+  for (const c of [..._clients.values()]) {
+    if (c.role !== 'service' || c.key === exceptKey) continue;
+    if (exceptPubKey && c.peerPubKey === exceptPubKey) continue;
+    if (c.service?.serviceId === svc.serviceId || (c.peerPubKey && c.peerPubKey === svc.pubKey)) teardownClient(c.key);
+  }
+  broadcastStatus();
+  let relayRevoked = false;
+  const device = svc.relayClientId ? await pairedDevice() : null;
+  const relayAttempted = Boolean(svc.relayClientId && device);
+  if (relayAttempted) relayRevoked = (await deleteRelayClient(svc.relayClientId, device.deviceToken)).ok;
+  return { relayRevoked, relayAttempted, device };
+}
+
 async function serviceRevoke(serviceId) {
   const store = getServiceStore();
   const svc = store.list().find((s) => s.serviceId === serviceId);
   if (!svc) return { ok: false, error: 'no_such_service' };
   await store.revoke(serviceId);
-  for (const c of _clients.values()) {
-    if (c.role === 'service' && (c.service?.serviceId === serviceId || (c.peerPubKey && c.peerPubKey === svc.pubKey))) {
-      teardownClient(c.key);
-    }
-  }
-  broadcastStatus();
-  let relayRevoked = false;
-  const device = svc.relayClientId ? await pairedDevice() : null;
-  if (svc.relayClientId && device) {
-    relayRevoked = (await deleteRelayClient(svc.relayClientId, device.deviceToken)).ok;
-  }
+  const { relayRevoked, device } = await tearDownService(svc);
   await auditLog(new Date().toISOString(), 'service:revoke', device?.deviceId, undefined, `ok:service=${auditToken(serviceId)}`, null);
   return { ok: true, relayRevoked };
 }

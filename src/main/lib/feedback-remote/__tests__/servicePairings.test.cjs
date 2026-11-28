@@ -320,6 +320,13 @@ test('a record saved before startWork existed reads as off', async () => {
 });
 
 describe('re-pair replaces same name + homeCwd', () => {
+  test('replaced entry carries the old pubKey and relayClientId', async () => {
+    const p1 = await store.createPending(GOOD);
+    const a = await store.confirmPending(p1.pairingId, 'KeyA0000000000000000', { relayClientId: RELAY_ID });
+    const p2 = await store.createPending(GOOD);
+    const b = await store.confirmPending(p2.pairingId, 'KeyB0000000000000000', { relayClientId: null });
+    expect(b.replaced).toEqual([{ serviceId: a.serviceId, hadStartWork: false, pubKey: 'KeyA0000000000000000', relayClientId: RELAY_ID }]);
+  });
   async function pair(input, key) {
     const p = await store.createPending(input);
     return store.confirmPending(p.pairingId, key);
@@ -327,7 +334,7 @@ describe('re-pair replaces same name + homeCwd', () => {
   test('one replaced record, no grant: no reset stamp', async () => {
     const a = await pair(GOOD, 'KeyA0000000000000000');
     const b = await pair(GOOD, 'KeyB0000000000000000');
-    expect(b.replaced).toEqual([{ serviceId: a.serviceId, hadStartWork: false }]);
+    expect(b.replaced).toEqual([{ serviceId: a.serviceId, hadStartWork: false, pubKey: 'KeyA0000000000000000', relayClientId: null }]);
     expect(b.startWorkResetAt).toBeNull();
     expect(store.list().map((s) => s.serviceId)).toEqual([b.serviceId]);
     expect(readFile().services).toHaveLength(1);
@@ -339,7 +346,7 @@ describe('re-pair replaces same name + homeCwd', () => {
     await store.setStartWork(b.serviceId, ['*']);
     const c0 = await store.createPending(GOOD);
     const c = await store.confirmPending(c0.pairingId, 'KeyC0000000000000000');
-    expect(c.replaced).toEqual([{ serviceId: b.serviceId, hadStartWork: true }]);
+    expect(c.replaced).toEqual([{ serviceId: b.serviceId, hadStartWork: true, pubKey: 'KeyB0000000000000000', relayClientId: null }]);
     expect(c.startWork).toBeNull();
     expect(c.startWorkResetAt).toBe(new Date(clock).toISOString());
     expect(store.list()).toHaveLength(1);

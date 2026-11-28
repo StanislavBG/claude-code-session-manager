@@ -8222,6 +8222,26 @@ async function inPlaceSandboxWidenPaths({ cwd, fromSha, toSha, changedPaths }) {
   }
 }
 
+/**
+ * Fix-plan landing guard: sandbox environment paths a fix-plan job's branch
+ * changed since forkSha. [] for a non-fix job, no hit, or a git error (logged
+ * + audit `sandbox_widen_check_unavailable`). Shared by finalizeJobWorktree
+ * and the reap PASS-landing path so the two can never drift.
+ * @param {{ job: { slug: string, isFixPlan?: boolean }, cwd: string, branch: string, forkSha?: string|null, baseBranch?: string|null, changedPaths?: Function }} a
+ * @returns {Promise<string[]>}
+ */
+async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranch, changedPaths }) {
+  if (!job || !resolveIsFixPlan(job.slug, job.isFixPlan)) return [];
+  const list = changedPaths || gitChangedPaths;
+  try {
+    return sandboxEnvironmentPaths(await list({ cwd, branch, forkSha: forkSha || null, baseBranch: baseBranch || null }));
+  } catch (e) {
+    console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${/** @type {any} */ (e)?.message || e}) — integrating normally`);
+    appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd, branch, error: String(/** @type {any} */ (e)?.message || e) });
+    return [];
+  }
+}
+
 function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
   const list = Array.isArray(paths) ? paths : [];
   const message = describeSandboxWiden(list);
@@ -8320,14 +8340,8 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
     }
     // Fix-plan landing guard: an auto-fix may never create or widen a job
     // sandbox environment. Its commits stay pinned on the job branch.
-    if (resolveIsFixPlan(job.slug, job.isFixPlan)) {
-      let changed = null;
-      try {
-        changed = await changedPaths({ cwd: guardCwd, branch: worktree.branch, forkSha: worktree.forkSha || null, baseBranch: worktree.baseBranch || null });
-      } catch (e) {
-        console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${e?.message || e}) — integrating normally`);
-      }
-      const hits = sandboxEnvironmentPaths(changed);
+    {
+      const hits = await fixBranchSandboxWidenPaths({ job, cwd: guardCwd, branch: worktree.branch, forkSha: worktree.forkSha || null, baseBranch: worktree.baseBranch || null, changedPaths });
       if (hits.length) {
         sandboxWidenPaths = hits;
         worktreeIntegrationFailure = 'sandbox-widen-refused';
@@ -12231,7 +12245,18 @@ async function reapDeadRunningJobs() {
         // fork-bounded, exactly as finalizeJobWorktree would have (Bilko PRD
         // 1716 committed, passed, and was parked only because its scheduler
         // restarted). Git work stays here, outside mutate(). Dirt was already
-        // salvaged/snapshotted above.
+        // salvaged/snapshotted above. A fix plan's sandbox-widen change is
+        // never landed here either (same guard as finalizeJobWorktree).
+        const widenHits = await fixBranchSandboxWidenPaths({ job: { slug: d.slug, isFixPlan: row.isFixPlan }, cwd: rowCwd, branch, forkSha, baseBranch: row.worktreeBaseBranch || null });
+        if (widenHits.length) {
+          effectiveSuccess = false;
+          landedCommit = null;
+          notLandedInfo = { verdict: 'sandbox_widen_refused', reason: describeSandboxWiden(widenHits) };
+          console.error(`[scheduler] reapDeadRunningJobs: fix plan ${d.slug} changes sandbox environment ${widenHits.join(', ')} — not integrating; branch ${branch} kept`);
+          appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: d.slug, cwd: rowCwd, branch, paths: widenHits, source: 'reap' });
+          integrationResults.set(d.slug, { effectiveSuccess, landedCommit, notLandedInfo, dirt, salvagePatch, uncommittedSnapshot, integrationDetail, sandboxWidenPaths: widenHits });
+          continue;
+        }
         const integration = await jobWorktree.integrateJobBranch({
           cwd: rowCwd,
           branch,
@@ -12448,6 +12473,10 @@ async function reapDeadRunningJobs() {
             stampIntegrationFailure(s.jobs[idx], reapIntegration);
           }
           transitionJob(s.jobs[idx], targetStatus, { reason: transitionReason, source });
+          const reapWiden = integrationResults.get(slug)?.sandboxWidenPaths;
+          if (Array.isArray(reapWiden) && reapWiden.length && notLandedInfo?.verdict === 'sandbox_widen_refused') {
+            applySandboxWidenRefusal(s.jobs[idx], s.jobs, reapWiden, Date.now());
+          }
           s.jobs[idx].exitCode = landed ? 0 : (s.jobs[idx].exitCode ?? 1);
           s.jobs[idx].finishedAt = new Date().toISOString();
           s.jobs[idx].gateOutcome = gateOutcome;
@@ -16009,6 +16038,7 @@ module.exports = {
   finalizeJobWorktree,
   applySandboxWidenRefusal,
   inPlaceSandboxWidenPaths,
+  fixBranchSandboxWidenPaths,
   sandboxWidenFinalizeDecision,
   autoPromoteTargetForFix,
   worktreeIntegrationVerdict,

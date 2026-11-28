@@ -77,6 +77,11 @@ async function readTaskBuckets(from, to, deps) {
           outputTokens: m.output_tokens || 0,
           cacheReadTokens: m.cache_read_input_tokens || 0,
           cacheCreationTokens: m.cache_creation_input_tokens || 0,
+          // A non-Anthropic model has no entry in the Anthropic price table:
+          // carry the Task's stored cost instead of repricing its tokens.
+          ...(m.provider && m.provider !== 'anthropic'
+            ? { fixedCostUsd: m.costUsd || 0, costUnknown: (m.uncostedTasks || 0) > 0 }
+            : {}),
         });
       }
     }
@@ -131,6 +136,10 @@ function foldBucketIntoRow(row, bucket) {
     } else {
       dst.cacheCreationUnknownTokens += bucket.cacheCreationTokens || 0;
     }
+    if (typeof bucket.fixedCostUsd === 'number') {
+      dst.fixedCostUsd = (dst.fixedCostUsd || 0) + bucket.fixedCostUsd;
+      dst.costUnknown = Boolean(dst.costUnknown || bucket.costUnknown);
+    }
     row.inputTokens += bucket.inputTokens || 0;
     row.outputTokens += bucket.outputTokens || 0;
     row.cacheReadTokens += bucket.cacheReadTokens || 0;
@@ -143,7 +152,9 @@ function computeRowCost(row) {
   const byModel = {};
   let estimatedCostUsd = 0;
   for (const [modelId, bucket] of Object.entries(row.byModel)) {
-    const { costUsd, estimated } = costOfUsage(modelId, bucket);
+    const { costUsd, estimated } = typeof bucket.fixedCostUsd === 'number'
+      ? { costUsd: bucket.fixedCostUsd, estimated: Boolean(bucket.costUnknown) }
+      : costOfUsage(modelId, bucket);
     byModel[modelId] = { ...bucket, costUsd, ...(estimated ? { estimated: true } : {}) };
     estimatedCostUsd += costUsd;
   }

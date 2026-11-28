@@ -153,3 +153,38 @@ test('no Task projects leaves the output unchanged', async () => {
   expect(JSON.stringify(before)).toBe(JSON.stringify(baseline));
   expect(Object.keys(baseline.byProjectTotals)).toEqual(['proj-a']);
 });
+
+test('a non-Anthropic Task model uses its stored costUsd, not Anthropic token pricing', async () => {
+  const s1 = noonDaysAgo(1);
+  const d1 = localDate(s1);
+  const IMG = 'gemini-2.5-flash-image';
+  const claudeUsage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const day = (imgCost) => [{
+    date: d1, tasks: 2, input_tokens: 2290, output_tokens: 1490, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, costUsd: 0.05,
+    byModel: {
+      [OPUS]: { tasks: 1, ...claudeUsage, provider: 'anthropic', costUsd: 0.01, uncostedTasks: 0 },
+      [IMG]: {
+        tasks: 1, input_tokens: 1290, output_tokens: 1290, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+        provider: 'google', costUsd: imgCost ?? 0, uncostedTasks: imgCost == null ? 1 : 0,
+      },
+    },
+  }];
+  const key = `sm-task:${projCwd}`;
+  const run = (imgCost) => historyDashboard.computeDashboard({ rangeDays: 30 }, {
+    listTaskProjects: () => [{ cwd: projCwd, enabled: true, changedAt: 1 }],
+    readTaskUsageDays: async () => day(imgCost),
+  });
+  const opusCost = costOfUsage(OPUS, { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheCreationTokens: 0 }).costUsd;
+  const defaultImg = costOfUsage(IMG, { inputTokens: 1290, outputTokens: 1290, cacheReadTokens: 0, cacheCreationTokens: 0 }).costUsd;
+  expect(defaultImg).not.toBeCloseTo(0.039, 6);
+
+  const row = (await run(0.039)).days.find((d) => d.date === d1).byProject[key];
+  expect(row.byModel[IMG].costUsd).toBe(0.039);
+  expect(row.byModel[IMG].estimated).toBeUndefined();
+  expect(row.byModel[OPUS].costUsd).toBeCloseTo(opusCost, 12);
+  expect(row.estimatedCostUsd).toBeCloseTo(opusCost + 0.039, 12);
+
+  const rowNull = (await run(null)).days.find((d) => d.date === d1).byProject[key];
+  expect(rowNull.byModel[IMG].costUsd).toBe(0);
+  expect(rowNull.byModel[IMG].estimated).toBe(true);
+});

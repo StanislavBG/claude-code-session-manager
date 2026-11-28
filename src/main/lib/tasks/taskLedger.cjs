@@ -515,7 +515,8 @@ async function hasImport(cwd, importId) {
  * [{ date, tasks, input_tokens, output_tokens, cache_read_input_tokens,
  *    cache_creation_input_tokens, costUsd, byModel }] for local dates
  * (YYYY-MM-DD, inclusive) that have at least one Task. `byModel` maps the
- * Task's `model` (or 'unknown') to { tasks, <USAGE_KEYS> } so a reader can
+ * Task's `model` (or 'unknown') to { tasks, <USAGE_KEYS>, provider,
+ * costUsd (sum of numeric costs), uncostedTasks (null/non-numeric cost) } so a reader can
  * price usage per model (historyDashboard.cjs does).
  */
 async function readTaskUsageDays(cwd, { sinceDate, untilDate } = {}) {
@@ -533,8 +534,14 @@ async function readTaskUsageDays(cwd, { sinceDate, untilDate } = {}) {
     }
     d.tasks += 1;
     const model = typeof t.model === 'string' && t.model ? t.model : 'unknown';
-    const m = d.byModel[model] ?? (d.byModel[model] = { tasks: 0, ...Object.fromEntries(USAGE_KEYS.map((k) => [k, 0])) });
+    const m = d.byModel[model] ?? (d.byModel[model] = {
+      tasks: 0, ...Object.fromEntries(USAGE_KEYS.map((k) => [k, 0])),
+      provider: t.provider || 'anthropic', costUsd: 0, uncostedTasks: 0,
+    });
     m.tasks += 1;
+    const cost = typeof t.costUsd === 'number' ? t.costUsd : (t.costUsd == null ? NaN : Number(t.costUsd));
+    if (Number.isFinite(cost)) m.costUsd += cost;
+    else m.uncostedTasks += 1;
     const u = t.usage || {};
     for (const k of USAGE_KEYS) {
       const n = Number(u[k]) || 0;

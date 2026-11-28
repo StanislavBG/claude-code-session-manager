@@ -119,7 +119,7 @@ const CONTRACT = deepFreeze({
   needsYouAnsweredFields: ['at', 'kind', 'app', 'id', 'answer', 'externalRef'],
   // Keys of one Task in GET /admin/tasks (tasks/taskAdminRoutes.cjs TASK_FIELDS); GET /admin/task adds the text fields.
   taskFields: [
-    'taskId', 'source', 'importId', 'importedAt', 'agent', 'missionId', 'model', 'effort', 'priority', 'caller',
+    'taskId', 'source', 'importId', 'importedAt', 'agent', 'missionId', 'model', 'provider', 'effort', 'priority', 'caller',
     'outputFormat', 'timeoutSec', 'slotWaitSec', 'sessionId', 'persisted', 'startedAt', 'endedAt', 'status',
     'exitCode', 'signal', 'durationMs', 'slotWaitMs', 'usage', 'costUsd', 'cliCostUsd', 'numTurns', 'quota',
     'promptBytes', 'promptSha256', 'outputBytes', 'outputSha256', 'phase',
@@ -173,6 +173,7 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
   // then POST /admin/services/pair-local + /confirm (feedback-remote/servicePairLocalRoutes.cjs).
   // then 'planReviews' on epicRecordFields (stored plan-review records + release from plan-records/*.plan-review.json).
   // then 'planReviewStats' on epicRecordFields (planReviewStats.cjs: reviewed vs unreviewed plan comparison).
+  // then provider on taskFields (import records may name a non-Anthropic provider).
   1: Object.freeze([
     '5a56abbb70184ff4a34346a5c6da4c5e6edbd756b54573c199b812d3f5a04101',
     '7383ff32c80561b1b2c505a78a1e8313ae2851bdc6e8fce6c6a88e1ab119bf5a',
@@ -187,6 +188,7 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     'feaad10fabd300203314318c5484a8aed9b1cef496d2fbfb48464b06ff64628a',
     'e0ee3a1a0970e44c52b336d935ac59d05c4bfba3b4f3c602222292fbb5c77174',
     '6fa520f745b48c393733123633029537aa54109040081bed320fa976888f1e77',
+    '355a29d2eede702bb5cc211ce466f799c1bac6cc9b6f1b4cc6d9c6ddda0b0636',
   ]),
 });
 

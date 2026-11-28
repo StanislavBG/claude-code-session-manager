@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { test, expect, describe, beforeEach } from 'vitest';
+import { test, expect, describe, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -741,5 +741,78 @@ describe('usage hold', () => {
     hold = HOLD;
     await s.call(base());
     expect(s.calls.audits).toHaveLength(2);
+  });
+});
+
+describe('POST /admin/tasks/import provider (real ledger)', () => {
+  const realLedger = require('../taskLedger.cjs');
+  let cwd; let home; let h; let priced; let n;
+  beforeEach(() => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskprov-'));
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskprov-home-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    realLedger._resetForTests();
+    priced = [];
+    n = 0;
+    h = new Map();
+    registerAdminRoute({ registerRoute: (m, u, fn) => { h.set(`${m} ${u}`, fn); } }, {
+      resolveProjectRoot: (c) => c,
+      syncInteractiveReserve: () => false,
+      taskSwitch: { isTaskSwitchOn: () => true },
+      costOfUsage: (model) => { priced.push(model); return { costUsd: 0.5 }; },
+      randomUUID: () => `p-${++n}`,
+      usageHold: () => null,
+      appendAuditEvent: () => {},
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const imp = async (records) => { const res = fakeRes(); await h.get('POST /admin/tasks/import')(fakeReq({ cwd, records }), res); return res; };
+  const get = async (route, params) => { const res = fakeRes(); await h.get(`GET ${route}`)({}, res, new URLSearchParams({ cwd, ...params })); return res; };
+  const rec = (importId, over = {}) => ({
+    importId, model: 'claude-haiku-4-5', missionId: 'burrow-image', startedAt: '2026-11-20T10:00:00.000Z',
+    durationMs: 1000, status: 'ok', ...over,
+  });
+
+  test('a google import keeps the caller cost, never reprices, and round-trips', async () => {
+    const res = await imp([rec('g', {
+      provider: 'google', model: 'gemini-2.5-flash-image', usage: { input_tokens: 1290, output_tokens: 1290 },
+      costUsd: 0.039, caller: { pipeline: 'burrow-images' }, prompt: 'draw a fox', output: 'file:///tmp/x.png',
+    })]);
+    expect(res.body).toMatchObject({ ok: true, imported: 1, rejected: [] });
+    expect(priced).toEqual([]);
+    const list = await get('/admin/tasks', {});
+    const t = list.body.tasks[0];
+    expect(t).toMatchObject({ provider: 'google', model: 'gemini-2.5-flash-image', caller: { pipeline: 'burrow-images' }, costUsd: 0.039, cliCostUsd: 0.039 });
+    const detail = await get('/admin/task', { id: t.taskId });
+    expect(detail.body.task).toMatchObject({ provider: 'google', prompt: 'draw a fox', output: 'file:///tmp/x.png' });
+  });
+
+  test('a non-anthropic import without costUsd stores null; anthropic still reprices', async () => {
+    await imp([rec('g', { provider: 'google', usage: { input_tokens: 5 } }), rec('a', { provider: 'anthropic', usage: { input_tokens: 5 }, costUsd: 9 })]);
+    expect(priced).toEqual(['claude-haiku-4-5']);
+    const { tasks } = (await get('/admin/tasks', {})).body;
+    expect(tasks.find((t) => t.importId === 'g')).toMatchObject({ costUsd: null, cliCostUsd: null });
+    expect(tasks.find((t) => t.importId === 'a')).toMatchObject({ provider: 'anthropic', costUsd: 0.5, cliCostUsd: 9 });
+  });
+
+  test('a bad provider rejects only that record', async () => {
+    const res = await imp([rec('x', { provider: 'Google AI' }), rec('y', { provider: '' }), rec('z')]);
+    expect(res.body.imported).toBe(1);
+    expect(res.body.rejected.map((r) => r.index)).toEqual([0, 1]);
+    for (const r of res.body.rejected) expect(r.error).toMatch(/provider:/);
+  });
+
+  test('provider filter; an unset provider reads anthropic', async () => {
+    await imp([rec('g', { provider: 'google' }), rec('a')]);
+    const g = (await get('/admin/tasks', { provider: 'google' })).body;
+    expect(g.total).toBe(1);
+    expect(g.tasks[0].importId).toBe('g');
+    const a = (await get('/admin/tasks', { provider: 'anthropic' })).body;
+    expect(a.total).toBe(1);
+    expect(a.tasks[0]).toMatchObject({ importId: 'a', provider: 'anthropic' });
   });
 });

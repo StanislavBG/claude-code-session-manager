@@ -460,6 +460,7 @@ function matches(t, f) {
   if (f.agent != null && t.agent !== f.agent) return false;
   if (f.status != null && t.status !== f.status) return false;
   if (f.source != null && t.source !== f.source) return false;
+  if (f.provider != null && (t.provider || 'anthropic') !== f.provider) return false;
   const ms = toMs(t.startedAt);
   if (f.sinceMs != null && (ms == null || ms < f.sinceMs)) return false;
   if (f.untilMs != null && (ms == null || ms > f.untilMs)) return false;
@@ -468,7 +469,7 @@ function matches(t, f) {
 
 /**
  * listTasks(cwd, { since, until, pipeline, runId, step, agent, status, source,
- * limit = 50 (max 200), offset = 0, now, liveTaskIds }) → { tasks, total, hasMore, skippedLines }.
+ * provider (missing on a row = 'anthropic'), limit = 50 (max 200), offset = 0, now, liveTaskIds }) → { tasks, total, hasMore, skippedLines }.
  * Newest first by startedAt. `since`/`until` are ISO timestamps (inclusive).
  * `liveTaskIds` (iterable of taskIds this app is still running) folds those
  * Tasks as 'running' before the status filter, total and paging.

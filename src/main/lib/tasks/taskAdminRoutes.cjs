@@ -54,9 +54,10 @@
  *   skipped and counted in droppedLines, so a caller that stops reading
  *   cannot grow memory. The stream never carries stderr, env or argv.
  *
- *   GET /admin/tasks?cwd=&since=&until=&pipeline=&runId=&step=&agent=&status=&source=&limit=&offset=
+ *   GET /admin/tasks?cwd=&since=&until=&pipeline=&runId=&step=&agent=&status=&source=&provider=&limit=&offset=
  *     → { ok, tasks, total, hasMore } from taskLedger.listTasks. Each task has
- *     exactly TASK_FIELDS (no prompt/output text). Works whatever the switch.
+ *     exactly TASK_FIELDS (no prompt/output text); provider filters on
+ *     (provider || 'anthropic'). Works whatever the switch.
  *   GET /admin/task?cwd=&id=&after=
  *     → { ok, task } — TASK_FIELDS plus prompt, output, stderrTail, envelope
  *     (and the truncation flags) from the body file, plus live; 404 unknown_task.
@@ -74,8 +75,10 @@
  *     switch file, then 403 tasks_disabled when the switch is off.
  *     Each record is validated on its own and recorded with
  *     taskLedger.appendImported (source 'direct'); a known (cwd, importId) is
- *     skipped. costUsd is recomputed with costOfUsage when usage is present
- *     (the caller's figure is kept as cliCostUsd).
+ *     skipped. A record may name a `provider` (default 'anthropic'; e.g.
+ *     'google' for a Gemini call). For 'anthropic', costUsd is recomputed
+ *     with costOfUsage when usage is present (the caller's figure is kept as
+ *     cliCostUsd); any other provider keeps the caller's costUsd as-is.
  *     → { ok, imported, alreadyImported, rejected: [{ index, error }] }.
  *   Read and import routes take a cwd that must be a project root (400).
  *   POST /admin/tasks/switch  (taskSwitchRoute.cjs, registered from here)
@@ -194,7 +197,7 @@ const IMPORT_STATUSES = /** @type {const} */ ([
 
 /** The keys of one Task in GET /admin/tasks (and the summary part of GET /admin/task). */
 const TASK_FIELDS = Object.freeze([
-  'taskId', 'source', 'importId', 'importedAt', 'agent', 'missionId', 'model', 'effort', 'priority', 'caller',
+  'taskId', 'source', 'importId', 'importedAt', 'agent', 'missionId', 'model', 'provider', 'effort', 'priority', 'caller',
   'outputFormat', 'timeoutSec', 'slotWaitSec', 'sessionId', 'persisted', 'startedAt', 'endedAt', 'status',
   'exitCode', 'signal', 'durationMs', 'slotWaitMs', 'usage', 'costUsd', 'cliCostUsd', 'numTurns', 'quota',
   'promptBytes', 'promptSha256', 'outputBytes', 'outputSha256', 'phase',
@@ -206,6 +209,7 @@ function publicTask(t) {
   const out = {};
   for (const k of TASK_FIELDS) out[k] = t[k] === undefined ? null : t[k];
   if (!out.source) out.source = 'sm';
+  if (!out.provider) out.provider = 'anthropic';
   if (out.caller == null) out.caller = {};
   out.persisted = t.persisted === true;
   out.phase = phaseOfTask(t); // phaseProjection.cjs — never stored, derived from status
@@ -224,6 +228,7 @@ const listQuerySchema = z.object({
   agent: z.string().max(200).optional(),
   status: z.string().max(100).optional(),
   source: z.enum(['sm', 'direct']).optional(),
+  provider: z.string().max(100).optional(),
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
   offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0)).optional(),
 }).strict();
@@ -322,6 +327,7 @@ const importRecordSchema = z.object({
   importId: z.string().min(1).max(200),
   agent: z.string().min(1).max(200).optional(),
   model: z.string().min(1).max(200),
+  provider: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9._-]*$/).optional(),
   effort: z.string().min(1).max(50).optional(),
   missionId: z.string().min(1).max(200),
   caller: callerSchema.optional(),
@@ -678,6 +684,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         agent: input.agent,
         missionId: input.missionId,
         model,
+        provider: 'anthropic',
         effort,
         priority: input.priority,
         timeoutSec: input.timeoutSec,
@@ -702,6 +709,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         startedAt,
         endedAt: new Date(now()).toISOString(),
         model,
+        provider: 'anthropic',
         sessionId,
         persisted,
         ...row,
@@ -966,7 +974,10 @@ function registerAdminRoute(adminHttp, deps = {}) {
           }
           seen.add(rec.importId);
           const startedMs = Date.parse(rec.startedAt);
-          const priced = rec.usage ? costFor(rec.model, { usage: rec.usage }, costOfUsage) : null;
+          const provider = rec.provider ?? 'anthropic';
+          const isAnthropic = provider === 'anthropic';
+          // Only Anthropic rows are repriced: costOfUsage would price an unknown model at the Anthropic default row.
+          const priced = isAnthropic && rec.usage ? costFor(rec.model, { usage: rec.usage }, costOfUsage) : null;
           const callerCost = typeof rec.costUsd === 'number' ? rec.costUsd : null;
           await ledger().appendImported(cwd, {
             taskId: newId(),
@@ -975,6 +986,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
             agent: rec.agent ?? null,
             missionId: rec.missionId,
             model: rec.model,
+            provider,
             effort: rec.effort ?? null,
             caller: rec.caller ?? {},
             startedAt: new Date(startedMs).toISOString(),
@@ -983,7 +995,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
             status: rec.status,
             exitCode: rec.exitCode ?? null,
             usage: rec.usage ?? null,
-            costUsd: rec.usage ? (priced ?? callerCost) : callerCost,
+            costUsd: isAnthropic && rec.usage ? (priced ?? callerCost) : callerCost,
             cliCostUsd: callerCost,
             sessionId: rec.sessionId ?? null,
             persisted: rec.persisted === true,

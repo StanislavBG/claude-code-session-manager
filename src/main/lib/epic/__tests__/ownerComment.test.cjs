@@ -20,7 +20,7 @@ afterEach(async () => {
   while (tmpDirs.length) await fsp.rm(tmpDirs.pop(), { recursive: true, force: true });
 });
 
-async function mkProposed() {
+async function mkProposed(status = 'proposed') {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-ownercomment-'));
   config.addAllowedRoot(dir);
   tmpDirs.push(dir);
@@ -28,7 +28,7 @@ async function mkProposed() {
   const file = opsPath(cwd, 'prompt-sessions', 'active-index.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({
-    sessions: { e1: { id: 'e1', status: 'proposed', goalText: 'g' } },
+    sessions: { e1: { id: 'e1', status, goalText: 'g' } },
     events: { e1: [{ id: 'pevt-1', promptSessionId: 'e1', kind: 'prompt', causedByEventId: null, at: '2026-01-01T00:00:00.000Z' }] },
   }));
   return { cwd, file };
@@ -76,4 +76,52 @@ test('send-back refusal returns { ok:false, status, error } and records nothing'
   });
   expect(r).toEqual({ ok: false, status: 409, error: 'not proposed' });
   expect(events(file)).toHaveLength(1);
+});
+
+test('each guard returns a readable error string', async () => {
+  const { cwd, file } = await mkProposed();
+  for (const args of [
+    { cwd, epicId: 'e1', comment: '  ', mode: 'approve' },
+    { cwd, epicId: 'e1', comment: 'x'.repeat(4001), mode: 'approve' },
+    { cwd, epicId: 'e1', comment: 'hi', mode: 'discard' },
+    { cwd, epicId: 'nope', comment: 'hi', mode: 'approve' },
+  ]) {
+    const r = await recordOwnerComment(args);
+    expect(r.ok).toBe(false);
+    expect(typeof r.error).toBe('string');
+    expect(r.error.length).toBeGreaterThan(0);
+    expect(r).not.toHaveProperty('reason');
+  }
+  expect(events(file)).toHaveLength(1);
+});
+
+test.each(['active', 'completed'])('refuses a %s Epic with no write', async (status) => {
+  const { cwd, file } = await mkProposed(status);
+  const r = await recordOwnerComment({ cwd, epicId: 'e1', comment: 'hi', mode: 'approve' });
+  expect(r.ok).toBe(false);
+  expect(r.error).toMatch(/proposal/);
+  expect(events(file)).toHaveLength(1);
+});
+
+test('append failure reason becomes { ok:false, error }', async () => {
+  const pse = require('../../../promptSessionEvents.cjs');
+  const orig = pse.appendResponseEventWithReason;
+  pse.appendResponseEventWithReason = async () => ({ ok: false, reason: 'no-session' });
+  try {
+    const r = await recordOwnerComment(
+      { cwd: '/x', epicId: 'e1', comment: 'hi', mode: 'approve' },
+      { readActiveIndex: () => ({ sessions: { e1: { status: 'proposed' } } }) },
+    );
+    expect(r).toEqual({ ok: false, error: 'This session could not be found.' });
+  } finally {
+    pse.appendResponseEventWithReason = orig;
+  }
+});
+
+test('send-back normalizes a recorded failure to { ok, error }', async () => {
+  const r = await sendBackViaIpc({ cwd: '/x', epicId: 'e1', comment: 'c' }, {
+    sendBackProposal: async () => ({ ok: true, delivery: 'event' }),
+    recordOwnerComment: async () => ({ ok: false, reason: 'not-active' }),
+  });
+  expect(r.recorded).toEqual({ ok: false, error: 'This session is not open for comments.' });
 });

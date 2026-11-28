@@ -440,6 +440,43 @@ describe('scheduler loadValidatorCriteriaContext', () => {
       assert.match(ctx.section, /`own-dead` \(http\) FAIL/);
     });
 
+    it('reads the PRD folder once, own slug included, ownChecks and expected unchanged', async () => {
+      const prdPaths = require('../../../scheduler/prdPaths.cjs');
+      const spy = vi.spyOn(prdPaths, 'readEpicPrdTexts');
+      try {
+        const epicId = 'epic-own-once';
+        const { cwd } = ownFixture(epicId, [{ id: 'own-live', statement: 'x', check: { kind: 'http', spec: { url: `${base}/ok` } } }]);
+        const ctx = await loadValidatorCriteriaContext(ownJob(cwd, epicId), { httpRetry: { attempts: 1 } });
+        assert.equal(spy.mock.calls.length, 1);
+        assert.ok(spy.mock.calls[0][2].includes('5002-validate'));
+        assert.equal(ctx.ownChecks.length, 1);
+        assert.equal(ctx.ownChecks[0].id, 'own-live');
+        assert.equal(ctx.ownChecks[0].ok, true);
+        assert.deepEqual(Object.keys(ctx.expected), ['5001-judged']);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('own slug also in dependsOn: one read, never judged, ownChecks unchanged', async () => {
+      const prdPaths = require('../../../scheduler/prdPaths.cjs');
+      const spy = vi.spyOn(prdPaths, 'readEpicPrdTexts');
+      try {
+        const epicId = 'epic-own-dup';
+        const { cwd } = ownFixture(epicId, [{ id: 'own-live', statement: 'x', check: { kind: 'http', spec: { url: `${base}/ok` } } }]);
+        const job = { ...ownJob(cwd, epicId), dependsOn: ['5001-judged', '5002-validate'] };
+        const ctx = await loadValidatorCriteriaContext(job, { httpRetry: { attempts: 1 } });
+        assert.equal(spy.mock.calls.length, 1);
+        assert.deepEqual(spy.mock.calls[0][2], ['5001-judged', '5002-validate']);
+        assert.equal('5002-validate' in ctx.expected, false);
+        assert.ok('5001-judged' in ctx.expected);
+        assert.equal(ctx.ownChecks.length, 1);
+        assert.equal(ctx.ownChecks[0].ok, true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('runChecks: false returns ownChecks [] and makes no own request', async () => {
       let requests = 0;
       const counted = http.createServer((req, res) => { requests += 1; res.writeHead(200); res.end('ok'); });

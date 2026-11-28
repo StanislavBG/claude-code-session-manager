@@ -4428,9 +4428,11 @@ async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry }
     if (!job || job.agentType !== 'validator' || !Array.isArray(job.dependsOn) || !job.dependsOn.length) return { expected, section: '', ownChecks: [] };
     const epicId = job.epicId || job.sourcePromptId;
     if (!job.cwd || !isSafeEpicId(epicId)) return { expected, section: '', ownChecks: [] };
-    const texts = await prdPaths.readEpicPrdTexts(job.cwd, epicId, job.dependsOn);
+    const slugs = [...new Set([...job.dependsOn, ...(typeof job.slug === 'string' && job.slug ? [job.slug] : [])])];
+    const texts = await prdPaths.readEpicPrdTexts(job.cwd, epicId, slugs);
     const prds = [];
     for (const slug of job.dependsOn) {
+      if (slug === job.slug) continue; // the own PRD is never judged
       const text = texts.get(slug);
       if (typeof text !== 'string') continue;
       let criteria = null;
@@ -4447,8 +4449,7 @@ async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry }
     /** @type {Record<string, unknown>[]} */
     let ownChecks = [];
     if (typeof job.slug === 'string' && job.slug) {
-      const ownTexts = await prdPaths.readEpicPrdTexts(job.cwd, epicId, [job.slug]);
-      const ownText = ownTexts.get(job.slug);
+      const ownText = texts.get(job.slug);
       let ownCriteria = null;
       if (typeof ownText === 'string') {
         try { ownCriteria = parsePrdFile(ownText).frontmatter.criteria; } catch { ownCriteria = null; }

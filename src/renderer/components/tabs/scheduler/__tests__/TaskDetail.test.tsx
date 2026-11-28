@@ -112,4 +112,12 @@ describe('TaskDetail', () => {
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })) })
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('shows the provider, anthropic when the record has none', async () => {
+    await render()
+    expect(q('[data-testid="task-detail-provider"]')!.textContent).toBe('anthropic')
+    api.tasks.get.mockResolvedValue({ ok: true, task: { ...full, taskId: 'g1', provider: 'google', model: 'gemini-2.5-flash-image' } })
+    await render('g1')
+    expect(q('[data-testid="task-detail-provider"]')!.textContent).toBe('google')
+  })
 })

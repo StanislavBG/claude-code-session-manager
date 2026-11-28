@@ -88,36 +88,43 @@ async function expectRefusal(promise, status, { sent, audits }) {
   expect(r.status).toBe(status);
   expect(sent).toHaveLength(0);
   expect(audits.some((x) => x.kind === 'cross-project-send-back' || x.kind === 'epic_cross_project_reply')).toBe(false);
+  return r;
 }
 
 test('unknown epicId → 404', async () => {
   const s = await setup();
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-nope', comment: 'x' }, s.deps), 404, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-nope', comment: 'x' }, s.deps), 404, s);
+  expect(r).toMatchObject({ ok: false, status: 404 });
 });
 
 test('not proposed → 409', async () => {
   const s = await setup({ yOverrides: { status: 'active' } });
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  expect(r).toMatchObject({ ok: false, status: 409 });
 });
 
 test('not a cross-project Epic → 409', async () => {
   const s = await setup({ ySource: { producer: 'new-epic' } });
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  expect(r).toMatchObject({ ok: false, status: 409 });
 });
 
 test('no thread → 409', async () => {
   const s = await setup({ ySource: { producer: 'cross-project-feedback', fromCwd: '/tmp' } });
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x' }, s.deps), 409, s);
+  expect(r).toMatchObject({ ok: false, status: 409 });
 });
 
 test('empty comment → 400', async () => {
   const s = await setup();
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: '   ' }, s.deps), 400, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: '   ' }, s.deps), 400, s);
+  expect(r).toMatchObject({ ok: false, status: 400 });
 });
 
 test('comment over 4000 chars → 400', async () => {
   const s = await setup();
-  await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x'.repeat(4001) }, s.deps), 400, s);
+  const r = await expectRefusal(sendBackProposal({ cwd: s.b, epicId: 'psess-y', comment: 'x'.repeat(4001) }, s.deps), 400, s);
+  expect(r).toMatchObject({ ok: false, status: 400 });
 });
 
 test('cap: 429 after 3 send-backs', async () => {

@@ -253,4 +253,29 @@ describe('TasksView', () => {
       expect(api.tasks.getSwitch).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('lists a google image call beside claude Tasks of the same run and filters by provider', async () => {
+    const mixed: TaskSummary[] = [
+      { taskId: 'g1', status: 'ok', source: 'gateway', provider: 'google', model: 'gemini-2.5-flash-image', startedAt: '2026-11-20T10:01:00.000Z', caller: { pipeline: 'burrow', runId: 'r1', step: 'image' } },
+      { taskId: 'c1', status: 'ok', source: 'sm', agent: 'writer', model: 'sonnet', startedAt: '2026-11-20T10:00:00.000Z', caller: { pipeline: 'burrow', runId: 'r1', step: 'draft' } },
+    ]
+    api.tasks.list.mockResolvedValue({ ok: true, tasks: mixed, total: 2, hasMore: false, skippedLines: 0 })
+    await render('/p')
+    const group = q('[data-testid="tasks-group-burrow"]')!
+    expect(group.querySelector('[data-testid="tasks-row-g1"]')).not.toBeNull()
+    expect(group.querySelector('[data-testid="tasks-row-c1"]')).not.toBeNull()
+    const gCell = q('[data-testid="tasks-row-g1"] [data-testid="tasks-cell-model"]')!
+    expect(gCell.textContent).toBe('google/gemini-2.5-flash-image')
+    expect(gCell.getAttribute('title')).toBe('google/gemini-2.5-flash-image')
+    expect(q('[data-testid="tasks-row-c1"] [data-testid="tasks-cell-model"]')!.textContent).toBe('sonnet')
+    const sel = q('[data-testid="tasks-filter-provider"]') as HTMLSelectElement
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(['', 'anthropic', 'google'])
+    await act(async () => {
+      sel.value = 'google'
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(api.tasks.list).toHaveBeenLastCalledWith({ cwd: '/p', provider: 'google', limit: 200 })
+    expect(qa('[data-testid^="tasks-row-"]').map((r) => r.getAttribute('data-testid'))).toEqual(['tasks-row-g1'])
+  })
 })

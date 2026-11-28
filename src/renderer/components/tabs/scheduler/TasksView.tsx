@@ -17,9 +17,9 @@ const LIMIT = 200
 const UNGROUPED = 'Ungrouped'
 const NO_RUN = '(no run)'
 
-type FilterKey = 'pipeline' | 'step' | 'agent' | 'status'
+type FilterKey = 'pipeline' | 'step' | 'agent' | 'provider' | 'status'
 type Filters = Partial<Record<FilterKey, string>>
-const FILTER_KEYS: readonly FilterKey[] = ['pipeline', 'step', 'agent', 'status']
+const FILTER_KEYS: readonly FilterKey[] = ['pipeline', 'step', 'agent', 'provider', 'status']
 
 interface RunGroup { runId: string; rows: TaskSummary[] }
 interface PipelineGroup { pipeline: string; runs: RunGroup[] }
@@ -28,7 +28,13 @@ function rowValue(t: TaskSummary, k: FilterKey): string | undefined {
   if (k === 'pipeline') return t.caller?.pipeline || UNGROUPED
   if (k === 'step') return t.caller?.step || undefined
   if (k === 'agent') return t.agent || undefined
+  if (k === 'provider') return t.provider ?? 'anthropic'
   return t.status || undefined
+}
+
+function modelText(t: TaskSummary): string {
+  const model = t.model ?? '—'
+  return t.provider && t.provider !== 'anthropic' ? `${t.provider}/${model}` : model
 }
 
 function ts(t: TaskSummary): number {
@@ -141,7 +147,7 @@ export function TasksView({ scopeCwd }: TasksViewProps) {
   const [filters, setFilters] = useState<Filters>({})
   // Option values seen across loads for this cwd, so a server-side filter
   // does not shrink its own dropdown to the one selected value.
-  const [seen, setSeen] = useState<Record<FilterKey, string[]>>({ pipeline: [], step: [], agent: [], status: [] })
+  const [seen, setSeen] = useState<Record<FilterKey, string[]>>({ pipeline: [], step: [], agent: [], provider: [], status: [] })
   const [switchOn, setSwitchOn] = useState<boolean | null>(null)
   const [switchMeta, setSwitchMeta] = useState<{ changedAt: string | null; by: TaskSwitchBy | null }>({ changedAt: null, by: null })
 
@@ -320,7 +326,7 @@ export function TasksView({ scopeCwd }: TasksViewProps) {
                   )}
                   <span className="w-[120px] shrink-0 truncate text-fg">{t.agent ?? '—'}</span>
                   {!detailOpen && (
-                    <span data-testid="tasks-cell-model" className="w-[90px] shrink-0 truncate text-fg-dim">{t.model ?? '—'}</span>
+                    <span data-testid="tasks-cell-model" title={modelText(t)} className="w-[90px] shrink-0 truncate text-fg-dim">{modelText(t)}</span>
                   )}
                   <span className="w-[70px] shrink-0 font-mono text-fg-dim">{formatTaskDuration(t.durationMs)}</span>
                   <span className="w-[70px] shrink-0 font-mono text-fg-dim">{typeof t.costUsd === 'number' ? usd(t.costUsd) : '—'}</span>

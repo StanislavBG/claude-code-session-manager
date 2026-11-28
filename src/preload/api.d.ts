@@ -1730,6 +1730,8 @@ export interface TaskListQuery {
   agent?: string;
   status?: string;
   source?: string;
+  /** Model provider; a row without one counts as 'anthropic'. */
+  provider?: string;
   /** 1..200, default 50. */
   limit?: number;
   offset?: number;
@@ -1774,6 +1776,8 @@ export interface TaskSummary {
   cwd?: string;
   runtimeCwd?: string;
   agent?: string;
+  /** Model provider (e.g. 'google'); missing = 'anthropic'. */
+  provider?: string;
   model?: string;
   effort?: string;
   missionId?: string | null;

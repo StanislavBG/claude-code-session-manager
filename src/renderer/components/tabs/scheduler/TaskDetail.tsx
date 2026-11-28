@@ -152,6 +152,8 @@ export function TaskDetail({ cwd, taskId, onClose }: TaskDetailProps) {
             <Fact label="Status">{task.status}</Fact>
             <Fact label="Exit code">{typeof task.exitCode === 'number' ? task.exitCode : '—'}</Fact>
             <Fact label="Agent">{task.agent ?? '—'}</Fact>
+            <dt className="text-fg-faint">Provider</dt>
+            <dd className="font-mono text-fg break-all" data-testid="task-detail-provider">{task.provider ?? 'anthropic'}</dd>
             <Fact label="Model">{task.model ?? '—'}</Fact>
             <Fact label="Effort">{task.effort ?? '—'}</Fact>
             <Fact label="Mission">{task.missionId ?? '—'}</Fact>

@@ -276,7 +276,7 @@ export interface PromptSessionEvent {
    *  distinct amber "build not queued" notice. Absent on every other event.
    *  PRD 3116 — 'build-done' / 'build-failed' = a macro's background-build PRD
    *  finished (scheduler.cjs notifyOriginatingTab). */
-  notice?: 'job-not-queued' | 'build-done' | 'build-failed' | 'cross-project-reply' | 'cross-project-reply-sent' | 'artifact-ready'
+  notice?: 'job-not-queued' | 'build-done' | 'build-failed' | 'cross-project-reply' | 'cross-project-reply-sent' | 'artifact-ready' | 'owner-comment'
   /** PRD 3116 — the saved Project Home entry a 'build-done' notice names. */
   buildOutput?: { kind: 'video' | 'knowledge'; id: string; title: string }
   /** The files an 'artifact-ready' notice lists (lib/epic/artifactNotice.cjs) — `path` is
@@ -286,6 +286,8 @@ export interface PromptSessionEvent {
   moreCount?: number
   /** The cross-project reply a 'cross-project-reply' / 'cross-project-reply-sent' notice carries. */
   reply?: { fromCwd: string; fromEpicId: string; outcome: 'done' | 'blocked' | 'question'; referencePaths: string[] }
+  /** 'owner-comment' only — whether the owner approved with the comment or sent it back. */
+  ownerComment?: { mode: 'approve' | 'send-back'; delivery?: string }
 }
 
 /**

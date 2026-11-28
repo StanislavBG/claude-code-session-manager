@@ -806,6 +806,25 @@ describe('EpicDetail (PRD 827)', () => {
      expect(el.querySelector('[data-testid="epic-build-result-card"]')).toBeNull()
   })
 
+  it('an owner-comment notice renders as the owner-comment card, not agent prose', async () => {
+    installWindowApiMock()
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+    const initialEvent = usePromptSessions.getState().events[session.id][0]
+    usePromptSessions.getState().appendPromptSessionEvent(session.id, {
+      kind: 'response',
+      causedByEventId: initialEvent.id,
+      text: 'Please narrow scope',
+      notice: 'owner-comment',
+      ownerComment: { mode: 'send-back' },
+    })
+    const el = mount(createElement(EpicDetail, { promptSession: session }))
+    const card = el.querySelector('[data-testid="owner-comment-card"]')!
+    expect(card).toBeTruthy()
+    expect(card.textContent).toContain('Please narrow scope')
+    expect(card.textContent).toContain('Your comment — sent back to the sender')
+    expect(el.querySelector('[data-testid="epic-response-event"]')).toBeNull()
+  })
+
   it('PRD 3119: build-done / build-failed notices merged from main render as BuildResultCard, keeping notice + buildOutput in the store', async () => {
     installWindowApiMock()
 

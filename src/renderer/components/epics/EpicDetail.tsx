@@ -21,6 +21,7 @@ import { BackgroundBuildStatus } from './BackgroundBuildStatus'
 import { BuildResultCard } from './BuildResultCard'
 import { ArtifactReadyCard } from './ArtifactReadyCard'
 import { CrossProjectReplyCard, CrossProjectReplyReceipt } from './CrossProjectReplyCard'
+import { OwnerCommentCard } from './OwnerCommentCard'
 import { useMacros } from '../../lib/useMacros'
 import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
@@ -295,6 +296,9 @@ function ResponseEvent({
   }
   // A reply from another project (feedback_reply) and the sender's receipt —
   // also after every hook above, so hook order never changes.
+  if (event.notice === 'owner-comment') {
+    return <OwnerCommentCard event={event} />
+  }
   if (event.notice === 'cross-project-reply') {
     return <CrossProjectReplyCard event={event} />
   }

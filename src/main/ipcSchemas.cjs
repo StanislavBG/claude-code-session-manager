@@ -1624,6 +1624,7 @@ const TaskListQuery = z.object({
   agent: TaskFilter,
   status: TaskFilter,
   source: TaskFilter,
+  provider: TaskFilter,
   limit: z.number().int().min(1).max(200).optional(),
   offset: z.number().int().min(0).optional(),
 }).strict();

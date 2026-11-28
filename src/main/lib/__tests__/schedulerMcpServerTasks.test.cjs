@@ -95,7 +95,7 @@ test('task_list and task_get are listed with their required args and catalog des
   const list = TOOLS.find((t) => t.name === 'task_list');
   expect(list.inputSchema.required).toEqual(['cwd']);
   expect(Object.keys(list.inputSchema.properties).sort()).toEqual(
-    ['agent', 'cwd', 'limit', 'offset', 'pipeline', 'runId', 'since', 'source', 'status', 'step', 'until'],
+    ['agent', 'cwd', 'limit', 'offset', 'pipeline', 'provider', 'runId', 'since', 'source', 'status', 'step', 'until'],
   );
   const get = TOOLS.find((t) => t.name === 'task_get');
   expect(get.inputSchema.required).toEqual(['cwd', 'id']);
@@ -137,6 +137,12 @@ test('task_list GETs /admin/tasks with every filter URL-encoded and returns the 
   expect(Object.fromEntries(url.searchParams)).toEqual({ ...args, limit: '20', offset: '40' });
   expect(requests[0].url).toContain(`cwd=${encodeURIComponent(CWD).replace(/%20/g, '+')}`);
   expect(requests[0].url).not.toContain('&x=1');
+});
+
+test('task_list forwards provider', async () => {
+  const { handleCallTool, requests } = await harness({ ok: true, tasks: [], total: 0, hasMore: false });
+  await callTool(handleCallTool, 'task_list', { cwd: '/p', provider: 'google' });
+  expect(requests[0].url).toContain('provider=google');
 });
 
 test('task_list with only cwd sends only cwd and flags a partial page', async () => {

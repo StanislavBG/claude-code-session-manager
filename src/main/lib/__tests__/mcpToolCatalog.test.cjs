@@ -809,3 +809,10 @@ test('no catalog entry claims only a human creates Epics; the script-press recip
   const recipe = MCP_RECIPES.find((r) => r.id === 'script-press-demo-video');
   expect(recipe.steps.join('\n')).toContain('caller');
 });
+
+test('task_list catalog text names the provider field and filter', () => {
+  const e = MCP_TOOL_CATALOG.find((x) => x.name === 'task_list');
+  expect(e.purpose).toContain('provider');
+  expect(e.purpose).toMatch(/non-Anthropic/);
+  expect(e.whenToUse).toContain('`provider`');
+});

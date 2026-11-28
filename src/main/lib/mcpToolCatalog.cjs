@@ -987,11 +987,11 @@ const MCP_TOOL_CATALOG = [
     purpose: "Read-only list of one project's Task ledger via the session-manager app's admin API (GET /admin/tasks) "
       + '— the same rows the Scheduler ▸ Tasks page shows, newest first. A Task is one headless `claude -p` run '
       + 'for the project (run by Session Manager, source "sm", or imported as a direct call, source "direct"). '
-      + 'Each row carries taskId, agent, model, effort, caller, status, timings, usage and cost, never prompt or '
-      + 'output text.',
+      + 'Each row carries taskId, agent, model, provider, effort, caller, status, timings, usage and cost, never '
+      + 'prompt or output text. Imports may record non-Anthropic model calls (e.g. provider "google").',
     summary: "List a project's Tasks with their status, model and cost.",
     whenToUse: 'Use to audit which Tasks ran in a project, how they ended and what they cost. Filter by '
-      + '`since`/`until` (ISO), `pipeline`/`runId`/`step` (the caller), `agent`, `status` or `source`; page with '
+      + '`since`/`until` (ISO), `pipeline`/`runId`/`step` (the caller), `agent`, `status`, `source` or `provider`; page with '
       + '`limit` (1-200, default 50) and `offset`.',
     whenNotToUse: 'Do not use this to run or import a Task — it is read-only. Do not use it to read one Task\'s '
       + 'prompt or output; use task_get. A `cwd` that is not an absolute project root is refused.',

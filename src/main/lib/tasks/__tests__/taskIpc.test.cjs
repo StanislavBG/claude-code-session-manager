@@ -77,6 +77,14 @@ test('tasks:list passes filters to listTasks and returns ok rows', async () => {
   expect(filtered.tasks.map((t) => t.taskId)).toEqual(['t-b']);
 });
 
+test('tasks:list forwards provider to listTasks', async () => {
+  const spy = vi.spyOn(ledger, 'listTasks');
+  const res = await invoke('tasks:list', { cwd, provider: 'google' });
+  expect(res.ok).toBe(true);
+  expect(spy).toHaveBeenCalledWith(cwd, expect.objectContaining({ provider: 'google' }));
+  await expect(invoke('tasks:list', { cwd, bogus: 1 })).rejects.toThrow(/Unrecognized key/);
+});
+
 test('tasks:get returns the task, or task:null when absent', async () => {
   await ledger.appendTaskStart(cwd, startRow('t-x'));
   const got = await invoke('tasks:get', { cwd, id: 't-x' });

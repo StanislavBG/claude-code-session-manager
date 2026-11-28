@@ -358,6 +358,7 @@ works whether the switch is on or off.
 | `since` / `until` | ISO timestamps; `startedAt` within them, inclusive. |
 | `pipeline` / `runId` / `step` | An exact match on `caller.*` (≤ 200 chars). |
 | `agent` / `status` | An exact match. `status` may be `running` or `interrupted`. |
+| `provider` | An exact match on the model's provider (≤ 100 chars). A row without one reads `anthropic`. |
 | `source` | `sm` (run through the route) or `direct` (imported). |
 | `limit` | 1–200, default 50. |
 | `offset` | ≥ 0, default 0. |
@@ -373,8 +374,8 @@ GET /admin/tasks?cwd=%2Fhome%2Fme%2FProjects%2FBurrow&pipeline=digest&limit=1
   "ok": true,
   "tasks": [{
     "taskId": "6d1c2f8e-…", "source": "sm", "importId": null, "importedAt": null,
-    "agent": "claude", "missionId": "daily-digest", "model": "claude-opus-4-1", "effort": "medium",
-    "priority": "batch", "caller": { "pipeline": "digest", "runId": "2026-11-22", "step": "summarize", "attempt": 0 },
+    "agent": "claude", "missionId": "daily-digest", "model": "claude-opus-4-1", "provider": "anthropic",
+    "effort": "medium", "priority": "batch", "caller": { "pipeline": "digest", "runId": "2026-11-22", "step": "summarize", "attempt": 0 },
     "outputFormat": "text", "timeoutSec": 600, "slotWaitSec": 120, "sessionId": null, "persisted": false,
     "startedAt": "2026-11-22T17:02:11.000Z", "endedAt": "2026-11-22T17:02:20.316Z", "status": "ok",
     "exitCode": 0, "signal": null, "durationMs": 9312, "slotWaitMs": 4,
@@ -387,8 +388,8 @@ GET /admin/tasks?cwd=%2Fhome%2Fme%2FProjects%2FBurrow&pipeline=digest&limit=1
 }
 ```
 
-Each task has exactly the `TASK_FIELDS` keys shown. A missing value is `null`, `caller` defaults to `{}`, and
-`source` defaults to `sm`. No prompt or output text is included, only byte counts and SHA-256 hashes.
+Each task has exactly the `TASK_FIELDS` keys shown. A missing value is `null`, `caller` defaults to `{}`,
+`source` defaults to `sm`, and `provider` defaults to `anthropic` (rows written before it existed read `anthropic`). No prompt or output text is included, only byte counts and SHA-256 hashes.
 
 Errors: `400 invalid_request` (`details`) and `500 ledger_read_failed`.
 
@@ -472,7 +473,8 @@ so `status=running` finds it, `status=interrupted` skips it, and `total` and `ha
 
 ## `POST /admin/tasks/import` — record direct runs
 
-This route records `claude -p` calls that a caller made **without** Session Manager (see the fallback rule).
+This route records two kinds of calls. The first is `claude -p` calls that a caller made **without** Session
+Manager (see the fallback rule). The second is calls to other providers' models that a caller ran itself.
 The body is at most **8 MiB**: `{ cwd, records }`. `cwd` must be a project root, and `records` holds 1–100
 entries. It answers `403 tasks_disabled` while the switch is off. Imports for one project run one at a time.
 
@@ -482,6 +484,7 @@ Each record is checked on its own (a strict schema), and one bad record does not
 | --- | --- | --- |
 | `importId` | yes | 1–200 chars. Your idempotency key. A `(cwd, importId)` that was already imported is skipped and counted in `alreadyImported`. |
 | `model` | yes | 1–200 chars. |
+| `provider` | no | Default `anthropic`. Lowercase, matching `/^[a-z0-9][a-z0-9._-]*$/`, ≤ 100 chars (for example `google`). |
 | `missionId` | yes | 1–200 chars. |
 | `startedAt` | yes | ISO date. |
 | `durationMs` | yes | int ≥ 0. `endedAt` = `startedAt + durationMs`. |
@@ -490,7 +493,7 @@ Each record is checked on its own (a strict schema), and one bad record does not
 | `caller` | no | Same shape as the run route. |
 | `exitCode` | no | int or `null`. |
 | `usage` | no | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` (ints ≥ 0). Other keys pass through. |
-| `costUsd` | no | ≥ 0 or `null`. With `usage`, Session Manager prices it again with `costOfUsage` and keeps your figure as `cliCostUsd`. |
+| `costUsd` | no | ≥ 0 or `null`. Only for provider `anthropic` with `usage` does Session Manager price it again with `costOfUsage` and keep your figure as `cliCostUsd`. Otherwise it is stored as sent (`null` when omitted). |
 | `sessionId` | no | uuid. **Required** when `persisted: true`. |
 | `persisted` | no | `true` = the run kept its transcript (History then skips it, as for run Tasks). |
 | `prompt`, `output`, `envelope` | no | Stored in the body file (1 MiB caps). |
@@ -520,6 +523,30 @@ Content-Type: application/json
 
 `rejected` is `[{ index, error }]`, where `error` is the first schema issue as `"<path>: <message>"` or a write
 error. Route errors: `400 invalid_request`, `403 tasks_disabled` and `500 import_failed`.
+
+### Recording non-Anthropic calls
+
+A caller that runs another provider's model itself (for example Burrow's Gemini image generation) records
+every call, success or failure, with this route. Set `provider` and the provider's own `model` name:
+
+```json
+{
+  "cwd": "/home/me/Projects/Burrow",
+  "records": [{
+    "importId": "burrow-cover-2026-11-28-render-0",
+    "provider": "google", "model": "gemini-2.5-flash-image", "agent": "gemini", "missionId": "cover-art",
+    "caller": { "pipeline": "cover-art", "runId": "2026-11-28", "step": "render" },
+    "startedAt": "2026-11-28T18:04:00.000Z", "durationMs": 1840, "status": "error", "exitCode": null,
+    "envelope": { "httpStatus": 402, "body": { "error": { "code": 402, "message": "Billing required" } } },
+    "costUsd": 0
+  }]
+}
+```
+
+- `output` may be a file path or a reference string (for example where the image was saved).
+- `status` uses the same enum. An HTTP failure is `error`, with `exitCode: null` and the HTTP status and body in `envelope`.
+- History prices these rows from `costUsd`, since `costOfUsage` knows only Anthropic prices.
+- The fallback rule below does not apply to them. Session Manager cannot run these calls, so they are always imported.
 
 ## Fallback rule: direct `claude -p`, then import
 

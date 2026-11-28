@@ -282,6 +282,18 @@ const promptSessionsCreateWorktree = z.object({
 
 // Renderer entry point for reopening a completed Epic in place (lib/epic/epicReopen.cjs).
 const promptSessionsCwd = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+// Owner comment on a proposal (lib/epic/ownerComment.cjs).
+const promptSessionsOwnerComment = z.object({
+  cwd: z.string().min(1).max(4096),
+  epicId: z.string().regex(PROMPT_SESSION_ID_RE),
+  comment: z.string().min(1).max(4000),
+  mode: z.literal('approve'),
+}).strict();
+const promptSessionsSendBack = z.object({
+  cwd: z.string().min(1).max(4096),
+  epicId: z.string().regex(PROMPT_SESSION_ID_RE),
+  comment: z.string().min(1).max(4000),
+}).strict();
 const promptSessionsReadArchived = z.object({ cwd: z.string().min(1).max(4096), epicId: z.string().regex(PROMPT_SESSION_ID_RE) }).strict();
 const promptSessionsReadSessionTranscript = z.object({ cwd: z.string().min(1).max(4096), sessionId: z.string().min(1).max(128) }).strict();
 const promptSessionsReopen = z.object({ cwd: z.string().min(1).max(4096), epicId: z.string().regex(PROMPT_SESSION_ID_RE) }).strict();
@@ -2021,6 +2033,8 @@ module.exports = {
     epicPurge,
     promptSessionsCwd,
     promptSessionsReadArchived,
+    promptSessionsOwnerComment,
+    promptSessionsSendBack,
     promptSessionsReadSessionTranscript,
     promptSessionsMergeToMain,
     epicChangesGet,

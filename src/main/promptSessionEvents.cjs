@@ -136,6 +136,14 @@ async function appendResponseEventWithReason(cwd, sourcePromptId, text, meta = {
           event.reply.release = { version: rel.version, commits: rel.commits.slice() };
         }
       }
+      // Owner comment on a proposal (lib/epic/ownerComment.cjs) — { mode } plus
+      // a string delivery only; nothing else rides along.
+      if (meta && meta.ownerComment && typeof meta.ownerComment === 'object') {
+        event.ownerComment = { mode: meta.ownerComment.mode };
+        if (typeof meta.ownerComment.delivery === 'string' && meta.ownerComment.delivery) {
+          event.ownerComment.delivery = meta.ownerComment.delivery;
+        }
+      }
       data.events[sourcePromptId] = [...events, event];
       await config.writeJson(path, data, { writer: 'scheduler' });
       broadcast(EVENT_APPENDED_CHANNEL, { cwd, promptSessionId: sourcePromptId, event });

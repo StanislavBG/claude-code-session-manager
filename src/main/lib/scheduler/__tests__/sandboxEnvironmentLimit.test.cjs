@@ -179,3 +179,26 @@ test('claude-dir-write: error word after the path', () => {
 test('claude-dir-write: plain "block" does not match', () => {
   expect(detectSandboxEnvironmentLimit('sandbox config block lists .claude/skills')).toBeNull();
 });
+
+const ROOTS = ['/home/u/wt', '/tmp/x'];
+const KILN = "OSError: [Errno 30] Read-only file system: '/home/u/Self/finance/business/ideas/data/.kiln.lock'";
+test('outside-write-roots: EROFS outside every root', () => {
+  const r = sandboxLimitFromStreamJson(stream(KILN), { writeRoots: ROOTS });
+  expect(r.kind).toBe('outside-write-roots');
+  expect(r.evidence).toContain('.kiln.lock');
+});
+test('outside-write-roots: inside a root is a miss', () => {
+  expect(sandboxLimitFromStreamJson(stream("OSError: [Errno 30] Read-only file system: '/home/u/wt/data/x'"), { writeRoots: ROOTS })).toBeNull();
+  expect(sandboxLimitFromStreamJson(stream("OSError: [Errno 30] Read-only file system: '/home/u/wt'"), { writeRoots: ROOTS })).toBeNull();
+});
+test('outside-write-roots: no roots is a miss', () => {
+  expect(sandboxLimitFromStreamJson(stream(KILN))).toBeNull();
+  expect(sandboxLimitFromStreamJson(stream(KILN), { writeRoots: [] })).toBeNull();
+});
+test('outside-write-roots: path-prefix trap', () => {
+  expect(sandboxLimitFromStreamJson(stream("OSError: [Errno 30] Read-only file system: '/home/u/wt2/x'"), { writeRoots: ROOTS })?.kind).toBe('outside-write-roots');
+});
+test('outside-write-roots: traceback block form', () => {
+  const tb = `Traceback (most recent call last):\n  File "k.py", line 3, in <module>\n    open(p, "w")\n${KILN}\n`;
+  expect(sandboxLimitFromStreamJson(stream(tb), { writeRoots: ROOTS })?.kind).toBe('outside-write-roots');
+});

@@ -9,6 +9,8 @@
  * in user code or the bare word "sandbox" never matches.
  */
 
+const nodePath = require('node:path');
+
 const PATTERNS = [
   ['claude-dir-write', /^(?=[^\n]*(?:denied|EPERM|EACCES|read-only|not permitted|\bblocked\b|\bblocks\b))[^\n]*?(?:sandbox[^\n]{0,80}\.claude\/|\.claude\/[^\n]{0,80}sandbox)|(?:Operation not permitted|Permission denied|Errno 30|Read-only file system|read-only filesystem)[^\n]{0,160}\.claude\/|\.claude\/[^\n]{0,160}(?:Operation not permitted|Permission denied|Errno 30|Read-only file system|read-only filesystem)/im],
   ['unix-socket', /(?:Operation not permitted)[^\n]{0,80}AF_UNIX|AF_UNIX[^\n]{0,80}Operation not permitted/i],
@@ -32,11 +34,36 @@ function detectSandboxEnvironmentLimit(text) {
   return null;
 }
 
+const RO_PATH = /(?:Read-only file system|Errno 30)\]?:?\s*['"]?(\/[^'"\s]+)/i;
+
+/**
+ * EROFS on an absolute path outside every sandbox write root = the sandbox
+ * refused the write. Without writeRoots there is no policy to judge against.
+ * @param {string} line @param {unknown} writeRoots
+ */
+function detectOutsideWriteRoots(line, writeRoots) {
+  if (!Array.isArray(writeRoots) || writeRoots.length === 0) return null;
+  const m = RO_PATH.exec(line);
+  if (!m) return null;
+  const p = nodePath.resolve(m[1]);
+  const inside = writeRoots.some((r) => {
+    if (typeof r !== 'string' || !r) return false;
+    const root = nodePath.resolve(r);
+    return p === root || p.startsWith(root.endsWith('/') ? root : root + '/');
+  });
+  return inside ? null : { kind: 'outside-write-roots', evidence: line.slice(0, 200) };
+}
+
 /** Plain per-line detection (single-line matches only). */
-function detectPerLine(text) {
+function detectPerLine(text, writeRoots) {
   if (typeof text !== 'string' || !text) return null;
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
     const hit = detectSandboxEnvironmentLimit(line);
+    if (hit) return hit;
+  }
+  for (const line of lines) {
+    const hit = detectOutsideWriteRoots(line, writeRoots);
     if (hit) return hit;
   }
   return null;
@@ -51,10 +78,10 @@ function detectPerLine(text) {
  * header), so a later unrelated line never joins it; each new header opens a
  * fresh block (chained tracebacks work). Linear: one pass tracking the block start.
  */
-function detectBashBody(text) {
+function detectBashBody(text, writeRoots) {
   if (typeof text !== 'string' || !text) return null;
   const lines = text.split(/\r?\n/);
-  const direct = detectPerLine(text);
+  const direct = detectSandboxPatternsPerLine(lines);
   if (direct) return direct;
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -72,6 +99,19 @@ function detectBashBody(text) {
       return { kind: 'readonly-tmp', evidence: lines[i].slice(0, 200) };
     }
   }
+  for (const line of lines) {
+    const hit = detectOutsideWriteRoots(line, writeRoots);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** @param {string[]} lines */
+function detectSandboxPatternsPerLine(lines) {
+  for (const line of lines) {
+    const hit = detectSandboxEnvironmentLimit(line);
+    if (hit) return hit;
+  }
   return null;
 }
 
@@ -80,10 +120,14 @@ function detectBashBody(text) {
  * itself produced is considered: decoded Bash tool_result content, and the
  * executor's `SCHEDULER_VERDICT: FAIL <reason>` from the final result text.
  * Text a job merely read (Read tool_result) or quoted (assistant text) is ignored.
+ * `opts.writeRoots` (the run's sandbox allowWrite list) enables the
+ * 'outside-write-roots' kind: EROFS on an absolute path under no root.
  * @param {string} text
- * @returns {null | { kind: 'claude-dir-write'|'unix-socket'|'readonly-tmp', evidence: string }}
+ * @param {{ writeRoots?: string[] }} [opts]
+ * @returns {null | { kind: 'claude-dir-write'|'unix-socket'|'readonly-tmp'|'outside-write-roots', evidence: string }}
  */
-function sandboxLimitFromStreamJson(text) {
+function sandboxLimitFromStreamJson(text, opts = {}) {
+  const writeRoots = opts && Array.isArray(opts.writeRoots) ? opts.writeRoots : undefined;
   if (typeof text !== 'string' || !text) return null;
   const bashIds = new Set();
   let hit = null;
@@ -114,7 +158,7 @@ function sandboxLimitFromStreamJson(text) {
           : Array.isArray(item.content)
             ? item.content.filter((b) => b && b.type === 'text').map((b) => b.text ?? '').join('')
             : '';
-        hit = detectBashBody(body);
+        hit = detectBashBody(body, writeRoots);
       }
     }
   }
@@ -122,7 +166,7 @@ function sandboxLimitFromStreamJson(text) {
   if (resultText || structuredOutput) {
     // Lazy require: runVerify.cjs is large.
     const { scanSentinelReason } = require('../../runVerify.cjs');
-    return detectPerLine(scanSentinelReason({ resultText, ...(structuredOutput ? { structuredOutput } : {}) }, []));
+    return detectPerLine(scanSentinelReason({ resultText, ...(structuredOutput ? { structuredOutput } : {}) }, []), writeRoots);
   }
   return null;
 }

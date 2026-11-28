@@ -7063,6 +7063,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       } catch { /* audit must not break dispatch */ }
       safeLog(`[scheduler] environment would block (report mode, not blocked): ${wb.what} — ${wb.detail}\n`);
     }
+    const sandboxAllowWrite = sandboxPolicy?.settings?.sandbox?.filesystem?.allowWrite;
+    const sandboxWriteRoots = Array.isArray(sandboxAllowWrite) ? sandboxAllowWrite : null;
     const sandboxMeta = { ...sandboxPolicy.summary, tmpDir: sandboxTmpDir, enforcement: enforcementMode };
     safeLog(`[scheduler] sandbox: level=${sandboxMeta.level} environment=${sandboxMeta.environment ?? 'none'} profile=${sandboxMeta.profile ?? 'none'} ` +
       `network=${sandboxMeta.network ? (sandboxMeta.network.join(',') || 'none') : 'unrestricted'} reason=${sandboxMeta.reason ?? 'none'} ` +
@@ -7254,7 +7256,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         removeSandboxTmp();
         // Only the OS-sandboxed run can hit a sandbox refusal; stamped at finalize if the row ends failed/needs_review.
         const sandboxLimit = sandboxMeta.level === 'os-sandbox'
-          ? sandboxLimitFromStreamJson(readTail(logPath, 16384)) : null;
+          ? sandboxLimitFromStreamJson(readTail(logPath, 16384), sandboxWriteRoots ? { writeRoots: sandboxWriteRoots } : {}) : null;
         resolve({
           exitCode: effectiveCode, durationMs, rateLimited, networkError, sandboxLimit, launchFailure: launchFailed, resultStats,
           leakedDescendants: leaked, sessionId, killedByWatchdog: effectiveKilledByWatchdog, budgetKillReason,

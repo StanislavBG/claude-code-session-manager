@@ -157,7 +157,7 @@ test('no Task projects leaves the output unchanged', async () => {
 test('a non-Anthropic Task model uses its stored costUsd, not Anthropic token pricing', async () => {
   const s1 = noonDaysAgo(1);
   const d1 = localDate(s1);
-  const IMG = 'gemini-2.5-flash-image';
+  const IMG = 'google/gemini-2.5-flash-image';
   const claudeUsage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const day = (imgCost) => [{
     date: d1, tasks: 2, input_tokens: 2290, output_tokens: 1490, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, costUsd: 0.05,
@@ -175,7 +175,7 @@ test('a non-Anthropic Task model uses its stored costUsd, not Anthropic token pr
     readTaskUsageDays: async () => day(imgCost),
   });
   const opusCost = costOfUsage(OPUS, { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheCreationTokens: 0 }).costUsd;
-  const defaultImg = costOfUsage(IMG, { inputTokens: 1290, outputTokens: 1290, cacheReadTokens: 0, cacheCreationTokens: 0 }).costUsd;
+  const defaultImg = costOfUsage('gemini-2.5-flash-image', { inputTokens: 1290, outputTokens: 1290, cacheReadTokens: 0, cacheCreationTokens: 0 }).costUsd;
   expect(defaultImg).not.toBeCloseTo(0.039, 6);
 
   const row = (await run(0.039)).days.find((d) => d.date === d1).byProject[key];
@@ -187,4 +187,29 @@ test('a non-Anthropic Task model uses its stored costUsd, not Anthropic token pr
   const rowNull = (await run(null)).days.find((d) => d.date === d1).byProject[key];
   expect(rowNull.byModel[IMG].costUsd).toBe(0);
   expect(rowNull.byModel[IMG].estimated).toBe(true);
+});
+
+test('real-ledger Tasks key per provider and never merge with a same-id rollup model', async () => {
+  const IMG = 'gemini-2.5-flash-image';
+  const s1 = noonDaysAgo(1);
+  const d1 = localDate(s1);
+  const imgUsage = { input_tokens: 1290, output_tokens: 1290, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const imp = (taskId, provider, costUsd) => taskLedger.appendImported(projCwd, {
+    taskId, cwd: projCwd, agent: 'burrow', model: IMG, provider, startedAt: s1, endedAt: s1,
+    status: 'ok', exitCode: 0, usage: imgUsage, costUsd, importId: `imp-${taskId}`, prompt: 'p', output: 'o',
+  });
+  await imp('g1', 'google', 0.039);
+  await imp('v1', 'vertex', 0.05);
+  const rollTokens = { inputTokens: 700, outputTokens: 300, cacheReadTokens: 0, cacheCreationTokens: 0 };
+  await historyRollup.appendRollupDays([
+    { date: d1, projectDir: 'proj-a', modelId: historyRollup.TOTALS_MODEL_ID, promptCount: 1, toolCallCount: 0, toolBreakdown: {}, errorCount: 0, sessionCount: 1, activeMinutes: 1, v: 4 },
+    { date: d1, projectDir: 'proj-a', modelId: IMG, ...rollTokens, cacheCreation1hTokens: 0, v: 4 },
+  ]);
+  const result = await historyDashboard.computeDashboard({ rangeDays: 30 }, {
+    listTaskProjects: () => [{ cwd: projCwd, enabled: true, changedAt: 1 }],
+  });
+  expect(result.byModelTotals[`google/${IMG}`].costUsd).toBeCloseTo(0.039, 12);
+  expect(result.byModelTotals[`vertex/${IMG}`].costUsd).toBeCloseTo(0.05, 12);
+  expect(result.byModelTotals[IMG].costUsd).toBeCloseTo(costOfUsage(IMG, rollTokens).costUsd, 12);
+  expect(result.byModelTotals[IMG].inputTokens).toBe(700);
 });

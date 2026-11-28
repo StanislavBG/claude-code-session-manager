@@ -335,3 +335,18 @@ test('listPersistedSessionIds: pruned day files drop their ids', async () => {
   await ledger.pruneOld(cwd, { now: new Date('2026-11-22T12:00:00.000Z').getTime() });
   expect(await ledger.listPersistedSessionIds(cwd)).toEqual(new Set(['sess-new']));
 });
+
+test('readTaskUsageDays keys non-Anthropic models as provider/model', async () => {
+  const at = '2026-11-20T12:00:00.000Z';
+  const d = localDate(at);
+  await ledger.appendImported(cwd, { ...startRow('a1'), ...endRow('a1', at), startedAt: at, model: 'shared-model', importId: 'i-a1' });
+  await ledger.appendImported(cwd, { ...startRow('g1'), ...endRow('g1', at), startedAt: at, model: 'shared-model', provider: 'google', importId: 'i-g1' });
+  await ledger.appendImported(cwd, { ...startRow('g2'), ...endRow('g2', at), startedAt: at, model: 'gemini-x', provider: 'google', importId: 'i-g2' });
+  await ledger.appendImported(cwd, { ...startRow('g3'), ...endRow('g3', at), startedAt: at, model: null, provider: 'google', importId: 'i-g3' });
+  const [day] = await ledger.readTaskUsageDays(cwd, { sinceDate: d, untilDate: d });
+  expect(Object.keys(day.byModel).sort()).toEqual(['google/gemini-x', 'google/shared-model', 'google/unknown', 'shared-model']);
+  expect(day.byModel['shared-model']).toMatchObject({ tasks: 1, provider: 'anthropic' });
+  expect(day.byModel['google/shared-model']).toMatchObject({ tasks: 1, provider: 'google' });
+  expect(day.byModel['google/gemini-x']).toMatchObject({ tasks: 1, provider: 'google' });
+  expect(day.byModel['google/unknown']).toMatchObject({ tasks: 1, provider: 'google' });
+});

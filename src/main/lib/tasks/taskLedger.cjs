@@ -515,7 +515,9 @@ async function hasImport(cwd, importId) {
  * [{ date, tasks, input_tokens, output_tokens, cache_read_input_tokens,
  *    cache_creation_input_tokens, costUsd, byModel }] for local dates
  * (YYYY-MM-DD, inclusive) that have at least one Task. `byModel` maps the
- * Task's `model` (or 'unknown') to { tasks, <USAGE_KEYS>, provider,
+ * a key — the Task's `model` (or 'unknown') for provider 'anthropic' (missing =
+ * 'anthropic'), else `${provider}/${model}` so providers never merge and never
+ * collide with a transcript rollup model id — to { tasks, <USAGE_KEYS>, provider,
  * costUsd (sum of numeric costs), uncostedTasks (null/non-numeric cost) } so a reader can
  * price usage per model (historyDashboard.cjs does).
  */
@@ -534,9 +536,11 @@ async function readTaskUsageDays(cwd, { sinceDate, untilDate } = {}) {
     }
     d.tasks += 1;
     const model = typeof t.model === 'string' && t.model ? t.model : 'unknown';
-    const m = d.byModel[model] ?? (d.byModel[model] = {
+    const provider = t.provider || 'anthropic';
+    const key = provider === 'anthropic' ? model : `${provider}/${model}`;
+    const m = d.byModel[key] ?? (d.byModel[key] = {
       tasks: 0, ...Object.fromEntries(USAGE_KEYS.map((k) => [k, 0])),
-      provider: t.provider || 'anthropic', costUsd: 0, uncostedTasks: 0,
+      provider, costUsd: 0, uncostedTasks: 0,
     });
     m.tasks += 1;
     const cost = typeof t.costUsd === 'number' ? t.costUsd : (t.costUsd == null ? NaN : Number(t.costUsd));

@@ -545,3 +545,41 @@ test('park re-run: no epicId -> no body, no bodyPath; command/file rows get ranA
     assert.equal(typeof rows[2].detail, 'string');
   } finally { await closeSrv(srv); }
 });
+
+test('park re-run: writeCheckBody resolves null -> no bodyPath, no body; other fields kept', async () => {
+  const prdOutcomeRecord = require('../lib/scheduler/prdOutcomeRecord.cjs');
+  const spy = vi.spyOn(prdOutcomeRecord, 'writeCheckBody').mockResolvedValue(null);
+  const srv = await listen((req, res) => { res.writeHead(200); res.end('null-write'); });
+  try {
+    const port = /** @type {any} */ (srv.address()).port;
+    const t = setup('httpnullwrite', GREEN, httpCrit(port));
+    const [row] = (await runGateShadow(t.job)).criteriaChecks;
+    assert.ok(spy.mock.calls.length >= 1);
+    assert.ok(!('bodyPath' in row));
+    assert.ok(!('body' in row));
+    assert.equal(row.id, 'ac-1');
+    assert.equal(row.kind, 'http');
+    assert.equal(row.ok, true);
+    assert.equal(typeof row.detail, 'string');
+    assert.equal(typeof row.bodyBytes, 'number');
+    assert.equal(typeof row.ranAt, 'string');
+    assert.equal(row.stage, 'park-rerun');
+  } finally { spy.mockRestore(); await closeSrv(srv); }
+});
+
+test('park re-run: epicId absent -> sourcePromptId names the outcomes folder', async () => {
+  const srv = await listen((req, res) => { res.writeHead(200); res.end('from-source-prompt'); });
+  try {
+    const port = /** @type {any} */ (srv.address()).port;
+    const t = setup('httpsrcprompt', GREEN, httpCrit(port));
+    delete t.job.epicId;
+    t.job.sourcePromptId = 'gate-epic';
+    persistJob(t);
+    const [row] = (await runGateShadow(t.job)).criteriaChecks;
+    assert.equal(typeof row.bodyPath, 'string');
+    assert.ok(row.bodyPath.endsWith('ac-1.park-rerun.txt'), row.bodyPath);
+    assert.ok(row.bodyPath.split(path.sep).includes('gate-epic'), row.bodyPath);
+    assert.ok(/outcome/i.test(row.bodyPath), row.bodyPath);
+    assert.equal(fs.readFileSync(row.bodyPath, 'utf8'), 'from-source-prompt');
+  } finally { await closeSrv(srv); }
+});

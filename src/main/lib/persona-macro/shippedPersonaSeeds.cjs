@@ -579,6 +579,17 @@ const SHIPPED_PERSONA_SEEDS = deepFreeze({
         executorOnly: "true",
       },
     },
+    {
+      commit: "seed-v15-own-http",
+      bodySha256: "dde6a42dd89152c0e2b0e3067829c7bf92d3b0aee99c4c878bf1b6feba31a213",
+      fm: {
+        description: "Validates a finished PLAN (the PRDs its validate PRD lists) once, after its last PRD lands — re-runs each PRD's gate, checks every acceptance criterion against the real tree, reviews the plan's combined diff, and reports one VERIFIED/REFUTED verdict per PRD as checked JSON (the CLI enforces the schema). Runs headless as a scheduled PRD (agentType: validator); never edits product code and never queues work.",
+        tools: "Read, Grep, Glob, Bash",
+        model: "sonnet",
+        title: "Engineering — Plan Validator",
+        executorOnly: "true",
+      },
+    },
   ],
   "demo-video-builder": [
     {

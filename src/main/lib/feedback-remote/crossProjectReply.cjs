@@ -957,7 +957,75 @@ function registerAdminRoute(adminHttp, deps) {
   });
 }
 
+const SEND_BACK_MAX_CHARS = 4000;
+const SEND_BACK_AUDIT = 'cross-project-send-back';
+
+/** Replies already counted against a thread's cap: receipts on Y plus
+ *  replies still held in the pending-reply ledger (as sendFeedbackReply counts). */
+function threadRepliesUsed(cwd, yId) {
+  return readReceipts(cwd, yId).length + countPendingForThread(cwd, yId);
+}
+
+/**
+ * sendBackProposal({ cwd, epicId, comment }, deps) → Promise<result>
+ *
+ * HUMAN-ONLY (desktop IPC; no admin route, no MCP tool). Sends a human's
+ * comment on a still-`proposed` cross-project proposal Y back to the asking
+ * Epic through the reply leg (thread lock, cap, deliverAuthorizedReply,
+ * fallback). Y stays proposed and unstarted; its receipt is appended with
+ * allowInactive. deps: as deliverAuthorizedReply.
+ */
+async function sendBackProposal({ cwd, epicId, comment } = {}, deps = {}) {
+  const audit = deps.appendAudit || appendAuditEvent;
+  const text = typeof comment === 'string' ? comment.trim() : '';
+  if (!text) return bad(400, 'comment is empty');
+  if (text.length > SEND_BACK_MAX_CHARS) return bad(400, `comment is over ${SEND_BACK_MAX_CHARS} characters`);
+  const replierCwd = typeof cwd === 'string' && cwd ? resolveProjectContext({ cwd }).cwd : null;
+  if (!replierCwd || typeof epicId !== 'string' || !epicId) return bad(404, 'unknown Epic');
+  const y = readActiveIndex(replierCwd).sessions[epicId];
+  if (!y) return bad(404, `unknown Epic ${epicId}`);
+  if (y.status !== 'proposed') return bad(409, `Epic ${epicId} is ${y.status}, not proposed`);
+  const src = y.source || {};
+  if (src.producer !== 'cross-project-feedback') return bad(409, 'this proposal did not come from another project');
+  const resolved = resolveThread(src);
+  if (!resolved.ok) return bad(409, resolved.error);
+  const rt = resolved.thread;
+  const legacy = resolved.legacy;
+  const threadField = legacy ? { thread: 'legacy' } : {};
+  let targetCwd;
+  try {
+    targetCwd = config.validatePath(path.resolve(rt.cwd));
+  } catch (e) {
+    return bad(409, `thread cwd rejected: ${e.message}`);
+  }
+
+  const project = path.basename(replierCwd);
+  const message = `The owner of ${project} commented on your proposal "${y.goalText || epicId}" instead of starting it:\n\n`
+    + `${text}\n\n`
+    + `The proposal stays proposed and unstarted in ${project}. `
+    + 'Please send a revised proposal with feedback_open_session.';
+
+  return withThreadLock(`${realOr(replierCwd)}\u0000${epicId}`, async () => {
+    const used = threadRepliesUsed(replierCwd, epicId);
+    if (used >= MAX_REPLIES_PER_THREAD) {
+      return bad(429, `reply limit of ${MAX_REPLIES_PER_THREAD} reached for this thread`);
+    }
+    const outcome = 'question';
+    const result = await deliverAuthorizedReply({
+      replierCwd, yId: epicId, y, rt, legacy, eventMode: resolved.mode === 'event', threadField, targetCwd,
+      message, outcome, referencePaths: [], hash: replyHash(outcome, message), sent: used,
+      allowInactive: true,
+    }, deps);
+    if (!result || !result.ok) return result;
+    audit(SEND_BACK_AUDIT, {
+      cwd: replierCwd, epicId, toCwd: targetCwd, toEpicId: result.toEpicId || rt.epicId || null, delivery: result.delivery,
+    });
+    return result;
+  });
+}
+
 module.exports = {
+  sendBackProposal,
   MAX_REPLIES_PER_THREAD,
   REPLY_OUTCOMES,
   composeReplyPrompt,

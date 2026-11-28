@@ -332,7 +332,7 @@ function expectedFromCriteria(criteria, checks) {
  * judged PRD, each criterion id, its statement, and its mechanical check
  * result (http/file run at validator dispatch; command as stored), plus the
  * body sidecar path of each http row. '' when no PRD has structured criteria.
- * @param {Array<{ slug: string, criteria: unknown, checks: unknown }>} prds
+ * @param {Array<{ slug: string, criteria: unknown, checks: unknown, own?: boolean }>} prds
  * @returns {string}
  */
 function formatCriteriaChecksSection(prds) {
@@ -348,7 +348,7 @@ function formatCriteriaChecksSection(prds) {
     for (const c of Array.isArray(p.checks) ? p.checks : []) {
       if (isPlainObject(c) && typeof c.id === 'string') byId.set(c.id, c);
     }
-    const lines = [`### ${oneLine(p.slug, 200)}`];
+    const lines = [p.own === true ? `### ${oneLine(p.slug, 200)} (this validate PRD's own criteria)` : `### ${oneLine(p.slug, 200)}`];
     for (const c of p.criteria) {
       if (!isPlainObject(c) || typeof c.id !== 'string') continue;
       const r = byId.get(c.id);

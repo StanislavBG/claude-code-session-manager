@@ -4417,15 +4417,17 @@ async function runDispatchCriteriaChecks(cwd, epicId, slug, criteria, stored, { 
  * `httpRetry` overrides the dispatch retry defaults (tests only).
  * @param {any} job
  * @param {{ runChecks?: boolean, httpRetry?: import('./lib/scheduler/criteriaChecks.cjs').HttpRetry }} [opts]
- * @returns {Promise<{ expected: Record<string, { ids: string[], failedIds: string[] }>, section: string }>}
+ * Also runs the validate PRD's own http + file criteria → `ownChecks`
+ * (listed in the section, not in `expected`; [] with runChecks: false).
+ * @returns {Promise<{ expected: Record<string, { ids: string[], failedIds: string[] }>, section: string, ownChecks: Record<string, unknown>[] }>}
  */
 async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry } = {}) {
   /** @type {Record<string, { ids: string[], failedIds: string[] }>} */
   const expected = {};
   try {
-    if (!job || job.agentType !== 'validator' || !Array.isArray(job.dependsOn) || !job.dependsOn.length) return { expected, section: '' };
+    if (!job || job.agentType !== 'validator' || !Array.isArray(job.dependsOn) || !job.dependsOn.length) return { expected, section: '', ownChecks: [] };
     const epicId = job.epicId || job.sourcePromptId;
-    if (!job.cwd || !isSafeEpicId(epicId)) return { expected, section: '' };
+    if (!job.cwd || !isSafeEpicId(epicId)) return { expected, section: '', ownChecks: [] };
     const texts = await prdPaths.readEpicPrdTexts(job.cwd, epicId, job.dependsOn);
     const prds = [];
     for (const slug of job.dependsOn) {
@@ -4440,10 +4442,34 @@ async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry }
       if (exp) expected[slug] = exp;
       prds.push({ slug, criteria, checks });
     }
-    return { expected, section: formatCriteriaChecksSection(prds) };
+    // The validate PRD's OWN http + file criteria run here too (its sandbox
+    // cannot reach host loopback); never added to `expected`.
+    /** @type {Record<string, unknown>[]} */
+    let ownChecks = [];
+    if (typeof job.slug === 'string' && job.slug) {
+      const ownTexts = await prdPaths.readEpicPrdTexts(job.cwd, epicId, [job.slug]);
+      const ownText = ownTexts.get(job.slug);
+      let ownCriteria = null;
+      if (typeof ownText === 'string') {
+        try { ownCriteria = parsePrdFile(ownText).frontmatter.criteria; } catch { ownCriteria = null; }
+      }
+      const mech = Array.isArray(ownCriteria)
+        ? ownCriteria.filter((c) => c && c.check && (c.check.kind === 'http' || c.check.kind === 'file'))
+        : [];
+      if (mech.length) {
+        const mechIds = new Set(mech.map((c) => c.id));
+        if (runChecks) {
+          const stored = await readStoredCriteriaChecks(job.cwd, epicId, job.slug);
+          const merged = await runDispatchCriteriaChecks(job.cwd, epicId, job.slug, mech, stored, { httpRetry });
+          ownChecks = merged.filter((c) => c && mechIds.has(c.id) && c.stage === 'validator-dispatch');
+        }
+        prds.push({ slug: job.slug, criteria: mech, checks: ownChecks, own: true });
+      }
+    }
+    return { expected, section: formatCriteriaChecksSection(prds), ownChecks };
   } catch (e) {
     console.error('[scheduler] loadValidatorCriteriaContext error', job && job.slug, e && e.message ? e.message : e);
-    return { expected, section: '' };
+    return { expected, section: '', ownChecks: [] };
   }
 }
 
@@ -6580,7 +6606,11 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // mechanical check results (http + file run fresh here, outside the sandbox), so its per-criterion verdict entries use the
   // same ids and never mark a failed check met (parseValidatorVerdict refuses that).
   if (job.agentType === 'validator') {
-    const { section, expected } = await loadValidatorCriteriaContext({ ...job, cwd: job.cwd || cwd });
+    const { section, expected, ownChecks } = await loadValidatorCriteriaContext({ ...job, cwd: job.cwd || cwd });
+    // Own http/file rows → outcome record `checks` (buildOutcomeFromJob).
+    if (Array.isArray(ownChecks) && ownChecks.length) {
+      job.criteriaChecks = { head: null, ranAt: new Date().toISOString(), results: ownChecks };
+    }
     // Stamped onto the queue row (spawnJob onPid) so notifyOriginatingTab
     // cross-checks the verdict against exactly these results.
     job.validatorCriteriaExpected = expected;
@@ -9113,6 +9143,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[idx].sessionId = sessionId;
             if (job.agentSnapshotId) s.jobs[idx].agentSnapshotId = job.agentSnapshotId;
             if (job.validatorCriteriaExpected) s.jobs[idx].validatorCriteriaExpected = job.validatorCriteriaExpected;
+            if (job.criteriaChecks) s.jobs[idx].criteriaChecks = job.criteriaChecks;
             s.jobs[idx].runtime = { pid, runId, startedAt: s.jobs[idx].startedAt, sessionId, cwd };
             s.jobs[idx].dispatchPhase = 'spawned';
             s.jobs[idx].dispatchPhaseAt = new Date().toISOString();

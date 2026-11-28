@@ -176,7 +176,7 @@ describe('scheduler loadValidatorCriteriaContext', () => {
     assert.doesNotMatch(ctx.section, /3788-b/);
 
     const nonValidator = await loadValidatorCriteriaContext({ agentType: 'dev-lead', cwd, epicId, dependsOn: ['3787-a'] });
-    assert.deepEqual(nonValidator, { expected: {}, section: '' });
+    assert.deepEqual(nonValidator, { expected: {}, section: '', ownChecks: [] });
   });
 
   describe('loopback http criteria with the OS sandbox available (socat present)', () => {
@@ -387,6 +387,71 @@ describe('scheduler loadValidatorCriteriaContext', () => {
         assert.equal(row.attempts, 1);
       } finally {
         await new Promise((resolve) => ok.close(resolve));
+      }
+    });
+
+    /** @param {string} epicId @param {unknown[]} ownCriteria */
+    const ownFixture = (epicId, ownCriteria) => {
+      const cwd = fs.mkdtempSync(path.join(tmpHome, 'proj-'));
+      const epicDir = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', epicId);
+      fs.mkdirSync(path.join(epicDir, 'prds'), { recursive: true });
+      fs.mkdirSync(path.join(epicDir, 'outcomes'), { recursive: true });
+      fs.writeFileSync(path.join(epicDir, 'prds', '5001-judged.md'), `---\ntitle: J\ncriteria: ${JSON.stringify([{ id: 'j1', statement: 'judged', check: { kind: 'command', spec: 'true' } }])}\n---\n# Goal\n\nx\n`);
+      fs.writeFileSync(path.join(epicDir, 'prds', '5002-validate.md'), `---\ntitle: V\nagentType: validator\ncriteria: ${JSON.stringify(ownCriteria)}\n---\n# Goal\n\nv\n`);
+      return { cwd, epicDir };
+    };
+    const ownJob = (cwd, epicId) => ({ agentType: 'validator', cwd, epicId, slug: '5002-validate', dependsOn: ['5001-judged'] });
+
+    it("runs the validate PRD's own http criteria: ownChecks PASS with bodyPath, own block in the section, not in expected", async () => {
+      const epicId = 'epic-own';
+      const { cwd, epicDir } = ownFixture(epicId, [
+        { id: 'own-live', statement: 'own route answers', check: { kind: 'http', spec: { url: `${base}/ok` } } },
+        { id: 'own-manual', statement: 'judge me', check: { kind: 'manual' } },
+      ]);
+      const ctx = await loadValidatorCriteriaContext(ownJob(cwd, epicId), { httpRetry: { attempts: 1 } });
+      assert.equal(ctx.ownChecks.length, 1);
+      const row = ctx.ownChecks[0];
+      assert.equal(row.id, 'own-live');
+      assert.equal(row.ok, true);
+      assert.equal(row.stage, 'validator-dispatch');
+      assert.equal(typeof row.ranAt, 'string');
+      assert.equal(row.attempts, 1);
+      assert.equal(row.bodyPath, path.join(epicDir, 'outcomes', '5002-validate.bodies', 'own-live.txt'));
+      assert.ok(fs.existsSync(row.bodyPath));
+      assert.match(ctx.section, /### 5002-validate \(this validate PRD's own criteria\)/);
+      assert.match(ctx.section, /`own-live` \(http\) PASS/);
+      assert.ok(ctx.section.includes(`body: ${row.bodyPath}`));
+      assert.doesNotMatch(ctx.section, /own-manual/);
+      assert.equal('5002-validate' in ctx.expected, false);
+      assert.ok('5001-judged' in ctx.expected);
+    });
+
+    it('an own http criterion on a closed port is stored ok: false request failed:', async () => {
+      const tmp = http.createServer(() => {});
+      await new Promise((resolve) => tmp.listen(0, '127.0.0.1', resolve));
+      const port = tmp.address().port;
+      await new Promise((resolve) => tmp.close(resolve));
+      const epicId = 'epic-own-closed';
+      const { cwd } = ownFixture(epicId, [{ id: 'own-dead', statement: 'dead', check: { kind: 'http', spec: { url: `http://127.0.0.1:${port}/x` } } }]);
+      const ctx = await loadValidatorCriteriaContext(ownJob(cwd, epicId), { httpRetry: { attempts: 1 } });
+      assert.equal(ctx.ownChecks.length, 1);
+      assert.equal(ctx.ownChecks[0].ok, false);
+      assert.match(String(ctx.ownChecks[0].detail), /^request failed:/);
+      assert.match(ctx.section, /`own-dead` \(http\) FAIL/);
+    });
+
+    it('runChecks: false returns ownChecks [] and makes no own request', async () => {
+      let requests = 0;
+      const counted = http.createServer((req, res) => { requests += 1; res.writeHead(200); res.end('ok'); });
+      await new Promise((resolve) => counted.listen(0, '127.0.0.1', resolve));
+      try {
+        const epicId = 'epic-own-norun';
+        const { cwd } = ownFixture(epicId, [{ id: 'own-live', statement: 'x', check: { kind: 'http', spec: { url: `http://127.0.0.1:${counted.address().port}/ok` } } }]);
+        const ctx = await loadValidatorCriteriaContext(ownJob(cwd, epicId), { runChecks: false });
+        assert.deepEqual(ctx.ownChecks, []);
+        assert.equal(requests, 0);
+      } finally {
+        await new Promise((resolve) => counted.close(resolve));
       }
     });
   });

@@ -88,6 +88,13 @@ describe('writeOutcomeRecord', () => {
     assert.deepEqual(built.checks, [{ id: 'k', kind: 'file', ok: false, detail: 'missing' }]);
   });
 
+  it('buildOutcomeFromJob writes criteriaChecks.results to checks when no gateShadow', () => {
+    const rows = [{ id: 'own', kind: 'http', ok: true, detail: 'HTTP 200', stage: 'validator-dispatch' }];
+    const job = { slug: 'v', status: 'completed', exitCode: 0, criteriaChecks: { head: null, ranAt: 't', results: rows } };
+    const built = buildOutcomeFromJob({ job, verifyResult: null, commits: [], files: [] });
+    assert.deepEqual(built.checks, rows);
+  });
+
   it('rejects an unsafe slug or epicId before touching disk', async () => {
     await assert.rejects(writeOutcomeRecord({ cwd, epicId: EPIC, slug: '../evil', verdict: 'failed' }));
     await assert.rejects(writeOutcomeRecord({ cwd, epicId: '../x', slug: 'ok', verdict: 'failed' }));

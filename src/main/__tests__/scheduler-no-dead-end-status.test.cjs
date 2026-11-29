@@ -143,3 +143,20 @@ test('quarantined: a stale quarantined row under its resolve cap is selected by 
   const found = selectQuarantineAutoResolveTargets([job], Date.now(), 30 * MIN_MS);
   assert.ok(found.some((f) => f.slug === 'stale-quarantined-row'), 'a stale quarantined row under the cap must be auto-resolve-selectable');
 });
+
+test('needs_review: a sandbox-widen fix-plan park is never auto-resolve-selected; without the limit it is', () => {
+  const { isEligibleForNeedsReviewAutoResolve, isFixPlanParkWithoutAutoFix } = require('../scheduler/reviewLadder.cjs');
+  const base = {
+    slug: '5144-fix-widen-row',
+    isFixPlan: true,
+    status: 'needs_review',
+    statusHistory: [{ to: 'needs_review', at: new Date(Date.now() - 60 * MIN_MS).toISOString() }],
+  };
+  const widened = { ...base, environmentLimit: { kind: 'sandbox-widen' } };
+  assert.equal(isFixPlanParkWithoutAutoFix(widened), false);
+  assert.equal(isEligibleForNeedsReviewAutoResolve(widened, [widened]), false);
+  assert.equal(selectExhaustedNeedsReviewTargets([widened], Date.now(), 30 * MIN_MS).length, 0);
+  assert.equal(selectExhaustedNeedsReviewTargets([base], Date.now(), 30 * MIN_MS).length, 1);
+  const other = { ...base, environmentLimit: { kind: 'claude-path' } };
+  assert.equal(selectExhaustedNeedsReviewTargets([other], Date.now(), 30 * MIN_MS).length, 1);
+});

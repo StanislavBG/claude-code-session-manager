@@ -462,6 +462,7 @@ function isStrandedAutoFixPark(job, jobsInProject) {
  */
 function isFixPlanParkWithoutAutoFix(job) {
   if (!job || job.status !== 'needs_review') return false;
+  if (isSandboxWidenPark(job)) return false;
   if (job.autoFixAttempted === true) return false;
   return resolveIsFixPlan(job.slug, job.isFixPlan);
 }
@@ -483,6 +484,8 @@ function isFixPlanParkWithoutAutoFix(job) {
  */
 function isEligibleForNeedsReviewAutoResolve(job, jobsInProject = []) {
   if (isRefireCapped(job)) return false;
+  // A refused sandbox-widen park is released only by an architect reset.
+  if (isSandboxWidenPark(job)) return false;
   return isExhaustedAutoFix(job)
     || isGuardParkedWithoutAutoFix(job)
     || isStrandedAutoFixPark(job, jobsInProject)

@@ -12353,6 +12353,35 @@ async function reapDeadRunningJobs() {
         );
         if (committed) {
           if (guardHeadBeforeVal && headNow && headNow !== guardHeadBeforeVal) landedCommit = headNow;
+          // In-place fix-plan landing guard, reap flavour (same decision as
+          // spawnJob's in-place branch): commits already landed, so park.
+          if (resolveIsFixPlan(d.slug, row.isFixPlan)) {
+            let decision = null;
+            try {
+              const rangeNow = guardHeadBeforeVal && headNow && headNow !== guardHeadBeforeVal
+                ? (await gitTreeGuard.gitRangeCommits(rowCwd, guardHeadBeforeVal, headNow) || [])
+                : [];
+              decision = await module.exports.inPlaceSandboxWidenDecision({
+                isFixPlan: true,
+                rangeCommits: rangeNow,
+                ownShas: [],
+                siblingOverlap: false,
+                pathsForCommits: (sha) => gitChangedPaths({ cwd: rowCwd, branch: sha, forkSha: `${sha}^` }),
+              });
+            } catch (e) {
+              decision = { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: String(/** @type {any} */ (e)?.message || e) };
+            }
+            if (decision) {
+              const widenUnavailable = decision.unavailable ? (decision.error || 'unknown error') : null;
+              const tail = decision.landedShas.length ? ` — landed in place at ${decision.landedShas.map((x) => String(x).slice(0, 7)).join(', ')} — revert or approve` : '';
+              effectiveSuccess = false;
+              notLandedInfo = { verdict: 'sandbox_widen_refused', reason: (widenUnavailable ? `sandbox check unavailable: ${widenUnavailable}` : describeSandboxWiden(decision.sandboxWidenPaths)) + tail };
+              if (widenUnavailable) appendAuditEvent('sandbox_widen_check_unavailable', { slug: d.slug, cwd: rowCwd, error: widenUnavailable, source: 'reap-in-place' });
+              else appendAuditEvent('fix_plan_sandbox_widen_landed_in_place', { slug: d.slug, cwd: rowCwd, shas: decision.landedShas, paths: decision.sandboxWidenPaths, source: 'reap' });
+              integrationResults.set(d.slug, { effectiveSuccess, landedCommit, notLandedInfo, dirt, salvagePatch, uncommittedSnapshot, integrationDetail, sandboxWidenPaths: decision.sandboxWidenPaths, sandboxWidenUnavailable: widenUnavailable, inPlaceWidenShas: decision.landedShas });
+              continue;
+            }
+          }
         } else {
           effectiveSuccess = false;
           notLandedInfo = {
@@ -12633,7 +12662,17 @@ async function reapDeadRunningJobs() {
           const reapWiden = integrationResults.get(slug)?.sandboxWidenPaths;
           const reapWidenUnavailable = integrationResults.get(slug)?.sandboxWidenUnavailable || null;
           if (((Array.isArray(reapWiden) && reapWiden.length) || reapWidenUnavailable) && notLandedInfo?.verdict === 'sandbox_widen_refused') {
-            applySandboxWidenRefusal(s.jobs[idx], s.jobs, reapWiden || [], Date.now(), { unavailable: reapWidenUnavailable });
+            const reapWidenOrig = applySandboxWidenRefusal(s.jobs[idx], s.jobs, reapWiden || [], Date.now(), { unavailable: reapWidenUnavailable });
+            const reapWidenShas = integrationResults.get(slug)?.inPlaceWidenShas;
+            if (Array.isArray(reapWidenShas) && reapWidenShas.length) {
+              const tail = ` — landed in place at ${reapWidenShas.map((x) => String(x).slice(0, 7)).join(', ')} — revert or approve`;
+              s.jobs[idx].error = `${s.jobs[idx].error || ''}${tail}`;
+              s.jobs[idx].sandboxWidenLandedShas = [...reapWidenShas];
+              if (reapWidenOrig) {
+                reapWidenOrig.error = `${reapWidenOrig.error || ''}${tail}`;
+                reapWidenOrig.reviewNotice = buildReviewNotice({ job: reapWidenOrig, report: null, epicId: reapWidenOrig.sourcePromptId ?? null, now: Date.now() });
+              }
+            }
           }
           s.jobs[idx].exitCode = landed ? 0 : (s.jobs[idx].exitCode ?? 1);
           s.jobs[idx].finishedAt = new Date().toISOString();

@@ -312,6 +312,54 @@ describe('SettingsRemoteServices', () => {
     expect(api.serviceRevoke).toHaveBeenCalledWith('svc-1')
   })
 
+  it('row subtitle shows the short id, last seen time and opened count', async () => {
+    list = { ok: true, services: [{ ...service, serviceId: 'abcdef12-3456', openedCount: 7, lastSeenAt: 1_700_000_500_000 }], pending: [], relayOrphans: [] }
+    await mount()
+    const text = q('remote-service-row')!.textContent!
+    expect(text).toContain('abcdef12 ·')
+    expect(text).not.toContain('abcdef12-')
+    expect(text).toContain(`last seen ${new Date(1_700_000_500_000).toLocaleString()}`)
+    expect(text).toContain('opened 7 sessions')
+  })
+
+  describe('Keep this one, revoke the others', () => {
+    const group = () => [
+      { ...service, serviceId: 'k-old', lastSeenAt: 100 },
+      { ...service, serviceId: 'k-new', lastSeenAt: 300 },
+      { ...service, serviceId: 'k-mid', lastSeenAt: 200 },
+      { ...service, serviceId: 'other', name: 'Kiln', homeCwd: '/home/u/Other', lastSeenAt: 50 },
+    ]
+
+    it('shows the action only on the newest of the group and revokes every other member once', async () => {
+      list = { ok: true, services: group(), pending: [], relayOrphans: [] }
+      await mount()
+      const btns = qa('remote-service-dedup')
+      expect(btns).toHaveLength(1)
+      const rows = Array.from(qa('remote-service-row'))
+      expect(rows[1].contains(btns[0])).toBe(true)
+      expect(btns[0].textContent).toBe('Keep this one, revoke the other 2')
+      await click(btns[0] as HTMLElement)
+      expect(api.serviceRevoke).not.toHaveBeenCalled()
+      await click(q('remote-service-dedup-confirm'))
+      expect(api.serviceRevoke).toHaveBeenCalledTimes(2)
+      expect(api.serviceRevoke.mock.calls.map((c) => c[0]).sort()).toEqual(['k-mid', 'k-old'])
+      expect(api.serviceRevoke).not.toHaveBeenCalledWith('k-new')
+      expect(api.serviceRevoke).not.toHaveBeenCalledWith('other')
+    })
+
+    it('keeps going after a failed revoke and shows one error toast with the count', async () => {
+      list = { ok: true, services: group(), pending: [], relayOrphans: [] }
+      api.serviceRevoke.mockImplementationOnce(async () => { throw new Error('boom') })
+      await mount()
+      await click(q('remote-service-dedup'))
+      await click(q('remote-service-dedup-confirm'))
+      expect(api.serviceRevoke).toHaveBeenCalledTimes(2)
+      const errors = useToast.getState().toasts.filter((t) => t.kind === 'error')
+      expect(errors).toHaveLength(1)
+      expect(errors[0].message).toContain('1 of 2 revokes failed')
+    })
+  })
+
   describe('May start work it opens', () => {
     const setMode = async (v: string) => {
       const sel = q('remote-service-start-work-mode') as HTMLSelectElement

@@ -47,6 +47,24 @@ export const RELAY_ERROR_TEXT: Record<string, string> = {
   rate_limited: 'Too many codes this hour',
 }
 
+/** For each name+homeCwd group of 2+, map the most recently seen service id to the other ids. */
+export function keepAndOthers(services: WebRemoteService[]): Map<string, string[]> {
+  const groups = new Map<string, WebRemoteService[]>()
+  for (const s of services) {
+    const k = JSON.stringify([s.name, s.homeCwd])
+    const g = groups.get(k)
+    if (g) g.push(s)
+    else groups.set(k, [s])
+  }
+  const out = new Map<string, string[]>()
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    const keep = g.reduce((a, b) => (b.lastSeenAt > a.lastSeenAt ? b : a))
+    out.set(keep.serviceId, g.filter((x) => x !== keep).map((x) => x.serviceId))
+  }
+  return out
+}
+
 const errMsg = (e: unknown) => (e as Error)?.message || String(e)
 
 const shellArg = (s: string) => (/^[A-Za-z0-9._\-/~]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
@@ -234,6 +252,7 @@ export function SettingsRemoteServices({
   const [now, setNow] = useState(() => Date.now())
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
+  const [confirmDedup, setConfirmDedup] = useState<string | null>(null)
 
   const usable = enabled && hasDevice
 
@@ -369,6 +388,29 @@ export function SettingsRemoteServices({
     }
   }
 
+  /** Keep one service, revoke the rest of its group one by one; failures are counted, not fatal. */
+  const handleRevokeOthers = async (keepId: string, others: string[]) => {
+    setConfirmDedup(null)
+    setBusyId(keepId)
+    let failed = 0
+    try {
+      for (const id of others) {
+        try {
+          const r = await window.api.webRemote.serviceRevoke(id)
+          if (!r.ok) failed++
+        } catch {
+          failed++
+        }
+      }
+      if (failed > 0) showToast('error', `${failed} of ${others.length} revokes failed`)
+      await refresh()
+    } catch (e) {
+      showToast('error', `Refresh failed: ${errMsg(e)}`)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const handleSetStartWork = async (serviceId: string, targets: string[]) => {
     setBusyId(serviceId)
     try {
@@ -401,6 +443,8 @@ export function SettingsRemoteServices({
       setBusyId(null)
     }
   }
+
+  const duplicatesOf = useMemo(() => keepAndOthers(services), [services])
 
   const revokeAction = (id: string, testId: string, onConfirm: () => void) =>
     confirmRevoke === id ? (
@@ -533,14 +577,32 @@ export function SettingsRemoteServices({
         <div className="mt-[18px]">
           <SectionLabel right={<span className="text-[11.5px] text-fg-faint">{services.length} paired</span>}>Paired services</SectionLabel>
           <div className="space-y-2">
-            {services.map((s) => (
+            {services.map((s) => {
+              const others = duplicatesOf.get(s.serviceId)
+              return (
               <div key={s.serviceId} data-testid="remote-service-row">
                 <RemoteCard
                   icon="link"
                   title={s.name}
-                  subtitle={`${s.homeCwd} · ${s.scope.length} of ${SERVICE_TOOLS.length} tools · paired${s.pairedVia === 'local' ? ' locally' : ''} ${new Date(s.pairedAt).toLocaleDateString()}`}
+                  subtitle={`${s.serviceId.slice(0, 8)} · ${s.homeCwd} · ${s.scope.length} of ${SERVICE_TOOLS.length} tools · paired${s.pairedVia === 'local' ? ' locally' : ''} ${new Date(s.pairedAt).toLocaleDateString()} · last seen ${new Date(s.lastSeenAt).toLocaleString()} · opened ${s.openedCount ?? 0} session${(s.openedCount ?? 0) === 1 ? '' : 's'}`}
                   action={revokeAction(s.serviceId, 'remote-service-revoke', () => handleRevokeService(s.serviceId))}
                 />
+                {others && others.length > 0 && (
+                  <div className="flex items-center gap-1.5 mt-1 px-[18px]">
+                    {confirmDedup === s.serviceId ? (
+                      <>
+                        <RevokeButton testId="remote-service-dedup-confirm" onClick={() => handleRevokeOthers(s.serviceId, others)} disabled={busyId === s.serviceId}>
+                          {`Confirm: revoke ${others.length}`}
+                        </RevokeButton>
+                        <PillButton kind="ghost" onClick={() => setConfirmDedup(null)}>cancel</PillButton>
+                      </>
+                    ) : (
+                      <PillButton testId="remote-service-dedup" kind="ghost" onClick={() => setConfirmDedup(s.serviceId)} disabled={busyId === s.serviceId}>
+                        {`Keep this one, revoke the other ${others.length}`}
+                      </PillButton>
+                    )}
+                  </div>
+                )}
                 <StartWorkControl service={s} projects={projects} busy={busyId === s.serviceId} onSave={handleSetStartWork} />
                 {s.projectRoot && (
                   <div data-testid={`remote-service-project-root-${s.serviceId}`} className="text-[12px] text-fg-faint mt-1 px-[18px]">
@@ -548,7 +610,8 @@ export function SettingsRemoteServices({
                   </div>
                 )}
               </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}

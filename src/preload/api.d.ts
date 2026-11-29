@@ -2994,6 +2994,8 @@ export interface WebRemoteService {
   relayClientId: string | null;
   pairedAt: number;
   lastSeenAt: number;
+  /** How many sessions this service opened (count only; the ledger stays in main). */
+  openedCount?: number;
   /** How the pairing was approved: owner window (default) or the loopback admin API. */
   pairedVia?: 'window' | 'local';
   /** Owner grant: work this service opens in these projects ('*' = all) starts without a second approval. null = off. */

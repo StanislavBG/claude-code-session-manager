@@ -71,6 +71,7 @@ test('confirmPending with relayClientId creates the service and consumes the pen
     relayClientId: RELAY_ID,
     pairedAt: clock,
     lastSeenAt: clock,
+    openedCount: 0,
     pairedVia: 'window',
     startWork: null,
     startWorkResetAt: null,
@@ -205,6 +206,17 @@ test('recordOpened stores cwd + epicId + optional externalRef; hasOpened matches
   await expect(store.recordOpened(svc.serviceId, { epicId: 'epic-x' })).rejects.toThrow(/cwd/);
   await expect(store.recordOpened(svc.serviceId, { cwd: SITE, epicId: '' })).rejects.toThrow(/epicId/);
   await expect(store.recordOpened(svc.serviceId, { cwd: SITE, epicId: 'e', externalRef: 5 })).rejects.toThrow(/externalRef/);
+});
+
+test('publicService exposes openedCount as a number, never the opened ledger', async () => {
+  const p = await store.createPending(GOOD);
+  const svc = await store.confirmPending(p.pairingId, PUBKEY, { relayClientId: null });
+  await store.recordOpened(svc.serviceId, { cwd: SITE, epicId: 'e1' });
+  await store.recordOpened(svc.serviceId, { cwd: SITE, epicId: 'e2' });
+  const row = store.list()[0];
+  expect(row.openedCount).toBe(2);
+  expect(row).not.toHaveProperty('opened');
+  expect(typeof row.lastSeenAt).toBe('number');
 });
 
 test('touchLastSeen updates lastSeenAt', async () => {

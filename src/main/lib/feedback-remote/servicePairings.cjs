@@ -160,6 +160,7 @@ function publicService(s) {
     relayClientId: s.relayClientId,
     pairedAt: s.pairedAt,
     lastSeenAt: s.lastSeenAt,
+    openedCount: Array.isArray(s.opened) ? s.opened.length : 0,
     pairedVia: s.pairedVia === 'local' ? 'local' : 'window',
     startWork: startWorkOf(s.startWork),
     startWorkResetAt: typeof s.startWorkResetAt === 'string' ? s.startWorkResetAt : null,

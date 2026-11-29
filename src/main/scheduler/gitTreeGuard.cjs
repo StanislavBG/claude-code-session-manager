@@ -504,19 +504,47 @@ function resolveRunCommitAttribution({
   return { landedCommit, committedDuringRun: Boolean(landedCommit) };
 }
 
-/** Full shas in `before..after` (newest first); [] on any error. Never throws. */
-function gitRangeCommits(cwd, before, after) {
-  return new Promise((resolve) => {
-    if (!cwd || !before || !after || before === after) { resolve([]); return; }
+/**
+ * Shared runner: full shas in `before..after` (newest first). Rejects on a
+ * missing arg, a git error, or the 10 s timeout; `before === after` -> [].
+ * @param {string} cwd
+ * @param {string} before
+ * @param {string} after
+ * @returns {Promise<string[]>}
+ */
+function runRangeRevList(cwd, before, after) {
+  return new Promise((resolve, reject) => {
+    if (!cwd || !before || !after) {
+      reject(new Error('gitRangeCommitsStrict: cwd, before and after are required'));
+      return;
+    }
+    if (before === after) { resolve([]); return; }
     execFile(
       'git', ['-C', cwd, 'rev-list', `${before}..${after}`],
       { timeout: 10_000, windowsHide: true },
       (err, out) => {
-        if (err) { resolve([]); return; }
+        if (err) { reject(err instanceof Error ? err : new Error(String(err))); return; }
         resolve(String(out || '').split('\n').map((l) => l.trim()).filter(Boolean));
       },
     );
   });
+}
+
+/**
+ * Strict range listing: same list as `gitRangeCommits`, but rejects with an
+ * Error on a git error/timeout or a missing cwd/before/after.
+ * @param {string} cwd
+ * @param {string} before
+ * @param {string} after
+ * @returns {Promise<string[]>}
+ */
+function gitRangeCommitsStrict(cwd, before, after) {
+  return runRangeRevList(cwd, before, after);
+}
+
+/** Full shas in `before..after` (newest first); [] on any error. Never throws. */
+function gitRangeCommits(cwd, before, after) {
+  return runRangeRevList(cwd, before, after).catch(() => []);
 }
 
 /**
@@ -790,6 +818,7 @@ module.exports = {
   resolveRunCommitAttribution,
   strandedCommitVerdict,
   gitRangeCommits,
+  gitRangeCommitsStrict,
   isBranchAlreadyIntegrated,
   commitsReplayedFromBranch,
   classifySigtermWithCommit,

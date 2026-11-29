@@ -29,7 +29,7 @@ function makeDeps(changed) {
     cleanupCalls,
     deps: {
       jobWorktree,
-      changedPaths: async () => changed,
+      changedPaths: async () => { if (changed instanceof Error) throw changed; return changed; },
       uncommittedChanges: async () => [],
       reportSchedulerError: () => {},
       isRunCancelled: async () => false,
@@ -58,6 +58,25 @@ test('fix plan + environment path → not integrated, branch kept', async () => 
   assert.equal(d.cleanupCalls[0].keepBranch, true);
   assert.equal(out.worktreeIntegrationFailure, 'sandbox-widen-refused');
   assert.deepEqual(out.sandboxWidenPaths, ['.claude/environments/headless-default.json']);
+});
+
+test('fix plan + git error → unavailable, not integrated, branch kept', async () => {
+  const d = makeDeps(new Error('boom'));
+  const out = await run('1567-fix-foo', d.deps);
+  assert.equal(d.integrateCalls.length, 0);
+  assert.equal(d.cleanupCalls[0].keepBranch, true);
+  assert.equal(out.worktreeIntegrationFailure, 'sandbox-widen-refused');
+  assert.equal(out.sandboxWidenUnavailable, 'boom');
+});
+
+test('applySandboxWidenRefusal unavailable → parks both with check-unavailable evidence', () => {
+  const fix = { slug: '1567-fix-foo', status: 'completed', statusHistory: [] };
+  const orig = { slug: '1567-foo', status: 'needs_review', statusHistory: [] };
+  applySandboxWidenRefusal(fix, [orig, fix], [], 1000, { unavailable: 'boom' });
+  assert.equal(fix.status, 'needs_review');
+  assert.deepEqual(fix.environmentLimit, { kind: 'sandbox-widen', evidence: 'sandbox check unavailable: boom' });
+  assert.equal(orig.environmentLimit.evidence, 'sandbox check unavailable: boom');
+  assert.ok(orig.reviewNotice);
 });
 
 test('fix plan + ordinary paths → integrated once', async () => {
@@ -117,30 +136,6 @@ test('reverify auto-promote skips a sandbox-widen original; ordinary original st
   assert.equal(autoPromoteTargetForFix(fix.slug, [plain, fix], 'reverifyNeedsReview:auto-promote'), plain);
 });
 
-const { inPlaceSandboxWidenPaths } = require('../scheduler.cjs');
-
-test('inPlaceSandboxWidenPaths: hit returns env paths, diffs fromSha..toSha', async () => {
-  let seen = null;
-  const out = await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async (a) => { seen = a; return ['src/a.js', '.claude/environments/e.json']; } });
-  assert.deepEqual(out, ['.claude/environments/e.json']);
-  assert.equal(seen.forkSha, 'aaa');
-  assert.equal(seen.branch, 'bbb');
-});
-
-test('inPlaceSandboxWidenPaths: miss → []', async () => {
-  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async () => ['src/a.js'] }), []);
-});
-
-test('inPlaceSandboxWidenPaths: git error → []', async () => {
-  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: 'aaa', toSha: 'bbb', changedPaths: async () => { throw new Error('boom'); } }), []);
-});
-
-test('inPlaceSandboxWidenPaths: missing fromSha → [] without diffing', async () => {
-  let called = false;
-  assert.deepEqual(await inPlaceSandboxWidenPaths({ cwd: '/x', fromSha: null, toSha: 'bbb', changedPaths: async () => { called = true; return ['.claude/environments/e.json']; } }), []);
-  assert.equal(called, false);
-});
-
 const { inPlaceSandboxWidenDecision } = require('../scheduler.cjs');
 const widenPaths = async (sha) => (sha === 'sib1' || sha === 'own1' ? ['.claude/environments/x.json'] : ['src/a.js']);
 
@@ -160,4 +155,19 @@ test('inPlaceSandboxWidenDecision: own commit hit → landedShas is that sha', a
 
 test('inPlaceSandboxWidenDecision: non-fix → null', async () => {
   assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: false, rangeCommits: ['own1'], ownShas: ['own1'], siblingOverlap: false, pathsForCommits: widenPaths }), null);
+});
+
+test('inPlaceSandboxWidenDecision: per-commit diff error → unavailable (park)', async () => {
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0'], ownShas: ['own0'], siblingOverlap: false, pathsForCommits: async () => { throw new Error('boom'); } });
+  assert.equal(out.unavailable, true);
+  assert.match(out.error, /boom/);
+});
+
+test('inPlaceSandboxWidenDecision: overlap + empty ownShas → whole range checked, sibling hit parks', async () => {
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: [], siblingOverlap: true, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['sib1'] });
+});
+
+test('sandboxWidenFinalizeDecision: unavailable → park', () => {
+  assert.equal(sandboxWidenFinalizeDecision({ sandboxWidenPaths: null, effectiveStatus: 'completed', unavailable: 'boom' }).effectiveStatus, 'needs_review');
 });

@@ -21,20 +21,20 @@ describe('fixBranchSandboxWidenPaths', () => {
   it('fix plan + sandbox env hit → hit paths', async () => {
     let args = null;
     const hits = await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async (a) => { args = a; return ['.claude/environments/default.json', 'src/a.cjs']; } });
-    assert.equal(hits.length, 1);
+    assert.deepEqual(hits, { paths: ['.claude/environments/default.json'], unavailable: false });
     assert.equal(args.forkSha, 'f0');
     assert.equal(args.branch, base.branch);
   });
   it('fix plan + no hit → []', async () => {
-    assert.deepEqual(await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async () => ['src/a.cjs'] }), []);
+    assert.deepEqual(await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async () => ['src/a.cjs'] }), { paths: [], unavailable: false });
   });
   it('non-fix job → [] without listing', async () => {
     let called = false;
     const r = await fixBranchSandboxWidenPaths({ ...base, job: { slug: '100-thing', isFixPlan: false }, changedPaths: async () => { called = true; return ['.claude/environments/default.json']; } });
-    assert.deepEqual(r, []);
+    assert.deepEqual(r, { paths: [], unavailable: false });
     assert.equal(called, false);
   });
-  it('git error → []', async () => {
-    assert.deepEqual(await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async () => { throw new Error('boom'); } }), []);
+  it('git error → unavailable', async () => {
+    assert.deepEqual(await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async () => { throw new Error('boom'); } }), { paths: [], unavailable: true, error: 'boom' });
   });
 });

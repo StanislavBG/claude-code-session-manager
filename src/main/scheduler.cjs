@@ -8271,10 +8271,10 @@ async function gitChangedPaths({ cwd, branch, forkSha, baseBranch }) {
  * spawnJob finalize decision for a fix plan whose branch the auto-fix guard
  * refused for widening the job sandbox: park needs_review, no recovery rung,
  * no auto-promote. Non-empty paths only; otherwise the input is unchanged.
- * @param {{ sandboxWidenPaths: string[]|null|undefined, effectiveStatus: string }} a
+ * @param {{ sandboxWidenPaths: string[]|null|undefined, effectiveStatus: string, unavailable?: string|null }} a
  */
-function sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus }) {
-  if (Array.isArray(sandboxWidenPaths) && sandboxWidenPaths.length) {
+function sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus, unavailable = null }) {
+  if ((Array.isArray(sandboxWidenPaths) && sandboxWidenPaths.length) || unavailable) {
     return { effectiveStatus: 'needs_review', skipRecovery: true, skipAutoPromote: true };
   }
   return { effectiveStatus, skipRecovery: false, skipAutoPromote: false };
@@ -8296,60 +8296,51 @@ function autoPromoteTargetForFix(fixSlug, jobs, source) {
 }
 
 /**
- * In-place fix-plan guard: sandbox environment paths changed by the commits
- * fromSha..toSha in cwd. Missing sha or git error → [] (logged).
- * @param {{ cwd: string, fromSha?: string|null, toSha?: string|null, changedPaths?: Function }} a
- * @returns {Promise<string[]>}
- */
-async function inPlaceSandboxWidenPaths({ cwd, fromSha, toSha, changedPaths }) {
-  if (!fromSha || !toSha || fromSha === toSha) return [];
-  const list = changedPaths || gitChangedPaths;
-  try {
-    return sandboxEnvironmentPaths(await list({ cwd, branch: toSha, forkSha: fromSha }));
-  } catch (e) {
-    console.error(`[scheduler] in-place sandbox-widen guard could not diff ${fromSha}..${toSha} (${/** @type {any} */ (e)?.message || e})`);
-    return [];
-  }
-}
-
-/**
  * Fix-plan landing guard: sandbox environment paths a fix-plan job's branch
- * changed since forkSha. [] for a non-fix job, no hit, or a git error (logged
- * + audit `sandbox_widen_check_unavailable`). Shared by finalizeJobWorktree
- * and the reap PASS-landing path so the two can never drift.
+ * changed since forkSha. Non-fix job → { paths: [], unavailable: false }. A git
+ * error → { paths: [], unavailable: true, error } (logged + audit
+ * `sandbox_widen_check_unavailable`); callers park exactly as for a hit, since
+ * a sandbox change is a security decision and "could not inspect" never lands.
+ * Shared by finalizeJobWorktree and the reap PASS-landing path.
  * @param {{ job: { slug: string, isFixPlan?: boolean }, cwd: string, branch: string, forkSha?: string|null, baseBranch?: string|null, changedPaths?: Function }} a
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ paths: string[], unavailable: boolean, error?: string }>}
  */
 async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranch, changedPaths }) {
-  if (!job || !resolveIsFixPlan(job.slug, job.isFixPlan)) return [];
+  if (!job || !resolveIsFixPlan(job.slug, job.isFixPlan)) return { paths: [], unavailable: false };
   const list = changedPaths || gitChangedPaths;
   try {
-    return sandboxEnvironmentPaths(await list({ cwd, branch, forkSha: forkSha || null, baseBranch: baseBranch || null }));
+    return { paths: sandboxEnvironmentPaths(await list({ cwd, branch, forkSha: forkSha || null, baseBranch: baseBranch || null })), unavailable: false };
   } catch (e) {
-    console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${/** @type {any} */ (e)?.message || e}) — integrating normally`);
-    appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd, branch, error: String(/** @type {any} */ (e)?.message || e) });
-    return [];
+    const error = String(/** @type {any} */ (e)?.message || e);
+    console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${error}) — not integrating; parking`);
+    appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd, branch, error });
+    return { paths: [], unavailable: true, error };
   }
 }
 
 /**
  * In-place fix-plan guard decision: which commits in the run's range to judge.
  * With a sibling in-place run overlapping, only this run's own attributed
- * commits (ownShas) are checked; otherwise the whole range. Each checked
- * commit's changed paths come from pathsForCommits(sha). Null for a non-fix
- * job or no sandbox environment hit.
+ * commits (ownShas) are checked; with overlap but no ownShas, or no overlap,
+ * the whole range (a false park is releasable; a missed widen is not). Each
+ * checked commit's changed paths come from pathsForCommits(sha); a throw there
+ * yields { unavailable: true, error } (park). Null for a non-fix job or no hit.
  * @param {{ isFixPlan: boolean, rangeCommits: Array<string|{sha?: string}>|null|undefined, ownShas?: string[]|null, siblingOverlap: boolean, pathsForCommits: (sha: string) => (string[]|Promise<string[]>) }} a
- * @returns {Promise<{ sandboxWidenPaths: string[], landedShas: string[] }|null>}
+ * @returns {Promise<{ sandboxWidenPaths: string[], landedShas: string[], unavailable?: boolean, error?: string }|null>}
  */
 async function inPlaceSandboxWidenDecision({ isFixPlan, rangeCommits, ownShas, siblingOverlap, pathsForCommits }) {
   if (!isFixPlan) return null;
   const range = (rangeCommits || []).map((c) => (typeof c === 'string' ? c : c?.sha)).filter(Boolean);
   const own = new Set(ownShas || []);
-  const checked = siblingOverlap ? range.filter((sha) => own.has(/** @type {string} */ (sha))) : range;
+  const checked = siblingOverlap && own.size ? range.filter((sha) => own.has(/** @type {string} */ (sha))) : range;
   const paths = new Set();
   const landedShas = [];
   for (const sha of checked) {
-    const hits = sandboxEnvironmentPaths(await pathsForCommits(/** @type {string} */ (sha)));
+    let changed;
+    try { changed = await pathsForCommits(/** @type {string} */ (sha)); } catch (e) {
+      return { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: `${sha}: ${String(/** @type {any} */ (e)?.message || e)}` };
+    }
+    const hits = sandboxEnvironmentPaths(changed);
     if (hits.length) { landedShas.push(/** @type {string} */ (sha)); hits.forEach((h) => paths.add(h)); }
   }
   if (!landedShas.length) return null;
@@ -8381,18 +8372,24 @@ function inPlaceSiblingOverlap(jobs, { slug, cwd, defaultCwd, startIso, endMs })
  * needs_review with an environmentLimit (stops the review ladder auto-fixing
  * the fix) and park the original job it heals with a review notice naming
  * the proposed change. Mutates in place; returns the original row or null.
- * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now]
+ * opts.unavailable (the git error) = the check could not run: parked the same
+ * way, evidence `sandbox check unavailable: <error>`.
+ * @param {any} fixRow @param {any[]} jobs @param {string[]} paths @param {number} [now] @param {{ unavailable?: string|null }} [opts]
  */
-function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now()) {
+function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now(), opts = {}) {
   const list = Array.isArray(paths) ? paths : [];
-  const message = describeSandboxWiden(list);
-  const limit = { kind: 'sandbox-widen', evidence: list.join(', ') };
+  const unavailable = opts && opts.unavailable ? String(opts.unavailable) : null;
+  const evidence = unavailable ? `sandbox check unavailable: ${unavailable}` : list.join(', ');
+  const message = unavailable ? `fix plan sandbox check unavailable (${unavailable}) — not landed; needs the architect` : describeSandboxWiden(list);
+  const limit = { kind: 'sandbox-widen', evidence };
   if (fixRow.status !== 'needs_review') transitionJob(fixRow, 'needs_review', { reason: message, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
   fixRow.environmentLimit = { ...limit };
   fixRow.error = message;
   const orig = healTargetForFix(fixRow.slug, jobs);
   if (!orig) return null;
-  const reason = `fix plan ${fixRow.slug} proposed a sandbox environment change (${list.join(', ')}) — not landed; needs the architect`;
+  const reason = unavailable
+    ? `fix plan ${fixRow.slug} could not be checked for a sandbox environment change (${evidence}) — not landed; needs the architect`
+    : `fix plan ${fixRow.slug} proposed a sandbox environment change (${list.join(', ')}) — not landed; needs the architect`;
   if (orig.status !== 'needs_review') transitionJob(orig, 'needs_review', { reason, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
   orig.environmentLimit = { ...limit };
   orig.error = reason;
@@ -8414,6 +8411,8 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
   let integratedSha = null;
   /** @type {string[]|null} */
   let sandboxWidenPaths = null;
+  /** @type {string|null} */
+  let sandboxWidenUnavailable = null;
   const changedPaths = deps.changedPaths || gitChangedPaths;
   // The removal pins any uncommitted work as refs/sm-uncommitted/... before
   // deleting the checkout (PRD 2891); surfaced so spawnJob stamps it (PRD 2893).
@@ -8471,26 +8470,32 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
       // An interrupted run is continued later in the same session: record
       // what it left uncommitted so the continue prompt can name it.
       await recordInterruptLeftovers(job.slug, runId, { dirtyPaths: worktreeLeftoverDirty, salvagePatch });
-      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: true, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: true, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
     }
     if (worktreeHead.action === 'diverged') {
       console.error(`[scheduler] ${job.slug}: worktree HEAD diverged from ${worktree.branch} — not integrating; commit pinned`);
       await pinUnlanded();
       await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
-      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
     }
     // Fix-plan landing guard: an auto-fix may never create or widen a job
     // sandbox environment. Its commits stay pinned on the job branch.
     {
-      const hits = await fixBranchSandboxWidenPaths({ job, cwd: guardCwd, branch: worktree.branch, forkSha: worktree.forkSha || null, baseBranch: worktree.baseBranch || null, changedPaths });
-      if (hits.length) {
-        sandboxWidenPaths = hits;
+      const check = await fixBranchSandboxWidenPaths({ job, cwd: guardCwd, branch: worktree.branch, forkSha: worktree.forkSha || null, baseBranch: worktree.baseBranch || null, changedPaths });
+      const hits = check.paths;
+      if (hits.length || check.unavailable) {
         worktreeIntegrationFailure = 'sandbox-widen-refused';
-        console.error(`[scheduler] ${job.slug}: fix plan changes sandbox environment ${hits.join(', ')} — not integrating; branch ${worktree.branch} kept`);
-        appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: job.slug, cwd: guardCwd, branch: worktree.branch, paths: hits });
+        if (check.unavailable) {
+          sandboxWidenUnavailable = check.error || 'unknown error';
+          console.error(`[scheduler] ${job.slug}: fix plan sandbox check unavailable — not integrating; branch ${worktree.branch} kept`);
+        } else {
+          sandboxWidenPaths = hits;
+          console.error(`[scheduler] ${job.slug}: fix plan changes sandbox environment ${hits.join(', ')} — not integrating; branch ${worktree.branch} kept`);
+          appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: job.slug, cwd: guardCwd, branch: worktree.branch, paths: hits });
+        }
         await pinUnlanded();
         await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
-        return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+        return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
       }
     }
     const integration = await jw.integrateJobBranch({ cwd: guardCwd, branch: worktree.branch, slug: job.slug, carriedPaths, baseBranch: worktree.baseBranch, forkSha: worktree.forkSha || null });
@@ -8525,7 +8530,7 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
       await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
     } catch { /* already reported above */ }
   }
-  return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths };
+  return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
 }
 
 /**
@@ -9390,6 +9395,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     let sandboxWidenPaths = null;
     /** @type {string[]|null} */
     let inPlaceWidenShas = null;
+    /** @type {string|null} */
+    let sandboxWidenUnavailable = null;
     let worktreeHead = null;
     // A job's uncommitted-work patch, whichever isolation mode produced it —
     // set by EITHER branch below, never both (worktree.ok picks exactly one
@@ -9453,7 +9460,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         // Same point for the Artifacts store: declared artifactPaths + the
         // job's SM_ARTIFACTS_DIR staging folder. Never throws.
         await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId });
-        ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths } =
+        ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable } =
           await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths }));
       } else {
         // In-place run (non-git cwd, cap reached, env-disabled, or a carry-over
@@ -9499,14 +9506,13 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
               rangeCommits: rangeNow,
               ownShas,
               siblingOverlap: overlapNow,
-              pathsForCommits: async (sha) => {
-                try { return await gitChangedPaths({ cwd: guardCwd, branch: sha, forkSha: `${sha}^` }); } catch (e) {
-                  console.error(`[scheduler] ${job.slug}: in-place sandbox-widen guard could not diff ${sha} (${/** @type {any} */ (e)?.message || e})`);
-                  return [];
-                }
-              },
+              pathsForCommits: (sha) => gitChangedPaths({ cwd: guardCwd, branch: sha, forkSha: `${sha}^` }),
             });
-            if (decision) {
+            if (decision && decision.unavailable) {
+              sandboxWidenUnavailable = decision.error || 'unknown error';
+              console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check unavailable (${sandboxWidenUnavailable}) — parking`);
+              appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd: guardCwd, error: sandboxWidenUnavailable, source: 'in-place' });
+            } else if (decision) {
               const hits = decision.sandboxWidenPaths;
               const shas = decision.landedShas;
               sandboxWidenPaths = hits;
@@ -9515,7 +9521,9 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
               appendAuditEvent('fix_plan_sandbox_widen_landed_in_place', { slug: job.slug, cwd: guardCwd, shas, paths: hits, siblingOverlap: overlapNow });
             }
           } catch (e) {
-            console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check failed`, e);
+            sandboxWidenUnavailable = String(/** @type {any} */ (e)?.message || e);
+            console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check failed — parking`, e);
+            appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd: guardCwd, error: sandboxWidenUnavailable, source: 'in-place' });
           }
         }
       }
@@ -10192,7 +10200,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           // reason — surface that on the completed row's statusHistory
           // instead of the generic "run finished with exit 0" every other
           // completed run gets.
-          const widenDecision = sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus });
+          const widenDecision = sandboxWidenFinalizeDecision({ sandboxWidenPaths, effectiveStatus, unavailable: sandboxWidenUnavailable });
           effectiveStatus = widenDecision.effectiveStatus;
           const finalizeReason = finalizeReasonFor({ effectiveStatus, verifyResult, sigtermOverrideReason, exitCode: res.exitCode });
           // error/verifierVerdict are stamped BEFORE transitionJob() below —
@@ -10360,7 +10368,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             delete s.jobs[i2].environmentLimit;
           }
           if (widenDecision.skipRecovery) {
-            const widenOrig = applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths, Date.now());
+            const widenOrig = applySandboxWidenRefusal(s.jobs[i2], s.jobs, sandboxWidenPaths || [], Date.now(), { unavailable: sandboxWidenUnavailable });
             if (inPlaceWidenShas && inPlaceWidenShas.length) {
               const tail = ` — landed in place at ${inPlaceWidenShas.map((x) => String(x).slice(0, 7)).join(', ')} — revert or approve`;
               s.jobs[i2].error = `${s.jobs[i2].error || ''}${tail}`;
@@ -12392,14 +12400,18 @@ async function reapDeadRunningJobs() {
         // restarted). Git work stays here, outside mutate(). Dirt was already
         // salvaged/snapshotted above. A fix plan's sandbox-widen change is
         // never landed here either (same guard as finalizeJobWorktree).
-        const widenHits = await fixBranchSandboxWidenPaths({ job: { slug: d.slug, isFixPlan: row.isFixPlan }, cwd: rowCwd, branch, forkSha, baseBranch: row.worktreeBaseBranch || null });
-        if (widenHits.length) {
+        const widenCheck = await fixBranchSandboxWidenPaths({ job: { slug: d.slug, isFixPlan: row.isFixPlan }, cwd: rowCwd, branch, forkSha, baseBranch: row.worktreeBaseBranch || null });
+        const widenHits = widenCheck.paths;
+        if (widenHits.length || widenCheck.unavailable) {
           effectiveSuccess = false;
           landedCommit = null;
-          notLandedInfo = { verdict: 'sandbox_widen_refused', reason: describeSandboxWiden(widenHits) };
-          console.error(`[scheduler] reapDeadRunningJobs: fix plan ${d.slug} changes sandbox environment ${widenHits.join(', ')} — not integrating; branch ${branch} kept`);
-          appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: d.slug, cwd: rowCwd, branch, paths: widenHits, source: 'reap' });
-          integrationResults.set(d.slug, { effectiveSuccess, landedCommit, notLandedInfo, dirt, salvagePatch, uncommittedSnapshot, integrationDetail, sandboxWidenPaths: widenHits });
+          const widenUnavailable = widenCheck.unavailable ? (widenCheck.error || 'unknown error') : null;
+          notLandedInfo = { verdict: 'sandbox_widen_refused', reason: widenUnavailable ? `sandbox check unavailable: ${widenUnavailable}` : describeSandboxWiden(widenHits) };
+          if (!widenUnavailable) {
+            console.error(`[scheduler] reapDeadRunningJobs: fix plan ${d.slug} changes sandbox environment ${widenHits.join(', ')} — not integrating; branch ${branch} kept`);
+            appendAuditEvent('fix_plan_sandbox_widen_refused', { slug: d.slug, cwd: rowCwd, branch, paths: widenHits, source: 'reap' });
+          }
+          integrationResults.set(d.slug, { effectiveSuccess, landedCommit, notLandedInfo, dirt, salvagePatch, uncommittedSnapshot, integrationDetail, sandboxWidenPaths: widenHits, sandboxWidenUnavailable: widenUnavailable });
           continue;
         }
         const integration = await jobWorktree.integrateJobBranch({
@@ -12619,8 +12631,9 @@ async function reapDeadRunningJobs() {
           }
           transitionJob(s.jobs[idx], targetStatus, { reason: transitionReason, source });
           const reapWiden = integrationResults.get(slug)?.sandboxWidenPaths;
-          if (Array.isArray(reapWiden) && reapWiden.length && notLandedInfo?.verdict === 'sandbox_widen_refused') {
-            applySandboxWidenRefusal(s.jobs[idx], s.jobs, reapWiden, Date.now());
+          const reapWidenUnavailable = integrationResults.get(slug)?.sandboxWidenUnavailable || null;
+          if (((Array.isArray(reapWiden) && reapWiden.length) || reapWidenUnavailable) && notLandedInfo?.verdict === 'sandbox_widen_refused') {
+            applySandboxWidenRefusal(s.jobs[idx], s.jobs, reapWiden || [], Date.now(), { unavailable: reapWidenUnavailable });
           }
           s.jobs[idx].exitCode = landed ? 0 : (s.jobs[idx].exitCode ?? 1);
           s.jobs[idx].finishedAt = new Date().toISOString();
@@ -16182,7 +16195,6 @@ module.exports = {
   reportSchedulerError,
   finalizeJobWorktree,
   applySandboxWidenRefusal,
-  inPlaceSandboxWidenPaths,
   inPlaceSandboxWidenDecision,
   inPlaceSiblingOverlap,
   fixBranchSandboxWidenPaths,

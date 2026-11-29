@@ -8302,10 +8302,10 @@ function autoPromoteTargetForFix(fixSlug, jobs, source) {
  * `sandbox_widen_check_unavailable`); callers park exactly as for a hit, since
  * a sandbox change is a security decision and "could not inspect" never lands.
  * Shared by finalizeJobWorktree and the reap PASS-landing path.
- * @param {{ job: { slug: string, isFixPlan?: boolean }, cwd: string, branch: string, forkSha?: string|null, baseBranch?: string|null, changedPaths?: Function }} a
+ * @param {{ job: { slug: string, isFixPlan?: boolean }, cwd: string, branch: string, forkSha?: string|null, baseBranch?: string|null, changedPaths?: Function, source?: string }} a
  * @returns {Promise<{ paths: string[], unavailable: boolean, error?: string }>}
  */
-async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranch, changedPaths }) {
+async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranch, changedPaths, source }) {
   if (!job || !resolveIsFixPlan(job.slug, job.isFixPlan)) return { paths: [], unavailable: false };
   const list = changedPaths || gitChangedPaths;
   try {
@@ -8313,7 +8313,7 @@ async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranc
   } catch (e) {
     const error = String(/** @type {any} */ (e)?.message || e);
     console.error(`[scheduler] ${job.slug}: sandbox-widen guard could not list changed paths (${error}) — not integrating; parking`);
-    appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd, branch, error });
+    appendAuditEvent('sandbox_widen_check_unavailable', { slug: job.slug, cwd, branch, error, ...(source ? { source } : {}) });
     return { paths: [], unavailable: true, error };
   }
 }
@@ -8331,8 +8331,10 @@ async function fixBranchSandboxWidenPaths({ job, cwd, branch, forkSha, baseBranc
 async function inPlaceSandboxWidenDecision({ isFixPlan, rangeCommits, ownShas, siblingOverlap, pathsForCommits }) {
   if (!isFixPlan) return null;
   const range = (rangeCommits || []).map((c) => (typeof c === 'string' ? c : c?.sha)).filter(Boolean);
-  const own = new Set(ownShas || []);
-  const checked = siblingOverlap && own.size ? range.filter((sha) => own.has(/** @type {string} */ (sha))) : range;
+  const own = (ownShas || []).map((s) => String(s || '').toLowerCase()).filter((s) => /^[0-9a-f]{7,}$/.test(s));
+  const matches = (/** @type {string} */ sha) => { const l = sha.toLowerCase(); return own.some((o) => l.startsWith(o) || o.startsWith(l)); };
+  const ownInRange = siblingOverlap && own.length ? range.filter((sha) => matches(/** @type {string} */ (sha))) : [];
+  const checked = ownInRange.length ? ownInRange : range;
   const paths = new Set();
   const landedShas = [];
   for (const sha of checked) {
@@ -8345,6 +8347,32 @@ async function inPlaceSandboxWidenDecision({ isFixPlan, rangeCommits, ownShas, s
   }
   if (!landedShas.length) return null;
   return { sandboxWidenPaths: [...paths], landedShas };
+}
+
+/**
+ * Shared fail-closed outcome for both in-place fix-plan guards (spawnJob and
+ * reapDeadRunningJobs). Lists `headBefore..headNow` with the STRICT lister and
+ * returns `{ unavailableError }` (park as unavailable) when: the range listing
+ * rejects; headNow is null while headBefore is set; or headBefore is null
+ * while the run is known to have committed (`committed` true — transcript
+ * commit shas present, or HEAD moved per computeCommittedDuringRun), reason
+ * `commit range unknown`. A null headBefore with no known commit is a no-op
+ * (`{ decision: null }`). Otherwise `{ decision }` from inPlaceSandboxWidenDecision,
+ * with a per-commit paths error mapped to `{ unavailableError }`.
+ * @param {{ cwd: string, headBefore: string|null|undefined, headNow: string|null|undefined, committed: boolean, ownShas?: string[]|null, siblingOverlap: boolean, pathsForCommits: (sha: string) => (string[]|Promise<string[]>) }} a
+ * @returns {Promise<{ decision: { sandboxWidenPaths: string[], landedShas: string[] }|null, unavailableError?: undefined }|{ unavailableError: string, decision?: undefined }>}
+ */
+async function inPlaceFixGuardOutcome({ cwd, headBefore, headNow, committed, ownShas, siblingOverlap, pathsForCommits }) {
+  try {
+    if (!headBefore) return committed ? { unavailableError: 'commit range unknown' } : { decision: null };
+    if (!headNow) return { unavailableError: 'HEAD unreadable after run' };
+    const rangeCommits = headNow === headBefore ? [] : await gitTreeGuard.gitRangeCommitsStrict(cwd, headBefore, headNow);
+    const decision = await module.exports.inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits, ownShas, siblingOverlap, pathsForCommits });
+    if (decision && decision.unavailable) return { unavailableError: decision.error || 'unknown error' };
+    return { decision };
+  } catch (e) {
+    return { unavailableError: String(/** @type {any} */ (e)?.message || e) };
+  }
 }
 
 /**
@@ -9494,20 +9522,24 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         if (resolveIsFixPlan(job.slug, job.isFixPlan)) {
           try {
             const headNow = await gitTreeGuard.gitHead(guardCwd);
-            const rangeNow = headNow && guardHeadBefore && headNow !== guardHeadBefore
-              ? (await gitTreeGuard.gitRangeCommits(guardCwd, guardHeadBefore, headNow) || [])
-              : [];
             const parsedGuardLog = parseLog(path.join(runDir, `${job.slug}.log`));
             const ownShas = [...new Set([...(parsedGuardLog.transcriptCommitShas || []), ...(parsedGuardLog.transcriptCommitOutputShas || [])])];
             const guardState = await readQueue().catch(() => ({ jobs: [] }));
             const overlapNow = inPlaceSiblingOverlap(guardState.jobs, { slug: job.slug, cwd: guardCwd, defaultCwd, startIso: dispatchStartedAt, endMs: Date.now() });
-            const decision = await module.exports.inPlaceSandboxWidenDecision({
-              isFixPlan: true,
-              rangeCommits: rangeNow,
+            const committedNow = !guardHeadBefore && (ownShas.length > 0
+              || await gitTreeGuard.computeCommittedDuringRun(guardCwd, guardHeadBefore, headNow, dispatchStartedAt, new Date().toISOString()));
+            const outcome = await module.exports.inPlaceFixGuardOutcome({
+              cwd: guardCwd,
+              headBefore: guardHeadBefore,
+              headNow,
+              committed: !!committedNow,
               ownShas,
               siblingOverlap: overlapNow,
               pathsForCommits: (sha) => gitChangedPaths({ cwd: guardCwd, branch: sha, forkSha: `${sha}^` }),
             });
+            const decision = outcome.unavailableError
+              ? { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: outcome.unavailableError }
+              : outcome.decision;
             if (decision && decision.unavailable) {
               sandboxWidenUnavailable = decision.error || 'unknown error';
               console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check unavailable (${sandboxWidenUnavailable}) — parking`);
@@ -12358,16 +12390,18 @@ async function reapDeadRunningJobs() {
           if (resolveIsFixPlan(d.slug, row.isFixPlan)) {
             let decision = null;
             try {
-              const rangeNow = guardHeadBeforeVal && headNow && headNow !== guardHeadBeforeVal
-                ? (await gitTreeGuard.gitRangeCommits(rowCwd, guardHeadBeforeVal, headNow) || [])
-                : [];
-              decision = await module.exports.inPlaceSandboxWidenDecision({
-                isFixPlan: true,
-                rangeCommits: rangeNow,
+              const outcome = await module.exports.inPlaceFixGuardOutcome({
+                cwd: rowCwd,
+                headBefore: guardHeadBeforeVal,
+                headNow,
+                committed: true,
                 ownShas: [],
                 siblingOverlap: false,
                 pathsForCommits: (sha) => gitChangedPaths({ cwd: rowCwd, branch: sha, forkSha: `${sha}^` }),
               });
+              decision = outcome.unavailableError
+                ? { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: outcome.unavailableError }
+                : outcome.decision;
             } catch (e) {
               decision = { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: String(/** @type {any} */ (e)?.message || e) };
             }
@@ -12429,7 +12463,7 @@ async function reapDeadRunningJobs() {
         // restarted). Git work stays here, outside mutate(). Dirt was already
         // salvaged/snapshotted above. A fix plan's sandbox-widen change is
         // never landed here either (same guard as finalizeJobWorktree).
-        const widenCheck = await fixBranchSandboxWidenPaths({ job: { slug: d.slug, isFixPlan: row.isFixPlan }, cwd: rowCwd, branch, forkSha, baseBranch: row.worktreeBaseBranch || null });
+        const widenCheck = await fixBranchSandboxWidenPaths({ job: { slug: d.slug, isFixPlan: row.isFixPlan }, cwd: rowCwd, branch, forkSha, baseBranch: row.worktreeBaseBranch || null, source: 'reap' });
         const widenHits = widenCheck.paths;
         if (widenHits.length || widenCheck.unavailable) {
           effectiveSuccess = false;
@@ -16235,6 +16269,7 @@ module.exports = {
   finalizeJobWorktree,
   applySandboxWidenRefusal,
   inPlaceSandboxWidenDecision,
+  inPlaceFixGuardOutcome,
   inPlaceSiblingOverlap,
   fixBranchSandboxWidenPaths,
   sandboxWidenFinalizeDecision,

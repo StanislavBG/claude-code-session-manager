@@ -137,35 +137,78 @@ test('reverify auto-promote skips a sandbox-widen original; ordinary original st
 });
 
 const { inPlaceSandboxWidenDecision } = require('../scheduler.cjs');
-const widenPaths = async (sha) => (sha === 'sib1' || sha === 'own1' ? ['.claude/environments/x.json'] : ['src/a.js']);
+const OWN0 = 'aaaaaaa0000000000000000000000000000000a0';
+const OWN1 = 'aaaaaaa1111111111111111111111111111111a1';
+const SIB0 = 'bbbbbbb0000000000000000000000000000000b0';
+const SIB1 = 'bbbbbbb1111111111111111111111111111111b1';
+const widenPaths = async (sha) => (sha === SIB1 || sha === OWN1 ? ['.claude/environments/x.json'] : ['src/a.js']);
 
 test('inPlaceSandboxWidenDecision: sibling-only hit with overlap → null', async () => {
-  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: ['own0'], siblingOverlap: true, pathsForCommits: widenPaths }), null);
+  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [OWN0, SIB1], ownShas: [OWN0], siblingOverlap: true, pathsForCommits: widenPaths }), null);
 });
 
 test('inPlaceSandboxWidenDecision: same range without overlap → hit', async () => {
-  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: ['own0'], siblingOverlap: false, pathsForCommits: widenPaths });
-  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['sib1'] });
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [OWN0, SIB1], ownShas: [OWN0], siblingOverlap: false, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: [SIB1] });
 });
 
 test('inPlaceSandboxWidenDecision: own commit hit → landedShas is that sha', async () => {
-  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [{ sha: 'own1' }, 'sib0'], ownShas: ['own1'], siblingOverlap: true, pathsForCommits: widenPaths });
-  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['own1'] });
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [{ sha: OWN1 }, SIB0], ownShas: [OWN1], siblingOverlap: true, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: [OWN1] });
 });
 
 test('inPlaceSandboxWidenDecision: non-fix → null', async () => {
-  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: false, rangeCommits: ['own1'], ownShas: ['own1'], siblingOverlap: false, pathsForCommits: widenPaths }), null);
+  assert.equal(await inPlaceSandboxWidenDecision({ isFixPlan: false, rangeCommits: [OWN1], ownShas: [OWN1], siblingOverlap: false, pathsForCommits: widenPaths }), null);
 });
 
 test('inPlaceSandboxWidenDecision: per-commit diff error → unavailable (park)', async () => {
-  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0'], ownShas: ['own0'], siblingOverlap: false, pathsForCommits: async () => { throw new Error('boom'); } });
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [OWN0], ownShas: [OWN0], siblingOverlap: false, pathsForCommits: async () => { throw new Error('boom'); } });
   assert.equal(out.unavailable, true);
   assert.match(out.error, /boom/);
 });
 
 test('inPlaceSandboxWidenDecision: overlap + empty ownShas → whole range checked, sibling hit parks', async () => {
-  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: ['own0', 'sib1'], ownShas: [], siblingOverlap: true, pathsForCommits: widenPaths });
-  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: ['sib1'] });
+  const out = await inPlaceSandboxWidenDecision({ isFixPlan: true, rangeCommits: [OWN0, SIB1], ownShas: [], siblingOverlap: true, pathsForCommits: widenPaths });
+  assert.deepEqual(out, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: [SIB1] });
+});
+
+const gitTreeGuardMod = require('../scheduler/gitTreeGuard.cjs');
+const { inPlaceFixGuardOutcome } = require('../scheduler.cjs');
+const base = { cwd: '/x', headBefore: 'h0', headNow: 'h1', committed: true, ownShas: [], siblingOverlap: false, pathsForCommits: widenPaths };
+function stubRange(impl) { return vi.spyOn(gitTreeGuardMod, 'gitRangeCommitsStrict').mockImplementation(impl); }
+
+test('inPlaceFixGuardOutcome: rejected range → unavailable', async () => {
+  const sp = stubRange(async () => { throw new Error('rev-list boom'); });
+  try { assert.match((await inPlaceFixGuardOutcome(base)).unavailableError, /rev-list boom/); } finally { sp.mockRestore(); }
+});
+test('inPlaceFixGuardOutcome: null headNow with headBefore → unavailable', async () => {
+  const out = await inPlaceFixGuardOutcome({ ...base, headNow: null });
+  assert.ok(out.unavailableError);
+});
+test('inPlaceFixGuardOutcome: null headBefore + committed → commit range unknown; not committed → no-op', async () => {
+  assert.equal((await inPlaceFixGuardOutcome({ ...base, headBefore: null })).unavailableError, 'commit range unknown');
+  assert.deepEqual(await inPlaceFixGuardOutcome({ ...base, headBefore: null, committed: false }), { decision: null });
+});
+test('inPlaceFixGuardOutcome: abbreviated own sha prefix-matches range commit', async () => {
+  const sp = stubRange(async () => [OWN1, SIB0]);
+  try {
+    const out = await inPlaceFixGuardOutcome({ ...base, siblingOverlap: true, ownShas: [OWN1.slice(0, 7)] });
+    assert.deepEqual(out.decision, { sandboxWidenPaths: ['.claude/environments/x.json'], landedShas: [OWN1] });
+  } finally { sp.mockRestore(); }
+});
+test('inPlaceFixGuardOutcome: short/empty ownShas ignored → whole range', async () => {
+  const sp = stubRange(async () => [OWN0, SIB1]);
+  try {
+    const out = await inPlaceFixGuardOutcome({ ...base, siblingOverlap: true, ownShas: ['aaaa', ''] });
+    assert.deepEqual(out.decision.landedShas, [SIB1]);
+  } finally { sp.mockRestore(); }
+});
+test('inPlaceFixGuardOutcome: ownShas matching nothing in range → whole range', async () => {
+  const sp = stubRange(async () => [OWN0, SIB1]);
+  try {
+    const out = await inPlaceFixGuardOutcome({ ...base, siblingOverlap: true, ownShas: ['cccccccdeadbeef'] });
+    assert.deepEqual(out.decision.landedShas, [SIB1]);
+  } finally { sp.mockRestore(); }
 });
 
 test('sandboxWidenFinalizeDecision: unavailable → park', () => {

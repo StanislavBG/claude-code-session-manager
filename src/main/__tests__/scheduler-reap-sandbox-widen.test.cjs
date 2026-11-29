@@ -134,3 +134,51 @@ test('ac-3: in-place fix plan whose commit landed an environment file parks with
   assert.equal(orig.environmentLimit?.kind, 'sandbox-widen');
   assert.match(orig.error, new RegExp(landed.slice(0, 7)));
 });
+
+const gitTreeGuardMod = require('../scheduler/gitTreeGuard.cjs');
+
+test('ac-7: in-place reap with a rejected strict range parks unavailable (source reap-in-place)', async () => {
+  const name = 'inplacefail';
+  const projectCwd = makeProject(name);
+  const before = git(['rev-parse', 'HEAD'], projectCwd).trim();
+  commitFile(projectCwd, 'src/a.js', '1\n', 'fix in place');
+  const n = 9004;
+  const fixSlug = `${n}-fix-${name}`;
+  const jobs = rows(n, name, { cwd: projectCwd, runtime: { pid: 999999, cwd: projectCwd }, guardHeadBefore: before });
+  const sp = vi.spyOn(gitTreeGuardMod, 'gitRangeCommitsStrict').mockRejectedValue(new Error('boom'));
+  let res;
+  try { res = await reap(projectCwd, jobs, fixSlug, `run-${n}`); } finally { sp.mockRestore(); }
+  assert.equal(res.fix.status, 'needs_review', `got ${res.fix.status} (${res.fix.verifierVerdict}: ${res.fix.error})`);
+  assert.equal(res.fix.environmentLimit?.kind, 'sandbox-widen');
+  assert.match(res.fix.environmentLimit?.evidence || '', /sandbox check unavailable: boom/);
+  assert.equal(res.orig.environmentLimit?.kind, 'sandbox-widen');
+  const ev = auditKinds('sandbox_widen_check_unavailable').find((e) => e.slug === fixSlug);
+  assert.ok(ev, 'audit sandbox_widen_check_unavailable written');
+  assert.equal(ev.source, 'reap-in-place');
+});
+
+test('ac-7: worktree reap whose branch ref is gone parks unavailable (source reap)', async () => {
+  const name = 'branchgone';
+  const n = 9005;
+  const projectCwd = makeProject(name);
+  const forkSha = git(['rev-parse', 'HEAD'], projectCwd).trim();
+  const fixSlug = `${n}-fix-${name}`;
+  const branch = `sm-job/${fixSlug}`;
+  const wtDir = path.join(tmpHome, `${name}-wt`);
+  git(['worktree', 'add', '-q', '-b', branch, wtDir, forkSha], projectCwd);
+  commitFile(wtDir, 'src/a.js', '{}\n', 'fix touches src');
+  git(['update-ref', '-d', `refs/heads/${branch}`], projectCwd);
+  const jobs = rows(n, name, { cwd: projectCwd, runtime: { pid: 999999, cwd: wtDir }, guardHeadBefore: forkSha, worktreeForkSha: forkSha });
+  // With the ref gone the reaper would read the row as in-place; hold it on
+  // the passed-branch path so gitChangedPaths runs against the missing branch.
+  const sp = vi.spyOn(gitTreeGuardMod, 'isBranchAlreadyIntegrated').mockResolvedValue(false);
+  let res;
+  try { res = await reap(projectCwd, jobs, fixSlug, `run-${n}`); } finally { sp.mockRestore(); }
+  const { fix, orig } = res;
+  assert.equal(fix.status, 'needs_review', `got ${fix.status} (${fix.verifierVerdict}: ${fix.error})`);
+  assert.equal(fix.environmentLimit?.kind, 'sandbox-widen');
+  assert.equal(orig.environmentLimit?.kind, 'sandbox-widen');
+  const ev = auditKinds('sandbox_widen_check_unavailable').find((e) => e.slug === fixSlug);
+  assert.ok(ev, 'audit sandbox_widen_check_unavailable written');
+  assert.equal(ev.source, 'reap');
+});

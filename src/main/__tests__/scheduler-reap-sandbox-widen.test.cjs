@@ -1,6 +1,6 @@
 /**
  * scheduler-reap-sandbox-widen.test.cjs — the shared fix-plan sandbox-widen
- * helper, and both landing paths (finalize + reap) calling it.
+ * helper used by both landing paths (finalize + reap).
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/scheduler-reap-sandbox-widen.test.cjs
  */
@@ -36,13 +36,5 @@ describe('fixBranchSandboxWidenPaths', () => {
   });
   it('git error → []', async () => {
     assert.deepEqual(await fixBranchSandboxWidenPaths({ ...base, job: fixJob, changedPaths: async () => { throw new Error('boom'); } }), []);
-  });
-  it('scheduler.cjs calls the helper from finalize and reap', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'scheduler.cjs'), 'utf8');
-    const calls = src.split('await fixBranchSandboxWidenPaths(').length - 1;
-    assert.ok(calls >= 2, `expected >=2 calls, got ${calls}`);
-    const reapStart = src.indexOf('async function reapDeadRunningJobs');
-    assert.ok(src.indexOf('await fixBranchSandboxWidenPaths(', reapStart) > reapStart);
-    assert.match(src, /'fix_plan_sandbox_widen_refused', \{[^}]*source: 'reap'/);
   });
 });

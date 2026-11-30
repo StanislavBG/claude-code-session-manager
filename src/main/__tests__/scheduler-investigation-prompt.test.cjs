@@ -242,3 +242,30 @@ test('prompt forbids listing sandbox-protected .claude paths in # Files', () => 
   assert.match(prompt, /must NEVER list such a path/);
   assert.match(prompt, /architect-inline work in the Epic chat/);
 });
+
+test('prompt tells fix-plan authors to select log events by parsed type, not line prefix', () => {
+  const prompt = buildInvestigationPrompt(makeArgs());
+  assert.match(prompt, /keys in no fixed order/);
+  assert.match(prompt, /Select events by their parsed `type` field/);
+  assert.ok(!prompt.includes(`startswith('{"type":"result"`));
+});
+
+test('the example log command selects a result line whose first key is not type', (ctx) => {
+  const { spawnSync } = require('node:child_process');
+  if (spawnSync('python3', ['--version'], { timeout: 10000 }).status !== 0) { ctx.skip(); return; }
+  const prompt = buildInvestigationPrompt(makeArgs());
+  const line = prompt.split('\n').find((l) => l.startsWith('python3 -I -c "'));
+  assert.ok(line, 'example command line rendered');
+  const code = line.slice('python3 -I -c "'.length, line.lastIndexOf('" <log>'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inv-prompt-'));
+  const log = path.join(dir, 'run.log');
+  fs.writeFileSync(log, [
+    '{"type":"system","subtype":"init"}',
+    'not json',
+    '{"duration_api_ms":12,"type":"result","structured_output":{"verdict":"PASS"}}',
+  ].join('\n') + '\n');
+  const r = spawnSync('python3', ['-I', '-c', code, log], { encoding: 'utf8', timeout: 10000 });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "{'verdict': 'PASS'}");
+});

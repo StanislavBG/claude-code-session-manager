@@ -7579,6 +7579,8 @@ ${originalBody}
 \`\`\`
 ${logTail}
 \`\`\`
+Log format note: the log is one JSON object per line, with keys in no fixed order. Select events by their parsed \`type\` field, never by a line prefix such as \`{"type":"result"\`. Example:
+python3 -I -c "import json,sys; L=[o for o in (json.loads(l) for l in open(sys.argv[1]) if l.startswith('{')) if o.get('type')=='result']; print(L[-1].get('structured_output'))" <log>
 
 # Your task
 1. Read the full failure log at ${failedLogPath} if the tail above isn't sufficient.

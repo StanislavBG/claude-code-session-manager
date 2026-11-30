@@ -8653,6 +8653,31 @@ async function recordInterruptLeftovers(slug, runId, { dirtyPaths, salvagePatch 
 }
 
 const PLAN_REVIEW_HELD_PREFIX = 'held: plan-review';
+const USAGE_HELD_PREFIX = 'held: usage';
+
+/** Row reason for a utilization auto-dispatch hold.
+ * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null}} hold
+ * @returns {string} */
+function usageHoldRowReason(hold) {
+  const t = Number(hold?.threshold);
+  const thr = Number.isFinite(t) ? String(Math.round(t * 10) / 10) : '?';
+  return `${USAGE_HELD_PREFIX} — ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}% ≥ ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}`;
+}
+
+/** Per-row decision for the usage-hold stamp: the reason the row should carry,
+ * or null when it should be left alone. Only pending rows not running get stamped.
+ * @param {any} row @param {string} reason @param {Set<string>} running
+ * @returns {string|null} */
+function usageHoldRowStamp(row, reason, running) {
+  if (!row || row.status !== 'pending' || running.has(row.slug)) return null;
+  return row.heldReason === reason ? null : reason;
+}
+
+/** Whether a row's reason is a leftover usage stamp the unheld tick should clear.
+ * @param {any} row @returns {boolean} */
+function isStaleUsageHoldReason(row) {
+  return !!row && typeof row.heldReason === 'string' && row.heldReason.startsWith(USAGE_HELD_PREFIX);
+}
 const planReviewTimeoutNoticesSent = new Set();
 
 /** Parse one member PRD's text into the shape buildPlanReviewInput expects. */
@@ -11293,6 +11318,16 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
           bypassedHold = hold;
           console.log(`[scheduler] ${hold.reason}: ${hold.detail} — human run bypassed the hold`);
         } else {
+          if (hold.reason === 'utilization-held') {
+            const reason = usageHoldRowReason(hold);
+            if (state.jobs.some((j) => usageHoldRowStamp(j, reason, runningSet) != null)) {
+              await mutate((s) => {
+                for (const j of s.jobs) if (usageHoldRowStamp(j, reason, runningSet) != null) j.heldReason = reason;
+              });
+              if (stale()) return STALE_TICK;
+              if (!holdChanged) await broadcast();
+            }
+          }
           if (holdChanged) {
             console.log(`[scheduler] ${hold.reason}: ${hold.detail} — holding ${pendingCount} pending job(s)`);
             await broadcast();
@@ -11302,6 +11337,9 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
           return recordTick({ fired: false, reason: hold.reason, deferredCount: pendingCount }, { detail: hold.detail });
         }
       } else if (holdChanged) {
+        if (!hold && state.jobs.some(isStaleUsageHoldReason)) {
+          await mutate((s) => { for (const j of s.jobs) if (isStaleUsageHoldReason(j)) delete j.heldReason; });
+        }
         await broadcast();
         if (stale()) return STALE_TICK;
       }
@@ -16236,6 +16274,9 @@ queueOps.bindQueueAccess({
 });
 
 module.exports = {
+  usageHoldRowReason,
+  usageHoldRowStamp,
+  isStaleUsageHoldReason,
   finishProtocolFlagsFor,
   FINISH_PLAN_REVIEWER_LINE,
   FINISH_ARTIFACT_ONLY_VERDICT_LINE,

@@ -288,9 +288,7 @@ const MAX_INVESTIGATION_DURATION_MS = 30 * 60_000;
 const POST_RESULT_GRACE_MS = 90_000;
 const POST_RESULT_KILL_MS = 30_000;
 const RESULT_TAIL_POLL_MS = 5_000;
-const RESULT_TAIL_BYTES = 8 * 1024;
-// Wider than RESULT_TAIL_BYTES (which only needs the subtype near the
-// boundary) — a real `result` string can be a full paragraph, so
+// A real `result` string can be a full paragraph, so
 // extractResultTextFromLog scans more of the tail to find it whole.
 const RESULT_TEXT_TAIL_BYTES = 64 * 1024;
 // Budget-kill context scan (describeBudgetKillContext) reads at most this much run log.
@@ -6969,11 +6967,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       intervalMs: RESULT_TAIL_POLL_MS,
       shouldFire(ctx) {
         try {
-          const tail = readTail(ctx.logPath, RESULT_TAIL_BYTES);
-          if (!tail) return false;
-          const m = tail.match(/\{"type":"result","subtype":"([a-z_]+)"/);
-          if (!m) return false;
-          agentResultSubtype = m[1];
+          // Parse by `type`: the CLI's key order is not fixed.
+          const ev = launchFailure.readResultSubtype(ctx.logPath);
+          if (!ev) return false;
+          agentResultSubtype = ev.subtype;
           return true;
         } catch { return false; }
       },

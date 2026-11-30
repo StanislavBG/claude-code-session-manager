@@ -135,6 +135,19 @@ function readResultEvent(logPath) {
 }
 
 /**
+ * Subtype of the LAST stream-json event whose parsed `type` is 'result',
+ * whatever the CLI's key order. Reads the RESULT_TAIL_BYTES tail.
+ * @param {string} logPath
+ * @returns {{ subtype: string|null } | null} null when the file is missing,
+ *   has no result event, or holds only a torn line.
+ */
+function readResultSubtype(logPath) {
+  const ev = readResultEvent(logPath);
+  if (!ev) return null;
+  return { subtype: ev.subtype || null };
+}
+
+/**
  * Pull the human-readable message out of the CLI's `API Error: <status> <json>`
  * text. The body nests unpredictably (`{"error":{"message":...}}`, or
  * `{"detail":{"error":"<json string with message>"}}` as in issue #11), so
@@ -379,6 +392,7 @@ module.exports = {
   LAUNCH_PROBE_STALE_MS,
   parseResultEvent,
   readResultEvent,
+  readResultSubtype,
   extractApiMessage,
   classifyLaunchFailure,
   resultShowsRealTurn,

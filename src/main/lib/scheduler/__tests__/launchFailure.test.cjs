@@ -239,3 +239,37 @@ test('deriveTerminalReason: launchError argv_too_large wins over the exit-code c
     .toBe('launch_failure:argv_too_large');
   expect(lf.deriveTerminalReason({ effectiveStatus: 'failed', exitCode: -1 })).toBe('impl_failed:exit_-1');
 });
+
+// readResultSubtype — the CLI writes the result event's keys in no fixed
+// order (`{"duration_api_ms":…,"type":"result",…}` since 2026-11-22).
+function subtypeLog(lines) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-subtype-'));
+  const p = path.join(dir, 'run.log');
+  fs.writeFileSync(p, lines.join('\n') + '\n');
+  return p;
+}
+
+test('readResultSubtype: duration_api_ms-first result line after a 20 KB structured_output', () => {
+  const line = JSON.stringify({
+    duration_api_ms: 1234, type: 'result', structured_output: { blob: 'x'.repeat(20 * 1024) }, subtype: 'success',
+  });
+  const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), line]);
+  expect(lf.readResultSubtype(p)).toEqual({ subtype: 'success' });
+});
+
+test('readResultSubtype: no result event returns null', () => {
+  const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), JSON.stringify({ type: 'assistant', message: {} })]);
+  expect(lf.readResultSubtype(p)).toBeNull();
+});
+
+test('readResultSubtype: missing path returns null', () => {
+  expect(lf.readResultSubtype(path.join(os.tmpdir(), 'no-such-dir-xyz', 'run.log'))).toBeNull();
+});
+
+test('readResultSubtype: last of two result events wins', () => {
+  const p = subtypeLog([
+    JSON.stringify({ duration_ms: 1, type: 'result', subtype: 'error_max_turns' }),
+    JSON.stringify({ duration_ms: 2, type: 'result', subtype: 'success' }),
+  ]);
+  expect(lf.readResultSubtype(p)).toEqual({ subtype: 'success' });
+});

@@ -109,3 +109,31 @@ test('a utilization hold stamps a pending row and leaves a preflight row unchang
   expect(rowOnDisk(queueFile, slugs[0]).heldReason).toMatch(/^held: usage — weekly_all at 96%/);
   expect(rowOnDisk(queueFile, slugs[1]).heldReason).toBe(pre);
 });
+
+async function holdAt(pct) {
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90 }; });
+  billing.usageCircuit.recordSuccess({});
+  billing.fetchUsage = async () => weekly(pct);
+  await scheduler.refreshNextReset();
+}
+
+test('a human tick under a utilization hold does not stamp held: usage on a pending row', async () => {
+  await holdAt(96);
+  const { queueFile, slugs } = queueRows([{}]);
+  await scheduler.tickQueue({ human: true, bypassLoadGate: true });
+  expect(rowOnDisk(queueFile, slugs[0]).heldReason).toBeUndefined();
+});
+
+test('one held tick that stamps a row broadcasts exactly once', async () => {
+  await holdAt(97);
+  const { queueFile, slugs } = queueRows([{}]);
+  const original = scheduler.broadcast;
+  let calls = 0;
+  scheduler.broadcast = async () => { calls += 1; };
+  try {
+    const r = await scheduler.tickQueue();
+    expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
+  } finally { scheduler.broadcast = original; }
+  expect(rowOnDisk(queueFile, slugs[0]).heldReason).toMatch(/^held: usage — weekly_all at 97%/);
+  expect(calls).toBe(1);
+});

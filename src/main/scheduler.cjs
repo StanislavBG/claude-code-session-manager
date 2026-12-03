@@ -8676,6 +8676,9 @@ function usageHoldRowReason(hold) {
   return `${USAGE_HELD_PREFIX} — ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}% ≥ ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}`;
 }
 
+/** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */
+const USAGE_STAMP_SKIP_PREFIXES = ['waiting on precondition', 'interrupted by a human'];
+
 /** Per-row decision for the usage-hold stamp: the reason the row should carry,
  * or null when it should be left alone. Only pending rows not running get stamped.
  * @param {any} row @param {string} reason @param {Set<string>} running
@@ -8685,8 +8688,6 @@ function usageHoldRowStamp(row, reason, running) {
   if (typeof row.heldReason === 'string' && USAGE_STAMP_SKIP_PREFIXES.some((p) => row.heldReason.startsWith(p))) return null;
   return row.heldReason === reason ? null : reason;
 }
-/** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */
-const USAGE_STAMP_SKIP_PREFIXES = ['waiting on precondition', 'interrupted by a human'];
 
 /** Whether a row's reason is a leftover usage stamp the unheld tick should clear.
  * @param {any} row @returns {boolean} */
@@ -11352,8 +11353,9 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       const startObserved = previousTickUnheld;
       previousTickUnheld = hold == null;
       if (hold || openAutoDispatchHold) trackAutoDispatchHoldAudit(hold, pendingCount, startObserved);
-      // A human tick bypassing a utilization hold does not stamp rows.
-      const humanBypass = !!(hold && human);
+      // True for ANY hold (utilization or manual) on a human tick: a hold change alone
+      // does not broadcast then. Row stamping is skipped only for utilization holds (below).
+      const humanTickUnderAnyHold = !!(hold && human);
       let rowsChanged = false;
       if (!(human && hold?.reason === 'utilization-held') && usageHoldRowUpdates(state.jobs, hold, runningSet).length) {
         await mutate((s) => { applyUsageHoldRowUpdates(s.jobs, usageHoldRowUpdates(s.jobs, hold, runningSet)); });
@@ -11361,8 +11363,9 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
         rowsChanged = true;
       }
       if (hold && holdChanged && !human) console.log(`[scheduler] ${hold.reason}: ${hold.detail} — holding ${pendingCount} pending job(s)`);
-      if (rowsChanged || (holdChanged && !humanBypass)) {
-        await broadcast();
+      if (rowsChanged || (holdChanged && !humanTickUnderAnyHold)) {
+        // Via module.exports: the seam tests spy on to count one broadcast per tick.
+        await module.exports.broadcast();
         if (stale()) return STALE_TICK;
       }
       if (hold) {

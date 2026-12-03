@@ -10,7 +10,7 @@
 
 'use strict';
 
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -295,4 +295,26 @@ test('readResultSubtype: a 6 MB result line past the 4 MB cap returns null witho
   const p = subtypeLog([line]);
   expect(() => lf.readResultSubtype(p)).not.toThrow();
   expect(lf.readResultSubtype(p)).toBeNull();
+});
+
+test('readResultSubtype: 1 MB of short assistant lines with no result reads the tail once', () => {
+  const short = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi '.repeat(20) }] } });
+  const lines = [];
+  for (let n = 0; n < (1024 * 1024) / short.length; n++) lines.push(short);
+  const p = subtypeLog(lines);
+  const spy = vi.spyOn(fs, 'readSync');
+  try {
+    expect(lf.readResultSubtype(p)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('readResultSubtype: 200 KB result line followed by [scheduler] trailer lines still widens', () => {
+  const line = JSON.stringify({
+    duration_api_ms: 1, type: 'result', structured_output: { blob: 'w'.repeat(200 * 1024) }, subtype: 'error_max_turns',
+  });
+  const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), line, '[scheduler] exit code=0', '[scheduler] exit code=0']);
+  expect(lf.readResultSubtype(p)).toEqual({ subtype: 'error_max_turns' });
 });

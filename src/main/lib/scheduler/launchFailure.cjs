@@ -138,10 +138,16 @@ function readResultEvent(logPath) {
 
 /**
  * Subtype of the LAST stream-json event whose parsed `type` is 'result',
- * whatever the CLI's key order. Reads the RESULT_TAIL_BYTES tail.
+ * whatever the CLI's key order. Reads the RESULT_TAIL_BYTES tail first. When
+ * no result event parses there, it re-reads a doubled tail (capped at
+ * RESULT_SUBTYPE_MAX_BYTES and at the file size) ONLY while the tail looks like
+ * one oversized line torn at its start: no line after the tail's first line
+ * parses as a JSON object, or that torn first line fills at least half the
+ * bytes read. Otherwise (a live run of short lines with no result yet) it
+ * returns null after the single read, so the watchdog poll stays cheap.
  * @param {string} logPath
  * @returns {{ subtype: string|null } | null} null when the file is missing,
- *   has no result event, or holds only a torn line.
+ *   has no result event, holds only a torn line, or the line exceeds the cap.
  */
 function readResultSubtype(logPath) {
   let size;
@@ -152,14 +158,35 @@ function readResultSubtype(logPath) {
   }
   let bytes = RESULT_TAIL_BYTES;
   for (;;) {
-    let ev = null;
+    let tail = '';
     try {
-      ev = parseResultEvent(readTail(logPath, bytes));
+      tail = readTail(logPath, bytes);
     } catch { /* unreadable — treat as no result */ }
+    const ev = parseResultEvent(tail);
     if (ev) return { subtype: ev.subtype || null };
     if (bytes >= size || bytes >= RESULT_SUBTYPE_MAX_BYTES) return null;
+    if (!tailLooksTorn(tail)) return null;
     bytes = Math.min(bytes * 2, RESULT_SUBTYPE_MAX_BYTES);
   }
+}
+
+/**
+ * True when a tail with no result event may hide one oversized line torn at
+ * its start: no complete JSON object line follows the first line, or the
+ * first (torn) line is at least half the tail.
+ * @param {string} tail
+ */
+function tailLooksTorn(tail) {
+  const text = String(tail || '');
+  const nl = text.indexOf('\n');
+  const firstLen = nl < 0 ? text.length : nl;
+  if (firstLen * 2 >= text.length) return true;
+  const hasWholeJson = text.slice(nl + 1).split('\n').some((l) => {
+    const t = l.trim();
+    if (!t.startsWith('{')) return false;
+    try { JSON.parse(t); return true; } catch { return false; }
+  });
+  return !hasWholeJson;
 }
 
 /**

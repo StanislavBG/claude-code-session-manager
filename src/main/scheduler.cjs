@@ -8670,13 +8670,42 @@ function usageHoldRowReason(hold) {
  * @returns {string|null} */
 function usageHoldRowStamp(row, reason, running) {
   if (!row || row.status !== 'pending' || running.has(row.slug)) return null;
+  if (typeof row.heldReason === 'string' && USAGE_STAMP_SKIP_PREFIXES.some((p) => row.heldReason.startsWith(p))) return null;
   return row.heldReason === reason ? null : reason;
 }
+/** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */
+const USAGE_STAMP_SKIP_PREFIXES = ['waiting on precondition', 'interrupted by a human'];
 
 /** Whether a row's reason is a leftover usage stamp the unheld tick should clear.
  * @param {any} row @returns {boolean} */
 function isStaleUsageHoldReason(row) {
   return !!row && typeof row.heldReason === 'string' && row.heldReason.startsWith(USAGE_HELD_PREFIX);
+}
+
+/** The per-tick usage-hold row changes: a utilization hold stamps pending,
+ * non-running rows (never preflight/interrupt rows); any other hold or none
+ * clears leftover usage stamps. Returns only rows that would change.
+ * @param {any[]} jobs @param {any} hold @param {Set<string>} running
+ * @returns {{slug: string, heldReason: string|null}[]} */
+function usageHoldRowUpdates(jobs, hold, running) {
+  const out = [];
+  if (hold?.reason === 'utilization-held') {
+    const reason = usageHoldRowReason(hold);
+    for (const j of jobs || []) if (usageHoldRowStamp(j, reason, running) != null) out.push({ slug: j.slug, heldReason: reason });
+  } else {
+    for (const j of jobs || []) if (isStaleUsageHoldReason(j)) out.push({ slug: j.slug, heldReason: null });
+  }
+  return out;
+}
+
+/** Apply usageHoldRowUpdates output to rows in place. */
+function applyUsageHoldRowUpdates(jobs, updates) {
+  const bySlug = new Map(updates.map((u) => [u.slug, u.heldReason]));
+  for (const j of jobs) {
+    if (!bySlug.has(j.slug)) continue;
+    const r = bySlug.get(j.slug);
+    if (r == null) delete j.heldReason; else j.heldReason = r;
+  }
 }
 const planReviewTimeoutNoticesSent = new Set();
 
@@ -11313,35 +11342,27 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       const startObserved = previousTickUnheld;
       previousTickUnheld = hold == null;
       if (hold || openAutoDispatchHold) trackAutoDispatchHoldAudit(hold, pendingCount, startObserved);
+      // A human tick bypassing a utilization hold does not stamp rows.
+      const humanBypass = !!(hold && human);
+      let rowsChanged = false;
+      if (!(human && hold?.reason === 'utilization-held') && usageHoldRowUpdates(state.jobs, hold, runningSet).length) {
+        await mutate((s) => { applyUsageHoldRowUpdates(s.jobs, usageHoldRowUpdates(s.jobs, hold, runningSet)); });
+        if (stale()) return STALE_TICK;
+        rowsChanged = true;
+      }
+      if (hold && holdChanged && !human) console.log(`[scheduler] ${hold.reason}: ${hold.detail} — holding ${pendingCount} pending job(s)`);
+      if (rowsChanged || (holdChanged && !humanBypass)) {
+        await broadcast();
+        if (stale()) return STALE_TICK;
+      }
       if (hold) {
         if (human) {
           bypassedHold = hold;
           console.log(`[scheduler] ${hold.reason}: ${hold.detail} — human run bypassed the hold`);
         } else {
-          if (hold.reason === 'utilization-held') {
-            const reason = usageHoldRowReason(hold);
-            if (state.jobs.some((j) => usageHoldRowStamp(j, reason, runningSet) != null)) {
-              await mutate((s) => {
-                for (const j of s.jobs) if (usageHoldRowStamp(j, reason, runningSet) != null) j.heldReason = reason;
-              });
-              if (stale()) return STALE_TICK;
-              if (!holdChanged) await broadcast();
-            }
-          }
-          if (holdChanged) {
-            console.log(`[scheduler] ${hold.reason}: ${hold.detail} — holding ${pendingCount} pending job(s)`);
-            await broadcast();
-            if (stale()) return STALE_TICK;
-          }
           loadGate.endHold();
           return recordTick({ fired: false, reason: hold.reason, deferredCount: pendingCount }, { detail: hold.detail });
         }
-      } else if (holdChanged) {
-        if (!hold && state.jobs.some(isStaleUsageHoldReason)) {
-          await mutate((s) => { for (const j of s.jobs) if (isStaleUsageHoldReason(j)) delete j.heldReason; });
-        }
-        await broadcast();
-        if (stale()) return STALE_TICK;
       }
     }
     const freeSlots = degradedConcurrencyCapValue != null
@@ -16276,6 +16297,7 @@ queueOps.bindQueueAccess({
 module.exports = {
   usageHoldRowReason,
   usageHoldRowStamp,
+  usageHoldRowUpdates,
   isStaleUsageHoldReason,
   finishProtocolFlagsFor,
   FINISH_PLAN_REVIEWER_LINE,

@@ -26,3 +26,29 @@ describe('usageHoldRowStamp', () => {
     expect(isStaleUsageHoldReason({})).toBe(false);
   });
 });
+
+describe('usageHoldRowUpdates', () => {
+  const { usageHoldRowUpdates } = require('../scheduler.cjs');
+  const reason = usageHoldRowReason(hold);
+  const none = new Set();
+  it('stamps a stale plan-review row under a utilization hold', () => {
+    const jobs = [{ slug: 'a', status: 'pending', heldReason: 'held: plan-review — x' }];
+    expect(usageHoldRowUpdates(jobs, hold, none)).toEqual([{ slug: 'a', heldReason: reason }]);
+  });
+  it('leaves preflight and interrupt rows unchanged and omits already-stamped rows', () => {
+    const jobs = [
+      { slug: 'p', status: 'pending', heldReason: 'waiting on precondition: x exited 1 — re-check at y' },
+      { slug: 'i', status: 'pending', heldReason: 'interrupted by a human — waiting for continue' },
+      { slug: 's', status: 'pending', heldReason: reason },
+    ];
+    expect(usageHoldRowUpdates(jobs, hold, none)).toEqual([]);
+  });
+  it('no hold clears a held: usage row; no stale rows returns []', () => {
+    expect(usageHoldRowUpdates([{ slug: 'a', status: 'pending', heldReason: reason }], null, none)).toEqual([{ slug: 'a', heldReason: null }]);
+    expect(usageHoldRowUpdates([{ slug: 'a', status: 'pending', heldReason: 'held: plan-review — x' }, { slug: 'b', status: 'pending' }], null, none)).toEqual([]);
+  });
+  it('a manual-fire-policy hold stamps nothing and clears a held: usage row', () => {
+    const jobs = [{ slug: 'a', status: 'pending', heldReason: reason }, { slug: 'b', status: 'pending' }];
+    expect(usageHoldRowUpdates(jobs, { reason: 'manual-fire-policy' }, none)).toEqual([{ slug: 'a', heldReason: null }]);
+  });
+});

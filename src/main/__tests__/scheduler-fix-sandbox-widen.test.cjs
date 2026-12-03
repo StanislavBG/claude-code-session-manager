@@ -214,3 +214,11 @@ test('inPlaceFixGuardOutcome: ownShas matching nothing in range → whole range'
 test('sandboxWidenFinalizeDecision: unavailable → park', () => {
   assert.equal(sandboxWidenFinalizeDecision({ sandboxWidenPaths: null, effectiveStatus: 'completed', unavailable: 'boom' }).effectiveStatus, 'needs_review');
 });
+
+const { guardOutcomeToDecision } = require('../scheduler.cjs');
+test('guardOutcomeToDecision: decision passthrough, unavailable mapping, null', () => {
+  const d = { sandboxWidenPaths: ['a'], landedShas: ['b'] };
+  assert.equal(guardOutcomeToDecision({ decision: d }), d);
+  assert.deepEqual(guardOutcomeToDecision({ unavailableError: 'x' }), { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: 'x' });
+  assert.equal(guardOutcomeToDecision({ decision: null }), null);
+});

@@ -67,3 +67,23 @@ test('non-git cwd rejects with an Error', async () => {
   await expect(gitTreeGuard.gitRangeCommitsStrict(plain, 'a'.repeat(40), 'b'.repeat(40))).rejects.toBeInstanceOf(Error);
   expect(await gitTreeGuard.gitRangeCommits(plain, 'a'.repeat(40), 'b'.repeat(40))).toEqual([]);
 });
+
+test('gitRangeCommitsStrict rejects with the execFile timeout-kill error', async () => {
+  const cp = require('node:child_process');
+  const modPath = require.resolve('../gitTreeGuard.cjs');
+  const origExecFile = cp.execFile;
+  const origCache = require.cache[modPath];
+  const err = Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' });
+  const calls = [];
+  cp.execFile = (file, args, options, cb) => { calls.push({ file, args, options }); cb(err, '', ''); };
+  try {
+    delete require.cache[modPath];
+    const fresh = require('../gitTreeGuard.cjs');
+    await expect(fresh.gitRangeCommitsStrict('/some/cwd', 'aaa', 'bbb')).rejects.toBe(err);
+    expect(calls.length).toBe(1);
+    expect(calls[0].options.timeout).toBe(10000);
+  } finally {
+    cp.execFile = origExecFile;
+    if (origCache) require.cache[modPath] = origCache; else delete require.cache[modPath];
+  }
+});

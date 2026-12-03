@@ -8375,6 +8375,18 @@ async function inPlaceFixGuardOutcome({ cwd, headBefore, headNow, committed, own
 }
 
 /**
+ * Turn an inPlaceFixGuardOutcome result into the decision object both in-place
+ * guards (spawnJob + reaper) act on: unavailable → a parking decision, else the
+ * outcome's decision (null = nothing to park).
+ * @param {{ decision?: any, unavailableError?: string }} outcome
+ */
+function guardOutcomeToDecision(outcome) {
+  return outcome.unavailableError
+    ? { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: outcome.unavailableError }
+    : (outcome.decision ?? null);
+}
+
+/**
  * True when another job in the same cwd ran (or is running) during
  * [startIso, endMs] — the in-place sibling-overlap signal shared by the
  * fix-plan guard and commit attribution.
@@ -9590,9 +9602,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
               siblingOverlap: overlapNow,
               pathsForCommits: (sha) => gitChangedPaths({ cwd: guardCwd, branch: sha, forkSha: `${sha}^` }),
             });
-            const decision = outcome.unavailableError
-              ? { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: outcome.unavailableError }
-              : outcome.decision;
+            const decision = guardOutcomeToDecision(outcome);
             if (decision && decision.unavailable) {
               sandboxWidenUnavailable = decision.error || 'unknown error';
               console.error(`[scheduler] ${job.slug}: in-place sandbox-widen check unavailable (${sandboxWidenUnavailable}) — parking`);
@@ -12446,23 +12456,16 @@ async function reapDeadRunningJobs() {
           // In-place fix-plan landing guard, reap flavour (same decision as
           // spawnJob's in-place branch): commits already landed, so park.
           if (resolveIsFixPlan(d.slug, row.isFixPlan)) {
-            let decision = null;
-            try {
-              const outcome = await module.exports.inPlaceFixGuardOutcome({
-                cwd: rowCwd,
-                headBefore: guardHeadBeforeVal,
-                headNow,
-                committed: true,
-                ownShas: [],
-                siblingOverlap: false,
-                pathsForCommits: (sha) => gitChangedPaths({ cwd: rowCwd, branch: sha, forkSha: `${sha}^` }),
-              });
-              decision = outcome.unavailableError
-                ? { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: outcome.unavailableError }
-                : outcome.decision;
-            } catch (e) {
-              decision = { sandboxWidenPaths: [], landedShas: [], unavailable: true, error: String(/** @type {any} */ (e)?.message || e) };
-            }
+            const outcome = await module.exports.inPlaceFixGuardOutcome({
+              cwd: rowCwd,
+              headBefore: guardHeadBeforeVal,
+              headNow,
+              committed: true,
+              ownShas: [],
+              siblingOverlap: false,
+              pathsForCommits: (sha) => gitChangedPaths({ cwd: rowCwd, branch: sha, forkSha: `${sha}^` }),
+            });
+            const decision = guardOutcomeToDecision(outcome);
             if (decision) {
               const widenUnavailable = decision.unavailable ? (decision.error || 'unknown error') : null;
               const tail = decision.landedShas.length ? ` — landed in place at ${decision.landedShas.map((x) => String(x).slice(0, 7)).join(', ')} — revert or approve` : '';
@@ -16332,6 +16335,7 @@ module.exports = {
   applySandboxWidenRefusal,
   inPlaceSandboxWidenDecision,
   inPlaceFixGuardOutcome,
+  guardOutcomeToDecision,
   inPlaceSiblingOverlap,
   fixBranchSandboxWidenPaths,
   sandboxWidenFinalizeDecision,

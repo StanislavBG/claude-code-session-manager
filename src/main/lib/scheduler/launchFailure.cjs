@@ -91,6 +91,8 @@ function isArgvTooLargeSpawnError(message) {
 
 /** Tail bytes scanned for the `result` event — same budget classifyRunOutcome uses. */
 const RESULT_TAIL_BYTES = 65536;
+/** Ceiling for readResultSubtype's doubling re-read when a long result line is torn. */
+const RESULT_SUBTYPE_MAX_BYTES = 4 * 1024 * 1024;
 
 /**
  * Parse the LAST `{"type":"result",...}` stream-json event out of a log tail.
@@ -142,9 +144,22 @@ function readResultEvent(logPath) {
  *   has no result event, or holds only a torn line.
  */
 function readResultSubtype(logPath) {
-  const ev = readResultEvent(logPath);
-  if (!ev) return null;
-  return { subtype: ev.subtype || null };
+  let size;
+  try {
+    size = fs.statSync(logPath).size;
+  } catch {
+    return null;
+  }
+  let bytes = RESULT_TAIL_BYTES;
+  for (;;) {
+    let ev = null;
+    try {
+      ev = parseResultEvent(readTail(logPath, bytes));
+    } catch { /* unreadable — treat as no result */ }
+    if (ev) return { subtype: ev.subtype || null };
+    if (bytes >= size || bytes >= RESULT_SUBTYPE_MAX_BYTES) return null;
+    bytes = Math.min(bytes * 2, RESULT_SUBTYPE_MAX_BYTES);
+  }
 }
 
 /**

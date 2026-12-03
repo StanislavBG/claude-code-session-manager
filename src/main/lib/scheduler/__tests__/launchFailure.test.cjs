@@ -273,3 +273,26 @@ test('readResultSubtype: last of two result events wins', () => {
   ]);
   expect(lf.readResultSubtype(p)).toEqual({ subtype: 'success' });
 });
+
+test('readResultSubtype: 200 KB duration_api_ms-first result line torn by the 64 KB tail widens until it parses', () => {
+  const line = JSON.stringify({
+    duration_api_ms: 1234, type: 'result', structured_output: { blob: 'x'.repeat(200 * 1024) }, subtype: 'success',
+  });
+  const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), line, JSON.stringify({ type: 'system', subtype: 'tail' })]);
+  expect(lf.readResultSubtype(p)).toEqual({ subtype: 'success' });
+});
+
+test('readResultSubtype: only a truncated (killed mid-write) result line returns null', () => {
+  const full = JSON.stringify({ duration_api_ms: 1, type: 'result', structured_output: { blob: 'y'.repeat(1024) }, subtype: 'success' });
+  const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), full.slice(0, full.length - 40)]);
+  expect(lf.readResultSubtype(p)).toBeNull();
+});
+
+test('readResultSubtype: a 6 MB result line past the 4 MB cap returns null without throwing', () => {
+  const line = JSON.stringify({
+    duration_api_ms: 1, type: 'result', structured_output: { blob: 'z'.repeat(6 * 1024 * 1024) }, subtype: 'success',
+  });
+  const p = subtypeLog([line]);
+  expect(() => lf.readResultSubtype(p)).not.toThrow();
+  expect(lf.readResultSubtype(p)).toBeNull();
+});

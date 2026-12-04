@@ -26,6 +26,7 @@ const { gatherEpicJobReceipt } = require('./epicJobReceipt.cjs');
 const { summarizeTranscriptFile } = require('./transcriptUsage.cjs');
 const { resolveEpicTranscriptPath } = require('./epicTranscriptPath.cjs');
 const { StartedBySchema } = require('./scriptStartedBy.cjs');
+const { blockedSince } = require('./epicBlockedSince.cjs');
 const { isSafeEpicId } = require('../prd/prdLocations.cjs');
 const fs = require('node:fs');
 const { opsPath } = require('../opsOwnership.cjs');
@@ -327,7 +328,14 @@ async function openRecord(cwd, epicId, session, index, jobs, awaiting, isTabBusy
   const claudeSessionId = str(session.claudeSessionId);
   const needsInput = claudeSessionId != null && awaiting.has(claudeSessionId);
   const chatBusy = await busy(isTabBusy, epicId);
-  return buildRecord(cwd, epicId, session, eventsOf(index, epicId), jobs, needsInput, chatBusy);
+  return withBlockedSince(cwd, epicId, buildRecord(cwd, epicId, session, eventsOf(index, epicId), jobs, needsInput, chatBusy));
+}
+
+/** A blocked record gains `blocked.since` (event-log read only for blocked Epics). */
+async function withBlockedSince(cwd, epicId, record) {
+  if (record.state !== 'blocked' || !record.blocked) return record;
+  const { kind, prds } = record.blocked;
+  return { ...record, blocked: { kind, prds, since: await blockedSince(cwd, epicId) } };
 }
 
 /** The archived (completed) session + its events, or null (also for an unregistered project). */

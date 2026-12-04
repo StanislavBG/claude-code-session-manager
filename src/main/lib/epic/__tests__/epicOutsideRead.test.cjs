@@ -660,3 +660,33 @@ test('readEpicFixes: a cache hit refreshes position so eviction is least-recentl
     _setFixesCapsForTests();
   }
 });
+
+describe('blocked.since', () => {
+  const epicEventLog = require('../epicEventLog.cjs');
+  const refuted = (id) => ({ [id]: [{ kind: 'response', prdSlug: '0009-x', validation: 'refuted', at: '2026-11-04T00:00:00.000Z', text: 'VALIDATION — broke it' }] });
+
+  test('a blocked Epic carries since from its state_changed event (get + list)', async () => {
+    const cwd = await mkTmp('sm-outside-read-cwd-');
+    setup(cwd, [session('e-b', cwd)], refuted('e-b'));
+    await epicEventLog.appendEpicEvent(cwd, 'e-b', { kind: 'epic.state_changed', from: null, to: 'working' });
+    const row = await epicEventLog.appendEpicEvent(cwd, 'e-b', { kind: 'epic.state_changed', from: 'working', to: 'blocked', blockedKind: 'refuted' });
+    const rec = await getEpicRecord(cwd, opts(cwd, { id: 'e-b' }));
+    expect(rec.state).toBe('blocked');
+    expect(Object.keys(rec.blocked)).toEqual(['kind', 'prds', 'since']);
+    expect(rec.blocked.since).toBe(row.time);
+    const list = await listOpenEpicRecords(cwd, opts(cwd));
+    expect(list.epics[0].blocked.since).toBe(row.time);
+  });
+
+  test('a blocked Epic with no state_changed event has since null; non-blocked stays null', async () => {
+    const cwd = await mkTmp('sm-outside-read-cwd-');
+    setup(cwd, [session('e-b', cwd), session('e-ok', cwd, { createdAt: '2026-10-01T00:00:00.000Z' })], refuted('e-b'));
+    const rec = await getEpicRecord(cwd, opts(cwd, { id: 'e-b' }));
+    expect(rec.state).toBe('blocked');
+    expect(Object.keys(rec.blocked)).toEqual(['kind', 'prds', 'since']);
+    expect(rec.blocked.since).toBeNull();
+    const ok = await getEpicRecord(cwd, opts(cwd, { id: 'e-ok' }));
+    expect(ok.state).not.toBe('blocked');
+    expect(ok.blocked).toBeNull();
+  });
+});

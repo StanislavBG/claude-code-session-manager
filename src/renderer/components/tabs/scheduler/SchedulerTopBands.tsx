@@ -501,7 +501,7 @@ export function SchedulerTopBands({ scopeCwd, subView, onSubView, filterText, on
                   onCommit={(n) => window.api.schedule.setConfig({ utilizationThreshold: n })}
                 />
                 {effectiveCapShown != null && effectiveCapShown !== (snapshot.config.utilizationThreshold ?? 90) && (
-                  <span data-testid="kpi-threshold-effective" title="Cap in force now — pro-rated toward 99% as the usage window's reset nears">
+                  <span data-testid="kpi-threshold-effective" title="Cap in force now for the queue — paced across the week, rising to 99% by the reset">
                     {' · now '}{effectiveCapShown}%
                   </span>
                 )}

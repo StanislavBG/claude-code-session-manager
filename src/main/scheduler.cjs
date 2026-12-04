@@ -1116,6 +1116,7 @@ function loadSchedulerState() {
       : typeof cachedUtilization === 'number';
     restoredUsageWindows = isValidUsageWindowList(s.usageWindows) ? s.usageWindows : null;
     openAutoDispatchHold = restoreOpenAutoDispatchHold(s.openAutoDispatchHold);
+    restoreScriptLaneAlert(s.scriptLaneAlert);
   } catch { /* first boot or corrupt — start fresh */ }
 }
 
@@ -1236,6 +1237,93 @@ function trackAutoDispatchHoldAudit(hold, pending, startObserved = false) {
   }
 }
 
+/**
+ * Script-lane usage-hold alert (owner toast). Its own open hold, never
+ * openAutoDispatchHold: the paced queue lane holds earlier than the script lane.
+ * @type {{ holdKey: string, reason: string, window: string | null, resetsAt: string | null, lastResetsAt: string | null, startedAt: string, unsentToast?: { stage: string, message: string } | null } | null}
+ */
+let openScriptHold = null;
+
+/** @param {unknown} v */
+function restoreScriptLaneAlert(v) {
+  openScriptHold = null;
+  if (!v || typeof v !== 'object') return;
+  const o = /** @type {any} */ (v).openScriptHold;
+  if (o && typeof o.holdKey === 'string' && typeof o.startedAt === 'string' && Number.isFinite(Date.parse(o.startedAt))) {
+    openScriptHold = {
+      holdKey: o.holdKey,
+      reason: typeof o.reason === 'string' ? o.reason : 'utilization-held',
+      window: typeof o.window === 'string' ? o.window : null,
+      resetsAt: typeof o.resetsAt === 'string' ? o.resetsAt : null,
+      lastResetsAt: typeof o.lastResetsAt === 'string' ? o.lastResetsAt : (typeof o.resetsAt === 'string' ? o.resetsAt : null),
+      startedAt: o.startedAt,
+      unsentToast: o.unsentToast && typeof o.unsentToast.message === 'string' ? { stage: String(o.unsentToast.stage), message: o.unsentToast.message } : null,
+    };
+  }
+  try { usageHoldAlertRegistry().restore(/** @type {any} */ (v).alert); } catch { /* corrupt snapshot: start fresh */ }
+}
+
+/** Test-only seam: the open script-lane alert hold, and a simulated process exit. */
+function _getOpenScriptHoldForTests() { return openScriptHold; }
+function _forgetScriptLaneAlertForTests() { openScriptHold = null; usageHoldAlertRegistry().reset(); }
+
+/**
+ * Each tick: follow the script-lane hold and, when the registry says an alert
+ * is due, append 'usage_hold_alert' and toast via 'schedule:stall'. An unknown
+ * reading changes nothing. A stage is marked sent only after the toast went
+ * out, so a missing window retries on a later tick. Never throws.
+ * @param {number} pendingCount
+ */
+function trackScriptLaneAlert(pendingCount) {
+  try {
+    if (utilizationReading().known !== true) return;
+    const raw = currentScriptJobHold();
+    const hold = raw && raw.reason === 'utilization-held' ? raw : null;
+    if (!hold) {
+      if (openScriptHold) { openScriptHold = null; persistSchedulerState(); }
+      return;
+    }
+    if (openScriptHold && continuesOpenHold(openScriptHold, hold)) {
+      openScriptHold.lastResetsAt = hold.resetsAt ?? openScriptHold.lastResetsAt;
+    } else {
+      openScriptHold = {
+        holdKey: autoDispatchHold.holdIdentityKey(hold),
+        reason: hold.reason,
+        window: hold.window ?? null,
+        resetsAt: hold.resetsAt ?? null,
+        lastResetsAt: hold.resetsAt ?? null,
+        startedAt: new Date().toISOString(),
+      };
+    }
+    const open = openScriptHold;
+    const due = usageHoldAlertRegistry().due({
+      holdKey: open.holdKey,
+      window: open.window,
+      startedAt: open.startedAt,
+      pendingSlugs: new Array(Math.max(0, pendingCount)).fill(''),
+    });
+    if (due) {
+      appendAuditEvent('usage_hold_alert', {
+        stage: due.stage,
+        holdKey: open.holdKey,
+        window: open.window,
+        startedAt: open.startedAt,
+        heldJobs: due.heldJobs,
+        pending: pendingCount,
+      });
+      open.unsentToast = { stage: due.stage, message: due.message };
+    }
+    // The toast is marked sent only once it went out; no window = retry next tick.
+    if (open.unsentToast && mainWindow && !mainWindow.isDestroyed()) {
+      sendIfAlive(mainWindow, 'schedule:stall', { message: open.unsentToast.message, projects: [], kind: 'usage-hold' });
+      open.unsentToast = null;
+    }
+    persistSchedulerState();
+  } catch (e) {
+    console.warn('[scheduler] usage-hold alert failed', e?.message);
+  }
+}
+
 /** A persisted usageWindows list is trusted only if every entry names a window with a finite percent. */
 function isValidUsageWindowList(v) {
   return Array.isArray(v) && v.every((w) => w && typeof w.window === 'string' && Number.isFinite(w.percent));
@@ -1296,6 +1384,7 @@ function persistSchedulerState() {
           heldTicks: openAutoDispatchHold.heldTicks,
         }
         : null,
+      scriptLaneAlert: { openScriptHold, alert: usageHoldAlertRegistry().snapshot() },
     });
   } catch (e) {
     console.warn('[scheduler] failed to persist scheduler state', e?.message);
@@ -11338,6 +11427,8 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     // even while paused, before any early return below.
     await superviseAdoptedRunsPass(state.jobs);
     if (stale()) return STALE_TICK;
+    // Owner usage-hold alert (script lane) — before the paused/drain returns.
+    trackScriptLaneAlert(state.jobs.filter((j) => j.status === 'pending' && !runningSet.has(j.slug)).length);
     // endHold() at the paused, drain and empty-batch returns: nothing is waiting
     // on the load gate at these points, so a stale hold clock must not carry over.
     if (state.paused) {
@@ -16439,6 +16530,8 @@ module.exports = {
   currentScriptJobHold,
   noteScriptJobHeld,
   usageHoldAlertRegistry,
+  _getOpenScriptHoldForTests,
+  _forgetScriptLaneAlertForTests,
   currentQueueHold,
   writeQueue,
   _setPeriodicReverifyEnabledForTests,

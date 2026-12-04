@@ -63,8 +63,8 @@ afterAll(() => {
 });
 
 const EPIC = 'agreement-fixture-epic';
-const AT = '2026-11-23T10:00:00.000Z';
-const LATER = '2026-11-23T10:00:01.000Z';
+const AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const LATER = new Date(Date.parse(AT) + 1000).toISOString();
 const CANCEL_REASON = 'cancelled via admin API';
 const LANDED_REASON = 'cancelled via admin API, but landedCommit abc1234 resolves — verify before treating as done';
 const CASCADE_REASON = 'cancelled via admin API (cascade: depends on cancelled 10-failed-cancel)';

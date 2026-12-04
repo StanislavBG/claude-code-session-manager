@@ -32,7 +32,7 @@ let isCancelledRow;
 
 const EPIC = 'test-fixture-epic';
 const OTHER_EPIC = 'other-fixture-epic';
-const CANCELLED_AT = '2026-11-22T10:00:00.000Z';
+const CANCELLED_AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 
 beforeAll(() => {
   originalHome = process.env.HOME;

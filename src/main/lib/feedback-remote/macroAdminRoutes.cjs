@@ -422,7 +422,7 @@ function runHandler(deps, libOpts) {
       return;
     }
 
-    if (refusedByUsageHold(deps, res)) return;
+    if (refusedByUsageHold(deps, res, cwd, macro.id)) return;
 
     const startedBy = await (deps.startedByFromRequest || defaultStartedByFromRequest)(
       { route: '/admin/macros/run', caller, socket: req.socket }, deps);
@@ -472,17 +472,19 @@ function runHandler(deps, libOpts) {
 }
 
 const USAGE_HOLD_HINT =
-  "Usage is above 'pause above': script presses wait until the window resets or usage drops below it. "
+  "Usage is near the account limit: script presses keep a reserve band above 'pause above' and wait only near the limit, until the window resets or usage drops. "
   + 'Retry after hold.resetsAt. GET /admin/usage-hold reads the hold.';
 
 /**
  * The usage hold ('pause above') gate in front of every script-press
- * startExternalNewSession call. Replies 429 usage_held / 503 usage_hold_error
+ * startExternalNewSession call, on the 'script' lane (scheduler.currentScriptJobHold:
+ * a reserve band above 'pause above'); each 429 is noted via deps.noteHeld
+ * (scheduler.noteScriptJobHeld) for the owner alert. Replies 429 usage_held / 503 usage_hold_error
  * and returns true when the press must not start; false when it may.
  * Read lazily so scheduler.cjs never loads at module load.
  */
-function refusedByUsageHold(deps, res) {
-  const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentUsageHold());
+function refusedByUsageHold(deps, res, cwd, macroId) {
+  const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentScriptJobHold());
   let hold;
   try {
     hold = usageHold();
@@ -491,6 +493,11 @@ function refusedByUsageHold(deps, res) {
     return true;
   }
   if (!hold) return false;
+  try {
+    const noteHeld = deps.noteHeld || ((a) => require('../../scheduler.cjs').noteScriptJobHeld(a));
+    const holdKey = require('../../scheduler/utilizationHold.cjs').holdIdentityKey(hold);
+    noteHeld({ cwd, kind: 'macro', name: macroId, holdKey });
+  } catch { /* noting never changes the response */ }
   sendJson(res, 429, usageHeldBody(hold, USAGE_HOLD_HINT));
   return true;
 }
@@ -544,7 +551,7 @@ async function runWithExternalRef({ deps, req, res, caller, cwd, macro, prompt, 
       recentRuns.delete(key);
     }
 
-    if (refusedByUsageHold(deps, res)) return;
+    if (refusedByUsageHold(deps, res, cwd, macro.id)) return;
 
     const startedBy = await (deps.startedByFromRequest || defaultStartedByFromRequest)(
       { route: '/admin/macros/run', caller, socket: req.socket }, deps);
@@ -610,6 +617,7 @@ async function runWithExternalRef({ deps, req, res, caller, cwd, macro, prompt, 
  * @param {{ onChanged?: () => void, startExternalNewSession?: (p: object) => Promise<any>,
  *   isTabBusy?: (tabId: string) => boolean, listPersonas?: () => Promise<Array<{name: string}>>,
  *   usageHold?: () => any,
+ *   noteHeld?: (args: any) => void,
  *   checkProjectVideoToolRunnable?: (i: { cwd: string, agentName: string, job: object }) => Promise<{ ok: boolean, error?: string }> }} deps
  */
 function registerAdminRoute(adminHttp, deps = {}, opts = {}) {

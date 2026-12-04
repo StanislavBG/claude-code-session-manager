@@ -1083,10 +1083,11 @@ const MCP_TOOL_CATALOG = [
     whenNotToUse: 'Do not use it to change the threshold or lift the hold — this tool only reads. Not needed '
       + 'before replying in a human chat.',
     exampleArgs: {},
-    notes: 'Read-only, no arguments. Returns the route\'s answer unchanged: { ok: true, hold, threshold }. hold null = '
-      + 'no hold; otherwise { reason, window, percent, threshold, resetsAt, detail }, with resetsAt the time the hold '
-      + 'ends. The hold applies to every automatic claude -p start (scheduler ticks and Tasks), not to human chats. '
-      + 'A failed read (503 usage_hold_error) comes back as an error.',
+    notes: 'Read-only, no arguments. Returns the route\'s answer unchanged: { ok: true, hold, threshold, scriptJobHold, '
+      + 'queueHold }. Each hold is null = no hold, otherwise { reason, window, percent, threshold, resetsAt, detail }, '
+      + 'with resetsAt the time the hold ends. POST /admin/tasks and script macro presses refuse on scriptJobHold (a '
+      + 'reserve band above pause-above), automatic PRD dispatch on queueHold, internal timers on hold; human chats '
+      + 'are never held. A failed read (503 usage_hold_error) comes back as an error.',
   },
   {
     name: 'scheduler_slots_set',

@@ -10,7 +10,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -679,10 +679,12 @@ function runEvents(macroId) {
 }
 
 let epicSeq = 0;
-function makeRunDeps({ result, busy = () => false, personas = ['builder'], usageHold = () => null } = {}) {
+function makeRunDeps({ result, busy = () => false, personas = ['builder'], usageHold = () => null, defaultHold = false, noteHeld } = {}) {
   const launches = [];
+  const notes = [];
   return {
     launches,
+    notes,
     deps: {
       onChanged: () => {},
       startExternalNewSession: async (p) => {
@@ -693,7 +695,8 @@ function makeRunDeps({ result, busy = () => false, personas = ['builder'], usage
       },
       isTabBusy: busy,
       listPersonas: async () => personas.map((name) => ({ name })),
-      usageHold,
+      ...(defaultHold ? {} : { usageHold }),
+      noteHeld: noteHeld || ((a) => { notes.push(a); }),
     },
   };
 }
@@ -716,10 +719,10 @@ async function setupRun(opts = {}, macroFields = {}) {
   }, { filePath });
   const stored = (await macroLib.listMacros({ filePath })).find((m) => m.id === macro.id);
   const adminHttp = makeFakeAdminHttp();
-  const { launches, deps } = makeRunDeps(opts);
+  const { launches, notes, deps } = makeRunDeps(opts);
   registerAdminRoute(adminHttp, deps, { filePath });
   const run = (body) => adminHttp.call('POST', '/admin/macros/run', { body: { cwd, id: stored.id, ...body } });
-  return { cwd, realCwd: fs.realpathSync(cwd), filePath, adminHttp, launches, macro: stored, run };
+  return { cwd, realCwd: fs.realpathSync(cwd), filePath, adminHttp, launches, notes, macro: stored, run };
 }
 
 function writeIndex(cwd, sessions) {
@@ -1333,6 +1336,42 @@ test('run: usageHold () => null leaves the success path unchanged', async () => 
   expect(r.status).toBe(200);
   expect(r.body.ok).toBe(true);
   expect(s.launches).toHaveLength(1);
+});
+
+test('run: a script-lane hold notes one refusal named by the macro id (both paths)', async () => {
+  const holdKey = require('../scheduler/utilizationHold.cjs').holdIdentityKey(HELD);
+  const s = await setupRun({ usageHold: () => HELD });
+  await s.run({});
+  expect(s.notes).toEqual([{ cwd: s.realCwd, kind: 'macro', name: s.macro.id, holdKey }]);
+  const t = await setupRun({ usageHold: () => HELD });
+  await t.run({ externalRef: 'held-note' });
+  expect(t.notes).toEqual([{ cwd: t.realCwd, kind: 'macro', name: t.macro.id, holdKey }]);
+});
+
+test('run: a throwing noteHeld still answers 429; a 503 notes nothing', async () => {
+  const s = await setupRun({ usageHold: () => HELD, noteHeld: () => { throw new Error('note broke'); } });
+  const r = await s.run({});
+  expect(r.status).toBe(429);
+  expect(r.body.error).toBe('usage_held');
+  const t = await setupRun({ usageHold: () => { throw new Error('boom'); } });
+  expect((await t.run({})).status).toBe(503);
+  expect(t.notes).toEqual([]);
+});
+
+test('run: the default hold is scheduler.currentScriptJobHold, never currentUsageHold (with and without externalRef)', async () => {
+  const scheduler = require('../scheduler.cjs');
+  const script = vi.spyOn(scheduler, 'currentScriptJobHold').mockReturnValue(HELD);
+  const queue = vi.spyOn(scheduler, 'currentUsageHold').mockReturnValue(null);
+  try {
+    const s = await setupRun({ defaultHold: true });
+    expect((await s.run({})).status).toBe(429);
+    expect((await s.run({ externalRef: 'default-hold' })).status).toBe(429);
+    expect(script).toHaveBeenCalledTimes(2);
+    expect(queue).not.toHaveBeenCalled();
+  } finally {
+    script.mockRestore();
+    queue.mockRestore();
+  }
 });
 
 // --- startedBy + caller on script launches ----------------------------------

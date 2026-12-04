@@ -3005,6 +3005,22 @@ function currentUsageHold() {
  * on the 'script' lane (pro-rated plus a reserve band). null or a hold with
  * lane 'script'; never 'manual-fire-policy'.
  */
+/** One module-level memory of script jobs (Tasks, macro presses) a usage hold refused — read by the owner alert. */
+const usageHoldAlertState = require('./scheduler/usageHoldAlert.cjs').createUsageHoldAlert({ now: Date.now });
+
+/**
+ * Notes one script job refused by the script-lane hold. Never throws.
+ * @param {{ cwd: string, kind: 'task'|'macro', name: string, holdKey: string }} args
+ */
+function noteScriptJobHeld(args) {
+  try { usageHoldAlertState.noteHeld(args); } catch { /* noting never changes a refusal */ }
+}
+
+/** The usage-hold alert registry (createUsageHoldAlert instance) for the owner alert. */
+function usageHoldAlertRegistry() {
+  return usageHoldAlertState;
+}
+
 function currentScriptJobHold() {
   return autoDispatchHold.evaluateAutoDispatchHold({
     firePolicy: null,
@@ -16421,6 +16437,8 @@ module.exports = {
   usageHoldThreshold,
   currentUsageHold,
   currentScriptJobHold,
+  noteScriptJobHeld,
+  usageHoldAlertRegistry,
   currentQueueHold,
   writeQueue,
   _setPeriodicReverifyEnabledForTests,

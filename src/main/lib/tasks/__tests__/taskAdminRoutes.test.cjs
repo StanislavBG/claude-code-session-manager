@@ -58,7 +58,7 @@ function okRun(over = {}) {
 }
 
 function setup(over = {}) {
-  const calls = { order: [], starts: [], ends: [], waits: [], runs: [], args: [], released: [], stamped: [], audits: [] };
+  const calls = { order: [], starts: [], ends: [], waits: [], runs: [], args: [], released: [], stamped: [], audits: [], notes: [] };
   const deps = {
     resolveProjectRoot: (c) => c,
     syncInteractiveReserve: () => { calls.order.push('sync'); return false; },
@@ -79,6 +79,7 @@ function setup(over = {}) {
     costOfUsage: () => ({ costUsd: 0.5 }),
     randomUUID: () => 'task-1',
     usageHold: () => null,
+    noteHeld: (a) => { calls.notes.push(a); },
     appendAuditEvent: (kind, fields) => { calls.audits.push({ kind, ...fields }); },
     ...over,
   };
@@ -617,6 +618,45 @@ describe('usage hold', () => {
     expect(s.calls.ends).toHaveLength(0);
   });
 
+  test('a script-lane hold notes one refusal named by caller.pipeline, else agent', async () => {
+    const holdKey = require('../../../scheduler/utilizationHold.cjs').holdIdentityKey(HOLD);
+    const s = setup({ usageHold: () => HOLD });
+    expect((await s.call(base({ caller: { pipeline: 'daily-digest' } }))).status).toBe(429);
+    expect(s.calls.notes).toEqual([{ cwd: PROJ, kind: 'task', name: 'daily-digest', holdKey }]);
+    const t = setup({ usageHold: () => HOLD });
+    await t.call(base());
+    expect(t.calls.notes).toEqual([{ cwd: PROJ, kind: 'task', name: 'dev-lead', holdKey }]);
+  });
+
+  test('a throwing noteHeld still answers 429', async () => {
+    const s = setup({ usageHold: () => HOLD, noteHeld: () => { throw new Error('note broke'); } });
+    const res = await s.call(base());
+    expect(res.status).toBe(429);
+    expect(res.body.error).toBe('usage_held');
+  });
+
+  test('a 503 usage_hold_error notes nothing', async () => {
+    const s = setup({ usageHold: () => { throw new Error('x'); } });
+    expect((await s.call(base())).status).toBe(503);
+    expect(s.calls.notes).toEqual([]);
+  });
+
+  test('the default hold is scheduler.currentScriptJobHold for both reads, never currentUsageHold', async () => {
+    const scheduler = require('../../../scheduler.cjs');
+    const script = vi.spyOn(scheduler, 'currentScriptJobHold').mockReturnValue(null);
+    const queue = vi.spyOn(scheduler, 'currentUsageHold').mockReturnValue(null);
+    try {
+      const s = setup({ usageHold: undefined });
+      const res = await s.call(base());
+      expect(res.status).toBe(200);
+      expect(script).toHaveBeenCalledTimes(2);
+      expect(queue).not.toHaveBeenCalled();
+    } finally {
+      script.mockRestore();
+      queue.mockRestore();
+    }
+  });
+
   test('a hold gives the same 429 JSON in stream mode, with no NDJSON head', async () => {
     const s = setup({ usageHold: () => HOLD });
     const res = await s.call(base({ stream: true }));
@@ -678,6 +718,8 @@ describe('usage hold', () => {
     expect(s.calls.ends).toHaveLength(1);
     expect(s.calls.ends[0]).toMatchObject({ taskId: 'task-1', status: 'usage_held' });
     expect(typeof s.calls.ends[0].slotWaitMs).toBe('number');
+    expect(s.calls.notes).toHaveLength(1);
+    expect(s.calls.notes[0]).toMatchObject({ kind: 'task', name: 'dev-lead' });
   });
 
   test('a hold that appears after the slot wait ends with an sm_task_result line (stream)', async () => {

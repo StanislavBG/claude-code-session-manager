@@ -1,8 +1,9 @@
 // @ts-check
 'use strict';
 // GET /admin/usage-hold — the usage hold Session Manager is applying to
-// automatic claude -p runs right now ('pause above'), the same hold
-// POST /admin/tasks refuses on. Answers
+// automatic claude -p runs right now ('pause above'). POST /admin/tasks and
+// script macro presses refuse on scriptJobHold, the PRD queue on queueHold,
+// internal timers (memoryConsolidation, mitigationReview) on hold. Answers
 //   200 { ok: true, hold, threshold, scriptJobHold, queueHold }
 // (scriptJobHold = the 'script' lane hold for script-started Tasks and macro
 // presses; queueHold = the paced 'queue' lane hold automatic PRD dispatch obeys)

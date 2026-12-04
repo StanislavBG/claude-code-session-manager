@@ -16,13 +16,16 @@
  *          never read into the prompt or argv;
  *       4. 409 session_busy when another running Task holds the session;
  *          then buildTaskArgs (400);
- *       5. the usage hold (scheduler.currentUsageHold — the same 'pause
- *          above' rule the PRD queue holds at): a hold → 429 usage_held
+ *       5. the usage hold (scheduler.currentScriptJobHold — the 'script'
+ *          lane of 'pause above': script jobs keep a reserve band above it
+ *          and wait only near the account limit): a hold → 429 usage_held
  *          { hold: { reason, window, percent, threshold, resetsAt }, detail,
  *          hint }, a throw → 503 usage_hold_error, both before any ledger
  *          line. No body key, priority or caller bypasses it — this loopback
  *          route cannot prove a human. One 'task_usage_held' audit event per
- *          project root per hold (holdIdentityKey), not per request;
+ *          project root per hold (holdIdentityKey), not per request; each
+ *          429 is noted once via deps.noteHeld (scheduler.noteScriptJobHeld,
+ *          name = caller.pipeline || agent) for the owner alert;
  *       6. ledger start line, THEN sessionSlots.waitForSlot by priority lane
  *          (null → 'slot_timeout', too_many_waiting → 429);
  *       7. once the slot is granted the usage hold is read AGAIN: a hold or
@@ -451,7 +454,7 @@ function liveTaskIdsFor(root) {
 }
 
 const USAGE_HOLD_HINT =
-  "Usage is above 'pause above': automatic Tasks wait until the window resets or usage drops below it. "
+  "Usage is near the account limit: script-started Tasks keep a reserve band above 'pause above' and wait only near the limit, until the window resets or usage drops. "
   + 'Retry after hold.resetsAt; never run claude -p directly instead. GET /admin/usage-hold reads the hold.';
 
 /**
@@ -460,7 +463,7 @@ const USAGE_HOLD_HINT =
  *   buildTaskArgs?: Function, buildTaskEnv?: Function, ledger?: any, costOfUsage?: Function,
  *   now?: () => number, randomUUID?: () => string, resolveProjectRoot?: Function,
  *   syncInteractiveReserve?: () => any, knownMcpServers?: (cwd?: string) => Record<string, object>, mcpHome?: string,
- *   usageHold?: () => any, appendAuditEvent?: (kind: string, fields: Record<string, any>) => void,
+ *   usageHold?: () => any, noteHeld?: (args: { cwd: string, kind: 'task'|'macro', name: string, holdKey: string }) => void, appendAuditEvent?: (kind: string, fields: Record<string, any>) => void,
  *   switchRouteDeps?: Record<string, any> }} [deps]
  */
 function registerAdminRoute(adminHttp, deps = {}) {
@@ -492,7 +495,15 @@ function registerAdminRoute(adminHttp, deps = {}) {
     try { syncReserve(); } catch { /* a failed sync never changes the response */ }
   };
   // The usage hold ('pause above'): read lazily so scheduler.cjs never loads at module load.
-  const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentUsageHold());
+  const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentScriptJobHold());
+  const noteHeld = deps.noteHeld || ((/** @type {any} */ a) => require('../../scheduler.cjs').noteScriptJobHeld(a));
+  /** @param {string} root @param {any} hold @param {string} name */
+  const noteRefusal = (root, hold, name) => {
+    try {
+      const holdKey = require('../../scheduler/utilizationHold.cjs').holdIdentityKey(hold);
+      noteHeld({ cwd: root, kind: 'task', name, holdKey });
+    } catch { /* noting never changes the response */ }
+  };
   const audit = (/** @type {string} */ kind, /** @type {Record<string, any>} */ fields) =>
     (deps.appendAuditEvent || require('../telemetry/auditLog.cjs').appendAuditEvent)(kind, fields);
   /** project root → holdIdentityKey of the hold last audited for it; cleared when a read returns null. */
@@ -665,6 +676,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
       return;
     }
     if (heldNow) {
+      noteRefusal(cwd, heldNow, (input.caller && input.caller.pipeline) || input.agent);
       reply(429, usageHeldBody(heldNow, USAGE_HOLD_HINT));
       return;
     }
@@ -747,6 +759,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         return;
       }
       if (heldLate) {
+        noteRefusal(cwd, heldLate, (input.caller && input.caller.pipeline) || input.agent);
         try { slots().release(token); } catch { /* */ }
         await end({ status: 'usage_held', slotWaitMs });
         reply(429, { ...usageHeldBody(heldLate, USAGE_HOLD_HINT), taskId, slotWaitMs });

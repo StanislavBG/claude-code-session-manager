@@ -3089,11 +3089,6 @@ function currentUsageHold() {
   });
 }
 
-/**
- * The hold for script-started Tasks and macro presses: currentUsageHold's rule
- * on the 'script' lane (pro-rated plus a reserve band). null or a hold with
- * lane 'script'; never 'manual-fire-policy'.
- */
 /** One module-level memory of script jobs (Tasks, macro presses) a usage hold refused — read by the owner alert. */
 const usageHoldAlertState = require('./scheduler/usageHoldAlert.cjs').createUsageHoldAlert({ now: Date.now });
 
@@ -3110,6 +3105,11 @@ function usageHoldAlertRegistry() {
   return usageHoldAlertState;
 }
 
+/**
+ * The hold for script-started Tasks and macro presses: currentUsageHold's rule
+ * on the 'script' lane (pro-rated plus a reserve band). null or a hold with
+ * lane 'script'; never 'manual-fire-policy'.
+ */
 function currentScriptJobHold() {
   return autoDispatchHold.evaluateAutoDispatchHold({
     firePolicy: null,

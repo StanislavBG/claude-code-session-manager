@@ -225,3 +225,17 @@ test('a different hold replacing the open one keeps its unsent toast; a crashed 
   const msgs = toasts().map((t) => t.p.message);
   expect(msgs.filter((m) => m.startsWith('Lifted since this alert: '))).toHaveLength(1);
 });
+
+test('open hold with a due stage and a crashed window keeps its unsent toast until a live window sends it once', async () => {
+  const crashed = { isDestroyed: () => false, webContents: { isDestroyed: () => false, isCrashed: () => true, send: (ch, p) => sent.push({ ch, p }) } };
+  scheduler.attachWindow(crashed);
+  await reading(100, minuteReset(7 * DAY + 11 * HOUR));
+  await scheduler.tickQueue();
+  expect(alerts()).toHaveLength(1);
+  expect(toasts()).toHaveLength(0);
+  expect(scheduler._getOpenScriptHoldForTests().unsentToast).toBeTruthy();
+  scheduler.attachWindow(win);
+  await scheduler.tickQueue();
+  expect(toasts()).toHaveLength(1);
+  expect(scheduler._getOpenScriptHoldForTests().unsentToast).toBeNull();
+});

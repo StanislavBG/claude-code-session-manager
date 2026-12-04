@@ -1344,8 +1344,8 @@ function trackScriptLaneAlert(pendingCount) {
       open.unsentToast = { stage: due.stage, message: due.message };
       changed = true;
     }
-    // The toast is marked sent only once it went out; no window = retry next tick.
-    if (open.unsentToast && mainWindow && !mainWindow.isDestroyed()) {
+    // The toast is marked sent only once it went out; no live window (missing, destroyed, crashed) = retry next tick.
+    if (open.unsentToast && scriptToastWindowAlive()) {
       sendIfAlive(mainWindow, 'schedule:stall', { message: open.unsentToast.message, projects: [], kind: 'usage-hold' });
       open.unsentToast = null;
       changed = true;

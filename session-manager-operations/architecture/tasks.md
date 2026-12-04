@@ -167,7 +167,7 @@ The body is JSON, at most **4 MiB**. The schema is strict: an unknown key at any
    - If no effort resolves: `422 effort_unresolved`.
 4. Another running Task already holds this session id: `409 session_busy` (`heldBy` = that taskId). Then
    `buildTaskArgs` (`400 argv_too_large`).
-5. The usage hold (`scheduler.currentUsageHold`, the same "pause above" rule the PRD queue holds at):
+5. The usage hold (`scheduler.currentScriptJobHold`, the script lane: pro-rated "pause above" + 6, max 99):
    a hold gives `429 usage_held`, a failed read gives `503 usage_hold_error`. No body key, `priority` or
    `caller` bypasses it, because this loopback route cannot prove a human. `firePolicy: 'manual'` does not
    apply here: it is the PRD queue's own setting. One `task_usage_held` audit event is written per project
@@ -557,7 +557,7 @@ slot cap and the human switch.
 
 A `429 usage_held` is never a reason to run `claude -p` directly: wait until `hold.resetsAt` and retry. A
 runner that must start `claude -p` directly for any reason other than an unreachable admin API reads
-`GET /admin/usage-hold` (or the `usage_hold_get` MCP tool) first, and starts nothing automatic while `hold` is
+`GET /admin/usage-hold` (or the `usage_hold_get` MCP tool) first, and starts nothing scripted while `scriptJobHold` is
 not `null`.
 
 When you do run directly:

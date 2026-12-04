@@ -160,14 +160,16 @@ tab. Set it to zero and nothing new starts, while running work carries on.</p>
 <p>Claude Code also has a usage limit that resets every few hours. At your <strong>pause
 above</strong> line, 90% by default, the Scheduler stops starting automatic work. That covers work
 orders, script Tasks, and Actions a script starts. Your own chats keep running, so the headroom left
-above the line is yours. Automatic work starts again once usage drops below the line or the window
-resets.</p>
+above the line is yours. Work orders also pace themselves, spending the weekly budget evenly across the
+week instead of all at once. Daily script jobs keep a small reserve above the line, so they still run
+when work orders pause. If a script job is turned away, a toast tells you when the hold starts and
+again after 24 hours.</p>
 
 <p>The line is not fixed. It rises as the window's reset nears, so credit you would lose at the
 reset still gets used. It reaches 99% in the last two days of the weekly window and stops there, not at 100%. That
 leaves the last 1% for your own chats until the reset. When the cap in
 force differs from your setting, the Scheduler band shows it beside <strong>pause above</strong>,
-as in "now 95%". Click the number to change your setting. Home shows the same <strong>pause above</strong>
+as in "now 95%" (script jobs get a few points more). Click the number to change your setting. Home shows the same <strong>pause above</strong>
 setting under the usage meters. Click the number to edit it. Changing it on Home changes it in the
 Scheduler band too, because it is one setting.</p>
 
@@ -212,8 +214,8 @@ Tasks view lists each run with its prompt and answer, kept for 30 days by defaul
 <p>A script can also record calls it made to other AI models, for example image generation. The
 Tasks view lists them with their provider and model beside the Claude runs.</p>
 
-<p>Tasks also respect your <strong>pause above</strong> line. While that hold is on, the Scheduler
-turns a script's Task away. Tasks run again once usage drops below the line or the window resets.
+<p>Tasks follow your <strong>pause above</strong> line plus their small reserve. Once usage passes
+that, the Scheduler turns a script's Task away until usage drops or the window resets.
 If a Task was already waiting for a slot when the hold began, the Tasks view shows it as
 <code>usage_held</code>.</p>
 

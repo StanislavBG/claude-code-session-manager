@@ -816,11 +816,12 @@ With `stream: true`, every refusal before the ledger start line keeps its normal
 
 | Route | MCP tool | Query / body | Answer |
 | --- | --- | --- | --- |
-| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold }` |
+| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold, scriptJobHold, queueHold }` |
 
-Code: `src/main/lib/scheduler/usageHoldRoute.cjs`. It answers the same `currentUsageHold()` that
-`POST /admin/tasks` refuses on. A runner that starts `claude -p` directly reads it first and starts nothing
-automatic while `hold` is not `null`. It is read-only and works whatever the Task switch state.
+Code: `src/main/lib/scheduler/usageHoldRoute.cjs`. `hold` is `currentUsageHold()` (usage lane), `scriptJobHold`
+is `currentScriptJobHold()`, which `POST /admin/tasks` and script macro presses refuse on, and `queueHold` is
+`currentQueueHold()`, the paced lane PRD dispatch obeys. A scripted runner that starts `claude -p` directly
+reads it first and starts nothing while `scriptJobHold` is not `null`. It is read-only and works whatever the Task switch state.
 
 ```http
 GET /admin/usage-hold
@@ -830,7 +831,7 @@ Authorization: Bearer <token>
 Nothing held:
 
 ```json
-{ "ok": true, "hold": null, "threshold": 90 }
+{ "ok": true, "hold": null, "threshold": 90, "scriptJobHold": null, "queueHold": null }
 ```
 
 Held:
@@ -847,7 +848,9 @@ Held:
     "detail": "weekly_all window at 93% ≥ 90%, resets 2026-11-27T18:00:00.000Z",
     "baseThreshold": 90
   },
-  "threshold": 90
+  "threshold": 90,
+  "scriptJobHold": null,
+  "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 52, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 }
 }
 ```
 
@@ -861,6 +864,8 @@ Held:
 | `hold.resetsAt` | ISO time that window resets, when the hold ends at the latest. |
 | `hold.detail` | One readable line about the hold. |
 | `hold.baseThreshold` | The saved "pause above" percent the hold started from; present only when it is a number. |
+| `scriptJobHold` | Same shape as `hold`, judged on the script lane (pro-rated + 6, max 99); `null` = scripted runs may start. |
+| `queueHold` | Same shape, judged on the paced queue lane automatic PRD dispatch obeys. |
 | `threshold` | The saved "pause above" percent (`usageHoldThreshold()`), held or not. |
 
 A failed read answers `503 { ok: false, error: 'usage_hold_error', details }`.

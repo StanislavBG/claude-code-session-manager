@@ -1283,9 +1283,13 @@ function trackScriptLaneAlert(pendingCount) {
       if (openScriptHold) { openScriptHold = null; persistSchedulerState(); }
       return;
     }
+    let changed = false;
     if (openScriptHold && continuesOpenHold(openScriptHold, hold)) {
-      openScriptHold.lastResetsAt = hold.resetsAt ?? openScriptHold.lastResetsAt;
+      const nextResetsAt = hold.resetsAt ?? openScriptHold.lastResetsAt;
+      if (nextResetsAt !== openScriptHold.lastResetsAt) changed = true;
+      openScriptHold.lastResetsAt = nextResetsAt;
     } else {
+      changed = true;
       openScriptHold = {
         holdKey: autoDispatchHold.holdIdentityKey(hold),
         reason: hold.reason,
@@ -1312,13 +1316,15 @@ function trackScriptLaneAlert(pendingCount) {
         pending: pendingCount,
       });
       open.unsentToast = { stage: due.stage, message: due.message };
+      changed = true;
     }
     // The toast is marked sent only once it went out; no window = retry next tick.
     if (open.unsentToast && mainWindow && !mainWindow.isDestroyed()) {
       sendIfAlive(mainWindow, 'schedule:stall', { message: open.unsentToast.message, projects: [], kind: 'usage-hold' });
       open.unsentToast = null;
+      changed = true;
     }
-    persistSchedulerState();
+    if (changed) persistSchedulerState();
   } catch (e) {
     console.warn('[scheduler] usage-hold alert failed', e?.message);
   }

@@ -128,6 +128,32 @@ test('paused scheduler still alerts', async () => {
   expect(toasts()).toHaveLength(1);
 });
 
+test('script-lane alert persists state only on change', async () => {
+  const config = require('../config.cjs');
+  const real = config.writeJsonSync;
+  let writes = 0;
+  config.writeJsonSync = (p, ...rest) => {
+    if (p === schedulerPaths.schedulerStatePath()) writes++;
+    return real.call(config, p, ...rest);
+  };
+  try {
+    await scheduler._mutateForTests((s) => { s.paused = true; });
+    await reading(100, minuteReset(7 * DAY + 3 * HOUR));
+    const tick = async () => { writes = 0; await scheduler.tickQueue(); return writes; };
+    expect(await tick()).toBeGreaterThan(0);
+    expect(await tick()).toBe(0);
+    scheduler._getOpenScriptHoldForTests().startedAt = new Date(Date.now() - DAY - HOUR).toISOString();
+    expect(await tick()).toBeGreaterThan(0);
+    expect(alerts().map((a) => a.stage)).toEqual(['started', 'over-24h']);
+    expect(await tick()).toBe(0);
+    await reading(10, minuteReset(7 * DAY + HOUR));
+    expect(await tick()).toBeGreaterThan(0);
+    expect(scheduler._getOpenScriptHoldForTests()).toBeNull();
+  } finally {
+    config.writeJsonSync = real;
+  }
+});
+
 test('no hold -> no alert; a paced queue hold without a script-lane hold sends nothing', async () => {
   await reading(10, minuteReset(7 * DAY + HOUR));
   await scheduler.tickQueue();

@@ -30,6 +30,7 @@
  *   percent: number | null,
  *   threshold: number | null,
  *   baseThreshold?: number | null,
+ *   lane?: 'queue' | 'script',
  *   resetsAt: string | null,
  *   detail: string,
  * }} AutoDispatchHold
@@ -96,6 +97,43 @@ function proRatedThreshold({ base, window, resetsAt, now }) {
   return Math.max(base, value);
 }
 
+/** Points of headroom the paced queue lane starts the weekly window with. */
+const PACE_SLACK = 15;
+/** Reserve band script-started daily jobs keep above the pro-rated 'pause above'. */
+const SCRIPT_RESERVE_POINTS = 6;
+
+/**
+ * Queue-lane threshold: spreads the weekly budget evenly across the window
+ * (PACE_SLACK at the reset, rising linearly to PRO_RATE_CEILING at the next
+ * reset), never above proRatedThreshold. Pacing spreads, never lowers, the
+ * weekly total. Non-weekly / unknown window or missing reset -> proRated.
+ * @param {{ base: number, window: string | null | undefined, resetsAt: string | null | undefined, now: number }} args
+ * @returns {number}
+ */
+function pacedThreshold(args) {
+  const { base, window, resetsAt, now } = args;
+  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
+  if (base >= PRO_RATE_CEILING) return base;
+  const proRated = utilizationHold.proRatedThreshold(args);
+  if (windowLengthMs(window) !== WINDOW_LENGTH_MS.weekly) return proRated;
+  const reset = resetMs(resetsAt);
+  if (!Number.isFinite(reset) || reset <= now) return proRated;
+  const elapsed = Math.min(1, Math.max(0, 1 - (reset - now) / WINDOW_LENGTH_MS.weekly));
+  return Math.min(proRated, PACE_SLACK + (PRO_RATE_CEILING - PACE_SLACK) * elapsed);
+}
+
+/**
+ * Script-lane threshold: the pro-rated value plus a reserve band, capped.
+ * @param {{ base: number, window: string | null | undefined, resetsAt: string | null | undefined, now: number }} args
+ * @returns {number}
+ */
+function scriptThreshold(args) {
+  const { base } = args;
+  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
+  if (base >= PRO_RATE_CEILING) return base;
+  return Math.min(PRO_RATE_CEILING, utilizationHold.proRatedThreshold(args) + SCRIPT_RESERVE_POINTS);
+}
+
 /**
  * Human time left: "1.7 days", "4.0 h", "25 min".
  * @param {number} ms
@@ -113,10 +151,11 @@ function formatTimeLeft(ms) {
  *   threshold: number | null | undefined,
  *   reading: UtilizationReading | null | undefined,
  *   now: number,
+ *   lane?: 'queue' | 'script' | 'usage' | null,
  * }} args
  * @returns {AutoDispatchHold | null}
  */
-function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now }) {
+function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane }) {
   if (firePolicy === 'manual') {
     return {
       reason: 'manual-fire-policy',
@@ -137,16 +176,23 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now }) {
 
   /** @type {{ window: string | null, percent: number, resetsAt: string | null, resetAt: number, limit: number } | null} */
   let pick = null;
+  /** @type {{ limit: number, proRated: number } | null} */
+  let pickLimits = null;
   for (const c of candidates) {
     if (!c) continue;
     const percent = c.percent;
     if (typeof percent !== 'number' || !Number.isFinite(percent)) continue;
     const resetAt = resetMs(c.resetsAt);
     if (resetAt <= now) continue; // already reset: its old reading no longer applies
-    const limit = utilizationHold.proRatedThreshold({ base: threshold, window: c.window, resetsAt: c.resetsAt, now });
+    const args = { base: threshold, window: c.window, resetsAt: c.resetsAt, now };
+    const proRatedLimit = utilizationHold.proRatedThreshold(args);
+    const limit = lane === 'queue' ? utilizationHold.pacedThreshold(args)
+      : lane === 'script' ? utilizationHold.scriptThreshold(args)
+        : proRatedLimit;
     if (percent < limit) continue;
     if (pick === null || resetAt > pick.resetAt || (resetAt === pick.resetAt && percent > pick.percent)) {
       pick = { window: c.window ?? null, percent, resetsAt: c.resetsAt ?? null, resetAt, limit };
+      pickLimits = { limit, proRated: proRatedLimit };
     }
   }
   if (pick === null) return null;
@@ -155,15 +201,21 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now }) {
     ? ` (pause above ${String(threshold)}%, pro-rated: ${formatTimeLeft(pick.resetAt - now)} to reset)`
     : '';
   const shownLimit = Math.round(pick.limit * 10) / 10;
-  return {
+  const paced = lane === 'queue' && pickLimits !== null && pickLimits.limit < pickLimits.proRated
+    ? ` (paced: ${String(shownLimit)}% allowed with ${formatTimeLeft(pick.resetAt - now)} to reset)`
+    : '';
+  /** @type {AutoDispatchHold} */
+  const hold = {
     reason: 'utilization-held',
     window: pick.window,
     percent: pick.percent,
     threshold: pick.limit,
     baseThreshold: threshold,
     resetsAt: pick.resetsAt,
-    detail: `${pick.window ?? 'binding'} window at ${String(pick.percent)}% ≥ ${String(shownLimit)}%${proRated}, resets ${pick.resetsAt ?? 'unknown'}`,
+    detail: `${pick.window ?? 'binding'} window at ${String(pick.percent)}% ≥ ${String(shownLimit)}%${proRated}${paced}, resets ${pick.resetsAt ?? 'unknown'}`,
   };
+  if (lane === 'queue' || lane === 'script') hold.lane = lane;
+  return hold;
 }
 
 const MINUTE_MS = 60_000;
@@ -189,6 +241,10 @@ const utilizationHold = {
   evaluateAutoDispatchHold,
   holdIdentityKey,
   proRatedThreshold,
+  pacedThreshold,
+  scriptThreshold,
+  PACE_SLACK,
+  SCRIPT_RESERVE_POINTS,
   PRO_RATE_CEILING,
   PRO_RATE_FULL_FRACTION,
   WINDOW_LENGTH_MS,

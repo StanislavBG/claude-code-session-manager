@@ -296,3 +296,64 @@ test('holdIdentityKey: null and unparseable resetsAt give stable keys', () => {
   expect(utilizationHold.holdIdentityKey(heldAt('not a date'))).toBe(utilizationHold.holdIdentityKey(heldAt('not a date')));
   expect(utilizationHold.holdIdentityKey({ reason: 'utilization-held' })).toBe('utilization-held||');
 });
+
+// --- lanes: paced queue + script reserve ---
+const WEEK = 7 * 24 * 3600 * 1000;
+const RESET = '2026-12-10T17:00:00Z';
+const R = Date.parse(RESET);
+function paced(elapsed, base = 90, window = 'weekly_all') {
+  return utilizationHold.pacedThreshold({ base, window, resetsAt: RESET, now: R - WEEK * (1 - elapsed) });
+}
+
+test('pacedThreshold rises from PACE_SLACK to the ceiling across the week', () => {
+  expect(utilizationHold.PACE_SLACK).toBe(15);
+  expect(paced(0)).toBeCloseTo(15, 5);
+  expect(paced(0.33)).toBeCloseTo(42.72, 5);
+  expect(paced(0.5)).toBeCloseTo(57, 5);
+  expect(paced(0.85)).toBeCloseTo(86.4, 5);
+  const after = { base: 90, window: 'weekly_all', resetsAt: RESET, now: R + 1000 };
+  expect(utilizationHold.pacedThreshold(after)).toBe(utilizationHold.proRatedThreshold(after));
+});
+
+test('pacedThreshold leaves five_hour, unknown windows and missing resets on the pro-rated path', () => {
+  const a = { base: 90, window: 'five_hour', resetsAt: '2026-12-10T17:00:00Z', now: R - 3 * 3600 * 1000 };
+  expect(utilizationHold.pacedThreshold(a)).toBe(utilizationHold.proRatedThreshold(a));
+  expect(utilizationHold.pacedThreshold({ base: 90, window: 'weird', resetsAt: RESET, now: R - WEEK / 2 })).toBe(90);
+  expect(utilizationHold.pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: null, now: R })).toBe(90);
+  expect(utilizationHold.pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: 'nope', now: R })).toBe(90);
+});
+
+test('script lane adds the reserve band, capped; base 99/100 unchanged in every lane', () => {
+  expect(utilizationHold.SCRIPT_RESERVE_POINTS).toBe(6);
+  const reading = (p, now) => ({ percent: p, window: 'weekly_all', resetsAt: RESET, known: true, windows: null });
+  const ev = (lane, p, now, threshold = 90) =>
+    utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold, reading: reading(p), now, lane });
+  const start = R - WEEK;
+  expect(ev('script', 95.9, start)).toBeNull();
+  expect(ev('script', 96, start)?.threshold).toBe(96);
+  expect(ev('script', 96, start)?.lane).toBe('script');
+  const late = R - WEEK * 0.2;
+  expect(ev('script', 99, late)?.threshold).toBe(99);
+  expect(ev('script', 98.9, late)).toBeNull();
+  for (const base of [99, 100]) {
+    for (const lane of ['queue', 'script', 'usage', undefined]) {
+      expect(ev(lane, base, start, base)?.threshold).toBe(base);
+      expect(ev(lane, base - 0.5, start, base)).toBeNull();
+    }
+  }
+});
+
+test('queue lane hold names the paced cap; usage/omitted lane keeps today\'s keys', () => {
+  const r = { percent: 60, window: 'weekly_all', resetsAt: RESET, known: true, windows: null };
+  const now = R - WEEK / 2;
+  const q = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now, lane: 'queue' });
+  expect(q?.lane).toBe('queue');
+  expect(q?.threshold).toBeCloseTo(57, 5);
+  expect(q?.detail).toContain('(paced: 57% allowed with 3.5 days to reset)');
+  const hi = { ...r, percent: 98 };
+  const plain = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: hi, now });
+  const usage = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: hi, now, lane: 'usage' });
+  expect(usage).toEqual(plain);
+  expect(Object.keys(plain ?? {}).sort()).toEqual(['baseThreshold', 'detail', 'percent', 'reason', 'resetsAt', 'threshold', 'window']);
+  expect(utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now })).toBeNull();
+});

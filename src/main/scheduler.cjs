@@ -3231,8 +3231,8 @@ function resolveRateLimitPauseReset(logPath, billingResetIso, nowMs = Date.now()
 
 /**
  * The 'pause above' a rate_limit pause compares the billing binding window
- * with: the same pro-rated threshold the auto-dispatch hold uses
- * (utilizationHold.proRatedThreshold) for THAT window and its reset, so a
+ * with: the pro-rated (usage lane) threshold (utilizationHold.proRatedThreshold),
+ * NOT the paced queue-lane cap automatic dispatch obeys, for THAT window and its reset, so a
  * weekly window in its last days is not read as over a flat cap the hold
  * itself has already raised. Window name and reset come from the SAME
  * reading (the caller's refreshed billing reading) — pairing a cached name
@@ -3660,7 +3660,7 @@ function buildScheduleStatePayload(state) {
     utilization: cachedUtilization,
     utilizationWindow: cachedBindingWindowName,
     utilizationHold,
-    // Pro-rated 'pause above' for the binding window (utilizationHold.proRatedThreshold).
+    // Queue-lane paced cap for the binding window (utilizationHold.pacedThreshold).
     effectiveUtilizationThreshold: effectiveUtilizationThreshold(state.config?.utilizationThreshold),
     pollHealth: {
       lastPollAt,

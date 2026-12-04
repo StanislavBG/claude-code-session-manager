@@ -50,6 +50,7 @@
     "src/main/lib/epic/artifactIpc.cjs",
     "src/main/lib/epic/artifactNotice.cjs",
     "src/main/scheduler/utilizationHold.cjs",
+    "src/main/scheduler/usageHoldAlert.cjs",
     "src/main/ipcSchemas.cjs"
   ]
 }

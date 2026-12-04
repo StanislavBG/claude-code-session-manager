@@ -37,18 +37,20 @@ afterAll(() => {
 
 afterEach(() => { billing.fetchUsage = originalFetchUsage; });
 
-// Relative to now: a reset in the past no longer holds. Past one week out the
-// pro-rated threshold (utilizationHold.proRatedThreshold) stays at the 90 base.
+// Relative to now: a reset in the past no longer holds. Hold mechanics run on
+// the five_hour (session) window: a reset a full window ahead keeps both the
+// pro-rated and the paced queue-lane threshold at the 90 base. The weekly
+// window is paced (utilizationHold.pacedThreshold) and gets its own test.
 const RESET = new Date(Date.now() + 7 * 86_400_000 + 3_600_000).toISOString();
-const SESSION_RESET = new Date(Date.now() + 2 * 3_600_000).toISOString();
-function usageWith(weeklyPct) {
+const SESSION_RESET = new Date(Date.now() + 5 * 3_600_000 + 60_000).toISOString();
+function usageWith(sessionPct, weeklyPct = 10) {
   return {
     kind: 'ok',
     data: {
       usage: {
-        five_hour: { utilization: 10, resets_at: SESSION_RESET },
+        five_hour: { utilization: sessionPct, resets_at: SESSION_RESET },
         limits: [
-          { kind: 'session', percent: 10, scope: null, resets_at: SESSION_RESET },
+          { kind: 'session', percent: sessionPct, scope: null, resets_at: SESSION_RESET },
           { kind: 'weekly_all', percent: weeklyPct, scope: null, resets_at: RESET },
         ],
       },
@@ -58,6 +60,8 @@ function usageWith(weeklyPct) {
 
 // dependsOn never resolves so a tick reaches the picker (stamping
 // lastDispatchAttemptAt) without ever spawning a real job.
+const W = 'session';
+
 function state() {
   return {
     config: { firePolicy: 'when-available', utilizationThreshold: 90 },
@@ -66,7 +70,7 @@ function state() {
   };
 }
 
-test('the tick holds and records the hold when the weekly window is over threshold; the line logs once', async () => {
+test('the tick holds and records the hold when the session window is over threshold; the line logs once', async () => {
   billing.fetchUsage = async () => usageWith(91);
   await scheduler.refreshNextReset();
   const logs = [];
@@ -81,10 +85,10 @@ test('the tick holds and records the hold when the weekly window is over thresho
   expect(r1).toMatchObject({ fired: false, reason: 'utilization-held' });
   expect(r2).toMatchObject({ fired: false, reason: 'utilization-held' });
   const payload = scheduler.buildScheduleStatePayload(state());
-  expect(payload.utilizationHold).toEqual({ window: 'weekly_all', percent: 91, threshold: 90, baseThreshold: 90, resetsAt: RESET });
-  expect(payload.utilizationWindow).toBe('weekly_all');
+  expect(payload.utilizationHold).toEqual({ window: W, percent: 91, threshold: 90, baseThreshold: 90, resetsAt: SESSION_RESET });
+  expect(payload.utilizationWindow).toBe(W);
   // Written when the hold starts, not on every tick.
-  expect(logs.filter((l) => l.includes('utilization-held') && l.includes('weekly_all')).length).toBe(1);
+  expect(logs.filter((l) => l.includes('utilization-held') && l.includes(W)).length).toBe(1);
 });
 
 test('maybeLaunchWhenAvailable no longer holds itself: it ticks and the tick holds', async () => {
@@ -98,10 +102,10 @@ test('maybeLaunchWhenAvailable no longer holds itself: it ticks and the tick hol
     await scheduler.tickQueue();
   } finally { console.log = orig; }
   expect(logs.some((l) => l.includes('— ticking'))).toBe(true);
-  expect(scheduler.buildScheduleStatePayload(state()).utilizationHold).toMatchObject({ window: 'weekly_all', percent: 91 });
+  expect(scheduler.buildScheduleStatePayload(state()).utilizationHold).toMatchObject({ window: W, percent: 91 });
 });
 
-test('ticks and clears the hold when the binding window is under threshold (weekly_all 64)', async () => {
+test('ticks and clears the hold when the binding window is under threshold (session 64)', async () => {
   billing.fetchUsage = async () => usageWith(64);
   await scheduler.refreshNextReset();
   const logs = [];
@@ -111,4 +115,19 @@ test('ticks and clears the hold when the binding window is under threshold (week
   await scheduler.tickQueue();
   expect(scheduler.buildScheduleStatePayload(state()).utilizationHold).toBeNull();
   expect(logs.some((l) => l.includes('— ticking'))).toBe(true);
+});
+
+test('the weekly window holds on the paced queue-lane cap, not the pro-rated one', async () => {
+  const { pacedThreshold, proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
+  billing.fetchUsage = async () => usageWith(10, 40);
+  await scheduler.refreshNextReset();
+  const now = Date.now();
+  const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now });
+  expect(paced).toBeLessThan(40);
+  expect(proRatedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now })).toBe(90);
+  const r = await scheduler.tickQueue();
+  expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
+  const hold = scheduler.buildScheduleStatePayload(state()).utilizationHold;
+  expect(hold).toMatchObject({ window: 'weekly_all', percent: 40, baseThreshold: 90 });
+  expect(hold.threshold).toBeCloseTo(paced, 1);
 });

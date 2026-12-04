@@ -64,6 +64,28 @@ function weekly(pct, weeklyResetsAt = iso(WEEK_AHEAD)) {
   };
 }
 
+// Under the paced queue-lane cap even at the start of the weekly pace line
+// (utilizationHold.pacedThreshold, PACE_SLACK 15): a reading the hold clears on.
+const UNDER_PACE = 10;
+
+// A five_hour (session) reading with `resetIn` left and the weekly window low.
+async function sessionReading(pct, resetIn) {
+  billing.usageCircuit.recordSuccess({});
+  billing.fetchUsage = async () => ({
+    kind: 'ok',
+    data: {
+      usage: {
+        five_hour: { utilization: pct, resets_at: iso(resetIn) },
+        limits: [
+          { kind: 'session', percent: pct, resets_at: iso(resetIn), scope: null },
+          { kind: 'weekly_all', percent: UNDER_PACE, resets_at: iso(WEEK_AHEAD), scope: null },
+        ],
+      },
+    },
+  });
+  await scheduler.refreshNextReset();
+}
+
 async function reading(pct, weeklyResetsAt) {
   billing.usageCircuit.recordSuccess({});
   billing.fetchUsage = async () => weekly(pct, weeklyResetsAt);
@@ -167,8 +189,8 @@ test('spawnInvestigation under the hold spawns nothing, leaves the row eligible,
   expect(events[0].reason).toBe('utilization-held');
 });
 
-test('the same 96% reading with its weekly reset 41 h ahead does not hold (pro-rated cap 100): the auto-fix pass launches', async () => {
-  await reading(96, iso(41 * HOUR));
+test('a five_hour 96% reading 40 min before its reset does not hold (pro-rated cap 99, never paced off the weekly window): the auto-fix pass launches', async () => {
+  await sessionReading(96, 40 * 60_000);
   const t = setupRow();
   await scheduler.reverifyNeedsReview();
   expect(launched).toEqual([t.slug]);
@@ -186,7 +208,7 @@ test('the periodic auto-fix pass defers while held, then launches once the hold 
   expect(row.autoFixRetries).toBeUndefined();
   expect(heldEvents(t.slug)).toHaveLength(1);
 
-  await reading(40);
+  await reading(UNDER_PACE);
   await scheduler.reverifyNeedsReview();
   expect(launched).toEqual([t.slug]);
   row = rowOf(t);
@@ -206,7 +228,7 @@ test('one investigation_held line per row per hold; a cleared then new hold audi
   expect(heldEvents(t.slug)).toHaveLength(1);
 
   // Hold clears: the pass launches the row (clearing its key).
-  await reading(40);
+  await reading(UNDER_PACE);
   await scheduler.reverifyNeedsReview();
   expect(launched).toEqual([t.slug]);
   expect(heldEvents(t.slug)).toHaveLength(1);

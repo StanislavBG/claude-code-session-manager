@@ -59,6 +59,10 @@ function queueOne() {
 }
 
 /** A reset time on an exact minute (±0.5 s never crosses holdIdentityKey rounding); callers pass > 7 days so the pro-rated threshold stays at the 90 base. */
+// The queue lane paces the weekly window (utilizationHold.pacedThreshold);
+// with a reset more than a full week out it sits at the start of the pace line.
+const PACED_FAR = require('../scheduler/utilizationHold.cjs').pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: new Date(Date.now() + 8 * 24 * HOUR).toISOString(), now: Date.now() });
+
 function minuteReset(offsetMs) { return Math.round((Date.now() + offsetMs) / MINUTE) * MINUTE; }
 
 function weeklyAt(pct, resetMs, sessionPct = 10) {
@@ -149,7 +153,7 @@ test('ac-1: the first held tick appends exactly one started event with the full 
     reason: 'utilization-held',
     window: 'weekly_all',
     percent: 96,
-    threshold: 90,
+    threshold: PACED_FAR,
     resetsAt: new Date(reset).toISOString(),
     holdKey: `utilization-held|weekly_all|${new Date(reset).toISOString()}`,
   });
@@ -190,7 +194,7 @@ test('ac-3: no hold appends one ended event; a different holdKey ends the old on
   expect(ev[1]).toMatchObject({
     reason: 'utilization-held',
     window: 'weekly_all',
-    threshold: 90,
+    threshold: PACED_FAR,
     resetsAt: new Date(resetA).toISOString(),
     holdKey: ev[0].holdKey,
     maxPercent: 98,
@@ -218,7 +222,7 @@ test('ac-4: the open hold is persisted and restored across a simulated restart',
     holdKey: `utilization-held|weekly_all|${new Date(reset).toISOString()}`,
     reason: 'utilization-held',
     window: 'weekly_all',
-    threshold: 90,
+    threshold: PACED_FAR,
     resetsAt: new Date(reset).toISOString(),
     maxPercent: 96,
     heldTicks: 1,

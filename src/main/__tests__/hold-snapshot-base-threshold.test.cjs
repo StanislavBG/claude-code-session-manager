@@ -36,8 +36,8 @@ afterAll(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
 });
 
-test('weekly_all 100% held 41 h before reset: heartbeat utilizationHold carries the PRO_RATE_CEILING threshold and baseThreshold 90', async () => {
-  const { PRO_RATE_CEILING } = require('../scheduler/utilizationHold.cjs');
+test('weekly_all 100% held 41 h before reset: heartbeat utilizationHold carries the paced queue-lane threshold and baseThreshold 90', async () => {
+  const { pacedThreshold, PRO_RATE_CEILING } = require('../scheduler/utilizationHold.cjs');
   const reset = new Date(Date.now() + 41 * 3_600_000).toISOString();
   const sessionReset = new Date(Date.now() + 2 * 3_600_000).toISOString();
   billing.fetchUsage = async () => ({
@@ -59,7 +59,12 @@ test('weekly_all 100% held 41 h before reset: heartbeat utilizationHold carries 
   const hbPath = schedulerPaths.heartbeatPath();
   fs.mkdirSync(path.dirname(hbPath), { recursive: true });
   const entry = scheduler.heartbeatTick({ readQueueSync: () => ({ jobs: [], unreadable: true, paused: null }) });
-  expect(entry.utilizationHold).toMatchObject({ window: 'weekly_all', percent: 100, threshold: PRO_RATE_CEILING, baseThreshold: 90 });
+  // Queue lane: the weekly window is paced, below the pro-rated ceiling.
+  const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: reset, now: Date.now() });
+  expect(paced).toBeLessThan(PRO_RATE_CEILING);
+  expect(entry.utilizationHold).toMatchObject({ window: 'weekly_all', percent: 100, baseThreshold: 90 });
+  expect(entry.utilizationHold.threshold).toBeCloseTo(paced, 1);
   const line = JSON.parse(fs.readFileSync(hbPath, 'utf8').trim().split('\n').pop());
-  expect(line.utilizationHold).toMatchObject({ threshold: PRO_RATE_CEILING, baseThreshold: 90 });
+  expect(line.utilizationHold).toMatchObject({ baseThreshold: 90 });
+  expect(line.utilizationHold.threshold).toBeCloseTo(paced, 1);
 });

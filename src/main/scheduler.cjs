@@ -2948,6 +2948,23 @@ function currentAutoDispatchHold(config) {
     threshold: cfg.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold,
     reading: utilizationReading(),
     now: Date.now(),
+    lane: 'queue',
+  });
+}
+
+/**
+ * The pro-rated (lane omitted) hold for `config`: scheduler chat turns,
+ * continueJob and tool-confirmation resumes use it so Epic check-ins and a
+ * human Continue are not delayed by queue pacing. Same shape as
+ * currentAutoDispatchHold.
+ */
+function currentProRatedHold(config) {
+  const cfg = config || {};
+  return autoDispatchHold.evaluateAutoDispatchHold({
+    firePolicy: cfg.firePolicy ?? DEFAULT_CONFIG.firePolicy,
+    threshold: cfg.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold,
+    reading: utilizationReading(),
+    now: Date.now(),
   });
 }
 
@@ -2981,6 +2998,36 @@ function currentUsageHold() {
     reading: utilizationReading(),
     now: Date.now(),
   });
+}
+
+/**
+ * The hold for script-started Tasks and macro presses: currentUsageHold's rule
+ * on the 'script' lane (pro-rated plus a reserve band). null or a hold with
+ * lane 'script'; never 'manual-fire-policy'.
+ */
+function currentScriptJobHold() {
+  return autoDispatchHold.evaluateAutoDispatchHold({
+    firePolicy: null,
+    threshold: usageHoldThreshold(),
+    reading: utilizationReading(),
+    now: Date.now(),
+    lane: 'script',
+  });
+}
+
+/**
+ * The PRD-queue hold (paced 'queue' lane) for the saved machine config —
+ * what automatic dispatch obeys right now. A config read failure falls back
+ * to DEFAULT_CONFIG, as usageHoldThreshold does.
+ */
+function currentQueueHold() {
+  let cfg;
+  try {
+    cfg = queueStore.readMachineConfigSync();
+  } catch {
+    cfg = null;
+  }
+  return currentAutoDispatchHold(cfg);
 }
 
 /**
@@ -3109,7 +3156,7 @@ function effectiveUtilizationThreshold(base, nowMs = Date.now()) {
   if (typeof base !== 'number' || !Number.isFinite(base)) return null;
   const reading = utilizationReading();
   if (reading.known !== true || typeof reading.percent !== 'number' || !Number.isFinite(reading.percent)) return null;
-  return autoDispatchHold.proRatedThreshold({ base, window: reading.window, resetsAt: reading.resetsAt, now: nowMs });
+  return autoDispatchHold.pacedThreshold({ base, window: reading.window, resetsAt: reading.resetsAt, now: nowMs });
 }
 
 /** Logs when a fresh billing reset was discarded because its reading is under threshold. */
@@ -3365,7 +3412,7 @@ function drainDeferredInvestigation() {
  * Never rejects. Deps are injectable for tests.
  */
 async function drainHeldSchedulerTurns(deps = {}) {
-  const hold = deps.hold ?? (() => currentAutoDispatchHold(lastSeenConfig));
+  const hold = deps.hold ?? (() => currentProRatedHold(lastSeenConfig));
   const send = deps.send ?? enqueueExternalPrompt;
   const needsPlan = deps.needsPlan ?? autoStartedSession.autoStartNeedsPlan;
   const audit = deps.audit ?? appendAuditEvent;
@@ -11065,10 +11112,13 @@ async function processToolConfirmationAnswers(state, { human = false } = {}) {
     }
     // No hold in force: a later hold audits every record once again. A human
     // tick that bypasses a hold in force does not count as the hold clearing.
-    const rawHold = currentAutoDispatchHold(state.config);
+    // Pro-rated (not paced): an approved confirmation resumes a run a human
+    // already answered, so queue pacing does not delay it.
+    const rawHold = currentProRatedHold(state.config);
     if (!rawHold) toolConfirmationHeldKeys.clear();
-    // Same bound for the per-row investigation / resume-recovery held keys.
-    pruneRowHeldKeys(state.jobs, rawHold);
+    // Same bound for the per-row investigation / resume-recovery held keys
+    // (those obey the paced queue-lane hold).
+    pruneRowHeldKeys(state.jobs, currentAutoDispatchHold(state.config));
     if (!pending.length) return;
     // Same hold decision as the tick running this pass: an approval starts a
     // `claude -p --resume`, so an automatic tick under the hold leaves it
@@ -14964,7 +15014,7 @@ async function init() {
   ensureDirs();
   // Held scheduler turns (heldSchedulerTurns.cjs) consult the same auto-dispatch
   // hold tickBody applies — registered before boot reconcile can finish a job.
-  heldSchedulerTurns.setHoldProvider(() => currentAutoDispatchHold(lastSeenConfig));
+  heldSchedulerTurns.setHoldProvider(() => currentProRatedHold(lastSeenConfig));
   // Boot phase — reconciliation, migrations, self-heal, first reset probe.
   // Guarded as a unit: everything below installs the timers that ARE the
   // running scheduler (poll loop, heartbeat, supervisor). A throw in here
@@ -16173,7 +16223,7 @@ const remote = {
     if (!sessionId) return { ok: false, error: 'interrupted job has no session id to resume' };
     if (runningSet.has(slug)) return { ok: false, error: 'the interrupted run is still shutting down — try again in a moment' };
     if (sessionSlots.availableFor('job') < 1) return { ok: false, error: 'no session slot free right now — try again when a job finishes' };
-    const hold = currentAutoDispatchHold(state.config);
+    const hold = currentProRatedHold(state.config);
     if (hold) {
       appendAuditEvent('job_continue_held', { slug, reason: hold.reason });
       return {
@@ -16370,6 +16420,8 @@ module.exports = {
   utilizationReading,
   usageHoldThreshold,
   currentUsageHold,
+  currentScriptJobHold,
+  currentQueueHold,
   writeQueue,
   _setPeriodicReverifyEnabledForTests,
   _setLoadGateForTests,
@@ -16519,7 +16571,7 @@ module.exports = {
   FOREIGN_WIP_BLOCK_STREAK_LIMIT,
   validateForeignWipBlockClaim,
   requeueForeignWipBlockedJobs,
-  __test: { bindingWindowPauseThreshold },
+  __test: { bindingWindowPauseThreshold, effectiveUtilizationThreshold },
   // Test-only seams (schedulerPlanRecordHarvest.test.cjs).
   __jobDeclaredArtifactPaths: jobDeclaredArtifactPaths,
   __harvestJobPlanRecords: harvestJobPlanRecords,

@@ -3,7 +3,9 @@
 // GET /admin/usage-hold — the usage hold Session Manager is applying to
 // automatic claude -p runs right now ('pause above'), the same hold
 // POST /admin/tasks refuses on. Answers
-//   200 { ok: true, hold, threshold }
+//   200 { ok: true, hold, threshold, scriptJobHold, queueHold }
+// (scriptJobHold = the 'script' lane hold for script-started Tasks and macro
+// presses; queueHold = the paced 'queue' lane hold automatic PRD dispatch obeys)
 // where hold is null when nothing is held, else
 //   { reason, window, percent, threshold, resetsAt, detail } (+ baseThreshold
 // when set) — publicHold below, the same shape every 429 usage_held answers,
@@ -74,23 +76,29 @@ function usageHeldBody(hold, hint) {
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ usageHold?: () => AutoDispatchHold | null, threshold?: () => number }} [deps]
+ * @param {{ usageHold?: () => AutoDispatchHold | null, threshold?: () => number, scriptJobHold?: () => AutoDispatchHold | null, queueHold?: () => AutoDispatchHold | null }} [deps]
  */
 function registerUsageHoldRoute(adminHttp, deps = {}) {
   const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentUsageHold());
   const threshold = deps.threshold || (() => require('../../scheduler.cjs').usageHoldThreshold());
+  const scriptJobHold = deps.scriptJobHold || (() => require('../../scheduler.cjs').currentScriptJobHold());
+  const queueHold = deps.queueHold || (() => require('../../scheduler.cjs').currentQueueHold());
 
   adminHttp.registerRoute('GET', '/admin/usage-hold', (/** @type {unknown} */ _req, /** @type {import('node:http').ServerResponse} */ res) => {
     let hold;
     let t;
+    let scriptHold;
+    let qHold;
     try {
       hold = usageHold() ?? null;
       t = threshold();
+      scriptHold = scriptJobHold() ?? null;
+      qHold = queueHold() ?? null;
     } catch (e) {
       sendJson(res, 503, { ok: false, error: 'usage_hold_error', details: e instanceof Error ? e.message : String(e) });
       return;
     }
-    sendJson(res, 200, { ok: true, hold: publicHold(hold), threshold: t });
+    sendJson(res, 200, { ok: true, hold: publicHold(hold), threshold: t, scriptJobHold: publicHold(scriptHold), queueHold: publicHold(qHold) });
   });
 }
 

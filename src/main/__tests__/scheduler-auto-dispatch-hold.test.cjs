@@ -67,6 +67,11 @@ function okUsage(limits) {
 
 // Resets past one week out keep the pro-rated threshold at the configured base (utilizationHold.proRatedThreshold).
 const FULL_WINDOW = 7 * DAY + HOUR;
+// The queue lane paces the weekly window (utilizationHold.pacedThreshold): a
+// reset a full window out is at the start of the pace line, whatever the base.
+function pacedAtFullWindow() {
+  return require('../scheduler/utilizationHold.cjs').pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: iso(FULL_WINDOW), now: Date.now() });
+}
 function weekly(pct, resetIn = FULL_WINDOW) {
   return okUsage([
     { kind: 'session', percent: 10, resets_at: iso(2 * HOUR), scope: null },
@@ -141,7 +146,8 @@ test('(a) the job-finish tick (tickQueue()) holds at 96% ≥ 90% and spawns noth
   const r = await scheduler.tickQueue();
   expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
   expect(spawned).toEqual([]);
-  expect(payloadNow().utilizationHold).toMatchObject({ window: 'weekly_all', percent: 96, threshold: 90 });
+  expect(payloadNow().utilizationHold).toMatchObject({ window: 'weekly_all', percent: 96, threshold: pacedAtFullWindow(), baseThreshold: 90 });
+  expect(pacedAtFullWindow()).toBeLessThan(90);
 });
 
 test('(b) open circuit after a good 96 reading holds; so does a failed half_open probe', async () => {
@@ -224,7 +230,7 @@ test("(g) Self's outage: the session window reset, weekly_all at 92% still holds
   expect(spawned).toEqual([]);
   // The snapshot field is the module variable the heartbeat also writes.
   expect(payloadNow().utilizationHold)
-    .toEqual({ window: 'weekly_all', percent: 92, threshold: 90, baseThreshold: 90, resetsAt: weeklyReset });
+    .toEqual({ window: 'weekly_all', percent: 92, threshold: pacedAtFullWindow(), baseThreshold: 90, resetsAt: weeklyReset });
 });
 
 test('(h) the same outage with both resets in the past does not hold', async () => {

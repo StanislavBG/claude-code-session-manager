@@ -59,6 +59,10 @@ function queueOne() {
 }
 
 /** A reset time on an exact minute (±0.5 s never crosses holdIdentityKey rounding); callers pass > 7 days so the pro-rated threshold stays at the 90 base. */
+// The queue lane paces the weekly window (utilizationHold.pacedThreshold);
+// with a reset more than a full week out it sits at the start of the pace line.
+const PACED_FAR = require('../scheduler/utilizationHold.cjs').pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: new Date(Date.now() + 8 * 24 * HOUR).toISOString(), now: Date.now() });
+
 function minuteReset(offsetMs) { return Math.round((Date.now() + offsetMs) / MINUTE) * MINUTE; }
 
 function weeklyAt(pct, resetMs) {
@@ -153,7 +157,7 @@ test('ac-1: a press under a usage hold records the hold at press time', async ()
   expect(ev[0]).toMatchObject({
     kind: 'scheduler_human_press',
     press: 'force-tick',
-    hold: { reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: 90, resetsAt: expect.any(String) },
+    hold: { reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: PACED_FAR, resetsAt: expect.any(String) },
   });
   expect(new Date(ev[0].hold.resetsAt).getTime()).toBe(reset);
   expect(ev[0].hold.holdKey).toBe(utilizationHold.holdIdentityKey(ev[0].hold));
@@ -169,7 +173,7 @@ test('ac-2: a human tick through the hold records auto_dispatch_hold_bypassed wi
   expect(spawned).toContain(slug);
   const ev = pressEvents().filter((e) => e.kind === 'auto_dispatch_hold_bypassed');
   expect(ev).toHaveLength(1);
-  expect(ev[0]).toMatchObject({ reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: 90 });
+  expect(ev[0]).toMatchObject({ reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: PACED_FAR });
   expect(new Date(ev[0].resetsAt).getTime()).toBe(reset);
   expect(ev[0].holdKey).toBe(utilizationHold.holdIdentityKey(ev[0]));
   expect(ev[0].dispatched).toContain(slug);
@@ -240,7 +244,7 @@ test('last-seen config: a press after a tick audits the hold without a queue rea
   expect(readSpy).not.toHaveBeenCalled();
   const ev = pressEvents().filter((e) => e.kind === 'scheduler_human_press');
   expect(ev).toHaveLength(1);
-  expect(ev[0].hold).toMatchObject({ reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: 90 });
+  expect(ev[0].hold).toMatchObject({ reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: PACED_FAR });
 });
 
 test('last-seen config: a press before any queue read still reads the queue and audits the hold', async () => {
@@ -254,5 +258,5 @@ test('last-seen config: a press before any queue read still reads the queue and 
   expect(readSpy).toHaveBeenCalled();
   const ev = pressEvents().filter((e) => e.kind === 'scheduler_human_press');
   expect(ev).toHaveLength(1);
-  expect(ev[0]).toMatchObject({ press: 'force-tick', hold: { reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: 90 } });
+  expect(ev[0]).toMatchObject({ press: 'force-tick', hold: { reason: 'utilization-held', window: 'weekly_all', percent: 96, threshold: PACED_FAR } });
 });

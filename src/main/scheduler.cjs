@@ -1243,11 +1243,31 @@ function trackAutoDispatchHoldAudit(hold, pending, startObserved = false) {
  * @type {{ holdKey: string, reason: string, window: string | null, resetsAt: string | null, lastResetsAt: string | null, startedAt: string, unsentToast?: { stage: string, message: string } | null } | null}
  */
 let openScriptHold = null;
+/** An unsent toast whose hold lifted or was replaced; sent once a window is alive. @type {{ stage: string, message: string } | null} */
+let pendingScriptToast = null;
+
+/** Moves an unsent toast off the open hold (newer overwrites older). @returns {boolean} changed */
+function keepUnsentScriptToast() {
+  if (!openScriptHold || !openScriptHold.unsentToast) return false;
+  pendingScriptToast = { ...openScriptHold.unsentToast };
+  openScriptHold.unsentToast = null;
+  return true;
+}
+
+function scriptToastWindowAlive() {
+  const w = /** @type {any} */ (mainWindow);
+  if (!w || w.isDestroyed()) return false;
+  const wc = w.webContents;
+  return !!wc && !wc.isDestroyed() && !(typeof wc.isCrashed === 'function' && wc.isCrashed());
+}
 
 /** @param {unknown} v */
 function restoreScriptLaneAlert(v) {
   openScriptHold = null;
+  pendingScriptToast = null;
   if (!v || typeof v !== 'object') return;
+  const p = /** @type {any} */ (v).pendingScriptToast;
+  if (p && typeof p.message === 'string') pendingScriptToast = { stage: String(p.stage), message: p.message };
   const o = /** @type {any} */ (v).openScriptHold;
   if (o && typeof o.holdKey === 'string' && typeof o.startedAt === 'string' && Number.isFinite(Date.parse(o.startedAt))) {
     openScriptHold = {
@@ -1265,7 +1285,7 @@ function restoreScriptLaneAlert(v) {
 
 /** Test-only seam: the open script-lane alert hold, and a simulated process exit. */
 function _getOpenScriptHoldForTests() { return openScriptHold; }
-function _forgetScriptLaneAlertForTests() { openScriptHold = null; usageHoldAlertRegistry().reset(); }
+function _forgetScriptLaneAlertForTests() { openScriptHold = null; pendingScriptToast = null; usageHoldAlertRegistry().reset(); }
 
 /**
  * Each tick: follow the script-lane hold and, when the registry says an alert
@@ -1276,11 +1296,16 @@ function _forgetScriptLaneAlertForTests() { openScriptHold = null; usageHoldAler
  */
 function trackScriptLaneAlert(pendingCount) {
   try {
+    if (pendingScriptToast && scriptToastWindowAlive()) {
+      sendIfAlive(mainWindow, 'schedule:stall', { message: `Lifted since this alert: ${pendingScriptToast.message}`, projects: [], kind: 'usage-hold' });
+      pendingScriptToast = null;
+      persistSchedulerState();
+    }
     if (utilizationReading().known !== true) return;
     const raw = currentScriptJobHold();
     const hold = raw && raw.reason === 'utilization-held' ? raw : null;
     if (!hold) {
-      if (openScriptHold) { openScriptHold = null; persistSchedulerState(); }
+      if (openScriptHold) { keepUnsentScriptToast(); openScriptHold = null; persistSchedulerState(); }
       return;
     }
     let changed = false;
@@ -1290,6 +1315,7 @@ function trackScriptLaneAlert(pendingCount) {
       openScriptHold.lastResetsAt = nextResetsAt;
     } else {
       changed = true;
+      keepUnsentScriptToast();
       openScriptHold = {
         holdKey: autoDispatchHold.holdIdentityKey(hold),
         reason: hold.reason,
@@ -1390,7 +1416,7 @@ function persistSchedulerState() {
           heldTicks: openAutoDispatchHold.heldTicks,
         }
         : null,
-      scriptLaneAlert: { openScriptHold, alert: usageHoldAlertRegistry().snapshot() },
+      scriptLaneAlert: { openScriptHold, pendingScriptToast, alert: usageHoldAlertRegistry().snapshot() },
     });
   } catch (e) {
     console.warn('[scheduler] failed to persist scheduler state', e?.message);

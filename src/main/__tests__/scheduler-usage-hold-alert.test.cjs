@@ -185,3 +185,43 @@ test('missing window: audit still appended, toast retried on a later tick', asyn
   expect(alerts()).toHaveLength(1);
   expect(toasts()).toHaveLength(1);
 });
+
+test('hold lifts with an unsent toast: kept across restart, sent once a window is alive, then never again', async () => {
+  scheduler.attachWindow(null);
+  await reading(100, minuteReset(7 * DAY + 5 * HOUR));
+  await scheduler.tickQueue();
+  expect(alerts()).toHaveLength(1);
+  await reading(10, minuteReset(7 * DAY + HOUR));
+  await scheduler.tickQueue();
+  expect(scheduler._getOpenScriptHoldForTests()).toBeNull();
+  expect(toasts()).toHaveLength(0);
+  scheduler._forgetScriptLaneAlertForTests();
+  scheduler.loadSchedulerState();
+  scheduler.attachWindow(win);
+  await scheduler.tickQueue();
+  expect(toasts()).toHaveLength(1);
+  expect(toasts()[0].p.message).toMatch(/^Lifted since this alert: .*weekly_all/);
+  scheduler._forgetScriptLaneAlertForTests();
+  scheduler.loadSchedulerState();
+  await scheduler.tickQueue();
+  expect(toasts()).toHaveLength(1);
+});
+
+test('a different hold replacing the open one keeps its unsent toast; a crashed window leaves it pending', async () => {
+  const crashed = { isDestroyed: () => false, webContents: { isDestroyed: () => false, isCrashed: () => true, send: (ch, p) => sent.push({ ch, p }) } };
+  scheduler.attachWindow(null);
+  await reading(100, minuteReset(7 * DAY + 6 * HOUR));
+  await scheduler.tickQueue();
+  const firstKey = scheduler._getOpenScriptHoldForTests().holdKey;
+  await reading(100, minuteReset(7 * DAY + 9 * HOUR));
+  await scheduler.tickQueue();
+  expect(scheduler._getOpenScriptHoldForTests().holdKey).not.toBe(firstKey);
+  expect(alerts()).toHaveLength(2);
+  scheduler.attachWindow(crashed);
+  await scheduler.tickQueue();
+  expect(toasts()).toHaveLength(0);
+  scheduler.attachWindow(win);
+  await scheduler.tickQueue();
+  const msgs = toasts().map((t) => t.p.message);
+  expect(msgs.filter((m) => m.startsWith('Lifted since this alert: '))).toHaveLength(1);
+});

@@ -190,6 +190,34 @@ test('record and receipt field names equal the keys getEpicRecord builds with re
   expect(Object.keys(rec.receipt)).toEqual([...CONTRACT.receiptFields]);
 });
 
+test('a blocked record\'s blocked keys equal CONTRACT.epicBlockedFields with an ISO since; a non-blocked one is null', async () => {
+  const { getEpicRecord } = require('../lib/epic/epicOutsideRead.cjs');
+  const epicEventLog = require('../lib/epic/epicEventLog.cjs');
+  const cwd = fs.realpathSync(await mkTmp('sm-contract-blocked-cwd-'));
+  const ps = path.join(cwd, 'session-manager-operations', 'prompt-sessions');
+  fs.mkdirSync(ps, { recursive: true });
+  const session = (id) => ({
+    id, cwd, goalText: 'Title\n\nGoal.', claudeSessionId: `sess-${id}`, status: 'active', tag: 'feature',
+    agentType: 'architect', createdAt: '2026-11-01T00:00:00.000Z', source: {},
+  });
+  fs.writeFileSync(path.join(ps, 'active-index.json'), JSON.stringify({
+    sessions: { 'e-b': session('e-b'), 'e-n': session('e-n') },
+    events: {
+      'e-b': [{ id: 'pevt-refuted', promptSessionId: 'e-b', kind: 'response', prdSlug: '0001-x', validation: 'refuted', reason: 'nope', at: new Date().toISOString() }],
+    },
+  }));
+  epicEventLog._resetForTests();
+  await epicEventLog.appendEpicEvent(cwd, 'e-b', { kind: 'epic.state_changed', from: 'verified', to: 'blocked', blockedKind: 'refuted' });
+  const opts = (id) => ({ id, projectRoots: () => [cwd], listJobs: () => [] });
+  const rec = await getEpicRecord(cwd, opts('e-b'));
+  expect(rec.state).toBe('blocked');
+  expect(Object.keys(rec.blocked)).toEqual([...CONTRACT.epicBlockedFields]);
+  expect(rec.blocked.since).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
+  const other = await getEpicRecord(cwd, opts('e-n'));
+  expect(other.state).not.toBe('blocked');
+  expect(other.blocked).toBeNull();
+});
+
 // ── epic_state_changed rows from the real emitter, read back by readEventsAfter ──
 
 test('CONTRACT.epicStateChangedTo equals the emitter\'s producible set: the outside states plus gone', () => {

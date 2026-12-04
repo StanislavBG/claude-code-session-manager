@@ -330,7 +330,7 @@ record), `src/main/lib/epic/epicOutsideState.cjs` (the state). Reads write no fi
 | `agentType` | string or null | The persona running it. |
 | `status` | string or null | Lifecycle: `proposed`, `active` or `completed`. |
 | `state` | string | The outside state (table below). Use this, not `status`. |
-| `blocked` | object or null | Set only when `state` is `blocked`: `{ kind, prds: [{ slug, reason }] }`. |
+| `blocked` | object or null | Set only when `state` is `blocked`: `{ kind, prds: [{ slug, reason }], since }`. See [`blocked.since`](#blockedsince). |
 | `prds` | object | Counts of the Epic's scheduler jobs: `total`, `pending`, `running`, `completed`, `failed`, `needsReview`, `quarantined`, `skipped`, `cancelled`. `cancelled` counts PRDs a human cancelled (their row reads `failed` or `needs_review`); a cancelled PRD never counts as `failed` or `needsReview` and never blocks the Epic. See [Cancelled rows](#cancelled-rows). |
 | `verified` | string[] | PRD slugs whose newest validator verdict is VERIFIED. |
 | `refuted` | `{ slug, reason }[]` | PRD slugs whose newest verdict is REFUTED. `reason` is at most 300 characters. |
@@ -341,6 +341,15 @@ record), `src/main/lib/epic/epicOutsideState.cjs` (the state). Reads write no fi
 | `completedAt` | string or null | ISO time. |
 | `verdicts` | object[] | Checked validator verdicts, newest per PRD slug, sorted by `prd`. Item shape below. `[]` when none. |
 | `receipt` | object | Only when you asked for it. See below. |
+
+#### blocked.since
+
+`since` is the ISO 8601 UTC time the current blocked run was recorded in the Epic's `epic.state_changed`
+log. A `blocked.kind` change does not restart it; leaving `blocked` and returning does. It is `null` when
+no such change is recorded (not yet written, e.g. a change seconds old, or an Epic never recomputed since
+state-change events existed). For an Epic that was already blocked when recording began (its first
+recorded row has `from: null`), `since` is the time the block was first recorded, so it is later than the
+real entry: read it as a lower bound on the age.
 
 ### Cancelled rows
 

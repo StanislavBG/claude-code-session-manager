@@ -36,6 +36,7 @@ function simulate(laned) {
     if (!queueHeld) meter += QUEUE_BURN;
     meter += OWNER_RATE;
     if (!scriptHeld) meter += SCRIPT_BURN;
+    meter = Math.min(100, meter); // the account limit refuses everything above 100
     run = scriptHeld ? run + 1 : 0;
     longest = Math.max(longest, run);
   }
@@ -44,6 +45,7 @@ function simulate(laned) {
 
 test('lanes: scripts never held > 24 h and the week is still spent to >= 90%', () => {
   const r = simulate(true);
+  expect(r.meter).toBeLessThanOrEqual(100);
   expect(r.longest).toBeLessThanOrEqual(24);
   expect(r.meter).toBeGreaterThanOrEqual(90);
 });

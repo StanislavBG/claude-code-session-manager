@@ -74,6 +74,7 @@ describe('SchedulerTopBands — pro-rated pause above', () => {
     setSnapshot(94.2857)
     await render()
     expect(effective()?.textContent).toContain('now 94.3%')
+    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week, rising to 99% by the reset')
   })
 
   it('compares the rounded cap: 90.03 beside a base of 90 shows nothing extra', async () => {

@@ -101,6 +101,7 @@ describe('UsageCapControl', () => {
     setSnapshot({ effectiveUtilizationThreshold: 94.2857 })
     await render()
     expect(q('home-usage-cap-effective')?.textContent).toBe(' · now 94.3%')
+    expect(q('home-usage-cap-effective')?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week, rising to 99% by the reset')
   })
 
   it('hides the effective hint when it equals the saved value', async () => {

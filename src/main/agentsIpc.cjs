@@ -49,10 +49,10 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
     broadcastAgentsChanged();
     return result;
   }));
-  // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): like
-  // list-personas above (global dir only), this reads the global persona
-  // (a same-name project file is ignored) so an Epic's opening prompt carries the persona
-  // body that actually applies to its cwd. Read-only.
+  // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): the
+  // global ~/.claude/agents/<name>.md wins when it exists; <cwd>/.claude/agents/<name>.md
+  // is used only when there is no global file (a project-only agent), so an Epic's
+  // opening prompt carries the persona body that actually applies to its cwd. Read-only.
   ipcMain.handle('agents:get-persona-body', validated(schemas.agentsGetPersonaBody, (payload) =>
     agentLibrary.getPersonaBody(payload)));
 

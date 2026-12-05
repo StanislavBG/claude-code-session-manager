@@ -165,6 +165,7 @@ test('refuses empty or missing acceptanceCriteria', async () => {
     expect(r.status).toBe(400);
     expect(r.error).toMatch(/acceptanceCriteria/);
     expect(r.error).toMatch(/done|verify|accept/i);
+    expect(r.error).toMatch(/acceptanceCriteria needs 1 to 5 items/);
   }
 });
 
@@ -1452,6 +1453,15 @@ for (const [name, stubs, re] of REFUSALS) {
     expect(audits[0].kind).toBe('cross_project_feedback_refused');
   });
 }
+
+test('reviewer receives motivation and acceptanceCriteria', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  let got = null;
+  await openFeedbackSession(payload(to, from), ownerDeps({ review: async (i) => { got = i; return { verdict: 'send', reason: 'ok' }; } }));
+  expect(got.motivation).toBeTruthy();
+  expect(got.acceptanceCriteria).toEqual(['First frame after reconnect is delivered']);
+});
 
 test('a refused macro send spends no macro grant', async () => {
   const to = await mkProject();

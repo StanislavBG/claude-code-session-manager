@@ -479,7 +479,7 @@ function validateFeedbackInput(input = {}) {
     lists[field] = items;
   }
   if (lists.acceptanceCriteria.length === 0) {
-    return bad(400, `acceptanceCriteria is required with at least one item — ${listPurpose.acceptanceCriteria}`);
+    return bad(400, `acceptanceCriteria is required: acceptanceCriteria needs 1 to 5 items — ${listPurpose.acceptanceCriteria}`);
   }
   if (tag === 'feature' && lists.plan.length === 0) {
     return bad(400, `plan is required with at least one item when tag is 'feature' — ${listPurpose.plan}`);
@@ -916,7 +916,7 @@ async function mintFeedbackSessionLocked(v, input, deps, { mint, appendReceipt, 
   } else {
     let rv;
     try {
-      rv = await review({ ...ownerInput, body: v.body, facts: det && det.facts },
+      rv = await review({ ...ownerInput, body: v.body, motivation: v.motivation, acceptanceCriteria: v.acceptanceCriteria, facts: det && det.facts },
         { timeoutMs: trustedServiceId ? 20_000 : 90_000 });
     } catch { rv = null; }
     if (!rv) rv = { verdict: 'send', reason: '', skipped: 'error' };

@@ -38,9 +38,12 @@ const RESERVED_LINE_RE = /^\s*(review|replace entry)\s*:/im;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const FOCUS_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
-/** The length chips a kind offers: 15 s only for TikTok (renderer videoLengthsFor). */
+/** The length chips a kind offers (twin of renderer videoLengthsFor): 15 s only for TikTok;
+ *  Marketing stays 30/60 (its playbook and MP4 export); the rest go up to 5 minutes. */
 function videoLengthsFor(kind) {
-  return kind === 'TikTok' ? [15, 30, 60] : [30, 60];
+  if (kind === 'TikTok') return [15, 30, 60];
+  if (kind === 'Marketing') return [30, 60];
+  return [30, 60, 120, 180, 300];
 }
 
 function fail(error) {
@@ -137,6 +140,7 @@ function oneLine(s) {
 module.exports = {
   parseScriptPress,
   pressLines,
+  videoLengthsFor,
   VIDEO_KINDS,
   VIDEO_STYLES,
   KIND_SLUGS,

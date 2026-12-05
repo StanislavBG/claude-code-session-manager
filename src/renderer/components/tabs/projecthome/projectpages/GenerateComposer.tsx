@@ -95,7 +95,7 @@ function targetField(kind: VideoKind): { label: string; placeholder: string; req
   }
 }
 
-const lengthLabel = (s: number) => (s === 60 ? '1 minute' : s === 15 ? '15 seconds' : '30 seconds')
+const lengthLabel = (s: number) => (s < 60 ? `${s} seconds` : s === 60 ? '1 minute' : `${s / 60} minutes`)
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'

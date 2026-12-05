@@ -213,9 +213,15 @@ describe('pageDefaults / videoDefaults', () => {
     expect(videoDefaults('demo', { hasPersona: false }).mascot).toBe(true)
   })
 
-  it('15 s is a TikTok-only length', () => {
+  it('15 s is TikTok-only; 2-5 minutes for demo, blog and feature', () => {
     expect(videoLengthsFor('TikTok')).toEqual([15, 30, 60])
-    for (const k of ['Project demo', 'Blog post', 'Feature', 'Marketing'] as const) expect(videoLengthsFor(k)).toEqual([30, 60])
+    expect(videoLengthsFor('Marketing')).toEqual([30, 60])
+    for (const k of ['Project demo', 'Blog post', 'Feature'] as const) expect(videoLengthsFor(k)).toEqual([30, 60, 120, 180, 300])
+    for (const l of [120, 180, 300] as const) {
+      expect(videoLengthFor('TikTok', l)).toBe(60)
+      expect(videoLengthFor('Marketing', l)).toBe(60)
+      expect(videoLengthFor('Feature', l)).toBe(l)
+    }
     expect(videoLengthFor('TikTok', 15)).toBe(15)
     expect(videoLengthFor('Marketing', 15)).toBe(30)
     expect(videoLengthFor('Project demo', 15)).toBe(30)
@@ -396,7 +402,21 @@ describe('videoCfgFromEntry', () => {
     expect(videoCfgFromEntry(videoMeta({ kind: 'feature', target: 'Scheduler' })).cfg.target).toBe('Scheduler')
   })
 
-  it('is 60 seconds only when lengthS > 30', () => {
+  it('maps lengthS to the smallest allowed length >= it, capped at the largest', () => {
+    expect(videoCfgFromEntry(videoMeta({ lengthS: 150 })).cfg.length).toBe(180)
+    expect(videoCfgFromEntry(videoMeta({ lengthS: 300 })).cfg.length).toBe(300)
+    expect(videoCfgFromEntry(videoMeta({ lengthS: 45 })).cfg.length).toBe(60)
+    expect(videoCfgFromEntry(videoMeta({ lengthS: 900 })).cfg.length).toBe(300)
+    expect(videoCfgFromEntry(videoMeta({ kind: 'tiktok', lengthS: 12 })).cfg.length).toBe(15)
+    expect(videoCfgFromEntry(videoMeta({ kind: 'tiktok', lengthS: 300 })).cfg.length).toBe(60)
+    expect(videoCfgFromEntry(videoMeta({ kind: 'marketing', lengthS: 150 })).cfg.length).toBe(60)
+    for (const kind of ['project-demo', 'tiktok', 'marketing', 'feature'] as const) {
+      expect(videoCfgFromEntry(videoMeta({ kind, lengthS: 0 })).cfg.length).toBe(30)
+      expect(videoCfgFromEntry(videoMeta({ kind, lengthS: undefined as unknown as number })).cfg.length).toBe(30)
+    }
+  })
+
+  it('is 60 seconds when 30 < lengthS <= 60', () => {
     expect(videoCfgFromEntry(videoMeta({ lengthS: 31 })).cfg.length).toBe(60)
     expect(videoCfgFromEntry(videoMeta({ lengthS: 30 })).cfg.length).toBe(30)
     expect(videoCfgFromEntry(videoMeta({ lengthS: 12 })).cfg.length).toBe(30)

@@ -155,3 +155,16 @@ test("refuses any 'Review:' or 'Replace entry:' line in target or focus", () => 
   // Mid-line mentions are not a line of their own.
   expect(ok({ kind: 'Marketing', focus: 'Mention the Review: step mid-sentence' }).focus).toBe('Mention the Review: step mid-sentence');
 });
+
+test('long lengths: 120/180/300 for demo, blog and feature only; matches the renderer copy', async () => {
+  const { videoLengthsFor, VIDEO_KINDS } = require('../videoPressLines.cjs');
+  for (const k of ['Project demo', 'Blog post', 'Feature']) expect(videoLengthsFor(k)).toEqual([30, 60, 120, 180, 300]);
+  expect(videoLengthsFor('Marketing')).toEqual([30, 60]);
+  expect(videoLengthsFor('TikTok')).toEqual([15, 30, 60]);
+  expect(ok({ kind: 'Project demo', length: 300 }).length).toBe(300);
+  refused({ kind: 'TikTok', length: 300 });
+  refused({ kind: 'Marketing', length: 300 });
+  expect(ok({ kind: 'Project demo' }).length).toBe(30);
+  const renderer = await import('../../../../renderer/components/tabs/projecthome/projectpages/composerTemplates');
+  for (const k of VIDEO_KINDS) expect(renderer.videoLengthsFor(k)).toEqual(videoLengthsFor(k));
+});

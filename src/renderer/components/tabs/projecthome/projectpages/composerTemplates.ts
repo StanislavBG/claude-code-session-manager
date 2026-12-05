@@ -34,8 +34,8 @@ export type VideoKind = (typeof VIDEO_KINDS)[number]
 
 export type PageKind = 'Overview' | 'How it works' | 'FAQ' | 'Custom topic'
 export type VideoStyleId = 'Auto' | 'Professional' | 'Fun' | 'Animated whiteboard' | 'Kinetic typography'
-/** 15 s is a TikTok-only length (`videoLengthsFor`); every other kind is 30 or 60. */
-export type VideoLength = 15 | 30 | 60
+/** Lengths in seconds; which a kind offers is `videoLengthsFor` (15 s TikTok-only, 120-300 s not TikTok/Marketing). */
+export type VideoLength = 15 | 30 | 60 | 120 | 180 | 300
 
 /** Kinds whose target is optional: they generate with or without one. */
 const OPTIONAL_TARGET_KINDS: readonly VideoKind[] = ['TikTok', 'Marketing']
@@ -319,14 +319,23 @@ export function videoDefaults(tplId: string, opts: { hasPersona?: boolean } = {}
   }
 }
 
-/** The length chips a kind offers: 15 s only for TikTok. */
+/** The length chips a kind offers (twin of main videoPressLines.cjs videoLengthsFor): 15 s only for
+ *  TikTok; Marketing stays 30/60; the rest go up to 5 minutes. */
 export function videoLengthsFor(kind: VideoKind): readonly VideoLength[] {
-  return kind === 'TikTok' ? [15, 30, 60] : [30, 60]
+  if (kind === 'TikTok') return [15, 30, 60]
+  if (kind === 'Marketing') return [30, 60]
+  return [30, 60, 120, 180, 300]
 }
 
-/** A length valid for the kind: leaving TikTok turns 15 s into 30 s. */
+/** The smallest length the kind offers that is >= `seconds`, capped at its largest. */
+function fitLength(kind: VideoKind, seconds: number): VideoLength {
+  const allowed = videoLengthsFor(kind)
+  return allowed.find((l) => l >= seconds) ?? allowed[allowed.length - 1]
+}
+
+/** A length valid for the kind: leaving TikTok turns 15 s into 30 s; TikTok/Marketing cap at 60 s. */
 export function videoLengthFor(kind: VideoKind, length: VideoLength): VideoLength {
-  return length === 15 && kind !== 'TikTok' ? 30 : length
+  return fitLength(kind, length)
 }
 
 /** The page builder's prompt lines (joined with `\n` as the macro's extraInstructions). */
@@ -420,7 +429,7 @@ export function videoCfgFromEntry(meta: ProjectVideoMeta): { tplId: string; cfg:
       kind,
       target: meta.target?.trim() ?? '',
       style: meta.style,
-      length: meta.lengthS > 30 ? 60 : kind === 'TikTok' && meta.lengthS > 0 && meta.lengthS <= 15 ? 15 : 30,
+      length: typeof meta.lengthS === 'number' && meta.lengthS > 0 ? fitLength(kind, meta.lengthS) : 30,
       mascot: meta.character !== null,
       review: videoTemplate(tplId).review,
       focus: '',

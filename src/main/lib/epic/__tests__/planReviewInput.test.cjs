@@ -96,4 +96,12 @@ describe('clipObjective', () => {
     expect(r.text).not.toContain('undefined');
     expect(r.text.endsWith(`[Epic opening prompt cut at ${r.shown} of 4000 characters]`)).toBe(true);
   });
+  it('uses label and storedOrderNote in the marker', () => {
+    const r = clipObjective('x '.repeat(2000), 2000, { indexPath: '/i.json', epicId: 'e', label: 'Epic objective (M)', storedOrderNote: ' (stored X)' });
+    expect(r.text.endsWith(`[Epic objective (M) cut at ${r.shown} of 4000 characters. Full text: /i.json sessions["e"].openingPrompt (stored X)]`)).toBe(true);
+  });
+  it('keeps the old marker exactly without label or note', () => {
+    const r = clipObjective('x '.repeat(2000), 2000, { indexPath: '/i.json', epicId: 'e' });
+    expect(r.text.endsWith(`[Epic opening prompt cut at ${r.shown} of 4000 characters. Full text: /i.json sessions["e"].openingPrompt]`)).toBe(true);
+  });
 });

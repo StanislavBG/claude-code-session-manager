@@ -238,7 +238,7 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
         }
       } catch { /* omit persona */ }
       objective = sectionsText
-        ? clipObjective(sectionsText, PLAN_REVIEW_SECTIONS_CAP, sources).text
+        ? clipObjective(sectionsText, PLAN_REVIEW_SECTIONS_CAP, { ...sources, label: 'Epic objective (Mission, Input, Actor order)', storedOrderNote: ' (stored in Actor, Input, Mission order)' }).text
         : clipObjective(String(sess.openingPrompt).trim(), 2000, sources).text;
     }
     return [title, objective].filter(Boolean).join('\n\n');

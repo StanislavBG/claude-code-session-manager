@@ -91,4 +91,21 @@ describe('readEpicGoalForPlanReview AIM sections', () => {
     const t = setup({ e1: { title: 'T', openingPrompt: 'short', sections: [{ kind: 'actor', label: 'A', text: ACTOR }] } });
     expect(readEpicGoalForPlanReview(t.cwd, 'e1')).toBe('T\n\nshort');
   });
+  it('clips sections over 4000 chars on a whole line with the reordered-objective marker', () => {
+    const big = Array.from({ length: 120 }, (_, i) => `Actor line ${i} with some words in it here.`).join('\n');
+    const t = setup({ e1: { title: 'T', openingPrompt: LONG,
+      sections: [{ kind: 'actor', text: big }, { kind: 'mission', text: MISSION }] } });
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out.startsWith(`T\n\n${MISSION}`)).toBe(true);
+    const parts = out.split('\n');
+    const marker = parts.pop();
+    expect(big.split('\n')).toContain(parts[parts.length - 1]);
+    expect(marker.startsWith('[Epic objective (Mission, Input, Actor order) cut at')).toBe(true);
+    expect(marker).toContain('sessions["e1"].openingPrompt (stored in Actor, Input, Mission order)');
+  });
+  it('falls back to openingPrompt when an entry lacks string text', () => {
+    const t = setup({ e1: { title: 'T', openingPrompt: 'short',
+      sections: [{ kind: 'mission', text: MISSION }, { kind: 'actor', text: 42 }] } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'e1')).toBe('T\n\nshort');
+  });
 });

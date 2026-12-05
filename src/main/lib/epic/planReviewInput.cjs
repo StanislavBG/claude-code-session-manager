@@ -125,7 +125,7 @@ function buildPlanReviewInput({ epicId, cwd, epicGoal, validateSlug, members, ba
  * visible marker line naming where the full text lives.
  * @param {string} text
  * @param {number} cap
- * @param {{ indexPath?: string, epicId?: string, personaPath?: string | null }} [sources]
+ * @param {{ indexPath?: string, epicId?: string, personaPath?: string | null, label?: string, storedOrderNote?: string }} [sources]
  * @returns {{ text: string, cut: boolean, shown: number, total: number }}
  */
 function clipObjective(text, cap, sources = {}) {
@@ -149,8 +149,8 @@ function clipObjective(text, cap, sources = {}) {
   if (end < 0) end = cap;
   const kept = src.slice(0, end).trimEnd();
   const shown = kept.length;
-  let marker = `[Epic opening prompt cut at ${shown} of ${total} characters`;
-  if (sources.indexPath && sources.epicId) marker += `. Full text: ${sources.indexPath} sessions["${sources.epicId}"].openingPrompt`;
+  let marker = `[${sources.label || 'Epic opening prompt'} cut at ${shown} of ${total} characters`;
+  if (sources.indexPath && sources.epicId) marker += `. Full text: ${sources.indexPath} sessions["${sources.epicId}"].openingPrompt${sources.storedOrderNote || ''}`;
   if (sources.personaPath) marker += `; persona: ${sources.personaPath}`;
   marker += ']';
   return { text: `${kept}\n${marker}`, cut: true, shown, total };

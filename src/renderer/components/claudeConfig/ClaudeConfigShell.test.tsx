@@ -120,6 +120,11 @@ describe('ClaudeConfigShell', () => {
     render(vi.fn(), 'settings', 'abc')
     const rail = container.querySelector<HTMLElement>('[data-testid="config-rail"]')!
     expect(rail.className).not.toMatch(/overflow-(y-)?auto/)
+    const col = container.querySelector<HTMLElement>('[data-testid="config-rail-column"]')!
+    for (const c of ['bg-fg', 'text-bg-hi']) {
+      expect(col.classList.contains(c)).toBe(true)
+      expect(rail.classList.contains(c)).toBe(false)
+    }
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
     act(() => { input.focus() })
     const panel = container.querySelector('[data-testid="config-search-panel"]')

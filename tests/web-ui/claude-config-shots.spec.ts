@@ -430,6 +430,22 @@ test('Claude config screenshots: every Home and Project tab at 1592x1040', async
 
         const panel = page.getByTestId(`${face}-claude-config-panel-${t.tab}`)
         await expect(panel).toBeVisible()
+        if (face === 'home' && t.tab === 'skills') {
+          // Column surfaces own the background/border, so each collapse gutter sits inside its surface.
+          const style = (el: Element) => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderRightWidth] }
+          const railCol = page.getByTestId('config-rail-column')
+          const listCol = panel.getByTestId('config-workbench-list-column')
+          expect((await railCol.evaluate(style))[0]).toBe('rgb(42, 34, 26)')
+          expect((await band.evaluate(style))[0]).toBe('rgba(0, 0, 0, 0)')
+          expect(await listCol.evaluate(style)).toEqual(['rgb(239, 230, 211)', '1px'])
+          expect(await panel.getByTestId('config-workbench-list').evaluate(style)).toEqual(['rgba(0, 0, 0, 0)', '0px'])
+          for (const col of [railCol, listCol]) {
+            const cb = (await col.boundingBox())!
+            const bb = (await col.locator('[data-testid$="-column-collapse"]').first().boundingBox())!
+            expect(bb.x + bb.width).toBeGreaterThan(cb.x)
+            expect(bb.x + bb.width).toBeLessThanOrEqual(cb.x + cb.width)
+          }
+        }
         const panelBox = (await panel.boundingBox())!
         expect(railBox.x + railBox.width).toBeLessThanOrEqual(panelBox.x + 1)
         // Left file card eyebrow.

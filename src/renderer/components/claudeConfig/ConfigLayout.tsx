@@ -24,10 +24,10 @@ export interface ConfigWorkbenchProps {
 export function ConfigWorkbench({ list, detail }: ConfigWorkbenchProps) {
   return (
     <div data-testid="config-workbench" className="flex flex-1 min-h-0 min-w-0">
-      <CollapsibleColumn id="config-list" label="List" widthClass="w-[318px]" testId="config-workbench-list-column">
+      <CollapsibleColumn id="config-list" label="List" widthClass="w-[318px]" testId="config-workbench-list-column" surfaceClass="bg-bg-elev border-r border-line">
         <div
           data-testid="config-workbench-list"
-          className="bg-bg-elev border-r border-line px-4 py-[18px] flex flex-col gap-3 overflow-y-auto h-full"
+          className="px-4 py-[18px] flex flex-col gap-3 overflow-y-auto h-full"
         >
           {list}
         </div>

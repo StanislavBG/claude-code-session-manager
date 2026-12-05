@@ -115,11 +115,11 @@ export function ClaudeConfigShell<K extends string>({
 
   return (
     <div data-testid={testId} className="h-full w-full flex bg-bg text-fg">
-      <CollapsibleColumn id="config-rail" label="Config" widthClass="w-[264px]" testId="config-rail-column">
+      <CollapsibleColumn id="config-rail" label="Config" widthClass="w-[264px]" testId="config-rail-column" surfaceClass="bg-fg text-bg-hi">
       <div className="relative min-w-0 flex-1 h-full">
         <nav
           data-testid="config-rail"
-          className="w-full min-w-0 h-full bg-fg text-bg-hi flex flex-col"
+          className="w-full min-w-0 h-full flex flex-col"
         >
           <div className="flex flex-col gap-1 px-5 pt-6 pb-4">
             <span className="text-[10.5px] font-semibold tracking-[0.1em] text-bg-hi/60">{eyebrow}</span>

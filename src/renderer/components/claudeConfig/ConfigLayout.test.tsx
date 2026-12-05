@@ -61,6 +61,12 @@ describe('ConfigLayout', () => {
       expect(text).toContain(s)
     }
     expect(container.querySelector('[data-testid="config-workbench-list"]')).not.toBeNull()
+    const listCol = container.querySelector<HTMLElement>('[data-testid="config-workbench-list-column"]')!
+    const list = container.querySelector<HTMLElement>('[data-testid="config-workbench-list"]')!
+    for (const c of ['bg-bg-elev', 'border-r', 'border-line']) {
+      expect(listCol.classList.contains(c)).toBe(true)
+      expect(list.classList.contains(c)).toBe(false)
+    }
     expect(container.querySelector('[data-testid="config-workbench-detail"]')).not.toBeNull()
   })
 

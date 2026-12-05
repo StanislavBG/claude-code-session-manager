@@ -126,8 +126,9 @@ function readAspect(html) {
 const DURATION_META_RE = /<meta\b[^>]*\bname\s*=\s*["']sm-demo-duration["'][^>]*\bcontent\s*=\s*["'](\d+)["'][^>]*>/i;
 const MIN_DEMO_DURATION_S = 5;
 const MAX_DEMO_DURATION_S = 300;
-/** TikTok caps a posted video at 60 s; longer tiktok saves are refused. */
-const MAX_TIKTOK_DURATION_S = 60;
+/** Export-bearing kinds (tiktok, marketing) cap at 60 s: TikTok's post limit and the Marketing composer's 30/60 s lengths. */
+const MAX_EXPORT_KIND_DURATION_S = 60;
+const MAX_TIKTOK_DURATION_S = MAX_EXPORT_KIND_DURATION_S;
 
 const DEMO_VIDEO_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \'none\'">';
 
@@ -313,6 +314,9 @@ function validateExportKind(input, aspect) {
   if (kind === 'tiktok' && lengthS > MAX_TIKTOK_DURATION_S) {
     return { error: `kind 'tiktok' is limited to ${MAX_TIKTOK_DURATION_S} s (the TikTok limit); lengthS is ${lengthS}` };
   }
+  if (kind === 'marketing' && lengthS > MAX_EXPORT_KIND_DURATION_S) {
+    return { error: `kind 'marketing' is limited to ${MAX_EXPORT_KIND_DURATION_S} s (the Marketing limit); lengthS is ${lengthS}` };
+  }
   const exp = input.exports;
   if (!exp || !exp.mp4Base64 || !exp.posterBase64) {
     return { error: `kind '${kind}' requires exports.mp4Base64 and exports.posterBase64 (the MP4 and poster)` };
@@ -409,7 +413,7 @@ function registerAdminRoute(adminHttp) {
   adminHttp.registerRoute('POST', '/admin/project-home/videos/write', makeWriteHandler({
     schema: schemas.projectVideoAdminWriteBody,
     bodyLimit: maxVideoBytes(MAX_DEMO_DURATION_S),
-    extraBodyBytes: base64LengthFor(maxExportMp4Bytes(MAX_DEMO_DURATION_S)) + base64LengthFor(MAX_EXPORT_POSTER_BYTES),
+    extraBodyBytes: base64LengthFor(maxExportMp4Bytes(MAX_EXPORT_KIND_DURATION_S)) + base64LengthFor(MAX_EXPORT_POSTER_BYTES),
     build: (i) => {
       // Cheap kit checks re-run server-side; the alias route is exempt (Burrow sends no report).
       const failed = (i.meta?.report?.checks ?? []).find((c) => c.ok === false);
@@ -824,6 +828,7 @@ module.exports = {
   MAX_DEMO_VIDEO_BYTES,
   MAX_DEMO_DURATION_S,
   MAX_TIKTOK_DURATION_S,
+  MAX_EXPORT_KIND_DURATION_S,
   REVIEW_WRITE_BODY_MAX,
   VIDEO_OUTCOMES,
   OUTCOME_TEXT_MAX,

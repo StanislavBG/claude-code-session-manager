@@ -1252,15 +1252,36 @@ test('videos/write refuses kind tiktok over 60 s with 400 naming the TikTok limi
   expect(fs.existsSync(path.join(pagesRoot(cwd), 'videos'))).toBe(false);
 });
 
-test('videos/write refuses a 300 s marketing save with an oversized MP4 export', async () => {
+test('videos/write refuses kind marketing over 60 s with 400 naming the Marketing limit', async () => {
   const cwd = await mkProjectCwd();
   const adminHttp = makeFakeAdminHttp();
   registerAdminRoute(adminHttp);
-  const b = Buffer.alloc(maxExportMp4Bytes(300) + 1);
+  const html = GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="61"');
+  const r = await adminHttp.call('POST', VIDEOS_ROUTE, { body: marketingBody(cwd, { lengthS: 61, html }) });
+  expect(r.status).toBe(400);
+  expect(r.body.error).toMatch(/Marketing limit/);
+  expect(fs.existsSync(path.join(pagesRoot(cwd), 'videos'))).toBe(false);
+});
+
+test('videos/write accepts kind marketing at exactly 60 s', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const html = GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="60"');
+  const r = await adminHttp.call('POST', VIDEOS_ROUTE, { body: marketingBody(cwd, { lengthS: 60, html }) });
+  expect(r.status).toBe(200);
+});
+
+test('videos/write refuses a 60 s marketing save with an oversized MP4 export', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const b = Buffer.alloc(maxExportMp4Bytes(60) + 1);
   MP4_BYTES.copy(b);
+  const html = GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="60"');
   const r = await adminHttp.call('POST', VIDEOS_ROUTE, {
-    body: marketingBody(cwd, { lengthS: 300, html: HTML_300, exports: { ...goodExports(), mp4Base64: b.toString('base64') } }),
+    body: marketingBody(cwd, { lengthS: 60, html, exports: { ...goodExports(), mp4Base64: b.toString('base64') } }),
   });
   expect(r.status).toBe(400);
-  expect(r.body.error).toMatch(new RegExp(`mp4Base64 exceeds the ${240 * MiB}-byte limit`));
+  expect(r.body.error).toMatch(new RegExp(`mp4Base64 exceeds the ${48 * MiB}-byte limit`));
 }, 60000);

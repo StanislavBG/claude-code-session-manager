@@ -150,6 +150,9 @@ export function EpicAgentCliChip({ cli, model, small }: { cli?: string; model?: 
   )
 }
 
+// Fixed-size icon-only chip used by compact Sessions rows.
+const ICON_CHIP = 'inline-flex items-center justify-center shrink-0 w-[18px] h-[16px] rounded ring-1 ring-inset font-mono text-[10px] leading-none'
+
 /**
  * "Proposed by another project" chip. Rendered next to EpicKindTag on any
  * Epic that arrived through the cross-project feedback conduit
@@ -158,8 +161,6 @@ export function EpicAgentCliChip({ cli, model, small }: { cli?: string; model?: 
  * read this codebase. Returns null for every locally-created Epic, so callers
  * render it unconditionally on `inboundFeedbackOrigin(epic)`.
  */
-const ICON_CHIP = 'inline-flex items-center justify-center shrink-0 w-[18px] h-[16px] rounded ring-1 ring-inset font-mono text-[10px] leading-none'
-
 export function EpicInboundTag({ origin, small, iconOnly }: { origin: InboundFeedbackOrigin | null; small?: boolean; iconOnly?: boolean }) {
   if (!origin) return null
   if (iconOnly) {

@@ -104,6 +104,9 @@ function normalizeProposal(raw: unknown): InboundProposal | null {
       ? { key: s.key, title: s.title, index: s.index as number, total: s.total as number }
       : null
   return {
+    ask: typeof p.ask === 'string' && p.ask ? p.ask : null,
+    where: isStringArray(p.where) ? p.where : [],
+    ownerQuote: typeof p.ownerQuote === 'string' && p.ownerQuote ? p.ownerQuote : null,
     motivation: p.motivation,
     originAsk: typeof p.originAsk === 'string' && p.originAsk ? p.originAsk : null,
     plan: p.plan,

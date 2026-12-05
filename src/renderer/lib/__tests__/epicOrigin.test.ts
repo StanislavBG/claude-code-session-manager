@@ -29,7 +29,18 @@ describe('inboundFeedbackOrigin proposal', () => {
 
   it('returns a full proposal, series label and originAsk in the title', () => {
     const o = inboundFeedbackOrigin(fromOther(FULL_PROPOSAL))
-    expect(o?.proposal).toEqual(FULL_PROPOSAL)
+    expect(o?.proposal).toEqual({ ...FULL_PROPOSAL, ask: null, where: [], ownerQuote: null })
+  })
+
+  it('parses ask, where and ownerQuote; blank quote and bad where fall back', () => {
+    const o = inboundFeedbackOrigin(fromOther({ ...FULL_PROPOSAL, ask: 'Do X', where: ['src/a.ts'], ownerQuote: 'my words' }))
+    expect(o?.proposal).toMatchObject({ ask: 'Do X', where: ['src/a.ts'], ownerQuote: 'my words' })
+    const b = inboundFeedbackOrigin(fromOther({ ...FULL_PROPOSAL, ask: 'Do X', where: [1], ownerQuote: '' }))
+    expect(b?.proposal).toMatchObject({ where: [], ownerQuote: null })
+  })
+
+  it('keeps the series label', () => {
+    const o = inboundFeedbackOrigin(fromOther(FULL_PROPOSAL))
     expect(o?.seriesLabel).toBe('Part 5 of 7 · Desktop-to-desktop remote')
     expect(o?.title).toContain('raised while working on: wiring the relay')
   })

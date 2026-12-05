@@ -4,6 +4,7 @@
  * sched-primitives.tsx) — single source of truth for status/kind styling,
  * consumed by EpicQueue (left pane) and the detail pane PRDs sibling.
  */
+import { useState } from 'react'
 import type { PromptSession } from '../../state/promptSessions'
 import { toAimSections } from '../../lib/epicIntake'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
@@ -219,6 +220,9 @@ export function InboundProposalCard({
   epic: PromptSession
   siblings: ReturnType<typeof inboundSeriesSiblings>
 }) {
+  const [openPlan, setOpenPlan] = useState(false)
+  const [openQuote, setOpenQuote] = useState(false)
+  const [openReport, setOpenReport] = useState(false)
   const origin = inboundFeedbackOrigin(epic)
   if (!origin) return null
   const proposal = origin.proposal
@@ -228,9 +232,6 @@ export function InboundProposalCard({
       <span title={origin.fromCwd} className="font-mono text-[12px] font-semibold text-amber-300">
         ↘ {origin.label}
       </span>
-      {proposal?.originAsk ? (
-        <span className="text-[12px] text-fg-faint">raised while working on {proposal.originAsk}</span>
-      ) : null}
     </div>
   )
   const rootCls = 'mb-3 max-w-[760px] space-y-2.5 rounded-md border border-line bg-bg-hi px-3.5 py-3'
@@ -257,6 +258,28 @@ export function InboundProposalCard({
       {body}
     </div>
   )
+  const toggle = (
+    testid: string,
+    heading: string,
+    open: boolean,
+    setOpen: (v: boolean) => void,
+    body: React.ReactNode,
+  ) => (
+    <div data-testid={testid}>
+      <button
+        type="button"
+        data-testid={`${testid}-toggle`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={`mb-1 ${PROPOSAL_HEADING} hover:text-fg`}
+      >
+        {open ? '▾' : '▸'} {heading}
+      </button>
+      {open ? <div data-testid={`${testid}-body`}>{body}</div> : null}
+    </div>
+  )
+  const fullReport =
+    toAimSections(epic.sections).find((s) => s.part === 'goal')?.text || epic.openingPrompt || epic.goalText
   return (
     <section data-testid="inbound-proposal-card" className={rootCls}>
       {from}
@@ -282,6 +305,47 @@ export function InboundProposalCard({
           ))}
         </ul>
       ) : null}
+      {proposal.ask ? (
+        <div className="space-y-2.5">
+          {section('inbound-proposal-ask', 'What they ask', <p className="text-[14px] font-semibold leading-snug text-fg">{proposal.ask}</p>)}
+          {section('inbound-proposal-why', 'Why', <p className={PROPOSAL_BODY}>{proposal.motivation}</p>)}
+          {proposal.where.length > 0
+            ? section(
+                'inbound-proposal-where',
+                'Where',
+                <ul className={`list-disc space-y-0.5 pl-5 font-mono ${PROPOSAL_BODY}`}>
+                  {proposal.where.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>,
+              )
+            : null}
+          {section(
+            'inbound-proposal-criteria',
+            'Done when',
+            <ul className={`list-disc space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
+              {proposal.acceptanceCriteria.map((c, i) => <li key={i}>{c}</li>)}
+            </ul>,
+          )}
+          {proposal.outOfScope.length > 0
+            ? section(
+                'inbound-proposal-out-of-scope',
+                'Not asking',
+                <ul className={`list-disc space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
+                  {proposal.outOfScope.map((o, i) => <li key={i}>{o}</li>)}
+                </ul>,
+              )
+            : null}
+          {toggle('inbound-proposal-plan', 'Proposed plan', openPlan, setOpenPlan,
+            <ol className={`list-decimal space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
+              {proposal.plan.map((step, i) => <li key={i}>{step}</li>)}
+            </ol>)}
+          {proposal.ownerQuote
+            ? toggle('inbound-proposal-owner-quote', "Owner's words", openQuote, setOpenQuote,
+                <blockquote className={`border-l-2 border-line pl-2 italic ${PROPOSAL_BODY}`}>{proposal.ownerQuote}</blockquote>)
+            : null}
+          {toggle('inbound-proposal-report', 'Full report', openReport, setOpenReport,
+            <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-fg-dim">{fullReport}</div>)}
+        </div>
+      ) : (
       <div className="max-h-[50vh] space-y-2.5 overflow-y-auto">
         {section('inbound-proposal-why', 'Why', <p className={PROPOSAL_BODY}>{proposal.motivation}</p>)}
         {section(
@@ -308,6 +372,7 @@ export function InboundProposalCard({
             )
           : null}
       </div>
+      )}
     </section>
   )
 }

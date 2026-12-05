@@ -65,7 +65,7 @@ describe('InboundProposalCard', () => {
     }
     const from = q(el, 'inbound-proposal-from')!
     expect(from.textContent).toContain('sender')
-    expect(from.textContent).toContain('raised while working on wiring the D2D flow')
+    expect(from.textContent).not.toContain('raised while working on')
     expect(from.querySelector('[title="/home/u/Projects/sender"]')).not.toBeNull()
     expect(q(el, 'inbound-proposal-series')!.textContent).toBe('Part 2 of 3 · Series T')
     expect(q(el, 'inbound-proposal-why')!.textContent).toContain('Contract drift')
@@ -113,5 +113,46 @@ describe('InboundProposalCard', () => {
       epic({ sections: [{ kind: 'mission', part: 'goal', label: 'Goal', text: 'AIM GOAL TEXT' }] }, null),
     )
     expect(q(el, 'inbound-proposal-report')!.textContent).toBe('AIM GOAL TEXT')
+  })
+
+  const NEW = { ...PROPOSAL, ask: 'Add a retry to fetchX', where: ['src/a.ts', 'src/b.ts'], ownerQuote: 'please fix it' }
+
+  it('new shape: ask first, then why, where, done when, not asking', async () => {
+    const el = await mount(epic({}, NEW))
+    const ids = ['ask', 'why', 'where', 'criteria', 'out-of-scope', 'plan', 'owner-quote', 'report'].map((s) => `inbound-proposal-${s}`)
+    const nodes = ids.map((id) => q(el, id))
+    nodes.forEach((n) => expect(n).not.toBeNull())
+    for (let i = 1; i < nodes.length; i++) {
+      expect(nodes[i - 1]!.compareDocumentPosition(nodes[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    expect(q(el, 'inbound-proposal-ask')!.textContent).toContain('Add a retry to fetchX')
+    expect(q(el, 'inbound-proposal-where')!.querySelectorAll('li').length).toBe(2)
+    expect(q(el, 'inbound-proposal-criteria')!.textContent).toContain('Done when')
+    expect(q(el, 'inbound-proposal-out-of-scope')!.textContent).toContain('Not asking')
+    expect(q(el, 'inbound-proposal-from')!.textContent).not.toContain('raised while working on')
+  })
+
+  it('new shape: plan, owner quote and report collapsed by default, expand on click', async () => {
+    const el = await mount(epic({}, NEW))
+    for (const id of ['plan', 'owner-quote', 'report']) {
+      expect(q(el, `inbound-proposal-${id}-body`)).toBeNull()
+      act(() => (q(el, `inbound-proposal-${id}-toggle`) as HTMLButtonElement).click())
+      expect(q(el, `inbound-proposal-${id}-body`)).not.toBeNull()
+    }
+    expect(q(el, 'inbound-proposal-owner-quote-body')!.textContent).toContain('please fix it')
+    expect(q(el, 'inbound-proposal-report-body')!.textContent).toContain('FULL OPENING PROMPT BODY')
+  })
+
+  it('new shape: empty ownerQuote hides owner words', async () => {
+    const el = await mount(epic({}, { ...NEW, ownerQuote: '' }))
+    expect(q(el, 'inbound-proposal-owner-quote')).toBeNull()
+  })
+
+  it('legacy proposal (no ask) keeps the old layout', async () => {
+    const el = await mount(epic())
+    expect(q(el, 'inbound-proposal-ask')).toBeNull()
+    expect(q(el, 'inbound-proposal-plan-toggle')).toBeNull()
+    expect(q(el, 'inbound-proposal-criteria')!.textContent).toContain('Acceptance criteria')
+    expect(q(el, 'inbound-proposal-out-of-scope')!.textContent).toContain('Out of scope')
   })
 })

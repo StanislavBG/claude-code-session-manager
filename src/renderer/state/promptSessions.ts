@@ -25,6 +25,12 @@ import type { EpicIntakeSection } from '../lib/epicIntake'
  *  'proposed' feedback proposal (src/main/lib/feedback-remote/crossProjectFeedback.cjs). It
  *  still runs nothing until a human here presses Approve & start. */
 export interface InboundProposal {
+  /** New change-request shape: the one-line ask; null on legacy proposals. */
+  ask: string | null
+  /** Where the change lands (paths/modules); [] when absent. */
+  where: string[]
+  /** Owner's own words; null when none ('' stored = none). */
+  ownerQuote: string | null
   motivation: string
   originAsk: string | null
   plan: string[]

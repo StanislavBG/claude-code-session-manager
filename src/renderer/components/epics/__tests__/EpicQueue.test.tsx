@@ -160,6 +160,35 @@ describe('EpicQueue — started-by-script tag', () => {
   })
 })
 
+describe('EpicQueue — compact rows render tags icon-only', () => {
+  const both = {
+    id: 'x', goalText: 'Both tags', cwd: '/home/bilko/Projects/alpha', claudeSessionId: 'sess-x', status: 'proposed',
+    createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'bug',
+    source: { producer: 'cross-project-feedback', fromCwd: '/home/bilko/Projects/beta', fromEpicId: 'e1', startedBy: { kind: 'script', route: 'macro_press', caller: { pipeline: 'blog_publish' } } },
+  } as any
+  it('compact: glyph-only chips with aria-label + full title', async () => {
+    const el = mount(<EpicQueue {...baseProps()} compact epics={[both]} />)
+    await act(async () => {})
+    const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
+    const sb = el.querySelector('[data-testid="epic-started-by"]')!
+    expect(inb.getAttribute('aria-label')).toBeTruthy()
+    expect(inb.getAttribute('title')).toBeTruthy()
+    expect(inb.textContent).toBe('↘')
+    expect(inb.className).toContain('shrink-0')
+    expect(sb.getAttribute('aria-label')).toBe('Started by script: blog_publish')
+    expect(sb.getAttribute('title')).toContain('Started by script: blog_publish')
+    expect(sb.textContent).toBe('⚙')
+  })
+  it('comfortable: text labels stay', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[both]} />)
+    await act(async () => {})
+    expect(el.querySelector('[data-testid="epic-started-by"]')!.textContent).toBe('Started by script: blog_publish')
+    const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
+    expect(inb.textContent!.length).toBeGreaterThan(1)
+    expect(inb.hasAttribute('aria-label')).toBe(false)
+  })
+})
+
 describe('EpicQueue — rail fits its width (no side scroll)', () => {
   const longTitle = 'A very long session title that would never fit inside a 352px rail without truncation'
   function epic(id: string, extra: Record<string, unknown> = {}) {

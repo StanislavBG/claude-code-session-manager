@@ -48,6 +48,25 @@ async function assertTitles(page: Page, label: string) {
   await expect(both.getByTestId('epic-started-by')).toHaveCount(1)
 }
 
+async function assertChipsFit(page: Page, label: string) {
+  const bad = await page.$$eval('[data-testid=epic-queue-row]', (rows) => {
+    const out: string[] = []
+    const inside = (a: DOMRect, b: DOMRect) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5
+    for (const row of rows) {
+      const rb = row.getBoundingClientRect()
+      for (const chip of Array.from(row.querySelectorAll('[data-testid=epic-inbound-tag],[data-testid=epic-started-by]'))) {
+        const cb = chip.getBoundingClientRect()
+        const pb = chip.parentElement!.getBoundingClientRect()
+        const tid = chip.getAttribute('data-testid')
+        if (!inside(cb, rb)) out.push(`${row.getAttribute('data-epic-id')} ${tid} outside row`)
+        if (!inside(cb, pb)) out.push(`${row.getAttribute('data-epic-id')} ${tid} outside parent`)
+      }
+    }
+    return out
+  })
+  expect(bad, `${label}: clipped chips`).toEqual([])
+}
+
 async function assertSurface(page: Page, label: string) {
   const wrap = page.getByTestId('sessions-rail')
   const s = await wrap.evaluate((e) => { const c = getComputedStyle(e); return [c.backgroundColor, c.borderRightWidth] })
@@ -93,6 +112,7 @@ test('Sessions rail: no side scroll, titles keep room, collapse works — both d
         if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
         await assertNoOverflow(page, label)
         await assertTitles(page, label)
+        await assertChipsFit(page, label)
 
         const n = `sessions-rail-${density}-${scheme}`
         await page.screenshot({ path: path.join(OUT, `${n}.png`) })

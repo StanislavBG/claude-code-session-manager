@@ -158,8 +158,17 @@ export function EpicAgentCliChip({ cli, model, small }: { cli?: string; model?: 
  * read this codebase. Returns null for every locally-created Epic, so callers
  * render it unconditionally on `inboundFeedbackOrigin(epic)`.
  */
-export function EpicInboundTag({ origin, small }: { origin: InboundFeedbackOrigin | null; small?: boolean }) {
+const ICON_CHIP = 'inline-flex items-center justify-center shrink-0 w-[18px] h-[16px] rounded ring-1 ring-inset font-mono text-[10px] leading-none'
+
+export function EpicInboundTag({ origin, small, iconOnly }: { origin: InboundFeedbackOrigin | null; small?: boolean; iconOnly?: boolean }) {
   if (!origin) return null
+  if (iconOnly) {
+    return (
+      <span title={origin.title} aria-label={origin.label} data-testid="epic-inbound-tag" className={`${ICON_CHIP} text-amber-300 ring-amber-400/40`}>
+        <span aria-hidden="true">↘</span>
+      </span>
+    )
+  }
   return (
     <span
       title={origin.title}
@@ -186,9 +195,16 @@ export function scriptStartedByLabel(epic: PromptSession): { label: string; titl
   return { label, title: parts.join('\n') }
 }
 
-export function EpicStartedByTag({ epic, small }: { epic: PromptSession; small?: boolean }) {
+export function EpicStartedByTag({ epic, small, iconOnly }: { epic: PromptSession; small?: boolean; iconOnly?: boolean }) {
   const info = scriptStartedByLabel(epic)
   if (!info) return null
+  if (iconOnly) {
+    return (
+      <span title={info.title} aria-label={info.label} data-testid="epic-started-by" className={`${ICON_CHIP} text-sky-300 ring-sky-400/40`}>
+        <span aria-hidden="true">⚙</span>
+      </span>
+    )
+  }
   return (
     <span
       title={info.title}

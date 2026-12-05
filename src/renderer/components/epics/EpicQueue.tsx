@@ -428,10 +428,10 @@ function QueueRow({ epic, snapshots, events, status, selected, compact, now, onS
           <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
           <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">
             {pinned && <span className="text-accent shrink-0" aria-hidden="true"><PinIcon filled /></span>}
-            {/* Title keeps >=96px; the tags shrink and truncate first (full text in their title attrs). */}
+            {/* Title keeps >=96px; tags are icon-only fixed-width chips (full text in title + aria-label). */}
             <span title={title} className={`min-w-[96px] truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
-            <EpicInboundTag origin={inbound} small />
-            <EpicStartedByTag epic={epic} small />
+            <EpicInboundTag origin={inbound} small iconOnly />
+            <EpicStartedByTag epic={epic} small iconOnly />
           </span>
           <span className="font-mono text-[10px] text-fg-faint shrink-0">{age}</span>
         </button>

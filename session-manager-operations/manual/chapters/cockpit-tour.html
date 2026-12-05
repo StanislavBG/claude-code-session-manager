@@ -41,7 +41,12 @@ each narrator voice first.</p>
 
 <p>The <strong>Real content</strong> tile records your live public website instead of drawn
 screens. It asks for the site's address and the pages to show, then narrates only what is on
-screen. Pages that need a sign-in are skipped. It runs 30 seconds to 5 minutes and makes no MP4
+screen. Pages behind a login are recorded from Session Manager's own browser profile: the first
+time a site needs it, a window opens on this computer and you sign in once. The sign-in is not
+recorded, and most sites stay signed in for later videos. If nobody signs in within 5 minutes, or
+there is no screen, only public pages are recorded. Check signed-in pages for private details
+before you publish, and delete <code>~/.claude/session-manager/recording-browser</code> to forget
+the sign-ins. It runs 30 seconds to 5 minutes and makes no MP4
 file.</p>
 
 <p>A project, blog-post, feature or Real content video can be 30 seconds, 1, 2, 3 or 5 minutes long; a

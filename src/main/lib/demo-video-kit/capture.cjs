@@ -102,11 +102,11 @@ function ffmpegDuration(run, file) {
   let r;
   try {
     r = run(['-hide_banner', '-nostdin', '-i', file, '-map', '0:v:0?', '-f', 'null', '-']);
-  } catch (e) { return { reason: e && e.message ? e.message : String(e) }; }
+  } catch (e) { return { reason: firstLine(e) }; }
   if (!r) return { reason: 'no result' };
-  if (r.error) return { reason: r.error.message || String(r.error) };
+  if (r.error) return { reason: firstLine(r.error) };
   const seconds = parseFfmpegDuration(`${r.stderr || ''}\n${r.stdout || ''}`);
-  if (seconds === null) return { reason: r.status !== 0 ? `exit ${r.status}: no duration` : 'no duration' };
+  if (seconds === null) return { reason: r.status !== 0 ? `${ffmpegFailure(r)} (no duration)` : 'no duration' };
   return { seconds };
 }
 
@@ -116,7 +116,7 @@ function clipLength(probe, run, file) {
   if (!viaProbe.reason) return viaProbe;
   const viaFfmpeg = ffmpegDuration(run, file);
   if (!viaFfmpeg.reason) return viaFfmpeg;
-  return { reason: `${viaProbe.reason}; ffmpeg: ${viaFfmpeg.reason}` };
+  return { reason: `${flat(viaProbe.reason)}; ffmpeg: ${flat(viaFfmpeg.reason)}` };
 }
 
 /** A media file's duration in seconds via ffprobe: {seconds} or {reason}. */
@@ -124,7 +124,7 @@ function probeDuration(probe, file) {
   let r;
   try {
     r = probe(['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file]);
-  } catch (e) { return { reason: `probe-failed: ${e && e.message ? e.message : String(e)}` }; }
+  } catch (e) { return { reason: `probe-failed: ${firstLine(e)}` }; }
   const fail = ffmpegFailure(r);
   if (fail) return { reason: `probe-failed: ${fail}` };
   const seconds = Number.parseFloat(String(r.stdout || '').trim());
@@ -134,8 +134,12 @@ function probeDuration(probe, file) {
 
 function ffmpegFailure(r) {
   if (!r) return 'no result';
-  if (r.error) return r.error.message || String(r.error);
-  if (r.status !== 0) return `exit ${r.status}: ${String(r.stderr || '').slice(-300)}`;
+  if (r.error) return firstLine(r.error);
+  if (r.status !== 0) {
+    const lines = String(r.stderr || '').split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+    const last = lines.length ? lines[lines.length - 1].slice(-300) : '';
+    return last ? `exit ${r.status}: ${last}` : `exit ${r.status}`;
+  }
   return null;
 }
 
@@ -173,7 +177,7 @@ function transcodeToBudget(run, input, outFile, maxWidth, budget, trim) {
   for (const step of CLIP_STEPS) {
     const width = Math.max(2, Math.min(step.width, maxWidth) & ~1);
     let r;
-    try { r = run(clipArgs(input, outFile, { ...step, width, ...trim })); } catch (e) { return { reason: `transcode-failed: ${e.message}` }; }
+    try { r = run(clipArgs(input, outFile, { ...step, width, ...trim })); } catch (e) { return { reason: `transcode-failed: ${firstLine(e)}` }; }
     const fail = ffmpegFailure(r);
     if (fail) return { reason: `transcode-failed: ${fail}` };
     let buf;
@@ -248,7 +252,7 @@ function findMarkerEnd(run, webm) {
   try {
     r = run(['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-i', webm, '-an',
       '-vf', 'scale=64:36,format=gbrp,showinfo', '-fps_mode', 'passthrough', '-f', 'null', '-']);
-  } catch (e) { return { reason: e && e.message ? e.message : String(e) }; }
+  } catch (e) { return { reason: firstLine(e) }; }
   const fail = ffmpegFailure(r);
   if (fail) return { reason: fail };
   const frames = [];
@@ -555,9 +559,11 @@ async function showBanner(page) {
 // First line of an error's message: Playwright appends a multi-line 'Call log'.
 function firstLine(e) {
   const msg = e && e.message ? e.message : String(e);
-  const line = msg.trim().split('\n')[0].trim().slice(0, 300);
+  const line = String(msg).trim().split(/[\r\n]+/)[0].trim().slice(0, 300);
   return line || 'unknown error';
 }
+/** A reason string flattened to one line (whitespace runs incl. newlines become one space). */
+function flat(s) { return String(s).replace(/\s*[\r\n]+\s*/g, ' ').trim(); }
 const launchErr = (e) => ({ error: `browser-launch-failed: ${firstLine(e)}` });
 const loadErr = (e) => ({ error: `page-load-failed: ${firstLine(e)}` });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -633,4 +639,4 @@ async function captureSignedIn(chromium, opts, timeout) {
   }
 }
 
-module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, parseFfmpegDuration };
+module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, parseFfmpegDuration, clipLength, transcodeToBudget };

@@ -25,6 +25,8 @@ and speech covers at least 40% of D.
   buy, delete, sign out or change settings.
 - Every item carries `finalUrl` and `passwordField`. A page whose `finalUrl` leaves the target
   origin, or that shows `passwordField: true`, is skipped and listed in the report.
+- A clip whose click navigated carries `clickUrl`; a clip whose `clickUrl` leaves the target origin
+  is skipped and listed in the report.
 
 ## Sign-in
 
@@ -37,6 +39,8 @@ and speech covers at least 40% of D.
   browser-launch-failed, recording-profile-in-use), record every remaining page with
   `signIn: false`, open no further window, and list each skipped page with its cause. If fewer
   than the minimum pages remain, save nothing and say why.
+- Exception: `{ error: page-load-failed: ... }` only skips that page (listed with its cause) and
+  does not switch later pages to `signIn: false`. Every other `{ error }` keeps the rule above.
 - Privacy behind a sign-in: never open account, billing, security or admin pages unless the
   focus text names them. Never read names, emails or other personal data into narration or
   captions.

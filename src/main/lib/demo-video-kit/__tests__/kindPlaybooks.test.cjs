@@ -96,3 +96,11 @@ test('kind-real-content.md records with signIn: true, falls back to signIn: fals
   expect(md).toMatch(/account, billing, security or admin/);
   expect(md).not.toMatch(/Record only public pages/);
 });
+
+test('kind-real-content.md: page-load-failed skips only that page; a clip whose clickUrl leaves the origin is skipped', () => {
+  const md = readReal();
+  expect(md.length).toBeLessThan(6000);
+  expect(md).toMatch(/page-load-failed[^\n]*only skips that page/);
+  expect(md).toMatch(/does not switch later pages to\s+`signIn: false`/);
+  expect(md).toMatch(/`clickUrl` leaves the target origin/);
+});

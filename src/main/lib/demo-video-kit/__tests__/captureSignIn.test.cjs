@@ -20,13 +20,13 @@ function ffmpeg(args) {
 function fakePage(state, log) {
   return {
     setDefaultTimeout() {},
-    async goto(u) { (log.gotos ||= []).push(u); if (state.onGoto) state.onGoto(u); },
+    async goto(u) { (log.gotos ||= []).push(u); if (state.onGoto) state.onGoto(u); if (state.gotoFailAt && log.gotos.length === state.gotoFailAt) throw new Error('net::ERR_FAILED'); },
     async waitForTimeout() {},
     async evaluate(_fn, arg) { if (Array.isArray(arg)) (log.banners ||= []).push(arg[1]); },
     async screenshot() { return Buffer.alloc(10); },
     url: () => state.url,
     isClosed: () => !!state.pageClosed,
-    locator: (sel) => ({ first: () => ({ isVisible: async () => sel.includes('password') && !!state.password, boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {} }) }),
+    locator: (sel) => ({ first: () => ({ isVisible: async () => sel.includes('password') && !!state.password, boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {}, click: async () => { if (state.onClick) state.onClick(state); } }) }),
     video: () => ({ path: async () => state.webm }),
   };
 }
@@ -35,7 +35,7 @@ function fakePw(state, log = {}) {
     async newContext(o) {
       (log.clipContexts ||= []).push(o);
       state.webm = path.join(o.recordVideo.dir, 'r.webm');
-      const p = fakePage({ ...state }, log);
+      const p = fakePage({ ...state }, {});
       p.video = () => ({ path: async () => state.webm });
       return { newPage: async () => p, close: async () => { fs.writeFileSync(state.webm, 'w'); } };
     },
@@ -149,11 +149,58 @@ describe('capture signIn', () => {
   it('a live lock returns recording-profile-in-use; a dead-pid lock is reclaimed', async () => {
     const opts = base({ url: 'http://app.test/' }, {}, { signIn: true });
     fs.mkdirSync(opts.profileDir, { recursive: true });
-    fs.writeFileSync(`${opts.profileDir}.lock`, String(process.pid));
+    const lock = path.join(opts.profileDir, '.sm-recording.lock');
+    fs.writeFileSync(lock, String(process.pid));
     expect(await capture(opts)).toEqual({ error: 'recording-profile-in-use' });
-    fs.writeFileSync(`${opts.profileDir}.lock`, '999999999');
+    expect(fs.existsSync(lock)).toBe(true);
+    fs.writeFileSync(lock, '999999999');
     expect((await capture(opts)).items).toHaveLength(1);
+    expect(fs.existsSync(lock)).toBe(false);
     expect(fs.existsSync(`${opts.profileDir}.lock`)).toBe(false);
+  });
+  it('a failing profile mkdir returns browser-launch-failed', async () => {
+    const f = path.join(tmp(), 'file');
+    fs.writeFileSync(f, 'x');
+    const log = {};
+    const r = await capture(base({ url: 'http://app.test/' }, log, { signIn: true, profileDir: path.join(f, 'profile') }));
+    expect(r.error).toMatch(/^browser-launch-failed: /);
+    expect(log.persistent).toBeUndefined();
+  });
+  it.skipIf(process.getuid && process.getuid() === 0)('a non-EEXIST lock error returns browser-launch-failed and leaves no lock', async () => {
+    const opts = base({ url: 'http://app.test/' }, {}, { signIn: true });
+    fs.mkdirSync(opts.profileDir, { recursive: true, mode: 0o500 });
+    fs.chmodSync(opts.profileDir, 0o500);
+    try {
+      const r = await capture(opts);
+      expect(r.error).toMatch(/^browser-launch-failed: /);
+    } finally { fs.chmodSync(opts.profileDir, 0o700); }
+    expect(fs.existsSync(path.join(opts.profileDir, '.sm-recording.lock'))).toBe(false);
+  });
+  it('a failing first headless goto returns page-load-failed, closes the context, releases the lock', async () => {
+    const log = {};
+    const opts = base({ url: 'http://app.test/', gotoFailAt: 1 }, log, { signIn: true });
+    expect(await capture(opts)).toEqual({ error: 'page-load-failed: net::ERR_FAILED' });
+    expect(log.closes).toEqual(['headless']);
+    expect(fs.existsSync(path.join(opts.profileDir, '.sm-recording.lock'))).toBe(false);
+  });
+  it('a failing re-navigation after sign-in returns page-load-failed', async () => {
+    const log = {};
+    const state = { url: 'https://idp.test/login', password: true, gotoFailAt: 3 };
+    state.headedHook = () => { state.url = 'http://app.test/dash'; state.password = false; };
+    const opts = base(state, log, { signIn: true });
+    expect(await capture(opts)).toEqual({ error: 'page-load-failed: net::ERR_FAILED' });
+    expect(log.closes).toEqual(['headless', 'headed']);
+    expect(fs.existsSync(path.join(opts.profileDir, '.sm-recording.lock'))).toBe(false);
+  });
+  it('a clip click that does not navigate keeps finalUrl and adds no clickUrl', async () => {
+    const r = await capture(base({ url: 'http://app.test/', onClick: () => {} }, {}, { shots: [{ kind: 'clip', click: '#tab' }], encode: undefined, ffmpeg, ffprobe }));
+    expect(r.items[0]).toMatchObject({ finalUrl: 'http://app.test/', passwordField: false, clicked: true });
+    expect(r.items[0]).not.toHaveProperty('clickUrl');
+  });
+  it('a clip click that navigates to a password page reads finalUrl before the click and adds clickUrl', async () => {
+    const onClick = (s) => { s.url = 'https://idp.test/login'; s.password = true; };
+    const r = await capture(base({ url: 'http://app.test/', onClick }, {}, { shots: [{ kind: 'clip', click: '#signin' }], encode: undefined, ffmpeg, ffprobe }));
+    expect(r.items[0]).toMatchObject({ finalUrl: 'http://app.test/', passwordField: true, clickUrl: 'https://idp.test/login', clicked: true });
   });
 });
 

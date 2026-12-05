@@ -69,6 +69,7 @@ const LIVE_ROOT_ALLOWLIST = new Map([
   ['src/main/voiceSettings.cjs', 'voice.json under ~/.claude/session-manager, plus its ~/.config/session-manager migration-source literal; not a scheduler root'],
   ['src/main/lib/demo-video-kit/voiceLane.cjs', 'voice lane tickets + usage log under ~/.claude/session-manager/voices (SM_VOICES_HOME override); app data, not a scheduler root; kit stays free of main-process requires'],
   ['src/main/lib/demo-video-kit/voiceLibrary.cjs', 'machine voice library under ~/.claude/session-manager/voices (SM_VOICES_HOME override); app data, not a scheduler root; kit stays free of main-process requires'],
+  ['src/main/lib/demo-video-kit/capture.cjs', 'standalone kit file seeded into ~/.claude/session-manager/demo-video-kit/: RECORDING_PROFILE_DIR is the fixed ~/.claude/session-manager/recording-browser (never SM_SCHEDULER_HOME, so SANDBOX_SECRET_PATHS stays exact); app data, not a scheduler root; kit stays free of main-process requires'],
   ['src/main/lib/telemetry/telemetrySettings.cjs', 'telemetry.json under ~/.claude/session-manager, plus its ~/.config/session-manager migration-source literal; not a scheduler root'],
   ['src/main/lib/telemetry/telemetryBoot.cjs', 'one-shot removal of the retired backlog\'s telemetry-watermarks.json under ~/.claude/session-manager; not a scheduler root'],
   ['src/main/lib/telemetry/telemetryClient.cjs', 'telemetry spool under ~/.claude/session-manager, plus its ~/.config/session-manager migration-source literal; not a scheduler root'],
@@ -76,6 +77,7 @@ const LIVE_ROOT_ALLOWLIST = new Map([
   ['src/main/lib/updaterSettings.cjs', 'updater.json (auto-update toggle) under ~/.claude/session-manager; not a scheduler root'],
   // Tests that deliberately assert the default (unredirected) location.
   ['src/main/__tests__/heapSnapshot.test.cjs', 'asserts the default snapshot dir'],
+  ['src/main/lib/demo-video-kit/__tests__/captureSignIn.test.cjs', 'asserts the default recording-profile dir'],
   ['src/main/lib/epic/__tests__/delegationReadiness.test.cjs', 'builds a fake job-worktree cwd string to classify; touches no disk'],
   ['src/main/lib/scheduler/__tests__/schedulerPaths.test.cjs', 'asserts the resolver default location'],
   ['src/main/lib/__tests__/schedulerPathsWorktree.test.cjs', 'asserts the worktree-root default location'],

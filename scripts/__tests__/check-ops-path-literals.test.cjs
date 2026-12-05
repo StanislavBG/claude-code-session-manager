@@ -13,7 +13,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const SCRIPT = path.resolve(__dirname, '../check-ops-path-literals.cjs');
-const { scan, scanLiveRoots } =require('../check-ops-path-literals.cjs');
+const { scan, scanLiveRoots, LIVE_ROOT_ALLOWLIST } =require('../check-ops-path-literals.cjs');
 const BARE = "const p = path.join(cwd, 'session-manager-operations', 'x');\n";
 
 let root;
@@ -91,4 +91,13 @@ test('LIVE_ROOT_LITERAL: the scanner script never matches itself (self-match gua
   fs.copyFileSync(SCRIPT, path.join(root, 'scripts/check-ops-path-literals.cjs'));
   expect(scanLiveRoots(root, { allowlist: new Map() })).toEqual([]);
   expect(scan(root)).toEqual([]);
+});
+
+test('LIVE_ROOT_LITERAL: the standalone demo-video kit capture.cjs and its sign-in test are allowlisted with a reason and the real repo is clean there', () => {
+  for (const f of ['src/main/lib/demo-video-kit/capture.cjs', 'src/main/lib/demo-video-kit/__tests__/captureSignIn.test.cjs']) {
+    expect(LIVE_ROOT_ALLOWLIST.get(f)).toMatch(/standalone|default/);
+  }
+  expect(LIVE_ROOT_ALLOWLIST.get('src/main/lib/demo-video-kit/capture.cjs')).toMatch(/standalone/);
+  const repo = path.resolve(__dirname, '../..');
+  expect(scanLiveRoots(repo).filter((v) => v.file.includes('demo-video-kit/'))).toEqual([]);
 });

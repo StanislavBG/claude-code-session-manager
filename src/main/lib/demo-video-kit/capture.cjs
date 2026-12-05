@@ -225,6 +225,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     let leadInS = 0;
     let clicked = false;
     let info = { finalUrl: null, passwordField: false };
+    let clickUrl = null;
     try {
       const ctx = await newContext({ viewport, recordVideo: { dir: tmpDir, size: viewport } });
       let closed = false;
@@ -238,6 +239,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
           try { await page.locator(shot.selector).first().scrollIntoViewIfNeeded({ timeout }); } catch { /* keep going */ }
         }
         leadInS = Math.max(0, (now() - recStart) / 1000);
+        info = await pageInfo(page); // right after load + settle, before any click
         if (shot.click) {
           const half = (durationS * 1000) / 2;
           await scrollOver(page, scrollPx(shot) / 2, half);
@@ -247,7 +249,9 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
           await scrollOver(page, scrollPx(shot), durationS * 1000);
         }
         focus = await focusFor(page, shot, viewport);
-        info = await pageInfo(page);
+        const after = await pageInfo(page);
+        info = { finalUrl: info.finalUrl, passwordField: info.passwordField || after.passwordField };
+        if (shot.click && after.finalUrl && after.finalUrl !== info.finalUrl) clickUrl = after.finalUrl;
         const video = page.video && page.video();
         if (!video) throw new Error('recordVideo produced no video');
         closed = true;
@@ -268,7 +272,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
       try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
       return { reason: len.reason || 'too-short' };
     }
-    return { buf: out.buf, focus, durationS, clicked, ...info };
+    return { buf: out.buf, focus, durationS, clicked, ...info, ...(clickUrl ? { clickUrl } : {}) };
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
@@ -324,8 +328,10 @@ async function focusFor(page, shot, vp = VIEWPORT) {
  * defaults to 4 s when missing or not a number and is clamped to 2-12 s. A clip's `click` selector is
  * clicked once halfway through the clip, after the settle; the item says `clicked` (false when the
  * selector is missing or unclickable — the clip is still kept). Every item carries `finalUrl`
- * (page.url() after load) and `passwordField` (a visible input[type=password] exists). When the main
- * page's goto fails, capture() throws that error (the browser is still closed); the returned clip starts on the settled page and lasts durationS
+ * (page.url() after load and settle, before a clip's click) and `passwordField` (a visible
+ * input[type=password] exists, before or after a clip's click); a clip whose click moved the page to
+ * another URL also carries `clickUrl`. With signIn omitted or false, when the main page's goto
+ * fails, capture() throws that error (the browser is still closed); the returned clip starts on the settled page and lasts durationS
  * (a clip that comes out shorter than durationS minus one frame is dropped as 'too-short').
  * `ffmpeg`, `ffprobe` (runners) and `now` (monotonic ms) are injectable for tests.
  *
@@ -335,7 +341,8 @@ async function focusFor(page, shot, vp = VIEWPORT) {
  * reopens the profile headed and waits up to `signInTimeoutMs` for the human to sign in by hand,
  * then records in that same browser. Never fills, reads or stores credentials; the login is never
  * recorded. Errors come back as { error } (no-display, sign-in timed out, sign-in window closed,
- * browser-launch-failed: <msg>, recording-profile-in-use).
+ * browser-launch-failed: <msg> (also a failing profile mkdir or lock write), recording-profile-in-use,
+ * page-load-failed: <msg> (the first load or the re-navigation after sign-in failed)).
  * Returns { items, dropped } or { skipped } or { error }.
  */
 async function capture(opts = {}) {
@@ -385,6 +392,7 @@ async function recordShots({ url, outDir, shots, max = MAX_SHOTS, encode, ffmpeg
       if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
       const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
       if (shot.click) it.clicked = r.clicked;
+      if (r.clickUrl) it.clickUrl = r.clickUrl;
       items.push(it);
       continue;
     }
@@ -445,7 +453,7 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
 }
 
-/** Take the profile lock (`<profileDir>.lock`, holds our pid); reclaims a dead holder's lock. */
+/** Take the profile lock (`<profileDir>/.sm-recording.lock`, holds our pid); reclaims a dead holder's lock. */
 function takeProfileLock(lockFile) {
   for (let tries = 0; tries < 3; tries++) {
     try {
@@ -479,7 +487,9 @@ async function showBanner(page) {
   } catch { /* navigating; next poll retries */ }
 }
 
-const launchErr = (e) => ({ error: `browser-launch-failed: ${e && e.message ? e.message : String(e)}` });
+const errMsg = (e) => (e && e.message ? e.message : String(e));
+const launchErr = (e) => ({ error: `browser-launch-failed: ${errMsg(e)}` });
+const loadErr = (e) => ({ error: `page-load-failed: ${errMsg(e)}` });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function firstPage(context) {
@@ -495,9 +505,14 @@ async function captureSignedIn(chromium, opts, timeout) {
   const signInTimeoutMs = Number(opts.signInTimeoutMs) > 0 ? Number(opts.signInTimeoutMs) : SIGN_IN_TIMEOUT_MS;
   const pollMs = Number(opts.pollMs) >= 0 ? Number(opts.pollMs) : SIGN_IN_POLL_MS;
   const onWaiting = typeof opts.onWaiting === 'function' ? opts.onWaiting : defaultOnWaiting;
-  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
-  const lockFile = `${profileDir.replace(/[\\/]+$/, '')}.lock`;
-  if (!takeProfileLock(lockFile)) return { error: 'recording-profile-in-use' };
+  // Inside the profile dir, so SANDBOX_SECRET_PATHS covers the lock with the profile.
+  const lockFile = path.join(profileDir, '.sm-recording.lock');
+  let locked;
+  try {
+    fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+    locked = takeProfileLock(lockFile);
+  } catch (e) { return launchErr(e); }
+  if (!locked) return { error: 'recording-profile-in-use' };
   let context = null;
   try {
     try {
@@ -505,7 +520,7 @@ async function captureSignedIn(chromium, opts, timeout) {
     } catch (e) { return launchErr(e); }
     let page = await firstPage(context);
     page.setDefaultTimeout(timeout);
-    await page.goto(url, { timeout, waitUntil: 'load' });
+    try { await page.goto(url, { timeout, waitUntil: 'load' }); } catch (e) { return loadErr(e); }
     await page.waitForTimeout(CLIP_SETTLE_MS);
     if (await isSignInScreen(page, url)) {
       await context.close().catch(() => {});
@@ -531,7 +546,7 @@ async function captureSignedIn(chromium, opts, timeout) {
         if (Date.now() >= deadline) return { error: 'sign-in timed out' };
         await sleep(pollMs);
       }
-      await page.goto(url, { timeout, waitUntil: 'load' }); // fresh document: no banner
+      try { await page.goto(url, { timeout, waitUntil: 'load' }); } catch (e) { return loadErr(e); } // fresh document: no banner
       await page.waitForTimeout(CLIP_SETTLE_MS);
     }
     const ctx = context;

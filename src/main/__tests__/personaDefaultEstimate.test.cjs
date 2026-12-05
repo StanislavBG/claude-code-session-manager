@@ -28,6 +28,11 @@ test('global value wins over the project file', () => {
   expect(resolvePersonaDefaultEstimate(f.cwd, 'art', f.deps)).toBe(15);
 });
 
+test('project file is the fallback when no global persona exists', () => {
+  const f = fixture(undefined, 'defaultEstimateMinutes: 30');
+  expect(resolvePersonaDefaultEstimate(f.cwd, 'art', f.deps)).toBe(30);
+});
+
 test('malformed or out-of-range value returns null', () => {
   for (const v of ['abc', '0', '61', '1.5', '-3', '']) {
     const f = fixture(`defaultEstimateMinutes: ${v}`);

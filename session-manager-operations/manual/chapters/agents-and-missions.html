@@ -62,12 +62,15 @@ real judgment calls — deciding what's broken, or what approach is safest.</p>
 model field. If it's blank, that agent is quietly inheriting whatever model its Session happens to
 use — which may be pricier than the work needs.</aside>
 
-<h2>Your copy, or the project's copy</h2>
+<h2>Your agent, plus what the project brings</h2>
 
-<p>An agent you write lives on your machine and works in every project you open — it's your
-personal copy. But one project can keep its own small override of that same agent, changing only
-its model, without touching the version everyone else sees. That's useful when one project's work
-is genuinely heavier or lighter than usual, without renaming the agent or making a second one.</p>
+<p>An agent you write lives on your machine and works in every project you open. You edit it in one
+place only, and every project sees the same agent. A project never changes the agent; instead it
+adds its own things to whichever agent is working there. A Session's agent works with the agent's
+own gear plus the project's approved MCP servers, skills and instruction files — in chat, in
+scheduled jobs and in Tasks alike. If a project keeps its own agent file with the same name (in
+<code>.claude/agents/</code>), Session Manager ignores that file and flags it on the agent's sheet so
+you can move its content into the project's own docs.</p>
 
 <h2>Missions — what kind of work a Session is</h2>
 
@@ -114,9 +117,9 @@ so it stays small and every Session means the same thing by "Feature" or "Bug."<
 the left; the <strong>«</strong> / <strong>»</strong> button expands the rail into the full list or
 folds it to a column of avatars.</p>
 
-<p>The sheet header shows the agent's name, its loadout state and a <strong>Global</strong> /
-<strong>In project</strong> scope switch. Choosing <strong>In project</strong> opens a project menu;
-once a project is picked, the pill reads <strong>In &lt;project&gt;</strong>. Below the header the sheet
+<p>The sheet header shows the agent's name and its loadout state. If any project has its own
+agent file with the same name, a notice under the header names those projects and says Session
+Manager ignores their copy. Below the header the sheet
 has two columns. The centre column holds the description, <strong>Stats</strong> (model and effort)
 and <strong>Gear</strong>. The right column holds <strong>Constraints</strong> and <strong>This loadout
 applies to</strong>, where the agent is used (<strong>Epic chat</strong>, <strong>Scheduler
@@ -171,13 +174,12 @@ equip</strong>) or by pressing <strong>Equip</strong>; <strong>Unequip</strong> 
 equipped MCP server, open its <strong>Powers</strong> to tick the individual tools it may use
 (<strong>All</strong> / <strong>None</strong>, shown as "n of m powers"); risky ones carry a badge.</p>
 
-<h2>First run and project overrides</h2>
+<h2>First run</h2>
 
 <p>An agent that is still Undecided shows <strong>Needs a decision first</strong>, and the sheet offers
-<strong>Choose a loadout</strong> (or <strong>Not now</strong>). A loadout is global by default. Pick
-a project from the <strong>In project</strong> pill in the header to give the agent a different loadout
-for that project only; project edits save as you make them, it reads <strong>Same as global.</strong>
-until you change it, and <strong>Reset to global</strong> drops the override.</p>
+<strong>Choose a loadout</strong> (or <strong>Not now</strong>). A loadout belongs to the agent
+everywhere; to give one project extra tools or instructions, add them to that project, not to the
+agent.</p>
 
 <p>Changes apply to new sessions. The agent's gear applies to the chat too, so you can ask questions
 and troubleshoot with the same character that does the Session's work, and the same loadout governs
@@ -227,8 +229,8 @@ on the storyboard. The crew doesn't shoot the film until the director says yes.<
     model — no code required.</li>
     <li>Models differ in price and power: cheap models for simple, read-only work; Opus for real
     judgment calls.</li>
-    <li>An agent lives on your machine by default; one project can override just its model without
-    touching the shared copy.</li>
+    <li>An agent lives on your machine and is edited in one place; a project adds its own instructions,
+    MCP servers and skills to any agent working there, but never changes the agent.</li>
     <li>A Mission sets what kind of work a Session is and what it reads before your goal; the
     built-in list is fixed, and you connect an agent to a Mission on the agent itself.</li>
     <li>Scoping an agent to a project turns it into a one-click Action button — a shortcut to a

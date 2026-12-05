@@ -16,6 +16,7 @@ interface PersistedUiChromePrefs {
   learningPanelCollapsed: boolean
   tourCompletedAt: number | null
   density: Density
+  collapsedColumns: string[]
 }
 
 interface UiChromePrefsState extends PersistedUiChromePrefs {
@@ -27,6 +28,7 @@ interface UiChromePrefsState extends PersistedUiChromePrefs {
   setLearningPanelCollapsed: (collapsed: boolean) => void
   setTourCompletedAt: (ts: number | null) => void
   setDensity: (density: Density) => void
+  setColumnCollapsed: (id: string, collapsed: boolean) => void
 }
 
 const FILE = '~/.claude/session-manager/ui-chrome-prefs.json'
@@ -43,6 +45,7 @@ const DEFAULTS: PersistedUiChromePrefs = {
   learningPanelCollapsed: false,
   tourCompletedAt: null,
   density: 'roomy',
+  collapsedColumns: [],
 }
 
 export function clampWidth(v: number): number {
@@ -62,6 +65,22 @@ let hydratePromise: Promise<void> | null = null
 // the in-memory change always wins over whatever was on disk for that field.
 let pendingOverrides: Partial<PersistedUiChromePrefs> = {}
 
+// collapsedColumns is per-id, so pre-hydration changes are replayed on top
+// of the disk list rather than replacing it wholesale.
+let pendingColumnOps = new Map<string, boolean>()
+
+function applyColumn(list: string[], id: string, collapsed: boolean): string[] {
+  const has = list.includes(id)
+  if (collapsed) return has ? list : [...list, id]
+  return has ? list.filter((x) => x !== id) : list
+}
+
+function mergeColumns(base: string[]): string[] {
+  let out = base
+  for (const [id, c] of pendingColumnOps) out = applyColumn(out, id, c)
+  return out
+}
+
 function persist(get: () => UiChromePrefsState): void {
   const write = () => {
     const s = get()
@@ -72,6 +91,7 @@ function persist(get: () => UiChromePrefsState): void {
       learningPanelCollapsed: s.learningPanelCollapsed,
       tourCompletedAt: s.tourCompletedAt,
       density: s.density,
+      collapsedColumns: s.collapsedColumns,
     }
     file.patch(payload).catch(() => {})
   }
@@ -116,15 +136,21 @@ export const useUiChromePrefs = create<UiChromePrefsState>((set, get) => ({
             // Anything set locally while this read was in flight wins over
             // the disk snapshot for that field.
             ...pendingOverrides,
+            collapsedColumns: mergeColumns(
+              Array.isArray(d.collapsedColumns)
+                ? d.collapsedColumns.filter((x): x is string => typeof x === 'string')
+                : DEFAULTS.collapsedColumns,
+            ),
             hydrated: true,
           })
           return
         }
       } catch {}
-      set({ ...pendingOverrides, hydrated: true })
+      set({ ...pendingOverrides, collapsedColumns: mergeColumns(DEFAULTS.collapsedColumns), hydrated: true })
     })().finally(() => {
       hydratePromise = null
       pendingOverrides = {}
+      pendingColumnOps = new Map()
     })
     return hydratePromise
   },
@@ -135,4 +161,12 @@ export const useUiChromePrefs = create<UiChromePrefsState>((set, get) => ({
   setLearningPanelCollapsed: (collapsed) => setAndPersist(set, get, { learningPanelCollapsed: collapsed }),
   setTourCompletedAt: (ts) => setAndPersist(set, get, { tourCompletedAt: ts }),
   setDensity: (density) => setAndPersist(set, get, { density }),
+  setColumnCollapsed: (id, collapsed) => {
+    const prev = get().collapsedColumns
+    const next = applyColumn(prev, id, collapsed)
+    if (!get().hydrated && hydratePromise) pendingColumnOps.set(id, collapsed)
+    if (next === prev) return
+    set({ collapsedColumns: next })
+    persist(get)
+  },
 }))

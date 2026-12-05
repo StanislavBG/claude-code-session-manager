@@ -13,6 +13,7 @@ const DEFAULTS = {
   learningPanelCollapsed: false,
   tourCompletedAt: null,
   density: 'roomy',
+  collapsedColumns: [],
 }
 
 afterEach(() => {
@@ -135,5 +136,65 @@ describe('uiChromePrefs', () => {
       '~/.claude/session-manager/ui-chrome-prefs.json',
       expect.objectContaining({ collapsedGroups: ['Tools'], density: 'compact' }),
     )
+  })
+
+  describe('collapsedColumns', () => {
+    it('setColumnCollapsed adds, is idempotent, and removes', () => {
+      installApi({ readJson: vi.fn(), writeJson: vi.fn().mockResolvedValue(undefined) })
+      const s = () => useUiChromePrefs.getState()
+      s().setColumnCollapsed('x', true)
+      s().setColumnCollapsed('x', true)
+      expect(s().collapsedColumns).toEqual(['x'])
+      s().setColumnCollapsed('y', true)
+      s().setColumnCollapsed('x', false)
+      s().setColumnCollapsed('x', false)
+      expect(s().collapsedColumns).toEqual(['y'])
+    })
+
+    it('hydrate tolerates a missing field', async () => {
+      installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { density: 'compact' } }), writeJson: vi.fn() })
+      await useUiChromePrefs.getState().hydrate()
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual([])
+    })
+
+    it('hydrate tolerates a non-array value and filters non-strings', async () => {
+      installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { collapsedColumns: 'nope' } }), writeJson: vi.fn() })
+      await useUiChromePrefs.getState().hydrate()
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual([])
+      useUiChromePrefs.setState({ hydrated: false } as any)
+      installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { collapsedColumns: ['a', 3] } }), writeJson: vi.fn() })
+      await useUiChromePrefs.getState().hydrate()
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual(['a'])
+    })
+
+    it('a failed read leaves columns expanded', async () => {
+      installApi({ readJson: vi.fn().mockRejectedValue(new Error('x')), writeJson: vi.fn() })
+      await useUiChromePrefs.getState().hydrate()
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual([])
+    })
+
+    it('merges pre-hydration per-id changes on top of the disk list', async () => {
+      let resolveRead: (v: unknown) => void = () => {}
+      const writeJson = vi.fn().mockResolvedValue(undefined)
+      installApi({ readJson: vi.fn().mockReturnValue(new Promise((r) => { resolveRead = r })), writeJson })
+      const h = useUiChromePrefs.getState().hydrate()
+      useUiChromePrefs.getState().setColumnCollapsed('sessions-rail', true)
+      resolveRead({ exists: true, data: { collapsedColumns: ['config-rail'] } })
+      await h
+      expect([...useUiChromePrefs.getState().collapsedColumns].sort()).toEqual(['config-rail', 'sessions-rail'])
+      await vi.waitFor(() => expect(writeJson).toHaveBeenCalledWith(
+        '~/.claude/session-manager/ui-chrome-prefs.json',
+        expect.objectContaining({ collapsedColumns: expect.arrayContaining(['config-rail', 'sessions-rail']) }),
+      ))
+    })
+
+    it('a rejecting writeJson still applies the collapse', async () => {
+      const writeJson = vi.fn().mockRejectedValue(new Error('disk'))
+      installApi({ readJson: vi.fn(), writeJson })
+      useUiChromePrefs.getState().setColumnCollapsed('z', true)
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual(['z'])
+      await vi.waitFor(() => expect(writeJson).toHaveBeenCalled())
+      expect(useUiChromePrefs.getState().collapsedColumns).toEqual(['z'])
+    })
   })
 })

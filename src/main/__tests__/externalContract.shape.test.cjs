@@ -51,7 +51,7 @@ test('CONTRACT is deeply frozen and the fingerprint is stable', () => {
   const deepFrozen = (v) => v === null || typeof v !== 'object'
     || (Object.isFrozen(v) && Object.values(v).every(deepFrozen));
   expect(deepFrozen(CONTRACT)).toBe(true);
-  expect(Object.keys(CONTRACT_FINGERPRINTS)).toEqual(['1']);
+  expect(Object.keys(CONTRACT_FINGERPRINTS)).toEqual(['1', '2']);
   expect(contractFingerprint()).toBe(contractFingerprint());
 });
 

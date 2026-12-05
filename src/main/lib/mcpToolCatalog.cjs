@@ -344,10 +344,12 @@ const MCP_TOOL_CATALOG = [
       + 'write; you never write another project\'s files yourself.',
     summary: 'Hand a finding to another project as a proposed session there.',
     whenToUse: 'Use when work in this project surfaces something that is genuinely another project\'s to fix. '
-      + 'Write for a human who must approve it and has never seen your project. Lead with WHY: `motivation` '
-      + 'in the originating human\'s terms. Then give the full `plan` (required for tag "feature") and '
-      + '`acceptanceCriteria`; put evidence, symptom and references in `body`. Name the file in THEIR repo '
-      + 'that looks responsible if you know it. When one request is split into several proposals, send '
+      + 'Write for a human who must approve it from this alone and has never seen your project. Lead with `ask`: '
+      + 'one plain sentence (<=140 chars) saying what to change. `where` lists 1-10 paths/areas in THEIR repo. '
+      + 'Plain words a non-engineer can follow: no commit hashes, PRD numbers or internal jargon in ask/motivation. '
+      + '`motivation` (<=400 chars) says WHY in the originating human\'s terms; then `plan` (<=10, required for '
+      + 'tag "feature") and `acceptanceCriteria` (1-5); `outOfScope` <=5. Evidence and references go in `body`. '
+      + 'Optional `ownerQuote`: the sending owner\'s verbatim words. When one request is split into several proposals, send '
       + 'them ALL with one shared `series` {key, title, total} (plus each one\'s `index`) and summarise '
       + 'the overall plan in each motivation. FOUR MODES: (1) agent-initiated (your own idea) = PROPOSED, a '
       + 'human in the receiving project must approve it; pass neither autoStart nor humanRequestQuote. '
@@ -366,6 +368,8 @@ const MCP_TOOL_CATALOG = [
       fromCwd: '/home/bilko/Projects/session-manager',
       title: 'Cross-project contract mismatch in the shared admin API',
       tag: 'feature',
+      ask: 'Add field F to the shared admin API response so our project can read it.',
+      where: ['src/admin/api.ts', 'the admin API validator'],
       motivation: 'The human wants X to work across both projects; today Y breaks because Z, so the shared admin API needs W.',
       plan: ['Add field F to the admin API response', 'Update the validator to accept F', 'Cover F with a contract test'],
       acceptanceCriteria: ['Admin API returns F', 'Contract test for F passes'],

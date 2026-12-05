@@ -14,7 +14,7 @@
 
 'use strict';
 
-const CONTRACT_VERSION = 1;
+const CONTRACT_VERSION = 2;
 
 // Read once; null when package.json is unreadable.
 let APP_VERSION = null;
@@ -81,7 +81,7 @@ const CONTRACT = deepFreeze({
     { method: 'GET', path: '/admin/usage-hold' },
   ],
   tools: {
-    feedback_open_session: { required: ['toCwd', 'fromCwd', 'title', 'motivation', 'acceptanceCriteria', 'body'] },
+    feedback_open_session: { required: ['toCwd', 'fromCwd', 'title', 'ask', 'where', 'motivation', 'acceptanceCriteria', 'body'] },
     epic_list: { required: ['cwd'] },
     epic_get: { required: ['cwd'], requiredOneOf: [['id', 'externalRef']] },
     feedback_reply: { required: ['message', 'outcome'] },
@@ -193,6 +193,10 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     '6fa520f745b48c393733123633029537aa54109040081bed320fa976888f1e77',
     '355a29d2eede702bb5cc211ce466f799c1bac6cc9b6f1b4cc6d9c6ddda0b0636',
     '6d73519d2e56d3106e5e21045d1b4d5ad51dfe159e5cd999d31869c22daae79f',
+  ]),
+  // v2 (breaking): feedback_open_session now requires ask + where (proposal-ask-where-fields).
+  2: Object.freeze([
+    '6bbafa637a384b9f6a34f6edfb56a6cbef51fcff6c591c27ddb88a5bb47fd8dc',
   ]),
 });
 

@@ -103,7 +103,7 @@ test('unregistered path/method returns 404', async () => {
     const res = await request(port, { path: '/nope?x=1', token });
     expect(res.status).toBe(404);
     const appVersion = require('../../../../../package.json').version;
-    expect(res.json).toEqual({ ok: false, error: 'not found', unknownRoute: 'GET /nope', appVersion, contractVersion: 1 });
+    expect(res.json).toEqual({ ok: false, error: 'not found', unknownRoute: 'GET /nope', appVersion, contractVersion: 2 });
     const post = await request(port, { method: 'POST', path: '/admin/missing', token, body: {} });
     expect(post.status).toBe(404);
     expect(post.json.unknownRoute).toBe('POST /admin/missing');
@@ -146,7 +146,7 @@ test('unknown-route 404 always carries appVersion: string when readable, null wh
     try {
       const res = await request(port, { path: '/nope', token });
       expect(res.status).toBe(404);
-      expect(res.json).toEqual({ ok: false, error: 'not found', unknownRoute: 'GET /nope', appVersion: null, contractVersion: 1 });
+      expect(res.json).toEqual({ ok: false, error: 'not found', unknownRoute: 'GET /nope', appVersion: null, contractVersion: 2 });
     } finally {
       await admin.stop();
     }
@@ -173,7 +173,7 @@ test('start() persists token file with port + token + appVersion + contractVersi
     const raw = fs.readFileSync(TEST_TOKEN_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     const appVersion = require('../../../../../package.json').version;
-    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 1 });
+    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2 });
     const mode = fs.statSync(TEST_TOKEN_PATH).mode & 0o777;
     expect(mode).toBe(0o600);
   } finally {
@@ -259,7 +259,7 @@ test('start()s self-check answers on the health path with the fresh bearer token
     const appVersion = require('../../../../../package.json').version;
     const { CONTRACT } = require('../../externalContract.cjs');
     expect(res.json).toEqual({
-      ok: true, appVersion, contractVersion: 1,
+      ok: true, appVersion, contractVersion: 2,
       taskBodyKeys: [...CONTRACT.taskBodyKeys],
       taskRuntimeKeys: [...CONTRACT.taskRuntimeKeys],
       taskGetKeys: [...CONTRACT.taskGetKeys],

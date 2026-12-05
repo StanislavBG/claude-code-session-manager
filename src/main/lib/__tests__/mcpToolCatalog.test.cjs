@@ -269,7 +269,7 @@ test('htmlPath guidance lives only on project_demo_video_write', () => {
 
 test('feedback_open_session advertises the structured proposal contract', () => {
   const tool = TOOLS.find((t) => t.name === 'feedback_open_session');
-  expect(tool.inputSchema.required).toEqual(['toCwd', 'fromCwd', 'title', 'motivation', 'acceptanceCriteria', 'body']);
+  expect(tool.inputSchema.required).toEqual(['toCwd', 'fromCwd', 'title', 'ask', 'where', 'motivation', 'acceptanceCriteria', 'body']);
   expect(tool.inputSchema.properties.series.required).toEqual(['key', 'title', 'index', 'total']);
   expect(tool.inputSchema.properties.plan.description).toMatch(/feature/);
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_open_session');

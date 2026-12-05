@@ -267,7 +267,7 @@ const SITE_HINT = " The app inbox (customer_feedback_list without source, or sou
 
 test('site calls on unknown-route 404 -> missing-route message plus app-inbox sentence; app call has none', async () => {
   const port = await listen(jsonServer(404, {
-    ok: false, error: 'not found', unknownRoute: 'GET /admin/site-feedback/inbox', appVersion: '0.141.0', contractVersion: 1,
+    ok: false, error: 'not found', unknownRoute: 'GET /admin/site-feedback/inbox', appVersion: '0.141.0', contractVersion: 2,
   }));
   const mod = await setup(port);
   const serverVersion = require('../../../../package.json').version;

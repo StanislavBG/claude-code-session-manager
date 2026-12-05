@@ -65,21 +65,33 @@ const FEEDBACK_OPEN_SESSION_INPUT_SCHEMA = {
       description: 'Absolute cwd of YOUR project (the sender). Must differ from toCwd.',
     },
     title: { type: 'string', description: 'One line naming the finding — becomes the receiving queue row' },
+    ask: {
+      type: 'string',
+      description: 'REQUIRED, read first. One plain sentence (max 140 chars, no newline) saying exactly what you want the receiving project to change. The reader is a human deciding from this alone: plain words a non-engineer can follow — no commit hashes, PRD numbers or internal jargon.',
+    },
+    where: {
+      type: 'array', items: { type: 'string' },
+      description: 'REQUIRED: 1-10 paths or areas in THEIR (the receiving) repo the change touches, max 300 chars each. The reader is a human deciding from this alone, so name places they will recognise.',
+    },
+    ownerQuote: {
+      type: 'string',
+      description: "Optional: the sending owner's own words, copied VERBATIM (max 1000 chars), shown to the receiving human as-is.",
+    },
     motivation: {
       type: 'string',
-      description: 'WHY this is needed, in the originating human\'s terms (max 2000 chars). Lead with this — the approving human reads it first. When a request is split into a series, summarise the overall plan here.',
+      description: 'WHY this is needed, in the originating human\'s terms, in plain words (no commit hashes, PRD numbers or jargon) (max 400 chars). Lead with this — the approving human reads it first. When a request is split into a series, summarise the overall plan here.',
     },
     plan: {
       type: 'array', items: { type: 'string' },
-      description: "Ordered proposed steps (max 20). REQUIRED when tag is 'feature'.",
+      description: "Ordered proposed steps (max 10). REQUIRED when tag is 'feature'.",
     },
     acceptanceCriteria: {
       type: 'array', items: { type: 'string' },
-      description: 'How the receiving human will know this is done (1-20 items).',
+      description: 'How the receiving human will know this is done (1-5 items).',
     },
     outOfScope: {
       type: 'array', items: { type: 'string' },
-      description: 'Optional: what this proposal deliberately does not cover (max 20).',
+      description: 'Optional: what this proposal deliberately does not cover (max 5).',
     },
     series: {
       type: 'object',
@@ -94,7 +106,7 @@ const FEEDBACK_OPEN_SESSION_INPUT_SCHEMA = {
     },
     body: {
       type: 'string',
-      description: 'Supporting detail: evidence, symptom, where observed, references. Self-contained — the reader cannot see your project — but no longer the whole report; motivation/plan/acceptanceCriteria carry the proposal.',
+      description: 'Supporting detail: evidence, symptom, where observed, references — technical detail (hashes, ids, logs) belongs here, not in ask/motivation. Self-contained — the reader cannot see your project; ask/where/motivation/plan/acceptanceCriteria carry the proposal.',
     },
     tag: {
       type: 'string',
@@ -128,7 +140,7 @@ const FEEDBACK_OPEN_SESSION_INPUT_SCHEMA = {
       description: "Optional: how a reply comes back — 'prompt' (default) wakes your chat session, 'event' records it as data in the audit log for a caller with no chat.",
     },
   },
-  required: ['toCwd', 'fromCwd', 'title', 'motivation', 'acceptanceCriteria', 'body'],
+  required: ['toCwd', 'fromCwd', 'title', 'ask', 'where', 'motivation', 'acceptanceCriteria', 'body'],
 };
 
 const MACRO_LIST_INPUT_SCHEMA = {

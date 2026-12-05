@@ -6,6 +6,7 @@ import { EpicQueue } from '../EpicQueue'
 import { usePromptSessions } from '../../../state/promptSessions'
 import { useSessions } from '../../../state/sessions'
 import { useChat } from '../../../state/chat'
+import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 import type { EpicSnapshots } from '../../../lib/epicDerive'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
 
@@ -53,6 +54,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useUiChromePrefs.setState({ collapsedColumns: [] })
   act(() => root?.unmount())
   container?.remove()
   container = null
@@ -219,5 +221,33 @@ describe('EpicStatusChip / EpicKindTag small titles', () => {
     expect(chips[1].getAttribute('title')).toBe('queued — waiting on a session slot')
     expect(chips[2].getAttribute('title')).toBe('waiting on a session slot')
     expect(el.querySelector('span[title="PROJECT HOME BUILDER"]')).not.toBeNull()
+  })
+})
+
+describe('EpicQueue — Sessions rail collapse', () => {
+  it('collapses to a rail and expands with rows and section state intact', async () => {
+    const mk = (id: string, status: string) => ({
+      id, goalText: `Epic ${id}`, cwd: '/home/bilko/Projects/alpha', claudeSessionId: `sess-${id}`,
+      status, createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
+    }) as any
+    const c = mk('c', 'completed')
+    const snaps = { ...emptySnapshots, sessions: { c } } as any
+    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[mk('a', 'active'), c]} />)
+    await act(async () => {})
+    const row = el.querySelector('[data-testid="epic-queue-row"]')!
+    expect(row).not.toBeNull()
+    const completedHeader = el.querySelector('[data-section-key="completed"] button') as HTMLButtonElement
+    expect(el.querySelector('[data-epic-id="c"]')).toBeNull()
+    act(() => completedHeader.click())
+    expect(el.querySelector('[data-epic-id="c"]')).not.toBeNull()
+
+    act(() => (el.querySelector('[data-testid="sessions-rail-collapse"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="sessions-rail-expand"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).not.toBeNull()
+
+    act(() => (el.querySelector('[data-testid="sessions-rail-expand"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="epic-queue-row"]')).toBe(row)
+    expect(el.querySelector('[data-epic-id="c"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).toBeNull()
   })
 })

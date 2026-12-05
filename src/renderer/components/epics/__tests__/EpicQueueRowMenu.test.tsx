@@ -7,6 +7,7 @@ import { EpicQueue } from '../EpicQueue'
 import { usePromptSessions, type PromptSession, type PromptSessionEvent } from '../../../state/promptSessions'
 import { useEpicTerminal } from '../../../state/epicTerminal'
 import { toast } from '../../../state/toast'
+import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 import type { EpicSnapshots } from '../../../lib/epicDerive'
 import { flushAsync } from '../../../testUtils/domFlush'
 
@@ -97,6 +98,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useUiChromePrefs.setState({ collapsedColumns: [] })
   act(() => root?.unmount())
   container?.remove()
   container = null

@@ -30,6 +30,7 @@ import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { EmptyState } from '../ui/EmptyState'
 import { formatAgo } from '../../lib/formatTime'
 import { SessionActionsBar } from './SessionActionsBar'
+import { CollapsibleColumn } from '../layout/CollapsibleColumn'
 
 const STATUS_ORDER: EpicDisplayStatus[] = ['proposed', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
 
@@ -624,7 +625,8 @@ export function EpicQueue({
     : epics.length === 0 && pinnedEpics.length === 0
 
   return (
-    <aside className="w-[352px] h-full shrink-0 border-r border-line bg-bg-elev flex flex-col min-h-0">
+    <CollapsibleColumn id="sessions-rail" label="Sessions" widthClass="w-[352px]" testId="sessions-rail">
+    <aside className="flex-1 min-w-0 h-full border-r border-line bg-bg-elev flex flex-col min-h-0">
       {/* ── Section 1 · HOT KEYS ──────────────────────────────────────────
           One button per hot key, the whole width: "+ New Session" plus the
           project's Macros (macro library, rendered by `SessionActionsBar`).
@@ -749,5 +751,6 @@ export function EpicQueue({
 
       {footer}
     </aside>
+    </CollapsibleColumn>
   )
 }

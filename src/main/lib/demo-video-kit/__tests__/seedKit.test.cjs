@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 50 (kind-real-content.md ships in the kit)', () => {
-  expect(KIT_VERSION).toBe('50');
+test('KIT_VERSION is bumped to 51 (capture.cjs signIn ships in the kit)', () => {
+  expect(KIT_VERSION).toBe('51');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

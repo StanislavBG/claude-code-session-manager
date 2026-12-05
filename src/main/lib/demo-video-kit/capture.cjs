@@ -8,6 +8,7 @@
 // (`-i clip -f null -`) when no ffprobe is usable. A clip is dropped as 'probe-failed' only when neither
 // yields a length, and one shorter than durationS minus one frame as 'too-short'. Node builtins only.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadPlaywright: defaultLoader } = require('./playwrightLoader.cjs');
@@ -214,7 +215,7 @@ function scrollPx(shot) {
  * ffprobe, or ffmpeg's own output when no ffprobe is usable; one shorter than durationS minus one
  * frame is dropped as 'too-short'.
  */
-async function recordClip({ browser, url, shot, timeout, outDir, outFile, run, probe = defaultFfprobe, now = monoNow }) {
+async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run, probe = defaultFfprobe, now = monoNow }) {
   const viewport = shotViewport(shot);
   const durationS = clipDuration(shot);
   const tmpDir = fs.mkdtempSync(path.join(outDir, '.clip-'));
@@ -225,7 +226,7 @@ async function recordClip({ browser, url, shot, timeout, outDir, outFile, run, p
     let clicked = false;
     let info = { finalUrl: null, passwordField: false };
     try {
-      const ctx = await browser.newContext({ viewport, recordVideo: { dir: tmpDir, size: viewport } });
+      const ctx = await newContext({ viewport, recordVideo: { dir: tmpDir, size: viewport } });
       let closed = false;
       try {
         const page = await ctx.newPage();
@@ -327,58 +328,224 @@ async function focusFor(page, shot, vp = VIEWPORT) {
  * page's goto fails, capture() throws that error (the browser is still closed); the returned clip starts on the settled page and lasts durationS
  * (a clip that comes out shorter than durationS minus one frame is dropped as 'too-short').
  * `ffmpeg`, `ffprobe` (runners) and `now` (monotonic ms) are injectable for tests.
- * Returns { items, dropped } or { skipped }.
+ *
+ * `signIn` (optional): omitted = the behaviour above. `false` = fresh context, no profile; a sign-in
+ * screen returns { skipped: 'sign-in-required' }. `true` = record from the kept profile
+ * RECORDING_PROFILE_DIR (or `profileDir`) — headless when already signed in; on a sign-in screen it
+ * reopens the profile headed and waits up to `signInTimeoutMs` for the human to sign in by hand,
+ * then records in that same browser. Never fills, reads or stores credentials; the login is never
+ * recorded. Errors come back as { error } (no-display, sign-in timed out, sign-in window closed,
+ * browser-launch-failed: <msg>, recording-profile-in-use).
+ * Returns { items, dropped } or { skipped } or { error }.
  */
-async function capture({ url, outDir, shots, max = MAX_SHOTS, loadPlaywright, encode, navTimeoutMs, ffmpeg, ffprobe, now } = {}) {
+async function capture(opts = {}) {
+  const { url, loadPlaywright, signIn } = opts;
   if (!url || typeof url !== 'string') return { skipped: 'no-url' };
   const pw = (loadPlaywright || (() => defaultLoader()))();
   const resolved = pw && typeof pw.then === 'function' ? await pw : pw;
   const chromium = resolved && resolved.chromium;
   if (!chromium) return { skipped: 'no-playwright' };
+  fs.mkdirSync(opts.outDir, { recursive: true });
+  const timeout = Math.min(Number(opts.navTimeoutMs) || NAV_TIMEOUT_MS, NAV_TIMEOUT_MS);
+  if (signIn === true) return captureSignedIn(chromium, opts, timeout);
 
-  const cap = Math.max(0, Math.min(Number(max) || MAX_SHOTS, MAX_SHOTS_CAP));
-  const list = (Array.isArray(shots) && shots.length ? shots : [{}]).slice(0, cap);
-  const enc = encode || defaultEncode;
-  const timeout = Math.min(Number(navTimeoutMs) || NAV_TIMEOUT_MS, NAV_TIMEOUT_MS);
-  fs.mkdirSync(outDir, { recursive: true });
-
-  const run = ffmpeg || defaultFfmpeg;
-  let hasFfmpeg = null; // probed once, on the first default-encoded clip
-  const items = [];
-  const dropped = [];
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: VIEWPORT });
     page.setDefaultTimeout(timeout);
     await page.goto(url, { timeout, waitUntil: 'load' }); // the only navigation, to the given URL
-    for (let i = 0; i < list.length; i++) {
-      const shot = list[i] || {};
-      const kind = shot.kind === 'clip' ? 'clip' : 'image';
-      const num = String(i + 1).padStart(2, '0');
-      if (kind === 'clip' && !encode) {
-        if (hasFfmpeg === null) hasFfmpeg = ffmpegAvailable(run);
-        if (!hasFfmpeg) { dropped.push({ index: i, kind, reason: 'no-ffmpeg' }); continue; }
-        const file = path.join(outDir, `shot-${num}.mp4`);
-        const r = await recordClip({ browser, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
-        if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
-        const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
-        if (shot.click) it.clicked = r.clicked;
-        items.push(it);
-        continue;
-      }
-      if (shot.selector) {
-        try { await page.locator(shot.selector).first().scrollIntoViewIfNeeded({ timeout }); } catch { /* keep going */ }
-      }
-      const buf = await fitBudget(enc, page, kind, kind === 'image' ? IMAGE_BUDGET : CLIP_BUDGET);
-      if (!buf) { dropped.push({ index: i, kind, reason: 'over-budget' }); continue; }
-      const file = path.join(outDir, `shot-${num}.${kind === 'image' ? 'jpg' : 'webm'}`);
-      fs.writeFileSync(file, buf);
-      items.push({ file, kind, mime: kind === 'image' ? 'image/jpeg' : 'video/webm', bytes: buf.length, focus: await focusFor(page, shot), ...(await pageInfo(page)) });
+    if (signIn === false) {
+      await page.waitForTimeout(CLIP_SETTLE_MS);
+      if (await isSignInScreen(page, url)) return { skipped: 'sign-in-required' };
     }
+    return await recordShots({ ...opts, page, timeout, newContext: (o) => browser.newContext(o) });
   } finally {
     await browser.close().catch(() => {});
+  }
+}
+
+/** The shot loop over a loaded `page`; clip contexts come from `newContext`. Returns { items, dropped }. */
+async function recordShots({ url, outDir, shots, max = MAX_SHOTS, encode, ffmpeg, ffprobe, now, page, timeout, newContext }) {
+  const cap = Math.max(0, Math.min(Number(max) || MAX_SHOTS, MAX_SHOTS_CAP));
+  const list = (Array.isArray(shots) && shots.length ? shots : [{}]).slice(0, cap);
+  const enc = encode || defaultEncode;
+  const run = ffmpeg || defaultFfmpeg;
+  let hasFfmpeg = null; // probed once, on the first default-encoded clip
+  const items = [];
+  const dropped = [];
+  for (let i = 0; i < list.length; i++) {
+    const shot = list[i] || {};
+    const kind = shot.kind === 'clip' ? 'clip' : 'image';
+    const num = String(i + 1).padStart(2, '0');
+    if (kind === 'clip' && !encode) {
+      if (hasFfmpeg === null) hasFfmpeg = ffmpegAvailable(run);
+      if (!hasFfmpeg) { dropped.push({ index: i, kind, reason: 'no-ffmpeg' }); continue; }
+      const file = path.join(outDir, `shot-${num}.mp4`);
+      const r = await recordClip({ newContext, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
+      if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
+      const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
+      if (shot.click) it.clicked = r.clicked;
+      items.push(it);
+      continue;
+    }
+    if (shot.selector) {
+      try { await page.locator(shot.selector).first().scrollIntoViewIfNeeded({ timeout }); } catch { /* keep going */ }
+    }
+    const buf = await fitBudget(enc, page, kind, kind === 'image' ? IMAGE_BUDGET : CLIP_BUDGET);
+    if (!buf) { dropped.push({ index: i, kind, reason: 'over-budget' }); continue; }
+    const file = path.join(outDir, `shot-${num}.${kind === 'image' ? 'jpg' : 'webm'}`);
+    fs.writeFileSync(file, buf);
+    items.push({ file, kind, mime: kind === 'image' ? 'image/jpeg' : 'video/webm', bytes: buf.length, focus: await focusFor(page, shot), ...(await pageInfo(page)) });
   }
   return { items, dropped };
 }
 
-module.exports = { capture, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration };
+// ---- signIn: kept recording profile -------------------------------------------------------------
+
+const RECORDING_PROFILE_DIR = path.join(os.homedir(), '.claude', 'session-manager', 'recording-browser');
+const SIGN_IN_TIMEOUT_MS = 300000;
+const SIGN_IN_POLL_MS = 1000;
+const SIGN_IN_DONE_POLLS = 3;
+const AUTH_PATH_RE = /login|signin|sign-in|auth|verify|mfa|2fa/i;
+const BANNER_TEXT = 'Session Manager is waiting for a one-time sign-in that is not recorded.';
+const BANNER_ID = '__sm_sign_in_banner';
+
+/** host with a leading 'www.' dropped (protocol ignored, so an http->https upgrade is the same host). */
+function normHost(u) {
+  try { return new URL(u).host.toLowerCase().replace(/^www\./, ''); } catch { return null; }
+}
+function urlPath(u) {
+  try { return new URL(u).pathname; } catch { return ''; }
+}
+function currentUrl(page) {
+  try { return typeof page.url === 'function' ? page.url() : null; } catch { return null; }
+}
+async function passwordVisible(page) {
+  try { return (await page.locator('input[type="password"]').first().isVisible()) === true; } catch { return false; }
+}
+
+/** A sign-in screen: a visible password field, or the page left the target's host. */
+async function isSignInScreen(page, target) {
+  if (await passwordVisible(page)) return true;
+  const fin = currentUrl(page);
+  return !!fin && normHost(fin) !== normHost(target);
+}
+
+/** Signed in: no password field, the target host, and not on an auth-looking path (unless the target is). */
+async function signInDone(page, target) {
+  if (await passwordVisible(page)) return false;
+  const fin = currentUrl(page);
+  if (!fin || normHost(fin) !== normHost(target)) return false;
+  if (AUTH_PATH_RE.test(urlPath(fin)) && !AUTH_PATH_RE.test(urlPath(target))) return false;
+  return true;
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
+}
+
+/** Take the profile lock (`<profileDir>.lock`, holds our pid); reclaims a dead holder's lock. */
+function takeProfileLock(lockFile) {
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      fs.writeFileSync(lockFile, String(process.pid), { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST') throw e;
+      let pid = NaN;
+      try { pid = Number.parseInt(fs.readFileSync(lockFile, 'utf8'), 10); } catch { /* vanished */ }
+      if (pidAlive(pid)) return false;
+      try { fs.rmSync(lockFile, { force: true }); } catch { /* retry */ }
+    }
+  }
+  return false;
+}
+
+function defaultOnWaiting({ url, timeoutMs }) {
+  process.stderr.write(`capture: waiting up to ${Math.round(timeoutMs / 1000)} s for a one-time sign-in at ${url} in the opened browser window (not recorded)\n`);
+}
+
+async function showBanner(page) {
+  try {
+    await page.evaluate(([id, text]) => {
+      if (document.getElementById(id)) return;
+      const d = document.createElement('div');
+      d.id = id;
+      d.textContent = text;
+      d.setAttribute('style', 'position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:8px 12px;background:#1d4ed8;color:#fff;font:14px sans-serif;text-align:center;pointer-events:none');
+      (document.body || document.documentElement).appendChild(d);
+    }, [BANNER_ID, BANNER_TEXT]);
+  } catch { /* navigating; next poll retries */ }
+}
+
+const launchErr = (e) => ({ error: `browser-launch-failed: ${e && e.message ? e.message : String(e)}` });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function firstPage(context) {
+  const open = typeof context.pages === 'function' ? context.pages() : [];
+  return open && open[0] ? open[0] : context.newPage();
+}
+
+async function captureSignedIn(chromium, opts, timeout) {
+  const { url } = opts;
+  const profileDir = opts.profileDir || RECORDING_PROFILE_DIR;
+  const env = opts.env || process.env;
+  const platform = opts.platform || process.platform;
+  const signInTimeoutMs = Number(opts.signInTimeoutMs) > 0 ? Number(opts.signInTimeoutMs) : SIGN_IN_TIMEOUT_MS;
+  const pollMs = Number(opts.pollMs) >= 0 ? Number(opts.pollMs) : SIGN_IN_POLL_MS;
+  const onWaiting = typeof opts.onWaiting === 'function' ? opts.onWaiting : defaultOnWaiting;
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const lockFile = `${profileDir.replace(/[\\/]+$/, '')}.lock`;
+  if (!takeProfileLock(lockFile)) return { error: 'recording-profile-in-use' };
+  let context = null;
+  try {
+    try {
+      context = await chromium.launchPersistentContext(profileDir, { headless: true, viewport: VIEWPORT });
+    } catch (e) { return launchErr(e); }
+    let page = await firstPage(context);
+    page.setDefaultTimeout(timeout);
+    await page.goto(url, { timeout, waitUntil: 'load' });
+    await page.waitForTimeout(CLIP_SETTLE_MS);
+    if (await isSignInScreen(page, url)) {
+      await context.close().catch(() => {});
+      context = null;
+      if (platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) return { error: 'no-display' };
+      try {
+        context = await chromium.launchPersistentContext(profileDir, { headless: false, viewport: VIEWPORT });
+      } catch (e) { return launchErr(e); }
+      let closed = false;
+      if (typeof context.on === 'function') context.on('close', () => { closed = true; });
+      page = await firstPage(context);
+      page.setDefaultTimeout(timeout);
+      await page.goto(url, { timeout, waitUntil: 'load' }).catch(() => {});
+      onWaiting({ url, timeoutMs: signInTimeoutMs });
+      const deadline = Date.now() + signInTimeoutMs;
+      let streak = 0;
+      for (;;) {
+        const pageClosed = typeof page.isClosed === 'function' && page.isClosed();
+        if (closed || pageClosed) { context = closed ? null : context; return { error: 'sign-in window closed' }; }
+        await showBanner(page);
+        streak = (await signInDone(page, url)) ? streak + 1 : 0;
+        if (streak >= SIGN_IN_DONE_POLLS) break;
+        if (Date.now() >= deadline) return { error: 'sign-in timed out' };
+        await sleep(pollMs);
+      }
+      await page.goto(url, { timeout, waitUntil: 'load' }); // fresh document: no banner
+      await page.waitForTimeout(CLIP_SETTLE_MS);
+    }
+    const ctx = context;
+    // Clip contexts live in the same browser process; the storage state stays in memory only.
+    const newContext = async (o) => {
+      const browser = typeof ctx.browser === 'function' ? ctx.browser() : null;
+      if (!browser) throw new Error('no browser for the signed-in context');
+      return browser.newContext({ ...o, storageState: await ctx.storageState() });
+    };
+    return await recordShots({ ...opts, page, timeout, newContext });
+  } finally {
+    if (context) await context.close().catch(() => {});
+    try { fs.rmSync(lockFile, { force: true }); } catch { /* ignore */ }
+  }
+}
+
+module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration };

@@ -45,6 +45,8 @@ const SANDBOX_SECRET_PATHS = Object.freeze([
   '.config/google-workspace-mcp',
   '.aws',
   '.docker/config.json',
+  // Demo-video signed-in recording profile (demo-video-kit/capture.cjs RECORDING_PROFILE_DIR).
+  '.claude/session-manager/recording-browser',
   // Every file: vault root (vaultRefs.cjs) — vault values reach only out-of-job servers.
   ...VAULT_FILE_ROOTS,
 ]);

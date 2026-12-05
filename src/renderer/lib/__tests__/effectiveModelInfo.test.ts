@@ -125,7 +125,6 @@ describe('persona effort', () => {
 
   test('formatEffortSegment renders persona provenance distinctly from settings provenance', () => {
     expect(formatEffortSegment('high', 'persona')).toBe('effort high (persona)')
-    expect(formatEffortSegment('high', 'persona-overlay')).toBe('effort high (project persona)')
     expect(formatEffortSegment('high', 'user')).toBe('effort high (user settings.json)')
     expect(formatEffortSegment(null, null)).toBe('effort — (model default)')
   })

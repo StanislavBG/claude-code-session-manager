@@ -23,26 +23,25 @@ export function formatEffortSegment(effortLevel: string | null, effortSource: Ef
   if (!effortLevel || !effortSource) return 'effort — (model default)'
   if (effortSource === 'epic') return `effort ${effortLevel} (this session)`
   if (effortSource === 'persona') return `effort ${effortLevel} (persona)`
-  if (effortSource === 'persona-overlay') return `effort ${effortLevel} (project persona)`
   return `effort ${effortLevel} (${effortSource} settings.json)`
 }
 
 /** Where a displayed effort came from: the agent persona (launch passes `--effort`) or a settings scope (CLI default). */
-export type EffortSource = Scope | 'epic' | 'persona' | 'persona-overlay'
+export type EffortSource = Scope | 'epic' | 'persona'
 
 /** One-line explanation of which effort source won — feeds EffectiveRuntimeLine's `title`. */
 export function effortProvenanceNote(effortSource: EffortSource | null): string {
   if (effortSource === 'epic') {
     return 'Effort was chosen for this session only and is passed to the CLI as --effort, overriding the agent persona and settings.json.'
   }
-  if (effortSource === 'persona' || effortSource === 'persona-overlay') {
+  if (effortSource === 'persona') {
     return 'Effort comes from the agent persona and is passed to the CLI as --effort, overriding settings.json.'
   }
   if (effortSource) return 'The persona sets no effort, so the settings.json effortLevel applies.'
   return 'No effort is set by the persona or settings.json, so the model default applies.'
 }
 
-export type ModelSource = 'persona' | 'persona-overlay' | 'inherit' | 'fallback'
+export type ModelSource = 'persona' | 'inherit' | 'fallback'
 export type ResolvedFrom = 'scheduler-run' | 'transcript' | null
 
 /** The main-process half — persona alias + evidence-based concrete model id. */
@@ -55,7 +54,7 @@ export interface MainModelHalf {
   effortEnvReachable: boolean
   /** Persona `effort:` level (null = persona sets none / inherit / dangling). */
   personaEffort: string | null
-  personaEffortSource: 'persona' | 'persona-overlay' | 'inherit' | null
+  personaEffortSource: 'persona' | 'inherit' | null
 }
 
 /** The full resolver output: main-process evidence + renderer-side effort scope. */
@@ -84,7 +83,7 @@ export function composeEffectiveModelInfo(mainHalf: MainModelHalf, node: Effecti
   if (epicEffort) return { ...mainHalf, epicModel, effortLevel: epicEffort, effortSource: 'epic' }
   // Persona effort wins: it is what the launch actually passes as --effort.
   // The settings scope-chain read is the fallback when the persona sets none.
-  if (mainHalf.personaEffort && (mainHalf.personaEffortSource === 'persona' || mainHalf.personaEffortSource === 'persona-overlay')) {
+  if (mainHalf.personaEffort && mainHalf.personaEffortSource === 'persona') {
     return { ...mainHalf, epicModel, effortLevel: mainHalf.personaEffort, effortSource: mainHalf.personaEffortSource }
   }
   const { value: effortLevel, source: effortSource } = readLeafWithSource(node, ['effortLevel'])

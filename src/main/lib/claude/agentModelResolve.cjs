@@ -3,8 +3,8 @@
 /**
  * agentModelResolve.cjs — resolves the `--model` an Epic's session should
  * launch a headless `claude -p` (or Terminal `claude`) process with: its
- * agentType persona's own `model` field, project-overlay-then-global
- * (`epicMint.cjs`'s `resolvePersonaPaths`), when the Epic has one set and
+ * agentType persona's own `model` field (personaResolve.cjs's
+ * `resolvePersona`: the global persona, a same-name project file ignored), when the Epic has one set and
  * it isn't 'inherit', else `fallbackModel`.
  *
  * Extracted from PRD agent-model-default-terminal (which wired this for the
@@ -27,12 +27,11 @@
  * executeRun() without restructuring it into an async flow.
  */
 
-const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
-const { readActiveIndex, resolvePersonaPaths } = require('../epic/epicMint.cjs');
-const { resolveMergedPersona, PERSONA_NAME_RE } = require('../persona-macro/personaMerge.cjs');
+const { readActiveIndex } = require('../epic/epicMint.cjs');
+const { resolvePersona, PERSONA_NAME_RE } = require('../persona-macro/personaResolve.cjs');
 const { readSettingsModel } = require('./modelCatalog.cjs');
 const configMgr = require('../../config.cjs');
 const { SHIPPED_PERSONA_SEEDS } = require('../persona-macro/shippedPersonaSeeds.cjs');
@@ -118,12 +117,10 @@ function epicOverrideValue(epic, field) {
 }
 
 /**
- * Reads an Epic's agentType persona through personaMerge.cjs's
- * `resolveMergedPersona` — the ONE overlay-over-global merge every reader
- * shares (overlay frontmatter keys win, absent keys and an empty overlay body
- * fall back to the global; see that module's header for the `inherit` and
- * malformed-overlay rules). Returns `{ fm, body, path, fromOverlay,
- * provenance, ... }`, or null on a total miss / invalid name — never throws,
+ * Reads an Epic's agentType persona through personaResolve.cjs's
+ * `resolvePersona` — ONE file: the global persona (a same-name project file
+ * is ignored), else a project-only agent. Returns `{ fm, body, path, source,
+ * ... }`, or null on a total miss / invalid name — never throws,
  * and logs the dangling-persona warning at most once per (cwd, agentType).
  *
  * Sync (not `getPersonaBody`'s async form) because `resolveEpicModel` must
@@ -131,10 +128,10 @@ function epicOverrideValue(epic, field) {
  * handle into `inFlight` synchronously, and its caller (`pump()`) reads that
  * entry back immediately after invoking the executor — an `await` inserted
  * ahead of that registration would run it a tick late and silently break
- * `cancel()`. The PERSONA_NAME_RE traversal guard lives in the merge module.
+ * `cancel()`. The PERSONA_NAME_RE traversal guard lives in personaResolve.cjs.
  */
 function readOverlayAwarePersona(agentType, deps = {}) {
-  const persona = resolveMergedPersona(deps.cwd, agentType, deps);
+  const persona = resolvePersona(deps.cwd, agentType, deps);
   if (!persona) {
     if (agentType && PERSONA_NAME_RE.test(agentType)) logDanglingPersonaOnce(deps.cwd, agentType);
     return null;
@@ -142,34 +139,10 @@ function readOverlayAwarePersona(agentType, deps = {}) {
   return persona;
 }
 
-/** The persona's `model` frontmatter field (overlay-then-global), or null. Never throws. */
+/** The persona's `model` frontmatter field (global persona; project file only for a project-only agent), or null. Never throws. */
 function readOverlayAwarePersonaModel(agentType, deps = {}) {
   const persona = readOverlayAwarePersona(agentType, deps);
   return (persona && persona.fm.model) || null;
-}
-
-/**
- * True when `personaPath` (an already-resolved persona file path, e.g. from
- * agentLibrary.cjs's getPersonaBody) is the PROJECT overlay candidate rather
- * than the global one — the same "which of resolvePersonaPaths' two
- * candidates won" question readModelFromCandidatePaths above answers
- * structurally by trying the project path first. Exported so a caller that
- * already has a resolved persona path from a DIFFERENT reader (one that
- * needs async I/O or richer provenance than this module's sync
- * readOverlayAwarePersonaModel returns — e.g. effectiveModelInfo.cjs) can
- * ask this module the overlay question instead of re-deriving its own
- * resolvePersonaPaths-based comparison. Never throws; a resolution failure
- * conservatively answers "not overlay" (assume global).
- */
-function isProjectOverlayPersonaPath(cwd, agentType, personaPath, deps = {}) {
-  if (!personaPath) return false;
-  try {
-    const resolvePaths = deps.resolvePersonaPaths || resolvePersonaPaths;
-    const { projectPath } = resolvePaths(cwd, agentType, deps);
-    return Boolean(projectPath) && path.resolve(projectPath) === path.resolve(personaPath);
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -253,8 +226,8 @@ const DEFAULT_PRD_AGENT_TYPE = 'dev-lead';
  * agentType is still logged once via prdAgentType.cjs's
  * reportDanglingAgentTypeOnce (the read-time log). Never throws.
  *
- * Reuses agentLibrary.cjs's getPersonaBody (project-overlay-then-global
- * read) and this module's frontmatter-stripped-body cap.
+ * Reuses agentLibrary.cjs's getPersonaBody (personaResolve.cjs's
+ * global-only read) and this module's frontmatter-stripped-body cap.
  *
  * @param {{ cwd: string, agentType: string|null, deps?: object }} opts
  * @returns {Promise<{ model: string|null, systemPrompt: string|null, personaPath: string|null, tools: string[]|null, loadout?: 'undecided'|'bare'|'equipped'|'unbound', refusal: null|{ code: 'persona_missing'|'persona_invalid', detail: string } }>}
@@ -280,7 +253,7 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file`);
   }
   try {
-    // getPersonaBody returns the MERGED persona (fm + body); a bare `{ path, text }`
+    // getPersonaBody returns resolvePersona's result (fm + body); a bare `{ path, text }`
     // (older injected reader) is parsed here.
     const { fm, body } = persona.fm ? persona : splitFrontmatter(persona.text);
     const validate = deps.validatePersonaFrontmatter
@@ -314,7 +287,6 @@ module.exports = {
   epicOverrideValue,
   readOverlayAwarePersonaModel,
   readOverlayAwarePersona,
-  isProjectOverlayPersonaPath,
   resolvePrdPersonaForSpawn,
   DEFAULT_PRD_AGENT_TYPE,
   // The frontmatter parser dispatch validates personas with — re-exported so

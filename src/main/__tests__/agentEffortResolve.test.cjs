@@ -1,6 +1,6 @@
 /**
  * agentEffortResolve.test.cjs — the effort twin of agentModelResolve.test.cjs:
- * persona `effort:` wins (overlay beats global), inherit/absent/dangling → no flag.
+ * persona `effort:` wins (global; a same-name project file is ignored), inherit/absent/dangling → no flag.
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/agentEffortResolve.test.cjs
  */
@@ -47,14 +47,14 @@ test('persona effort wins (global) for a matching Epic', async () => {
     .toEqual({ effort: 'high', source: 'persona' });
 });
 
-test('project overlay beats global', async () => {
+test('a same-name project file effort is ignored; the global persona wins', async () => {
   const cwd = await mkTmpDir('sm-effort-cwd-');
   const globalDir = await mkTmpDir('sm-effort-agents-');
   const projectDir = await mkTmpDir('sm-effort-proj-');
   writePersona(globalDir, 'p', ['effort: low']);
   writePersona(projectDir, 'p', ['effort: max']);
   expect(resolveEpicEffort({ cwd, agentType: 'p', deps: { globalDir, projectDir, validatePath: noopValidatePath } }))
-    .toEqual({ effort: 'max', source: 'persona-overlay' });
+    .toEqual({ effort: 'low', source: 'persona' });
 });
 
 test('inherit and absent resolve to null effort', async () => {

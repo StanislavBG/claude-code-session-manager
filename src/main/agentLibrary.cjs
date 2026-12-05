@@ -23,6 +23,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { splitFrontmatter } = require('./lib/prd/prdFrontmatter.cjs');
 const { resolveMergedPersona, PERSONA_NAME_RE } = require('./lib/persona-macro/personaMerge.cjs');
+const { resolvePersona } = require('./lib/persona-macro/personaResolve.cjs');
 const { isNonClaudeAgentCli, isAgentCliModel } = require('./lib/agent-cli/agentCliEvents.cjs');
 const { loadoutState, encodeLoadout } = require('./lib/persona-macro/personaLoadout.cjs');
 const { mcpServersFromTools } = require('./lib/claude/agentSnapshot.cjs');
@@ -565,18 +566,12 @@ async function listPersonas({
 
 /**
  * Reads a persona for `epicIntake.ts`'s `agentBody` input and the PRD spawn
- * path, through the shared overlay-over-global MERGE (lib/persona-macro/personaMerge.cjs —
- * see its header for the rules). Returns `{ path, text, fm, body, fromOverlay,
- * bodySource, provenance, overlayIssue }` where `fm`/`body` are the MERGED
- * view, `provenance[key]` says which frontmatter keys came from the overlay,
- * and `text` is the body-source file's raw text (byte-identical to the
- * pre-merge result for a full-body overlay) or a re-serialized merge for a
- * frontmatter-only overlay. `listPersonas` deliberately does NOT apply this —
- * it lists the global directory for the Agent Library nav page. Returns `null`
- * when neither location has the file; frontmatter stripping and the 6000-char
- * cap are epicIntake.ts's / agentModelResolve.cjs's job, not this reader's.
- * (Sync fs inside an async signature: the merge module is shared with the
- * synchronous model resolver.)
+ * path through personaResolve.cjs's `resolvePersona`: ONE file — the global
+ * `~/.claude/agents/<name>.md` (a same-name project file is ignored), else a
+ * project-only agent. Returns `{ fm, body, text, path, source, loadout,
+ * shadowedProjectPath }` or null. Frontmatter stripping and the 6000-char cap
+ * are epicIntake.ts's / agentModelResolve.cjs's job. (Sync fs inside an async
+ * signature: the resolver is shared with the synchronous model resolver.)
  */
 async function getPersonaBody({
   cwd,
@@ -584,9 +579,8 @@ async function getPersonaBody({
   validatePath = configMgr.validatePath,
   ...deps
 } = {}) {
-  // PERSONA_NAME_RE is enforced inside resolveMergedPersona (the traversal
-  // guard for "../../other-project/CLAUDE"-style names).
-  return resolveMergedPersona(cwd, name, { ...deps, validatePath });
+  // PERSONA_NAME_RE is enforced inside resolvePersona (the traversal guard).
+  return resolvePersona(cwd, name, { ...deps, validatePath });
 }
 
 module.exports = {

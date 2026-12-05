@@ -14,7 +14,7 @@
  * never collapse into one optimistic string.
  *
  * PERSONA effort IS here now (agentEffortResolve.cjs): it needs the same
- * main-process, overlay-aware persona read as the persona model, and a launch
+ * main-process persona read as the persona model, and a launch
  * now actually passes it as `--effort`. The settings.json effortLevel
  * scope-chain read stays in the renderer (`useEffectiveSettings.ts`) as the
  * FALLBACK when the persona sets no level — this module never reads settings.
@@ -79,11 +79,9 @@ function computeEffortEnvReachable(deps) {
 }
 
 /**
- * Resolves a persona's model alias, overlay-aware (agentLibrary.cjs's
- * getPersonaBody: project overlay at `<cwd>/.claude/agents/<name>.md` wins
- * over the global `~/.claude/agents/<name>.md` — the same precedence
- * `resolvePrdPersonaForSpawn` already uses, unlike `listPersonas`/
- * `readPersonaModel`, which only ever see the global directory).
+ * Resolves a persona's model alias (agentLibrary.cjs's getPersonaBody →
+ * personaResolve.cjs: the global `~/.claude/agents/<name>.md`; a same-name
+ * project file is ignored — the same reader `resolvePrdPersonaForSpawn` uses).
  *
  * Never throws: a missing/unreadable persona (dangling agentType) resolves
  * to `{ modelAlias: null, modelSource: 'fallback' }` without logging —
@@ -94,33 +92,18 @@ function computeEffortEnvReachable(deps) {
  */
 async function resolvePersonaModelAlias(cwd, agentType, deps) {
   const getPersonaBody = deps.getPersonaBody || require('../../agentLibrary.cjs').getPersonaBody;
-  // The overlay-vs-global provenance question itself ("which of
-  // resolvePersonaPaths' two candidates won") is answered by
-  // agentModelResolve.cjs's isProjectOverlayPersonaPath, not re-derived here
-  // — that module already owns this precedence decision for the launch
-  // path (readOverlayAwarePersonaModel), and this observer must never let
-  // its own copy of the comparison drift from the one that actually decides
-  // what gets spawned.
-  const { isProjectOverlayPersonaPath } = deps.agentModelResolve || require('./agentModelResolve.cjs');
-
   let persona;
   try {
     persona = await getPersonaBody({ cwd, name: agentType });
   } catch {
     persona = null;
   }
-  if (!persona) return { modelAlias: null, modelSource: 'fallback', provenance: {} };
+  if (!persona) return { modelAlias: null, modelSource: 'fallback' };
 
-  // getPersonaBody returns the MERGED persona with per-field provenance; a bare
-  // `{ path, text }` (older injected reader) falls back to whole-file provenance.
+  // getPersonaBody returns resolvePersona's single file (a same-name project file is ignored).
   const fm = persona.fm || splitFrontmatter(persona.text).fm;
-  const provenance = persona.provenance
-    || Object.fromEntries(Object.keys(fm).map((k) => [k, isProjectOverlayPersonaPath(cwd, agentType, persona.path, deps) ? 'overlay' : 'global']));
-
-  if (fm.model && fm.model !== 'inherit') {
-    return { modelAlias: fm.model, modelSource: provenance.model === 'overlay' ? 'persona-overlay' : 'persona', provenance };
-  }
-  return { modelAlias: null, modelSource: 'inherit', provenance };
+  if (fm.model && fm.model !== 'inherit') return { modelAlias: fm.model, modelSource: 'persona' };
+  return { modelAlias: null, modelSource: 'inherit' };
 }
 
 /** Best-effort read of `<cwd>/session-manager-operations/scheduler/state/queue.json`'s hot jobs[]. */
@@ -344,7 +327,6 @@ async function resolveEffectiveModelInfo({ cwd, agentType, deps = {} } = {}) {
     agentType: agentType || null,
     modelAlias: null,
     modelSource: 'fallback',
-    personaProvenance: {},
     resolvedModelId: null,
     resolvedFrom: null,
     effortEnvReachable,
@@ -358,9 +340,9 @@ async function resolveEffectiveModelInfo({ cwd, agentType, deps = {} } = {}) {
     const normalizedCwd = projectRootOf(path.resolve(cwd));
     if (!normalizedCwd) return miss;
 
-    let { modelAlias, modelSource, provenance: personaProvenance } = agentType
+    let { modelAlias, modelSource } = agentType
       ? await resolvePersonaModelAlias(normalizedCwd, agentType, deps)
-      : { modelAlias: null, modelSource: 'fallback', provenance: {} };
+      : { modelAlias: null, modelSource: 'fallback' };
     if (!modelAlias) {
       // No persona model (agentless, inherit or dangling): the launch uses the Claude settings model.
       const settingsModel = (deps.readSettingsModel || require('./modelCatalog.cjs').readSettingsModel)(normalizedCwd, deps);
@@ -368,7 +350,7 @@ async function resolveEffectiveModelInfo({ cwd, agentType, deps = {} } = {}) {
     }
     const { effort: personaEffort, source: personaEffortSource } = !agentType ? { effort: null, source: null } : (deps.agentEffortResolve || require('./agentEffortResolve.cjs'))
       .resolveEpicEffort({ cwd: normalizedCwd, agentType, deps });
-    const result = { agentType: agentType || null, modelAlias, modelSource, personaProvenance, resolvedModelId: null, resolvedFrom: null, effortEnvReachable, personaEffort, personaEffortSource };
+    const result = { agentType: agentType || null, modelAlias, modelSource, resolvedModelId: null, resolvedFrom: null, effortEnvReachable, personaEffort, personaEffortSource };
 
     if (isConcreteModelId(modelAlias)) {
       // Already a concrete pinned id — echo it back, fabricate no evidence.

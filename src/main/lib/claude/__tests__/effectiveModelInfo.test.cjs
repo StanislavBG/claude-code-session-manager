@@ -108,7 +108,7 @@ test('a persona model of "inherit" reports modelAlias null and modelSource "inhe
 });
 
 test('a persona with no model field at all is treated the same as inherit', async () => {
-  writeGlobalPersona('bare', []);
+  writeGlobalPersona('bare', ['description: no model key']);
   const info = await resolveEffectiveModelInfo({ cwd, agentType: 'bare' });
   expect(info.modelAlias).toBeNull();
   expect(info.modelSource).toBe('inherit');
@@ -128,12 +128,13 @@ test('a persona pinned to an already-concrete model id echoes it back with resol
   expect(info.resolvedFrom).toBeNull();
 });
 
-test('a project-overlay persona wins over the global definition and reports modelSource "persona-overlay"', async () => {
+test('a same-name project persona file is ignored: the global model wins with modelSource "persona"', async () => {
   writeGlobalPersona('shared-name', ['model: sonnet']);
   writeOverlayPersona('shared-name', ['model: opus']);
   const info = await resolveEffectiveModelInfo({ cwd, agentType: 'shared-name' });
-  expect(info.modelAlias).toBe('opus');
-  expect(info.modelSource).toBe('persona-overlay');
+  expect(info.modelAlias).toBe('sonnet');
+  expect(info.modelSource).toBe('persona');
+  expect(info).not.toHaveProperty('personaProvenance');
 });
 
 test('a dangling agentType (no persona file anywhere) resolves modelSource "fallback" without throwing', async () => {

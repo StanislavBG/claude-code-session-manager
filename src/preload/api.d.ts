@@ -3192,12 +3192,11 @@ export interface SessionManagerAPI {
     /** Drops the overlay of the OPEN project at `projectCwd` (an `overrideDetails[].cwd`). */
     removeOverride: (payload: { name: string; projectCwd: string }) => Promise<{ ok: boolean }>;
     /** Raw persona `.md` text for the New Epic AIM composer (epicIntake.ts's `agentBody`),
-     *  resolved with project-overlay-then-global precedence for `cwd` — unlike
+     *  resolved via personaResolve (global persona; a same-name project file is ignored) for `cwd` — unlike
      *  `listPersonas` above, which only reads the global directory. Null when neither
      *  location has the file. */
-    getPersonaBody: (payload: { cwd: string; name: string }) => Promise<{ path: string; text: string; provenance?: Record<string, 'overlay' | 'global'>; bodySource?: 'overlay' | 'global' } | null>;
-    /** "What will this Epic actually run as?" — persona alias, overlay-aware
-     *  provenance, and evidence-based concrete model id (scheduler run log or
+    getPersonaBody: (payload: { cwd: string; name: string }) => Promise<{ path: string; text: string; source?: 'global' | 'project'; shadowedProjectPath?: string | null } | null>;
+    /** "What will this Epic actually run as?" — persona alias, its source, and evidence-based concrete model id (scheduler run log or
      *  session transcript). Never throws on the main side; a dangling
      *  agentType or missing evidence degrades individual fields to null. Pair
      *  with the renderer's `useEffectiveSettings.ts` scope-chain reader for
@@ -3206,22 +3205,20 @@ export interface SessionManagerAPI {
     resolveModelInfo: (payload: { cwd: string; agentType?: string }) => Promise<{
       agentType: string;
       modelAlias: string | null;
-      modelSource: 'persona' | 'persona-overlay' | 'inherit' | 'fallback';
-      /** Per-frontmatter-key origin of the merged persona (overlay vs global). */
-      personaProvenance?: Record<string, 'overlay' | 'global'>;
+      modelSource: 'persona' | 'inherit' | 'fallback';
       resolvedModelId: string | null;
       resolvedFrom: 'scheduler-run' | 'transcript' | null;
       /** Env-var path only: would cleanChildEnv strip CLAUDE_EFFORT. Persona effort travels on argv regardless. */
       effortEnvReachable: boolean;
       /** Persona `effort:` level (null = pass no --effort) and where it came from. */
       personaEffort: string | null;
-      personaEffortSource: 'persona' | 'persona-overlay' | 'inherit' | null;
+      personaEffortSource: 'persona' | 'inherit' | null;
     }>;
     /** The launch-time authority for an Epic-backed session's `--model`: the SAME
      *  resolver (`agentModelResolve.cjs`'s `resolveEpicModel`) chatRunner.cjs's Chat
      *  path calls in-process, reached here so Terminal (`EpicTerminalPane.tsx`, no
-     *  fs access) agrees with Chat by calling the identical function. Overlay-aware
-     *  (project `.claude/agents/<name>.md` wins over global), never throws — a
+     *  fs access) agrees with Chat by calling the identical function. Global persona wins
+     *  (a same-name project `.claude/agents/<name>.md` is ignored), never throws — a
      *  dangling agentType or absent/`inherit` model falls back to `'sonnet'`. */
     resolveEpicModel: (payload: { cwd: string; claudeSessionId: string }) => Promise<string>;
     /** Effort twin of `resolveEpicModel` (`agentEffortResolve.cjs`): the persona `effort:` level
@@ -3229,7 +3226,7 @@ export interface SessionManagerAPI {
      *  dangling persona). Chat resolves the same value in-process. Never throws. */
     resolveEpicEffort: (payload: { cwd: string; claudeSessionId: string }) => Promise<{
       effort: string | null;
-      source: 'persona' | 'persona-overlay' | 'inherit' | null;
+      source: 'persona' | 'inherit' | null;
     }>;
     /** Gear armory read model (`agentArmory.cjs`): every equippable tool/skill/MCP/pack with badges. Never throws; source failures land in `errors`. */
     armory: (payload: { cwd?: string }) => Promise<Armory>;

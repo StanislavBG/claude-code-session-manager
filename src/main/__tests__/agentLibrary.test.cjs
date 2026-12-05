@@ -457,3 +457,18 @@ test('listPersonas adds upgrade for an edited bundled-name persona behind the bu
   expect(by.validator.upgrade).toBeNull();
   expect(by['custom-thing'].upgrade).toBeNull();
 });
+
+test('getPersonaBody returns resolvePersona\'s result: a same-name project file is ignored, the global persona wins', async () => {
+  const { getPersonaBody } = require('../agentLibrary.cjs');
+  const globalDir = await mkTmp('sm-gpb-global-');
+  const cwd = await mkTmp('sm-gpb-cwd-');
+  await fsp.writeFile(path.join(globalDir, 'builder.md'), '---\nname: builder\nmodel: opus\n---\nGlobal body.\n');
+  await fsp.mkdir(path.join(cwd, '.claude', 'agents'), { recursive: true });
+  await fsp.writeFile(path.join(cwd, '.claude', 'agents', 'builder.md'), '---\nname: builder\nmodel: haiku\n---\nProject body.\n');
+  const p = await getPersonaBody({ cwd, name: 'builder', globalDir, validatePath: identityValidatePath, appendError: () => {} });
+  expect(p.source).toBe('global');
+  expect(p.fm.model).toBe('opus');
+  expect(p.body.trim()).toBe('Global body.');
+  expect(p).not.toHaveProperty('provenance');
+  expect(p).not.toHaveProperty('bodySource');
+});

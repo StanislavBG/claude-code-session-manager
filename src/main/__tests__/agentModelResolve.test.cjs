@@ -221,13 +221,10 @@ test('resolvePrdPersonaForSpawn returns tools: null (not []) when the persona ha
   expect(result.tools).toBeNull();
 });
 
-// Overlay-aware resolution (unify-epic-model-resolution): resolveEpicModel
-// must use the SAME project-overlay-then-global precedence
-// resolvePrdPersonaForSpawn already uses — so a project's
-// `.claude/agents/<name>.md` wins for a launched Chat/Terminal session
-// exactly like it already does for a scheduled PRD.
+// Global-only resolution (personaResolve.cjs): a project can never change a
+// global agent — a same-name `.claude/agents/<name>.md` is ignored.
 
-test('resolveEpicModel prefers a project-overlay persona over the global one with the same name', async () => {
+test('resolveEpicModel ignores a same-name project file: the global persona model wins', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');
   const globalDir = await mkTmpDir('sm-agentmodel-agents-');
   writeIndex(cwd, { 'epic-1': { id: 'epic-1', claudeSessionId: 'sess-overlay', agentType: 'shared-persona' } });
@@ -241,7 +238,11 @@ test('resolveEpicModel prefers a project-overlay persona over the global one wit
     deps: { globalDir, validatePath: noopValidatePath },
   });
 
-  expect(model).toBe('haiku');
+  expect(model).toBe('opus');
+});
+
+test('agentModelResolve no longer exports isProjectOverlayPersonaPath', () => {
+  expect(require('../lib/claude/agentModelResolve.cjs').isProjectOverlayPersonaPath).toBeUndefined();
 });
 
 test('resolveEpicModel falls through to the global persona when no project overlay exists', async () => {

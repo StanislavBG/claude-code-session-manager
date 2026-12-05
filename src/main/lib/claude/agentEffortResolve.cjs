@@ -15,12 +15,10 @@
  *      record; source 'epic') beats everything below. Only reachable on the
  *      Chat/Terminal path (claudeSessionId) — a scheduled PRD has no Epic record
  *      of its own to carry it. `inherit`/`auto` there means "no override".
- *   1. persona `effort:` — project overlay (`<cwd>/.claude/agents/<name>.md`)
- *      beats the global `~/.claude/agents/<name>.md` (same path resolver and
- *      same reader as the model path: agentModelResolve.cjs's
- *      readOverlayAwarePersona, i.e. personaMerge.cjs's field-level merge — a
- *      frontmatter-only overlay can pin just `effort`; source is
- *      'persona-overlay' only when the overlay itself supplied the value).
+ *   1. persona `effort:` — the global `~/.claude/agents/<name>.md` (same
+ *      reader as the model path: agentModelResolve.cjs's readOverlayAwarePersona,
+ *      i.e. personaResolve.cjs's resolvePersona). A same-name project file is
+ *      ignored; only a project-only agent reads its project file.
  *   2. `inherit`, absent, dangling agentType, unreadable persona → `effort:
  *      null`, meaning "pass NO --effort flag at all" so the CLI applies its
  *      own settings.json / default resolution.
@@ -52,7 +50,7 @@ const NO_EFFORT = Object.freeze({ effort: null, source: null });
  *   PRD_EFFORT_LEVELS value; any other value is ignored.
  *   `agentType` wins when given (scheduler PRD path); otherwise it is joined
  *   from the Epic's `claudeSessionId` (Chat/Terminal path).
- * @returns {{ effort: string|null, source: 'prd'|'epic'|'persona'|'persona-overlay'|'inherit'|null }}
+ * @returns {{ effort: string|null, source: 'prd'|'epic'|'persona'|'inherit'|null }}
  *   source null = no agentType/persona resolved; 'inherit' = persona present
  *   but sets no level.
  */
@@ -68,7 +66,7 @@ function resolveEpicEffort({ cwd, claudeSessionId, agentType, prdEffort, deps = 
     if (!persona) return { ...NO_EFFORT };
     const raw = typeof persona.fm.effort === 'string' ? persona.fm.effort.trim() : '';
     if (!raw || NON_FLAG_EFFORT.has(raw.toLowerCase())) return { effort: null, source: 'inherit' };
-    return { effort: raw, source: persona.provenance.effort === 'overlay' ? 'persona-overlay' : 'persona' };
+    return { effort: raw, source: 'persona' };
   } catch {
     return { ...NO_EFFORT };
   }

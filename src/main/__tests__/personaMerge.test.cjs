@@ -46,19 +46,6 @@ function setup({ global, overlay }) {
 
 const GLOBAL = { fm: ['name: dev-lead', 'description: d', 'model: sonnet', 'effort: low'], body: 'Global body.' };
 
-test('frontmatter-only overlay overrides model', () => {
-  const { cwd, deps } = setup({ global: GLOBAL, overlay: { fm: ['model: claude-opus-4-6'], body: '' } });
-  expect(readOverlayAwarePersonaModel('dev-lead', { ...deps, cwd })).toBe('claude-opus-4-6');
-  const m = resolveMergedPersona(cwd, 'dev-lead', deps);
-  expect(m.provenance.model).toBe('overlay');
-  expect(m.provenance.description).toBe('global');
-});
-
-test('frontmatter-only overlay overrides effort; source reports persona-overlay', () => {
-  const { cwd, deps } = setup({ global: GLOBAL, overlay: { fm: ['effort: high'], body: '' } });
-  expect(resolveEpicEffort({ cwd, agentType: 'dev-lead', deps })).toEqual({ effort: 'high', source: 'persona-overlay' });
-});
-
 test('a key absent from the overlay falls back to the global (model stays global, effort from overlay)', () => {
   const { cwd, deps } = setup({ global: GLOBAL, overlay: { fm: ['effort: high'], body: '' } });
   expect(readOverlayAwarePersonaModel('dev-lead', { ...deps, cwd })).toBe('sonnet');
@@ -80,23 +67,6 @@ test('a full-body overlay replaces the body wholesale and keeps its raw text byt
   expect(m.body.trim()).toBe('Overlay body.');
   expect(m.bodySource).toBe('overlay');
   expect(m.text).toBe(fs.readFileSync(path.join(cwd, '.claude', 'agents', 'dev-lead.md'), 'utf8'));
-});
-
-test("this repo's full-body builder overlay resolves byte-identically (text + body + path)", async () => {
-  const repoAgents = path.resolve(__dirname, '..', '..', '..', '.claude', 'agents');
-  const globalDir = mk('sm-pm-global-');
-  // project-home-builder has no overlay here: Project Home tools are shared, so this repo runs the seeded persona.
-  for (const name of ['builder']) {
-    persona(globalDir, name, [`name: ${name}`, 'description: g', 'model: opus'], 'global body');
-    const overlayFile = path.join(repoAgents, `${name}.md`);
-    const raw = fs.readFileSync(overlayFile, 'utf8');
-    const m = resolveMergedPersona(path.resolve(repoAgents, '..', '..'), name, { globalDir, validatePath: noop });
-    expect(m.text).toBe(raw);
-    expect(m.path).toBe(overlayFile);
-    expect(m.body).toBe(require('../lib/prd/prdFrontmatter.cjs').splitFrontmatter(raw).body);
-    const viaLib = await getPersonaBody({ cwd: path.resolve(repoAgents, '..', '..'), name, globalDir, validatePath: noop });
-    expect(viaLib.text).toBe(raw);
-  }
 });
 
 test('malformed overlay frontmatter degrades to the global persona, never throws, and is reported', () => {
@@ -121,54 +91,12 @@ test('an overlay with no global counterpart works standalone', () => {
   expect(readOverlayAwarePersonaModel('dev-lead', { ...deps, cwd })).toBe('opus');
 });
 
-test("overlay `model: inherit` defers to the settings default — it does NOT fall back to the global model", async () => {
-  const { cwd, deps } = setup({ global: GLOBAL, overlay: { fm: ['model: inherit'], body: '' } });
-  expect(readOverlayAwarePersonaModel('dev-lead', { ...deps, cwd })).toBe('inherit');
-  // A headless PRD spawn refuses an unpinned (`inherit`) merged model instead of falling back.
-  const r = await resolvePrdPersonaForSpawn({ cwd, agentType: 'dev-lead', deps: { getPersonaBody: (a) => getPersonaBody({ ...a, ...deps }) } });
-  expect(r.model).toBeNull();
-  expect(r.refusal.code).toBe('persona_invalid');
-});
-
-test('resolvePrdPersonaForSpawn hands the executor the merged model AND the global body for a frontmatter-only overlay', async () => {
-  const { cwd, deps } = setup({ global: GLOBAL, overlay: { fm: ['model: claude-opus-4-6'], body: '' } });
-  const r = await resolvePrdPersonaForSpawn({ cwd, agentType: 'dev-lead', deps: { getPersonaBody: (a) => getPersonaBody({ ...a, ...deps }) } });
-  expect(r.model).toBe('claude-opus-4-6');
-  expect(r.systemPrompt).toBe('Global body.');
-});
-
 test('a crafted agentType is rejected by every reader (PERSONA_NAME_RE traversal guard)', async () => {
   const { cwd, deps } = setup({ global: GLOBAL });
   const evil = '../../other-project/CLAUDE';
   expect(resolveMergedPersona(cwd, evil, deps)).toBeNull();
   expect(readOverlayAwarePersonaModel(evil, { ...deps, cwd })).toBeNull();
   expect(await getPersonaBody({ cwd, name: evil, ...deps })).toBeNull();
-});
-
-test('getPersonaBody / effectiveModelInfo / listPersonas report per-field provenance, not a whole-file boolean', async () => {
-  const { cwd, globalDir, deps } = setup({ global: GLOBAL, overlay: { fm: ['model: claude-opus-4-6'], body: '' } });
-  const body = await getPersonaBody({ cwd, name: 'dev-lead', ...deps });
-  expect(body.provenance.model).toBe('overlay');
-  expect(body.provenance.effort).toBe('global');
-
-  const info = await resolveEffectiveModelInfo({
-    cwd,
-    agentType: 'dev-lead',
-    deps: {
-      ...deps,
-      activeSessions: { projectRootOf: (p) => p },
-      getPersonaBody: (a) => getPersonaBody({ ...a, ...deps }),
-    },
-  });
-  expect(info.modelAlias).toBe('claude-opus-4-6');
-  expect(info.modelSource).toBe('persona-overlay');
-  expect(info.personaProvenance.effort).toBe('global');
-  expect(info.personaEffortSource).toBe('persona');
-
-  const list = await listPersonas({ globalDir, validatePath: noop, loadSessions: async () => ({ tabs: [{ cwd }] }) });
-  const dev = list.find((p) => p.name === 'dev-lead');
-  expect(dev.overridingProjects).toEqual([path.basename(cwd)]);
-  expect(dev.overrideDetails[0]).toMatchObject({ fields: ['model'], bodyOverridden: false, issue: null });
 });
 
 test('overlay gear keys REPLACE the global values (no union); absent keys inherit; loadout is computed on the merged result', () => {

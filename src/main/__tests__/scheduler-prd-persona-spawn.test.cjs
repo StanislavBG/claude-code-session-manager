@@ -228,11 +228,11 @@ test('executeJob: a PRD-level job.effort outranks the persona effort in the chil
   expect(argv[argv.indexOf('--effort') + 1]).toBe('medium');
 });
 
-// ---------- project overlay MERGE: frontmatter-only overlay patches the runtime fields ----------
+// ---------- a same-name project file never changes a global agent ----------
 
-test('executeJob: a frontmatter-only project overlay changes --model/--effort while the global persona body still reaches --append-system-prompt', async () => {
+test('executeJob: a frontmatter-only project file is ignored — --model/--effort and the body come from the global persona', async () => {
   const globalAgentsDir = path.join(tmpHome, '.claude', 'agents');
-  writePersona(globalAgentsDir, 'dev-lead', ['model: sonnet'], 'You are dev-lead. Global body.');
+  writePersona(globalAgentsDir, 'dev-lead', ['model: sonnet', 'effort: low'], 'You are dev-lead. Global body.');
 
   const { result, argv } = await runJobWithAgentType({
     agentType: 'dev-lead',
@@ -240,8 +240,8 @@ test('executeJob: a frontmatter-only project overlay changes --model/--effort wh
   });
 
   expect(result.exitCode).toBe(0);
-  expect(argv[argv.indexOf('--model') + 1]).toBe('claude-opus-4-6');
-  expect(argv[argv.indexOf('--effort') + 1]).toBe('high');
+  expect(argv[argv.indexOf('--model') + 1]).toBe('sonnet');
+  expect(argv[argv.indexOf('--effort') + 1]).toBe('low');
   expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are dev-lead. Global body.');
 });
 

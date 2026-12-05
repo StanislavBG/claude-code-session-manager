@@ -1,6 +1,6 @@
 /**
  * effectiveModelInfo.test.cjs — the main-process half of "what will this
- * Epic actually run as": overlay-aware persona alias resolution plus
+ * Epic actually run as": global persona alias resolution (same-name project file ignored) plus
  * evidence-based concrete model id (scheduler run log, then session
  * transcript), never fabricated when there's no evidence.
  *

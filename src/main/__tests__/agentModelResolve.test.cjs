@@ -245,7 +245,7 @@ test('agentModelResolve no longer exports isProjectOverlayPersonaPath', () => {
   expect(require('../lib/claude/agentModelResolve.cjs').isProjectOverlayPersonaPath).toBeUndefined();
 });
 
-test('resolveEpicModel falls through to the global persona when no project overlay exists', async () => {
+test('resolveEpicModel falls through to the global persona when no same-name project file exists', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');
   const globalDir = await mkTmpDir('sm-agentmodel-agents-');
   writeIndex(cwd, { 'epic-1': { id: 'epic-1', claudeSessionId: 'sess-global-only', agentType: 'global-only-persona' } });
@@ -286,7 +286,7 @@ test('resolveEpicModel falls back to FALLBACK_MODEL (never throws) for a danglin
 // exact function with the same { cwd, claudeSessionId } shape — so "the same
 // Epic resolves identically in both views" is structural (one function, one
 // call signature), not a coincidence of two implementations agreeing. This
-// asserts the function is a pure, deterministic read of that Epic's overlay-
+// asserts the function is a pure, deterministic read of that Epic's global-
 // resolved persona model, which is what makes that guarantee hold.
 test('resolveEpicModel resolves identically for the same Epic across repeated calls (the guarantee Chat and Terminal both rely on)', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');

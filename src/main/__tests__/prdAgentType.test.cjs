@@ -36,7 +36,7 @@ test('assertAgentTypeWritable is a no-op when agentType is omitted', async () =>
   await expect(assertAgentTypeWritable('/some/cwd', '')).resolves.toBeUndefined();
 });
 
-test('assertAgentTypeWritable resolves without throwing when a project-overlay persona file exists', async () => {
+test('assertAgentTypeWritable resolves without throwing when a project-only agent file exists', async () => {
   const cwd = await mkTmpDir('sm-prd-agenttype-');
   try {
     const agentsDir = path.join(cwd, '.claude', 'agents');

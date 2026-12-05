@@ -23,9 +23,9 @@ let persona;
 beforeEach(() => {
   __resetForTests();
   cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-snappin-')));
-  // Unique name so no global ~/.claude/agents persona can merge into the project overlay.
+  // Unique name so no global ~/.claude/agents persona can collide with this project-only agent.
   // Persona reads go through config.cjs's validatePath (allowed roots = home + opened TABs);
-  // opening this temp project as a TAB is what makes its overlay readable, as in the app.
+  // opening this temp project as a TAB is what makes its project-only agent readable, as in the app.
   require('../../../config.cjs').addAllowedRoot(cwd);
   persona = `pin-test-${crypto.randomUUID().slice(0, 8)}`;
 });

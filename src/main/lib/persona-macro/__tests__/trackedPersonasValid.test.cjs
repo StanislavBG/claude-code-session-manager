@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 
-// Every tracked persona (project overlays in .claude/agents/ and shipped
+// Every tracked persona (project-only agents in .claude/agents/ and shipped
 // seeds in src/seed/agents/) must pass the persona frontmatter schema —
 // dispatch and mint refuse an invalid one, so a tracked file that fails it
 // breaks the next install.

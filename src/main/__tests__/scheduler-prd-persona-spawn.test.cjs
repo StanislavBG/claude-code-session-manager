@@ -110,7 +110,7 @@ function writePersona(dir, name, frontmatterLines, bodyText) {
 }
 
 async function runJobWithAgentType({ agentType, overlay, effort }) {
-  // Under tmpHome so config.validatePath's home-dir boundary admits the project overlay.
+  // Under tmpHome so config.validatePath's home-dir boundary admits the same-name project file (ignored).
   const mainCwd = fs.mkdtempSync(path.join(tmpHome, 'sm-prd-persona-main-'));
   if (overlay) writePersona(path.join(mainCwd, '.claude', 'agents'), overlay.name, overlay.frontmatter, overlay.body || '');
   fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });

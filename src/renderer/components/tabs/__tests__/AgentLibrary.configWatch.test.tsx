@@ -146,7 +146,7 @@ describe('AgentLibrary watches ~/.claude/agents via config:changed', () => {
     expect(api.agents.listPersonas).toHaveBeenCalledTimes(1)
   })
 
-  it('watches every open project overlay directory with no active tab set, and re-lists on a change in one', async () => {
+  it('watches every open project agents directory with no active tab set, and re-lists on a change in one', async () => {
     const tab = (id: string, cwd: string): SessionTab => ({
       id, sessionId: id, label: id, cwd,
       pid: null, status: 'dormant', exitCode: null, startupCommand: null, presetId: null, generation: 0,

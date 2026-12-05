@@ -49,9 +49,9 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
     broadcastAgentsChanged();
     return result;
   }));
-  // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): unlike
-  // list-personas above (global dir only), this honors the project-overlay-
-  // then-global precedence so an Epic's opening prompt carries the persona
+  // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): like
+  // list-personas above (global dir only), this reads the global persona
+  // (a same-name project file is ignored) so an Epic's opening prompt carries the persona
   // body that actually applies to its cwd. Read-only.
   ipcMain.handle('agents:get-persona-body', validated(schemas.agentsGetPersonaBody, (payload) =>
     agentLibrary.getPersonaBody(payload)));

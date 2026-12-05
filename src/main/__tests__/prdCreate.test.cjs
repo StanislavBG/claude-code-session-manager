@@ -596,7 +596,7 @@ test('createPrd rejects an unknown agentType at write time, naming available per
   expect(entries.filter((f) => f.endsWith('.md')).length).toBe(0);
 });
 
-test('createPrd accepts a caller-supplied agentType that resolves to a project-overlay persona file', async () => {
+test('createPrd accepts a caller-supplied agentType that resolves to a project-only agent file', async () => {
   const prdsDir = await mkTmpPrdsDir();
   const cwd = path.dirname(path.dirname(prdsDir)); // mkTmpPrdsDir's root (prdsDir = root/.claude/prds)
   const agentsDir = path.join(cwd, '.claude', 'agents');

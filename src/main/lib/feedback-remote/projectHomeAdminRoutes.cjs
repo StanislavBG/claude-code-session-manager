@@ -128,7 +128,6 @@ const MIN_DEMO_DURATION_S = 5;
 const MAX_DEMO_DURATION_S = 300;
 /** Export-bearing kinds (tiktok, marketing) cap at 60 s: TikTok's post limit and the Marketing composer's 30/60 s lengths. */
 const MAX_EXPORT_KIND_DURATION_S = 60;
-const MAX_TIKTOK_DURATION_S = MAX_EXPORT_KIND_DURATION_S;
 
 const DEMO_VIDEO_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \'none\'">';
 
@@ -311,8 +310,8 @@ function decodeExport(b64, label, maxBytes) {
  */
 function validateExportKind(input, aspect) {
   const { kind, lengthS } = input;
-  if (kind === 'tiktok' && lengthS > MAX_TIKTOK_DURATION_S) {
-    return { error: `kind 'tiktok' is limited to ${MAX_TIKTOK_DURATION_S} s (the TikTok limit); lengthS is ${lengthS}` };
+  if (kind === 'tiktok' && lengthS > MAX_EXPORT_KIND_DURATION_S) {
+    return { error: `kind 'tiktok' is limited to ${MAX_EXPORT_KIND_DURATION_S} s (the TikTok limit); lengthS is ${lengthS}` };
   }
   if (kind === 'marketing' && lengthS > MAX_EXPORT_KIND_DURATION_S) {
     return { error: `kind 'marketing' is limited to ${MAX_EXPORT_KIND_DURATION_S} s (the Marketing limit); lengthS is ${lengthS}` };
@@ -827,7 +826,6 @@ module.exports = {
   MAX_HTML_BYTES,
   MAX_DEMO_VIDEO_BYTES,
   MAX_DEMO_DURATION_S,
-  MAX_TIKTOK_DURATION_S,
   MAX_EXPORT_KIND_DURATION_S,
   REVIEW_WRITE_BODY_MAX,
   VIDEO_OUTCOMES,

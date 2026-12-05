@@ -95,12 +95,10 @@ const RESULT_TAIL_BYTES = 65536;
 const RESULT_SUBTYPE_MAX_BYTES = 4 * 1024 * 1024;
 
 /**
- * Parse the LAST `{"type":"result",...}` stream-json event out of a log tail.
- * Returns a flat, typed summary or null when no result event is present
- * (the process died before the harness could emit one — that is
- * reaperHelpers' `no_result`, not a launch failure).
+ * Raw parsed object of the LAST line in `text` whose parsed `type` is
+ * 'result' (any key order), or null.
  */
-function parseResultEvent(text) {
+function lastResultObject(text) {
   if (!text) return null;
   let last = null;
   for (const line of String(text).split('\n')) {
@@ -111,7 +109,12 @@ function parseResultEvent(text) {
       if (obj && obj.type === 'result') last = obj;
     } catch { /* partial line at the tail boundary */ }
   }
-  if (!last) return null;
+  return last;
+}
+
+/** Flat, typed summary of a result event object; null in -> null out. */
+function summarizeResultObject(last) {
+  if (!last || typeof last !== 'object') return null;
   const usage = last.usage && typeof last.usage === 'object' ? last.usage : {};
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
@@ -128,28 +131,34 @@ function parseResultEvent(text) {
   };
 }
 
-function readResultEvent(logPath) {
-  try {
-    return parseResultEvent(readTail(logPath, RESULT_TAIL_BYTES));
-  } catch {
-    return null;
-  }
+/**
+ * Parse the LAST `{"type":"result",...}` stream-json event out of a log tail.
+ * Returns a flat, typed summary or null when no result event is present
+ * (the process died before the harness could emit one — that is
+ * reaperHelpers' `no_result`, not a launch failure).
+ */
+function parseResultEvent(text) {
+  return summarizeResultObject(lastResultObject(text));
 }
 
 /**
- * Subtype of the LAST stream-json event whose parsed `type` is 'result',
- * whatever the CLI's key order. Reads the RESULT_TAIL_BYTES tail first. When
- * no result event parses there, it re-reads a doubled tail (capped at
- * RESULT_SUBTYPE_MAX_BYTES and at the file size) ONLY while the tail looks like
- * one oversized line torn at its start: no line after the tail's first line
- * parses as a JSON object, or that torn first line fills at least half the
- * bytes read. Otherwise (a live run of short lines with no result yet) it
- * returns null after the single read, so the watchdog poll stays cheap.
+ * The shared reader: every run-log reader of the result event goes through
+ * here. Returns the raw parsed LAST stream-json event whose parsed `type` is
+ * 'result'. Reads the RESULT_TAIL_BYTES tail first; when no result event
+ * parses there it re-reads a doubled tail (capped at RESULT_SUBTYPE_MAX_BYTES
+ * and the file size) ONLY while tailLooksTorn(tail) is true. Why: a
+ * plan-reviewer/validator result line carries structured_output twice and
+ * exceeds 64 KB — on 2026-12-05 Burrow plan 2741's 74,545-byte result line
+ * failed to parse through a fixed 64 KB tail and the review was released as
+ * review-failed with reviews:0.
+ * Returns null when the file is missing, holds no result event, holds only a
+ * torn line, the line exceeds RESULT_SUBTYPE_MAX_BYTES, or the growth rule
+ * stops first. Known limit: an oversized result line followed by more than
+ * half a tail of whole JSON lines is not found (growth stops).
  * @param {string} logPath
- * @returns {{ subtype: string|null } | null} null when the file is missing,
- *   has no result event, holds only a torn line, or the line exceeds the cap.
+ * @returns {Record<string, any> | null}
  */
-function readResultSubtype(logPath) {
+function readLastResultObject(logPath) {
   let size;
   try {
     size = fs.statSync(logPath).size;
@@ -162,12 +171,32 @@ function readResultSubtype(logPath) {
     try {
       tail = readTail(logPath, bytes);
     } catch { /* unreadable — treat as no result */ }
-    const ev = parseResultEvent(tail);
-    if (ev) return { subtype: ev.subtype || null };
+    const obj = lastResultObject(tail);
+    if (obj) return obj;
     if (bytes >= size || bytes >= RESULT_SUBTYPE_MAX_BYTES) return null;
     if (!tailLooksTorn(tail)) return null;
     bytes = Math.min(bytes * 2, RESULT_SUBTYPE_MAX_BYTES);
   }
+}
+
+/** Flat summary (parseResultEvent shape) of the log's last result event. */
+function readResultEvent(logPath) {
+  try {
+    return summarizeResultObject(readLastResultObject(logPath));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subtype of the LAST result event, read through readLastResultObject.
+ * @param {string} logPath
+ * @returns {{ subtype: string|null } | null}
+ */
+function readResultSubtype(logPath) {
+  const obj = readLastResultObject(logPath);
+  if (!obj) return null;
+  return { subtype: typeof obj.subtype === 'string' && obj.subtype ? obj.subtype : null };
 }
 
 /**
@@ -435,6 +464,7 @@ module.exports = {
   parseResultEvent,
   readResultEvent,
   readResultSubtype,
+  readLastResultObject,
   extractApiMessage,
   classifyLaunchFailure,
   resultShowsRealTurn,

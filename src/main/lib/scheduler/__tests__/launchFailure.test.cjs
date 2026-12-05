@@ -318,3 +318,40 @@ test('readResultSubtype: 200 KB result line followed by [scheduler] trailer line
   const p = subtypeLog([JSON.stringify({ type: 'system', subtype: 'init' }), line, '[scheduler] exit code=0', '[scheduler] exit code=0']);
   expect(lf.readResultSubtype(p)).toEqual({ subtype: 'error_max_turns' });
 });
+
+// readLastResultObject — the shared growing-tail reader (2026-12-05: a
+// 74,545-byte plan-review result line failed JSON.parse through a 64 KB tail).
+function rloLog(content) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-rlo-'));
+  const p = path.join(dir, 'run.log');
+  fs.writeFileSync(p, content);
+  return p;
+}
+
+test('readLastResultObject: >64 KB result line followed by [scheduler] trailers', () => {
+  const so = { verdicts: [{ id: 'x', note: 'y'.repeat(40 * 1024) }] };
+  const line = JSON.stringify({ duration_api_ms: 1, type: 'result', subtype: 'success', is_error: false, num_turns: 42, result: JSON.stringify(so), structured_output: so });
+  expect(line.length).toBeGreaterThan(65536);
+  const p = rloLog(`{"type":"system"}\n${line}\n[scheduler] exit 0\n[scheduler] done\n`);
+  const obj = lf.readLastResultObject(p);
+  expect(obj).not.toBeNull();
+  expect(obj.structured_output).toEqual(so);
+  expect(lf.readResultEvent(p).numTurns).toBe(42);
+  expect(lf.readResultSubtype(p)).toEqual({ subtype: 'success' });
+});
+
+test('readLastResultObject: missing file → null', () => {
+  expect(lf.readLastResultObject(path.join(os.tmpdir(), 'lf-rlo-missing-' + Date.now(), 'x.log'))).toBeNull();
+});
+
+test('readLastResultObject: ~1 MB of short JSON lines, no result → null, one read', () => {
+  const short = '{"type":"assistant","message":{"n":1}}\n';
+  const p = rloLog(short.repeat(Math.ceil((1024 * 1024) / short.length)));
+  const spy = vi.spyOn(fs, 'readSync');
+  try {
+    expect(lf.readLastResultObject(p)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});

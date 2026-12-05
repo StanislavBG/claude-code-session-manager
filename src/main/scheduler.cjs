@@ -247,7 +247,7 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
 const agentModelResolve = require('./lib/claude/agentModelResolve.cjs');
 const agentSnapshot = require('./lib/claude/agentSnapshot.cjs');
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
-const { resolveHeadlessMcpServers } = require('./lib/claude/headlessMcpServers.cjs');
+const { resolveHeadlessMcpServers, resolveProjectMcpPool } = require('./lib/claude/headlessMcpServers.cjs');
 const { buildPersonaToolScope, personaToolScopeArgs, personaToolScopeEnv, resolvedMcpServerNames, resolveSkillDeny } = require('./lib/claude/personaToolScope.cjs');
 const { PLAN_REVIEW_SCHEMA, parsePlanReview, isAllOk: isAllOkPlanReview, planReviewSchemaFor } = require('./lib/scheduler/planReviewSchema.cjs');
 const { readSettingsModel } = require('./lib/claude/modelCatalog.cjs');
@@ -6425,7 +6425,7 @@ function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, 
     '--model', model,
     ...effortArgs(effort),
     ...(systemPrompt ? ['--append-system-prompt', systemPrompt] : []),
-    // Always strict: exactly the persona's resolved servers (dispatch already
+    // Always strict: the persona's resolved servers plus the project pool (dispatch already
     // parked any job whose set names an unknown server — capability_unknown).
     ...personaToolScopeArgs(toolScope, { mcpServers: knownServers, declaredServers: mcpServerNames }).args,
     ...(Array.isArray(pluginDirArgs) ? pluginDirArgs : []),
@@ -7111,6 +7111,19 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     config.writeJsonSync(metaPath, { slug: job.slug, cwd, sessionId, exitCode: -1, error: refusalError, personaRefusal: { code, detail }, startedAt, finishedAt: Date.now(), durationMs: 0, ...SCHEDULER_META_IDENTITY, ...setupMeta, agentSnapshotId: personaResolution.agentSnapshotId || null });
     return { exitCode: -1, durationMs: 0, error: refusalError, sessionId, personaRefusal: { code, detail } };
   }
+  // Project MCP pool: the job's project brings its approved, credential-free
+  // servers, granted whole on top of the persona's own. Never a refusal source —
+  // a credentialed/skipped pool server is logged and left out.
+  const personaMcpNames = personaResolution.mcpServers || [];
+  const projectMcpPool = resolveProjectMcpPool({ cwd, projectRoot: job.cwd || defaultCwd });
+  const poolAdded = projectMcpPool.names.filter((n) => !personaMcpNames.includes(n) && Object.prototype.hasOwnProperty.call(mcpResolution.known || {}, n));
+  const jobMcpServerNames = [...personaMcpNames, ...poolAdded];
+  if (poolAdded.length) safeLog(`[scheduler] project MCP pool added for ${job.slug}: ${poolAdded.join(', ')}\n`);
+  const poolLeftOut = [
+    ...Object.entries(projectMcpPool.credentialed).map(([n, why]) => `${n} (credentialed: ${why})`),
+    ...Object.entries(projectMcpPool.skipped).map(([n, why]) => `${n} (${why})`),
+  ];
+  if (poolLeftOut.length) safeLog(`[scheduler] project MCP pool skipped for ${job.slug}: ${poolLeftOut.join('; ')}\n`);
   const jobSystemPrompt = packArgs.laws
     ? (personaResolution.systemPrompt ? `${personaResolution.systemPrompt}\n\n${packArgs.laws}` : packArgs.laws)
     : personaResolution.systemPrompt;
@@ -7164,7 +7177,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       SM_PROJECT_ROOT: cwd,
       SM_SCHEDULER_JOB_SLUG: job.slug,
       SM_SCHEDULER_JOB_MAY_QUEUE: job.agentType === 'architect' ? '1' : '0',
-      ...personaToolScopeEnv(personaToolScope, { declaredServers: personaResolution.mcpServers || [] }),
+      ...personaToolScopeEnv(personaToolScope, { declaredServers: jobMcpServerNames }),
       SM_SCHEDULER_JOB_RISK_TOOLS: JSON.stringify(jobRiskTools),
       // Names the Epic a tool-risk 'confirm' request belongs to (guard-tool-risk-policy.cjs).
       ...((job.epicId || job.sourcePromptId) ? { SM_SCHEDULER_JOB_EPIC_ID: job.epicId || job.sourcePromptId } : {}),
@@ -7425,7 +7438,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       resume: !!resumeTarget,
       systemPrompt: jobSystemPrompt,
       toolScope: personaToolScope,
-      mcpServerNames: personaResolution.mcpServers || [],
+      mcpServerNames: jobMcpServerNames,
       pluginDirArgs: packArgs.pluginDirArgs,
       jsonSchema: isValidator ? VALIDATOR_VERDICT_SCHEMA : (isPlanReviewer ? planReviewJsonSchema : null),
       riskGuardSettingsPath,

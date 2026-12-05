@@ -59,37 +59,42 @@ test('second call does not re-probe', async () => {
 });
 
 test('a probe error is never cached: an immediate second call still gets [] (within the backoff window), but a call after the backoff window re-probes for real', async () => {
-  _setReprobeBackoffMsForTest(20);
-  let calls = 0;
-  _setExecFileForTest((_bin, _args, _opts, cb) => {
-    calls += 1;
-    cb(new Error('ENOENT'));
-  });
-  const first = await ensureCliCapsProbed();
-  assert.deepEqual(first, []);
-  assert.equal(calls, 1);
+  vi.useFakeTimers();
+  try {
+    _setReprobeBackoffMsForTest(20);
+    let calls = 0;
+    _setExecFileForTest((_bin, _args, _opts, cb) => {
+      calls += 1;
+      cb(new Error('ENOENT'));
+    });
+    const first = await ensureCliCapsProbed();
+    assert.deepEqual(first, []);
+    assert.equal(calls, 1);
 
-  // Still inside the backoff window — must not spawn again.
-  const second = await ensureCliCapsProbed();
-  assert.deepEqual(second, []);
-  assert.equal(calls, 1);
+    // Still inside the backoff window (clock frozen) — must not spawn again.
+    vi.advanceTimersByTime(10);
+    const second = await ensureCliCapsProbed();
+    assert.deepEqual(second, []);
+    assert.equal(calls, 1);
 
-  // Past the backoff window and the binary now works — this call must
-  // actually re-probe (not stay wedged on a permanently-cached error) and
-  // this time land a real, cacheable success.
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  _setExecFileForTest((_bin, _args, _opts, cb) => {
-    calls += 1;
-    cb(null, '--permission-prompts <mode>\n');
-  });
-  const third = await ensureCliCapsProbed();
-  assert.deepEqual(third, ['--permission-prompts', 'none']);
-  assert.equal(calls, 2);
+    // Past the backoff window and the binary now works — this call must
+    // actually re-probe and land a real, cacheable success.
+    vi.advanceTimersByTime(20);
+    _setExecFileForTest((_bin, _args, _opts, cb) => {
+      calls += 1;
+      cb(null, '--permission-prompts <mode>\n');
+    });
+    const third = await ensureCliCapsProbed();
+    assert.deepEqual(third, ['--permission-prompts', 'none']);
+    assert.equal(calls, 2);
 
-  // The successful result is now cached — a further call must not re-probe.
-  const fourth = await ensureCliCapsProbed();
-  assert.deepEqual(fourth, ['--permission-prompts', 'none']);
-  assert.equal(calls, 2);
+    // The successful result is now cached — a further call must not re-probe.
+    const fourth = await ensureCliCapsProbed();
+    assert.deepEqual(fourth, ['--permission-prompts', 'none']);
+    assert.equal(calls, 2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('probes via claudeSpawnTarget — the same spawn target real headless spawn sites use — not a bare resolveClaudeBin() call', async () => {

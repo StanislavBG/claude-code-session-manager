@@ -210,7 +210,7 @@ function resolvePersonaPaths(cwd, agentType, deps = {}) {
  * a readable `.md` persona file, checking the global agents dir first and
  * the project dir only as a fallback for project-only agents. Never throws (a traversal attempt or missing file is
  * treated as "doesn't exist", same fail-closed spirit as
- * agentModelResolve.cjs's readOverlayAwarePersonaModel).
+ * agentModelResolve.cjs's readPersonaModel).
  */
 function personaFileExists(cwd, agentType, deps = {}) {
   const projectDir = deps.projectDir || path.join(cwd, '.claude', 'agents');
@@ -376,7 +376,7 @@ function ensureEpic(cwd, { goalText, tag, epicId: explicitEpicId, status = 'prop
     }
 
     // WRITE-TIME FK CHECK (throw on write, report on read — see this file's
-    // header + agentModelResolve.cjs's readOverlayAwarePersonaModel, which is
+    // header + agentModelResolve.cjs's readPersonaModel, which is
     // the READ side of this same FK and stays permissive on purpose). A mint whose
     // agentType names a persona that doesn't resolve is a bug in the caller
     // (a typo, or a persona deleted between the picker loading and the mint

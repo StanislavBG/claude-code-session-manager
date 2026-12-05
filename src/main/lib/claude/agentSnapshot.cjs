@@ -18,7 +18,7 @@
  * No second persona reader: the body/model/tools come from
  * agentModelResolve.cjs's resolvePrdPersonaForSpawn (its refusal is passed
  * through unchanged), effort from agentEffortResolve.cjs's resolveEpicEffort,
- * seedVersion from agentModelResolve.cjs's readOverlayAwarePersona (the same
+ * seedVersion from agentModelResolve.cjs's readPersona (the same
  * merged-persona reader resolveEpicEffort uses).
  *
  * mcpServers = the server names named by the persona's mcp__<server>__<tool>
@@ -86,7 +86,7 @@ async function buildAgentSnapshot({ cwd, agentType, packs, deps = {} } = {}) {
   const modelResolve = require('./agentModelResolve.cjs');
   const resolvePersona = deps.resolvePrdPersonaForSpawn || modelResolve.resolvePrdPersonaForSpawn;
   const resolveEffort = deps.resolveEpicEffort || require('./agentEffortResolve.cjs').resolveEpicEffort;
-  const readPersona = deps.readOverlayAwarePersona || modelResolve.readOverlayAwarePersona;
+  const readPersona = deps.readPersona || modelResolve.readPersona;
   const name = agentType || modelResolve.DEFAULT_PRD_AGENT_TYPE;
 
   const resolved = await resolvePersona({ cwd, agentType: name, deps });
@@ -184,7 +184,7 @@ async function readAgentSnapshot(cwd, id) {
  * Sync twin of readAgentSnapshot, same rules (missing/unparsable/tampered → null).
  * For epicSpawnPlan.cjs's planEpicSpawn, which must stay synchronous (chatRunner.cjs
  * registers its cancel handle in the same tick — see agentModelResolve.cjs's
- * readOverlayAwarePersona note).
+ * readPersona note).
  * @returns {object|null}
  */
 function readAgentSnapshotSync(cwd, id) {

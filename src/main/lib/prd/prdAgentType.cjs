@@ -6,7 +6,7 @@
  * Epic-level `agentType` FK: THROW ON WRITE, REPORT ON READ.
  *
  * A PRD's `agentType` names the persona (`~/.claude/agents/<name>.md`, or a
- * project overlay at `<cwd>/.claude/agents/<name>.md`) that should execute
+ * project-only agent at `<cwd>/.claude/agents/<name>.md`) that should execute
  * it — distinct from `tag` (workTypeLibrary.cjs), which is the WORK TYPE.
  * Reuses epicMint.cjs's personaFileExists/resolvePersonaPaths rather than a
  * second persona-file reader, and agentLibrary.cjs's listPersonas() for the

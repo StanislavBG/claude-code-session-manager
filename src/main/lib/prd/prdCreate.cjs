@@ -87,10 +87,10 @@ const mcpReachDeps = {
   resolve: (o) => require('../claude/headlessMcpServers.cjs').resolveHeadlessMcpServers(o),
   readPersonaServers: (input) => {
     try {
-      const { readOverlayAwarePersona, DEFAULT_PRD_AGENT_TYPE: dflt } = require('../claude/agentModelResolve.cjs');
+      const { readPersona, DEFAULT_PRD_AGENT_TYPE: dflt } = require('../claude/agentModelResolve.cjs');
       const { parseTools, parseCapabilityList } = require('../../agentLibrary.cjs');
       const { resolvedMcpServerNames } = require('../claude/personaToolScope.cjs');
-      const fm = (readOverlayAwarePersona(input.agentType || dflt, { cwd: input.cwd }) || {}).fm;
+      const fm = (readPersona(input.agentType || dflt, { cwd: input.cwd }) || {}).fm;
       if (!fm) return null;
       const tools = parseTools(typeof fm.tools === 'string' ? fm.tools : '');
       return resolvedMcpServerNames(tools, parseCapabilityList(fm.mcpServers));

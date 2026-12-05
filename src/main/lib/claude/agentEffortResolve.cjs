@@ -16,7 +16,7 @@
  *      Chat/Terminal path (claudeSessionId) — a scheduled PRD has no Epic record
  *      of its own to carry it. `inherit`/`auto` there means "no override".
  *   1. persona `effort:` — the global `~/.claude/agents/<name>.md` (same
- *      reader as the model path: agentModelResolve.cjs's readOverlayAwarePersona,
+ *      reader as the model path: agentModelResolve.cjs's readPersona,
  *      i.e. personaResolve.cjs's resolvePersona). A same-name project file is
  *      ignored; only a project-only agent reads its project file.
  *   2. `inherit`, absent, dangling agentType, unreadable persona → `effort:
@@ -37,7 +37,7 @@
  */
 
 const { PRD_EFFORT_LEVELS } = require('../prd/prdFrontmatter.cjs');
-const { findEpicByClaudeSessionId, epicOverrideValue, readOverlayAwarePersona } = require('./agentModelResolve.cjs');
+const { findEpicByClaudeSessionId, epicOverrideValue, readPersona } = require('./agentModelResolve.cjs');
 
 // `auto` is a `/effort` RESET verb, not a `--effort` value; it must never reach argv.
 const NON_FLAG_EFFORT = new Set(['inherit', 'auto']);
@@ -62,7 +62,7 @@ function resolveEpicEffort({ cwd, claudeSessionId, agentType, prdEffort, deps = 
     if (override && !NON_FLAG_EFFORT.has(override.toLowerCase())) return { effort: override, source: 'epic' };
     const type = agentType || epic?.agentType || null;
     if (!type) return { ...NO_EFFORT };
-    const persona = readOverlayAwarePersona(type, { ...deps, cwd });
+    const persona = readPersona(type, { ...deps, cwd });
     if (!persona) return { ...NO_EFFORT };
     const raw = typeof persona.fm.effort === 'string' ? persona.fm.effort.trim() : '';
     if (!raw || NON_FLAG_EFFORT.has(raw.toLowerCase())) return { effort: null, source: 'inherit' };

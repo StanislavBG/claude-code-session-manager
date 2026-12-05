@@ -6609,7 +6609,7 @@ async function resolveJobAgentSnapshot(job, cwd, packs) {
 
 /**
  * The persona's declared `mcpServers:` / `packs:` (agentLibrary.cjs's
- * parseCapabilityList), via the same overlay-aware reader the snapshot uses.
+ * parseCapabilityList), via the same persona reader the snapshot uses.
  * A missing/unreadable persona → both empty (the snapshot build already
  * refused that case). Never throws.
  * @param {string} cwd
@@ -6618,7 +6618,7 @@ async function resolveJobAgentSnapshot(job, cwd, packs) {
  */
 function readPersonaDeclaredCapabilities(cwd, agentType) {
   try {
-    const persona = agentModelResolve.readOverlayAwarePersona(agentType || agentModelResolve.DEFAULT_PRD_AGENT_TYPE, { cwd });
+    const persona = agentModelResolve.readPersona(agentType || agentModelResolve.DEFAULT_PRD_AGENT_TYPE, { cwd });
     const fm = (persona && persona.fm) || {};
     const { parseCapabilityList } = require('./agentLibrary.cjs');
     return { mcpServers: parseCapabilityList(fm.mcpServers), packs: parseCapabilityList(fm.packs) };
@@ -6642,7 +6642,7 @@ function readPersonaDeclaredCapabilities(cwd, agentType) {
 function resolveJobEnvironment(cwd, agentType, log) {
   let declared = null;
   try {
-    const persona = agentModelResolve.readOverlayAwarePersona(agentType || agentModelResolve.DEFAULT_PRD_AGENT_TYPE, { cwd });
+    const persona = agentModelResolve.readPersona(agentType || agentModelResolve.DEFAULT_PRD_AGENT_TYPE, { cwd });
     const fm = (persona && persona.fm) || {};
     if (typeof fm.environment === 'string' && fm.environment.trim()) declared = fm.environment.trim();
   } catch { /* no persona file → legacy default */ }

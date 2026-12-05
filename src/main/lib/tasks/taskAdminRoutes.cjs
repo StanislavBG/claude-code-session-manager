@@ -367,10 +367,10 @@ function issueText(/** @type {any} */ error) {
 /**
  * Default persona resolution — the spawn-time resolvers chatRunner.cjs uses.
  * `personaFound` comes from agentLibrary.getPersonaBody (whose body is
- * discarded here); model = persona `model` (overlay-aware) else the Settings
+ * discarded here); model = persona `model` (global-first) else the Settings
  * model — never agentModelResolve's FALLBACK_MODEL.
  * @param {{ cwd: string, agent: string }} a
- * declaredMcpServers = the persona's `mcpServers:` (overlay-aware); the route
+ * declaredMcpServers = the persona's `mcpServers:` (global-first); the route
  * unions in the project's approved MCP pool before the strict Task spawn.
  * @returns {Promise<{ personaFound: boolean, resolvedModelId: string|null, personaEffort: string|null, declaredMcpServers: string[] }>}
  */
@@ -378,24 +378,24 @@ async function defaultResolveInfo({ cwd, agent }) {
   const { getPersonaBody, parseCapabilityList } = require('../../agentLibrary.cjs');
   const persona = await getPersonaBody({ cwd, name: agent });
   if (!persona) return { personaFound: false, resolvedModelId: null, personaEffort: null, declaredMcpServers: [] };
-  const { readOverlayAwarePersonaModel } = require('../claude/agentModelResolve.cjs');
+  const { readPersonaModel } = require('../claude/agentModelResolve.cjs');
   const { resolveEpicEffort } = require('../claude/agentEffortResolve.cjs');
   const { readSettingsModel } = require('../claude/modelCatalog.cjs');
-  let model = readOverlayAwarePersonaModel(agent, { cwd });
+  let model = readPersonaModel(agent, { cwd });
   if (!model || model === 'inherit') model = readSettingsModel(cwd);
   const { effort } = resolveEpicEffort({ cwd, agentType: agent });
   let declaredMcpServers = [];
   try {
-    const { readOverlayAwarePersona } = require('../claude/agentModelResolve.cjs');
-    const p = readOverlayAwarePersona(agent, { cwd });
+    const { readPersona } = require('../claude/agentModelResolve.cjs');
+    const p = readPersona(agent, { cwd });
     declaredMcpServers = parseCapabilityList(p && p.fm ? p.fm.mcpServers : undefined);
   } catch { /* unreadable frontmatter → no declared servers (strict mode loads none) */ }
   let skillDeny = [];
   try {
-    const { readOverlayAwarePersona } = require('../claude/agentModelResolve.cjs');
+    const { readPersona } = require('../claude/agentModelResolve.cjs');
     const { loadoutState } = require('../persona-macro/personaLoadout.cjs');
     const { resolveSkillDeny } = require('../claude/personaToolScope.cjs');
-    const p = readOverlayAwarePersona(agent, { cwd });
+    const p = readPersona(agent, { cwd });
     const fm = p && p.fm ? p.fm : null;
     skillDeny = (await resolveSkillDeny({ packs: parseCapabilityList(fm ? fm.packs : undefined), loadout: fm ? loadoutState(fm) : null, cwd })).args;
   } catch { /* no skill deny on failure */ }

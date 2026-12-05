@@ -130,7 +130,7 @@ function epicOverrideValue(epic, field) {
  * ahead of that registration would run it a tick late and silently break
  * `cancel()`. The PERSONA_NAME_RE traversal guard lives in personaResolve.cjs.
  */
-function readOverlayAwarePersona(agentType, deps = {}) {
+function readPersona(agentType, deps = {}) {
   const persona = resolvePersona(deps.cwd, agentType, deps);
   if (!persona) {
     if (agentType && PERSONA_NAME_RE.test(agentType)) logDanglingPersonaOnce(deps.cwd, agentType);
@@ -140,8 +140,8 @@ function readOverlayAwarePersona(agentType, deps = {}) {
 }
 
 /** The persona's `model` frontmatter field (global persona; project file only for a project-only agent), or null. Never throws. */
-function readOverlayAwarePersonaModel(agentType, deps = {}) {
-  const persona = readOverlayAwarePersona(agentType, deps);
+function readPersonaModel(agentType, deps = {}) {
+  const persona = readPersona(agentType, deps);
   return (persona && persona.fm.model) || null;
 }
 
@@ -168,7 +168,7 @@ function resolveEpicModel({ cwd, claudeSessionId, fallbackModel = FALLBACK_MODEL
     const agentType = epic?.agentType || null;
     const settingsOrFallback = () => readSettingsModel(cwd, deps) || fallbackModel || FALLBACK_MODEL;
     if (!agentType) return settingsOrFallback();
-    const model = readOverlayAwarePersonaModel(agentType, { ...deps, cwd });
+    const model = readPersonaModel(agentType, { ...deps, cwd });
     if (!model || model === 'inherit') return settingsOrFallback();
     return model;
   } catch {
@@ -185,7 +185,7 @@ function resolveEpicModel({ cwd, claudeSessionId, fallbackModel = FALLBACK_MODEL
  *  (SHIPPED_PERSONA_SEEDS) is passed whole — an unedited app-shipped body
  *  cannot be a runaway file, and demo-video-builder's style and palette rules
  *  sit past 6000 chars, so capping it silently drops them. Every other body
- *  (edited, overlay-changed, no manifest entry) stays capped. */
+ *  (edited, project-changed, no manifest entry) stays capped. */
 const AGENT_BODY_CHAR_CAP = 6000;
 
 /** sha256 hex of a body (newlines normalized, trimmed). MUST stay the same
@@ -285,8 +285,8 @@ module.exports = {
   findEpicByClaudeSessionId,
   findEpicById,
   epicOverrideValue,
-  readOverlayAwarePersonaModel,
-  readOverlayAwarePersona,
+  readPersonaModel,
+  readPersona,
   resolvePrdPersonaForSpawn,
   DEFAULT_PRD_AGENT_TYPE,
   // The frontmatter parser dispatch validates personas with — re-exported so

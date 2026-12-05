@@ -17,7 +17,7 @@ const {
   FALLBACK_MODEL,
   resolveEpicModel,
   findAgentTypeByClaudeSessionId,
-  readOverlayAwarePersonaModel,
+  readPersonaModel,
   resolvePrdPersonaForSpawn,
 } = require('../lib/claude/agentModelResolve.cjs');
 
@@ -103,14 +103,14 @@ test('findAgentTypeByClaudeSessionId returns null for no match', async () => {
   expect(findAgentTypeByClaudeSessionId(cwd, 'missing')).toBeNull();
 });
 
-test('readOverlayAwarePersonaModel returns null for a persona with no model field', async () => {
+test('readPersonaModel returns null for a persona with no model field', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');
   const globalDir = await mkTmpDir('sm-agentmodel-agents-');
   writePersona(globalDir, 'no-model-persona', []);
-  expect(readOverlayAwarePersonaModel('no-model-persona', { cwd, globalDir, validatePath: noopValidatePath })).toBeNull();
+  expect(readPersonaModel('no-model-persona', { cwd, globalDir, validatePath: noopValidatePath })).toBeNull();
 });
 
-test('readOverlayAwarePersonaModel returns null (never throws) for a path-traversal agentType rejected by validatePath', async () => {
+test('readPersonaModel returns null (never throws) for a path-traversal agentType rejected by validatePath', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');
   const globalDir = await mkTmpDir('sm-agentmodel-agents-');
   const realValidatePath = (p) => {
@@ -118,24 +118,24 @@ test('readOverlayAwarePersonaModel returns null (never throws) for a path-traver
     if (!real.startsWith(path.resolve(globalDir) + path.sep)) throw new Error('outside allowed boundaries');
     return real;
   };
-  expect(readOverlayAwarePersonaModel('../../../etc/passwd', { cwd, globalDir, validatePath: realValidatePath })).toBeNull();
+  expect(readPersonaModel('../../../etc/passwd', { cwd, globalDir, validatePath: realValidatePath })).toBeNull();
 });
 
 // READ side of the agentType FK: a persona that was valid when the Epic was
 // created but got deleted afterward (rename/deletion in Agent Library) must
 // still resolve to null, not throw — the WRITE side (epicMint.cjs's
 // ensureEpic) is what refuses a bad reference at creation time.
-test('readOverlayAwarePersonaModel returns null (does not throw) for a persona deleted after the Epic was created, and logs it once via opsErrorLog', async () => {
+test('readPersonaModel returns null (does not throw) for a persona deleted after the Epic was created, and logs it once via opsErrorLog', async () => {
   const cwd = await mkTmpDir('sm-agentmodel-cwd-');
   const globalDir = await mkTmpDir('sm-agentmodel-agents-'); // never written to — simulates a deleted persona
 
-  expect(() => readOverlayAwarePersonaModel('deleted-persona', { globalDir, validatePath: noopValidatePath, cwd })).not.toThrow();
-  expect(readOverlayAwarePersonaModel('deleted-persona', { globalDir, validatePath: noopValidatePath, cwd })).toBeNull();
+  expect(() => readPersonaModel('deleted-persona', { globalDir, validatePath: noopValidatePath, cwd })).not.toThrow();
+  expect(readPersonaModel('deleted-persona', { globalDir, validatePath: noopValidatePath, cwd })).toBeNull();
 
   const { todayFile } = require('../lib/telemetry/opsErrorLog.cjs');
   const lines = fs.readFileSync(todayFile(cwd), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const matches = lines.filter((l) => l.message.includes('deleted-persona'));
-  // Logged once despite two readOverlayAwarePersonaModel calls above — dedup key is (cwd, agentType).
+  // Logged once despite two readPersonaModel calls above — dedup key is (cwd, agentType).
   expect(matches).toHaveLength(1);
   expect(matches[0].level).toBe('warn');
 });

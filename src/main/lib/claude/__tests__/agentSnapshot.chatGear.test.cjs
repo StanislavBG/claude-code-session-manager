@@ -23,7 +23,7 @@ describe('architect seed → snapshot → chat gear args', () => {
       deps: {
         resolvePrdPersonaForSpawn: async () => ({ refusal: null, systemPrompt: 'x', model: 'opus', tools }),
         resolveEpicEffort: () => ({ effort: 'medium' }),
-        readOverlayAwarePersona: () => ({ fm }),
+        readPersona: () => ({ fm }),
         loadEnvironment: () => ({ id: 'open-web', hash: 'h' }),
       },
     });

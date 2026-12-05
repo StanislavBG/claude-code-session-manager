@@ -849,8 +849,8 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
 
     // sessionId is the Epic's claudeSessionId for an Epic-backed tab (see
     // comment above childEnv) — resolve that Epic's agentType persona model,
-    // project-overlay-then-global (agentModelResolve.cjs's
-    // readOverlayAwarePersonaModel). Terminal (EpicTerminalPane.tsx) calls
+    // global-first, project file only as fallback (agentModelResolve.cjs's
+    // readPersonaModel). Terminal (EpicTerminalPane.tsx) calls
     // this SAME function via the agents:resolve-epic-model IPC, so the two
     // views of one Epic agree by construction, not by convention. Never
     // throws; falls back to the hardcoded 'sonnet' literal when there's no
@@ -859,7 +859,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // A pinned Epic (agentSnapshotId, epicSpawnPlan.cjs's resolveEpicTurnModel) takes its model
     // from the AgentSnapshot frozen at mint, so a later persona edit never reaches it.
     const model = isAgentCli ? null : resolveEpicTurnModel({ cwd, claudeSessionId: sessionId });
-    // Persona `effort:` (same overlay-aware persona, agentEffortResolve.cjs);
+    // Persona `effort:` (same persona reader, agentEffortResolve.cjs);
     // effortArgs() yields NO tokens for inherit/absent/dangling.
     const effortFlags = isAgentCli ? [] : effortArgs(resolveEpicEffort({ cwd, claudeSessionId: sessionId }).effort);
 

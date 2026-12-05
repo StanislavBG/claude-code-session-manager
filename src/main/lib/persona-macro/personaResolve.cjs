@@ -18,7 +18,7 @@
  * are ever read, each through `validatePath`, and `PERSONA_NAME_RE` gates the
  * agentType before any path is built.
  *
- * Sync fs on purpose: `readOverlayAwarePersonaModel` must stay synchronous.
+ * Sync fs on purpose: `readPersonaModel` must stay synchronous.
  */
 
 const fs = require('node:fs');

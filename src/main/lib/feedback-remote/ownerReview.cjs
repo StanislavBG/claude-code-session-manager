@@ -66,9 +66,12 @@ function searchTerms({ where, ask, toCwd, fromCwd }) {
   const terms = [];
   for (const w of Array.isArray(where) ? where : []) {
     let t = String(w || '');
-    for (const root of [toCwd, fromCwd]) {
-      if (!root) continue;
-      if (t === root) t = '';
+    for (const raw of [toCwd, fromCwd]) {
+      if (!raw) continue;
+      // Strip trailing separators so '/a/b/' behaves like '/a/b'; '/' stays '/'.
+      let root = String(raw);
+      while (root.length > 1 && root.endsWith(path.sep)) root = root.slice(0, -1);
+      if (t === root || (root !== path.sep && t === root + path.sep)) t = '';
       else if (t.startsWith(root + path.sep)) t = t.slice(root.length + 1);
     }
     if (t) terms.push(t);

@@ -86,6 +86,15 @@ test('searchTerms strips the root only at a path boundary', () => {
   const t = searchTerms({ where: ['/a/b/x', '/a/bc/x'], ask: '', toCwd: '/a/b', fromCwd: '' });
   expect(t).toEqual(['x', '/a/bc/x']);
 });
+test('searchTerms treats a trailing-separator root like the bare root', () => {
+  for (const [toCwd, fromCwd] of [['/a/b/', ''], ['', '/a/b/']]) {
+    expect(searchTerms({ where: ['/a/b/x', '/a/b', '/a/b/', '/a/bc/x'], ask: '', toCwd, fromCwd })).toEqual(['x', '/a/bc/x']);
+  }
+  expect(searchTerms({ where: ['/a/b/', '/a/bc/x'], ask: '', toCwd: '/a/b', fromCwd: '' })).toEqual(['/a/bc/x']);
+});
+test('searchTerms with root / leaves /a/x unchanged', () => {
+  expect(searchTerms({ where: ['/a/x'], ask: '', toCwd: '/', fromCwd: '' })).toEqual(['/a/x']);
+});
 test('searchTerms drops an entry equal to the root', () => {
   const t = searchTerms({ where: ['/a/b', '/z/q'], ask: '', toCwd: '/a/b', fromCwd: '/z/q' });
   expect(t).toEqual([]);

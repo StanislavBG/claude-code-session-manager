@@ -33,7 +33,7 @@ function persona(extra: Partial<AgentPersona> = {}): AgentPersona {
   return {
     name: 'p', description: 'd', tools: [], model: 'opus', effort: null, color: null,
     tags: [], projects: [], action: null, actionLabel: null,
-    path: '/x/p.md', body: 'b', overridingProjects: [], ...extra,
+    path: '/x/p.md', body: 'b', shadowedIn: [], ...extra,
   }
 }
 
@@ -47,8 +47,7 @@ async function mount(p: AgentPersona) {
     agents: {
       listPersonas: vi.fn().mockResolvedValue([p]),
       savePersona,
-      deletePersona: vi.fn(), removeOverride: vi.fn(),
-      onChanged: vi.fn(() => () => {}),
+      deletePersona: vi.fn(),      onChanged: vi.fn(() => () => {}),
     },
     agentCli: { detect: vi.fn().mockResolvedValue(ROWS) },
     app: { homeDir: vi.fn().mockResolvedValue('/home/bilko') },

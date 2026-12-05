@@ -37,7 +37,7 @@ function persona(model: string | null, effort: string | null = null): AgentPerso
   return { effort,
     name: 'p', description: 'd', tools: [], model, color: null,
     tags: [], projects: [], action: null, actionLabel: null,
-    path: '/x/p.md', body: 'b', overridingProjects: [],
+    path: '/x/p.md', body: 'b', shadowedIn: [],
   }
 }
 
@@ -53,8 +53,7 @@ async function mount(model: string | null, catalog: unknown, effort: string | nu
     agents: {
       listPersonas: vi.fn().mockResolvedValue([persona(model, effort)]),
       savePersona,
-      deletePersona: vi.fn(), removeOverride: vi.fn(),
-      onChanged: vi.fn(() => () => {}),
+      deletePersona: vi.fn(),      onChanged: vi.fn(() => () => {}),
     },
     app: { homeDir: vi.fn().mockResolvedValue('/home/bilko') },
     config: {

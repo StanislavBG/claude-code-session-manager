@@ -35,7 +35,7 @@ const PERSONAS: AgentPersona[] = [
     tags: ['feature'], projects: [], action: null, actionLabel: null,
     path: '/home/bilko/.claude/agents/builder.md',
     body: 'You are the Builder agent.',
-    overridingProjects: [],
+    shadowedIn: [],
   },
   {
     name: 'debugger',
@@ -46,7 +46,7 @@ const PERSONAS: AgentPersona[] = [
     tags: [], projects: [], action: null, actionLabel: null,
     path: '/home/bilko/.claude/agents/debugger.md',
     body: 'You are the Debugger agent.',
-    overridingProjects: [],
+    shadowedIn: [],
   },
 ]
 
@@ -57,7 +57,6 @@ function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
       listPersonas: vi.fn().mockResolvedValue(personas),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
-      removeOverride: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
         changedHandlers.push(handler)
         return () => {

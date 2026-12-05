@@ -22,7 +22,7 @@ const OTHER = '/home/bilko/Projects/beta'
 function persona(over: Partial<AgentPersona> = {}): AgentPersona {
   return {
     name: 'scout', description: 'Looks around.', tools: [], model: null, effort: null, color: null,
-    tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [], ...over,
+    tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [], ...over,
   }
 }
 function macro(over: Partial<Macro> = {}): Macro {

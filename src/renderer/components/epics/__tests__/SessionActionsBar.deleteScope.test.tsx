@@ -25,7 +25,7 @@ const removeFromProject = vi.fn(async (_p: any): Promise<any> => ({ ok: true, de
 ;(globalThis as any).window.api = {
   agents: {
     listPersonas: vi.fn(async (): Promise<AgentPersona[]> => [
-      { name: 'scout', description: '', tools: [], model: null, effort: null, color: null, tags: ['bug'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] } as AgentPersona,
+      { name: 'scout', description: '', tools: [], model: null, effort: null, color: null, tags: ['bug'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] } as AgentPersona,
     ]),
     onChanged: vi.fn(() => () => {}),
   },

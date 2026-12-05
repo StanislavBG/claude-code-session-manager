@@ -475,13 +475,6 @@
  },
  {
   "ns": "agents",
-  "method": "removeOverride",
-  "channel": "agents:remove-override",
-  "kind": "invoke",
-  "remote": "mutate"
- },
- {
-  "ns": "agents",
   "method": "getPersonaBody",
   "channel": "agents:get-persona-body",
   "kind": "invoke",

@@ -36,8 +36,7 @@ const personas: AgentPersona[] = SPEC.map(([name, model, effort, loadout, tools,
   upgrade: name === 'architect'
     ? { installedVersion: 6, bundledVersion: 8, edited: true, bundledBody: `You are ${name}. Designs the shape of a change before it is built.\nAlways name the files a change will touch.` }
     : null,
-  overridingProjects: i === 4 ? ['Self'] : [],
-  overrideDetails: i === 4 ? [{ project: 'Self', cwd: CWD, fields: ['model', 'tools', 'mcpServers', 'packs'], values: { model: 'opus', tools: 'Read, Grep, Glob, Bash, Edit, Write', mcpServers: '[]', packs: 'apple-design' }, bodyOverridden: false, issue: null }] : [],
+  shadowedIn: i === 4 ? [{ project: 'Self', cwd: CWD }] : [],
 }))
 
 const item = (id: string, badges: Array<'risky' | 'banned' | 'floor'> = []) => ({ id, label: id, badges })
@@ -75,7 +74,6 @@ const api = {
     armory: async () => armory,
     savePersona: async () => ({ ok: true, path: personas[0].path }),
     deletePersona: ok,
-    removeOverride: ok,
     takeBundledPersona: async () => ({ backupPath: `${HOME}/.claude/agents/architect.md.bak`, seedVersion: 8 }),
     dismissPersonaUpgrade: async () => ({ ok: true }),
     onChanged: () => () => {},

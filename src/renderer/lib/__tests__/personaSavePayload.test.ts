@@ -16,7 +16,7 @@ const persona: AgentPersona = {
   title: 'Engineering — Software Engineer',
   path: '/home/x/.claude/agents/dev-lead.md',
   body: 'You are dev-lead.',
-  overridingProjects: [],
+  shadowedIn: [],
 }
 
 describe('personaSavePayload', () => {

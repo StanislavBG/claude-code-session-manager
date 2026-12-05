@@ -119,7 +119,7 @@ const personas = AGENTS.map(([name, model, description], i) => {
   return {
     name, description, model, tools: [], effort: null, agentCli: null, agentCliModel: null, color: null,
     tags: [], projects: [], action: null, actionLabel: null, title: null, seedVersion: null, executorOnly: false,
-    path, body, overridingProjects: [], overrideDetails: [],
+    path, body, shadowedIn: [],
   }
 })
 
@@ -269,7 +269,6 @@ const api = {
     listPersonas: async () => personas,
     savePersona: async () => ({ ok: true, path: personas[0].path }),
     deletePersona: async () => ({ ok: true }),
-    removeOverride: async () => ({ ok: true }),
     armory: async () => ({ builtins: [], bundledSkills: [], mcpServers: [], packs: [], unpackedSkills: [], environments: [], errors: [] }),
     onChanged: () => () => {},
   },

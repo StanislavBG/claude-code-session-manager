@@ -20,7 +20,7 @@ const PERSONAS: AgentPersona[] = [
   {
     name: 'builder', description: 'd', tools: [], model: null, effort: null, color: null,
     tags: ['feature'], projects: [], action: null, actionLabel: null,
-    path: `${AGENTS_DIR}/builder.md`, body: 'b', overridingProjects: [],
+    path: `${AGENTS_DIR}/builder.md`, body: 'b', shadowedIn: [],
   },
 ]
 
@@ -31,7 +31,6 @@ function installWindowApiMock() {
       listPersonas: vi.fn().mockResolvedValue(PERSONAS),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
-      removeOverride: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn(() => () => {}),
     },
     app: { homeDir: vi.fn().mockResolvedValue(HOME) },

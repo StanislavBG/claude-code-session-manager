@@ -13,7 +13,7 @@ vi.mock('../editor/DocumentEditorPane', () => ({
 const persona = (name: string, extra: Partial<AgentPersona> = {}): AgentPersona => ({
   name, description: `${name} does things.`, tools: ['Read', 'Bash'], model: 'opus', effort: 'high', color: 'blue',
   tags: [], projects: [], action: null, actionLabel: null, path: `/home/u/.claude/agents/${name}.md`, body: `You are ${name}.`,
-  overridingProjects: [], overrideDetails: [], ...extra,
+  shadowedIn: [], ...extra,
 })
 const PERSONAS = [persona('architect', { loadout: 'equipped' } as Partial<AgentPersona>), persona('builder')]
 
@@ -27,8 +27,7 @@ function installApi() {
     agents: {
       listPersonas: vi.fn().mockResolvedValue(PERSONAS),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
-      deletePersona: vi.fn(), removeOverride: vi.fn(),
-      onChanged: vi.fn(() => () => {}),
+      deletePersona: vi.fn(), onChanged: vi.fn(() => () => {}),
     },
     app: { homeDir: vi.fn().mockResolvedValue('/home/u') },
     config: {
@@ -136,5 +135,30 @@ describe('AgentSheet save bar', () => {
     await act(async () => { save().click() })
     await flush()
     expect((window as unknown as { api: { agents: { savePersona: ReturnType<typeof vi.fn> } } }).api.agents.savePersona).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AgentSheet shadowed notice', () => {
+  it('renders no scope switch, pill or picker; with an empty shadowedIn there is no notice', async () => {
+    const el = await mountSheet()
+    expect(el.querySelector('[data-testid="agent-detail"]')).toBeTruthy()
+    expect(el.querySelector('[data-testid="agent-scope-switch"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-project-pill"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-project-menu"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-shadowed-notice"]')).toBeNull()
+  })
+
+  it('names every shadowing project and says Claude Code may still use the file for in-session subagents', async () => {
+    const shadowedIn = [{ project: 'Self', cwd: '/w/Self' }, { project: 'Kiln', cwd: '/w/Kiln' }]
+    ;(window as unknown as { api: { agents: { listPersonas: ReturnType<typeof vi.fn> } } }).api.agents.listPersonas
+      .mockResolvedValue(PERSONAS.map((p) => ({ ...p, shadowedIn })))
+    {
+      const el = await mountSheet()
+      const n = el.querySelector('[data-testid="agent-shadowed-notice"]')!
+      expect(n.textContent).toContain('Self')
+      expect(n.textContent).toContain('Kiln')
+      expect(n.textContent).toMatch(/\.claude\/agents\/(architect|builder)\.md/)
+      expect(n.textContent).toContain('Claude Code may still use it for in-session subagents')
+    }
   })
 })

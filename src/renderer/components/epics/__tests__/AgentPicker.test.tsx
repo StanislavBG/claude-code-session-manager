@@ -21,7 +21,7 @@ function makeAgent(overrides: Partial<AgentPersona>): AgentPersona {
     seedVersion: null,
     path: '/fake/architect.md',
     body: '',
-    overridingProjects: [],
+    shadowedIn: [],
     ...overrides,
   }
 }

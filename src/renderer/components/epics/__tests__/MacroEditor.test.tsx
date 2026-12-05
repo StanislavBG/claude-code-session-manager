@@ -9,7 +9,7 @@ import type { AgentPersona, Macro } from '../../../../preload/api'
 const CWD = '/p/alpha'
 const agent = (name: string, tags: string[]): AgentPersona => ({
   name, description: null, tools: [], model: null, effort: null, color: null, tags: tags as any,
-  projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [],
+  projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [],
 })
 const agents = [agent('architect', ['feature', 'bug']), agent('builder', ['build'])]
 const save = vi.fn()

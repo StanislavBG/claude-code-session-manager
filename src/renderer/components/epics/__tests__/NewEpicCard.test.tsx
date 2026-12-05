@@ -334,8 +334,8 @@ describe('NewEpicCard', () => {
 
   it('loads the Agent Library as a button list under "1 · agent", with no "Default" pseudo-agent', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
-      { name: 'debugger', description: 'Diagnoses failures.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'debugger', description: 'Diagnoses failures.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -350,7 +350,7 @@ describe('NewEpicCard', () => {
   })
 
   it('warns inline when the selected Actor is executorOnly, and not for architect', async () => {
-    const base = { description: 'x', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] }
+    const base = { description: 'x', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] }
     listPersonasSpy.mockResolvedValue([
       { ...base, name: 'dev-lead', executorOnly: true },
     ])
@@ -373,8 +373,8 @@ describe('NewEpicCard', () => {
 
   it('pre-selects the "architect" persona by default when one exists in the Agent Library', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'architect', description: 'Owns overall plan and decomposition.', tools: [], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
-      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'architect', description: 'Owns overall plan and decomposition.', tools: [], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -406,7 +406,7 @@ describe('NewEpicCard', () => {
   it('still renders the agent line (not blank) when the runtime-effective IPC rejects', async () => {
     resolveModelInfoSpy.mockRejectedValue(new Error('IPC unavailable'))
     listPersonasSpy.mockResolvedValue([
-      { name: 'architect', description: 'Owns overall plan and decomposition.', tools: ['Read', 'Edit'], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'architect', description: 'Owns overall plan and decomposition.', tools: ['Read', 'Edit'], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     // Flush both the persona load and the rejected resolveModelInfo round-trip.
@@ -422,7 +422,7 @@ describe('NewEpicCard', () => {
 
   it('threads the selected agent into createPromptSession and grounds the opening prompt with its description', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'builder', description: 'Ships releases end to end.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'builder', description: 'Ships releases end to end.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -476,9 +476,9 @@ describe('NewEpicCard', () => {
 
   it('derives the Mission pills from the selected persona\'s own tags, and re-derives them when the agent changes', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'architect', description: 'Plans.', tools: [], model: 'opus', effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
-      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: ['build'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
-      { name: 'project-home-builder', description: 'Generates pages.', tools: [], model: null, effort: null, color: null, tags: ['project-home-builder'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'architect', description: 'Plans.', tools: [], model: 'opus', effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: ['build'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'project-home-builder', description: 'Generates pages.', tools: [], model: null, effort: null, color: null, tags: ['project-home-builder'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -499,7 +499,7 @@ describe('NewEpicCard', () => {
 
   it('sends the tag from the selected agent\'s own tags into createPromptSession', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: ['build'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] },
+      { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: ['build'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -596,7 +596,7 @@ describe('NewEpicCard', () => {
         tags: [], projects: [], action: null, actionLabel: null,
         path: '',
         body: '',
-        overridingProjects: [],
+        shadowedIn: [],
       },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
@@ -1059,7 +1059,7 @@ describe('NewEpicCard', () => {
 
 describe('NewEpicCard per-Epic model / effort override', () => {
   const persona = (name: string, model: string | null, effort: string | null): AgentPersona => ({
-    name, description: `${name}.`, tools: [], model, effort, color: null, tags: ['feature'], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [],
+    name, description: `${name}.`, tools: [], model, effort, color: null, tags: ['feature'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [],
   })
   const click = (b: Element) => act(() => { b.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const pick = (el: HTMLElement, group: 'model' | 'effort', label: string) => {
@@ -1126,7 +1126,7 @@ describe('NewEpicCard per-Epic model / effort override', () => {
 })
 
 describe('NewEpicCard None agent / None mission / develop loop', () => {
-  const persona = (name: string, tags: AgentPersona['tags']): AgentPersona => ({ name, description: `${name}.`, tools: [], model: null, effort: null, color: null, tags, projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] })
+  const persona = (name: string, tags: AgentPersona['tags']): AgentPersona => ({ name, description: `${name}.`, tools: [], model: null, effort: null, color: null, tags, projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] })
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement
   const click = (n: Element) => act(() => n.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   async function mountReady(personas: AgentPersona[]) {
@@ -1775,7 +1775,7 @@ describe('NewEpicCard restore an earlier session', () => {
 
 describe('NewEpicCard agent CLI choice', () => {
   const ALPHA = '/home/bilko/Projects/alpha'
-  const architect: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', overridingProjects: [] }
+  const architect: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
   const click = (n: Element) => act(() => { n.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const detectSpy = vi.fn(async () => [
@@ -1987,7 +1987,7 @@ describe('NewEpicCard agent CLI choice', () => {
 
 describe('NewEpicCard CLI follows the Actor default', () => {
   const ALPHA = '/home/bilko/Projects/alpha'
-  const base: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', overridingProjects: [] }
+  const base: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
   const click = (n: Element) => act(() => { n.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const detectSpy = vi.fn(async () => [
@@ -2109,7 +2109,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
 })
 
 describe('NewEpicCard context packs', () => {
-  const architect: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', overridingProjects: [] }
+  const architect: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
   const click = (n: Element) => act(() => { n.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const PACKS = [
@@ -2214,7 +2214,7 @@ describe('NewEpicCard context packs', () => {
 describe('NewEpicCard last-used Agent default', () => {
   const CWD = '/home/bilko/Projects/alpha'
   const PREFS = `${CWD}/session-manager-operations/ui-prefs/prefs.json`
-  const mk = (name: string): AgentPersona => ({ name, description: 'x', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [] })
+  const mk = (name: string): AgentPersona => ({ name, description: 'x', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] })
   const lib = () => listPersonasSpy.mockResolvedValue([mk('architect'), mk('dev-lead'), mk('builder')])
   const cfg = () => (window as unknown as { api: { config: { readJson: ReturnType<typeof vi.fn>; writeJson: ReturnType<typeof vi.fn> } } }).api.config
   const prefsWith = (lastEpicAgent: string) => cfg().readJson.mockResolvedValue({ exists: true, raw: '', data: { lastEpicAgent }, parseError: null, mtimeMs: 0, error: null })

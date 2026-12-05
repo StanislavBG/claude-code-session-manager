@@ -4,7 +4,7 @@ import { Badge } from '../ui/Badge'
 import { ConfigFileCard, ConfigListRow, ConfigListToolbar, ConfigWorkbench } from '../claudeConfig/ConfigLayout'
 import { TagLibrary } from './TagLibrary'
 import { AgentRoster, loadoutOf, loadoutSummary, LOADOUT_DOT } from './agents/AgentRoster'
-import { BLANK_DRAFT, overrideParts, saveLoadout, toDraft, withToolEdit, type Draft, type OpenProject, type OverlayKeys } from './agents/AgentDetail'
+import { BLANK_DRAFT, saveLoadout, toDraft, withToolEdit, type Draft, type OpenProject } from './agents/AgentDetail'
 import { AgentSheet, AgentWorkbench, useAgentsListExpanded } from './agents/AgentSheet'
 import { PersonaUpgradeNotice } from './agents/PersonaUpgradeNotice'
 import { toast } from '../../state/toast'
@@ -25,14 +25,8 @@ import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregat
  * Revert/Delete write straight through to disk via `window.api.agents.*`
  * (agentLibrary.cjs), scoped to the global persona directory.
  *
- * Per-project overrides: this is a Home-face, machine-wide page, so it never
- * reads the active tab — no open project is special. The sheet's '+ Add override'
- * opens a PROJECT OVERRIDE block that carries an explicit project picker listing every open project
- * (one entry per unique tab cwd, nothing preselected); choosing one shows and
- * writes that project's frontmatter-only overlay at
- * `<cwd>/.claude/agents/<name>.md`, keyed by the chosen cwd. Any open
- * project's overlay can also be dropped from the "project overrides" chips
- * (`removeOverride`).
+ * Project overrides are gone: a same-name project `.claude/agents/<name>.md` is ignored by Session
+ * Manager, and the sheet only notes which open projects still carry one (`shadowedIn`).
  *
  * The "tags" field assigns/removes session intent tags (TAG_LIBRARY) on this
  * persona — a `tags:` frontmatter line persisted alongside `tools`/`model`.
@@ -44,11 +38,6 @@ import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregat
  * from the persona) is no longer editable here; saves pass it through untouched.
  */
 
-/** Loadout a tool list saves as: none = bare, ['*'] = unbound (only the explicit Unbound choice), else equipped. */
-function loadoutForTools(tools: readonly string[]): 'bare' | 'equipped' | 'unbound' {
-  return tools.length === 0 ? 'bare' : tools.includes('*') ? 'unbound' : 'equipped'
-}
-
 /** One entry per unique `normalizeCwd(tab.cwd)` (so `/a/b/` and `/a/b` are one), sorted by name then cwd. */
 function openProjectsOf(tabs: readonly { cwd: string }[]): OpenProject[] {
   const byCwd = new Map<string, OpenProject>()
@@ -57,14 +46,6 @@ function openProjectsOf(tabs: readonly { cwd: string }[]): OpenProject[] {
     if (cwd && !byCwd.has(cwd)) byCwd.set(cwd, { cwd, name: projectNameFromCwd(cwd) })
   }
   return [...byCwd.values()].sort((a, b) => a.name.localeCompare(b.name) || a.cwd.localeCompare(b.cwd))
-}
-
-/** Tooltip for the list's override badge: per project, which keys a frontmatter-only overlay sets, or "full body".
- *  One line per overrideDetails entry (one per open cwd), so two projects sharing a folder name stay two lines. */
-function overrideSummary(p: AgentPersona): string {
-  return (p.overrideDetails ?? [])
-    .map((d) => `${d.project}: ${overrideParts(d).join(', ') || 'overlay'}`)
-    .join('\n')
 }
 
 const VIEWS = [{ key: 'personas', label: 'Personas' }, { key: 'tags', label: 'Tags' }] as const
@@ -86,10 +67,6 @@ function AgentLibraryComponent() {
   // The selector returns the store's own array; the derived list is built in useMemo, never in it.
   const tabs = useSessions((s) => s.tabs)
   const openProjects = useMemo(() => openProjectsOf(tabs), [tabs])
-  // The PROJECT OVERRIDE picker's choice: page state (survives switching personas), null on mount.
-  const [overrideCwd, setOverrideCwd] = useState<string | null>(null)
-  // Derived, so a closed tab falls back to "Choose a project…" with no effect.
-  const overrideProject = openProjects.find((p) => p.cwd === overrideCwd) ?? null
 
   // Re-read after this page's own save; optionally select the saved persona.
   // (Mount + agents:changed refresh live in useAgentPersonasState.)
@@ -289,50 +266,6 @@ function AgentLibraryComponent() {
     }
   }
 
-  // `cwd` is an overrideDetails entry's key (its open project's cwd); `label` is only its folder name.
-  const dropOverride = async (cwd: string, label: string) => {
-    if (!saved) return
-    try {
-      await window.api.agents.removeOverride({ name: saved.name, projectCwd: cwd })
-      toast.info(`removed ${label}'s override of ${saved.name}`)
-      await load(saved.name)
-    } catch (e) {
-      toast.error((e as Error).message || 'failed to remove override')
-    }
-  }
-
-  // Writes the CHOSEN project's frontmatter-only overlay through the same savePersona IPC (projectCwd
-  // set = overlay, never the global file); clearing both keys drops the overlay via removeOverride.
-  // Keyed by the picked project's normalized cwd, never its folder name (two open projects can share one).
-  // A tab closed between render and click makes main throw ("project not open") → the toast below.
-  const saveOverride = async (overlay: OverlayKeys) => {
-    if (!saved || !overrideProject) return
-    const { cwd: projectCwd, name: projectLabel } = overrideProject
-    setBusy(true)
-    try {
-      if (Object.keys(overlay).length === 0) {
-        await window.api.agents.removeOverride({ name: saved.name, projectCwd })
-        toast.info(`cleared ${projectLabel}'s override of ${saved.name}`)
-      } else {
-        await window.api.agents.savePersona({
-          name: saved.name, projectCwd, description: '', tools: overlay.tools ?? [], color: '', tags: [], body: '',
-          ...(overlay.model ? { model: overlay.model } : {}),
-          ...(overlay.effort ? { effort: overlay.effort } : {}),
-          ...(overlay.tools ? { loadout: loadoutForTools(overlay.tools) } : {}),
-          ...(overlay.mcpServers ? { mcpServers: overlay.mcpServers } : {}),
-          ...(overlay.packs ? { packs: overlay.packs } : {}),
-          ...(overlay.environment ? { environment: overlay.environment } : {}),
-        } as Parameters<typeof window.api.agents.savePersona>[0])
-        toast.info(`saved ${projectLabel}'s override of ${saved.name}`)
-      }
-      await load(saved.name)
-    } catch (e) {
-      toast.error((e as Error).message || 'failed to save project override')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   // No agent selected (and not authoring a new one) = the roster landing.
   if (!selectedName && !creating) {
     return (
@@ -392,11 +325,6 @@ function AgentLibraryComponent() {
                     <span className="flex items-center gap-1.5">
                       {isDirty && <span className="text-[10px] font-semibold text-accent">unsaved</span>}
                       {p.upgrade && <span data-testid={`agent-row-upgrade-${p.name}`}><Badge tone="accent">update</Badge></span>}
-                      {!isDirty && p.overridingProjects.length > 0 && (
-                        <span title={overrideSummary(p)}>
-                          <Badge tone="dim">{p.overridingProjects.length} override{p.overridingProjects.length > 1 ? 's' : ''}</Badge>
-                        </span>
-                      )}
                       <span data-testid="agent-row-model" className="font-mono">{p.model ?? 'inherit'}</span>
                       {confirming ? (
                         <span className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -466,11 +394,6 @@ function AgentLibraryComponent() {
               onRevert={revert}
               onSave={save}
               onDelete={remove}
-              onDropOverride={dropOverride}
-              projects={openProjects}
-              selected={overrideProject}
-              onSelect={setOverrideCwd}
-              onSaveOverride={saveOverride}
               />
             </>
           ) : (

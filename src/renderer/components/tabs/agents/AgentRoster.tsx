@@ -77,7 +77,6 @@ function cardSummary(p: AgentPersona, state: LoadoutState): string {
   return summaryOf(p, state)
 }
 
-const FIELD_WORD: Record<string, string> = { tools: 'gear', mcpServers: 'gear', packs: 'gear' }
 
 function avatarColor(c: string | null): string {
   if (!c) return '#8a7a60'
@@ -222,13 +221,7 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, v
             const state = loadoutOf(p)
             const servers = serversOf(p)
             const bad = servers.filter((s) => failing.has(s))
-            const overrides = p.overridingProjects.length
-            const details = p.overrideDetails ?? []
-            const keys = [...new Set(details.flatMap((d) => d.fields.map((f) => FIELD_WORD[f] ?? f)))]
-            const overrideNote = details.length
-              ? `Overridden in ${details.map((d) => d.project).join(', ')}${keys.length ? ` — ${keys.join(', ')}` : ''}`
-              : overrides ? `Overridden in ${p.overridingProjects.join(', ')}` : null
-            const note = bad.length ? `${bad[0]} is failing — check it in MCP` : overrideNote
+const note = bad.length ? `${bad[0]} is failing — check it in MCP` : null
             const gear = builtinsOf(p)
             const packs = (p as AgentPersona & { packs?: string[] }).packs ?? []
             return (

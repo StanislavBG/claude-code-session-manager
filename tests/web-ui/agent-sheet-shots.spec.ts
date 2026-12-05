@@ -12,11 +12,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // over a stub window.api shaped like the character-sheet design's sample data (12 personas: 3 undecided,
 // 7 equipped, 1 bare, 1 unbound; an armory with built-ins, 3 MCP servers, 2 packs, risk marks) and writes
 // one PNG per frame x scheme at the design's page-area size (1592x1040):
-//   roster, sheet, sheet-list-expanded, armory-drag, mcp-powers, undecided, project-override  -> <frame>-light.png / -dark.png
+//   roster, sheet, sheet-list-expanded, armory-drag, mcp-powers, undecided, shadowed-notice  -> <frame>-light.png / -dark.png
 //
 // REFERENCE: session-manager-operations/design-mocks/agent-character-sheet/renders/ (light, 1592x1040):
 //   roster=1a-roster  sheet=1b-sheet-workbench  armory-drag=1e-armory-mid-drag  mcp-powers=1f-mcp-powers
-//   undecided=1g-undecided-first-run  project-override=1h-project-override
+//   undecided=1g-undecided-first-run
 // HOW TO COMPARE: run this spec, open each light PNG beside its reference render (same size) and check
 // layout, labels, counts and states against DESIGN_SPEC.md (deliberate deviations listed there); dark is
 // checked for legibility only. Output folder: ./shotsOutDir.ts (default test-results/agent-sheet/,
@@ -101,21 +101,10 @@ const FRAMES: Frame[] = [
     const box = await cards.first().boundingBox(); const sec = await page.getByTestId('agent-undecided-choice').boundingBox()
     if (!box || !sec || box.width < sec.width * 0.8) throw new Error('first-run cards must be full width')
     await page.getByTestId('agent-runs-today').waitFor() } },
-  // 1h: builder's sheet in project mode — Global | In project ▾ picks Self, whose overlay overrides the model.
-  { name: 'project-override', testid: 'agent-roster', reference: '1h-project-override.png', setUp: async (page) => {
+  // A persona some open project still shadows with its own .claude/agents/<name>.md: the one-line notice.
+  { name: 'shadowed-notice', testid: 'agent-roster', reference: '(none: no design mock)', setUp: async (page) => {
     await openSheet('builder')(page)
-    await page.getByRole('button', { name: 'In project' }).click()
-    await page.getByTestId('agent-project-pill').click()
-    await page.getByTestId('agent-project-option').filter({ hasText: 'Self' }).click()
-    await page.getByTestId('agent-project-override').waitFor()
-    // 1h layout: 'In <project> ▾' pill, project badge on the avatar, overlay header path, no empty DETAILS card, Other-projects card.
-    if (!/In Self/.test((await page.getByTestId('agent-project-pill').textContent()) ?? '')) throw new Error("scope control must be the 'In Self ▾' pill")
-    await page.getByTestId('agent-project-badge').waitFor()
-    if (!/PROJECT OVERLAY.*\/Self\/\.claude\/agents\/builder\.md/.test((await page.getByTestId('agent-header-path').textContent()) ?? '')) throw new Error('header path must be the overlay path')
-    if (await page.getByTestId('agent-details').count()) throw new Error('no empty DETAILS card in project mode')
-    await page.getByTestId('agent-other-projects').waitFor()
-    // The override shot must show the overridden gear key (a guard that can never throw is no guard).
-    if (await page.getByTestId('agent-overridden-mcpServers').count() === 0) throw new Error('project-override shot shows no agent-overridden-mcpServers marker')
+    await expect(page.getByTestId('agent-shadowed-notice')).toContainText('Self')
   } },
   // Persona upgrade: the roster card's marker, then the sheet's notice + the list row badge with the diff open.
   { name: 'persona-upgrade-roster', testid: 'agent-roster', reference: '(none: no design mock)', setUp: async (page) => { await expect(page.getByTestId('agent-roster-upgrade-architect')).toBeVisible() } },

@@ -42,8 +42,7 @@ const PERSONAS: AgentPersona[] = [
     tags: [], projects: [], action: null, actionLabel: null,
     path: '/home/bilko/.claude/agents/builder.md',
     body: 'You are the Builder agent.',
-    overridingProjects: ['session-manager'],
-    overrideDetails: [{ project: 'session-manager', cwd: '/home/bilko/Projects/session-manager', fields: [], bodyOverridden: true, issue: null }],
+    shadowedIn: [{ project: 'session-manager', cwd: '/home/bilko/Projects/session-manager' }],
   },
   {
     name: 'debugger',
@@ -55,8 +54,7 @@ const PERSONAS: AgentPersona[] = [
     tags: [], projects: [], action: null, actionLabel: null,
     path: '/home/bilko/.claude/agents/debugger.md',
     body: 'You are the Debugger agent.',
-    overridingProjects: [],
-    overrideDetails: [],
+    shadowedIn: [],
   },
 ]
 
@@ -73,8 +71,7 @@ const PINNED_MODEL_PERSONA: AgentPersona = {
   tags: [], projects: [], action: null, actionLabel: null,
   path: '/home/bilko/.claude/agents/pinned-model-agent.md',
   body: 'You are pinned to a concrete model.',
-  overridingProjects: [],
-  overrideDetails: [],
+  shadowedIn: [],
 }
 
 function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
@@ -84,7 +81,6 @@ function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
       listPersonas: vi.fn().mockResolvedValue(personas),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
-      removeOverride: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
         changedHandlers.push(handler)
         return () => {
@@ -152,10 +148,10 @@ describe('AgentLibrary', () => {
     expect(card.textContent).toContain('The actor a session opens with')
   })
 
-  it('selects the first persona by default and shows its detail, incl. the overriding project (AC 6: builder overridden by session-manager)', async () => {
+  it('selects the first persona by default and shows its detail, incl. the shadowed notice for a project carrying its own builder.md', async () => {
     const el = await mount()
     expect(el.textContent).toContain('Watch git history and drive the next publish.')
-    expect(el.textContent).toContain('1 override')
+    expect(el.querySelector('[data-testid="agent-shadowed-notice"]')!.textContent).toContain('session-manager')
     expect(el.textContent).toContain('Read')
   })
 
@@ -421,20 +417,12 @@ describe('AgentLibrary', () => {
     expect(el.textContent).toContain('agents carrying this tag')
   })
 
-  it('a persona with an overlay: no chip row; In project shows the pill and marks the overridden model', async () => {
-    installWindowApiMock([
-      {
-        ...PERSONAS[1],
-        overridingProjects: ['Self'],
-        overrideDetails: [{ project: 'Self', cwd: '/home/bilko/Self', fields: ['model', 'effort'], values: { model: 'sonnet', effort: 'medium' }, bodyOverridden: false, issue: null }],
-      },
-    ])
+  it('a shadowed persona: no scope switch, no pill, the shadowed notice names the project', async () => {
+    installWindowApiMock([{ ...PERSONAS[1], shadowedIn: [{ project: 'Self', cwd: '/home/bilko/Self' }] }])
     const el = await mount()
-    expect(el.querySelector('[data-testid="agent-override-chip"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-scope-switch"]')).toBeNull()
     expect(el.querySelector('[data-testid="agent-project-pill"]')).toBeNull()
-    const inProject = Array.from(el.querySelectorAll('[data-testid="agent-scope-switch"] button')).find((b) => b.textContent === 'In project') as HTMLElement
-    await act(async () => { inProject.click(); await Promise.resolve() })
-    expect(el.querySelector('[data-testid="agent-project-pill"]')).toBeTruthy()
+    expect(el.querySelector('[data-testid="agent-shadowed-notice"]')!.textContent).toContain('Self')
   })
 
   it('the body is edited in DocumentEditorPane (Document mode) and saved as the body, Revert discards it', async () => {

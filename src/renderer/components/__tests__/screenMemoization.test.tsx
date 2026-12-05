@@ -172,7 +172,6 @@ function installBroadWindowApiMock() {
       listPersonas: vi.fn().mockResolvedValue([] as AgentPersona[]),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
-      removeOverride: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
         changedHandlers.push(handler)
         return () => {

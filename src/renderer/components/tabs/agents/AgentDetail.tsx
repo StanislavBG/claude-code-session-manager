@@ -91,81 +91,8 @@ function gearOf(p: AgentPersona): Pick<Draft, 'mcpServers' | 'packs' | 'environm
 
 export const BLANK_DRAFT: Draft = { name: 'new-agent', description: '', tools: ['Read', 'Grep'], model: 'inherit', effort: 'inherit', color: '', tags: [], body: '', agentCli: 'claude', agentCliModel: '', loadout: 'equipped' }
 
-type OverrideDetail = NonNullable<AgentPersona['overrideDetails']>[number]
-
-/** An open project the PROJECT OVERRIDE picker can target: a unique normalized tab cwd and its folder name. */
+/** An open project (a unique normalized tab cwd and its folder name). */
 export interface OpenProject { cwd: string; name: string }
-
-/** What one project's overlay of a persona overrides: its frontmatter keys (minus `name`), plus "full body". */
-export function overrideParts(d: OverrideDetail): string[] {
-  return [...d.fields.filter((f) => f !== 'name'), ...(d.bodyOverridden ? ['full body'] : [])]
-}
-
-/** The keys a project overlay can carry (absent = inherits the global persona). `tools: []` = every tool. */
-export interface OverlayKeys {
-  model?: string
-  effort?: string
-  tools?: string[]
-  mcpServers?: string[]
-  packs?: string[]
-  environment?: string
-}
-const OVERLAY_ARRAY_KEYS = ['tools', 'mcpServers', 'packs'] as const
-const splitList = (v: string): string[] => v.split(',').map((x) => x.trim()).filter((x) => x && x !== '[]')
-
-/** A project's overlay as typed keys, parsed from the merged view's per-key values. */
-export function overlayOf(d: OverrideDetail): OverlayKeys {
-  const v = d.values ?? {}
-  const out: OverlayKeys = {}
-  if (d.fields.includes('model') && v.model) out.model = v.model
-  if (d.fields.includes('effort') && v.effort) out.effort = v.effort
-  if (d.fields.includes('environment') && v.environment) out.environment = v.environment
-  if (d.fields.includes('tools') && v.tools !== undefined) { const t = splitList(String(v.tools)); out.tools = t }
-  if (d.fields.includes('mcpServers') && v.mcpServers !== undefined) out.mcpServers = splitList(String(v.mcpServers))
-  if (d.fields.includes('packs') && v.packs !== undefined) out.packs = splitList(String(v.packs))
-  return out
-}
-
-/** Apply a draft-shaped edit to an overlay: 'inherit' / empty list / blank = the key goes back to global (an explicitly emptied tools/mcpServers/packs is kept as [] = replace with none). */
-export function overlayEdit(overlay: OverlayKeys, patch: Partial<Draft>): OverlayKeys {
-  const next: OverlayKeys = { ...overlay }
-  for (const k of ['model', 'effort', 'environment'] as const) {
-    if (!(k in patch)) continue
-    const v = patch[k]
-    if (!v || v === 'inherit') delete next[k]
-    else next[k] = v
-  }
-  if (patch.tools) next.tools = patch.tools
-  for (const k of ['mcpServers', 'packs'] as const) {
-    if (!(k in patch)) continue
-    const v = patch[k]
-    if (v) next[k] = v
-    else delete next[k]
-  }
-  return next
-}
-
-/** Per overridden key: what differs from the global draft, as display lines. */
-export function overlayDiff(global: Draft, overlay: OverlayKeys, project = 'project'): Array<{ label: string; keys: Array<keyof OverlayKeys>; lines: string[] }> {
-  const out: Array<{ label: string; keys: Array<keyof OverlayKeys>; lines: string[] }> = []
-  for (const k of ['model', 'effort', 'environment'] as const) {
-    const o = overlay[k]
-    if (o !== undefined) out.push({ label: k, keys: [k], lines: [`~ ${global[k] ?? 'default'} → ${o}`] })
-  }
-  for (const k of OVERLAY_ARRAY_KEYS) {
-    const o = overlay[k]
-    if (o === undefined) continue
-    const g = global[k] ?? []
-    // An explicit empty overlay replaces a global that is unset or non-empty: that is a change, not "same".
-    if (o.length === 0 && (global[k] === undefined || g.length > 0)) {
-      out.push({ label: k, keys: [k], lines: [`${k}: none in ${project}`, ...g.map((x) => `− ${x}`)] })
-      continue
-    }
-    const lines = [...o.filter((x) => !g.includes(x)).map((x) => `+ ${x}`), ...g.filter((x) => !o.includes(x)).map((x) => `− ${x}`)]
-    out.push({ label: k, keys: [k], lines: lines.length ? lines : ['same as global'] })
-  }
-  return out
-}
 
 export function MoreMenu({ items }: { items: ReadonlyArray<{ label: string; testId: string; danger?: boolean; disabled?: boolean; info?: boolean; onSelect: () => void }> }) {
   const [open, setOpen] = useState(false)

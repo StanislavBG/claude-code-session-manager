@@ -19,7 +19,7 @@ vi.mock('../../editor/DocumentEditorPane', () => ({
 const persona = (loadout: string, tools: string[], extra: object = {}): AgentPersona => ({
   name: 'dev-lead', description: 'd', tools, model: 'sonnet', effort: null, color: null,
   tags: [], projects: [], action: null, actionLabel: null, path: '/x/dev-lead.md', body: 'b',
-  overridingProjects: [], overrideDetails: [], loadout, ...extra,
+  shadowedIn: [], loadout, ...extra,
 }) as unknown as AgentPersona
 
 let container: HTMLDivElement | null = null
@@ -31,7 +31,7 @@ async function mount(p: AgentPersona) {
     agents: {
       listPersonas: vi.fn().mockResolvedValue([p]),
       armory: vi.fn().mockResolvedValue({ builtins: ['Read', 'Grep', 'Edit'].map((id) => ({ id, label: id, badges: [] })), bundledSkills: [], mcpServers: [], packs: [], unpackedSkills: [], errors: [] }),
-      savePersona: vi.fn(), deletePersona: vi.fn(), removeOverride: vi.fn(), onChanged: vi.fn(() => () => {}),
+      savePersona: vi.fn(), deletePersona: vi.fn(), onChanged: vi.fn(() => () => {}),
     },
     app: { homeDir: vi.fn().mockResolvedValue('/home/bilko') },
     config: {

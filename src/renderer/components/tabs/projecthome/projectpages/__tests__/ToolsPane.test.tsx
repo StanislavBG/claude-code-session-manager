@@ -15,7 +15,7 @@ const CWD = '/p/alpha'
 
 const persona = (name: string, tags: string[]): AgentPersona => ({
   name, description: null, tools: [], model: null, effort: null, color: null, tags: tags as AgentPersona['tags'],
-  projects: [], action: null, actionLabel: null, path: '', body: '', overridingProjects: [],
+  projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [],
 })
 
 function macro(over: Partial<Macro> = {}): Macro {

@@ -528,7 +528,7 @@ export const ERD_ENTITIES: ErdEntity[] = [
       { name: 'title', type: 'string | null', optional: true },
       { name: 'path', type: 'string' },
       { name: 'body', type: 'string' },
-      { name: 'overridingProjects', type: 'string[]' },
+      { name: 'shadowedIn', type: '{ project: string; cwd: string }[]' },
     ],
   },
   {

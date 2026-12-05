@@ -10,7 +10,7 @@ const mk = (name: string, loadout?: string): AgentPersona =>
   ({
     name, description: `${name} desc`, tools: ['Read'], model: 'opus', effort: 'high', color: 'red',
     tags: [], projects: [], action: null, actionLabel: null, path: `/x/${name}.md`, body: '',
-    overridingProjects: [], overrideDetails: [], ...(loadout ? { loadout } : {}),
+    shadowedIn: [], ...(loadout ? { loadout } : {}),
   }) as AgentPersona
 
 let container: HTMLDivElement
@@ -77,10 +77,10 @@ describe('AgentRoster', () => {
     expect(u.className).not.toContain('${')
   })
 
-  it('override footer names the project and keys; undecided cards offer a loadout', async () => {
-    const o = { ...mk('olly', 'equipped'), overridingProjects: ['Self'], overrideDetails: [{ project: 'Self', cwd: '/s', fields: ['model', 'tools'], bodyOverridden: false, issue: null }] } as AgentPersona
+  it('undecided cards offer a loadout; a shadowed persona gets no override footer', async () => {
+    const o = { ...mk('olly', 'equipped'), shadowedIn: [{ project: 'Self', cwd: '/s' }] } as AgentPersona
     await mount([o, mk('u', 'undecided')])
-    expect(container.querySelector('[data-agent-row="olly"] [data-testid="agent-card-note"]')!.textContent).toBe('Overridden in Self — model, gear')
+    expect(container.querySelector('[data-agent-row="olly"] [data-testid="agent-card-note"]')).toBeNull()
     expect(container.querySelector('[data-agent-row="u"]')!.textContent).toContain('Choose a loadout →')
   })
 

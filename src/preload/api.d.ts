@@ -637,13 +637,9 @@ export interface AgentPersona {
   executorOnly?: boolean;
   path: string;
   body: string;
-  /** Project names (basename of cwd) whose currently-open tab overlays this agent. Display-only and never a key —
-   *  two open projects can share a folder name; key on `overrideDetails[].cwd`. */
-  overridingProjects: string[];
-  /** Per open project with an overlay: which frontmatter keys / body the overlay overrides (merged view provenance).
-   *  `cwd` is the open project's normalized absolute cwd — the key for `savePersona`'s `projectCwd` and
-   *  `removeOverride`; `project` is its folder name, a display label only. */
-  overrideDetails?: { project: string; cwd: string; fields: string[]; values?: Record<string, string>; bodyOverridden: boolean; issue: string | null }[];
+  /** Open projects that still carry their own `.claude/agents/<name>.md`. Session Manager ignores that file;
+   *  Claude Code may still use it for in-session subagents. Display-only. */
+  shadowedIn: { project: string; cwd: string }[];
 }
 
 /** Payload for `agents.savePersona` — creates or overwrites a global persona file. */
@@ -678,9 +674,6 @@ export interface AgentPersonaSaveInput {
   actionLabel?: string;
   /** Omit to keep the existing file's value. */
   title?: string;
-  /** An OPEN project's absolute cwd: write that project's frontmatter-only override (only `model`/`effort` are used)
-   *  instead of the global file. A cwd that is not open is rejected — never a global write. */
-  projectCwd?: string;
   /** Bundled-persona version stamp (seedAgentPersonas.cjs). Omit to carry over the existing file's stamp unchanged. */
   seedVersion?: number;
   /** Omit to keep the existing file's value. */
@@ -3189,8 +3182,6 @@ export interface SessionManagerAPI {
     takeBundledPersona: (p: { name: string }) => Promise<{ backupPath: string; seedVersion: number }>;
     /** Hides the upgrade notice for this bundled version. */
     dismissPersonaUpgrade: (p: { name: string; bundledVersion: number }) => Promise<{ ok: true }>;
-    /** Drops the overlay of the OPEN project at `projectCwd` (an `overrideDetails[].cwd`). */
-    removeOverride: (payload: { name: string; projectCwd: string }) => Promise<{ ok: boolean }>;
     /** Raw persona `.md` text for the New Epic AIM composer (epicIntake.ts's `agentBody`),
      *  resolved via personaResolve (global persona; a same-name project file is ignored) for `cwd` — unlike
      *  `listPersonas` above, which only reads the global directory. Null when neither
@@ -3230,7 +3221,7 @@ export interface SessionManagerAPI {
     }>;
     /** Gear armory read model (`agentArmory.cjs`): every equippable tool/skill/MCP/pack with badges. Never throws; source failures land in `errors`. */
     armory: (payload: { cwd?: string }) => Promise<Armory>;
-    /** Fires after any save/delete/removeOverride — subscribers should re-fetch listPersonas(). */
+    /** Fires after any save/delete — subscribers should re-fetch listPersonas(). */
     onChanged: (handler: () => void) => () => void;
   };
   macros: {

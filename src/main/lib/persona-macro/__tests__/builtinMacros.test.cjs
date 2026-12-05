@@ -23,10 +23,10 @@ function frontmatter(doc) {
   return fm;
 }
 
-test('builtin demo-video macro is v13 with the character + styles + length prompt', () => {
+test('builtin demo-video macro is v14 with the character + styles + length prompt', () => {
   const macro = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
-  expect(macro.builtinVersion).toBe(13);
-  expect(macro.priorPrompts).toHaveLength(12);
+  expect(macro.builtinVersion).toBe(14);
+  expect(macro.priorPrompts).toHaveLength(13);
   expect(macro.builtinVersion).toBe(macro.priorPrompts.length + 1);
   for (const t of ['project_video_write', 'Video kind:', 'Video target:', 'Entry id']) expect(macro.prompt).toContain(t);
   expect(macro.prompt).toContain('Video length: N');
@@ -164,8 +164,8 @@ test('built-in macros declare a frozen background job', () => {
   expect(home.prompt).toContain('project_page_write');
   expect(home.prompt).toContain("'Page:");
   expect(home.prompt).toContain("'Entry id'");
-  expect(demo.builtinVersion).toBe(13);
-  expect(demo.priorPrompts).toHaveLength(12);
+  expect(demo.builtinVersion).toBe(14);
+  expect(demo.priorPrompts).toHaveLength(13);
 });
 
 // The Project Home Generate composer always sends these lines (design-mocks/project-home-v2/DESIGN_SPEC.md
@@ -191,8 +191,8 @@ test('Project Home v3 honours the Audience, Length and Read from lines and keeps
 
 test('Demo Video v7+ honours Video kind/style/length and Character on|off lines and keeps every v6 clause', () => {
   const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
-  expect(demo.builtinVersion).toBe(13);
-  expect(demo.priorPrompts).toHaveLength(12);
+  expect(demo.builtinVersion).toBe(14);
+  expect(demo.priorPrompts).toHaveLength(13);
   // priorPrompts[5] is the shipped v6 prompt, byte for byte; v7 kept every v6 clause
   expect(sha256(demo.priorPrompts[5])).toBe('5b6696fc59a315f04158e191b48b8cdf375b5deaafd87f9d99fed523661ccc49');
   // v12 replaced only the Kokoro narration sentence with the kit speak path (see the v12 test)
@@ -282,16 +282,27 @@ test('Demo Video v12 narrates through the kit speak path with the Voice line, re
   }
 });
 
+const V14_REAL = "A 'Video kind: Real content' line means a video recorded from the live public site at the 'Video target:' URL, made by following the kit's kind-real-content.md playbook instead of repository grounding and the mascot, whatever a Character line says: nothing drawn, saved as kind real-content with no MP4 export; with no usable http(s) 'Video target:' URL, or a site that cannot be recorded, save nothing, say why in your report, and never fall back to a Project demo. ";
+
+test('Demo Video v14 adds only the Real content sentence to v13', () => {
+  const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
+  const v13 = demo.priorPrompts[12];
+  expect(demo.priorPrompts.at(-1)).toBe(v13);
+  const anchor = 'never falls back to a Project demo. ';
+  expect(v13.split(anchor)).toHaveLength(2);
+  expect(demo.prompt).toBe(v13.replace(anchor, anchor + V14_REAL));
+  for (const t of ['kind-real-content.md', 'kind real-content', 'no MP4 export', 'save nothing', 'never fall back to a Project demo', 'whatever a Character line says']) expect(demo.prompt).toContain(t);
+});
+
 const V12_LENGTH = "60 seconds long when the additional instructions carry a 'Video length: 60' line and 30 seconds otherwise; a 'Video length: 30' line means 30 seconds.";
 const V13_LENGTH = "N seconds long when the additional instructions carry a 'Video length: N' line (N a whole number from 5 to 300) and 30 seconds with no such line; a 'Video length: 30' line means 30 seconds, a value above 300 means 300 seconds, and a value below 5 or not a whole number means 30 seconds and the report says so.";
 
 test('Demo Video v13 takes any length N from 5 to 300 s, replacing only the length sentence of v12', () => {
   const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
   const v12 = demo.priorPrompts[11];
-  expect(demo.priorPrompts.at(-1)).toBe(v12);
   expect(sha256(v12)).toBe('c75f8ff31e920e87ae8cec25ef2761550cd770309ed1baec32f31ab1488f6106');
   expect(v12.split(V12_LENGTH)).toHaveLength(2);
-  expect(demo.prompt).toBe(v12.replace(V12_LENGTH, V13_LENGTH));
+  expect(demo.priorPrompts[12]).toBe(v12.replace(V12_LENGTH, V13_LENGTH));
   expect(demo.prompt).not.toContain("60 seconds long when the additional instructions carry a 'Video length: 60' line");
   for (const t of ["'Video length: N'", "'Video length: 30'", 'from 5 to 300', 'above 300 means 300', 'the report says so']) expect(demo.prompt).toContain(t);
   expect(demo.job.estimateMinutes).toBe(60);
@@ -306,7 +317,7 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   const { MacroSchema, renderMacroPrompt, defaultMacroValues, ensureBuiltins } = require('../macroLibrary.cjs');
   const sha = (id) => crypto.createHash('sha256').update(JSON.stringify(BUILTIN_MACROS.find((m) => m.id === id))).digest('hex');
   expect(sha('builtin-project-home')).toBe('86684a527edca103fb7ae9612d412b86d5d4f546b122e6cc900fa9e6d2492113');
-  expect(sha('builtin-demo-video')).toBe('c09066dae461f1994915f1759c7a8bd01d5ca0575c0649650d82af6637b1f52d');
+  expect(sha('builtin-demo-video')).toBe('dbfe02ca48c9e406188dd8c22c63c646fcf0216f54ccd08bbfdce94b6d103e9c');
   expect(sha('builtin-review-md-network')).toBe('bd1db93109f81463704d5bae0656a25219a97fda73a22ca264e8a6018422ecbf');
 
   const b = BUILTIN_MACROS.find((m) => m.id === 'builtin-review-md-network');

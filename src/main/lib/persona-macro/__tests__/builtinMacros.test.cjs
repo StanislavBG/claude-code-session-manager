@@ -75,9 +75,16 @@ test('demo-video-builder persona sections are balanced and never nested', () => 
 
 test('demo-video-builder persona keeps its output contract rules', () => {
   const body = personaBody().toLowerCase();
-  for (const needle of ['XMLHttpRequest', 'system font stack', 'prefers-reduced-motion', 'Under 2 MB total', 'Never retype the base64 audio']) {
+  for (const needle of ['XMLHttpRequest', 'system font stack', 'prefers-reduced-motion', '2 MB per started 30 s of D', 'Never retype the base64 audio']) {
     expect(body).toContain(needle.toLowerCase());
   }
+});
+
+test('length_and_pacing takes any length N up to 300 s', () => {
+  const body = personaBody();
+  const sec = body.slice(body.indexOf('<length_and_pacing>'), body.indexOf('</length_and_pacing>'));
+  for (const needle of ['Video length: N', '300', 'floor(D/5)']) expect(sec).toContain(needle);
+  expect(body).not.toContain('(30 or 60)');
 });
 
 test('plain language and close rules sit above the intake cut', () => {
@@ -91,7 +98,7 @@ test('plain language and close rules sit above the intake cut', () => {
 
 test('persona is length-aware, slower, and has the whiteboard palette', () => {
   const body = personaBody();
-  for (const needle of ['Video length: 60', 'content="D"', 'duration: D', 'np.zeros(D * sr', 'at least 5 s', 'at least 1.0 s', 'at least 6 marker-drawn elements', '#D62828', '#E4471C', '#F77F00']) {
+  for (const needle of ['Video length: N', 'content="D"', 'duration: D', 'np.zeros(D * sr', 'at least 5 s', 'at least 1.0 s', 'at least 6 marker-drawn elements', '#D62828', '#E4471C', '#F77F00']) {
     expect(body).toContain(needle);
   }
   for (const gone of ['content="30"', 'duration: 30', 'np.zeros(30 * sr', 'a 30-second animated demo']) {

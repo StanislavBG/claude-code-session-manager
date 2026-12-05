@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const { applyStructuredPrdPatch } = require('../prdBodyPatch.cjs');
 const { buildPrdBody } = require('../prdCreate.cjs');
+const { HTTP_CRITERION_NOTE } = require('../prdCriteria.cjs');
 const { splitFrontmatter, parsePrdFile } = require('../prdFrontmatter.cjs');
 const { resolveGate, parseChain } = require('../../scheduler/definitionOfDone.cjs');
 
@@ -90,6 +91,20 @@ describe('applyStructuredPrdPatch', () => {
     });
     assert.equal(bad.ok, false);
     assert.match(bad.error, /criteria entry 2: http check url must be loopback only/);
+  });
+
+  it('acceptanceCriteria patch puts HTTP_CRITERION_NOTE on the http line only', () => {
+    const r = applyStructuredPrdPatch(splitFrontmatter(makeBody()).body, {
+      acceptanceCriteria: [
+        'manual one',
+        { statement: 'GET /x returns 200', check: { kind: 'http', spec: { url: 'http://127.0.0.1:1337/x', status: 200 } } },
+      ],
+    });
+    assert.equal(r.ok, true);
+    const lines = r.body.split('\n');
+    const httpLine = lines.find((l) => l.includes('GET /x returns 200'));
+    assert.ok(httpLine && httpLine.endsWith(HTTP_CRITERION_NOTE), httpLine);
+    for (const l of lines) if (l !== httpLine) assert.ok(!l.includes(HTTP_CRITERION_NOTE), l);
   });
 
   it('rejects a gate with a shell metacharacter and leaves the body unchanged', { repeats: 20 }, () => {

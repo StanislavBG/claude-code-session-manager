@@ -491,4 +491,31 @@ describe('GenerateComposer — Real content sign-in hint', () => {
     expect(hint).toMatch(/sign in once/)
     expect(hint).not.toMatch(/Public pages only/)
   })
+
+  const hintText = () => $('[data-testid="composer-target-hint"]').textContent ?? ''
+  const hasCharacter = () => document.querySelector('[data-testid="composer-character"]') !== null
+
+  it('hides the Character toggle on Real content and restores it on Project demo', () => {
+    mount(<GenerateComposer kind="video" initialTplId="demo" onClose={vi.fn()} onGenerate={vi.fn<OnGenerate>()} />)
+    expect(picked('Kind')).toBe('Project demo')
+    expect(hasCharacter()).toBe(true)
+    click(option('Kind', 'Real content'))
+    expect(hasCharacter()).toBe(false)
+    expect(lines()).toContain('Character: off')
+    click(option('Kind', 'Project demo'))
+    expect(hasCharacter()).toBe(true)
+  })
+
+  it('shows the invalid-URL hint and disables Generate until the URL is a real http(s) URL', () => {
+    mount(<GenerateComposer kind="video" initialTplId="real-content" onClose={vi.fn()} onGenerate={vi.fn<OnGenerate>()} />)
+    for (const bad of ['', 'example.com']) {
+      type(target(), bad)
+      expect(hintText()).toMatch(/Enter an http or https URL/)
+      expect(generate().disabled).toBe(true)
+    }
+    type(target(), 'https://example.com')
+    expect(hintText()).not.toMatch(/Enter an http or https URL/)
+    expect(hintText()).toMatch(/sign in once/)
+    expect(generate().disabled).toBe(false)
+  })
 })

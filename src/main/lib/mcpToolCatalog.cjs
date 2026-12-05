@@ -1131,7 +1131,7 @@ const MCP_TOOL_CATALOG = [
     exampleArgs: {},
     notes: 'Always returns the static catalog even when the session-manager app is not running — only the '
       + '`readiness` section of the response depends on the admin API being reachable. '
-      + 'Demo Video (Project Home ▸ Videos ▸ Generate video) makes five kinds: Project demo, Blog post, Feature, TikTok (9:16) and Marketing (16:9). '
+      + 'Demo Video (Project Home ▸ Videos ▸ Generate video) makes six kinds: Project demo, Real content (films the live product; its target, an http or https product URL, is required), Blog post, Feature, TikTok (9:16) and Marketing (16:9). '
       + 'Its Review first option (default on for TikTok, off for the others) stops the job for a human review before the final save. '
       + 'A TikTok takes an optional series brief path as its target, a Marketing an optional landing page URL. '
       + 'TikTok and Marketing save an MP4 and poster with project_video_write; a persona saved with project_character_write hosts every Demo Video unless Character is off, '

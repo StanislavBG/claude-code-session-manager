@@ -8,7 +8,7 @@
  *
  * The primary button quick-launches the template's defaults (`onQuick`). A template whose defaults
  * cannot generate opens the composer on itself (`onCustomize`) instead, never `onQuick`: the page
- * Custom topic (no topic yet) reads `Name a topic`, the Blog post video `Name a post` and the Feature
+ * Custom topic (no topic yet) reads `Name a topic`, the Blog post video `Name a post`, the Real content video `Name a URL` and the Feature
  * video `Name a feature` (no target yet) — the same `canGenerate` rule that disables the composer's
  * own button. Customize always opens the composer on that template.
  *
@@ -131,7 +131,9 @@ const CARDS: Record<LibraryKind, readonly StarterCard[]> = {
       ? null
       : t.kind === 'Feature'
         ? 'Name a feature'
-        : 'Name a post',
+        : t.kind === 'Real content'
+          ? 'Name a URL'
+          : 'Name a post',
   })),
 }
 

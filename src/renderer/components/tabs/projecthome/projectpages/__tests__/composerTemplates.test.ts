@@ -98,13 +98,13 @@ describe('template data — prototype lines 779–856, verbatim', () => {
   })
 
   it('VIDEO_TEMPLATES are the prototype VIDEO_TPLS in order, then TikTok and Marketing', () => {
-    expect(VIDEO_TEMPLATES.map((t) => t.id)).toEqual(['demo', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing'])
+    expect(VIDEO_TEMPLATES.map((t) => t.id)).toEqual(['demo', 'real-content', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing'])
     // One deliberate deviation: the Feature template names no default feature (a blank target blocks Generate).
     // Second deviation: chips are project-neutral (checked below), so they are not compared.
     // Third: `review` (Review first) is not in the prototype; every prototype template has it off.
     const noChips = ({ chips: _chips, review: _review, ...rest }: Row) => rest
     const proto = protoRows('VIDEO_TPLS').map((r) => (r.id === 'feature' ? { ...r, target: '' } : r))
-    const fromProto = VIDEO_TEMPLATES.slice(0, proto.length)
+    const fromProto = VIDEO_TEMPLATES.filter((t) => t.id !== 'real-content').slice(0, proto.length)
     expect(fromProto.map((t) => noChips({ ...t }))).toEqual(proto.map(noChips))
     for (const t of fromProto) expect(t.review).toBe(false)
   })
@@ -130,8 +130,8 @@ describe('template data — prototype lines 779–856, verbatim', () => {
       { id: 'git', label: 'Git log' },
     ])
     expect(READ_SOURCES).toEqual(prototypeConst('READS'))
-    expect(VIDEO_KINDS).toEqual([...(prototypeConst('KINDS') as string[]), 'TikTok', 'Marketing'])
-    expect(VIDEO_KINDS).toEqual(['Project demo', 'Blog post', 'Feature', 'TikTok', 'Marketing'])
+    expect(VIDEO_KINDS.filter((k) => k !== 'Real content')).toEqual([...(prototypeConst('KINDS') as string[]), 'TikTok', 'Marketing'])
+    expect(VIDEO_KINDS).toEqual(['Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing'])
     expect(VIDEO_STYLES.map(({ id, note, sample }) => ({ id, note, sample }))).toEqual(
       protoRows('STYLES').map(({ id, note, sample }) => ({ id, note, sample })),
     )

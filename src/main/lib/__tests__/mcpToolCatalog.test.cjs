@@ -831,3 +831,10 @@ test('project_video_write notes limit tiktok and marketing to 60 s', () => {
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'project_video_write');
   expect(entry.notes).toMatch(/tiktok and marketing are limited to 60 s/i);
 });
+
+test('session_manager_help notes name six Demo Video kinds, including Real content and its required URL', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'session_manager_help');
+  expect(entry.notes).toMatch(/six kinds: Project demo, Real content/);
+  expect(entry.notes).toMatch(/Real content[^.]*http or https product URL, is required/);
+  expect(entry.notes).not.toMatch(/five kinds/);
+});

@@ -184,6 +184,7 @@ const KIND_LABELS: Partial<Record<ProjectVideoMeta['kind'], string>> = {
   episode: 'Episode',
   tiktok: 'TikTok',
   marketing: 'Marketing',
+  'real-content': 'Real content',
 }
 
 /** A video kind as the library shows it: 'episode' / 'tiktok' / 'marketing' read 'Episode' / 'TikTok' / 'Marketing'; the others keep their slug. */

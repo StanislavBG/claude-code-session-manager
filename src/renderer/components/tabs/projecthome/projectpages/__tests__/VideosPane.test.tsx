@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { VideosPane, type VideosPaneProps } from '../VideosPane'
+import { VideosPane, kindLabel, type VideosPaneProps } from '../VideosPane'
 import { EXTRA_INSTRUCTIONS_CAP } from '../PagesPane'
 import { BUILDING_ROW_ID, type BuildLaunch } from '../BuildingPanel'
 import { VIDEO_STYLES } from '../composerTemplates'
@@ -446,7 +446,7 @@ describe('VideosPane Generate and Regenerate', () => {
     expect(tid('project-home-composer')).toBeNull()
     click(tid('project-home-generate'))
     expect(tid('composer-title')?.textContent).toBe('Generate video')
-    expect(tids('composer-template').map((t) => t.getAttribute('data-tpl'))).toEqual(['demo', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing'])
+    expect(tids('composer-template').map((t) => t.getAttribute('data-tpl'))).toEqual(['demo', 'real-content', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing'])
     click(tid('composer-generate'))
     expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES]])
     expect(tid('project-home-composer')).toBeNull()
@@ -1246,5 +1246,11 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
       expect(badgeOf(tid('video-tool-entry-tt-season'))).toBe('Season complete')
       expect(badgeOf(tid('video-tool-entry-other-ep'))).toBe('Building')
     })
+  })
+})
+
+describe('kindLabel — Real content', () => {
+  it("reads 'real-content' as 'Real content'", () => {
+    expect(kindLabel('real-content')).toBe('Real content')
   })
 })

@@ -342,10 +342,10 @@ describe('GenerateComposer — TikTok and Marketing', () => {
   it('lists the two new templates and the two new kinds', () => {
     mount(<GenerateComposer kind="video" onClose={vi.fn()} onGenerate={vi.fn<OnGenerate>()} />)
     expect(Array.from(document.querySelectorAll<HTMLElement>('[data-testid="composer-template"]')).map((b) => b.dataset.tpl)).toEqual([
-      'demo', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing',
+      'demo', 'real-content', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing',
     ])
     expect(Array.from(document.querySelectorAll('[role="group"][aria-label="Kind"] button')).map((b) => b.textContent)).toEqual([
-      'Project demo', 'Blog post', 'Feature', 'TikTok', 'Marketing',
+      'Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing',
     ])
   })
 

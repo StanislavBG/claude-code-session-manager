@@ -22,9 +22,10 @@
 
 const { VOICE_ID_RE } = require('../demo-video-kit/voiceLibrary.cjs');
 
-const VIDEO_KINDS = Object.freeze(['Project demo', 'Blog post', 'Feature', 'TikTok', 'Marketing']);
+const VIDEO_KINDS = Object.freeze(['Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing']);
 const KIND_SLUGS = Object.freeze({
   'project-demo': 'Project demo',
+  'real-content': 'Real content',
   'blog-post': 'Blog post',
   feature: 'Feature',
   tiktok: 'TikTok',
@@ -33,6 +34,20 @@ const KIND_SLUGS = Object.freeze({
 const VIDEO_STYLES = Object.freeze(['Auto', 'Professional', 'Fun', 'Animated whiteboard', 'Kinetic typography']);
 const TARGET_REQUIRED_KINDS = Object.freeze(['Blog post', 'Feature']);
 const MAX_TARGET = 500;
+const MAX_URL = 300;
+
+/** Real content's target rule (twin of renderer isRealContentUrl): an http(s) URL, no credentials, <= 300 chars. */
+function isRealContentUrl(raw) {
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t || t.length > MAX_URL) return false;
+  let u;
+  try {
+    u = new URL(t);
+  } catch {
+    return false;
+  }
+  return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password;
+}
 const MAX_FOCUS = 2000;
 const RESERVED_LINE_RE = /^\s*(review|replace entry)\s*:/im;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
@@ -104,6 +119,11 @@ function parseScriptPress(body) {
     if (RESERVED_LINE_RE.test(target)) return fail("target may not carry a 'Review:' or 'Replace entry:' line");
   }
   if (TARGET_REQUIRED_KINDS.includes(kind) && !target) return fail(`target is required for a ${kind} video`);
+  if (kind === 'Real content' && !isRealContentUrl(target)) {
+    return fail(`target for a Real content video must be an http or https URL with no username or password, at most ${MAX_URL} characters`);
+  }
+  // Real content films the real product: never a mascot.
+  if (kind === 'Real content') mascot = false;
 
   let focus = '';
   if (body.focus !== undefined) {
@@ -141,6 +161,8 @@ module.exports = {
   parseScriptPress,
   pressLines,
   videoLengthsFor,
+  isRealContentUrl,
+  MAX_URL,
   VIDEO_KINDS,
   VIDEO_STYLES,
   KIND_SLUGS,

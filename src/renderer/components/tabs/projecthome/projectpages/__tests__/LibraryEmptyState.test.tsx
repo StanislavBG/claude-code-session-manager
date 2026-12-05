@@ -178,7 +178,7 @@ describe('LibraryEmptyState', () => {
     expect(tid('library-empty-title', empty)?.textContent).toBe('Show the project in under a minute')
     expect(tid('library-empty-text', empty)?.textContent).toBe(VIDEO_TEXT)
     expect(cards().map((c) => c.getAttribute('data-tpl'))).toEqual(VIDEO_TEMPLATES.map((t) => t.id))
-    expect(quickLabels()).toEqual(['Generate', 'Name a feature', 'Name a post', 'Generate', 'Generate', 'Generate', 'Generate'])
+    expect(quickLabels()).toEqual(['Generate', 'Name a URL', 'Name a feature', 'Name a post', 'Generate', 'Generate', 'Generate', 'Generate'])
     expect(VIDEO_TEMPLATES.map((t) => preview(t.id).getAttribute('data-style'))).toEqual(VIDEO_TEMPLATES.map((t) => t.style))
     expect(preview('demo').classList.contains('bg-bg-elev')).toBe(true)
     expect(preview('feature').classList.contains('bg-accent')).toBe(true)

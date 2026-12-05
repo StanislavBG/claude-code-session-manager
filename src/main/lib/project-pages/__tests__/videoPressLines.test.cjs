@@ -33,6 +33,8 @@ function refused(body) {
 const BODIES = [
   { kind: 'Project demo' },
   { kind: 'project-demo', target: 'ignored for a demo', length: 60, style: 'Professional', focus: 'Lead with the CLI' },
+  { kind: 'Real content', target: 'https://example.com', length: 300, character: true },
+  { kind: 'real-content', target: ' https://example.com/app ', voiceId: 'v1', focus: 'Home, then sign-up' },
   { kind: 'Blog post', target: 'posts/2026-11-hello.md', voiceId: 'narrator-1', reviewFirst: true },
   { kind: 'blog-post', target: '  Release 1.2 notes  ', style: 'Kinetic typography', character: false, focus: '  Keep it short.\nEnd on the install line  ' },
   { kind: 'Feature', target: 'Voice library', length: 60, style: 'Animated whiteboard', voiceId: 'amy_2', character: false },

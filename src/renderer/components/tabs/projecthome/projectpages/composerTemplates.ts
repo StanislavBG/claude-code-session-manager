@@ -29,7 +29,7 @@ export const READ_SOURCES = [
 ] as const
 export type ReadSourceId = (typeof READ_SOURCES)[number]['id']
 
-export const VIDEO_KINDS = ['Project demo', 'Blog post', 'Feature', 'TikTok', 'Marketing'] as const
+export const VIDEO_KINDS = ['Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing'] as const
 export type VideoKind = (typeof VIDEO_KINDS)[number]
 
 export type PageKind = 'Overview' | 'How it works' | 'FAQ' | 'Custom topic'
@@ -39,6 +39,22 @@ export type VideoLength = 15 | 30 | 60 | 120 | 180 | 300
 
 /** Kinds whose target is optional: they generate with or without one. */
 const OPTIONAL_TARGET_KINDS: readonly VideoKind[] = ['TikTok', 'Marketing']
+
+/** Real content's longest URL (twin of main videoPressLines.cjs MAX_URL). */
+export const MAX_REAL_CONTENT_URL = 300
+
+/** Real content's target rule (twin of main isRealContentUrl): an http(s) URL, no credentials, <= 300 chars. */
+export function isRealContentUrl(raw: string): boolean {
+  const t = raw.trim()
+  if (!t || t.length > MAX_REAL_CONTENT_URL) return false
+  let u: URL
+  try {
+    u = new URL(t)
+  } catch {
+    return false
+  }
+  return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password
+}
 
 export interface PageTemplate {
   readonly id: string
@@ -193,6 +209,19 @@ export const VIDEO_TEMPLATES: readonly VideoTemplate[] = [
     chips: ['Close on the project link', 'Lead with the main feature', 'Keep it upbeat'],
   },
   {
+    id: 'real-content',
+    name: 'Real content',
+    blurb: 'Your live product, filmed page by page: the real screens, not a mock-up.',
+    kind: 'Real content',
+    target: '',
+    style: 'Professional',
+    length: 60,
+    mascot: false,
+    review: false,
+    scenes: ['The first page', 'The key flow', 'The result'],
+    chips: ['Show the sign-up flow', 'Start on the home page', 'Slow, readable pace'],
+  },
+  {
     id: 'feature',
     name: 'Feature spotlight',
     blurb: 'One feature, shown step by step.',
@@ -313,7 +342,7 @@ export function videoDefaults(tplId: string, opts: { hasPersona?: boolean } = {}
     target: t.target ?? '',
     style: t.style,
     length: t.length,
-    mascot: t.mascot || opts.hasPersona === true,
+    mascot: t.kind === 'Real content' ? false : t.mascot || opts.hasPersona === true,
     review: t.review,
     focus: '',
   }
@@ -393,6 +422,8 @@ function pageTemplateIdFor(entryId: string): string {
 /** Template + display kind behind a recorded video kind slug. */
 function videoKindFor(slug: string): { tplId: string; kind: VideoKind } {
   switch (slug) {
+    case 'real-content':
+      return { tplId: 'real-content', kind: 'Real content' }
     case 'blog-post':
       return { tplId: 'blog', kind: 'Blog post' }
     case 'feature':
@@ -430,7 +461,7 @@ export function videoCfgFromEntry(meta: ProjectVideoMeta): { tplId: string; cfg:
       target: meta.target?.trim() ?? '',
       style: meta.style,
       length: typeof meta.lengthS === 'number' && meta.lengthS > 0 ? fitLength(kind, meta.lengthS) : 30,
-      mascot: meta.character !== null,
+      mascot: kind === 'Real content' ? false : meta.character !== null,
       review: videoTemplate(tplId).review,
       focus: '',
     },
@@ -444,7 +475,9 @@ export function videoCfgFromEntry(meta: ProjectVideoMeta): { tplId: string; cfg:
  */
 export function canGenerate(kind: 'page' | 'video', tplId: string, cfg: PageCfg | VideoCfg): boolean {
   if (kind === 'video') {
-    return 'kind' in cfg && (cfg.kind === 'Project demo' || OPTIONAL_TARGET_KINDS.includes(cfg.kind) || cfg.target.trim() !== '')
+    if (!('kind' in cfg)) return false
+    if (cfg.kind === 'Real content') return isRealContentUrl(cfg.target)
+    return (cfg.kind === 'Project demo' || OPTIONAL_TARGET_KINDS.includes(cfg.kind) || cfg.target.trim() !== '')
   }
   if (pageTemplate(tplId).page !== 'Custom topic') return true
   return 'topic' in cfg && cfg.topic.trim() !== ''

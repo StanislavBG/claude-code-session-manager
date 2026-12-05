@@ -23,6 +23,7 @@ import {
   type ReadSourceId,
   type VideoCfg,
   type VideoKind,
+  isRealContentUrl,
 } from './composerTemplates'
 import { VoiceSelect, type VoiceOption } from './VoiceSelect'
 
@@ -84,6 +85,8 @@ const VIDEO_ROWS: readonly TemplateRow[] = VIDEO_TEMPLATES.map((t) => ({
 /** Target field per kind (Project demo has none). TikTok and Marketing targets are optional. */
 function targetField(kind: VideoKind): { label: string; placeholder: string; required: boolean } {
   switch (kind) {
+    case 'Real content':
+      return { label: 'Product URL', placeholder: 'https://your-product.example', required: true }
     case 'Feature':
       return { label: 'Feature', placeholder: 'Name one feature, e.g. the search box', required: true }
     case 'TikTok':
@@ -203,7 +206,7 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
       return { ...f, cfg: { ...f.cfg, reads } }
     })
   const setKind = (k: VideoKind) =>
-    setForm((f) => (f.kind === 'video' ? { ...f, cfg: { ...f.cfg, kind: k, length: videoLengthFor(k, f.cfg.length) } } : f))
+    setForm((f) => (f.kind === 'video' ? { ...f, cfg: { ...f.cfg, kind: k, length: videoLengthFor(k, f.cfg.length), ...(k === 'Real content' ? { mascot: false } : {}) } } : f))
   const toggleMascot = () =>
     setForm((f) => (f.kind === 'video' ? { ...f, cfg: { ...f.cfg, mascot: !f.cfg.mascot } } : f))
   const toggleReview = () =>
@@ -393,6 +396,13 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
                         placeholder={targetField(form.cfg.kind).placeholder}
                         className={INPUT}
                       />
+                      {form.cfg.kind === 'Real content' && (
+                        <span data-testid="composer-target-hint" className="text-[11.5px] text-fg-faint">
+                          {isRealContentUrl(form.cfg.target)
+                            ? 'Public pages only: the builder films what anyone can open without signing in.'
+                            : 'Enter an http or https URL (no username or password, at most 300 characters).'}
+                        </span>
+                      )}
                     </label>
                   )}
                   <div className="flex flex-col gap-2">
@@ -436,6 +446,7 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
                       onPick={(length) => setVideo({ length })}
                       format={lengthLabel}
                     />
+                    {form.cfg.kind !== 'Real content' && (
                     <div className="flex flex-col gap-[7px]">
                       <FieldLabel>Character</FieldLabel>
                       <button
@@ -457,6 +468,7 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
                         {hasPersona ? `Persona: ${persona}` : 'Use the project’s mascot'}
                       </button>
                     </div>
+                    )}
                     <div className="flex flex-col gap-[7px]">
                       <FieldLabel>Review first</FieldLabel>
                       <button
@@ -484,14 +496,18 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
 
               <div className="flex flex-col gap-2">
                 <label className="flex flex-col gap-2">
-                  <FieldLabel note="optional">Focus</FieldLabel>
+                  <FieldLabel note="optional">
+                    {form.kind === 'video' && form.cfg.kind === 'Real content' ? 'Pages or flows to show' : 'Focus'}
+                  </FieldLabel>
                   <textarea
                     data-testid="composer-focus"
                     rows={3}
                     value={form.cfg.focus}
                     onChange={(e) => setFocus(e.target.value)}
                     placeholder={
-                      isPage
+                      form.kind === 'video' && form.cfg.kind === 'Real content'
+                        ? 'Which pages or flows? e.g. home page, then the sign-up flow'
+                        : isPage
                         ? 'Anything to emphasize or avoid? e.g. lead with the scheduler'
                         : 'What should the video focus on? e.g. end on the install line'
                     }

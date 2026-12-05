@@ -32,7 +32,7 @@ import { formatAgo } from '../../lib/formatTime'
 import { SessionActionsBar } from './SessionActionsBar'
 import { CollapsibleColumn } from '../layout/CollapsibleColumn'
 
-const STATUS_ORDER: EpicDisplayStatus[] = ['proposed', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
+const STATUS_ORDER: EpicDisplayStatus[] = ['proposed', 'refuted', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
 
 function ChevronIcon({ open }: { open: boolean }) {
   return (
@@ -428,7 +428,8 @@ function QueueRow({ epic, snapshots, events, status, selected, compact, now, onS
           <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
           <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">
             {pinned && <span className="text-accent shrink-0" aria-hidden="true"><PinIcon filled /></span>}
-            <span title={title} className={`min-w-0 truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
+            {/* Title keeps >=96px; the tags shrink and truncate first (full text in their title attrs). */}
+            <span title={title} className={`min-w-[96px] truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
             <EpicInboundTag origin={inbound} small />
             <EpicStartedByTag epic={epic} small />
           </span>
@@ -652,7 +653,7 @@ export function EpicQueue({
       <div className="flex-1 min-h-0 flex flex-col" data-testid="epic-queue-widget">
       {filters}
 
-      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-2 py-1.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-2 py-1.5" data-testid="epic-queue-scroller">
         {isEmpty ? (
           <EmptyState
             title={emptyState?.title ?? 'No sessions yet'}

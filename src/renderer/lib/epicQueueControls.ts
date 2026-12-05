@@ -18,7 +18,7 @@ export type EpicSortKey = 'recent' | 'title' | 'prdCount' | 'tokens' | 'turns'
 export const PAGE = 18
 export const PAGE_INCREMENT = 40
 
-export const STATUS_GROUP_ORDER: EpicDisplayStatus[] = ['proposed', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
+export const STATUS_GROUP_ORDER: EpicDisplayStatus[] = ['proposed', 'refuted', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
 export { TAG_GROUP_ORDER }
 
 /** Group key for Epics with no tag (No mission) — sorts after the seven tag groups. */

@@ -48,6 +48,18 @@ describe('planReviewStore', () => {
     assert.equal(rec.reviews.length, 1);
   });
 
+  it('keeps a non-empty string detail on rejected entries and omits it when absent', async () => {
+    const rec = await recordPlanRelease({
+      cwd, ...base, by: 'timeout',
+      rejected: [{ finding: 'a', reason: 'r', detail: 'why exactly' }, { finding: 'b', reason: 'r' }, { finding: 'c', reason: 'r', detail: '' }],
+    });
+    assert.deepEqual(rec.release.rejected, [
+      { finding: 'a', reason: 'r', detail: 'why exactly' },
+      { finding: 'b', reason: 'r' },
+      { finding: 'c', reason: 'r' },
+    ]);
+  });
+
   it('keeps digestSent and rereviewRequested across save and release; round 2 clears rereviewRequested', async () => {
     await save(1);
     const file = planReviewPath(cwd, base.epicId, base.validateSlug);

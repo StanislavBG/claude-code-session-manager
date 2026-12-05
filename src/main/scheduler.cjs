@@ -5275,6 +5275,30 @@ function resolvePlanReviewModel(job, logPath, deps = {}) {
  * The sent round + kind is persisted in the record (`digestSent`) so a restart
  * does not resend. Never throws.
  */
+/**
+ * Why a completed reviewer yielded no structured output, read from its run
+ * log's last result event (deps.readResult overrides
+ * launchFailure.readLastResultObject). Never throws.
+ * @param {string|null|undefined} logPath
+ * @param {{ readResult?: (p: string) => any }} [deps]
+ * @returns {string}
+ */
+function noStructuredOutputReason(logPath, deps = {}) {
+  if (!logPath) return 'no structured output (no run log path)';
+  let parsed = null;
+  try { parsed = (deps.readResult || launchFailure.readLastResultObject)(logPath); } catch { parsed = null; }
+  if (!parsed || typeof parsed !== 'object') return 'no structured output (no parseable result event in the run log)';
+  if (!Object.prototype.hasOwnProperty.call(parsed, 'structured_output')) {
+    return 'no structured output (result event has no structured_output field)';
+  }
+  const so = parsed.structured_output;
+  if (so === null || typeof so !== 'object' || Array.isArray(so)) {
+    const t = so === null ? 'null' : (Array.isArray(so) ? 'array' : typeof so);
+    return `no structured output (result event structured_output is ${t}, not an object)`;
+  }
+  return 'no structured output (run log could not be read at harvest)';
+}
+
 async function harvestPlanReview(job, epicId, logPath, deps = {}) {
   const store = deps.store || planReviewStore;
   try {
@@ -5306,7 +5330,7 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     // and sends the digest now instead of waiting for the hold timeout.
     const checked = job.status === 'completed' && structured
       ? parsePlanReview(structured, { expected: members, dropExtra: true })
-      : { ok: false, error: job.status === 'completed' ? 'no structured output' : `reviewer ${job.status}` };
+      : { ok: false, error: job.status === 'completed' ? noStructuredOutputReason(logPath, deps) : `reviewer ${job.status}` };
 
     // A review-failed round accepts only a later completed run with valid output.
     if (late && !checked.ok) return;
@@ -5328,10 +5352,10 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
       }
     } else {
       outcome = 'failed';
-      console.error(`[scheduler] harvestPlanReview: ${job.slug} review rejected — ${checked.error}`);
+      console.error(`[scheduler] harvestPlanReview: ${job.slug} review-failed — ${checked.error} (log ${logPath})`);
       await store.recordPlanRelease({
         cwd: job.cwd, epicId, validateSlug, by: 'timeout',
-        rejected: [{ finding: 'plan-review', reason: 'review-failed' }],
+        rejected: [{ finding: 'plan-review', reason: 'review-failed', detail: String(checked.error || '') }],
       });
     }
 
@@ -16530,6 +16554,7 @@ queueOps.bindQueueAccess({
 });
 
 module.exports = {
+  noStructuredOutputReason,
   readEpicGoalForPlanReview,
   usageHoldRowReason,
   usageHoldRowStamp,

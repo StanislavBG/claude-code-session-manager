@@ -100,6 +100,7 @@ async function recordPlanRelease({
       rejected: (Array.isArray(rejected) ? rejected : []).map((r) => ({
         finding: String(r && r.finding != null ? r.finding : ''),
         reason: String(r && r.reason != null ? r.reason : ''),
+        ...(r && typeof r.detail === 'string' && r.detail ? { detail: r.detail } : {}),
       })),
       accepted: Number.isFinite(accepted) ? accepted : 0,
     },

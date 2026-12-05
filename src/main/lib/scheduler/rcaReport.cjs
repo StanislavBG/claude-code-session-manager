@@ -245,13 +245,6 @@ function stripHarnessInitEvents(logTail) {
     .join('\n');
 }
 
-/**
- * Classify why a job likely landed in needs_review, from the log tail plus
- * the verifier verdict. Pure/deterministic — no LLM, no I/O.
- *
- * Complexity: O(n) over log-tail lines (n bounded — callers pass a tail, not
- * a full log).
- */
 const RCA_TAIL_BYTES = 64 * 1024;
 
 /**
@@ -271,6 +264,13 @@ function readRcaLogTail(logPath) {
   return tail;
 }
 
+/**
+ * Classify why a job likely landed in needs_review, from the log tail plus
+ * the verifier verdict. Pure/deterministic — no LLM, no I/O.
+ *
+ * Complexity: O(n) over log-tail lines (n bounded — callers pass a tail, not
+ * a full log).
+ */
 function classifyFailure({ verdict, logTail: rawLogTail }) {
   const logTail = stripHarnessInitEvents(rawLogTail);
   const lines = logTail.split('\n');

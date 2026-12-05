@@ -77,6 +77,13 @@ function payload(toCwd, fromCwd, overrides = {}) {
   };
 }
 
+/** Distinct title + ask so repeated sends from one sender pass the duplicate check. */
+function distinct(label) {
+  return { title: `Distinct proposal ${label}`, ask: `Do the distinct change ${label}.` };
+}
+
+const PASS_CHECK = { verdict: 'send', reason: '', skipped: 'test' };
+
 // ---------------------------------------------------------------------------
 // Refusals — the envelope
 // ---------------------------------------------------------------------------
@@ -393,6 +400,7 @@ test('openFeedbackSession stores source.proposal with originAsk from the sender 
     acceptanceCriteria: ['First frame after reconnect is delivered'],
     outOfScope: ['o1'],
     series: SERIES,
+    ownerCheck: PASS_CHECK,
   });
   expect(epic.openingPrompt).toContain('raised while working on: Ship D2D remote');
   expect(calls[0][2]).toContain('Part 5 of 7');
@@ -434,6 +442,7 @@ test('delivers a PROPOSED Epic into the receiving project, never an active one',
       acceptanceCriteria: ['First frame after reconnect is delivered'],
       outOfScope: [],
       series: null,
+      ownerCheck: PASS_CHECK,
     },
   });
   expect(epic.tag).toBe('discussion');
@@ -464,7 +473,9 @@ test('the response says plainly that nothing has started', async () => {
   const from = await mkProject();
   const r = await openFeedbackSession(payload(to, from));
   expect(r.note).toMatch(/Approve & start/);
-  expect(r.note).toMatch(/no tokens are spent|Nothing runs/i);
+  expect(r.note).toMatch(/does not run until a human/i);
+  expect(r.note).toMatch(/only the pre-send owner check ran/);
+  expect(r.note).not.toMatch(/no tokens are spent/);
 });
 
 test('an unresolvable sending Epic still delivers, just without a receipt', async () => {
@@ -560,7 +571,7 @@ test('denies auto-start (stays proposed, no notify) for every unverifiable case'
   };
   for (const [name, { overrides }] of Object.entries(cases)) {
     const notify = [];
-    const r = await runAutoStart(to, from, overrides, notify);
+    const r = await runAutoStart(to, from, { ...overrides, ...distinct(name) }, notify);
     expect(r.ok, name).toBe(true);
     expect(r.status, name).toBe('proposed');
     expect(r.autoStart.granted, name).toBe(false);
@@ -978,10 +989,10 @@ test('macro denied: the sixth send from one sender Epic', async () => {
   const from = await mkProject();
   const s = await seedSender(from, { source: { producer: 'new-epic-ui', macroId: 'fable' } });
   for (let i = 0; i < 5; i++) {
-    const ok = await runMacro(to, from, s.sessionId, [macroFor(to)]);
+    const ok = await runMacro(to, from, s.sessionId, [macroFor(to)], distinct(`macro-${i}`));
     expect(ok.status).toBe('auto-approved');
   }
-  const sixth = await runMacro(to, from, s.sessionId, [macroFor(to)]);
+  const sixth = await runMacro(to, from, s.sessionId, [macroFor(to)], distinct('macro-6'));
   expect(sixth.status).toBe('proposed');
   expect(sixth.autoStart.reason).toMatch(/limit/);
 });
@@ -1209,7 +1220,7 @@ test('openFeedbackSession stamps, records and returns externalRef', async () => 
   expect(await lookupExternalRef({ cwd: to, externalRef: 'self:action/1' })).toMatchObject({
     epicId: r.epicId, producer: 'cross-project-feedback', fromCwd: from,
   });
-  const plain = await openFeedbackSession(payload(to, from), { appendResponseEventIfKnown: async () => true });
+  const plain = await openFeedbackSession(payload(to, from, distinct('plain')), { appendResponseEventIfKnown: async () => true });
   expect(plain.externalRef).toBeUndefined();
   expect('externalRef' in readActiveIndex(to).sessions[plain.epicId].source).toBe(false);
 });
@@ -1226,8 +1237,9 @@ test('a repeat with the same externalRef returns the existing Epic: no mint, rec
     listMacros: async () => [macroFor(to)],
     appendAudit: (...a) => { audits.push(a); },
   };
+  let n = 0;
   const send = (over = {}) => openFeedbackSession(
-    payload(to, from, { tag: 'bug', originClaudeSessionId: s.sessionId, fromEpicId: s.epicId, ...over }), deps);
+    payload(to, from, { tag: 'bug', originClaudeSessionId: s.sessionId, fromEpicId: s.epicId, ...distinct(`rep-${n++}`), ...over }), deps);
   const first = await send({ externalRef: 'self:action/rep' });
   expect(first.ok).toBe(true);
   expect(first.status).toBe('auto-approved');
@@ -1352,7 +1364,7 @@ test('service grant covering toCwd + autoStart + bug/feature opens auto-approved
   const audits = [];
   const service = { serviceId: 'svc-1', name: 'Kiln', startWork: { targets: [to] } };
   for (const tag of ['bug', 'feature']) {
-    const r = await openFeedbackSession(payload(to, from, { autoStart: true, tag, title: 'Service start ' + tag, plan: ['Step one'] }), svcDeps(service, audits));
+    const r = await openFeedbackSession(payload(to, from, { autoStart: true, tag, ...distinct('svc-' + tag), plan: ['Step one'] }), svcDeps(service, audits));
     expect(r.error).toBeUndefined();
     expect(r.status).toBe('auto-approved');
     expect(r.note).toContain('auto-approved by the Kiln service grant');
@@ -1384,9 +1396,10 @@ test('service call lands proposed with the reason: no grant, other target, no au
     [granted, { autoStart: true, tag: 'discussion' }, /bug and feature work only/],
     [null, { autoStart: true, tag: 'bug' }, /no longer paired/],
   ];
+  let i = 0;
   for (const [service, extra, re] of cases) {
     const audits = [];
-    const r = await openFeedbackSession(payload(to, from, extra), svcDeps(service, audits));
+    const r = await openFeedbackSession(payload(to, from, { ...extra, ...distinct(`svc-case-${i++}`) }), svcDeps(service, audits));
     expect(r.ok).toBe(true);
     expect(r.status).toBe('proposed');
     expect(r.note).toMatch(re);
@@ -1394,4 +1407,173 @@ test('service call lands proposed with the reason: no grant, other target, no au
     expect(src.autoApprove).toBeUndefined();
     expect(src.startedBy).toBeUndefined();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Owner check (checkOwnership + reviewOwnership) before mint
+// ---------------------------------------------------------------------------
+
+const { defaultReviewer } = require('../lib/feedback-remote/crossProjectFeedback.cjs');
+const { reviewOwnership } = require('../lib/feedback-remote/ownerReview.cjs');
+
+function ownerDeps({ check, review, audits = [], notify = [], receipts = [], extra = {} } = {}) {
+  return {
+    checkOwnership: check || (async () => ({ ok: true, facts: { where: [] } })),
+    reviewOwnership: review || (async () => ({ verdict: 'send', reason: 'looks right' })),
+    appendAudit: (kind, row) => audits.push({ kind, ...row }),
+    notifyRenderer: (a) => notify.push(a),
+    appendResponseEventIfKnown: async (...a) => { receipts.push(a); return true; },
+    ...extra,
+  };
+}
+
+const REFUSALS = [
+  ['reroute (suggestedCwd)', { check: async () => ({ ok: false, verdict: 'reroute', reason: 'lives in /x', suggestedCwd: '/x/repo' }) }, /^Owner check: reroute\. Reason: lives in \/x.*re-send with toCwd=\/x\/repo/],
+  ['reroute (reviewer project)', { review: async () => ({ verdict: 'reroute', reason: 'not theirs', suggestedProject: '/y/repo' }) }, /^Owner check: reroute.*re-send with toCwd=\/y\/repo/],
+  ['reroute (none)', { review: async () => ({ verdict: 'reroute', reason: 'not theirs' }) }, /find the owning project with feedback_list_projects/],
+  ['fix-at-home', { check: async () => ({ ok: false, verdict: 'fix-at-home', reason: 'your file' }) }, /^Owner check: fix-at-home.*run \/develop in your own session/],
+  ['duplicate', { check: async () => ({ ok: false, verdict: 'duplicate', reason: 'already waits', existingEpicId: 'ep-old' }) }, /^Owner check: duplicate.*proposal ep-old already waits in the target; do not re-send; tell the human/],
+  ['too-vague', { review: async () => ({ verdict: 'too-vague', reason: 'no target' }) }, /^Owner check: too-vague.*say what to change and list where in their repo, then re-send/],
+];
+
+for (const [name, stubs, re] of REFUSALS) {
+  test(`owner check refusal ${name}: 409, nothing minted, no receipt/notify, one audit row`, async () => {
+    const to = await mkProject();
+    const from = await mkProject();
+    const audits = []; const notify = []; const receipts = [];
+    const r = await openFeedbackSession(payload(to, from, { fromEpicId: 'x' }), ownerDeps({ ...stubs, audits, notify, receipts }));
+    expect(r.ok).toBe(false);
+    expect(r.status).toBe(409);
+    expect(r.error).toMatch(re);
+    expect(Object.keys(readActiveIndex(to).sessions)).toEqual([]);
+    expect(notify).toEqual([]);
+    expect(receipts).toEqual([]);
+    expect(audits.length).toBe(1);
+    expect(audits[0].kind).toBe('cross_project_feedback_refused');
+  });
+}
+
+test('a refused macro send spends no macro grant', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const s = await seedSender(from, { source: { producer: 'new-epic-ui', macroId: 'fable' } });
+  const deps = ownerDeps({ check: async () => ({ ok: false, verdict: 'fix-at-home', reason: 'r' }), extra: { listMacros: async () => [macroFor(to)] } });
+  for (let i = 0; i < 6; i += 1) {
+    const r = await openFeedbackSession(payload(to, from, { tag: 'bug', originClaudeSessionId: s.sessionId, ...distinct(`ref-${i}`) }), deps);
+    expect(r.status).toBe(409);
+  }
+  for (let i = 0; i < 5; i += 1) {
+    const ok = await runMacro(to, from, s.sessionId, [macroFor(to)], distinct(`after-${i}`));
+    expect(ok.status).toBe('auto-approved');
+  }
+});
+
+test('a pass stores source.proposal.ownerCheck with the reviewer reason', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const r = await openFeedbackSession(payload(to, from), ownerDeps());
+  expect(r.ok).toBe(true);
+  expect(readActiveIndex(to).sessions[r.epicId].source.proposal.ownerCheck).toEqual({ verdict: 'send', reason: 'looks right' });
+});
+
+test('a skipped reviewer still mints and records skipped', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const r = await openFeedbackSession(payload(to, from), ownerDeps({ review: async () => ({ verdict: 'send', skipped: 'timeout' }) }));
+  expect(r.ok).toBe(true);
+  expect(readActiveIndex(to).sessions[r.epicId].source.proposal.ownerCheck).toEqual({ verdict: 'send', reason: '', skipped: 'timeout' });
+});
+
+test('the reviewer runs only after checkOwnership passes', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  let reviewed = 0;
+  const r = await openFeedbackSession(payload(to, from), ownerDeps({
+    check: async () => ({ ok: false, verdict: 'fix-at-home', reason: 'r' }),
+    review: async () => { reviewed += 1; return { verdict: 'send' }; },
+  }));
+  expect(r.status).toBe(409);
+  expect(reviewed).toBe(0);
+});
+
+test('an idempotent externalRef repeat skips both checks', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  let checks = 0; let reviews = 0;
+  const deps = ownerDeps({
+    check: async () => { checks += 1; return { ok: true, facts: {} }; },
+    review: async () => { reviews += 1; return { verdict: 'send', reason: '' }; },
+  });
+  const first = await openFeedbackSession(payload(to, from, { externalRef: 'self:oc/1' }), deps);
+  expect(first.ok).toBe(true);
+  const again = await openFeedbackSession(payload(to, from, { externalRef: 'self:oc/1' }), deps);
+  expect(again.existing).toBe(true);
+  expect(checks).toBe(1);
+  expect(reviews).toBe(1);
+});
+
+test('a verified human quote downgrades a reviewer refusal to a pass with a warning', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const quote = autoStartSetup(to);
+  const r = await openFeedbackSession(
+    payload(to, from, { autoStart: true, originClaudeSessionId: SESSION_ID, humanRequestQuote: quote }),
+    ownerDeps({ review: async () => ({ verdict: 'reroute', reason: 'probably elsewhere' }) }),
+  );
+  expect(r.ok).toBe(true);
+  expect(r.status).toBe('auto-approved');
+  expect(readActiveIndex(to).sessions[r.epicId].source.proposal.ownerCheck).toEqual({
+    verdict: 'send', reason: 'probably elsewhere', warning: { verdict: 'reroute', reason: 'probably elsewhere' },
+  });
+});
+
+test('a verified human quote never downgrades a deterministic refusal', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const quote = autoStartSetup(to);
+  const r = await openFeedbackSession(
+    payload(to, from, { autoStart: true, originClaudeSessionId: SESSION_ID, humanRequestQuote: quote }),
+    ownerDeps({ check: async () => ({ ok: false, verdict: 'fix-at-home', reason: 'yours' }) }),
+  );
+  expect(r.status).toBe(409);
+  expect(Object.keys(readActiveIndex(to).sessions)).toEqual([]);
+});
+
+test('two concurrent identical sends mint one Epic; the second gets 409 duplicate naming it', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const deps = ownerDeps({
+    check: require('../lib/feedback-remote/ownerCheck.cjs').checkOwnership,
+    review: () => new Promise((res) => setTimeout(() => res({ verdict: 'send', reason: '' }), 50)),
+  });
+  const [a, b] = await Promise.all([
+    openFeedbackSession(payload(to, from), deps),
+    openFeedbackSession(payload(to, from), deps),
+  ]);
+  const ok = [a, b].filter((r) => r.ok);
+  const refused = [a, b].filter((r) => !r.ok);
+  expect(ok.length).toBe(1);
+  expect(refused.length).toBe(1);
+  expect(refused[0].status).toBe(409);
+  expect(refused[0].error).toContain(`proposal ${ok[0].epicId} already waits`);
+  expect(Object.keys(readActiveIndex(to).sessions).length).toBe(1);
+});
+
+test('defaultReviewer: real reviewer outside vitest, no-spawn stub inside', async () => {
+  expect(defaultReviewer({})).toBe(reviewOwnership);
+  const stub = defaultReviewer({ VITEST: 'true' });
+  expect(stub).not.toBe(reviewOwnership);
+  expect(await stub({})).toEqual({ verdict: 'send', reason: '', skipped: 'test' });
+});
+
+test('reviewer timeout: 20000 for a trusted service call, 90000 for a local call', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const seen = [];
+  const review = async (_p, opts) => { seen.push(opts.timeoutMs); return { verdict: 'send', reason: '' }; };
+  await openFeedbackSession(payload(to, from, distinct('local')), ownerDeps({ review }));
+  await openFeedbackSession(payload(to, from, { ...distinct('svc'), tag: 'bug' }), ownerDeps({
+    review, extra: { trustedServiceId: 'svc-1', findService: () => null },
+  }));
+  expect(seen).toEqual([90000, 20000]);
 });

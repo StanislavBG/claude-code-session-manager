@@ -834,7 +834,52 @@ const FEEDBACK_PRODUCER = 'cross-project-feedback';
 
 /** The validated half of openFeedbackSession: auto-start accounting, mint,
  *  audit, notify, receipt. */
-async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify, audit }) {
+// In-process locks keyed (toCwd, fromCwd): owner check + review + mint run as
+// one unit, so two concurrent identical sends mint one Epic.
+const ownerCheckLocks = new Map();
+async function withOwnerCheckLock(key, fn) {
+  const prev = ownerCheckLocks.get(key) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  const chained = prev.then(() => mine);
+  ownerCheckLocks.set(key, chained);
+  try {
+    await prev;
+    return await fn();
+  } finally {
+    release();
+    if (ownerCheckLocks.get(key) === chained) ownerCheckLocks.delete(key);
+  }
+}
+
+/**
+ * defaultReviewer(env) → the reviewer openFeedbackSession uses when
+ * deps.reviewOwnership is not set. Under vitest a no-spawn stub.
+ */
+function defaultReviewer(env) {
+  if (env && env.VITEST) return async () => ({ verdict: 'send', reason: '', skipped: 'test' });
+  return require('./ownerReview.cjs').reviewOwnership;
+}
+
+/** The sending agent's next step for a refusal verdict. */
+function ownerCheckNextStep(r) {
+  switch (r.verdict) {
+    case 'reroute': {
+      const target = r.suggestedCwd || r.suggestedProject;
+      return target ? `re-send with toCwd=${target}` : 'find the owning project with feedback_list_projects';
+    }
+    case 'fix-at-home': return 'run /develop in your own session';
+    case 'duplicate': return `proposal ${r.existingEpicId} already waits in the target; do not re-send; tell the human`;
+    case 'too-vague': return 'say what to change and list where in their repo, then re-send';
+    default: return 'fix the proposal and re-send';
+  }
+}
+
+async function mintFeedbackSession(v, input, deps, collaborators) {
+  return withOwnerCheckLock(JSON.stringify([v.toCwd, v.fromCwd]), () => mintFeedbackSessionLocked(v, input, deps, collaborators));
+}
+
+async function mintFeedbackSessionLocked(v, input, deps, { mint, appendReceipt, notify, audit }) {
   const originClaudeSessionId =
     typeof input.originClaudeSessionId === 'string' && input.originClaudeSessionId
       ? input.originClaudeSessionId
@@ -858,6 +903,40 @@ async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify
     // autoStart flag) would only say "not requested".
     if (!auto.granted && macroAuto && !macroAuto.granted) auto = macroAuto;
   }
+  // Owner check: deterministic first, then the reviewer — before any macro
+  // grant is reserved, so a refusal spends nothing.
+  const check = deps.checkOwnership || require('./ownerCheck.cjs').checkOwnership;
+  const review = deps.reviewOwnership || defaultReviewer(process.env);
+  const ownerInput = { toCwd: v.toCwd, fromCwd: v.fromCwd, where: v.where, title: v.title, ask: v.ask };
+  let ownerCheck;
+  let refusal = null;
+  const det = await check(ownerInput, deps.ownerCheckDeps || {});
+  if (det && det.ok === false) {
+    refusal = det;
+  } else {
+    let rv;
+    try {
+      rv = await review({ ...ownerInput, body: v.body, facts: det && det.facts },
+        { timeoutMs: trustedServiceId ? 20_000 : 90_000 });
+    } catch { rv = null; }
+    if (!rv) rv = { verdict: 'send', reason: '', skipped: 'error' };
+    if (rv.verdict === 'send') {
+      ownerCheck = { verdict: 'send', reason: String(rv.reason || ''), ...(rv.skipped ? { skipped: rv.skipped } : {}) };
+    } else if (auto.granted) {
+      // A verified human request outranks the reviewer; keep its verdict as a warning.
+      ownerCheck = { verdict: 'send', reason: String(rv.reason || ''), warning: { verdict: rv.verdict, reason: String(rv.reason || '') } };
+    } else {
+      refusal = rv;
+    }
+  }
+  if (refusal) {
+    const error = `Owner check: ${refusal.verdict}. Reason: ${refusal.reason || 'none given'} Next step: ${ownerCheckNextStep(refusal)}.`;
+    audit('cross_project_feedback_refused', {
+      cwd: v.toCwd, fromCwd: v.fromCwd, title: v.title, verdict: refusal.verdict, reason: refusal.reason || '',
+    });
+    return { ok: false, status: 409, error };
+  }
+
   const isMacro = auto.granted && auto.ground === 'macro';
   // Reserve at grant time (re-checked after the verify's await so concurrent
   // sends cannot overshoot the cap); released below if the mint throws.
@@ -962,6 +1041,7 @@ async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify
           acceptanceCriteria: v.acceptanceCriteria,
           outOfScope: v.outOfScope,
           series: v.series,
+          ownerCheck,
         },
       },
       mintAuthority: MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK,
@@ -1038,16 +1118,16 @@ async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify
       ? `Delivered auto-approved by the ${auto.serviceName} service grant (set by the owner for this project): `
         + 'the session is starting in the receiving project. '
       : serviceAuto && !auto.granted
-      ? `Delivered as a PROPOSED session (not auto-approved: ${auto.reason}). Nothing runs and no `
-        + 'tokens are spent until a human in that project presses Approve & start. '
+      ? `Delivered as a PROPOSED session (not auto-approved: ${auto.reason}). The session does not run `
+        + 'until a human in that project presses Approve & start; only the pre-send owner check ran. '
       : macroGranted
       ? `Auto-approved by the "${auto.macroLabel}" macro (${auto.macroId}), which the human launched this session `
         + 'from and which allows auto-start in this project: the session is starting in the receiving project. '
       : auto.granted
       ? 'Auto-approved at the human\'s explicit request (verified against their chat prompt): the session '
         + 'is starting in the receiving project. '
-      : 'Delivered as a PROPOSED session in the receiving project\'s Sessions queue. Nothing runs and no '
-        + 'tokens are spent until a human in that project presses Approve & start. ')
+      : 'Delivered as a PROPOSED session in the receiving project\'s Sessions queue. The session does not run '
+        + 'until a human in that project presses Approve & start; only the pre-send owner check ran. ')
       + replyNote(replyTo),
     goalText,
   };
@@ -1508,6 +1588,7 @@ function registerAdminRoute(adminHttp, { getServiceStore, warmTargetsAfterMs = n
 }
 
 module.exports = {
+  defaultReviewer,
   FEEDBACK_TAGS,
   DEFAULT_FEEDBACK_TAG,
   DEFAULT_FEEDBACK_AGENT,

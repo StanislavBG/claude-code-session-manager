@@ -194,11 +194,14 @@ test('both routes are behind the transport\'s bearer auth', async () => {
 test('a service id in the HTTP body gets no service ground; only invoke()\'s trusted channel does', async () => {
   const to = await mkProject();
   const from = await mkProject();
-  const body = { toCwd: to, fromCwd: from, title: 'Svc', body: 'b', ask: 'a', where: ['w'], motivation: 'm', acceptanceCriteria: ['a'], tag: 'bug', autoStart: true };
+  const base = { toCwd: to, fromCwd: from, body: 'b', where: ['w'], motivation: 'm', acceptanceCriteria: ['a'], tag: 'bug', autoStart: true };
+  // Distinct title + ask per send: the duplicate check stays on.
+  let n = 0;
+  const next = () => { n += 1; return { ...base, title: `Svc ${n}`, ask: `Change ${n}` }; };
   const spoof = await request({
     method: 'POST',
     path: '/admin/feedback/open-session',
-    body: { ...body, serviceId: 'svc-1', service: { serviceId: 'svc-1', startWork: { targets: ['*'] } }, trustedService: { serviceId: 'svc-1' } },
+    body: { ...next(), serviceId: 'svc-1', service: { serviceId: 'svc-1', startWork: { targets: ['*'] } }, trustedService: { serviceId: 'svc-1' } },
   });
   expect(spoof.status).toBe(200);
   expect(spoof.json.status).toBe('proposed');
@@ -206,11 +209,32 @@ test('a service id in the HTTP body gets no service ground; only invoke()\'s tru
   const local = createAdminHttp();
   const service = { serviceId: 'svc-1', name: 'Kiln', startWork: { targets: [to] } };
   crossProjectFeedback.registerAdminRoute(local, { getServiceStore: () => ({ list: () => [service] }) });
-  const viaInvoke = await local.invoke('POST', '/admin/feedback/open-session', { body, trustedService: { serviceId: 'svc-1' } });
+  const viaInvoke = await local.invoke('POST', '/admin/feedback/open-session', { body: next(), trustedService: { serviceId: 'svc-1' } });
   expect(viaInvoke.json.status).toBe('auto-approved');
-  const noChannel = await local.invoke('POST', '/admin/feedback/open-session', { body: { ...body, serviceId: 'svc-1' } });
+  const noChannel = await local.invoke('POST', '/admin/feedback/open-session', { body: { ...next(), serviceId: 'svc-1' } });
   expect(noChannel.json.status).toBe('proposed');
   service.startWork = null; // revoke: takes effect at once
-  const revoked = await local.invoke('POST', '/admin/feedback/open-session', { body, trustedService: { serviceId: 'svc-1' } });
+  const revoked = await local.invoke('POST', '/admin/feedback/open-session', { body: next(), trustedService: { serviceId: 'svc-1' } });
   expect(revoked.json.status).toBe('proposed');
+});
+
+test('owner check over real HTTP: a where path inside the sender\'s own repo answers 409 and mints nothing', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const { execFileSync } = require('node:child_process');
+  for (const d of [to, from]) execFileSync('git', ['init', '-q', d]);
+  fs.writeFileSync(path.join(from, 'own.js'), '// sender file\n');
+  const before = Object.keys(readActiveIndex(to).sessions).length;
+  const res = await request({
+    method: 'POST',
+    path: '/admin/feedback/open-session',
+    body: {
+      toCwd: to, fromCwd: from, title: 'Fix own file', body: 'b', ask: 'Change own.js',
+      where: [path.join(from, 'own.js')], motivation: 'm', acceptanceCriteria: ['a'],
+    },
+  });
+  expect(res.status).toBe(409);
+  expect(res.json.error).toMatch(/^Owner check: fix-at-home/);
+  expect(res.json.error).toMatch(/run \/develop in your own session/);
+  expect(Object.keys(readActiveIndex(to).sessions).length).toBe(before);
 });

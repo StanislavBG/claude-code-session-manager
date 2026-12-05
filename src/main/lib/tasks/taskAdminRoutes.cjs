@@ -370,8 +370,8 @@ function issueText(/** @type {any} */ error) {
  * discarded here); model = persona `model` (overlay-aware) else the Settings
  * model — never agentModelResolve's FALLBACK_MODEL.
  * @param {{ cwd: string, agent: string }} a
- * declaredMcpServers = the persona's `mcpServers:` (overlay-aware), the only
- * MCP servers the strict Task spawn loads.
+ * declaredMcpServers = the persona's `mcpServers:` (overlay-aware); the route
+ * unions in the project's approved MCP pool before the strict Task spawn.
  * @returns {Promise<{ personaFound: boolean, resolvedModelId: string|null, personaEffort: string|null, declaredMcpServers: string[] }>}
  */
 async function defaultResolveInfo({ cwd, agent }) {
@@ -660,7 +660,15 @@ function registerAdminRoute(adminHttp, deps = {}) {
           return;
         }
       }
-      args = buildArgs({ model, effort, runtime: argsRuntime, projectCwd: cwd, declaredMcpServers, knownMcpServers: mcp.known, skillDeny: Array.isArray(info.skillDeny) ? info.skillDeny : [] });
+      // Union in the project's approved MCP pool; a pool name absent from `known`
+      // (credentialed, unapproved, disabled) is skipped, never an error.
+      let poolNames = [];
+      try {
+        const { resolveProjectMcpPool } = require('../claude/headlessMcpServers.cjs');
+        poolNames = resolveProjectMcpPool({ cwd, ...(deps.mcpHome ? { home: deps.mcpHome } : {}) }).names || [];
+      } catch { /* no pool on failure */ }
+      const declared = [...new Set([...declaredMcpServers, ...poolNames.filter((n) => Object.prototype.hasOwnProperty.call(mcp.known, n))])];
+      args = buildArgs({ model, effort, runtime: argsRuntime, projectCwd: cwd, declaredMcpServers: declared, knownMcpServers: mcp.known, skillDeny: Array.isArray(info.skillDeny) ? info.skillDeny : [] });
     } catch (e) {
       reply(400, { ok: false, error: (e && /** @type {any} */ (e).code) || 'invalid_request', details: e instanceof Error ? e.message : String(e) });
       return;

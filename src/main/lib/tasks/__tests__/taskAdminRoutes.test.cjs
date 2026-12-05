@@ -858,3 +858,42 @@ describe('POST /admin/tasks/import provider (real ledger)', () => {
     expect(a.tasks[0]).toMatchObject({ importId: 'a', provider: 'anthropic' });
   });
 });
+
+describe('Task route unions the project MCP pool', () => {
+  const { buildTaskArgs } = require('../taskRun.cjs');
+  async function run(approved) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-poolhome-'));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-poolcwd-'));
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({
+      mcpServers: { A: { command: 'node', args: ['a.js'] } },
+      projects: { [cwd]: approved ? { enabledMcpjsonServers: ['B'] } : {} },
+    }));
+    fs.writeFileSync(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { B: { command: 'node', args: ['b.js'] } } }));
+    try {
+      const { calls, call } = setup({
+        mcpHome: home,
+        resolveProjectRoot: (c) => c,
+        resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'sonnet', personaEffort: 'low', declaredMcpServers: ['A'] }),
+        buildTaskArgs: (o) => { calls.args.push(o); return buildTaskArgs(o); },
+      });
+      const res = await call(base({ cwd }));
+      expect(res.status).not.toBe(400);
+      const argv = buildTaskArgs(calls.args[0]);
+      const i = argv.indexOf('--mcp-config');
+      return argv.slice(i + 1).join(' ');
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+  test('persona A + approved project B → --mcp-config has A and B', async () => {
+    const s = await run(true);
+    expect(s).toContain('"A"');
+    expect(s).toContain('"B"');
+  });
+  test('unapproved project B → argv omits B', async () => {
+    const s = await run(false);
+    expect(s).toContain('"A"');
+    expect(s).not.toContain('"B"');
+  });
+});

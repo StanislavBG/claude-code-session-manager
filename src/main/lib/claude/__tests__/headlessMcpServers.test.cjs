@@ -178,6 +178,14 @@ describe('resolveProjectMcpPool', () => {
     expect(r.skipped.c).toContain('disabledMcpjsonServers');
   });
 
+  it('disabledMcpjsonServers names .mcp.json entries only; local-scope same name stays', () => {
+    mcp({ x: { command: 'x-mcpjson' } });
+    write(userFile(), { projects: { [cwd]: { disabledMcpjsonServers: ['x'], mcpServers: { x: { command: 'x-local' } } } } });
+    const r = resolveProjectMcpPool({ cwd, home });
+    expect(r.names).toEqual(['x']);
+    expect(r.skipped.x).toBeUndefined();
+  });
+
   it('enableAll from settings.local.json approves; tracked settings.json does not', () => {
     mcp({ a: { command: 'a' }, b: { command: 'b' } });
     fs.mkdirSync(path.join(cwd, '.claude'));

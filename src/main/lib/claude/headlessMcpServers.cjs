@@ -179,6 +179,7 @@ function resolveProjectMcpPool({ cwd, projectRoot, home = os.homedir() } = {}) {
       else if (enableAll || enabled.has(name)) merged[name] = entry;
       else skipped[name] = `${name} is in .mcp.json but not approved (enabledMcpjsonServers / enableAllProjectMcpServers)`;
     }
+    // disabledMcpjsonServers applies to .mcp.json entries only: a same-name local-scope server stays in the pool.
     for (const local of localEntries) {
       if (!local) continue;
       for (const [name, entry] of Object.entries(serversOf(local.mcpServers))) {

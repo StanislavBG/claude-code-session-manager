@@ -72,3 +72,23 @@ describe('readEpicGoalForPlanReview', () => {
     expect(readEpicGoalForPlanReview(m.cwd, 'e1')).toBe('');
   });
 });
+
+describe('readEpicGoalForPlanReview AIM sections', () => {
+  const ACTOR = 'A'.repeat(3000);
+  const MISSION = 'M'.repeat(800);
+  it('puts mission first when sections carry a mission', () => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG,
+      sections: [{ kind: 'actor', label: 'Actor', text: ACTOR }, { kind: 'Mission', label: 'Mission', text: MISSION }] } });
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out.startsWith(`T\n\n${MISSION}`)).toBe(true);
+    expect(out).toContain(ACTOR);
+  });
+  it('keeps the openingPrompt result without sections', () => {
+    const t = setup({ e1: { title: 'T', openingPrompt: 'short' } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'e1')).toBe('T\n\nshort');
+  });
+  it('falls back to openingPrompt when no mission entry exists', () => {
+    const t = setup({ e1: { title: 'T', openingPrompt: 'short', sections: [{ kind: 'actor', label: 'A', text: ACTOR }] } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'e1')).toBe('T\n\nshort');
+  });
+});

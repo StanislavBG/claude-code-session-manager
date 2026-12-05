@@ -187,6 +187,30 @@ const queueOps = require('./queueOps.cjs');
 const { listEpicPrdDirs, listArchivedPrdDirs, deriveProjectCwdFromPrdPath, isSafeEpicId } = require('./lib/prd/prdLocations.cjs');
 const { ensureEpic, appendPrdCreatedEvent, readActiveIndex, activeIndexPath, resolvePersonaPaths } = require('./lib/epic/epicMint.cjs');
 
+const PLAN_REVIEW_SECTIONS_CAP = 4000;
+const PLAN_REVIEW_SECTION_ORDER = ['mission', 'input', 'actor'];
+/**
+ * planReviewSectionsText(sections) — the Epic's AIM sections joined Mission,
+ * Input, Actor (unknown kinds last), or '' when there is no usable mission
+ * entry or any entry lacks string text (caller falls back to openingPrompt).
+ * @param {unknown} sections
+ * @returns {string}
+ */
+function planReviewSectionsText(sections) {
+  if (!Array.isArray(sections) || sections.length === 0) return '';
+  /** @type {{ kind: string, text: string }[]} */
+  const items = [];
+  for (const s of sections) {
+    if (!s || typeof s !== 'object' || typeof s.text !== 'string') return '';
+    items.push({ kind: typeof s.kind === 'string' ? s.kind.toLowerCase() : '', text: s.text.trim() });
+  }
+  if (!items.some((i) => i.kind === 'mission')) return '';
+  const rank = (/** @type {string} */ k) => { const r = PLAN_REVIEW_SECTION_ORDER.indexOf(k); return r < 0 ? 3 : r; };
+  return items.map((it, idx) => ({ it, idx }))
+    .sort((a, b) => rank(a.it.kind) - rank(b.it.kind) || a.idx - b.idx)
+    .map((x) => x.it.text).filter(Boolean).join('\n\n');
+}
+
 /**
  * readEpicGoalForPlanReview(cwd, epicId, deps) — the Epic goal block a
  * plan-review PRD carries: title, then the opening prompt clipped on a whole
@@ -201,7 +225,8 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
     const title = typeof sess.title === 'string' && sess.title.trim() ? sess.title.trim()
       : (typeof sess.goalText === 'string' ? sess.goalText.trim().split(/\n\s*\n/)[0].trim() : '');
     let objective = '';
-    if (typeof sess.openingPrompt === 'string') {
+    const sectionsText = planReviewSectionsText(sess.sections);
+    if (sectionsText || typeof sess.openingPrompt === 'string') {
       /** @type {{ indexPath?: string, epicId?: string, personaPath?: string }} */
       const sources = { indexPath: activeIndexPath(cwd), epicId };
       try {
@@ -212,7 +237,9 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
           }
         }
       } catch { /* omit persona */ }
-      objective = clipObjective(sess.openingPrompt.trim(), 2000, sources).text;
+      objective = sectionsText
+        ? clipObjective(sectionsText, PLAN_REVIEW_SECTIONS_CAP, sources).text
+        : clipObjective(String(sess.openingPrompt).trim(), 2000, sources).text;
     }
     return [title, objective].filter(Boolean).join('\n\n');
   } catch { return ''; }

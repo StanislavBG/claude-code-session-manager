@@ -10,11 +10,18 @@
 
 'use strict';
 
-import { test, expect, vi } from 'vitest';
+import { test, expect, vi, afterEach, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const lf = require('../launchFailure.cjs');
+
+// Every mkdtemp dir rloLog/subtypeLog create; drained after each test.
+const tmpDirs = [];
+const allTmpDirs = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 // Verbatim shape from the issue-#11 transcript (2c3cd24f-…ccf0eb290fff.jsonl):
 // a single assistant entry that IS the raw API error, then the result event.
@@ -244,6 +251,8 @@ test('deriveTerminalReason: launchError argv_too_large wins over the exit-code c
 // order (`{"duration_api_ms":…,"type":"result",…}` since 2026-11-22).
 function subtypeLog(lines) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-subtype-'));
+  tmpDirs.push(dir);
+  allTmpDirs.push(dir);
   const p = path.join(dir, 'run.log');
   fs.writeFileSync(p, lines.join('\n') + '\n');
   return p;
@@ -323,6 +332,8 @@ test('readResultSubtype: 200 KB result line followed by [scheduler] trailer line
 // 74,545-byte plan-review result line failed JSON.parse through a 64 KB tail).
 function rloLog(content) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-rlo-'));
+  tmpDirs.push(dir);
+  allTmpDirs.push(dir);
   const p = path.join(dir, 'run.log');
   fs.writeFileSync(p, content);
   return p;
@@ -354,4 +365,9 @@ test('readLastResultObject: ~1 MB of short JSON lines, no result → null, one r
   } finally {
     spy.mockRestore();
   }
+});
+
+afterAll(() => {
+  expect(allTmpDirs.length).toBeGreaterThan(0);
+  for (const d of allTmpDirs) expect(fs.existsSync(d)).toBe(false);
 });

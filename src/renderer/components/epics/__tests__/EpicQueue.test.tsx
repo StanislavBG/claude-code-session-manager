@@ -283,3 +283,18 @@ describe('EpicQueue — Sessions rail collapse', () => {
     expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).toBeNull()
   })
 })
+
+describe('EpicQueue — refuted status group', () => {
+  it('shows a refuted Epic under a refuted section header', async () => {
+    const r = {
+      id: 'r', goalText: 'Epic r', cwd: '/home/bilko/Projects/alpha', claudeSessionId: 'sess-r',
+      status: 'active', createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
+    } as any
+    const snaps = { ...emptySnapshots, sessions: { r }, events: { r: [{ kind: 'response', validation: 'refuted' }] } } as any
+    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[r]} />)
+    await act(async () => {})
+    const section = el.querySelector('[data-section-key="refuted"]')
+    expect(section).not.toBeNull()
+    expect(section!.querySelector('[data-epic-id="r"]')).not.toBeNull()
+  })
+})

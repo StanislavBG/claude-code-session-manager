@@ -10,6 +10,7 @@ import {
   visibleOrder,
   matchesSearch,
   PAGE,
+  STATUS_GROUP_ORDER,
 } from '../epicQueueControls'
 
 const NOW = Date.parse('2026-07-31T12:00:00.000Z')
@@ -206,5 +207,20 @@ describe('visibleOrder', () => {
     const items = Array.from({ length: PAGE + 5 }, (_, i) => makeEpic({ id: `e-${i}` }))
     const order = visibleOrder([], [{ key: 'draft', items }], new Set(), {})
     expect(order).toHaveLength(PAGE)
+  })
+})
+
+describe('groupEpics — refuted status', () => {
+  it('orders refuted right after proposed and never drops a refuted Epic', () => {
+    expect(STATUS_GROUP_ORDER.indexOf('refuted')).toBe(STATUS_GROUP_ORDER.indexOf('proposed') + 1)
+    const epics = [makeEpic({ id: 'e-ref' }), makeEpic({ id: 'e-prop', status: 'proposed' }), makeEpic({ id: 'e-act' })]
+    const snapshots = emptySnapshots({
+      sessions: Object.fromEntries(epics.map((e) => [e.id, e])),
+      events: { 'e-ref': [{ kind: 'response', validation: 'refuted' } as unknown as PromptSessionEvent] },
+    })
+    const groups = groupEpics(epics, 'status', snapshots, {}, NOW)
+    const refuted = groups.find((g) => g.key === 'refuted')
+    expect(refuted?.items.map((e) => e.id)).toEqual(['e-ref'])
+    expect(groups.reduce((n, g) => n + g.items.length, 0)).toBe(epics.length)
   })
 })

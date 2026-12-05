@@ -213,12 +213,15 @@ function serializeCriteria(criteria) {
   return JSON.stringify(criteria);
 }
 
-/** `- [ ] <id>: <statement>` checklist lines for # Acceptance criteria. */
 // Appended to http criteria lines only (never stored in frontmatter). No backticks:
 // acCandidateLines extracts backticked text from AC lines.
 const HTTP_CRITERION_NOTE =
   '(Checked by the scheduler from the host after this run. A job cannot reach host loopback: do not run this check yourself and never print FAIL for it.)';
 
+/**
+ * `- [ ] <id>: <statement>` checklist lines for # Acceptance criteria. The line of an
+ * http-kind criterion ends with HTTP_CRITERION_NOTE; the note is never stored in frontmatter.
+ */
 function renderCriteriaLines(criteria) {
   return criteria.map((c) => (c.check && c.check.kind === 'http'
     ? `- [ ] ${c.id}: ${c.statement} ${HTTP_CRITERION_NOTE}`

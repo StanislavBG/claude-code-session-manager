@@ -154,8 +154,8 @@ describe('EpicQueue — started-by-script tag', () => {
     const el = mount(<EpicQueue {...baseProps()} epics={[long]} />)
     await act(async () => {})
     const tag = el.querySelector('[data-testid="epic-started-by"]')!
-    expect(tag.className).toContain('text-sky-300')
-    expect(tag.className).not.toContain('text-amber-300')
+    expect(tag.className).toContain('text-sky-700')
+    expect(tag.className).not.toContain('text-honey-dark')
     expect(tag.getAttribute('title')!.split('\n')[0]).toBe(`Started by script: ${pipeline}`)
   })
 })
@@ -187,6 +187,17 @@ describe('EpicQueue — compact rows render tags icon-only', () => {
     expect(inb.textContent!.length).toBeGreaterThan(1)
     expect(inb.hasAttribute('aria-label')).toBe(false)
   })
+  for (const compact of [true, false]) {
+    it(`${compact ? 'compact' : 'comfortable'}: chips use dark readable tones`, async () => {
+      const el = mount(<EpicQueue {...baseProps()} compact={compact} epics={[both]} />)
+      await act(async () => {})
+      const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
+      const sb = el.querySelector('[data-testid="epic-started-by"]')!
+      expect(inb.className.split(' ')).toContain('text-honey-dark')
+      expect(sb.className.split(' ')).toContain('text-sky-700')
+      for (const c of [inb, sb]) expect(c.className).not.toMatch(/text-[a-z]+-300/)
+    })
+  }
 })
 
 describe('EpicQueue — rail fits its width (no side scroll)', () => {

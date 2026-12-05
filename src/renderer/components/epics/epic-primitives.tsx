@@ -165,7 +165,7 @@ export function EpicInboundTag({ origin, small, iconOnly }: { origin: InboundFee
   if (!origin) return null
   if (iconOnly) {
     return (
-      <span title={origin.title} aria-label={origin.label} data-testid="epic-inbound-tag" className={`${ICON_CHIP} text-amber-300 ring-amber-400/40`}>
+      <span title={origin.title} aria-label={origin.label} data-testid="epic-inbound-tag" className={`${ICON_CHIP} text-honey-dark ring-amber-400/40`}>
         <span aria-hidden="true">↘</span>
       </span>
     )
@@ -176,7 +176,7 @@ export function EpicInboundTag({ origin, small, iconOnly }: { origin: InboundFee
       data-testid="epic-inbound-tag"
       className={`inline-flex items-center gap-1 font-mono font-semibold uppercase tracking-wide rounded ring-1 ring-inset whitespace-nowrap min-w-[3.25rem] shrink-[999] max-w-[10rem] ${
         small ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-[7px] py-[3px] text-[10.5px]'
-      } text-amber-300 ring-amber-400/40`}
+      } text-honey-dark ring-amber-400/40`}
     >
       <span aria-hidden="true">↘</span>
       <span className="truncate">{origin.label}</span>
@@ -201,7 +201,7 @@ export function EpicStartedByTag({ epic, small, iconOnly }: { epic: PromptSessio
   if (!info) return null
   if (iconOnly) {
     return (
-      <span title={info.title} aria-label={info.label} data-testid="epic-started-by" className={`${ICON_CHIP} text-sky-300 ring-sky-400/40`}>
+      <span title={info.title} aria-label={info.label} data-testid="epic-started-by" className={`${ICON_CHIP} text-sky-700 ring-sky-400/40`}>
         <span aria-hidden="true">⚙</span>
       </span>
     )
@@ -212,7 +212,7 @@ export function EpicStartedByTag({ epic, small, iconOnly }: { epic: PromptSessio
       data-testid="epic-started-by"
       className={`inline-flex items-center gap-1 font-mono font-semibold tracking-wide rounded ring-1 ring-inset whitespace-nowrap min-w-[3.25rem] shrink-[999] max-w-[16rem] ${
         small ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-[7px] py-[3px] text-[10.5px]'
-      } text-sky-300 ring-sky-400/40`}
+      } text-sky-700 ring-sky-400/40`}
     >
       <span className="truncate">{info.label}</span>
     </span>

@@ -108,6 +108,11 @@ test('Sessions rail: no side scroll, titles keep room, collapse works — both d
         await expect(page.locator('[data-testid=epic-queue-row][data-epic-id=ep-both]')).toBeVisible()
         await page.waitForTimeout(300) // fonts settle
 
+        if (scheme === 'light') {
+          const b = page.locator('[data-testid=epic-queue-row][data-epic-id=ep-both]')
+          await expect(b.getByTestId('epic-inbound-tag'), `${label}: inbound tone`).toHaveCSS('color', 'rgb(123, 86, 14)')
+          await expect(b.getByTestId('epic-started-by'), `${label}: started-by tone`).toHaveCSS('color', 'rgb(3, 105, 161)')
+        }
         if (scheme === 'light') await assertSurface(page, label) // the inverted render changes computed colours of nothing, but assert on the true palette
         if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
         await assertNoOverflow(page, label)

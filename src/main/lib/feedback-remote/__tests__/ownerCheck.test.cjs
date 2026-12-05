@@ -213,3 +213,33 @@ test('no git error + sender-owned entry + duplicate -> fix-at-home', async () =>
   const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(from, 'a.txt')], title: 'fix the thing' }, { listEpics });
   expect(r.verdict).toBe('fix-at-home');
 });
+
+// Fails only git calls for `dir` (args = ['-C', dir, ...]); real git otherwise.
+const gitFailingFor = (dir) => async (args) => {
+  if (args[1] === dir) { const e = new Error('git timed out'); e.code = 'ETIMEDOUT'; throw e; }
+  return { stdout: execFileSync('git', args, { encoding: 'utf8' }) };
+};
+
+test('no git error + third-repo entry + duplicate -> reroute beats duplicate', async () => {
+  const to = mkRepo('to'); const from = mkRepo('from'); const other = mkRepo('other');
+  const listEpics = () => [epic({ source: { producer: 'cross-project-feedback', fromCwd: from } })];
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(other, 'a.txt')], title: 'fix the thing' }, { listEpics });
+  expect(r).toMatchObject({ ok: false, verdict: 'reroute', suggestedCwd: other });
+  const d = await checkOwnership({ toCwd: to, fromCwd: from, where: [], title: 'fix the thing' }, { listEpics });
+  expect(d).toMatchObject({ ok: false, verdict: 'duplicate', existingEpicId: 'psess-1' });
+});
+
+test('git error on sender + third-repo entry + duplicate -> duplicate', async () => {
+  const to = mkRepo('to'); const from = mkRepo('from'); const other = mkRepo('other');
+  const listEpics = () => [epic({ source: { producer: 'cross-project-feedback', fromCwd: from } })];
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(other, 'a.txt')], title: 'fix the thing' }, { listEpics, git: gitFailingFor(from) });
+  expect(r).toMatchObject({ ok: false, verdict: 'duplicate', existingEpicId: 'psess-1' });
+});
+
+test('git error on sender + third-repo entry, no duplicate -> reroute suppressed', async () => {
+  const to = mkRepo('to'); const from = mkRepo('from'); const other = mkRepo('other');
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(other, 'a.txt')], title: 'fix the thing' }, { ...noEpics, git: gitFailingFor(from) });
+  expect(r.ok).toBe(true);
+  expect(r.facts.errors).toHaveLength(1);
+  expect(r.facts.where[0].ownerRepo).toBe(other);
+});

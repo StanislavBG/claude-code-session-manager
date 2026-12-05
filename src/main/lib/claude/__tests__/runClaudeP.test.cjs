@@ -65,3 +65,35 @@ process.exit(0);
   expect(['--allowedTools', '--disallowedTools', '--mcp-config']).not.toContain(argv[settingsIdx[0] - 1]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+async function captureArgv(opts) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const argvFile = path.join(dir, 'argv.json');
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));
+readPrompt();
+process.stdout.write('ok');
+process.exit(0);
+`,
+  });
+  const res = await runClaudeP('hello', { model: 'sonnet', timeoutMs: 60_000, ...opts });
+  expect(res.ok).toBe(true);
+  const argv = JSON.parse(fs.readFileSync(argvFile, 'utf8'));
+  fs.rmSync(dir, { recursive: true, force: true });
+  return argv;
+}
+
+test("tools: '' puts --tools= right before --strict-mcp-config", async () => {
+  const argv = await captureArgv({ tools: '' });
+  const i = argv.indexOf('--tools=');
+  expect(i).toBeGreaterThan(-1);
+  expect(argv[i + 1]).toBe('--strict-mcp-config');
+});
+
+test('without tools the argv carries no --tools flag', async () => {
+  const argv = await captureArgv({});
+  expect(argv.some((a) => a.startsWith('--tools'))).toBe(false);
+  expect(argv).toContain('--strict-mcp-config');
+});

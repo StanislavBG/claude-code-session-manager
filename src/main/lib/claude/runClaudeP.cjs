@@ -26,7 +26,7 @@ const { withProcRole, assertNoCredentials } = require('../process/cleanEnv.cjs')
 const MAX_OUT_BYTES = 8 * 1024 * 1024;
 
 /** Spawn `claude -p`, capture stdout. Resolves {ok, out, error} — never throws. */
-async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null } = {}) {
+async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = undefined } = {}) {
   await ensureCliCapsProbed();
   return new Promise((resolve) => {
     let bin;
@@ -39,6 +39,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       '--model', model,
       ...sandbox.argv,
       ...headlessPermissionArgs(),
+      ...(typeof tools === 'string' ? [`--tools=${tools}`] : []),
       '--strict-mcp-config',
       '--output-format', 'text',
     ];

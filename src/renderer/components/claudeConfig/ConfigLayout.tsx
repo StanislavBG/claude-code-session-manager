@@ -10,6 +10,7 @@
  */
 import type { ReactNode } from 'react'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
+import { CollapsibleColumn } from '../layout/CollapsibleColumn'
 
 const EYEBROW = 'text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint'
 
@@ -23,12 +24,14 @@ export interface ConfigWorkbenchProps {
 export function ConfigWorkbench({ list, detail }: ConfigWorkbenchProps) {
   return (
     <div data-testid="config-workbench" className="flex flex-1 min-h-0 min-w-0">
-      <div
-        data-testid="config-workbench-list"
-        className="w-[318px] shrink-0 bg-bg-elev border-r border-line px-4 py-[18px] flex flex-col gap-3 overflow-y-auto"
-      >
-        {list}
-      </div>
+      <CollapsibleColumn id="config-list" label="List" widthClass="w-[318px]" testId="config-workbench-list-column">
+        <div
+          data-testid="config-workbench-list"
+          className="bg-bg-elev border-r border-line px-4 py-[18px] flex flex-col gap-3 overflow-y-auto h-full"
+        >
+          {list}
+        </div>
+      </CollapsibleColumn>
       <div data-testid="config-workbench-detail" className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto">
         {detail}
       </div>

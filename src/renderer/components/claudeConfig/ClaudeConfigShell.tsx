@@ -7,6 +7,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { Z } from '../../lib/zLayers'
+import { CollapsibleColumn } from '../layout/CollapsibleColumn'
+import { useUiChromePrefs } from '../../state/uiChromePrefs'
 import { LearningBody } from '../LearningPanel'
 import type { LearningContent } from '../learningContent'
 import {
@@ -55,6 +57,18 @@ export function ClaudeConfigShell<K extends string>({
   const [learnOpen, setLearnOpen] = useState(false)
   const [focused, setFocused] = useState(false)
   const { searchQuery, onSearch, onSearchFocus, onSearchKeyDown, searchInputRef } = search.bandProps
+  const railCollapsed = useUiChromePrefs((s) => s.collapsedColumns.includes('config-rail'))
+  const setColumnCollapsed = useUiChromePrefs((s) => s.setColumnCollapsed)
+  const [focusPending, setFocusPending] = useState(false)
+  const railCollapsedRef = useRef(railCollapsed)
+  railCollapsedRef.current = railCollapsed
+
+  // Focus once the rail has rendered expanded (a hidden input cannot take focus).
+  useEffect(() => {
+    if (!focusPending || railCollapsed) return
+    setFocusPending(false)
+    searchInputRef.current?.focus()
+  }, [focusPending, railCollapsed, searchInputRef])
 
   // '/' jumps to the search field unless the user is already typing somewhere.
   useEffect(() => {
@@ -64,11 +78,16 @@ export function ClaudeConfigShell<K extends string>({
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest('[contenteditable="true"]'))) return
       if (!searchInputRef.current) return
       e.preventDefault()
+      if (railCollapsedRef.current) {
+        setColumnCollapsed('config-rail', false)
+        setFocusPending(true)
+        return
+      }
       searchInputRef.current.focus()
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [searchInputRef])
+  }, [searchInputRef, setColumnCollapsed])
 
   const onFieldKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
@@ -96,10 +115,11 @@ export function ClaudeConfigShell<K extends string>({
 
   return (
     <div data-testid={testId} className="h-full w-full flex bg-bg text-fg">
-      <div className="relative shrink-0 h-full">
+      <CollapsibleColumn id="config-rail" label="Config" widthClass="w-[264px]" testId="config-rail-column">
+      <div className="relative min-w-0 flex-1 h-full">
         <nav
           data-testid="config-rail"
-          className="w-[264px] shrink-0 h-full bg-fg text-bg-hi flex flex-col"
+          className="w-full min-w-0 h-full bg-fg text-bg-hi flex flex-col"
         >
           <div className="flex flex-col gap-1 px-5 pt-6 pb-4">
             <span className="text-[10.5px] font-semibold tracking-[0.1em] text-bg-hi/60">{eyebrow}</span>
@@ -107,7 +127,7 @@ export function ClaudeConfigShell<K extends string>({
             <span
               data-testid="config-rail-path"
               title={scopePath}
-              className="block font-mono text-xs text-rhythm whitespace-nowrap"
+              className="block truncate font-mono text-xs text-rhythm whitespace-nowrap"
             >
               {compactScopePath(scopePath, RAIL_PATH_MAX_CHARS)}
             </span>
@@ -195,6 +215,7 @@ export function ClaudeConfigShell<K extends string>({
           </div>
         )}
       </div>
+      </CollapsibleColumn>
 
       <div className="flex-1 min-w-0 h-full flex flex-col">
         {learnOpen && learn && (

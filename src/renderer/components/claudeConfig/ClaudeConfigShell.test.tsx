@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { ClaudeConfigShell } from './ClaudeConfigShell'
 import type { ConfigTabSpec } from './configShared'
 import type { LearningContent } from '../learningContent'
+import { useUiChromePrefs } from '../../state/uiChromePrefs'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -29,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  useUiChromePrefs.setState({ collapsedColumns: [] })
 })
 
 function render(onSelect = vi.fn(), activeKey = 'settings', query = '') {
@@ -141,5 +143,25 @@ describe('ClaudeConfigShell', () => {
     render(vi.fn(), 'mcp')
     expect(container.querySelector('[data-testid="shell-panel-mcp"]')?.textContent).toBe('body')
     expect(container.querySelector('[data-testid="shell-panel-settings"]')).toBeNull()
+  })
+
+  it('config rail collapses and expands; the path truncates with the full path in title', () => {
+    render()
+    const path = container.querySelector<HTMLElement>('[data-testid="config-rail-path"]')!
+    expect(path.classList.contains('truncate')).toBe(true)
+    expect(path.getAttribute('title')).toBe('~/.claude')
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="config-rail-column-collapse"]')!.click())
+    expect(container.querySelector('[data-testid="config-rail-column-expand"]')).not.toBeNull()
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="config-rail-column-expand"]')!.click())
+    expect(container.querySelector('[data-testid="config-rail-column-expand"]')).toBeNull()
+    expect(container.querySelector('[data-testid="config-rail"]')).not.toBeNull()
+  })
+
+  it("'/' while the rail is collapsed expands it and focuses search", () => {
+    render()
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="config-rail-column-collapse"]')!.click())
+    press(document.body, '/')
+    expect(container.querySelector('[data-testid="config-rail-column-expand"]')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('input[type="search"]'))
   })
 })

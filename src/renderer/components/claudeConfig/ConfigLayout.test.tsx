@@ -13,6 +13,7 @@ import {
   ConfigSavedLine,
   ConfigWorkbench,
 } from './ConfigLayout'
+import { useUiChromePrefs } from '../../state/uiChromePrefs'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  useUiChromePrefs.setState({ collapsedColumns: [] })
 })
 
 function render(el: ReactElement) {
@@ -144,5 +146,17 @@ describe('ConfigLayout', () => {
     const classes = Array.from(container.querySelectorAll<HTMLElement>('[class]')).map((el) => el.getAttribute('class') ?? '')
     expect(classes.length).toBeGreaterThan(0)
     for (const c of classes) expect(c).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+  })
+
+  it('list column collapses and expands independently of the config rail', () => {
+    render(<ConfigWorkbench list={<span>L</span>} detail={<span>D</span>} />)
+    const q = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+    act(() => q('config-workbench-list-column-collapse')!.click())
+    expect(q('config-workbench-list-column-expand')).not.toBeNull()
+    expect(useUiChromePrefs.getState().collapsedColumns).toEqual(['config-list'])
+    expect(useUiChromePrefs.getState().collapsedColumns).not.toContain('config-rail')
+    act(() => q('config-workbench-list-column-expand')!.click())
+    expect(q('config-workbench-list-column-expand')).toBeNull()
+    expect(q('config-workbench-list-column-collapse')).not.toBeNull()
   })
 })

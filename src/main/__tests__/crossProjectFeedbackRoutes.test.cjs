@@ -130,6 +130,8 @@ test('POST /admin/feedback/open-session is registered and delivers', async () =>
       fromCwd: from,
       title: 'Route smoke',
       body: 'Delivered over real HTTP.',
+      ask: 'Carry the structured contract over the route.',
+      where: ['src/main/adminApi.cjs'],
       motivation: 'Prove the route carries the structured contract.',
       acceptanceCriteria: ['Epic lands proposed'],
     },
@@ -143,6 +145,24 @@ test('POST /admin/feedback/open-session is registered and delivers', async () =>
   expect(epic.status).toBe('proposed');
   expect(epic.source.producer).toBe('cross-project-feedback');
   expect(epic.source.proposal.motivation).toBe('Prove the route carries the structured contract.');
+  expect(epic.source.proposal.ask).toBe('Carry the structured contract over the route.');
+  expect(epic.source.proposal.where).toEqual(['src/main/adminApi.cjs']);
+});
+
+test('a POST without ask answers 400 naming ask', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const res = await request({
+    method: 'POST',
+    path: '/admin/feedback/open-session',
+    body: {
+      toCwd: to, fromCwd: from, title: 'No ask', body: 'b',
+      where: ['w'], motivation: 'm', acceptanceCriteria: ['c'],
+    },
+  });
+  expect(res.status).toBe(400);
+  expect(res.json.ok).toBe(false);
+  expect(res.json.error).toMatch(/ask is required/);
 });
 
 test('a refusal comes back as a 400 with the reason, not a 500 or a silent 200', async () => {
@@ -152,7 +172,7 @@ test('a refusal comes back as a 400 with the reason, not a 500 or a silent 200',
     path: '/admin/feedback/open-session',
     body: {
       toCwd: p, fromCwd: p, title: 'Same project', body: 'Should be refused.',
-      motivation: 'm', acceptanceCriteria: ['c'],
+      ask: 'a', where: ['w'], motivation: 'm', acceptanceCriteria: ['c'],
     },
   });
   expect(res.status).toBe(400);
@@ -174,7 +194,7 @@ test('both routes are behind the transport\'s bearer auth', async () => {
 test('a service id in the HTTP body gets no service ground; only invoke()\'s trusted channel does', async () => {
   const to = await mkProject();
   const from = await mkProject();
-  const body = { toCwd: to, fromCwd: from, title: 'Svc', body: 'b', motivation: 'm', acceptanceCriteria: ['a'], tag: 'bug', autoStart: true };
+  const body = { toCwd: to, fromCwd: from, title: 'Svc', body: 'b', ask: 'a', where: ['w'], motivation: 'm', acceptanceCriteria: ['a'], tag: 'bug', autoStart: true };
   const spoof = await request({
     method: 'POST',
     path: '/admin/feedback/open-session',

@@ -504,6 +504,8 @@ describe('paired service over the relay, end to end', () => {
     const args = {
       toCwd,
       title: 'Kiln idea 42',
+      ask: 'Open a proposed Epic for this request.',
+      where: ['src/main'],
       motivation: 'Prove a paired service can hand work to a project.',
       acceptanceCriteria: ['A proposed Epic exists in the receiving project'],
       body: 'Opened end to end over the fake relay.',

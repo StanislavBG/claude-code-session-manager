@@ -69,6 +69,8 @@ function payload(toCwd, fromCwd, overrides = {}) {
     fromCwd,
     title: 'Relay drops the session-state frame on reconnect',
     body: 'Symptom: after a relay reconnect the first session-state frame is silently discarded.',
+    ask: 'Deliver the first session-state frame after a relay reconnect.',
+    where: ['web-remote/relay.js'],
     motivation: 'Phone users lose their first frame after every reconnect.',
     acceptanceCriteria: ['First frame after reconnect is delivered'],
     ...overrides,
@@ -144,7 +146,7 @@ test('refuses a missing/blank motivation, naming the field', async () => {
     expect(r.error).toMatch(/motivation/);
     expect(r.error).toMatch(/why/i);
   }
-  expect(validateFeedbackInput(payload(to, from, { motivation: 'x'.repeat(2001) })).error).toMatch(/motivation.*2000/);
+  expect(validateFeedbackInput(payload(to, from, { motivation: 'x'.repeat(401) })).error).toMatch(/motivation.*400/);
 });
 
 test('refuses empty or missing acceptanceCriteria', async () => {
@@ -174,10 +176,12 @@ test('requires a plan only when tag is feature', async () => {
 test('enforces list caps and non-blank string items', async () => {
   const to = await mkProject();
   const from = await mkProject();
-  for (const field of ['plan', 'acceptanceCriteria', 'outOfScope']) {
-    const tooMany = validateFeedbackInput(payload(to, from, { [field]: Array.from({ length: 21 }, () => 'a') }));
+  for (const [field, cap] of [['plan', 10], ['acceptanceCriteria', 5], ['outOfScope', 5]]) {
+    expect(validateFeedbackInput(payload(to, from, { [field]: Array.from({ length: cap }, () => 'a') })).ok).toBe(true);
+    const tooMany = validateFeedbackInput(payload(to, from, { [field]: Array.from({ length: cap + 1 }, () => 'a') }));
     expect(tooMany.ok).toBe(false);
-    expect(tooMany.error).toMatch(new RegExp(field));
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.error).toMatch(new RegExp(`${field}.*cap is ${cap}`));
     const tooLong = validateFeedbackInput(payload(to, from, { [field]: ['x'.repeat(501)] }));
     expect(tooLong.ok).toBe(false);
     expect(tooLong.error).toMatch(new RegExp(field));
@@ -246,6 +250,90 @@ test('composeFeedbackIntake renders sections in order', () => {
   expect(goalText).toContain('FREE BODY');
 });
 
+test('refuses a bad ask, naming the field and its cap', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  for (const ask of [undefined, null, '', '   ']) {
+    const r = validateFeedbackInput(payload(to, from, { ask }));
+    expect(r.ok).toBe(false);
+    expect(r.status).toBe(400);
+    expect(r.error).toMatch(/ask is required.*140/);
+  }
+  const long = validateFeedbackInput(payload(to, from, { ask: 'x'.repeat(141) }));
+  expect(long.status).toBe(400);
+  expect(long.error).toMatch(/ask.*cap is 140/);
+  expect(validateFeedbackInput(payload(to, from, { ask: 'x'.repeat(140) })).ok).toBe(true);
+  const nl = validateFeedbackInput(payload(to, from, { ask: 'line one\nline two' }));
+  expect(nl.status).toBe(400);
+  expect(nl.error).toMatch(/ask.*newline.*140/);
+  const nonString = validateFeedbackInput(payload(to, from, { ask: 42 }));
+  expect(nonString.status).toBe(400);
+  expect(nonString.error).toMatch(/ask must be a string/);
+});
+
+test('refuses a bad where, naming the field and its cap', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  for (const where of [undefined, null]) {
+    const r = validateFeedbackInput(payload(to, from, { where }));
+    expect(r.status).toBe(400);
+    expect(r.error).toMatch(/where is required/);
+  }
+  const nonArray = validateFeedbackInput(payload(to, from, { where: 'src/main' }));
+  expect(nonArray.status).toBe(400);
+  expect(nonArray.error).toMatch(/where/);
+  const empty = validateFeedbackInput(payload(to, from, { where: [] }));
+  expect(empty.status).toBe(400);
+  expect(empty.error).toMatch(/where.*cap is 10/);
+  const tooMany = validateFeedbackInput(payload(to, from, { where: Array.from({ length: 11 }, () => 'a') }));
+  expect(tooMany.status).toBe(400);
+  expect(tooMany.error).toMatch(/where has 11 items; cap is 10/);
+  expect(validateFeedbackInput(payload(to, from, { where: Array.from({ length: 10 }, () => 'a') })).ok).toBe(true);
+  const longItem = validateFeedbackInput(payload(to, from, { where: ['x'.repeat(301)] }));
+  expect(longItem.status).toBe(400);
+  expect(longItem.error).toMatch(/where item.*cap is 300/);
+  for (const where of [['ok', '  '], [3]]) {
+    const r = validateFeedbackInput(payload(to, from, { where }));
+    expect(r.status).toBe(400);
+    expect(r.error).toMatch(/where items must be non-blank strings/);
+  }
+});
+
+test('refuses a bad ownerQuote, naming the field and its cap', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const long = validateFeedbackInput(payload(to, from, { ownerQuote: 'x'.repeat(1001) }));
+  expect(long.status).toBe(400);
+  expect(long.error).toMatch(/ownerQuote.*cap is 1000/);
+  const nonString = validateFeedbackInput(payload(to, from, { ownerQuote: ['x'] }));
+  expect(nonString.status).toBe(400);
+  expect(nonString.error).toMatch(/ownerQuote must be a string/);
+  expect(validateFeedbackInput(payload(to, from, { ownerQuote: 'x'.repeat(1000) })).ok).toBe(true);
+});
+
+test('a valid input returns trimmed ask, where and ownerQuote', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const r = validateFeedbackInput(payload(to, from, { ask: '  Fix it.  ', where: [' a/b.js ', 'relay'] }));
+  expect(r.ok).toBe(true);
+  expect(r.value.ask).toBe('Fix it.');
+  expect(r.value.where).toEqual(['a/b.js', 'relay']);
+  expect(r.value.ownerQuote).toBe('');
+  const q = validateFeedbackInput(payload(to, from, { ownerQuote: '  please fix  ' }));
+  expect(q.value.ownerQuote).toBe('please fix');
+});
+
+test('composeFeedbackIntake puts Ask, Where and Owner\'s words before Why', () => {
+  const { openingPrompt } = composeFeedbackIntake({
+    fromCwd: '/from', title: 'T', body: 'B', ask: 'Do X.', where: ['a.js', 'b area'], ownerQuote: 'OWNER SAID',
+    motivation: 'M', plan: ['p'], acceptanceCriteria: ['c'],
+  });
+  const idx = ['## Ask\nDo X.', '## Where\n- a.js\n- b area', "## Owner's words\nOWNER SAID", '## Why', '## Proposed plan', '## Acceptance criteria']
+    .map((m) => openingPrompt.indexOf(m));
+  expect(idx.every((i) => i >= 0)).toBe(true);
+  expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+});
+
 test('composeFeedbackIntake omits empty optional sections', () => {
   const { openingPrompt } = composeFeedbackIntake({
     fromCwd: '/from', title: 'T', body: 'B', motivation: 'M', acceptanceCriteria: ['c'],
@@ -254,6 +342,9 @@ test('composeFeedbackIntake omits empty optional sections', () => {
   expect(openingPrompt).not.toContain('## Out of scope');
   expect(openingPrompt).not.toContain('raised while working on');
   expect(openingPrompt).not.toMatch(/Part \d+ of/);
+  expect(openingPrompt).not.toContain('## Ask');
+  expect(openingPrompt).not.toContain('## Where');
+  expect(openingPrompt).not.toContain("## Owner's words");
   expect(openingPrompt).toContain('## Why');
   expect(openingPrompt).toContain('## Details');
 });
@@ -293,6 +384,9 @@ test('openFeedbackSession stores source.proposal with originAsk from the sender 
   expect(r.ok).toBe(true);
   const epic = readActiveIndex(to).sessions[r.epicId];
   expect(epic.source.proposal).toEqual({
+    ask: 'Deliver the first session-state frame after a relay reconnect.',
+    where: ['web-remote/relay.js'],
+    ownerQuote: '',
     motivation: 'Phone users lose their first frame after every reconnect.',
     originAsk: 'Ship D2D remote',
     plan: ['p1'],
@@ -331,6 +425,9 @@ test('delivers a PROPOSED Epic into the receiving project, never an active one',
     producer: 'cross-project-feedback',
     fromCwd: from,
     proposal: {
+      ask: 'Deliver the first session-state frame after a relay reconnect.',
+      where: ['web-remote/relay.js'],
+      ownerQuote: '',
       motivation: 'Phone users lose their first frame after every reconnect.',
       originAsk: null,
       plan: [],

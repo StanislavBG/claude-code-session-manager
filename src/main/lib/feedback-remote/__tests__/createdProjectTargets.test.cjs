@@ -136,6 +136,8 @@ test('openFeedbackSession accepts a created project as toCwd and mints a propose
     fromCwd: s.from,
     title: 'Build the idea',
     body: 'Open the Build Epic for this idea.',
+    ask: 'Open a proposed Epic for this request.',
+    where: ['src/main'],
     motivation: 'Kiln approved the idea and needs a project to build it in.',
     acceptanceCriteria: ['The Build Epic exists in the new project'],
   });

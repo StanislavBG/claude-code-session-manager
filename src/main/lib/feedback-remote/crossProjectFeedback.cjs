@@ -109,8 +109,15 @@ const DEFAULT_FEEDBACK_AGENT = 'architect';
 const MAX_TITLE_CHARS = 200;
 const MAX_BODY_CHARS = 20000;
 const MAX_REFERENCES = 20;
-const MAX_MOTIVATION_CHARS = 2000;
+const MAX_MOTIVATION_CHARS = 400;
+/** Slice cap for lists carried over into the reply fallback session. */
 const MAX_LIST_ITEMS = 20;
+const MAX_ASK_CHARS = 140;
+const MAX_WHERE_ITEMS = 10;
+const MAX_WHERE_ITEM_CHARS = 300;
+const MAX_OWNER_QUOTE_CHARS = 1000;
+/** Per-list item caps: a proposal stays short enough to read at a glance. */
+const MAX_LIST_ITEMS_BY_FIELD = Object.freeze({ plan: 10, acceptanceCriteria: 5, outOfScope: 5 });
 const MAX_LIST_ITEM_CHARS = 500;
 const MAX_SERIES_KEY_CHARS = 60;
 const MAX_SERIES_TITLE_CHARS = 120;
@@ -275,6 +282,9 @@ function composeFeedbackIntake({
   agentDescription = null,
   referencePaths = [],
   originAsk = null,
+  ask = '',
+  where = [],
+  ownerQuote = '',
   motivation = '',
   plan = [],
   acceptanceCriteria = [],
@@ -325,6 +335,11 @@ function composeFeedbackIntake({
 
   const trimmedMotivation = String(motivation ?? '').trim();
   const blocks = [];
+  const trimmedAsk = singleLine(ask);
+  if (trimmedAsk) blocks.push(`## Ask\n${trimmedAsk}`);
+  if (where && where.length) blocks.push(`## Where\n${where.map((x) => `- ${singleLine(x)}`).join('\n')}`);
+  const trimmedQuote = String(ownerQuote ?? '').trim();
+  if (trimmedQuote) blocks.push(`## Owner's words\n${trimmedQuote}`);
   if (series) blocks.push(seriesLine(series));
   if (trimmedMotivation) blocks.push(`## Why\n${trimmedMotivation}`);
   if (plan.length) blocks.push(`## Proposed plan\n${plan.map((x, i) => `${i + 1}. ${singleLine(x)}`).join('\n')}`);
@@ -385,6 +400,51 @@ function validateFeedbackInput(input = {}) {
     return bad(400, `tag must be one of ${FEEDBACK_TAGS.join(' | ')} (got ${JSON.stringify(tag)})`);
   }
 
+  if (input.ask !== undefined && input.ask !== null && typeof input.ask !== 'string') {
+    return bad(400, 'ask must be a string — one sentence (<=140 chars) saying exactly what you want the receiving project to change');
+  }
+  const ask = typeof input.ask === 'string' ? input.ask.trim() : '';
+  if (!ask) {
+    return bad(400, `ask is required — one sentence (<=${MAX_ASK_CHARS} chars) saying exactly what you want the receiving project to change`);
+  }
+  if (/[\r\n]/.test(ask)) {
+    return bad(400, `ask must be one line with no newline — one sentence (<=${MAX_ASK_CHARS} chars) saying exactly what you want changed`);
+  }
+  if (ask.length > MAX_ASK_CHARS) {
+    return bad(400, `ask is ${ask.length} chars; cap is ${MAX_ASK_CHARS} — one sentence saying exactly what you want the receiving project to change`);
+  }
+
+  const wherePurpose = 'the paths or areas in the RECEIVING repo the change touches';
+  if (!Array.isArray(input.where)) {
+    return bad(400, `where is required — an array of 1-${MAX_WHERE_ITEMS} strings naming ${wherePurpose}`);
+  }
+  if (input.where.length === 0) {
+    return bad(400, `where must have at least one item (cap is ${MAX_WHERE_ITEMS}) — ${wherePurpose}`);
+  }
+  if (input.where.length > MAX_WHERE_ITEMS) {
+    return bad(400, `where has ${input.where.length} items; cap is ${MAX_WHERE_ITEMS} (${wherePurpose})`);
+  }
+  const where = [];
+  for (const item of input.where) {
+    const t = typeof item === 'string' ? item.trim() : '';
+    if (!t) return bad(400, `where items must be non-blank strings (${wherePurpose})`);
+    if (t.length > MAX_WHERE_ITEM_CHARS) {
+      return bad(400, `a where item is ${t.length} chars; cap is ${MAX_WHERE_ITEM_CHARS} (${wherePurpose})`);
+    }
+    where.push(t);
+  }
+
+  let ownerQuote = '';
+  if (input.ownerQuote !== undefined && input.ownerQuote !== null) {
+    if (typeof input.ownerQuote !== 'string') {
+      return bad(400, 'ownerQuote must be a string — the sending owner\'s verbatim words');
+    }
+    ownerQuote = input.ownerQuote.trim();
+    if (ownerQuote.length > MAX_OWNER_QUOTE_CHARS) {
+      return bad(400, `ownerQuote is ${ownerQuote.length} chars; cap is ${MAX_OWNER_QUOTE_CHARS} (the sending owner's verbatim words)`);
+    }
+  }
+
   const motivation = typeof input.motivation === 'string' ? input.motivation.trim() : '';
   if (!motivation) {
     return bad(400, 'motivation is required — WHY this is needed, in the sending human\'s terms, so the receiving human can judge it');
@@ -403,8 +463,9 @@ function validateFeedbackInput(input = {}) {
     const raw = input[field];
     if (raw === undefined || raw === null) { lists[field] = []; continue; }
     if (!Array.isArray(raw)) return bad(400, `${field} must be an array of strings (${listPurpose[field]})`);
-    if (raw.length > MAX_LIST_ITEMS) {
-      return bad(400, `${field} has ${raw.length} items; cap is ${MAX_LIST_ITEMS} (${listPurpose[field]})`);
+    const cap = MAX_LIST_ITEMS_BY_FIELD[field];
+    if (raw.length > cap) {
+      return bad(400, `${field} has ${raw.length} items; cap is ${cap} (${listPurpose[field]})`);
     }
     const items = [];
     for (const item of raw) {
@@ -526,6 +587,9 @@ function validateFeedbackInput(input = {}) {
       title,
       body,
       tag,
+      ask,
+      where,
+      ownerQuote,
       motivation,
       plan: lists.plan,
       acceptanceCriteria: lists.acceptanceCriteria,
@@ -832,6 +896,9 @@ async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify
     agentDescription: v.agentDescription,
     referencePaths: v.referencePaths,
     originAsk,
+    ask: v.ask,
+    where: v.where,
+    ownerQuote: v.ownerQuote,
     motivation: v.motivation,
     plan: v.plan,
     acceptanceCriteria: v.acceptanceCriteria,
@@ -886,6 +953,9 @@ async function mintFeedbackSession(v, input, deps, { mint, appendReceipt, notify
           : {}),
         ...(serviceGranted ? { startedBy: buildServiceStartedBy({ serviceId: auto.serviceId, name: auto.serviceName }) } : {}),
         proposal: {
+          ask: v.ask,
+          where: v.where,
+          ownerQuote: v.ownerQuote,
           motivation: v.motivation,
           originAsk,
           plan: v.plan,

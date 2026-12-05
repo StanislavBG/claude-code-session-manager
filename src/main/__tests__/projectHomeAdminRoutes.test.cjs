@@ -473,7 +473,7 @@ test('videos/write rejects schema errors, bad ids, duration mismatch and network
     { videoId: 'Bad' },
     { kind: 'nope' },
     { lengthS: 4 },
-    { lengthS: 61 },
+    { lengthS: 301 },
     { extra: 1 },
     { lengthS: 20 }, // html declares 15
     { html: GOOD_DEMO_VIDEO_HTML.replace('ctx.fillRect', 'fetch("/x");ctx.fillRect') },
@@ -559,7 +559,7 @@ test.each([
   ['href= http', `<html><head><meta name="sm-demo-duration" content="10"></head><body><a href="https://example.com">x</a></body></html>`],
   ['src= protocol-relative', `<html><head><meta name="sm-demo-duration" content="10"></head><body><img src="//example.com/a.png"></body></html>`],
   ['missing duration meta', '<html><head></head><body><p>x</p></body></html>'],
-  ['duration 61 (above range)', '<html><head><meta name="sm-demo-duration" content="61"></head><body><p>x</p></body></html>'],
+  ['duration 301 (above range)', '<html><head><meta name="sm-demo-duration" content="301"></head><body><p>x</p></body></html>'],
   ['duration 4 (below range)', '<html><head><meta name="sm-demo-duration" content="4"></head><body><p>x</p></body></html>'],
   ['computed window["fetch"] access', `<html><head><meta name="sm-demo-duration" content="10"></head><body><script>window["fetch"]("/x")</script></body></html>`],
   ['Worker(', `<html><head><meta name="sm-demo-duration" content="10"></head><body><script>new Worker("x.js")</script></body></html>`],
@@ -1211,3 +1211,56 @@ test('character/write: a failed prune of a stale WAV still answers 200 with prun
     spy.mockRestore();
   }
 });
+
+// ─────────────────────────────── 5-minute cap (fb_mwfvgolj)
+const HTML_300 = GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="300"');
+
+test('validateDemoVideoHtml accepts sm-demo-duration 300 and rejects 301 and 4', () => {
+  expect(validateDemoVideoHtml(HTML_300, maxVideoBytes(300))).toBeNull();
+  expect(validateDemoVideoHtml(GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="301"'), maxVideoBytes(300))).toMatch(/between 5 and 300/);
+  expect(validateDemoVideoHtml(GOOD_DEMO_VIDEO_HTML.replace('content="15"', 'content="4"'), maxVideoBytes(300))).toMatch(/between 5 and 300/);
+});
+
+test('demo-video/write saves a 300 s document and refuses 301', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const ok = await adminHttp.call('POST', '/admin/project-home/demo-video/write', { body: { cwd, html: HTML_300 } });
+  expect(ok.status).toBe(200);
+  const bad = await adminHttp.call('POST', '/admin/project-home/demo-video/write', { body: { cwd, html: HTML_300.replace('content="300"', 'content="301"') } });
+  expect(bad.status).toBe(400);
+});
+
+test('videos/write accepts lengthS 300 and rejects 301', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const ok = await adminHttp.call('POST', VIDEOS_ROUTE, { body: videoBody(cwd, { lengthS: 300, html: HTML_300 }) });
+  expect(ok.status).toBe(200);
+  const bad = await adminHttp.call('POST', VIDEOS_ROUTE, { body: videoBody(cwd, { videoId: 'v2', lengthS: 301, html: HTML_300.replace('content="300"', 'content="301"') }) });
+  expect(bad.status).toBe(400);
+});
+
+test('videos/write refuses kind tiktok over 60 s with 400 naming the TikTok limit', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const html = VERTICAL_HTML.replace('content="15"', 'content="61"');
+  const r = await adminHttp.call('POST', VIDEOS_ROUTE, { body: tiktokBody(cwd, { lengthS: 61, html }) });
+  expect(r.status).toBe(400);
+  expect(r.body.error).toMatch(/TikTok limit/);
+  expect(fs.existsSync(path.join(pagesRoot(cwd), 'videos'))).toBe(false);
+});
+
+test('videos/write refuses a 300 s marketing save with an oversized MP4 export', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const b = Buffer.alloc(maxExportMp4Bytes(300) + 1);
+  MP4_BYTES.copy(b);
+  const r = await adminHttp.call('POST', VIDEOS_ROUTE, {
+    body: marketingBody(cwd, { lengthS: 300, html: HTML_300, exports: { ...goodExports(), mp4Base64: b.toString('base64') } }),
+  });
+  expect(r.status).toBe(400);
+  expect(r.body.error).toMatch(new RegExp(`mp4Base64 exceeds the ${240 * MiB}-byte limit`));
+}, 60000);

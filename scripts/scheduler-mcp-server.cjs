@@ -1088,15 +1088,15 @@ const TOOLS = [
         cwd: { type: 'string', description: "Optional: absolute path to the target project. Defaults to the calling session's own project root (SM_PROJECT_ROOT or process.cwd()) when omitted." },
         html: {
           type: 'string',
-          description: 'The complete self-contained HTML/JS document for a demo video of 60 seconds or less (<= 2MB). '
+          description: 'The complete self-contained HTML/JS document for a demo video of 5-300 seconds (size cap 2 MiB per started 30 s). '
             + 'It is rejected for: being empty; <script src>, <link href=http*>, @import, or url(http*) (no remote references); '
             + 'fetch/XMLHttpRequest/WebSocket/EventSource/sendBeacon/dynamic import/importScripts/<iframe>/<object>/<embed>/window.open/'
             + 'any http(s)/// src or href (no network-capable APIs — the document is CSP-fenced after it is written); '
-            + 'or missing a <meta name="sm-demo-duration" content="N"> tag with 5 <= N <= 60.',
+            + 'or missing a <meta name="sm-demo-duration" content="N"> tag with 5 <= N <= 300 (5-300 seconds).',
         },
         htmlPath: {
           type: 'string',
-          description: 'Absolute path to a local .html/.htm file holding the complete document (same rules as html; <= 2MB). '
+          description: 'Absolute path to a local .html/.htm file holding the complete document (same rules as html; 2 MiB per started 30 s). '
             + 'Prefer this when the document embeds a base64 narration/image data URI — the server reads the file, so the large payload never passes through the model. Give exactly one of html / htmlPath.',
         },
       },

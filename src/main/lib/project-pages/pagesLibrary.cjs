@@ -184,7 +184,7 @@ async function readIfFile(file) {
 function demoLengthS(html) {
   const m = /<meta\s+name=["']sm-demo-duration["']\s+content=["'](\d+(?:\.\d+)?)["']/i.exec(html);
   const n = m ? Math.round(Number(m[1])) : NaN;
-  return Number.isFinite(n) && n >= 5 && n <= 60 ? n : 30;
+  return Number.isFinite(n) && n >= 5 && n <= 300 ? n : 30;
 }
 
 /** One-shot move of the legacy home.html / demo-video/index.html into the library. Idempotent. */

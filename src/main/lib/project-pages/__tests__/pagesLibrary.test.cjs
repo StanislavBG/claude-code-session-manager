@@ -270,3 +270,15 @@ test('outcome.json under knowledge/ is ignored', async () => {
   fs.writeFileSync(path.join(d, 'outcome.json'), JSON.stringify({ id: 'k', outcome: 'season-complete', text: 't', at: '2026-01-01T00:00:00.000Z' }));
   expect((await listLibrary(cwd)).outcomes).toEqual([]);
 });
+
+test.each([['300', 300], ['301', 30]])('migrateLegacy: sm-demo-duration %s yields lengthS %i', async (declared, want) => {
+  const cwd = await mkTmpCwd();
+  const dir = pagesDir(cwd);
+  fs.mkdirSync(path.join(dir, 'demo-video'), { recursive: true });
+  const demo = `<html><head><meta name="sm-demo-duration" content="${declared}"></head></html>`;
+  fs.writeFileSync(path.join(dir, 'demo-video', 'index.html'), demo);
+  await migrateLegacy(cwd);
+  const hex = crypto.createHash('sha256').update(demo).digest('hex').slice(0, 10);
+  const vm = JSON.parse(fs.readFileSync(path.join(dir, 'videos', `legacy-${hex}`, 'meta.json'), 'utf8'));
+  expect(vm.lengthS).toBe(want);
+});

@@ -339,10 +339,11 @@ test('scheduler_create_prd files/estimateMinutes wording reflects files-overlap 
   expect(tool.inputSchema.properties.estimateMinutes.description).toMatch(/defaultEstimateMinutes.*45-minute/);
 });
 
-test('project_demo_video_write whenToUse advertises 5-60 seconds', () => {
+test('project_demo_video_write whenToUse advertises 5-300 seconds', () => {
   const demo = MCP_TOOL_CATALOG.find((x) => x.name === 'project_demo_video_write');
-  expect(demo.whenToUse).toContain('5-60 seconds');
-  expect(demo.whenToUse).not.toContain('5-30');
+  expect(demo.whenToUse).toContain('5-300 seconds');
+  expect(demo.whenToUse).toContain('2 MiB per started 30 s');
+  expect(demo.whenToUse).not.toMatch(/5-30\b|5-60 seconds/);
 });
 
 // ── summary field (readme-mcp-tool-summaries) ─────────────────────────────
@@ -634,7 +635,7 @@ test('usage_hold_get is a no-argument read-only scheduler tool over GET /admin/u
   expect(entry.exampleArgs).toEqual({});
   const text = composeDescription(entry);
   expect(text).toContain('GET /admin/usage-hold');
-  expect(text).toMatch(/hold null/i);
+  expect(text).toMatch(/hold is null/i);
   expect(text).toMatch(/Tasks/);
   expect(text).toMatch(/human chats/);
   const tool = TOOLS.find((t) => t.name === 'usage_hold_get');

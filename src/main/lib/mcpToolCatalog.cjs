@@ -549,7 +549,7 @@ const MCP_TOOL_CATALOG = [
     summary: 'Save a 30-second or 1-minute demo video (same as project_video_write).',
     whenToUse: 'Use when asked to generate or refresh the demo video. Compose the whole document yourself '
       + '(inline <style>/<script>, data: URIs for assets, CSS/JS-driven animation) from what is really true about '
-      + 'the project, declare its length with <meta name="sm-demo-duration" content="N"> (5-60 seconds), then '
+      + 'the project, declare its length with <meta name="sm-demo-duration" content="N"> (5-300 seconds; size cap 2 MiB per started 30 s), then '
       + 'pass the document as `html` or — preferred when it embeds a base64 audio/image data URI — write it to a '
       + 'local .html file and pass its absolute path as `htmlPath`.',
     whenNotToUse: 'Never fabricate content — every claim must trace to something concrete in the project. The '

@@ -1252,7 +1252,7 @@ const projectVideoMeta = z.object({
     audience: z.string().min(1).max(200),
   }).strict().optional(),
   style: z.string().max(40),
-  lengthS: z.number().int().min(5).max(60),
+  lengthS: z.number().int().min(5).max(300),
   createdAt: z.string().datetime(),
   character: z.string().max(80).nullable(),
   sources: z.array(z.object({
@@ -1298,7 +1298,7 @@ const projectVideoAdminWriteBody = z.object({
   videoId: entryId,
   title: z.string().min(1).max(120),
   kind: projectVideoKind,
-  lengthS: z.number().int().min(5).max(60),
+  lengthS: z.number().int().min(5).max(300),
   html: z.string(),
   meta: projectVideoMeta.omit({ id: true, createdAt: true }).extend({
     report: z.object(projectVideoReportFields).strict(),

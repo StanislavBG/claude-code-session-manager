@@ -592,7 +592,7 @@ test('scheduler_update_prd frontmatter patch accepts riskTools (array of strings
 test('video kinds, exports and persona: project_video_write, project_character_write and session_manager_help name them', () => {
   const textOf = (n) => composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === n));
   const video = textOf('project_video_write');
-  for (const s of ["'tiktok'", "'marketing'", 'A tiktok video must be 9:16', 'mp4Path', 'posterPath', 'video.mp4', 'poster.png',
+  for (const s of ["'tiktok'", "'marketing'", "'real-content'", 'A tiktok video must be 9:16', 'mp4Path', 'posterPath', 'video.mp4', 'poster.png',
     'entry folder', 'meta.post']) expect(video).toContain(s);
   const persona = textOf('project_character_write');
   for (const s of ['name', 'character.js', 'palette', 'voice', 'personality', 'who', 'speech', 'readingLevel', 'neverSay',

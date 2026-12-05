@@ -516,7 +516,7 @@ const MCP_TOOL_CATALOG = [
     group: 'project-home',
     purpose: "Write one video for this project's Project Home — ONE self-contained HTML/JS document identified by `videoId` — "
       + "via the session-manager app's admin API. Writing an existing videoId replaces that video. `kind` is 'project-demo', 'blog-post', "
-      + "'feature', 'episode' (an episode of a series, e.g. from a Project Video tool), 'tiktok' (9:16) or 'marketing' (16:9). The video is 16:9 by default; a vertical 9:16 video "
+      + "'feature', 'episode' (an episode of a series, e.g. from a Project Video tool), 'tiktok' (9:16), 'marketing' (16:9) or 'real-content' (recorded from the live public site, nothing drawn; no MP4 export, 5-300 s). The video is 16:9 by default; a vertical 9:16 video "
       + 'declares <meta name="sm-demo-aspect" content="9:16"> in its head. A tiktok video must be 9:16 and a marketing video 16:9 (the save is refused otherwise). '
       + 'A tiktok or marketing save also needs `mp4Path` + `posterPath` (the exported MP4 and PNG poster, required for both kinds), saved as video.mp4 and poster.png '
       + 'in the entry folder beside index.html and meta.json; a tiktok save also needs meta.post {caption, audience} and every TikTok check passing in meta.report.checks.',

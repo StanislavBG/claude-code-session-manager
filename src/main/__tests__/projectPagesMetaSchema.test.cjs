@@ -17,6 +17,7 @@ describe('projectVideoMeta', () => {
   const ok = (v) => schemas.projectVideoMeta.safeParse(v).success;
   test('accepts full valid', () => expect(ok(video())).toBe(true));
   test('rejects unknown key', () => expect(ok({ ...video(), extra: 1 })).toBe(false));
+  test('accepts kind real-content', () => expect(ok({ ...video(), kind: 'real-content' })).toBe(true));
   test('rejects kind ad', () => expect(ok({ ...video(), kind: 'ad' })).toBe(false));
   test('accepts lengthS 300', () => expect(ok({ ...video(), lengthS: 300 })).toBe(true));
   test('rejects lengthS 301', () => expect(ok({ ...video(), lengthS: 301 })).toBe(false));

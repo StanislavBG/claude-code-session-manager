@@ -2158,7 +2158,7 @@ export interface ProjectPageMeta {
 export interface ProjectVideoMeta {
   id: string;
   title: string;
-  kind: 'project-demo' | 'blog-post' | 'feature' | 'episode' | 'tiktok' | 'marketing';
+  kind: 'project-demo' | 'blog-post' | 'feature' | 'episode' | 'tiktok' | 'marketing' | 'real-content';
   /** TikTok post copy (caption 1-150 chars, audience 1-200 chars); absent on other kinds and older entries. */
   post?: { caption: string; audience: string };
   /** Frame shape from the document's sm-demo-aspect tag; absent on older entries (treat as '16:9'). */

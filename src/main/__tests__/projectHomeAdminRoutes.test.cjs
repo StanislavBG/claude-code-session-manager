@@ -412,6 +412,18 @@ test('videos/write: other kinds ignore exports and write only index.html + meta.
   }
 });
 
+test('videos/write saves a 300 s real-content video; exports are ignored (no video.mp4 / poster.png)', async () => {
+  const cwd = await mkProjectCwd();
+  const adminHttp = makeFakeAdminHttp();
+  registerAdminRoute(adminHttp);
+  const plain = await adminHttp.call('POST', VIDEOS_ROUTE, { body: videoBody(cwd, { kind: 'real-content', lengthS: 300, html: durHtml(300).replace('x</body>', '<script>window.smDemo={scenes:[]}</script></body>'), meta: videoMeta({ kind: 'real-content', lengthS: 300 }) }) });
+  expect(plain.status).toBe(200);
+  expect(readVideoMeta(cwd)).toMatchObject({ kind: 'real-content', lengthS: 300 });
+  const withExp = await adminHttp.call('POST', VIDEOS_ROUTE, { body: videoBody(cwd, { videoId: 'rc2', kind: 'real-content', exports: goodExports(), meta: videoMeta({ kind: 'real-content' }) }) });
+  expect(withExp.status).toBe(200);
+  expect(fs.readdirSync(path.join(pagesRoot(cwd), 'videos', 'rc2')).sort()).toEqual(['index.html', 'meta.json']);
+});
+
 const MiB = 1024 * 1024;
 const notMp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('moovisom'), Buffer.alloc(16)]);
 const notPng = Buffer.from('GIF89a-not-a-png-at-all');

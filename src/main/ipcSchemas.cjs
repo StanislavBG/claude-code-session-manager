@@ -1237,7 +1237,7 @@ const projectVideoReportFields = {
   }).strict()).max(60),
 };
 // One list for every saved-video kind, so the meta and the admin write body cannot drift.
-const PROJECT_VIDEO_KINDS = /** @type {const} */ (['project-demo', 'blog-post', 'feature', 'episode', 'tiktok', 'marketing']);
+const PROJECT_VIDEO_KINDS = /** @type {const} */ (['project-demo', 'blog-post', 'feature', 'episode', 'tiktok', 'marketing', 'real-content']);
 const projectVideoKind = z.enum(PROJECT_VIDEO_KINDS);
 const projectVideoMeta = z.object({
   id: entryId,

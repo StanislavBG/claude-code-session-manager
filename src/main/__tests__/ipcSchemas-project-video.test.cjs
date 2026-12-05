@@ -49,8 +49,8 @@ describe('projectVideoMeta', () => {
     expect(schemas.projectVideoMeta.parse(legacyMeta)).toEqual(legacyMeta);
   });
 
-  test('accepts exactly the six kinds', () => {
-    for (const kind of ['project-demo', 'blog-post', 'feature', 'episode', 'tiktok', 'marketing']) {
+  test('accepts exactly the seven kinds', () => {
+    for (const kind of ['project-demo', 'blog-post', 'feature', 'episode', 'tiktok', 'marketing', 'real-content']) {
       expect(ok(schemas.projectVideoMeta, { ...legacyMeta, kind })).toBe(true);
     }
     expect(ok(schemas.projectVideoMeta, { ...legacyMeta, kind: 'reel' })).toBe(false);

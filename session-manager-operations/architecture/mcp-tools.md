@@ -33,7 +33,7 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `project_matrix_read` | project-home | — | Read the saved competitor feature matrix and its schema. |
 | `project_matrix_write` | project-home | one of `matrix` / `matrixPath` | Save the competitor feature matrix as one JSON object. |
 | `project_video_write` | project-home | `videoId`, `title`, `kind`, `lengthS`, `meta`, one of `html` / `htmlPath` | Save one self-contained HTML video for Project Home. |
-| `project_demo_video_write` | project-home | one of `html` / `htmlPath` | Save a 30-second or 1-minute demo video (same as project_video_write). |
+| `project_demo_video_write` | project-home | one of `html` / `htmlPath` | Save a demo video of 5 seconds to 5 minutes (same as project_video_write). |
 | `project_character_write` | project-home | `json`, one of `js` / `jsPath` | Save the reusable character used in this project's videos. |
 | `project_video_review_write` | project-home | `videoId`, `text`, `imagePaths` | Save a script and images for a human to review a video. |
 | `project_video_outcome_write` | project-home | `videoId`, `outcome`, `text` | Record that a video run ended with no video on purpose. |

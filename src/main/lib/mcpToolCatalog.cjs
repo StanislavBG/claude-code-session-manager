@@ -537,16 +537,17 @@ const MCP_TOOL_CATALOG = [
     },
     notes: "cwd is optional — defaults to the calling session's own project root (SM_PROJECT_ROOT or process.cwd()) when omitted. "
       + 'Give exactly one of `html` / `htmlPath` (absolute .html/.htm file, <= 2 MiB per started 30 s of lengthS). '
+      + 'Kind tiktok and marketing are limited to 60 s of lengthS (the save refuses longer). '
       + 'Give `mp4Path` (absolute .mp4, <= 24 MiB per started 30 s of lengthS) and `posterPath` (absolute .png, <= 4 MiB) together or not at all.',
   },
   {
     name: 'project_demo_video_write',
     requiredOneOf: [['html', 'htmlPath']],
     group: 'project-home',
-    purpose: "ALIAS of project_video_write that adds a project-demo video: write this project's demo video (30 seconds or 1 minute) — ONE self-contained HTML/JS document — as a new "
+    purpose: "ALIAS of project_video_write that adds a project-demo video: write this project's demo video (5 seconds to 5 minutes) — ONE self-contained HTML/JS document — as a new "
       + "project-demo entry under session-manager-operations/project-pages/videos/<id>/ via the session-manager app's admin API. "
       + 'project_video_write is the primary video tool; use this alias only for a quick project-demo.',
-    summary: 'Save a 30-second or 1-minute demo video (same as project_video_write).',
+    summary: 'Save a demo video of 5 seconds to 5 minutes (same as project_video_write).',
     whenToUse: 'Use when asked to generate or refresh the demo video. Compose the whole document yourself '
       + '(inline <style>/<script>, data: URIs for assets, CSS/JS-driven animation) from what is really true about '
       + 'the project, declare its length with <meta name="sm-demo-duration" content="N"> (5-300 seconds; size cap 2 MiB per started 30 s), then '

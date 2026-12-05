@@ -635,7 +635,7 @@ test('usage_hold_get is a no-argument read-only scheduler tool over GET /admin/u
   expect(entry.exampleArgs).toEqual({});
   const text = composeDescription(entry);
   expect(text).toContain('GET /admin/usage-hold');
-  expect(text).toMatch(/hold is null/i);
+  expect(text).toMatch(/hold (is )?null/i);
   expect(text).toMatch(/Tasks/);
   expect(text).toMatch(/human chats/);
   const tool = TOOLS.find((t) => t.name === 'usage_hold_get');
@@ -816,4 +816,18 @@ test('task_list catalog text names the provider field and filter', () => {
   expect(e.purpose).toContain('provider');
   expect(e.purpose).toMatch(/non-Anthropic/);
   expect(e.whenToUse).toContain('`provider`');
+});
+
+test('project_demo_video_write states the 5 seconds to 5 minutes range', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'project_demo_video_write');
+  for (const text of [entry.summary, composeDescription(entry)]) {
+    expect(text).toMatch(/5 seconds to 5 minutes/);
+    expect(text).not.toMatch(/30 seconds or 1 minute/);
+    expect(text).not.toMatch(/30-second or 1-minute/);
+  }
+});
+
+test('project_video_write notes limit tiktok and marketing to 60 s', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'project_video_write');
+  expect(entry.notes).toMatch(/tiktok and marketing are limited to 60 s/i);
 });

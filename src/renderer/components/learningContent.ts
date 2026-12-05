@@ -378,19 +378,19 @@ export const LEARNING_CONTENT: Record<NavKey, LearningContent> = {
   'editor':           { headline: 'View and edit files in-app', intro: 'Opens when you click a file in the File Explorer sidebar or a file link in the terminal. Text files open in Monaco (syntax highlighting, font zoom, word wrap, minimap, Dark/Paper theme); Markdown adds Edit / Wysiwyg / Preview / Split, HTML adds Edit / Preview. Images, PDFs, CSV/TSV tables, and JSONL records each get their own viewer; binary or oversized files show a summary instead. URLs still open in your browser.', sections: [{ title: 'Editing', items: [{ term: 'Cmd/Ctrl-S', body: 'Save the active file. With Autosave on (the "Auto" toggle), edits also save automatically ~1.2 s after you stop typing.' }, { term: 'Cmd/Ctrl-Shift-F', body: 'Toggle Focus mode — hides the tabs and header for distraction-free editing. Esc exits.' }, { term: 'Close guard', body: 'Closing a tab with unsaved changes asks before discarding.' }], }, { title: 'Markdown', items: [{ term: 'Wysiwyg', body: 'A rich-text mode built on Tiptap with a floating formatting toolbar (bold, italic, headings, lists, code, blockquote, links) — edit the rendered document directly instead of raw markdown. YAML frontmatter is split off, kept read-only, and rejoined on save; switch to Edit for surgical edits to PRDs and agent files, since Wysiwyg normalizes list markers and heading style.' }, { term: 'Outline', body: 'In Preview or Split mode, a document outline lists headings; click to jump. Toggle it with the Outline button.' }, { term: 'Toolbar', body: 'A formatting toolbar sits above the editor for Markdown files.' }], }], tips: ['Use the view toggle (Edit / Wysiwyg / Preview / Split) for Markdown, or Edit / Preview for HTML. HTML previews are sandboxed — page scripts run with no access to your files or session.', 'Open and Reveal buttons hand the file to your OS default app or file manager.'] },
   'agent-library': {
       headline: 'Agent Library — every persona available to this machine',
-      intro: 'Global agent definitions live at ~/.claude/agents/*.md. A project can overlay a same-named agent at <project>/.claude/agents/<name>.md, which Claude Code prefers over the global definition whenever both exist. New / Duplicate / Save / Delete here write the matching global .md file directly.',
+      intro: 'Global agent definitions live at ~/.claude/agents/*.md. Session Manager always runs the global file. If a project has its own same-named <project>/.claude/agents/<name>.md, Session Manager ignores it (Claude Code may still use it for in-session subagents) and the agent sheet shows a notice asking you to move its content into that project\'s docs. New / Duplicate / Save / Delete here write the matching global .md file directly.',
       sections: [
         {
           title: 'What it shows',
           items: [
             { term: 'Global personas', body: 'Every agent .md file under ~/.claude/agents, with its frontmatter (name, description, model, color, tools) and body.' },
-            { term: 'Overriding projects', body: 'For each agent, which of your currently-open project tabs has a local overlay of the same name — that overlay is what actually runs in that project. Dropping one here deletes that project\'s local .md file.' },
+            { term: 'Ignored project files', body: 'For each agent, a notice on its sheet names the open projects that have their own same-named .claude/agents/<name>.md. Session Manager ignores that file (Claude Code may still use it for in-session subagents) — move its content into that project\'s docs.' },
           ],
         },
       ],
       tips: [
         'Home face only — this is machine-wide data, not scoped to one project.',
-        'Only the global definition is editable here — a project overlay is created by Claude Code convention (a same-named file under <project>/.claude/agents/), not from this page.',
+        'Only the global definition is editable here — a same-named file under <project>/.claude/agents/ is not used by Session Manager.',
       ],
     },
   'extensions': {

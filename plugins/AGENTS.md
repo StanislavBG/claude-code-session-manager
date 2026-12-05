@@ -48,12 +48,12 @@ for live consumers.
   stable shim (`src/main/lib/guardShims.cjs`) at `~/.claude/session-manager/hooks/guard-*.cjs`,
   never this repo's own absolute path or a copy.
 - Do not confuse this with `.claude/` at the repo root — this repo's own unshipped local dev
-  config. `.claude/agents/*.md` are per-project OVERLAYS that win over
-  `~/.claude/agents/*.md` (per `src/main/agentLibrary.cjs`);
+  config. SM resolves `~/.claude/agents/*.md`, ignoring a same-name project
+  `.claude/agents/*.md` (Claude Code may still use it for subagents);
   `src/seed/agents/` is the shipped source for the personas
   `src/main/seedAgentPersonas.cjs` copies into `~/.claude/agents/` (its `PERSONAS` list);
-  `builder` has no seed source — the generic `~/.claude/agents/builder.md` is machine-local
-  and this repo's `.claude/agents/builder.md` overlays it. Tracked under `.claude/`:
+  `builder` has no seed source (`~/.claude/agents/builder.md` is machine-local;
+  this repo's copy is ignored). Tracked under `.claude/`:
   `settings.json` (guard hooks), `agents/builder.md`, and the `agents/page-*.md` stewards.
 - The scheduler MCP server (`session-manager-scheduler`) is registered at USER scope in
   `~/.claude.json`, not in this repo.

@@ -133,7 +133,7 @@
   "otlpTraceExporter": "telemetry",
   "personaFrontmatterSchema": "persona-macro",
   "personaImportHealth": "persona-macro",
-  "personaMerge": "persona-macro",
+  "personaResolve": "persona-macro",
   "personaToolScope": "claude",
   "toolRiskMarks": "claude",
   "toolRiskIpc": "claude",

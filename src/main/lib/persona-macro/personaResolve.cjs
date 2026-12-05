@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * personaResolve.cjs — resolves an agentType to ONE persona file. Replaces
- * personaMerge.cjs's field merge (callers switch in later PRDs).
+ * personaResolve.cjs — resolves an agentType to ONE persona file (no field
+ * merge with a same-name project file; the global persona wins).
  *
  * RULES
  *   - An agent IS its global `~/.claude/agents/<name>.md`; a project can never

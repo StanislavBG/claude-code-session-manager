@@ -1,7 +1,7 @@
 /**
  * ipcSchemas.agents.test.cjs — boundary schemas for the Agent Library's two
- * delete channels (`agents:remove-override`, `agents:delete-persona`), and
- * agentsIpc.cjs routing both through them before agentLibrary touches disk.
+ * delete channel (`agents:delete-persona`), the save schema, and
+ * agentsIpc.cjs routing writes through them before agentLibrary touches disk.
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/ipcSchemas.agents.test.cjs
  */
@@ -17,14 +17,6 @@ const parses = (schema, payload) => schema.safeParse(payload).success;
 
 afterEach(() => vi.restoreAllMocks());
 
-test('agentsRemoveOverride rejects the retired projectName key, a relative cwd and a traversal name; accepts name + absolute projectCwd', () => {
-  const s = schemas.agentsRemoveOverride;
-  expect(parses(s, { name: 'dev-lead', projectName: 'alpha' })).toBe(false);
-  expect(parses(s, { name: 'dev-lead', projectCwd: 'work/alpha' })).toBe(false);
-  expect(parses(s, { name: '../x', projectCwd: '/work/alpha' })).toBe(false);
-  expect(parses(s, { name: 'dev-lead', projectCwd: '/work/alpha' })).toBe(true);
-});
-
 test('agentsDeletePersona rejects a traversal name and an extra key; accepts a bare persona name', () => {
   const s = schemas.agentsDeletePersona;
   expect(parses(s, { name: '../../x' })).toBe(false);
@@ -33,25 +25,22 @@ test('agentsDeletePersona rejects a traversal name and an extra key; accepts a b
   expect(parses(s, { name: 'dev-lead' })).toBe(true);
 });
 
-test('agentsIpc validates both delete channels before agentLibrary runs, and broadcasts agents:changed after each write', async () => {
+test('agentsIpc validates the delete channel, registers no remove-override, before agentLibrary runs, and broadcasts agents:changed after each write', async () => {
   const handlers = new Map();
   const sent = [];
   const win = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (channel) => sent.push(channel) } };
   registerAgentsHandlers({ ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, getWindow: () => win });
   const del = vi.spyOn(agentLibrary, 'deletePersona').mockResolvedValue({ ok: true });
-  const rm = vi.spyOn(agentLibrary, 'removeOverride').mockResolvedValue({ ok: true });
+  expect(handlers.has('agents:remove-override')).toBe(false);
+  expect(schemas.agentsRemoveOverride).toBeUndefined();
 
   expect(() => handlers.get('agents:delete-persona')({}, { name: '../../x' })).toThrow(/agent name must be lowercase/);
-  expect(() => handlers.get('agents:remove-override')({}, { name: 'dev-lead', projectName: 'alpha' })).toThrow();
   expect(del).not.toHaveBeenCalled();
-  expect(rm).not.toHaveBeenCalled();
   expect(sent).toEqual([]);
 
   await expect(handlers.get('agents:delete-persona')({}, { name: 'dev-lead' })).resolves.toEqual({ ok: true });
-  await expect(handlers.get('agents:remove-override')({}, { name: 'dev-lead', projectCwd: '/work/alpha' })).resolves.toEqual({ ok: true });
   expect(del).toHaveBeenCalledWith({ name: 'dev-lead' });
-  expect(rm).toHaveBeenCalledWith({ name: 'dev-lead', projectCwd: '/work/alpha' });
-  expect(sent).toEqual(['agents:changed', 'agents:changed']);
+  expect(sent).toEqual(['agents:changed']);
 });
 
 test('agentsArmory accepts no cwd or a string cwd, rejects a bad cwd type and extra keys', () => {
@@ -74,11 +63,12 @@ test('agentsIpc agents:armory calls buildArmory with the cwd and the scheduler b
   expect(Array.isArray(spy.mock.calls[0][0].deps.bannedTools)).toBe(true);
 });
 
-test('agentsSavePersona admits gear keys on global and override saves and validates them', () => {
+test('agentsSavePersona admits gear keys, validates them, and rejects any projectCwd', () => {
   const s = schemas.agentsSavePersona;
   const base = { name: 'dev-lead', description: '', tools: [], model: 'opus', color: '', tags: [], body: '' };
-  expect(parses(s, { ...base, projectCwd: '/work/alpha', mcpServers: ['a'], packs: ['p'], environment: 'sandboxed', loadout: 'bare' })).toBe(true);
-  // Global save (no projectCwd): every gear field is accepted and kept.
+  // The retired project override: a payload carrying projectCwd fails.
+  expect(parses(s, { ...base, projectCwd: '/work/alpha' })).toBe(false);
+  expect(parses(s, { ...base, projectCwd: '/work/alpha', model: 'sonnet', loadout: 'bare' })).toBe(false);
   const g = s.safeParse({ ...base, mcpServers: ['a'], packs: [], environment: 'sandboxed', loadout: 'unbound' });
   expect(g.success).toBe(true);
   expect(g.data).toMatchObject({ mcpServers: ['a'], packs: [], environment: 'sandboxed', loadout: 'unbound' });
@@ -90,8 +80,7 @@ test('agentsSavePersona admits gear keys on global and override saves and valida
   expect(parses(s, { ...base, loadout: 'nope' })).toBe(false);
   expect(parses(s, { ...base, environment: 'Bad Env' })).toBe(false);
   expect(parses(s, { ...base, mcpServers: [''] })).toBe(false);
-  expect(parses(s, { ...base, projectCwd: '/work/alpha', environment: 'Bad Env' })).toBe(false);
-  expect(parses(s, { ...base, projectCwd: '/work/alpha', bogus: 1 })).toBe(false);
+  expect(parses(s, { ...base, bogus: 1 })).toBe(false);
 });
 
 test('agentsTakeBundledPersona accepts a bare name; rejects extra key and traversal name', () => {

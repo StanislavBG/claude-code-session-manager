@@ -18,7 +18,6 @@ const {
   AgentPersonaSaveSchema,
   assertValidAgentPersonaSave,
   PersonaNameSchema,
-  ProjectCwdSchema,
 } = require('../agentPersonaSchema.cjs');
 
 function validPersona(overrides = {}) {
@@ -89,24 +88,13 @@ test('a save payload carrying projectName is rejected', () => {
   expect(() => assertValidAgentPersonaSave(validPersona({ notAField: 1 }))).toThrow(/notAField/);
 });
 
-test('a relative projectCwd is rejected', () => {
-  expect(() => assertValidAgentPersonaSave(validPersona({ projectCwd: 'work/alpha' }))).toThrow(/projectCwd/);
-  expect(() => assertValidAgentPersonaSave(validPersona({ projectCwd: 'alpha' }))).toThrow(/projectCwd/);
-  expect(() => assertValidAgentPersonaSave(validPersona({ projectCwd: '' }))).toThrow(/projectCwd/);
+test('a save payload carrying projectCwd (the retired project override) is rejected', () => {
+  expect(() => assertValidAgentPersonaSave(validPersona({ projectCwd: '/work/alpha' }))).toThrow(/projectCwd/);
 });
 
-test('an absolute projectCwd parses and survives; omitted stays undefined', () => {
-  expect(assertValidAgentPersonaSave(validPersona({ projectCwd: '/work/alpha' })).projectCwd).toBe('/work/alpha');
-  expect(assertValidAgentPersonaSave(validPersona()).projectCwd).toBeUndefined();
-});
-
-test('PersonaNameSchema and ProjectCwdSchema are exported for the other agents:* payloads', () => {
+test('PersonaNameSchema is exported for the other agents:* payloads', () => {
   expect(PersonaNameSchema.safeParse('dev-lead').success).toBe(true);
   expect(PersonaNameSchema.safeParse('../dev-lead').success).toBe(false);
-  expect(ProjectCwdSchema.safeParse('/work/alpha').success).toBe(true);
-  expect(ProjectCwdSchema.safeParse('alpha').success).toBe(false);
-  expect(ProjectCwdSchema.safeParse('').success).toBe(false);
-  expect(ProjectCwdSchema.safeParse(`/${'a'.repeat(4096)}`).success).toBe(false);
 });
 
 test('agentCli codex + agentCliModel gpt-5-codex parses and survives', () => {

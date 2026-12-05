@@ -22,8 +22,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { splitFrontmatter } = require('./lib/prd/prdFrontmatter.cjs');
-const { resolveMergedPersona, PERSONA_NAME_RE } = require('./lib/persona-macro/personaMerge.cjs');
-const { resolvePersona } = require('./lib/persona-macro/personaResolve.cjs');
+const { resolvePersona, PERSONA_NAME_RE } = require('./lib/persona-macro/personaResolve.cjs');
 const { isNonClaudeAgentCli, isAgentCliModel } = require('./lib/agent-cli/agentCliEvents.cjs');
 const { loadoutState, encodeLoadout } = require('./lib/persona-macro/personaLoadout.cjs');
 const { mcpServersFromTools } = require('./lib/claude/agentSnapshot.cjs');
@@ -162,7 +161,7 @@ function serializePersona({ name, description, tools, loadout, model, effort, co
 }
 
 /**
- * The cwd form every override key is compared in: repeated `/` collapsed,
+ * The cwd form open projects are compared in: repeated `/` collapsed,
  * trailing `/` stripped, root kept as `/`. Same rule as the renderer's
  * `normalizeCwd` (src/renderer/lib/knownProjectAggregate.ts — main must not
  * import renderer code) minus its `trim()`: a cwd with edge whitespace then
@@ -172,89 +171,6 @@ function normalizeCwd(cwd) {
   const collapsed = String(cwd).replace(/\/{2,}/g, '/');
   if (collapsed === '/') return '/';
   return collapsed.replace(/\/+$/, '');
-}
-
-/**
- * The open project (`{ cwd, name }` from `openProjects`) whose normalized cwd
- * equals `projectCwd`'s. Matched by cwd, never by folder name — two open
- * projects can share one (`/a/proj`, `/b/proj`). Throws
- * `project not open: <cwd>` for an unknown, empty or non-string value, so an
- * override call can never land in some other project's (or the global) file.
- */
-async function findOpenProject(projectCwd, loadSessions) {
-  const key = typeof projectCwd === 'string' && projectCwd !== '' ? normalizeCwd(projectCwd) : null;
-  const project = key === null ? undefined : (await openProjects({ loadSessions })).find((p) => p.cwd === key);
-  if (!project) throw new Error(`project not open: ${projectCwd}`);
-  return project;
-}
-
-/** Frontmatter keys a project overlay may carry (everything else in an overlay is preserved verbatim). */
-const OVERLAY_KEYS = new Set(['model', 'effort', 'tools', 'mcpServers', 'packs', 'environment']);
-
-/** Throws when an overlay's managed lines fail the persona schema's per-key rules (a placeholder model stands in for the global one). */
-function assertValidOverlayKeys(name, managedLines) {
-  const { validatePersonaFrontmatter } = require('./lib/persona-macro/personaFrontmatterSchema.cjs');
-  const fm = { ...splitFrontmatter(['---', ...managedLines, '---', ''].join('\n')).fm };
-  if (!('model' in fm) || fm.model === undefined) fm.model = 'sonnet';
-  const result = validatePersonaFrontmatter(fm);
-  if (!result.ok) throw new Error(`invalid project override for ${name}: ${result.errors.join('; ')}`);
-}
-
-/**
- * Project OVERRIDE write: a frontmatter-only overlay at
- * `<projectCwd>/.claude/agents/<name>.md` carrying ONLY the overridden `model` /
- * `effort` / `tools` / `mcpServers` / `packs` / `environment` keys and no body (lib/persona-macro/personaMerge.cjs inherits everything else
- * from the global persona). `projectCwd` must be an OPEN project's cwd (see
- * findOpenProject). Keys already in an existing frontmatter-only
- * overlay are preserved; an existing overlay that has a BODY is refused so a
- * full-body overlay is never silently converted. Both keys unset removes the
- * file (same as `removeOverride`) rather than leaving an empty overlay.
- *
- * Registers the open project's root via `addAllowedRoot` before touching the
- * overlay: config.cjs's validateWrite allows `<root>/.claude/` writes only under
- * a registered root, and a dormant tab (no terminal running — every tab
- * restored after a restart) has no pty-registered one. The cwd has already
- * passed validatePath, so this widens nothing a terminal spawn in that project
- * would not (same precedent as projectBrief.cjs's `allowBriefWrites`). An
- * unknown or empty `projectCwd` throws in findOpenProject first, so nothing is
- * registered for it.
- */
-async function saveOverlay({ name, projectCwd, model, effort, tools, loadout, mcpServers, packs, environment, loadSessions, validatePath, writeTextAtomic, addAllowedRoot }) {
-  const project = await findOpenProject(projectCwd, loadSessions);
-  // Dormant tab = no pty-registered root; see JSDoc + projectBrief.cjs allowBriefWrites.
-  addAllowedRoot(validatePath(project.cwd));
-  const target = validatePath(path.join(project.cwd, '.claude', 'agents', `${name}.md`));
-  let preserved = [];
-  try {
-    const rawExisting = await fsp.readFile(target, 'utf8');
-    const existing = splitFrontmatter(rawExisting);
-    if (existing.body.trim() !== '') {
-      throw new Error(`${name} has a full-body override in ${project.name} — edit ${target} directly; it is not converted to a frontmatter-only override`);
-    }
-    preserved = extractUnmanagedLines(rawExisting, OVERLAY_KEYS);
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-  }
-  const managedLines = [];
-  for (const [k, v] of [['model', model], ['effort', effort]]) {
-    if (v && v !== 'inherit') managedLines.push(`${k}: ${v}`);
-  }
-  // Gear keys REPLACE the global value for this project (personaMerge.cjs). Unset = no line = inherit.
-  // `tools: []` alone is the override call's dummy value, so Bare/Unbound need an explicit `loadout`.
-  const toolsValue = loadout ? encodeLoadout(loadout, tools) : (Array.isArray(tools) && tools.length ? encodeLoadout('equipped', tools) : null);
-  if (toolsValue) managedLines.push(`tools: ${toolsValue}`);
-  // An explicit [] is written as `[]` = replace the global value with none (personaMerge); undefined = inherit.
-  if (Array.isArray(mcpServers)) managedLines.push(`mcpServers: ${mcpServers.length ? mcpServers.join(', ') : EMPTY_LIST_ENCODING}`);
-  if (Array.isArray(packs)) managedLines.push(`packs: ${packs.length ? packs.join(', ') : EMPTY_LIST_ENCODING}`);
-  if (typeof environment === 'string' && environment.trim()) managedLines.push(`environment: ${environment.trim()}`);
-  if (managedLines.length) assertValidOverlayKeys(name, managedLines);
-  if (managedLines.length === 0 && preserved.length === 0) {
-    await removeOverride({ name, projectCwd: project.cwd, loadSessions, validatePath });
-    return { ok: true, path: target, removed: true };
-  }
-  const lines = ['---', ...managedLines, ...preserved, '---', ''];
-  await writeTextAtomic(target, lines.join('\n'));
-  return { ok: true, path: target };
 }
 
 /**
@@ -285,13 +201,7 @@ function assertValidPersonaText(name, text, preservedLines) {
 /**
  * Writes a global persona `.md` file — `~/.claude/agents/<name>.md`. Pass
  * `originalName` when renaming an existing persona so the old file is
- * removed once the new one is written (no-op if names match). Pass
- * `projectCwd` (an OPEN project's absolute cwd) to instead write that
- * project's frontmatter-only OVERRIDE of the persona — see saveOverlay; only
- * `model` and `effort` are read in that mode. Routing is on
- * `projectCwd !== undefined`, not truthiness: an empty/null cwd throws
- * `project not open` rather than falling through to the global write with the
- * override call's blank description/tools/body.
+ * removed once the new one is written (no-op if names match).
  */
 async function savePersona({
   name,
@@ -315,18 +225,12 @@ async function savePersona({
   environment,
   loadout,
   body,
-  projectCwd,
   globalDir = path.join(os.homedir(), '.claude', 'agents'),
-  loadSessions = sessionsStore.load,
   validatePath = configMgr.validatePath,
   writeTextAtomic = configMgr.writeTextAtomic,
-  addAllowedRoot = configMgr.addAllowedRoot,
 } = {}) {
   if (!PERSONA_NAME_RE.test(name || '')) {
     throw new Error('agent name must be lowercase, hyphenated (e.g. "my-agent")');
-  }
-  if (projectCwd !== undefined) {
-    return saveOverlay({ name, projectCwd, model, effort, tools, loadout, mcpServers, packs, environment, loadSessions, validatePath, writeTextAtomic, addAllowedRoot });
   }
   const target = validatePath(path.join(globalDir, `${name}.md`));
   // A caller that omits seedVersion/title/projects/action/actionLabel (the
@@ -415,29 +319,6 @@ async function deletePersona({
 }
 
 /**
- * Drops a project's local override (`<projectCwd>/.claude/agents/<name>.md`)
- * so the global definition applies there again. `projectCwd` is resolved by
- * normalized cwd against currently-open tabs (findOpenProject — the same
- * `openProjects` source `listPersonas` reports each overrideDetails `cwd` from);
- * an unknown or empty cwd throws `project not open` and deletes nothing.
- */
-async function removeOverride({
-  name,
-  projectCwd,
-  loadSessions = sessionsStore.load,
-  validatePath = configMgr.validatePath,
-} = {}) {
-  const project = await findOpenProject(projectCwd, loadSessions);
-  const target = validatePath(path.join(project.cwd, '.claude', 'agents', `${name}.md`));
-  try {
-    await fsp.unlink(target);
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-  }
-  return { ok: true };
-}
-
-/**
  * Currently-open project tabs, deduped by NORMALIZED cwd (normalizeCwd), as
  * `{ cwd, name }` — `cwd` is that normalized form (the override key callers
  * match on); `name` is the last path segment, display-only and never a key
@@ -460,7 +341,7 @@ async function openProjects({ loadSessions = sessionsStore.load } = {}) {
 }
 
 /**
- * Lists every global agent persona plus which open projects overlay it.
+ * Lists every global agent persona plus which open projects carry an ignored same-name file.
  * Deps are injectable so tests can point `globalDir` at a fixture directory
  * and `loadSessions` at a fake tab list without touching the real
  * `~/.claude/agents` or `tabs.json`.
@@ -499,30 +380,16 @@ async function listPersonas({
     }
     const { fm, body } = splitFrontmatter(text);
 
-    const overridingProjects = [];
-    // Per-project merged view: which frontmatter fields (and whether the body)
-    // the overlay actually overrides — from the shared merge, not a boolean.
-    const overrideDetails = [];
+    // Open projects whose same-name `.claude/agents/<file>` is IGNORED (the global persona wins).
+    const shadowedIn = [];
     for (const p of projects) {
-      let overlayReal;
+      let projReal;
       try {
-        overlayReal = validatePath(path.join(p.cwd, '.claude', 'agents', file));
+        projReal = validatePath(path.join(p.cwd, '.claude', 'agents', file));
       } catch {
         continue; // project cwd outside allowed roots — skip rather than throw
       }
-      if (!fsSync.existsSync(overlayReal)) continue;
-      overridingProjects.push(p.name);
-      const merged = resolveMergedPersona(p.cwd, path.basename(file, '.md'), { validatePath, globalDir });
-      const fields = merged ? Object.keys(merged.provenance).filter((k) => merged.provenance[k] === 'overlay') : [];
-      overrideDetails.push({
-        project: p.name, // display label only
-        cwd: p.cwd, // the override key (removeOverride / savePersona's projectCwd)
-        fields,
-        // The project's value for each overridden key (the UI renders global → project).
-        values: merged ? Object.fromEntries(fields.map((k) => [k, merged.fm[k]])) : {},
-        bodyOverridden: merged ? merged.bodySource === 'overlay' : false,
-        issue: merged ? merged.overlayIssue : null,
-      });
+      if (fsSync.existsSync(projReal)) shadowedIn.push({ project: p.name, cwd: p.cwd });
     }
 
     const trimmedCli = typeof fm.agentCli === 'string' ? fm.agentCli.trim() : '';
@@ -555,8 +422,7 @@ async function listPersonas({
       agentCliModel: listedCli && isAgentCliModel(fm.agentCliModel) ? fm.agentCliModel : null,
       path: real,
       body: body.trim(),
-      overridingProjects,
-      overrideDetails,
+      shadowedIn,
       upgrade,
     });
   }
@@ -589,7 +455,6 @@ module.exports = {
   parseTools,
   savePersona,
   deletePersona,
-  removeOverride,
   serializePersona,
   getPersonaBody,
   PERSONA_NAME_RE,

@@ -58,7 +58,7 @@ const { z } = require('zod');
 const { writeJsonAtomic } = require('../util/atomicFs.cjs');
 const { EpicTagSchema } = require('../promptSessionSchema.cjs');
 const { WORK_TYPES } = require('../prd/workTypeLibrary.cjs');
-const { PERSONA_NAME_RE } = require('./personaMerge.cjs');
+const { PERSONA_NAME_RE } = require('./personaResolve.cjs');
 const { schedulerHome } = require('../scheduler/schedulerPaths.cjs');
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
 

@@ -19,21 +19,13 @@ const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
  */
 function registerAgentsHandlers({ ipcMain, getWindow }) {
   // Agent Library nav page (Home face only) — its one read: every global
-  // `~/.claude/agents/*.md` persona plus, per currently-open project, that
-  // project's override at `<cwd>/.claude/agents/<name>.md` (overrideDetails,
-  // keyed by the project's cwd — the `projectCwd` the writes below take).
+  // `~/.claude/agents/*.md` persona, each with `shadowedIn` = open projects
+  // carrying an IGNORED same-name `<cwd>/.claude/agents/<name>.md`.
   ipcMain.handle('agents:list-personas', () => agentLibrary.listPersonas());
-  // Agent Library CRUD. Global personas (`~/.claude/agents/*.md`) are written
-  // by `agents:save-persona` and removed by `agents:delete-persona`. For a
-  // per-project override the page picks one of the open projects:
-  // `agents:save-persona` with that project's `projectCwd` writes its
-  // frontmatter-only override (model/effort only, at
-  // `<projectCwd>/.claude/agents/<name>.md`), and `agents:remove-override`
-  // with the same `projectCwd` drops it. Each mutation broadcasts
-  // `agents:changed` so Agent Library and Tag Library — two independently-
-  // mounted dockview panels, each with its own component-local
-  // `listPersonas()` snapshot — both refresh off the one file on disk instead
-  // of one panel going stale after the other edits the agent<->tag relationship.
+  // Agent Library CRUD over global personas only: `agents:save-persona` writes,
+  // `agents:delete-persona` removes. Each mutation broadcasts `agents:changed`
+  // so Agent Library and Tag Library — two independently-mounted panels, each
+  // with its own `listPersonas()` snapshot — both refresh off the one file.
   function broadcastAgentsChanged() {
     sendIfAlive(getWindow(), 'agents:changed', {});
   }
@@ -44,11 +36,6 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
   }));
   ipcMain.handle('agents:delete-persona', validated(schemas.agentsDeletePersona, async (payload) => {
     const result = await agentLibrary.deletePersona(payload);
-    broadcastAgentsChanged();
-    return result;
-  }));
-  ipcMain.handle('agents:remove-override', validated(schemas.agentsRemoveOverride, async (payload) => {
-    const result = await agentLibrary.removeOverride(payload);
     broadcastAgentsChanged();
     return result;
   }));

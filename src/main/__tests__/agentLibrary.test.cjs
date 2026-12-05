@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { listPersonas, openProjects, parseTools, savePersona, deletePersona, removeOverride } = require('../agentLibrary.cjs');
+const { listPersonas, openProjects, parseTools, savePersona, deletePersona } = require('../agentLibrary.cjs');
 
 const tmpDirs = [];
 afterEach(async () => {
@@ -33,7 +33,7 @@ async function mkTmp(prefix) {
 // home directory config.cjs's validatePath would otherwise enforce.
 const identityValidatePath = (p) => p;
 
-// savePersona/deletePersona/removeOverride take an injectable writeTextAtomic
+// savePersona/deletePersona take an injectable writeTextAtomic
 // too, since the real config.cjs one enforces its own home-dir validatePath
 // regardless of what's injected for the `validatePath` param here.
 async function fakeWriteTextAtomic(abs, text) {
@@ -77,7 +77,7 @@ test('listPersonas returns [] when the global agents dir does not exist', async 
   expect(personas).toEqual([]);
 });
 
-test('listPersonas parses frontmatter and reports overridingProjects for open tabs with a local overlay', async () => {
+test('listPersonas parses frontmatter and reports shadowedIn for open tabs with an ignored same-name file', async () => {
   const globalDir = await mkTmp('sm-agent-library-global-');
   await fsp.writeFile(
     path.join(globalDir, 'builder.md'),
@@ -120,12 +120,27 @@ test('listPersonas parses frontmatter and reports overridingProjects for open ta
   expect(byName.debugger.tags).toEqual([]);
   expect(byName.builder.tools).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
   expect(byName.builder.body).toContain('You are the Builder agent.');
-  expect(byName.builder.overridingProjects).toEqual([path.basename(projectWithOverlay)]);
-  // Every detail carries the open project's normalized cwd — the override key; `project` is display-only.
-  expect(byName.builder.overrideDetails.map((d) => [d.project, d.cwd])).toEqual([[path.basename(projectWithOverlay), projectWithOverlay]]);
+  expect(byName.builder.shadowedIn).toEqual([{ project: path.basename(projectWithOverlay), cwd: projectWithOverlay }]);
+  expect(byName.builder.body).not.toContain('Project-specific');
+  expect(byName.builder).not.toHaveProperty('overridingProjects');
+  expect(byName.builder).not.toHaveProperty('overrideDetails');
+  expect(byName.debugger.shadowedIn).toEqual([]);
+});
 
-  expect(byName.debugger.overridingProjects).toEqual([]);
-  expect(byName.debugger.overrideDetails).toEqual([]);
+test('listPersonas: shadowedIn is [] with no open project; a project-only file adds no row', async () => {
+  const globalDir = await mkTmp('sm-agent-library-global-');
+  await fsp.writeFile(path.join(globalDir, 'builder.md'), '---\nname: builder\n---\nBody.\n');
+  const project = await mkTmp('sm-agent-library-project-only-');
+  await fsp.mkdir(path.join(project, '.claude', 'agents'), { recursive: true });
+  await fsp.writeFile(path.join(project, '.claude', 'agents', 'builder.md'), '---\nname: builder\n---\nX\n');
+  await fsp.writeFile(path.join(project, '.claude', 'agents', 'local-only.md'), '---\nname: local-only\n---\nX\n');
+
+  const none = await listPersonas({ globalDir, loadSessions: async () => ({ tabs: [] }), validatePath: identityValidatePath });
+  expect(none.map((p) => [p.name, p.shadowedIn])).toEqual([['builder', []]]);
+
+  const open = await listPersonas({ globalDir, loadSessions: async () => ({ tabs: [{ cwd: project }] }), validatePath: identityValidatePath });
+  expect(open.map((p) => p.name)).toEqual(['builder']);
+  expect(open[0].shadowedIn).toEqual([{ project: path.basename(project), cwd: project }]);
 });
 
 test('listPersonas skips a project cwd that validatePath rejects, rather than throwing', async () => {
@@ -147,7 +162,7 @@ test('listPersonas skips a project cwd that validatePath rejects, rather than th
 
   const personas = await listPersonas({ globalDir, loadSessions, validatePath: selectiveValidatePath });
   expect(personas).toHaveLength(1);
-  expect(personas[0].overridingProjects).toEqual([]);
+  expect(personas[0].shadowedIn).toEqual([]);
 });
 
 test('savePersona writes frontmatter + body, and rejects a non-slug name', async () => {
@@ -284,30 +299,6 @@ test('deletePersona rejects a traversal name and leaves the file in place', asyn
     .rejects.toThrow('agent name must be lowercase, hyphenated (e.g. "my-agent")');
   expect(fs.existsSync(victim)).toBe(true);
   expect(validated).toEqual([]); // the guard runs before any path is built or checked
-});
-
-test('removeOverride deletes a project overlay resolved by projectCwd (a trailing-slash cwd too), and rejects an unknown or empty cwd', async () => {
-  const project = await mkTmp('sm-agent-library-override-');
-  await fsp.mkdir(path.join(project, '.claude', 'agents'), { recursive: true });
-  const overlayPath = path.join(project, '.claude', 'agents', 'builder.md');
-  await fsp.writeFile(overlayPath, 'overlay\n');
-  const loadSessions = async () => ({ tabs: [{ cwd: project }] });
-  const remove = (key) => removeOverride({ name: 'builder', ...key, loadSessions, validatePath: identityValidatePath });
-
-  await remove({ projectCwd: project });
-  expect(fs.existsSync(overlayPath)).toBe(false);
-
-  await fsp.writeFile(overlayPath, 'overlay\n');
-  await remove({ projectCwd: `${project}/` });
-  expect(fs.existsSync(overlayPath)).toBe(false);
-
-  // The folder name is display-only, never a key — and the retired key resolves nothing.
-  await fsp.writeFile(overlayPath, 'overlay\n');
-  await expect(remove({ projectCwd: path.basename(project) })).rejects.toThrow(/project not open/);
-  await expect(remove({ projectName: path.basename(project) })).rejects.toThrow(/project not open/);
-  await expect(remove({ projectCwd: '/not/open' })).rejects.toThrow('project not open: /not/open');
-  await expect(remove({ projectCwd: '' })).rejects.toThrow(/project not open/);
-  expect(fs.existsSync(overlayPath)).toBe(true);
 });
 
 test('projects/action/actionLabel round-trip through savePersona -> listPersonas, with newlines preserved', async () => {

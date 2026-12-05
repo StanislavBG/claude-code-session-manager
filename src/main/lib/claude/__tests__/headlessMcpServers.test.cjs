@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { resolveHeadlessMcpServers } = require('../headlessMcpServers.cjs');
+const { resolveHeadlessMcpServers, resolveProjectMcpPool } = require('../headlessMcpServers.cjs');
 const seed = require('../../../seedSchedulerMcp.cjs');
 
 let home;
@@ -158,5 +158,75 @@ describe('resolveHeadlessMcpServers', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('resolveProjectMcpPool', () => {
+  const mcp = (servers) => write(path.join(cwd, '.mcp.json'), { mcpServers: servers });
+
+  it('never includes user-scope servers', () => {
+    write(userFile(), { mcpServers: { u: { command: 'u' } }, enableAllProjectMcpServers: true });
+    expect(resolveProjectMcpPool({ cwd, home })).toEqual({ names: [], credentialed: {}, skipped: {} });
+  });
+
+  it('includes approved, skips unapproved and disabled', () => {
+    mcp({ a: { command: 'a' }, b: { command: 'b' }, c: { command: 'c' } });
+    write(userFile(), { projects: { [cwd]: { enabledMcpjsonServers: ['a', 'c'], disabledMcpjsonServers: ['c'] } } });
+    const r = resolveProjectMcpPool({ cwd, home });
+    expect(r.names).toEqual(['a']);
+    expect(r.skipped.b).toContain('not approved');
+    expect(r.skipped.c).toContain('disabledMcpjsonServers');
+  });
+
+  it('enableAll from settings.local.json approves; tracked settings.json does not', () => {
+    mcp({ a: { command: 'a' }, b: { command: 'b' } });
+    fs.mkdirSync(path.join(cwd, '.claude'));
+    write(path.join(cwd, '.claude', 'settings.json'), { enableAllProjectMcpServers: true });
+    expect(resolveProjectMcpPool({ cwd, home }).names).toEqual([]);
+    write(path.join(cwd, '.claude', 'settings.local.json'), { enableAllProjectMcpServers: true, disabledMcpjsonServers: ['b'] });
+    expect(resolveProjectMcpPool({ cwd, home }).names).toEqual(['a']);
+  });
+
+  it('approval via ~/.claude/settings.json', () => {
+    mcp({ a: { command: 'a' } });
+    fs.mkdirSync(path.join(home, '.claude'));
+    write(path.join(home, '.claude', 'settings.json'), { enabledMcpjsonServers: ['a'] });
+    expect(resolveProjectMcpPool({ cwd, home }).names).toEqual(['a']);
+  });
+
+  it('local-scope servers need no approval; scheduler excluded', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hms-root-'));
+    write(userFile(), {
+      projects: {
+        [root]: { mcpServers: { r: { command: 'r' } } },
+        [cwd]: { mcpServers: { z: { command: 'z' }, [seed.SERVER_NAME]: { command: 's' } } },
+      },
+    });
+    expect(resolveProjectMcpPool({ cwd, projectRoot: root, home }).names).toEqual(['r', 'z']);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('precedence: credential only in the winning scope counts', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hms-root-'));
+    mcp({ x: { command: 'x', env: { GITHUB_TOKEN: 's' } }, y: { command: 'y' } });
+    write(userFile(), {
+      projects: {
+        [root]: { enabledMcpjsonServers: ['x', 'y'], mcpServers: { y: { command: 'y', env: { API_KEY: 's' } } } },
+        [cwd]: { mcpServers: { x: { command: 'x2' } } },
+      },
+    });
+    const r = resolveProjectMcpPool({ cwd, projectRoot: root, home });
+    expect(r.names).toEqual(['x']);
+    expect(Object.keys(r.credentialed)).toEqual(['y']);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('malformed or missing input yields empty results', () => {
+    write(userFile(), '{nope');
+    write(path.join(cwd, '.mcp.json'), '[1,2');
+    const empty = { names: [], credentialed: {}, skipped: {} };
+    expect(resolveProjectMcpPool({ cwd, home })).toEqual(empty);
+    expect(resolveProjectMcpPool({ cwd: 'rel/dir', home })).toEqual(empty);
+    expect(resolveProjectMcpPool()).toEqual({ names: [], credentialed: {}, skipped: {} });
   });
 });

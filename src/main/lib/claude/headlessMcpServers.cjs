@@ -135,4 +135,69 @@ function resolveHeadlessMcpServers({ cwd, projectRoot, home = os.homedir() } = {
   return { known, credentialed };
 }
 
-module.exports = { resolveHeadlessMcpServers };
+/**
+ * The project's own MCP pool: `.mcp.json` servers the human approved plus
+ * local-scope servers. Never user-scope servers.
+ * @param {{ cwd?: string, projectRoot?: string, home?: string }} [opts]
+ * @returns {{ names: string[], credentialed: Record<string, string>, skipped: Record<string, string> }}
+ */
+function resolveProjectMcpPool({ cwd, projectRoot, home = os.homedir() } = {}) {
+  /** @type {Record<string, string>} */
+  const credentialed = {};
+  /** @type {Record<string, string>} */
+  const skipped = {};
+  /** @type {Set<string>} */
+  const names = new Set();
+  try {
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return { names: [], credentialed, skipped };
+    const roots = [];
+    if (typeof projectRoot === 'string' && path.isAbsolute(projectRoot) && projectRoot !== cwd) roots.push(projectRoot);
+    roots.push(cwd);
+    const userCfg = readJson(path.join(home, '.claude.json'));
+    const projects = userCfg && isPlain(userCfg.projects) ? userCfg.projects : {};
+    /** @type {any[]} */
+    const localEntries = roots.map((r) => (has(projects, r) && isPlain(projects[r]) ? projects[r] : null));
+    const approvalSources = [
+      ...localEntries,
+      readJson(path.join(home, '.claude', 'settings.json')),
+      ...roots.map((r) => readJson(path.join(r, '.claude', 'settings.local.json'))),
+    ].filter(isPlain);
+    let enableAll = false;
+    const enabled = new Set();
+    const disabled = new Set();
+    for (const src of approvalSources) {
+      if (src.enableAllProjectMcpServers === true) enableAll = true;
+      for (const [key, set] of /** @type {const} */ ([['enabledMcpjsonServers', enabled], ['disabledMcpjsonServers', disabled]])) {
+        if (Array.isArray(src[key])) for (const n of src[key]) if (typeof n === 'string') set.add(n);
+      }
+    }
+    /** @type {Record<string, any>} */
+    const merged = {};
+    const proj = readJson(path.join(cwd, '.mcp.json'));
+    for (const [name, entry] of Object.entries(serversOf(proj && proj.mcpServers))) {
+      if (disabled.has(name)) skipped[name] = `${name} is listed in disabledMcpjsonServers`;
+      else if (enableAll || enabled.has(name)) merged[name] = entry;
+      else skipped[name] = `${name} is in .mcp.json but not approved (enabledMcpjsonServers / enableAllProjectMcpServers)`;
+    }
+    for (const local of localEntries) {
+      if (!local) continue;
+      for (const [name, entry] of Object.entries(serversOf(local.mcpServers))) {
+        merged[name] = entry;
+        delete skipped[name];
+      }
+    }
+    for (const name of Object.keys(merged)) {
+      const reason = credentialReason(name, merged[name]);
+      if (reason) credentialed[name] = reason;
+      else names.add(name);
+    }
+  } catch {
+    /* contribute nothing */
+  }
+  names.delete(seed.SERVER_NAME);
+  delete credentialed[seed.SERVER_NAME];
+  delete skipped[seed.SERVER_NAME];
+  return { names: [...names].sort(), credentialed, skipped };
+}
+
+module.exports = { resolveHeadlessMcpServers, resolveProjectMcpPool };

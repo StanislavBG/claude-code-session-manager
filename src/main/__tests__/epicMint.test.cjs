@@ -20,6 +20,7 @@ const {
   readActiveIndex,
   MINT_AUTHORITY_NEW_EPIC_UI,
   MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK,
+  personaFileExists,
 } = require('../lib/epic/epicMint.cjs');
 const { encodeCwd } = require('../lib/util/encodeCwd.cjs');
 
@@ -630,4 +631,17 @@ test('a non-Claude agentCli with restoreSessionId throws: Restore a session is C
   await expect(mint(cwd, { goalText: 'restore into codex', agentCli: 'codex', restoreSessionId: id }, deps))
     .rejects.toThrow(/Restore a session is Claude Code only/);
   expect(Object.keys(readActiveIndex(cwd).sessions)).toHaveLength(0);
+});
+
+test.each([['directory'], ['ELOOP symlink']])('personaFileExists is false for an unusable global (%s) even with a project file', (kind) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-pfe-'));
+  const globalDir = path.join(root, 'g'); const projectDir = path.join(root, 'p');
+  fs.mkdirSync(globalDir); fs.mkdirSync(projectDir);
+  const g = path.join(globalDir, 'x.md');
+  if (kind === 'directory') fs.mkdirSync(g); else fs.symlinkSync(g, g);
+  fs.writeFileSync(path.join(projectDir, 'x.md'), '---\nname: x\n---\n');
+  expect(personaFileExists(root, 'x', { globalDir, projectDir })).toBe(false);
+  fs.rmSync(g, { recursive: true, force: true });
+  expect(personaFileExists(root, 'x', { globalDir, projectDir })).toBe(true);
+  fs.rmSync(root, { recursive: true, force: true });
 });

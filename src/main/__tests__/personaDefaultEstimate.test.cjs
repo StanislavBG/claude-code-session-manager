@@ -23,9 +23,9 @@ test('global persona default', () => {
   expect(resolvePersonaDefaultEstimate(f.cwd, 'art', f.deps)).toBe(15);
 });
 
-test('project overlay wins over global', () => {
+test('global value wins over the project file', () => {
   const f = fixture('defaultEstimateMinutes: 15', 'defaultEstimateMinutes: 30');
-  expect(resolvePersonaDefaultEstimate(f.cwd, 'art', f.deps)).toBe(30);
+  expect(resolvePersonaDefaultEstimate(f.cwd, 'art', f.deps)).toBe(15);
 });
 
 test('malformed or out-of-range value returns null', () => {

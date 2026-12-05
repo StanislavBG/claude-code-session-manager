@@ -36,6 +36,16 @@ describe('readEpicGoalForPlanReview', () => {
     expect(marker.startsWith('[Epic opening prompt cut at')).toBe(true);
   });
 
+  it.each([['directory'], ['ELOOP symlink']])('omits the persona when the global path is unusable (%s)', (kind) => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
+    const g = path.join(t.globalDir, 'dev-lead.md');
+    if (kind === 'directory') fs.mkdirSync(g); else fs.symlinkSync(g, g);
+    fs.writeFileSync(path.join(t.projectDir, 'dev-lead.md'), '# p');
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out).toContain('[Epic opening prompt cut at');
+    expect(out).not.toContain('persona:');
+  });
+
   it('prefers the global persona over the project one', () => {
     const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
     const glob = path.join(t.globalDir, 'dev-lead.md');

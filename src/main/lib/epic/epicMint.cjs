@@ -208,19 +208,25 @@ function resolvePersonaPaths(cwd, agentType, deps = {}) {
 /**
  * personaFileExists(cwd, agentType, deps) — true iff `agentType` resolves to
  * a readable `.md` persona file, checking the global agents dir first and
- * the project dir only as a fallback for project-only agents. Never throws (a traversal attempt or missing file is
+ * the project dir only when the global path does not exist (ENOENT). Never throws (a traversal attempt or missing file is
  * treated as "doesn't exist", same fail-closed spirit as
  * agentModelResolve.cjs's readPersonaModel).
  */
 function personaFileExists(cwd, agentType, deps = {}) {
   const projectDir = deps.projectDir || path.join(cwd, '.claude', 'agents');
   const globalDir = deps.globalDir || path.join(os.homedir(), '.claude', 'agents');
+  // ENOENT-only fallback (mirrors personaResolve.cjs): a global path that
+  // exists but is not a readable regular file never lets the project win.
   for (const baseDir of [globalDir, projectDir]) {
     const real = safeAgentMdPath(baseDir, agentType);
-    if (!real) continue;
+    if (!real) return false;
     try {
-      if (fs.statSync(real).isFile()) return true;
-    } catch { /* not found or unreadable — keep checking */ }
+      if (!fs.statSync(real).isFile()) return false;
+      fs.accessSync(real, fs.constants.R_OK);
+      return true;
+    } catch (e) {
+      if (!e || /** @type {any} */ (e).code !== 'ENOENT') return false;
+    }
   }
   return false;
 }

@@ -232,8 +232,12 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
       try {
         if (typeof sess.agentType === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(sess.agentType)) {
           const { projectPath, globalPath } = resolvePersonaPaths(cwd, sess.agentType, { projectDir: deps.projectDir, globalDir: deps.globalDir });
-          for (const p of [globalPath, projectPath]) {
-            try { if (fs.statSync(p).isFile()) { sources.personaPath = p; break; } } catch { /* next */ }
+          // ENOENT-only fallback: an unusable global path omits the persona.
+          let globalMissing = false;
+          try { if (fs.statSync(globalPath).isFile()) sources.personaPath = globalPath; }
+          catch (e) { globalMissing = !!e && /** @type {any} */ (e).code === 'ENOENT'; }
+          if (globalMissing) {
+            try { if (fs.statSync(projectPath).isFile()) sources.personaPath = projectPath; } catch { /* omit persona */ }
           }
         }
       } catch { /* omit persona */ }

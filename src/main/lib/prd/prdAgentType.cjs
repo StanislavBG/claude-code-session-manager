@@ -93,7 +93,7 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
  * resolvePersonaDefaultEstimate(cwd, agentType, deps) — the persona's
  * optional `defaultEstimateMinutes` frontmatter (integer 1..60). Global
  * first: when the global persona is readable only it is consulted; the
- * project file is read only when no global file exists. Returns a number or null; never throws (missing,
+ * project file is read only when the global path does not exist (ENOENT). Returns a number or null; never throws (missing,
  * malformed or out-of-range → null). Uncached sync read: called once per
  * job spawn.
  */
@@ -102,9 +102,16 @@ function resolvePersonaDefaultEstimate(cwd, agentType, deps = {}) {
     if (!cwd || typeof agentType !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(agentType)) return null;
     const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
     let text = null;
-    for (const file of [globalPath, projectPath]) {
-      try { text = fs.readFileSync(file, 'utf8'); break; } catch { /* next */ }
+    // ENOENT-only fallback (mirrors personaResolve.cjs): a global path that
+    // exists but is unusable (directory, ELOOP, unreadable) never lets the
+    // project file win.
+    let file = null;
+    try {
+      file = fs.statSync(globalPath).isFile() ? globalPath : null;
+    } catch (e) {
+      file = e && /** @type {any} */ (e).code === 'ENOENT' ? projectPath : null;
     }
+    if (file) { try { text = fs.readFileSync(file, 'utf8'); } catch { text = null; } }
     if (text === null) return null;
     const raw = splitFrontmatter(text).fm.defaultEstimateMinutes;
     if (raw === undefined) return null;

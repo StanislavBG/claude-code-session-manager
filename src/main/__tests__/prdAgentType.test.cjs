@@ -190,4 +190,12 @@ describe('resolvePersonaDefaultEstimate global-first', () => {
     expect(resolvePersonaDefaultEstimate(d.root, 'x', d)).toBe(12);
     fs.rmSync(d.root, { recursive: true, force: true });
   });
+  test.each([['directory'], ['ELOOP symlink']])('unusable global (%s) returns null even with a valid project file', (kind) => {
+    const d = dirs();
+    const g = path.join(d.globalDir, 'x.md');
+    if (kind === 'directory') fs.mkdirSync(g); else fs.symlinkSync(g, g);
+    fs.writeFileSync(path.join(d.projectDir, 'x.md'), '---\nname: x\ndefaultEstimateMinutes: 12\n---\n');
+    expect(resolvePersonaDefaultEstimate(d.root, 'x', d)).toBeNull();
+    fs.rmSync(d.root, { recursive: true, force: true });
+  });
 });

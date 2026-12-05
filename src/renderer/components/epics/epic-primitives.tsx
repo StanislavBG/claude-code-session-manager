@@ -69,14 +69,14 @@ export function EpicStatusChip({
   return (
     <span
       role="status"
-      title={detail}
+      title={small ? (detail ? `${tone.label} — ${detail}` : tone.label) : detail}
       aria-label={detail ? `Status: ${tone.label} — ${detail}` : `Status: ${tone.label}`}
-      className={`inline-flex items-center gap-1.5 shrink-0 rounded-full font-semibold tracking-wide whitespace-nowrap ${
-        small ? 'px-2 py-0.5 text-[10.5px]' : 'px-2.5 py-1 text-xs'
+      className={`inline-flex items-center gap-1.5 rounded-full font-semibold tracking-wide whitespace-nowrap ${
+        small ? 'min-w-0 max-w-full px-2 py-0.5 text-[10.5px]' : 'shrink-0 px-2.5 py-1 text-xs'
       } ${tone.bg} ${tone.text}${tone.ring ? ' ring-1 ring-inset ring-line' : ''}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tone.dot}`} aria-hidden="true" />
-      {tone.label}
+      {small ? <span className="truncate">{tone.label}</span> : tone.label}
     </span>
   )
 }
@@ -117,11 +117,12 @@ export function EpicKindTag({ kind, small }: { kind: PromptSession['tag']; small
   const tone = KIND_TONE[kind]
   return (
     <span
+      title={small ? tone.label : undefined}
       className={`inline-flex items-center font-mono font-semibold uppercase tracking-wide rounded ring-1 ring-inset whitespace-nowrap ${
-        small ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-[7px] py-[3px] text-[10.5px]'
+        small ? 'min-w-0 max-w-full px-1.5 py-0.5 text-[9.5px]' : 'px-[7px] py-[3px] text-[10.5px]'
       } ${tone.text} ${tone.ring}`}
     >
-      {tone.label}
+      {small ? <span className="truncate">{tone.label}</span> : tone.label}
     </span>
   )
 }
@@ -410,7 +411,7 @@ export function EpicWorktreeChip({ worktree, small }: { worktree: PromptSession[
     )
   }
   const tone = WORKTREE_TONE[worktree.status]
-  const label = worktree.status === 'active' ? `isolated · ${worktree.branch}` : tone.label
+  const label = worktree.status === 'active' ? (small ? 'isolated' : `isolated · ${worktree.branch}`) : tone.label
   // Branch/dir is only still meaningful while the checkout is live (active or
   // conflicted, never deleted); a merged/disabled worktree's dir is already
   // torn down (cleanupEpicWorktree), so showing it would be stale.

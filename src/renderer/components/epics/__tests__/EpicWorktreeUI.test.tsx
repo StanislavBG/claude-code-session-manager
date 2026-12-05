@@ -206,3 +206,18 @@ describe('Epic worktree isolation UI (PRD 1035)', () => {
     expect(el.querySelector('[data-testid="epic-terminal-pane-wrap"]')).not.toBeNull()
   })
 })
+
+describe('EpicWorktreeChip label: small vs full', () => {
+  it('small shows "isolated" only with branch in the title; full keeps the branch', async () => {
+    const { EpicWorktreeChip } = await import('../epic-primitives')
+    const wt = { dir: '/tmp/wt', branch: 'sm-epic/x', baseCwd: '/proj', status: 'active' } as any
+    const el = mount(createElement('div', null,
+      createElement(EpicWorktreeChip, { worktree: wt, small: true }),
+      createElement(EpicWorktreeChip, { worktree: wt })))
+    const [s, f] = Array.from(el.querySelectorAll('[data-testid="epic-worktree-chip"]'))
+    expect(s.textContent).toBe('isolated')
+    expect(s.getAttribute('title')).toBe('sm-epic/x · /tmp/wt')
+    expect(f.textContent).toBe('isolated · sm-epic/x')
+    expect(f.getAttribute('title')).toBe('sm-epic/x · /tmp/wt')
+  })
+})

@@ -425,9 +425,9 @@ function QueueRow({ epic, snapshots, events, status, selected, compact, now, onS
           } ${onPin ? 'pr-12' : 'pr-6'}`}
         >
           <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
-          <span className="min-w-0 flex items-center gap-1.5">
+          <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">
             {pinned && <span className="text-accent shrink-0" aria-hidden="true"><PinIcon filled /></span>}
-            <span className={`min-w-0 truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
+            <span title={title} className={`min-w-0 truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
             <EpicInboundTag origin={inbound} small />
             <EpicStartedByTag epic={epic} small />
           </span>
@@ -469,23 +469,23 @@ function QueueRow({ epic, snapshots, events, status, selected, compact, now, onS
         onClick={() => onSelect(epic.id)}
         data-testid="epic-queue-row"
         data-epic-id={epic.id}
-        className={`relative w-full text-left rounded-lg p-2.5 grid gap-1.5 ${
+        className={`relative w-full text-left rounded-lg p-2.5 grid grid-cols-[minmax(0,1fr)] gap-1.5 ${
           selected ? 'bg-bg-hi shadow-sm ring-1 ring-line' : 'hover:bg-bg-hi/50'
         }`}
       >
         {selected && (
           <span className={`absolute inset-y-0 left-0 w-[3px] rounded-l-lg ${epicStatusDotClass(status)}`} aria-hidden="true" />
         )}
-        <span className="flex items-center gap-1.5">
+        <span className="flex flex-wrap items-center gap-1.5 min-w-0 pr-9" data-testid="epic-queue-row-chips">
           <EpicStatusChip status={status} small detail={queuedDetail} />
           <EpicKindTag kind={epic.tag} small />
           <EpicAgentCliChip cli={epic.agentCli} small />
           <EpicInboundTag origin={inbound} small />
           <EpicStartedByTag epic={epic} small />
           {status !== 'completed' && <EpicWorktreeChip worktree={epic.worktree} small />}
-          <span className="ml-auto font-mono text-[10.5px] text-fg-faint pr-9">{age}</span>
+          <span className="ml-auto shrink-0 font-mono text-[10.5px] text-fg-faint">{age}</span>
         </span>
-        <span className="text-[13px] font-semibold text-fg leading-snug line-clamp-1" title={title}>{title}</span>
+        <span className="text-[13px] font-semibold text-fg leading-snug truncate" title={title}>{title}</span>
         <span className="flex items-center gap-3 font-mono text-[10.5px] text-fg-faint">
           {prds.length > 0 && (
             <span>
@@ -650,7 +650,7 @@ export function EpicQueue({
       <div className="flex-1 min-h-0 flex flex-col" data-testid="epic-queue-widget">
       {filters}
 
-      <div className="flex-1 overflow-y-auto min-h-0 px-2 py-1.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-2 py-1.5">
         {isEmpty ? (
           <EmptyState
             title={emptyState?.title ?? 'No sessions yet'}

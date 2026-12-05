@@ -157,3 +157,67 @@ describe('EpicQueue — started-by-script tag', () => {
     expect(tag.getAttribute('title')!.split('\n')[0]).toBe(`Started by script: ${pipeline}`)
   })
 })
+
+describe('EpicQueue — rail fits its width (no side scroll)', () => {
+  const longTitle = 'A very long session title that would never fit inside a 352px rail without truncation'
+  function epic(id: string, extra: Record<string, unknown> = {}) {
+    return {
+      id,
+      goalText: longTitle,
+      cwd: '/home/bilko/Projects/alpha',
+      claudeSessionId: `sess-${id}`,
+      status: 'active',
+      createdAt: '2026-11-13T00:00:00.000Z',
+      completedAt: null,
+      tag: 'project-home-builder',
+      ...extra,
+    } as any
+  }
+
+  it('scroller hides horizontal overflow; comfortable chip row wraps and reserves the buttons', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[epic('a')]} />)
+    await act(async () => {})
+    const row = el.querySelector('[data-testid="epic-queue-row"]')!
+    expect(row.className).toContain('grid-cols-[minmax(0,1fr)]')
+    let p: HTMLElement | null = row.parentElement
+    while (p && !p.className.includes('overflow-y-auto')) p = p.parentElement
+    expect(p!.className).toContain('overflow-x-hidden')
+    const chips = row.querySelector('[data-testid="epic-queue-row-chips"]')!
+    for (const c of ['flex-wrap', 'min-w-0', 'pr-9']) expect(chips.className.split(' ')).toContain(c)
+    const titleSpan = row.querySelector(`span[title="${longTitle}"]`)!
+    expect(titleSpan.className).toContain('truncate')
+    const kind = row.querySelector('span[title="PROJECT HOME BUILDER"]')!
+    expect(kind.className).toContain('min-w-0')
+    expect(kind.querySelector('.truncate')!.textContent).toBe('PROJECT HOME BUILDER')
+  })
+
+  it('compact row title carries the full title', async () => {
+    const el = mount(<EpicQueue {...baseProps()} compact epics={[epic('a')]} />)
+    await act(async () => {})
+    const row = el.querySelector('[data-testid="epic-queue-row"]')!
+    const titleSpan = row.querySelector(`span[title="${longTitle}"]`)!
+    expect(titleSpan.className).toContain('truncate')
+    expect(titleSpan.parentElement!.className).toContain('overflow-hidden')
+  })
+})
+
+describe('EpicStatusChip / EpicKindTag small titles', () => {
+  it('refuted, queued with detail, and kind tag carry the full label as title', async () => {
+    const { EpicStatusChip, EpicKindTag } = await import('../epic-primitives')
+    const el = mount(
+      <div>
+        <EpicStatusChip status="refuted" small />
+        <EpicStatusChip status="queued" small detail="waiting on a session slot" />
+        <EpicStatusChip status="queued" detail="waiting on a session slot" />
+        <EpicKindTag kind="project-home-builder" small />
+      </div>,
+    )
+    const chips = el.querySelectorAll('[role="status"]')
+    expect(chips[0].getAttribute('title')).toBe('refuted — claimed done, not delivered')
+    expect(chips[0].className).toContain('max-w-full')
+    expect(chips[0].querySelector('.truncate')).not.toBeNull()
+    expect(chips[1].getAttribute('title')).toBe('queued — waiting on a session slot')
+    expect(chips[2].getAttribute('title')).toBe('waiting on a session slot')
+    expect(el.querySelector('span[title="PROJECT HOME BUILDER"]')).not.toBeNull()
+  })
+})

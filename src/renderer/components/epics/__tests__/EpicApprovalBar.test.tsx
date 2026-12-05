@@ -190,4 +190,10 @@ describe('EpicApprovalBar comment actions', () => {
     expect(show).toHaveBeenCalledWith('info', expect.stringContaining('sender'))
     expect(show).toHaveBeenCalledWith('error', expect.stringMatching(/not saved to Discussion.*disk full/))
   })
+  it('inbound note uses readable honey-dark, not pale amber', async () => {
+    const el = await mount(inboundEpic())
+    const note = el.querySelector('[data-testid="epic-approval-inbound-note"]')!
+    expect(note.className).toContain('text-honey-dark')
+    expect(note.className).not.toContain('text-amber-300')
+  })
 })

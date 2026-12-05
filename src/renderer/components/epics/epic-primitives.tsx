@@ -247,7 +247,7 @@ export function InboundProposalCard({
   const from = (
     <div data-testid="inbound-proposal-from" className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className={PROPOSAL_HEADING}>From</span>
-      <span title={origin.fromCwd} className="font-mono text-[12px] font-semibold text-amber-300">
+      <span title={origin.fromCwd} className="font-mono text-[12px] font-semibold text-honey-dark">
         ↘ {origin.label}
       </span>
     </div>
@@ -304,7 +304,7 @@ export function InboundProposalCard({
       {origin.seriesLabel ? (
         <span
           data-testid="inbound-proposal-series"
-          className="inline-flex items-center rounded ring-1 ring-inset ring-amber-400/40 px-[7px] py-[3px] font-mono text-[10.5px] font-semibold uppercase tracking-wide text-amber-300"
+          className="inline-flex items-center rounded ring-1 ring-inset ring-amber-400/40 px-[7px] py-[3px] font-mono text-[10.5px] font-semibold uppercase tracking-wide text-honey-dark"
         >
           {origin.seriesLabel}
         </span>

@@ -180,4 +180,10 @@ describe('InboundProposalCard', () => {
     expect(q(el, 'inbound-proposal-plan')!.querySelectorAll('ol > li').length).toBe(2)
     expect(q(el, 'inbound-proposal-plan-toggle')).toBeNull()
   })
+  it('sender name uses readable honey-dark', async () => {
+    const el = await mount(epic())
+    const name = q(el, 'inbound-proposal-from')!.querySelector('span[title="/home/u/Projects/sender"]')!
+    expect(name.className).toContain('text-honey-dark')
+    expect(el.innerHTML).not.toContain('text-amber-300')
+  })
 })

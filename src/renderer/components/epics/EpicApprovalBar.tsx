@@ -121,7 +121,7 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
       {inbound && (
         <p
           data-testid="epic-approval-inbound-note"
-          className="mb-2.5 max-w-[760px] text-[12.5px] leading-relaxed text-amber-300/90"
+          className="mb-2.5 max-w-[760px] text-[12.5px] leading-relaxed text-honey-dark"
         >
           Proposed by project <span className="font-mono">{inbound.label}</span>
           {inbound.seriesLabel ? <> ({inbound.seriesLabel})</> : null} — <span className="font-mono">{inbound.fromCwd}</span>.

@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const config = require('../../../config.cjs');
-const { normalizeCriteria, validateCriteria } = require('../prdCriteria.cjs');
+const { normalizeCriteria, validateCriteria, renderCriteriaLines, serializeCriteria, HTTP_CRITERION_NOTE } = require('../prdCriteria.cjs');
 const { createPrd } = require('../prdCreate.cjs');
 const { parsePrdFile, serializePrdFile } = require('../prdFrontmatter.cjs');
 const { schemas } = require('../../../ipcSchemas.cjs');
@@ -174,4 +174,31 @@ test('createPrd refuses a bad structured criterion before allocating, naming the
   expect(r.status).toBe(400);
   expect(r.error).toMatch(/^acceptance criteria entry 2: http check url must be loopback only/);
   expect(fs.readdirSync(outDir)).toEqual([]);
+});
+
+test('renderCriteriaLines: http criterion line ends with the host-check note', () => {
+  const c = normalizeCriteria([{ statement: 'health ok', check: { kind: 'http', spec: 'http://127.0.0.1:4317/health' } }]);
+  const [line] = renderCriteriaLines(c);
+  expect(line).toBe(`- [ ] ${c[0].id}: health ok ${HTTP_CRITERION_NOTE}`);
+  expect(HTTP_CRITERION_NOTE).not.toMatch(/`/);
+  expect(HTTP_CRITERION_NOTE).toMatch(/never print FAIL/);
+});
+
+test('renderCriteriaLines: manual and command lines carry no note; mixed marks only http', () => {
+  const c = normalizeCriteria([
+    { statement: 'by hand', check: { kind: 'manual' } },
+    { statement: 'runs', check: { kind: 'command', spec: 'true' } },
+    { statement: 'live', check: { kind: 'http', spec: 'http://localhost:8080/' } },
+    'plain',
+  ]);
+  const lines = renderCriteriaLines(c);
+  expect(lines[0]).toBe(`- [ ] ${c[0].id}: by hand`);
+  expect(lines[1]).toBe(`- [ ] ${c[1].id}: runs`);
+  expect(lines[2]).toBe(`- [ ] ${c[2].id}: live ${HTTP_CRITERION_NOTE}`);
+  expect(lines[3]).toBe(`- [ ] ${c[3].id}: plain`);
+});
+
+test('serializeCriteria: http criterion statement does not carry the note', () => {
+  const c = normalizeCriteria([{ statement: 'live', check: { kind: 'http', spec: 'http://localhost:8080/' } }]);
+  expect(serializeCriteria(c)).not.toContain(HTTP_CRITERION_NOTE);
 });

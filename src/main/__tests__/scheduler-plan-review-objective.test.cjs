@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { readEpicGoalForPlanReview } = require('../scheduler.cjs');
+
+function setup(sessions) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-obj-'));
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-obj-proj-agents-'));
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-obj-glob-agents-'));
+  const indexPath = path.join(cwd, 'session-manager-operations', 'prompt-sessions', 'active-index.json');
+  if (sessions) {
+    fs.mkdirSync(path.dirname(indexPath), { recursive: true });
+    fs.writeFileSync(indexPath, JSON.stringify({ sessions, events: {} }));
+  }
+  return { cwd, projectDir, globalDir, indexPath };
+}
+
+const lines = [];
+for (let i = 0; lines.join('\n').length < 2600; i++) lines.push(`Line ${i} of the opening prompt with some words in it.`);
+const LONG = lines.join('\n');
+
+describe('readEpicGoalForPlanReview', () => {
+  it('clips a long prompt on a whole line and names index, epic and persona', () => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
+    const persona = path.join(t.globalDir, 'dev-lead.md');
+    fs.writeFileSync(persona, '# p');
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    const parts = out.split('\n');
+    const marker = parts.pop();
+    expect(out.startsWith('T\n\n')).toBe(true);
+    expect(lines).toContain(parts[parts.length - 1]);
+    expect(marker).toContain(t.indexPath);
+    expect(marker).toContain('sessions["e1"]');
+    expect(marker).toContain(`persona: ${persona}`);
+    expect(marker.startsWith('[Epic opening prompt cut at')).toBe(true);
+  });
+
+  it('prefers the project persona over the global one', () => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
+    fs.writeFileSync(path.join(t.globalDir, 'dev-lead.md'), 'g');
+    const proj = path.join(t.projectDir, 'dev-lead.md');
+    fs.writeFileSync(proj, 'p');
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out).toContain(`persona: ${proj}]`);
+  });
+
+  it('returns a short prompt whole with no marker', () => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: '  short prompt\nline two ' } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir }))
+      .toBe('T\n\nshort prompt\nline two');
+  });
+
+  it.each([[undefined], ['../x'], ['dev-lead']])('omits persona clause for agentType %s without a file', (agentType) => {
+    const t = setup({ e1: { title: 'T', agentType, openingPrompt: LONG } });
+    fs.writeFileSync(path.join(t.cwd, 'x.md'), 'x');
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out).toContain('[Epic opening prompt cut at');
+    expect(out).not.toContain('persona:');
+  });
+
+  it('returns the title only when there is no openingPrompt', () => {
+    const t = setup({ e1: { title: 'Only title' } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'e1')).toBe('Only title');
+  });
+
+  it('returns empty for unknown epic or missing index', () => {
+    const t = setup({ e1: { title: 'T' } });
+    expect(readEpicGoalForPlanReview(t.cwd, 'nope')).toBe('');
+    expect(readEpicGoalForPlanReview(t.cwd, '__proto__')).toBe('');
+    const m = setup(null);
+    expect(readEpicGoalForPlanReview(m.cwd, 'e1')).toBe('');
+  });
+});

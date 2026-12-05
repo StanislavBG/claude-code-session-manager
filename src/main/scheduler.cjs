@@ -148,7 +148,7 @@ const { identity: procIdentityOf, isDifferentProcess } = require('./lib/process/
 const jobLeftovers = require('./lib/scheduler/jobLeftovers.cjs');
 const planReviewHold = require('./scheduler/planReviewHold.cjs');
 const planReviewStore = require('./lib/scheduler/planReviewStore.cjs');
-const { buildPlanReviewInput } = require('./lib/epic/planReviewInput.cjs');
+const { buildPlanReviewInput, clipObjective } = require('./lib/epic/planReviewInput.cjs');
 const { harvestPlanRecords, saveValidatorVerdicts } = require('./lib/scheduler/planRecordHarvest.cjs');
 const artifactStore = require('./lib/epic/artifactStore.cjs');
 const prdOutcomeRecord = require('./lib/scheduler/prdOutcomeRecord.cjs');
@@ -185,7 +185,38 @@ const queueOps = require('./queueOps.cjs');
 // match ROOT/QUEUE_PATH below since both resolve the same ~/.claude/session-manager
 // home-dir layout.
 const { listEpicPrdDirs, listArchivedPrdDirs, deriveProjectCwdFromPrdPath, isSafeEpicId } = require('./lib/prd/prdLocations.cjs');
-const { ensureEpic, appendPrdCreatedEvent, readActiveIndex } = require('./lib/epic/epicMint.cjs');
+const { ensureEpic, appendPrdCreatedEvent, readActiveIndex, activeIndexPath, resolvePersonaPaths } = require('./lib/epic/epicMint.cjs');
+
+/**
+ * readEpicGoalForPlanReview(cwd, epicId, deps) — the Epic goal block a
+ * plan-review PRD carries: title, then the opening prompt clipped on a whole
+ * line by clipObjective with a marker naming where the full text lives.
+ * deps.projectDir / deps.globalDir override persona dirs (tests). Never throws.
+ */
+function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
+  try {
+    const sessions = readActiveIndex(cwd).sessions;
+    const sess = sessions && Object.prototype.hasOwnProperty.call(sessions, epicId) ? sessions[epicId] : null;
+    if (!sess) return '';
+    const title = typeof sess.title === 'string' && sess.title.trim() ? sess.title.trim()
+      : (typeof sess.goalText === 'string' ? sess.goalText.trim().split(/\n\s*\n/)[0].trim() : '');
+    let objective = '';
+    if (typeof sess.openingPrompt === 'string') {
+      /** @type {{ indexPath?: string, epicId?: string, personaPath?: string }} */
+      const sources = { indexPath: activeIndexPath(cwd), epicId };
+      try {
+        if (typeof sess.agentType === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(sess.agentType)) {
+          const { projectPath, globalPath } = resolvePersonaPaths(cwd, sess.agentType, { projectDir: deps.projectDir, globalDir: deps.globalDir });
+          for (const p of [projectPath, globalPath]) {
+            try { if (fs.statSync(p).isFile()) { sources.personaPath = p; break; } } catch { /* next */ }
+          }
+        }
+      } catch { /* omit persona */ }
+      objective = clipObjective(sess.openingPrompt.trim(), 2000, sources).text;
+    }
+    return [title, objective].filter(Boolean).join('\n\n');
+  } catch { return ''; }
+}
 const agentModelResolve = require('./lib/claude/agentModelResolve.cjs');
 const agentSnapshot = require('./lib/claude/agentSnapshot.cjs');
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
@@ -8955,17 +8986,7 @@ async function applyPlanReviewHolds(state, deps = {}) {
       return new Map([...files].map(([k, v]) => [k, v.text]));
     });
     const audit = deps.audit || ((k, d) => { try { auditLogModule.appendAuditEvent(k, d); } catch { /* audit never breaks dispatch */ } });
-    const readEpicGoal = deps.readEpicGoal || ((cwd, epicId) => {
-      try {
-        const sessions = readActiveIndex(cwd).sessions;
-        const sess = sessions && Object.prototype.hasOwnProperty.call(sessions, epicId) ? sessions[epicId] : null;
-        if (!sess) return '';
-        const title = typeof sess.title === 'string' && sess.title.trim() ? sess.title.trim()
-          : (typeof sess.goalText === 'string' ? sess.goalText.trim().split(/\n\s*\n/)[0].trim() : '');
-        const objective = typeof sess.openingPrompt === 'string' ? sess.openingPrompt.trim().slice(0, 2000) : '';
-        return [title, objective].filter(Boolean).join('\n\n');
-      } catch { return ''; }
-    });
+    const readEpicGoal = deps.readEpicGoal || ((cwd, epicId) => readEpicGoalForPlanReview(cwd, epicId));
     const resolvePrdPath = deps.resolvePrdPath || (async (m, cwd, epicId) => {
       try {
         const files = await readPrdFiles(m.cwd || cwd, m.epicId || epicId, [m.slug]);
@@ -16490,6 +16511,7 @@ queueOps.bindQueueAccess({
 });
 
 module.exports = {
+  readEpicGoalForPlanReview,
   usageHoldRowReason,
   usageHoldRowStamp,
   usageHoldRowUpdates,

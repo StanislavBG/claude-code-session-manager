@@ -335,10 +335,12 @@ export function InboundProposalCard({
                 </ul>,
               )
             : null}
-          {toggle('inbound-proposal-plan', 'Proposed plan', openPlan, setOpenPlan,
-            <ol className={`list-decimal space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
-              {proposal.plan.map((step, i) => <li key={i}>{step}</li>)}
-            </ol>)}
+          {proposal.plan.length > 0
+            ? toggle('inbound-proposal-plan', 'Proposed plan', openPlan, setOpenPlan,
+                <ol className={`list-decimal space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
+                  {proposal.plan.map((step, i) => <li key={i}>{step}</li>)}
+                </ol>)
+            : null}
           {proposal.ownerQuote
             ? toggle('inbound-proposal-owner-quote', "Owner's words", openQuote, setOpenQuote,
                 <blockquote className={`border-l-2 border-line pl-2 italic ${PROPOSAL_BODY}`}>{proposal.ownerQuote}</blockquote>)
@@ -349,13 +351,15 @@ export function InboundProposalCard({
       ) : (
       <div className="max-h-[50vh] space-y-2.5 overflow-y-auto">
         {section('inbound-proposal-why', 'Why', <p className={PROPOSAL_BODY}>{proposal.motivation}</p>)}
-        {section(
-          'inbound-proposal-plan',
-          'Proposed plan',
-          <ol className={`list-decimal space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
-            {proposal.plan.map((step, i) => <li key={i}>{step}</li>)}
-          </ol>,
-        )}
+        {proposal.plan.length > 0
+          ? section(
+              'inbound-proposal-plan',
+              'Proposed plan',
+              <ol className={`list-decimal space-y-0.5 pl-5 ${PROPOSAL_BODY}`}>
+                {proposal.plan.map((step, i) => <li key={i}>{step}</li>)}
+              </ol>,
+            )
+          : null}
         {section(
           'inbound-proposal-criteria',
           'Acceptance criteria',

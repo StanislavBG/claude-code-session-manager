@@ -155,4 +155,29 @@ describe('InboundProposalCard', () => {
     expect(q(el, 'inbound-proposal-criteria')!.textContent).toContain('Acceptance criteria')
     expect(q(el, 'inbound-proposal-out-of-scope')!.textContent).toContain('Out of scope')
   })
+
+  it('new shape: empty plan hides the plan toggle', async () => {
+    const el = await mount(epic({}, { ...NEW, plan: [] }))
+    expect(q(el, 'inbound-proposal-plan')).toBeNull()
+    expect(q(el, 'inbound-proposal-plan-toggle')).toBeNull()
+  })
+
+  it('new shape: non-empty plan toggle expands to the steps', async () => {
+    const el = await mount(epic({}, NEW))
+    expect(q(el, 'inbound-proposal-plan-body')).toBeNull()
+    act(() => (q(el, 'inbound-proposal-plan-toggle') as HTMLButtonElement).click())
+    expect(q(el, 'inbound-proposal-plan-body')!.querySelectorAll('li').length).toBe(2)
+  })
+
+  it('legacy: empty plan hides the plan section', async () => {
+    const el = await mount(epic({}, { ...PROPOSAL, plan: [] }))
+    expect(q(el, 'inbound-proposal-plan')).toBeNull()
+    expect(q(el, 'inbound-proposal-criteria')).not.toBeNull()
+  })
+
+  it('legacy: non-empty plan renders the plan section uncollapsed', async () => {
+    const el = await mount(epic())
+    expect(q(el, 'inbound-proposal-plan')!.querySelectorAll('ol > li').length).toBe(2)
+    expect(q(el, 'inbound-proposal-plan-toggle')).toBeNull()
+  })
 })

@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 48 (frames.cjs defaultStep scales the frame step for 2-5 minute videos)', () => {
-  expect(KIT_VERSION).toBe('48');
+test('KIT_VERSION is bumped to 49 (capture.cjs allows up to 24 shots, 12 s clips, click, finalUrl and passwordField)', () => {
+  expect(KIT_VERSION).toBe('49');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

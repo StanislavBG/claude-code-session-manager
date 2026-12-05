@@ -85,9 +85,81 @@ describe('capture', () => {
     expect(r.items).toEqual([]);
     expect(calls).toBeLessThanOrEqual(6 + 6);
   });
+  it('takes 24 shots when max is 24, clamps max 30 to 24, defaults to 6', async () => {
+    const encode = async () => Buffer.alloc(10);
+    const many = Array.from({ length: 40 }, () => ({}));
+    const r24 = await capture({ url: 'http://x', outDir: tmp(), shots: many, max: 24, loadPlaywright: () => fakePw(), encode });
+    expect(r24.items).toHaveLength(24);
+    const r30 = await capture({ url: 'http://x', outDir: tmp(), shots: many, max: 30, loadPlaywright: () => fakePw(), encode });
+    expect(r30.items).toHaveLength(24);
+    const rDef = await capture({ url: 'http://x', outDir: tmp(), shots: many, loadPlaywright: () => fakePw(), encode });
+    expect(rDef.items).toHaveLength(6);
+  });
+  it('accepts a 12 s clip and clamps 13 s to 12', async () => {
+    const calls = [];
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 12 }, { kind: 'clip', durationS: 13 }], loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg(calls, () => 10), ffprobe: fakeFfprobe([], '12.000') });
+    expect(r.dropped).toEqual([]);
+    expect(r.items.map((i) => i.durationS)).toEqual([12, 12]);
+  });
+  it('clicks a clip selector once after the settle; a missing selector keeps the clip with clicked:false', async () => {
+    const clicks = [];
+    const pw = fakeRecPw();
+    const launch = pw.chromium.launch;
+    pw.chromium.launch = async () => {
+      const b = await launch();
+      const nc = b.newContext;
+      b.newContext = async (o) => {
+        const ctx = await nc(o);
+        const np = ctx.newPage;
+        ctx.newPage = async () => {
+          const p = await np();
+          p.locator = (sel) => ({ first: () => ({
+            boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {}, isVisible: async () => false,
+            click: async () => { if (sel === '#missing') throw new Error('no element'); clicks.push(sel); },
+          }) });
+          return p;
+        };
+        return ctx;
+      };
+      return b;
+    };
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', click: '#go' }, { kind: 'clip', click: '#missing' }], loadPlaywright: () => pw, ffmpeg: fakeFfmpeg([], () => 10) });
+    expect(clicks).toEqual(['#go']);
+    expect(r.items).toHaveLength(2);
+    expect(r.items[0].clicked).toBe(true);
+    expect(r.items[1].clicked).toBe(false);
+  });
+  it('reports finalUrl and passwordField on every item', async () => {
+    const pw = fakePw();
+    const launch = pw.chromium.launch;
+    pw.chromium.launch = async () => {
+      const b = await launch();
+      const p = await b.newPage();
+      p.url = () => 'http://x/login';
+      p.locator = (sel) => ({ first: () => ({ boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {}, isVisible: async () => sel.includes('password') }) });
+      return b;
+    };
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{}], loadPlaywright: () => pw, encode: async () => Buffer.alloc(10) });
+    expect(r.items[0]).toMatchObject({ finalUrl: 'http://x/login', passwordField: true });
+    const r2 = await capture({ url: 'http://x', outDir: tmp(), shots: [{}], loadPlaywright: () => fakePw(), encode: async () => Buffer.alloc(10) });
+    expect(r2.items[0].passwordField).toBe(false);
+  });
+  it('throws when the main page goto fails, and still closes the browser', async () => {
+    const log = {};
+    const pw = fakePw(log);
+    const launch = pw.chromium.launch;
+    pw.chromium.launch = async () => {
+      const b = await launch();
+      const p = await b.newPage();
+      p.goto = async () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); };
+      return b;
+    };
+    await expect(capture({ url: 'http://x', outDir: tmp(), shots: [{}], loadPlaywright: () => pw, encode: async () => Buffer.alloc(10) })).rejects.toThrow('ERR_NAME_NOT_RESOLVED');
+    expect(log.closed).toBe(true);
+  });
   it('caps at 6 shots', async () => {
     const encode = async () => Buffer.alloc(10);
-    const r = await capture({ url: 'http://x', outDir: tmp(), shots: Array.from({ length: 10 }, () => ({})), max: 20, loadPlaywright: () => fakePw(), encode });
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: Array.from({ length: 10 }, () => ({})), max: 6, loadPlaywright: () => fakePw(), encode });
     expect(r.items).toHaveLength(6);
   });
 
@@ -121,20 +193,20 @@ describe('capture', () => {
     // the temp recordVideo dir is gone
     expect(fs.readdirSync(outDir).filter((f) => f.startsWith('.clip-'))).toEqual([]);
   });
-  it('clamps clip duration to 2-6 seconds', async () => {
+  it('clamps clip duration to 2-12 seconds', async () => {
     const log = {};
-    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 60 }], loadPlaywright: () => fakeRecPw(log), ffmpeg: fakeFfmpeg([], () => 10) });
-    expect(r.items[0].durationS).toBe(6);
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 60 }], loadPlaywright: () => fakeRecPw(log), ffmpeg: fakeFfmpeg([], () => 10), ffprobe: fakeFfprobe([], '13.000') });
+    expect(r.items[0].durationS).toBe(12);
   });
-  it('defaults a missing or non-number durationS to 4 s and clamps every value to 2-6 s', async () => {
+  it('defaults a missing or non-number durationS to 4 s and clamps every value to 2-12 s', async () => {
     const shots = [undefined, null, '3', NaN, 1, 60, 3.5].map((d) => ({ kind: 'clip', durationS: d }));
     const calls = [];
-    const r = await capture({ url: 'http://x', outDir: tmp(), shots: shots.slice(0, 6), loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg(calls, () => 10) });
-    expect(r.items.map((i) => i.durationS)).toEqual([4, 4, 4, 4, 2, 6]);
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: shots.slice(0, 6), loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg(calls, () => 10), ffprobe: fakeFfprobe([], '13.000') });
+    expect(r.items.map((i) => i.durationS)).toEqual([4, 4, 4, 4, 2, 12]);
     const r2 = await capture({ url: 'http://x', outDir: tmp(), shots: [shots[6]], loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg(calls, () => 10) });
     expect(r2.items[0].durationS).toBe(3.5);
     const tx = calls.filter((a) => !a.includes('-version'));
-    expect(tx.map((a) => argOf(a, '-t'))).toEqual(['4.000', '4.000', '4.000', '4.000', '2.000', '6.000', '3.500']);
+    expect(tx.map((a) => argOf(a, '-t'))).toEqual(['4.000', '4.000', '4.000', '4.000', '2.000', '12.000', '3.500']);
   });
   it('trims the measured load lead-in with an input seek and caps the output at durationS', async () => {
     const log = {};

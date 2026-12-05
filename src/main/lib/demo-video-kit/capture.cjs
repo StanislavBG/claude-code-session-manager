@@ -1,6 +1,6 @@
 'use strict';
-// Demo-video kit capture helper: up to 6 size-budgeted screenshots and short clips of the live
-// product at one URL. Playwright is resolved at runtime via playwrightLoader.cjs (cwd, global npm root,
+// Demo-video kit capture helper: size-budgeted screenshots and short clips of the live product at one
+// URL — 6 shots by default, up to 24 on request (max), clips 2-12 s (default 4 s). Playwright is resolved at runtime via playwrightLoader.cjs (cwd, global npm root,
 // npx cache, or an injected loader) and is never installed here. A clip shot with no injected encoder
 // is recorded with Playwright's recordVideo and transcoded by ffmpeg (no shell, bounded) to an
 // H.264/yuv420p/+faststart MP4 with no audio; ffprobe (no shell, bounded; SM_FFPROBE, else the ffprobe
@@ -12,14 +12,15 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadPlaywright: defaultLoader } = require('./playwrightLoader.cjs');
 
-const MAX_SHOTS = 6;
+const MAX_SHOTS = 6; // default shot count
+const MAX_SHOTS_CAP = 24; // the most a caller may ask for
 const IMAGE_BUDGET = 120 * 1024;
 const CLIP_BUDGET = 280 * 1024;
 const QUALITY_STEPS = [80, 65, 52, 40, 30, 20]; // at most 6 tries
 const NAV_TIMEOUT_MS = 30000;
 const VIEWPORT = { width: 1280, height: 720 };
 const CLIP_MIN_S = 2;
-const CLIP_MAX_S = 6;
+const CLIP_MAX_S = 12;
 const CLIP_DEFAULT_S = 4;
 const CLIP_SETTLE_MS = 500;
 const FFMPEG_TIMEOUT_MS = 60000;
@@ -171,7 +172,7 @@ function transcodeToBudget(run, input, outFile, maxWidth, budget, trim) {
   return { reason: `over-budget: smallest ${lastSize} bytes > ${budget}` };
 }
 
-/** A clip's length in seconds: 4 when durationS is missing or not a number, else clamped to 2-6. */
+/** A clip's length in seconds: 4 when durationS is missing or not a number, else clamped to 2-12. */
 function clipDuration(shot) {
   const d = shot.durationS;
   if (typeof d !== 'number' || !Number.isFinite(d)) return CLIP_DEFAULT_S;
@@ -221,6 +222,8 @@ async function recordClip({ browser, url, shot, timeout, outDir, outFile, run, p
     let webm;
     let focus;
     let leadInS = 0;
+    let clicked = false;
+    let info = { finalUrl: null, passwordField: false };
     try {
       const ctx = await browser.newContext({ viewport, recordVideo: { dir: tmpDir, size: viewport } });
       let closed = false;
@@ -234,8 +237,16 @@ async function recordClip({ browser, url, shot, timeout, outDir, outFile, run, p
           try { await page.locator(shot.selector).first().scrollIntoViewIfNeeded({ timeout }); } catch { /* keep going */ }
         }
         leadInS = Math.max(0, (now() - recStart) / 1000);
-        await scrollOver(page, scrollPx(shot), durationS * 1000);
+        if (shot.click) {
+          const half = (durationS * 1000) / 2;
+          await scrollOver(page, scrollPx(shot) / 2, half);
+          clicked = await tryClick(page, shot.click, timeout);
+          await scrollOver(page, scrollPx(shot) / 2, half);
+        } else {
+          await scrollOver(page, scrollPx(shot), durationS * 1000);
+        }
         focus = await focusFor(page, shot, viewport);
+        info = await pageInfo(page);
         const video = page.video && page.video();
         if (!video) throw new Error('recordVideo produced no video');
         closed = true;
@@ -256,10 +267,27 @@ async function recordClip({ browser, url, shot, timeout, outDir, outFile, run, p
       try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
       return { reason: len.reason || 'too-short' };
     }
-    return { buf: out.buf, focus, durationS };
+    return { buf: out.buf, focus, durationS, clicked, ...info };
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
+}
+
+/** Click the first match of `sel` once; true on success, false when missing or unclickable. */
+async function tryClick(page, sel, timeout) {
+  try {
+    await page.locator(sel).first().click({ timeout: Math.min(timeout, 3000) });
+    return true;
+  } catch { return false; }
+}
+
+/** { finalUrl: page.url() after load, passwordField: a visible input[type=password] exists }. */
+async function pageInfo(page) {
+  let finalUrl = null;
+  try { finalUrl = typeof page.url === 'function' ? page.url() : null; } catch { /* keep null */ }
+  let passwordField = false;
+  try { passwordField = (await page.locator('input[type="password"]').first().isVisible()) === true; } catch { /* false */ }
+  return { finalUrl, passwordField };
 }
 
 async function defaultEncode(page, { kind, quality }) {
@@ -290,9 +318,13 @@ async function focusFor(page, shot, vp = VIEWPORT) {
 }
 
 /**
- * Capture up to 6 shots of `url`. A shot is `{ kind: 'image' | 'clip', selector?, focusSelector?,
- * scroll?, waitMs?, viewport?, durationS? }`. A clip's durationS defaults to 4 s when missing or not
- * a number and is clamped to 2-6 s; the returned clip starts on the settled page and lasts durationS
+ * Capture shots of `url`: `max` defaults to 6 and is clamped to 24. A shot is `{ kind: 'image' | 'clip',
+ * selector?, focusSelector?, scroll?, waitMs?, viewport?, durationS?, click? }`. A clip's durationS
+ * defaults to 4 s when missing or not a number and is clamped to 2-12 s. A clip's `click` selector is
+ * clicked once halfway through the clip, after the settle; the item says `clicked` (false when the
+ * selector is missing or unclickable — the clip is still kept). Every item carries `finalUrl`
+ * (page.url() after load) and `passwordField` (a visible input[type=password] exists). When the main
+ * page's goto fails, capture() throws that error (the browser is still closed); the returned clip starts on the settled page and lasts durationS
  * (a clip that comes out shorter than durationS minus one frame is dropped as 'too-short').
  * `ffmpeg`, `ffprobe` (runners) and `now` (monotonic ms) are injectable for tests.
  * Returns { items, dropped } or { skipped }.
@@ -304,7 +336,7 @@ async function capture({ url, outDir, shots, max = MAX_SHOTS, loadPlaywright, en
   const chromium = resolved && resolved.chromium;
   if (!chromium) return { skipped: 'no-playwright' };
 
-  const cap = Math.max(0, Math.min(Number(max) || MAX_SHOTS, MAX_SHOTS));
+  const cap = Math.max(0, Math.min(Number(max) || MAX_SHOTS, MAX_SHOTS_CAP));
   const list = (Array.isArray(shots) && shots.length ? shots : [{}]).slice(0, cap);
   const enc = encode || defaultEncode;
   const timeout = Math.min(Number(navTimeoutMs) || NAV_TIMEOUT_MS, NAV_TIMEOUT_MS);
@@ -329,7 +361,9 @@ async function capture({ url, outDir, shots, max = MAX_SHOTS, loadPlaywright, en
         const file = path.join(outDir, `shot-${num}.mp4`);
         const r = await recordClip({ browser, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
         if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
-        items.push({ file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus });
+        const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
+        if (shot.click) it.clicked = r.clicked;
+        items.push(it);
         continue;
       }
       if (shot.selector) {
@@ -339,7 +373,7 @@ async function capture({ url, outDir, shots, max = MAX_SHOTS, loadPlaywright, en
       if (!buf) { dropped.push({ index: i, kind, reason: 'over-budget' }); continue; }
       const file = path.join(outDir, `shot-${num}.${kind === 'image' ? 'jpg' : 'webm'}`);
       fs.writeFileSync(file, buf);
-      items.push({ file, kind, mime: kind === 'image' ? 'image/jpeg' : 'video/webm', bytes: buf.length, focus: await focusFor(page, shot) });
+      items.push({ file, kind, mime: kind === 'image' ? 'image/jpeg' : 'video/webm', bytes: buf.length, focus: await focusFor(page, shot), ...(await pageInfo(page)) });
     }
   } finally {
     await browser.close().catch(() => {});
@@ -347,4 +381,4 @@ async function capture({ url, outDir, shots, max = MAX_SHOTS, loadPlaywright, en
   return { items, dropped };
 }
 
-module.exports = { capture, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration };
+module.exports = { capture, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration };

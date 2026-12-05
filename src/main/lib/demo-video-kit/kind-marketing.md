@@ -47,9 +47,9 @@ proof moments. Never pad with invented claims; use longer holds instead.
   a drawn fake screen, a mock-up, or a hand-built imitation of the interface.
 - Ask capture.cjs for real clips for the reveal and for each proof moment: shots of
   `{ kind: 'clip', durationS: 4 }`, with `durationS` from 2 to 6. Use image shots for the rest,
-  within the 6-shot limit.
+  within 6 shots. capture.cjs allows up to 24 shots when asked (`max`, clamped to 24).
 - A clip's `durationS` must be a number: a string (`'3'`) or `null` becomes the 4 s default, as
-  does a missing value. capture.cjs clamps every value to 2-6 s; the clip starts on the settled page
+  does a missing value. capture.cjs clamps every value to 2-12 s (ask for 2 to 6 here); the clip starts on the settled page
   (the load lead-in is trimmed off). A clip that comes out shorter than `durationS` minus one frame
   (a page that redirects can do this) is dropped with the reason `too-short`.
 - A clip comes back as an `items` entry with `kind: 'clip'`, `mime: 'video/mp4'`, `file`, `bytes`,
@@ -109,7 +109,7 @@ proof moments. Never pad with invented claims; use longer holds instead.
 
 Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the persona says, plus:
 
-- capture.cjs: `capture({ url, outDir, shots })` against the live product, at most 6 shots.
+- capture.cjs: `capture({ url, outDir, shots })` against the live product, 6 shots (up to 24 on request).
 - checks.cjs: the language lint above, plus the persona's caption, closing and voice-fit checks.
   All must pass before you save.
 - sound.cjs: `mix({ narrationWav, cues, style, lengthS, out })` lays the narration over the music

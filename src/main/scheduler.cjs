@@ -232,7 +232,7 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
       try {
         if (typeof sess.agentType === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(sess.agentType)) {
           const { projectPath, globalPath } = resolvePersonaPaths(cwd, sess.agentType, { projectDir: deps.projectDir, globalDir: deps.globalDir });
-          for (const p of [projectPath, globalPath]) {
+          for (const p of [globalPath, projectPath]) {
             try { if (fs.statSync(p).isFile()) { sources.personaPath = p; break; } } catch { /* next */ }
           }
         }

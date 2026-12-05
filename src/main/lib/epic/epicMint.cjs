@@ -192,10 +192,9 @@ function safeAgentMdPath(baseDir, agentType) {
 
 /**
  * resolvePersonaPaths(cwd, agentType, deps) — the two on-disk locations an
- * agentType name could resolve to, project overlay first: matches the
- * precedence agentLibrary.cjs already documents (a project overlay at
- * `<cwd>/.claude/agents/<name>.md` wins over the global
- * `~/.claude/agents/<name>.md`).
+ * agentType name could resolve to. Callers check global first: the global
+ * `~/.claude/agents/<name>.md` always wins (projects never change an agent);
+ * `<cwd>/.claude/agents/<name>.md` is only a fallback for project-only agents.
  */
 function resolvePersonaPaths(cwd, agentType, deps = {}) {
   const projectDir = deps.projectDir || path.join(cwd, '.claude', 'agents');
@@ -208,15 +207,15 @@ function resolvePersonaPaths(cwd, agentType, deps = {}) {
 
 /**
  * personaFileExists(cwd, agentType, deps) — true iff `agentType` resolves to
- * a readable `.md` persona file, checking the project overlay before the
- * global agents dir. Never throws (a traversal attempt or missing file is
+ * a readable `.md` persona file, checking the global agents dir first and
+ * the project dir only as a fallback for project-only agents. Never throws (a traversal attempt or missing file is
  * treated as "doesn't exist", same fail-closed spirit as
  * agentModelResolve.cjs's readOverlayAwarePersonaModel).
  */
 function personaFileExists(cwd, agentType, deps = {}) {
   const projectDir = deps.projectDir || path.join(cwd, '.claude', 'agents');
   const globalDir = deps.globalDir || path.join(os.homedir(), '.claude', 'agents');
-  for (const baseDir of [projectDir, globalDir]) {
+  for (const baseDir of [globalDir, projectDir]) {
     const real = safeAgentMdPath(baseDir, agentType);
     if (!real) continue;
     try {

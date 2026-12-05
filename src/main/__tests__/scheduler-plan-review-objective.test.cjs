@@ -36,9 +36,17 @@ describe('readEpicGoalForPlanReview', () => {
     expect(marker.startsWith('[Epic opening prompt cut at')).toBe(true);
   });
 
-  it('prefers the project persona over the global one', () => {
+  it('prefers the global persona over the project one', () => {
     const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
-    fs.writeFileSync(path.join(t.globalDir, 'dev-lead.md'), 'g');
+    const glob = path.join(t.globalDir, 'dev-lead.md');
+    fs.writeFileSync(glob, 'g');
+    fs.writeFileSync(path.join(t.projectDir, 'dev-lead.md'), 'p');
+    const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
+    expect(out).toContain(`persona: ${glob}]`);
+  });
+
+  it('falls back to a project-only persona', () => {
+    const t = setup({ e1: { title: 'T', agentType: 'dev-lead', openingPrompt: LONG } });
     const proj = path.join(t.projectDir, 'dev-lead.md');
     fs.writeFileSync(proj, 'p');
     const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });

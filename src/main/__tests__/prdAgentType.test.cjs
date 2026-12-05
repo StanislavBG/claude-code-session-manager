@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { test, expect } from 'vitest';
+import { describe, test, expect } from 'vitest';
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -18,6 +18,7 @@ const {
   DEFAULT_PRD_AGENT_TYPE,
   assertAgentTypeWritable,
   reportDanglingAgentTypeOnce,
+  resolvePersonaDefaultEstimate,
 } = require('../lib/prd/prdAgentType.cjs');
 const { todayFile } = require('../lib/telemetry/opsErrorLog.cjs');
 
@@ -159,4 +160,34 @@ test('reportDanglingAgentTypeOnce warns exactly once for a live unresolvable PRD
   } finally {
     await fsp.rm(cwd, { recursive: true, force: true });
   }
+});
+
+describe('resolvePersonaDefaultEstimate global-first', () => {
+  function dirs() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-est-'));
+    const projectDir = path.join(root, 'p'); const globalDir = path.join(root, 'g');
+    fs.mkdirSync(projectDir); fs.mkdirSync(globalDir);
+    return { root, projectDir, globalDir };
+  }
+  test.each([['---\nname: x\n---\n'], ['---\nname: x\ndefaultEstimateMinutes: abc\n---\n']])(
+    'readable global without a valid estimate returns null even if project sets one', (globalText) => {
+      const d = dirs();
+      fs.writeFileSync(path.join(d.globalDir, 'x.md'), globalText);
+      fs.writeFileSync(path.join(d.projectDir, 'x.md'), '---\nname: x\ndefaultEstimateMinutes: 12\n---\n');
+      expect(resolvePersonaDefaultEstimate(d.root, 'x', d)).toBeNull();
+      fs.rmSync(d.root, { recursive: true, force: true });
+    });
+  test('global estimate wins over project', () => {
+    const d = dirs();
+    fs.writeFileSync(path.join(d.globalDir, 'x.md'), '---\nname: x\ndefaultEstimateMinutes: 7\n---\n');
+    fs.writeFileSync(path.join(d.projectDir, 'x.md'), '---\nname: x\ndefaultEstimateMinutes: 12\n---\n');
+    expect(resolvePersonaDefaultEstimate(d.root, 'x', d)).toBe(7);
+    fs.rmSync(d.root, { recursive: true, force: true });
+  });
+  test('project file is read when no global exists', () => {
+    const d = dirs();
+    fs.writeFileSync(path.join(d.projectDir, 'x.md'), '---\nname: x\ndefaultEstimateMinutes: 12\n---\n');
+    expect(resolvePersonaDefaultEstimate(d.root, 'x', d)).toBe(12);
+    fs.rmSync(d.root, { recursive: true, force: true });
+  });
 });

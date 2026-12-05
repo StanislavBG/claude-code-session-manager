@@ -91,8 +91,9 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
 
 /**
  * resolvePersonaDefaultEstimate(cwd, agentType, deps) — the persona's
- * optional `defaultEstimateMinutes` frontmatter (integer 1..60), project
- * overlay before global. Returns a number or null; never throws (missing,
+ * optional `defaultEstimateMinutes` frontmatter (integer 1..60). Global
+ * first: when the global persona is readable only it is consulted; the
+ * project file is read only when no global file exists. Returns a number or null; never throws (missing,
  * malformed or out-of-range → null). Uncached sync read: called once per
  * job spawn.
  */
@@ -100,16 +101,17 @@ function resolvePersonaDefaultEstimate(cwd, agentType, deps = {}) {
   try {
     if (!cwd || typeof agentType !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(agentType)) return null;
     const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
-    for (const file of [projectPath, globalPath]) {
-      let text;
-      try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-      const raw = splitFrontmatter(text).fm.defaultEstimateMinutes;
-      if (raw === undefined) continue;
-      const str = String(raw).trim();
-      if (!/^\d+$/.test(str)) continue;
-      const n = Number(str);
-      if (n >= 1 && n <= 60) return n;
+    let text = null;
+    for (const file of [globalPath, projectPath]) {
+      try { text = fs.readFileSync(file, 'utf8'); break; } catch { /* next */ }
     }
+    if (text === null) return null;
+    const raw = splitFrontmatter(text).fm.defaultEstimateMinutes;
+    if (raw === undefined) return null;
+    const str = String(raw).trim();
+    if (!/^\d+$/.test(str)) return null;
+    const n = Number(str);
+    if (n >= 1 && n <= 60) return n;
   } catch { /* never throws */ }
   return null;
 }

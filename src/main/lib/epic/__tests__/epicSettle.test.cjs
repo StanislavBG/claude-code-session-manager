@@ -39,6 +39,25 @@ test('validator check-ins are excluded', () => {
   expect(r.uncovered.map((u) => u.slug)).toEqual(['11-validate-y']);
 });
 
+test('plan-review check-ins are excluded; dev-lead and plain check-ins still uncovered', () => {
+  const r = run([
+    checkin('20-a', 1, { agentType: 'plan-reviewer' }),
+    checkin('21-plan-review-validate-x', 2),
+    checkin('22-plan-review-z', 3, { agentType: 'plan-reviewer', outcome: 'failed' }),
+    checkin('23-build', 4, { agentType: 'dev-lead' }),
+    checkin('24-plain', 5),
+  ]);
+  expect(r.uncovered.map((u) => u.slug)).toEqual(['23-build', '24-plain']);
+  expect(r.failed).toEqual([]);
+  expect(r.digestKey).toBe(run([checkin('23-build', 4, { agentType: 'dev-lead' }), checkin('24-plain', 5)]).digestKey);
+});
+
+test('a plan-review-only window has no content', () => {
+  const r = run([checkin('30-plan-review-validate-x', 1), checkin('31-r', 2, { agentType: 'plan-reviewer' })]);
+  expect(r.uncovered).toEqual([]);
+  expect(r.hasContent).toBe(false);
+});
+
 test('failed and needs_review rows are reported; refuted reason parsed', () => {
   const r = run(
     [checkin('3-bad', 1, { outcome: 'failed' }), verdict('foo', 2, 'refuted', 'Validation REFUTED: foo — gate red')],

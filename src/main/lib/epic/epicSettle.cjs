@@ -22,8 +22,11 @@ const ts = (at) => {
   return Number.isFinite(t) ? t : NaN;
 };
 
-const isValidatorCheckin = (e, bare) =>
-  e.agentType === 'validator' || (e.agentType == null && bare.startsWith('validate-'));
+// Validator and plan-reviewer check-ins are reviews, not deliverables: no sweep judges them.
+const isReviewerCheckin = (e, bare) =>
+  e.agentType === 'validator' ||
+  e.agentType === 'plan-reviewer' ||
+  (e.agentType == null && (bare.startsWith('validate-') || bare.startsWith('plan-review-')));
 
 /**
  * @param {{ epicId: string, cwd?: string|null, events?: any[], jobs?: any[], now?: number, horizonMs?: number }} args
@@ -120,7 +123,7 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
     const bare = bareSlug(e.prdSlug);
     let target = null;
     if (e.validation === 'unvalidated' && (e.outcome === 'completed' || e.outcome === 'failed')) {
-      if (isValidatorCheckin(e, bare)) continue;
+      if (isReviewerCheckin(e, bare)) continue;
       target = checkins;
     } else if (e.validation === 'verified' || e.validation === 'refuted') {
       target = verdicts;

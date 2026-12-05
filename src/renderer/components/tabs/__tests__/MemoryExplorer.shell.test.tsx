@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { MemoryExplorer } from '../memory/explorer/MemoryExplorer'
 import { useConfigSearchFocus } from '../../../state/configSearchFocus'
+import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 
 vi.mock('../../VoiceButton', () => ({ VoiceButton: () => null }))
 vi.mock('../editor/DocumentEditorPane', () => ({
@@ -106,6 +107,7 @@ afterEach(() => {
   container = null
   root = null
   vi.clearAllMocks()
+  useUiChromePrefs.setState({ collapsedColumns: [] })
 })
 
 describe('MemoryExplorer shell', () => {
@@ -242,5 +244,18 @@ describe('MemoryExplorer shell', () => {
     await flush()
     expect(q('mx-reader')!.textContent).toContain('beta body')
     expect(useConfigSearchFocus.getState()).toMatchObject({ tab: null, id: null })
+  })
+
+  it('memory list column collapses to a rail and expands back, keeping the list mounted', async () => {
+    await mount()
+    expect(q('memory-list-column')!.className).toContain('w-[316px]')
+    await click(q('memory-list-column-collapse'))
+    expect(q('memory-list-column-expand')).not.toBeNull()
+    expect(q('mx-list')).not.toBeNull()
+    expect(q('mx-list')!.parentElement!.className).toContain('hidden')
+    await click(q('memory-list-column-expand'))
+    expect(q('memory-list-column-collapse')).not.toBeNull()
+    expect(q('mx-list')!.parentElement!.className).not.toContain('hidden')
+    expect(q('memory-list-column')!.className).toContain('w-[316px]')
   })
 })

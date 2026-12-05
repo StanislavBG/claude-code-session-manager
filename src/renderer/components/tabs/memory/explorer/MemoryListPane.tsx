@@ -64,7 +64,7 @@ function metaOf(r: MemoryRow): string {
 
 export const MemoryListPane = memo(function MemoryListPane(p: Props) {
   return (
-    <div data-testid="mx-list" className="flex flex-col min-h-0 bg-bg-elev border-r border-rule-structural">
+    <div data-testid="mx-list" className="flex flex-col flex-1 min-h-0 min-w-0 bg-bg-elev border-r border-rule-structural">
       <div className="flex flex-col gap-3 px-4 pt-[18px] pb-3">
         <ConfigFileCard
           eyebrow="MEMORY FOLDER"

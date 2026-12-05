@@ -17,6 +17,7 @@ import { MemoryListPane, type ScopeOption } from './MemoryListPane'
 import { MemoryReader } from './MemoryReader'
 import { MemoryEditorPane } from './MemoryEditorPane'
 import { LinksRail } from './LinksRail'
+import { CollapsibleColumn } from '../../../layout/CollapsibleColumn'
 import { AskView } from './AskView'
 import { ClustersView } from './ClustersView'
 import { DeleteMemoryDialog } from './DeleteMemoryDialog'
@@ -530,8 +531,9 @@ function ExplorerBody({ scope, cwd, onScope, onAgents }: BodyProps) {
       )}
 
       <div
-        className={`flex-1 min-h-0 grid ${isBrowse ? 'grid-cols-[316px_minmax(0,1fr)_268px]' : 'grid-cols-[316px_minmax(0,1fr)]'}`}
+        className={`flex-1 min-h-0 grid ${isBrowse ? 'grid-cols-[auto_minmax(0,1fr)_268px]' : 'grid-cols-[auto_minmax(0,1fr)]'}`}
       >
+        <CollapsibleColumn id="memory-list" label="Memory" widthClass="w-[316px]" testId="memory-list-column">
         <MemoryListPane
           title={listTitle}
           rows={isBrowse ? listRows : []}
@@ -554,6 +556,7 @@ function ExplorerBody({ scope, cwd, onScope, onAgents }: BodyProps) {
           clusterCount={clusters.length}
           archivedCount={ex.archived.length}
         />
+        </CollapsibleColumn>
         {view === 'ask' && (
           <div className="min-w-0 min-h-0 flex">
             <div className="flex-1 min-w-0">

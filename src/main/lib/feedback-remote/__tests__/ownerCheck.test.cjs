@@ -174,3 +174,42 @@ test('git failure -> ok with errors', async () => {
   expect(r.ok).toBe(true);
   expect(r.facts.errors.length).toBeGreaterThan(0);
 });
+
+const timeoutGit = async () => { const e = new Error('git timed out'); e.code = 'ETIMEDOUT'; throw e; };
+
+test('git timeout + duplicate -> duplicate', async () => {
+  const to = mkdir('to'); const from = mkdir('from');
+  const listEpics = () => [epic({ source: { producer: 'cross-project-feedback', fromCwd: from, proposal: { ask: 'x' } } })];
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: ['/usr'], title: 'fix the thing' }, { listEpics, git: timeoutGit });
+  expect(r).toMatchObject({ ok: false, verdict: 'duplicate', existingEpicId: 'psess-1' });
+});
+
+test('git timeout without duplicate -> ok with errors', async () => {
+  const to = mkdir('to'); const from = mkdir('from');
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: ['/usr'], title: 'new thing' }, { ...noEpics, git: timeoutGit });
+  expect(r.ok).toBe(true);
+  expect(r.facts.errors.length).toBeGreaterThan(0);
+});
+
+test('git timeout + sender-owned entry + duplicate -> duplicate', async () => {
+  const to = mkdir('to'); const from = mkdir('from');
+  fs.writeFileSync(path.join(from, 'a.txt'), 'x');
+  const listEpics = () => [epic({ source: { producer: 'cross-project-feedback', fromCwd: from } })];
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(from, 'a.txt')], title: 'fix the thing' }, { listEpics, git: timeoutGit });
+  expect(r).toMatchObject({ ok: false, verdict: 'duplicate' });
+});
+
+test('git timeout + sender-owned entry, no duplicate -> ok (no path verdict)', async () => {
+  const to = mkdir('to'); const from = mkdir('from');
+  fs.writeFileSync(path.join(from, 'a.txt'), 'x');
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(from, 'a.txt')] }, { ...noEpics, git: timeoutGit });
+  expect(r.ok).toBe(true);
+  expect(r.facts.errors.length).toBeGreaterThan(0);
+});
+
+test('no git error + sender-owned entry + duplicate -> fix-at-home', async () => {
+  const to = mkRepo('to'); const from = mkRepo('from');
+  const listEpics = () => [epic({ source: { producer: 'cross-project-feedback', fromCwd: from } })];
+  const r = await checkOwnership({ toCwd: to, fromCwd: from, where: [path.join(from, 'a.txt')], title: 'fix the thing' }, { listEpics });
+  expect(r.verdict).toBe('fix-at-home');
+});

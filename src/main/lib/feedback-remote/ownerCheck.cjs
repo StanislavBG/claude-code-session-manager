@@ -179,15 +179,17 @@ async function checkOwnership(input, deps = {}) {
       if (!reroute) reroute = { entry: raw, root: o.root };
     }
 
-    if (facts.errors.length) return { ok: true, facts };
-    if (fixAtHome) {
+    // A git error makes path ownership unreliable: skip the path verdicts,
+    // but still run the duplicate check (it reads the target's Epics, no git).
+    const pathVerdictsReliable = facts.errors.length === 0;
+    if (pathVerdictsReliable && fixAtHome) {
       return {
         ok: false,
         verdict: 'fix-at-home',
         reason: `"${fixAtHome}" lives in the sending project (${fromCwd}); fix it there with /develop instead of sending a proposal.`,
       };
     }
-    if (reroute) {
+    if (pathVerdictsReliable && reroute) {
       return {
         ok: false,
         verdict: 'reroute',

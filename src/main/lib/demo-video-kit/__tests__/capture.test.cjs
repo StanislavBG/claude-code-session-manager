@@ -24,13 +24,13 @@ function fakePw(log = {}) {
 // Playwright fake with a recordVideo-capable newContext; close() flushes a fake .webm into recordVideo.dir.
 // `clock.t` (ms) advances in newPage by `clock.newPageMs`, on goto by `clock.gotoMs` and on every
 // waitForTimeout by its ms.
-function fakeRecPw(log = {}, { failContext = false, clock = { t: 0 } } = {}) {
+function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', clock = { t: 0 } } = {}) {
   const base = fakePw(log);
   const launch = base.chromium.launch;
   base.chromium.launch = async () => {
     const b = await launch();
     b.newContext = async (opts) => {
-      if (failContext) throw new Error('boom');
+      if (failContext) throw new Error(failMsg);
       (log.contexts ||= []).push(opts);
       const webm = path.join(opts.recordVideo.dir, 'rec.webm');
       const page = {
@@ -368,6 +368,11 @@ describe('capture', () => {
     const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip' }, {}], loadPlaywright: () => fakeRecPw({}, { failContext: true }), ffmpeg: fakeFfmpeg([], () => 10) });
     expect(r.items.map((i) => i.kind)).toEqual(['image']);
     expect(r.dropped).toEqual([{ index: 0, kind: 'clip', reason: 'record-failed: boom' }]);
+  });
+  it('record-failed keeps only the first line of a multi-line Call log message', async () => {
+    const failMsg = 'browserContext.newPage: Target closed\nCall log:\n  - navigating to "http://x"';
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip' }, {}], loadPlaywright: () => fakeRecPw({}, { failContext: true, failMsg }), ffmpeg: fakeFfmpeg([], () => 10) });
+    expect(r.dropped).toEqual([{ index: 0, kind: 'clip', reason: 'record-failed: browserContext.newPage: Target closed' }]);
   });
   it('drops a clip whose transcode fails', async () => {
     const ffmpeg = (args) => (args.includes('-version') ? { status: 0 } : { status: 1, stderr: 'bad input' });

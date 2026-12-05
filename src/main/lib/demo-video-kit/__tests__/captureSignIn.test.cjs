@@ -20,7 +20,7 @@ function ffmpeg(args) {
 function fakePage(state, log) {
   return {
     setDefaultTimeout() {},
-    async goto(u) { (log.gotos ||= []).push(u); if (state.onGoto) state.onGoto(u); if (state.gotoFailAt && log.gotos.length === state.gotoFailAt) throw new Error('net::ERR_FAILED'); },
+    async goto(u) { (log.gotos ||= []).push(u); if (state.onGoto) state.onGoto(u); if (state.gotoFailAt && log.gotos.length === state.gotoFailAt) throw new Error(state.gotoErr || 'net::ERR_FAILED'); },
     async waitForTimeout() {},
     async evaluate(_fn, arg) { if (Array.isArray(arg)) (log.banners ||= []).push(arg[1]); },
     async screenshot() { return Buffer.alloc(10); },
@@ -45,7 +45,7 @@ function fakePw(state, log = {}) {
       launch: async (o) => { (log.launches ||= []).push(o); const p = fakePage(state, log); return { newPage: async () => p, newContext: clipBrowser.newContext, close: async () => {} }; },
       launchPersistentContext: async (dir, o) => {
         (log.persistent ||= []).push({ dir, ...o });
-        if (state.launchFail) throw new Error('no chrome');
+        if (state.launchFail) throw new Error(state.launchErr || 'no chrome');
         if (!o.headless && state.headedHook) state.headedHook();
         const page = fakePage(state, log);
         const handlers = [];
@@ -182,6 +182,22 @@ describe('capture signIn', () => {
     expect(await capture(opts)).toEqual({ error: 'page-load-failed: net::ERR_FAILED' });
     expect(log.closes).toEqual(['headless']);
     expect(fs.existsSync(path.join(opts.profileDir, '.sm-recording.lock'))).toBe(false);
+  });
+  it('page-load-failed keeps only the first line of a multi-line Call log message', async () => {
+    const gotoErr = 'page.goto: net::ERR_NAME_NOT_RESOLVED at http://app.test/\nCall log:\n  - navigating to "http://app.test/", waiting until "load"';
+    expect(await capture(base({ url: 'http://app.test/', gotoFailAt: 1, gotoErr }, {}, { signIn: true }))).toEqual({ error: 'page-load-failed: page.goto: net::ERR_NAME_NOT_RESOLVED at http://app.test/' });
+  });
+  it('browser-launch-failed keeps only the first line of a multi-line Call log message', async () => {
+    const launchErr = 'browserType.launchPersistentContext: Executable doesn\'t exist\nCall log:\n  - <launching> /x/chrome';
+    expect(await capture(base({ url: 'http://app.test/', launchFail: true, launchErr }, {}, { signIn: true }))).toEqual({ error: 'browser-launch-failed: browserType.launchPersistentContext: Executable doesn\'t exist' });
+  });
+  it('a first line over 300 characters is cut to 300', async () => {
+    const launchErr = 'x'.repeat(400) + '\nCall log:';
+    expect(await capture(base({ url: 'http://app.test/', launchFail: true, launchErr }, {}, { signIn: true }))).toEqual({ error: `browser-launch-failed: ${'x'.repeat(300)}` });
+  });
+  it('a leading-newline message uses its first non-empty line; a blank one uses unknown error', async () => {
+    expect(await capture(base({ url: 'http://app.test/', launchFail: true, launchErr: '\n  real cause\nCall log:' }, {}, { signIn: true }))).toEqual({ error: 'browser-launch-failed: real cause' });
+    expect(await capture(base({ url: 'http://app.test/', launchFail: true, launchErr: '\n \n' }, {}, { signIn: true }))).toEqual({ error: 'browser-launch-failed: unknown error' });
   });
   it('a failing re-navigation after sign-in returns page-load-failed', async () => {
     const log = {};

@@ -262,7 +262,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
       }
       if (!webm || !fs.existsSync(webm)) throw new Error('recorded video file missing');
     } catch (e) {
-      return { reason: `record-failed: ${e && e.message ? e.message : String(e)}` };
+      return { reason: `record-failed: ${firstLine(e)}` };
     }
     const out = transcodeToBudget(run, webm, outFile, viewport.width, CLIP_BUDGET, { startS: leadInS, durationS });
     if (!out.buf) return out;
@@ -487,9 +487,14 @@ async function showBanner(page) {
   } catch { /* navigating; next poll retries */ }
 }
 
-const errMsg = (e) => (e && e.message ? e.message : String(e));
-const launchErr = (e) => ({ error: `browser-launch-failed: ${errMsg(e)}` });
-const loadErr = (e) => ({ error: `page-load-failed: ${errMsg(e)}` });
+// First line of an error's message: Playwright appends a multi-line 'Call log'.
+function firstLine(e) {
+  const msg = e && e.message ? e.message : String(e);
+  const line = msg.trim().split('\n')[0].trim().slice(0, 300);
+  return line || 'unknown error';
+}
+const launchErr = (e) => ({ error: `browser-launch-failed: ${firstLine(e)}` });
+const loadErr = (e) => ({ error: `page-load-failed: ${firstLine(e)}` });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function firstPage(context) {

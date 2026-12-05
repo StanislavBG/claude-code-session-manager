@@ -61,6 +61,8 @@ async function captureServiceStamp(): Promise<{ source: Record<string, unknown>;
       body: 'Symptom: the stamp shape drifts between main and renderer.',
       motivation: 'A rename on either side must be caught.',
       acceptanceCriteria: ['Stamp round-trips'],
+      ask: 'Keep the service autoApprove stamp shape identical between main and renderer.',
+      where: ['src/main/lib/feedback-remote/crossProjectFeedback.cjs'],
       autoStart: true,
       tag: 'bug',
       plan: ['Step one'],

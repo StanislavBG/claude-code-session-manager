@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration } = require('../capture.cjs');
+const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration } = require('../capture.cjs');
 
 // ffprobe fake: logs its args and prints `seconds` (default: long enough for any clip).
 function fakeFfprobe(calls, seconds = '6.000') {
@@ -181,7 +181,7 @@ describe('capture', () => {
     expect(log.clipGotos).toEqual(['http://x']);
     expect(log.ctxClosed).toBe(true);
     expect(log.scrolls.reduce((a, b) => a + b, 0)).toBeCloseTo(600);
-    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(3000);
+    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(3000 + CLIP_TAIL_MS); // motion + trimmed tail hold
     const tx = calls.filter((a) => !a.includes('-version'));
     expect(tx).toHaveLength(1);
     const a = tx[0];

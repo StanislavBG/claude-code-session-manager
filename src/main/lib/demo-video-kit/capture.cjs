@@ -24,6 +24,11 @@ const CLIP_MIN_S = 2;
 const CLIP_MAX_S = 12;
 const CLIP_DEFAULT_S = 4;
 const CLIP_SETTLE_MS = 500;
+// Held after the scripted motion, before ctx.close(). The .webm's t=0 is Playwright's first screencast
+// frame, which lands 0.1-0.3 s (once ~1.5 s, measured 12-5) after newPage() returns, so the wall-clock
+// lead-in over-trims by that much and a clip of exactly lead-in + durationS ends short ('too-short').
+// The hold gives ffmpeg's -t room; it is cut off, so the clip still lasts durationS.
+const CLIP_TAIL_MS = 1500;
 const FFMPEG_TIMEOUT_MS = 60000;
 const FFPROBE_TIMEOUT_MS = 15000;
 // Step-down ladder for the default clip encoder: width, fps, then quality (crf) — at most 6 tries.
@@ -213,7 +218,8 @@ function scrollPx(shot) {
  * measured and trimmed off: the clip starts on the settled page and lasts durationS. The context
  * is closed once (the close flushes the .webm). The transcoded clip's length is then read with
  * ffprobe, or ffmpeg's own output when no ffprobe is usable; one shorter than durationS minus one
- * frame is dropped as 'too-short'.
+ * frame is dropped as 'too-short'. The video origin is the first screencast frame, a little after
+ * newPage(), so CLIP_TAIL_MS is held after the motion and trimmed off by -t.
  */
 async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run, probe = defaultFfprobe, now = monoNow }) {
   const viewport = shotViewport(shot);
@@ -248,6 +254,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
         } else {
           await scrollOver(page, scrollPx(shot), durationS * 1000);
         }
+        await page.waitForTimeout(CLIP_TAIL_MS); // room for the late video origin; trimmed by -t
         focus = await focusFor(page, shot, viewport);
         const after = await pageInfo(page);
         info = { finalUrl: info.finalUrl, passwordField: info.passwordField || after.passwordField };
@@ -568,4 +575,4 @@ async function captureSignedIn(chromium, opts, timeout) {
   }
 }
 
-module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, resolveFfprobeBin, parseFfmpegDuration };
+module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration };

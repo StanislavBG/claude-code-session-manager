@@ -350,9 +350,6 @@ const MAX_INVESTIGATION_DURATION_MS = 30 * 60_000;
 const POST_RESULT_GRACE_MS = 90_000;
 const POST_RESULT_KILL_MS = 30_000;
 const RESULT_TAIL_POLL_MS = 5_000;
-// A real `result` string can be a full paragraph, so
-// extractResultTextFromLog scans more of the tail to find it whole.
-const RESULT_TEXT_TAIL_BYTES = 64 * 1024;
 // Budget-kill context scan (describeBudgetKillContext) reads at most this much run log.
 const BUDGET_KILL_LOG_TAIL_BYTES = 2 * 1024 * 1024;
 
@@ -4402,57 +4399,34 @@ function isNotifiableTerminalStatus(effectiveStatus) {
 }
 
 /**
- * Scans a run log's tail for the last `{"type":"result",...}` JSONL event
- * (the claude harness's final message) and returns its `result` string, or
- * null if the log is missing, unreadable, or has no parseable result line.
+ * The LAST `{"type":"result",...}` event's `result` string, read through
+ * launchFailure.readLastResultObject (64 KB tail, grown up to 4 MB when the
+ * result line is torn). Null when the log is missing or that last event has
+ * no string `result` — never falls back to an earlier result event.
  * Never throws — a missing/torn log must not break notifyOriginatingTab.
  */
 function extractResultTextFromLog(logPath) {
   if (!logPath) return null;
   try {
-    const tail = readTail(logPath, RESULT_TEXT_TAIL_BYTES);
-    if (!tail) return null;
-    const lines = tail.split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i].trim();
-      if (!line || !line.includes('"type":"result"')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed && typeof parsed.result === 'string') return parsed.result;
-      } catch {
-        // torn/partial line — keep scanning backward
-      }
-    }
-    return null;
+    const parsed = launchFailure.readLastResultObject(logPath);
+    return parsed && typeof parsed.result === 'string' ? parsed.result : null;
   } catch {
     return null;
   }
 }
 
 /**
- * Same tail scan as extractResultTextFromLog, but returns the last result
- * event's `structured_output` object (set by `claude -p --json-schema`), or
- * null for a missing file, a torn line, or no such field. Never throws.
+ * The last result event's `structured_output` object (set by
+ * `claude -p --json-schema`), read through launchFailure.readLastResultObject
+ * (grows past 64 KB on a torn line). Null for a missing file, no result
+ * event, or no such object field. Never throws.
  */
 function extractStructuredOutputFromLog(logPath) {
   if (!logPath) return null;
   try {
-    const tail = readTail(logPath, RESULT_TEXT_TAIL_BYTES);
-    if (!tail) return null;
-    const lines = tail.split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i].trim();
-      if (!line || !line.includes('"type":"result"')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (!parsed || parsed.type !== 'result') continue;
-        const so = parsed.structured_output;
-        return so && typeof so === 'object' && !Array.isArray(so) ? so : null;
-      } catch {
-        // torn/partial line — keep scanning backward
-      }
-    }
-    return null;
+    const parsed = launchFailure.readLastResultObject(logPath);
+    const so = parsed ? parsed.structured_output : null;
+    return so && typeof so === 'object' && !Array.isArray(so) ? so : null;
   } catch {
     return null;
   }
@@ -4462,28 +4436,16 @@ function extractStructuredOutputFromLog(logPath) {
  * extractModelFromLog(logPath) → string | null
  *
  * The model a run actually used: the first `modelUsage` key of the last
- * `result` event in the run log. Null when the log or the key is absent.
+ * `result` event, read through launchFailure.readLastResultObject (grows past
+ * 64 KB on a torn line). Null when the log or the key is absent. Never throws.
  */
 function extractModelFromLog(logPath) {
   if (!logPath) return null;
   try {
-    const tail = readTail(logPath, RESULT_TEXT_TAIL_BYTES);
-    if (!tail) return null;
-    const lines = tail.split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i].trim();
-      if (!line || !line.includes('"type":"result"')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (!parsed || parsed.type !== 'result') continue;
-        const mu = parsed.modelUsage;
-        const key = mu && typeof mu === 'object' && !Array.isArray(mu) ? Object.keys(mu)[0] : null;
-        return typeof key === 'string' && key ? key : null;
-      } catch {
-        // torn/partial line — keep scanning backward
-      }
-    }
-    return null;
+    const parsed = launchFailure.readLastResultObject(logPath);
+    const mu = parsed ? parsed.modelUsage : null;
+    const key = mu && typeof mu === 'object' && !Array.isArray(mu) ? Object.keys(mu)[0] : null;
+    return typeof key === 'string' && key ? key : null;
   } catch {
     return null;
   }
@@ -15262,7 +15224,8 @@ async function init() {
     // should be marked 'completed', not 'failed', so it doesn't wedge the queue
     // via the failure-gate. A still-live executor is spared, not killed.
     //
-    // classifyRunOutcome calls readTail → fs.readFileSync (up to 64 KB per job).
+    // classifyRunOutcome reads through readLastResultObject (64 KB normally, up to
+    // 4 MB when the result line is torn).
     // Pre-compute all outcomes BEFORE entering the mutate lock so the blocking I/O
     // does not stall the event loop or hold the mutateTail chain during startup.
     //

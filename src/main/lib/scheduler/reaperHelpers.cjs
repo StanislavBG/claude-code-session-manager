@@ -9,7 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { readTail } = require('../util/fileTail.cjs');
+const { readLastResultObject } = require('./launchFailure.cjs');
 const { detectRateLimitInLog } = require('../claude/rateLimitDetect.cjs');
 const { pidAlive } = require('../process/pidAlive.cjs');
 const { smArgv0 } = require('../process/procName.cjs');
@@ -208,8 +208,9 @@ function resolvePidlessGateOutcome(outcome, hasOutput) {
 }
 
 /**
- * Classify the terminal outcome of a completed run by reading the last 64 KB
- * of its log file and scanning for the LAST `{"type":"result"}` JSONL event.
+ * Classify the terminal outcome of a completed run from the LAST
+ * `{"type":"result"}` JSONL event of its log, read through
+ * launchFailure.readLastResultObject (grows past 64 KB on a torn line).
  *
  * Returns:
  *   'success'      — last result event has subtype=success and is_error !== true
@@ -225,16 +226,7 @@ function resolvePidlessGateOutcome(outcome, hasOutput) {
  */
 function classifyRunOutcome(logPath) {
   try {
-    const text = readTail(logPath, 65536);
-    let lastResult = null;
-    for (const line of text.split('\n')) {
-      const t = line.trim();
-      if (!t.startsWith('{')) continue;
-      try {
-        const obj = JSON.parse(t);
-        if (obj && obj.type === 'result') lastResult = obj;
-      } catch { /* partial line at tail boundary or non-JSON scheduler log line */ }
-    }
+    const lastResult = readLastResultObject(logPath);
     // ORDER IS LOAD-BEARING. The rate-limit check must come AFTER the success
     // determination, never before it. The CLI emits an informational
     // `rate_limit_event` with status:"allowed_warning" on essentially every

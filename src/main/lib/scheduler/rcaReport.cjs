@@ -34,6 +34,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
 const { readTail } = require('../util/fileTail.cjs');
+const { readLastResultObject } = require('./launchFailure.cjs');
 const {
   resolvePrdWriteDir,
   resolveEpicPrdWriteDir,
@@ -251,6 +252,25 @@ function stripHarnessInitEvents(logTail) {
  * Complexity: O(n) over log-tail lines (n bounded — callers pass a tail, not
  * a full log).
  */
+const RCA_TAIL_BYTES = 64 * 1024;
+
+/**
+ * Log tail for classifyFailure: 64 KB, or 64 KB plus the last result event's
+ * serialized length when that line does not fit the 64 KB tail, so a
+ * structured schedulerVerdict PASS on an oversized result line is seen whole.
+ */
+function readRcaLogTail(logPath) {
+  let tail = readTail(logPath, RCA_TAIL_BYTES);
+  try {
+    const obj = readLastResultObject(logPath);
+    if (obj) {
+      const len = Buffer.byteLength(JSON.stringify(obj));
+      if (len >= RCA_TAIL_BYTES) tail = readTail(logPath, RCA_TAIL_BYTES + len);
+    }
+  } catch { /* keep the 64 KB tail */ }
+  return tail;
+}
+
 function classifyFailure({ verdict, logTail: rawLogTail }) {
   const logTail = stripHarnessInitEvents(rawLogTail);
   const lines = logTail.split('\n');
@@ -475,7 +495,7 @@ async function writeRcaReport({ job, runDir, verdict, annotations, investigation
 
     const meta = readRunMeta(runDir, job.slug);
     const logPath = runDir ? path.join(runDir, `${job.slug}.log`) : null;
-    const logTail = logPath ? readTail(logPath, 64 * 1024) : '';
+    const logTail = logPath ? readRcaLogTail(logPath) : '';
     const acText = extractAcceptanceCriteria(readPrdBody(job));
     const failureClass = classifyFailure({ verdict, logTail });
 
@@ -506,6 +526,8 @@ module.exports = {
   // Pure helpers, exported for unit tests.
   humanVerdict,
   classifyFailure,
+  readRcaLogTail,
+  structuredPassLine,
   bashCommandsIn,
   stripHarnessInitEvents,
   extractAcceptanceCriteria,

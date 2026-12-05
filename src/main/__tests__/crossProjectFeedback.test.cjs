@@ -33,6 +33,7 @@ const {
   MAX_BODY_CHARS,
   MAX_TITLE_CHARS,
   MAX_REFERENCES,
+  MAX_LIST_ITEMS_BY_FIELD,
 } = require('../lib/feedback-remote/crossProjectFeedback.cjs');
 const { readActiveIndex, MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK, MINT_AUTHORITIES } = require('../lib/epic/epicMint.cjs');
 const { assertValidPromptSession } = require('../lib/promptSessionSchema.cjs');
@@ -165,7 +166,8 @@ test('refuses empty or missing acceptanceCriteria', async () => {
     expect(r.status).toBe(400);
     expect(r.error).toMatch(/acceptanceCriteria/);
     expect(r.error).toMatch(/done|verify|accept/i);
-    expect(r.error).toMatch(/acceptanceCriteria needs 1 to 5 items/);
+    expect(r.error).toContain(`1 to ${MAX_LIST_ITEMS_BY_FIELD.acceptanceCriteria} items`);
+    expect(r.error.match(/acceptanceCriteria/g)).toHaveLength(1);
   }
 });
 

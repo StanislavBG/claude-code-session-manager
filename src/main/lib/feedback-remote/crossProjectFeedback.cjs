@@ -479,7 +479,7 @@ function validateFeedbackInput(input = {}) {
     lists[field] = items;
   }
   if (lists.acceptanceCriteria.length === 0) {
-    return bad(400, `acceptanceCriteria is required: acceptanceCriteria needs 1 to 5 items — ${listPurpose.acceptanceCriteria}`);
+    return bad(400, `acceptanceCriteria is required: give 1 to ${MAX_LIST_ITEMS_BY_FIELD.acceptanceCriteria} items — ${listPurpose.acceptanceCriteria}`);
   }
   if (tag === 'feature' && lists.plan.length === 0) {
     return bad(400, `plan is required with at least one item when tag is 'feature' — ${listPurpose.plan}`);
@@ -1588,6 +1588,7 @@ function registerAdminRoute(adminHttp, { getServiceStore, warmTargetsAfterMs = n
 }
 
 module.exports = {
+  MAX_LIST_ITEMS_BY_FIELD,
   defaultReviewer,
   FEEDBACK_TAGS,
   DEFAULT_FEEDBACK_TAG,

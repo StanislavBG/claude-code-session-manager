@@ -212,14 +212,23 @@ function normalizeBoxes(list) {
   }));
 }
 
+/** Smallest step >= 0.5 s, rounded up to 0.1 s, that keeps the sample count within MAX_FRAMES. */
+function defaultStep(length) {
+  if (!(length > 0)) return 0.5;
+  const tenths = Math.ceil((length * 10) / (MAX_FRAMES - 1) - 1e-9);
+  return Math.max(5, tenths) / 10;
+}
+
 /**
  * Seek the video document every stepS seconds and report per-frame luma stats and text boxes.
- * Returns {frames:[{t, lumaMean, lumaStdDev, lumaStddev, textBoxes}], beats, cuts, viewport, contactSheet}
+ * With no stepS, defaultStep(lengthS) picks the spacing; the result's stepS is the spacing used.
+ * Returns {frames:[{t, lumaMean, lumaStdDev, lumaStddev, textBoxes}], stepS, beats, cuts, viewport, contactSheet}
  * | {skipped} | {error}. `lumaStddev` mirrors `lumaStdDev` because checkBlankFrames reads that spelling.
  * beats/cuts are window.smDemo.beats / window.smDemo.cuts (null when absent).
  */
-async function sampleFrames({ htmlPath, lengthS, stepS = 0.5, outDir, loadPlaywright } = {}) {
-  const length = Number(lengthS); const step = Number(stepS);
+async function sampleFrames({ htmlPath, lengthS, stepS, outDir, loadPlaywright } = {}) {
+  const length = Number(lengthS);
+  const step = stepS === undefined ? defaultStep(length) : Number(stepS);
   if (!htmlPath || !outDir || !(length > 0) || !(step > 0)) return { error: 'htmlPath, outDir, lengthS > 0 and stepS > 0 are required' };
   const count = Math.floor(length / step + 1e-9) + 1;
   if (count > MAX_FRAMES) return { error: `refused: ${count} frames exceeds the ${MAX_FRAMES} frame cap` };
@@ -264,7 +273,7 @@ async function sampleFrames({ htmlPath, lengthS, stepS = 0.5, outDir, loadPlaywr
   }
   const contactSheet = path.join(outDir, 'contact-sheet.png');
   fs.writeFileSync(contactSheet, buildContactSheet(images));
-  return { frames, beats, cuts, viewport, contactSheet };
+  return { frames, stepS: step, beats, cuts, viewport, contactSheet };
 }
 
 module.exports = { MAX_FRAMES, VIDEO_SETTLE_MS, awaitFrameSettled, settleFrame, VIEWPORT_9_16, sampleFrames, viewportForHtml, collectTextBoxes, decodePng, encodePng, lumaStats, buildContactSheet };

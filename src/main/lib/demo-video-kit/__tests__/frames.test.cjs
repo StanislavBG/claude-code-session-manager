@@ -126,6 +126,18 @@ describe('sampleFrames textBoxes + beats/cuts (injected playwright)', () => {
     expect(r.cuts).toBeNull();
     expect(r.frames[0].textBoxes).toEqual([]);
   });
+  it.each([[60, 0.6, 101], [300, 2.6, 116], [5, 0.5, 11]])('no stepS: lengthS %d samples at %d s within the cap', async (lengthS, stepS, n) => {
+    const dir = tmp();
+    const html = path.join(dir, 'v.html');
+    fs.writeFileSync(html, '<p>x</p>');
+    const { pw, calls } = fakePlaywright({ boxes: [], smDemo: {} });
+    const r = await sampleFrames({ htmlPath: html, lengthS, outDir: dir, loadPlaywright: () => pw });
+    expect(r.error).toBeUndefined();
+    expect(r.stepS).toBe(stepS);
+    expect(r.frames).toHaveLength(n);
+    expect(r.frames.length).toBeLessThanOrEqual(MAX_FRAMES);
+    expect(calls.seeks[1]).toBe(stepS);
+  });
   it('viewportForHtml reads either meta attribute order', () => {
     expect(viewportForHtml('<meta content="9:16" name="sm-demo-aspect">')).toEqual({ width: 1080, height: 1920 });
     expect(viewportForHtml('<p>none</p>')).toEqual({ width: 1280, height: 720 });

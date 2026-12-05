@@ -16,7 +16,7 @@
 /** @typedef {{ prd: string, decision: Decision, findings: PrdFinding[] }} PrdReview */
 /** @typedef {{ severity: Severity, check: string, text: string }} PlanFinding */
 /** @typedef {{ prds: PrdReview[], planFindings: PlanFinding[] }} PlanReview */
-/** @typedef {{ ok: true, value: PlanReview } | { ok: false, error: string }} ParseResult */
+/** @typedef {{ ok: true, value: PlanReview, dropped?: string[] } | { ok: false, error: string }} ParseResult */
 
 const PLAN_REVIEW_CHECKS = [
   'provable-criterion',
@@ -138,9 +138,11 @@ function checkFinding(f, where, prdLevel) {
 /**
  * parsePlanReview(value, { expected }) → { ok, value | error }.
  * `expected` is the list (array or Set) of PRD slugs the review must cover
- * exactly: none missing, none extra, none duplicated.
+ * exactly: none missing, none extra, none duplicated. With `dropExtra`, an
+ * extra slug is not an error: its entry is removed from the returned value and
+ * named in `dropped` (a PRD that left the plan after the reviewer was spawned).
  * @param {unknown} value
- * @param {{ expected?: Iterable<string>|null }} [opts]
+ * @param {{ expected?: Iterable<string>|null, dropExtra?: boolean }} [opts]
  * @returns {ParseResult}
  */
 function parsePlanReview(value, opts = {}) {
@@ -180,7 +182,14 @@ function parsePlanReview(value, opts = {}) {
     if (opts && opts.expected) {
       const exp = new Set(opts.expected);
       for (const slug of exp) if (!seen.has(slug)) return { ok: false, error: `prds: missing ${slug}` };
-      for (const slug of seen) if (!exp.has(slug)) return { ok: false, error: `prds: unexpected ${slug}` };
+      const extra = [...seen].filter((slug) => !exp.has(slug));
+      if (extra.length && !opts.dropExtra) return { ok: false, error: `prds: unexpected ${extra[0]}` };
+      if (extra.length) {
+        // A PRD archived or unlinked from the plan while the review ran: keep
+        // the findings for the PRDs that remain, drop the rest.
+        const kept = { ...value, prds: value.prds.filter((p) => exp.has(/** @type {any} */ (p).prd)) };
+        return { ok: true, value: /** @type {PlanReview} */ (/** @type {unknown} */ (kept)), dropped: extra };
+      }
     }
     return { ok: true, value: /** @type {PlanReview} */ (/** @type {unknown} */ (value)) };
   } catch (err) {

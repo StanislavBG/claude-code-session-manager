@@ -34,6 +34,19 @@ describe('planReviewSchema', () => {
     assert.match(r.error, /unexpected c/);
   });
 
+  it('dropExtra keeps the remaining PRDs and names the dropped slug', () => {
+    const r = parsePlanReview(review({ prds: [okPrd('a'), okPrd('b'), okPrd('c')] }), { expected, dropExtra: true });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value.prds.map((p) => p.prd), ['a', 'b']);
+    assert.deepEqual(r.dropped, ['c']);
+  });
+
+  it('dropExtra still refuses a missing slug', () => {
+    const r = parsePlanReview(review({ prds: [okPrd('a'), okPrd('c')] }), { expected, dropExtra: true });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /missing b/);
+  });
+
   it('refuses an unknown decision', () => {
     const r = parsePlanReview(review({ prds: [{ prd: 'a', decision: 'maybe', findings: [] }, okPrd('b')] }), { expected });
     assert.equal(r.ok, false);

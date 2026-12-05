@@ -5202,8 +5202,11 @@ async function notifyOriginatingTab(job, {
 }
 
 /** Digest text for one harvested plan review (pure). */
-function buildPlanReviewDigest({ validateSlug, round, outcome, review, error }) {
+function buildPlanReviewDigest({ validateSlug, round, outcome, review, error, dropped, raw, logPath }) {
   const head = `PLAN REVIEWED${outcome === 'late' ? ' (late)' : ''}: ${validateSlug} (round ${round})`;
+  const droppedLine = Array.isArray(dropped) && dropped.length
+    ? `\nFindings for ${dropped.join(', ')} were dropped: no longer in the plan (archived or unlinked while the review ran).`
+    : '';
   if (outcome === 'late') {
     const lines = [head, 'The reviewer was healed after this round was released as review-failed. The plan stays released; apply what still matters with scheduler_update_prd.'];
     for (const p of review.prds) {
@@ -5217,15 +5220,22 @@ function buildPlanReviewDigest({ validateSlug, round, outcome, review, error }) 
       lines.push('', 'Plan findings:');
       for (const f of review.planFindings) lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
     }
-    return lines.join('\n');
+    return lines.join('\n') + droppedLine;
   }
   if (outcome === 'failed') {
-    return `${head}\nThe independent review failed (${error || 'no structured output'}) — the plan was released without review (review-failed). Its PRDs are free to dispatch.`;
+    const text = `${head}\nThe independent review failed (${error || 'no structured output'}) — the plan was released without review (review-failed). Its PRDs are free to dispatch.`;
+    if (raw == null) return text;
+    // The reviewer DID produce output: hand it over so its findings still reach the architect.
+    let body;
+    try { body = JSON.stringify(raw, null, 1); } catch { body = String(raw); }
+    const cap = 6000;
+    if (body.length > cap) body = `${body.slice(0, cap)}\n… (truncated)`;
+    return `${text}\nThe reviewer's raw output (unchecked — apply what still matters with scheduler_update_prd)${logPath ? `, full run log: ${logPath}` : ''}:\n${body}`;
   }
   if (outcome === 'ok') {
-    return `${head}\nEvery PRD is ok and there are no plan findings — the plan was released automatically. Its PRDs are free to dispatch.`;
+    return `${head}\nEvery PRD is ok and there are no plan findings — the plan was released automatically. Its PRDs are free to dispatch.${droppedLine}`;
   }
-  const lines = [head, 'The reviewer asks for changes before the PRDs dispatch.'];
+  const lines = [head, `The reviewer asks for changes before the PRDs dispatch.${droppedLine}`];
   for (const p of review.prds) {
     lines.push('', `${p.prd}: ${p.decision}`);
     for (const f of p.findings) {
@@ -5329,7 +5339,7 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     // reviewer takes the review-failed branch below, which releases the plan
     // and sends the digest now instead of waiting for the hold timeout.
     const checked = job.status === 'completed' && structured
-      ? parsePlanReview(structured, { expected: members })
+      ? parsePlanReview(structured, { expected: members, dropExtra: true })
       : { ok: false, error: job.status === 'completed' ? 'no structured output' : `reviewer ${job.status}` };
 
     // A review-failed round accepts only a later completed run with valid output.
@@ -5372,6 +5382,8 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     const text = buildPlanReviewDigest({
       validateSlug, round, outcome,
       review: checked.ok ? checked.value : null, error: checked.ok ? null : checked.error,
+      dropped: checked.ok ? checked.dropped : null,
+      raw: checked.ok ? null : structured, logPath: checked.ok ? null : logPath,
     });
     (deps.sendPrompt || enqueueExternalPrompt)(epicId, text, { origin: 'scheduler', heldKind: 'scheduler-notice' });
   } catch (e) {

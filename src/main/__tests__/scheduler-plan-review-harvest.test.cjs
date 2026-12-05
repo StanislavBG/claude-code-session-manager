@@ -32,7 +32,7 @@ const amendReview = {
   planFindings: [],
 };
 
-async function run(job, structured, sendPrompt, readModelFromLog = () => null) {
+async function run(job, structured, sendPrompt, readModelFromLog = () => null, planRows = rows()) {
   await notifyOriginatingTab(job, {
     parsePrdRaw: async () => ({ sourcePromptId: EPIC }),
     loadSessions: async () => ({ tabs: [] }),
@@ -43,7 +43,7 @@ async function run(job, structured, sendPrompt, readModelFromLog = () => null) {
     readStructuredFromLog: () => structured,
     readModelFromLog,
     scheduleSettle: () => {},
-    planReviewRows: rows(),
+    planReviewRows: planRows,
   });
 }
 const digests = (send) => send.mock.calls.filter((c) => c[2] && c[2].heldKind === 'scheduler-notice');
@@ -193,5 +193,57 @@ describe('plan review harvest', () => {
     } finally {
       fs.rmSync(runDir, { recursive: true, force: true });
     }
+  });
+
+  // Self 1774/1775: the architect archived a PRD and dropped it from the plan's
+  // dependsOn while the review ran; the reviewer (pinned to the spawn-time
+  // members by its --json-schema) still listed it, and the whole review was
+  // thrown away as review-failed.
+  test('a PRD archived during the review: remaining findings are kept and gate dispatch', async () => {
+    const send = vi.fn();
+    const shrunk = [
+      { slug: '10-a', cwd, status: 'completed' },
+      { slug: '11-b', cwd, status: 'cancelled', archived: true },
+      { slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a'] },
+    ];
+    const review = {
+      prds: [
+        { prd: '10-a', decision: 'amend', findings: [{ severity: 'Critical', check: 'edge-case', text: 'kept finding', suggestedEdit: 'fix it' }] },
+        { prd: '11-b', decision: 'block', findings: [{ severity: 'Critical', check: 'edge-case', text: 'stale finding' }] },
+      ],
+      planFindings: [],
+    };
+    await run(reviewJob(), review, send, () => null, shrunk);
+    const rec = readPlanReview(cwd, EPIC, '12-validate');
+    expect(rec.release).toBeNull();
+    expect(rec.reviews).toHaveLength(1);
+    expect(rec.reviews[0].review.prds.map((p) => p.prd)).toEqual(['10-a']);
+    const text = digests(send)[0][1];
+    expect(text).not.toContain('review-failed');
+    expect(text).toContain('kept finding');
+    expect(text).not.toContain('stale finding');
+    expect(text).toContain('Findings for 11-b were dropped');
+  });
+
+  test('a PRD archived during an all-ok review still auto-releases', async () => {
+    const send = vi.fn();
+    const shrunk = [
+      { slug: '10-a', cwd, status: 'completed' },
+      { slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a'] },
+    ];
+    await run(reviewJob(), okReview, send, () => null, shrunk);
+    expect(readPlanReview(cwd, EPIC, '12-validate').release.by).toBe('auto');
+  });
+
+  test('a review-failed digest carries the reviewer raw findings and the log path', async () => {
+    const send = vi.fn();
+    // Missing a current member -> still rejected, but the output is handed over.
+    const partial = { prds: [{ prd: '10-a', decision: 'block', findings: [{ severity: 'Critical', check: 'edge-case', text: 'raw finding text' }] }], planFindings: [] };
+    await run(reviewJob(), partial, send);
+    expect(readPlanReview(cwd, EPIC, '12-validate').release.rejected[0].reason).toBe('review-failed');
+    const text = digests(send)[0][1];
+    expect(text).toContain('prds: missing 11-b');
+    expect(text).toContain('raw finding text');
+    expect(text).toContain("reviewer's raw output");
   });
 });

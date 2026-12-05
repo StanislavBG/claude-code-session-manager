@@ -88,8 +88,24 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 47 (resumableRun.cjs exposes supervisorExited so callers await a reaped supervisor)', () => {
-  expect(KIT_VERSION).toBe('47');
+test('KIT_VERSION is bumped to 48 (frames.cjs defaultStep scales the frame step for 2-5 minute videos)', () => {
+  expect(KIT_VERSION).toBe('48');
+});
+
+test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-seedkit-stale-'));
+  tmp.push(root);
+  const srcDir = path.join(__dirname, '..');
+  const destDir = path.join(root, 'kit');
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const f of KIT_FILES) fs.copyFileSync(path.join(srcDir, f), path.join(destDir, f));
+  fs.writeFileSync(path.join(destDir, 'frames.cjs'), '// stale frames.cjs (stepS 0.5)\n');
+  fs.writeFileSync(path.join(destDir, 'KIT_VERSION'), '47\n');
+  const r = await seedDemoVideoKit({ logger: quiet, destDir });
+  expect(r).toEqual({ seeded: true, reason: 'updated' });
+  const copied = fs.readFileSync(path.join(destDir, 'frames.cjs'));
+  expect(copied.equals(fs.readFileSync(path.join(srcDir, 'frames.cjs')))).toBe(true);
+  expect(copied.toString('utf8')).toContain('function defaultStep');
 });
 
 test('the playbook path both personas name is where the kit installs it by default', () => {

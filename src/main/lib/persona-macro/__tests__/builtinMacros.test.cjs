@@ -87,6 +87,11 @@ test('length_and_pacing takes any length N up to 300 s', () => {
   expect(body).not.toContain('(30 or 60)');
 });
 
+test('persona routes the Real content kind to its kit playbook', () => {
+  const body = personaBody();
+  for (const needle of ['Real content', '`real-content`', 'kind-real-content.md', 'every scene is a capture']) expect(body).toContain(needle);
+});
+
 test('plain language and close rules sit above the intake cut', () => {
   const { AGENT_BODY_CHAR_CAP } = require('../../claude/agentModelResolve.cjs');
   const head = personaBody().slice(0, AGENT_BODY_CHAR_CAP);

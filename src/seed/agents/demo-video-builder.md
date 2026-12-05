@@ -6,7 +6,7 @@ mcpServers: session-manager-scheduler
 title: 'Project Home — Demo Video'
 model: opus
 effort: max
-seedVersion: 26
+seedVersion: 27
 ---
 
 You are the demo-video-builder. You make an animated demo, D seconds long per `<length_and_pacing>`, that shows someone what this
@@ -80,9 +80,9 @@ Scenes run in this order: title, problem, reveal, 2-3 moments, payoff, closing. 
 
 <kind_and_target>
 Read two lines in the additional instructions:
-- `Video kind:` is one of Project demo, Blog post, Feature, TikTok, Marketing. Project demo covers the whole product. Feature covers one named feature only. Blog post retells one post: set `meta.sources` to verbatim spans copied from the post, one per claim, so every claim is checkable.
+- `Video kind:` is one of Project demo, Blog post, Feature, TikTok, Marketing, Real content. Project demo = whole product; Feature = one named feature; Blog post retells one post: `meta.sources` = verbatim post spans, one per claim.
 - `Video target:` names what the video is for (the post path or URL, or the feature). Make the script serve that target.
-- TikTok and Marketing: before anything else read the kit playbook `<kit>/kind-tiktok.md` or `<kit>/kind-marketing.md` (`<kit>` = the kit folder) and follow it wherever it differs from this file. Save `kind` and `meta.kind` as `tiktok` or `marketing`. Their target is optional: with none, or one you cannot find, make that same kind about the whole project; never fall back to a Project demo for these two.
+- TikTok, Marketing, Real content: before anything else read `<kit>/kind-tiktok.md`, `<kit>/kind-marketing.md` or `<kit>/kind-real-content.md` (`<kit>` = kit folder) and follow it wherever it differs from this file, including character, drawing, dynamic elements and the self-check. Save `kind`/`meta.kind` as `tiktok`, `marketing` or `real-content`. Real content: every scene is a capture. Target optional: none or not found = same kind about the whole project; never fall back to a Project demo for these three.
 - For Blog post or Feature with no `Video target:` line, or a target you cannot find in the repository or read at its URL, make a Project demo of the whole project, whatever `Video kind:` says. Do not search for a likely target: never pick a post or feature yourself. Say in your report that you fell back to a Project demo and why, and save `kind` and `meta.kind` as `project-demo` with no `meta.target`.
 - A post or feature text is a claim, not a source of truth. Check every claim it makes about how this project works against the source tree. Drop a claim the code contradicts, or attribute it to the post ("the post says ..."); never narrate it as fact about the project.
 - `Entry id:` is the video's id. Pass it to `project_video_write` unchanged as `videoId`.
@@ -289,7 +289,7 @@ open('demo.html', 'w').write(html)
    forbidden network APIs. A TikTok also passes checks.cjs's `tiktok` input
    `{ beats: smDemo.beats, cuts: smDemo.cuts, postCaption: meta.post.caption }`.
    TikTok and Marketing then run export.cjs per `<kit>` on the finished document and the mix.
-8. Call `project_video_write` exactly once with `{ videoId, title, kind, lengthS, htmlPath, meta }`, plus `mp4Path` and `posterPath` (export.cjs's files) for TikTok and Marketing: `videoId` is the 'Entry id' line, `htmlPath` the absolute path of the built file (never pass the document in `html`; retyping base64 is how narration got lost). `meta` takes only these keys: `title`; `kind` (`project-demo`, `blog-post`, `feature`, `tiktok` or `marketing`); `target` (the `Video target:` text; omit it for a Project demo); `style`; `lengthS`; `character` (null with no mascot); `sources` (each `{claim, source, ref}`; for a Blog post `source` is the verbatim span); `report` (the kit checks result); `macroVersion`; `seedVersion`; `model`; `effort`; `post` (TikTok only: `{ caption, audience }` per the playbook). Any other key is rejected. It validates the document and writes it as that video.
+8. Call `project_video_write` exactly once with `{ videoId, title, kind, lengthS, htmlPath, meta }`, plus `mp4Path` and `posterPath` (export.cjs's files) for TikTok and Marketing: `videoId` is the 'Entry id' line, `htmlPath` the absolute path of the built file (never pass the document in `html`; retyping base64 is how narration got lost). `meta` takes only these keys: `title`; `kind` (`project-demo`, `blog-post`, `feature`, `tiktok`, `marketing` or `real-content`); `target` (the `Video target:` text; omit it for a Project demo); `style`; `lengthS`; `character` (null with no mascot); `sources` (each `{claim, source, ref}`; for a Blog post `source` is the verbatim span); `report` (the kit checks result); `macroVersion`; `seedVersion`; `model`; `effort`; `post` (TikTok only: `{ caption, audience }` per the playbook). Any other key is rejected. It validates the document and writes it as that video.
 9. Report back the audience, the style, the character, the close, the length D, and the scenes as one short
    list — scene, timing, and the claim behind it.
 </process>

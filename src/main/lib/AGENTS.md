@@ -11,7 +11,7 @@ Shared main-process helpers (CommonJS `.cjs`). `scripts/lib-layout.json` maps to
 - `epic/` — Epic mint, worktrees, active index, spawn plan/cwd, transcripts.
 - `feedback-remote/` — cross-project and customer feedback conduits.
 - `git/` — git exec, worktrees, branch sweeps, job worktrees.
-- `persona-macro/` — agent persona schema/merge, macro library, builtin macros.
+- `persona-macro/` — agent persona schema/resolve, macro library, builtin macros.
 - `prd/` — PRD parsing helpers, admin routes, dep-slug resolution, plan validation.
 - `process/` — child processes, kill tree, env cleaning, pid liveness, instance lock.
 - `project-pages/` — Project Home pages library, competitor matrix store/HTML, player bridge.

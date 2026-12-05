@@ -27,8 +27,8 @@ every run pins the exact agent definition it used as an immutable AgentSnapshot.
 
 ## Capabilities
 
-**Law:** a persona declares its `mcpServers` and `packs`; jobs and Tasks run strict MCP with exactly those, and
-an unknown declared capability parks the job (`capability_unknown`) instead of spawning it.
+**Law:** a persona declares its `mcpServers` and `packs`; jobs, Tasks and chat run strict MCP with those plus the
+project's approved pool, and only an unknown persona declaration parks the job (`capability_unknown`).
 
 - Code: `agentLibrary.cjs` (declaration), `src/main/lib/claude/personaToolScope.cjs` (enforced args), the
   scheduler's dispatch check, `src/main/lib/tasks/` Task spawn.
@@ -38,6 +38,9 @@ an unknown declared capability parks the job (`capability_unknown`) instead of s
   `headers` carry a credential key is refused: the job parks `capability_credentialed`, an undefined one parks
   `capability_unknown`. At queue time `src/main/lib/prd/prdMcpReachWarnings.cjs` adds an advisory authoring
   warning (never blocks the write) for a PRD whose persona names a server the job could not load.
+- Project pool: `resolveProjectMcpPool` (same file) adds the project's `.mcp.json` servers the human approved
+  (`enabledMcpjsonServers` or `enableAllProjectMcpServers`, not in `disabledMcpjsonServers`) plus local-scope
+  servers, never user-scope; a skipped or credentialed pool server is dropped, never parks a job.
 - Why: inherited user-scope MCP servers made every job's tool surface (and memory cost) depend on the
   machine, not on the persona. Declared = reviewable; undeclared = absent.
 - Scope (decided 2026-11-26, reversing 2026-11-23): gear binds Epic chat turns too, for Epics minted after the
@@ -54,9 +57,10 @@ an unknown declared capability parks the job (`capability_unknown`) instead of s
   `session-manager-scheduler`, plus `bilko-host` when registered) with no persona `mcpServers:` entry. A declared
   server is granted whole (`mcp__<server>`). A server loaded but not granted (`ungrantedMcpServers`), or unavailable,
   surfaces as a `Gear:` notice in the chat, never a silently missing tool.
-- Skills: carried only inside packs. `skillDenyArgs` / `resolveSkillDeny` in `personaToolScope.cjs` add
+- Skills: carried inside packs, plus the project's own. `skillDenyArgs` / `resolveSkillDeny` in `personaToolScope.cjs` add
   `--disallowedTools=Skill(<name>)` for every installed skill not in an equipped pack, at job, Task and chat
-  spawns. CLI-bundled skills and `code-review` / `security-review` are never denied.
+  spawns. CLI-bundled skills, `code-review` / `security-review` and project skills (`<cwd>/.claude/skills/*`,
+  even when a user or pack skill shares the name) are never denied.
 - Loadout states (`src/main/lib/persona-macro/personaLoadout.cjs`, from the `tools:` key): `undecided` (key
   absent: runs unscoped, reported Undecided), `bare` (`tools: []`: floor only, no pack skills), `equipped`
   (`tools: A, B`: exactly those), `unbound` (`tools: *`: everything, an explicit decision). Unbound and

@@ -540,8 +540,8 @@ writes no file and no audit row.
 - No argument is required. Without `cwd`, no agent has a `resolved` key.
 - A bad query is `400 { ok: false, error: "invalid query", details }`. A `cwd` that is not absolute or has
   no `session-manager-operations/` folder is `400` with the reason.
-- The list is the global persona folder (`~/.claude/agents/`). A project's own override of a persona is
-  not shown in the fields below; it shows only in `resolved`.
+- The list is the global persona folder (`~/.claude/agents/`). A project never changes an agent; a
+  same-name project file is ignored.
 
 ### The agent
 
@@ -566,16 +566,16 @@ text) is never in the answer.
 
 ### `resolved`
 
-What the persona resolves to when it runs in the project `cwd`. That takes in the project's own override
-of the persona and the project's Claude settings.
+What the persona resolves to when it runs in the project `cwd`. That takes in the project's Claude settings;
+a project file never changes the persona.
 
 | Field | Meaning |
 | --- | --- |
 | `modelId` | A real model id, never an alias: the pinned id when the model is already a full id, otherwise the id a recent run of this persona in this project used when it ran on the persona's own model. `null` when that is unknown. |
-| `modelAlias` | The effective model alias (or full id) the launch uses: the persona's own model, the project override's, or the Claude settings default when the persona inherits. `null` when none is set anywhere. |
-| `modelSource` | Where the model came from: `persona`, `persona-overlay` (the project's override), `settings` (the persona sets none; the Claude settings model is used), `inherit` (no model anywhere) or `fallback` (the persona could not be read). |
+| `modelAlias` | The effective model alias (or full id) the launch uses: the persona's own model or the Claude settings default when the persona inherits. `null` when none is set anywhere. |
+| `modelSource` | Where the model came from: `persona`, `settings` (the persona sets none; the Claude settings model is used), `inherit` (no model anywhere) or `fallback` (the persona could not be read). |
 | `effort` | The effort level, or `null` when the persona sets none. |
-| `effortSource` | `persona`, `persona-overlay`, `inherit` (the persona sets no level) or `null` (the persona could not be read). |
+| `effortSource` | `persona`, `inherit` (the persona sets no level) or `null` (the persona could not be read). |
 
 `resolved` is absent when you did not pass `cwd`. It is `null` when resolving that persona threw. Today
 the resolver never throws, so expect an object; still handle `null`.
@@ -592,9 +592,8 @@ the resolver never throws, so expect an object; still handle `null`.
       agent has no model to pin.
 4. Pass `resolved.effort` as the effort when it is not `null`.
 
-`path` is the global file. A project override of the body is not in it. When `resolved.modelSource` is
-`persona-overlay`, the project changed this persona; read `<cwd>/.claude/agents/<name>.md` as well if
-you need the project's own text.
+`path` is the agent's file: the global one, or the project's for a project-only agent. A project never
+changes an agent; a same-name project file is ignored.
 
 ## 6. Needs you
 

@@ -92,8 +92,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
     `src/renderer/lib/epicIntake.ts`). Epics stored with the 7 pre-AIM kinds stay valid and render through
     `toAimSections`. **Never narrow the stored kind enum** — `dropInvalidSessions` drops a whole Epic that fails
     the schema.
-  - **Where the Actor comes from:** `~/.claude/agents/<name>.md` merged with the project overlay by
-    `personaMerge.cjs`'s `resolveMergedPersona` — the frontmatter description and the markdown body. The body is
+  - **Where the Actor comes from:** `~/.claude/agents/<name>.md` as resolved by `personaResolve.cjs`'s
+    `resolvePersona` — the frontmatter description and the markdown body. The body is
     pasted into the opening prompt because Claude Code loads an agent file's body only when it runs as a
     subagent.
 - **The grounding board is an inspector, not a control.** `NewEpicCard.tsx`'s "advanced" flip shows what the
@@ -103,13 +103,11 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   `model`/`effort` frontmatter wins when set and isn't `inherit`, else the Settings default applies
   (`agentModelResolve.cjs`'s `resolveEpicModel` for Chat; `EpicTerminalPane.tsx` mirrors it renderer-side
   because it can't import a `.cjs` module). Otherwise it never changes which CLI process spawns.
-- **A project-local persona overlay MERGES over the global persona.** `<cwd>/.claude/agents/<name>.md` is
-  field-merged over `~/.claude/agents/<name>.md` in exactly one place, `personaMerge.cjs`'s
-  `resolveMergedPersona`, and every reader goes through it. Overlay keys win, absent keys fall back to the
-  global, and an empty-body overlay inherits the global body. Overlay `model: inherit` defers to the Settings
-  default (omit the key to keep the global's). A malformed overlay is ignored and reported; provenance is
-  per field. Use case: a frontmatter-only `<cwd>/.claude/agents/dev-lead.md` changes one project's executor
-  without forking the persona body.
+- **Agent ∪ Project: a project never changes an agent.** Session Manager resolves an agent from its global
+  file `~/.claude/agents/<name>.md` in one place, `personaResolve.cjs`'s `resolvePersona` (a project-only agent
+  falls back to `<cwd>/.claude/agents/<name>.md`). A same-name project file is ignored and flagged on the agent
+  sheet (`shadowedProjectPath`). The project adds its own MCP pool and skills to a session, never edits the
+  agent. Caveat: the Claude Code CLI's own in-session subagent delegation may still read that project file.
 - **A MACRO is a stored hot key bundling agent, tag and prompt — not a fourth concept.** Stored machine-locally by
   `macroLibrary.cjs` (`~/.claude/session-manager/macros.json`; `Macro.projects` = absolute cwds or `'*'`) and
   rendered by `SessionActionsBar.tsx`. Pressing one is the same act as New Session — the one IPC handler

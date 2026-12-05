@@ -838,3 +838,11 @@ test('session_manager_help notes name six Demo Video kinds, including Real conte
   expect(entry.notes).toMatch(/Real content[^.]*http or https product URL, is required/);
   expect(entry.notes).not.toMatch(/five kinds/);
 });
+
+test('project_video_write catalog + live schema say real-content is recorded from the live site, not only the public one', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'project_video_write');
+  const text = JSON.stringify(entry);
+  expect(text).toContain('recorded from the live site');
+  expect(text).not.toContain('live public site');
+  expect(JSON.stringify(TOOLS.find((t) => t.name === 'project_video_write'))).not.toContain('live public site');
+});

@@ -63,4 +63,20 @@ describe('CollapsibleColumn', () => {
     expect(q('cb-expand')).toBeNull()
     expect(q('cb-collapse')).not.toBeNull()
   })
+
+  it('surfaceClass rides the expanded wrapper only; gutter button uses text-current', () => {
+    act(() =>
+      root.render(
+        <CollapsibleColumn id="s" label="S" widthClass="w-72" testId="cs" surfaceClass="bg-bg-elev border-r border-line">
+          <div />
+        </CollapsibleColumn>,
+      ),
+    )
+    expect(q('cs')!.className).toContain('bg-bg-elev border-r border-line')
+    const btn = q('cs-collapse')!
+    expect(btn.className).toContain('text-current')
+    expect(btn.className).not.toMatch(/hover:bg-|text-fg/)
+    act(() => btn.click())
+    expect(q('cs')!.className).not.toContain('bg-bg-elev')
+  })
 })

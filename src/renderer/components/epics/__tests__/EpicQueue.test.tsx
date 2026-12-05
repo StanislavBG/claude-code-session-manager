@@ -241,6 +241,9 @@ describe('EpicQueue — Sessions rail collapse', () => {
     act(() => completedHeader.click())
     expect(el.querySelector('[data-epic-id="c"]')).not.toBeNull()
 
+    const railWrap = el.querySelector('[data-testid="sessions-rail"]') as HTMLElement
+    expect(railWrap.className).toContain('border-r')
+    expect((el.querySelector('[data-testid="sessions-rail-body"] > aside') as HTMLElement).className).not.toContain('border-r')
     act(() => (el.querySelector('[data-testid="sessions-rail-collapse"]') as HTMLButtonElement).click())
     expect(el.querySelector('[data-testid="sessions-rail-expand"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).not.toBeNull()

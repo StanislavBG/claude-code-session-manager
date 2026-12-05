@@ -10,6 +10,8 @@ export interface CollapsibleColumnProps {
   /** Whole Tailwind width class literal for the expanded state, e.g. "w-72". */
   widthClass: string
   testId: string
+  /** Whole Tailwind literal applied to the expanded wrapper only (surface + border). */
+  surfaceClass?: string
   className?: string
   children: ReactNode
 }
@@ -19,7 +21,7 @@ export interface CollapsibleColumnProps {
  * mounted while collapsed (their container becomes `hidden`) so scroll
  * position and local state survive a toggle.
  */
-export function CollapsibleColumn({ id, label, widthClass, testId, className, children }: CollapsibleColumnProps) {
+export function CollapsibleColumn({ id, label, widthClass, testId, surfaceClass, className, children }: CollapsibleColumnProps) {
   const collapsed = useUiChromePrefs((s) => s.collapsedColumns.includes(id))
   const setColumnCollapsed = useUiChromePrefs((s) => s.setColumnCollapsed)
   const hydrate = useUiChromePrefs((s) => s.hydrate)
@@ -33,7 +35,7 @@ export function CollapsibleColumn({ id, label, widthClass, testId, className, ch
   return (
     <div
       data-testid={testId}
-      className={(collapsed ? 'relative flex h-full shrink-0 w-8' : `relative flex h-full shrink-0 ${widthClass}`) + extra}
+      className={(collapsed ? 'relative flex h-full shrink-0 w-8' : `relative flex h-full shrink-0 ${widthClass}` + (surfaceClass ? ' ' + surfaceClass : '')) + extra}
     >
       {collapsed && (
         <button
@@ -63,7 +65,7 @@ export function CollapsibleColumn({ id, label, widthClass, testId, className, ch
             title={`Collapse ${label}`}
             aria-label={`Collapse ${label}`}
             aria-expanded={true}
-            className="w-3 h-8 flex items-center justify-center rounded-sm text-fg-faint hover:text-fg hover:bg-bg-hi transition-colors"
+            className="w-3 h-8 flex items-center justify-center rounded-sm text-current opacity-60 hover:opacity-100 transition-opacity"
           >
             <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }}>
               <AlmanacIcon name="chevron" size={11} stroke={1.8} />

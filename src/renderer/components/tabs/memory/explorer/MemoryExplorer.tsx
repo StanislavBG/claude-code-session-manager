@@ -533,7 +533,7 @@ function ExplorerBody({ scope, cwd, onScope, onAgents }: BodyProps) {
       <div
         className={`flex-1 min-h-0 grid ${isBrowse ? 'grid-cols-[auto_minmax(0,1fr)_268px]' : 'grid-cols-[auto_minmax(0,1fr)]'}`}
       >
-        <CollapsibleColumn id="memory-list" label="Memory" widthClass="w-[316px]" testId="memory-list-column">
+        <CollapsibleColumn id="memory-list" label="Memory" widthClass="w-[316px]" testId="memory-list-column" surfaceClass="bg-bg-elev border-r border-rule-structural">
         <MemoryListPane
           title={listTitle}
           rows={isBrowse ? listRows : []}

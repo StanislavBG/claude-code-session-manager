@@ -122,6 +122,10 @@ describe('MemoryExplorer shell', () => {
     expect(container!.querySelector('[data-testid^="mx-nav-"]')).toBeNull()
     expect(q('mx-list')).not.toBeNull()
     expect(q('mx-reader')).not.toBeNull()
+    expect(q('memory-list-column')!.className).toContain('bg-bg-elev')
+    expect(q('memory-list-column')!.className).toContain('border-rule-structural')
+    expect(q('mx-list')!.className).not.toContain('bg-bg-elev')
+    expect(q('mx-list')!.className).not.toContain('border-rule-structural')
   })
 
   it('/ no longer opens a Memory-only palette (the band owns search)', async () => {

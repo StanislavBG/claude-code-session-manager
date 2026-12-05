@@ -481,3 +481,14 @@ describe('GenerateComposer — closing', () => {
     expect(document.querySelector(COMPOSER)).toBeNull()
   })
 })
+
+describe('GenerateComposer — Real content sign-in hint', () => {
+  it('says pages behind a login are recorded from Session Manager\'s own browser profile', () => {
+    mount(<GenerateComposer kind="video" initialTplId="real-content" onClose={vi.fn()} onGenerate={vi.fn<OnGenerate>()} />)
+    type(target(), 'https://example.com')
+    const hint = $('[data-testid="composer-target-hint"]').textContent ?? ''
+    expect(hint).toMatch(/Session Manager.s own browser profile/)
+    expect(hint).toMatch(/sign in once/)
+    expect(hint).not.toMatch(/Public pages only/)
+  })
+})

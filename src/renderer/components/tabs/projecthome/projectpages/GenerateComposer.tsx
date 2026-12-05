@@ -399,7 +399,7 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
                       {form.cfg.kind === 'Real content' && (
                         <span data-testid="composer-target-hint" className="text-[11.5px] text-fg-faint">
                           {isRealContentUrl(form.cfg.target)
-                            ? 'Public pages only: the builder films what anyone can open without signing in.'
+                            ? 'Pages behind a login are recorded from Session Manager’s own browser profile, where you sign in once.'
                             : 'Enter an http or https URL (no username or password, at most 300 characters).'}
                         </span>
                       )}

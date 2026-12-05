@@ -84,3 +84,15 @@ test('kind-real-content.md is seeded, short, and states capture, target, report 
 test('kind-real-content.md holds no other project\'s own content', () => {
   expect(readReal()).not.toMatch(/burrow|bilko|zora|pesho|veggie|garden/i);
 });
+
+test('kind-real-content.md records with signIn: true, falls back to signIn: false, keeps privacy and click rules', () => {
+  const md = readReal();
+  expect(md.length).toBeLessThan(6000);
+  expect(md).toContain('signIn: true');
+  expect(md).toContain('signIn: false');
+  expect(md).toContain('900000');
+  expect(md).toMatch(/Never submit,\s+buy, delete,? sign out/);
+  expect(md).toMatch(/never read names, emails or other personal data/i);
+  expect(md).toMatch(/account, billing, security or admin/);
+  expect(md).not.toMatch(/Record only public pages/);
+});

@@ -271,6 +271,9 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   `feedback_list_projects` MCP tools (`scripts/scheduler-mcp-server.cjs` → `POST /admin/feedback/open-session`,
   `GET /admin/feedback/targets`) and the `session-manager-dev:send-feedback` skill. Only a `proposed` Epic
   lands, so a human in the receiving project still spends anything by pressing Approve & start.
+  Every send first passes a pre-send owner check, before any human approves: fixed rules (`ownerCheck.cjs`:
+  fix-at-home, reroute, duplicate), then a pinned Sonnet reviewer (`ownerReview.cjs`) that is read-only, runs
+  without tools and fails open. A refusal answers `409 Owner check: …` with a next step and mints nothing.
   `toCwd === fromCwd` is rejected (the error names `/develop`); both cwds go through `validatePath`, both must
   be real directories, and the target must already have a `session-manager-operations/` dir. Provenance rides
   on the Epic (`EpicSource.producer: 'cross-project-feedback'` + `fromCwd`/`fromEpicId`), which

@@ -20,7 +20,7 @@ production consumer reads `admin-api.json` only. Written by `src/main/lib/feedba
 | `port` | number | The port to call. It is `null` for a moment at boot, before the server listens. |
 | `token` | string | The bearer token. A new one is made at **every** app boot. |
 | `appVersion` | string or null | The app's `package.json` version. |
-| `contractVersion` | number | The version of this contract. Today it is `1`. |
+| `contractVersion` | number | The version of this contract. Today it is `2`. |
 
 Read the file again whenever a call fails with a connection error or `401`. The app may have restarted.
 
@@ -41,7 +41,7 @@ A missing or wrong token answers `401 { "ok": false, "error": "unauthorized" }`.
 ```json
 {
   "ok": true,
-  "contractVersion": 1,
+  "contractVersion": 2,
   "appVersion": "0.141.0",
   "taskBodyKeys": ["cwd", "agent", "missionId", "prompt", "timeoutSec", "slotWaitSec", "priority", "caller", "runtime", "stream"],
   "taskRuntimeKeys": ["outputFormat", "settingSources", "mcpConfig", "strictMcpConfig", "allowedTools", "tools", "maxTurns", "systemPrompt", "appendSystemPrompt", "disallowedTools", "skipPermissions", "disableAutoMemory", "sessionId", "resume", "persistSession", "cwd"],
@@ -52,7 +52,7 @@ A missing or wrong token answers `401 { "ok": false, "error": "unauthorized" }`.
 The three lists are the keys `POST /admin/tasks` accepts at the top level (`taskBodyKeys`) and under
 `runtime` (`taskRuntimeKeys`), and the query keys of `GET /admin/task` (`taskGetKeys`). The Task schemas are
 strict, so an older app answers `400 invalid_request` to a key it does not know. **Before you rely on an
-additive Task key, check it is in the matching list.** New keys are additive: `contractVersion` stays `1`.
+additive Task key, check it is in the matching list.** New keys are additive: `contractVersion` stays `2`.
 
 An unknown route answers `404` with `error: "not found"`, `unknownRoute` (for example `"GET /admin/nope"`),
 `contractVersion` and `appVersion`. A route's own "not found" (for example an unknown Epic) has no
@@ -130,8 +130,15 @@ lookup never scans.
 Opens a `proposed` Epic in **another** project (`toCwd`). A human there must approve it before it runs.
 Code: `src/main/lib/feedback-remote/crossProjectFeedback.cjs` (`openFeedbackSession`).
 
-Required fields: `toCwd`, `fromCwd` (must differ), `title`, `body`, `motivation`, `acceptanceCriteria`
-(at least one item), and `plan` when `tag` is `feature`. `tag` is `bug`, `feature` or `discussion`.
+Contract version: `2` (`CONTRACT_VERSION`).
+
+Required fields (`FEEDBACK_OPEN_SESSION_INPUT_SCHEMA.required`): `toCwd`, `fromCwd` (must differ), `title`,
+`ask`, `where`, `motivation`, `acceptanceCriteria` and `body`, plus `plan` when `tag` is `feature`. `tag` is
+`bug`, `feature` or `discussion`.
+
+Caps (`validateFeedbackInput`, a breach answers `400`): `title` ≤200 chars; `body` ≤20000; `ask` one line
+≤140; `where` 1-10 items, each ≤300 (paths or areas in the RECEIVING repo); `motivation` ≤400;
+`acceptanceCriteria` 1-5 items; `plan` ≤10; `outOfScope` ≤5; each list item ≤500; `ownerQuote` ≤1000.
 
 **`autoStart: true` starts the work at once only on one of three grounds**; otherwise the Epic lands
 `proposed` and the answer's `note` names why:
@@ -149,6 +156,16 @@ Required fields: `toCwd`, `fromCwd` (must differ), `title`, `body`, `motivation`
   holds even if that Epic is already completed (the `note` says so).
 - **409**: the same `externalRef` in that `toCwd` already belongs to a different sender (another
   `fromCwd`, or a macro run). Pick a different ref.
+- **409 `Owner check: …`**: every send first passes a pre-send owner check — fixed rules
+  (`ownerCheck.cjs`), then a pinned Sonnet reviewer (`ownerReview.cjs`) — before any Epic is minted. The
+  error reads `Owner check: <verdict>. Reason: <reason> Next step: <step>.` Verdicts and next steps:
+  - `fix-at-home` — "run /develop in your own session".
+  - `reroute` — "re-send with toCwd=<target>" (or "find the owning project with feedback_list_projects").
+  - `duplicate` — "proposal <epicId> already waits in the target; do not re-send; tell the human".
+  - `too-vague` — "say what to change and list where in their repo, then re-send".
+
+  A verified auto-start ground outranks a reviewer refusal (kept as a warning), never a fixed-rule one.
+  The reviewer fails open (`send`) on any error. Service calls get a 20 s reviewer budget; others 90 s.
 
 Request:
 
@@ -159,6 +176,8 @@ POST /admin/feedback/open-session
   "fromCwd": "/home/me/Projects/planner",
   "title": "Publish the November post",
   "body": "The draft is ready in drafts/nov.md.",
+  "ask": "Publish drafts/nov.md as the November post.",
+  "where": ["drafts/nov.md", "posts/"],
   "tag": "feature",
   "motivation": "The planner scheduled this post for this week.",
   "plan": ["Render drafts/nov.md", "Publish it"],

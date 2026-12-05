@@ -11,6 +11,7 @@
  */
 
 const { execFile } = require('node:child_process');
+const path = require('node:path');
 
 const VERDICTS = new Set(['send', 'reroute', 'fix-at-home', 'too-vague']);
 const MAX_MATCHES = 20;
@@ -65,8 +66,12 @@ function searchTerms({ where, ask, toCwd, fromCwd }) {
   const terms = [];
   for (const w of Array.isArray(where) ? where : []) {
     let t = String(w || '');
-    for (const root of [toCwd, fromCwd]) if (root && t.startsWith(root)) t = t.slice(root.length);
-    terms.push(t);
+    for (const root of [toCwd, fromCwd]) {
+      if (!root) continue;
+      if (t === root) t = '';
+      else if (t.startsWith(root + path.sep)) t = t.slice(root.length + 1);
+    }
+    if (t) terms.push(t);
   }
   terms.push(...fileLikeTokens(ask));
   return [...new Set(terms)];
@@ -146,4 +151,4 @@ async function reviewOwnership(proposal, deps = {}) {
   }
 }
 
-module.exports = { reviewOwnership, SYSTEM_PROMPT, fileLikeTokens };
+module.exports = { reviewOwnership, SYSTEM_PROMPT, fileLikeTokens, searchTerms };

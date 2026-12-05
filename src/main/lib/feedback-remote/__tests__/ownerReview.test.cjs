@@ -1,7 +1,7 @@
 'use strict';
 
 import { test, expect, vi } from 'vitest';
-const { reviewOwnership } = require('../ownerReview.cjs');
+const { reviewOwnership, searchTerms } = require('../ownerReview.cjs');
 
 const P = { toCwd: '/to', fromCwd: '/from', title: 't', ask: 'change src/a.cjs', motivation: 'm', where: ['/to/src/a.cjs'], acceptanceCriteria: [], body: 'b', facts: { where: [{ entry: '/to/src/a.cjs', resolved: '/to/src/a.cjs', exists: true, ownerRepo: '/other' }], unowned: [], errors: [] } };
 
@@ -80,4 +80,13 @@ test('failing git ls-files still reviews', async () => {
   const r = await reviewOwnership(P, m.deps);
   expect(r.verdict).toBe('send');
   expect(m.run).toHaveBeenCalled();
+});
+
+test('searchTerms strips the root only at a path boundary', () => {
+  const t = searchTerms({ where: ['/a/b/x', '/a/bc/x'], ask: '', toCwd: '/a/b', fromCwd: '' });
+  expect(t).toEqual(['x', '/a/bc/x']);
+});
+test('searchTerms drops an entry equal to the root', () => {
+  const t = searchTerms({ where: ['/a/b', '/z/q'], ask: '', toCwd: '/a/b', fromCwd: '/z/q' });
+  expect(t).toEqual([]);
 });

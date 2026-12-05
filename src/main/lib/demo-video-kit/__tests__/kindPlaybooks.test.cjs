@@ -68,3 +68,19 @@ test('kind-marketing.md says how to request, embed and seek real product clips',
 test('kind-marketing.md holds no other project\'s own content', () => {
   expect(readMarketing()).not.toMatch(/burrow|bilko|zora|pesho|veggie|garden/i);
 });
+
+const REAL_MD = path.join(KIT_DIR, 'kind-real-content.md');
+const readReal = () => fs.readFileSync(REAL_MD, 'utf8');
+
+test('kind-real-content.md is seeded, short, and states capture, target, report line and save-nothing rule', () => {
+  expect(kitFiles()).toContain('kind-real-content.md');
+  const md = readReal();
+  expect(md.length).toBeLessThan(6000);
+  for (const s of ['capture.cjs', 'Video target:', '0 drawn scenes, speech present', 'Save nothing', 'never record a season-complete outcome']) {
+    expect(md).toContain(s);
+  }
+});
+
+test('kind-real-content.md holds no other project\'s own content', () => {
+  expect(readReal()).not.toMatch(/burrow|bilko|zora|pesho|veggie|garden/i);
+});

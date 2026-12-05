@@ -24,11 +24,18 @@ const CLIP_MIN_S = 2;
 const CLIP_MAX_S = 12;
 const CLIP_DEFAULT_S = 4;
 const CLIP_SETTLE_MS = 500;
-// Held after the scripted motion, before ctx.close(). The .webm's t=0 is Playwright's first screencast
-// frame, which lands 0.1-0.3 s (once ~1.5 s, measured 12-5) after newPage() returns, so the wall-clock
-// lead-in over-trims by that much and a clip of exactly lead-in + durationS ends short ('too-short').
-// The hold gives ffmpeg's -t room; it is cut off, so the clip still lasts durationS.
+// Held after the scripted motion, before ctx.close(), so ffmpeg's -t always has frames to fill durationS;
+// it is cut off by -t. (The .webm's t=0 is Playwright's first screencast frame, 0.1-0.3 s after
+// newPage(), so a wall-clock lead-in is only the fallback origin; see findMarkerEnd.)
 const CLIP_TAIL_MS = 1500;
+// The clip origin marker: a full-viewport magenta overlay painted for MARKER_MS right before the
+// scripted motion, then removed. The kept clip starts on the first decoded .webm frame after the last
+// magenta frame, so the marker never appears in it and the origin does not depend on seeing motion.
+const MARKER_ID = '__sm_clip_origin_marker';
+const MARKER_MS = 250;
+// Held after the marker is removed, before motion: the screencast lags paint by up to ~80 ms (measured
+// 12-5), so without it the first unmarked frame can already show the first scroll step.
+const MARKER_GAP_MS = 120;
 const FFMPEG_TIMEOUT_MS = 60000;
 const FFPROBE_TIMEOUT_MS = 15000;
 // Step-down ladder for the default clip encoder: width, fps, then quality (crf) — at most 6 tries.
@@ -212,14 +219,61 @@ function scrollPx(shot) {
 }
 
 /**
+ * Paint the origin marker, hold it MARKER_MS, remove it and wait two animation frames so the first
+ * unmarked frame is painted, plus MARKER_GAP_MS so the screencast emits it before any motion. true when shown, false on any injection failure.
+ */
+async function paintOriginMarker(page) {
+  try {
+    const ok = await page.evaluate(([id, ms, gap]) => new Promise((resolve) => {
+      const raf = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+      const d = document.createElement('div');
+      d.id = id;
+      d.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;background:#ff00ff;pointer-events:none');
+      (document.body || document.documentElement).appendChild(d);
+      raf(() => setTimeout(() => { d.remove(); raf(() => setTimeout(() => resolve(true), gap)); }, ms));
+    }), [MARKER_ID, MARKER_MS, MARKER_GAP_MS]);
+    return ok === true;
+  } catch { return false; }
+}
+
+/** A showinfo `mean:[G B R]` (gbrp) of the origin marker: magenta. */
+function isMarkerMean(g, b, r) { return g < 60 && b > 195 && r > 195; }
+
+/**
+ * The recording's origin: decode the .webm (ffmpeg, no shell, bounded) to per-frame means and return
+ * {seconds} = pts of the first frame after the last magenta marker frame, or {reason}.
+ */
+function findMarkerEnd(run, webm) {
+  let r;
+  try {
+    r = run(['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-i', webm, '-an',
+      '-vf', 'scale=64:36,format=gbrp,showinfo', '-fps_mode', 'passthrough', '-f', 'null', '-']);
+  } catch (e) { return { reason: e && e.message ? e.message : String(e) }; }
+  const fail = ffmpegFailure(r);
+  if (fail) return { reason: fail };
+  const frames = [];
+  for (const m of String(r.stderr || '').matchAll(/pts_time:\s*(-?[\d.]+)[^\n]*?mean:\[(\d+) (\d+) (\d+)\]/g)) {
+    frames.push({ t: Number(m[1]), marker: isMarkerMean(Number(m[2]), Number(m[3]), Number(m[4])) });
+  }
+  let last = -1;
+  frames.forEach((f, i) => { if (f.marker) last = i; });
+  if (last < 0) return { reason: 'marker not found' };
+  const next = frames[last + 1];
+  if (!next || !Number.isFinite(next.t)) return { reason: 'no frame after marker' };
+  return { seconds: next.t };
+}
+
+/**
  * Default clip path: fresh recordVideo context, then ffmpeg to a budgeted MP4. {buf, focus} or {reason}.
  * Playwright starts a page's video when ctx.newPage() creates the page, before navigation and the
- * settle wait, so the time from right after newPage() to the start of the scripted scroll is
- * measured and trimmed off: the clip starts on the settled page and lasts durationS. The context
- * is closed once (the close flushes the .webm). The transcoded clip's length is then read with
- * ffprobe, or ffmpeg's own output when no ffprobe is usable; one shorter than durationS minus one
- * frame is dropped as 'too-short'. The video origin is the first screencast frame, a little after
- * newPage(), so CLIP_TAIL_MS is held after the motion and trimmed off by -t.
+ * settle wait. Right after load + settle + selector scroll a short magenta marker is painted and
+ * removed (paintOriginMarker); the .webm is decoded and the clip is cut at the first frame after the
+ * marker (findMarkerEnd), which is the start of the scripted motion (or of the hold, for static and
+ * click-only shots). When that origin cannot be measured, the wall-clock time from right after
+ * newPage() to the motion start is used instead. The context is closed once (the close flushes the
+ * .webm). The transcoded clip's length is then read with ffprobe, or ffmpeg's own output when no
+ * ffprobe is usable; one shorter than durationS minus one frame is dropped as 'too-short'.
+ * CLIP_TAIL_MS is held after the motion and trimmed off by -t.
  */
 async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run, probe = defaultFfprobe, now = monoNow }) {
   const viewport = shotViewport(shot);
@@ -229,6 +283,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     let webm;
     let focus;
     let leadInS = 0;
+    let marked = false;
     let clicked = false;
     let info = { finalUrl: null, passwordField: false };
     let clickUrl = null;
@@ -244,8 +299,9 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
         if (shot.selector) {
           try { await page.locator(shot.selector).first().scrollIntoViewIfNeeded({ timeout }); } catch { /* keep going */ }
         }
-        leadInS = Math.max(0, (now() - recStart) / 1000);
         info = await pageInfo(page); // right after load + settle, before any click
+        marked = await paintOriginMarker(page);
+        leadInS = Math.max(0, (now() - recStart) / 1000); // wall-clock fallback origin: the motion start
         if (shot.click) {
           const half = (durationS * 1000) / 2;
           await scrollOver(page, scrollPx(shot) / 2, half);
@@ -271,7 +327,9 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     } catch (e) {
       return { reason: `record-failed: ${firstLine(e)}` };
     }
-    const out = transcodeToBudget(run, webm, outFile, viewport.width, CLIP_BUDGET, { startS: leadInS, durationS });
+    const origin = marked ? findMarkerEnd(run, webm) : { reason: 'marker not painted' };
+    const startS = origin.reason ? leadInS : origin.seconds;
+    const out = transcodeToBudget(run, webm, outFile, viewport.width, CLIP_BUDGET, { startS, durationS });
     if (!out.buf) return out;
     const len = clipLength(probe, run, outFile);
     const minS = durationS - 1 / out.fps;
@@ -575,4 +633,4 @@ async function captureSignedIn(chromium, opts, timeout) {
   }
 }
 
-module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration };
+module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, parseFfmpegDuration };

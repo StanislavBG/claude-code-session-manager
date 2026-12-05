@@ -22,9 +22,10 @@ function fakePw(log = {}) {
   return { chromium: { launch: async () => ({ newPage: async () => page, close: async () => { log.closed = true; } }) } };
 }
 // Playwright fake with a recordVideo-capable newContext; close() flushes a fake .webm into recordVideo.dir.
-// `clock.t` (ms) advances in newPage by `clock.newPageMs`, on goto by `clock.gotoMs` and on every
-// waitForTimeout by its ms.
-function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', clock = { t: 0 } } = {}) {
+// `clock.t` (ms) advances in newPage by `clock.newPageMs`, on goto by `clock.gotoMs`, on every
+// waitForTimeout by its ms and on the origin-marker evaluate by `clock.markerMs`. A numeric evaluate arg
+// is a scroll step (logged in log.scrolls); an array arg is the origin marker (logged in log.markers).
+function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker = false, clock = { t: 0 } } = {}) {
   const base = fakePw(log);
   const launch = base.chromium.launch;
   base.chromium.launch = async () => {
@@ -37,7 +38,12 @@ function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', clock = { 
         setDefaultTimeout() {},
         async goto(u) { (log.clipGotos ||= []).push(u); clock.t += clock.gotoMs || 0; },
         async waitForTimeout(ms) { (log.waits ||= []).push(ms); clock.t += ms; },
-        async evaluate(_fn, dy) { (log.scrolls ||= []).push(dy); },
+        async evaluate(_fn, arg) {
+          if (typeof arg === 'number') { (log.scrolls ||= []).push(arg); return undefined; }
+          (log.markers ||= []).push(arg); clock.t += clock.markerMs || 0;
+          if (failMarker) throw new Error('evaluate failed');
+          return true;
+        },
         locator() { return { first: () => ({ boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {} }) }; },
         video: () => ({ path: async () => webm }),
       };
@@ -58,6 +64,11 @@ function fakeFfmpeg(calls, sizeFor) {
   };
 }
 const argOf = (args, flag) => args[args.indexOf(flag) + 1];
+// Transcode calls only: not the -version probe, nor a null-muxer read (clip length or marker decode).
+const transcodes = (calls) => calls.filter((a) => !a.includes('-version') && a[a.length - 1] !== '-');
+// showinfo stderr for decoded .webm frames: `marks[i]` true = a magenta origin-marker frame (gbrp mean).
+const showinfo = (marks, step = 0.04) => marks.map((m, i) =>
+  `[Parsed_showinfo_2 @ 0x1] n:${i} pts:${i} pts_time:${(i * step).toFixed(2)} duration:1 fmt:gbrp s:64x36 mean:[${m ? '0 254 255' : '255 255 255'}] stdev:[0.0 0.0 0.0]`).join('\n');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cap-'));
 
 describe('capture', () => {
@@ -182,8 +193,9 @@ describe('capture', () => {
     expect(log.ctxClosed).toBe(true);
     expect(log.scrolls.reduce((a, b) => a + b, 0)).toBeCloseTo(600);
     expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(3000 + CLIP_TAIL_MS); // motion + trimmed tail hold
-    const tx = calls.filter((a) => !a.includes('-version'));
+    const tx = transcodes(calls);
     expect(tx).toHaveLength(1);
+    expect(log.markers).toHaveLength(1); // one origin marker per clip
     const a = tx[0];
     expect(argOf(a, '-c:v')).toBe('libx264');
     expect(argOf(a, '-pix_fmt')).toBe('yuv420p');
@@ -205,35 +217,69 @@ describe('capture', () => {
     expect(r.items.map((i) => i.durationS)).toEqual([4, 4, 4, 4, 2, 12]);
     const r2 = await capture({ url: 'http://x', outDir: tmp(), shots: [shots[6]], loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg(calls, () => 10) });
     expect(r2.items[0].durationS).toBe(3.5);
-    const tx = calls.filter((a) => !a.includes('-version'));
+    const tx = transcodes(calls);
     expect(tx.map((a) => argOf(a, '-t'))).toEqual(['4.000', '4.000', '4.000', '4.000', '2.000', '12.000', '3.500']);
   });
-  it('trims the measured load lead-in with an input seek and caps the output at durationS', async () => {
+  it('cuts the clip at the first decoded frame after the origin marker, with an input seek and -t durationS', async () => {
     const log = {};
-    const clock = { t: 1000, gotoMs: 1200 };
     const calls = [];
-    const r = await capture({
-      url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }],
-      loadPlaywright: () => fakeRecPw(log, { clock }), ffmpeg: fakeFfmpeg(calls, () => 10), now: () => clock.t,
-    });
+    const base = fakeFfmpeg(calls, () => 10);
+    // 0.00-0.36 s before the marker, marker frames at 0.40-0.64 s, first unmarked frame at 0.68 s
+    const marks = Array.from({ length: 40 }, (_, i) => i >= 10 && i <= 16);
+    const ffmpeg = (args) => {
+      if (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')) { calls.push(args); return { status: 0, stderr: showinfo(marks) }; }
+      return base(args);
+    };
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(log), ffmpeg });
     expect(r.items[0].durationS).toBe(3);
-    const a = calls.filter((x) => !x.includes('-version'))[0];
-    // lead-in = goto (1200 ms) + default settle wait (500 ms), measured from the page's video origin
-    expect(argOf(a, '-ss')).toBe('1.700');
+    const dec = calls.find((x) => x[x.length - 1] === '-' && argOf(x, '-i').endsWith('.webm'));
+    expect(argOf(dec, '-vf')).toContain('showinfo');
+    const a = transcodes(calls)[0];
+    expect(argOf(a, '-ss')).toBe('0.680'); // the motion start, past every marker frame
     expect(a.indexOf('-ss')).toBeLessThan(a.indexOf('-i')); // input seek, before -i
     expect(argOf(a, '-t')).toBe('3.000');
     expect(a.indexOf('-t')).toBeGreaterThan(a.indexOf('-i'));
+    // the marker is painted after load + settle, right before the motion (no scroll before it)
+    expect(log.markers).toHaveLength(1);
   });
-  it('measures the lead-in from right after newPage(), the page video origin', async () => {
-    const clock = { t: 0, newPageMs: 900, gotoMs: 1200 };
+  it('a click-only clip starts at the marker end too, and the click still lands halfway', async () => {
     const calls = [];
-    await capture({
-      url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }],
-      loadPlaywright: () => fakeRecPw({}, { clock }), ffmpeg: fakeFfmpeg(calls, () => 10), now: () => clock.t,
-    });
-    const a = calls.filter((x) => !x.includes('-version'))[0];
-    // the 900 ms spent creating the page precedes its video, so it is not trimmed
-    expect(argOf(a, '-ss')).toBe('1.700');
+    const base = fakeFfmpeg(calls, () => 10);
+    const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? { status: 0, stderr: showinfo([false, true, true, false, false]) } : base(args));
+    const log = {};
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 4, click: '#go' }], loadPlaywright: () => fakeRecPw(log), ffmpeg });
+    expect(r.items[0]).toMatchObject({ durationS: 4 });
+    expect(argOf(transcodes(calls)[0], '-ss')).toBe('0.120');
+    expect(log.waits.slice(1, 3)).toEqual([2000, 2000]); // half the clip, click, half the clip
+  });
+  it('falls back to the wall-clock lead-in from right after newPage() to the motion start when the origin cannot be measured', async () => {
+    const cases = [
+      { name: 'marker not found', ffmpeg: null, opts: {} },
+      { name: 'decode error', ffmpeg: (args) => ({ status: 1, stderr: 'bad webm' }), opts: {} },
+      { name: 'decode timeout', ffmpeg: () => ({ error: new Error('spawnSync ffmpeg ETIMEDOUT') }), opts: {} },
+      { name: 'decode throws', ffmpeg: () => { throw new Error('boom'); }, opts: {} },
+      { name: 'injection failure', ffmpeg: null, opts: { failMarker: true } },
+    ];
+    for (const c of cases) {
+      const clock = { t: 0, newPageMs: 900, gotoMs: 1200, markerMs: 400 };
+      const calls = [];
+      const base = fakeFfmpeg(calls, () => 10);
+      const ffmpeg = c.ffmpeg
+        ? (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm') ? c.ffmpeg(args) : base(args))
+        : base;
+      const r = await capture({
+        url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }],
+        loadPlaywright: () => fakeRecPw({}, { clock, ...c.opts }), ffmpeg, now: () => clock.t,
+      });
+      expect(r.dropped, c.name).toEqual([]);
+      expect(r.items[0].durationS, c.name).toBe(3);
+      // goto 1200 + settle 500 + marker 400 ms; the 900 ms creating the page precedes its video
+      expect(argOf(transcodes(calls)[0], '-ss'), c.name).toBe('2.100');
+    }
+    // the too-short rule still applies on the fallback path
+    const r2 = await rawCapture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }], loadPlaywright: () => fakeRecPw({}, { failMarker: true }), ffmpeg: fakeFfmpeg([], () => 10), ffprobe: fakeFfprobe([], '2.500') });
+    expect(r2.dropped).toEqual([{ index: 0, kind: 'clip', reason: 'too-short' }]);
   });
   it('drops a clip that comes out shorter than durationS minus one frame as too-short, keeping image shots', async () => {
     const probes = [];
@@ -275,7 +321,7 @@ describe('capture', () => {
     const ffmpeg = (args) => {
       if (args.includes('-version')) return { status: 0, stderr: '' };
       if (args[args.length - 1] === '-') {
-        reads.push(args);
+        if (argOf(args, '-i').endsWith('.mp4')) reads.push(args);
         return { status: 0, stderr: '  Duration: 00:00:03.00, start: 0.000000, bitrate: 10 kb/s\nframe=   45 fps=0.0 q=-0.0 size=N/A time=00:00:01.50 bitrate=N/A\rframe=   89 fps=0.0 q=-0.0 Lsize=N/A time=00:00:02.967 bitrate=N/A speed= 50x\n' };
       }
       fs.writeFileSync(args[args.length - 1], Buffer.alloc(10));
@@ -342,7 +388,7 @@ describe('capture', () => {
     const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip' }], loadPlaywright: () => fakeRecPw(), ffmpeg });
     expect(r.items).toHaveLength(1);
     expect(r.items[0].bytes).toBe(CLIP_BUDGET);
-    const vf = calls.filter((a) => !a.includes('-version')).map((a) => [argOf(a, '-vf'), argOf(a, '-crf')]);
+    const vf = transcodes(calls).map((a) => [argOf(a, '-vf'), argOf(a, '-crf')]);
     expect(vf).toEqual(CLIP_STEPS.slice(0, 4).map((s) => [`fps=${s.fps},scale=${s.width}:-2:flags=lanczos`, String(s.crf)]));
   });
   it('drops a clip that never fits, keeping image shots', async () => {
@@ -353,7 +399,7 @@ describe('capture', () => {
     expect(r.dropped).toHaveLength(1);
     expect(r.dropped[0]).toMatchObject({ index: 1, kind: 'clip' });
     expect(r.dropped[0].reason).toMatch(/^over-budget/);
-    expect(calls.filter((a) => !a.includes('-version'))).toHaveLength(CLIP_STEPS.length);
+    expect(transcodes(calls)).toHaveLength(CLIP_STEPS.length);
     expect(fs.existsSync(path.join(outDir, 'shot-02.mp4'))).toBe(false);
   });
   it('drops clips with no-ffmpeg when ffmpeg is missing, keeping image shots', async () => {

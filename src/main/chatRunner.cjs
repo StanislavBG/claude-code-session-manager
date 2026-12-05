@@ -56,7 +56,7 @@ const { developLoopOffSettingsArgs } = require('./lib/epic/developLoopSpawn.cjs'
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
 const { planEpicSpawn, resolveEpicTurnModel } = require('./lib/epic/epicSpawnPlan.cjs');
-const { buildPersonaToolScope, personaToolScopeArgs, skillDenyArgs, HEADLESS_SCOPE_AGENT_NAME, CHAT_HARNESS_MCP_SERVERS } = require('./lib/claude/personaToolScope.cjs');
+const { buildPersonaToolScope, personaToolScopeArgs, skillDenyArgs, listProjectSkills, HEADLESS_SCOPE_AGENT_NAME, CHAT_HARNESS_MCP_SERVERS } = require('./lib/claude/personaToolScope.cjs');
 const epicWorktreeMint = require('./lib/epic/epicWorktreeMint.cjs');
 const epicDepsSync = require('./lib/epic/epicDepsSync.cjs');
 const logs = require('./logs.cjs');
@@ -1720,7 +1720,7 @@ function ungrantedMcpServers(args) {
  * An unknown declared server/pack never crashes the turn: it is dropped and reported in `errors`.
  * Pure apart from reading ~/.claude.json and <cwd>/.mcp.json (declared servers), the pack catalog and the seeded MCP entry (injectable for tests).
  * `projectRoot` is the Epic's main project cwd: a worktree `cwd` still sees servers under projects[<main root>].
- * @param {{ snapshot: any, cwd?: string, projectRoot?: string, deps?: { home?: string, knownMcpServers?: Record<string, object>, listPacks?: () => { packs: any[] }, listUnpackedSkills?: () => string[], log?: (msg: string) => void, scopeArgs?: typeof personaToolScopeArgs } }} opts
+ * @param {{ snapshot: any, cwd?: string, projectRoot?: string, deps?: { home?: string, knownMcpServers?: Record<string, object>, listPacks?: () => { packs: any[] }, listUnpackedSkills?: () => string[], projectMcpPool?: { names: string[], credentialed: Record<string, string> }, log?: (msg: string) => void, scopeArgs?: typeof personaToolScopeArgs } }} opts
  * @returns {{ args: string[], errors: string[] }}
  */
 function gearChatArgs({ snapshot, cwd, projectRoot, deps = {} }) {
@@ -1755,11 +1755,22 @@ function gearChatArgs({ snapshot, cwd, projectRoot, deps = {} }) {
   const personaDeclared = Array.isArray(snapshot.mcpServers) ? snapshot.mcpServers.map(String) : [];
   // SM's own harness rides every scoped chat; the scheduler is always kept so its absence is reported below.
   const harness = CHAT_HARNESS_MCP_SERVERS.filter((n) => n === 'session-manager-scheduler' || Object.prototype.hasOwnProperty.call(known || {}, n));
-  const declared = [...new Set([...personaDeclared, ...harness])];
+  // The project's approved .mcp.json / local-scope servers join every geared chat in that project.
+  let pool = deps.projectMcpPool;
+  if (!pool) {
+    try {
+      pool = require('./lib/claude/headlessMcpServers.cjs').resolveProjectMcpPool({ cwd, projectRoot, ...(deps.home ? { home: deps.home } : {}) });
+    } catch { pool = { names: [], credentialed: {}, skipped: {} }; }
+  }
+  const poolNames = Array.isArray(pool && pool.names) ? pool.names.map(String) : [];
+  const poolCredentialed = (pool && pool.credentialed) || {};
+  credentialed = { ...poolCredentialed, ...credentialed };
+  const declared = [...new Set([...personaDeclared, ...harness, ...poolNames])];
   const scope = buildPersonaToolScope(snapshot.tools, { loadout, disallowed: [] });
   const scopeFn = deps.scopeArgs || personaToolScopeArgs;
   const attempt = scopeFn(scope, { mcpServers: known, declaredServers: declared, packs, knownPacks: [...knownPackIds] });
   /** @type {string[]} */ const errors = [];
+  /** @type {Set<string>} */ const noticed = new Set();
   let scopeArgs = attempt.args;
   let equipped = packs;
   if (attempt.refusal) {
@@ -1773,6 +1784,7 @@ function gearChatArgs({ snapshot, cwd, projectRoot, deps = {} }) {
     let cur = attempt;
     while (r && guard++ < 50) {
       bad.add(r.name);
+      noticed.add(r.name);
       errors.push(Object.prototype.hasOwnProperty.call(credentialed, r.name)
         ? `Gear: "${r.name}" is not available (${credentialed[r.name]}); this turn runs without it.`
         : `Gear: "${r.name}" is not available; this turn runs without it.`);
@@ -1785,10 +1797,16 @@ function gearChatArgs({ snapshot, cwd, projectRoot, deps = {} }) {
     scopeArgs = cur.args;
     equipped = curPacks;
   }
+  // A credentialed project server never loads in a chat: one notice per name, even when the persona also declared it.
+  for (const name of Object.keys(poolCredentialed)) {
+    if (noticed.has(name)) continue;
+    noticed.add(name);
+    errors.push(`Gear: "${name}" is not available (${poolCredentialed[name]}); this turn runs without it.`);
+  }
   // A loaded-but-ungranted server is invisible to the CLI (even ToolSearch) — never omit it silently.
   for (const name of ungrantedMcpServers(scopeArgs)) errors.push(`Gear: "${name}" was loaded but not granted to this chat's tools; its tools are unavailable this turn.`);
   const installedSkills = [...new Set([...catalog.flatMap((p) => p.skills || []), ...unpacked].map(String))];
-  const deny = skillDenyArgs({ installedSkills, equippedPacks: equipped, packCatalog: catalog, loadout });
+  const deny = skillDenyArgs({ installedSkills, equippedPacks: equipped, packCatalog: catalog, loadout, projectSkills: listProjectSkills(cwd) });
   return { args: [...scopeArgs, ...deny], errors };
 }
 

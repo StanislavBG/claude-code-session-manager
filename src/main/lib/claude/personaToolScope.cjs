@@ -205,15 +205,17 @@ function personaToolScopeEnv(scope, { declaredServers = [] } = {}) {
  * @param {{ installedSkills?: readonly string[], equippedPacks?: readonly string[],
  *   packCatalog?: readonly { id: string, skills?: readonly string[] }[],
  *   bundledSkills?: readonly string[], loadout?: string,
- *   alwaysAllowed?: readonly string[] }} [opts]
+ *   alwaysAllowed?: readonly string[], projectSkills?: readonly string[] }} [opts]
  * @returns {string[]}
  */
 function skillDenyArgs({
   installedSkills = [], equippedPacks = [], packCatalog = [], bundledSkills = [],
-  loadout, alwaysAllowed = ['code-review', 'security-review'],
+  loadout, alwaysAllowed = ['code-review', 'security-review'], projectSkills = [],
 } = {}) {
   if (loadout === 'unbound' || loadout === 'undecided') return [];
-  const allowed = new Set([...bundledSkills, ...alwaysAllowed].map(String));
+  // Project skills (<cwd>/.claude/skills/*) come with the project, so every loadout keeps them,
+  // even when a same-named user or pack skill exists.
+  const allowed = new Set([...bundledSkills, ...alwaysAllowed, ...projectSkills].map(String));
   if (loadout !== 'bare') {
     const equipped = new Set(equippedPacks.map(String));
     for (const pack of packCatalog) {
@@ -231,13 +233,35 @@ function skillDenyArgs({
 }
 
 /**
+ * Names of the project's own skills: the directories under `<cwd>/.claude/skills/`.
+ * Never throws; a missing/unreadable folder (or no cwd) yields [].
+ * @param {string|undefined|null} cwd
+ * @returns {string[]}
+ */
+function listProjectSkills(cwd) {
+  if (typeof cwd !== 'string' || !cwd) return [];
+  try {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = path.join(cwd, '.claude', 'skills');
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
  * The skill-deny argv for one unattended spawn (job or Task): the real catalogs
  * (packs, loose skills, CLI-bundled skills) fed to skillDenyArgs. Never throws;
  * a catalog failure denies nothing (same as an unbound loadout).
- * @param {{ packs?: readonly string[], loadout?: string|null, deps?: Record<string, any> }} [o]
+ * `cwd`'s project skills (<cwd>/.claude/skills/*) are never denied.
+ * @param {{ packs?: readonly string[], loadout?: string|null, cwd?: string, deps?: Record<string, any> }} [o]
  * @returns {Promise<{ args: string[], denied: number }>}
  */
-async function resolveSkillDeny({ packs = [], loadout, deps } = {}) {
+async function resolveSkillDeny({ packs = [], loadout, cwd, deps } = {}) {
   const d = deps || {};
   try {
     if (!loadout) return { args: [], denied: 0 };
@@ -247,7 +271,8 @@ async function resolveSkillDeny({ packs = [], loadout, deps } = {}) {
     const builtin = await (d.getBuiltinTools || require('./builtinTools.cjs').getBuiltinTools)();
     const bundledSkills = (builtin && builtin.skills) || [];
     const installedSkills = [...new Set([...packCatalog.flatMap((p) => p.skills || []), ...unpacked])];
-    const args = skillDenyArgs({ installedSkills, equippedPacks: packs, packCatalog, bundledSkills, loadout });
+    const projectSkills = (d.listProjectSkills || listProjectSkills)(cwd);
+    const args = skillDenyArgs({ installedSkills, equippedPacks: packs, packCatalog, bundledSkills, loadout, projectSkills });
     return { args, denied: args.length };
   } catch {
     return { args: [], denied: 0 };
@@ -266,6 +291,7 @@ module.exports = {
   HEADLESS_SCOPE_AGENT_NAME,
   buildPersonaToolScope,
   skillDenyArgs,
+  listProjectSkills,
   personaToolScopeArgs,
   resolvedMcpServerNames,
 };

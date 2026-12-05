@@ -209,3 +209,32 @@ describe('skillDenyArgs', () => {
     );
   });
 });
+
+describe('project skills are never denied', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { listProjectSkills, resolveSkillDeny } = require('../personaToolScope.cjs');
+  const packCatalog = [{ id: 'dev', skills: ['shared'] }];
+
+  it('skillDenyArgs keeps project skills for every loadout, even same-named user/pack skills', () => {
+    for (const loadout of ['bare', 'equipped']) {
+      const out = skillDenyArgs({ installedSkills: ['shared', 'user-only', 'proj'], packCatalog, equippedPacks: [], loadout, projectSkills: ['shared', 'proj'] });
+      assert.deepEqual(out, ['--disallowedTools=Skill(user-only)']);
+    }
+  });
+
+  it('listProjectSkills + resolveSkillDeny read <cwd>/.claude/skills', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-projskill-'));
+    try {
+      fs.mkdirSync(path.join(cwd, '.claude', 'skills', 'shared'), { recursive: true });
+      assert.deepEqual(listProjectSkills(cwd), ['shared']);
+      assert.deepEqual(listProjectSkills(undefined), []);
+      const deps = { listPacks: () => ({ packs: packCatalog }), listUnpackedSkills: () => ['shared', 'user-only'], getBuiltinTools: async () => ({ skills: [] }) };
+      const r = await resolveSkillDeny({ packs: [], loadout: 'bare', cwd, deps });
+      assert.deepEqual(r.args, ['--disallowedTools=Skill(user-only)']);
+      const noCwd = await resolveSkillDeny({ packs: [], loadout: 'bare', deps });
+      assert.ok(noCwd.args.includes('--disallowedTools=Skill(shared)'));
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
+});

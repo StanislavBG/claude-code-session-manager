@@ -7076,7 +7076,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   }
   // Skills ride only inside packs: refuse every installed skill the persona's
   // packs (snapshot-pinned when pinned) do not carry.
-  const skillDeny = await resolveSkillDeny({ packs: personaResolution.packs || [], loadout: personaResolution.loadout });
+  const skillDeny = await resolveSkillDeny({ packs: personaResolution.packs || [], loadout: personaResolution.loadout, cwd });
   safeLog(`[scheduler] skills=${skillDeny.denied} denied for ${job.slug}\n`);
   // Declared capabilities, fail-closed: an MCP server (declared or tool-named)
   // missing from the resolved known map, or an unknown persona-declared pack,

@@ -7,7 +7,7 @@
  */
 'use strict';
 
-import { test, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { test, expect, beforeAll, afterAll, afterEach, describe } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -239,4 +239,63 @@ test('gearChatArgs: a scope regression that drops the mcp__ grant yields the Gea
   const scopeArgs = () => ({ args: argvOf(['Read'], { [MCP]: SRV }), refusal: null });
   const { errors } = cr.gearChatArgs({ snapshot: snap, deps: { knownMcpServers: { [MCP]: SRV }, scopeArgs } });
   expect(errors.some((e) => new RegExp(`Gear: "${MCP}" was loaded but not granted to this chat's tools`).test(e))).toBe(true);
+});
+
+describe('project MCP pool joins geared chat', () => {
+  const MCPN = 'session-manager-scheduler';
+  function setup(projServers, userServers = {}) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-gear-pool-'));
+    const proj = path.join(home, 'proj');
+    fs.mkdirSync(proj);
+    fs.writeFileSync(path.join(proj, '.mcp.json'), JSON.stringify({ mcpServers: projServers }));
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({
+      mcpServers: userServers,
+      projects: { [proj]: { enabledMcpjsonServers: Object.keys(projServers) } },
+    }));
+    return { home, proj };
+  }
+  const grants = (args) => JSON.parse(args[args.indexOf('--agents') + 1])[Object.keys(JSON.parse(args[args.indexOf('--agents') + 1]))[0]].tools;
+  const servers = (args) => Object.keys(JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers);
+
+  test('equipped snapshot declaring A plus approved project server B', () => {
+    const { home, proj } = setup({ 'proj-b': { command: 'node', args: ['b.js'] } }, { 'srv-a': { command: 'node', args: ['a.js'] } });
+    try {
+      const snap = { gearBindsChat: true, loadout: 'equipped', name: 'p', tools: ['Read', 'mcp__srv-a'], mcpServers: ['srv-a'], packs: [] };
+      const { args } = cr.gearChatArgs({ snapshot: snap, cwd: proj, deps: { home } });
+      expect(servers(args)).toEqual(expect.arrayContaining(['srv-a', 'proj-b']));
+      expect(grants(args).some((t) => t.startsWith('mcp__proj-b'))).toBe(true);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
+  test('bare snapshot also gets approved project server B', () => {
+    const { home, proj } = setup({ 'proj-b': { command: 'node', args: ['b.js'] } });
+    try {
+      const snap = { gearBindsChat: true, loadout: 'bare', name: 'p', tools: [], mcpServers: [], packs: [] };
+      const { args } = cr.gearChatArgs({ snapshot: snap, cwd: proj, deps: { home } });
+      expect(servers(args)).toContain('proj-b');
+      expect(grants(args).some((t) => t.startsWith('mcp__proj-b'))).toBe(true);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
+  test('credentialed project server also declared by the persona yields exactly one notice', () => {
+    const { home, proj } = setup({ 'proj-c': { command: 'node', args: ['c.js'], env: { API_KEY: 'secret' } } });
+    try {
+      const snap = { gearBindsChat: true, loadout: 'equipped', name: 'p', tools: ['mcp__proj-c'], mcpServers: ['proj-c'], packs: [] };
+      const { args, errors } = cr.gearChatArgs({ snapshot: snap, cwd: proj, deps: { home } });
+      expect(errors.filter((e) => e.includes('"proj-c"'))).toHaveLength(1);
+      expect(servers(args)).not.toContain('proj-c');
+      expect(servers(args)).toContain(MCPN);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
+  test('project skills are never denied in a geared chat', () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-gear-skill-'));
+    try {
+      fs.mkdirSync(path.join(cwd, '.claude', 'skills', 'proj-skill'), { recursive: true });
+      const snap = { gearBindsChat: true, loadout: 'bare', name: 'p', tools: [], mcpServers: [], packs: [] };
+      const { args } = cr.gearChatArgs({ snapshot: snap, cwd, deps: { knownMcpServers: { [MCPN]: { command: 'node' } }, projectMcpPool: { names: [], credentialed: {} }, listPacks: () => ({ packs: [] }), listUnpackedSkills: () => ['proj-skill', 'other'] } });
+      expect(args).toContain('--disallowedTools=Skill(other)');
+      expect(args).not.toContain('--disallowedTools=Skill(proj-skill)');
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
 });

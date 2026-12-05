@@ -397,7 +397,7 @@ async function defaultResolveInfo({ cwd, agent }) {
     const { resolveSkillDeny } = require('../claude/personaToolScope.cjs');
     const p = readOverlayAwarePersona(agent, { cwd });
     const fm = p && p.fm ? p.fm : null;
-    skillDeny = (await resolveSkillDeny({ packs: parseCapabilityList(fm ? fm.packs : undefined), loadout: fm ? loadoutState(fm) : null })).args;
+    skillDeny = (await resolveSkillDeny({ packs: parseCapabilityList(fm ? fm.packs : undefined), loadout: fm ? loadoutState(fm) : null, cwd })).args;
   } catch { /* no skill deny on failure */ }
   return { personaFound: true, resolvedModelId: model || null, personaEffort: effort || null, declaredMcpServers, skillDeny };
 }

@@ -23,7 +23,7 @@ const { spawn } = require('node:child_process');
 const {
   selectReapableJobs, mapOutcomeToGateOutcome, classifyRunOutcome,
   findLiveProcessForJob, logHasOutput, resolvePidlessGateOutcome,
-  isAlreadySatisfiedOnMain, resolvePidlessFailureOverride,
+  isAlreadySatisfiedOnMain, resolveCommitGuardOutcome, resolvePidlessFailureOverride,
   readSpawnedPidFromLog, isLogFresh, claudePidAlive, isClaudeArgv,
 } = require('../reaperHelpers.cjs');
 const { detectRateLimitInLog } = require('../../claude/rateLimitDetect.cjs');
@@ -806,4 +806,41 @@ describe('resolveReapGateOutcome — passed means the run\'s own verdict line sa
     assert.strictEqual(resolveReapGateOutcome('rate_limited', null), 'unknown');
     assert.strictEqual(resolveReapGateOutcome('success', 'SCHEDULER_VERDICT: BLOCKED_BY_FOREIGN_WIP'), 'unknown');
   });
+});
+
+// PRD 5402 — already-satisfied must wait for the PRD's own fix chain.
+const SLUG_5402 = '5384-capture-scroll-finish-margin';
+const SILENT_5402 = { verdict: 'silent_no_op', reason: 'finish protocol incomplete' };
+
+test('resolveCommitGuardOutcome: an open fix chain gives no completion', () => {
+  for (const status of ['pending', 'running', 'investigating', 'needs_review']) {
+    const jobs = [
+      { slug: SLUG_5402, status: 'running' },
+      { slug: `${SLUG_5402}-fix-ac3`, status, landedCommit: 'd2c10bde3aaaa' },
+    ];
+    const v = resolveCommitGuardOutcome(SILENT_5402, ['ffff000011112222'], { slug: SLUG_5402, jobs });
+    assert.strictEqual(v.verdict, 'silent_no_op', status);
+  }
+  const viaFixes = [{ slug: '9999-other', status: 'running', fixes: [{ prd: SLUG_5402 }] }];
+  assert.strictEqual(resolveCommitGuardOutcome(SILENT_5402, ['ffff0000111'], { slug: SLUG_5402, jobs: viaFixes }).verdict, 'silent_no_op');
+});
+
+test('resolveCommitGuardOutcome: a commit from a FAIL run of the fix chain gives no completion', () => {
+  const jobs = [
+    { slug: SLUG_5402, status: 'running' },
+    { slug: `${SLUG_5402}-fix-ac3`, status: 'failed', landedCommit: 'd2c10bde3' },
+  ];
+  const v = resolveCommitGuardOutcome(SILENT_5402, ['d2c10bde3aaaabbbb'], { slug: SLUG_5402, jobs });
+  assert.strictEqual(v.verdict, 'silent_no_op');
+});
+
+test('resolveCommitGuardOutcome: unrelated newer commit, no open fix chain → still completes', () => {
+  const jobs = [
+    { slug: SLUG_5402, status: 'running' },
+    { slug: `${SLUG_5402}-fix-ac3`, status: 'failed', landedCommit: 'd2c10bde3' },
+    { slug: '7777-unrelated', status: 'running' },
+  ];
+  const v = resolveCommitGuardOutcome(SILENT_5402, ['abcdef1234567', 'd2c10bde3aaaa'], { slug: SLUG_5402, jobs });
+  assert.strictEqual(v.verdict, 'already_satisfied_on_main');
+  assert.strictEqual(v.satisfyingSha, 'abcdef1234567');
 });

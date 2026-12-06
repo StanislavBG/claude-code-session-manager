@@ -10168,7 +10168,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           const satisfyingCommits = guardVerdict.verdict === 'silent_no_op'
             ? await findSatisfyingCommitOnMain(job)
             : [];
-          const finalVerdict = resolveCommitGuardOutcome(guardVerdict, satisfyingCommits);
+          const finalVerdict = resolveCommitGuardOutcome(guardVerdict, satisfyingCommits, { slug: job.slug, jobs: satisfyingCommits.length ? (await readQueue()).jobs : [] });
           verifyResult = finalVerdict;
           if (finalVerdict.verdict === 'already_satisfied_on_main') {
             console.log(`[scheduler] already-satisfied-on-main: ${job.slug} → completed (${finalVerdict.satisfyingSha})`);
@@ -12760,7 +12760,7 @@ async function reapDeadRunningJobs() {
             const satisfyingCommits = guardVerdict.verdict === 'silent_no_op'
               ? await findSatisfyingCommitOnMain(row)
               : [];
-            const finalVerdict = resolveCommitGuardOutcome(guardVerdict, satisfyingCommits);
+            const finalVerdict = resolveCommitGuardOutcome(guardVerdict, satisfyingCommits, { slug: row.slug, jobs: satisfyingCommits.length ? (await readQueue()).jobs : [] });
             if (finalVerdict.verdict !== 'already_satisfied_on_main') {
               effectiveSuccess = false;
               landedCommit = null;

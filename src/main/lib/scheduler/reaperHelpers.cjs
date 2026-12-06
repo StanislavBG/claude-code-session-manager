@@ -547,10 +547,56 @@ function selectReapableJobs(jobs, now, {
  * This function never widens what counts as evidence; it only decides what
  * to do once the caller's git query has already proven a satisfying commit
  * exists, so it can never turn a genuine no-op into a false 'completed'.
+ *
+ * Fix-chain guard (PRD 5402): `opts = { slug, jobs }` (queue rows). Returns
+ * null while ANY fix PRD of this job — slug `<slug>-fix-*` (fixPlanSlug.cjs
+ * naming) or a row whose `fixes` names it — is pending, running,
+ * investigating or needs_review: the fix chain is still deciding, and
+ * completing here would release dependents to race it (2026-12-06, 5384).
+ * Commits recorded as a chain row's `landedCommit` (how runs are attributed
+ * to commits) whose run ended FAIL (row status failed/needs_review, or a
+ * verifierVerdict of FAIL/REFUTED) are dropped as evidence; commit messages
+ * are never parsed.
  */
-function isAlreadySatisfiedOnMain(commits) {
+const OPEN_FIX_STATUSES = new Set(['pending', 'running', 'investigating', 'needs_review']);
+
+function rowFixesSlug(row, slug) {
+  const f = row && row.fixes;
+  if (typeof f === 'string') return f === slug;
+  if (Array.isArray(f)) return f.some((x) => x === slug || (x && (x.prd === slug || x.slug === slug)));
+  return false;
+}
+
+function isFixChainRow(row, slug) {
+  if (!row || typeof row.slug !== 'string' || row.slug === slug) return false;
+  return row.slug.startsWith(`${slug}-fix-`) || rowFixesSlug(row, slug);
+}
+
+function runFailed(row) {
+  if (row.status === 'failed' || row.status === 'needs_review') return true;
+  return typeof row.verifierVerdict === 'string' && /^(fail|refuted)/i.test(row.verifierVerdict);
+}
+
+function shaMatches(a, b) {
+  if (!a || !b) return false;
+  const n = Math.min(a.length, b.length);
+  return n >= 7 && a.slice(0, n) === b.slice(0, n);
+}
+
+function isAlreadySatisfiedOnMain(commits, opts = {}) {
   if (!Array.isArray(commits) || commits.length === 0) return null;
-  const sha = commits[0];
+  const { slug, jobs } = opts || {};
+  let pool = commits;
+  if (slug && Array.isArray(jobs)) {
+    const chain = jobs.filter((r) => isFixChainRow(r, slug));
+    if (chain.some((r) => OPEN_FIX_STATUSES.has(r.status))) return null;
+    const failedShas = [...chain, ...jobs.filter((r) => r && r.slug === slug)]
+      .filter((r) => typeof r.landedCommit === 'string' && r.landedCommit && runFailed(r))
+      .map((r) => r.landedCommit);
+    pool = commits.filter((c) => !failedShas.some((f) => shaMatches(c, f)));
+    if (pool.length === 0) return null;
+  }
+  const sha = pool[0];
   return {
     sha,
     verdict: 'already_satisfied_on_main',
@@ -571,9 +617,9 @@ function isAlreadySatisfiedOnMain(commits) {
  * so the whole finalize decision is directly unit-testable without spawning
  * a real job.
  */
-function resolveCommitGuardOutcome(guardVerdict, satisfyingCommits) {
+function resolveCommitGuardOutcome(guardVerdict, satisfyingCommits, opts) {
   if (!guardVerdict || guardVerdict.verdict !== 'silent_no_op') return guardVerdict ?? null;
-  const satisfied = isAlreadySatisfiedOnMain(satisfyingCommits);
+  const satisfied = isAlreadySatisfiedOnMain(satisfyingCommits, opts);
   if (!satisfied) return guardVerdict;
   return { verdict: satisfied.verdict, reason: satisfied.reason, satisfyingSha: satisfied.sha };
 }

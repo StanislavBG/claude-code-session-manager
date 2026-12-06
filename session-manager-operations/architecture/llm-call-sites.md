@@ -20,9 +20,15 @@ Read from the code on 2026-12-05. Cite identifiers, never line numbers. A new `c
 | `lib/classifyPromptTicket.cjs` → `runClaudeP` | judges a queued ticket: `inline` / `develop` | `sonnet` | none; `env: 'clean'` (credential-free) | yes | yes (step `classify-ticket`) |
 | `supervisor.cjs` `runProbe` | judges a stale job `ok` / `stuck` + action; code applies it behind a descendant-pid check | `claude-haiku-5-5` | none | yes | yes (step `supervisor-probe`) |
 
-Ledger rows from `runClaudeP` carry `caller.pipeline: 'session-manager'`; which ledger holds them is
-stated by PRD 5398. A ledgered call runs `--output-format json`, so its cost and usage are recorded on the row.
-`runClaudeP` defaults to no tools; the classifier keeps its clean env.
+**Ownership (RULE-17): a call counts under the project whose code makes it.** Every internal row above
+(`runClaudeP`'s `ledger` option and the supervisor probe) lands in Session Manager's OWN Tasks ledger, with
+`caller.pipeline: 'session-manager'` and one step per call site (`owner-review`, `memory-assist`,
+`memory-clusters`, `project-brief`, `doc-edit`, `classify-ticket`, `supervisor-probe`). The served project's
+root goes in `caller.runId` (`servedRunId`); a global-scope call records runId `'global'`. The ledger root is
+`smOwnLedgerCwd()` (`lib/claude/smOwnLedger.cjs`): `SM_OWN_LEDGER_CWD` (absolute), then the app package root,
+then the first known project cwd that is the session-manager repo with an ops dir. A row is skipped (warned
+once) only when `smOwnLedgerCwd()` resolves null. A ledgered call runs `--output-format json`, so its cost and
+usage are recorded on the row. `runClaudeP` defaults to no tools; the classifier keeps its clean env.
 
 Control flow: in every row above, plain code picks what to process, when, caps, dedup and retries; the
 model's JSON is validated and fails safe (`inline`, `send`, `ok`, refused write). None lets the model

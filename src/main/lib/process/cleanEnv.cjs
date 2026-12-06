@@ -79,7 +79,7 @@ function inferProcRole(extra) {
 }
 
 /** Stamp SM_PROC_ROLE onto a raw env object (for sites that deliberately do not
- *  use cleanChildEnv's secret stripping, e.g. runClaudeP/docEdit). Returns a copy. */
+ *  use cleanChildEnv's secret stripping, e.g. runClaudeP). Returns a copy. */
 function withProcRole(env, role) {
   return { ...env, [PROC_ROLE_ENV]: role };
 }
@@ -110,7 +110,6 @@ function cleanChildEnv(extra = {}) {
  */
 const CREDENTIAL_EXCEPTIONS = Object.freeze([
   Object.freeze({ site: 'runClaudeP', reason: 'internal one-shot aux claude -p (no tools beyond its sandbox, --strict-mcp-config); inherits process.env so the CLI auth env it was launched with keeps working' }),
-  Object.freeze({ site: 'docEdit', reason: 'internal one-shot aux claude -p that rewrites a doc the user asked to edit; inherits process.env for the same CLI-auth reason as runClaudeP' }),
 ]);
 
 /** Spawn sites that must pass a credential-free env. */

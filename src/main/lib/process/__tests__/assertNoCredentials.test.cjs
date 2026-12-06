@@ -38,7 +38,8 @@ describe('assertNoCredentials', () => {
   it('lets an exception site pass even with a secret key', () => {
     const env = { PATH: '/bin', GITHUB_TOKEN: 'x' };
     expect(() => assertNoCredentials(env, { site: 'runClaudeP' })).not.toThrow();
-    expect(() => assertNoCredentials(env, { site: 'docEdit' })).not.toThrow();
+    const retired = 'docEdit';
+    expect(() => assertNoCredentials(env, { site: retired })).toThrow();
   });
 
   it('refuses an unknown site name, even with a clean env', () => {
@@ -49,9 +50,9 @@ describe('assertNoCredentials', () => {
     }
   });
 
-  it('CREDENTIAL_EXCEPTIONS is frozen and names exactly runClaudeP + docEdit with a reason', () => {
+  it('CREDENTIAL_EXCEPTIONS is frozen and names exactly runClaudeP with a reason', () => {
     expect(Object.isFrozen(CREDENTIAL_EXCEPTIONS)).toBe(true);
-    expect(CREDENTIAL_EXCEPTIONS.map((e) => e.site).sort()).toEqual(['docEdit', 'runClaudeP']);
+    expect(CREDENTIAL_EXCEPTIONS.map((e) => e.site).sort()).toEqual(['runClaudeP']);
     for (const e of CREDENTIAL_EXCEPTIONS) {
       expect(Object.isFrozen(e)).toBe(true);
       expect(typeof e.reason).toBe('string');

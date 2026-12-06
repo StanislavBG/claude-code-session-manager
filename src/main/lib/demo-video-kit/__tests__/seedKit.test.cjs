@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 57 (ffmpeg dropped reasons are one line)', () => {
-  expect(KIT_VERSION).toBe('57');
+test('KIT_VERSION is bumped to 58 (two-tone origin marker, trim at the motion start)', () => {
+  expect(KIT_VERSION).toBe('58');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

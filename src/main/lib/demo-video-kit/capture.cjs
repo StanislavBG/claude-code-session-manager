@@ -28,14 +28,18 @@ const CLIP_SETTLE_MS = 500;
 // it is cut off by -t. (The .webm's t=0 is Playwright's first screencast frame, 0.1-0.3 s after
 // newPage(), so a wall-clock lead-in is only the fallback origin; see findMarkerEnd.)
 const CLIP_TAIL_MS = 1500;
-// The clip origin marker: a full-viewport magenta overlay painted for MARKER_MS right before the
+// The clip origin marker: a full-viewport two-tone overlay (left half magenta, right half green) painted for MARKER_MS right before the
 // scripted motion, then removed. The kept clip starts on the first decoded .webm frame after the last
-// magenta frame, so the marker never appears in it and the origin does not depend on seeing motion.
+// two-tone frame, so the marker never appears in it and the origin does not depend on seeing motion.
 const MARKER_ID = '__sm_clip_origin_marker';
 const MARKER_MS = 250;
 // Held after the marker is removed, before motion: the screencast lags paint by up to ~80 ms (measured
-// 12-5), so without it the first unmarked frame can already show the first scroll step.
+// 12-5), so without it the first unmarked frame can already show the first scroll step. The page
+// measures this hold (plus the trailing rAF) and the trim point adds it, so the kept clip starts at the motion.
 const MARKER_GAP_MS = 120;
+// Kept back from the measured gap so the trim never lands past the first scroll step (screencast frames
+// are emitted irregularly; one step = 100 ms of motion).
+const MARKER_TRIM_MARGIN_MS = 40;
 const FFMPEG_TIMEOUT_MS = 60000;
 const FFPROBE_TIMEOUT_MS = 15000;
 // Step-down ladder for the default clip encoder: width, fps, then quality (crf) — at most 6 tries.
@@ -204,9 +208,11 @@ function shotViewport(shot) {
   return { ...VIEWPORT };
 }
 
+// One scroll step per ~30 fps frame, so the kept clip moves every frame from its first one.
+const SCROLL_STEP_MS = 1000 / 30;
 /** Scroll by `px` pixels spread over `ms`, or just hold when px is 0. */
 async function scrollOver(page, px, ms) {
-  const steps = px ? Math.max(1, Math.round(ms / 100)) : 0;
+  const steps = px ? Math.max(1, Math.round(ms / SCROLL_STEP_MS)) : 0;
   if (!steps) { await page.waitForTimeout(ms); return; }
   const per = px / steps;
   for (let i = 0; i < steps; i++) {
@@ -224,7 +230,9 @@ function scrollPx(shot) {
 
 /**
  * Paint the origin marker, hold it MARKER_MS, remove it and wait two animation frames so the first
- * unmarked frame is painted, plus MARKER_GAP_MS so the screencast emits it before any motion. true when shown, false on any injection failure.
+ * unmarked frame is painted, plus MARKER_GAP_MS so the screencast emits it before any motion.
+ * Returns {gapMs} = ms measured in the page from the first unmarked paint to the motion start, or null
+ * on any injection failure.
  */
 async function paintOriginMarker(page) {
   try {
@@ -232,33 +240,46 @@ async function paintOriginMarker(page) {
       const raf = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
       const d = document.createElement('div');
       d.id = id;
-      d.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;background:#ff00ff;pointer-events:none');
+      d.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;background:linear-gradient(to right,#ff00ff 50%,#00ff00 50%)');
       (document.body || document.documentElement).appendChild(d);
-      raf(() => setTimeout(() => { d.remove(); raf(() => setTimeout(() => resolve(true), gap)); }, ms));
+      raf(() => setTimeout(() => {
+        d.remove();
+        requestAnimationFrame(() => {
+          const t0 = performance.now(); // the first unmarked frame is being painted
+          requestAnimationFrame(() => setTimeout(() => resolve(performance.now() - t0), gap));
+        });
+      }, ms));
     }), [MARKER_ID, MARKER_MS, MARKER_GAP_MS]);
-    return ok === true;
-  } catch { return false; }
+    if (typeof ok === 'number' && Number.isFinite(ok) && ok >= 0) return { gapMs: ok };
+    return ok === true ? { gapMs: 0 } : null;
+  } catch { return null; }
 }
 
-/** A showinfo `mean:[G B R]` (gbrp) of the origin marker: magenta. */
-function isMarkerMean(g, b, r) { return g < 60 && b > 195 && r > 195; }
+/** showinfo `mean:[G B R]` (gbrp) of the marker's left half (magenta) and right half (green). */
+function isMarkerLeft(g, b, r) { return g < 60 && b > 195 && r > 195; }
+function isMarkerRight(g, b, r) { return g > 195 && b < 60 && r < 60; }
 
 /**
- * The recording's origin: decode the .webm (ffmpeg, no shell, bounded) to per-frame means and return
- * {seconds} = pts of the first frame after the last magenta marker frame, or {reason}.
+ * The recording's origin: decode the .webm (ffmpeg, no shell, bounded) to per-frame means of each half
+ * and return {seconds} = pts of the first frame after the last two-tone marker frame (left magenta AND
+ * right green; a solid page in either color is not a marker), or {reason}.
  */
 function findMarkerEnd(run, webm) {
   let r;
   try {
     r = run(['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-i', webm, '-an',
-      '-vf', 'scale=64:36,format=gbrp,showinfo', '-fps_mode', 'passthrough', '-f', 'null', '-']);
+      '-filter_complex', '[0:v]scale=64:36,format=gbrp,split[a][b];[a]crop=32:36:0:0,showinfo@L[l];[b]crop=32:36:32:0,showinfo@R[r]',
+      '-map', '[l]', '-fps_mode', 'passthrough', '-f', 'null', '-',
+      '-map', '[r]', '-fps_mode', 'passthrough', '-f', 'null', '-']);
   } catch (e) { return { reason: firstLine(e) }; }
   const fail = ffmpegFailure(r);
   if (fail) return { reason: fail };
-  const frames = [];
-  for (const m of String(r.stderr || '').matchAll(/pts_time:\s*(-?[\d.]+)[^\n]*?mean:\[(\d+) (\d+) (\d+)\]/g)) {
-    frames.push({ t: Number(m[1]), marker: isMarkerMean(Number(m[2]), Number(m[3]), Number(m[4])) });
+  const halves = { L: new Map(), R: new Map() };
+  for (const m of String(r.stderr || '').matchAll(/\[showinfo@([LR]) [^\n]*?pts_time:\s*(-?[\d.]+)[^\n]*?mean:\[(\d+) (\d+) (\d+)\]/g)) {
+    const g = Number(m[3]); const b = Number(m[4]); const rr = Number(m[5]);
+    halves[m[1]].set(m[2], { t: Number(m[2]), hit: m[1] === 'L' ? isMarkerLeft(g, b, rr) : isMarkerRight(g, b, rr) });
   }
+  const frames = [...halves.L.entries()].map(([k, l]) => ({ t: l.t, marker: l.hit && !!(halves.R.get(k) || {}).hit }));
   let last = -1;
   frames.forEach((f, i) => { if (f.marker) last = i; });
   if (last < 0) return { reason: 'marker not found' };
@@ -287,7 +308,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     let webm;
     let focus;
     let leadInS = 0;
-    let marked = false;
+    let marked = null;
     let clicked = false;
     let info = { finalUrl: null, passwordField: false };
     let clickUrl = null;
@@ -332,7 +353,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
       return { reason: `record-failed: ${firstLine(e)}` };
     }
     const origin = marked ? findMarkerEnd(run, webm) : { reason: 'marker not painted' };
-    const startS = origin.reason ? leadInS : origin.seconds;
+    const startS = origin.reason ? leadInS : origin.seconds + Math.max(0, marked.gapMs - MARKER_TRIM_MARGIN_MS) / 1000;
     const out = transcodeToBudget(run, webm, outFile, viewport.width, CLIP_BUDGET, { startS, durationS });
     if (!out.buf) return out;
     const len = clipLength(probe, run, outFile);

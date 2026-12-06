@@ -103,7 +103,7 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
       expect(ys[0]).toBeLessThanOrEqual(scroll / (durationS * fps));
       const firstMoved = ys.findIndex((y) => y !== null && y > 0);
       expect(firstMoved).toBeGreaterThanOrEqual(0);
-      expect(firstMoved / fps).toBeLessThanOrEqual(0.25);
+      expect(firstMoved).toBeLessThanOrEqual(2); // first motion within 2 frames (<= 0.07 s at 30 fps)
     }
     fs.rmSync(outDir, { recursive: true, force: true });
   }, 240000);

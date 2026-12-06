@@ -66,9 +66,14 @@ function fakeFfmpeg(calls, sizeFor) {
 const argOf = (args, flag) => args[args.indexOf(flag) + 1];
 // Transcode calls only: not the -version probe, nor a null-muxer read (clip length or marker decode).
 const transcodes = (calls) => calls.filter((a) => !a.includes('-version') && a[a.length - 1] !== '-');
-// showinfo stderr for decoded .webm frames: `marks[i]` true = a magenta origin-marker frame (gbrp mean).
-const showinfo = (marks, step = 0.04) => marks.map((m, i) =>
-  `[Parsed_showinfo_2 @ 0x1] n:${i} pts:${i} pts_time:${(i * step).toFixed(2)} duration:1 fmt:gbrp s:64x36 mean:[${m ? '0 254 255' : '255 255 255'}] stdev:[0.0 0.0 0.0]`).join('\n');
+// showinfo stderr for decoded .webm frames, one line per half (showinfo@L / showinfo@R). `marks[i]`: true = a
+// two-tone origin-marker frame (left magenta, right green); 'magenta' / 'green' = a solid page in that color.
+const HALF = { white: '255 255 255', magenta: '0 254 255', green: '254 0 0' };
+const showinfo = (marks, step = 0.04) => marks.flatMap((m, i) => {
+  const [l, r] = m === true ? ['magenta', 'green'] : m ? [m, m] : ['white', 'white'];
+  return [['L', l], ['R', r]].map(([side, c]) =>
+    `[showinfo@${side} @ 0x1] n:${i} pts:${i} pts_time:${(i * step).toFixed(2)} duration:1 fmt:gbrp s:32x36 mean:[${HALF[c]}] stdev:[0.0 0.0 0.0]`);
+}).join('\n');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cap-'));
 
 describe('capture', () => {
@@ -233,7 +238,7 @@ describe('capture', () => {
     const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(log), ffmpeg });
     expect(r.items[0].durationS).toBe(3);
     const dec = calls.find((x) => x[x.length - 1] === '-' && argOf(x, '-i').endsWith('.webm'));
-    expect(argOf(dec, '-vf')).toContain('showinfo');
+    expect(argOf(dec, '-filter_complex')).toContain('showinfo@L');
     const a = transcodes(calls)[0];
     expect(argOf(a, '-ss')).toBe('0.680'); // the motion start, past every marker frame
     expect(a.indexOf('-ss')).toBeLessThan(a.indexOf('-i')); // input seek, before -i
@@ -241,6 +246,17 @@ describe('capture', () => {
     expect(a.indexOf('-t')).toBeGreaterThan(a.indexOf('-i'));
     // the marker is painted after load + settle, right before the motion (no scroll before it)
     expect(log.markers).toHaveLength(1);
+  });
+  it('a page solid in either marker color after the marker does not move the origin', async () => {
+    for (const solid of ['magenta', 'green']) {
+      const calls = [];
+      const base = fakeFfmpeg(calls, () => 10);
+      const marks = Array.from({ length: 40 }, (_, i) => (i >= 10 && i <= 16 ? true : i >= 20 ? solid : false));
+      const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+        ? { status: 0, stderr: showinfo(marks) } : base(args));
+      await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg });
+      expect(argOf(transcodes(calls)[0], '-ss'), solid).toBe('0.680');
+    }
   });
   it('a click-only clip starts at the marker end too, and the click still lands halfway', async () => {
     const calls = [];

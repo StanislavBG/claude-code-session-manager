@@ -38,8 +38,8 @@ describe('assertNoCredentials', () => {
   it('lets an exception site pass even with a secret key', () => {
     const env = { PATH: '/bin', GITHUB_TOKEN: 'x' };
     expect(() => assertNoCredentials(env, { site: 'runClaudeP' })).not.toThrow();
-    const retired = 'docEdit';
-    expect(() => assertNoCredentials(env, { site: retired })).toThrow();
+    // docEdit was retired as an exception in 5872d2a0e.
+    expect(() => assertNoCredentials(env, { site: 'docEdit' })).toThrow();
   });
 
   it('refuses an unknown site name, even with a clean env', () => {

@@ -103,9 +103,9 @@ function cleanChildEnv(extra = {}) {
 }
 
 /**
- * The ONLY spawn sites allowed to hand a headless child an env that still
- * carries secret-shaped keys. Both are internal one-shot `claude -p` helpers
- * that deliberately inherit process.env verbatim (withProcRole, not
+ * The ONLY spawn site allowed to hand a headless child an env that still
+ * carries secret-shaped keys: runClaudeP. It is the internal one-shot
+ * `claude -p` helper that deliberately inherits process.env verbatim (withProcRole, not
  * cleanChildEnv). Adding an entry is a deliberate security decision.
  */
 const CREDENTIAL_EXCEPTIONS = Object.freeze([

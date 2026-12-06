@@ -47,6 +47,20 @@ function scrollYs(file, frames) {
   }
   return out;
 }
+/** scrollY per decoded frame from the /meter page: at viewport row 10 the black run is (scrollY + 10) / 2 px. */
+function meterYs(file) {
+  const W = 1280;
+  const r = spawnSync(FF(), ['-hide_banner', '-loglevel', 'error', '-i', file,
+    '-vf', `crop=${W}:4:0:8,scale=${W}:1,format=gray`, '-f', 'rawvideo', '-'], { timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
+  const buf = r.stdout;
+  const out = [];
+  for (let f = 0; (f + 1) * W <= buf.length; f++) {
+    let n = 0;
+    while (n < W && buf[f * W + n] < 128) n++;
+    out.push(n * 2 - 10);
+  }
+  return out;
+}
 
 usePlaywrightCache();
 const ready = havePlaywright() && haveFfmpeg();
@@ -56,6 +70,11 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
   beforeAll(async () => {
     server = http.createServer((q, res) => {
       res.writeHead(200, { 'content-type': 'text/html' });
+      if (q.url === '/meter') {
+        // a CSS-only diagonal: at document y its black run is y / 2 px wide (no script, no frame lag)
+        res.end('<!doctype html><body style="margin:0;background:#fff"><div style="height:8000px;position:relative"><div style="position:absolute;left:0;top:0;width:1600px;height:3200px;background:#000;clip-path:polygon(0 0,1600px 3200px,0 3200px)"></div></div></body>');
+        return;
+      }
       if (q.url === '/bar') {
         res.end(`<!doctype html><body style="margin:0;background:#fff"><div style="height:6000px;position:relative"><div style="position:absolute;left:0;right:0;top:${BAR_Y}px;height:20px;background:#000"></div></div></body>`);
         return;
@@ -90,10 +109,10 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipstart-'));
     const durationS = 3;
     const scroll = 1800;
-    const shots = Array.from({ length: 3 }, () => ({ kind: 'clip', durationS, scroll }));
-    const r = await capture({ url: `${url}bar`, outDir, shots, max: 3 });
+    const shots = Array.from({ length: 5 }, () => ({ kind: 'clip', durationS, scroll }));
+    const r = await capture({ url: `${url}bar`, outDir, shots, max: 5 });
     expect(r.dropped).toEqual([]);
-    expect(r.items).toHaveLength(3);
+    expect(r.items).toHaveLength(5);
     for (const it of r.items) {
       const fps = probeFps(it.file);
       expect(fps).toBeGreaterThan(0);
@@ -104,6 +123,24 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
       const firstMoved = ys.findIndex((y) => y !== null && y > 0);
       expect(firstMoved).toBeGreaterThanOrEqual(0);
       expect(firstMoved).toBeLessThanOrEqual(2); // first motion within 2 frames (<= 0.07 s at 30 fps)
+    }
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }, 240000);
+
+  it('finishes a 3 s / 1800 px scroll inside the kept clip without stalled frames', async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipend-'));
+    const durationS = 3;
+    const scroll = 1800;
+    const r = await capture({ url: `${url}meter`, outDir, shots: [{ kind: 'clip', durationS, scroll }], max: 1 });
+    expect(r.dropped).toEqual([]);
+    const ys = meterYs(r.items[0].file);
+    console.log(`meter scrollY per frame: ${JSON.stringify(ys)}`);
+    const end = ys.findIndex((y) => y >= scroll - 4);
+    expect(end).toBeGreaterThan(0); // reaches the final scrollY within the kept clip
+    let run = 1;
+    for (let i = 1; i < end; i++) {
+      run = ys[i] === ys[i - 1] ? run + 1 : 1;
+      expect(run, `stall at frame ${i}`).toBeLessThan(3);
     }
     fs.rmSync(outDir, { recursive: true, force: true });
   }, 240000);

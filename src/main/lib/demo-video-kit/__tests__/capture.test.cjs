@@ -24,8 +24,9 @@ function fakePw(log = {}) {
 // Playwright fake with a recordVideo-capable newContext; close() flushes a fake .webm into recordVideo.dir.
 // `clock.t` (ms) advances in newPage by `clock.newPageMs`, on goto by `clock.gotoMs`, on every
 // waitForTimeout by its ms and on the origin-marker evaluate by `clock.markerMs`. A numeric evaluate arg
-// is a scroll step (logged in log.scrolls); an array arg is the origin marker (logged in log.markers).
-function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker = false, clock = { t: 0 } } = {}) {
+// An object arg {px, ms} is the in-page scroll (logged in log.scrolls, advances the clock by ms); an array
+// arg is the origin marker (logged in log.markers; resolves `markerResult`, a number like the page).
+function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker = false, markerResult = 0, clock = { t: 0 } } = {}) {
   const base = fakePw(log);
   const launch = base.chromium.launch;
   base.chromium.launch = async () => {
@@ -39,10 +40,10 @@ function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker
         async goto(u) { (log.clipGotos ||= []).push(u); clock.t += clock.gotoMs || 0; },
         async waitForTimeout(ms) { (log.waits ||= []).push(ms); clock.t += ms; },
         async evaluate(_fn, arg) {
-          if (typeof arg === 'number') { (log.scrolls ||= []).push(arg); return undefined; }
+          if (arg && !Array.isArray(arg) && typeof arg === 'object') { (log.scrolls ||= []).push(arg); clock.t += arg.ms; return undefined; }
           (log.markers ||= []).push(arg); clock.t += clock.markerMs || 0;
           if (failMarker) throw new Error('evaluate failed');
-          return true;
+          return markerResult;
         },
         locator() { return { first: () => ({ boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {} }) }; },
         video: () => ({ path: async () => webm }),
@@ -196,8 +197,10 @@ describe('capture', () => {
     expect(log.contexts[0].recordVideo.size).toEqual({ width: 1000, height: 600 });
     expect(log.clipGotos).toEqual(['http://x']);
     expect(log.ctxClosed).toBe(true);
-    expect(log.scrolls.reduce((a, b) => a + b, 0)).toBeCloseTo(600);
-    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(3000 + CLIP_TAIL_MS); // motion + trimmed tail hold
+    expect(log.scrolls).toHaveLength(1); // one in-page scroll, no per-step round-trips
+    expect(log.scrolls.reduce((a, b) => a + b.px, 0)).toBeCloseTo(600);
+    expect(log.scrolls.reduce((a, b) => a + b.ms, 0)).toBeCloseTo(3000 - 100); // motion ends three frames early
+    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(100 + CLIP_TAIL_MS); // final-scrollY hold + trimmed tail
     const tx = transcodes(calls);
     expect(tx).toHaveLength(1);
     expect(log.markers).toHaveLength(1); // one origin marker per clip
@@ -257,6 +260,21 @@ describe('capture', () => {
       await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg });
       expect(argOf(transcodes(calls)[0], '-ss'), solid).toBe('0.680');
     }
+  });
+  it('trims by the gap the marker evaluate resolves (a number); a non-number resolve falls back', async () => {
+    const marks = Array.from({ length: 40 }, (_, i) => (i >= 10 && i <= 16));
+    const run = async (markerResult) => {
+      const calls = [];
+      const base = fakeFfmpeg(calls, () => 10);
+      const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+        ? { status: 0, stderr: showinfo(marks) } : base(args));
+      const clock = { t: 0 };
+      await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw({}, { markerResult, clock }), ffmpeg, now: () => clock.t });
+      return argOf(transcodes(calls)[0], '-ss');
+    };
+    expect(await run(0)).toBe('0.680');
+    expect(await run(200)).toBe('0.840'); // + (200 - 40 ms trim margin)
+    expect(await run(true)).toBe('0.500'); // dead `true` branch gone: settle-only wall-clock fallback
   });
   it('a click-only clip starts at the marker end too, and the click still lands halfway', async () => {
     const calls = [];

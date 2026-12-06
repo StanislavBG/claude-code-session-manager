@@ -208,17 +208,28 @@ function shotViewport(shot) {
   return { ...VIEWPORT };
 }
 
-// One scroll step per ~30 fps frame, so the kept clip moves every frame from its first one.
-const SCROLL_STEP_MS = 1000 / 30;
-/** Scroll by `px` pixels spread over `ms`, or just hold when px is 0. */
+/**
+ * Scroll by `px` pixels spread over `ms`, or just hold when px is 0. The motion runs as one in-page
+ * requestAnimationFrame loop that sets scrollY from elapsed time (one page.evaluate awaiting the end),
+ * so evaluate latency never stretches the scroll past `ms` or stalls frames.
+ */
+// The motion ends three 30 fps frames before `ms`, so the kept clip's last frames show the final scrollY
+// even when the screencast drops or repeats a frame near the end.
+const SCROLL_END_LEAD_MS = 100;
 async function scrollOver(page, px, ms) {
-  const steps = px ? Math.max(1, Math.round(ms / SCROLL_STEP_MS)) : 0;
-  if (!steps) { await page.waitForTimeout(ms); return; }
-  const per = px / steps;
-  for (let i = 0; i < steps; i++) {
-    await page.evaluate((dy) => window.scrollBy(0, dy), per);
-    await page.waitForTimeout(ms / steps);
-  }
+  if (!px) { await page.waitForTimeout(ms); return; }
+  const motionMs = Math.max(0, ms - SCROLL_END_LEAD_MS);
+  await page.evaluate(({ px: dy, ms: dur }) => new Promise((resolve) => {
+    const y0 = window.scrollY;
+    const t0 = performance.now();
+    const tick = (t) => {
+      const f = dur > 0 ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1;
+      window.scrollTo(0, y0 + dy * f);
+      if (f >= 1) resolve(undefined); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), { px, ms: motionMs });
+  if (ms > motionMs) await page.waitForTimeout(ms - motionMs);
 }
 
 function scrollPx(shot) {
@@ -250,8 +261,7 @@ async function paintOriginMarker(page) {
         });
       }, ms));
     }), [MARKER_ID, MARKER_MS, MARKER_GAP_MS]);
-    if (typeof ok === 'number' && Number.isFinite(ok) && ok >= 0) return { gapMs: ok };
-    return ok === true ? { gapMs: 0 } : null;
+    return typeof ok === 'number' && Number.isFinite(ok) && ok >= 0 ? { gapMs: ok } : null;
   } catch { return null; }
 }
 

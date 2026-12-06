@@ -370,6 +370,10 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   human's consent to scripts, so a script must not grant it to itself. Any other write (a direct
   `setTaskSwitch` call, a hand edit) is outside the law and shows as "Changed outside Session Manager".
   Contract and the one such write so far: [tasks.md § the human switch](tasks.md#the-human-switch).
+- **App-internal one-shots are ledgered too.** Session Manager's own single-turn model calls (`runClaudeP` with a
+  ledger; `caller.pipeline: 'session-manager'`) are recorded in a Tasks ledger, but are app-started and never go
+  through the Task route (`POST /admin/tasks`); the 'Scripts may run Tasks' switch gates only scripts. Sites:
+  [llm-call-sites.md](llm-call-sites.md).
 - **The call is the caller's, not ours.** `--model` and `--effort` come from the named persona; the prompt is
   passed unchanged and no persona body is appended. `--no-session-persistence` applies unless the caller asks
   to persist or resume a session; a persisted Task's transcript is skipped by History, so its cost is counted

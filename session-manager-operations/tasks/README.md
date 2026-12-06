@@ -46,6 +46,13 @@ A `task.started` with no end reads as `running` until `startedAt + timeoutSec + 
 pass as `md-network-curator` (Fable, max), read-only, at most weekly per project. Its Task body holds the full
 record; the owner accepts or rejects each change via Review MD network, Mode 'Weekly consolidation'.
 
+## Session Manager rows
+
+`caller.pipeline: 'session-manager'` rows are the app's own one-turn model calls (`runClaudeP`), not
+Task-route runs, so the 'Scripts may run Tasks' switch does not apply. `caller.step` names the site:
+`memory-clusters`, `project-brief`, `memory-assist` (as `memory-assist:<kind>`), `owner-review`, `doc-edit`,
+`classify-ticket`, `supervisor-probe`. Inventory: [llm-call-sites.md](../architecture/llm-call-sites.md).
+
 ## Retention
 
 `tasksDays` in `~/.claude/session-manager/ops-retention.json` (`opsRetentionSettings.cjs`,

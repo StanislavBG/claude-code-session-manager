@@ -12,18 +12,21 @@ Read from the code on 2026-12-05. Cite identifiers, never line numbers. A new `c
 | --- | --- | --- | --- | --- | --- |
 | `lib/tasks/memoryConsolidation.cjs` (via `POST /admin/tasks`) | writes the weekly MD-network proposal | persona (pinned) | read-only persona | yes | **yes** |
 | `lib/tasks/mitigationReview.cjs` (via `POST /admin/tasks`) | judges registered model mitigations | persona (pinned) | persona | yes | **yes** |
-| `lib/feedback-remote/ownerReview.cjs` → `runClaudeP` | judges a feedback proposal's owner project | `sonnet` | none (`tools: ''`) | yes | no (gap) |
-| `memoryAssist.cjs` → `runClaudeP` | writes an answer / one memory edit | `sonnet` | default set (gap) | yes | no (gap) |
-| `projectBrief.cjs` → `runClaudeP` | writes the Project Brief JSON | `sonnet` | default set (gap) | yes | no (gap) |
-| `memoryAggregate.cjs` → `runClaudeP` | writes memory clusters JSON | `sonnet` | default set (gap) | **no (gap)** | no (gap) |
-| `docEdit.cjs` `runClaude` | rewrites a doc the user asked to edit | caller-pinned (`sonnet`) | default set (gap) | **no (gap)** | no (gap) |
-| `lib/classifyPromptTicket.cjs` | judges a queued ticket: `inline` / `develop` | `sonnet` | default set (gap) | **no (gap)** | no (gap) |
-| `supervisor.cjs` `runProbe` | judges a stale job `ok` / `stuck` + action; code applies it behind a descendant-pid check | `claude-haiku-5-5` | **`Bash`** (gap) | **no (gap)** | no (gap) |
+| `lib/feedback-remote/ownerReview.cjs` → `runClaudeP` | judges a feedback proposal's owner project | `sonnet` | none | yes | yes (step `owner-review`) |
+| `memoryAssist.cjs` → `runClaudeP` | writes an answer / one memory edit | `sonnet` | none | yes | yes (step `memory-assist:<kind>`) |
+| `projectBrief.cjs` → `runClaudeP` | writes the Project Brief JSON | `sonnet` | none | yes | yes (step `project-brief`) |
+| `memoryAggregate.cjs` → `runClaudeP` | writes memory clusters JSON | `sonnet` | none | yes | yes (step `memory-clusters`) |
+| `docEdit.cjs` → `runClaudeP` | rewrites a doc the user asked to edit | caller-pinned (`sonnet`) | none | yes | yes (step `doc-edit`) |
+| `lib/classifyPromptTicket.cjs` → `runClaudeP` | judges a queued ticket: `inline` / `develop` | `sonnet` | none; `env: 'clean'` (credential-free) | yes | yes (step `classify-ticket`) |
+| `supervisor.cjs` `runProbe` | judges a stale job `ok` / `stuck` + action; code applies it behind a descendant-pid check | `claude-haiku-5-5` | none | yes | yes (step `supervisor-probe`) |
+
+Ledger rows from `runClaudeP` carry `caller.pipeline: 'session-manager'`; which ledger holds them is
+stated by PRD 5398. A ledgered call runs `--output-format json`, so its cost and usage are recorded on the row.
+`runClaudeP` defaults to no tools; the classifier keeps its clean env.
 
 Control flow: in every row above, plain code picks what to process, when, caps, dedup and retries; the
 model's JSON is validated and fails safe (`inline`, `send`, `ok`, refused write). None lets the model
-choose the next step. The gaps are tools, slots and the ledger, queued as PRDs in Epic
-`check-your-claude-p-call-sites-against-portfolio-73a29863`.
+choose the next step.
 
 ## Named exceptions (allowed tools or several turns)
 
@@ -34,7 +37,7 @@ choose the next step. The gaps are tools, slots and the ledger, queued as PRDs i
 | Failed-job investigation — `scheduler.cjs` `spawnInvestigation` (`opus`) | Recovery-ladder diagnosis must read the worktree and logs with tools across turns; slot-gated, deadman-killed, code restores job status. |
 | Tasks — `lib/tasks/taskRun.cjs` | The ledgered executor itself; the caller's flags decide tools/turns and the caller owns its exception. |
 | `lib/claude/builtinTools.cjs` probe (`haiku`, `-p hi`) | CLI introspection, not writing or judging: reads the `system/init` event (tool + skill names) and kills the child before a reply. |
-| `lib/claude/modelCatalog.cjs` probe (`haiku`, `/model`, `/effort`) | CLI introspection: slash commands answered by the CLI, parsed for model aliases and effort levels. |
+| `lib/claude/modelCatalog.cjs` probe (`haiku`, `/model`, `/effort`) | CLI introspection: slash commands answered by the CLI, parsed for model aliases and effort levels. Calls `runClaudeP` with `tools: null` (opts out of the no-tools default) and no ledger — unledgered by design. |
 | `scripts/job-sandbox-probe.cjs` (`haiku`) | Manual developer diagnostic that proves the job sandbox blocks tools; needs tools by design, never run by the app. |
 
 Not model calls (no `-p`): `claudeCliCaps.cjs` (`--help`), `claudeBin.cjs` and `credentials.cjs`

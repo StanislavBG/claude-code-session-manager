@@ -205,7 +205,7 @@ async function doResolve({ cwd, force, deps }) {
 
   const run = d.runClaudeP || require('./runClaudeP.cjs').runClaudeP;
   const probe = async (prompt) => {
-    try { return await run(prompt, { model: 'haiku', timeoutMs: PROBE_TIMEOUT_MS }); } catch { return { ok: false }; }
+    try { return await run(prompt, { model: 'haiku', timeoutMs: PROBE_TIMEOUT_MS, tools: null }); } catch { return { ok: false }; }
   };
   const [modelRes, effortRes] = await Promise.all([probe('/model'), probe('/effort')]);
   const liveAliases = modelRes && modelRes.ok ? parseAliases(modelRes.out) : null;

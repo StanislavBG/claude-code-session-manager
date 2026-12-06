@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writeClaudeStub, reapClaudeStubs } = require('../../../../../tests/helpers/claudeStub.cjs');
-const { runClaudeP } = require('../runClaudeP.cjs');
+const { runClaudeP, ledgerCwdFor } = require('../runClaudeP.cjs');
 
 const prevBin = process.env.SM_CLAUDE_BIN;
 afterEach(() => {
@@ -92,8 +92,148 @@ test("tools: '' puts --tools= right before --strict-mcp-config", async () => {
   expect(argv[i + 1]).toBe('--strict-mcp-config');
 });
 
-test('without tools the argv carries no --tools flag', async () => {
+test('default (no tools option) puts --tools= right before --strict-mcp-config', async () => {
   const argv = await captureArgv({});
+  const i = argv.indexOf('--tools=');
+  expect(i).toBeGreaterThan(-1);
+  expect(argv[i + 1]).toBe('--strict-mcp-config');
+});
+
+test('explicit tools string wins', async () => {
+  const argv = await captureArgv({ tools: 'Read' });
+  expect(argv).toContain('--tools=Read');
+  expect(argv).not.toContain('--tools=');
+});
+
+test('tools: null omits the flag', async () => {
+  const argv = await captureArgv({ tools: null });
   expect(argv.some((a) => a.startsWith('--tools'))).toBe(false);
   expect(argv).toContain('--strict-mcp-config');
+});
+
+function opsProject() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-proj-'));
+  fs.mkdirSync(path.join(root, 'session-manager-operations'));
+  return root;
+}
+function stubLedger({ startThrows = false, startNull = false } = {}) {
+  const calls = { start: [], end: [] };
+  return {
+    calls,
+    appendTaskStart: async (cwd, row) => { calls.start.push({ cwd, row }); if (startThrows) throw new Error('boom'); return startNull ? null : { ok: 1 }; },
+    appendTaskEnd: async (cwd, row) => { calls.end.push({ cwd, row }); return { ok: 1 }; },
+  };
+}
+function jsonStub(argvFile) {
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+${argvFile ? `require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify({ argv: process.argv.slice(2), env: process.env }));` : ''}
+readPrompt();
+const json = process.argv.includes('json');
+process.stdout.write(json ? JSON.stringify({ type: 'result', result: 'hi there', total_cost_usd: 0.0123, usage: { input_tokens: 5 } }) : 'plain');
+process.exit(0);
+`,
+  });
+}
+
+test('ledger: start + exactly one ok end row, json unwrapped, costUsd recorded', async () => {
+  const root = opsProject();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const argvFile = path.join(dir, 'argv.json');
+  jsonStub(argvFile);
+  const tl = stubLedger();
+  const res = await runClaudeP('prompt!', { model: 'haiku', timeoutMs: 60_000, ledger: { cwd: root, step: 'brief' }, deps: { taskLedger: tl } });
+  expect(res.ok).toBe(true);
+  expect(res.out).toBe('hi there');
+  expect(res.costUsd).toBe(0.0123);
+  const { argv } = JSON.parse(fs.readFileSync(argvFile, 'utf8'));
+  expect(argv[argv.indexOf('--output-format') + 1]).toBe('json');
+  expect(tl.calls.start).toHaveLength(1);
+  expect(tl.calls.start[0].cwd).toBe(root);
+  expect(tl.calls.start[0].row.caller).toEqual({ pipeline: 'session-manager', step: 'brief' });
+  expect(tl.calls.start[0].row.model).toBe('haiku');
+  expect(tl.calls.start[0].row.prompt).toBe('prompt!');
+  expect(tl.calls.end).toHaveLength(1);
+  const end = tl.calls.end[0].row;
+  expect(end.status).toBe('ok');
+  expect(end.taskId).toBe(tl.calls.start[0].row.taskId);
+  expect(end.costUsd).toBe(0.0123);
+  expect(end.usage).toEqual({ input_tokens: 5 });
+});
+
+test('without ledger output stays text and no ledger call happens', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const argvFile = path.join(dir, 'argv.json');
+  jsonStub(argvFile);
+  const res = await runClaudeP('p', { timeoutMs: 60_000 });
+  expect(res.out).toBe('plain');
+  const { argv } = JSON.parse(fs.readFileSync(argvFile, 'utf8'));
+  expect(argv[argv.indexOf('--output-format') + 1]).toBe('text');
+});
+
+test('timeout writes a single end row with status timeout', async () => {
+  const root = opsProject();
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+setTimeout(() => process.exit(0), 30000);
+`,
+  });
+  const tl = stubLedger();
+  const res = await runClaudeP('p', { timeoutMs: 1500, ledger: { cwd: root, step: 's' }, deps: { taskLedger: tl } });
+  expect(res.ok).toBe(false);
+  expect(res.error).toBe('timeout');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(tl.calls.end).toHaveLength(1);
+  expect(tl.calls.end[0].row.status).toBe('timeout');
+}, 30_000);
+
+test('spawn failure (missing bin) ends spawn_failed', async () => {
+  const root = opsProject();
+  process.env.SM_CLAUDE_BIN = path.join(os.tmpdir(), 'no-such-claude-bin-xyz');
+  const tl = stubLedger();
+  const res = await runClaudeP('p', { timeoutMs: 5000, ledger: { cwd: root, step: 's' }, deps: { taskLedger: tl } });
+  expect(res.ok).toBe(false);
+  if (tl.calls.end.length) expect(tl.calls.end[0].row.status).toBe('spawn_failed');
+  expect(tl.calls.end.length).toBeLessThanOrEqual(1);
+});
+
+test('rejecting appendTaskStart → no end row, result unchanged', async () => {
+  const root = opsProject();
+  jsonStub(null);
+  const tl = stubLedger({ startThrows: true });
+  const res = await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd: root, step: 's' }, deps: { taskLedger: tl } });
+  expect(res.ok).toBe(true);
+  expect(tl.calls.start).toHaveLength(1);
+  expect(tl.calls.end).toHaveLength(0);
+});
+
+test('bare tmp dir cwd → no ledger call; ledgerCwdFor guards', async () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-bare-'));
+  expect(ledgerCwdFor(bare)).toBe(null);
+  expect(ledgerCwdFor('relative/dir')).toBe(null);
+  expect(ledgerCwdFor(undefined)).toBe(null);
+  jsonStub(null);
+  const tl = stubLedger();
+  const res = await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd: bare, step: 's' }, deps: { taskLedger: tl } });
+  expect(res.ok).toBe(true);
+  expect(res.out).toBe('plain');
+  expect(tl.calls.start).toHaveLength(0);
+  expect(tl.calls.end).toHaveLength(0);
+  expect(fs.existsSync(path.join(bare, 'session-manager-operations'))).toBe(false);
+});
+
+test("env: 'clean' does not inherit process.env", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const argvFile = path.join(dir, 'argv.json');
+  jsonStub(argvFile);
+  process.env.RUNCLAUDEP_PROBE_TOKEN = 'leak';
+  try {
+    await runClaudeP('p', { timeoutMs: 60_000, env: 'clean' });
+    const { env } = JSON.parse(fs.readFileSync(argvFile, 'utf8'));
+    expect(env.RUNCLAUDEP_PROBE_TOKEN).toBeUndefined();
+    expect(env.SM_KG_INTERNAL).toBe('1');
+    expect(env.PATH).toBeTruthy();
+  } finally { delete process.env.RUNCLAUDEP_PROBE_TOKEN; }
 });

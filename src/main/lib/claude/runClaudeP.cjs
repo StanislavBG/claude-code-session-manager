@@ -21,16 +21,107 @@ const { resolveClaudeBin, claudeSpawnTarget } = require('./claudeBin.cjs');
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('./claudeCliCaps.cjs');
 const { buildJobSandboxSettings } = require('./jobSandboxPolicy.cjs');
 const { feedChildStdin } = require('../process/childStdin.cjs');
-const { withProcRole, assertNoCredentials } = require('../process/cleanEnv.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { withProcRole, assertNoCredentials, cleanChildEnv, pathWithUserBins } = require('../process/cleanEnv.cjs');
 
 const MAX_OUT_BYTES = 8 * 1024 * 1024;
 
-/** Spawn `claude -p`, capture stdout. Resolves {ok, out, error} — never throws. */
-async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = undefined } = {}) {
+let ledgerWarned = false;
+function warnLedgerOnce(e) {
+  if (ledgerWarned) return;
+  ledgerWarned = true;
+  console.warn('[runClaudeP] Tasks ledger write failed (further failures silenced):', e && e.message);
+}
+
+/**
+ * ledgerCwdFor(cwd) — the single cwd guard for the ledger option. Returns the
+ * project root (activeSessions.projectRootOf) only when cwd is an absolute
+ * string and that root already has a session-manager-operations directory;
+ * else null. Never creates an ops root.
+ */
+function ledgerCwdFor(cwd) {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
+  try {
+    const { projectRootOf } = require('../activeSessions.cjs');
+    const root = projectRootOf(cwd);
+    if (typeof root !== 'string' || !path.isAbsolute(root)) return null;
+    return fs.statSync(path.join(root, 'session-manager-operations')).isDirectory() ? root : null;
+  } catch { return null; }
+}
+
+function endStatusOf(res) {
+  if (res.error === 'timeout') return 'timeout';
+  if (res.spawnFailed) return 'spawn_failed';
+  return res.ok ? 'ok' : 'error';
+}
+
+/**
+ * Spawn `claude -p`, capture stdout. Resolves {ok, out, error} — never throws.
+ *
+ * Options:
+ * - tools: default '' → `--tools=` (one turn, no tools; RULE-17). A string
+ *   wins (`--tools=Read`). `null` omits the flag — documented opt-out used only
+ *   by modelCatalog's slash-command probes.
+ * - ledger: { cwd, step } → records the run in that project's Tasks ledger
+ *   (caller { pipeline: 'session-manager', step }): one start row before spawn,
+ *   exactly one end row from the settled result. Runs with
+ *   `--output-format json`, unwraps `result` into `out`, and records
+ *   total_cost_usd as costUsd + usage. Skipped when ledgerCwdFor(cwd) is null.
+ *   Ledger failures are warned once per process and never change the result.
+ * - env: 'clean' → cleanChildEnv({ PATH: pathWithUserBins() }) + SM_KG_INTERNAL=1
+ *   instead of inheriting process.env.
+ * - deps.taskLedger: test seam (default ../tasks/taskLedger.cjs).
+ */
+async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, deps = {} } = {}) {
   await ensureCliCapsProbed();
+  const ledgerCwd = ledger ? ledgerCwdFor(ledger.cwd) : null;
+  const json = !!ledgerCwd;
+  let taskLedger = null;
+  let taskId = null;
+  let startedAt = null;
+  if (ledgerCwd) {
+    try {
+      taskLedger = deps.taskLedger || require('../tasks/taskLedger.cjs');
+      taskId = crypto.randomUUID();
+      startedAt = new Date().toISOString();
+      const row = await taskLedger.appendTaskStart(ledgerCwd, {
+        taskId, startedAt, model, prompt,
+        caller: { pipeline: 'session-manager', step: String(ledger.step || '') },
+      });
+      if (!row) taskLedger = null;
+    } catch (e) { warnLedgerOnce(e); taskLedger = null; }
+  }
+  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env });
+  if (json && typeof res.out === 'string') {
+    try {
+      const parsed = JSON.parse(res.out);
+      if (parsed && typeof parsed === 'object') {
+        res.costUsd = typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : null;
+        res.usage = parsed.usage ?? null;
+        res.out = typeof parsed.result === 'string' ? parsed.result : '';
+      }
+    } catch { /* leave raw */ }
+  }
+  if (taskLedger) {
+    try {
+      await taskLedger.appendTaskEnd(ledgerCwd, {
+        taskId, startedAt, endedAt: new Date().toISOString(), status: endStatusOf(res),
+        costUsd: res.costUsd ?? null, usage: res.usage ?? null,
+        output: res.out || '', stderrTail: (res.err || '').slice(-4000),
+      });
+    } catch (e) { warnLedgerOnce(e); }
+  }
+  const { costUsd, usage, spawnFailed, ...pub } = res;
+  void spawnFailed;
+  return json ? { ...pub, costUsd: costUsd ?? null, usage: usage ?? null } : pub;
+}
+
+function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env }) {
   return new Promise((resolve) => {
     let bin;
-    try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}` }); return; }
+    try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}`, spawnFailed: true }); return; }
     // No spawn cwd is set, so the child inherits process.cwd() — the sandbox roots there.
     const sandboxDir = process.cwd();
     const sandbox = buildJobSandboxSettings({ agentType: 'aux', worktreeDir: sandboxDir, projectRoot: sandboxDir, homeDir: os.homedir(), tmpDir: os.tmpdir(), deps: { available: false, missing: [] } });
@@ -41,18 +132,24 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       ...headlessPermissionArgs(),
       ...(typeof tools === 'string' ? [`--tools=${tools}`] : []),
       '--strict-mcp-config',
-      '--output-format', 'text',
+      '--output-format', json ? 'json' : 'text',
     ];
     if (systemPrompt) args.push('--append-system-prompt', systemPrompt);
     const target = claudeSpawnTarget('aux', 'runclaudep', bin);
-    const childEnv = withProcRole({ ...process.env, SM_KG_INTERNAL: '1' }, 'aux');
+    const baseEnv = env === 'clean' ? cleanChildEnv({ PATH: pathWithUserBins() }) : process.env;
+    const childEnv = withProcRole({ ...baseEnv, SM_KG_INTERNAL: '1' }, 'aux');
     assertNoCredentials(childEnv, { site: 'runClaudeP' }); // named exception: CREDENTIAL_EXCEPTIONS
-    const child = spawn(target.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
+    let settled = false;
+    const done = (r) => { if (settled) return; settled = true; resolve(r); };
+    let child;
+    try {
+      child = spawn(target.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
+    } catch (e) { done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); return; }
     feedChildStdin(child, prompt);
     let out = '';
     let err = '';
     let killedForSize = false;
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } resolve({ ok: false, error: 'timeout', out }); }, timeoutMs);
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } done({ ok: false, error: 'timeout', out, err }); }, timeoutMs);
     child.stdout.on('data', (d) => {
       if (out.length > MAX_OUT_BYTES) {
         if (!killedForSize) { killedForSize = true; try { child.kill('SIGKILL'); } catch { /* */ } }
@@ -61,9 +158,9 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       out += d;
     });
     child.stderr.on('data', (d) => { if (err.length < MAX_OUT_BYTES) err += d; });
-    child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, error: e?.message || 'spawn error' }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, out, err }); });
+    child.on('error', (e) => { clearTimeout(timer); done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); });
+    child.on('close', (code) => { clearTimeout(timer); done({ ok: code === 0, code, out, err }); });
   });
 }
 
-module.exports = { runClaudeP };
+module.exports = { runClaudeP, ledgerCwdFor };

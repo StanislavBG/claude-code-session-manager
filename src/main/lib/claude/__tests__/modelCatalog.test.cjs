@@ -72,8 +72,8 @@ describe('resolveModelCatalog', () => {
     expect(c.sources).toEqual({ aliases: 'probe', models: 'binary', effortLevels: 'probe' });
     expect(c.degraded).toBe(false);
     expect(c.claudeVersion).toBe('2.1.277');
-    expect(t.runClaudeP).toHaveBeenCalledWith('/model', { model: 'haiku', timeoutMs: 45000 });
-    expect(t.runClaudeP).toHaveBeenCalledWith('/effort', { model: 'haiku', timeoutMs: 45000 });
+    expect(t.runClaudeP).toHaveBeenCalledWith('/model', { model: 'haiku', timeoutMs: 45000, tools: null });
+    expect(t.runClaudeP).toHaveBeenCalledWith('/effort', { model: 'haiku', timeoutMs: 45000, tools: null });
     expect(t.writeJson).toHaveBeenCalledWith(CACHE, c);
   });
   it('availableModels is null when no scope defines it', async () => {

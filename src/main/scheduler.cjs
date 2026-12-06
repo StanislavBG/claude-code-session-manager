@@ -301,7 +301,7 @@ const { splitFrontmatter, parsePrdFile, serializePrdFile, isArtifactOnlyDeclarat
 const { applyStructuredPrdPatch } = require('./lib/prd/prdBodyPatch.cjs');
 const { resolvePersonaDefaultEstimate, DEFAULT_PRD_AGENT_TYPE } = require('./lib/prd/prdAgentType.cjs');
 const { resolveDepSlug, findNearMatches, bareSlug } = require('./lib/prd/depSlugResolve.cjs');
-const { writeJsonAtomic, readJsonOrSync, readJsonOr } = require('./lib/util/atomicFs.cjs');
+const { writeJsonAtomic, readJsonOrSync, readJsonOr, writeTextAtomicSync } = require('./lib/util/atomicFs.cjs');
 const { writeToolRiskGuardSettingsFile } = require('./lib/epic/guardSpawnSettings.cjs');
 const toolRiskMarks = require('./lib/claude/toolRiskMarks.cjs');
 const toolClearance = require('./lib/scheduler/toolClearance.cjs');
@@ -2843,7 +2843,7 @@ async function reconcilePass(state) {
     entry.isFixPlan = classifyDiscoveredFixPlan(p, slug);
     // Parent slug recorded by the fix-plan template (`fixOf`): the slug's
     // leading number is the parent's parallelGroup, not its number.
-    if (entry.isFixPlan && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
+    stampFixOfOnRow(entry, p);
     // Validator-quality provenance: the PRD's `fixes` frontmatter rides on the
     // row (and into history.jsonl) so validationQuality never re-reads PRD
     // files. Absent/empty → no key at all.
@@ -4550,6 +4550,33 @@ async function resolveFixPlanPath(failedJob) {
   const fixSlug = `${String(group).padStart(2, '0')}-fix-${baseSlug}`;
   const fixPath = path.join(livePrdDir ?? prdPaths.prdDirForCwd(failedJob.cwd), `${fixSlug}.md`);
   return { fixPath, fixSlug, group, livePrdDir };
+}
+
+/** Copy a parsed fix plan's `fixOf` onto its queue row (reconcile row build). */
+function stampFixOfOnRow(entry, p) {
+  if (entry.isFixPlan && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
+  return entry;
+}
+
+/**
+ * The scheduler — not the investigation LLM — records the parent slug: after
+ * the fix plan lands at fixPath, write `fixOf: <parentSlug>` into its
+ * frontmatter (replacing any existing fixOf line). Atomic, sync: called from
+ * the investigation's non-async exit callback, before any reconcile reads it.
+ */
+function stampFixOfInFixPlan(fixPath, parentSlug) {
+  const text = fs.readFileSync(fixPath, 'utf8');
+  const m = text.match(/^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---)/);
+  const line = `fixOf: ${parentSlug}`;
+  let next;
+  if (m) {
+    const fm = m[2].split(/\r?\n/).filter((l) => !/^fixOf\s*:/.test(l));
+    fm.push(line);
+    next = m[1] + fm.join('\n') + text.slice(m[1].length + m[2].length);
+  } else {
+    next = `---\n${line}\n---\n${text}`;
+  }
+  writeTextAtomicSync(fixPath, next);
 }
 
 /**
@@ -7869,10 +7896,8 @@ python3 -I -c "import json,sys; L=[o for o in (json.loads(l) for l in open(sys.a
    cwd: ${cwd}
    estimateMinutes: <your time estimate>
    isFixPlan: true
-   fixOf: ${failedJob.slug}
    ---
    \`\`\`
-   \`fixOf\` names the parent PRD this plan heals — copy it exactly.
    \`isFixPlan: true\` is REQUIRED — it is the scheduler's provenance signal that this PRD is a
    genuine auto-authored fix plan (not a human/agent PRD whose slug merely happens to start with
    "fix-"); omitting it means this fix plan will not get its depth-cap/zero-edit-commit-guard
@@ -8286,6 +8311,9 @@ async function spawnInvestigationUntracked(failedJob, runDir, { deadChild = null
       }
       if (fs.existsSync(fixPath)) {
         console.log(`[scheduler] investigation produced fix plan: ${fixSlug}`);
+        try { stampFixOfInFixPlan(fixPath, failedJob.slug); } catch (e) {
+          console.error('[scheduler] stampFixOfInFixPlan error', fixPath, e);
+        }
         mutate((s) => {
           const j = s.jobs.find((x) => x.slug === failedJob.slug);
           if (j) j.autoFixOutcome = 'plan';
@@ -16680,6 +16708,8 @@ module.exports = {
   isPromotableOriginal,
   applyRcaClassification,
   healTargetForFix,
+  stampFixOfOnRow,
+  stampFixOfInFixPlan,
   applyFixSuccessToOriginal,
   buildInvestigationPrompt,
   readRunOutcomeSidecars,

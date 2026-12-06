@@ -84,6 +84,8 @@ async function parsePrdRaw(filePath) {
     slug: base,
     path: filePath,
     title: fm.title || base,
+    // Parent slug a fix plan heals; the scheduler stamps it (stampFixOfInFixPlan).
+    fixOf: typeof fm.fixOf === 'string' && fm.fixOf.trim() ? fm.fixOf.trim() : null,
     cwd,
     estimateMinutes: fm.estimateMinutes ? Number(fm.estimateMinutes) || null : null,
     parallelGroup: (fm.parallelGroup ? Number(fm.parallelGroup) || null : null) ?? groupFromName ?? 99,

@@ -6,12 +6,11 @@
 
 'use strict';
 
-import { test, expect, describe, beforeEach, afterEach, vi } from 'vitest';
+import { test, expect, describe, beforeEach, vi } from 'vitest';
 
-const fsMod = require('node:fs');
 const osMod = require('node:os');
 const pathMod = require('node:path');
-const { writeClaudeStub, reapClaudeStubs } = require('../../../tests/helpers/claudeStub.cjs');
+const { projectRootOf } = require('../lib/activeSessions.cjs');
 
 // docEdit.cjs requires chatRunner.cjs at module scope and calls `chatRunner.run(...)`
 // as a property access, so patching `run` on the already-required (cached) module
@@ -22,7 +21,7 @@ const runCalls = [];
 beforeEach(() => { runCalls.length = 0; });
 chatRunnerModule.run = (opts) => { runCalls.push(opts); };
 
-const { runClaude, parseDocEdit, editPrompt, truncateDocumentText, MAX_DOC_CONTEXT, docEditViaSession, attachWindow } = require('../docEdit.cjs');
+const { runDocEdit, DOC_EDIT_SYSTEM, parseDocEdit, editPrompt, truncateDocumentText, MAX_DOC_CONTEXT, docEditViaSession, attachWindow } = require('../docEdit.cjs');
 const { duplicateNameFor } = require('../files.cjs');
 
 const broadcasts = [];
@@ -224,31 +223,42 @@ describe('docEditViaSession', () => {
   });
 });
 
-describe('runClaude stdin prompt', () => {
-  const prevBin = process.env.SM_CLAUDE_BIN;
-  afterEach(() => {
-    if (prevBin === undefined) delete process.env.SM_CLAUDE_BIN; else process.env.SM_CLAUDE_BIN = prevBin;
-    reapClaudeStubs();
+describe('runDocEdit (shared runClaudeP + session slot)', () => {
+  function slotsStub(token = 'tok') {
+    const calls = { acquire: [], release: [] };
+    return { calls, acquire: (k) => { calls.acquire.push(k); return token; }, release: (t) => { calls.release.push(t); } };
+  }
+  const input = { path: pathMod.join(osMod.homedir(), 'notes', 'doc.md'), before: 'old', instruction: 'shorten' };
+
+  test('passes model, timeoutMs, systemPrompt and ledger to runClaudeP; releases slot', async () => {
+    const slots = slotsStub();
+    const seen = [];
+    const res = await runDocEdit(input, { sessionSlots: slots, runClaudeP: async (prompt, opts) => { seen.push({ prompt, opts }); return { ok: true, out: '{"after":"new"}' }; } });
+    expect(res).toEqual({ ok: true, after: 'new' });
+    expect(seen).toHaveLength(1);
+    const { opts } = seen[0];
+    expect(opts.model).toBe('sonnet');
+    expect(opts.timeoutMs).toBe(90_000);
+    expect(opts.systemPrompt).toBe(DOC_EDIT_SYSTEM);
+    expect(opts.ledger).toEqual({ cwd: projectRootOf(pathMod.dirname(input.path)), step: 'doc-edit' });
+    expect(slots.calls.acquire).toEqual(['doc-edit']);
+    expect(slots.calls.release).toEqual(['tok']);
   });
 
-  test('a 300 KB prompt goes over stdin; no argv element reaches 128 KB', async () => {
-    const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'docedit-'));
-    const argvFile = pathMod.join(dir, 'argv.json');
-    process.env.SM_CLAUDE_BIN = writeClaudeStub({
-      body: `
-if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
-require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));
-process.stdout.write(String(Buffer.byteLength(readPrompt(), 'utf8')));
-process.exit(0);
-`,
-    });
-    const res = await runClaude('x'.repeat(300 * 1024), { timeoutMs: 60_000 });
-    expect(res.ok).toBe(true);
-    expect(res.out.trim()).toBe(String(300 * 1024));
-    const argv = JSON.parse(fsMod.readFileSync(argvFile, 'utf8'));
-    expect(argv[1]).toBe('--model');
-    for (const a of argv) expect(Buffer.byteLength(a, 'utf8')).toBeLessThan(131072);
-    fsMod.rmSync(dir, { recursive: true, force: true });
+  test('no slot → error without calling runClaudeP', async () => {
+    const slots = slotsStub(null);
+    let called = false;
+    const res = await runDocEdit(input, { sessionSlots: slots, runClaudeP: async () => { called = true; return { ok: true, out: '' }; } });
+    expect(res).toEqual({ ok: false, error: 'no session slot free — try again shortly' });
+    expect(called).toBe(false);
+    expect(slots.calls.release).toEqual([]);
+  });
+
+  test('throwing runClaudeP → ok:false with slot released', async () => {
+    const slots = slotsStub();
+    const res = await runDocEdit(input, { sessionSlots: slots, runClaudeP: async () => { throw new Error('boom'); } });
+    expect(res).toEqual({ ok: false, error: 'boom' });
+    expect(slots.calls.release).toEqual(['tok']);
   });
 });
 

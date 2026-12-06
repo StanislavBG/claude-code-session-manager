@@ -9,21 +9,16 @@ const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
  * diff (PRDs 639/640). One-shot only — no streaming, no multi-turn session,
  * no reuse of chatRunner.cjs.
  *
- * Spawn/capture/timeout pattern mirrors memoryAggregate.cjs's runClaude:
- * stdin closed, model pinned, hard timeout that resolves {ok:false} rather
- * than hanging, SM_KG_INTERNAL=1 so the prompt-logging hook skips it, and
- * extractJson instead of a naive whole-stdout JSON.parse.
+ * Spawn/stdin/timeout live in the shared lib/claude/runClaudeP.cjs (no tools,
+ * model pinned); parseDocEdit uses extractJson, not a whole-stdout JSON.parse.
  */
 
 const { ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
-const os = require('node:os');
-const { resolveClaudeBin, claudeSpawnTarget } = require('./lib/claude/claudeBin.cjs');
-const { headlessPermissionArgs, ensureCliCapsProbed } = require('./lib/claude/claudeCliCaps.cjs');
-const { buildJobSandboxSettings } = require('./lib/claude/jobSandboxPolicy.cjs');
-const { feedChildStdin } = require('./lib/process/childStdin.cjs');
-const { withProcRole, assertNoCredentials } = require('./lib/process/cleanEnv.cjs');
+const nodePath = require('node:path');
+const { runClaudeP: realRunClaudeP } = require('./lib/claude/runClaudeP.cjs');
+const realSessionSlots = require('./lib/scheduler/sessionSlots.cjs');
+const { projectRootOf } = require('./lib/activeSessions.cjs');
 const { extractJson } = require('./lib/util/extractJson.cjs');
 const { assertInsideHome } = require('./lib/insideHome.cjs');
 const { expandHome } = require('./lib/util/expandHome.cjs');
@@ -90,66 +85,43 @@ function parseDocEdit(rawStdout) {
   return { ok: true, after };
 }
 
-/** Spawn `claude -p`, capture stdout. Resolves {ok, out, err, error} — never throws. */
-async function runClaude(prompt, { model = 'sonnet', timeoutMs = 90_000, systemPrompt = null } = {}) {
-  await ensureCliCapsProbed();
-  return new Promise((resolve) => {
-    let bin;
-    try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}` }); return; }
-    // No spawn cwd is set, so the child inherits process.cwd() — the sandbox roots there.
-    const sandboxDir = process.cwd();
-    const sandbox = buildJobSandboxSettings({ agentType: 'aux', worktreeDir: sandboxDir, projectRoot: sandboxDir, homeDir: os.homedir(), tmpDir: os.tmpdir(), deps: { available: false, missing: [] } });
-    const args = [
-      '-p',
-      '--model', model,
-      ...sandbox.argv,
-      ...headlessPermissionArgs(),
-      '--strict-mcp-config',
-      '--output-format', 'text',
-    ];
-    if (systemPrompt) args.push('--append-system-prompt', systemPrompt);
-    // The prompt goes on stdin (argv caps one argument at 128 KB -> E2BIG) and
-    // stdin is closed right after the write, never left open — `claude -p`
-    // otherwise blocks waiting on it and returns empty. SM_KG_INTERNAL=1 tells the
-    // prompt-logging hook to skip this invocation.
-    const target = claudeSpawnTarget('aux', 'docedit', bin);
-    const childEnv = withProcRole({ ...process.env, SM_KG_INTERNAL: '1' }, 'aux');
-    assertNoCredentials(childEnv, { site: 'docEdit' }); // named exception: CREDENTIAL_EXCEPTIONS
-    const child = spawn(target.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
-    feedChildStdin(child, prompt);
-    let out = '';
-    let err = '';
-    // Cap accumulated stdout — the model output shouldn't grow `out` without
-    // bound even if it runs away.
-    const MAX_OUT_BYTES = 8 * 1024 * 1024;
-    let killedForSize = false;
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } resolve({ ok: false, error: 'timeout', out }); }, timeoutMs);
-    child.stdout.on('data', (d) => {
-      if (out.length > MAX_OUT_BYTES) {
-        if (!killedForSize) { killedForSize = true; try { child.kill('SIGKILL'); } catch { /* */ } }
-        return;
-      }
-      out += d;
-    });
-    child.stderr.on('data', (d) => { if (err.length < MAX_OUT_BYTES) err += d; });
-    child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, error: e?.message || 'spawn error' }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, out, err }); });
-  });
-}
+const NO_SLOT = 'no session slot free — try again shortly';
 
-async function runDocEdit({ path, before, instruction, documentText }) {
+/**
+ * Isolated one-shot rewrite via the shared runClaudeP (no tools, pinned model),
+ * gated by a session slot and recorded in the Tasks ledger (step 'doc-edit')
+ * when the document's project root already has an operations root.
+ * deps: { runClaudeP, sessionSlots } test seams.
+ */
+async function runDocEdit({ path, before, instruction, documentText }, deps = {}) {
   // `path` isn't read from disk here (the renderer supplies `before` — the
   // selected span — directly), but it's validated up front so the same
   // home-scope boundary applies before PRDs 639/640 start using it (e.g. to
   // write the accepted result back).
-  try { assertInsideHome(expandHome(path)); }
+  let expanded;
+  try { expanded = expandHome(path); assertInsideHome(expanded); }
   catch (e) { return { ok: false, error: e.message }; }
 
-  const result = await runClaude(editPrompt(before, instruction, documentText), { systemPrompt: DOC_EDIT_SYSTEM });
-  if (!result.ok) {
-    return { ok: false, error: result.error || result.err || 'claude -p failed' };
+  const slots = deps.sessionSlots || realSessionSlots;
+  const run = deps.runClaudeP || realRunClaudeP;
+  const token = slots.acquire('doc-edit');
+  if (!token) return { ok: false, error: NO_SLOT };
+  try {
+    const result = await run(editPrompt(before, instruction, documentText), {
+      model: 'sonnet',
+      timeoutMs: 90_000,
+      systemPrompt: DOC_EDIT_SYSTEM,
+      ledger: { cwd: projectRootOf(nodePath.dirname(expanded)), step: 'doc-edit' },
+    });
+    if (!result || !result.ok) {
+      return { ok: false, error: (result && (result.error || result.err)) || 'claude -p failed' };
+    }
+    return parseDocEdit(result.out);
+  } catch (e) {
+    return { ok: false, error: e?.message || 'claude -p failed' };
+  } finally {
+    slots.release(token);
   }
-  return parseDocEdit(result.out);
 }
 
 // Single-flight latch — one docedit:run in-flight at a time, keeping us
@@ -260,7 +232,7 @@ module.exports = {
   parseDocEdit,
   editPrompt,
   runDocEdit,
-  runClaude,
+  DOC_EDIT_SYSTEM,
   docEditViaSession,
   MAX_DOC_CONTEXT,
   truncateDocumentText,

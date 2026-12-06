@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration, clipArgs, stretchFactor } = require('../capture.cjs');
+const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration, clipArgs, stretchFactor, findStall } = require('../capture.cjs');
 
 // ffprobe fake: logs its args and prints `seconds` (default: long enough for any clip).
 function fakeFfprobe(calls, seconds = '6.000') {
@@ -556,5 +556,118 @@ describe('capture', () => {
     const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip' }], loadPlaywright: () => fakeRecPw(), ffmpeg });
     expect(r.items).toEqual([]);
     expect(r.dropped[0].reason).toMatch(/^transcode-failed: exit 1: bad input/);
+  });
+});
+
+// Stall-check runner shape: the ffmpeg runner gets a null-muxer decode of the transcoded .mp4 whose -vf
+// contains 'tblend'; it answers stderr lines `pts_time:<t>` then `lavfi.signalstats.YAVG=<diff>` per frame.
+const diffLog = (diffs, step = 0.04) => diffs.map((d, i) => `[Parsed_metadata_3 @ 0x1] frame:${i} pts:${i + 1} pts_time:${((i + 1) * step).toFixed(2)}\n[Parsed_metadata_3 @ 0x1] lavfi.signalstats.YAVG=${d}`).join('\n');
+const isDiffRun = (args) => args[args.length - 1] === '-' && String(argOf(args, '-vf') || '').includes('tblend');
+const SMOOTH = Array(60).fill(2);
+const FROZEN = [...Array(20).fill(2), ...Array(16).fill(0), 40, ...Array(20).fill(2)]; // freeze 0.64 s then a jump
+const STATIC = [...Array(20).fill(2), ...Array(16).fill(0), 2, ...Array(20).fill(2)]; // a static region: no jump
+function stallFfmpeg(answers, decodes = []) {
+  const base = fakeFfmpeg([], () => 10);
+  let n = 0;
+  return (args) => {
+    if (isDiffRun(args)) { decodes.push(args); const a = answers[Math.min(n++, answers.length - 1)]; return typeof a === 'function' ? a() : { status: 0, stderr: diffLog(a) }; }
+    return base(args);
+  };
+}
+describe('stall check (fb_mwfvgolj)', () => {
+  const shot = { kind: 'clip', durationS: 3, scroll: 600 };
+  it('passes a smooth scroll clip, bounded to the window before the end hold', async () => {
+    const decodes = [];
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot], loadPlaywright: () => fakeRecPw(), ffmpeg: stallFfmpeg([SMOOTH], decodes) });
+    expect(r.dropped).toEqual([]);
+    expect(r.items[0].note).toBeUndefined();
+    expect(decodes).toHaveLength(1);
+    expect(argOf(decodes[0], '-t')).toBe('2.550'); // 3 s minus max(400, 0.15 * 3000) ms
+  });
+  it('re-records once on a stall and keeps the clean retry', async () => {
+    const log = {};
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot], loadPlaywright: () => fakeRecPw(log), ffmpeg: stallFfmpeg([FROZEN, SMOOTH]) });
+    expect(r.dropped).toEqual([]);
+    expect(r.items).toHaveLength(1);
+    expect(log.contexts).toHaveLength(2);
+  });
+  it("drops a clip that stalls twice as 'stalled'", async () => {
+    const log = {};
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot, { kind: 'image' }], loadPlaywright: () => fakeRecPw(log), ffmpeg: stallFfmpeg([FROZEN]) });
+    expect(r.dropped).toEqual([{ index: 0, kind: 'clip', reason: 'stalled' }]);
+    expect(r.items).toHaveLength(1);
+    expect(log.contexts).toHaveLength(2);
+  });
+  it('a freeze over a static page region with no jump passes', async () => {
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot], loadPlaywright: () => fakeRecPw(), ffmpeg: stallFfmpeg([STATIC]) });
+    expect(r.dropped).toEqual([]);
+    expect(findStall(STATIC.map((d, i) => ({ t: (i + 1) * 0.04, diff: d })), 3)).toBeNull();
+  });
+  it('a detector failure or timeout fails open: the clip is kept with a note', async () => {
+    for (const fail of [() => ({ status: 1, stderr: 'boom' }), () => ({ error: new Error('spawnSync ffmpeg ETIMEDOUT') })]) {
+      const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot], loadPlaywright: () => fakeRecPw(), ffmpeg: stallFfmpeg([fail]) });
+      expect(r.dropped).toEqual([]);
+      expect(r.items[0].note).toMatch(/^stall-check-failed: /);
+      expect(r.items[0].note).not.toMatch(/[\r\n]/);
+    }
+  });
+  it('a freeze inside the end hold is not checked', () => {
+    const f = [...Array(64).fill(2), ...Array(10).fill(0), 40].map((d, i) => ({ t: (i + 1) * 0.04, diff: d }));
+    expect(findStall(f, 2.55)).toBeNull();
+    expect(findStall(f, 3)).toMatch(/^freeze/);
+  });
+  it('treats a backward step (the 258 -> 178 -> forward fixture) as a stall', () => {
+    // recorded scrollY fixture: steady 28 px/frame, then one stale (older) frame and back on track
+    const ys = [0, 28, 56, 84, 112, 140, 168, 196, 224, 258, 178, 286, 314, 342, 370, 398];
+    const f = ys.slice(1).map((y, i) => ({ t: (i + 1) * 0.04, diff: Math.abs(y - ys[i]) / 10 }));
+    expect(findStall(f, 3)).toMatch(/^backward step/);
+    // a single forward drop of a few frames is not a backward step
+    const ys2 = [0, 28, 56, 84, 112, 196, 224, 252, 280];
+    expect(findStall(ys2.slice(1).map((y, i) => ({ t: (i + 1) * 0.04, diff: Math.abs(y - ys2[i]) / 10 })), 3)).toBeNull();
+  });
+});
+
+describe('click span (fb_mwfvgolj)', () => {
+  // origin frames 0.40-0.66 s (step 0.02), first unmarked 0.68 s; fps0 = 25 so the span ends 0.02 s before the end marker
+  const marks = (endIdx) => Array.from({ length: 340 }, (_, i) => (i >= 20 && i <= 33 ? true : i >= endIdx && i <= endIdx + 5 ? 'end' : false));
+  async function factor(shot, endIdx, clickMs) {
+    const calls = [];
+    const base = fakeFfmpeg(calls, () => 10);
+    const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? { status: 0, stderr: showinfo(marks(endIdx), 0.02) } : base(args));
+    const clock = { t: 0 };
+    const pw = fakeRecPw({}, { clock });
+    const launch = pw.chromium.launch;
+    pw.chromium.launch = async () => {
+      const b = await launch();
+      const nc = b.newContext;
+      b.newContext = async (o) => {
+        const ctx = await nc(o);
+        const np = ctx.newPage;
+        ctx.newPage = async () => {
+          const p = await np();
+          const ev = p.evaluate;
+          p.evaluate = async (fn, arg) => (arg === undefined ? clock.t : ev(fn, arg)); // performance.now() in the page
+          p.locator = () => ({ first: () => ({ boundingBox: async () => null, scrollIntoViewIfNeeded: async () => {}, isVisible: async () => false,
+            click: async () => { clock.t += clickMs; } }) });
+          return p;
+        };
+        return ctx;
+      };
+      return b;
+    };
+    await capture({ url: 'http://x', outDir: tmp(), shots: [shot], loadPlaywright: () => pw, ffmpeg });
+    const a = transcodes(calls)[0];
+    expect(argOf(a, '-ss')).toBe('0.680');
+    return Number(/^setpts=\(PTS-STARTPTS\)\*([\d.]+),/.exec(argOf(a, '-vf'))[1]);
+  }
+  it('retimes a click shot from the scroll motion only (the click wait is off the span)', async () => {
+    // click shot: end marker at 5.80 s -> span 5.10 s, of which 1.5 s is the click wait
+    const spanS = 5.80 - 0.02 - 0.68;
+    const withClick = await factor({ kind: 'clip', durationS: 4, scroll: 600, click: '#go' }, 290, 1500);
+    expect(withClick).toBeCloseTo(4 / (spanS - 1.5), 5);
+    // the same 3.60 s of motion with no click: end marker 1.5 s earlier
+    const noClick = await factor({ kind: 'clip', durationS: 4, scroll: 600 }, 215, 0);
+    expect(withClick).toBeCloseTo(noClick, 5);
   });
 });

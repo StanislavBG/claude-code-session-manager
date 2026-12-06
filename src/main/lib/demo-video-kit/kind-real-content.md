@@ -61,7 +61,8 @@ and speech covers at least 40% of D.
 - Call capture once per page, each with its own `outDir`.
 - At most 6 shots per foreground call and 24 in total.
 - A later page that fails to load is skipped and listed in the report.
-- A clip in `dropped` falls back to image shots of the same page, with camera moves.
+- A clip in `dropped` falls back to image shots of the same page, with camera moves; that includes a
+  `stalled` clip (its recording froze then jumped twice), which falls back to an image shot.
 - All embedded media stays under the 2 MB per started 30 s cap.
 
 ## Content

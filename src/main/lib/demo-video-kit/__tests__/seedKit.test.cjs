@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 61 (end marker bounds the kept scroll span, retimed to durationS)', () => {
-  expect(KIT_VERSION).toBe('61');
+test('KIT_VERSION is bumped to 62 (scroll clip stall check + click wait off the retime span)', () => {
+  expect(KIT_VERSION).toBe('62');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

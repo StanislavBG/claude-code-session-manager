@@ -4,7 +4,7 @@ import { test, expect } from 'vitest';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { clipLength, transcodeToBudget } = require('../capture.cjs');
+const { clipLength, transcodeToBudget, stallCheck } = require('../capture.cjs');
 
 const noise = Array.from({ length: 20 }, (_, i) => `  libav noise line ${i} ${'x'.repeat(30)}`).join('\n');
 const stderr = (last) => `${noise}\r\n${last}\n\n`;
@@ -37,4 +37,14 @@ test('transcode-failed keeps the last stderr line; empty stderr gives exit N', (
   expect(r.reason).toBe('transcode-failed: exit 1');
   r = transcodeToBudget(() => { throw new Error('a\nb'); }, '/in', out, 1280, 1e9, { startS: 0, durationS: 3 });
   expect(r.reason).toBe('transcode-failed: a');
+});
+
+test("a stall reason is one line and the clip's drop reason is exactly 'stalled'", () => {
+  const log = [2, 2, 2, ...Array(15).fill(0), 40, 2].map((d, i) => `pts_time:${((i + 1) * 0.04).toFixed(2)}\r\nlavfi.signalstats.YAVG=${d}`).join('\n');
+  const r = stallCheck(() => ({ status: 0, stderr: log }), '/x.mp4', 3);
+  oneLine(r.stalled);
+  expect(r.stalled).toMatch(/^freeze /);
+  const failed = stallCheck(() => ({ status: 1, stderr: stderr('Error: bad input') }), '/x.mp4', 3);
+  oneLine(failed.reason);
+  expect(failed.reason).toBe('exit 1: Error: bad input');
 });

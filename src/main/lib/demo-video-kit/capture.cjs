@@ -56,8 +56,9 @@ const END_GRADIENT = 'linear-gradient(to right,#00ff00 50%,#ff00ff 50%)';
 // A kept span (origin end to end-marker start) is retimed to durationS only by a factor in this range.
 const STRETCH_MIN = 0.5;
 const STRETCH_MAX = 2;
-// Kept back from the measured gap so the trim never lands past the first scroll step (screencast frames
-// are emitted irregularly; one step = 100 ms of motion).
+// Kept back from the measured gap so the trim never lands past the first moved frame: the scroll is one
+// in-page requestAnimationFrame loop that sets scrollY from elapsed time every painted frame, and the
+// screencast emits those frames irregularly (one ~40 ms frame may be dropped), so the cut stays a frame early.
 const MARKER_TRIM_MARGIN_MS = 40;
 const FFMPEG_TIMEOUT_MS = 60000;
 const FFPROBE_TIMEOUT_MS = 15000;
@@ -236,7 +237,8 @@ function shotViewport(shot) {
 
 // Time kept at the end of every scroll clip: the motion finishes this long before `ms` and the final
 // scrollY is held, so the kept clip ends on the final position even when CPU load delays screencast
-// frames (100 ms was too little under a full test run: last kept frame 1738 of 1800).
+// frames. The in-page rAF loop reaches the final scrollY at `ms - lead`; the hold nudge then repaints so a
+// late screencast still emits the final position (a 100 ms lead lost it under a full test run).
 const SCROLL_END_LEAD_MIN_MS = 400;
 const SCROLL_END_LEAD_FRACTION = 0.15;
 function scrollEndLeadMs(ms) {
@@ -398,14 +400,83 @@ function findMarkers(run, webm) {
  * factor falls outside [STRETCH_MIN, STRETCH_MAX] (then the fixed -t durationS window is kept).
  * `firstS` = pts of the first kept frame (the retime counts from it). The span ends half a frame before
  * the end marker's first frame, so fps= rounding never keeps that frame; a span shorter than durationS
- * is always retimed, so a fixed window never reaches the end marker.
+ * is always retimed, so a fixed window never reaches the end marker. `clickWaitS` (the page-measured time
+ * spent inside a click shot's tryClick) is taken off the span, so the factor comes from the scroll motion only.
  */
-function stretchFactor(firstS, endS, durationS, fps) {
+function stretchFactor(firstS, endS, durationS, fps, clickWaitS = 0) {
   if (typeof endS !== 'number' || !Number.isFinite(endS)) return null;
-  const spanS = endS - 0.5 / fps - firstS;
+  const wait = Number.isFinite(clickWaitS) && clickWaitS > 0 ? clickWaitS : 0;
+  const spanS = endS - 0.5 / fps - firstS - wait;
   if (!(spanS > 0) || (spanS >= durationS && spanS - durationS <= 1 / fps)) return null;
   const f = durationS / spanS;
   return f >= STRETCH_MIN && f <= STRETCH_MAX ? f : null;
+}
+
+// Stall check (fb_mwfvgolj). Under CPU load the screencast drops frames: Playwright's recorder
+// (playwright-core 1.60 lib/coreBundle.js:35715-35729, VideoRecorder._writeFrame) repeats the last frame
+// until the next one arrives, so a dropout is a freeze followed by a position jump. It also places frames
+// by frameSwapWallTime in arrival order (Date.now() when the screencast metadata has no timestamp,
+// lib/coreBundle.js:36517-36524): a frame stamped earlier than the last overwrites _lastFrame with no
+// repeat, so the next repeats show an older scroll position, a backward step (seen as 258 -> 178).
+const STALL_FREEZE_S = 0.4; // a still run this long, then a jump, is a stall
+const STALL_STILL_DIFF = 0.25; // mean |frame - previous| (8-bit luma) at or below this = no change
+const STALL_JUMP_K = 5; // a jump = a frame diff this many times the clip's median moving diff...
+const STALL_JUMP_MIN = 1; // ...and above this floor
+const STALL_BACK_K = 2.5; // a backward step = two frames in a row each this many times the median (out and back)
+const STALL_TIMEOUT_MS = 30000;
+
+/**
+ * Pure stall rule over per-frame diffs `frames` = [{t, diff}] (diff = mean absolute luma change from the
+ * previous frame), only for t <= windowS. Returns a one-line reason or null. A still run of at least
+ * STALL_FREEZE_S counts only when the next frame jumps (a static page region scrolled over stays small);
+ * two jump frames in a row (out to an older position and back) are a backward step.
+ */
+function findStall(frames, windowS) {
+  const fr = frames.filter((f) => Number.isFinite(f.t) && Number.isFinite(f.diff) && f.t <= windowS + 1e-6);
+  const moving = fr.map((f) => f.diff).filter((d) => d > STALL_STILL_DIFF).sort((a, b) => a - b);
+  const median = moving.length ? moving[Math.floor(moving.length / 2)] : 0;
+  const big = (f, k) => !!f && f.diff > STALL_JUMP_MIN && f.diff > k * median;
+  const jump = (f) => big(f, STALL_JUMP_K);
+  let stillFrom = null;
+  for (let i = 0; i < fr.length; i++) {
+    const f = fr[i];
+    if (f.diff <= STALL_STILL_DIFF) { if (stillFrom === null) stillFrom = i > 0 ? fr[i - 1].t : f.t; continue; }
+    if (stillFrom !== null && f.t - stillFrom >= STALL_FREEZE_S && jump(f)) return `freeze ${(f.t - stillFrom).toFixed(2)} s then jump at ${f.t.toFixed(2)} s`;
+    stillFrom = null;
+    if (big(f, STALL_BACK_K) && big(fr[i + 1], STALL_BACK_K)) return `backward step at ${f.t.toFixed(2)} s`;
+  }
+  return null;
+}
+
+/** Per-frame luma diffs of `file` up to windowS (one bounded ffmpeg decode, no shell): {frames} or {reason}. */
+function frameDiffs(run, file, windowS) {
+  let r;
+  try {
+    r = run(['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-t', secs(windowS), '-i', file, '-an',
+      '-vf', 'format=gray,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-']);
+  } catch (e) { return { reason: firstLine(e) }; }
+  const fail = ffmpegFailure(r);
+  if (fail) return { reason: fail };
+  const frames = [];
+  let t = null;
+  for (const line of String(r.stderr || '').split(/\r?\n/)) {
+    const pt = /pts_time:\s*(-?[\d.]+)/.exec(line);
+    if (pt) { t = Number(pt[1]); continue; }
+    const y = /lavfi\.signalstats\.YAVG=(-?[\d.]+)/.exec(line);
+    if (y && t !== null) { frames.push({ t, diff: Number(y[1]) }); t = null; }
+  }
+  if (!frames.length) return { reason: 'no frame diffs' };
+  return { frames };
+}
+
+/** {stalled: reason} when the kept clip stalls in [0, windowS]; {} when clean; {reason} when the check failed (fail open). */
+function stallCheck(run, file, windowS) {
+  const started = monoNow();
+  const d = frameDiffs(run, file, windowS);
+  if (d.reason) return { reason: d.reason };
+  if (monoNow() - started > STALL_TIMEOUT_MS) return { reason: 'timeout' };
+  const stalled = findStall(d.frames, windowS);
+  return stalled ? { stalled } : {};
 }
 
 /**
@@ -440,6 +511,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     let clicked = false;
     let info = { finalUrl: null, passwordField: false };
     let clickUrl = null;
+    let clickWaitMs = 0;
     try {
       const ctx = await newContext({ viewport, recordVideo: { dir: tmpDir, size: viewport } });
       let closed = false;
@@ -459,7 +531,10 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
         if (shot.click) {
           const half = (durationS * 1000) / 2;
           motionGapMs = await scrollOver(page, scrollPx(shot) / 2, half);
+          const c0 = await pageNow(page, now);
           clicked = await tryClick(page, shot.click, timeout);
+          const c1 = await pageNow(page, now);
+          clickWaitMs = Math.max(0, c1 - c0);
           await scrollOver(page, scrollPx(shot) / 2, half);
         } else {
           motionGapMs = await scrollOver(page, scrollPx(shot), durationS * 1000);
@@ -496,7 +571,7 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
     }
     // the input seek keeps frames from startS on; the retime counts from the first of them
     const firstS = found.reason ? startS : (found.times.find((t) => t >= startS - 1e-6) ?? startS);
-    const stretch = found.reason ? null : stretchFactor(firstS, found.end, durationS, fps0);
+    const stretch = found.reason ? null : stretchFactor(firstS, found.end, durationS, fps0, clickWaitMs / 1000);
     const trim = stretch === null ? { startS, durationS } : { startS, durationS, stretch };
     const out = transcodeToBudget(run, webm, outFile, viewport.width, CLIP_BUDGET, trim);
     if (!out.buf) return out;
@@ -506,10 +581,29 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
       try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
       return { reason: len.reason || 'too-short' };
     }
-    return { buf: out.buf, focus, durationS, clicked, ...info, ...(clickUrl ? { clickUrl } : {}) };
+    let note = null;
+    if (scrollPx(shot)) {
+      const windowS = durationS - scrollEndLeadMs(durationS * 1000) / 1000;
+      const chk = stallCheck(run, outFile, windowS);
+      if (chk.stalled) {
+        try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+        return { reason: 'stalled', detail: chk.stalled };
+      }
+      if (chk.reason) note = `stall-check-failed: ${flat(chk.reason)}`;
+    }
+    return { buf: out.buf, focus, durationS, clicked, ...info, ...(clickUrl ? { clickUrl } : {}), ...(note ? { note } : {}) };
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
+}
+
+/** performance.now() in the page (so a click's wait is measured on the page clock); `now()` on failure. */
+async function pageNow(page, now) {
+  try {
+    const t = await page.evaluate(() => performance.now());
+    if (typeof t === 'number' && Number.isFinite(t)) return t;
+  } catch { /* fall back */ }
+  return now();
 }
 
 /** Click the first match of `sel` once; true on success, false when missing or unclickable. */
@@ -566,7 +660,8 @@ async function focusFor(page, shot, vp = VIEWPORT) {
  * input[type=password] exists, before or after a clip's click); a clip whose click moved the page to
  * another URL also carries `clickUrl`. With signIn omitted or false, when the main page's goto
  * fails, capture() throws that error (the browser is still closed); the returned clip starts on the settled page and lasts durationS
- * (a clip that comes out shorter than durationS minus one frame is dropped as 'too-short').
+ * (a clip that comes out shorter than durationS minus one frame is dropped as 'too-short'; a scroll clip that
+ * stalls (findStall) twice is dropped as 'stalled'; a failed stall check keeps the clip with a `note`).
  * `ffmpeg`, `ffprobe` (runners) and `now` (monotonic ms) are injectable for tests.
  *
  * `signIn` (optional): omitted = the behaviour above. `false` = fresh context, no profile; a sign-in
@@ -622,11 +717,15 @@ async function recordShots({ url, outDir, shots, max = MAX_SHOTS, encode, ffmpeg
       if (hasFfmpeg === null) hasFfmpeg = ffmpegAvailable(run);
       if (!hasFfmpeg) { dropped.push({ index: i, kind, reason: 'no-ffmpeg' }); continue; }
       const file = path.join(outDir, `shot-${num}.mp4`);
-      const r = await recordClip({ newContext, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
+      const rec = () => recordClip({ newContext, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
+      let r = await rec();
+      if (r.reason === 'stalled') r = await rec(); // a screencast stall under load: re-record once
+      if (r.reason === 'stalled') r = { reason: 'stalled' };
       if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
       const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
       if (shot.click) it.clicked = r.clicked;
       if (r.clickUrl) it.clickUrl = r.clickUrl;
+      if (r.note) it.note = r.note;
       items.push(it);
       continue;
     }
@@ -804,4 +903,4 @@ async function captureSignedIn(chromium, opts, timeout) {
   }
 }
 
-module.exports = { capture, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, clipArgs, stretchFactor, parseFfmpegDuration, clipLength, transcodeToBudget };
+module.exports = { capture, findStall, stallCheck, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, clipArgs, stretchFactor, parseFfmpegDuration, clipLength, transcodeToBudget };

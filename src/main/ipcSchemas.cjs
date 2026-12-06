@@ -1418,6 +1418,7 @@ const chatClassifyTicket = z.object({
     (s) => Buffer.byteLength(s, 'utf8') <= CHAT_PROMPT_MAX_BYTES,
     `text must be ≤ ${CHAT_PROMPT_MAX_BYTES} bytes`,
   ),
+  cwd: z.string().min(1).max(4096).optional(),
 });
 
 // External-caller entry point (admin HTTP route + MCP tool + web-remote

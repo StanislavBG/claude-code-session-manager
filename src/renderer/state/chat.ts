@@ -664,7 +664,7 @@ function dequeueNext(tabId: string): void {
     return
   }
 
-  classifyPromptTicket(next.text).then((verdict) => {
+  classifyPromptTicket(next.text, next.cwd).then((verdict) => {
     if (verdict === 'develop') {
       dispatchToPrd(tabId, next)
       return

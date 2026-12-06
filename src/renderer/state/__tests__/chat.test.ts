@@ -54,7 +54,7 @@ const sharedWindowApi = vi.hoisted(() => {
         handlers.externalSend = handler
         return () => { handlers.externalSend = null }
       }),
-      classifyTicket: vi.fn(async (_payload: { text: string }): Promise<'inline' | 'develop'> => 'inline'),
+      classifyTicket: vi.fn(async (_payload: { text: string; cwd?: string }): Promise<'inline' | 'develop'> => 'inline'),
       createPrd: vi.fn(
         async (
           _payload: unknown,
@@ -126,7 +126,7 @@ beforeEach(() => {
 
 function installWindowApiMock(opts: {
   transcriptExists: boolean
-  classifyTicket?: (payload: { text: string }) => Promise<'inline' | 'develop'>
+  classifyTicket?: (payload: { text: string; cwd?: string }) => Promise<'inline' | 'develop'>
   createPrd?: (payload: unknown) => Promise<{ ok: true; nn: number; filename: string } | { ok: false; status: number; error: string }>
   // Fixture for hydrate()'s disk read of active-index.json — resolveDispatchPromptSessionId
   // falls back to this when a tab's PromptSession hasn't hydrated into memory yet.
@@ -687,7 +687,7 @@ describe('chat.ts prompt queue', () => {
 
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'quick one' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'quick one', cwd: '/proj' }))
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
     expect(run).toHaveBeenNthCalledWith(2, expect.objectContaining({ prompt: 'quick one', promptId: queuedId }))
     expect(useChat.getState().get('t1').running).toBe(true)
@@ -792,7 +792,7 @@ describe('chat.ts prompt queue', () => {
 
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build a whole feature' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build a whole feature', cwd: '/proj' }))
     await vi.waitFor(() => expect(createPrd).toHaveBeenCalledTimes(1))
 
     // The Epic's own id (the tab's id) is the sourcePromptId — resolved by
@@ -951,7 +951,7 @@ describe('chat.ts prompt queue', () => {
 
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'fix a bug' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'fix a bug', cwd: '/proj' }))
     await vi.waitFor(() => expect(createPrd).toHaveBeenCalledTimes(1))
     expect(createPrd).toHaveBeenCalledWith(expect.objectContaining({ tag: 'bug' }))
 
@@ -1049,7 +1049,7 @@ describe('chat.ts resolveDispatchPromptSessionId is join-only, never mints (2026
     useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'build me a whole feature' })
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build me a whole feature' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build me a whole feature', cwd: '/proj' }))
 
     await vi.waitFor(() => {
       const failed = useChat.getState().get('t1').ticketHistory?.find((t) => t.text === 'build me a whole feature')
@@ -1090,7 +1090,7 @@ describe('chat.ts resolveDispatchPromptSessionId is join-only, never mints (2026
     })
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'continue the initiative' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'continue the initiative', cwd: '/proj' }))
 
     await vi.waitFor(() => {
       const failed = useChat.getState().get('t1').ticketHistory?.find((t) => t.text === 'continue the initiative')
@@ -1128,7 +1128,7 @@ describe('chat.ts resolveDispatchPromptSessionId is join-only, never mints (2026
     useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'build me a whole feature' })
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build me a whole feature' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build me a whole feature', cwd: '/proj' }))
     await vi.waitFor(() => expect(createPrd).toHaveBeenCalledTimes(1))
 
     // Resolved via the disk fallback (hydrate), not by minting.
@@ -1292,7 +1292,7 @@ describe('chat.ts chain continuation (PRD 775)', () => {
 
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with kickoff' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'continue the initiative' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'continue the initiative', cwd: '/proj' }))
     await vi.waitFor(() => expect(createPrd).toHaveBeenCalledTimes(1))
     // A continuation reuses the ROOT ticket's already-minted PromptSession
     // id — never mints a second one for the same chain.
@@ -1360,7 +1360,7 @@ describe('chat.ts chain continuation (PRD 775)', () => {
 
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with kickoff' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'a totally new thing' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'a totally new thing', cwd: '/proj' }))
 
     await vi.waitFor(() => {
       const after = useChat.getState().get('t1')
@@ -1404,7 +1404,7 @@ describe('chat.ts chain continuation (PRD 775)', () => {
     useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'new dev work' })
     getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with kickoff 1' })
 
-    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'new dev work' }))
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'new dev work', cwd: '/proj' }))
     await vi.waitFor(() => expect(createPrd).toHaveBeenCalledTimes(1))
     expect(createSpy).not.toHaveBeenCalled()
 

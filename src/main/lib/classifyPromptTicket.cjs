@@ -9,19 +9,18 @@
  * Deliberately NOT a scheduler job: classification decides IF a PRD is
  * needed at all, so routing that decision itself through the scheduler
  * would be circular (a PRD to decide whether to author a PRD). This is a
- * fast, bounded judgment call made in-session — same spawn/capture/timeout
- * shape as memoryAggregate.cjs's single cost-gated `claude -p` pass: stdin
- * closed, model pinned (per the repo's automation-model-pinning rule), hard
- * timeout, no idle process left behind.
+ * fast, bounded judgment call made in-session through the shared runClaudeP
+ * helper (no tools, pinned model, credential-free env, hard timeout) under a
+ * sessionSlots token, recorded as step 'classify-ticket' in the project's
+ * Tasks ledger.
  */
 
-const { spawn } = require('node:child_process');
-const { resolveClaudeBin, claudeSpawnTarget } = require('./claude/claudeBin.cjs');
-const { cleanChildEnv, pathWithUserBins } = require('./process/cleanEnv.cjs');
-const { feedChildStdin } = require('./process/childStdin.cjs');
+const { runClaudeP } = require('./claude/runClaudeP.cjs');
+const sessionSlots = require('./scheduler/sessionSlots.cjs');
 
 const CLASSIFY_TIMEOUT_MS = 30_000;
 const CLASSIFY_MODEL = 'sonnet';
+const CLASSIFY_STEP = 'classify-ticket';
 
 const CLASSIFY_PROMPT_PREFIX = [
   'You are a routing classifier for a developer prompt queue. The text below',
@@ -40,84 +39,36 @@ function parseVerdict(rawText) {
   return /develop/i.test(String(rawText || '').trim()) ? 'develop' : 'inline';
 }
 
-// Test seam — lets unit tests replace the child-process spawn with a stub
-// that resolves instantly, without a real `claude -p` invocation.
-let spawnImpl = spawn;
-function __setSpawnForTest(fn) {
-  spawnImpl = fn || spawn;
-}
-
 /**
+ * Runs one tool-less `claude -p` via runClaudeP under a non-blocking session
+ * slot. Fail-safe: no slot, a failed run, or a throw all resolve 'inline'.
  * @param {string} text - the queued ticket's prompt text
+ * @param {{ cwd?: string }} [opts] - the chat project's cwd (Tasks ledger)
+ * @param {{ runClaudeP?: Function, sessionSlots?: { acquire: Function, release: Function } }} [deps]
  * @returns {Promise<'inline'|'develop'>}
  */
-function classifyPromptTicket(text) {
-  return new Promise((resolve) => {
-    let claudeBin;
-    try {
-      claudeBin = resolveClaudeBin();
-    } catch {
-      // fail-safe: default to inline rather than silently dropping a ticket
-      resolve('inline');
-      return;
-    }
-    const childEnv = cleanChildEnv({ PATH: pathWithUserBins() });
-    // The prompt goes on stdin, never argv: a >128 KB argv element fails spawn with E2BIG.
-    const prompt = `${CLASSIFY_PROMPT_PREFIX}${text}`;
-    const args = [
-      '-p',
-      '--model', CLASSIFY_MODEL,
-      '--strict-mcp-config',
-      '--output-format', 'text',
-    ];
-
-    let settled = false;
-    let out = '';
-    let child;
-    const finish = (verdict) => {
-      if (settled) return;
-      settled = true;
-      resolve(verdict);
+async function classifyPromptTicket(text, { cwd } = {}, deps = {}) {
+  const run = deps.runClaudeP || runClaudeP;
+  const slots = deps.sessionSlots || sessionSlots;
+  let token = null;
+  try { token = slots.acquire(CLASSIFY_STEP); } catch { token = null; }
+  if (!token) return 'inline';
+  try {
+    const opts = {
+      model: CLASSIFY_MODEL,
+      tools: '',
+      env: 'clean',
+      timeoutMs: CLASSIFY_TIMEOUT_MS,
     };
-
-    try {
-      // stdin is a pipe fed with the prompt and then ended (feedChildStdin), so
-      // `claude -p` neither blocks on stdin nor sees an oversized argv element.
-      const target = claudeSpawnTarget('aux', 'classify', claudeBin);
-      child = spawnImpl(target.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
-      feedChildStdin(child, prompt);
-    } catch {
-      finish('inline');
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
-      finish('inline');
-    }, CLASSIFY_TIMEOUT_MS);
-    if (timer.unref) timer.unref();
-
-    // Cap accumulated stdout (matches memoryAggregate.cjs's runClaude) — the
-    // verdict is a single word, but the untrusted classified text is part of
-    // the prompt, so a pathological/echoed response shouldn't grow `out`
-    // without bound. Drain stderr too so an unread pipe can't back-pressure
-    // and hang the child once the OS pipe buffer fills.
-    const MAX_OUT_BYTES = 64 * 1024;
-    let killedForSize = false;
-    child.stdout.on('data', (chunk) => {
-      if (out.length > MAX_OUT_BYTES) {
-        if (!killedForSize) {
-          killedForSize = true;
-          try { child.kill('SIGKILL'); } catch { /* already gone */ }
-        }
-        return;
-      }
-      out += chunk.toString('utf8');
-    });
-    child.stderr.on('data', () => { /* drained, not needed for the verdict */ });
-    child.on('error', () => { clearTimeout(timer); finish('inline'); });
-    child.on('close', () => { clearTimeout(timer); finish(parseVerdict(out)); });
-  });
+    if (typeof cwd === 'string' && cwd) opts.ledger = { cwd, step: CLASSIFY_STEP };
+    const res = await run(`${CLASSIFY_PROMPT_PREFIX}${text}`, opts);
+    if (!res || !res.ok) return 'inline';
+    return parseVerdict(res.out);
+  } catch {
+    return 'inline';
+  } finally {
+    try { slots.release(token); } catch { /* already released */ }
+  }
 }
 
-module.exports = { classifyPromptTicket, CLASSIFY_PROMPT_PREFIX, parseVerdict, CLASSIFY_TIMEOUT_MS, __setSpawnForTest };
+module.exports = { classifyPromptTicket, CLASSIFY_PROMPT_PREFIX, parseVerdict, CLASSIFY_TIMEOUT_MS, CLASSIFY_MODEL };

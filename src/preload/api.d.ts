@@ -3830,7 +3830,7 @@ export interface SessionManagerAPI {
     /** Classify a queued PromptTicket's text as 'inline' (run through
      *  chatRunner) or 'develop' (dispatch to /develop for PRD decomposition).
      *  A single bounded `claude -p` call, never a scheduler job. */
-    classifyTicket: (payload: { text: string }) => Promise<'inline' | 'develop'>;
+    classifyTicket: (payload: { text: string; cwd?: string }) => Promise<'inline' | 'develop'>;
     /** Author a mechanical draft PRD from a queued PromptTicket classified
      *  'develop' — an in-process call to prdCreate.createPrd, never an HTTP
      *  round-trip. The draft is meant to be reviewed/edited in the Scheduler

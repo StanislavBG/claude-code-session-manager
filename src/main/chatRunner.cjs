@@ -1667,8 +1667,8 @@ function registerChatHandlers() {
   // Classification for a queued PromptTicket reaching the front of its
   // per-tab queue (PRD 749) — a direct bounded call, never a scheduler job
   // (see classifyPromptTicket.cjs's docblock for why that would be circular).
-  ipcMain.handle('chat:classify-ticket', validated(schemas.chatClassifyTicket, async ({ text }) => {
-    return classifyPromptTicket(text);
+  ipcMain.handle('chat:classify-ticket', validated(schemas.chatClassifyTicket, async ({ text, cwd }) => {
+    return classifyPromptTicket(text, { cwd });
   }));
 
   ipcMain.handle('chat:external-send-result', validated(schemas.chatExternalSendResult, async (payload) => {

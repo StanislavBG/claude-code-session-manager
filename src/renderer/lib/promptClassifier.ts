@@ -13,12 +13,12 @@
 
 export type ClassificationVerdict = 'inline' | 'develop'
 
-export async function classifyPromptTicket(text: string): Promise<ClassificationVerdict> {
+export async function classifyPromptTicket(text: string, cwd?: string): Promise<ClassificationVerdict> {
   if (typeof window === 'undefined' || typeof window.api?.chat?.classifyTicket !== 'function') {
     return 'inline'
   }
   try {
-    const verdict = await window.api.chat.classifyTicket({ text })
+    const verdict = await window.api.chat.classifyTicket(cwd ? { text, cwd } : { text })
     return verdict === 'develop' ? 'develop' : 'inline'
   } catch {
     return 'inline'

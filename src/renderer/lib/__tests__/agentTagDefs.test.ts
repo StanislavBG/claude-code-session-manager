@@ -45,7 +45,7 @@ describe('AGENT_TAG_DEFS project-home-builder template', () => {
 })
 
 describe('AGENT_TAG_DEFS art template', () => {
-  it('references /develop and names the art persona and the .blend source of truth', () => {
+  it('references /develop, names forma-artist with scripts as the source of truth, and blender-artist as legacy for .blend assets', () => {
     const template = AGENT_TAG_DEFS.art.initialPromptTemplate
     expect(template).toContain('/develop')
     expect(template).toContain('forma-artist')

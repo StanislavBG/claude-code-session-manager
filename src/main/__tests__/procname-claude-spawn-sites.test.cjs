@@ -171,7 +171,8 @@ describe.skipIf(!HAS_PROC)('real aliased processes vs the reaper gates', () => {
     // A shebang stub's cmdline[0] is the interpreter and [1] the ALIAS PATH (the
     // kernel rewrites argv for scripts, so argv0 is not visible); a native
     // binary shows the label instead — see the ELF test below.
-    expect(cmd.includes(path.join(procName.procnamesRoot(), 'sm-claude-job'))).toBe(true);
+    // Since a511daa1c the alias lives in a per-target hash dir: <procnamesRoot>/<sha12>/sm-claude-job.
+    expect(cmd).toMatch(new RegExp(`${procName.procnamesRoot().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[0-9a-f]{12}/sm-claude-job\\b`));
     expect(cmd.includes(slug)).toBe(true);
     // scheduler.cjs killOrphanClaudePid + reaperHelpers.cjs:31 / :105 / :107 regexes
     expect(GATE.test(cmd)).toBe(true);
@@ -223,7 +224,9 @@ describe.skipIf(!HAS_PROC)('real aliased processes vs the reaper gates', () => {
     expect(scheduler.killOrphanClaudePid(legacy.pid, recordedLegacy)).toBe('killed');
 
     const aliased = spawnAliased('job', 'pn02-mig');
-    await waitFor(() => comm(aliased.pid) === 'sm-claude-job');
+    // comm flips before cmdline is populated; recording identity in that window
+    // captures an empty cmdline that fails killOrphanClaudePid's claude gate.
+    await waitFor(() => execDone(aliased.pid, 'sm-claude-job'));
     const recorded = procIdentity.identity(aliased.pid);
     expect(procIdentity.isDifferentProcess(recorded, procIdentity.identity(aliased.pid))).toBe(false);
     expect(scheduler.killOrphanClaudePid(aliased.pid, recorded)).toBe('killed');

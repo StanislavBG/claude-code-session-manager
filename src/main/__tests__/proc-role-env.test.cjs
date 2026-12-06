@@ -29,10 +29,21 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-/** Stub `claude` that prints {"after":"<SM_PROC_ROLE>"} — valid for both runClaudeP and docEdit. */
+/**
+ * Stub `claude` that prints {"after":"<SM_PROC_ROLE>"} — valid for both runClaudeP and docEdit.
+ * Under `--output-format json` (runClaudeP with a ledger, since 626266bd4 RULE-17, as docEdit
+ * uses) it wraps that text in the CLI's result envelope, which runClaudeP unwraps into `out`.
+ */
 function writeStub() {
   const bin = path.join(tmp, 'claude-stub.sh');
-  fs.writeFileSync(bin, '#!/bin/sh\nprintf \'{"after":"%s"}\' "$SM_PROC_ROLE"\n', { mode: 0o755 });
+  fs.writeFileSync(bin, [
+    '#!/bin/sh',
+    'case " $* " in',
+    '  *" --output-format json "*) printf \'{"type":"result","result":"{\\\\"after\\\\":\\\\"%s\\\\"}"}\' "$SM_PROC_ROLE" ;;',
+    '  *) printf \'{"after":"%s"}\' "$SM_PROC_ROLE" ;;',
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
   return bin;
 }
 

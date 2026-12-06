@@ -567,9 +567,14 @@ function rowFixesSlug(row, slug) {
   return false;
 }
 
+/** Parent slug a fix-plan slug heals: '5384-fix-foo' → '5384-foo'. Shared with scheduler.cjs healTargetForFix. */
+function fixParentSlug(fixSlug) {
+  return typeof fixSlug === 'string' ? fixSlug.replace(/^(\d+)-fix-/, '$1-') : fixSlug;
+}
+
 function isFixChainRow(row, slug) {
   if (!row || typeof row.slug !== 'string' || row.slug === slug) return false;
-  return row.slug.startsWith(`${slug}-fix-`) || rowFixesSlug(row, slug);
+  return fixParentSlug(row.slug) === slug || rowFixesSlug(row, slug);
 }
 
 function runFailed(row) {
@@ -625,6 +630,7 @@ function resolveCommitGuardOutcome(guardVerdict, satisfyingCommits, opts) {
 }
 
 module.exports = {
+  fixParentSlug,
   claudePidAlive,
   isClaudeArgv,
   classifyRunOutcome,

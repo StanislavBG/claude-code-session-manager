@@ -810,13 +810,14 @@ describe('resolveReapGateOutcome — passed means the run\'s own verdict line sa
 
 // PRD 5402 — already-satisfied must wait for the PRD's own fix chain.
 const SLUG_5402 = '5384-capture-scroll-finish-margin';
+const FIX_5402 = '5384-fix-capture-scroll-finish-margin';
 const SILENT_5402 = { verdict: 'silent_no_op', reason: 'finish protocol incomplete' };
 
 test('resolveCommitGuardOutcome: an open fix chain gives no completion', () => {
   for (const status of ['pending', 'running', 'investigating', 'needs_review']) {
     const jobs = [
       { slug: SLUG_5402, status: 'running' },
-      { slug: `${SLUG_5402}-fix-ac3`, status, landedCommit: 'd2c10bde3aaaa' },
+      { slug: FIX_5402, isFixPlan: true, status, landedCommit: 'd2c10bde3aaaa' },
     ];
     const v = resolveCommitGuardOutcome(SILENT_5402, ['ffff000011112222'], { slug: SLUG_5402, jobs });
     assert.strictEqual(v.verdict, 'silent_no_op', status);
@@ -828,7 +829,7 @@ test('resolveCommitGuardOutcome: an open fix chain gives no completion', () => {
 test('resolveCommitGuardOutcome: a commit from a FAIL run of the fix chain gives no completion', () => {
   const jobs = [
     { slug: SLUG_5402, status: 'running' },
-    { slug: `${SLUG_5402}-fix-ac3`, status: 'failed', landedCommit: 'd2c10bde3' },
+    { slug: FIX_5402, isFixPlan: true, status: 'failed', landedCommit: 'd2c10bde3' },
   ];
   const v = resolveCommitGuardOutcome(SILENT_5402, ['d2c10bde3aaaabbbb'], { slug: SLUG_5402, jobs });
   assert.strictEqual(v.verdict, 'silent_no_op');
@@ -837,10 +838,24 @@ test('resolveCommitGuardOutcome: a commit from a FAIL run of the fix chain gives
 test('resolveCommitGuardOutcome: unrelated newer commit, no open fix chain → still completes', () => {
   const jobs = [
     { slug: SLUG_5402, status: 'running' },
-    { slug: `${SLUG_5402}-fix-ac3`, status: 'failed', landedCommit: 'd2c10bde3' },
+    { slug: FIX_5402, isFixPlan: true, status: 'failed', landedCommit: 'd2c10bde3' },
     { slug: '7777-unrelated', status: 'running' },
   ];
   const v = resolveCommitGuardOutcome(SILENT_5402, ['abcdef1234567', 'd2c10bde3aaaa'], { slug: SLUG_5402, jobs });
   assert.strictEqual(v.verdict, 'already_satisfied_on_main');
   assert.strictEqual(v.satisfyingSha, 'abcdef1234567');
+});
+
+test('resolveCommitGuardOutcome: completed real-shape fix row → old behavior (completes)', () => {
+  const jobs = [
+    { slug: SLUG_5402, status: 'running' },
+    { slug: FIX_5402, isFixPlan: true, status: 'completed' },
+  ];
+  const v = resolveCommitGuardOutcome(SILENT_5402, ['d2c10bde3aaaa'], { slug: SLUG_5402, jobs });
+  assert.strictEqual(v.verdict, 'already_satisfied_on_main');
+});
+
+test('fixParentSlug maps <num>-fix-<rest> to <num>-<rest>', () => {
+  const { fixParentSlug } = require('../reaperHelpers.cjs');
+  assert.strictEqual(fixParentSlug(FIX_5402), SLUG_5402);
 });

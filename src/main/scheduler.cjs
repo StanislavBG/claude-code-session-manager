@@ -80,7 +80,7 @@ const { createSingleFlight, listKeyFor, flatString, flattenPrdEntry } = require(
 const { readTail } = require('./lib/util/fileTail.cjs');
 const {
   claudePidAlive, classifyRunOutcome, resolveReapGateOutcome, ORPHAN_REQUEUE_CAP, selectReapableJobs,
-  findLiveProcessForJob, logHasOutput, resolvePidlessGateOutcome, resolveCommitGuardOutcome,
+  findLiveProcessForJob, logHasOutput, resolvePidlessGateOutcome, resolveCommitGuardOutcome, fixParentSlug,
   readSpawnedPidFromLog, readLogMtimeMs, isClaudeArgv,
 } = require('./lib/scheduler/reaperHelpers.cjs');
 const { resolveProjectRoot, ensureRuntimeIgnores, RUNTIME_NAMESPACES, opsPath, assertOpsWrite } = require('./lib/opsOwnership.cjs');
@@ -7706,7 +7706,7 @@ function isPromotableOriginal(status) {
  * lineage whose NN it was authored against. Exported for tests.
  */
 function healTargetForFix(fixSlug, jobs) {
-  const originalSlug = fixSlug.replace(/^(\d+)-fix-/, '$1-');
+  const originalSlug = fixParentSlug(fixSlug);
   return jobs.find((x) => x.slug === originalSlug && isPromotableOriginal(x.status) && !isCancelledRow(x)) || null;
 }
 

@@ -108,6 +108,7 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_IMPORT_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMPORT_RECORDS = 100;
 const MAX_SYSTEM_PROMPT_BYTES = 100 * 1024;
+const MAX_JSON_SCHEMA_BYTES = 100 * 1024;
 const SWITCH_HINT = "Turn on 'Scripts may run Tasks' for this project: a human flips it on the Scheduler → Tasks page, or an agent in a Session Manager chat calls task_switch_set with the human's own words asking for it.";
 
 function isAbsoluteDir(p) {
@@ -158,6 +159,12 @@ const runtimeSchema = z.object({
     .optional(),
   appendSystemPrompt: z.string()
     .refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_SYSTEM_PROMPT_BYTES, { message: `appendSystemPrompt exceeds ${MAX_SYSTEM_PROMPT_BYTES} bytes` })
+    .optional(),
+  // A JSON Schema object → '--json-schema <JSON.stringify>'; the CLI then puts the checked
+  // JSON in envelope.structured_output. Capped like systemPrompt, measured serialized.
+  jsonSchema: z.record(z.string(), z.unknown())
+    .refine((o) => o !== null && typeof o === 'object' && !Array.isArray(o), { message: 'jsonSchema must be a JSON object' })
+    .refine((o) => Buffer.byteLength(JSON.stringify(o), 'utf8') <= MAX_JSON_SCHEMA_BYTES, { message: `jsonSchema exceeds ${MAX_JSON_SCHEMA_BYTES} bytes serialized` })
     .optional(),
   // Permission deny rules ('WebFetch(domain:localhost)'); each reaches the CLI as one
   // '--disallowedTools=<rule>' element — after a bare variadic flag a '-'-leading value

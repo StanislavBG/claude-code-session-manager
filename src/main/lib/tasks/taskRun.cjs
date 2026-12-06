@@ -61,6 +61,10 @@ function nonEmptyString(v) {
  *
  * runtime.appendSystemPrompt → '--append-system-prompt', <text> right after the
  * --system-prompt pair (single-valued, so never in the variadic block).
+ * runtime.jsonSchema (plain object) → '--json-schema', JSON.stringify(schema) right
+ * after --append-system-prompt (single-valued). No StructuredOutput grant is
+ * needed: probe 2026-12-05 (CLI 2.1.332) — --tools/--allowedTools lists, even
+ * empty ones, still yield envelope.structured_output.
  * runtime.disallowedTools (non-empty) → one '--disallowedTools=<rule>' argv
  * element per rule, in order, after --tools. The '=' form is required: after a
  * bare variadic '--disallowedTools' the CLI takes only the first value
@@ -90,6 +94,7 @@ function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers 
   if (rt.maxTurns !== undefined && rt.maxTurns !== null) args.push('--max-turns', String(rt.maxTurns));
   if (typeof rt.systemPrompt === 'string') args.push('--system-prompt', rt.systemPrompt);
   if (typeof rt.appendSystemPrompt === 'string') args.push('--append-system-prompt', rt.appendSystemPrompt);
+  if (rt.jsonSchema && typeof rt.jsonSchema === 'object' && !Array.isArray(rt.jsonSchema)) args.push('--json-schema', JSON.stringify(rt.jsonSchema));
   if (rt.dangerouslySkipPermissions === true) {
     // Tool-rules level of the job sandbox policy: bypass kept, home secrets denied.
     // '--settings' takes one value, so it sits here, not in the variadic block below.
@@ -209,8 +214,14 @@ function resetsAtOf(ev) {
   return Number.isFinite(r) && r > 0 ? new Date(r < 1e12 ? r * 1000 : r).toISOString() : null;
 }
 
-/** Text form of an envelope for callers that want `--output-format text` stdout. */
+/**
+ * Text form of an envelope for callers that want `--output-format text` stdout:
+ * JSON.stringify(structured_output) when the run had runtime.jsonSchema and the
+ * CLI set it, else envelope.result.
+ */
 function textStdoutFor(envelope) {
+  const so = envelope ? envelope.structured_output : undefined;
+  if (so !== undefined && so !== null) return `${JSON.stringify(so)}\n`;
   const r = envelope && typeof envelope.result === 'string' ? envelope.result : '';
   return `${r}\n`;
 }

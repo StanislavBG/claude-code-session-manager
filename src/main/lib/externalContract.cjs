@@ -131,7 +131,7 @@ const CONTRACT = deepFreeze({
   taskBodyKeys: ['cwd', 'agent', 'missionId', 'prompt', 'timeoutSec', 'slotWaitSec', 'priority', 'caller', 'runtime', 'stream'],
   taskRuntimeKeys: [
     'outputFormat', 'settingSources', 'mcpConfig', 'strictMcpConfig', 'allowedTools', 'tools', 'maxTurns', 'systemPrompt',
-    'appendSystemPrompt', 'disallowedTools', 'skipPermissions', 'disableAutoMemory', 'sessionId', 'resume', 'persistSession',
+    'appendSystemPrompt', 'jsonSchema', 'disallowedTools', 'skipPermissions', 'disableAutoMemory', 'sessionId', 'resume', 'persistSession',
     'cwd',
   ],
   taskGetKeys: ['cwd', 'id', 'after'],
@@ -195,8 +195,10 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     '6d73519d2e56d3106e5e21045d1b4d5ad51dfe159e5cd999d31869c22daae79f',
   ]),
   // v2 (breaking): feedback_open_session now requires ask + where (proposal-ask-where-fields).
+  // Additive since: 'jsonSchema' on taskRuntimeKeys (runtime.jsonSchema → --json-schema).
   2: Object.freeze([
     '6bbafa637a384b9f6a34f6edfb56a6cbef51fcff6c591c27ddb88a5bb47fd8dc',
+    '9396d8a3c38ccfa1d87afa3dca621043d98348f19f5f9ec2abcfec0fd2c8c9a5',
   ]),
 });
 

@@ -44,7 +44,7 @@ A missing or wrong token answers `401 { "ok": false, "error": "unauthorized" }`.
   "contractVersion": 2,
   "appVersion": "0.141.0",
   "taskBodyKeys": ["cwd", "agent", "missionId", "prompt", "timeoutSec", "slotWaitSec", "priority", "caller", "runtime", "stream"],
-  "taskRuntimeKeys": ["outputFormat", "settingSources", "mcpConfig", "strictMcpConfig", "allowedTools", "tools", "maxTurns", "systemPrompt", "appendSystemPrompt", "disallowedTools", "skipPermissions", "disableAutoMemory", "sessionId", "resume", "persistSession", "cwd"],
+  "taskRuntimeKeys": ["outputFormat", "settingSources", "mcpConfig", "strictMcpConfig", "allowedTools", "tools", "maxTurns", "systemPrompt", "appendSystemPrompt", "jsonSchema", "disallowedTools", "skipPermissions", "disableAutoMemory", "sessionId", "resume", "persistSession", "cwd"],
   "taskGetKeys": ["cwd", "id", "after"]
 }
 ```
@@ -793,11 +793,15 @@ Tasks** for the project on the Scheduler → Tasks page. Code: `src/main/lib/tas
   `batch` (default). `caller` is `{ pipeline?, runId?, step?, attempt? }`.
 - `runtime` is `{ outputFormat?: json|text|stream-json, settingSources?, mcpConfig?: string[] (relative to
   cwd), strictMcpConfig?, allowedTools?: string[], tools?: string[] (an empty array denies all), maxTurns?
-  1-200, systemPrompt? (≤ 100 KiB, replaces the system prompt), appendSystemPrompt?, disallowedTools?,
+  1-200, systemPrompt? (≤ 100 KiB, replaces the system prompt), appendSystemPrompt?, jsonSchema? (object, ≤ 100 KiB serialized), disallowedTools?,
   skipPermissions?, disableAutoMemory?, sessionId? (uuid), resume? (uuid), persistSession?, cwd? (absolute
   dir to run in) }`. Unknown keys are rejected. No caller environment variable reaches the child.
 - `runtime.appendSystemPrompt` is at most 100 KiB (UTF-8). It becomes `--append-system-prompt <text>`: it is
   appended after Claude Code's default system prompt, or after `systemPrompt` when both are given.
+- `runtime.jsonSchema` is a JSON Schema object, at most 100 KiB serialized. It becomes `--json-schema
+  <JSON.stringify(schema)>`, and the reply's `envelope.structured_output` carries the CLI-checked JSON (with
+  `outputFormat: 'text'`, `stdout` is that JSON plus a newline). A non-object or oversized value gives
+  `400 invalid_request`. Session Manager does not re-validate the output against the schema.
 - `runtime.disallowedTools` is a list of at most 50 permission deny rules, for example
   `"WebFetch(domain:localhost)"`. Each rule must start with an ASCII letter, be non-empty after trimming, at
   most 500 chars, with no control characters; a rule with `(` needs a tool name before it, a trailing `)` and

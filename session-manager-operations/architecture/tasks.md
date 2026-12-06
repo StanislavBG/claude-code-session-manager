@@ -147,6 +147,7 @@ The body is JSON, at most **4 MiB**. The schema is strict: an unknown key at any
 | `maxTurns` | int | 1–200 → `--max-turns`. |
 | `systemPrompt` | string | ≤ 100 KiB (UTF-8) → `--system-prompt`, which **replaces** the system prompt. |
 | `appendSystemPrompt` | string | ≤ 100 KiB (UTF-8) → `--append-system-prompt`. It is appended after Claude Code's default system prompt, or after `systemPrompt` when both are given. |
+| `jsonSchema` | object | A JSON Schema, ≤ 100 KiB serialized (UTF-8) → `--json-schema <JSON.stringify(schema)>`. The CLI enforces it and puts the checked JSON in `envelope.structured_output` (see [text output](#text-output) for `outputFormat: 'text'`). A non-object (array, string, null) or oversized value gives `400 invalid_request`. The output is not re-validated server-side. No `StructuredOutput` tool grant is needed, even with `tools`/`allowedTools` lists. |
 | `disallowedTools` | string[] | ≤ 50 permission deny rules, e.g. `"WebFetch(domain:localhost)"` → one `--disallowedTools=<rule>` argv element per rule, in order. An empty array sends nothing. A rule must start with a letter. Each rule is checked (see [argv](#the-argv-a-task-runs-with)); a bad one gives `400 invalid_request` (`invalid tool rule`). |
 | `skipPermissions` | boolean | `true` → `--dangerously-skip-permissions` plus whatever headless permission args the CLI-caps probe adds. |
 | `disableAutoMemory` | boolean | `true` → the child gets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` (see [environment](#environment)). |
@@ -227,7 +228,7 @@ Content-Type: application/json
 | --- | --- |
 | `taskId` | A new UUID. Use it as the key for `GET /admin/task`. |
 | `status` | `ok`, `error`, `timeout`, `rate_limited`, `caller_gone` or `spawn_failed` (see [statuses](#task-statuses)). |
-| `stdout` | The CLI's stdout, capped at 8 MiB. For `outputFormat: 'text'` it is `envelope.result + "\n"` instead. |
+| `stdout` | The CLI's stdout, capped at 8 MiB. For `outputFormat: 'text'` it is `envelope.result + "\n"` instead, or `JSON.stringify(structured_output) + "\n"` when the envelope has one ([text output](#text-output)). |
 | `envelope` | The parsed JSON result object. For stream-json it is the last `type: "result"` line. It is `null` if nothing parsed. The result line is kept past the 8 MiB stdout cap: when the cap cuts stdout (`runTask`'s `stdoutCapped: true`), every line is still read one by one, the last `type: "result"` line seen becomes the envelope, and a rejected `rate_limit_event` after the cap still sets `quota`. |
 | `usage` | `envelope.usage`, or `null`. |
 | `costUsd` | Session Manager's price: `costOfUsage` on the first model in `envelope.modelUsage`, else on the model it passed. It is `null` without usage. |
@@ -296,6 +297,7 @@ argv.
 [--max-turns <n>]
 [--system-prompt <text>]                    # replaces the system prompt
 [--append-system-prompt <text>]             # runtime.appendSystemPrompt; single-valued, so before the variadic block
+[--json-schema <json>]                      # runtime.jsonSchema, JSON.stringify'd; single-valued
 [--dangerously-skip-permissions <headless permission args>]
 [--mcp-config <abs path>...]                # each path.resolve(projectCwd, p)
 [--allowedTools <a,b>]                      # present whenever the array is given
@@ -329,6 +331,10 @@ argv.
   `appendSystemPrompt` becomes `--append-system-prompt`, which is appended after the default system prompt, or
   after `systemPrompt` when both are given. `--append-system-prompt` carries only the caller's text: no persona
   body is ever added.
+- **JSON schema.** `jsonSchema` becomes one `--json-schema <JSON.stringify(schema)>` pair, right after
+  `--append-system-prompt`. A request without it has the same argv as before the field existed. Probe
+  2026-12-05 (CLI 2.1.332): `structured_output` is set with or without `--tools` / `--allowedTools` lists (empty
+  ones included), so no `StructuredOutput` grant is added.
 - **Output.** `stream-json` adds `--verbose`, which the CLI needs for that format. `json` and `text` both run
   `--output-format json`.
 - **Size.** Any argv element over 100 KiB throws `argv_too_large`, and the route answers `400`.
@@ -345,8 +351,9 @@ argv.
 ## Text output
 
 For `outputFormat: 'text'`, the CLI still runs with `--output-format json`, so usage and cost are always
-captured. The reply's `stdout` is `envelope.result` plus a trailing newline (`textStdoutFor`). With no
-envelope, it is just `"\n"`. The ledger still stores the raw JSON stdout as the Task's `output`.
+captured. The reply's `stdout` is `envelope.result` plus a trailing newline (`textStdoutFor`). When the
+envelope has a non-null `structured_output` (a `runtime.jsonSchema` run), `stdout` is
+`JSON.stringify(structured_output)` plus a newline instead. With no envelope, it is just `"\n"`. The ledger still stores the raw JSON stdout as the Task's `output`.
 
 ## `GET /admin/tasks` — list Tasks
 

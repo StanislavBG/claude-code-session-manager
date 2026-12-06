@@ -139,6 +139,10 @@ describe('POST /admin/tasks', () => {
       base({ runtime: { disallowedTools: [' -x'] } }),
       base({ runtime: { disallowedTools: ['-p'] } }),
       base({ runtime: { appendSystemPrompt: 'x'.repeat(100 * 1024 + 1) } }),
+      base({ runtime: { jsonSchema: [] } }),
+      base({ runtime: { jsonSchema: 'object' } }),
+      base({ runtime: { jsonSchema: null } }),
+      base({ runtime: { jsonSchema: { description: 'x'.repeat(100 * 1024) } } }),
     ]) {
       const res = await s.call(body);
       expect(res.status).toBe(400);
@@ -243,6 +247,26 @@ describe('POST /admin/tasks', () => {
     expect(a.runtime.disallowedTools).toEqual(disallowedTools);
     expect(a.runtime.appendSystemPrompt).toBe(appendSystemPrompt);
     expect(a.runtime.systemPrompt).toBe('SYS');
+  });
+
+  test('jsonSchema reaches buildTaskArgs unchanged; the envelope (structured_output) is returned as is', async () => {
+    const jsonSchema = { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'], additionalProperties: false };
+    const envelope = { type: 'result', result: '{"n":7}', structured_output: { n: 7 }, usage: { input_tokens: 1, output_tokens: 1 } };
+    s = setup({ runTask: async (o) => { s.calls.runs.push(o); return okRun({ envelope }); } });
+    const res = await s.call(base({ runtime: { jsonSchema, outputFormat: 'text' } }));
+    expect(res.status).toBe(200);
+    expect(s.calls.args[0].runtime.jsonSchema).toEqual(jsonSchema);
+    expect(res.body.envelope.structured_output).toEqual({ n: 7 });
+    expect(res.body.stdout).toBe('{"n":7}\n');
+  });
+
+  test('jsonSchema with the real buildTaskArgs emits --json-schema', async () => {
+    const jsonSchema = { type: 'object', properties: { ok: { type: 'boolean' } } };
+    s = setup({ buildTaskArgs: require('../taskRun.cjs').buildTaskArgs });
+    const res = await s.call(base({ runtime: { jsonSchema } }));
+    expect(res.status).toBe(200);
+    const argv = s.calls.runs[0].args;
+    expect(argv[argv.indexOf('--json-schema') + 1]).toBe(JSON.stringify(jsonSchema));
   });
 
   test('an unbalanced deny rule answers 400 with no ledger start line', async () => {

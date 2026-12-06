@@ -136,6 +136,33 @@ describe('buildTaskArgs', () => {
     ]);
   });
 
+  test('jsonSchema: one --json-schema pair right after --append-system-prompt', () => {
+    const schema = { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] };
+    const args = buildTaskArgs({
+      model: 'm', effort: 'e', projectCwd: PROJ,
+      runtime: { appendSystemPrompt: 'APP', jsonSchema: schema, tools: ['Read'], disallowedTools: ['Bash'] },
+    });
+    expect(args).toEqual([
+      '-p', '--model', 'm', '--effort', 'e',
+      '--no-session-persistence',
+      '--strict-mcp-config',
+      '--append-system-prompt', 'APP',
+      '--json-schema', JSON.stringify(schema),
+      '--tools', 'Read',
+      '--disallowedTools=Bash',
+      '--output-format', 'json',
+    ]);
+  });
+
+  test('no jsonSchema (absent, null, array) → argv identical to today', () => {
+    const rt = { maxTurns: 2, tools: ['Read'], outputFormat: 'json' };
+    const today = buildTaskArgs({ model: 'm', effort: 'e', projectCwd: PROJ, runtime: rt });
+    expect(today).not.toContain('--json-schema');
+    for (const jsonSchema of [undefined, null, [], 'x']) {
+      expect(buildTaskArgs({ model: 'm', effort: 'e', projectCwd: PROJ, runtime: { ...rt, jsonSchema } })).toEqual(today);
+    }
+  });
+
   test('appendSystemPrompt over MAX_ARG_BYTES throws argv_too_large', () => {
     expect(() => buildTaskArgs({ model: 'm', effort: 'e', runtime: { appendSystemPrompt: 'x'.repeat(100 * 1024 + 1) } }))
       .toThrow(/exceeds/);
@@ -201,6 +228,8 @@ describe('buildTaskArgs', () => {
   test('textStdoutFor', () => {
     expect(textStdoutFor({ result: 'hello' })).toBe('hello\n');
     expect(textStdoutFor(null)).toBe('\n');
+    expect(textStdoutFor({ result: '{"n":7}', structured_output: { n: 7 } })).toBe('{"n":7}\n');
+    expect(textStdoutFor({ result: 'r', structured_output: null })).toBe('r\n');
   });
 });
 

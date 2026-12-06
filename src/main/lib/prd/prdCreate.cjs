@@ -782,7 +782,7 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
   const extraWarnings = [];
   let gateCommands;
   if (input.gate !== undefined) {
-    const gateValidation = validateGate(input.gate);
+    const gateValidation = validateGate(input.gate, { agentType: input.agentType });
     if (!gateValidation.ok) {
       return { ok: false, applied: false, status: 400, error: gateValidation.error };
     }

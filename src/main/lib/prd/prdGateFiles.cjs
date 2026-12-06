@@ -38,6 +38,25 @@ const FILES_FOREIGN_WHITESPACE_RE = /[^\S ]|[\u0000-\u0008\u000A-\u001F\u007F]/;
 const NONE_PUNCT_STRIP_RE = /^[.,;:!?()[\]{}#'"]+|[.,;:!?()[\]{}#'"]+$/g;
 
 /** Cut a string to 80 chars for an error message, marking truncation with "…". */
+const FULL_SUITE_GATE_RULE =
+  'runs the whole unit suite — scope the gate to the PRD\'s own test files (`npx vitest run <path>`); see PRD_AUTHORING.md §8 (never run a full suite in a single PRD). A full suite in a gate pins every core and the CPU load gate holds the whole queue.';
+
+/**
+ * True when one parsed gate step (argv after timeout / NAME=value) runs the
+ * whole unit suite: `npm test`, `npm run test`, `npm run test:unit`, or
+ * `vitest run` / `npx vitest run` with no path argument (flags don't count).
+ */
+function isFullSuiteStep(argv) {
+  const a = argv.slice();
+  if (a[0] === 'npm') {
+    if (a[1] === 'test' || a[1] === 't') return true;
+    return a[1] === 'run' && (a[2] === 'test' || a[2] === 'test:unit');
+  }
+  if (a[0] === 'npx') a.shift();
+  if (a[0] !== 'vitest' || a[1] !== 'run') return false;
+  return !a.slice(2).some((t) => !t.startsWith('-'));
+}
+
 function cut80(s) {
   return s.length > 80 ? `${s.slice(0, 80)}…` : s;
 }
@@ -62,12 +81,14 @@ function isNearMissNone(entry) {
  * Validate a PRD's `gate` field.
  *
  * @param {unknown} gate
+ * @param {{agentType?: string}} [opts] a non-validator PRD gets a warning
+ *   for a gate step that runs the whole unit suite.
  * @returns {{ok:true, commands:string[], warnings:string[]}|{ok:false, error:string}}
  *   commands is `['none']` for the opt-out, else the trimmed entries verbatim
  *   (one command chain per entry) — the exact strings renderGateSection and
  *   createPrd's read-back check both work from.
  */
-function validateGate(gate) {
+function validateGate(gate, opts = {}) {
   if (!Array.isArray(gate) || gate.length < GATE_MIN_ENTRIES || gate.length > GATE_MAX_ENTRIES) {
     return {
       ok: false,
@@ -138,6 +159,9 @@ function validateGate(gate) {
         warnings.push(
           `gate entry ${i + 1} step "${cut80(step.raw)}" does not start with "timeout <seconds>" — a step without a timeout can hang the run.`,
         );
+      }
+      if (opts.agentType !== 'validator' && isFullSuiteStep(step.argv)) {
+        warnings.push(`gate entry ${i + 1} step "${cut80(step.raw)}" ${FULL_SUITE_GATE_RULE}`);
       }
     });
   });

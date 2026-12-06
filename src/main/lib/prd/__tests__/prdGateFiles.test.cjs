@@ -227,3 +227,41 @@ test('parseFilesSection keeps a whole entry only when one token follows its earl
   assert.deepEqual(parseFilesSection(filesBody(['- src/a.cjs (JSDoc types only)'])), ['src/a.cjs']);
   assert.deepEqual(parseFilesSection(filesBody(['- src/a.cjs — copied from old.cjs'])), ['src/a.cjs']);
 });
+
+// Full-suite gate warning (PRD 5403): warn, never refuse; validators exempt.
+const FULL_SUITE = [
+  'timeout 300 npm run test:unit',
+  'timeout 300 npm test',
+  'timeout 300 npm run test',
+  'timeout 300 vitest run',
+  'timeout 300 npx vitest run',
+  'timeout 300 npx vitest run --reporter=dot',
+];
+for (const entry of FULL_SUITE) {
+  test(`validateGate warns on full-suite gate: ${entry}`, () => {
+    const r = validateGate([entry], { agentType: 'dev-lead' });
+    assert.equal(r.ok, true);
+    const w = r.warnings.find((x) => x.includes('whole unit suite'));
+    assert.ok(w, JSON.stringify(r.warnings));
+    assert.ok(w.includes(entry.slice(0, 40)) && w.includes('PRD_AUTHORING.md'));
+    assert.ok(validateGate([entry]).warnings.some((x) => x.includes('whole unit suite')), 'default agentType warns');
+  });
+  test(`validateGate: validator PRD gets no full-suite warning: ${entry}`, () => {
+    const r = validateGate([entry], { agentType: 'validator' });
+    assert.equal(r.ok, true);
+    assert.equal(r.warnings.length, 0);
+  });
+}
+for (const entry of [
+  'timeout 300 npx vitest run src/main/lib/prd',
+  'timeout 300 vitest run src/a.test.ts',
+  'timeout 300 npm run typecheck',
+  'timeout 300 npm run lint',
+  'timeout 300 npm run lint:docs',
+]) {
+  test(`validateGate: no full-suite warning for scoped/exempt ${entry}`, () => {
+    const r = validateGate([entry], { agentType: 'dev-lead' });
+    assert.equal(r.ok, true);
+    assert.equal(r.warnings.length, 0, JSON.stringify(r.warnings));
+  });
+}

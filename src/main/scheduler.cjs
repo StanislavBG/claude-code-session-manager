@@ -16125,7 +16125,7 @@ const remote = {
     let newBody = body !== undefined ? body : origBody;
     let patchWarnings = [];
     if (hasStructured) {
-      const patched = applyStructuredPrdPatch(origBody, { ...structured, previousCriteria: fm.criteria });
+      const patched = applyStructuredPrdPatch(origBody, { ...structured, previousCriteria: fm.criteria, agentType: fm.agentType });
       if (!patched.ok) return { ok: false, error: patched.error };
       newBody = patched.body;
       // Structured criteria (prdCriteria.cjs): frontmatter `criteria` follows the re-rendered list.

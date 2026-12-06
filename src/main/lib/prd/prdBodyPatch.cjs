@@ -59,7 +59,7 @@ function gateSignature(body) {
 
 /**
  * @param {string} body
- * @param {{gate?: string[], files?: string[], acceptanceCriteria?: unknown[], previousCriteria?: unknown}} patch
+ * @param {{gate?: string[], files?: string[], acceptanceCriteria?: unknown[], previousCriteria?: unknown, agentType?: string}} patch
  *   acceptanceCriteria entries are strings or structured criteria (prdCriteria.cjs);
  *   previousCriteria (the PRD's frontmatter `criteria`) keeps ids stable.
  * @returns {{ok:true, body:string, warnings:string[], criteria?: object[]}|{ok:false, error:string}}
@@ -81,7 +81,7 @@ function applyStructuredPrdPatch(body, patch) {
   let acLines = null;
 
   if (hasGate) {
-    const g = validateGate(patch.gate);
+    const g = validateGate(patch.gate, { agentType: patch.agentType });
     if (!g.ok) return { ok: false, error: g.error };
     gateCommands = g.commands;
     warnings = warnings.concat(g.warnings || []);

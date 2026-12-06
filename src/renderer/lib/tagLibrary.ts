@@ -83,9 +83,9 @@ export const TAG_LIBRARY: TagLibraryEntry[] = [
     tag: 'art',
     label: '3D Art',
     description:
-      'Blender modeling, rigging, skinning and animation work whose source of truth is a .blend file. Decomposition into PRDs executed by an art persona is the expected next step, same as feature/bug.',
+      '3D modeling, rigging and animation work (Forma, Jolteon, BoneDry; legacy Blender assets too). Decomposition into PRDs executed by an art persona is the expected next step, same as feature/bug.',
     developEagerness: 'expected-default',
-    developsVia: '/develop (PRDs executed by an art persona, e.g. agentType blender-artist)',
+    developsVia: '/develop (PRDs executed by an art persona: agentType forma-artist, or blender-artist for legacy .blend assets)',
     requiresDevelopLoop: true,
   },
   {

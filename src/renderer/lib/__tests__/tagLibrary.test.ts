@@ -22,6 +22,12 @@ describe('tagLibrary', () => {
     expect(tagLibraryEntry('art').label).toBe('3D Art')
     expect(missionLabel('art')).toBe('3D Art')
   })
+  it('routes art to forma-artist with blender-artist as legacy', () => {
+    const art = tagLibraryEntry('art')
+    expect(art.developsVia).toContain('forma-artist')
+    expect(art.developsVia).toContain('blender-artist')
+    expect(art.description).not.toContain('whose source of truth is a .blend file')
+  })
   it('keeps 7 tags', () => {
     expect(TAG_GROUP_ORDER).toHaveLength(7)
   })

@@ -51,6 +51,7 @@
     "prepack": "node scripts/write-build-info.cjs",
     "prepublishOnly": "node scripts/write-build-info.cjs && npm run build && npm run lint:readme",
     "test:unit": "vitest run",
+    "test:kit-browser": "vitest run --config vitest.kit-browser.config.ts",
     "test:unit:stability": "bash scripts/test-unit-stability.sh",
     "bench": "node scripts/bench/main-bench.cjs",
     "probe:job-sandbox": "node scripts/job-sandbox-probe.cjs",

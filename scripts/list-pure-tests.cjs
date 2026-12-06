@@ -100,8 +100,8 @@ function listPureTests() {
 }
 
 // fb_mwfvgolj: a test that calls havePlaywright() launches real Chromium and
-// asserts on screencast frame timing, so vitest.config.ts runs it in the serial
-// `real-browser` project. Derived from file content (not a hand-kept list) so a
+// asserts on screencast frame timing, so vitest.config.ts excludes it and
+// vitest.kit-browser.config.ts (`npm run test:kit-browser`) runs it serially. Derived from file content (not a hand-kept list) so a
 // new real-browser file is routed there automatically.
 const REAL_BROWSER_PATTERN = /\bhavePlaywright\s*\(\s*\)/;
 

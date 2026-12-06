@@ -95,7 +95,7 @@ test('task_list and task_get are listed with their required args and catalog des
   const list = TOOLS.find((t) => t.name === 'task_list');
   expect(list.inputSchema.required).toEqual(['cwd']);
   expect(Object.keys(list.inputSchema.properties).sort()).toEqual(
-    ['agent', 'cwd', 'limit', 'offset', 'pipeline', 'provider', 'runId', 'since', 'source', 'status', 'step', 'until'],
+    ['agent', 'cwd', 'groupBy', 'limit', 'offset', 'pipeline', 'provider', 'runId', 'since', 'source', 'status', 'step', 'until'],
   );
   const get = TOOLS.find((t) => t.name === 'task_get');
   expect(get.inputSchema.required).toEqual(['cwd', 'id']);
@@ -137,6 +137,15 @@ test('task_list GETs /admin/tasks with every filter URL-encoded and returns the 
   expect(Object.fromEntries(url.searchParams)).toEqual({ ...args, limit: '20', offset: '40' });
   expect(requests[0].url).toContain(`cwd=${encodeURIComponent(CWD).replace(/%20/g, '+')}`);
   expect(requests[0].url).not.toContain('&x=1');
+});
+
+test('task_list forwards groupBy=step with since', async () => {
+  const body = { ok: true, groups: [] };
+  const { handleCallTool, requests } = await harness(body);
+  const result = await callTool(handleCallTool, 'task_list', { cwd: '/p', groupBy: 'step', since: '2026-11-28T00:00:00.000Z' });
+  expect(JSON.parse(result.content[0].text)).toEqual(body);
+  const url = new URL(requests[0].url, 'http://x');
+  expect(Object.fromEntries(url.searchParams)).toEqual({ cwd: '/p', groupBy: 'step', since: '2026-11-28T00:00:00.000Z' });
 });
 
 test('task_list forwards provider', async () => {

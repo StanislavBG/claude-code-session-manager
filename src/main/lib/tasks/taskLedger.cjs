@@ -492,6 +492,38 @@ async function listTasks(cwd, opts = {}) {
   return { tasks, total: all.length, hasMore: offset + tasks.length < all.length, skippedLines };
 }
 
+/**
+ * summarizeTasks(cwd, { since, until, pipeline, runId, step, agent, status, source, provider, now, liveTaskIds })
+ * → [{ pipeline, step, source, tasks, costUsd, uncostedTasks }] grouped by (caller.pipeline, caller.step, source),
+ * over EVERY matching Task (no paging cap). Same fold + filters as listTasks. costUsd sums numeric costs;
+ * uncostedTasks counts null/non-numeric costs (running Tasks included). Missing pipeline/step read null.
+ */
+async function summarizeTasks(cwd, opts = {}) {
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const sinceMs = toMs(o.since);
+  const untilMs = toMs(o.until);
+  const { rows } = await readRows(cwd, {
+    sinceDate: sinceMs != null ? localDate(sinceMs) : undefined,
+    untilDate: untilMs != null ? localDate(untilMs) : undefined,
+  });
+  const groups = new Map();
+  for (const t of fold(rows, now, liveSet(o.liveTaskIds))) {
+    if (!matches(t, { ...o, sinceMs, untilMs })) continue;
+    const caller = t.caller || {};
+    const pipeline = typeof caller.pipeline === 'string' ? caller.pipeline : null;
+    const step = typeof caller.step === 'string' ? caller.step : null;
+    const source = t.source || null;
+    const key = JSON.stringify([pipeline, step, source]);
+    const g = groups.get(key) ?? groups.set(key, { pipeline, step, source, tasks: 0, costUsd: 0, uncostedTasks: 0 }).get(key);
+    g.tasks += 1;
+    const cost = typeof t.costUsd === 'number' ? t.costUsd : (t.costUsd == null ? NaN : Number(t.costUsd));
+    if (Number.isFinite(cost)) g.costUsd += cost;
+    else g.uncostedTasks += 1;
+  }
+  return [...groups.values()];
+}
+
 /** getTask(cwd, taskId, { now, liveTaskIds }) → folded Task with `body` (or body:null), or null. */
 async function getTask(cwd, taskId, opts = {}) {
   if (typeof taskId !== 'string' || !TASK_ID_RE.test(taskId)) return null;
@@ -623,6 +655,7 @@ module.exports = {
   appendImported,
   hasImport,
   listTasks,
+  summarizeTasks,
   getTask,
   readTaskUsageDays,
   listPersistedSessionIds,

@@ -997,11 +997,13 @@ const MCP_TOOL_CATALOG = [
     summary: "List a project's Tasks with their status, model and cost.",
     whenToUse: 'Use to audit which Tasks ran in a project, how they ended and what they cost. Filter by '
       + '`since`/`until` (ISO), `pipeline`/`runId`/`step` (the caller), `agent`, `status`, `source` or `provider`; page with '
-      + '`limit` (1-200, default 50) and `offset`.',
+      + '`limit` (1-200, default 50) and `offset`. Pass `groupBy: \'step\'` for a cheap cost total per '
+      + 'caller pipeline/step/source over every matching Task (e.g. the last 7 days with `since`).',
     whenNotToUse: 'Do not use this to run or import a Task — it is read-only. Do not use it to read one Task\'s '
       + 'prompt or output; use task_get. A `cwd` that is not an absolute project root is refused.',
     exampleArgs: { cwd: '/home/bilko/Projects/session-manager', status: 'error', limit: 20 },
-    notes: 'Returns { ok: true, tasks, total, hasMore }; a partial page adds a `note`.',
+    notes: 'Returns { ok: true, tasks, total, hasMore }; a partial page adds a `note`. With groupBy: \'step\' it '
+      + 'returns { ok: true, groups } — each { pipeline, step, source, tasks, costUsd, uncostedTasks }; limit/offset ignored.',
   },
   {
     name: 'task_get',

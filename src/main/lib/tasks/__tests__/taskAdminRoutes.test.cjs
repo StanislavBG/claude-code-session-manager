@@ -848,6 +848,19 @@ describe('POST /admin/tasks/import provider (real ledger)', () => {
     for (const r of res.body.rejected) expect(r.error).toMatch(/provider:/);
   });
 
+  test('groupBy=step answers groups; filters apply; bad groupBy is 400', async () => {
+    expect((await get('/admin/tasks', { groupBy: 'step' })).body).toEqual({ ok: true, groups: [] });
+    await imp([rec('g', { provider: 'google', costUsd: 1, caller: { pipeline: 'p', step: 's' } }), rec('a', { caller: { pipeline: 'p', step: 's' } })]);
+    const all = (await get('/admin/tasks', { groupBy: 'step', limit: '1' })).body;
+    expect(all.ok).toBe(true);
+    expect(all.groups).toEqual([{ pipeline: 'p', step: 's', source: 'direct', tasks: 2, costUsd: 1, uncostedTasks: 1 }]);
+    const g = (await get('/admin/tasks', { groupBy: 'step', provider: 'google' })).body;
+    expect(g.groups[0]).toMatchObject({ tasks: 1, costUsd: 1 });
+    const bad = await get('/admin/tasks', { groupBy: 'agent' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe('invalid_request');
+  });
+
   test('provider filter; an unset provider reads anthropic', async () => {
     await imp([rec('g', { provider: 'google' }), rec('a')]);
     const g = (await get('/admin/tasks', { provider: 'google' })).body;

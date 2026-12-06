@@ -46,7 +46,7 @@
  *   voice_list({ cwd? }) -> GET /admin/voices?cwd=<encoded>
  *   voice_preview({ cwd?, voiceId, text }) -> POST /admin/voices/preview
  *
- *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset? }) -> GET /admin/tasks?cwd=<encoded>&...
+ *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset?, groupBy? }) -> GET /admin/tasks?cwd=<encoded>&...
  *   task_get({ cwd, id, after? }) -> GET /admin/task?cwd=<encoded>&id=<encoded>[&after=<n>]
  *   task_switch_set({ enabled, humanRequestQuote, cwd? }) -> POST /admin/tasks/switch
  *   video_script_switch_set({ enabled, humanRequestQuote, cwd? }) -> POST /admin/project-home/videos/script-switch
@@ -775,6 +775,7 @@ const TOOLS = [
         provider: { type: 'string', description: "Optional: provider of the model, e.g. 'anthropic' or 'google'; missing on a row = 'anthropic'" },
         limit: { type: 'number', description: 'Optional: page size, default 50, max 200' },
         offset: { type: 'number', description: 'Optional: page offset, default 0' },
+        groupBy: { type: 'string', enum: ['step'], description: "Optional: 'step' answers { ok, groups } — per (caller.pipeline, caller.step, source) tasks, costUsd, uncostedTasks over every matching Task; limit/offset ignored" },
       },
       required: ['cwd'],
     },
@@ -1856,7 +1857,7 @@ async function handleCallTool(request) {
       // URLSearchParams percent-encodes every value.
       const qs = new URLSearchParams();
       if (args?.cwd) qs.set('cwd', args.cwd);
-      for (const key of ['since', 'until', 'pipeline', 'runId', 'step', 'agent', 'status', 'source', 'provider']) {
+      for (const key of ['since', 'until', 'pipeline', 'runId', 'step', 'agent', 'status', 'source', 'provider', 'groupBy']) {
         if (typeof args?.[key] === 'string' && args[key] !== '') qs.set(key, args[key]);
       }
       if (args?.limit !== undefined) qs.set('limit', String(args.limit));

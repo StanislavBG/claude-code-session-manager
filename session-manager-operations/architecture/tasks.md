@@ -363,6 +363,7 @@ works whether the switch is on or off.
 | `source` | `sm` (run through the route) or `direct` (imported). |
 | `limit` | 1–200, default 50. |
 | `offset` | ≥ 0, default 0. |
+| `groupBy` | Only `step`. Answers `{ ok: true, groups }` instead of a page: one group per (`caller.pipeline`, `caller.step`, `source`) with `tasks`, `costUsd` (sum of numeric costs) and `uncostedTasks` (null/non-numeric cost, running Tasks included), over every matching Task. Filters apply first; `limit`/`offset` are ignored; an empty ledger gives `groups: []`. Any other value gives `400`. |
 
 The list is newest first by `startedAt`.
 

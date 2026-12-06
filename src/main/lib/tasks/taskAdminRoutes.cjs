@@ -234,6 +234,7 @@ const listQuerySchema = z.object({
   provider: z.string().max(100).optional(),
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
   offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0)).optional(),
+  groupBy: z.literal('step').optional(),
 }).strict();
 
 const getQuerySchema = z.object({
@@ -878,6 +879,13 @@ function registerAdminRoute(adminHttp, deps = {}) {
       return;
     }
     try {
+      if (filters.groupBy === 'step') {
+        // Aggregate over every matching Task; limit/offset are ignored.
+        const { groupBy: _g, limit: _l, offset: _o, ...f } = filters;
+        const groups = await ledger().summarizeTasks(cwd, { ...f, now: now(), liveTaskIds: liveTaskIdsFor(cwd) });
+        sendJson(res, 200, { ok: true, groups });
+        return;
+      }
       // A Task this app is still running folds 'running' in the ledger, before its status filter and paging.
       const r = await ledger().listTasks(cwd, { ...filters, now: now(), liveTaskIds: liveTaskIdsFor(cwd) });
       const tasks = r.tasks.map((/** @type {any} */ t) => publicTask(t));

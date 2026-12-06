@@ -350,3 +350,23 @@ test('readTaskUsageDays keys non-Anthropic models as provider/model', async () =
   expect(day.byModel['google/gemini-x']).toMatchObject({ tasks: 1, provider: 'google' });
   expect(day.byModel['google/unknown']).toMatchObject({ tasks: 1, provider: 'google' });
 });
+
+test('summarizeTasks groups every Task in the window by pipeline/step/source (no 200 cap)', async () => {
+  const base = Date.UTC(2026, 10, 20, 10, 0, 0);
+  for (let i = 0; i < 250; i++) {
+    const startedAt = new Date(base + i * 1000).toISOString();
+    const step = i % 2 ? 'draft' : 'edit';
+    await ledger.appendTaskStart(cwd, startRow(`s${i}`, { startedAt, caller: { pipeline: 'burrow', step } }));
+    if (i < 240) await ledger.appendTaskEnd(cwd, endRow(`s${i}`, startedAt, { costUsd: i < 230 ? 0.5 : null }));
+  }
+  const now = base + 300 * 1000;
+  const groups = await ledger.summarizeTasks(cwd, {
+    since: new Date(base - 1000).toISOString(), until: new Date(base + 1e6).toISOString(), now, liveTaskIds: [],
+  });
+  expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(250);
+  const draft = groups.find((g) => g.step === 'draft');
+  expect(draft).toMatchObject({ pipeline: 'burrow', tasks: 125 });
+  expect(groups.reduce((n, g) => n + g.uncostedTasks, 0)).toBe(20);
+  expect(groups.reduce((n, g) => n + g.costUsd, 0)).toBeCloseTo(115);
+  expect(await ledger.summarizeTasks(cwd, { step: 'edit', now })).toHaveLength(1);
+});

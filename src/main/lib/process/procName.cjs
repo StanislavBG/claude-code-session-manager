@@ -98,6 +98,8 @@ function pruneStaleAliases() {
             try { fs.accessSync(q, fs.constants.X_OK); } catch { try { fs.unlinkSync(q); } catch { /* best effort */ } }
           }
         } catch { /* unreadable */ }
+        // Non-recursive: ENOTEMPTY (live alias or a concurrent re-create) keeps the dir.
+        try { fs.rmdirSync(p); } catch { /* not empty / vanished */ }
         continue;
       }
       try {

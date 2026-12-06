@@ -112,4 +112,32 @@ describe('procName', () => {
     expect(fs.existsSync(liveAlias)).toBe(true);
     expect(fs.lstatSync(deadAlias, { throwIfNoEntry: false })).toBeUndefined();
   });
+
+  it('pruneStaleAliases removes a hash dir left empty and keeps one with a live link', () => {
+    const live = fakeBin('bin-live2');
+    const dead = fakeBin('bin-dead2');
+    const liveDir = path.dirname(aliasBinFor(live, 'sm-live2'));
+    const deadDir = path.dirname(aliasBinFor(dead, 'sm-dead2'));
+    fs.rmSync(dead);
+    pruneStaleAliases();
+    expect(fs.existsSync(deadDir)).toBe(false);
+    expect(fs.existsSync(liveDir)).toBe(true);
+  });
+
+  it('pruneStaleAliases does not throw when rmdir hits a non-empty dir (concurrent re-create)', () => {
+    const dead = fakeBin('bin-dead3');
+    const deadDir = path.dirname(aliasBinFor(dead, 'sm-dead3'));
+    fs.rmSync(dead);
+    const realRmdir = fs.rmdirSync;
+    fs.rmdirSync = (p, ...rest) => {
+      if (p === deadDir) fs.writeFileSync(path.join(deadDir, 'racer'), '#!/bin/sh\n', { mode: 0o755 });
+      return realRmdir(p, ...rest);
+    };
+    try {
+      expect(() => pruneStaleAliases()).not.toThrow();
+    } finally {
+      fs.rmdirSync = realRmdir;
+    }
+    expect(fs.existsSync(path.join(deadDir, 'racer'))).toBe(true);
+  });
 });

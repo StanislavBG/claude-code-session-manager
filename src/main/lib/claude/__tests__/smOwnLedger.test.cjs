@@ -20,35 +20,66 @@ function smRepo(withOps = true) {
   return d;
 }
 
-test('env override wins when absolute; relative ignored', () => {
+const id = (c) => c;
+
+test('env override wins when absolute, before pkg root or scan; relative ignored', () => {
+  let calls = 0;
+  const pkg = smRepo(true);
+  const deps = { pkgRoot: pkg, rootOf: id, allProjectCwds: () => { calls++; return []; } };
   process.env.SM_OWN_LEDGER_CWD = '/abs/own';
-  expect(own.smOwnLedgerCwd()).toBe('/abs/own');
+  expect(own.smOwnLedgerCwd(deps)).toBe('/abs/own');
+  expect(calls).toBe(0);
   process.env.SM_OWN_LEDGER_CWD = 'rel/own';
-  const r = own.smOwnLedgerCwd();
-  expect(r).not.toBe('rel/own');
+  expect(own.smOwnLedgerCwd(deps)).toBe(pkg);
 });
 
-test('package root is used when it is the SM repo with ops dir', () => {
-  activeSessions.allProjectCwds = () => { throw new Error('should not scan'); };
-  const pkgRoot = path.resolve(__dirname, '..', '..', '..', '..', '..');
-  const r = own.smOwnLedgerCwd();
-  if (fs.existsSync(path.join(pkgRoot, 'session-manager-operations'))) expect(r).toBe(activeSessions.projectRootOf(pkgRoot));
+test('package root wins when it is the SM repo with ops dir; no scan', () => {
+  const pkg = smRepo(true);
+  const other = smRepo(true);
+  let calls = 0;
+  const r = own.smOwnLedgerCwd({ pkgRoot: pkg, rootOf: id, allProjectCwds: () => { calls++; return [other]; } });
+  expect(r).toBe(pkg);
+  expect(calls).toBe(0);
 });
 
-test('falls back to allProjectCwds; skips non-SM and no-ops; caches non-null; never creates ops', () => {
+test('pkg root not SM: first matching allProjectCwds entry, scanned once; never creates ops', () => {
+  const pkgNoOps = smRepo(false);
   const noOps = smRepo(false);
   const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'smown-other-')));
   fs.mkdirSync(path.join(other, 'session-manager-operations'));
   const good = smRepo(true);
-  // force step (2) to miss by testing the scan directly via a fresh module copy is overkill;
-  // instead assert the scan's selection logic through the cached result when the pkg root misses.
+  const good2 = smRepo(true);
   let calls = 0;
-  activeSessions.allProjectCwds = () => { calls++; return [noOps, other, good]; };
-  const r = own.smOwnLedgerCwd();
-  expect([good, activeSessions.projectRootOf(path.resolve(__dirname, '..', '..', '..', '..', '..'))]).toContain(r);
+  const r = own.smOwnLedgerCwd({ pkgRoot: pkgNoOps, rootOf: id, allProjectCwds: () => { calls++; return [noOps, other, good, good2]; } });
+  expect(r).toBe(good);
+  expect(calls).toBe(1);
   expect(fs.existsSync(path.join(noOps, 'session-manager-operations'))).toBe(false);
-  own.smOwnLedgerCwd();
-  expect(calls).toBeLessThanOrEqual(1);
+  expect(fs.existsSync(path.join(pkgNoOps, 'session-manager-operations'))).toBe(false);
+});
+
+test('null when nothing matches (not cached)', () => {
+  let calls = 0;
+  const deps = { pkgRoot: null, rootOf: id, allProjectCwds: () => { calls++; return [smRepo(false), '/nonexistent/x']; } };
+  expect(own.smOwnLedgerCwd(deps)).toBeNull();
+  expect(own.smOwnLedgerCwd(deps)).toBeNull();
+  expect(calls).toBe(2);
+});
+
+test('cache returns first non-null result without re-calling', () => {
+  const good = smRepo(true);
+  let calls = 0;
+  const first = own.smOwnLedgerCwd({ pkgRoot: null, rootOf: id, allProjectCwds: () => { calls++; return [good]; } });
+  expect(first).toBe(good);
+  const second = own.smOwnLedgerCwd({ pkgRoot: smRepo(true), rootOf: id, allProjectCwds: () => { calls++; return []; } });
+  expect(second).toBe(good);
+  expect(calls).toBe(1);
+});
+
+test('isSmRoot: SM package + ops dir only', () => {
+  expect(own.isSmRoot(smRepo(true))).toBe(true);
+  expect(own.isSmRoot(smRepo(false))).toBe(false);
+  expect(own.isSmRoot('rel/x')).toBe(false);
+  expect(own.isSmRoot(null)).toBe(false);
 });
 
 test('servedRunId', () => {

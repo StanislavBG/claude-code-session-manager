@@ -31,18 +31,24 @@ function rootOf(cwd) {
   try { return require('../activeSessions.cjs').projectRootOf(cwd); } catch { return null; }
 }
 
-/** @returns {string|null} */
-function smOwnLedgerCwd() {
+/**
+ * @param {{ pkgRoot?: string|null, allProjectCwds?: () => string[], isSmRoot?: (root: unknown) => boolean, rootOf?: (cwd: string) => string|null }} [deps]
+ *   test seams; production callers pass nothing.
+ * @returns {string|null}
+ */
+function smOwnLedgerCwd(deps = {}) {
   try {
+    const isSm = deps.isSmRoot || isSmRoot;
+    const toRoot = deps.rootOf || rootOf;
     const env = process.env.SM_OWN_LEDGER_CWD;
     if (typeof env === 'string' && env && path.isAbsolute(env)) return env;
     if (cached) return cached;
-    const pkgRoot = rootOf(path.resolve(__dirname, '..', '..', '..', '..'));
-    if (isSmRoot(pkgRoot)) { cached = /** @type {string} */ (pkgRoot); return cached; }
-    const { allProjectCwds } = require('../activeSessions.cjs');
+    const pkgRoot = 'pkgRoot' in deps ? deps.pkgRoot : toRoot(path.resolve(__dirname, '..', '..', '..', '..'));
+    if (isSm(pkgRoot)) { cached = /** @type {string} */ (pkgRoot); return cached; }
+    const allProjectCwds = deps.allProjectCwds || require('../activeSessions.cjs').allProjectCwds;
     for (const cwd of allProjectCwds() || []) {
-      const r = rootOf(cwd);
-      if (isSmRoot(r)) { cached = /** @type {string} */ (r); return cached; }
+      const r = toRoot(cwd);
+      if (isSm(r)) { cached = /** @type {string} */ (r); return cached; }
     }
     return null;
   } catch { return null; }
@@ -57,4 +63,4 @@ function servedRunId(cwd) {
 
 function _resetForTests() { cached = null; }
 
-module.exports = { smOwnLedgerCwd, servedRunId, _resetForTests };
+module.exports = { smOwnLedgerCwd, servedRunId, isSmRoot, _resetForTests };

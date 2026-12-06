@@ -974,6 +974,20 @@ const SHIPPED_PERSONA_SEEDS = deepFreeze({
         executorOnly: "true",
       },
     },
+    {
+      commit: "seed-v3",
+      bodySha256: "9cc52c7a1e35f81a158cccfd6b05974ed7a95e23cb98666c8f68dab54c9a6b5a",
+      fm: {
+        description: "LEGACY — superseded by forma-artist (Forma, Jolteon, BoneDry). Expert 3D character artist for games working in Blender through its Python API and the Blender MCP, verified in-engine with the Godot CLI. Executes exactly one already-scoped art PRD at a time. Use only for assets a project has not yet ported off a .blend source of truth; new 3D art uses forma-artist.",
+        tools: "Read, Grep, Glob, Bash, Edit, Write, mcp__blender__execute_blender_code_for_cli, mcp__blender__get_blendfile_summary_datablocks_for_cli, mcp__blender__get_blendfile_summary_usage_guess_for_cli, mcp__blender__get_blendfile_summary_missing_files_for_cli, mcp__blender__get_python_api_docs, mcp__blender__search_api_docs, mcp__blender__search_manual_docs, mcp__blender__render_thumbnail_to_path, mcp__blender__render_viewport_to_path, mcp__blender__execute_blender_code, mcp__blender__get_objects_summary, mcp__blender__get_object_detail_summary, mcp__blender__get_screenshot_of_area_as_image",
+        mcpServers: "blender",
+        model: "opus",
+        effort: "high",
+        tags: "art",
+        title: "Games — 3D Character Artist (Blender, legacy)",
+        executorOnly: "true",
+      },
+    },
   ],
   "forma-artist": [
     {

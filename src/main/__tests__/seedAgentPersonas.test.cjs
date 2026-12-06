@@ -825,3 +825,45 @@ test('boot upgrade backs up a non-utf8 installed file byte-for-byte', async () =
   expect(fs.existsSync(backup)).toBe(true);
   expect(fs.readFileSync(backup).equals(bytes)).toBe(true);
 });
+
+describe('blender-artist legacy upgrade (seed-v3)', () => {
+  const { SHIPPED_PERSONA_SEEDS } = require('../lib/persona-macro/shippedPersonaSeeds.cjs');
+  const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
+  const bundledBody = () => {
+    const raw = bundledRaw('blender-artist');
+    const end = raw.indexOf('\n---\n', 4);
+    return raw.slice(end + 5);
+  };
+  const installedFrom = (commit, seedVersion, body = bundledBody()) => {
+    const entry = SHIPPED_PERSONA_SEEDS['blender-artist'].find((e) => e.commit === commit);
+    const lines = ['---', 'name: blender-artist'];
+    for (const [k, v] of Object.entries(entry.fm)) lines.push(`${k}: ${v}`);
+    lines.push(`seedVersion: ${seedVersion}`, '---');
+    return `${lines.join('\n')}\n${body}`;
+  };
+  const prime = (content) => {
+    const mark = markerPath();
+    fs.mkdirSync(path.dirname(mark), { recursive: true });
+    fs.writeFileSync(mark, JSON.stringify({ seeded: ALL_PERSONAS, attempts: 0, ts: '2026-01-01T00:00:00.000Z' }));
+    fs.mkdirSync(agentsDir(), { recursive: true });
+    fs.writeFileSync(path.join(agentsDir(), 'blender-artist.md'), content);
+  };
+  const readFm = () => splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'blender-artist.md'), 'utf8')).fm;
+
+  test.each([['seed-v2', 2], ['0c6e625f', 1]])('an install from %s at seedVersion %i upgrades to the legacy v3', async (commit, v) => {
+    prime(installedFrom(commit, v));
+    await seedAgentPersonas({ logger: silentLogger() });
+    const fm = readFm();
+    expect(String(fm.seedVersion)).toBe('3');
+    expect(fm.description.startsWith('LEGACY')).toBe(true);
+    expect(fm.description).toContain('forma-artist');
+    expect(fm.title).toBe('Games — 3D Character Artist (Blender, legacy)');
+  });
+
+  test('a hand-edited blender-artist.md body at seedVersion 2 is left byte-identical', async () => {
+    const mine = installedFrom('seed-v2', 2, '\nmy own edited body\n');
+    prime(mine);
+    await seedAgentPersonas({ logger: silentLogger() });
+    expect(fs.readFileSync(path.join(agentsDir(), 'blender-artist.md'), 'utf8')).toBe(mine);
+  });
+});

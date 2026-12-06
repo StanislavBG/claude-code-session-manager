@@ -34,6 +34,12 @@ function warnLedgerOnce(e) {
   ledgerWarned = true;
   console.warn('[runClaudeP] Tasks ledger write failed (further failures silenced):', e && e.message);
 }
+let unresolvedWarned = false;
+function warnUnresolvedOnce() {
+  if (unresolvedWarned) return;
+  unresolvedWarned = true;
+  console.warn('[runClaudeP] Session Manager own ledger unresolved; internal call rows skipped (further skips silenced)');
+}
 
 /**
  * ledgerCwdFor(cwd) — the single cwd guard for the ledger option. Returns the
@@ -64,19 +70,29 @@ function endStatusOf(res) {
  * - tools: default '' → `--tools=` (one turn, no tools; RULE-17). A string
  *   wins (`--tools=Read`). `null` omits the flag — documented opt-out used only
  *   by modelCatalog's slash-command probes.
- * - ledger: { cwd, step } → records the run in that project's Tasks ledger
- *   (caller { pipeline: 'session-manager', step }): one start row before spawn,
+ * - ledger: { cwd, step } → RULE-17: the row counts under Session Manager (the
+ *   code making the call), never the served project. cwd = the SERVED project
+ *   (may be null). Rows go to smOwnLedgerCwd() with caller
+ *   { pipeline: 'session-manager', step, runId: servedRunId(cwd) }; a served
+ *   project's ledger never receives one. One start row before spawn,
  *   exactly one end row from the settled result. Runs with
  *   `--output-format json`, unwraps `result` into `out`, and records
- *   total_cost_usd as costUsd + usage. Skipped when ledgerCwdFor(cwd) is null.
+ *   total_cost_usd as costUsd + usage. Skipped (warn-once, 'own ledger
+ *   unresolved') when smOwnLedgerCwd() is null.
  *   Ledger failures are warned once per process and never change the result.
  * - env: 'clean' → cleanChildEnv({ PATH: pathWithUserBins() }) + SM_KG_INTERNAL=1
  *   instead of inheriting process.env.
  * - deps.taskLedger: test seam (default ../tasks/taskLedger.cjs).
+ * - deps.smOwnLedgerCwd: test seam () => string|null (default ./smOwnLedger.cjs).
  */
 async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, deps = {} } = {}) {
   await ensureCliCapsProbed();
-  const ledgerCwd = ledger ? ledgerCwdFor(ledger.cwd) : null;
+  let ledgerCwd = null;
+  if (ledger) {
+    const own = deps.smOwnLedgerCwd || require('./smOwnLedger.cjs').smOwnLedgerCwd;
+    try { ledgerCwd = own() || null; } catch { ledgerCwd = null; }
+    if (!ledgerCwd) warnUnresolvedOnce();
+  }
   const json = !!ledgerCwd;
   let taskLedger = null;
   let taskId = null;
@@ -88,7 +104,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       startedAt = new Date().toISOString();
       const row = await taskLedger.appendTaskStart(ledgerCwd, {
         taskId, startedAt, model, prompt,
-        caller: { pipeline: 'session-manager', step: String(ledger.step || '') },
+        caller: { pipeline: 'session-manager', step: String(ledger?.step || ''), runId: require('./smOwnLedger.cjs').servedRunId(ledger?.cwd) },
       });
       if (!row) taskLedger = null;
     } catch (e) { warnLedgerOnce(e); taskLedger = null; }

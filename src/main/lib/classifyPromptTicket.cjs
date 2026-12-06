@@ -60,7 +60,7 @@ async function classifyPromptTicket(text, { cwd } = {}, deps = {}) {
       env: 'clean',
       timeoutMs: CLASSIFY_TIMEOUT_MS,
     };
-    if (typeof cwd === 'string' && cwd) opts.ledger = { cwd, step: CLASSIFY_STEP };
+    opts.ledger = { cwd: typeof cwd === 'string' && cwd ? cwd : null, step: CLASSIFY_STEP };
     const res = await run(`${CLASSIFY_PROMPT_PREFIX}${text}`, opts);
     if (!res || !res.ok) return 'inline';
     return parseVerdict(res.out);

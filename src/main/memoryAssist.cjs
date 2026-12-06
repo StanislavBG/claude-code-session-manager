@@ -116,7 +116,7 @@ async function runGated(kind, prompt, systemPrompt, deps, cwd) {
   if (!token) return { ok: false, error: NO_SLOT };
   try {
     const opts = { model: MODEL, timeoutMs: TIMEOUT_MS, systemPrompt };
-    if (typeof cwd === 'string' && cwd) opts.ledger = { cwd, step: `memory-assist:${kind}` };
+    opts.ledger = { cwd: typeof cwd === 'string' && cwd ? cwd : null, step: `memory-assist:${kind}` };
     const res = await run(prompt, opts);
     if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'claude run failed' };
     const parsed = extractJson(res.out);

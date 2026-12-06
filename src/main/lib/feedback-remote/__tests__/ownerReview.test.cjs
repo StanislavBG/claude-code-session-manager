@@ -100,14 +100,14 @@ test('searchTerms drops an entry equal to the root', () => {
   expect(t).toEqual([]);
 });
 
-test('ledger option present with toCwd, omitted without; no-slot unchanged', async () => {
+test('ledger option present with toCwd, cwd null without; no-slot unchanged', async () => {
   let m = mk();
   await reviewOwnership(P, m.deps);
   expect(m.run.mock.calls[0][1].ledger).toEqual({ cwd: '/to', step: 'owner-review' });
   expect(m.run.mock.calls[0][1].tools).toBe('');
   m = mk();
   await reviewOwnership({ ...P, toCwd: '' }, m.deps);
-  expect('ledger' in m.run.mock.calls[0][1]).toBe(false);
+  expect(m.run.mock.calls[0][1].ledger).toEqual({ cwd: null, step: 'owner-review' });
   m = mk({ token: null });
   expect(await reviewOwnership(P, m.deps)).toEqual({ verdict: 'send', skipped: 'no-slot' });
   expect(m.run).not.toHaveBeenCalled();

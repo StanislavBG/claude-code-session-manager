@@ -148,12 +148,12 @@ test('aggregate passes ledger { cwd, step: memory-clusters } and releases its sl
   }
 });
 
-test('aggregate omits the ledger option when cwd is absent or unresolvable', async () => {
+test('aggregate records global/legacy scope with ledger cwd null', async () => {
   for (const cwd of [undefined, '/definitely/not/an/allowed/root-xyz']) {
     const calls = []; const released = [];
     await aggregate({ workspace: 'ws', refresh: true, cwd }, stubDeps({ calls, released }));
     assert.equal(calls.length, 1);
-    assert.equal('ledger' in calls[0], false);
+    assert.deepEqual(calls[0].ledger, { cwd: null, step: 'memory-clusters' });
     assert.deepEqual(released, ['tok']);
   }
 });

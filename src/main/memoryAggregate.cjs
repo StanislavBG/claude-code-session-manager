@@ -203,8 +203,8 @@ async function aggregate({ workspace, refresh, cwd }, deps = {}) {
     let orphans = slugs;
     if (memories.length > 0) {
       const opts = { model: 'sonnet', timeoutMs: 180_000, systemPrompt: CLUSTER_SYSTEM };
-      // No resolvable project cwd (global/legacy workspace scope) → no project ledger to record into.
-      if (realCwd) opts.ledger = { cwd: realCwd, step: 'memory-clusters' };
+      // RULE-17: always recorded in SM's own ledger; global/legacy scope → runId 'global'.
+      opts.ledger = { cwd: realCwd || null, step: 'memory-clusters' };
       const res = await run(clusterPrompt(memories), opts);
       if (res && res.ok) {
         const parsed = parseClusters(res.out, slugs);

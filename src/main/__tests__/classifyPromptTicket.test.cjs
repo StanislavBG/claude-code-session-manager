@@ -56,11 +56,11 @@ test('passes the exact runClaudeP options with a ledger when cwd is given', asyn
   expect(CLASSIFY_MODEL).toBe('sonnet');
 });
 
-test('omits the ledger key when cwd is absent', async () => {
+test('passes ledger with cwd null when cwd is absent (RULE-17)', async () => {
   const { runClaudeP, deps } = makeDeps();
   await classifyPromptTicket('hello', undefined, deps);
   const opts = runClaudeP.mock.calls[0][1];
-  expect('ledger' in opts).toBe(false);
+  expect(opts.ledger).toEqual({ cwd: null, step: 'classify-ticket' });
 });
 
 test('no slot → "inline" and runClaudeP is never called', async () => {

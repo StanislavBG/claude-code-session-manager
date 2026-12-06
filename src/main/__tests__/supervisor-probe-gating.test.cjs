@@ -16,6 +16,9 @@ const { runProbe, probeJob, buildProbePrompt } = require('../supervisor.cjs');
 
 afterAll(() => { delete process.env.SM_CLAUDE_BIN; reapClaudeStubs(); });
 
+const OWN = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'probe-own-')));
+process.env.SM_OWN_LEDGER_CWD = OWN; // ac-7
+
 const job = (cwd, slug = 'j1') => ({ slug, cwd, startedAt: new Date().toISOString(), runtime: { pid: process.pid } });
 
 function fakeSlots(tokenOrNull) {
@@ -96,24 +99,35 @@ test('ledger rows: start + end with step supervisor-probe, cost and outcome; slo
   expect(probe).toHaveBeenCalledTimes(1);
   expect(slots.release).toHaveBeenCalledWith('tok');
   const [sCwd, start] = ledger.appendTaskStart.mock.calls[0];
-  expect(sCwd).toBe(cwd);
-  expect(start.caller).toEqual({ pipeline: 'session-manager', step: 'supervisor-probe' });
+  expect(sCwd).toBe(OWN);
+  expect(sCwd).not.toBe(cwd);
+  expect(start.caller).toEqual({ pipeline: 'session-manager', step: 'supervisor-probe', runId: cwd });
   expect(start.model).toBe('claude-haiku-5-5');
-  const [, end] = ledger.appendTaskEnd.mock.calls[0];
+  const [eCwd, end] = ledger.appendTaskEnd.mock.calls[0];
+  expect(eCwd).toBe(OWN);
+  expect(end.caller).toEqual(start.caller);
   expect(end.taskId).toBe(start.taskId);
   expect(end.status).toBe('timeout');
   expect(end.costUsd).toBe(0.02);
 });
 
-test('ledger skipped without job.cwd or ops root; ledger errors never block', async () => {
+test('ledger skipped when own ledger unresolved; no job.cwd → runId global; errors never block', async () => {
   const logSpy = vi.spyOn(fs, 'appendFileSync').mockImplementation(() => {});
   try {
-    for (const cwd of [undefined, fs.mkdtempSync(path.join(os.tmpdir(), 'probe-noops-'))]) {
+    {
       const ledger = fakeLedger();
       const probe = vi.fn(async () => ({ verdict: 'ok', action: 'none', targetPid: null, reason: '', costUsd: null, outcome: 'ok' }));
-      await probeJob(job(cwd, 'skip-' + String(!!cwd)), 15, { sessionSlots: fakeSlots('t'), runProbe: probe, taskLedger: ledger });
+      await probeJob(job(projectDir(), 'skip-own'), 15, { sessionSlots: fakeSlots('t'), runProbe: probe, taskLedger: ledger, smOwnLedgerCwd: () => null });
       expect(probe).toHaveBeenCalledTimes(1);
       expect(ledger.appendTaskStart).not.toHaveBeenCalled();
+      expect(ledger.appendTaskEnd).not.toHaveBeenCalled();
+    }
+    {
+      const ledger = fakeLedger();
+      const probe = vi.fn(async () => ({ verdict: 'ok', action: 'none', targetPid: null, reason: '', costUsd: null, outcome: 'ok' }));
+      await probeJob(job(undefined, 'nocwd'), 15, { sessionSlots: fakeSlots('t'), runProbe: probe, taskLedger: ledger });
+      expect(ledger.appendTaskStart.mock.calls[0][0]).toBe(OWN);
+      expect(ledger.appendTaskStart.mock.calls[0][1].caller.runId).toBe('global');
     }
     const bad = { appendTaskStart: vi.fn(async () => { throw new Error('boom'); }), appendTaskEnd: vi.fn() };
     const probe = vi.fn(async () => ({ verdict: 'ok', action: 'none', targetPid: null, reason: '', costUsd: null, outcome: 'ok' }));

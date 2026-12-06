@@ -410,6 +410,8 @@ async function probeJob(job, lastActivityAge, deps = {}) {
   let token = null;
   let ledger = null;
   let ledgerCwd = null;
+  /** @type {{pipeline:string,step:string,runId:string}|null} */
+  let probeCaller = null;
   let taskId = null;
   let startedIso = null;
   let result = null;
@@ -440,16 +442,18 @@ async function probeJob(job, lastActivityAge, deps = {}) {
       jobPid, pstreeOutput, childBashCmdlines, logTail,
     });
 
-    if (cwd) {
+    {
       try {
-        ledgerCwd = require('./lib/claude/runClaudeP.cjs').ledgerCwdFor(cwd);
+        const own = require('./lib/claude/smOwnLedger.cjs');
+        ledgerCwd = (deps.smOwnLedgerCwd || own.smOwnLedgerCwd)() || null;
+        probeCaller = { pipeline: 'session-manager', step: 'supervisor-probe', runId: own.servedRunId(cwd) };
         if (ledgerCwd) {
           ledger = deps.taskLedger || require('./lib/tasks/taskLedger.cjs');
           taskId = require('node:crypto').randomUUID();
           startedIso = new Date().toISOString();
           const row = await ledger.appendTaskStart(ledgerCwd, {
             taskId, startedAt: startedIso, model: PROBE_MODEL, prompt,
-            caller: { pipeline: 'session-manager', step: 'supervisor-probe' },
+            caller: probeCaller,
           });
           if (!row) ledger = null;
         }
@@ -483,7 +487,7 @@ async function probeJob(job, lastActivityAge, deps = {}) {
         await ledger.appendTaskEnd(ledgerCwd, {
           taskId, startedAt: startedIso, endedAt: new Date().toISOString(),
           model: PROBE_MODEL,
-          caller: { pipeline: 'session-manager', step: 'supervisor-probe' },
+          caller: probeCaller,
           status: result?.outcome || 'error',
           costUsd: result?.costUsd ?? null,
           output: result ? JSON.stringify({ verdict: result.verdict, action: result.action, targetPid: result.targetPid, reason: result.reason }) : '',

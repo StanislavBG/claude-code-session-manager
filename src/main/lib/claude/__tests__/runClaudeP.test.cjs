@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -111,6 +111,9 @@ test('tools: null omits the flag', async () => {
   expect(argv).toContain('--strict-mcp-config');
 });
 
+const OWN = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-own-'));
+process.env.SM_OWN_LEDGER_CWD = OWN; // ac-7: never the real ops tasks/
+
 function opsProject() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-proj-'));
   fs.mkdirSync(path.join(root, 'session-manager-operations'));
@@ -150,8 +153,10 @@ test('ledger: start + exactly one ok end row, json unwrapped, costUsd recorded',
   const { argv } = JSON.parse(fs.readFileSync(argvFile, 'utf8'));
   expect(argv[argv.indexOf('--output-format') + 1]).toBe('json');
   expect(tl.calls.start).toHaveLength(1);
-  expect(tl.calls.start[0].cwd).toBe(root);
-  expect(tl.calls.start[0].row.caller).toEqual({ pipeline: 'session-manager', step: 'brief' });
+  expect(tl.calls.start[0].cwd).toBe(OWN);
+  expect(tl.calls.start[0].cwd).not.toBe(root);
+  expect(tl.calls.end[0].cwd).toBe(OWN);
+  expect(tl.calls.start[0].row.caller).toEqual({ pipeline: 'session-manager', step: 'brief', runId: root });
   expect(tl.calls.start[0].row.model).toBe('haiku');
   expect(tl.calls.start[0].row.prompt).toBe('prompt!');
   expect(tl.calls.end).toHaveLength(1);
@@ -209,19 +214,42 @@ test('rejecting appendTaskStart → no end row, result unchanged', async () => {
   expect(tl.calls.end).toHaveLength(0);
 });
 
-test('bare tmp dir cwd → no ledger call; ledgerCwdFor guards', async () => {
+test('served cwd without ops dir → row at own ledger, runId = served root; none created', async () => {
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-bare-'));
   expect(ledgerCwdFor(bare)).toBe(null);
-  expect(ledgerCwdFor('relative/dir')).toBe(null);
-  expect(ledgerCwdFor(undefined)).toBe(null);
   jsonStub(null);
   const tl = stubLedger();
   const res = await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd: bare, step: 's' }, deps: { taskLedger: tl } });
   expect(res.ok).toBe(true);
-  expect(res.out).toBe('plain');
-  expect(tl.calls.start).toHaveLength(0);
-  expect(tl.calls.end).toHaveLength(0);
+  expect(res.out).toBe('hi there');
+  expect(tl.calls.start).toHaveLength(1);
+  expect(tl.calls.start[0].cwd).toBe(OWN);
+  expect(tl.calls.start[0].row.caller.runId).toBe(require('../../activeSessions.cjs').projectRootOf(bare));
   expect(fs.existsSync(path.join(bare, 'session-manager-operations'))).toBe(false);
+});
+
+test("null / relative served cwd → runId 'global'", async () => {
+  jsonStub(null);
+  for (const cwd of [null, 'relative/dir']) {
+    const tl = stubLedger();
+    await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd, step: 's' }, deps: { taskLedger: tl, smOwnLedgerCwd: () => OWN } });
+    expect(tl.calls.start[0].cwd).toBe(OWN);
+    expect(tl.calls.start[0].row.caller.runId).toBe('global');
+  }
+});
+
+test('own ledger unresolved → no row, warn names it, result unchanged', async () => {
+  jsonStub(null);
+  const tl = stubLedger();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const res = await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd: opsProject(), step: 's' }, deps: { taskLedger: tl, smOwnLedgerCwd: () => null } });
+    expect(res.ok).toBe(true);
+    expect(res.out).toBe('plain');
+    expect(tl.calls.start).toHaveLength(0);
+    expect(tl.calls.end).toHaveLength(0);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('own ledger unresolved'))).toBe(true);
+  } finally { warn.mockRestore(); }
 });
 
 test("env: 'clean' does not inherit process.env", async () => {

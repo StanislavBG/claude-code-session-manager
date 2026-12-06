@@ -6,11 +6,11 @@ const path = require('node:path');
 const own = require('../smOwnLedger.cjs');
 const activeSessions = require('../../activeSessions.cjs');
 
-const saved = { env: process.env.SM_OWN_LEDGER_CWD, all: activeSessions.allProjectCwds };
+const saved = { env: process.env.SM_OWN_LEDGER_CWD };
 beforeEach(() => { delete process.env.SM_OWN_LEDGER_CWD; own._resetForTests(); });
 afterEach(() => {
   if (saved.env === undefined) delete process.env.SM_OWN_LEDGER_CWD; else process.env.SM_OWN_LEDGER_CWD = saved.env;
-  activeSessions.allProjectCwds = saved.all; own._resetForTests();
+  own._resetForTests();
 });
 
 function smRepo(withOps = true) {
@@ -73,6 +73,26 @@ test('cache returns first non-null result without re-calling', () => {
   const second = own.smOwnLedgerCwd({ pkgRoot: smRepo(true), rootOf: id, allProjectCwds: () => { calls++; return []; } });
   expect(second).toBe(good);
   expect(calls).toBe(1);
+});
+
+test('step 3 runs the real projectRootOf: a listed subdirectory maps to its SM root', () => {
+  const root = smRepo(true);
+  fs.mkdirSync(path.join(root, '.git'));
+  const sub = path.join(root, 'session-manager-operations', 'scheduler');
+  fs.mkdirSync(sub);
+  const r = own.smOwnLedgerCwd({ pkgRoot: null, allProjectCwds: () => [sub] });
+  expect(r).toBe(root);
+  expect(r).not.toBe(sub);
+});
+
+test('isSmRoot seam is honoured: rejects the SM package root, accepts a listed plain cwd', () => {
+  const pkg = smRepo(true);
+  const listed = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'smown-listed-')));
+  const seen = [];
+  const isSmRoot = (r) => { seen.push(r); return r === listed; };
+  const r = own.smOwnLedgerCwd({ pkgRoot: pkg, rootOf: id, isSmRoot, allProjectCwds: () => [listed] });
+  expect(r).toBe(listed);
+  expect(seen).toEqual([pkg, listed]);
 });
 
 test('isSmRoot: SM package + ops dir only', () => {

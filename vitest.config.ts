@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 // Loaded via createRequire (not a static import) so Vite's config bundler
 // leaves this .cjs file alone instead of re-bundling its `require('node:fs')`
 // calls into a dynamic import, which built-in modules reject.
-const { listPureTests } = createRequire(import.meta.url)('./scripts/list-pure-tests.cjs')
+const { listPureTests, listRealBrowserTests } = createRequire(import.meta.url)('./scripts/list-pure-tests.cjs')
 
 // Decision rule (PRD perf-vitest-projects-isolation-split): measured 2026-10-04,
 // warm-cache runs of this project's own 64-file pure subset averaged ~2.8s real
@@ -33,6 +33,16 @@ const SHARED = {
   setupFiles: ['tests/setup/schedulerSandbox.cjs'],
 }
 
+// fb_mwfvgolj: test files that call havePlaywright() launch real Chromium and
+// assert on screencast frame timing. Run in parallel with ~1,470 other files,
+// Chromium's screencast stalled for 120 ms+ (3 identical frames; measured on
+// d2c10bde3: captureClipLength "stall at frame 59", standalone "currentTime did
+// not advance"). Trimming cannot restore frames that were never recorded, so
+// they run in the serial `real-browser` project, one file at a time, after the
+// parallel group (groupOrder 1). Derived by content scan in
+// scripts/list-pure-tests.cjs, so a new such file needs no registration.
+const REAL_BROWSER_TESTS: string[] = listRealBrowserTests()
+
 const ALL_INCLUDE = [
   'tests/unit/**/*.spec.ts',
   'src/renderer/**/*.test.ts',
@@ -59,7 +69,8 @@ export default defineConfig({
           ...SHARED,
           name: 'isolated',
           include: ALL_INCLUDE,
-          exclude: PURE_TESTS,
+          exclude: [...PURE_TESTS, ...REAL_BROWSER_TESTS],
+          sequence: { groupOrder: 0 },
         },
       },
       {
@@ -67,7 +78,18 @@ export default defineConfig({
           ...SHARED,
           name: 'pure',
           isolate: false,
-          include: PURE_TESTS,
+          include: PURE_TESTS.filter((f: string) => !REAL_BROWSER_TESTS.includes(f)),
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        test: {
+          ...SHARED,
+          name: 'real-browser',
+          include: REAL_BROWSER_TESTS,
+          fileParallelism: false,
+          maxWorkers: 1,
+          sequence: { groupOrder: 1 },
         },
       },
     ],

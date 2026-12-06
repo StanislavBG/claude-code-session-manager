@@ -24,6 +24,15 @@ picked up automatically; no separate registration step or lint guard.
 Never run the whole e2e suite casually. Running `test:unit` from inside a job worktree
 can delete that worktree — use a scratch `TMPDIR`.
 
+## Serial real-browser project
+
+Demo-video-kit tests that launch real Chromium (they call `havePlaywright()`) run in the
+`real-browser` vitest project: one file at a time, after the parallel `isolated`/`pure`
+group (`sequence.groupOrder: 1`). Under full-suite load Chromium's screencast stalled 120 ms+
+and dropped frames that no trim can restore (fb_mwfvgolj). Membership is derived by content
+scan (`listRealBrowserTests` in `scripts/list-pure-tests.cjs`), so a new such file is routed there
+with no registration step. Run alone: `npx vitest run --project real-browser`.
+
 ## Gates
 
 - `npm run typecheck` — `tsc --noEmit`

@@ -73,12 +73,19 @@ function globToRegExp(glob) {
   return new RegExp(`^${escaped}$`);
 }
 
+let relFilesCache = null;
+function listRelFiles() {
+  if (!relFilesCache) {
+    const allFiles = [];
+    walk(ROOT, allFiles);
+    relFilesCache = allFiles.map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
+  }
+  return relFilesCache.slice();
+}
+
 function listIncludedFiles() {
-  const allFiles = [];
-  walk(ROOT, allFiles);
-  const relFiles = allFiles.map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
   const matchers = INCLUDE_GLOBS.map(globToRegExp);
-  return relFiles.filter((f) => matchers.some((re) => re.test(f)));
+  return listRelFiles().filter((f) => matchers.some((re) => re.test(f)));
 }
 
 function isPure(absPath) {
@@ -92,7 +99,38 @@ function listPureTests() {
     .sort();
 }
 
-module.exports = { listPureTests, listIncludedFiles, INCLUDE_GLOBS, SIDE_EFFECT_PATTERNS };
+// fb_mwfvgolj: a test that calls havePlaywright() launches real Chromium and
+// asserts on screencast frame timing, so vitest.config.ts runs it in the serial
+// `real-browser` project. Derived from file content (not a hand-kept list) so a
+// new real-browser file is routed there automatically.
+const REAL_BROWSER_PATTERN = /\bhavePlaywright\s*\(\s*\)/;
+
+// globToRegExp above maps `**` to `.*` between slashes, so `__tests__/**/*.test.cjs`
+// needs a subfolder under __tests__ and misses every real-browser file. Here `**/`
+// matches zero or more folders, the way vitest's own globbing does.
+function vitestGlobToRegExp(glob) {
+  const escaped = glob
+    .split('/')
+    .map((segment) => {
+      if (segment === '**') return '\u0000';
+      return segment
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '[^/]*');
+    })
+    .join('/')
+    .replace(/\u0000\//g, '(?:.*/)?');
+  return new RegExp(`^${escaped}$`);
+}
+
+function listRealBrowserTests() {
+  const matchers = INCLUDE_GLOBS.map(vitestGlobToRegExp);
+  return listRelFiles()
+    .filter((f) => matchers.some((re) => re.test(f)))
+    .filter((relPath) => REAL_BROWSER_PATTERN.test(fs.readFileSync(path.join(ROOT, relPath), 'utf8')))
+    .sort();
+}
+
+module.exports = { listPureTests, listRealBrowserTests, REAL_BROWSER_PATTERN, listIncludedFiles, INCLUDE_GLOBS, SIDE_EFFECT_PATTERNS };
 
 if (require.main === module) {
   for (const f of listPureTests()) {

@@ -198,6 +198,8 @@ ${childBashCmdlines}
 Last 4 KB of the JSONL run log:
 ${logTail}
 
+You have no tools; judge only from the evidence above.
+
 Return EXACTLY ONE JSON object on a single line, no prose:
 {"verdict":"ok"|"stuck","action":"none"|"kill-bash"|"kill-agent","targetPid":<integer or null>,"reason":"<one sentence>"}
 
@@ -260,13 +262,13 @@ async function runProbe(claudeBin, prompt) {
         ...sandbox.argv,
         ...headlessPermissionArgs(),
         '--strict-mcp-config',
-        '--allowedTools', 'Bash',
+        '--tools=',
       ], { env: withProcRole(process.env, 'aux'), stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
       // Prompt on stdin, not argv: a >128 KB argv element fails spawn with E2BIG.
       feedChildStdin(child, prompt);
     } catch (e) {
       console.error('[supervisor] probe spawn failed:', e?.message);
-      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `spawn failed: ${e?.message}`, costUsd: null });
+      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `spawn failed: ${e?.message}`, costUsd: null, outcome: 'spawn_failed' });
       return;
     }
 
@@ -280,7 +282,7 @@ async function runProbe(claudeBin, prompt) {
       console.warn('[supervisor] probe exceeded wall-clock ceiling — killing');
       try { child.kill('SIGTERM'); } catch { /* */ }
       killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } }, 3000);
-      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: 'probe timeout', costUsd: null });
+      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: 'probe timeout', costUsd: null, outcome: 'timeout' });
     }, PROBE_TIMEOUT_MS);
     const clearTimers = () => { clearTimeout(killCeiling); if (killTimer) clearTimeout(killTimer); };
 
@@ -291,7 +293,7 @@ async function runProbe(claudeBin, prompt) {
     child.on('error', (e) => {
       clearTimers();
       console.error('[supervisor] probe process error:', e?.message);
-      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `probe error: ${e?.message}`, costUsd: null });
+      resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `probe error: ${e?.message}`, costUsd: null, outcome: 'spawn_failed' });
     });
 
     child.on('exit', () => {
@@ -302,7 +304,7 @@ async function runProbe(claudeBin, prompt) {
       if ((!verdictObj || !verdictObj.verdict) && errorSubtype) {
         // Budget cap / CLI error exit: record it distinctly, never as a real verdict.
         console.warn('[supervisor] probe error exit (treating as ok):', errorSubtype);
-        resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `probe_error:${errorSubtype}`, costUsd });
+        resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: `probe_error:${errorSubtype}`, costUsd, outcome: 'error' });
         return;
       }
 
@@ -310,7 +312,7 @@ async function runProbe(claudeBin, prompt) {
         // Non-JSON or unparseable — fail-safe: treat as ok.
         const raw = stdout.slice(0, 1024);
         console.warn('[supervisor] probe non-parseable output (treating as ok):', raw);
-        resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: 'probe returned non-parseable output', costUsd });
+        resolve({ verdict: 'ok', action: 'none', targetPid: null, reason: 'probe returned non-parseable output', costUsd, outcome: 'ok' });
         return;
       }
 
@@ -320,6 +322,7 @@ async function runProbe(claudeBin, prompt) {
         targetPid: typeof verdictObj.targetPid === 'number' ? verdictObj.targetPid : null,
         reason: typeof verdictObj.reason === 'string' ? verdictObj.reason.slice(0, 500) : '',
         costUsd,
+        outcome: 'ok',
       });
     });
   });
@@ -395,12 +398,34 @@ function applyAction(action, targetPid, jobSlug) {
 
 // ─── Probe a single job ──────────────────────────────────────────────────────
 
-async function probeJob(job, lastActivityAge) {
+const PROBE_MODEL = 'claude-haiku-5-5';
+const NO_SLOT_LOG_INTERVAL_MS = 60 * 60_000;
+const lastNoSlotLog = new Map();
+
+async function probeJob(job, lastActivityAge, deps = {}) {
   const slug = job.slug;
+  const slots = deps.sessionSlots || require('./lib/scheduler/sessionSlots.cjs');
+  const probe = deps.runProbe || runProbe;
   inFlightProbes.add(slug);
+  let token = null;
+  let ledger = null;
+  let ledgerCwd = null;
+  let taskId = null;
+  let startedIso = null;
+  let result = null;
   try {
+    token = slots.acquire(`supervisor-probe:${slug}`, { lane: 'task-interactive' });
+    if (!token) {
+      const now = Date.now();
+      const last = lastNoSlotLog.get(slug) || 0;
+      if (now - last >= NO_SLOT_LOG_INTERVAL_MS) {
+        lastNoSlotLog.set(slug, now);
+        appendSupervisorLog({ ts: now, jobSlug: slug, lastActivityAgeMin: lastActivityAge, verdict: 'skipped', reason: 'no-slot' });
+      }
+      return;
+    }
     const jobPid = job.runtime.pid;
-    const cwd = job.cwd || HOME;
+    const cwd = job.cwd || null;
     const startedAt = job.startedAt || new Date().toISOString();
     const ageMinutes = Math.floor((Date.now() - Date.parse(startedAt)) / 60_000);
     const runId = job.runtime?.runId;
@@ -411,12 +436,28 @@ async function probeJob(job, lastActivityAge) {
     const logTail = logPath ? readTailBytes(logPath, 4096) : '(no log path)';
 
     const prompt = buildProbePrompt({
-      slug, cwd, startedAt, ageMinutes, lastActivityAge,
+      slug, cwd: cwd || '(unknown)', startedAt, ageMinutes, lastActivityAge,
       jobPid, pstreeOutput, childBashCmdlines, logTail,
     });
 
-    const claudeBin = resolveClaudeBin();
-    const result = await runProbe(claudeBin, prompt);
+    if (cwd) {
+      try {
+        ledgerCwd = require('./lib/claude/runClaudeP.cjs').ledgerCwdFor(cwd);
+        if (ledgerCwd) {
+          ledger = deps.taskLedger || require('./lib/tasks/taskLedger.cjs');
+          taskId = require('node:crypto').randomUUID();
+          startedIso = new Date().toISOString();
+          const row = await ledger.appendTaskStart(ledgerCwd, {
+            taskId, startedAt: startedIso, model: PROBE_MODEL, prompt,
+            caller: { pipeline: 'session-manager', step: 'supervisor-probe' },
+          });
+          if (!row) ledger = null;
+        }
+      } catch (e) { console.warn('[supervisor] ledger start failed', e?.message); ledger = null; }
+    }
+
+    const claudeBin = deps.runProbe ? null : resolveClaudeBin();
+    result = await probe(claudeBin, prompt);
 
     appendSupervisorLog({
       ts: Date.now(),
@@ -437,6 +478,19 @@ async function probeJob(job, lastActivityAge) {
   } catch (e) {
     console.error('[supervisor] probeJob error', slug, e?.message);
   } finally {
+    if (ledger && ledgerCwd && taskId) {
+      try {
+        await ledger.appendTaskEnd(ledgerCwd, {
+          taskId, startedAt: startedIso, endedAt: new Date().toISOString(),
+          model: PROBE_MODEL,
+          caller: { pipeline: 'session-manager', step: 'supervisor-probe' },
+          status: result?.outcome || 'error',
+          costUsd: result?.costUsd ?? null,
+          output: result ? JSON.stringify({ verdict: result.verdict, action: result.action, targetPid: result.targetPid, reason: result.reason }) : '',
+        });
+      } catch (e) { console.warn('[supervisor] ledger end failed', e?.message); }
+    }
+    if (token) { try { slots.release(token); } catch { /* */ } }
     inFlightProbes.delete(slug);
   }
 }
@@ -538,4 +592,6 @@ module.exports = {
   registerHandlers,
   parseProbeOutput,
   runProbe,
+  probeJob,
+  buildProbePrompt,
 };

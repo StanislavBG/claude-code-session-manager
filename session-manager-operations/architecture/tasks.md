@@ -3,6 +3,7 @@
 This is the reference for scripts that run Tasks through Session Manager. Burrow is the first such caller.
 A Task is one headless `claude -p` run for a project. The domain rules are in
 [domain-model.md → Tasks](domain-model.md#tasks), and the store layout is in [`../tasks/README.md`](../tasks/README.md).
+The app's own model calls and their Tasks-ledger standing are listed in [llm-call-sites.md](llm-call-sites.md).
 Everything below was read from the landed code, not written from memory:
 
 - `src/main/lib/tasks/taskAdminRoutes.cjs`: routes, schemas and error codes.

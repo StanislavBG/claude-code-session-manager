@@ -26,6 +26,7 @@ Classes: **LAW-RATIONALE** (the why behind a root `CLAUDE.md` law) · **REFERENC
 | [tool-risk.md](tool-risk.md) | tool risk marks: files, lookup order, refusal text, `riskTools`, why a hook beats native rules | REFERENCE |
 | [managed-agents-alignment.md](managed-agents-alignment.md) | Managed Agents laws (local-only): snapshots, capabilities, environments, credentials, event log, legality, confirm, webhooks, outcomes, memory, mitigations, purge | LAW-RATIONALE |
 | [model-mitigations.md](model-mitigations.md) | registry of model-behavior workarounds: behavior, model, date, location + needle (lint:docs-checked) | REFERENCE |
+| [llm-call-sites.md](llm-call-sites.md) | every `claude` spawn: RULE-17 standing (model, tools, slot, Tasks ledger) + named exceptions | REFERENCE |
 | [tasks.md](tasks.md) | Task admin contract for outside callers: routes, errors, statuses, argv, env, fallback | REFERENCE |
 | [external-contract.md](external-contract.md) | what outside apps may rely on: discovery, handoff, Epic reads, events, version rule | REFERENCE |
 | [mcp-tools.md](mcp-tools.md) | generated MCP tool table (name, group, required args, summary); `npm run readme:build` writes it | REFERENCE |

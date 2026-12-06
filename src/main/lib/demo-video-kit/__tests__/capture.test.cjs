@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration } = require('../capture.cjs');
+const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration, clipArgs, stretchFactor } = require('../capture.cjs');
 
 // ffprobe fake: logs its args and prints `seconds` (default: long enough for any clip).
 function fakeFfprobe(calls, seconds = '6.000') {
@@ -23,9 +23,10 @@ function fakePw(log = {}) {
 }
 // Playwright fake with a recordVideo-capable newContext; close() flushes a fake .webm into recordVideo.dir.
 // `clock.t` (ms) advances in newPage by `clock.newPageMs`, on goto by `clock.gotoMs`, on every
-// waitForTimeout by its ms and on the origin-marker evaluate by `clock.markerMs`. A numeric evaluate arg
+// waitForTimeout by its ms and on the origin-marker evaluate by `clock.markerMs`.
 // An object arg {px, ms} is the in-page scroll (logged in log.scrolls, advances the clock by ms); an array
-// arg is the origin marker (logged in log.markers; resolves `markerResult`, a number like the page).
+// arg is a marker: the origin marker is logged in log.markers, the end marker (id __sm_clip_end_marker) in
+// log.endMarkers; both resolve `markerResult`, a number like the page.
 function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker = false, markerResult = 0, clock = { t: 0 } } = {}) {
   const base = fakePw(log);
   const launch = base.chromium.launch;
@@ -41,6 +42,7 @@ function fakeRecPw(log = {}, { failContext = false, failMsg = 'boom', failMarker
         async waitForTimeout(ms) { (log.waits ||= []).push(ms); clock.t += ms; },
         async evaluate(_fn, arg) {
           if (arg && !Array.isArray(arg) && typeof arg === 'object') { (log.scrolls ||= []).push(arg); clock.t += arg.ms; return undefined; }
+          if (arg[0] === '__sm_clip_end_marker') { (log.endMarkers ||= []).push(arg); if (failMarker) throw new Error('evaluate failed'); return markerResult; }
           (log.markers ||= []).push(arg); clock.t += clock.markerMs || 0;
           if (failMarker) throw new Error('evaluate failed');
           return markerResult;
@@ -68,10 +70,11 @@ const argOf = (args, flag) => args[args.indexOf(flag) + 1];
 // Transcode calls only: not the -version probe, nor a null-muxer read (clip length or marker decode).
 const transcodes = (calls) => calls.filter((a) => !a.includes('-version') && a[a.length - 1] !== '-');
 // showinfo stderr for decoded .webm frames, one line per half (showinfo@L / showinfo@R). `marks[i]`: true = a
-// two-tone origin-marker frame (left magenta, right green); 'magenta' / 'green' = a solid page in that color.
+// two-tone origin-marker frame (left magenta, right green); 'end' = an end-marker frame (left green, right
+// magenta); 'magenta' / 'green' = a solid page in that color.
 const HALF = { white: '255 255 255', magenta: '0 254 255', green: '254 0 0' };
 const showinfo = (marks, step = 0.04) => marks.flatMap((m, i) => {
-  const [l, r] = m === true ? ['magenta', 'green'] : m ? [m, m] : ['white', 'white'];
+  const [l, r] = m === true ? ['magenta', 'green'] : m === 'end' ? ['green', 'magenta'] : m ? [m, m] : ['white', 'white'];
   return [['L', l], ['R', r]].map(([side, c]) =>
     `[showinfo@${side} @ 0x1] n:${i} pts:${i} pts_time:${(i * step).toFixed(2)} duration:1 fmt:gbrp s:32x36 mean:[${HALF[c]}] stdev:[0.0 0.0 0.0]`);
 }).join('\n');
@@ -204,6 +207,10 @@ describe('capture', () => {
     const tx = transcodes(calls);
     expect(tx).toHaveLength(1);
     expect(log.markers).toHaveLength(1); // one origin marker per clip
+    expect(log.endMarkers).toHaveLength(1); // and one end marker, after the motion and its hold
+    expect(log.endMarkers[0][1]).toContain('#00ff00 50%,#ff00ff 50%'); // reversed colors
+    expect(log.markers[0][5]).toBe(true); // a scroll shot keeps the origin marker for the scroll to remove
+    expect(log.endMarkers[0][5]).toBe(false);
     const a = tx[0];
     expect(argOf(a, '-c:v')).toBe('libx264');
     expect(argOf(a, '-pix_fmt')).toBe('yuv420p');
@@ -276,6 +283,84 @@ describe('capture', () => {
     expect(await run(200)).toBe('0.840'); // + (200 - 40 ms trim margin)
     expect(await run(true)).toBe('0.500'); // dead `true` branch gone: settle-only wall-clock fallback
   });
+  it('one decode finds both markers: cut at the origin end, retime the span to the end marker', async () => {
+    // origin frames 0.40-0.64 s, first unmarked 0.68 s; end marker from frame 100 (4.00 s): span 3.30 s (to half a frame before it)
+    const marks = Array.from({ length: 140 }, (_, i) => (i >= 10 && i <= 16 ? true : i >= 100 && i <= 105 ? 'end' : false));
+    const calls = [];
+    const base = fakeFfmpeg(calls, () => 10);
+    let decodes = 0;
+    const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? (decodes++, { status: 0, stderr: showinfo(marks) }) : base(args));
+    const log = {};
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(log), ffmpeg });
+    expect(r.items[0].durationS).toBe(3);
+    expect(decodes).toBe(1);
+    const a = transcodes(calls)[0];
+    expect(argOf(a, '-ss')).toBe('0.680');
+    expect(argOf(a, '-t')).toBe('3.000'); // exact output length kept
+    const f = Number(/^setpts=\(PTS-STARTPTS\)\*([\d.]+),fps=25,/.exec(argOf(a, '-vf'))[1]);
+    expect(f).toBeCloseTo(3 / 3.30, 5);
+    expect(stretchFactor(0.68, 4.0, 3, 25)).toBeCloseTo(3 / 3.30, 9);
+  });
+  it('an origin marker with no end marker, or a span within one frame, keeps today\'s args (no stretch)', async () => {
+    for (const endAt of [null, 93]) { // 93 * 0.04 = 3.72 s: span 3.02 s, longer than 3 s by under 1/25 s
+      const marks = Array.from({ length: 140 }, (_, i) => (i >= 10 && i <= 16 ? true : endAt !== null && i >= endAt && i <= endAt + 5 ? 'end' : false));
+      const calls = [];
+      const base = fakeFfmpeg(calls, () => 10);
+      const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+        ? { status: 0, stderr: showinfo(marks) } : base(args));
+      await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg });
+      const a = transcodes(calls)[0];
+      expect(argOf(a, '-ss'), String(endAt)).toBe('0.680');
+      expect(argOf(a, '-vf'), String(endAt)).toBe('fps=25,scale=1280:-2:flags=lanczos');
+      expect(argOf(a, '-t'), String(endAt)).toBe('3.000');
+    }
+  });
+  it('a stretch outside [0.5, 2] falls back to the fixed -t window', async () => {
+    expect(stretchFactor(0.68, 0.68 + 1.4, 3, 25)).toBeNull(); // factor 2.14
+    expect(stretchFactor(0.68, 0.68 + 6.2, 3, 25)).toBeNull(); // factor 0.48
+    expect(stretchFactor(0.68, 0.5, 3, 25)).toBeNull(); // end before start
+    expect(stretchFactor(0.68, 0.68 + 1.52, 3, 25)).toBe(2);
+    expect(stretchFactor(0.68, 0.68 + 6.02, 3, 25)).toBe(0.5);
+    expect(stretchFactor(0.68, 0.68 + 3.02, 3, 25)).toBeNull(); // span 3.00 s
+    expect(stretchFactor(0.68, 0.68 + 3.0, 3, 25)).toBeCloseTo(3 / 2.98, 9); // shorter by under a frame: still retimed
+    // end marker at 1.40 s: span 0.72 s, factor > 2
+    const marks = Array.from({ length: 140 }, (_, i) => (i >= 10 && i <= 16 ? true : i >= 35 && i <= 40 ? 'end' : false));
+    const calls = [];
+    const base = fakeFfmpeg(calls, () => 10);
+    const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? { status: 0, stderr: showinfo(marks) } : base(args));
+    await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg });
+    const a = transcodes(calls)[0];
+    expect(argOf(a, '-vf')).toBe('fps=25,scale=1280:-2:flags=lanczos');
+    expect(argOf(a, '-t')).toBe('3.000');
+  });
+  it('an end-marker-colored frame before the origin marker is not the end', async () => {
+    // end colors at 0.00-0.12 s (before the origin), origin 0.40-0.64 s, real end from 4.00 s
+    const marks = Array.from({ length: 140 }, (_, i) => (i <= 3 ? 'end' : i >= 10 && i <= 16 ? true : i >= 100 && i <= 105 ? 'end' : false));
+    const calls = [];
+    const base = fakeFfmpeg(calls, () => 10);
+    const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? { status: 0, stderr: showinfo(marks) } : base(args));
+    await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg });
+    const a = transcodes(calls)[0];
+    expect(argOf(a, '-ss')).toBe('0.680');
+    expect(Number(/^setpts=\(PTS-STARTPTS\)\*([\d.]+),/.exec(argOf(a, '-vf'))[1])).toBeCloseTo(3 / 3.30, 5);
+    // and with only the early end colors, there is no end: no stretch
+    const calls2 = [];
+    const base2 = fakeFfmpeg(calls2, () => 10);
+    const marks2 = marks.map((m, i) => (i >= 100 ? false : m));
+    const ffmpeg2 = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm')
+      ? { status: 0, stderr: showinfo(marks2) } : base2(args));
+    await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3, scroll: 600 }], loadPlaywright: () => fakeRecPw(), ffmpeg: ffmpeg2 });
+    expect(argOf(transcodes(calls2)[0], '-vf')).toBe('fps=25,scale=1280:-2:flags=lanczos');
+  });
+  it('clipArgs adds setpts before fps= only when a stretch is given', () => {
+    const base = { width: 1280, fps: 25, crf: 28, startS: 0.68, durationS: 3 };
+    expect(clipArgs('in.webm', 'out.mp4', base)).toEqual(['-hide_banner', '-nostats', '-loglevel', 'error', '-y', '-ss', '0.680', '-i', 'in.webm', '-t', '3.000', '-an',
+      '-vf', 'fps=25,scale=1280:-2:flags=lanczos', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', 'out.mp4']);
+    expect(argOf(clipArgs('in.webm', 'out.mp4', { ...base, stretch: 1.25 }), '-vf')).toBe('setpts=(PTS-STARTPTS)*1.25,fps=25,scale=1280:-2:flags=lanczos');
+  });
   it('a click-only clip starts at the marker end too, and the click still lands halfway', async () => {
     const calls = [];
     const base = fakeFfmpeg(calls, () => 10);
@@ -286,6 +371,7 @@ describe('capture', () => {
     expect(r.items[0]).toMatchObject({ durationS: 4 });
     expect(argOf(transcodes(calls)[0], '-ss')).toBe('0.120');
     expect(log.waits.slice(1, 3)).toEqual([2000, 2000]); // half the clip, click, half the clip
+    expect(log.markers[0][5]).toBe(false); // no scroll: the marker removes itself
   });
   it('falls back to the wall-clock lead-in from right after newPage() to the motion start when the origin cannot be measured', async () => {
     const cases = [
@@ -310,6 +396,17 @@ describe('capture', () => {
       expect(r.items[0].durationS, c.name).toBe(3);
       // goto 1200 + settle 500 + marker 400 ms; the 900 ms creating the page precedes its video
       expect(argOf(transcodes(calls)[0], '-ss'), c.name).toBe('2.100');
+    }
+    // with no origin frame but a decoded end marker, the fixed window stops half a frame before it
+    {
+      const clock = { t: 0, newPageMs: 900, gotoMs: 1200, markerMs: 400 };
+      const calls = [];
+      const base = fakeFfmpeg(calls, () => 10);
+      const marks = Array.from({ length: 140 }, (_, i) => (i >= 100 && i <= 105 ? 'end' : false)); // end at 4.00 s
+      const ffmpeg = (args) => (args[args.length - 1] === '-' && argOf(args, '-i').endsWith('.webm') ? { status: 0, stderr: showinfo(marks) } : base(args));
+      await capture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }], loadPlaywright: () => fakeRecPw({}, { clock }), ffmpeg, now: () => clock.t });
+      expect(argOf(transcodes(calls)[0], '-ss')).toBe('0.980'); // min(2.100, 4.00 - 0.02 - 3)
+      expect(argOf(transcodes(calls)[0], '-vf')).toBe('fps=25,scale=1280:-2:flags=lanczos');
     }
     // the too-short rule still applies on the fallback path
     const r2 = await rawCapture({ url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }], loadPlaywright: () => fakeRecPw({}, { failMarker: true }), ffmpeg: fakeFfmpeg([], () => 10), ffprobe: fakeFfprobe([], '2.500') });

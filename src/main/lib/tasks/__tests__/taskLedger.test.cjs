@@ -352,13 +352,23 @@ test('readTaskUsageDays keys non-Anthropic models as provider/model', async () =
 });
 
 test('summarizeTasks groups every Task in the window by pipeline/step/source (no 200 cap)', async () => {
+  // Fixture: one real start+end through the API gives the line shapes; the 250 Tasks are
+  // then written as ONE day-file write. 490 sequential appends (each an atomic body write +
+  // appendFile) took ~3.7 s alone and timed out at 15 s under a loaded full test:unit run.
   const base = Date.UTC(2026, 10, 20, 10, 0, 0);
+  const t0 = new Date(base).toISOString();
+  await ledger.appendTaskStart(cwd, startRow('tpl', { startedAt: t0, caller: { pipeline: 'burrow', step: 'edit' } }));
+  await ledger.appendTaskEnd(cwd, endRow('tpl', t0, { costUsd: 0.5 }));
+  const file = opsPath(cwd, 'tasks', `${localDate(t0)}.jsonl`);
+  const [startTpl, endTpl] = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const lines = [];
   for (let i = 0; i < 250; i++) {
     const startedAt = new Date(base + i * 1000).toISOString();
     const step = i % 2 ? 'draft' : 'edit';
-    await ledger.appendTaskStart(cwd, startRow(`s${i}`, { startedAt, caller: { pipeline: 'burrow', step } }));
-    if (i < 240) await ledger.appendTaskEnd(cwd, endRow(`s${i}`, startedAt, { costUsd: i < 230 ? 0.5 : null }));
+    lines.push({ ...startTpl, taskId: `s${i}`, startedAt, caller: { pipeline: 'burrow', step } });
+    if (i < 240) lines.push({ ...endTpl, taskId: `s${i}`, startedAt, costUsd: i < 230 ? 0.5 : null });
   }
+  fs.writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
   const now = base + 300 * 1000;
   const groups = await ledger.summarizeTasks(cwd, {
     since: new Date(base - 1000).toISOString(), until: new Date(base + 1e6).toISOString(), now, liveTaskIds: [],

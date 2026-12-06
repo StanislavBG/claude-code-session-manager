@@ -73,9 +73,10 @@ const CLIP_STEPS = Object.freeze([
 ]);
 
 /** Default ffmpeg runner: no shell, bounded by a timeout. Returns spawnSync's result. */
-function defaultFfmpeg(args) {
+function defaultFfmpeg(args, opts = {}) {
   const bin = process.env.SM_FFMPEG || 'ffmpeg';
-  return spawnSync(bin, args, { encoding: 'utf8', timeout: FFMPEG_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, shell: false });
+  const t = Number(opts && opts.timeout) > 0 ? Number(opts.timeout) : FFMPEG_TIMEOUT_MS;
+  return spawnSync(bin, args, { encoding: 'utf8', timeout: t, maxBuffer: 16 * 1024 * 1024, shell: false });
 }
 
 /**
@@ -453,7 +454,8 @@ function frameDiffs(run, file, windowS) {
   let r;
   try {
     r = run(['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-t', secs(windowS), '-i', file, '-an',
-      '-vf', 'format=gray,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-']);
+      '-vf', 'format=gray,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-'],
+      { timeout: STALL_TIMEOUT_MS }); // the spawn itself is bounded; a timeout fails open
   } catch (e) { return { reason: firstLine(e) }; }
   const fail = ffmpegFailure(r);
   if (fail) return { reason: fail };
@@ -471,10 +473,8 @@ function frameDiffs(run, file, windowS) {
 
 /** {stalled: reason} when the kept clip stalls in [0, windowS]; {} when clean; {reason} when the check failed (fail open). */
 function stallCheck(run, file, windowS) {
-  const started = monoNow();
   const d = frameDiffs(run, file, windowS);
   if (d.reason) return { reason: d.reason };
-  if (monoNow() - started > STALL_TIMEOUT_MS) return { reason: 'timeout' };
   const stalled = findStall(d.frames, windowS);
   return stalled ? { stalled } : {};
 }
@@ -531,10 +531,9 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
         if (shot.click) {
           const half = (durationS * 1000) / 2;
           motionGapMs = await scrollOver(page, scrollPx(shot) / 2, half);
-          const c0 = await pageNow(page, now);
-          clicked = await tryClick(page, shot.click, timeout);
-          const c1 = await pageNow(page, now);
-          clickWaitMs = Math.max(0, c1 - c0);
+          const w = await measureClickWait(page, () => tryClick(page, shot.click, timeout));
+          clicked = w.result;
+          clickWaitMs = w.waitMs;
           await scrollOver(page, scrollPx(shot) / 2, half);
         } else {
           motionGapMs = await scrollOver(page, scrollPx(shot), durationS * 1000);
@@ -582,7 +581,9 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
       return { reason: len.reason || 'too-short' };
     }
     let note = null;
-    if (scrollPx(shot)) {
+    // click shots are excluded: their page-measured click wait (a still run, then the page change) is
+    // not a screencast stall, and its position in output time moves with the retime.
+    if (scrollPx(shot) && !shot.click) {
       const windowS = durationS - scrollEndLeadMs(durationS * 1000) / 1000;
       const chk = stallCheck(run, outFile, windowS);
       if (chk.stalled) {
@@ -597,13 +598,21 @@ async function recordClip({ newContext, url, shot, timeout, outDir, outFile, run
   }
 }
 
-/** performance.now() in the page (so a click's wait is measured on the page clock); `now()` on failure. */
-async function pageNow(page, now) {
+/** performance.now() in the page, or null when the evaluate fails (never mixed with a Node clock). */
+async function pageNow(page) {
   try {
     const t = await page.evaluate(() => performance.now());
     if (typeof t === 'number' && Number.isFinite(t)) return t;
-  } catch { /* fall back */ }
-  return now();
+  } catch { /* null */ }
+  return null;
+}
+
+/** Runs `act` between two page-clock reads: { result, waitMs }; waitMs is 0 when either read fails. */
+async function measureClickWait(page, act) {
+  const c0 = await pageNow(page);
+  const result = await act();
+  const c1 = await pageNow(page);
+  return { result, waitMs: c0 === null || c1 === null ? 0 : Math.max(0, c1 - c0) };
 }
 
 /** Click the first match of `sel` once; true on success, false when missing or unclickable. */
@@ -720,7 +729,7 @@ async function recordShots({ url, outDir, shots, max = MAX_SHOTS, encode, ffmpeg
       const rec = () => recordClip({ newContext, url, shot, timeout, outDir, outFile: file, run, probe: ffprobe || defaultFfprobe, now });
       let r = await rec();
       if (r.reason === 'stalled') r = await rec(); // a screencast stall under load: re-record once
-      if (r.reason === 'stalled') r = { reason: 'stalled' };
+      if (r.reason === 'stalled') r = { reason: `stalled: ${flat(r.detail || 'unknown')}` };
       if (!r.buf) { dropped.push({ index: i, kind, reason: r.reason }); continue; }
       const it = { file, kind, mime: 'video/mp4', bytes: r.buf.length, durationS: r.durationS, focus: r.focus, finalUrl: r.finalUrl, passwordField: r.passwordField };
       if (shot.click) it.clicked = r.clicked;
@@ -903,4 +912,4 @@ async function captureSignedIn(chromium, opts, timeout) {
   }
 }
 
-module.exports = { capture, findStall, stallCheck, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, clipArgs, stretchFactor, parseFfmpegDuration, clipLength, transcodeToBudget };
+module.exports = { capture, findStall, stallCheck, measureClickWait, STALL_TIMEOUT_MS, RECORDING_PROFILE_DIR, MAX_SHOTS, MAX_SHOTS_CAP, CLIP_MAX_S, IMAGE_BUDGET, CLIP_BUDGET, QUALITY_STEPS, CLIP_STEPS, CLIP_TAIL_MS, MARKER_MS, resolveFfprobeBin, clipArgs, stretchFactor, parseFfmpegDuration, clipLength, transcodeToBudget };

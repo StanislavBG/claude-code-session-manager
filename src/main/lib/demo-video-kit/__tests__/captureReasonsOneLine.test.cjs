@@ -39,11 +39,12 @@ test('transcode-failed keeps the last stderr line; empty stderr gives exit N', (
   expect(r.reason).toBe('transcode-failed: a');
 });
 
-test("a stall reason is one line and the clip's drop reason is exactly 'stalled'", () => {
+test("a stall reason is one line and the clip's drop reason is 'stalled: <detail>'", () => {
   const log = [2, 2, 2, ...Array(15).fill(0), 40, 2].map((d, i) => `pts_time:${((i + 1) * 0.04).toFixed(2)}\r\nlavfi.signalstats.YAVG=${d}`).join('\n');
   const r = stallCheck(() => ({ status: 0, stderr: log }), '/x.mp4', 3);
   oneLine(r.stalled);
   expect(r.stalled).toMatch(/^freeze /);
+  oneLine(`stalled: ${r.stalled}`);
   const failed = stallCheck(() => ({ status: 1, stderr: stderr('Error: bad input') }), '/x.mp4', 3);
   oneLine(failed.reason);
   expect(failed.reason).toBe('exit 1: Error: bad input');

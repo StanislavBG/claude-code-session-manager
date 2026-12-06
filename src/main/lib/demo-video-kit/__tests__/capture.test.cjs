@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration, clipArgs, stretchFactor, findStall } = require('../capture.cjs');
+const { capture: rawCapture, IMAGE_BUDGET, CLIP_BUDGET, CLIP_STEPS, CLIP_TAIL_MS, resolveFfprobeBin, parseFfmpegDuration, clipArgs, stretchFactor, findStall, stallCheck, measureClickWait, STALL_TIMEOUT_MS } = require('../capture.cjs');
 
 // ffprobe fake: logs its args and prints `seconds` (default: long enough for any clip).
 function fakeFfprobe(calls, seconds = '6.000') {
@@ -594,7 +594,9 @@ describe('stall check (fb_mwfvgolj)', () => {
   it("drops a clip that stalls twice as 'stalled'", async () => {
     const log = {};
     const r = await capture({ url: 'http://x', outDir: tmp(), shots: [shot, { kind: 'image' }], loadPlaywright: () => fakeRecPw(log), ffmpeg: stallFfmpeg([FROZEN]) });
-    expect(r.dropped).toEqual([{ index: 0, kind: 'clip', reason: 'stalled' }]);
+    expect(r.dropped).toHaveLength(1);
+    expect(r.dropped[0]).toMatchObject({ index: 0, kind: 'clip' });
+    expect(r.dropped[0].reason).toMatch(/^stalled: freeze [\d.]+ s then jump at [\d.]+ s$/);
     expect(r.items).toHaveLength(1);
     expect(log.contexts).toHaveLength(2);
   });
@@ -610,6 +612,27 @@ describe('stall check (fb_mwfvgolj)', () => {
       expect(r.items[0].note).toMatch(/^stall-check-failed: /);
       expect(r.items[0].note).not.toMatch(/[\r\n]/);
     }
+  });
+  it('a click shot with a 1.0 s wait then a page change is kept (the click wait is never judged)', async () => {
+    const WAIT = [...Array(20).fill(2), ...Array(25).fill(0), 40, ...Array(20).fill(2)]; // 1.0 s wait, then the page changes
+    const decodes = [];
+    const r = await capture({ url: 'http://x', outDir: tmp(), shots: [{ ...shot, click: '#go' }], loadPlaywright: () => fakeRecPw(), ffmpeg: stallFfmpeg([WAIT], decodes) });
+    expect(r.dropped).toEqual([]);
+    expect(r.items).toHaveLength(1);
+    expect(decodes).toHaveLength(0);
+  });
+  it('the stall decode passes STALL_TIMEOUT_MS to the runner; a timeout fails open', () => {
+    const seen = [];
+    const r = stallCheck((args, opts) => { seen.push(opts); return { error: new Error('spawnSync ffmpeg ETIMEDOUT') }; }, '/x.mp4', 3);
+    expect(seen).toEqual([{ timeout: STALL_TIMEOUT_MS }]);
+    expect(r.stalled).toBeUndefined();
+    expect(r.reason).toMatch(/ETIMEDOUT/);
+  });
+  it('clickWaitMs uses page clocks only: 0 when either page evaluate fails', async () => {
+    const pg = (vals) => ({ evaluate: async () => { const v = vals.shift(); if (v instanceof Error) throw v; return v; } });
+    expect(await measureClickWait(pg([100, 1100]), async () => true)).toEqual({ result: true, waitMs: 1000 });
+    expect(await measureClickWait(pg([new Error('x'), 1100]), async () => true)).toEqual({ result: true, waitMs: 0 });
+    expect(await measureClickWait(pg([100, new Error('x')]), async () => false)).toEqual({ result: false, waitMs: 0 });
   });
   it('a freeze inside the end hold is not checked', () => {
     const f = [...Array(64).fill(2), ...Array(10).fill(0), 40].map((d, i) => ({ t: (i + 1) * 0.04, diff: d }));

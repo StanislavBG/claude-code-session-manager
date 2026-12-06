@@ -78,9 +78,36 @@ describe('real spawn paths carry SM_PROC_ROLE', () => {
   });
 
   test('docEdit runClaude (bypasses cleanChildEnv)', async () => {
-    process.env.SM_CLAUDE_BIN = writeStub();
-    const r = await runDocEdit({ path: path.join(os.homedir(), 'x.md'), before: 'a', instruction: 'b', documentText: '' });
-    expect(r).toEqual({ ok: true, after: 'aux' });
+    // runDocEdit takes no deps, so pin the own-ledger seam (SM_OWN_LEDGER_CWD) to
+    // this test's temp dir; snapshot the real own ledger to prove it stays untouched.
+    const own = require('../lib/claude/smOwnLedger.cjs');
+    const { opsPath } = require('../lib/opsOwnership.cjs');
+    const savedOwn = process.env.SM_OWN_LEDGER_CWD;
+    delete process.env.SM_OWN_LEDGER_CWD;
+    own._resetForTests();
+    const realRoot = own.smOwnLedgerCwd();
+    own._resetForTests();
+    const snap = () => {
+      if (!realRoot) return null;
+      const dir = opsPath(realRoot, 'tasks');
+      try {
+        return fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort()
+          .map((f) => { const s = fs.statSync(path.join(dir, f)); return `${f}:${s.size}:${s.mtimeMs}`; });
+      } catch { return []; }
+    };
+    const before = snap();
+    const fakeRoot = path.join(tmp, 'own-ledger');
+    fs.mkdirSync(fakeRoot);
+    process.env.SM_OWN_LEDGER_CWD = fakeRoot;
+    try {
+      process.env.SM_CLAUDE_BIN = writeStub();
+      const r = await runDocEdit({ path: path.join(os.homedir(), 'x.md'), before: 'a', instruction: 'b', documentText: '' });
+      expect(r).toEqual({ ok: true, after: 'aux' });
+    } finally {
+      if (savedOwn === undefined) delete process.env.SM_OWN_LEDGER_CWD; else process.env.SM_OWN_LEDGER_CWD = savedOwn;
+      own._resetForTests();
+    }
+    expect(snap()).toEqual(before);
   });
 
   test('cleanChildEnv-built env reaches a spawned child', async () => {

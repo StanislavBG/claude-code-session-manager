@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writeClaudeStub, reapClaudeStubs } = require('../../../../../tests/helpers/claudeStub.cjs');
-const { runClaudeP, ledgerCwdFor } = require('../runClaudeP.cjs');
+const { runClaudeP } = require('../runClaudeP.cjs');
 
 const prevBin = process.env.SM_CLAUDE_BIN;
 afterEach(() => {
@@ -216,7 +216,6 @@ test('rejecting appendTaskStart → no end row, result unchanged', async () => {
 
 test('served cwd without ops dir → row at own ledger, runId = served root; none created', async () => {
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-bare-'));
-  expect(ledgerCwdFor(bare)).toBe(null);
   jsonStub(null);
   const tl = stubLedger();
   const res = await runClaudeP('p', { timeoutMs: 60_000, ledger: { cwd: bare, step: 's' }, deps: { taskLedger: tl } });

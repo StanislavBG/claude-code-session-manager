@@ -21,8 +21,6 @@ const { resolveClaudeBin, claudeSpawnTarget } = require('./claudeBin.cjs');
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('./claudeCliCaps.cjs');
 const { buildJobSandboxSettings } = require('./jobSandboxPolicy.cjs');
 const { feedChildStdin } = require('../process/childStdin.cjs');
-const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
 const { withProcRole, assertNoCredentials, cleanChildEnv, pathWithUserBins } = require('../process/cleanEnv.cjs');
 
@@ -41,22 +39,6 @@ function warnUnresolvedOnce() {
   console.warn('[runClaudeP] Session Manager own ledger unresolved; internal call rows skipped (further skips silenced)');
 }
 
-/**
- * ledgerCwdFor(cwd) — the single cwd guard for the ledger option. Returns the
- * project root (activeSessions.projectRootOf) only when cwd is an absolute
- * string and that root already has a session-manager-operations directory;
- * else null. Never creates an ops root.
- */
-function ledgerCwdFor(cwd) {
-  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
-  try {
-    const { projectRootOf } = require('../activeSessions.cjs');
-    const root = projectRootOf(cwd);
-    if (typeof root !== 'string' || !path.isAbsolute(root)) return null;
-    return fs.statSync(path.join(root, 'session-manager-operations')).isDirectory() ? root : null;
-  } catch { return null; }
-}
-
 function endStatusOf(res) {
   if (res.error === 'timeout') return 'timeout';
   if (res.spawnFailed) return 'spawn_failed';
@@ -73,8 +55,8 @@ function endStatusOf(res) {
  * - ledger: { cwd, step } → RULE-17: the row counts under Session Manager (the
  *   code making the call), never the served project. cwd = the SERVED project
  *   (may be null). Rows go to smOwnLedgerCwd() with caller
- *   { pipeline: 'session-manager', step, runId: servedRunId(cwd) }; a served
- *   project's ledger never receives one. One start row before spawn,
+ *   { pipeline: 'session-manager', step, runId: servedRunId(cwd) }; the served
+ *   project's own ledger never receives one. One start row before spawn,
  *   exactly one end row from the settled result. Runs with
  *   `--output-format json`, unwraps `result` into `out`, and records
  *   total_cost_usd as costUsd + usage. Skipped (warn-once, 'own ledger
@@ -88,8 +70,10 @@ function endStatusOf(res) {
 async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, deps = {} } = {}) {
   await ensureCliCapsProbed();
   let ledgerCwd = null;
+  let ownMod = null;
   if (ledger) {
-    const own = deps.smOwnLedgerCwd || require('./smOwnLedger.cjs').smOwnLedgerCwd;
+    ownMod = require('./smOwnLedger.cjs');
+    const own = deps.smOwnLedgerCwd || ownMod.smOwnLedgerCwd;
     try { ledgerCwd = own() || null; } catch { ledgerCwd = null; }
     if (!ledgerCwd) warnUnresolvedOnce();
   }
@@ -104,7 +88,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       startedAt = new Date().toISOString();
       const row = await taskLedger.appendTaskStart(ledgerCwd, {
         taskId, startedAt, model, prompt,
-        caller: { pipeline: 'session-manager', step: String(ledger?.step || ''), runId: require('./smOwnLedger.cjs').servedRunId(ledger?.cwd) },
+        caller: { pipeline: 'session-manager', step: String(ledger.step || ''), runId: ownMod.servedRunId(ledger.cwd) },
       });
       if (!row) taskLedger = null;
     } catch (e) { warnLedgerOnce(e); taskLedger = null; }
@@ -179,4 +163,4 @@ function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env })
   });
 }
 
-module.exports = { runClaudeP, ledgerCwdFor };
+module.exports = { runClaudeP };

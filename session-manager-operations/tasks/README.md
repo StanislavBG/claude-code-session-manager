@@ -5,8 +5,8 @@ Per-project ledger of **Tasks**. A Task is one headless `claude -p` run made for
 state: git-ignored except this README.
 
 Session Manager's own internal model calls (`caller.pipeline: 'session-manager'`) are recorded in
-Session Manager's OWN ledger, with the served project's root in `caller.runId` — never in the served
-project's ledger. Sites: [llm-call-sites.md](../architecture/llm-call-sites.md).
+Session Manager's OWN ledger, with the served project's root in `caller.runId` — never in the ledger of
+the project it serves. Sites: [llm-call-sites.md](../architecture/llm-call-sites.md).
 
 **Single writer:** `src/main/lib/tasks/taskLedger.cjs` (writer id `tasks` in
 `src/main/lib/opsOwnership.cjs`). Routes, IPC and history read through its `listTasks`,

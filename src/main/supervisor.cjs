@@ -442,23 +442,21 @@ async function probeJob(job, lastActivityAge, deps = {}) {
       jobPid, pstreeOutput, childBashCmdlines, logTail,
     });
 
-    {
-      try {
-        const own = require('./lib/claude/smOwnLedger.cjs');
-        ledgerCwd = (deps.smOwnLedgerCwd || own.smOwnLedgerCwd)() || null;
-        probeCaller = { pipeline: 'session-manager', step: 'supervisor-probe', runId: own.servedRunId(cwd) };
-        if (ledgerCwd) {
-          ledger = deps.taskLedger || require('./lib/tasks/taskLedger.cjs');
-          taskId = require('node:crypto').randomUUID();
-          startedIso = new Date().toISOString();
-          const row = await ledger.appendTaskStart(ledgerCwd, {
-            taskId, startedAt: startedIso, model: PROBE_MODEL, prompt,
-            caller: probeCaller,
-          });
-          if (!row) ledger = null;
-        }
-      } catch (e) { console.warn('[supervisor] ledger start failed', e?.message); ledger = null; }
-    }
+    try {
+      const own = require('./lib/claude/smOwnLedger.cjs');
+      ledgerCwd = (deps.smOwnLedgerCwd || own.smOwnLedgerCwd)() || null;
+      probeCaller = { pipeline: 'session-manager', step: 'supervisor-probe', runId: own.servedRunId(cwd) };
+      if (ledgerCwd) {
+        ledger = deps.taskLedger || require('./lib/tasks/taskLedger.cjs');
+        taskId = require('node:crypto').randomUUID();
+        startedIso = new Date().toISOString();
+        const row = await ledger.appendTaskStart(ledgerCwd, {
+          taskId, startedAt: startedIso, model: PROBE_MODEL, prompt,
+          caller: probeCaller,
+        });
+        if (!row) ledger = null;
+      }
+    } catch (e) { console.warn('[supervisor] ledger start failed', e?.message); ledger = null; }
 
     const claudeBin = deps.runProbe ? null : resolveClaudeBin();
     result = await probe(claudeBin, prompt);

@@ -2530,6 +2530,8 @@ async function reconcilePass(state) {
       preflight: p.preflight ?? null,
       planReview: p.planReview ?? null,
     };
+    // Fill a fix-plan row minted before its parent was known (5443).
+    stampFixOfOnRow(updatedJob, p);
     // Adopt path: a row parked 'quarantined' (no createdVia provenance when
     // discovered) whose PRD file now carries a stamp — written via the
     // update-prd API's adopt patch, either the Scheduler tab's one-click
@@ -4552,9 +4554,26 @@ async function resolveFixPlanPath(failedJob) {
   return { fixPath, fixSlug, group, livePrdDir };
 }
 
-/** Copy a parsed fix plan's `fixOf` onto its queue row (reconcile row build). */
+/**
+ * Expected fix slug -> parent slug, recorded when an investigation spawns
+ * (from resolveFixPlanPath). The LLM writes the fix plan mid-run, so the
+ * pollLoop reconcile can mint its row before the exit callback stamps
+ * `fixOf` into the file; this record lets that mint set row.fixOf anyway.
+ */
+const expectedFixParents = new Map();
+function recordExpectedFixParent(fixSlug, parentSlug) {
+  if (fixSlug && parentSlug) expectedFixParents.set(fixSlug, parentSlug);
+}
+
+/**
+ * Copy a fix plan's parent onto its queue row (reconcile mint + backfill):
+ * the file's `fixOf` first, else the spawn-time record. Never overwrites an
+ * already-set row.fixOf.
+ */
 function stampFixOfOnRow(entry, p) {
-  if (entry.isFixPlan && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
+  if (!entry.isFixPlan || entry.fixOf) return entry;
+  if (p && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
+  else if (expectedFixParents.has(entry.slug)) entry.fixOf = expectedFixParents.get(entry.slug);
   return entry;
 }
 
@@ -8115,6 +8134,7 @@ async function spawnInvestigationUntracked(failedJob, runDir, { deadChild = null
     releaseSlot();
     return { deferred: false };
   }
+  recordExpectedFixParent(fixSlug, failedJob.slug);
 
   // cwd fallback: if the failed job's cwd is missing on disk, the investigator
   // child would itself fail to spawn (ENOENT). Fall back to DEFAULT_PROJECT_CWD
@@ -16709,6 +16729,7 @@ module.exports = {
   applyRcaClassification,
   healTargetForFix,
   stampFixOfOnRow,
+  recordExpectedFixParent,
   stampFixOfInFixPlan,
   applyFixSuccessToOriginal,
   buildInvestigationPrompt,

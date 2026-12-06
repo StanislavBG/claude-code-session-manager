@@ -23,7 +23,7 @@ function isSmRoot(root) {
     if (typeof root !== 'string' || !path.isAbsolute(root)) return false;
     const { isSessionManagerRepo } = require('../feedback-remote/replyClaims.cjs');
     if (!isSessionManagerRepo(root)) return false;
-    return fs.statSync(path.join(root, 'session-manager-operations')).isDirectory();
+    return fs.statSync(require('../opsOwnership.cjs').opsPath(root)).isDirectory();
   } catch { return false; }
 }
 

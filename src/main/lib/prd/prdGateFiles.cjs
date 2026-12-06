@@ -37,7 +37,7 @@ const FILES_FOREIGN_WHITESPACE_RE = /[^\S ]|[\u0000-\u0008\u000A-\u001F\u007F]/;
 // add (`none.`, `"none"`, `none!`).
 const NONE_PUNCT_STRIP_RE = /^[.,;:!?()[\]{}#'"]+|[.,;:!?()[\]{}#'"]+$/g;
 
-/** Cut a string to 80 chars for an error message, marking truncation with "…". */
+/** Error rule for a gate step that runs the whole unit suite. */
 const FULL_SUITE_GATE_RULE =
   'runs the whole unit suite — scope the gate to the PRD\'s own test files (`npx vitest run <path>`); see PRD_AUTHORING.md §8 (never run a full suite in a single PRD). A full suite in a gate pins every core and the CPU load gate holds the whole queue.';
 
@@ -57,6 +57,7 @@ function isFullSuiteStep(argv) {
   return !a.slice(2).some((t) => !t.startsWith('-'));
 }
 
+/** Cut a string to 80 chars for an error message, marking truncation with "…". */
 function cut80(s) {
   return s.length > 80 ? `${s.slice(0, 80)}…` : s;
 }

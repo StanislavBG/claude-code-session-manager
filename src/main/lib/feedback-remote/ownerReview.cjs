@@ -141,7 +141,9 @@ async function reviewOwnership(proposal, deps = {}) {
     const terms = searchTerms(p);
     const [toFiles, fromFiles] = await Promise.all([lsFiles(p.toCwd, exec), lsFiles(p.fromCwd, exec)]);
     const prompt = buildPrompt(p, matchTerms(toFiles, terms), matchTerms(fromFiles, terms));
-    const res = await run(prompt, { model: 'sonnet', timeoutMs, systemPrompt: SYSTEM_PROMPT, tools: '' });
+    const opts = { model: 'sonnet', timeoutMs, systemPrompt: SYSTEM_PROMPT, tools: '' };
+    if (typeof p.toCwd === 'string' && p.toCwd) opts.ledger = { cwd: p.toCwd, step: 'owner-review' };
+    const res = await run(prompt, opts);
     if (!res || !res.ok) {
       return { verdict: 'send', skipped: res?.error === 'timeout' ? 'timeout' : 'error' };
     }

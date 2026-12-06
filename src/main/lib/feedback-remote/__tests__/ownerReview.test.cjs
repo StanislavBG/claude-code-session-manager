@@ -99,3 +99,16 @@ test('searchTerms drops an entry equal to the root', () => {
   const t = searchTerms({ where: ['/a/b', '/z/q'], ask: '', toCwd: '/a/b', fromCwd: '/z/q' });
   expect(t).toEqual([]);
 });
+
+test('ledger option present with toCwd, omitted without; no-slot unchanged', async () => {
+  let m = mk();
+  await reviewOwnership(P, m.deps);
+  expect(m.run.mock.calls[0][1].ledger).toEqual({ cwd: '/to', step: 'owner-review' });
+  expect(m.run.mock.calls[0][1].tools).toBe('');
+  m = mk();
+  await reviewOwnership({ ...P, toCwd: '' }, m.deps);
+  expect('ledger' in m.run.mock.calls[0][1]).toBe(false);
+  m = mk({ token: null });
+  expect(await reviewOwnership(P, m.deps)).toEqual({ verdict: 'send', skipped: 'no-slot' });
+  expect(m.run).not.toHaveBeenCalled();
+});

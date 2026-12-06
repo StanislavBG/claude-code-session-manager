@@ -109,13 +109,15 @@ function buildFixPrompt({ name, text, unresolved, network }) {
 }
 
 /** Run one slot-gated, model-pinned claude -p call; resolves {ok,parsed|error}. */
-async function runGated(kind, prompt, systemPrompt, deps) {
+async function runGated(kind, prompt, systemPrompt, deps, cwd) {
   const slots = deps.sessionSlots || realSessionSlots;
   const run = deps.runClaudeP || realRunClaudeP;
   const token = slots.acquire(`memory-assist:${kind}`);
   if (!token) return { ok: false, error: NO_SLOT };
   try {
-    const res = await run(prompt, { model: MODEL, timeoutMs: TIMEOUT_MS, systemPrompt });
+    const opts = { model: MODEL, timeoutMs: TIMEOUT_MS, systemPrompt };
+    if (typeof cwd === 'string' && cwd) opts.ledger = { cwd, step: `memory-assist:${kind}` };
+    const res = await run(prompt, opts);
     if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'claude run failed' };
     const parsed = extractJson(res.out);
     if (!parsed || typeof parsed !== 'object') return { ok: false, error: 'could not parse assistant output' };
@@ -127,10 +129,10 @@ async function runGated(kind, prompt, systemPrompt, deps) {
   }
 }
 
-async function ask({ question, dir, contextName } = {}, deps = {}) {
+async function ask({ question, dir, contextName, cwd } = {}, deps = {}) {
   if (typeof question !== 'string' || !question.trim()) return { ok: false, answer: '', citations: [], error: 'empty question' };
   const files = await (deps.readDir || defaultReadDir)(dir);
-  const r = await runGated('ask', buildAskPrompt({ question: question.trim(), files, contextName }), ASK_SYSTEM, deps);
+  const r = await runGated('ask', buildAskPrompt({ question: question.trim(), files, contextName }), ASK_SYSTEM, deps, cwd);
   if (!r.ok) return { ok: false, answer: '', citations: [], error: r.error };
   if (typeof r.parsed.answer !== 'string') return { ok: false, answer: '', citations: [], error: 'assistant output missing answer' };
   const known = new Set(files.map((f) => f.name));
@@ -177,7 +179,7 @@ async function proposeFix({ name, dir, cwd, extraBases = [], projectRoots = [], 
   }
   const network = collectMdNetwork({ cwd, memoryBody: entry.body, trackedFiles: tracked, readFile });
 
-  const r = await runGated('fix', buildFixPrompt({ name, text: entry.body, unresolved, network }), FIX_SYSTEM, deps);
+  const r = await runGated('fix', buildFixPrompt({ name, text: entry.body, unresolved, network }), FIX_SYSTEM, deps, cwd);
   if (!r.ok) return fail(r.error);
   const { action, summary, reason, content, fold } = r.parsed;
   if (!ACTIONS.has(action)) return fail('assistant returned an invalid action');

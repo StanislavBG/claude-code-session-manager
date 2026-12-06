@@ -212,3 +212,20 @@ test('proposeFix: rename target listed first for a dead ref; a moved ref is not 
   assert.ok(p.includes('- src/gone/thing.cjs — candidates: src/renamed/thing.cjs, lib/thing.cjs'));
   assert.ok(!p.includes('- src/was/moved.cjs —'));
 });
+
+test('ledger option: present with cwd, omitted without', async () => {
+  const out = '{"answer":"yes","citations":[]}';
+  let m = makeDeps({ out });
+  await ask({ question: 'q', dir: '/m', cwd: '/proj' }, m.deps);
+  assert.deepEqual(m.calls.run[0].opts.ledger, { cwd: '/proj', step: 'memory-assist:ask' });
+  m = makeDeps({ out });
+  await ask({ question: 'q', dir: '/m' }, m.deps);
+  assert.equal('ledger' in m.calls.run[0].opts, false);
+  m = makeDeps({ out });
+  await ask({ question: 'q', dir: '/m', cwd: '' }, m.deps);
+  assert.equal('ledger' in m.calls.run[0].opts, false);
+  m = makeDeps({ out: '{}' });
+  await proposeFix({ name: 'alpha.md', dir: '/m', cwd: '/c' }, { ...m.deps, readDir: async () => files });
+  assert.equal(m.calls.run.length, 1);
+  assert.deepEqual(m.calls.run[0].opts.ledger, { cwd: '/c', step: 'memory-assist:fix' });
+});

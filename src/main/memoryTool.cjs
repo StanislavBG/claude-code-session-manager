@@ -438,7 +438,7 @@ const archiveEntry = ({ name, ...t }) => memoryOp((dir) => require('./lib/memory
 const restoreEntry = ({ name, ...t }) => memoryOp((dir) => require('./lib/memoryOps.cjs').restore(dir, name), t, { ok: false });
 const listArchivedEntries = (t) => memoryOp((dir) => require('./lib/memoryOps.cjs').listArchived(dir), t, { names: [] });
 const askMemory = ({ question, contextName, ...t }) =>
-  memoryOp((dir) => require('./memoryAssist.cjs').ask({ question, dir, contextName }), t, { ok: false, answer: '', citations: [] });
+  memoryOp((dir) => require('./memoryAssist.cjs').ask({ question, dir, contextName, cwd: t.cwd }), t, { ok: false, answer: '', citations: [] });
 
 async function proposeFix({ name, ...t }) {
   const fail = (error) => ({ ok: false, content: '', summary: '', error });

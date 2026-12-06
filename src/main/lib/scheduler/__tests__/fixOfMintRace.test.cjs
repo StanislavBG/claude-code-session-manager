@@ -35,3 +35,22 @@ test('existing row without fixOf is filled from frontmatter; set fixOf never ove
   S.stampFixOfOnRow(row, { fixOf: '6000-other' });
   assert.equal(row.fixOf, '5000-baz');
 });
+
+test('5446: record pruned on mint and on exit; reused fix slug gets the new parent', () => {
+  const fixSlug = '99-fix-qux';
+  S.recordExpectedFixParent(fixSlug, '5001-qux'); // first investigation
+  const first = S.stampFixOfOnRow({ slug: fixSlug, isFixPlan: true }, { fixOf: null });
+  assert.equal(first.fixOf, '5001-qux');
+  // Exit of the first investigation (any outcome) must not clobber a later record.
+  S.clearExpectedFixParent(fixSlug, '5001-qux');
+  // Later, unrelated row reusing the slug, minted before any new record: no stale parent.
+  const stale = S.stampFixOfOnRow({ slug: fixSlug, isFixPlan: true }, { fixOf: null });
+  assert.equal(stale.fixOf, undefined);
+  S.recordExpectedFixParent(fixSlug, '6002-qux'); // second investigation, different parent
+  const second = S.stampFixOfOnRow({ slug: fixSlug, isFixPlan: true }, { fixOf: null });
+  assert.equal(second.fixOf, '6002-qux');
+  // Exit-only path: record with no mint is dropped on exit.
+  S.recordExpectedFixParent('99-fix-zed', '7003-zed');
+  S.clearExpectedFixParent('99-fix-zed', '7003-zed');
+  assert.equal(S.stampFixOfOnRow({ slug: '99-fix-zed', isFixPlan: true }, {}).fixOf, undefined);
+});

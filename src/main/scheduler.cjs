@@ -4564,6 +4564,12 @@ const expectedFixParents = new Map();
 function recordExpectedFixParent(fixSlug, parentSlug) {
   if (fixSlug && parentSlug) expectedFixParents.set(fixSlug, parentSlug);
 }
+/** Drop a spawn-time record (5446) — only when it still names this parent, if given. */
+function clearExpectedFixParent(fixSlug, parentSlug) {
+  if (!fixSlug) return;
+  if (parentSlug && expectedFixParents.get(fixSlug) !== parentSlug) return;
+  expectedFixParents.delete(fixSlug);
+}
 
 /**
  * Copy a fix plan's parent onto its queue row (reconcile mint + backfill):
@@ -4574,6 +4580,8 @@ function stampFixOfOnRow(entry, p) {
   if (!entry.isFixPlan || entry.fixOf) return entry;
   if (p && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
   else if (expectedFixParents.has(entry.slug)) entry.fixOf = expectedFixParents.get(entry.slug);
+  // Row now carries its parent: the spawn-time record is spent (5446).
+  if (entry.fixOf) clearExpectedFixParent(entry.slug, entry.fixOf);
   return entry;
 }
 
@@ -8271,6 +8279,7 @@ async function spawnInvestigationUntracked(failedJob, runDir, { deadChild = null
     watchdogs: [deadmanWatchdog],
     onExit({ exitCode, error, spawnFailed, safeLog: sl }) {
       releaseSlot();
+      clearExpectedFixParent(fixSlug, failedJob.slug); // 5446: any outcome
       // Restore the pre-investigation status now that the probe has exited —
       // 'investigating' must never be the job's resting state.
       mutate((s) => {
@@ -8403,6 +8412,7 @@ async function spawnInvestigationUntracked(failedJob, runDir, { deadChild = null
     // openLog failure, spawn setup) must not strand the reserved slot, and must
     // not strand the job on the transient 'investigating' status either.
     releaseSlot();
+    resolveFixPlanPath(failedJob).then((r) => clearExpectedFixParent(r.fixSlug, failedJob.slug)).catch(() => {});
     mutate((s) => {
       const j = s.jobs.find((x) => x.slug === failedJob.slug);
       if (j && j.status === 'investigating') {
@@ -16730,6 +16740,7 @@ module.exports = {
   healTargetForFix,
   stampFixOfOnRow,
   recordExpectedFixParent,
+  clearExpectedFixParent,
   stampFixOfInFixPlan,
   applyFixSuccessToOriginal,
   buildInvestigationPrompt,

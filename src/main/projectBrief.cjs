@@ -240,7 +240,9 @@ function allowBriefWrites(realCwd) {
   config.addAllowedRoot(realCwd);
 }
 
-async function refresh({ cwd }) {
+async function refresh({ cwd }, deps = {}) {
+  const slots = deps.sessionSlots || sessionSlots;
+  const run = deps.runClaudeP || runClaudeP;
   const realCwd = config.validatePath(cwd);
   allowBriefWrites(realCwd);
 
@@ -251,7 +253,7 @@ async function refresh({ cwd }) {
 
   let token = null;
   try {
-    token = sessionSlots.acquire(`project-brief:${path.basename(realCwd)}`);
+    token = slots.acquire(`project-brief:${path.basename(realCwd)}`);
     if (!token) {
       return { ok: false, error: 'no session slot free — try again shortly' };
     }
@@ -273,10 +275,11 @@ async function refresh({ cwd }) {
 
     const prompt = core.buildSynthesisPrompt({ claudeMdText, epics, gitLogLines, srcTree, pinnedBlocks });
 
-    const res = await runClaudeP(prompt, {
+    const res = await run(prompt, {
       model: BRIEF_MODEL,
       timeoutMs: SYNTHESIS_TIMEOUT_MS,
       systemPrompt: BRIEF_SYSTEM,
+      ledger: { cwd: realCwd, step: 'project-brief' },
     });
     if (!res.ok) {
       return { ok: false, error: res.error || 'synthesis failed' };
@@ -300,7 +303,7 @@ async function refresh({ cwd }) {
     await config.writeJson(briefPath(realCwd), persisted, { writer: 'project-home' });
     return { ok: true, brief: persisted };
   } finally {
-    if (token) sessionSlots.release(token);
+    if (token) slots.release(token);
     inFlight.delete(realCwd);
   }
 }

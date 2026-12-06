@@ -176,7 +176,7 @@ async function readCache(cwd) {
   try { return JSON.parse(r.text); } catch { return null; }
 }
 
-async function aggregate({ workspace, refresh, cwd }) {
+async function aggregate({ workspace, refresh, cwd }, deps = {}) {
   const ws = typeof workspace === 'string' && workspace ? workspace : encodeCwd(null);
 
   if (!refresh) {
@@ -185,28 +185,43 @@ async function aggregate({ workspace, refresh, cwd }) {
     return { workspace: ws, generatedAt: null, clusters: [], orphans: [], cached: false };
   }
 
-  const names = await listMemoryFiles(ws, cwd);
-  const memories = await readMemories(ws, names, cwd);
-  const slugs = memories.map((m) => m.slug);
-
-  let clusters = [];
-  let orphans = slugs;
-  if (memories.length > 0) {
-    const res = await runClaudeP(clusterPrompt(memories), { model: 'sonnet', timeoutMs: 180_000, systemPrompt: CLUSTER_SYSTEM });
-    if (res.ok) {
-      const parsed = parseClusters(res.out, slugs);
-      clusters = parsed.clusters;
-      orphans = parsed.orphans;
+  const slots = deps.sessionSlots || require('./lib/scheduler/sessionSlots.cjs');
+  const run = deps.runClaudeP || runClaudeP;
+  let token = null;
+  try {
+    token = slots.acquire(`memory-clusters:${ws}`);
+    if (!token) {
+      return { workspace: ws, generatedAt: null, clusters: [], orphans: [], cached: false, error: 'no session slot free — try again shortly' };
     }
-  }
 
-  const result = { workspace: ws, generatedAt: Date.now(), clusters, orphans };
-  const realCwd = resolveCwd(cwd);
-  if (realCwd) {
-    config.addAllowedRoot(realCwd);
-    await writeJson(clustersCachePath(realCwd), result, { writer: CACHE_WRITER });
+    const names = deps.memoryNames ? await deps.memoryNames(ws, cwd) : await listMemoryFiles(ws, cwd);
+    const memories = deps.readMemories ? await deps.readMemories(ws, names, cwd) : await readMemories(ws, names, cwd);
+    const slugs = memories.map((m) => m.slug);
+    const realCwd = resolveCwd(cwd);
+
+    let clusters = [];
+    let orphans = slugs;
+    if (memories.length > 0) {
+      const opts = { model: 'sonnet', timeoutMs: 180_000, systemPrompt: CLUSTER_SYSTEM };
+      // No resolvable project cwd (global/legacy workspace scope) → no project ledger to record into.
+      if (realCwd) opts.ledger = { cwd: realCwd, step: 'memory-clusters' };
+      const res = await run(clusterPrompt(memories), opts);
+      if (res && res.ok) {
+        const parsed = parseClusters(res.out, slugs);
+        clusters = parsed.clusters;
+        orphans = parsed.orphans;
+      }
+    }
+
+    const result = { workspace: ws, generatedAt: Date.now(), clusters, orphans };
+    if (realCwd) {
+      config.addAllowedRoot(realCwd);
+      await writeJson(clustersCachePath(realCwd), result, { writer: CACHE_WRITER });
+    }
+    return { ...result, cached: false };
+  } finally {
+    if (token) { try { slots.release(token); } catch { /* */ } }
   }
-  return { ...result, cached: false };
 }
 
 function registerMemoryAggregateIpc() {

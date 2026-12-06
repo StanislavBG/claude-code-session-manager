@@ -107,3 +107,53 @@ test('aggregate without a cwd skips the cache instead of throwing', async () => 
   assert.equal(result.cached, false);
   assert.deepEqual(result.clusters, []);
 });
+
+const MEMS = [{ slug: 'a', type: 'user', description: null, body: 'x' }];
+function stubDeps({ token = 'tok', calls, released }) {
+  return {
+    sessionSlots: { acquire: () => token, release: (t) => released.push(t) },
+    runClaudeP: async (prompt, opts) => { calls.push(opts); return { ok: true, out: '{"clusters":[],"orphans":["a"]}' }; },
+    memoryNames: async () => ['a.md'],
+    readMemories: async () => MEMS,
+  };
+}
+
+test('aggregate with no free slot returns the slot error before spawning or writing the cache', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.homedir(), '.sm-test-memory-clusters-'));
+  try {
+    const cachePath = opsPath(cwd, 'memory-clusters', 'clusters.json');
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, '{"sentinel":true}');
+    const calls = []; const released = [];
+    const r = await aggregate({ workspace: 'ws', refresh: true, cwd }, stubDeps({ token: null, calls, released }));
+    assert.deepEqual(r, { workspace: 'ws', generatedAt: null, clusters: [], orphans: [], cached: false, error: 'no session slot free — try again shortly' });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(released, []);
+    assert.equal(fs.readFileSync(cachePath, 'utf8'), '{"sentinel":true}');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('aggregate passes ledger { cwd, step: memory-clusters } and releases its slot', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.homedir(), '.sm-test-memory-clusters-'));
+  try {
+    const calls = []; const released = [];
+    await aggregate({ workspace: 'ws', refresh: true, cwd }, stubDeps({ calls, released }));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].ledger, { cwd: fs.realpathSync(cwd), step: 'memory-clusters' });
+    assert.deepEqual(released, ['tok']);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('aggregate omits the ledger option when cwd is absent or unresolvable', async () => {
+  for (const cwd of [undefined, '/definitely/not/an/allowed/root-xyz']) {
+    const calls = []; const released = [];
+    await aggregate({ workspace: 'ws', refresh: true, cwd }, stubDeps({ calls, released }));
+    assert.equal(calls.length, 1);
+    assert.equal('ledger' in calls[0], false);
+    assert.deepEqual(released, ['tok']);
+  }
+});

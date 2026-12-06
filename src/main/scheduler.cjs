@@ -2841,6 +2841,9 @@ async function reconcilePass(state) {
     // (commitGuardVerdict, isFixPlanBeyondDepthCap, the fix-plan-completion
     // checks) reads this stamp instead of re-deriving it from the name.
     entry.isFixPlan = classifyDiscoveredFixPlan(p, slug);
+    // Parent slug recorded by the fix-plan template (`fixOf`): the slug's
+    // leading number is the parent's parallelGroup, not its number.
+    if (entry.isFixPlan && typeof p.fixOf === 'string' && p.fixOf) entry.fixOf = p.fixOf;
     // Validator-quality provenance: the PRD's `fixes` frontmatter rides on the
     // row (and into history.jsonl) so validationQuality never re-reads PRD
     // files. Absent/empty → no key at all.
@@ -2852,7 +2855,7 @@ async function reconcilePass(state) {
     // recursion (see MAX_INVESTIGATION_DEPTH). Non-fix-plan jobs get no
     // explicit field — they read as depth 1 via `?? 1`.
     if (entry.isFixPlan) {
-      const parent = healTargetForFix(slug, state.jobs);
+      const parent = healTargetForFix(slug, state.jobs, entry.fixOf);
       entry.investigationDepth = parent ? (parent.investigationDepth ?? 1) + 1 : 2;
     }
     // A scheduler-authored fix plan whose # Files names a protected .claude path can never pass: the job
@@ -7705,8 +7708,9 @@ function isPromotableOriginal(status) {
  * (e.g. '451-foo' and '453-foo'), and a fix plan must only heal the
  * lineage whose NN it was authored against. Exported for tests.
  */
-function healTargetForFix(fixSlug, jobs) {
-  const originalSlug = fixParentSlug(fixSlug);
+function healTargetForFix(fixSlug, jobs, fixOf) {
+  const own = fixOf ?? (jobs.find((x) => x && x.slug === fixSlug) || {}).fixOf;
+  const originalSlug = fixParentSlug(fixSlug, own);
   return jobs.find((x) => x.slug === originalSlug && isPromotableOriginal(x.status) && !isCancelledRow(x)) || null;
 }
 
@@ -7865,8 +7869,10 @@ python3 -I -c "import json,sys; L=[o for o in (json.loads(l) for l in open(sys.a
    cwd: ${cwd}
    estimateMinutes: <your time estimate>
    isFixPlan: true
+   fixOf: ${failedJob.slug}
    ---
    \`\`\`
+   \`fixOf\` names the parent PRD this plan heals — copy it exactly.
    \`isFixPlan: true\` is REQUIRED — it is the scheduler's provenance signal that this PRD is a
    genuine auto-authored fix plan (not a human/agent PRD whose slug merely happens to start with
    "fix-"); omitting it means this fix plan will not get its depth-cap/zero-edit-commit-guard

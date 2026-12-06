@@ -551,7 +551,11 @@ function selectReapableJobs(jobs, now, {
  * Fix-chain guard (PRD 5402): `opts = { slug, jobs }` (queue rows). Returns
  * null while ANY fix PRD of this job — slug `<slug>-fix-*` (fixPlanSlug.cjs
  * naming) or a row whose `fixes` names it — is pending, running,
- * investigating or needs_review: the fix chain is still deciding, and
+ * investigating or needs_review. A chain row is one whose `fixOf` (parent
+ * slug the scheduler records when it authors a fix plan; resolveFixPlanPath
+ * names it '<parallelGroup padded>-fix-<base>', e.g. '099-fix-foo') names this
+ * job, or — legacy rows without fixOf — whose slug maps by leading number
+ * ('5384-fix-foo' → '5384-foo'), or whose `fixes` names it. Pending: the fix chain is still deciding, and
  * completing here would release dependents to race it (2026-12-06, 5384).
  * Commits recorded as a chain row's `landedCommit` (how runs are attributed
  * to commits) whose run ended FAIL (row status failed/needs_review, or a
@@ -567,14 +571,15 @@ function rowFixesSlug(row, slug) {
   return false;
 }
 
-/** Parent slug a fix-plan slug heals: '5384-fix-foo' → '5384-foo'. Shared with scheduler.cjs healTargetForFix. */
-function fixParentSlug(fixSlug) {
+/** Parent slug a fix plan heals: its recorded `fixOf` first, else legacy number mapping '5384-fix-foo' → '5384-foo'. Shared with scheduler.cjs healTargetForFix. */
+function fixParentSlug(fixSlug, fixOf) {
+  if (typeof fixOf === 'string' && fixOf) return fixOf;
   return typeof fixSlug === 'string' ? fixSlug.replace(/^(\d+)-fix-/, '$1-') : fixSlug;
 }
 
 function isFixChainRow(row, slug) {
   if (!row || typeof row.slug !== 'string' || row.slug === slug) return false;
-  return fixParentSlug(row.slug) === slug || rowFixesSlug(row, slug);
+  return fixParentSlug(row.slug, row.fixOf) === slug || rowFixesSlug(row, slug);
 }
 
 function runFailed(row) {

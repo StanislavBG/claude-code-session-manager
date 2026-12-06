@@ -44,7 +44,7 @@ const FFMPEG_TIMEOUT_MS = 60000;
 const FFPROBE_TIMEOUT_MS = 15000;
 // Step-down ladder for the default clip encoder: width, fps, then quality (crf) — at most 6 tries.
 const CLIP_STEPS = Object.freeze([
-  { width: 1280, fps: 30, crf: 28 },
+  { width: 1280, fps: 25, crf: 28 }, // top fps = the ~25 fps screencast rate: no upsampled repeat frames
   { width: 1280, fps: 24, crf: 32 },
   { width: 960, fps: 24, crf: 34 },
   { width: 960, fps: 20, crf: 37 },
@@ -208,17 +208,23 @@ function shotViewport(shot) {
   return { ...VIEWPORT };
 }
 
+// Time kept at the end of every scroll clip: the motion finishes this long before `ms` and the final
+// scrollY is held, so the kept clip ends on the final position even when CPU load delays screencast
+// frames (100 ms was too little under a full test run: last kept frame 1738 of 1800).
+const SCROLL_END_LEAD_MIN_MS = 400;
+const SCROLL_END_LEAD_FRACTION = 0.15;
+function scrollEndLeadMs(ms) {
+  return Math.max(SCROLL_END_LEAD_MIN_MS, SCROLL_END_LEAD_FRACTION * ms);
+}
 /**
- * Scroll by `px` pixels spread over `ms`, or just hold when px is 0. The motion runs as one in-page
- * requestAnimationFrame loop that sets scrollY from elapsed time (one page.evaluate awaiting the end),
- * so evaluate latency never stretches the scroll past `ms` or stalls frames.
+ * Scroll by `px` pixels spread over `ms` minus scrollEndLeadMs(ms), then hold the final position for the
+ * rest of `ms`; just hold when px is 0. The motion runs as one in-page requestAnimationFrame loop that
+ * sets scrollY from elapsed time (one page.evaluate awaiting the end), so evaluate latency never
+ * stretches the scroll past `ms` or stalls frames.
  */
-// The motion ends three 30 fps frames before `ms`, so the kept clip's last frames show the final scrollY
-// even when the screencast drops or repeats a frame near the end.
-const SCROLL_END_LEAD_MS = 100;
 async function scrollOver(page, px, ms) {
   if (!px) { await page.waitForTimeout(ms); return; }
-  const motionMs = Math.max(0, ms - SCROLL_END_LEAD_MS);
+  const motionMs = Math.max(0, ms - scrollEndLeadMs(ms));
   await page.evaluate(({ px: dy, ms: dur }) => new Promise((resolve) => {
     const y0 = window.scrollY;
     const t0 = performance.now();

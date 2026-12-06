@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 59 (in-page timed scroll, ends inside the clip)', () => {
-  expect(KIT_VERSION).toBe('59');
+test('KIT_VERSION is bumped to 60 (scroll ends max(400 ms, 15%) early, 25 fps clips)', () => {
+  expect(KIT_VERSION).toBe('60');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

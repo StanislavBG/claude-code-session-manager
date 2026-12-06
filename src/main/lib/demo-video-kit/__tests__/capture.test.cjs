@@ -199,8 +199,8 @@ describe('capture', () => {
     expect(log.ctxClosed).toBe(true);
     expect(log.scrolls).toHaveLength(1); // one in-page scroll, no per-step round-trips
     expect(log.scrolls.reduce((a, b) => a + b.px, 0)).toBeCloseTo(600);
-    expect(log.scrolls.reduce((a, b) => a + b.ms, 0)).toBeCloseTo(3000 - 100); // motion ends three frames early
-    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(100 + CLIP_TAIL_MS); // final-scrollY hold + trimmed tail
+    expect(log.scrolls.reduce((a, b) => a + b.ms, 0)).toBeCloseTo(3000 - 450); // motion ends max(400 ms, 15%) early
+    expect(log.waits.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(450 + CLIP_TAIL_MS); // final-scrollY hold + trimmed tail
     const tx = transcodes(calls);
     expect(tx).toHaveLength(1);
     expect(log.markers).toHaveLength(1); // one origin marker per clip
@@ -209,7 +209,7 @@ describe('capture', () => {
     expect(argOf(a, '-pix_fmt')).toBe('yuv420p');
     expect(argOf(a, '-movflags')).toBe('+faststart');
     expect(a).toContain('-an');
-    expect(argOf(a, '-vf')).toBe('fps=30,scale=1000:-2:flags=lanczos'); // width capped at the viewport
+    expect(argOf(a, '-vf')).toBe('fps=25,scale=1000:-2:flags=lanczos'); // width capped at the viewport
     // the temp recordVideo dir is gone
     expect(fs.readdirSync(outDir).filter((f) => f.startsWith('.clip-'))).toEqual([]);
   });
@@ -330,7 +330,7 @@ describe('capture', () => {
     expect(fs.existsSync(path.join(outDir, 'shot-01.mp4'))).toBe(false);
   });
   it('keeps an exact-length clip and one within a frame of durationS', async () => {
-    for (const secs of ['3.000', '2.980']) { // 30 fps: one frame = 0.0333 s
+    for (const secs of ['3.000', '2.970']) { // 25 fps: one frame = 0.04 s
       const r = await rawCapture({
         url: 'http://x', outDir: tmp(), shots: [{ kind: 'clip', durationS: 3 }],
         loadPlaywright: () => fakeRecPw(), ffmpeg: fakeFfmpeg([], () => 10), ffprobe: fakeFfprobe([], secs),

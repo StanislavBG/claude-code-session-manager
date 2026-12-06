@@ -122,7 +122,7 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
       expect(ys[0]).toBeLessThanOrEqual(scroll / (durationS * fps));
       const firstMoved = ys.findIndex((y) => y !== null && y > 0);
       expect(firstMoved).toBeGreaterThanOrEqual(0);
-      expect(firstMoved).toBeLessThanOrEqual(2); // first motion within 2 frames (<= 0.07 s at 30 fps)
+      expect(firstMoved).toBeLessThanOrEqual(2); // first motion within 2 frames
     }
     fs.rmSync(outDir, { recursive: true, force: true });
   }, 240000);
@@ -135,6 +135,10 @@ describe.skipIf(!ready)('capture clip length (real Chromium + ffmpeg)', () => {
     expect(r.dropped).toEqual([]);
     const ys = meterYs(r.items[0].file);
     console.log(`meter scrollY per frame: ${JSON.stringify(ys)}`);
+    const fps = probeFps(r.items[0].file);
+    expect(fps).toBeGreaterThan(0);
+    expect(ys[0]).toBeLessThanOrEqual(scroll / (durationS * fps));
+    expect(Math.abs(ys[ys.length - 1] - scroll)).toBeLessThanOrEqual(4); // last kept frame shows the final scrollY (meter reads +-2 px)
     const end = ys.findIndex((y) => y >= scroll - 4);
     expect(end).toBeGreaterThan(0); // reaches the final scrollY within the kept clip
     let run = 1;

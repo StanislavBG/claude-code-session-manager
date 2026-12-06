@@ -975,6 +975,22 @@ const SHIPPED_PERSONA_SEEDS = deepFreeze({
       },
     },
   ],
+  "forma-artist": [
+    {
+      commit: "seed-v1",
+      bodySha256: "79611787d04de89ab7dfc6f3dbee990347fd8014f0c3f2e99034568379f07776",
+      fm: {
+        description: "Expert 3D artist for games on the wrong-nebula stack — Forma for geometry, Jolteon for rendering, BoneDry for rigging and animation — driven headlessly through their MCP servers and CLIs, verified with contact sheets and the engine CLI. Executes exactly one already-scoped art PRD at a time (the dev-lead equivalent for 3D assets). Succeeds blender-artist; use for any asset whose source of truth is a committed Forma, Jolteon or BoneDry script.",
+        tools: "Read, Grep, Glob, Bash, Edit, Write, mcp__forma__eval, mcp__forma__inspect, mcp__forma__tx, mcp__forma__export, mcp__jolteon__eval, mcp__jolteon__inspect, mcp__jolteon__tx, mcp__jolteon__export, mcp__bonedry__eval, mcp__bonedry__inspect, mcp__bonedry__tx, mcp__bonedry__export",
+        mcpServers: "forma, jolteon, bonedry",
+        model: "opus",
+        effort: "high",
+        tags: "art",
+        title: "Games — 3D Artist (Forma, Jolteon, BoneDry)",
+        executorOnly: "true",
+      },
+    },
+  ],
   "competitive-researcher": [
     {
       commit: "seed-v1",

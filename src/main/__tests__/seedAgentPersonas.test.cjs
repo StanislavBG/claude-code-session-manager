@@ -61,7 +61,7 @@ function bundledSeedVersion(name) {
   return String(splitFrontmatter(raw).fm.seedVersion);
 }
 
-const ALL_PERSONAS = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
+const ALL_PERSONAS = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
 
 test('fresh seed writes every persona file', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
@@ -518,6 +518,52 @@ test('upgrade adds art to an installed seedVersion-2 architect with shipped tags
 
 test('the bundled blender-artist.md carries no machine-specific path or project name', () => {
   const raw = bundledRaw('blender-artist');
+  expect(raw).not.toContain('/home/');
+  expect(raw.toLowerCase()).not.toContain('bilko');
+});
+
+// --- forma-artist ---------------------------------------------------------
+
+const FORMA_TOOLS = ['forma', 'jolteon', 'bonedry'].flatMap((s) => ['eval', 'inspect', 'tx', 'export'].map((t) => `mcp__${s}__${t}`));
+
+test('a fresh seed writes forma-artist.md as an executorOnly art persona without blender tools', async () => {
+  await seedAgentPersonas({ logger: silentLogger() });
+  const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
+  const { fm } = splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'forma-artist.md'), 'utf8'));
+  expect(String(fm.executorOnly)).toBe('true');
+  expect(fm.tags).toBe('art');
+  expect(fm.tools).toContain('mcp__forma__eval');
+  expect(fm.tools).not.toContain('mcp__blender__');
+});
+
+test('a machine whose marker lists every older persona receives forma-artist on its next run', async () => {
+  const mPath = markerPath();
+  fs.mkdirSync(path.dirname(mPath), { recursive: true });
+  const older = ALL_PERSONAS.filter((p) => p !== 'forma-artist');
+  fs.writeFileSync(mPath, JSON.stringify({ seeded: older, attempts: 0, ts: '2026-01-01T00:00:00.000Z' }));
+  await seedAgentPersonas({ logger: silentLogger() });
+  expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'blender-artist.md'))).toBe(false);
+  const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
+  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+});
+
+test('a pre-existing hand-written forma-artist.md without seedVersion is left byte-identical', async () => {
+  fs.mkdirSync(agentsDir(), { recursive: true });
+  const mine = '---\nname: forma-artist\ndescription: mine\ntags: art\n---\n\nmy own body\n';
+  fs.writeFileSync(path.join(agentsDir(), 'forma-artist.md'), mine);
+  await seedAgentPersonas({ logger: silentLogger() });
+  expect(fs.readFileSync(path.join(agentsDir(), 'forma-artist.md'), 'utf8')).toBe(mine);
+});
+
+test('the bundled forma-artist.md carries all twelve tools, fits the body cap and has no machine-specific text', () => {
+  const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
+  const raw = bundledRaw('forma-artist');
+  const { fm, body } = splitFrontmatter(raw);
+  const tools = String(fm.tools).split(',').map((t) => t.trim());
+  for (const t of FORMA_TOOLS) expect(tools).toContain(t);
+  expect(fm.mcpServers).toBe('forma, jolteon, bonedry');
+  expect(body.trim().length).toBeLessThanOrEqual(6000);
   expect(raw).not.toContain('/home/');
   expect(raw.toLowerCase()).not.toContain('bilko');
 });

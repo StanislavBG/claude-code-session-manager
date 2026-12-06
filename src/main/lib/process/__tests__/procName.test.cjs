@@ -30,7 +30,9 @@ describe('procName', () => {
   it('creates a symlink and returns the alias path', () => {
     const bin = fakeBin('bin-a');
     const out = aliasBinFor(bin, 'sm-claude-job');
-    expect(out).toBe(path.join(procnamesRoot(), 'sm-claude-job'));
+    const h = require('node:crypto').createHash('sha256').update(bin).digest('hex').slice(0, 12);
+    expect(out).toBe(path.join(procnamesRoot(), h, 'sm-claude-job'));
+    expect(path.basename(out)).toBe('sm-claude-job');
     expect(fs.readlinkSync(out)).toBe(bin);
   });
 
@@ -40,6 +42,27 @@ describe('procName', () => {
     aliasBinFor(a, 'sm-claude-chat');
     const out = aliasBinFor(b, 'sm-claude-chat');
     expect(fs.readlinkSync(out)).toBe(b);
+  });
+
+  it('different realBins under the same alias get separate links', () => {
+    const a = fakeBin('bin-p1');
+    const b = fakeBin('bin-p2');
+    const outA = aliasBinFor(a, 'sm-claude-par');
+    const outB = aliasBinFor(b, 'sm-claude-par');
+    expect(outA).not.toBe(outB);
+    expect(path.basename(outA)).toBe('sm-claude-par');
+    expect(path.basename(outB)).toBe('sm-claude-par');
+    expect(fs.readlinkSync(outA)).toBe(a);
+    expect(fs.readlinkSync(outB)).toBe(b);
+  });
+
+  it('repeated calls with the same realBin return the same path without rewriting', () => {
+    const a = fakeBin('bin-s1');
+    const out1 = aliasBinFor(a, 'sm-claude-st');
+    const ino = fs.lstatSync(out1).ino;
+    const out2 = aliasBinFor(a, 'sm-claude-st');
+    expect(out2).toBe(out1);
+    expect(fs.lstatSync(out2).ino).toBe(ino);
   });
 
   it('throws on an alias longer than 15 chars', () => {

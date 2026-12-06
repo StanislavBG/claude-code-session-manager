@@ -26,6 +26,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const { procnamesRoot } = require('../scheduler/schedulerPaths.cjs');
 const MAX_ALIAS_LEN = 15; // Linux TASK_COMM_LEN (16) minus NUL
@@ -52,12 +53,14 @@ function aliasBinFor(realBin, alias) {
     if (typeof realBin !== 'string' || !realBin) return realBin;
     const target = resolveBare(realBin);
     if (!target) return realBin;
-    const aliasPath = path.join(procnamesRoot(), alias);
+    // One link per target: same alias + different realBin never rename over each other.
+    const dir = path.join(procnamesRoot(), crypto.createHash('sha256').update(target).digest('hex').slice(0, 12));
+    const aliasPath = path.join(dir, alias);
     let current = null;
     try { current = fs.readlinkSync(aliasPath); } catch { /* absent or not a link */ }
     if (current !== target) {
-      fs.mkdirSync(procnamesRoot(), { recursive: true });
-      const tmp = path.join(procnamesRoot(), `.${alias}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = path.join(dir, `.${alias}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`);
       try {
         fs.symlinkSync(target, tmp);
         fs.renameSync(tmp, aliasPath); // atomic replace; never unlink-then-symlink
@@ -86,6 +89,17 @@ function pruneStaleAliases() {
   try {
     for (const name of fs.readdirSync(procnamesRoot())) {
       const p = path.join(procnamesRoot(), name);
+      let isDir = false;
+      try { isDir = fs.lstatSync(p).isDirectory(); } catch { /* vanished */ }
+      if (isDir) {
+        try {
+          for (const sub of fs.readdirSync(p)) {
+            const q = path.join(p, sub);
+            try { fs.accessSync(q, fs.constants.X_OK); } catch { try { fs.unlinkSync(q); } catch { /* best effort */ } }
+          }
+        } catch { /* unreadable */ }
+        continue;
+      }
       try {
         fs.accessSync(p, fs.constants.X_OK);
       } catch {

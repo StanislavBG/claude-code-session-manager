@@ -996,7 +996,7 @@ const MCP_TOOL_CATALOG = [
       + 'prompt or output text. Imports may record non-Anthropic model calls (e.g. provider "google").',
     summary: "List a project's Tasks with their status, model and cost.",
     whenToUse: 'Use to audit which Tasks ran in a project, how they ended and what they cost. Filter by '
-      + '`since`/`until` (ISO), `pipeline`/`runId`/`step` (the caller), `agent`, `status`, `source` or `provider`; page with '
+      + '`since`/`until` (ISO timestamp, or date-only YYYY-MM-DD = the app host\'s local day: since from its start, until through its end), `pipeline`/`runId`/`step` (the caller), `agent`, `status`, `source` or `provider`; page with '
       + '`limit` (1-200, default 50) and `offset`. Pass `groupBy: \'step\'` for a cheap cost total per '
       + 'caller pipeline/step/source over every matching Task (e.g. the last 7 days with `since`).',
     whenNotToUse: 'Do not use this to run or import a Task — it is read-only. Do not use it to read one Task\'s '

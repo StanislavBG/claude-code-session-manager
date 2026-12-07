@@ -10,8 +10,6 @@ Read from the code on 2026-12-05. Cite identifiers, never line numbers. A new `c
 
 | Call site | What the model does | Model | Tools | Slot | In Tasks ledger |
 | --- | --- | --- | --- | --- | --- |
-| `lib/tasks/memoryConsolidation.cjs` (via `POST /admin/tasks`) | writes the weekly MD-network proposal | persona (pinned) | read-only persona | yes | **yes** |
-| `lib/tasks/mitigationReview.cjs` (via `POST /admin/tasks`) | judges registered model mitigations | persona (pinned) | persona | yes | **yes** |
 | `lib/feedback-remote/ownerReview.cjs` → `runClaudeP` | judges a feedback proposal's owner project | `sonnet` | none | yes | yes (step `owner-review`) |
 | `memoryAssist.cjs` → `runClaudeP` | writes an answer / one memory edit | `sonnet` | none | yes | yes (step `memory-assist:<kind>`) |
 | `projectBrief.cjs` → `runClaudeP` | writes the Project Brief JSON | `sonnet` | none | yes | yes (step `project-brief`) |
@@ -43,6 +41,8 @@ choose the next step.
 | Scheduler jobs — `scheduler.cjs` `buildClaudeSpawnArgs` (PRD executors, validators, plan reviewers) | The agent-session surface: a PRD is multi-turn tool work by design. Pinned per persona; slot-gated; outcome recorded per run. |
 | Epic chat — `chatRunner.cjs` | The interactive agent session a human drives; not an automation. |
 | Failed-job investigation — `scheduler.cjs` `spawnInvestigation` (`opus`) | Recovery-ladder diagnosis must read the worktree and logs with tools across turns; slot-gated, deadman-killed, code restores job status. |
+| Weekly memory consolidation — `lib/tasks/memoryConsolidation.cjs` (Task via `POST /admin/tasks`, persona `md-network-curator`, pinned) | The pass reads a week of transcripts, Lessons and memory files — far more than fits one prompt — so it fans out one subagent per transcript batch (tools `Read`, `Grep`, `Glob`, `Agent` only; no shell, no writes) and runs many turns (77–150 observed). Code decides cadence (weekly; daily while MEMORY.md is over budget), the window and the inputs; the model only writes the proposal record, which code posts as one Needs you item. Slot-gated, 1 h timeout. |
+| Model-change mitigation review — `lib/tasks/mitigationReview.cjs` (Task via `POST /admin/tasks`, pinned persona) | Judging whether a registered workaround is still needed means reading the code each registry row cites, so it uses read tools (`Read`, `Grep`, `Glob`) across turns. Code triggers it only on a default-model change and posts the result as one Needs you item. |
 | Tasks — `lib/tasks/taskRun.cjs` | The ledgered executor itself; the caller's flags decide tools/turns and the caller owns its exception. |
 | `lib/claude/builtinTools.cjs` probe (`haiku`, `-p hi`) | CLI introspection, not writing or judging: reads the `system/init` event (tool + skill names) and kills the child before a reply. |
 | `lib/claude/modelCatalog.cjs` probe (`haiku`, `/model`, `/effort`) | CLI introspection: slash commands answered by the CLI, parsed for model aliases and effort levels. Calls `runClaudeP` with `tools: null` (opts out of the no-tools default) and no ledger — unledgered by design. |

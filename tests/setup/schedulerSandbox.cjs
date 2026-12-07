@@ -62,6 +62,10 @@ if (env) {
   if (!cur || !rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-claude-config-'));
   }
+  // RULE-17 own ledger: never the live session-manager ops tasks/ (globalSetup pins it; this is the fallback).
+  if (!process.env.SM_OWN_LEDGER_CWD) {
+    process.env.SM_OWN_LEDGER_CWD = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-own-ledger-'));
+  }
 }
 
 afterEach(() => {

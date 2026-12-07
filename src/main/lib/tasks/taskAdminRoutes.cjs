@@ -230,10 +230,35 @@ function publicTask(t) {
 
 const isoDate = z.string().refine((s) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) && Number.isFinite(Date.parse(s)), { message: 'must be an ISO date' });
 
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * GET /admin/tasks since/until: an ISO timestamp, or a date-only YYYY-MM-DD read as the
+ * app host's LOCAL day (the ledger's day files are local dates) — `since` = that day's
+ * first ms, `until` = its last ms (inclusive). Normalized to an ISO timestamp.
+ * @param {'start'|'end'} edge
+ */
+function listBound(edge) {
+  return z.string().transform((s, ctx) => {
+    const m = DATE_ONLY.exec(s);
+    if (m) {
+      const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+      const day = new Date(y, mo, d);
+      if (day.getFullYear() === y && day.getMonth() === mo && day.getDate() === d) {
+        return (edge === 'start' ? day : new Date(new Date(y, mo, d + 1).getTime() - 1)).toISOString();
+      }
+    } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) && Number.isFinite(Date.parse(s))) {
+      return s;
+    }
+    ctx.addIssue({ code: 'custom', message: 'must be an ISO date (YYYY-MM-DDTHH:MM…) or a date-only YYYY-MM-DD' });
+    return z.NEVER;
+  });
+}
+
 const listQuerySchema = z.object({
   cwd: z.string().min(1),
-  since: isoDate.optional(),
-  until: isoDate.optional(),
+  since: listBound('start').optional(),
+  until: listBound('end').optional(),
   pipeline: z.string().max(200).optional(),
   runId: z.string().max(200).optional(),
   step: z.string().max(200).optional(),

@@ -187,6 +187,21 @@ describe('GET /admin/tasks', () => {
     expect((await get('/admin/tasks', { cwd, since: cut })).body.tasks.map((t) => t.taskId)).toEqual(['sm-0']);
     expect((await get('/admin/tasks', { cwd, until: cut })).body.tasks.map((t) => t.taskId)).toEqual(['sm-1', 'sm-2']);
 
+    // Date-only since/until = the host's local day (RULE-17 review used since=YYYY-MM-DD).
+    const pad = (x) => String(x).padStart(2, '0');
+    const d0 = new Date();
+    const today = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`;
+    const d1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1);
+    const tomorrow = `${d1.getFullYear()}-${pad(d1.getMonth() + 1)}-${pad(d1.getDate())}`;
+    expect((await get('/admin/tasks', { cwd, since: tomorrow })).body).toMatchObject({ ok: true, total: 0 });
+    const dm1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - 1);
+    const yesterday = `${dm1.getFullYear()}-${pad(dm1.getMonth() + 1)}-${pad(dm1.getDate())}`;
+    expect((await get('/admin/tasks', { cwd, since: yesterday, until: today })).body.total).toBe(3);
+    expect((await get('/admin/tasks', { cwd, until: yesterday })).body.total).toBe(0);
+    expect((await get('/admin/tasks', { cwd, since: '2026-02-30' })).status).toBe(400);
+    expect((await get('/admin/tasks', { cwd, since: 'yesterday' })).status).toBe(400);
+    expect((await get('/admin/tasks', { cwd, since: yesterday, groupBy: 'step' })).body.ok).toBe(true);
+
     res = await get('/admin/tasks', { cwd, limit: '2' });
     expect(res.body).toMatchObject({ total: 3, hasMore: true });
     expect(res.body.tasks.map((t) => t.taskId)).toEqual(['sm-0', 'sm-1']);

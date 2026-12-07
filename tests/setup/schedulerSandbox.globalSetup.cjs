@@ -3,7 +3,7 @@
 /**
  * vitest globalSetup — one throwaway sandbox per run. Publishes SM_SCHEDULER_HOME,
  * SM_WORKTREE_ROOT, SM_ADMIN_TOKEN_PATH, SM_CLAUDE_VERSION, SM_MEMINFO_PATH, HOME,
- * SM_SANDBOX_DIR and CLAUDE_CONFIG_DIR via provide()
+ * SM_SANDBOX_DIR, CLAUDE_CONFIG_DIR and SM_OWN_LEDGER_CWD via provide()
  * (workers read them with inject() in tests/setup/schedulerSandbox.cjs) AND
  * process.env (inherited by forked workers and any child they spawn).
  * Teardown removes the sandbox.
@@ -24,7 +24,10 @@ module.exports = function setup({ provide }) {
   const schedulerHome = path.join(home, '.claude', 'session-manager');
   const worktreeRoot = path.join(sandbox, 'worktrees');
   const claudeConfigDir = path.join(sandbox, 'claude-config');
-  for (const d of [home, schedulerHome, worktreeRoot, claudeConfigDir]) fs.mkdirSync(d, { recursive: true });
+  // RULE-17 own ledger (lib/claude/smOwnLedger.cjs): without this pin a ledgered runClaudeP
+  // in any test resolves the app package root — a worktree whose ops root is the LIVE one.
+  const ownLedger = path.join(sandbox, 'own-ledger');
+  for (const d of [home, schedulerHome, worktreeRoot, claudeConfigDir, ownLedger]) fs.mkdirSync(d, { recursive: true });
 
   // Fixed memory reading so tickQueue's memory/swap gates never depend on the host.
   const meminfo = path.join(sandbox, 'meminfo');
@@ -39,6 +42,7 @@ module.exports = function setup({ provide }) {
     HOME: home,
     SM_SANDBOX_DIR: sandbox,
     CLAUDE_CONFIG_DIR: claudeConfigDir,
+    SM_OWN_LEDGER_CWD: ownLedger,
   };
   provide('schedulerSandbox', env);
   Object.assign(process.env, env);

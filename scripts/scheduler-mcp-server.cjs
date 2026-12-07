@@ -765,8 +765,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         cwd: { type: 'string', description: 'Absolute path of the project root whose Task ledger to list' },
-        since: { type: 'string', description: 'Optional: ISO timestamp; only Tasks started at or after it' },
-        until: { type: 'string', description: 'Optional: ISO timestamp; only Tasks started at or before it' },
+        since: { type: 'string', description: 'Optional: ISO timestamp, or date-only YYYY-MM-DD (the app host\'s local day, from its start); only Tasks started at or after it' },
+        until: { type: 'string', description: 'Optional: ISO timestamp, or date-only YYYY-MM-DD (the app host\'s local day, through its end); only Tasks started at or before it' },
         pipeline: { type: 'string', description: "Optional: only Tasks whose caller.pipeline equals this" },
         runId: { type: 'string', description: "Optional: only Tasks whose caller.runId equals this" },
         step: { type: 'string', description: "Optional: only Tasks whose caller.step equals this" },

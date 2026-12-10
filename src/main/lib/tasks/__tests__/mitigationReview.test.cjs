@@ -197,3 +197,13 @@ test('503 slot_timeout leaves a newer entry another writer stored', async () => 
   expect(out.error).toBe('slot_timeout');
   expect(h.getState()[CWD].model).toBe('claude-sonnet-6');
 });
+
+test('RULE-17: Task posts ledger session-manager with served runId', async () => {
+  const h = harness({ lastSeen: 'claude-sonnet-4-6', current: 'claude-sonnet-5-1' });
+  const r = await mr.maybeStartMitigationReview({ cwd: CWD, now: NOW, deps: h.deps });
+  await r.done;
+  const t = h.posts.find((p) => p.path === '/admin/tasks').body;
+  expect(t.ledger).toBe('session-manager');
+  expect(t.caller.runId).toBe(require('../../claude/smOwnLedger.cjs').servedRunId(CWD));
+  expect(h.posts.find((p) => p.path === '/admin/needs-you').body.id).toMatch(/^mitigation-review:2026-11-23-[0-9a-f]{16}-claude-sonnet-5-1$/);
+});

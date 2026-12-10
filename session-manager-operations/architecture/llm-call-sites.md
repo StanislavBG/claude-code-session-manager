@@ -28,7 +28,9 @@ root goes in `caller.runId` (`servedRunId`); a global-scope call records runId `
 `smOwnLedgerCwd()` (`lib/claude/smOwnLedger.cjs`): `SM_OWN_LEDGER_CWD` (absolute), then the app package root,
 then the first known project cwd that is the session-manager repo with an ops dir. A row is skipped (warned
 once) only when `smOwnLedgerCwd()` resolves null. A ledgered call runs `--output-format json`, so its cost and
-usage are recorded on the row. `runClaudeP` defaults to no tools; the classifier keeps its clean env.
+usage are recorded on the row. The two Task automations (memory consolidation, mitigation review) also land
+in Session Manager's own ledger: they start their Task via POST /admin/tasks with `ledger: 'session-manager'`,
+runId = served root (consolidation cadence reads that, falling back to the served project's legacy rows). `runClaudeP` defaults to no tools; the classifier keeps its clean env.
 
 Control flow: in every row above, plain code picks what to process, when, caps, dedup and retries; the
 model's JSON is validated and fails safe (`inline`, `send`, `ok`, refused write). None lets the model

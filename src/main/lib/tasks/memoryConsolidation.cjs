@@ -20,8 +20,10 @@
  * deleted or edited: the Task runs read-only (Read, Grep, Glob + the subagent
  * tool); the owner accepts or rejects each change via Review MD network.
  *
- * Cadence state is the Task ledger itself (caller.pipeline ===
- * PIPELINE) — no new ops namespace, no second writer.
+ * Cadence state is the Task ledger itself (caller.pipeline === PIPELINE,
+ * caller.runId === served root) in Session Manager's own ledger (RULE-17,
+ * `ledger: 'session-manager'`), falling back to the served project's legacy
+ * rows — no new ops namespace, no second writer.
  */
 
 const http = require('node:http');
@@ -213,6 +215,8 @@ function defaultDeps() {
     },
     listTranscripts: (/** @type {any} */ o) => require('./weeklyConsolidationInputs.cjs').listProjectTranscripts(o),
     collectLessons: (/** @type {any} */ o) => require('./weeklyConsolidationInputs.cjs').collectLessons(o),
+    ownLedgerCwd: () => require('../claude/smOwnLedger.cjs').smOwnLedgerCwd(),
+    servedRunId: (/** @type {string} */ cwd) => require('../claude/smOwnLedger.cjs').servedRunId(cwd),
     steeringPath: (/** @type {string} */ cwd) => {
       try {
         const p = opsPath(cwd, 'md-network', 'steering.md');
@@ -222,12 +226,24 @@ function defaultDeps() {
   };
 }
 
-/** Last consolidation start (ms) within the window, else null. */
-async function lastStartMs(listTasks, cwd, sinceMs) {
-  const { tasks } = await listTasks(cwd, { pipeline: PIPELINE, since: new Date(sinceMs).toISOString(), limit: 50 });
+/** First counted start (ms) in one ledger's rows, else null. */
+async function firstCountedStart(listTasks, cwd, filter) {
+  const { tasks } = await listTasks(cwd, { ...filter, limit: 50 });
   const t = (Array.isArray(tasks) ? tasks : []).find((x) => x && !NOT_RUN_STATUSES.includes(x.status));
   const ms = t ? Date.parse(t.startedAt) : NaN;
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Last consolidation start (ms) within the window, else null. RULE-17: rows
+ * live in Session Manager's own ledger, filtered by runId = served root; when
+ * none, the served project's own ledger (legacy rows from before the switch).
+ */
+async function lastStartMs(listTasks, ownCwd, servedCwd, runId, sinceMs) {
+  const since = new Date(sinceMs).toISOString();
+  const own = await firstCountedStart(listTasks, ownCwd, { pipeline: PIPELINE, runId, since });
+  if (own != null) return own;
+  return firstCountedStart(listTasks, servedCwd, { pipeline: PIPELINE, since });
 }
 
 /**
@@ -244,6 +260,8 @@ async function lastStartMs(listTasks, cwd, sinceMs) {
  *   listTranscripts?: (o: any) => any,
  *   collectLessons?: (o: any) => any,
  *   steeringPath?: (cwd: string) => string|null,
+ *   ownLedgerCwd?: () => string|null,
+ *   servedRunId?: (cwd: string) => string,
  *   adminPost?: (path: string, body: any) => Promise<{ status: number, body: any }>,
  * } }} o
  */
@@ -262,7 +280,10 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
     try { budget = d.measureBudget(key); } catch { budget = null; }
     const overBudget = !!(budget && budget.overBudget);
 
-    const last = await lastStartMs(d.listTasks, key, now - WEEK_MS);
+    const ownCwd = d.ownLedgerCwd();
+    if (!ownCwd) return { started: false, reason: 'no_own_ledger' };
+    const runId = d.servedRunId(key);
+    const last = await lastStartMs(d.listTasks, ownCwd, key, runId, now - WEEK_MS);
     if (last != null) {
       if (!overBudget) return { started: false, reason: 'not_due' };
       if (now - last < OVER_BUDGET_MIN_GAP_MS) return { started: false, reason: 'not_due' };
@@ -274,7 +295,7 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
     // Window start = the previous counted run's start, so two runs never overlap.
     let prev = last;
     if (prev == null) {
-      try { prev = await lastStartMs(d.listTasks, key, now - PRIOR_RUN_LOOKBACK_MS); } catch { prev = null; }
+      try { prev = await lastStartMs(d.listTasks, ownCwd, key, runId, now - PRIOR_RUN_LOOKBACK_MS); } catch { prev = null; }
     }
     const window = { sinceMs: prev != null ? prev : now - FIRST_RUN_WINDOW_MS, untilMs: now };
     let tr = { transcripts: [], truncated: 0 };
@@ -290,7 +311,7 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
     });
     const reason = last == null ? 'weekly' : 'over_budget';
     inFlight.add(key);
-    const done = runAndPost({ cwd: key, now, prompt, reason, adminPost: d.adminPost })
+    const done = runAndPost({ cwd: key, now, prompt, reason, servedRunId: runId, adminPost: d.adminPost })
       .catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
       .finally(() => { inFlight.delete(key); });
     return { started: true, reason, done };
@@ -299,17 +320,18 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
   }
 }
 
-async function runAndPost({ cwd, now, prompt, reason, adminPost }) {
+async function runAndPost({ cwd, now, prompt, reason, servedRunId, adminPost }) {
   const runId = `${new Date(now).toISOString().slice(0, 10)}-${cwdKey(cwd)}`;
   const task = await adminPost('/admin/tasks', {
     cwd,
+    ledger: 'session-manager',
     agent: AGENT,
     missionId: MISSION_ID,
     prompt,
     priority: 'batch',
     timeoutSec: TASK_TIMEOUT_SEC,
     slotWaitSec: 1800,
-    caller: { pipeline: PIPELINE, runId, step: reason },
+    caller: { pipeline: PIPELINE, runId: servedRunId, step: reason },
     runtime: {
       outputFormat: 'json',
       tools: [...READ_ONLY_TOOLS],
@@ -329,7 +351,7 @@ async function runAndPost({ cwd, now, prompt, reason, adminPost }) {
   const why = [
     `Weekly md-network consolidation proposes ${counts}. Nothing was changed.`,
     "To act: press Review MD network with Mode 'Weekly consolidation', then accept or reject each change.",
-    `The full record is in Task ${b.taskId} (Scheduler → Tasks, or task_get).`,
+    `The full record is in Task ${b.taskId} in the Session Manager project's Tasks (Scheduler → Tasks there, or task_get).`,
   ].join('\n').slice(0, NEEDS_YOU_WHY_MAX);
   const posted = await adminPost('/admin/needs-you', {
     app: NEEDS_YOU_APP,

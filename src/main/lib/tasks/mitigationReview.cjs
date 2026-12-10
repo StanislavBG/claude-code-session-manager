@@ -233,13 +233,14 @@ async function runAndPost({ cwd, now, prompt, from, to, adminPost }) {
   const runId = `${new Date(now).toISOString().slice(0, 10)}-${cwdKey(cwd)}-${to}`;
   const task = await adminPost('/admin/tasks', {
     cwd,
+    ledger: 'session-manager',
     agent: AGENT,
     missionId: MISSION_ID,
     prompt,
     priority: 'batch',
     timeoutSec: 1800,
     slotWaitSec: 1800,
-    caller: { pipeline: PIPELINE, runId, step: 'model_changed' },
+    caller: { pipeline: PIPELINE, runId: require('../claude/smOwnLedger.cjs').servedRunId(cwd), step: 'model_changed' },
     runtime: {
       outputFormat: 'json',
       tools: [...READ_ONLY_TOOLS],

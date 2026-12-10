@@ -16,6 +16,7 @@ const { EventEmitter } = require('node:events');
 const CWD = '/tmp/sm-mc-project';
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const DAY = 86_400_000;
+const OWN = '/tmp/sm-own-ledger';
 
 beforeEach(() => mc._resetForTests());
 
@@ -25,6 +26,8 @@ function harness({ switchOn = true, lastStartedAt = null, lastStatus = 'ok', ove
   const inputCalls = [];
   const deps = {
     usageHold: () => null,
+    ownLedgerCwd: () => OWN,
+    servedRunId: (c) => c,
     isTaskSwitchOn: () => switchOn,
     listTasks: async (cwd, o) => {
       listCalls.push({ cwd, o });
@@ -334,4 +337,44 @@ test('default steeringPath: exact path when the file exists, null when missing o
   expect(steeringPath(os.tmpdir())).toBeNull();
   expect(() => steeringPath('relative/garbage')).not.toThrow();
   expect(steeringPath('relative/garbage')).toBeNull();
+});
+
+test('RULE-17: Task posts ledger session-manager + served runId; Needs you id unchanged', async () => {
+  const h = harness();
+  const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps });
+  await r.done;
+  const task = h.posts[0].body;
+  expect(task.ledger).toBe('session-manager');
+  expect(task.caller).toEqual({ pipeline: mc.PIPELINE, runId: CWD, step: 'weekly' });
+  expect(h.posts[1].body.id).toMatch(/^memory-consolidation:2026-11-23-[0-9a-f]{16}$/);
+  expect(h.posts[1].body.why).toContain('Session Manager project');
+  expect(h.listCalls[0]).toMatchObject({ cwd: OWN, o: { pipeline: mc.PIPELINE, runId: CWD } });
+});
+
+test('RULE-17: own-ledger row by runId blocks; legacy served-ledger row blocks too', async () => {
+  const recent = new Date(NOW - 2 * DAY).toISOString();
+  const mk = (where) => {
+    const h = harness();
+    h.deps.listTasks = async (cwd, o) => {
+      h.listCalls.push({ cwd, o });
+      const hit = where === 'own' ? cwd === OWN && o.runId === CWD : cwd === CWD && !o.runId;
+      return { tasks: hit ? [{ startedAt: recent, status: 'ok' }] : [] };
+    };
+    return h;
+  };
+  for (const where of ['own', 'legacy']) {
+    const h = mk(where);
+    expect(await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps })).toEqual({ started: false, reason: 'not_due' });
+    expect(h.posts).toEqual([]);
+  }
+  const legacy = mk('legacy');
+  await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: legacy.deps });
+  expect(legacy.listCalls.map((c) => c.cwd)).toEqual([OWN, CWD]);
+});
+
+test('RULE-17: own ledger unresolved → no_own_ledger, nothing starts', async () => {
+  const h = harness();
+  h.deps.ownLedgerCwd = () => null;
+  expect(await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps })).toEqual({ started: false, reason: 'no_own_ledger' });
+  expect(h.posts).toEqual([]);
 });

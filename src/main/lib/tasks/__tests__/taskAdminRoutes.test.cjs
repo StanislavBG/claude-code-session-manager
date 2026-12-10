@@ -934,3 +934,67 @@ describe('Task route unions the project MCP pool', () => {
     expect(s).not.toContain('"B"');
   });
 });
+
+describe('POST /admin/tasks ledger: session-manager (RULE-17)', () => {
+  const OWN = process.env.SM_OWN_LEDGER_CWD || fs.mkdtempSync(path.join(os.tmpdir(), 'sm-ownledger-'));
+  const mk = (over = {}) => {
+    const rows = { starts: [], ends: [] };
+    const s = setup({
+      smOwnLedgerCwd: () => OWN,
+      servedRunId: (c) => c,
+      ledger: {
+        appendTaskStart: async (cwd, row) => { rows.starts.push({ cwd, row }); },
+        appendTaskEnd: async (cwd, row) => { rows.ends.push({ cwd, row }); },
+      },
+      ...over,
+    });
+    return { s, rows };
+  };
+
+  test('rows land under the own root, runId forced, ledgerCwd in body; spawn keeps served root', async () => {
+    const { s, rows } = mk();
+    let liveDuring = null;
+    s.deps.runTask = async (o) => {
+      const { liveTaskIdsFor } = require('../taskAdminRoutes.cjs');
+      liveDuring = { own: liveTaskIdsFor(OWN), served: liveTaskIdsFor(PROJ) };
+      return okRun();
+    };
+    const res = await s.call(base({ ledger: 'session-manager', caller: { pipeline: 'p', runId: 'theirs' } }));
+    expect(res.status).toBe(200);
+    expect(res.body.ledgerCwd).toBe(OWN);
+    expect(rows.starts.map((r) => r.cwd)).toEqual([OWN]);
+    expect(rows.ends.every((r) => r.cwd === OWN)).toBe(true);
+    expect(rows.starts.concat(rows.ends).some((r) => r.cwd === PROJ)).toBe(false);
+    expect(rows.starts[0].row.caller).toEqual({ pipeline: 'p', runId: PROJ });
+    expect(s.calls.args[0].projectCwd).toBe(PROJ);
+    if (liveDuring) {
+      expect(liveDuring.own).toContain('task-1');
+      expect(liveDuring.served).not.toContain('task-1');
+    }
+  });
+
+  test('without the field: served root, caller untouched, no ledgerCwd', async () => {
+    const { s, rows } = mk();
+    const res = await s.call(base({ caller: { runId: 'theirs' } }));
+    expect(res.status).toBe(200);
+    expect(res.body.ledgerCwd).toBeUndefined();
+    expect(rows.starts[0].cwd).toBe(PROJ);
+    expect(rows.starts[0].row.caller).toEqual({ runId: 'theirs' });
+  });
+
+  test('503 own_ledger_unavailable before any spawn or ledger write', async () => {
+    const { s, rows } = mk({ smOwnLedgerCwd: () => null });
+    const res = await s.call(base({ ledger: 'session-manager' }));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ ok: false, error: 'own_ledger_unavailable' });
+    expect(rows.starts).toHaveLength(0);
+    expect(s.calls.runs).toHaveLength(0);
+  });
+
+  test('invalid ledger value is 400', async () => {
+    const { s } = mk();
+    const res = await s.call(base({ ledger: 'self' }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('invalid_request');
+  });
+});

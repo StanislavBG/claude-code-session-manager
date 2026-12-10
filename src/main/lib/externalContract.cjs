@@ -128,7 +128,7 @@ const CONTRACT = deepFreeze({
   ],
   // Keys POST /admin/tasks accepts at the top level / under runtime, and GET /admin/task query keys
   // (tasks/taskAdminRoutes.cjs TASK_BODY_KEYS / TASK_RUNTIME_KEYS / TASK_GET_KEYS; the schemas are strict, so an unknown key is a 400).
-  taskBodyKeys: ['cwd', 'agent', 'missionId', 'prompt', 'timeoutSec', 'slotWaitSec', 'priority', 'caller', 'runtime', 'stream'],
+  taskBodyKeys: ['cwd', 'agent', 'missionId', 'prompt', 'timeoutSec', 'slotWaitSec', 'priority', 'caller', 'runtime', 'stream', 'ledger'],
   taskRuntimeKeys: [
     'outputFormat', 'settingSources', 'mcpConfig', 'strictMcpConfig', 'allowedTools', 'tools', 'maxTurns', 'systemPrompt',
     'appendSystemPrompt', 'jsonSchema', 'disallowedTools', 'skipPermissions', 'disableAutoMemory', 'sessionId', 'resume', 'persistSession',

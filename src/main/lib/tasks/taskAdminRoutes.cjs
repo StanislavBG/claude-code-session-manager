@@ -195,6 +195,8 @@ const bodySchema = z.object({
   runtime: runtimeSchema.default({ outputFormat: 'json' }),
   // true → 200 application/x-ndjson after the ledger start line (see the header).
   stream: z.boolean().optional(),
+  // RULE-17: 'session-manager' files the Task's ledger rows under SM's own ledger root.
+  ledger: z.enum(['session-manager']).optional(),
 }).strict();
 
 /** Past this many unsent bytes in the response buffer, stream-mode output lines are dropped (and counted). */
@@ -470,6 +472,7 @@ const USAGE_HOLD_HINT =
  * @param {{ taskSwitch?: any, resolveInfo?: Function, sessionSlots?: any, runTask?: Function,
  *   buildTaskArgs?: Function, buildTaskEnv?: Function, ledger?: any, costOfUsage?: Function,
  *   now?: () => number, randomUUID?: () => string, resolveProjectRoot?: Function,
+ *   smOwnLedgerCwd?: () => string|null, servedRunId?: (cwd: string) => string,
  *   syncInteractiveReserve?: () => any, knownMcpServers?: (cwd?: string) => Record<string, object>, mcpHome?: string,
  *   usageHold?: () => any, noteHeld?: (args: { cwd: string, kind: 'task'|'macro', name: string, holdKey: string }) => void, appendAuditEvent?: (kind: string, fields: Record<string, any>) => void,
  *   switchRouteDeps?: Record<string, any> }} [deps]
@@ -604,6 +607,16 @@ function registerAdminRoute(adminHttp, deps = {}) {
       reply(400, { ok: false, error: 'invalid_request', details: e instanceof Error ? e.message : String(e) });
       return;
     }
+    const ownLedger = input.ledger === 'session-manager';
+    /** @type {string|null} */
+    const ledgerCwd = ownLedger ? (deps.smOwnLedgerCwd || require('../claude/smOwnLedger.cjs').smOwnLedgerCwd)() : cwd;
+    if (!ledgerCwd) {
+      reply(503, { ok: false, error: 'own_ledger_unavailable' });
+      return;
+    }
+    const caller = ownLedger
+      ? { ...input.caller, runId: (deps.servedRunId || require('../claude/smOwnLedger.cjs').servedRunId)(cwd) }
+      : input.caller;
     if (runtime.sessionId && runtime.resume) {
       reply(400, { ok: false, error: 'invalid_request', details: 'runtime.sessionId and runtime.resume are mutually exclusive' });
       return;
@@ -706,7 +719,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
     const startedAt = new Date(startedMs).toISOString();
     if (sessionId) busySessions.set(sessionId, taskId);
     try {
-      await ledger().appendTaskStart(cwd, {
+      await ledger().appendTaskStart(ledgerCwd, {
         taskId,
         startedAt,
         agent: input.agent,
@@ -717,13 +730,13 @@ function registerAdminRoute(adminHttp, deps = {}) {
         priority: input.priority,
         timeoutSec: input.timeoutSec,
         slotWaitSec: input.slotWaitSec,
-        caller: input.caller,
+        caller,
         outputFormat: runtime.outputFormat,
         sessionId,
         persisted,
         prompt: input.prompt,
       });
-      const live = newLiveTask(cwd, liveCap());
+      const live = newLiveTask(ledgerCwd, liveCap());
       liveTasks.set(taskId, live);
 
       if (input.stream === true && canWrite()) {
@@ -732,7 +745,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         writeLine({ type: 'sm_task_started', taskId, model, effort, sessionId, startedAt });
       }
 
-      const end = (/** @type {Record<string, any>} */ row) => ledger().appendTaskEnd(cwd, {
+      const end = (/** @type {Record<string, any>} */ row) => ledger().appendTaskEnd(ledgerCwd, {
         taskId,
         startedAt,
         endedAt: new Date(now()).toISOString(),
@@ -856,6 +869,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         effort,
         sessionId: finalSessionId,
         quota: run.quota,
+        ...(ownLedger ? { ledgerCwd } : {}),
       };
       reply(200, streaming ? { ...result, droppedLines } : result);
     } finally {

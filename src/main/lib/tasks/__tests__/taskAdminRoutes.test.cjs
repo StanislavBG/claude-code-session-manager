@@ -967,10 +967,9 @@ describe('POST /admin/tasks ledger: session-manager (RULE-17)', () => {
     expect(rows.starts.concat(rows.ends).some((r) => r.cwd === PROJ)).toBe(false);
     expect(rows.starts[0].row.caller).toEqual({ pipeline: 'p', runId: PROJ });
     expect(s.calls.args[0].projectCwd).toBe(PROJ);
-    if (liveDuring) {
-      expect(liveDuring.own).toContain('task-1');
-      expect(liveDuring.served).not.toContain('task-1');
-    }
+    expect(liveDuring).not.toBeNull();
+    expect(liveDuring.own).toContain('task-1');
+    expect(liveDuring.served).not.toContain('task-1');
   });
 
   test('without the field: served root, caller untouched, no ledgerCwd', async () => {

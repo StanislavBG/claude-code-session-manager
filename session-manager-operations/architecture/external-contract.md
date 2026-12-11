@@ -881,7 +881,7 @@ Held:
   },
   "threshold": 90,
   "scriptJobHold": null,
-  "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 52, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 }
+  "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 90, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 }
 }
 ```
 
@@ -895,9 +895,9 @@ Held:
 | `hold.resetsAt` | ISO time that window resets, when the hold ends at the latest. |
 | `hold.detail` | One readable line about the hold. |
 | `hold.baseThreshold` | The saved "pause above" percent the hold started from; present only when it is a number. |
-| `hold.resumesAt` | ISO time the rising (pro-rated or paced) limit reaches `percent` if use stays where it is — when dispatch resumes, before `resetsAt`. Absent when the hold only lifts at the reset. More use pushes it later. |
+| `hold.resumesAt` | ISO time the rising pro-rated limit reaches `percent` if use stays where it is — when dispatch resumes, before `resetsAt`. Absent when the hold only lifts at the reset. More use pushes it later. |
 | `scriptJobHold` | Same shape as `hold`, judged on the script lane (pro-rated + 6, max 99); `null` = scripted runs may start. |
-| `queueHold` | Same shape, judged on the paced queue lane automatic PRD dispatch obeys (min(pro-rated, 35 + 64 × elapsed share of the week)). |
+| `queueHold` | Same shape, judged on the queue lane automatic PRD dispatch obeys (pro-rated; weekly pacing removed 2026-12-11). |
 | `threshold` | The saved "pause above" percent (`usageHoldThreshold()`), held or not. |
 
 A failed read answers `503 { ok: false, error: 'usage_hold_error', details }`.

@@ -6,7 +6,7 @@
 // internal timers (memoryConsolidation, mitigationReview) on hold. Answers
 //   200 { ok: true, hold, threshold, scriptJobHold, queueHold }
 // (scriptJobHold = the 'script' lane hold for script-started Tasks and macro
-// presses; queueHold = the paced 'queue' lane hold automatic PRD dispatch obeys)
+// presses; queueHold = the 'queue' lane hold automatic PRD dispatch obeys)
 // where hold is null when nothing is held, else
 //   { reason, window, percent, threshold, resetsAt, detail } (+ baseThreshold
 // when set, + resumesAt when the hold lifts before the reset) — publicHold below, the same shape every 429 usage_held answers,

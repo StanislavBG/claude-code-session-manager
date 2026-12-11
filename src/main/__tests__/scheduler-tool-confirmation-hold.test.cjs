@@ -266,14 +266,14 @@ test('(g) two deferrals whose holds differ only by jittered resets_at write one 
   expect(auditEvents('tool_confirmation_resume_held', req.slug)).toHaveLength(1);
 });
 
-test('(h) the same 96% reading with its weekly reset 41 h ahead does not hold the approval: it resumes while the paced queue lane holds the tick', async () => {
+test('(h) the same 96% reading with its weekly reset 41 h ahead holds neither the approval nor the tick (pro-rated cap 99)', async () => {
   // 41 h of a 168 h window left is under the pro-rate's final 2/7, so the
-  // pro-rated cap (tool-confirmation resumes) is the ceiling; the paced queue
-  // lane (automatic dispatch) is lower and holds the tick itself.
+  // pro-rated cap is the 99 ceiling for both the resume and automatic
+  // dispatch (weekly queue pacing was removed 2026-12-11).
   await goodReading(weekly(96, iso(41 * HOUR)));
   const req = await parkedRequest('Approve');
   const r = await scheduler.tickQueue();
-  expect(r.reason).toBe('utilization-held');
+  expect(r.reason).not.toBe('utilization-held');
   const hits = spawnsOf(req.slug);
   expect(hits.length).toBeGreaterThan(0);
   expect(hits[0].resumeTarget.sessionId).toBe(req.sessionId);

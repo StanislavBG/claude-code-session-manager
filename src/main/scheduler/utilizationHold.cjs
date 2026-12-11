@@ -99,38 +99,8 @@ function proRatedThreshold({ base, window, resetsAt, now }) {
   return Math.max(base, value);
 }
 
-/**
- * Points of headroom the paced queue lane starts the weekly window with. 35,
- * not the first cut's 15: at 15 the queue held at 36% one day into the week
- * (27% allowed, 44% now) and the owner wants the subscription spent, not
- * rationed (Self, 2026-12-11). The ceiling on it is the script lane: the
- * non-queue burn measured 2026-12-10/11 (queue held, nothing running) was
- * ~0.26 points/h, and at 0.35/h a slack above ~38 holds daily scripts > 24 h
- * at the end of the week (utilizationHold.simulation.test.cjs).
- */
-const PACE_SLACK = 35;
 /** Reserve band script-started daily jobs keep above the pro-rated 'pause above'. */
 const SCRIPT_RESERVE_POINTS = 6;
-
-/**
- * Queue-lane threshold: spreads the weekly budget evenly across the window
- * (PACE_SLACK at the reset, rising linearly to PRO_RATE_CEILING at the next
- * reset), never above proRatedThreshold. Pacing spreads, never lowers, the
- * weekly total. Non-weekly / unknown window or missing reset -> proRated.
- * @param {{ base: number, window: string | null | undefined, resetsAt: string | null | undefined, now: number }} args
- * @returns {number}
- */
-function pacedThreshold(args) {
-  const { base, window, resetsAt, now } = args;
-  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
-  if (base >= PRO_RATE_CEILING) return base;
-  const proRated = utilizationHold.proRatedThreshold(args);
-  if (windowLengthMs(window) !== WINDOW_LENGTH_MS.weekly) return proRated;
-  const reset = resetMs(resetsAt);
-  if (!Number.isFinite(reset) || reset <= now) return proRated;
-  const elapsed = Math.min(1, Math.max(0, 1 - (reset - now) / WINDOW_LENGTH_MS.weekly));
-  return Math.min(proRated, PACE_SLACK + (PRO_RATE_CEILING - PACE_SLACK) * elapsed);
-}
 
 /**
  * Script-lane threshold: the pro-rated value plus a reserve band, capped.
@@ -156,15 +126,17 @@ function formatTimeLeft(ms) {
 }
 
 /**
- * Lane limit for one window at time `now`.
+ * Lane limit for one window at time `now`. The queue lane (automatic PRD
+ * dispatch) reads the pro-rated value: weekly pacing was removed on
+ * 2026-12-11 (owner: spend the subscription, do not ration it; it held PRDs
+ * at 36% with 6 days left). Only the script lane differs, by its reserve band.
  * @param {'queue' | 'script' | 'usage' | null | undefined} lane
  * @param {{ base: number, window: string | null | undefined, resetsAt: string | null | undefined, now: number }} args
  * @returns {number}
  */
 function laneThreshold(lane, args) {
-  return lane === 'queue' ? utilizationHold.pacedThreshold(args)
-    : lane === 'script' ? utilizationHold.scriptThreshold(args)
-      : utilizationHold.proRatedThreshold(args);
+  return lane === 'script' ? utilizationHold.scriptThreshold(args)
+    : utilizationHold.proRatedThreshold(args);
 }
 
 /**
@@ -220,8 +192,6 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane })
 
   /** @type {{ window: string | null, percent: number, resetsAt: string | null, resetAt: number, limit: number } | null} */
   let pick = null;
-  /** @type {{ limit: number, proRated: number } | null} */
-  let pickLimits = null;
   for (const c of candidates) {
     if (!c) continue;
     const percent = c.percent;
@@ -229,12 +199,10 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane })
     const resetAt = resetMs(c.resetsAt);
     if (resetAt <= now) continue; // already reset: its old reading no longer applies
     const args = { base: threshold, window: c.window, resetsAt: c.resetsAt, now };
-    const proRatedLimit = utilizationHold.proRatedThreshold(args);
     const limit = laneThreshold(lane, args);
     if (percent < limit) continue;
     if (pick === null || resetAt > pick.resetAt || (resetAt === pick.resetAt && percent > pick.percent)) {
       pick = { window: c.window ?? null, percent, resetsAt: c.resetsAt ?? null, resetAt, limit };
-      pickLimits = { limit, proRated: proRatedLimit };
     }
   }
   if (pick === null) return null;
@@ -243,9 +211,6 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane })
     ? ` (pause above ${String(threshold)}%, pro-rated: ${formatTimeLeft(pick.resetAt - now)} to reset)`
     : '';
   const shownLimit = Math.round(pick.limit * 10) / 10;
-  const paced = lane === 'queue' && pickLimits !== null && pickLimits.limit < pickLimits.proRated
-    ? ` (paced: ${String(shownLimit)}% allowed with ${formatTimeLeft(pick.resetAt - now)} to reset)`
-    : '';
   const resumeMs = resumeAtMs({ base: threshold, window: pick.window, resetsAt: pick.resetsAt, now, percent: pick.percent, lane });
   const resumesAt = resumeMs === null ? null : new Date(resumeMs).toISOString();
   const resumes = resumesAt === null ? '' : `, resumes ${resumesAt} at current use`;
@@ -257,7 +222,7 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane })
     threshold: pick.limit,
     baseThreshold: threshold,
     resetsAt: pick.resetsAt,
-    detail: `${pick.window ?? 'binding'} window at ${String(pick.percent)}% ≥ ${String(shownLimit)}%${proRated}${paced}${resumes}, window resets ${pick.resetsAt ?? 'unknown'}`,
+    detail: `${pick.window ?? 'binding'} window at ${String(pick.percent)}% ≥ ${String(shownLimit)}%${proRated}${resumes}, window resets ${pick.resetsAt ?? 'unknown'}`,
   };
   if (resumesAt !== null) hold.resumesAt = resumesAt;
   if (lane === 'queue' || lane === 'script') hold.lane = lane;
@@ -285,10 +250,8 @@ const utilizationHold = {
   evaluateAutoDispatchHold,
   holdIdentityKey,
   proRatedThreshold,
-  pacedThreshold,
   scriptThreshold,
   resumeAtMs,
-  PACE_SLACK,
   SCRIPT_RESERVE_POINTS,
   PRO_RATE_CEILING,
   PRO_RATE_FULL_FRACTION,

@@ -22,7 +22,7 @@ const { evaluateDispatchLiveness } = require('./lib/scheduler/watchdogHelpers.cj
 const { computeStallSummary, computeDepHistorySatisfaction, FAILURE_STREAK_ESCALATION_MS } = require('./scheduler/budget.cjs');
 const { classifyQueueStarvation, launchBlockedSlugs, STARVE_ESCALATION_MS } = require('./scheduler/starvation.cjs');
 const { REVERIFY_INTERVAL_MS } = require('./scheduler/reviewLadder.cjs');
-const { pacedThreshold } = require('./scheduler/utilizationHold.cjs');
+const { proRatedThreshold } = require('./scheduler/utilizationHold.cjs');
 const { makeDepResolver } = require('./lib/prd/depSlugResolve.cjs');
 const { findStarvedProjects, findUnresolvableDepRoots, DEFAULT_PROJECT_CWD, DEP_HISTORY_FAIL_OPEN } = require('./lib/scheduler/schedulerBatch.cjs');
 const { auditLogPath, readTail } = require('./lib/telemetry/auditLog.cjs');
@@ -156,7 +156,7 @@ function evaluateTickLiveness(queueState, heartbeat, now, runningCount) {
       };
     }
     // The scheduler's own recorded hold wins: it names the window that is
-    // actually held (e.g. weekly on the paced lane while five_hour binds).
+    // actually held (e.g. weekly while five_hour binds).
     const uh = heartbeat.utilizationHold;
     const uhReset = uh && typeof uh.resetsAt === 'string' ? Date.parse(uh.resetsAt) : NaN;
     if (uh && Number.isFinite(uhReset) && uhReset > now) {
@@ -169,10 +169,10 @@ function evaluateTickLiveness(queueState, heartbeat, now, runningCount) {
         ...(uhReset - now > LONG_HOLD_MS ? { longHold: true } : {}),
       };
     }
-    // Same paced queue-lane 'pause above' the scheduler's own dispatch hold
-    // reads (scheduler/utilizationHold.cjs pacedThreshold) — a flat cap here
+    // Same pro-rated queue-lane 'pause above' the scheduler's own dispatch hold
+    // reads (scheduler/utilizationHold.cjs proRatedThreshold) — a flat cap here
     // would call a dispatching queue held, or a held one stalled.
-    const effectiveThreshold = pacedThreshold({
+    const effectiveThreshold = proRatedThreshold({
       base: config.utilizationThreshold,
       window: heartbeat.utilizationWindow,
       resetsAt: heartbeat.nextReset,

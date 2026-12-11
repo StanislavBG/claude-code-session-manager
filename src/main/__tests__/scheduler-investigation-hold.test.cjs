@@ -64,9 +64,8 @@ function weekly(pct, weeklyResetsAt = iso(WEEK_AHEAD)) {
   };
 }
 
-// Under the paced queue-lane cap even at the start of the weekly pace line
-// (utilizationHold.pacedThreshold, PACE_SLACK 35): a reading the hold clears on.
-const UNDER_PACE = 10;
+// Well under the queue-lane cap (pro-rated 'pause above'): a reading the hold clears on.
+const UNDER_CAP = 10;
 
 // A five_hour (session) reading with `resetIn` left and the weekly window low.
 async function sessionReading(pct, resetIn) {
@@ -78,7 +77,7 @@ async function sessionReading(pct, resetIn) {
         five_hour: { utilization: pct, resets_at: iso(resetIn) },
         limits: [
           { kind: 'session', percent: pct, resets_at: iso(resetIn), scope: null },
-          { kind: 'weekly_all', percent: UNDER_PACE, resets_at: iso(WEEK_AHEAD), scope: null },
+          { kind: 'weekly_all', percent: UNDER_CAP, resets_at: iso(WEEK_AHEAD), scope: null },
         ],
       },
     },
@@ -208,7 +207,7 @@ test('the periodic auto-fix pass defers while held, then launches once the hold 
   expect(row.autoFixRetries).toBeUndefined();
   expect(heldEvents(t.slug)).toHaveLength(1);
 
-  await reading(UNDER_PACE);
+  await reading(UNDER_CAP);
   await scheduler.reverifyNeedsReview();
   expect(launched).toEqual([t.slug]);
   row = rowOf(t);
@@ -228,7 +227,7 @@ test('one investigation_held line per row per hold; a cleared then new hold audi
   expect(heldEvents(t.slug)).toHaveLength(1);
 
   // Hold clears: the pass launches the row (clearing its key).
-  await reading(UNDER_PACE);
+  await reading(UNDER_CAP);
   await scheduler.reverifyNeedsReview();
   expect(launched).toEqual([t.slug]);
   expect(heldEvents(t.slug)).toHaveLength(1);

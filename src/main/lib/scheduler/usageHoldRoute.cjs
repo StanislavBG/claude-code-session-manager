@@ -9,7 +9,7 @@
 // presses; queueHold = the paced 'queue' lane hold automatic PRD dispatch obeys)
 // where hold is null when nothing is held, else
 //   { reason, window, percent, threshold, resetsAt, detail } (+ baseThreshold
-// when set) — publicHold below, the same shape every 429 usage_held answers,
+// when set, + resumesAt when the hold lifts before the reset) — publicHold below, the same shape every 429 usage_held answers,
 // and threshold is the saved 'pause above' percent. A failed read answers
 //   503 { ok: false, error: 'usage_hold_error', details }.
 // Read by scripts that start claude -p directly (e.g. Self's Kiln daily job
@@ -28,6 +28,7 @@ const { sendJson } = require('../feedback-remote/localAdminHttp.cjs');
  *   resetsAt: string | null,
  *   detail: string | null,
  *   baseThreshold?: number,
+ *   resumesAt?: string,
  * }} PublicHold
  */
 
@@ -51,6 +52,7 @@ function toPublicHold(hold) {
   if (typeof hold.baseThreshold === 'number' && Number.isFinite(hold.baseThreshold)) {
     out.baseThreshold = hold.baseThreshold;
   }
+  if (typeof hold.resumesAt === 'string') out.resumesAt = hold.resumesAt;
   return out;
 }
 

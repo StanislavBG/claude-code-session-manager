@@ -5,7 +5,10 @@ const hold = { reason: 'utilization-held', window: 'weekly_all', percent: 95, th
 
 describe('usageHoldRowReason', () => {
   it('formats window, percent, 1-dp threshold and reset', () => {
-    expect(usageHoldRowReason(hold)).toBe('held: usage — weekly_all at 95% ≥ 94.2%, resets 2026-12-01T00:00:00Z');
+    expect(usageHoldRowReason(hold)).toBe('held: usage — weekly_all at 95% ≥ 94.2%, window resets 2026-12-01T00:00:00Z');
+  });
+  it('names when dispatch resumes at current use before the reset', () => {
+    expect(usageHoldRowReason({ ...hold, resumesAt: '2026-11-30T03:00:00.000Z' })).toBe('held: usage — weekly_all at 95% ≥ 94.2%, resumes 2026-11-30T03:00:00.000Z at current use, window resets 2026-12-01T00:00:00Z');
   });
 });
 

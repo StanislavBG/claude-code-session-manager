@@ -86,11 +86,11 @@ test('a utilizationHold whose reset already passed is ignored; the binding windo
   assert.strictEqual(evaluateTickLiveness(queue(), hb, NOW).stalled, true);
 });
 
-test('no utilizationHold: weekly 55% with 4 days left is held on the paced cap (51), not the pro-rated one', () => {
-  const hb = heartbeat(55, 4);
+test('no utilizationHold: weekly 65% with 4 days left is held on the paced cap (62.4), not the pro-rated one', () => {
+  const hb = heartbeat(65, 4);
   const paced = pacedThreshold({ base: 90, window: hb.utilizationWindow, resetsAt: hb.nextReset, now: NOW });
-  assert.ok(Math.abs(paced - 51) < 0.01, `paced ${paced}`);
-  assert.ok(proRatedThreshold({ base: 90, window: hb.utilizationWindow, resetsAt: hb.nextReset, now: NOW }) > 55);
+  assert.ok(Math.abs(paced - (35 + 64 * 3 / 7)) < 0.01, `paced ${paced}`);
+  assert.ok(proRatedThreshold({ base: 90, window: hb.utilizationWindow, resetsAt: hb.nextReset, now: NOW }) > 65);
   const r = evaluateTickLiveness(queue(), hb, NOW);
   assert.strictEqual(r.stalled, false);
   assert.strictEqual(r.reason, 'utilization-at-threshold');

@@ -65,7 +65,7 @@ function weekly(pct, weeklyResetsAt = iso(WEEK_AHEAD)) {
 }
 
 // Under the paced queue-lane cap even at the start of the weekly pace line
-// (utilizationHold.pacedThreshold, PACE_SLACK 15): a reading the hold clears on.
+// (utilizationHold.pacedThreshold, PACE_SLACK 35): a reading the hold clears on.
 const UNDER_PACE = 10;
 
 // A five_hour (session) reading with `resetIn` left and the weekly window low.

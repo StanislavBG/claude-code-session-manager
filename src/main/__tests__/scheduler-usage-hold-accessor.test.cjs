@@ -182,10 +182,10 @@ test('currentScriptJobHold: script lane, never manual-fire-policy; currentUsageH
 
 test('currentQueueHold: paced queue lane over the saved machine config', async () => {
   await setConfig('when-available', 90);
-  // Weekly 60% three days in: paced cap (~51) is below the pro-rated 90+.
-  await goodReading(weekly(60, 4 * DAY));
+  // Weekly 70% three days in: paced cap (~62.4) is below the pro-rated 90+.
+  await goodReading(weekly(70, 4 * DAY));
   const q = scheduler.currentQueueHold();
-  expect(q).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 60, lane: "queue" });
+  expect(q).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 70, lane: "queue" });
   expect(scheduler.currentUsageHold()).toBeNull();
   await setConfig('when-available', 99);
   expect(scheduler.currentQueueHold()).toBeNull();

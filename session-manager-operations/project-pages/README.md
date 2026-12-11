@@ -307,6 +307,7 @@ records live in the entry's `review/` folder, written as writer `project-home` t
 | `dispatch.json` | the app (`macroJobIpc.cjs` → `recordDispatch`) | each time the tool's job is queued: `{entryId, macroId, epicId, slug, stage, inputValues, extraInstructions, dispatchedAt}` |
 | `material.json` + `image-1.<ext>` .. `image-N.<ext>` | `project_video_review_write` → `POST /admin/project-home/videos/review/write` → `writeMaterial` | the review-stage run: text (<=32000 chars) + 1-6 PNG/JPEG/WebP images (<=2 MiB each, checked by magic bytes); refused without a `dispatch.json`; replaces the earlier material and images |
 | `decision.json` | **only** the human decision (`project-videos:review-decide` → `writeDecision`) | `approve` (with `at`) or `changes` (with `note`); refused without material or when already decided |
+| `approval.json` | **only** a two-pass scripted press (`autoApproveScripted` → `writeScriptApproval`), never a human or agent | `{by:'script', at:'<time> via script', approvedAt}` once that press's material lands; counts as `approved`; refused without material or once decided |
 
 Material limits (`writeMaterial`): `text` is 1-32000 characters (`REVIEW_TEXT_MAX`) and `images`
 is 1-6 items (`REVIEW_IMAGES_MAX`); anything else is refused. An approval's `decision.json` keeps
@@ -359,7 +360,7 @@ and port from `~/.claude/session-manager/admin-api.json`, body ≤ 64 KiB):
 | `target` | post path/URL, feature name, brief path or landing URL; required for Blog post and Feature |
 | `length`, `style`, `character`, `focus` | the composer's choices (defaults 30, Auto, on, none) |
 | `voiceId` | a voice in the project's voice library |
-| `reviewFirst` | `true` runs the review stage first (default `false`) |
+| `reviewFirst` | `true` waits for the owner's approval of the drafted script (default `false`: the script approves its own draft) |
 | `externalRef` | the caller's own id for this press (letters, digits, `. _ : / @ -`, ≤ 200) |
 
 Answers, checked in this order (a refusal launches nothing):
@@ -396,10 +397,15 @@ press's persona, checks and review stage. Each run is recorded in the machine-le
 
 An id with neither a ledger run nor an entry folder is 404.
 
-**Review first stops at the human.** With `reviewFirst: true` the run ends at `awaiting_review`;
-only a human click in Project Home ▸ Video approves it or asks for changes
-([Review step](#review-step-videosidreview)) — no route, script or agent approves, so a scripted
-press never reaches `saved` without the human when Review first is on.
+**Two passes, always.** Every scripted press runs the script pass first (`reviewStage`,
+`Script format: video-script/v1`). With `reviewFirst: true` it ends at `awaiting_review`, and only
+a human click in the Video Studio approves it or asks for changes
+([Review step](#review-step-videosidreview)). Without it the run is recorded `autoApprove`; when
+its material lands, the review-write route calls `autoApproveScripted`, which queues the build pass
+with `Review: approved by the owner at <time> via script` and writes `approval.json` — only while the
+human-ticked switch is still on, for that press's own Demo Video entry. The owner decided this
+(PR 73 review) so a pipeline gets the same typed script as a human press. Status then follows
+the build pass's job.
 
 ### Write tools and routes
 

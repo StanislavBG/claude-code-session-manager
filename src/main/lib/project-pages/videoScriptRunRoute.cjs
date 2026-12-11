@@ -24,6 +24,10 @@
  *      share one launch under withExternalRefLock);
  *   5. 409 already_building — a pending/held/running builtin-demo-video job
  *      row for the cwd (deps.listJobRows), or a launch in flight here.
+ * Two passes, always: the press runs the review stage ('Script format: video-script/v1').
+ * With reviewFirst the drafted script waits for the owner in the Video Studio; without it
+ * the run is recorded autoApprove and its script is approved by the script when the
+ * review material lands (videoReviewIpc.autoApproveScripted -> review/approval.json).
  * Success: 200 { ok, entryId, epicId, slug, stage }, the run recorded with
  * videoScriptPress.recordScriptRun and one 'admin_video_script_run' audit
  * event. A launch failure, or a result without entryId, is 503.
@@ -35,7 +39,8 @@
  * project's session-manager-operations/project-pages/videos/<id>/. State, in
  * order: outcome.json -> 'season-complete' (reason = its text); index.html +
  * meta.json -> 'saved' (files {index, meta, mp4?, poster?}, absolute, only
- * those that exist); review/material.json -> 'awaiting_review'; else the job
+ * those that exist); review/material.json -> 'awaiting_review' unless the review is
+ * approved with a final-stage dispatch (then that final job's row); else the job
  * row (macroJobStatus.jobStatusesBySlug, slug from the videoScriptPress
  * ledger) -> 'queued' | 'running' | 'failed' (reason = its one-line reason;
  * a completed row with nothing saved is 'failed'). An id with neither a
@@ -60,6 +65,14 @@ const ACTIVE = new Set(['pending', 'held', 'running']);
 const PRESS_KEYS = ['kind', 'target', 'length', 'style', 'character', 'voiceId', 'focus', 'reviewFirst'];
 const ALLOWED_KEYS = new Set(['cwd', 'externalRef', 'caller', ...PRESS_KEYS]);
 const SWITCH_REASON = "the 'Scripts may run Demo Video' switch is off for this project; a human turns it on in Project Home > Video";
+
+/** The press lines plus the script-contract line, before `Character:` (as the Video Studio sends). */
+function scriptPassLines(cfg) {
+  const lines = pressLines(cfg);
+  const at = lines.findIndex((l) => l.startsWith('Character: '));
+  lines.splice(at < 0 ? lines.length : at, 0, 'Script format: video-script/v1');
+  return lines;
+}
 
 /** cwd -> launch promise; one scripted launch per project at a time. */
 const inFlight = new Map();
@@ -200,11 +213,13 @@ function registerAdminRoute(adminHttp, deps = {}) {
         agentName: macro.agentName,
         tag: macro.tag,
         title: macro.label,
-        prompt: `${macro.prompt}\n\nAdditional instructions: ${pressLines(cfg).join('\n')}`,
+        prompt: `${macro.prompt}\n\nAdditional instructions: ${scriptPassLines(cfg).join('\n')}`,
         macroId: MACRO_ID,
         via: 'script',
         startedBy,
-        ...(cfg.review ? { reviewStage: true } : {}),
+        // Every scripted press is two passes: the script pass first. Without reviewFirst the
+        // drafted script is approved on the script's behalf when it lands (autoApproveScripted).
+        reviewStage: true,
         ...(externalRef !== undefined ? { externalRef } : {}),
       };
       const launch = (async () => {
@@ -235,6 +250,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
           slug: slug || result.entryId,
           kind: cfg.kind,
           at: new Date(now()).toISOString(),
+          ...(cfg.review ? {} : { autoApprove: true }),
           ...(externalRef !== undefined ? { externalRef } : {}),
           ...(caller ? { caller } : {}),
           ...(startedBy.fromEpicId ? { fromEpicId: startedBy.fromEpicId } : {}),
@@ -350,17 +366,26 @@ async function readRunStatus(cwd, id, io) {
     return { ...base, state: 'saved', reason: null, files };
   }
 
+  // An approved review (the owner's decision or a scripted press's own approval) is building its
+  // final pass: report that job, not the review material it was approved from.
+  let jobSlug = slug;
   if (isFile(path.join(dir, 'review', 'material.json'))) {
-    return { ...base, state: 'awaiting_review', reason: null, files: null };
+    const review = await require('./videoReview.cjs').readReview(cwd, id);
+    const d = review && review.dispatch;
+    if (review && review.status === 'approved' && d && d.stage === 'final' && typeof d.slug === 'string' && d.slug) {
+      jobSlug = d.slug;
+    } else {
+      return { ...base, state: 'awaiting_review', reason: null, files: null };
+    }
   }
 
-  if (!slug) return { ...base, state: 'queued', reason: 'no job row for this entry (not a scripted run)', files: null };
+  if (!jobSlug) return { ...base, state: 'queued', reason: 'no job row for this entry (not a scripted run)', files: null };
   const { jobStatusesBySlug } = require('../persona-macro/macroJobStatus.cjs');
-  const byslug = await jobStatusesBySlug({ cwd, slugs: [slug] }, {
+  const byslug = await jobStatusesBySlug({ cwd, slugs: [jobSlug] }, {
     loadJobs: io.listJobRows,
     ...(io.readHistoryTail ? { readHistoryTail: io.readHistoryTail } : {}),
   });
-  const row = byslug[slug];
+  const row = byslug[jobSlug];
   if (!row) return { ...base, state: 'queued', reason: null, files: null };
   if (row.state === 'running') return { ...base, state: 'running', reason: null, files: null };
   if (row.state === 'failed') return { ...base, state: 'failed', reason: row.reason || `Ended as ${row.status}`, files: null };
@@ -368,4 +393,4 @@ async function readRunStatus(cwd, id, io) {
   return { ...base, state: 'queued', reason: null, files: null };
 }
 
-module.exports = { registerAdminRoute, readRunStatus, ROUTE_PATH, STATUS_ROUTE_PATH, STATUS_ID_RE, MAX_RUN_BODY_BYTES };
+module.exports = { registerAdminRoute, readRunStatus, scriptPassLines, ROUTE_PATH, STATUS_ROUTE_PATH, STATUS_ID_RE, MAX_RUN_BODY_BYTES };

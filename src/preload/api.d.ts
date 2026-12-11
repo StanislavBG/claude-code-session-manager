@@ -2263,6 +2263,14 @@ export interface VideoReviewDecision {
 }
 
 /** One entry with a review folder, as returned by `projectPages.reviewList`. */
+export interface VideoReviewApproval {
+  entryId: string;
+  by: 'script';
+  /** Display stamp handed to the build pass, e.g. '2026-12-11 17:40 PST via script'. */
+  at: string;
+  approvedAt: string;
+}
+
 export interface VideoReview {
   entryId: string;
   dispatch: VideoReviewDispatch | null;
@@ -2270,6 +2278,8 @@ export interface VideoReview {
   status: VideoReviewStatus | null;
   material: VideoReviewMaterial | null;
   decision: VideoReviewDecision | null;
+  /** approval.json — a two-pass scripted press approving its own drafted script; never the owner's decision. */
+  approval?: VideoReviewApproval | null;
   /** The queue job of dispatch.slug (jobStatusesBySlug), or null when there is no dispatch or no job row. */
   job: VideoReviewJob | null;
   /** True only for an approved entry whose recorded final-stage run ended failed (retryable()). */

@@ -2296,6 +2296,12 @@ export interface VideoReviewDecidePayload {
   decision: 'approve' | 'changes';
   /** Required (non-blank, at most 2000 chars) when decision === 'changes'. */
   note?: string;
+  /** Approve only (Video Studio): the owner's edited `video-script/v1` JSON, saved as review/script.json and built verbatim. */
+  script?: string;
+  /** Approve only: the build-pass style pick, replacing the press's `Video style:` line. */
+  style?: string;
+  /** Approve only: the build-pass voice pick (`''` = Default), replacing the press's `Voice:` line. */
+  voice?: string;
 }
 
 export type VideoReviewDecideResult =

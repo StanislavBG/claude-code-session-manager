@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, retryable, INACTIVE_ERROR, NOT_RETRYABLE_ERROR } = require('../videoReviewIpc.cjs');
+const { registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable, INACTIVE_ERROR, NOT_RETRYABLE_ERROR } = require('../videoReviewIpc.cjs');
 const videoReview = require('../videoReview.cjs');
 const { schemas } = require('../../../ipcSchemas.cjs');
 
@@ -363,4 +363,52 @@ test('builtin-demo-video entry: inactive-Epic and in-flight refusals are unchang
   release();
   expect((await first).ok).toBe(true);
   expect(createPrd).toHaveBeenCalledTimes(1);
+});
+
+// ── Video Studio approve: the owner's edited script and the build-pass Look / Voice picks
+
+const STUDIO_SCRIPT = JSON.stringify({
+  contract: 'video-script/v1',
+  claims: [{ id: 'c1', text: 'It runs sessions', source: 'README.md', ref: '' }],
+  lines: [
+    { id: 'l1', text: 'One window.', claimId: 'c1', keystone: 'Hook', seconds: 1 },
+    { id: 'h1', text: 'My own line.', claimId: null, keystone: 'Hook', seconds: 2 },
+    { id: 'h2', text: '   ', claimId: null, keystone: 'Hook', seconds: 1 },
+  ],
+});
+
+test('studio approve with an edited script saves review/script.json and names it to the final run', async () => {
+  const { cwd, deps, decide } = await setup({ macroId: 'builtin-demo-video' });
+  const r = await decide({ decision: 'approve', script: STUDIO_SCRIPT, style: 'Fun', voice: 'af_heart' });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  const saved = JSON.parse(fs.readFileSync(path.join(path.dirname(decisionPath(cwd)), 'script.json'), 'utf8'));
+  expect(saved).toMatchObject({ contract: 'video-script/v1', entryId: ENTRY, by: 'human' });
+  expect(saved.lines.map((l) => l.text)).toEqual(['One window.', 'My own line.']);
+  const goal = deps.createPrd.mock.calls[0][0].goal;
+  expect(goal).toContain(`Approved script: session-manager-operations/project-pages/videos/${ENTRY}/review/script.json`);
+  expect(goal).toContain('Video style: Fun');
+  expect(goal).toContain('Voice: af_heart');
+  expect(goal).toContain('keep it short');
+});
+
+test('studio approve refuses a script that is not video-script/v1 and dispatches nothing', async () => {
+  const { deps, decide } = await setup({ macroId: 'builtin-demo-video' });
+  const r = await decide({ decision: 'approve', script: '{"lines":[]}' });
+  expect(r.ok).toBe(false);
+  expect(deps.createPrd).not.toHaveBeenCalled();
+});
+
+test('decide schema accepts script / style / voice and keeps them bounded', () => {
+  const ok = schemas.projectVideosReviewDecide.safeParse({ cwd: '/x', entryId: ENTRY, decision: 'approve', script: STUDIO_SCRIPT, style: 'Fun', voice: '' });
+  expect(ok.success).toBe(true);
+  const big = schemas.projectVideosReviewDecide.safeParse({ cwd: '/x', entryId: ENTRY, decision: 'approve', script: 'x'.repeat(32001) });
+  expect(big.success).toBe(false);
+});
+
+test('buildPassInstructions replaces style and voice lines, Default drops Voice, and names the script once', () => {
+  const extra = 'Video kind: TikTok\nVideo style: Auto\nVoice: old\nVideo length: 30\nApproved script: stale';
+  expect(buildPassInstructions(extra, { style: 'Fun', voice: '', scriptRel: 'a/script.json' })).toBe(
+    'Video kind: TikTok\nVideo style: Fun\nVideo length: 30\nApproved script: a/script.json',
+  );
+  expect(buildPassInstructions('Video kind: Feature\nVideo style: Auto', { voice: 'v1' })).toBe('Video kind: Feature\nVideo style: Auto\nVoice: v1');
 });

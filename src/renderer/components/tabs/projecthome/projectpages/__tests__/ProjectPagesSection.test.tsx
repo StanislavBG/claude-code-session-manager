@@ -108,6 +108,8 @@ const typeInto = (el: HTMLElement | null, v: string) => {
 const OVERVIEW_LINES = 'Page: Overview\nAudience: Newcomers\nLength: Standard\nRead from: README & docs, Source tree, Git log'
 /** The Project demo video template's default composer lines, joined. */
 const DEMO_LINES = 'Video kind: Project demo\nVideo style: Auto\nVideo length: 30\nCharacter: on'
+/** The studio's Draft script lines for the same defaults: the script-contract line sits before Character. */
+const DRAFT_LINES = 'Video kind: Project demo\nVideo style: Auto\nVideo length: 30\nScript format: video-script/v1\nCharacter: on'
 /** Every control the old video / page toolbar MacroButton rendered. */
 const OLD_TOOLBAR = [
   'project-home-macro',
@@ -335,9 +337,9 @@ describe('ProjectPagesSection', () => {
     expect(byTestId('library-empty-eyebrow', empty)?.textContent).toBe('NO VIDEOS YET')
     expect(oldToolbar(el)).toEqual([])
     act(() => byTestId('template-card-customize', empty.querySelector('[data-tpl="demo"]')!)!.click())
-    expect(byTestId('composer-title')?.textContent).toBe('Generate video')
-    act(() => byTestId('composer-generate')!.click())
-    expect(onLaunch.mock.calls).toEqual([[HOME_MACRO, OVERVIEW_LINES], [DEMO_MACRO, DEMO_LINES]])
+    expect(byTestId('studio-title')?.textContent).toBe('New project demo video')
+    act(() => byTestId('studio-draft')!.click())
+    expect(onLaunch.mock.calls).toEqual([[HOME_MACRO, OVERVIEW_LINES], [DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true }]])
   })
 
   it('neither pages nor videos render the old toolbar MacroButton, its selects or its extra input', async () => {
@@ -352,20 +354,20 @@ describe('ProjectPagesSection', () => {
     expect(oldToolbar(el)).toEqual([])
   })
 
-  describe('videos launch through the Generate composer', () => {
+  describe('videos launch through the Video Studio', () => {
     it('Generate video opens the video composer and launches builtin-demo-video with its lines', async () => {
       const onLaunch = vi.fn()
       const el = mount(<ProjectPagesSection {...props({ videos: [NEW_V, OLD_V], onLaunch, tab: 'videos' })} />)
       await flush()
       act(() => generateBtn()!.click())
-      expect(byTestId('composer-title')?.textContent).toBe('Generate video')
-      act(() => (document.querySelector('[data-testid="composer-template"][data-tpl="blog"]') as HTMLElement).click())
-      typeInto(byTestId('composer-target'), 'blog/launch.md')
-      act(() => byTestId('composer-generate')!.click())
+      expect(byTestId('studio-title')?.textContent).toBe('New project demo video')
+      act(() => (document.querySelector('[data-testid="studio-kind"][data-kind="Blog post"]') as HTMLElement).click())
+      typeInto(byTestId('studio-target'), 'blog/launch.md')
+      act(() => byTestId('studio-draft')!.click())
       expect(onLaunch.mock.calls).toEqual([
-        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: blog/launch.md\nVideo style: Professional\nVideo length: 60\nCharacter: off'],
+        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: blog/launch.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off', undefined, { reviewStage: true }],
       ])
-      expect(byTestId('project-home-composer')).toBeNull()
+      act(() => byTestId('studio-close')!.click())
       expect(el.querySelector('[data-testid="project-home-library"]')).not.toBeNull()
     })
 
@@ -375,16 +377,15 @@ describe('ProjectPagesSection', () => {
       await flush()
       act(() => (el.querySelectorAll('[data-testid="video-item"]')[1] as HTMLElement).click())
       act(() => byTestId('project-home-regenerate', el)!.click())
-      expect(byTestId('composer-title')?.textContent).toBe('Regenerate “Older video”')
-      expect(byTestId('composer-eyebrow')?.textContent).toBe('REBUILDING · v1')
-      act(() => byTestId('composer-generate')!.click())
+      expect(byTestId('studio-title')?.textContent).toBe('Rebuild “Older video”')
+      act(() => byTestId('studio-draft')!.click())
       // OLD_V: blog-post · content/writing/post.md · Fun · 60s · no character
       expect(onLaunch.mock.calls).toEqual([
-        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Fun\nVideo length: 60\nCharacter: off\nReplace entry: v1'],
+        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Fun\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: v1', undefined, { reviewStage: true }],
       ])
     })
 
-    it('Regenerate… of a legacy blog-post video with no meta.target blocks Generate until a target is typed', async () => {
+    it('Regenerate… of a legacy blog-post video with no meta.target blocks Draft script until a target is typed', async () => {
       const LEGACY_V = vEntry('v0', 'Legacy video', 500, { kind: 'blog-post', lengthS: 60 })
       expect(LEGACY_V.meta.target).toBeUndefined()
       const onLaunch = vi.fn()
@@ -392,12 +393,12 @@ describe('ProjectPagesSection', () => {
       await flush()
       act(() => (el.querySelector('[data-testid="video-item"][data-id="v0"]') as HTMLElement).click())
       act(() => byTestId('project-home-regenerate', el)!.click())
-      expect(byTestId('composer-eyebrow')?.textContent).toBe('REBUILDING · v0')
-      const gen = () => byTestId('composer-generate') as HTMLButtonElement
+      expect(byTestId('studio-title')?.textContent).toBe('Rebuild “Legacy video”')
+      const gen = () => byTestId('studio-draft') as HTMLButtonElement
       expect(gen().disabled).toBe(true)
       act(() => gen().click())
       expect(onLaunch).not.toHaveBeenCalled()
-      typeInto(byTestId('composer-target'), 'content/writing/other.md')
+      typeInto(byTestId('studio-target'), 'content/writing/other.md')
       expect(gen().disabled).toBe(false)
       act(() => gen().click())
       expect(onLaunch).toHaveBeenCalledTimes(1)
@@ -423,11 +424,11 @@ describe('ProjectPagesSection', () => {
       expect(byTestId('project-home-open-session', el)).not.toBeNull()
     })
 
-    it("passes the library's persona name to the video composer", async () => {
+    it("passes the library's persona name to the video studio", async () => {
       mount(<ProjectPagesSection {...props({ videos: [NEW_V], tab: 'videos', personaName: 'Pip' })} />)
       await flush()
       act(() => generateBtn()!.click())
-      expect(byTestId('composer-character')?.textContent).toBe('Persona: Pip')
+      expect(byTestId('studio-character')?.textContent).toBe('Hosted by Pip')
     })
 
     it('without the builtin-demo-video macro Generate video stays disabled', async () => {
@@ -834,7 +835,7 @@ describe('ProjectPagesSection project Video tools', () => {
     mount(<ProjectPagesSection {...props({ cwd: '/proj', library: LIBRARY, videos: [NEW_V], tab: 'videos', onLaunch })} />)
     await flush()
     act(() => generateBtn()!.click())
-    act(() => byTestId('composer-generate')!.click())
-    expect(onLaunch).toHaveBeenCalledWith(DEMO_MACRO, DEMO_LINES)
+    act(() => byTestId('studio-draft')!.click())
+    expect(onLaunch).toHaveBeenCalledWith(DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true })
   })
 })

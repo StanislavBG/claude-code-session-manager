@@ -9,6 +9,8 @@
  *   material.json  — + image-1.<ext> .. image-N.<ext>, written by the
  *                    agent-facing review write tool (writeMaterial)
  *   decision.json  — written ONLY by the human decision IPC (writeDecision)
+ *   script.json    — the owner's approved video-script/v1, when the Video Studio approve carries an
+ *                    edited script (writeApprovedScript, same human IPC); the build pass reads it
  *
  * reviewStatus() derives the state from those three records, purely.
  * Plain Node: no Electron import. Paths come from opsPath; every write goes
@@ -201,6 +203,51 @@ async function writeDecision(cwd, entryId, input = {}) {
   return { ok: true, path: abs, decision: record };
 }
 
+const SCRIPT_CONTRACT = 'video-script/v1';
+const SCRIPT_REL = 'session-manager-operations/project-pages/videos/{id}/review/script.json';
+
+/**
+ * parseApprovedScript(json) -> { ok: true, script } | { ok: false, error }. Pure. A video-script/v1
+ * object with 1-200 non-blank lines (each text 1-2000 chars) and at most 200 claims.
+ */
+function parseApprovedScript(json) {
+  let raw;
+  try { raw = JSON.parse(json); } catch { return { ok: false, error: 'script is not JSON' }; }
+  if (!raw || typeof raw !== 'object' || raw.contract !== SCRIPT_CONTRACT) return { ok: false, error: `script must be a ${SCRIPT_CONTRACT} object` };
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const claims = (Array.isArray(raw.claims) ? raw.claims : []).slice(0, 200).filter((c) => c && typeof c === 'object')
+    .map((c) => ({ id: str(c.id, 40), text: str(c.text, 2000), source: str(c.source, 400), ref: str(c.ref, 400) }));
+  const lines = (Array.isArray(raw.lines) ? raw.lines : []).filter((l) => l && typeof l === 'object' && typeof l.text === 'string' && l.text.trim())
+    .map((l) => ({
+      id: str(l.id, 40),
+      text: l.text.trim().slice(0, 2000),
+      claimId: typeof l.claimId === 'string' && l.claimId ? l.claimId.slice(0, 40) : null,
+      keystone: str(l.keystone, 80),
+      seconds: typeof l.seconds === 'number' && Number.isFinite(l.seconds) && l.seconds > 0 ? Math.min(l.seconds, 600) : null,
+    }));
+  if (lines.length < 1 || lines.length > 200) return { ok: false, error: 'script must have 1-200 non-blank lines' };
+  const script = { contract: SCRIPT_CONTRACT, claims, lines };
+  const caption = str(raw.caption, 150).trim();
+  if (caption) script.caption = caption;
+  return { ok: true, script };
+}
+
+/**
+ * writeApprovedScript(cwd, entryId, json) -> { ok: true, path, rel } | { ok: false, error }
+ * The owner's approved script; refused unless the entry has material waiting for a decision.
+ */
+async function writeApprovedScript(cwd, entryId, json) {
+  if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
+  const parsed = parseApprovedScript(json);
+  if (!parsed.ok) return parsed;
+  const dir = reviewDir(cwd, entryId);
+  const { material } = await readRecords(dir);
+  if (!material) return { ok: false, error: 'no material to decide on' };
+  const abs = path.join(dir, 'script.json');
+  await writeJson(abs, { ...parsed.script, entryId, by: 'human', savedAt: nowIso() });
+  return { ok: true, path: abs, rel: SCRIPT_REL.replace('{id}', entryId) };
+}
+
 /** readReview(cwd, entryId) -> { entryId, dispatch, material, decision, status } | null */
 async function readReview(cwd, entryId) {
   if (!validEntryId(entryId)) return null;
@@ -262,6 +309,8 @@ module.exports = {
   recordDispatch,
   writeMaterial,
   writeDecision,
+  writeApprovedScript,
+  parseApprovedScript,
   readReview,
   listReviews,
   reviewStatus,

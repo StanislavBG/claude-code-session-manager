@@ -107,10 +107,12 @@ const BROKEN: ProjectVideoEntry = {
 }
 const ENTRIES = [TOUR, NOTES, BROKEN]
 
-/** The Project demo template's default prompt lines (it uses the mascot, so Character is on), joined. */
-const DEMO_LINES = 'Video kind: Project demo\nVideo style: Auto\nVideo length: 30\nCharacter: on'
-/** Product tour's Regenerate pre-fill (`videoCfgFromEntry`), joined. */
-const TOUR_LINES = 'Video kind: Project demo\nVideo style: Kinetic typography\nVideo length: 30\nCharacter: on'
+/** The studio's Draft script lines for the Project demo defaults (Character on), joined. */
+const DEMO_LINES = 'Video kind: Project demo\nVideo style: Auto\nVideo length: 30\nScript format: video-script/v1\nCharacter: on'
+/** Product tour's Regenerate pre-fill (`videoCfgFromEntry`) as Draft script lines, joined. */
+const TOUR_LINES = 'Video kind: Project demo\nVideo style: Kinetic typography\nVideo length: 30\nScript format: video-script/v1\nCharacter: on'
+/** Every Demo Video press is the script pass (review stage). */
+const REVIEW = { reviewStage: true }
 
 function props(over: Partial<VideosPaneProps> = {}): VideosPaneProps {
   return { cwd: '/proj', entries: ENTRIES, macro: DEMO, launching: null, onLaunch: vi.fn(), ...over }
@@ -251,7 +253,7 @@ describe('VideosPane list column', () => {
     expect(tid('video-report')).toBeNull()
   })
 
-  it('with no entries keeps the video-page-empty element: the starter gallery, whose Project demo Generate launches', () => {
+  it('with no entries keeps the video-page-empty element: a starter card opens the studio at Brief, pre-filled', () => {
     const onLaunch = vi.fn()
     const el = mount({ entries: [], onLaunch })
     const empty = tid('video-page-empty', el)!
@@ -260,18 +262,22 @@ describe('VideosPane list column', () => {
     expect(tid('project-home-regenerate')).toBeNull()
     expect(tid('project-home-generate')).toBeNull()
     click(tid('template-card-quick', empty.querySelector('[data-tpl="demo"]')!))
-    expect(tid('project-home-composer')).toBeNull()
-    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES]])
+    expect(tid('video-studio')).not.toBeNull()
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('brief')
+    expect(onLaunch).not.toHaveBeenCalled()
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, REVIEW]])
   })
 
-  it('in the empty state, the Blog post and Feature cards open the composer instead of launching', () => {
-    for (const tpl of ['blog', 'feature']) {
+  it('in the empty state, the Blog post and Feature cards open the studio on their kind', () => {
+    for (const [tpl, kind] of [['blog', 'Blog post'], ['feature', 'Feature']]) {
       const onLaunch = vi.fn()
       const el = mount({ entries: [], onLaunch })
       const empty = tid('video-page-empty', el)!
       click(tid('template-card-quick', empty.querySelector(`[data-tpl="${tpl}"]`)!))
-      expect(tid('project-home-composer')).not.toBeNull()
-      expect(document.querySelector(`[data-testid="composer-template"][aria-pressed="true"]`)?.getAttribute('data-tpl')).toBe(tpl)
+      expect(document.querySelector('[data-testid="studio-kind"][aria-checked="true"]')?.getAttribute('data-kind')).toBe(kind)
+      // A required target blocks Draft script until it is named.
+      expect((tid('studio-draft') as HTMLButtonElement).disabled).toBe(true)
       expect(onLaunch).not.toHaveBeenCalled()
       act(() => root?.unmount())
       root = null
@@ -426,55 +432,55 @@ describe('VideosPane recorded target', () => {
     expect(tid('project-home-video-sub')?.textContent).toBe('feature · 30s · auto · 4h ago')
   })
 
-  it('Regenerate… pre-fills the recorded target and enables Generate', () => {
+  it('Regenerate… pre-fills the recorded target and enables Draft script', () => {
     const onLaunch = vi.fn()
     mount({ entries: [POST], onLaunch })
     click(tid('project-home-regenerate'))
-    expect((tid('composer-target') as HTMLInputElement).value).toBe('content/writing/post.md')
-    expect((tid('composer-generate') as HTMLButtonElement).disabled).toBe(false)
-    click(tid('composer-generate'))
+    expect((tid('studio-target') as HTMLInputElement).value).toBe('content/writing/post.md')
+    expect((tid('studio-draft') as HTMLButtonElement).disabled).toBe(false)
+    click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Professional\nVideo length: 60\nCharacter: off\nReplace entry: post-video'],
+      [DEMO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: post-video', undefined, REVIEW],
     ])
   })
 })
 
 describe('VideosPane Generate and Regenerate', () => {
-  it('Generate video opens the video composer and launches builtin-demo-video with its lines joined', () => {
+  it('Generate video opens the studio at Brief; Draft script launches builtin-demo-video as the script pass', () => {
     const onLaunch = vi.fn()
     mount({ onLaunch })
-    expect(tid('project-home-composer')).toBeNull()
+    expect(tid('video-studio')).toBeNull()
     click(tid('project-home-generate'))
-    expect(tid('composer-title')?.textContent).toBe('Generate video')
-    expect(tids('composer-template').map((t) => t.getAttribute('data-tpl'))).toEqual(['demo', 'real-content', 'feature', 'blog', 'whiteboard', 'custom', 'tiktok', 'marketing'])
-    click(tid('composer-generate'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES]])
-    expect(tid('project-home-composer')).toBeNull()
+    expect(tid('studio-title')?.textContent).toBe('New project demo video')
+    expect(tids('studio-kind').map((t) => t.getAttribute('data-kind'))).toEqual(['Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing'])
+    expect(tid('project-home-library')).toBeNull()
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, REVIEW]])
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('script')
   })
 
-  it('sends the picked template and the Focus text as lines joined with a newline', () => {
+  it('sends the picked kind, its defaults and the Focus text as lines joined with a newline', () => {
     const onLaunch = vi.fn()
     mount({ onLaunch })
     click(tid('project-home-generate'))
-    click(document.querySelector<HTMLElement>('[data-testid="composer-template"][data-tpl="feature"]'))
-    type(tid('composer-target'), 'Scheduler / PRD queue')
-    type(tid('composer-focus'), 'No jargon')
-    click(tid('composer-generate'))
+    click(document.querySelector<HTMLElement>('[data-testid="studio-kind"][data-kind="Feature"]'))
+    type(tid('studio-target'), 'Scheduler / PRD queue')
+    type(tid('studio-focus'), 'No jargon')
+    click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Feature\nVideo target: Scheduler / PRD queue\nVideo style: Kinetic typography\nVideo length: 30\nCharacter: off\nNo jargon'],
+      [DEMO, 'Video kind: Feature\nVideo target: Scheduler / PRD queue\nVideo style: Kinetic typography\nVideo length: 30\nScript format: video-script/v1\nCharacter: off\nNo jargon', undefined, REVIEW],
     ])
   })
 
-  it('Regenerate… opens regen mode pre-filled from the video meta and appends Replace entry as the last line', () => {
+  it('Regenerate… opens the studio pre-filled from the video meta and appends Replace entry as the last line', () => {
     const onLaunch = vi.fn()
     mount({ onLaunch })
     click(tid('project-home-regenerate'))
-    expect(tid('composer-title')?.textContent).toBe('Regenerate “Product tour”')
-    expect(tid('composer-eyebrow')?.textContent).toBe('REBUILDING · product-tour')
-    expect(tid('composer-template')).toBeNull()
-    click(tid('composer-generate'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\nReplace entry: product-tour`]])
-    expect(tid('project-home-composer')).toBeNull()
+    expect(tid('studio-title')?.textContent).toBe('Rebuild “Product tour”')
+    // The rebuilt entry keeps its kind.
+    expect((document.querySelector('[data-testid="studio-kind"][data-kind="Feature"]') as HTMLButtonElement).disabled).toBe(true)
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, REVIEW]])
   })
 
   it('Regenerate… of a blog post keeps its kind, style and 60s length, Character off without a mascot', () => {
@@ -482,13 +488,12 @@ describe('VideosPane Generate and Regenerate', () => {
     mount({ onLaunch })
     click(rows()[1])
     click(tid('project-home-regenerate'))
-    expect(tid('composer-title')?.textContent).toBe('Regenerate “Release notes”')
-    // Regenerate opens with a blank target; a Blog post needs it named before Generate enables.
-    expect((tid('composer-generate') as HTMLButtonElement).disabled).toBe(true)
-    type(tid('composer-target'), 'docs/release-notes.md')
-    click(tid('composer-generate'))
+    expect(tid('studio-title')?.textContent).toBe('Rebuild “Release notes”')
+    expect((tid('studio-draft') as HTMLButtonElement).disabled).toBe(true)
+    type(tid('studio-target'), 'docs/release-notes.md')
+    click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Blog post\nVideo target: docs/release-notes.md\nVideo style: Professional\nVideo length: 60\nCharacter: off\nReplace entry: release-notes'],
+      [DEMO, 'Video kind: Blog post\nVideo target: docs/release-notes.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: release-notes', undefined, REVIEW],
     ])
   })
 
@@ -496,17 +501,18 @@ describe('VideosPane Generate and Regenerate', () => {
     const onLaunch = vi.fn()
     mount({ entries: [BROKEN], onLaunch })
     click(tid('project-home-regenerate'))
-    expect(tid('composer-title')?.textContent).toBe('Regenerate “broken”')
-    click(tid('composer-generate'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${DEMO_LINES}\nReplace entry: broken`]])
+    expect(tid('studio-title')?.textContent).toBe('Rebuild “broken”')
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${DEMO_LINES}\nReplace entry: broken`, undefined, REVIEW]])
   })
 
-  it('Cancel closes the composer without launching', () => {
+  it('the Library button closes the studio without launching', () => {
     const onLaunch = vi.fn()
     mount({ onLaunch })
     click(tid('project-home-regenerate'))
-    click(tid('composer-cancel'))
-    expect(tid('project-home-composer')).toBeNull()
+    click(tid('studio-close'))
+    expect(tid('video-studio')).toBeNull()
+    expect(tid('project-home-library')).not.toBeNull()
     expect(onLaunch).not.toHaveBeenCalled()
   })
 
@@ -514,44 +520,34 @@ describe('VideosPane Generate and Regenerate', () => {
     const onLaunch = vi.fn()
     mount({ onLaunch })
     click(tid('project-home-regenerate'))
-    type(tid('composer-focus'), 'x'.repeat(5000))
-    click(tid('composer-generate'))
+    type(tid('studio-focus'), 'x'.repeat(5000))
+    click(tid('studio-draft'))
     const tail = '\nReplace entry: product-tour'
     const room = EXTRA_INSTRUCTIONS_CAP - TOUR_LINES.length - tail.length - 1
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\n${'x'.repeat(room)}${tail}`]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\n${'x'.repeat(room)}${tail}`, undefined, REVIEW]])
     expect((onLaunch.mock.calls[0][1] as string).length).toBe(EXTRA_INSTRUCTIONS_CAP)
   })
 
-  it('records each launch through onLaunched: the template name or video target as title, the sent lines, the entry it replaces', () => {
+  it('records each launch through onLaunched: the kind name or video target as title, the sent lines, the entry it replaces', () => {
     const onLaunched = vi.fn()
     mount({ onLaunched })
     click(tid('project-home-generate'))
-    click(tid('composer-generate'))
+    click(tid('studio-draft'))
+    click(tid('studio-close'))
     click(tid('project-home-generate'))
-    click(document.querySelector<HTMLElement>('[data-testid="composer-template"][data-tpl="feature"]'))
-    type(tid('composer-target'), 'Scheduler / PRD queue')
-    click(tid('composer-generate'))
-    click(tid('project-home-generate'))
-    click(document.querySelector<HTMLElement>('[data-testid="composer-template"][data-tpl="blog"]'))
-    type(tid('composer-target'), 'docs/blog/the-big-launch.md')
-    click(tid('composer-generate'))
+    click(document.querySelector<HTMLElement>('[data-testid="studio-kind"][data-kind="Feature"]'))
+    type(tid('studio-target'), 'Scheduler / PRD queue')
+    click(tid('studio-draft'))
+    click(tid('studio-close'))
     click(tid('project-home-regenerate'))
-    click(tid('composer-generate'))
+    click(tid('studio-draft'))
     expect(onLaunched.mock.calls).toEqual([
       ['builtin-demo-video', { title: 'Project demo', lines: DEMO_LINES.split('\n'), at: expect.any(Number) }],
       [
         'builtin-demo-video',
         {
           title: 'Scheduler / PRD queue spotlight',
-          lines: ['Video kind: Feature', 'Video target: Scheduler / PRD queue', 'Video style: Kinetic typography', 'Video length: 30', 'Character: off'],
-          at: expect.any(Number),
-        },
-      ],
-      [
-        'builtin-demo-video',
-        {
-          title: 'the big launch',
-          lines: ['Video kind: Blog post', 'Video target: docs/blog/the-big-launch.md', 'Video style: Professional', 'Video length: 60', 'Character: off'],
+          lines: ['Video kind: Feature', 'Video target: Scheduler / PRD queue', 'Video style: Kinetic typography', 'Video length: 30', 'Script format: video-script/v1', 'Character: off'],
           at: expect.any(Number),
         },
       ],
@@ -689,7 +685,8 @@ describe('VideosPane build state', () => {
     mount()
     click(rows()[1])
     click(tid('project-home-generate'))
-    click(tid('composer-generate'))
+    click(tid('studio-draft'))
+    click(tid('studio-close'))
     rerender({ jobStatus: status({ state: 'queued' }), lastLaunch: WHITEBOARD_LAUNCH })
     expect(current()).toEqual(['true', null, null, null])
     expect(tid('project-home-building')).not.toBeNull()
@@ -794,19 +791,19 @@ describe('VideosPane episodes and 9:16', () => {
 })
 
 describe('VideosPane persona', () => {
-  it("passes personaName to the composer's Character toggle on Generate and Regenerate", () => {
+  it("passes personaName to the studio's Character toggle on Generate and Regenerate", () => {
     mount({ personaName: 'Pip' })
     click(tid('project-home-generate'))
-    expect(tid('composer-character')?.textContent).toBe('Persona: Pip')
-    click(tid('composer-cancel'))
+    expect(tid('studio-character')?.textContent).toBe('Hosted by Pip')
+    click(tid('studio-close'))
     click(tid('project-home-regenerate'))
-    expect(tid('composer-character')?.textContent).toBe('Persona: Pip')
+    expect(tid('studio-character')?.textContent).toBe('Hosted by Pip')
   })
 
   it('keeps the mascot label without a persona', () => {
     mount()
     click(tid('project-home-generate'))
-    expect(tid('composer-character')?.textContent).toBe('Use the project’s mascot')
+    expect(tid('studio-character')?.textContent).toBe('Use the project’s mascot')
   })
 })
 
@@ -907,8 +904,8 @@ describe('VideosPane project Video tools', () => {
     const onLaunch = vi.fn()
     mount({ tools: [TOOL], onLaunch })
     click(tid('project-home-generate'))
-    click(tid('composer-generate'))
-    expect(onLaunch).toHaveBeenCalledWith(DEMO, DEMO_LINES)
+    click(tid('studio-draft'))
+    expect(onLaunch).toHaveBeenCalledWith(DEMO, DEMO_LINES, undefined, REVIEW)
   })
 })
 
@@ -994,20 +991,25 @@ describe('VideosPane Voice picker', () => {
     expect(onLaunch).toHaveBeenCalledWith(AGENT_TOOL, 'Voice: am_michael', undefined)
   })
 
-  it('the Demo Video composer adds a Voice line after Video style when picked, none for Default', async () => {
+  it('the studio Voice stage adds a Voice line after Video style when picked, none for Default', async () => {
     const onLaunch = vi.fn()
     await mountVoices({ onLaunch })
     click(tid('project-home-generate'))
-    pick(voiceSelect(), 'am_michael')
-    click(tid('composer-generate'))
+    await flush()
+    click(document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="voice"]'))
+    click(document.querySelector<HTMLElement>('[data-testid="voice-row"][data-voice="am_michael"] [role="radio"]'))
+    click(document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="brief"]'))
+    click(tid('studio-draft'))
     expect(onLaunch).toHaveBeenLastCalledWith(
       DEMO,
-      'Video kind: Project demo\nVideo style: Auto\nVoice: am_michael\nVideo length: 30\nCharacter: on',
+      'Video kind: Project demo\nVideo style: Auto\nVoice: am_michael\nVideo length: 30\nScript format: video-script/v1\nCharacter: on',
+      undefined,
+      REVIEW,
     )
+    click(tid('studio-close'))
     click(tid('project-home-generate'))
-    expect(voiceSelect().value).toBe('')
-    click(tid('composer-generate'))
-    expect(onLaunch).toHaveBeenLastCalledWith(DEMO, DEMO_LINES)
+    click(tid('studio-draft'))
+    expect(onLaunch).toHaveBeenLastCalledWith(DEMO, DEMO_LINES, undefined, REVIEW)
   })
 
   it('a rejected voices:list toasts and leaves only Default', async () => {
@@ -1158,10 +1160,10 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     })
     expect(badgeOf(rowOf('tt-1'))).toBe('Done')
     expect(badgeOf(rowOf('product-tour'))).toBeNull()
-    expect(badgeOf(tid('video-tool-entry-wait-tt'))).toBe('Waiting for review')
-    expect(tid('video-tool-entry-wait-tt')?.textContent).toContain('Demo Video')
-    expect(badgeOf(tid('video-tool-entry-fail-tt'))).toBe('Failed: audio too loud')
-    expect(tid('video-review-panel')?.textContent).toContain('Waiting for your OK')
+    // Demo Video scripts in progress show as studio rows, not tool entries.
+    expect(tid('video-tool-entry-wait-tt')).toBeNull()
+    expect(document.querySelector('[data-testid="video-studio-row"][data-entry="wait-tt"]')?.textContent).toContain('Script waiting for your OK')
+    expect(document.querySelector('[data-testid="video-studio-row"][data-entry="fail-tt"]')?.textContent).toContain('Drafting the script')
   })
 
   it('a reviewed Demo Video entry reads Building while its Demo Video job runs, with no tools at all', async () => {
@@ -1178,16 +1180,16 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect(reviewList).toHaveBeenCalledTimes(2)
   })
 
-  it('Regenerate on a reviewed Demo Video entry opens the Demo Video composer pre-filled from its meta', async () => {
+  it('Regenerate on a reviewed Demo Video entry opens the studio pre-filled from its meta', async () => {
     reviewList.mockResolvedValue([demoReview('tt-1', 'approved')])
     const onLaunch = vi.fn()
     await mountLoaded({ entries: [TT, TOUR], tools: [TOOL], onLaunch })
     const regen = tid('project-home-regenerate') as HTMLButtonElement
     expect(regen.disabled).toBe(false)
     click(regen)
-    expect(tid('composer-generate')).not.toBeNull()
+    expect(tid('studio-draft')).not.toBeNull()
     expect(onLaunch).not.toHaveBeenCalled()
-    click(tid('composer-generate'))
+    click(tid('studio-draft'))
     expect(onLaunch).toHaveBeenCalledTimes(1)
     const [m, extra] = onLaunch.mock.calls[0]
     expect(m).toBe(DEMO)
@@ -1196,7 +1198,7 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect(extra.split('\n').at(-1)).toBe('Replace entry: tt-1')
   })
 
-  it("a tool entry's Regenerate is disabled while that tool builds; a Demo Video entry keeps the composer Regenerate", async () => {
+  it("a tool entry's Regenerate is disabled while that tool builds; a Demo Video entry keeps the studio Regenerate", async () => {
     reviewList.mockResolvedValue([review('moles-ep', 'approved')])
     const onLaunch = vi.fn()
     await mountLoaded({
@@ -1209,8 +1211,8 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect((tid('project-home-regenerate') as HTMLButtonElement).disabled).toBe(true)
     click(rowOf('product-tour'))
     click(tid('project-home-regenerate'))
-    click(tid('composer-generate'))
-    expect(onLaunch).toHaveBeenCalledWith(DEMO, `${TOUR_LINES}\nReplace entry: product-tour`)
+    click(tid('studio-draft'))
+    expect(onLaunch).toHaveBeenCalledWith(DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, REVIEW)
   })
 
   describe('season-complete outcomes', () => {

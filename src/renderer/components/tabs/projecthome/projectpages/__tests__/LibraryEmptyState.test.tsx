@@ -109,6 +109,14 @@ function emptyProps(over: Partial<LibraryEmptyStateProps> = {}): LibraryEmptySta
   return { kind: 'page', onQuick: vi.fn(), onCustomize: vi.fn(), onGoTools: vi.fn(), ...over }
 }
 
+/** Draft script lines: the composer lines with the script-contract line before `Character:`. */
+function studioLines(lines: string[]): string {
+  const out = [...lines]
+  const at = out.findIndex((l) => l.startsWith('Character: '))
+  out.splice(at, 0, 'Script format: video-script/v1')
+  return out.join('\n')
+}
+
 describe('LibraryEmptyState', () => {
   it('pages: NO PAGES YET, the serif title, the spec text and one card per page template, in order', () => {
     const el = mount(<LibraryEmptyState {...emptyProps()} />)
@@ -336,13 +344,12 @@ describe('PagesPane / VideosPane empty state', () => {
     expect(onPage.mock.calls).toEqual(
       quickPages.map((t) => [HOME, pagePromptLines(t.id, pageDefaults(t.id)).join('\n')]),
     )
+    // A video card opens the studio (no video without a script): its Draft script sends the template's defaults.
     const onVideo = vi.fn()
     rerender(<VideosPane {...videosProps({ onLaunch: onVideo })} />)
-    // Blog post and Feature have no target yet: their primary opens the composer instead (tested below).
-    const quickVideos = VIDEO_TEMPLATES.filter((t) => t.kind === 'Project demo')
-    for (const t of quickVideos) click(quick(t.id))
-    expect(onVideo.mock.calls).toEqual(quickVideos.map((t) => [DEMO, videoPromptLines(videoDefaults(t.id)).join('\n')]))
-    expect(tid('project-home-composer')).toBeNull()
+    click(quick('demo'))
+    click(tid('studio-draft'))
+    expect(onVideo.mock.calls).toEqual([[DEMO, studioLines(videoPromptLines(videoDefaults('demo'))), undefined, { reviewStage: true }]])
   })
 
   it('Name a topic opens the composer on Custom topic; nothing launches until a topic is named', () => {
@@ -374,30 +381,23 @@ describe('PagesPane / VideosPane empty state', () => {
     expect(tid('project-home-composer')).toBeNull()
   })
 
-  it('VideosPane: the video gallery; Generate launches videoDefaults lines, Customize opens the composer on that template', () => {
+  it('VideosPane: the video gallery; Generate and Customize open the studio on that template', () => {
     const onLaunch = vi.fn()
     mount(<VideosPane {...videosProps({ onLaunch })} />)
     const empty = tid('video-page-empty')!
     expect(tid('library-empty-eyebrow', empty)?.textContent).toBe('NO VIDEOS YET')
     expect(empty.textContent).not.toContain('No videos yet.')
     expect(tid('project-home-generate')).toBeNull()
-    click(quick('demo'))
-    expect(tid('project-home-composer')).toBeNull()
     click(quick('feature'))
-    expect(tid('project-home-composer')).not.toBeNull()
-    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES]])
-    type(tid('composer-target') as HTMLInputElement, 'The search box')
-    click(tid('composer-generate'))
-    expect(onLaunch.mock.calls).toEqual([
-      [DEMO, DEMO_LINES],
-      [DEMO, FEATURE_LINES],
-    ])
+    expect(tid('video-studio')).not.toBeNull()
+    expect(onLaunch).not.toHaveBeenCalled()
+    type(tid('studio-target') as HTMLInputElement, 'The search box')
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls).toEqual([[DEMO, studioLines(FEATURE_LINES.split('\n')), undefined, { reviewStage: true }]])
+    click(tid('studio-close'))
     click(customize('whiteboard'))
-    expect(tid('composer-title')?.textContent).toBe('Generate video')
-    expect(tid('composer-eyebrow')?.textContent).toBe('TEMPLATE · WHITEBOARD EXPLAINER')
-    expect(pickedTemplate()).toBe('whiteboard')
-    click(tid('composer-generate'))
-    expect(onLaunch.mock.calls[2]).toEqual([DEMO, WHITEBOARD_LINES])
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls[1]).toEqual([DEMO, studioLines(WHITEBOARD_LINES.split('\n')), undefined, { reviewStage: true }])
   })
 
   it('a missing macro disables every card with the reason; a launch in flight disables them and labels its card Starting…', () => {

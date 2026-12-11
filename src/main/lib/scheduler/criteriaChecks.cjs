@@ -312,11 +312,12 @@ async function runGhCheck(spec, timeoutMs = GH_TIMEOUT_MS, keepBody = false, opt
   });
   const { err, stdout, stderr } = res;
   if (err && err.code === 'ENOENT') return { ok: null, detail: 'gh is not installed on the host' };
+  // A killed/timed-out run may have printed a status line and a partial body: unverifiable.
+  if (err && (err.killed || err.signal || err.code === 'ETIMEDOUT')) return { ok: null, detail: 'timed out' };
   // Status first: an authenticated response body may itself mention `gh auth login`.
   const m = /^HTTP\/[\d.]+\s+(\d{3})\b/m.exec(stdout);
   if (!m) {
     if (stdout.includes('gh auth login') || stderr.includes('gh auth login')) return { ok: null, detail: 'gh is not authenticated on the host' };
-    if (err && (err.killed || err.signal === 'SIGTERM' || err.code === 'ETIMEDOUT')) return { ok: null, detail: 'timed out' };
     return { ok: null, detail: 'no HTTP status' };
   }
   const status = Number(m[1]);

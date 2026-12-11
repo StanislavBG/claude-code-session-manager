@@ -525,3 +525,16 @@ test('gh: disallowed path refused without calling execFile', async () => {
   expect(row.ok).toBe(false);
   expect(calls).toHaveLength(0);
 });
+
+test('gh: killed run after a 200 status line is unverifiable, not a contains FAIL', async () => {
+  const err = Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r', status: 200, contains: '"name"' })], cwd: mkcwd(), execFile: fakeExec({ err, stdout: ghOut('HTTP/2.0 200 OK', '{"ful') }) });
+  expect(row.ok).toBe(null);
+  expect(row.detail).toBe('timed out');
+});
+
+test('gh: non-zero exit without kill is judged by parsed status', async () => {
+  const err = Object.assign(new Error('exit 1'), { code: 1 });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r', status: 404 })], cwd: mkcwd(), execFile: fakeExec({ err, stdout: ghOut('HTTP/2.0 404 Not Found', '{}') }) });
+  expect(row.ok).toBe(true);
+});

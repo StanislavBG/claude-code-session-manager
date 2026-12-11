@@ -1,9 +1,9 @@
 {
-  "version": "2.11.0",
+  "version": "2.12.0",
   "title": "The Session Manager Field Manual",
   "summary": "A warm, plain-English guide to AI agents — and to running your own small agency of them with Claude Code and Session Manager. No experience needed.",
-  "documentsAppVersion": "0.149.0",
-  "releasedAt": "2026-11-27",
+  "documentsAppVersion": "0.150.0",
+  "releasedAt": "2026-12-10",
   "chapters": [
     {
       "slug": "welcome",

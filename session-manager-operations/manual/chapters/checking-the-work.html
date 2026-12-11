@@ -50,6 +50,12 @@ out of. One example is asking a web server on your own computer whether it answe
 runs those checks itself, just before the validator starts, and tries a web check up to three
 times, ten seconds apart. The validator then judges from those saved results.</p>
 
+<p>The same goes for checks that reach past your computer. A work order can ask whether a public
+website answers, or what GitHub says about a repository. The Scheduler makes those calls too, so
+your GitHub login never enters the sandbox. It only visits public https addresses and a few
+read-only GitHub pages. If GitHub isn't set up on your computer, that check counts as unknown,
+not failed.</p>
+
 <p>The validator hands back one verdict per work order: verified, meaning the evidence backs up
 what was promised, or refuted, meaning it doesn't — with a plain reason why. If it calls a
 promise kept when one of the Scheduler's own checks failed, the Scheduler throws out its whole

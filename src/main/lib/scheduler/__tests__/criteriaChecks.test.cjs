@@ -513,6 +513,12 @@ test('gh: unauthenticated is unverifiable', async () => {
   expect(row).toMatchObject({ ok: null, detail: 'gh is not authenticated on the host' });
 });
 
+test('gh: authenticated 200 whose body mentions gh auth login is ok', async () => {
+  const stdout = 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"description":"run gh auth login first"}';
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r', status: 200 })], cwd: mkcwd(), execFile: fakeExec({ stdout }) });
+  expect(row.ok).toBe(true);
+});
+
 test('gh: disallowed path refused without calling execFile', async () => {
   const calls = [];
   const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', '/repos/o/r/issues?x=1')], cwd: mkcwd(), execFile: fakeExec({}, calls) });

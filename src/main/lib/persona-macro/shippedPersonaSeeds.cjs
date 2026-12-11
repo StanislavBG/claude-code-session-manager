@@ -947,7 +947,7 @@ const SHIPPED_PERSONA_SEEDS = deepFreeze({
     },
     {
       commit: "seed-v29",
-      bodySha256: "8641b9d077a4096c126f3258a5a8209058e85e168b1058b0f6ffe725bc3e9a6d",
+      bodySha256: "82ab2d7ed63bb8f5109e5b8ab95ebe5bae87b46df20db812ba903bdd6c9f0604",
       fm: {
         description: "Any-length (5-300 s) self-contained HTML/JS demo video for Project Home, saved via project_video_write.",
         tools: "Read, Grep, Glob, Bash, Write, Edit, mcp__session-manager-scheduler__project_demo_video_write, mcp__session-manager-scheduler__project_video_write, mcp__session-manager-scheduler__project_character_write, mcp__session-manager-scheduler__project_video_review_write, mcp__session-manager-scheduler__project_video_outcome_write",

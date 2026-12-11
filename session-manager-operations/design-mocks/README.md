@@ -22,6 +22,7 @@ either a closed historical record or a still-relevant template.
 | `extensions-3a/` | **ACTIVE 2026-11.** Claude Design 3a of Home ▸ Extensions (folder tabs, Skills / MCP Servers / Plugins main areas): `extensions-3a-prototype.dc.html` + `support.js`, reference `renders/`, and `DESIGN_SPEC.md` mapping it onto the Extensions code. |
 | `claude-config/` | **ACTIVE 2026-11.** Claude Design Final of the merged Claude config page (Home + Project): `.dc.html` sources + `support.js`, `config-data.js`, 18 reference `renders/`, and `DESIGN_SPEC.md` mapping it onto the code. |
 | `agent-character-sheet/` | **SHIPPED 2026-11: frames 1a, 1b (with 1c's rail) and 1e-1h are built; 1c and 1d were not built.** Claude Design first pass of the Agents tab as D&D character sheets (roster, sheet workbench 1b, armory drag, MCP powers, first-run, project override): `.dc.html` sources + `support.js`, fonts, 8 reference `renders/`, and `DESIGN_SPEC.md` mapping it onto the Agents tab code. |
+| `video-studio/` | **ACTIVE 2026-12.** `DESIGN_BRIEF.md` — capability map of the Generate video composer and the stage-by-stage flows (Brief, Script, Look, Voice, Build) for a full-page Video Studio, plus the Pages counterpart. |
 
 ## Who writes here
 

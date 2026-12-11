@@ -312,6 +312,8 @@ async function runGhCheck(spec, timeoutMs = GH_TIMEOUT_MS, keepBody = false, opt
   });
   const { err, stdout, stderr } = res;
   if (err && err.code === 'ENOENT') return { ok: null, detail: 'gh is not installed on the host' };
+  // Node kills the child on maxBuffer overflow (err.killed true): unverifiable, but not a timeout.
+  if (err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { ok: null, detail: 'gh output exceeded the size cap' };
   // A killed/timed-out run may have printed a status line and a partial body: unverifiable.
   if (err && (err.killed || err.signal || err.code === 'ETIMEDOUT')) return { ok: null, detail: 'timed out' };
   // Status first: an authenticated response body may itself mention `gh auth login`.

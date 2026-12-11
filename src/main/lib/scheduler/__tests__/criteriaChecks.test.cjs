@@ -526,6 +526,12 @@ test('gh: disallowed path refused without calling execFile', async () => {
   expect(calls).toHaveLength(0);
 });
 
+test('gh: maxBuffer overflow is unverifiable with its own detail', async () => {
+  const err = Object.assign(new Error('stdout maxBuffer length exceeded'), { killed: true, code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r', status: 200 })], cwd: mkcwd(), execFile: fakeExec({ err, stdout: ghOut('HTTP/2.0 200 OK', '{"big') }) });
+  expect(row).toMatchObject({ ok: null, detail: 'gh output exceeded the size cap' });
+});
+
 test('gh: killed run after a 200 status line is unverifiable, not a contains FAIL', async () => {
   const err = Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' });
   const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r', status: 200, contains: '"name"' })], cwd: mkcwd(), execFile: fakeExec({ err, stdout: ghOut('HTTP/2.0 200 OK', '{"ful') }) });

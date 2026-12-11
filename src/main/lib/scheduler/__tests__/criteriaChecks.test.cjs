@@ -145,13 +145,110 @@ test('keepBody: http rows carry body, bodyBytes and truncated only when asked', 
   for (const r of plain) expect(Object.keys(r).sort()).toEqual(['detail', 'id', 'kind', 'ok']);
 });
 
-test('http check refuses a non-loopback host without connecting', async () => {
+test('http check refuses a plain-http non-loopback host without connecting', async () => {
+  let looked = 0;
   const [r] = await runCriteriaChecks({
     cwd: mkcwd(),
-    criteria: [crit('h-remote', 'http', 'https://example.com/')],
+    lookup: async () => { looked++; return [{ address: '8.8.8.8', family: 4 }]; },
+    httpRetry: { delayMs: 0, sleep: async () => {} },
+    criteria: [crit('h-remote', 'http', 'http://example.com/')],
   });
   expect(r.ok).toBe(false);
-  expect(r.detail).toMatch(/loopback/);
+  expect(r.detail).toMatch(/refused/);
+  expect(r.attempts).toBe(1);
+  expect(looked).toBe(0);
+});
+
+// ── public https hosts: every resolved address is vetted (fake lookup, no network) ──
+const fakeLookup = (answer) => {
+  const fn = async (host, opts) => {
+    fn.calls.push({ host, opts });
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  fn.calls = [];
+  return fn;
+};
+const noRequest = () => { throw new Error('request must not be made'); };
+
+test.each([
+  ['10.0.0.5', [{ address: '10.0.0.5', family: 4 }]],
+  ['192.168.1.1', [{ address: '8.8.8.8', family: 4 }, { address: '192.168.1.1', family: 4 }]],
+  ['::ffff:127.0.0.1', [{ address: '::ffff:127.0.0.1', family: 6 }]],
+  ['fd00::1', [{ address: 'fd00::1', family: 6 }]],
+  ['100.64.0.1', [{ address: '100.64.0.1', family: 4 }]],
+])('public host resolving to a blocked address (%s) is refused, never retried', async (addr, answer) => {
+  const lookup = fakeLookup(answer);
+  const [r] = await runCriteriaChecks({
+    cwd: mkcwd(), lookup, request: noRequest,
+    httpRetry: { delayMs: 0, sleep: async () => {} },
+    criteria: [crit('p', 'http', 'https://status.example.com/')],
+  });
+  expect(r.ok).toBe(false);
+  expect(r.detail).toContain(addr);
+  expect(r.detail).toMatch(/refused/);
+  expect(r.attempts).toBe(1);
+  expect(lookup.calls).toHaveLength(1);
+  expect(lookup.calls[0].opts).toMatchObject({ all: true });
+});
+
+test('public host: empty address list and DNS error are ok false, not refused', async () => {
+  for (const answer of [[], new Error('ENOTFOUND status.example.com')]) {
+    const lookup = fakeLookup(answer);
+    const [r] = await runCriteriaChecks({
+      cwd: mkcwd(), lookup, request: noRequest,
+      httpRetry: { delayMs: 0, sleep: async () => {} },
+      criteria: [crit('p', 'http', 'https://status.example.com/')],
+    });
+    expect(r.ok).toBe(false);
+    expect(r.detail).not.toMatch(/refused/);
+    expect(r.attempts).toBe(3); // retryable => not a refusal
+  }
+});
+
+test('public host resolving to 8.8.8.8: one request, TLS verified, pinned lookup', async () => {
+  const { EventEmitter } = require('node:events');
+  const lookup = fakeLookup([{ address: '8.8.8.8', family: 4 }]);
+  const calls = [];
+  const request = (url, opts, cb) => {
+    calls.push({ url, opts });
+    const req = new EventEmitter();
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.resume = () => {};
+      cb(res);
+    };
+    req.destroy = () => {};
+    return req;
+  };
+  const [r] = await runCriteriaChecks({
+    cwd: mkcwd(), lookup, request,
+    criteria: [crit('p', 'http', 'https://status.example.com/')],
+  });
+  expect(r).toEqual({ id: 'p', kind: 'http', ok: true, detail: 'HTTP 200' });
+  expect(lookup.calls).toHaveLength(1);
+  expect(calls).toHaveLength(1);
+  const o = calls[0].opts;
+  expect(o.rejectUnauthorized).toBe(true);
+  const single = await new Promise((res) => o.lookup('status.example.com', {}, (e, a, f) => res([e, a, f])));
+  expect(single).toEqual([null, '8.8.8.8', 4]);
+  const all = await new Promise((res) => o.lookup('status.example.com', { all: true }, (e, a) => res([e, a])));
+  expect(all).toEqual([null, [{ address: '8.8.8.8', family: 4 }]]);
+});
+
+test('loopback https keeps rejectUnauthorized false and does not resolve', async () => {
+  const lookup = fakeLookup([{ address: '8.8.8.8', family: 4 }]);
+  const calls = [];
+  const request = (url, opts) => { calls.push(opts); throw new Error('stop'); };
+  const [r] = await runCriteriaChecks({
+    cwd: mkcwd(), lookup, request,
+    criteria: [crit('l', 'http', 'https://127.0.0.1:9/')],
+  });
+  expect(r.ok).toBe(false);
+  expect(lookup.calls).toHaveLength(0);
+  expect(calls[0].rejectUnauthorized).toBe(false);
+  expect(calls[0].lookup).toBeUndefined();
 });
 
 test('http check times out', async () => {
@@ -338,13 +435,13 @@ test('httpRetry (d): waits are shared by the round, passing checks never wait, a
   }
 });
 
-test('httpRetry (e): a non-loopback refusal is attempted once and never waits', async () => {
+test('httpRetry (e): a spec refusal is attempted once and never waits', async () => {
   const { calls, sleep } = countingSleep();
   const rows = await runCriteriaChecks({
     cwd: mkcwd(),
     httpRetry: { delayMs: 5, sleep },
     criteria: [
-      crit('e-remote', 'http', 'https://example.com/'),
+      crit('e-remote', 'http', 'http://example.com/'),
       crit('e-proto', 'http', 'ftp://127.0.0.1/'),
       crit('e-bad', 'http', 'not a url'),
       crit('e-cred', 'http', 'http://u:p@127.0.0.1/'),
@@ -352,7 +449,7 @@ test('httpRetry (e): a non-loopback refusal is attempted once and never waits', 
   });
   expect(rows.map((r) => r.attempts)).toEqual([1, 1, 1, 1]);
   expect(rows.every((r) => r.ok === false)).toBe(true);
-  expect(rows[0].detail).toMatch(/loopback/);
+  expect(rows[0].detail).toMatch(/refused/);
   for (const r of rows) expect('refused' in r).toBe(false);
   expect(calls).toEqual([]);
 });

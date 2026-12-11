@@ -10,8 +10,16 @@
  *     no shell). The whole chain is capped at COMMAND_CAP_MS.
  *   - file:    repo-relative path must exist (and contain `contains`, if set);
  *     a path that escapes `cwd` fails closed.
- *   - http:    loopback hosts only (re-checked here, never trusted from the
- *     frontmatter), no redirects followed, HTTP_TIMEOUT_MS timeout; ok when
+ *   - http:    loopback hosts, or https on a public DNS name (prdCriteria's
+ *     httpCriterionUrlAllowed, re-checked here, never trusted from the
+ *     frontmatter). Public-host rule: the name is resolved ONCE (all
+ *     addresses); if ANY address is loopback, private, link-local, CGNAT,
+ *     multicast, reserved, NAT64 or an IPv4-mapped form of those, the check is
+ *     refused (a public name must never reach the owner's LAN or loopback).
+ *     The request then connects to that vetted address via a pinned `lookup`
+ *     (no second resolution can rebind) with TLS verified; an empty answer or
+ *     a DNS error is a plain failure. Loopback https skips cert checks.
+ *     No redirects followed, HTTP_TIMEOUT_MS timeout; ok when
  *     the response status equals the expected one (default 200) and, when
  *     `contains` is set, the first HTTP_BODY_MAX_BYTES of the body include it.
  *     With keepBody, each http row also carries { body, bodyBytes, truncated }
@@ -24,7 +32,7 @@
  *     (default HTTP_RETRY_ATTEMPTS = 3, clamped 1..3; delayMs default
  *     HTTP_RETRY_DELAY_MS). A re-run replaces the row in place (ok, detail and,
  *     with keepBody, the body fields). NEVER retried: spec refusals (invalid
- *     URL, non-http(s) protocol, non-loopback host, credentials in the URL) and
+ *     URL, non-http(s) protocol, disallowed host, blocked resolved address, credentials in the URL) and
  *     file / command / manual rows. With httpRetry every http row carries
  *     `attempts` (1..3; a refusal is 1); without it no row has that key.
  *     Worst case per runCriteriaChecks call: each http check at most 3 attempts
@@ -40,6 +48,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const dns = require('node:dns');
+const net = require('node:net');
+const { httpCriterionUrlAllowed } = require('../prd/prdCriteria.cjs');
 const { parseChain, runIsolatedSequence } = require('./definitionOfDone.cjs');
 
 const COMMAND_CAP_MS = 300_000;
@@ -49,7 +60,42 @@ const FILE_READ_MAX_BYTES = 16 * 1024 * 1024;
 const DETAIL_MAX_CHARS = 500;
 const HTTP_RETRY_ATTEMPTS = 3;
 const HTTP_RETRY_DELAY_MS = 10_000;
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/** Addresses a public criterion host must never resolve to. */
+const BLOCKED = new net.BlockList();
+/** @type {Array<[string, number]>} */
+const BLOCKED_V4 = [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['127.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16],
+  ['169.254.0.0', 16], ['100.64.0.0', 10], ['224.0.0.0', 4], ['240.0.0.0', 4],
+];
+for (const [a, p] of BLOCKED_V4) {
+  BLOCKED.addSubnet(a, p, 'ipv4');
+  BLOCKED.addSubnet(`::ffff:${a}`, 96 + p, 'ipv6');
+}
+BLOCKED.addAddress('::', 'ipv6');
+BLOCKED.addAddress('::1', 'ipv6');
+for (const [a, p] of /** @type {Array<[string, number]>} */ ([['fe80::', 10], ['fc00::', 7], ['ff00::', 8], ['64:ff9b::', 96]])) {
+  BLOCKED.addSubnet(a, p, 'ipv6');
+}
+
+/** @param {string} address @returns {boolean} */
+function addressBlocked(address) {
+  const fam = net.isIP(address);
+  if (fam === 4) return BLOCKED.check(address, 'ipv4');
+  if (fam === 6) {
+    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+    if (m && BLOCKED.check(m[1], 'ipv4')) return true;
+    return BLOCKED.check(address, 'ipv6');
+  }
+  return true; // not an IP at all: never connect to it
+}
+
+/**
+ * @typedef {(host: string, opts: {all: true}) => Promise<Array<{address: string, family: number}>>} LookupAll
+ * @typedef {(url: URL, opts: object, cb: (res: import('node:http').IncomingMessage) => void) => import('node:http').ClientRequest} RequestFn
+ */
+/** @type {LookupAll} */
+const defaultLookup = (host, opts) => dns.promises.lookup(host, opts);
 
 /** @param {string} s */
 function clip(s) {
@@ -119,23 +165,56 @@ function runFileCheck(spec, cwd) {
  * @param {unknown} spec
  * @param {number} timeoutMs
  * @param {boolean} [keepBody] attach { body, bodyBytes, truncated } to the result
+ * @param {{lookup?: LookupAll, request?: RequestFn}} [io] injectable DNS lookup / request (tests)
  * @returns {Promise<HttpResult>}
  */
-function runHttpCheck(spec, timeoutMs, keepBody = false) {
+async function runHttpCheck(spec, timeoutMs, keepBody = false, io = {}) {
   /** @type {{url?: unknown, status?: unknown, contains?: unknown}} */
   const obj = typeof spec === 'string' ? { url: spec } : (spec && typeof spec === 'object' ? /** @type {any} */ (spec) : {});
   let url;
-  try { url = new URL(String(obj.url)); } catch { return Promise.resolve({ ok: false, detail: 'http check url is not a valid URL', refused: true }); }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return Promise.resolve({ ok: false, detail: `refused: protocol ${url.protocol} (http/https only)`, refused: true });
+  try { url = new URL(String(obj.url)); } catch { return { ok: false, detail: 'http check url is not a valid URL', refused: true }; }
+  if (url.username || url.password) {
+    return { ok: false, detail: 'refused: credentials in the url', refused: true };
   }
-  if (!LOOPBACK_HOSTS.has(url.hostname) || url.username || url.password) {
-    return Promise.resolve({ ok: false, detail: `refused: host "${url.hostname}" is not loopback`, refused: true });
+  const allowed = httpCriterionUrlAllowed(url);
+  if (!allowed.ok) {
+    return { ok: false, detail: `refused: host "${url.hostname}" (${allowed.reason})`, refused: true };
+  }
+  const isPublic = allowed.scope === 'public';
+  /** @type {{address: string, family: number} | null} */
+  let vetted = null;
+  if (isPublic) {
+    const lookup = typeof io.lookup === 'function' ? io.lookup : defaultLookup;
+    let addrs;
+    try { addrs = await lookup(url.hostname, { all: true }); } catch (e) {
+      return { ok: false, detail: clip(`DNS lookup failed for ${url.hostname}: ${e && /** @type {Error} */ (e).message ? /** @type {Error} */ (e).message : e}`) };
+    }
+    if (!Array.isArray(addrs) || !addrs.length) return { ok: false, detail: `DNS lookup for ${url.hostname} returned no address` };
+    for (const a of addrs) {
+      const addr = a && typeof a.address === 'string' ? a.address : String(a && a.address);
+      if (addressBlocked(addr)) {
+        return { ok: false, detail: `refused: ${url.hostname} resolves to blocked address ${addr}`, refused: true };
+      }
+    }
+    vetted = { address: addrs[0].address, family: addrs[0].family === 6 || net.isIP(addrs[0].address) === 6 ? 6 : 4 };
   }
   const want = Number.isInteger(obj.status) ? /** @type {number} */ (obj.status) : 200;
   const contains = typeof obj.contains === 'string' && obj.contains !== '' ? obj.contains : null;
   const readBody = contains !== null || keepBody;
   const lib = url.protocol === 'https:' ? https : http;
+  const request = typeof io.request === 'function' ? io.request : /** @type {RequestFn} */ (lib.request.bind(lib));
+  /** @type {Record<string, unknown>} */
+  const reqOpts = { method: 'GET' };
+  // Self-signed certs are normal on a loopback dev server; a public host is verified.
+  if (lib === https) reqOpts.rejectUnauthorized = isPublic;
+  if (vetted) {
+    const v = vetted;
+    reqOpts.lookup = (/** @type {string} */ _h, /** @type {any} */ o, /** @type {Function} */ cb) => {
+      if (typeof o === 'function') { cb = o; o = {}; }
+      if (o && o.all) cb(null, [{ address: v.address, family: v.family }]);
+      else cb(null, v.address, v.family);
+    };
+  }
   return new Promise((resolve) => {
     let done = false;
     /** @param {HttpResult} r */
@@ -147,8 +226,7 @@ function runHttpCheck(spec, timeoutMs, keepBody = false) {
       try { req.destroy(); } catch { /* already gone */ }
     }, timeoutMs);
     try {
-      // Self-signed certs are normal on a loopback dev server.
-      req = lib.request(url, { method: 'GET', ...(lib === https ? { rejectUnauthorized: false } : {}) }, (res) => {
+      req = request(url, reqOpts, (res) => {
         const got = res.statusCode;
         if (!readBody) {
           res.resume();
@@ -248,7 +326,8 @@ function normalizeRetry(httpRetry) {
 /**
  * Run every criterion's check in `cwd`, in order.
  *
- * @param {{ criteria: unknown, cwd: string, commandCapMs?: number, httpTimeoutMs?: number, keepBody?: boolean, httpRetry?: HttpRetry }} opts
+ * @param {{ criteria: unknown, cwd: string, commandCapMs?: number, httpTimeoutMs?: number, keepBody?: boolean, httpRetry?: HttpRetry, lookup?: LookupAll, request?: RequestFn }} opts
+ *   lookup / request (tests): injected DNS lookup ({all:true} form) and request function for http checks.
  *   commandCapMs / httpTimeoutMs exist for tests; callers use the defaults.
  *   keepBody (default false): http rows also carry { body, bodyBytes, truncated };
  *   off, every row is exactly { id, kind, ok, detail } (gate shadow + job row store no body).
@@ -256,7 +335,8 @@ function normalizeRetry(httpRetry) {
  *   http rows then also carry `attempts`.
  * @returns {Promise<CheckRow[]>}
  */
-async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS, httpTimeoutMs = HTTP_TIMEOUT_MS, keepBody = false, httpRetry }) {
+async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS, httpTimeoutMs = HTTP_TIMEOUT_MS, keepBody = false, httpRetry, lookup, request }) {
+  const io = { lookup, request };
   if (!Array.isArray(criteria) || !criteria.length) return [];
   const keep = keepBody === true;
   /** @type {CheckRow[]} */
@@ -274,7 +354,7 @@ async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS,
       if (kind === 'manual') r = { ok: null, detail: typeof check.spec === 'string' && check.spec ? check.spec : 'manual check' };
       else if (kind === 'command') r = await runCommandCheck(check.spec, commandCapMs, cwd);
       else if (kind === 'file') r = runFileCheck(check.spec, cwd);
-      else if (kind === 'http') r = await runHttpCheck(check.spec, httpTimeoutMs, keep);
+      else if (kind === 'http') r = await runHttpCheck(check.spec, httpTimeoutMs, keep, io);
       else r = { ok: false, detail: `unknown check kind ${JSON.stringify(kind)}` };
     } catch (e) {
       r = { ok: false, detail: errDetail(e) };
@@ -299,7 +379,7 @@ async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS,
       const st = /** @type {{spec: unknown, retryable: boolean}} */ (httpState[i]);
       /** @type {HttpResult} */
       let r;
-      try { r = await runHttpCheck(st.spec, httpTimeoutMs, keep); } catch (e) { r = { ok: false, detail: errDetail(e) }; }
+      try { r = await runHttpCheck(st.spec, httpTimeoutMs, keep, io); } catch (e) { r = { ok: false, detail: errDetail(e) }; }
       ran[i] = attempt;
       out[i] = toRow(out[i].id, out[i].kind, r, keep);
     }

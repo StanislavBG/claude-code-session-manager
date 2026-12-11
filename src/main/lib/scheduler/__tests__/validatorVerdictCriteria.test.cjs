@@ -115,6 +115,27 @@ describe('formatCriteriaChecksSection', () => {
     assert.doesNotMatch(text, /3788-b/);
     assert.equal(formatCriteriaChecksSection([{ slug: 'x', criteria: [], checks: [] }]), '');
   });
+
+  it('labels an ok-null non-manual row unverifiable and a manual row manual', () => {
+    const text = formatCriteriaChecksSection([
+      {
+        slug: '5464-a',
+        criteria: [
+          { id: 'ac-1', statement: 'repo public', check: { kind: 'gh' } },
+          { id: 'ac-2', statement: 'looks right', check: { kind: 'manual' } },
+        ],
+        checks: [
+          { id: 'ac-1', ok: null, detail: 'gh is not authenticated on the host' },
+          { id: 'ac-2', ok: null, detail: '' },
+        ],
+      },
+    ]);
+    assert.match(text, /`ac-1` \(gh\) unverifiable — gh is not authenticated on the host: repo public/);
+    assert.match(text, /`ac-2` \(manual\) manual: looks right/);
+    assert.match(text, /result is `unverifiable`/);
+    assert.match(text, /run by the scheduler outside your sandbox just before you started/);
+    assert.match(text, /cannot reach host loopback/);
+  });
 });
 
 describe('schema', () => {

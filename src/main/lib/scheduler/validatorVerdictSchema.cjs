@@ -353,7 +353,7 @@ function formatCriteriaChecksSection(prds) {
       if (!isPlainObject(c) || typeof c.id !== 'string') continue;
       const r = byId.get(c.id);
       const kind = isPlainObject(c.check) && typeof c.check.kind === 'string' ? c.check.kind : 'manual';
-      const result = !r ? 'not run' : r.ok === true ? 'PASS' : r.ok === false ? 'FAIL' : 'manual';
+      const result = !r ? 'not run' : r.ok === true ? 'PASS' : r.ok === false ? 'FAIL' : kind === 'manual' ? 'manual' : 'unverifiable';
       const detail = r && r.detail ? ` — ${oneLine(r.detail)}` : '';
       const ranAt = r && typeof r.ranAt === 'string' && r.ranAt ? ` (ran ${oneLine(r.ranAt, 40)})` : '';
       const attempts = r && Number.isInteger(r.attempts) && /** @type {number} */ (r.attempts) > 1 ? ` (${r.attempts} attempts)` : '';
@@ -370,7 +370,7 @@ function formatCriteriaChecksSection(prds) {
   return [
     '## Stored mechanical check results',
     '',
-    'The `http`, `gh` and `file` checks below were run by the scheduler outside your sandbox just before you started (`gh` rows ran the host\'s read-only `gh api`; your sandbox has no GitHub credential). `command` rows show a stored result or `not run` — re-run those yourself. Your Bash cannot reach host loopback, so never probe a running service: judge `http` and `gh` criteria from these results. ' + retrySentence + ' A row whose result is unverifiable (ok null, e.g. gh not installed or not authenticated on the host) is not a FAIL — judge that criterion yourself from other evidence. Each `http` or `gh` row names a `body:` file holding the response body; judge structural expectations (for example every item has a non-empty field) by reading that file inside your sandbox. In your verdict JSON, return one `criteria` entry per criterion id below, using that id exactly. A criterion whose check is FAIL must be `met: false` — a verdict marking it met is refused.',
+    'The `http`, `gh` and `file` checks below were run by the scheduler outside your sandbox just before you started (`gh` rows ran the host\'s read-only `gh api`; your sandbox has no GitHub credential). `command` rows show a stored result or `not run` — re-run those yourself. Your Bash cannot reach host loopback, so never probe a running service: judge `http` and `gh` criteria from these results. ' + retrySentence + ' A row whose result is `unverifiable` (ok null on an `http`, `gh`, `file` or `command` check, e.g. gh not installed or not authenticated on the host) is not a FAIL — judge that criterion yourself from other evidence. Each `http` or `gh` row names a `body:` file holding the response body; judge structural expectations (for example every item has a non-empty field) by reading that file inside your sandbox. In your verdict JSON, return one `criteria` entry per criterion id below, using that id exactly. A criterion whose check is FAIL must be `met: false` — a verdict marking it met is refused.',
     '',
     ...blocks,
   ].join('\n');

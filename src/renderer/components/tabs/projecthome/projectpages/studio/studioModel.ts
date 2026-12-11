@@ -60,6 +60,18 @@ export function briefKey(cfg: VideoCfg): string {
 }
 
 /**
+ * Who approved the script, for the Script and Build stages: the owner ('by you at …') or a two-pass
+ * scripted press ('by the script at …', from approval.json). null while not approved.
+ */
+export function approvedByLabel(review: VideoReview | null): string | null {
+  const d = review?.decision
+  if (d && d.decision === 'approve' && d.at) return `by you at ${d.at}`
+  const a = review?.approval
+  if (a && a.by === 'script' && a.at) return `by the script at ${a.at.replace(/ via script$/, '')}`
+  return null
+}
+
+/**
  * The review record this studio view works on: the named entry's, else the newest Demo Video review
  * dispatched at or after `sinceMs` (this view's Draft script press).
  */

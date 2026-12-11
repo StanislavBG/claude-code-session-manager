@@ -582,8 +582,17 @@ async function reviewWriteHandler(req, res) {
       sendJson(res, 400, { ok: false, error: r.error });
       return;
     }
+    // A two-pass scripted press approves its own draft here and starts the build pass.
+    let autoApproved = false;
+    try {
+      const auto = await require('../project-pages/videoReviewIpc.cjs').autoApproveScripted(resolved.cwd, videoId);
+      autoApproved = !!(auto && auto.ok);
+      if (auto && !auto.ok && !auto.skipped) console.warn('[projectHomeAdminRoutes] script auto-approval failed', videoId, auto.error);
+    } catch (e) {
+      console.warn('[projectHomeAdminRoutes] script auto-approval threw', videoId, e?.message ?? e);
+    }
     const review = await videoReview.readReview(resolved.cwd, videoId);
-    sendJson(res, 200, { ok: true, entryId: videoId, status: review ? review.status : 'waiting' });
+    sendJson(res, 200, { ok: true, entryId: videoId, status: review ? review.status : 'waiting', ...(autoApproved ? { autoApproved: true } : {}) });
   } catch (e) {
     sendJson(res, 500, { ok: false, error: e?.message ?? 'review write failed' });
   }

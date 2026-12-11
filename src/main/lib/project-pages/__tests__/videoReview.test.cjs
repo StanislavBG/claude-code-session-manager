@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   REVIEW_MATERIAL_REL, REVIEW_TEXT_MAX,
-  recordDispatch, writeMaterial, writeDecision, readReview, listReviews, reviewStatus,
+  recordDispatch, writeMaterial, writeDecision, writeScriptApproval, readReview, listReviews, reviewStatus,
 } = require('../videoReview.cjs');
 
 const tmpDirs = [];
@@ -210,6 +210,33 @@ test('reviewStatus: every status, purely', () => {
   expect(reviewStatus({ dispatch: d(T4, 'final'), material: m(T2), decision: x(T3, 'approve') })).toBe('approved');
   expect(reviewStatus({ dispatch: d(T1, 'final') })).toBe('building');
   expect(reviewStatus({ dispatch: d(T1), material: m(T4), decision: x(T3, 'approve') })).toBe('waiting');
+  const a = (t) => ({ approvedAt: t, by: 'script' });
+  expect(reviewStatus({ dispatch: d(T1), material: m(T2), approval: a(T3) })).toBe('approved');
+  expect(reviewStatus({ dispatch: d(T4, 'final'), material: m(T2), approval: a(T3) })).toBe('approved');
+  expect(reviewStatus({ dispatch: d(T1), material: m(T4), approval: a(T3) })).toBe('waiting');
+});
+
+test('writeScriptApproval: approval.json by the script; refused without material or once decided', async () => {
+  const cwd = await mkTmpCwd();
+  expect(await writeScriptApproval(cwd, 'vid-1', { at: 'now via script' })).toEqual({ ok: false, error: 'no material to approve' });
+  await withMaterial(cwd);
+  expect((await writeScriptApproval(cwd, 'vid-1', { at: 'a\nb' })).ok).toBe(false);
+  const r = await writeScriptApproval(cwd, 'vid-1', { at: 'now via script' });
+  expect(r.ok).toBe(true);
+  expect(r.path).toBe(path.join(reviewDir(cwd, 'vid-1'), 'approval.json'));
+  expect(fs.existsSync(path.join(reviewDir(cwd, 'vid-1'), 'decision.json'))).toBe(false);
+  const rev = await readReview(cwd, 'vid-1');
+  expect(rev.status).toBe('approved');
+  expect(rev.approval).toMatchObject({ entryId: 'vid-1', by: 'script', at: 'now via script' });
+  expect(await writeScriptApproval(cwd, 'vid-1', { at: 'again' })).toEqual({ ok: false, error: 'already decided' });
+  expect(await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'later' })).toEqual({ ok: false, error: 'already approved by the script' });
+});
+
+test('writeScriptApproval refused after the owner decided', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  expect((await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'now' })).ok).toBe(true);
+  expect(await writeScriptApproval(cwd, 'vid-1', { at: 'now via script' })).toEqual({ ok: false, error: 'already decided' });
 });
 
 test('listReviews returns every entry with a review folder, newest first', async () => {

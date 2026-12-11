@@ -37,7 +37,7 @@ import { ScriptStage } from './ScriptStage'
 import { LookStage, type SavedStyle } from './LookStage'
 import { VoiceStage } from './VoiceStage'
 import { BuildStage } from './BuildStage'
-import { briefKey, buildPhase, kindCard, scriptState, studioReview, type StudioStageId } from './studioModel'
+import { approvedByLabel, briefKey, buildPhase, kindCard, scriptState, studioReview, type StudioStageId } from './studioModel'
 import {
   SCRIPT_STATE_LABEL,
   VIDEO_SCRIPT_CONTRACT,
@@ -175,7 +175,7 @@ export function VideoStudio({
   const sState = scriptState({ review, pending: pending || (draftAt !== null && launching !== null), edited, stale })
   const phase = buildPhase(review, jobStatus, entries)
   const images = (review?.material?.images ?? []).map((i) => ({ name: i.name, src: smfileUrl(i.path) }))
-  const approvedBy = review?.decision?.decision === 'approve' && review.decision.at ? `by you at ${review.decision.at}` : null
+  const approvedBy = approvedByLabel(review)
   const jobBusy = jobStatus?.state === 'queued' || jobStatus?.state === 'running'
   const ready = canGenerate('video', 'demo', cfg)
   const lines = useMemo(() => {

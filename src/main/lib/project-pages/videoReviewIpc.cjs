@@ -17,6 +17,12 @@
  *   changes  — re-runs the review stage with the owner's note, then writes
  *              decision.json with the note.
  *
+ *   auto     — autoApproveScripted(cwd, entryId): a two-pass scripted press
+ *              (POST /admin/project-home/videos/run without reviewFirst) approves
+ *              its own drafted script once the review material lands: the same
+ *              final run as approve, then approval.json (by 'script') — never
+ *              decision.json. Called by the review-write admin route.
+ *
  *   retry    — an approved entry whose final run failed: re-dispatches the
  *              final stage with the recorded approval `at` and inputs; writes
  *              no decision; archives the old failed slug (best effort).
@@ -54,11 +60,22 @@ function defaultJobStatusesBySlug() {
  */
 function retryable(review, job) {
   if (!review || review.status !== 'approved') return false;
-  const d = review.decision;
-  if (!d || d.decision !== 'approve' || typeof d.at !== 'string' || !d.at.trim()) return false;
+  if (!approvedAt(review)) return false;
   if (!review.dispatch || review.dispatch.stage !== 'final') return false;
   return !!job && job.state === 'failed';
 }
+
+/** The approval stamp of an approved review: the owner's decision, else the script's approval. */
+function approvedAt(review) {
+  const d = review && review.decision;
+  if (d && d.decision === 'approve' && typeof d.at === 'string' && d.at.trim()) return d.at;
+  const a = review && review.approval;
+  if (a && a.by === 'script' && typeof a.at === 'string' && a.at.trim()) return a.at;
+  return null;
+}
+
+/** The deps registerVideoReviewIpc got, for autoApproveScripted (called from an admin route). */
+let registeredDeps = null;
 
 /** { [slug]: job | null } for the given reviews' dispatch slugs. */
 async function jobsFor(deps, cwd, reviews) {
@@ -218,7 +235,7 @@ async function retry(deps, { cwd, entryId }) {
       epicId: dispatch.epicId,
       inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
       extraInstructions: replaceEntryInstructions(dispatch.extraInstructions, entryId),
-      review: { decision: 'approved', at: rev.decision.at },
+      review: { decision: 'approved', at: approvedAt(rev) },
     });
     if (result && result.ok === true && typeof deps.archivePrd === 'function' && oldSlug && oldSlug !== result.slug) {
       try { await deps.archivePrd(oldSlug, cwd); } catch { /* best effort */ }
@@ -229,7 +246,52 @@ async function retry(deps, { cwd, entryId }) {
   }
 }
 
+/**
+ * autoApproveScripted(cwd, entryId, deps?) -> { ok: true, slug } | { ok: false, skipped?: true, error }
+ * Approves a scripted two-pass press's drafted script on the script's behalf: only a Demo Video
+ * entry waiting at its review stage whose scripted run (videoScriptPress ledger) asked for
+ * autoApprove, with the project's 'Scripts may run Demo Video' switch still on.
+ */
+async function autoApproveScripted(cwd, entryId, deps = registeredDeps) {
+  if (!deps) return { ok: false, skipped: true, error: 'review IPC not registered' };
+  const videoReview = deps.videoReview || defaultVideoReview();
+  const runToolJob = deps.runToolJob || defaultRunToolJob();
+  const press = deps.videoScriptPress || require('./videoScriptPress.cjs');
+  const run = press.findScriptRun(cwd, { entryId });
+  if (!run || run.autoApprove !== true) return { ok: false, skipped: true, error: 'not a two-pass scripted run' };
+  if (!press.isVideoScriptSwitchOn(cwd)) return { ok: false, skipped: true, error: "'Scripts may run Demo Video' is off" };
+  const key = `${cwd}\0${entryId}`;
+  if (inFlight.has(key)) return { ok: false, error: IN_FLIGHT_ERROR };
+  inFlight.add(key);
+  try {
+    const rev = await videoReview.readReview(cwd, entryId);
+    const dispatch = rev && rev.dispatch;
+    if (!rev || rev.status !== 'waiting' || !dispatch || dispatch.macroId !== 'builtin-demo-video' || dispatch.stage !== 'review') {
+      return { ok: false, skipped: true, error: `entry ${entryId} is not waiting at its review stage` };
+    }
+    if (!epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { ok: false, error: INACTIVE_ERROR };
+    const at = `${formatLocalAt(deps.now ? deps.now() : new Date())} via script`.slice(0, 40);
+    const result = await runToolJob(deps, {
+      cwd,
+      macroId: dispatch.macroId,
+      epicId: dispatch.epicId,
+      inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
+      extraInstructions: replaceEntryInstructions(dispatch.extraInstructions, entryId),
+      review: { decision: 'approved', at },
+    });
+    if (!result || result.ok !== true) return { ok: false, error: (result && result.error) || 'dispatch failed' };
+    const written = await videoReview.writeScriptApproval(cwd, entryId, { at });
+    if (!written || written.ok !== true) {
+      return { ok: false, error: `run queued (${result.slug}) but the approval was not recorded: ${(written && written.error) || 'unknown error'}` };
+    }
+    return { ok: true, slug: result.slug };
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
 function registerVideoReviewIpc(ipcMain, deps = {}) {
+  registeredDeps = deps;
   ipcMain.handle('project-videos:review-list', async (_event, rawPayload) => {
     const payload = deps.schemas.projectVideosReviewList.parse(rawPayload);
     const cwd = deps.validatePath(payload.cwd);
@@ -265,6 +327,6 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
 }
 
 module.exports = {
-  registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
+  registerVideoReviewIpc, autoApproveScripted, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
   INACTIVE_ERROR, NOT_RETRYABLE_ERROR,
 };

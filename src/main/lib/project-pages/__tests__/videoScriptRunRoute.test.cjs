@@ -14,9 +14,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const videoScriptPress = require('../videoScriptPress.cjs');
-const { pressLines, parseScriptPress } = require('../videoPressLines.cjs');
+const { parseScriptPress } = require('../videoPressLines.cjs');
 const { BUILTIN_MACROS } = require('../../persona-macro/builtinMacros.cjs');
-const { registerAdminRoute } = require('../videoScriptRunRoute.cjs');
+const { registerAdminRoute, scriptPassLines } = require('../videoScriptRunRoute.cjs');
 const { registerAppAdminRoutes } = require('../../../adminRouteRegistry.cjs');
 
 const ROUTE = 'POST /admin/project-home/videos/run';
@@ -183,7 +183,7 @@ describe(ROUTE, () => {
       agentName: 'demo-video-builder',
       tag: DEMO.tag,
       title: DEMO.label,
-      prompt: `${DEMO.prompt}\n\nAdditional instructions: ${pressLines(cfg).join('\n')}`,
+      prompt: `${DEMO.prompt}\n\nAdditional instructions: ${scriptPassLines(cfg).join('\n')}`,
       macroId: 'builtin-demo-video',
       via: 'script',
       startedBy: { kind: 'script', route: '/admin/project-home/videos/run' },
@@ -191,8 +191,10 @@ describe(ROUTE, () => {
     }]);
     expect(launches[0].prompt).toContain('Video kind: Blog post');
     expect(launches[0].prompt).toContain('Voice: my-voice');
+    expect(launches[0].prompt).toContain('Script format: video-script/v1\nCharacter: off');
     const run = videoScriptPress.findScriptRun(cwd, { entryId: 'vid-1' });
     expect(run).toMatchObject({ entryId: 'vid-1', epicId: 'epic-1', slug: 'demo-video-build-1', kind: 'Blog post' });
+    expect(run).not.toHaveProperty('autoApprove');
     expect(audit).toHaveLength(1);
     expect(audit[0][0]).toBe('admin_video_script_run');
     expect(audit[0][1]).toMatchObject({ cwd, entryId: 'vid-1', epicId: 'epic-1' });
@@ -238,12 +240,18 @@ describe(ROUTE, () => {
     expect(launches).toEqual([]);
   });
 
-  test('without reviewFirst the payload carries no reviewStage or externalRef', async () => {
+  test('without reviewFirst: still the script pass first, run recorded autoApprove', async () => {
     switchOn();
     const res = await call({ cwd, kind: 'Project demo' });
     expect(res.status).toBe(200);
-    expect(launches[0]).not.toHaveProperty('reviewStage');
+    expect(launches[0].reviewStage).toBe(true);
+    expect(launches[0].prompt).toContain('Script format: video-script/v1');
     expect(launches[0]).not.toHaveProperty('externalRef');
+    expect(videoScriptPress.findScriptRun(cwd, { entryId: 'vid-1' })).toMatchObject({ autoApprove: true });
+  });
+
+  test('scriptPassLines puts the contract line before Character, or last', () => {
+    expect(scriptPassLines({ kind: 'Project demo', character: false }).slice(-2)).toEqual(['Script format: video-script/v1', 'Character: off']);
   });
 
   test('externalRef: a repeat answers existing from the ledger without launching', async () => {
@@ -411,6 +419,18 @@ describe('GET /admin/project-home/videos/status', () => {
     put('vid-r', 'index.html');
     const res = await status('vid-r');
     expect(res.body.state).toBe('awaiting_review');
+  });
+
+  test('approved review: reports the final pass job, not awaiting_review', async () => {
+    ledger('vid-a', 'slug-review');
+    const rdir = path.join(cwd, 'session-manager-operations', 'project-pages', 'videos', 'vid-a', 'review');
+    fs.mkdirSync(rdir, { recursive: true });
+    fs.writeFileSync(path.join(rdir, 'dispatch.json'), JSON.stringify({ entryId: 'vid-a', macroId: 'builtin-demo-video', epicId: 'e', slug: 'slug-final', stage: 'final', inputValues: {}, extraInstructions: '', dispatchedAt: '2026-12-11T10:03:00.000Z' }));
+    fs.writeFileSync(path.join(rdir, 'material.json'), JSON.stringify({ entryId: 'vid-a', text: 's', images: [], savedAt: '2026-12-11T10:01:00.000Z' }));
+    fs.writeFileSync(path.join(rdir, 'approval.json'), JSON.stringify({ entryId: 'vid-a', by: 'script', at: 'x via script', approvedAt: '2026-12-11T10:02:00.000Z' }));
+    rows = [{ cwd, slug: 'slug-final', status: 'running', macroId: 'builtin-demo-video' }];
+    const res = await status('vid-a');
+    expect(res.body).toMatchObject({ state: 'running', slug: 'slug-review' });
   });
 
   test('queued: ledger run with a pending row', async () => {

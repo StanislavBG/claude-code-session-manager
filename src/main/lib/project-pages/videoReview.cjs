@@ -9,6 +9,9 @@
  *   material.json  — + image-1.<ext> .. image-N.<ext>, written by the
  *                    agent-facing review write tool (writeMaterial)
  *   decision.json  — written ONLY by the human decision IPC (writeDecision)
+ *   approval.json  — a scripted press's auto-approval of its own drafted script
+ *                    (writeScriptApproval; by 'script'); counts as an approval in
+ *                    reviewStatus but is never decision.json, which stays human-only
  *   script.json    — the owner's approved video-script/v1, when the Video Studio approve carries an
  *                    edited script (writeApprovedScript, same human IPC); the build pass reads it
  *
@@ -67,12 +70,13 @@ function imageExt(buf) {
 }
 
 async function readRecords(dir) {
-  const [dispatch, material, decision] = await Promise.all([
+  const [dispatch, material, decision, approval] = await Promise.all([
     readJsonOr(path.join(dir, 'dispatch.json'), null),
     readJsonOr(path.join(dir, 'material.json'), null),
     readJsonOr(path.join(dir, 'decision.json'), null),
+    readJsonOr(path.join(dir, 'approval.json'), null),
   ]);
-  return { dispatch, material, decision };
+  return { dispatch, material, decision, approval };
 }
 
 const ms = (iso) => {
@@ -86,9 +90,9 @@ const ms = (iso) => {
  * go to the later lifecycle step. A 'final' dispatch never outranks a decision.
  */
 function reviewStatus(records) {
-  const { dispatch = null, material = null, decision = null } = records || {};
+  const { dispatch = null, material = null, decision = null, approval = null } = records || {};
   const candidates = [];
-  if (dispatch && !(dispatch.stage === 'final' && decision)) {
+  if (dispatch && !(dispatch.stage === 'final' && (decision || approval))) {
     candidates.push({ t: ms(dispatch.dispatchedAt), rank: 0, status: 'building' });
   }
   if (material) candidates.push({ t: ms(material.savedAt), rank: 1, status: 'waiting' });
@@ -99,6 +103,7 @@ function reviewStatus(records) {
       status: decision.decision === 'approve' ? 'approved' : 'changes-requested',
     });
   }
+  if (approval) candidates.push({ t: ms(approval.approvedAt), rank: 2, status: 'approved' });
   if (!candidates.length) return null;
   candidates.sort((a, b) => (b.t - a.t) || (b.rank - a.rank));
   return candidates[0].status;
@@ -194,9 +199,10 @@ async function writeDecision(cwd, entryId, input = {}) {
     record.at = at;
   }
   const dir = reviewDir(cwd, entryId);
-  const { material, decision: prior } = await readRecords(dir);
+  const { material, decision: prior, approval } = await readRecords(dir);
   if (!material) return { ok: false, error: 'no material to decide on' };
   if (prior && ms(prior.decidedAt) >= ms(material.savedAt)) return { ok: false, error: 'already decided' };
+  if (approval && ms(approval.approvedAt) >= ms(material.savedAt)) return { ok: false, error: 'already approved by the script' };
   record.decidedAt = nowIso();
   const abs = path.join(dir, 'decision.json');
   await writeJson(abs, record);
@@ -248,6 +254,29 @@ async function writeApprovedScript(cwd, entryId, json) {
   return { ok: true, path: abs, rel: SCRIPT_REL.replace('{id}', entryId) };
 }
 
+/**
+ * writeScriptApproval(cwd, entryId, { at }) -> { ok: true, path, approval } | { ok: false, error }
+ * A scripted press approving its own drafted script ('Scripts may run Demo Video' is on and the
+ * press did not ask for reviewFirst). Refused without material, or once the material is decided.
+ */
+async function writeScriptApproval(cwd, entryId, input = {}) {
+  if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
+  const { at } = input || {};
+  if (typeof at !== 'string' || at.length < 1 || at.length > AT_MAX || /[\r\n]/.test(at)) {
+    return { ok: false, error: `at must be a 1-${AT_MAX} char single line` };
+  }
+  const dir = reviewDir(cwd, entryId);
+  const { material, decision, approval } = await readRecords(dir);
+  if (!material) return { ok: false, error: 'no material to approve' };
+  if ((decision && ms(decision.decidedAt) >= ms(material.savedAt)) || (approval && ms(approval.approvedAt) >= ms(material.savedAt))) {
+    return { ok: false, error: 'already decided' };
+  }
+  const record = { entryId, by: 'script', at, approvedAt: nowIso() };
+  const abs = path.join(dir, 'approval.json');
+  await writeJson(abs, record);
+  return { ok: true, path: abs, approval: record };
+}
+
 /** readReview(cwd, entryId) -> { entryId, dispatch, material, decision, status } | null */
 async function readReview(cwd, entryId) {
   if (!validEntryId(entryId)) return null;
@@ -269,6 +298,7 @@ async function readReview(cwd, entryId) {
     dispatch: records.dispatch,
     material,
     decision: records.decision,
+    approval: records.approval,
     status: reviewStatus(records),
   };
 }
@@ -278,6 +308,7 @@ function newestStamp(r) {
     r.dispatch ? ms(r.dispatch.dispatchedAt) : -Infinity,
     r.material ? ms(r.material.savedAt) : -Infinity,
     r.decision ? ms(r.decision.decidedAt) : -Infinity,
+    r.approval ? ms(r.approval.approvedAt) : -Infinity,
   );
 }
 
@@ -310,6 +341,7 @@ module.exports = {
   writeMaterial,
   writeDecision,
   writeApprovedScript,
+  writeScriptApproval,
   parseApprovedScript,
   readReview,
   listReviews,

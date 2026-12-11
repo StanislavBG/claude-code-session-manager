@@ -82,6 +82,11 @@ mode, write roots, network mode, secret deny paths, web tools), enforced by defa
   judges the stored result. Allow-listing localhost was rejected: it works only when a client is forced through the
   proxy against NO_PROXY, and it would open every local service to the job. Evidence:
   [scheduler-operations.md](scheduler-operations.md#loopback-reach).
+- Remote reach (decided 2026-12-10): per-PRD host grants and in-job gh auth were rejected — a PRD is
+  agent-authored, so a PRD grant is self-widening, and the Credentials law forbids a token in the job. Judge
+  remote state with scheduler-run http (public https) or gh criteria; a project that needs a host in its job
+  sandbox adds it to a human-owned `.claude/environments/<name>.json`. Detail:
+  [scheduler-operations.md](scheduler-operations.md#remote-reach).
 
 ## Credentials
 

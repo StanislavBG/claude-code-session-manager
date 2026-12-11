@@ -228,3 +228,31 @@ test('http check: public https accepted, others refused with the rule, credentia
   expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'https://u:p@example.com/' } }]).error).toMatch(/credentials/);
   expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://u:p@localhost/' } }]).error).toMatch(/credentials/);
 });
+
+test('gh check: allowed read-only REST paths, string or object, normalized', () => {
+  const { ghApiPathAllowed, GH_CRITERION_NOTE } = require('../prdCriteria.cjs');
+  const out = normalizeCriteria([
+    { statement: 'repo', check: { kind: 'gh', spec: '/repos/o/r' } },
+    { statement: 'repo obj', check: { kind: 'gh', spec: { path: '/repos/o/r', status: 404, contains: '"private":true' } } },
+    { statement: 'pages', check: { kind: 'gh', spec: '/repos/o/r/pages' } },
+  ]);
+  expect(out[0].check).toEqual({ kind: 'gh', spec: { path: '/repos/o/r', status: 200 } });
+  expect(out[1].check.spec).toEqual({ path: '/repos/o/r', status: 404, contains: '"private":true' });
+  expect(out[2].check.spec).toEqual({ path: '/repos/o/r/pages', status: 200 });
+  expect(ghApiPathAllowed('/users/a-b')).toEqual({ ok: true });
+  expect(ghApiPathAllowed('/orgs/acme').ok).toBe(true);
+  const lines = renderCriteriaLines(out);
+  expect(lines[0]).toBe(`- [ ] ac-1: repo ${GH_CRITERION_NOTE}`);
+  expect(serializeCriteria(out)).not.toContain(GH_CRITERION_NOTE);
+});
+
+test('gh check: other paths, query strings, .., bad status and unknown keys refused', () => {
+  const { ghApiPathAllowed } = require('../prdCriteria.cjs');
+  const gh = (spec) => refusal([{ statement: 'x', check: { kind: 'gh', spec } }]);
+  for (const p of ['/repos/o/r/contents/x', '/repos/o/r/actions/secrets', '/user', '/repos/o/r?x=1', '/repos/../r', '/repos/o/..']) {
+    expect(ghApiPathAllowed(p).ok).toBe(false);
+    expect(gh(p).error).toMatch(/^criteria entry 1: gh check path/);
+  }
+  expect(gh({ path: '/repos/o/r', status: 700 }).error).toMatch(/status/);
+  expect(gh({ path: '/repos/o/r', method: 'POST' }).error).toMatch(/unknown key\(s\): method/);
+});

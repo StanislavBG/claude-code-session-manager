@@ -10,6 +10,8 @@
  *   - file:    spec is a repo-relative path string, or { path, contains? }.
  *   - http:    spec is a loopback or public https URL string, or { url, status?, contains? } (status defaults
  *              to 200; contains is one-line text the response body must include).
+ *   - gh:      spec is a read-only GitHub REST path (see ghApiPathAllowed) string, or { path, status?, contains? };
+ *              the scheduler GETs it with the host's own gh api, outside the job sandbox.
  *   - manual:  spec is optional one-line guidance for the human/validator.
  *
  * Pure, no I/O. normalizeCriteria throws a CriteriaError naming the 1-based
@@ -25,7 +27,13 @@ const ID_MAX_CHARS = 60;
 const CONTAINS_MAX_CHARS = 500;
 const MANUAL_SPEC_MAX_CHARS = 2000;
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const CHECK_KINDS = ['command', 'file', 'http', 'manual'];
+const CHECK_KINDS = ['command', 'file', 'http', 'gh', 'manual'];
+const GH_PATH_RES = [
+  /^\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/,
+  /^\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pages$/,
+  /^\/users\/[A-Za-z0-9-]+$/,
+  /^\/orgs\/[A-Za-z0-9-]+$/,
+];
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const PRIVATE_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home.arpa', '.test'];
 const HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -49,6 +57,22 @@ function httpCriterionUrlAllowed(url) {
   if (net.isIP(host)) return { ok: false, reason: 'IP literals are not allowed' };
   if (PRIVATE_SUFFIXES.some((sfx) => host.endsWith(sfx))) return { ok: false, reason: 'host is on a private-use suffix' };
   return { ok: true, scope: 'public' };
+}
+
+/**
+ * Path rule for gh criteria (shared with the scheduler-side runner): a repo, its Pages
+ * config, a user or an org. No query string, no .. segment; everything else refused.
+ * @param {string} p
+ * @returns {{ ok: true } | { ok: false, reason: string }}
+ */
+function ghApiPathAllowed(p) {
+  if (typeof p !== 'string') return { ok: false, reason: 'path must be a string' };
+  if (p.includes('?') || p.includes('#')) return { ok: false, reason: 'no query string allowed' };
+  if (p.split('/').some((seg) => seg === '..' || seg === '.')) return { ok: false, reason: 'no . or .. segment allowed' };
+  if (!GH_PATH_RES.some((re) => re.test(p))) {
+    return { ok: false, reason: 'path must be /repos/<o>/<r>, /repos/<o>/<r>/pages, /users/<u> or /orgs/<o>' };
+  }
+  return { ok: true };
 }
 
 class CriteriaError extends Error {
@@ -124,6 +148,25 @@ function normalizeHttp(spec, idx) {
   return out;
 }
 
+function normalizeGh(spec, idx) {
+  const obj = typeof spec === 'string' ? { path: spec } : spec;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new CriteriaError(idx, 'gh check spec must be a GitHub REST path or { path, status?, contains? }.');
+  }
+  const extra = Object.keys(obj).filter((k) => k !== 'path' && k !== 'status' && k !== 'contains');
+  if (extra.length) throw new CriteriaError(idx, `gh check spec has unknown key(s): ${extra.join(', ')}.`);
+  const p = oneLine(obj.path, 300, 'gh check path', idx);
+  const allowed = ghApiPathAllowed(p);
+  if (!allowed.ok) throw new CriteriaError(idx, `gh check path "${p}" is not allowed (${allowed.reason}).`);
+  const status = obj.status === undefined ? 200 : obj.status;
+  if (!Number.isInteger(status) || status < 100 || status > 599) {
+    throw new CriteriaError(idx, 'gh check status must be an integer from 100 to 599.');
+  }
+  const out = { path: p, status };
+  if (obj.contains !== undefined) out.contains = oneLine(obj.contains, CONTAINS_MAX_CHARS, 'gh check contains', idx);
+  return out;
+}
+
 function normalizeCheck(check, idx) {
   if (check === undefined || check === null) return { kind: 'manual' };
   if (typeof check !== 'object' || Array.isArray(check)) throw new CriteriaError(idx, 'check must be an object { kind, spec }.');
@@ -140,6 +183,7 @@ function normalizeCheck(check, idx) {
   if (spec === undefined || spec === null) throw new CriteriaError(idx, `${kind} check needs a spec.`);
   if (kind === 'command') return { kind, spec: normalizeCommand(spec, idx) };
   if (kind === 'file') return { kind, spec: normalizeFile(spec, idx) };
+  if (kind === 'gh') return { kind, spec: normalizeGh(spec, idx) };
   return { kind, spec: normalizeHttp(spec, idx) };
 }
 
@@ -243,14 +287,21 @@ function serializeCriteria(criteria) {
 const HTTP_CRITERION_NOTE =
   '(Checked by the scheduler from the host after this run. The job sandbox may not reach this host: never run this check yourself and never print FAIL for it.)';
 
+// Appended to gh criteria lines only (never stored in frontmatter). No backticks.
+const GH_CRITERION_NOTE =
+  '(Checked by the scheduler from the host with its own gh api after this run. The job sandbox holds no GitHub credential: never run this check yourself and never print FAIL for it.)';
+
 /**
  * `- [ ] <id>: <statement>` checklist lines for # Acceptance criteria. The line of an
  * http-kind criterion ends with HTTP_CRITERION_NOTE; the note is never stored in frontmatter.
  */
 function renderCriteriaLines(criteria) {
-  return criteria.map((c) => (c.check && c.check.kind === 'http'
-    ? `- [ ] ${c.id}: ${c.statement} ${HTTP_CRITERION_NOTE}`
-    : `- [ ] ${c.id}: ${c.statement}`));
+  return criteria.map((c) => {
+    const kind = c.check && c.check.kind;
+    if (kind === 'http') return `- [ ] ${c.id}: ${c.statement} ${HTTP_CRITERION_NOTE}`;
+    if (kind === 'gh') return `- [ ] ${c.id}: ${c.statement} ${GH_CRITERION_NOTE}`;
+    return `- [ ] ${c.id}: ${c.statement}`;
+  });
 }
 
 module.exports = {
@@ -262,4 +313,6 @@ module.exports = {
   CHECK_KINDS,
   HTTP_CRITERION_NOTE,
   httpCriterionUrlAllowed,
+  GH_CRITERION_NOTE,
+  ghApiPathAllowed,
 };

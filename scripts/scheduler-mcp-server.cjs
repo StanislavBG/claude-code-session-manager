@@ -551,10 +551,11 @@ const ACCEPTANCE_CRITERION_ITEM_SCHEMA = {
         check: {
           type: 'object',
           properties: {
-            kind: { type: 'string', enum: ['command', 'file', 'http', 'manual'] },
+            kind: { type: 'string', enum: ['command', 'file', 'http', 'gh', 'manual'] },
             spec: {
               description: 'command: one gate-syntax command string. file: repo-relative path, or { path, contains? }. '
-                + 'http: loopback URL (localhost/127.0.0.1/[::1]), or { url, status?, contains? } (status defaults to 200; contains is body text that must appear in the response). manual: optional guidance string.',
+                + 'http: loopback URL (localhost/127.0.0.1/[::1], http or https) or a public https URL (port 443, dotted DNS name, no IP literal or private suffix), or { url, status?, contains? } (status defaults to 200; contains is body text that must appear in the response). '
+                + 'gh: read-only GitHub REST path the scheduler GETs with the host gh api (/repos/<o>/<r>, /repos/<o>/<r>/pages, /users/<u>, /orgs/<o>; no query string), or { path, status?, contains? }. manual: optional guidance string.',
             },
           },
           required: ['kind'],

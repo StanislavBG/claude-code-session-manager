@@ -476,7 +476,7 @@ const AcceptanceCriteriaSchema = z.array(z.union([
     id: z.string().min(1).max(60).optional(),
     statement: z.string().min(1).max(2000),
     check: z.object({
-      kind: z.enum(['command', 'file', 'http', 'manual']),
+      kind: z.enum(['command', 'file', 'http', 'gh', 'manual']),
       spec: z.unknown().optional(),
     }).strict().optional(),
   }).strict(),

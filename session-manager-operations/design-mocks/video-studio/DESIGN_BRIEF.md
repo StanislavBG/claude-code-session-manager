@@ -12,8 +12,8 @@ visual language and interaction detail are the Designer's call.
 - **The human may edit the script directly**; the approved text is exactly what gets built.
 - **Saved styles, minimal:** "save this video's look as a style" adds a pickable style next to the 5 built-ins.
 - **Project Video tools stay outside the studio** (their own buttons on the Videos tab).
-- The Pages composer shares the component today; its flows are in [Pages](#pages-the-same-shape) so the
-  Designer can think both through together.
+- **Video only for now** (one tool at a time). The Pages composer shares the component today; its likely
+  future shape is in [Pages](#pages-later-not-in-this-design) as context only — do not design it yet.
 
 ## Today: what each control really does
 
@@ -99,8 +99,8 @@ Today's review stage stops after step 3 and saves `review/material.json` (text +
 
 ## Scripted / automated presses
 `POST /admin/project-home/videos/run` (gated by "Scripts may run Demo Video") must keep working with
-no human. Proposed: a scripted press runs both passes and records the script as auto-approved by the
-script, visible in the Script stage afterwards. The Scripts switch stays a collapsed disclosure.
+no human. Decided 2026-12-10: a scripted press runs both passes and records the script as auto-approved by
+the script, visible in the Script stage afterwards. The Scripts switch stays a collapsed disclosure.
 
 ## New capabilities (beyond today's code)
 | Need | Today | New |
@@ -115,9 +115,9 @@ script, visible in the Script stage afterwards. The Scripts switch stays a colla
 Laws that constrain the build (not the design): a press is one session mint; review records have one
 writer (`videoReview.cjs`, owner `project-home`); `decision.json` is written only by the human IPC.
 
-## Pages: the same shape
+## Pages: later, not in this design
 The Pages composer has the same duplication (Start from ≈ Page kind). Its agent pipeline is
 read → outline → write, so its stages are: **Brief** (page kind as cards, topic, audience, length,
 read-from sources) → **Outline** (agent drafts headings + what each covers + sources; user edits,
-approves) → **Write** (build) → **Library**. Recommend the same stepper shell, with Outline as
-Pages' counterpart of Script. Whether Outline is mandatory for Pages is open.
+approves) → **Write** (build) → **Library**. Keep the studio shell reusable so Pages can adopt it later,
+with Outline as Pages' counterpart of Script. Not designed or built in this round.

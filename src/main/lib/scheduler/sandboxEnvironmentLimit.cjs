@@ -24,6 +24,47 @@ const ERROR_LINE = /(?:Operation not permitted|Errno 30|Read-only file system)/i
 const ENVIRONMENT_LIMIT_MESSAGE =
   'environment limit (job sandbox), not a code bug — see PRD_AUTHORING.md#job-sandbox-limits';
 
+/**
+ * Grants the sandbox refused, detected in any Bash tool_result (is_error or not):
+ * a deny line inside a <sandbox_violations> block, or gh's two-line no-auth notice.
+ * @param {string} text
+ * @returns {null | { kind: 'network-allowlist'|'credential-denied', evidence: string }}
+ */
+function detectGrantLimit(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const lines = text.split(/\r?\n/);
+  let inBlock = false;
+  for (const line of lines) {
+    if (/<sandbox_violations>/.test(line)) { inBlock = true; continue; }
+    if (/<\/sandbox_violations>/.test(line)) { inBlock = false; continue; }
+    if (inBlock && /^\s*deny network-outbound \S+:\d+ \(host is not on the allow list\)/.test(line)) {
+      return { kind: 'network-allowlist', evidence: line.trim().slice(0, 200) };
+    }
+  }
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (/To get started with GitHub CLI, please run: {1,2}gh auth login/.test(lines[i])
+      && /^Alternatively, populate the GH_TOKEN environment variable/.test(lines[i + 1])) {
+      return { kind: 'credential-denied', evidence: lines[i].slice(0, 200) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Kind-aware error text for a stamped environment limit.
+ * @param {string} kind @param {string} [evidence]
+ */
+function environmentLimitMessage(kind, evidence) {
+  const ev = evidence ? ` (${String(evidence).slice(0, 200)})` : '';
+  if (kind === 'network-allowlist') {
+    return `environment limit: the job sandbox allow-list blocked the host${ev}; a re-run hits the same wall — use a scheduler-run http criterion, or have a human add the host to the project environment file under .claude/environments`;
+  }
+  if (kind === 'credential-denied') {
+    return `environment limit: jobs never hold gh credentials${ev}; a re-run hits the same wall — use a scheduler-run gh criterion`;
+  }
+  return ENVIRONMENT_LIMIT_MESSAGE;
+}
+
 /** @returns {null | { kind: 'claude-dir-write'|'unix-socket'|'readonly-tmp', evidence: string }} */
 function detectSandboxEnvironmentLimit(text) {
   if (typeof text !== 'string' || !text) return null;
@@ -126,13 +167,15 @@ function detectSandboxPatternsPerLine(lines) {
  * 'outside-write-roots' kind: EROFS on an absolute path under no root.
  * @param {string} text
  * @param {{ writeRoots?: string[] }} [opts]
- * @returns {null | { kind: 'claude-dir-write'|'unix-socket'|'readonly-tmp'|'outside-write-roots', evidence: string }}
+ * @returns {null | { kind: 'claude-dir-write'|'unix-socket'|'readonly-tmp'|'outside-write-roots'|'network-allowlist'|'credential-denied', evidence: string }}
  */
 function sandboxLimitFromStreamJson(text, opts = {}) {
   const writeRoots = opts && Array.isArray(opts.writeRoots) ? opts.writeRoots : undefined;
   if (typeof text !== 'string' || !text) return null;
   const bashIds = new Set();
   let hit = null;
+  /** @type {null | { kind: string, evidence: string }} */
+  let grantHit = null;
   let resultText = null;
   let structuredOutput;
   for (const raw of text.split('\n')) {
@@ -154,17 +197,19 @@ function sandboxLimitFromStreamJson(text, opts = {}) {
       if (ev.type === 'assistant' && item.type === 'tool_use' && item.name === 'Bash' && item.id) {
         bashIds.add(item.id);
       } else if (ev.type === 'user' && item.type === 'tool_result' && bashIds.has(item.tool_use_id)) {
-        if (hit || item.is_error !== true) continue;
+        if (hit) continue;
         const body = typeof item.content === 'string'
           ? item.content
           : Array.isArray(item.content)
             ? item.content.filter((b) => b && b.type === 'text').map((b) => b.text ?? '').join('')
             : '';
-        hit = detectBashBody(body, writeRoots);
+        if (!grantHit) grantHit = detectGrantLimit(body);
+        if (item.is_error === true) hit = detectBashBody(body, writeRoots);
       }
     }
   }
   if (hit) return hit;
+  if (grantHit) return grantHit;
   if (resultText || structuredOutput) {
     // Lazy require: runVerify.cjs is large.
     const { scanSentinelReason } = require('../../runVerify.cjs');
@@ -179,9 +224,9 @@ function sandboxLimitFromStreamJson(text, opts = {}) {
  */
 function environmentLimitStamp(sandboxLimit, status) {
   if (sandboxLimit && (status === 'failed' || status === 'needs_review')) {
-    return { environmentLimit: sandboxLimit, error: ENVIRONMENT_LIMIT_MESSAGE };
+    return { environmentLimit: sandboxLimit, error: environmentLimitMessage(sandboxLimit.kind, sandboxLimit.evidence) };
   }
   return { environmentLimit: null, error: null };
 }
 
-module.exports = { detectSandboxEnvironmentLimit, sandboxLimitFromStreamJson, environmentLimitStamp, ENVIRONMENT_LIMIT_MESSAGE };
+module.exports = { detectSandboxEnvironmentLimit, sandboxLimitFromStreamJson, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE };

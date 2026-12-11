@@ -70,7 +70,7 @@ const { headlessPermissionArgs, ensureCliCapsProbed } = require('./lib/claude/cl
 ensureCliCapsProbed().catch(() => {});
 const launchFailure = require('./lib/scheduler/launchFailure.cjs');
 const { isProtectedClaudePath, sandboxWarnings } = require('./lib/prd/prdSandboxWarnings.cjs');
-const { sandboxLimitFromStreamJson, environmentLimitStamp, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
+const { sandboxLimitFromStreamJson, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
 const { sandboxEnvironmentPaths, describeSandboxWiden } = require('./lib/scheduler/sandboxWidenGuard.cjs');
 const { decideVerifyDowngrade } = require('./lib/scheduler/refireCap.cjs');
 const { finalizeReasonFor } = require('./lib/scheduler/finalizeReason.cjs');
@@ -11065,7 +11065,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         console.log(`[scheduler] environment limit (${decision.environmentLimit.kind}) for ${job.slug} — no investigation`);
         await mutate((s) => {
           const i = s.jobs.findIndex((x) => x.slug === job.slug);
-          if (i >= 0) s.jobs[i].error = ENVIRONMENT_LIMIT_MESSAGE;
+          if (i >= 0) s.jobs[i].error = environmentLimitMessage(decision.environmentLimit.kind, decision.environmentLimit.evidence);
         });
         await broadcast({ flush: true });
       } else if (decision.action === 'retry') {

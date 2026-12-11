@@ -217,3 +217,44 @@ test('outside-write-roots: coreutils/bash forms inside roots are a miss', () => 
     expect(sandboxLimitFromStreamJson(stream(line), { writeRoots: ROOTS })).toBeNull();
   }
 });
+
+// --- network-allowlist / credential-denied (Self 1865) ---
+{
+  const m = require('../sandboxEnvironmentLimit.cjs');
+  const { selectAutoFixTargets } = require('../../../scheduler/reviewLadder.cjs');
+  const NET = '<sandbox_violations>\ndeny network-outbound stanislavbg.github.io:443 (host is not on the allow list)\n</sandbox_violations>';
+  const GH = 'vis: To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.';
+  const log = (body, isErr, tool = 'Bash') => [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: tool, id: 't1' }] } }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: isErr, content: body }] } }),
+  ].join('\n');
+  for (const isErr of [false, true]) {
+    test(`network-allowlist is_error=${isErr}`, () => {
+      const r = m.sandboxLimitFromStreamJson(log('curl output\n' + NET, isErr));
+      expect(r.kind).toBe('network-allowlist');
+      expect(r.evidence).toBe('deny network-outbound stanislavbg.github.io:443 (host is not on the allow list)');
+    });
+    test(`credential-denied is_error=${isErr}`, () => {
+      expect(m.sandboxLimitFromStreamJson(log(GH, isErr)).kind).toBe('credential-denied');
+      expect(m.sandboxLimitFromStreamJson(log(GH.replace(':  gh', ': gh'), isErr)).kind).toBe('credential-denied');
+    });
+  }
+  test('new kinds negatives', () => {
+    expect(m.sandboxLimitFromStreamJson(log('deny network-outbound x.io:443 (host is not on the allow list)', false))).toBeNull();
+    expect(m.sandboxLimitFromStreamJson(log('To get started with GitHub CLI, please run:  gh auth login', false))).toBeNull();
+    expect(m.sandboxLimitFromStreamJson(log(NET, false, 'Read'))).toBeNull();
+    expect(m.environmentLimitStamp({ kind: 'network-allowlist', evidence: 'e' }, 'completed').environmentLimit).toBeNull();
+  });
+  test('environmentLimitMessage', () => {
+    expect(m.environmentLimitMessage('network-allowlist', 'x')).toMatch(/allow-list.*http criterion.*\.claude\/environments/s);
+    expect(m.environmentLimitMessage('credential-denied', 'x')).toMatch(/gh credentials.*gh criterion/s);
+    expect(m.environmentLimitMessage('unix-socket', 'x')).toBe(m.ENVIRONMENT_LIMIT_MESSAGE);
+  });
+  test('1865 end-to-end: stamped row skipped by auto-fix', () => {
+    const limit = m.sandboxLimitFromStreamJson(log(NET + '\n' + GH, false));
+    const stamp = m.environmentLimitStamp(limit, 'failed');
+    expect(stamp.error).toBe(m.environmentLimitMessage('network-allowlist', limit.evidence));
+    const row = { slug: '1865-x', status: 'needs_review', runId: 'r', verifierVerdict: 'transcript_errors', cwd: '/x', ...stamp };
+    expect(selectAutoFixTargets([row], { fixSlugExists: () => false })).toEqual([]);
+  });
+}

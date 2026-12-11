@@ -8,7 +8,7 @@
  * criterion can be checked mechanically:
  *   - command: spec is one gate command; must pass prdGateFiles.validateGate.
  *   - file:    spec is a repo-relative path string, or { path, contains? }.
- *   - http:    spec is a loopback URL string, or { url, status?, contains? } (status defaults
+ *   - http:    spec is a loopback or public https URL string, or { url, status?, contains? } (status defaults
  *              to 200; contains is one-line text the response body must include).
  *   - manual:  spec is optional one-line guidance for the human/validator.
  *
@@ -16,6 +16,7 @@
  * criterion index on any refusal; validateCriteria wraps it as a result object.
  */
 
+const net = require('node:net');
 const { validateGate, validateFiles } = require('./prdGateFiles.cjs');
 
 const CRITERIA_MAX = 100;
@@ -26,6 +27,29 @@ const MANUAL_SPEC_MAX_CHARS = 2000;
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CHECK_KINDS = ['command', 'file', 'http', 'manual'];
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const PRIVATE_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home.arpa', '.test'];
+const HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/**
+ * Host rule for http criteria (shared with the scheduler-side runner). Loopback hosts are
+ * allowed on http or https; any other host only on https, port 443, as a public DNS name
+ * (dotted, not an IP literal, not a private-use suffix).
+ * @param {URL} url
+ * @returns {{ ok: true, scope: 'loopback'|'public' } | { ok: false, reason: string }}
+ */
+function httpCriterionUrlAllowed(url) {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, reason: 'scheme must be http or https' };
+  if (LOOPBACK_HOSTS.has(url.hostname)) return { ok: true, scope: 'loopback' };
+  if (url.protocol !== 'https:') return { ok: false, reason: 'a non-loopback host must use https' };
+  if (url.port !== '' && url.port !== '443') return { ok: false, reason: 'a non-loopback host must use port 443' };
+  let host = url.hostname.toLowerCase();
+  if (net.isIP(host.replace(/^\[|\]$/g, ''))) return { ok: false, reason: 'IP literals are not allowed' };
+  if (host.endsWith('.')) host = host.slice(0, -1);
+  if (!HOSTNAME_RE.test(host)) return { ok: false, reason: 'host must be a dotted DNS name' };
+  if (net.isIP(host)) return { ok: false, reason: 'IP literals are not allowed' };
+  if (PRIVATE_SUFFIXES.some((sfx) => host.endsWith(sfx))) return { ok: false, reason: 'host is on a private-use suffix' };
+  return { ok: true, scope: 'public' };
+}
 
 class CriteriaError extends Error {
   /** @param {number} index 1-based criterion index (0 = the list itself) @param {string} message */
@@ -72,7 +96,7 @@ function normalizeFile(spec, idx) {
 function normalizeHttp(spec, idx) {
   const obj = typeof spec === 'string' ? { url: spec } : spec;
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-    throw new CriteriaError(idx, 'http check spec must be a loopback URL or { url, status?, contains? }.');
+    throw new CriteriaError(idx, 'http check spec must be a loopback or public https URL or { url, status?, contains? }.');
   }
   const extra = Object.keys(obj).filter((k) => k !== 'url' && k !== 'status' && k !== 'contains');
   if (extra.length) throw new CriteriaError(idx, `http check spec has unknown key(s): ${extra.join(', ')}.`);
@@ -87,8 +111,9 @@ function normalizeHttp(spec, idx) {
     throw new CriteriaError(idx, 'http check url must use http or https.');
   }
   if (url.username || url.password) throw new CriteriaError(idx, 'http check url must not carry credentials.');
-  if (!LOOPBACK_HOSTS.has(url.hostname)) {
-    throw new CriteriaError(idx, `http check url must be loopback only (localhost, 127.0.0.1 or [::1]); got host "${url.hostname}".`);
+  const allowed = httpCriterionUrlAllowed(url);
+  if (!allowed.ok) {
+    throw new CriteriaError(idx, `http check url must be loopback, or https on a public DNS name; got host "${url.hostname}" (${allowed.reason}).`);
   }
   const status = obj.status === undefined ? 200 : obj.status;
   if (!Number.isInteger(status) || status < 100 || status > 599) {
@@ -216,7 +241,7 @@ function serializeCriteria(criteria) {
 // Appended to http criteria lines only (never stored in frontmatter). No backticks:
 // acCandidateLines extracts backticked text from AC lines.
 const HTTP_CRITERION_NOTE =
-  '(Checked by the scheduler from the host after this run. A job cannot reach host loopback: do not run this check yourself and never print FAIL for it.)';
+  '(Checked by the scheduler from the host after this run. The job sandbox may not reach this host: never run this check yourself and never print FAIL for it.)';
 
 /**
  * `- [ ] <id>: <statement>` checklist lines for # Acceptance criteria. The line of an
@@ -236,4 +261,5 @@ module.exports = {
   CriteriaError,
   CHECK_KINDS,
   HTTP_CRITERION_NOTE,
+  httpCriterionUrlAllowed,
 };

@@ -90,7 +90,7 @@ describe('applyStructuredPrdPatch', () => {
       acceptanceCriteria: ['a', { statement: 'x', check: { kind: 'http', spec: 'http://example.com/' } }],
     });
     assert.equal(bad.ok, false);
-    assert.match(bad.error, /criteria entry 2: http check url must be loopback only/);
+    assert.match(bad.error, /criteria entry 2: http check url must be loopback, or https on a public DNS name; got host "example.com"/);
   });
 
   it('acceptanceCriteria patch puts HTTP_CRITERION_NOTE on the http line only', () => {

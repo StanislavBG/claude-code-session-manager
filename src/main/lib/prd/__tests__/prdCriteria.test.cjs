@@ -73,11 +73,11 @@ test('http check: loopback URLs with expected status (default 200)', () => {
 });
 
 test('http check: non-loopback, bad scheme and bad status are refused with index', () => {
-  const r = refusal(['a', 'b', { statement: 'ext', check: { kind: 'http', spec: 'https://example.com/health' } }]);
+  const r = refusal(['a', 'b', { statement: 'ext', check: { kind: 'http', spec: 'http://example.com/health' } }]);
   expect(r.index).toBe(3);
-  expect(r.error).toMatch(/^criteria entry 3: http check url must be loopback only/);
-  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://127.0.0.1.evil.com/' } }]).error).toMatch(/loopback only/);
-  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://10.0.0.1/' } }]).error).toMatch(/loopback only/);
+  expect(r.error).toMatch(/^criteria entry 3: http check url must be loopback, or https on a public DNS name; got host "example.com"/);
+  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://127.0.0.1.evil.com/' } }]).error).toMatch(/public DNS name/);
+  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://10.0.0.1/' } }]).error).toMatch(/public DNS name/);
   expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'file:///etc/passwd' } }]).error).toMatch(/http or https/);
   expect(refusal([{ statement: 'x', check: { kind: 'http', spec: { url: 'http://localhost/', status: 700 } } }]).error).toMatch(/status/);
 });
@@ -172,7 +172,7 @@ test('createPrd refuses a bad structured criterion before allocating, naming the
   const r = await createPrd(entry('bad', { acceptanceCriteria: ['a', { statement: 'x', check: { kind: 'http', spec: 'http://example.com/' } }] }), remote);
   expect(r.ok).toBe(false);
   expect(r.status).toBe(400);
-  expect(r.error).toMatch(/^acceptance criteria entry 2: http check url must be loopback only/);
+  expect(r.error).toMatch(/^acceptance criteria entry 2: http check url must be loopback, or https on a public DNS name/);
   expect(fs.readdirSync(outDir)).toEqual([]);
 });
 
@@ -201,4 +201,30 @@ test('renderCriteriaLines: manual and command lines carry no note; mixed marks o
 test('serializeCriteria: http criterion statement does not carry the note', () => {
   const c = normalizeCriteria([{ statement: 'live', check: { kind: 'http', spec: 'http://localhost:8080/' } }]);
   expect(serializeCriteria(c)).not.toContain(HTTP_CRITERION_NOTE);
+});
+
+test('httpCriterionUrlAllowed: loopback and public https hosts', () => {
+  const { httpCriterionUrlAllowed } = require('../prdCriteria.cjs');
+  const a = (u) => httpCriterionUrlAllowed(new URL(u));
+  expect(a('https://stanislavbg.github.io/Graph-Explorer-One-Day/')).toEqual({ ok: true, scope: 'public' });
+  expect(a('https://example.com:443/')).toEqual({ ok: true, scope: 'public' });
+  expect(a('http://127.0.0.1:4317/')).toEqual({ ok: true, scope: 'loopback' });
+  expect(a('http://localhost/')).toEqual({ ok: true, scope: 'loopback' });
+  expect(a('http://[::1]:9/')).toEqual({ ok: true, scope: 'loopback' });
+  for (const u of ['http://example.com/', 'https://10.0.0.5/', 'https://192.168.1.2/', 'https://[fd00::1]/', 'https://8.8.8.8/',
+    'https://foo.local/', 'https://foo.internal/', 'https://foo.internal./', 'https://intranet/', 'https://example.com:8443/',
+    'https://a.lan/', 'https://a.home.arpa/', 'https://a.test/', 'https://a.localhost/']) {
+    const r = a(u);
+    expect(r.ok, u).toBe(false);
+    expect(typeof r.reason).toBe('string');
+  }
+});
+
+test('http check: public https accepted, others refused with the rule, credentials refused', () => {
+  const [c] = normalizeCriteria([{ statement: 'pages', check: { kind: 'http', spec: 'https://stanislavbg.github.io/Graph-Explorer-One-Day/' } }]);
+  expect(c.check.spec).toEqual({ url: 'https://stanislavbg.github.io/Graph-Explorer-One-Day/', status: 200 });
+  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'https://10.0.0.5/' } }]).error)
+    .toMatch('http check url must be loopback, or https on a public DNS name; got host "10.0.0.5"');
+  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'https://u:p@example.com/' } }]).error).toMatch(/credentials/);
+  expect(refusal([{ statement: 'x', check: { kind: 'http', spec: 'http://u:p@localhost/' } }]).error).toMatch(/credentials/);
 });

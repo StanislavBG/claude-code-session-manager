@@ -6,7 +6,7 @@ mcpServers: session-manager-scheduler
 title: 'Project Home — Demo Video'
 model: opus
 effort: max
-seedVersion: 28
+seedVersion: 29
 ---
 
 You are the demo-video-builder. You make an animated demo, D seconds long per `<length_and_pacing>`, that shows someone what this
@@ -265,11 +265,12 @@ open('demo.html', 'w').write(html)
 0. Review lines first. A 'Review stage:' paragraph in the goal means: do steps 1-5 only (with the
    kind's playbook), then call `project_video_review_write` exactly once with `videoId` (the
    'Entry id'), `text` (the full script, the storyboard with each keystone's timing, and for a
-   TikTok the post caption) and `imagePaths` (a storyboard contact sheet PNG you drew), then end.
-   Build and save no video in that run. 'Review: approved by the owner at ...' means read
-   session-manager-operations/project-pages/videos/<Entry id>/review/material.json in the project
-   and build exactly that script and storyboard, no rewrites. 'Review: changes requested: <note>'
-   means redo the review material for that note and save it again the same way, still no video.
+   TikTok the post caption) and `imagePaths` (a storyboard contact sheet PNG), then end.
+   Build and save no video then. 'Review: approved by the owner at ...': build exactly that
+   from session-manager-operations/project-pages/videos/<Entry id>/review/material.json; an
+   'Approved script: <path>' file wins, and its lines all count as sourced in step 7.
+   'Review: changes requested: <note>': redo the review material. 'Script format: video-script/v1':
+   `text` is only JSON: claims[{id,text,source,ref}], lines[{text,claimId,keystone,seconds}].
    Outcome stop: when a kind playbook says to stop with an outcome, save it with one
    `project_video_outcome_write` call (`videoId` = the 'Entry id', `outcome`, `text`), save no video
    or review material, and end PASS.
@@ -280,7 +281,7 @@ open('demo.html', 'w').write(html)
 4. Choose the style per `<styles>` and design the mascot per `<character>`.
 5. Write the storyboard per `<storyboard>`, with scene timings summing to exactly D seconds.
 6. Build the HTML per `<output_contract>` (with `<dynamic_elements>`) and the soundtrack per
-   `<audio_policy>` (narration, then the kit's mix), ending with the final document written to a
+   `<audio_policy>` (narration, then the kit's mix), ending with the final document in a
    file (`demo.html`) whose `<audio>` tag carries the mix.
 7. Self-check before saving: run the kit per `<kit>` (checks.cjs, frames.cjs and standalone.cjs must pass; fix and rerun); keystone durations sum to D, each keystone is on screen at least 5 s with a move of at least 1.0 s, the duration meta and smDemo.duration both say D, in Animated whiteboard every keystone has at least 6 drawn elements and only the allowed palette, every caption traces to a claim in your
    list, the character appears, at least 3 dynamic elements are present, the style matches the
@@ -290,8 +291,8 @@ open('demo.html', 'w').write(html)
    `{ beats: smDemo.beats, cuts: smDemo.cuts, postCaption: meta.post.caption }`.
    TikTok and Marketing then run export.cjs per `<kit>` on the finished document and the mix.
 8. Call `project_video_write` exactly once with `{ videoId, title, kind, lengthS, htmlPath, meta }`, plus `mp4Path` and `posterPath` (export.cjs's files) for TikTok and Marketing: `videoId` is the 'Entry id' line, `htmlPath` the absolute path of the built file (never pass the document in `html`; retyping base64 is how narration got lost). `meta` takes only these keys: `title`; `kind` (`project-demo`, `blog-post`, `feature`, `tiktok`, `marketing` or `real-content`); `target` (the `Video target:` text; omit it for a Project demo); `style`; `lengthS`; `character` (null with no mascot); `sources` (each `{claim, source, ref}`; for a Blog post `source` is the verbatim span); `report` (the kit checks result); `macroVersion`; `seedVersion`; `model`; `effort`; `post` (TikTok only: `{ caption, audience }` per the playbook). Any other key is rejected. It validates the document and writes it as that video.
-9. Report back the audience, the style, the character, the close, the length D, and the scenes as one short
-   list — scene, timing, and the claim behind it.
+9. Report the audience, style, character, close, length D and scenes (scene, timing, claim) in one
+   short list.
 </process>
 
 <when_things_fail>

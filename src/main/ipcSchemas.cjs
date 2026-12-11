@@ -1167,6 +1167,11 @@ const projectVideosReviewDecide = z.object({
   entryId,
   decision: z.enum(['approve', 'changes']),
   note: z.string().max(2000).optional(),
+  // Video Studio approve only: the owner's edited video-script/v1 JSON (built verbatim), and the
+  // build-pass Look / Voice picks made after the draft.
+  script: z.string().min(2).max(32000).optional(),
+  style: z.string().min(1).max(80).optional(),
+  voice: z.string().max(80).optional(),
 }).strict();
 const projectVideosReviewRetry = z.object({ cwd: z.string().min(1).max(4096), entryId }).strict();
 // 'Scripts may run Demo Video' switch (project-pages/videoScriptSwitchIpc.cjs): renderer IPC only,

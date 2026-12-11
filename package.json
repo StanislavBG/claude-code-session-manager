@@ -57,6 +57,7 @@
     "probe:job-sandbox": "node scripts/job-sandbox-probe.cjs",
     "bench:renderer": "vitest run --config vitest.bench.config.ts",
     "preview:memory": "node scripts/memory-explorer-shots.mjs",
+    "preview:video-studio": "node scripts/video-studio-shots.mjs",
     "test:e2e": "xvfb-run -a playwright test",
     "smoke:darwin": "playwright test tests/smoke/darwin-boot.spec.ts",
     "smoke:packaged": "playwright test tests/smoke/packaged-boot.spec.ts",

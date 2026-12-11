@@ -7,9 +7,11 @@
  * (serif title, `<kind> · <len>s · <style> · <ago>`, `Regenerate…`), the real VideoPlayer, then the
  * SOURCES and QUALITY REPORT cards from the entry's meta. No SCENES chips (§8.2).
  *
- * Generate video opens GenerateComposer on its video templates; Regenerate… opens it pre-filled from
- * the entry (`videoCfgFromEntry`, §8.3 — an entry with unreadable meta starts from the Project demo
- * defaults). Either way the composer's prompt lines reach `onLaunch` as the builtin-demo-video
+ * Generate video opens the Video Studio (studio/VideoStudio) at its Brief stage; Regenerate… opens it
+ * at Brief pre-filled from the entry (`videoCfgFromEntry`, §8.3 — an entry with unreadable meta starts
+ * from the Project demo defaults). The studio takes over the whole tab; its Library stage returns
+ * here. Its Draft script press is a review-stage press (`reviewStage: true`): every Demo Video press
+ * drafts a script first and builds only after it is approved. The studio's prompt lines reach `onLaunch` as the builtin-demo-video
  * macro's extraInstructions — Regenerate adds `Replace entry: <id>` last, so the job rebuilds that
  * entry in place (§7) — fitted under the IPC cap by PagesPane's `fitInstructions` — and `onLaunched`
  * hands ProjectHome the launch (title, sent lines, entry replaced) to keep.
@@ -21,9 +23,8 @@
  * the building row's place until the next launch.
  *
  * Empty (§4): no videos and nothing building shows LibraryEmptyState — one starter card per video
- * template, previewed in its style's colours. Its Generate launches that template's defaults
- * (`videoPromptLines` of `videoDefaults`) straight through `launch`; Customize opens the composer on
- * the template. A failed job's reason shows above the cards; the TIP link calls `onGoTools`.
+ * template, previewed in its style's colours. Generate and Customize both open the studio at Brief
+ * pre-filled with that template's defaults (no video without a script). A failed job's reason shows above the cards; the TIP link calls `onGoTools`.
  *
  * Video tools (`tools`): this project's `project-video` macros, one button each (`video-tool-<id>`, the
  * macro label) under Generate video — and above the empty state's cards. A tool with inputs opens the
@@ -66,7 +67,8 @@ import { AlmanacIcon } from '../../../layout/AlmanacIcon'
 import { VideoPlayer } from './VideoPlayer'
 import { createdLabel, fitInstructions } from './PagesPane'
 import { ProjectLibraryList, type LibraryRow } from './ProjectLibraryList'
-import { GenerateComposer, type ComposerRegen } from './GenerateComposer'
+import { VideoStudio, type StudioOpen } from './studio/VideoStudio'
+import { cfgFromDispatch } from './studio/studioModel'
 import { LibraryEmptyState } from './LibraryEmptyState'
 import { VideoReviewPanel } from './VideoReviewPanel'
 import { ScriptPressSwitch } from './ScriptPressSwitch'
@@ -77,7 +79,6 @@ import {
   VIDEO_TEMPLATES,
   videoCfgFromEntry,
   videoDefaults,
-  videoPromptLines,
   voiceLine,
   type VideoStyle,
 } from './composerTemplates'
@@ -554,9 +555,9 @@ export function VideosPane({
   const [toolVoices, setToolVoices] = useState<Record<string, string>>({})
   const voices = useVoiceOptions(cwd)
   const toolVoice = (tool: Macro): string => toolVoices[tool.id] ?? tool.voiceId ?? ''
-  // Open composer: `{}` = Generate video, `{ tplId }` = an empty-state card, `{ regen }` = Regenerate…
-  // (mounted per open — it reads its props once).
-  const [composer, setComposer] = useState<{ regen?: ComposerRegen; tplId?: string } | null>(null)
+  // The open studio (mounted per open — it reads `open` once): Generate video / an empty-state card at
+  // Brief, Regenerate… at Brief pre-filled from the entry.
+  const [studio, setStudio] = useState<StudioOpen | null>(null)
   // VideoReviewPanel's last loaded list (every status).
   const [reviews, setReviews] = useState<VideoReview[]>(NO_REVIEWS)
   // Badge job status by macro id: each tool's job plus Demo Video's own (its reviewed entries).
@@ -597,8 +598,8 @@ export function VideosPane({
   const failed = failureShown(jobStatus, lastLaunch) ? jobStatus : undefined
   const busy = !macro || launching !== null || build !== undefined
 
+  /** Draft script: the studio's review-stage press (the script pass); the build pass follows its approval. */
   const launch = (lines: string[], replaceEntryId?: string) => {
-    setComposer(null)
     if (!macro) return
     const { fixed, focus } = splitFocus(lines)
     const extra = fitInstructions(fixed, focus, replaceEntryId ? [`Replace entry: ${replaceEntryId}`] : [])
@@ -611,7 +612,7 @@ export function VideosPane({
     })
     // The build shows in this row once its job is queued.
     select(replaceEntryId ?? BUILDING_ROW_ID)
-    onLaunch(macro, extra)
+    onLaunch(macro, extra, undefined, { reviewStage: true })
   }
 
   /** The project tool an entry's review record names (null for Demo Video entries, reviewed or not). */
@@ -638,23 +639,10 @@ export function VideosPane({
       pressTool(named.tool, extra, inputValues)
       return
     }
-    const { tplId, cfg } = entry.meta
-      ? videoCfgFromEntry(entry.meta)
-      : { tplId: FALLBACK_TEMPLATE, cfg: videoDefaults(FALLBACK_TEMPLATE) }
-    setComposer({ regen: { entryId: entry.id, title: entry.meta?.title || entry.id, tplId, cfg } })
+    const { cfg } = entry.meta ? videoCfgFromEntry(entry.meta) : { cfg: videoDefaults(FALLBACK_TEMPLATE) }
+    setStudio({ stage: 'brief', cfg, entryId: entry.id, title: `Rebuild “${entry.meta?.title || entry.id}”` })
   }
 
-  const composerNode = composer && (
-    <GenerateComposer
-      kind="video"
-      regen={composer.regen}
-      initialTplId={composer.tplId}
-      onClose={() => setComposer(null)}
-      onGenerate={launch}
-      personaName={personaName}
-      voices={voices}
-    />
-  )
   const generateButton = (
     <button
       type="button"
@@ -662,7 +650,7 @@ export function VideosPane({
       data-kind="video"
       disabled={busy}
       title={macro ? undefined : NO_MACRO_TITLE}
-      onClick={() => setComposer({})}
+      onClick={() => setStudio({ stage: 'brief' })}
       className={`${GENERATE_CLASS} w-full`}
     >
       <AlmanacIcon name="plus" size={14} stroke={2} />
@@ -731,7 +719,8 @@ export function VideosPane({
     return videoRow(e, review ? reviewBadge(review) : null)
   })
   // Tool entries with a review record but no saved library entry yet (still building, waiting or failed).
-  const pendingToolEntries = reviews.filter((r) => r.dispatch?.macroId && !entries.some((e) => e.id === r.entryId))
+  // Demo Video reviews in progress show as studio rows (VideoReviewPanel) instead.
+  const pendingToolEntries = reviews.filter((r) => r.dispatch?.macroId && r.dispatch.macroId !== DEMO_VIDEO_ID && !entries.some((e) => e.id === r.entryId))
   const pendingNode = pendingToolEntries.length > 0 && (
     <ul data-testid="video-tool-entries" aria-label="Tool entries" className="m-0 flex flex-none list-none flex-col gap-1.5 p-0">
       {pendingToolEntries.map((r) => {
@@ -751,7 +740,14 @@ export function VideosPane({
       })}
     </ul>
   )
-  const reviewPanel = <VideoReviewPanel cwd={cwd} reloadKey={reviewReloadKey} onReviews={setReviews} />
+  const openStudioOn = (entryId: string) => {
+    const entry = entries.find((e) => e.id === entryId)
+    const review = reviewById.get(entryId)
+    const base = entry?.meta ? videoCfgFromEntry(entry.meta).cfg : videoDefaults(FALLBACK_TEMPLATE)
+    const cfg = cfgFromDispatch(review?.dispatch?.extraInstructions, base)
+    setStudio({ stage: review?.canRetry || review?.dispatch?.stage === 'final' ? 'build' : 'script', cfg, entryId, title: entry?.meta?.title || entryId })
+  }
+  const reviewPanel = <VideoReviewPanel cwd={cwd} reloadKey={reviewReloadKey} onReviews={setReviews} onOpenStudio={openStudioOn} />
   const selectedTool = selected ? toolFor(selected) : null
   const regenDisabled = selectedTool
     ? !selectedTool.tool || launching !== null || isBuilding(toolJobStatus?.[selectedTool.tool.id])
@@ -763,7 +759,28 @@ export function VideosPane({
   const sub = buildingShown ? videoBuildSub(lastLaunch?.lines) : selected ? videoSub(selected) : ''
   const epicId = build?.epicId ?? null
 
-  // Both branches share one composer slot, so the first video landing while the composer is open keeps its form.
+  if (studio) {
+    return (
+      <VideoStudio
+        cwd={cwd}
+        open={studio}
+        entries={entries}
+        macro={macro}
+        launching={launching}
+        jobStatus={jobStatus}
+        personaName={personaName}
+        reloadKey={reviewReloadKey}
+        onDraft={launch}
+        onClose={() => setStudio(null)}
+        onOpenEntry={(id) => {
+          setStudio(null)
+          select(id)
+        }}
+        onOpenSession={onOpenSession}
+      />
+    )
+  }
+
   return (
     <>
       {reviewPanel}
@@ -882,8 +899,8 @@ export function VideosPane({
         {pendingNode}
         <LibraryEmptyState
           kind="video"
-          onQuick={(tplId) => launch(videoPromptLines(videoDefaults(tplId)))}
-          onCustomize={(tplId) => setComposer({ tplId })}
+          onQuick={(tplId) => setStudio({ stage: 'brief', cfg: videoDefaults(tplId, { hasPersona: !!personaName }) })}
+          onCustomize={(tplId) => setStudio({ stage: 'brief', cfg: videoDefaults(tplId, { hasPersona: !!personaName }) })}
           onGoTools={onGoTools}
           disabled={busy}
           disabledTitle={macro ? undefined : NO_MACRO_TITLE}
@@ -894,7 +911,6 @@ export function VideosPane({
       )}
       {/* The 'Scripts may run Demo Video' switch, once, below the Demo Video controls in both branches; IPC errors toast inside it. */}
       <ScriptPressSwitch cwd={cwd} />
-      {composerNode}
     </>
   )
 }

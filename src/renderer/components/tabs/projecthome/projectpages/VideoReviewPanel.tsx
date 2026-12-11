@@ -198,9 +198,38 @@ export interface VideoReviewPanelProps {
   reloadKey?: string
   /** Every loaded list (all statuses), for VideosPane's badges and tool Regenerate. */
   onReviews?: (reviews: VideoReview[]) => void
+  /**
+   * Demo Video scripts are decided in the Video Studio: with this set, a waiting or retryable
+   * builtin-demo-video review shows a compact `Script waiting for your OK` / `Build failed` row with
+   * Open in studio instead of the Approve / Retry card.
+   */
+  onOpenStudio?: (entryId: string) => void
 }
 
-export function VideoReviewPanel({ cwd, reloadKey, onReviews }: VideoReviewPanelProps) {
+const STUDIO_MACRO_ID = 'builtin-demo-video'
+
+function StudioRow({ review, onOpen }: { review: VideoReview; onOpen: (entryId: string) => void }) {
+  const failed = review.canRetry
+  const building = !failed && review.status !== 'waiting'
+  const head = failed ? 'Build failed' : building ? (review.dispatch?.stage === 'final' ? 'Building from the approved script' : 'Drafting the script') : 'Script waiting for your OK'
+  return (
+    <section
+      data-testid="video-studio-row"
+      data-entry={review.entryId}
+      className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-bg-hi px-4 py-2.5 ${failed ? 'border-red-400' : building ? 'border-rule-structural' : 'border-accent'}`}
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-[13.5px] font-semibold text-fg">{head}</span>
+        <span className="truncate font-mono text-[10.5px] text-fg-faint">{review.entryId}</span>
+      </span>
+      <button type="button" data-testid="video-studio-open" onClick={() => onOpen(review.entryId)} className={APPROVE_CLASS}>
+        {failed || (building && review.dispatch?.stage === 'final') ? 'Open the build' : 'Open the script'}
+      </button>
+    </section>
+  )
+}
+
+export function VideoReviewPanel({ cwd, reloadKey, onReviews, onOpenStudio }: VideoReviewPanelProps) {
   const showToast = useToast((s) => s.show)
   const [reviews, setReviews] = useState<VideoReview[]>([])
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -272,11 +301,17 @@ export function VideoReviewPanel({ cwd, reloadKey, onReviews }: VideoReviewPanel
     }
   }
 
-  const waiting = reviews.filter((r) => r.status === 'waiting')
-  const failed = reviews.filter((r) => r.canRetry)
-  if (waiting.length === 0 && failed.length === 0) return null
+  const inStudio = (r: VideoReview) => onOpenStudio !== undefined && r.dispatch?.macroId === STUDIO_MACRO_ID
+  // In progress in the studio: waiting on the human, failed, or a pass still running.
+  const studio = reviews.filter(
+    (r) => inStudio(r) && (r.status === 'waiting' || r.canRetry || r.status === 'building' || (r.status === 'approved' && (r.job?.state === 'queued' || r.job?.state === 'running'))),
+  )
+  const waiting = reviews.filter((r) => r.status === 'waiting' && !inStudio(r))
+  const failed = reviews.filter((r) => r.canRetry && !inStudio(r))
+  if (waiting.length === 0 && failed.length === 0 && studio.length === 0) return null
   return (
     <div data-testid="video-review-panel" className="flex flex-none flex-col gap-2.5">
+      {onOpenStudio && studio.map((r) => <StudioRow key={`studio-${r.entryId}`} review={r} onOpen={onOpenStudio} />)}
       {waiting.map((r) => (
         <ReviewCard key={r.entryId} review={r} busy={busyId !== null} onDecide={(id, d, n) => void decide(id, d, n)} />
       ))}

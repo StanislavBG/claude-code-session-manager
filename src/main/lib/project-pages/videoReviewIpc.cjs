@@ -11,6 +11,9 @@
  *   approve  — starts the tool's final run in the Epic that built the entry
  *              (runToolJob, review { decision: 'approved', at }), then writes
  *              decision.json with that same `at`.
+ *              A Video Studio approve may carry the owner's edited `script` (written first as
+ *              review/script.json, named to the builder as an 'Approved script:' line) and the
+ *              build-pass `style` / `voice` picks, which replace the recorded press's lines.
  *   changes  — re-runs the review stage with the owner's note, then writes
  *              decision.json with the note.
  *
@@ -110,8 +113,31 @@ function epicIsActive(readActiveIndex, cwd, epicId) {
   return !!entry && entry.status === 'active';
 }
 
-/** decide(deps, { cwd, entryId, decision, note }) — `cwd` already validated. */
-async function decide(deps, { cwd, entryId, decision, note }) {
+/**
+ * buildPassInstructions(extra, { style, voice, scriptRel }) — the recorded press's lines with the
+ * studio's build-pass picks: `Video style:` / `Voice:` replaced (voice '' = Default, no line), and an
+ * 'Approved script:' line naming the owner's script. Pure.
+ */
+function buildPassInstructions(extra, { style, voice, scriptRel } = {}) {
+  let lines = (typeof extra === 'string' ? extra : '').split(/\r?\n/).filter((l) => !/^\s*approved script:/i.test(l));
+  const oneLine = (v) => String(v).replace(/[\r\n]+/g, ' ').trim();
+  if (typeof style === 'string' && oneLine(style)) {
+    const at = lines.findIndex((l) => /^\s*video style:/i.test(l));
+    const line = `Video style: ${oneLine(style)}`;
+    if (at >= 0) lines[at] = line; else lines.push(line);
+  }
+  if (typeof voice === 'string') {
+    const kept = lines.filter((l) => !/^\s*voice:/i.test(l));
+    const at = kept.findIndex((l) => /^\s*video style:/i.test(l));
+    if (oneLine(voice)) kept.splice(at >= 0 ? at + 1 : kept.length, 0, `Voice: ${oneLine(voice)}`);
+    lines = kept;
+  }
+  if (scriptRel) lines.push(`Approved script: ${scriptRel}`);
+  return lines.join('\n').trim();
+}
+
+/** decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated. */
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -136,12 +162,23 @@ async function decide(deps, { cwd, entryId, decision, note }) {
       ? { decision: 'approved', at }
       : { decision: 'changes', note: trimmedNote };
 
+    let extra = dispatch.extraInstructions;
+    if (decision === 'approve' && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string')) {
+      let scriptRel = null;
+      if (typeof script === 'string') {
+        const saved = await videoReview.writeApprovedScript(cwd, entryId, script);
+        if (!saved || saved.ok !== true) return { ok: false, error: (saved && saved.error) || 'script not saved' };
+        scriptRel = saved.rel;
+      }
+      extra = buildPassInstructions(extra, { style, voice, scriptRel });
+    }
+
     const result = await runToolJob(deps, {
       cwd,
       macroId: dispatch.macroId,
       epicId: dispatch.epicId,
       inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
-      extraInstructions: replaceEntryInstructions(dispatch.extraInstructions, entryId),
+      extraInstructions: replaceEntryInstructions(extra, entryId),
       review,
     });
     if (!result || result.ok !== true) {
@@ -214,6 +251,9 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
       entryId: payload.entryId,
       decision: payload.decision,
       note: payload.note,
+      script: payload.script,
+      style: payload.style,
+      voice: payload.voice,
     });
   });
 
@@ -225,6 +265,6 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
 }
 
 module.exports = {
-  registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, retryable,
+  registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
   INACTIVE_ERROR, NOT_RETRYABLE_ERROR,
 };

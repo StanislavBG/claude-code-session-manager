@@ -139,19 +139,20 @@ test('rate_limit reap pause end to end: weekly cached name + refreshed five_hour
   assert.ok(Math.abs(t - FIVE_HOUR_EXPECTED) < 0.05, `threshold ${t}`);
 });
 
-test('effectiveUtilizationThreshold and bindingWindowPauseThreshold both read the pro-rated cap (no weekly pacing)', async () => {
+test('effectiveUtilizationThreshold reads the paced queue-lane cap; bindingWindowPauseThreshold stays pro-rated', async () => {
   const { effectiveUtilizationThreshold } = __test;
-  const { proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
+  const { pacedThreshold, proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
   const now = Date.now();
   const resetsAt = new Date(now + 96 * HOUR).toISOString();
   await withUsage(
     [{ kind: 'weekly_all', percent: 40, resets_at: resetsAt, scope: null, is_active: true }],
     () => billingReadingForPause(),
   );
+  const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt, now });
   const proRated = proRatedThreshold({ base: 90, window: 'weekly_all', resetsAt, now });
-  assert.ok(proRated > 90, `proRated ${proRated}`);
+  assert.ok(paced < proRated - 10, `paced ${paced} vs proRated ${proRated}`);
   const eff = effectiveUtilizationThreshold(90, now);
-  assert.ok(Math.abs(eff - proRated) < 0.01, `effective ${eff} vs proRated ${proRated}`);
+  assert.ok(Math.abs(eff - paced) < 0.01, `effective ${eff} vs paced ${paced}`);
   const pause = bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt }, now);
   assert.ok(Math.abs(pause - proRated) < 0.01, `pause ${pause} vs proRated ${proRated}`);
 });

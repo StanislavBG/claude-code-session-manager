@@ -154,11 +154,11 @@ test('script-lane alert persists state only on change', async () => {
   }
 });
 
-test('no hold -> no alert; a queue hold without a script-lane hold sends nothing', async () => {
+test('no hold -> no alert; a paced queue hold without a script-lane hold sends nothing', async () => {
   await reading(10, minuteReset(7 * DAY + HOUR));
   await scheduler.tickQueue();
-  // 93% on a far reset: over the queue line (90), under the script line (96).
-  await reading(93, minuteReset(7 * DAY + 3 * HOUR));
+  // 50% on a far reset: over the paced queue line, under the script line.
+  await reading(50, minuteReset(7 * DAY + 3 * HOUR));
   expect(scheduler.currentQueueHold()).toBeTruthy();
   expect(scheduler.currentScriptJobHold()).toBeNull();
   await scheduler.tickQueue();

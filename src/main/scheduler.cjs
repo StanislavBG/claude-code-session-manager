@@ -1298,7 +1298,7 @@ function trackAutoDispatchHoldAudit(hold, pending, startObserved = false) {
 
 /**
  * Script-lane usage-hold alert (owner toast). Its own open hold, never
- * openAutoDispatchHold: the queue lane holds earlier than the script lane (reserve band).
+ * openAutoDispatchHold: the paced queue lane holds earlier than the script lane.
  * @type {{ holdKey: string, reason: string, window: string | null, resetsAt: string | null, lastResetsAt: string | null, startedAt: string, unsentToast?: { stage: string, message: string } | null } | null}
  */
 let openScriptHold = null;
@@ -3139,9 +3139,9 @@ function currentAutoDispatchHold(config) {
 
 /**
  * The pro-rated (lane omitted) hold for `config`: scheduler chat turns,
- * continueJob and tool-confirmation resumes use it. Same limit as
- * currentAutoDispatchHold since weekly queue pacing was removed (2026-12-11);
- * it differs only in carrying no `lane: 'queue'` tag.
+ * continueJob and tool-confirmation resumes use it so Epic check-ins and a
+ * human Continue are not delayed by queue pacing. Same shape as
+ * currentAutoDispatchHold.
  */
 function currentProRatedHold(config) {
   const cfg = config || {};
@@ -3217,7 +3217,7 @@ function currentScriptJobHold() {
 }
 
 /**
- * The PRD-queue hold ('queue' lane, pro-rated) for the saved machine config —
+ * The PRD-queue hold (paced 'queue' lane) for the saved machine config —
  * what automatic dispatch obeys right now. A config read failure falls back
  * to DEFAULT_CONFIG, as usageHoldThreshold does.
  */
@@ -3328,7 +3328,7 @@ function resolveRateLimitPauseReset(logPath, billingResetIso, nowMs = Date.now()
 /**
  * The 'pause above' a rate_limit pause compares the billing binding window
  * with: the pro-rated (usage lane) threshold (utilizationHold.proRatedThreshold),
- * the same cap automatic dispatch obeys, for THAT window and its reset, so a
+ * NOT the paced queue-lane cap automatic dispatch obeys, for THAT window and its reset, so a
  * weekly window in its last days is not read as over a flat cap the hold
  * itself has already raised. Window name and reset come from the SAME
  * reading (the caller's refreshed billing reading) — pairing a cached name
@@ -3357,7 +3357,7 @@ function effectiveUtilizationThreshold(base, nowMs = Date.now()) {
   if (typeof base !== 'number' || !Number.isFinite(base)) return null;
   const reading = utilizationReading();
   if (reading.known !== true || typeof reading.percent !== 'number' || !Number.isFinite(reading.percent)) return null;
-  return autoDispatchHold.proRatedThreshold({ base, window: reading.window, resetsAt: reading.resetsAt, now: nowMs });
+  return autoDispatchHold.pacedThreshold({ base, window: reading.window, resetsAt: reading.resetsAt, now: nowMs });
 }
 
 /** Logs when a fresh billing reset was discarded because its reading is under threshold. */
@@ -3756,7 +3756,7 @@ function buildScheduleStatePayload(state) {
     utilization: cachedUtilization,
     utilizationWindow: cachedBindingWindowName,
     utilizationHold,
-    // Queue-lane pro-rated cap for the binding window (utilizationHold.proRatedThreshold).
+    // Queue-lane paced cap for the binding window (utilizationHold.pacedThreshold).
     effectiveUtilizationThreshold: effectiveUtilizationThreshold(state.config?.utilizationThreshold),
     pollHealth: {
       lastPollAt,
@@ -11379,11 +11379,12 @@ async function processToolConfirmationAnswers(state, { human = false } = {}) {
     }
     // No hold in force: a later hold audits every record once again. A human
     // tick that bypasses a hold in force does not count as the hold clearing.
-    // Pro-rated: an approved confirmation resumes a run a human already answered.
+    // Pro-rated (not paced): an approved confirmation resumes a run a human
+    // already answered, so queue pacing does not delay it.
     const rawHold = currentProRatedHold(state.config);
     if (!rawHold) toolConfirmationHeldKeys.clear();
     // Same bound for the per-row investigation / resume-recovery held keys
-    // (those obey the queue-lane hold).
+    // (those obey the paced queue-lane hold).
     pruneRowHeldKeys(state.jobs, currentAutoDispatchHold(state.config));
     if (!pending.length) return;
     // Same hold decision as the tick running this pass: an approval starts a

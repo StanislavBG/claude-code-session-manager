@@ -1506,7 +1506,7 @@ export interface ScheduleStateSnapshot {
   utilizationWindow?: string | null;
   /** Non-null while the when-available gate is holding the queue on utilization: which window, and its reset. */
   utilizationHold?: { window: string | null; percent: number; threshold: number; resetsAt: string | null } | null;
-  /** Queue-lane pro-rated cap (utilizationHold.proRatedThreshold) for the binding window of the last known reading; never below config.utilizationThreshold and never above 99 (or the saved value when that is 99 or more). null with no known reading. */
+  /** Queue-lane paced cap (utilizationHold.pacedThreshold) for the binding window of the last known reading; may be below config.utilizationThreshold on a weekly window and never rises above 99 (or the saved value when that is 99 or more). null with no known reading. */
   effectiveUtilizationThreshold?: number | null;
   /** Poll health — last billing poll result; used to detect stale utilization. */
   pollHealth?: SchedulePollHealth;

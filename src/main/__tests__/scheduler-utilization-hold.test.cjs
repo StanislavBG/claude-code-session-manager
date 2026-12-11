@@ -38,9 +38,9 @@ afterAll(() => {
 afterEach(() => { billing.fetchUsage = originalFetchUsage; });
 
 // Relative to now: a reset in the past no longer holds. Hold mechanics run on
-// the five_hour (session) window: a reset a full window ahead keeps the
-// pro-rated queue-lane threshold at the 90 base. The weekly window has its own
-// test (no weekly pacing since 2026-12-11).
+// the five_hour (session) window: a reset a full window ahead keeps both the
+// pro-rated and the paced queue-lane threshold at the 90 base. The weekly
+// window is paced (utilizationHold.pacedThreshold) and gets its own test.
 const RESET = new Date(Date.now() + 7 * 86_400_000 + 3_600_000).toISOString();
 const SESSION_RESET = new Date(Date.now() + 5 * 3_600_000 + 60_000).toISOString();
 function usageWith(sessionPct, weeklyPct = 10) {
@@ -117,15 +117,17 @@ test('ticks and clears the hold when the binding window is under threshold (sess
   expect(logs.some((l) => l.includes('— ticking'))).toBe(true);
 });
 
-test('the weekly window is not paced: 60% a full week out dispatches, 91% holds at the 90 base', async () => {
+test('the weekly window holds on the paced queue-lane cap, not the pro-rated one', async () => {
+  const { pacedThreshold, proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
   billing.fetchUsage = async () => usageWith(10, 60);
   await scheduler.refreshNextReset();
+  const now = Date.now();
+  const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now });
+  expect(paced).toBeLessThan(60);
+  expect(proRatedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now })).toBe(90);
   const r = await scheduler.tickQueue();
-  expect(r.reason).not.toBe('utilization-held');
-  billing.fetchUsage = async () => usageWith(10, 91);
-  await scheduler.refreshNextReset();
-  const held = await scheduler.tickQueue();
-  expect(held).toMatchObject({ fired: false, reason: 'utilization-held' });
+  expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
   const hold = scheduler.buildScheduleStatePayload(state()).utilizationHold;
-  expect(hold).toMatchObject({ window: 'weekly_all', percent: 91, threshold: 90, baseThreshold: 90 });
+  expect(hold).toMatchObject({ window: 'weekly_all', percent: 60, baseThreshold: 90 });
+  expect(hold.threshold).toBeCloseTo(paced, 1);
 });

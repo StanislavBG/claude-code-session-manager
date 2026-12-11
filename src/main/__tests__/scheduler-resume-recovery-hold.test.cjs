@@ -64,8 +64,9 @@ function weekly(pct, weeklyResetsAt = iso(WEEK_AHEAD)) {
   };
 }
 
-// Well under the queue-lane cap (pro-rated 'pause above'): a reading the hold clears on.
-const UNDER_CAP = 10;
+// Under the paced queue-lane cap even at the start of the weekly pace line
+// (utilizationHold.pacedThreshold, PACE_SLACK 35): a reading the hold clears on.
+const UNDER_PACE = 10;
 
 // A five_hour (session) reading with `resetIn` left and the weekly window low.
 async function sessionReading(pct, resetIn) {
@@ -77,7 +78,7 @@ async function sessionReading(pct, resetIn) {
         five_hour: { utilization: pct, resets_at: iso(resetIn) },
         limits: [
           { kind: 'session', percent: pct, resets_at: iso(resetIn), scope: null },
-          { kind: 'weekly_all', percent: UNDER_CAP, resets_at: iso(WEEK_AHEAD), scope: null },
+          { kind: 'weekly_all', percent: UNDER_PACE, resets_at: iso(WEEK_AHEAD), scope: null },
         ],
       },
     },
@@ -194,7 +195,7 @@ test('spawnResumeRecovery at 96% ≥ 90% spawns nothing, leaves the row needs_re
 });
 
 test('spawnResumeRecovery under the threshold reaches spawnJob with the resume target', async () => {
-  await reading(UNDER_CAP);
+  await reading(UNDER_PACE);
   const t = setupRow();
   await scheduler.spawnResumeRecovery(rowOf(t), target(t.job));
   expect(spawned).toEqual([{ slug: t.slug, resume: t.job.sessionId }]);
@@ -218,7 +219,7 @@ test('the periodic pass defers while held, then resumes the job once the hold cl
   expect(rowOf(t).resumeRecoveryAttempted).toBeUndefined();
   expect(heldEvents(t.slug)).toHaveLength(1);
 
-  await reading(UNDER_CAP);
+  await reading(UNDER_PACE);
   await scheduler.reverifyNeedsReview();
   await waitFor(() => spawned.length > 0);
   expect(spawned).toEqual([{ slug: t.slug, resume: t.job.sessionId }]);
@@ -234,7 +235,7 @@ test('one resume_recovery_held line per row per hold; a cleared then new hold au
   expect(heldEvents(t.slug)).toHaveLength(1);
 
   // Hold clears: the row is launched and its key removed.
-  await reading(UNDER_CAP);
+  await reading(UNDER_PACE);
   await scheduler.spawnResumeRecovery(rowOf(t), target(t.job));
   expect(spawned).toEqual([{ slug: t.slug, resume: t.job.sessionId }]);
   expect(heldEvents(t.slug)).toHaveLength(1);

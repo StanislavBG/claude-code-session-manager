@@ -195,10 +195,12 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     '6d73519d2e56d3106e5e21045d1b4d5ad51dfe159e5cd999d31869c22daae79f',
   ]),
   // v2 (breaking): feedback_open_session now requires ask + where (proposal-ask-where-fields).
-  // Additive since: 'jsonSchema' on taskRuntimeKeys (runtime.jsonSchema → --json-schema).
+  // Additive since: 'jsonSchema' on taskRuntimeKeys (runtime.jsonSchema → --json-schema),
+  // then 'ledger' on taskBodyKeys (POST /admin/tasks ledger:'session-manager', RULE-17 own ledger).
   2: Object.freeze([
     '6bbafa637a384b9f6a34f6edfb56a6cbef51fcff6c591c27ddb88a5bb47fd8dc',
     '9396d8a3c38ccfa1d87afa3dca621043d98348f19f5f9ec2abcfec0fd2c8c9a5',
+    '5a56892d078a6d0f812ceaaa7b4f9654d5f16ea6d0fcb0a6b3937e6e01e7e169',
   ]),
 });
 

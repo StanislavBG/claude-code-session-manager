@@ -466,3 +466,56 @@ test('httpRetry with keepBody: the re-run replaces body fields in place', async 
   });
   expect(r).toEqual({ id: 'kb', kind: 'http', ok: true, detail: 'HTTP 200', body: 'fresh', bodyBytes: 5, truncated: false, attempts: 2 });
 });
+
+// ── gh criteria (host-side `gh api`, fake execFile) ──
+function fakeExec(result, calls = []) {
+  return (file, args, opts, cb) => {
+    calls.push({ file, args, opts });
+    const { err = null, stdout = '', stderr = '' } = result;
+    setImmediate(() => cb(err, stdout, stderr));
+  };
+}
+const ghOut = (line, body) => `${line}\r\nContent-Type: application/json\r\n\r\n${body}`;
+
+test('gh: 200 ok runs gh api GET --include without a shell', async () => {
+  const calls = [];
+  const [row] = await runCriteriaChecks({ criteria: [crit('g1', 'gh', { path: '/repos/o/r', status: 200, contains: '"name"' })], cwd: mkcwd(), keepBody: true, execFile: fakeExec({ stdout: ghOut('HTTP/2.0 200 OK', '{"name":"r"}') }, calls) });
+  expect(row.ok).toBe(true);
+  expect(row.body).toBe('{"name":"r"}');
+  expect(calls[0].file).toBe('gh');
+  expect(calls[0].args).toEqual(['api', '--method', 'GET', '--include', '/repos/o/r']);
+  expect(calls[0].opts.shell).toBeFalsy();
+  expect(calls[0].opts.timeout).toBe(20_000);
+});
+
+test('gh: 404 expected 404 is ok even on non-zero exit', async () => {
+  const err = Object.assign(new Error('exit 1'), { code: 1 });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', { path: '/repos/o/r/pages', status: 404 })], cwd: mkcwd(), execFile: fakeExec({ err, stdout: ghOut('HTTP/1.1 404 Not Found', '{}') }) });
+  expect(row.ok).toBe(true);
+});
+
+test('gh: 404 when 200 expected is ok false', async () => {
+  const err = Object.assign(new Error('exit 1'), { code: 1 });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', '/repos/o/r')], cwd: mkcwd(), httpRetry: { sleep: async () => {} }, execFile: fakeExec({ err, stdout: ghOut('HTTP/2.0 404 Not Found', '{}') }) });
+  expect(row.ok).toBe(false);
+  expect(row.attempts).toBeUndefined();
+});
+
+test('gh: ENOENT is unverifiable', async () => {
+  const err = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', '/repos/o/r')], cwd: mkcwd(), execFile: fakeExec({ err }) });
+  expect(row).toMatchObject({ ok: null, detail: 'gh is not installed on the host' });
+});
+
+test('gh: unauthenticated is unverifiable', async () => {
+  const err = Object.assign(new Error('exit 4'), { code: 4 });
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', '/repos/o/r')], cwd: mkcwd(), execFile: fakeExec({ err, stderr: 'To get started with GitHub CLI, please run:  gh auth login' }) });
+  expect(row).toMatchObject({ ok: null, detail: 'gh is not authenticated on the host' });
+});
+
+test('gh: disallowed path refused without calling execFile', async () => {
+  const calls = [];
+  const [row] = await runCriteriaChecks({ criteria: [crit('g', 'gh', '/repos/o/r/issues?x=1')], cwd: mkcwd(), execFile: fakeExec({}, calls) });
+  expect(row.ok).toBe(false);
+  expect(calls).toHaveLength(0);
+});

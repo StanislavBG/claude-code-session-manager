@@ -50,7 +50,8 @@ const http = require('node:http');
 const https = require('node:https');
 const dns = require('node:dns');
 const net = require('node:net');
-const { httpCriterionUrlAllowed } = require('../prd/prdCriteria.cjs');
+const childProcess = require('node:child_process');
+const { httpCriterionUrlAllowed, ghApiPathAllowed } = require('../prd/prdCriteria.cjs');
 const { parseChain, runIsolatedSequence } = require('./definitionOfDone.cjs');
 
 const COMMAND_CAP_MS = 300_000;
@@ -60,6 +61,7 @@ const FILE_READ_MAX_BYTES = 16 * 1024 * 1024;
 const DETAIL_MAX_CHARS = 500;
 const HTTP_RETRY_ATTEMPTS = 3;
 const HTTP_RETRY_DELAY_MS = 10_000;
+const GH_TIMEOUT_MS = 20_000;
 
 /** Addresses a public criterion host must never resolve to. */
 const BLOCKED = new net.BlockList();
@@ -279,6 +281,57 @@ async function runHttpCheck(spec, timeoutMs, keepBody = false, io = {}) {
 }
 
 /**
+ * @typedef {(file: string, args: string[], opts: object, cb: (err: any, stdout: string, stderr: string) => void) => unknown} ExecFileFn
+ */
+
+/**
+ * gh criterion: host-side `gh api --method GET --include <path>` (no shell). The
+ * credential stays in this (scheduler) process; the row holds only status + body.
+ * Missing gh / unauthenticated / timeout / unparseable output → ok:null (unverifiable).
+ * @param {unknown} spec
+ * @param {number} timeoutMs
+ * @param {boolean} [keepBody]
+ * @param {{ execFile?: ExecFileFn }} [opts]
+ * @returns {Promise<{ok: boolean|null, detail: string, refused?: boolean, body?: string, bodyBytes?: number, truncated?: boolean}>}
+ */
+async function runGhCheck(spec, timeoutMs = GH_TIMEOUT_MS, keepBody = false, opts = {}) {
+  const obj = typeof spec === 'string' ? { path: spec } : (spec && typeof spec === 'object' ? /** @type {any} */ (spec) : {});
+  const p = obj.path;
+  const allowed = ghApiPathAllowed(p);
+  if (!allowed.ok) return { ok: false, refused: true, detail: `gh path refused: ${allowed.reason}` };
+  const want = Number.isInteger(obj.status) ? obj.status : 200;
+  const contains = typeof obj.contains === 'string' && obj.contains ? obj.contains : null;
+  const exec = /** @type {ExecFileFn} */ (opts.execFile || childProcess.execFile);
+  /** @type {{err: any, stdout: string, stderr: string}} */
+  const res = await new Promise((resolve) => {
+    try {
+      exec('gh', ['api', '--method', 'GET', '--include', p], { timeout: timeoutMs, maxBuffer: HTTP_BODY_MAX_BYTES * 4, windowsHide: true }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+    } catch (e) {
+      resolve({ err: e, stdout: '', stderr: '' });
+    }
+  });
+  const { err, stdout, stderr } = res;
+  if (err && err.code === 'ENOENT') return { ok: null, detail: 'gh is not installed on the host' };
+  if (stdout.includes('gh auth login') || stderr.includes('gh auth login')) return { ok: null, detail: 'gh is not authenticated on the host' };
+  if (err && (err.killed || err.signal === 'SIGTERM' || err.code === 'ETIMEDOUT')) return { ok: null, detail: 'timed out' };
+  const m = /^HTTP\/[\d.]+\s+(\d{3})\b/m.exec(stdout);
+  if (!m) return { ok: null, detail: 'no HTTP status' };
+  const status = Number(m[1]);
+  const sep = /\r?\n\r?\n/.exec(stdout.slice(m.index));
+  const rawBody = sep ? stdout.slice(m.index + sep.index + sep[0].length) : '';
+  const buf = Buffer.from(rawBody, 'utf8');
+  const truncated = buf.length > HTTP_BODY_MAX_BYTES;
+  const text = truncated ? buf.subarray(0, HTTP_BODY_MAX_BYTES).toString('utf8') : rawBody;
+  /** @type {{ok: boolean, detail: string, body?: string, bodyBytes?: number, truncated?: boolean}} */
+  let r;
+  if (status !== want) r = { ok: false, detail: `gh api ${p}: status ${status}, expected ${want}` };
+  else if (contains !== null && !text.includes(contains)) r = { ok: false, detail: `gh api ${p}: status ${status} but body lacks ${JSON.stringify(contains)}` };
+  else r = { ok: true, detail: `gh api ${p}: status ${status}` };
+  if (keepBody) Object.assign(r, { body: text, bodyBytes: Math.min(buf.length, HTTP_BODY_MAX_BYTES), truncated });
+  return r;
+}
+
+/**
  * @typedef {{id: string, kind: string, ok: boolean|null, detail: string, body?: string, bodyBytes?: number, truncated?: boolean, attempts?: number}} CheckRow
  * @typedef {{ attempts?: number, delayMs?: number, sleep?: (ms: number) => Promise<void> }} HttpRetry
  */
@@ -293,7 +346,7 @@ async function runHttpCheck(spec, timeoutMs, keepBody = false, io = {}) {
 function toRow(id, kind, r, keepBody) {
   /** @type {CheckRow} */
   const row = { id, kind, ok: r.ok, detail: r.detail };
-  if (keepBody && kind === 'http' && typeof r.body === 'string') {
+  if (keepBody && (kind === 'http' || kind === 'gh') && typeof r.body === 'string') {
     row.body = r.body;
     row.bodyBytes = r.bodyBytes;
     row.truncated = r.truncated;
@@ -326,7 +379,8 @@ function normalizeRetry(httpRetry) {
 /**
  * Run every criterion's check in `cwd`, in order.
  *
- * @param {{ criteria: unknown, cwd: string, commandCapMs?: number, httpTimeoutMs?: number, keepBody?: boolean, httpRetry?: HttpRetry, lookup?: LookupAll, request?: RequestFn }} opts
+ * @param {{ criteria: unknown, cwd: string, commandCapMs?: number, httpTimeoutMs?: number, keepBody?: boolean, httpRetry?: HttpRetry, lookup?: LookupAll, request?: RequestFn, execFile?: ExecFileFn }} opts
+ *   execFile (tests): injected child_process.execFile for gh checks (never retried).
  *   lookup / request (tests): injected DNS lookup ({all:true} form) and request function for http checks.
  *   commandCapMs / httpTimeoutMs exist for tests; callers use the defaults.
  *   keepBody (default false): http rows also carry { body, bodyBytes, truncated };
@@ -335,7 +389,7 @@ function normalizeRetry(httpRetry) {
  *   http rows then also carry `attempts`.
  * @returns {Promise<CheckRow[]>}
  */
-async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS, httpTimeoutMs = HTTP_TIMEOUT_MS, keepBody = false, httpRetry, lookup, request }) {
+async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS, httpTimeoutMs = HTTP_TIMEOUT_MS, keepBody = false, httpRetry, lookup, request, execFile }) {
   const io = { lookup, request };
   if (!Array.isArray(criteria) || !criteria.length) return [];
   const keep = keepBody === true;
@@ -355,6 +409,7 @@ async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS,
       else if (kind === 'command') r = await runCommandCheck(check.spec, commandCapMs, cwd);
       else if (kind === 'file') r = runFileCheck(check.spec, cwd);
       else if (kind === 'http') r = await runHttpCheck(check.spec, httpTimeoutMs, keep, io);
+      else if (kind === 'gh') r = await runGhCheck(check.spec, GH_TIMEOUT_MS, keep, { execFile });
       else r = { ok: false, detail: `unknown check kind ${JSON.stringify(kind)}` };
     } catch (e) {
       r = { ok: false, detail: errDetail(e) };
@@ -390,4 +445,4 @@ async function runCriteriaChecks({ criteria, cwd, commandCapMs = COMMAND_CAP_MS,
   return out;
 }
 
-module.exports = { runCriteriaChecks, COMMAND_CAP_MS, HTTP_TIMEOUT_MS, HTTP_BODY_MAX_BYTES, HTTP_RETRY_ATTEMPTS, HTTP_RETRY_DELAY_MS };
+module.exports = { runCriteriaChecks, runGhCheck, GH_TIMEOUT_MS, COMMAND_CAP_MS, HTTP_TIMEOUT_MS, HTTP_BODY_MAX_BYTES, HTTP_RETRY_ATTEMPTS, HTTP_RETRY_DELAY_MS };

@@ -4678,7 +4678,7 @@ async function readStoredCriteriaChecks(cwd, epicId, slug) {
  */
 async function runDispatchCriteriaChecks(cwd, epicId, slug, criteria, stored, { httpRetry } = {}) {
   try {
-    const subset = criteria.filter((c) => c && c.check && (c.check.kind === 'http' || c.check.kind === 'file'));
+    const subset = criteria.filter((c) => c && c.check && (c.check.kind === 'http' || c.check.kind === 'gh' || c.check.kind === 'file'));
     if (!subset.length) return stored;
     const ranAt = new Date().toISOString();
     const rows = await runCriteriaChecks({
@@ -4761,7 +4761,7 @@ async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry }
         try { ownCriteria = parsePrdFile(ownText).frontmatter.criteria; } catch { ownCriteria = null; }
       }
       const mech = Array.isArray(ownCriteria)
-        ? ownCriteria.filter((c) => c && c.check && (c.check.kind === 'http' || c.check.kind === 'file'))
+        ? ownCriteria.filter((c) => c && c.check && (c.check.kind === 'http' || c.check.kind === 'gh' || c.check.kind === 'file'))
         : [];
       if (mech.length) {
         const mechIds = new Set(mech.map((c) => c.id));

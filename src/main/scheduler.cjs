@@ -8989,15 +8989,12 @@ const PLAN_REVIEW_HELD_PREFIX = 'held: plan-review';
 const USAGE_HELD_PREFIX = 'held: usage';
 
 /** Row reason for a utilization auto-dispatch hold.
- * Names when dispatch resumes at current use before the window reset, so a
- * pace hold that lifts in a day does not read as a wait until the reset.
- * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null, resumesAt?: string|null}} hold
+ * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null}} hold
  * @returns {string} */
 function usageHoldRowReason(hold) {
   const t = Number(hold?.threshold);
   const thr = Number.isFinite(t) ? String(Math.round(t * 10) / 10) : '?';
-  const resumes = hold?.resumesAt ? `, resumes ${hold.resumesAt} at current use` : '';
-  return `${USAGE_HELD_PREFIX} — ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}% ≥ ${thr}%${resumes}, window resets ${hold?.resetsAt ?? 'unknown'}`;
+  return `${USAGE_HELD_PREFIX} — ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}% ≥ ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}`;
 }
 
 /** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */

@@ -133,14 +133,14 @@ test.each(['scriptJobHold', 'queueHold'])('a throwing %s dep answers 503 usage_h
   expect(res.body).toEqual({ ok: false, error: 'usage_hold_error', details: `${key} broke` });
 });
 
-/** A queue-lane hold from the real rule over a weekly 75% reading 3 days into the window (paced limit ≈62). */
+/** A queue-lane hold from the real rule over a weekly 60% reading 3 days into the window. */
 function queueHoldFor(config) {
   const now = Date.parse('2026-12-01T00:00:00.000Z');
   const resetsAt = new Date(now + 4 * 24 * 3_600_000).toISOString();
   return () => utilizationHold.evaluateAutoDispatchHold({
     firePolicy: config.firePolicy,
     threshold: config.utilizationThreshold,
-    reading: { known: true, percent: 75, window: "weekly_all", resetsAt, windows: [{ window: "weekly_all", percent: 75, resetsAt }] },
+    reading: { known: true, percent: 60, window: "weekly_all", resetsAt, windows: [{ window: "weekly_all", percent: 60, resetsAt }] },
     now,
     lane: 'queue',
   });
@@ -150,7 +150,7 @@ test('saved threshold 99 -> queueHold null; the same reading at 90 is paced-held
   const at99 = await call({ usageHold: () => null, threshold: () => 99, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 99 }) });
   expect(at99.body.queueHold).toBeNull();
   const at90 = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 90 }) });
-  expect(at90.body.queueHold).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 75 });
+  expect(at90.body.queueHold).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 60 });
 });
 
 test("firePolicy manual -> queueHold.reason 'manual-fire-policy'", async () => {

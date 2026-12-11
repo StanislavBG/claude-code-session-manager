@@ -119,15 +119,15 @@ test('ticks and clears the hold when the binding window is under threshold (sess
 
 test('the weekly window holds on the paced queue-lane cap, not the pro-rated one', async () => {
   const { pacedThreshold, proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
-  billing.fetchUsage = async () => usageWith(10, 60);
+  billing.fetchUsage = async () => usageWith(10, 40);
   await scheduler.refreshNextReset();
   const now = Date.now();
   const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now });
-  expect(paced).toBeLessThan(60);
+  expect(paced).toBeLessThan(40);
   expect(proRatedThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now })).toBe(90);
   const r = await scheduler.tickQueue();
   expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
   const hold = scheduler.buildScheduleStatePayload(state()).utilizationHold;
-  expect(hold).toMatchObject({ window: 'weekly_all', percent: 60, baseThreshold: 90 });
+  expect(hold).toMatchObject({ window: 'weekly_all', percent: 40, baseThreshold: 90 });
   expect(hold.threshold).toBeCloseTo(paced, 1);
 });

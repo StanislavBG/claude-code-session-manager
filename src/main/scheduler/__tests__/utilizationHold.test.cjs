@@ -51,15 +51,11 @@ test('non-finite threshold returns null', () => {
 });
 
 test('single reading at the threshold holds (90 at 90)', () => {
-  // The pro-rated limit starts rising once the reset is under a week away,
-  // so 90% resumes about 7 days before FUTURE, well before the reset.
-  const r = evalHold({ reading: single(90) });
-  expect(r).toEqual({
+  expect(evalHold({ reading: single(90) })).toEqual({
     reason: 'utilization-held', window: 'weekly_all', percent: 90, threshold: 90, resetsAt: FUTURE,
-    baseThreshold: 90, resumesAt: expect.any(String),
-    detail: `weekly_all window at 90% ≥ 90%, resumes ${r.resumesAt} at current use, window resets ${FUTURE}`,
+    baseThreshold: 90,
+    detail: `weekly_all window at 90% ≥ 90%, resets ${FUTURE}`,
   });
-  expect(Math.abs(Date.parse(r.resumesAt) - (Date.parse(FUTURE) - 7 * 24 * 3600 * 1000))).toBeLessThanOrEqual(2 * 60_000);
 });
 
 test('single reading just below the threshold does not hold (89.9 at 90)', () => {
@@ -69,7 +65,7 @@ test('single reading just below the threshold does not hold (89.9 at 90)', () =>
 test('detail uses binding and unknown for null window and resetsAt', () => {
   const r = evalHold({ reading: { percent: 95.5, window: null, resetsAt: null, known: true, windows: null } });
   expect(r).toMatchObject({ reason: 'utilization-held', window: null, percent: 95.5, resetsAt: null });
-  expect(r.detail).toBe('binding window at 95.5% ≥ 90%, window resets unknown');
+  expect(r.detail).toBe('binding window at 95.5% ≥ 90%, resets unknown');
 });
 
 test("Self's case: session reset, weekly_all still holds; then null after weekly reset", () => {
@@ -144,7 +140,7 @@ test('a window with a null resetsAt holds and is named (counts as last)', () => 
   };
   const r = evalHold({ reading });
   expect(r).toMatchObject({ reason: 'utilization-held', window: 'mystery', percent: 91, resetsAt: null });
-  expect(r.detail).toBe('mystery window at 91% ≥ 90%, window resets unknown');
+  expect(r.detail).toBe('mystery window at 91% ≥ 90%, resets unknown');
 });
 
 test('an unparseable resetsAt counts as not reset and as last', () => {
@@ -232,8 +228,7 @@ test('base 90, weekly_all with reset 41 h ahead: 82% and 98.9% run, 99% holds at
   expect(evalHold({ reading: single(98.9, reset) })).toBeNull();
   const r = evalHold({ reading: single(99, reset) });
   expect(r).toMatchObject({ reason: 'utilization-held', window: 'weekly_all', percent: 99, threshold: 99, baseThreshold: 90 });
-  expect(r.detail).toBe(`weekly_all window at 99% ≥ 99% (pause above 90%, pro-rated: 1.7 days to reset), window resets ${reset}`);
-  expect(r.resumesAt).toBeUndefined();
+  expect(r.detail).toBe(`weekly_all window at 99% ≥ 99% (pause above 90%, pro-rated: 1.7 days to reset), resets ${reset}`);
 });
 
 test('base 90, weekly_all 4.5 days left: 94 runs, 95 holds at 94.5', () => {
@@ -247,8 +242,7 @@ test('base 90, five_hour 95%: 4 h left holds (cap ~92.5), 1 h left runs', () => 
   const r = evalHold({ reading: single(95, at(4 * H), 'five_hour') });
   expect(r).toMatchObject({ reason: 'utilization-held', window: 'five_hour', percent: 95, baseThreshold: 90 });
   expect(r.threshold).toBeCloseTo(92.52, 9);
-  expect(r.detail).toBe(`five_hour window at 95% ≥ 92.5% (pause above 90%, pro-rated: 4.0 h to reset), resumes ${r.resumesAt} at current use, window resets ${at(4 * H)}`);
-  expect(Date.parse(r.resumesAt)).toBeLessThan(Date.parse(at(4 * H)));
+  expect(r.detail).toBe(`five_hour window at 95% ≥ 92.5% (pause above 90%, pro-rated: 4.0 h to reset), resets ${at(4 * H)}`);
   expect(evalHold({ reading: single(95, at(1 * H), 'five_hour') })).toBeNull();
 });
 
@@ -312,11 +306,11 @@ function paced(elapsed, base = 90, window = 'weekly_all') {
 }
 
 test('pacedThreshold rises from PACE_SLACK to the ceiling across the week', () => {
-  expect(utilizationHold.PACE_SLACK).toBe(35);
-  expect(paced(0)).toBeCloseTo(35, 5);
-  expect(paced(0.33)).toBeCloseTo(56.12, 5);
-  expect(paced(0.5)).toBeCloseTo(67, 5);
-  expect(paced(0.85)).toBeCloseTo(89.4, 5);
+  expect(utilizationHold.PACE_SLACK).toBe(15);
+  expect(paced(0)).toBeCloseTo(15, 5);
+  expect(paced(0.33)).toBeCloseTo(42.72, 5);
+  expect(paced(0.5)).toBeCloseTo(57, 5);
+  expect(paced(0.85)).toBeCloseTo(86.4, 5);
   const after = { base: 90, window: 'weekly_all', resetsAt: RESET, now: R + 1000 };
   expect(utilizationHold.pacedThreshold(after)).toBe(utilizationHold.proRatedThreshold(after));
 });
@@ -350,17 +344,16 @@ test('script lane adds the reserve band, capped; base 99/100 unchanged in every 
 });
 
 test('queue lane hold names the paced cap; usage/omitted lane keeps today\'s keys', () => {
-  const r = { percent: 70, window: 'weekly_all', resetsAt: RESET, known: true, windows: null };
+  const r = { percent: 60, window: 'weekly_all', resetsAt: RESET, known: true, windows: null };
   const now = R - WEEK / 2;
   const q = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now, lane: 'queue' });
   expect(q?.lane).toBe('queue');
-  expect(q?.threshold).toBeCloseTo(67, 5);
-  expect(q?.detail).toContain('(paced: 67% allowed with 3.5 days to reset)');
-  expect(q?.resumesAt).toBeDefined();
+  expect(q?.threshold).toBeCloseTo(57, 5);
+  expect(q?.detail).toContain('(paced: 57% allowed with 3.5 days to reset)');
   const hi = { ...r, percent: 98 };
   const plain = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: hi, now });
   const usage = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: hi, now, lane: 'usage' });
   expect(usage).toEqual(plain);
-  expect(Object.keys(plain ?? {}).sort()).toEqual(['baseThreshold', 'detail', 'percent', 'reason', 'resetsAt', 'resumesAt', 'threshold', 'window']);
+  expect(Object.keys(plain ?? {}).sort()).toEqual(['baseThreshold', 'detail', 'percent', 'reason', 'resetsAt', 'threshold', 'window']);
   expect(utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now })).toBeNull();
 });

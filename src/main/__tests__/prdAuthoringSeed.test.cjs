@@ -40,8 +40,8 @@ describe('seedAuthoringGuide', () => {
 
 describe('shipped PRD_AUTHORING.md', () => {
   const body = fs.readFileSync(path.join(__dirname, '..', 'templates', 'PRD_AUTHORING.md'), 'utf8');
-  it('carries the v38 stamp', () => {
-    expect(body.split('\n')[0]).toBe('<!-- PRD_AUTHORING.md v38 -->');
+  it('carries the v39 stamp', () => {
+    expect(body.split('\n')[0]).toBe('<!-- PRD_AUTHORING.md v39 -->');
   });
   it('has the Job sandbox limits section and a §14 pointer', () => {
     expect(body).toContain('### Job sandbox limits');

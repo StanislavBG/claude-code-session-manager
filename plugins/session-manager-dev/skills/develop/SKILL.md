@@ -146,8 +146,9 @@ three failure modes have different fixes:
    needs another PRD's output.
 9. **Write plain, checkable criteria.** Each names a file, a symbol and the result; one names
    the test file and tests. Commands go in `gate`. No open-ended "grep X and update" lines.
-   A check against a running local service is an `http` criterion `{ kind: 'http', spec: { url, status?, contains? } }` (loopback only), run by the scheduler outside the sandbox,
+   A check against a running local service is an `http` criterion `{ kind: 'http', spec: { url, status?, contains? } }`, run by the scheduler outside the sandbox,
    because a job's Bash cannot reach host loopback; the URL host is 127.0.0.1 or localhost, whichever the server listens on ([::1] only for an IPv6 listener), never the machine hostname, which criteria refuse.
+   For live remote state, use an `http` criterion on a public https DNS name, or a `gh` criterion `{ kind: 'gh', spec: { path: '/repos/OWNER/REPO', status? } }` (GET, run with the host's gh); never in-job gh/curl.
    Write a structural expectation (for example every item has a non-empty field) in the criterion statement; the validator judges it from the stored response body.
    An http criterion may sit on a judged PRD or on the validate PRD itself; both are run from the host at validator dispatch and stored in that PRD's outcome checks.
    What http cannot express (auth, POST, UI) the architect checks at PLAN SETTLED from the Epic.

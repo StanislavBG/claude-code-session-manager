@@ -320,6 +320,35 @@ describe('EpicTerminalPane (PRD 831)', () => {
     expect(cmdWrite![0].data).toContain("--model 'sonnet'")
   })
 
+
+  it('an undefined sessionId never crosses IPC: no model/effort/packs resolve, --model pinned to sonnet', async () => {
+    const { write } = installWindowApiMock()
+    const resolveEpicModel = vi.fn().mockResolvedValue('opus')
+    const resolveEpicEffort = vi.fn().mockResolvedValue({ effort: 'high' })
+    const terminalArgs = vi.fn().mockResolvedValue({ ok: true, args: [] })
+    const fullApi = window.api as unknown as Record<string, unknown>
+    Object.assign(fullApi, { agents: { resolveEpicModel, resolveEpicEffort }, packs: { terminalArgs } })
+    const { EpicTerminalPane } = await import('../EpicTerminalPane')
+
+    mount(
+      createElement(EpicTerminalPane, {
+        epicId: 'epic-1',
+        cwd: '/proj',
+        sessionId: undefined as unknown as string,
+        onReturnToChat: () => {},
+      }),
+    )
+
+    await flushAsync(2)
+    act(() => { vi.advanceTimersByTime(1600) })
+
+    expect(resolveEpicModel).not.toHaveBeenCalled()
+    expect(resolveEpicEffort).not.toHaveBeenCalled()
+    expect(terminalArgs).not.toHaveBeenCalled()
+    const cmdWrite = write.mock.calls.find(([payload]) => payload.data.includes('claude '))
+    expect(cmdWrite).toBeTruthy()
+    expect(cmdWrite![0].data).toContain("--model 'sonnet'")
+  })
   it("falls back to the hardcoded 'sonnet' floor (never an unpinned --model) when the resolve-epic-model IPC call rejects", async () => {
     const { write } = installWindowApiMock()
     const fullApi = window.api as unknown as Record<string, unknown>

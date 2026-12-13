@@ -33,6 +33,7 @@ const FALLBACK_MODEL = 'sonnet'
  * (today's line).
  */
 async function resolveEpicPackArgs(cwd: string, claudeSessionId: string): Promise<string[]> {
+  if (!cwd || !claudeSessionId) return []
   try {
     const res = await window.api.packs.terminalArgs({ cwd, claudeSessionId })
     return res && res.ok && Array.isArray(res.args) ? res.args : []
@@ -42,6 +43,7 @@ async function resolveEpicPackArgs(cwd: string, claudeSessionId: string): Promis
 }
 
 async function resolveEpicModel(cwd: string, claudeSessionId: string): Promise<string> {
+  if (!cwd || !claudeSessionId) return FALLBACK_MODEL
   try {
     return await window.api.agents.resolveEpicModel({ cwd, claudeSessionId })
   } catch {
@@ -52,6 +54,7 @@ async function resolveEpicModel(cwd: string, claudeSessionId: string): Promise<s
 /** Effort twin of resolveEpicModel (agents:resolve-epic-effort). Returns null
  *  — append NO `--effort` flag — for inherit/absent/dangling or an IPC failure. */
 async function resolveEpicEffort(cwd: string, claudeSessionId: string): Promise<string | null> {
+  if (!cwd || !claudeSessionId) return null
   try {
     return (await window.api.agents.resolveEpicEffort({ cwd, claudeSessionId })).effort
   } catch {
@@ -177,10 +180,13 @@ export function EpicTerminalPane({ epicId, cwd, sessionId, onReturnToChat }: Pro
         // `--resume` of a nonexistent session errors out. Same durable
         // resume-vs-create decision chat.ts's send() makes (PRD 833 I2).
         const resume = await transcriptExists(cwd, sessionId).catch(() => true)
-        const model = await resolveEpicModel(cwd, sessionId)
-        const effort = await resolveEpicEffort(cwd, sessionId)
-        const packArgs = await resolveEpicPackArgs(cwd, sessionId)
-        const cmd = buildEpicClaudeCommand({ sessionId, resume, model, effort, developLoop: developLoopRef.current, packArgs })
+        // Guard: an empty/undefined id or cwd must never cross IPC — pin the
+        // floor model and skip effort/packs (mirrors sessions.ts).
+        const haveIds = Boolean(cwd && sessionId)
+        const model = haveIds ? await resolveEpicModel(cwd, sessionId) : FALLBACK_MODEL
+        const effort = haveIds ? await resolveEpicEffort(cwd, sessionId) : null
+        const packArgs = haveIds ? await resolveEpicPackArgs(cwd, sessionId) : []
+        const cmd = buildEpicClaudeCommand({ sessionId: sessionId || '', resume, model, effort, developLoop: developLoopRef.current, packArgs })
         setTimeout(() => writeInChunks(sessionId, cmd), 1500)
       })
       .catch((err) => {

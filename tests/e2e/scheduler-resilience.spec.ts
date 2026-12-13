@@ -1,33 +1,30 @@
 /**
  * Scheduler resilience e2e test.
  *
- * Verifies that a sustained `meter_rate_limited` response from fetchUsage does NOT
- * put the queue into `paused: {reason: "network"}`. With SM_MOCK_BILLING_KIND set,
- * usage.cjs returns meter_rate_limited on every poll, and the scheduler should
- * fire pending jobs on heuristic (cachedUtilization=0) rather than pausing.
+ * A sustained `meter_rate_limited` response from fetchUsage (launchApp's default
+ * SM_MOCK_BILLING_KIND) must NOT put the queue into `paused: {reason: "network"}`.
  *
- * Prerequisites: the `claude` CLI must be on PATH for jobs to complete successfully.
- * If claude is unavailable, jobs will fail but the queue should still not enter
- * the network-pause state (which is the primary assertion of this test).
+ * Seeds, inside the launchApp sandbox, in the CURRENT layout:
+ *   - PRDs: <sandbox.project>/session-manager-operations/scheduler/epics/<epic-id>/prds/
+ *   - Queue shard: .../scheduler/state/queue.json as `{ jobs: [] }` (queueStore.cjs writeSplit shape)
+ * and reads `paused` from the machine-state file queueStore.cjs writeSplit writes:
+ *   <sandbox.schedulerHome>/scheduler-machine.json (schedulerPaths.cjs machineStatePath).
+ *
+ * Do NOT queue this as a scheduler job — CI runs it.
  */
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
-import os from 'node:os'
-import { launchApp, navigateToTab } from './_helpers/launchApp'
+import { launchApp, navigateToTab, createSandbox, disposeSandbox, type E2ESandbox } from './_helpers/launchApp'
 
-const PRDS_DIR = path.join(os.homedir(), '.claude', 'session-manager', 'scheduled-plans', 'prds')
-const QUEUE_JSON = path.join(os.homedir(), '.claude', 'session-manager', 'scheduled-plans', 'queue.json')
+const EPIC_ID = 'e2e-resilience-epic'
+const TEST_SLUGS = ['e2e-test-resilience-a', 'e2e-test-resilience-b', 'e2e-test-resilience-c']
 
-const TEST_SLUGS = [
-  'e2e-test-resilience-a',
-  'e2e-test-resilience-b',
-  'e2e-test-resilience-c',
-]
+let sandbox: E2ESandbox
 
-const MINIMAL_PRD_BODY = (slug: string) => `---
+const prdBody = (slug: string, cwd: string) => `---
 title: E2E resilience test job ${slug}
-cwd: /tmp
+cwd: ${cwd}
 estimateMinutes: 1
 ---
 
@@ -42,84 +39,71 @@ echo "e2e-test-ok-${slug}"
 \`\`\`
 `
 
-function writeMockPrds() {
-  fs.mkdirSync(PRDS_DIR, { recursive: true })
-  for (const slug of TEST_SLUGS) {
-    fs.writeFileSync(path.join(PRDS_DIR, `${slug}.md`), MINIMAL_PRD_BODY(slug))
-  }
+function seed(s: E2ESandbox) {
+  const sched = path.join(s.project, 'session-manager-operations', 'scheduler')
+  const prdsDir = path.join(sched, 'epics', EPIC_ID, 'prds')
+  const stateDir = path.join(sched, 'state')
+  fs.mkdirSync(prdsDir, { recursive: true })
+  fs.mkdirSync(stateDir, { recursive: true })
+  const seeded = TEST_SLUGS.map((slug) => path.join(prdsDir, `${slug}.md`))
+  TEST_SLUGS.forEach((slug, i) => fs.writeFileSync(seeded[i], prdBody(slug, s.project)))
+  const queuePath = path.join(stateDir, 'queue.json')
+  fs.writeFileSync(queuePath, JSON.stringify({ jobs: [] }, null, 2))
+  for (const p of [...seeded, queuePath]) expect(p.startsWith(s.root)).toBe(true)
 }
 
-function cleanupMockPrds() {
-  for (const slug of TEST_SLUGS) {
-    try { fs.unlinkSync(path.join(PRDS_DIR, `${slug}.md`)) } catch { /* */ }
-  }
+function machineStatePath(s: E2ESandbox) {
+  return path.join(s.schedulerHome, 'scheduler-machine.json')
 }
 
-function readQueueState(): { paused?: { reason: string } | null; jobs?: { slug: string; status: string }[] } | null {
-  try { return JSON.parse(fs.readFileSync(QUEUE_JSON, 'utf8')) }
-  catch { return null }
+function readMachineState(s: E2ESandbox): { paused?: { reason: string } | null } | null {
+  try { return JSON.parse(fs.readFileSync(machineStatePath(s), 'utf8')) } catch { return null }
 }
 
 test.beforeEach(() => {
-  writeMockPrds()
+  sandbox = createSandbox()
+  seed(sandbox)
 })
 
-test.afterEach(() => {
-  cleanupMockPrds()
-})
+test.afterEach(() => disposeSandbox(sandbox))
 
-/**
- * The Scheduler section in LeftNav is collapsed-by-default whenever the
- * snapshot reports no pending/running/paused work. `defaultCollapsed` is
- * read once at mount, before the snapshot poller hydrates — so even when
- * PRDs exist on disk, the section starts collapsed and the SchedulePanel
- * (which hosts "Fire next batch now") isn't in the DOM. Force it open via
- * the localStorage key the section persists to, then reload so the
- * useState initializer reads it.
- */
-// Scheduler is now a top-level nav tab (was a collapsible left-nav section).
-// Navigate to it via the command palette and land on the Queue subview, which
-// hosts SchedulePanel and its "Fire next batch now" control. The subview is
-// persisted in localStorage and other scheduler specs leave it on 'prds', so
-// force 'queue' BEFORE navigating — the Scheduler reads it in a mount-time
-// useState initializer.
-async function expandSchedulerSection(win: import('@playwright/test').Page) {
-  await win.waitForSelector('[data-testid="tour-tabbar"]', { timeout: 15_000 })
-  await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'queue'))
-  await navigateToTab(win, 'scheduler')
-  // Belt-and-suspenders: if the tab was already mounted, click the Queue subtab.
-  const queueTab = win.locator('button', { hasText: /^queue$/i }).first()
-  if (await queueTab.count() > 0) await queueTab.click().catch(() => { /* already active */ })
+async function waitForStateBroadcast(win: Page) {
+  await win.evaluate(() => new Promise<void>((resolve) => {
+    const off = window.api.schedule.onState(() => { off(); resolve() })
+  }))
 }
 
+// Queue subview hosts SchedulerTopBands, whose action row has "Fire next batch".
+async function openQueue(win: Page) {
+  await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'queue'))
+  await navigateToTab(win, 'scheduler')
+  await waitForStateBroadcast(win)
+}
+
+const fireButton = (win: Page) => win.locator('button', { hasText: /^fire next batch$/i }).first()
+
 test('meter_rate_limited billing responses do not pause the queue', async () => {
-  const { app, win } = await launchApp()
-  await expandSchedulerSection(win)
-  // Give the scheduler time to boot and run its first poll (which will get meter_rate_limited).
-  await win.waitForTimeout(5000)
-
-  // Click "Fire next batch now" to bypass the billing gate.
-  const fireBtn = win.locator('button', { hasText: /fire next batch now/i }).first()
-  if (await fireBtn.count() > 0 && !(await fireBtn.isDisabled())) {
-    await fireBtn.click({ force: true })
-    await win.waitForTimeout(3000)
+  const { app, win } = await launchApp({ sandbox, openProject: true })
+  try {
+    await openQueue(win)
+    const fireBtn = fireButton(win)
+    if (await fireBtn.count() > 0 && !(await fireBtn.isDisabled())) {
+      await fireBtn.click({ force: true })
+    }
+    await waitForStateBroadcast(win)
+    expect(machineStatePath(sandbox).startsWith(sandbox.root)).toBe(true)
+    expect(readMachineState(sandbox)?.paused?.reason).not.toBe('network')
+  } finally {
+    await app.close()
   }
-
-  // Primary assertion: queue must NOT be in paused:network state.
-  const queueState = readQueueState()
-  expect(queueState?.paused?.reason).not.toBe('network')
-
-  await app.close()
 })
 
-test('"Fire next batch now" button is visible in SchedulePanel', async () => {
-  const { app, win } = await launchApp()
-  await expandSchedulerSection(win)
-  await win.waitForTimeout(2000)
-
-  // The "Fire next batch now" button should exist somewhere in the page.
-  const fireBtn = win.locator('button', { hasText: /fire next batch now/i })
-  await expect(fireBtn.first()).toBeVisible({ timeout: 10000 })
-
-  await app.close()
+test('"Fire next batch" button is visible on the Queue view', async () => {
+  const { app, win } = await launchApp({ sandbox, openProject: true })
+  try {
+    await openQueue(win)
+    await expect(fireButton(win)).toBeVisible({ timeout: 10_000 })
+  } finally {
+    await app.close()
+  }
 })

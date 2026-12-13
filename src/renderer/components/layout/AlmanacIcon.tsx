@@ -62,7 +62,7 @@ export function AlmanacIcon({ name, size = 17, stroke = 1.6, className }: IconPr
     case 'folder':       return <svg {...props}><path d="M3 7l3-3h4l2 2h9v13H3z" /></svg>
     case 'file':         return <svg {...props}><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4" /></svg>
     case 'play':         return <svg {...props}><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none" /></svg>
-    case 'pause':        return <svg {...props}><rect x="7" y="5" width="3.5" height="14" fill="currentColor" stroke="none" rx="0.5" /><rect x="13.5" y="5" width="3.5" height="14" fill="currentColor" stroke="none" rx="0.5" /></svg>
+    case 'pause':        return <svg {...props}><rect x="6" y="5" width="4" height="14" rx="1" strokeWidth={2} /><rect x="14" y="5" width="4" height="14" rx="1" strokeWidth={2} /></svg>
     case 'sparkle':      return <svg {...props}><path d="M12 4v6M12 14v6M4 12h6M14 12h6" /></svg>
     case 'book':         return <svg {...props}><path d="M4 5a2 2 0 012-2h6v18H6a2 2 0 01-2-2zM12 3h6a2 2 0 012 2v14H12z" /></svg>
     case 'compass':      return <svg {...props}><circle cx="12" cy="12" r="8" /><path d="M15 9l-2 5-5 2 2-5z" fill="currentColor" stroke="none" /></svg>

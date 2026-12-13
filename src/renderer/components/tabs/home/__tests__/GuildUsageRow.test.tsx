@@ -138,6 +138,12 @@ describe('GuildStatCards', () => {
     expect(slots.textContent).toContain('2 / 5 busy')
     expect(slots.textContent).toContain('3 free')
     expect(slots.querySelectorAll('[data-testid="guild-slot-segment"]').length).toBe(5)
+    expect(q('guild-slots-number')!.textContent).toBe('2')
+    for (const s of Array.from(slots.querySelectorAll('[data-testid="guild-slot-segment"]'))) {
+      expect(s.className).toContain('h-2.5'); expect(s.className).toContain('bg-guild-track')
+    }
+    const track = q('guild-card-weekly')!.querySelector('.relative')!
+    expect(track.className).toContain('h-2.5'); expect(track.className).toContain('bg-guild-track')
   })
 
   it('shows over-hold chip only when at/over the line', async () => {
@@ -194,6 +200,16 @@ describe('Guild usage row visual polish', () => {
     expect(icon.parentElement!.firstElementChild).toBe(icon)
     const cls = q('guild-hold-banner')!.className
     expect(cls).toContain('bg-guild-peach')
-    expect(cls).toContain('border-amber-300')
+    expect(cls).toContain('border-guild-banner-line')
+    expect(cls).toContain('rounded-[10px]')
+    const detailCls = q('guild-hold-text')!.className
+    expect(detailCls).toContain('text-guild-ink-warm')
+    expect(q('guild-hold-banner')!.outerHTML).not.toMatch(/text-amber-/)
+    const rects = Array.from(icon.querySelectorAll('rect'))
+    expect(rects.length).toBe(2)
+    for (const r of rects) {
+      const f = r.getAttribute('fill'); if (f != null) expect(f).toBe('none')
+      expect(r.getAttribute('stroke')).not.toBe('none')
+    }
   })
 })

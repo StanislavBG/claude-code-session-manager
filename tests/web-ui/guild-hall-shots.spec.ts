@@ -109,6 +109,8 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
               open: box('[data-testid="guild-agent-open"]'),
               idle: box('[data-testid="guild-idle-card"]'),
               marker: box('[data-testid="guild-room-marker"]'),
+              weekly: box('[data-testid="guild-card-weekly"]'),
+              weeklyTitle: box('[data-testid="guild-card-weekly"] [data-testid="guild-card-title-row"] > span'),
             }
           })
           expect(ts.h1.fs).toBe('28px')
@@ -120,6 +122,9 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           expect(Math.round(ts.marker.w)).toBe(10)
           expect(Math.round(ts.marker.h)).toBe(10)
           expect(ts.marker.br).toBe('3px')
+          expect(ts.weekly.h).toBeGreaterThanOrEqual(145)
+          expect(ts.weekly.h).toBeLessThanOrEqual(155)
+          expect(ts.weeklyTitle.fs).toBe('14px')
           await page.waitForTimeout(300)
           await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`), fullPage: true })
 

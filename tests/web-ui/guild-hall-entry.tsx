@@ -1,51 +1,79 @@
 // Bundle entry for the real-Chromium Guild Hall screenshot spec. Mounts the real Home page over a
 // stub window.api (claude-config-entry pattern). location.hash picks the world:
-//   #empty      no slot holders -> the canvas draws its 'No one is out adventuring' caption.
-//   #populated  8 open project tabs (rooms); 4 holders: 3 dev-lead jobs (Self x2, Bilko), 1 architect chat (Self).
-// The spec spies on CanvasRenderingContext2D.fillText before this bundle loads (window.__fillTexts).
+//   #empty      no slot holders, no hold, no usage -> "No agents on the board".
+//   #populated  the DESIGN_SPEC sample (design-mocks/guild-hall-modern/mock-logic.js): 7 holders in
+//               4 rooms — Self (bilko-outreach, validator), session-manager (architect chat,
+//               plan-reviewer), burrow (dev-lead, validator), Other projects (1 unknown) — plus idle
+//               projects Bilko, 3PMahjong, starry-night-2, Hatch-Day; slots 7/10; weekly 36% held at
+//               threshold 27; session 27.2%; 48 quest (needs-you) rows.
 import { createRoot } from 'react-dom/client'
 import { Home } from '../../src/renderer/components/tabs/Home'
 import { useScheduleState } from '../../src/renderer/state/scheduleState'
 import { usePromptSessions } from '../../src/renderer/state/promptSessions'
 import { useChat } from '../../src/renderer/state/chat'
 import { useSessions } from '../../src/renderer/state/sessions'
+import { useBilling } from '../../src/renderer/state/billing'
 
 const populated = location.hash === '#populated'
-const CWD = '/home/user/Projects/Self'
-const PROJECTS = ['Self', 'session-manager', 'Bilko', 'burrow', '3PMahjong', 'starry-night-2', 'Three-Winds', 'Hatch-Day']
+const P = (name: string) => `/home/user/Projects/${name}`
+const CWD = P('Self')
+// Tab order = room order; rooms with no agents become the idle row in this order.
+const PROJECTS = ['Self', 'session-manager', 'burrow', 'Bilko', '3PMahjong', 'starry-night-2', 'Hatch-Day']
 const EPIC = 'epic-architect-1'
 const at = new Date().toISOString()
+const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
 
-const holders = populated
-  ? [
-      { owner: 'scheduler:101-build-a', at },
-      { owner: 'scheduler:102-build-b', at },
-      { owner: 'scheduler:103-build-c', at },
-      { owner: `chat:${EPIC}`, at },
-    ]
-  : []
-
-const job = (slug: string, status: string, extra: Record<string, unknown> = {}) => ({
-  slug, title: `PRD ${slug}`, cwd: CWD, status, error: null, agentType: 'dev-lead', ...extra,
+const job = (slug: string, project: string, agentType: string) => ({
+  slug, title: `PRD ${slug}`, cwd: P(project), status: 'running', error: null, agentType,
 })
 const jobs = populated
   ? [
-      job('101-build-a', 'running'), job('102-build-b', 'running', { cwd: '/home/user/Projects/Bilko' }), job('103-build-c', 'running'),
-      job('104-broken', 'failed', { error: 'gate red: typecheck failed' }),
+      job('201-outreach', 'Self', 'bilko-outreach'),
+      job('202-validate', 'Self', 'validator'),
+      job('203-plan-review', 'session-manager', 'plan-reviewer'),
+      job('204-build', 'burrow', 'dev-lead'),
+      job('205-validate', 'burrow', 'validator'),
+    ]
+  : []
+// Slot order matches the mock's Slot 1..7; the last holder matches no job -> unknown / Other projects.
+const holders = populated
+  ? [
+      { owner: 'scheduler:201-outreach', at },
+      { owner: 'scheduler:202-validate', at },
+      { owner: `chat:${EPIC}`, at },
+      { owner: 'scheduler:203-plan-review', at },
+      { owner: 'scheduler:204-build', at },
+      { owner: 'scheduler:205-validate', at },
+      { owner: 'scheduler:299-orphan', at },
     ]
   : []
 
 const snapshot = {
   config: { firePolicy: 'when-available', utilizationThreshold: 90 },
-  jobs, lastRunAt: null, nextReset: null, paused: null, utilization: 42, effectiveConcurrency: { value: 5, source: 'config' },
-  effectiveUtilizationThreshold: 90, utilizationHold: null,
+  jobs, lastRunAt: null, nextReset: null, paused: null, utilization: populated ? 36 : 0,
+  effectiveConcurrency: { value: 10, source: 'config' },
+  effectiveUtilizationThreshold: populated ? 27 : null,
+  utilizationHold: populated ? { window: 'seven_day', percent: 36, threshold: 27, resetsAt: inDays(3) } : null,
 }
 
+const billing = populated
+  ? {
+      kind: 'ok',
+      data: {
+        usage: {
+          seven_day: { utilization: 36, resets_at: inDays(3) },
+          five_hour: { utilization: 27.2, resets_at: new Date(Date.now() + 2 * 3_600_000).toISOString() },
+        },
+      },
+    }
+  : null
+
 const needsItems = populated
-  ? [{
-      app: 'kiln', id: 'q1', title: 'Pick a name for the new idea', why: 'Two candidates scored the same.', link: null,
-      options: ['Ember', 'Anvil'], externalRef: null, status: 'open', answer: null, createdAt: at, updatedAt: at, answeredAt: null,
-    }]
+  ? Array.from({ length: 48 }, (_, i) => ({
+      app: 'kiln', id: `q${i + 1}`, title: i === 0 ? 'Pick a name for the new idea' : `Open question ${i + 1}`,
+      why: 'Two candidates scored the same.', link: null, options: ['Ember', 'Anvil'], externalRef: null,
+      status: 'open', answer: null, createdAt: at, updatedAt: at, answeredAt: null,
+    }))
   : []
 
 const ok = async () => ({ ok: true })
@@ -59,13 +87,13 @@ const api = {
     state: async () => snapshot,
     onState: () => () => {},
     onStall: () => () => {},
-    sessionSlots: async () => ({ total: 5, inUse: holders.length, holders, min: 0, max: 10, default: 5, envOverride: false }),
+    sessionSlots: async () => ({ total: populated ? 10 : 5, inUse: holders.length, holders, min: 0, max: 10, default: 5, envOverride: false }),
     setConfig: ok,
     setSessionSlots: ok,
   },
   needsYou: { list: async () => ({ items: needsItems }), onChanged: () => () => {}, answer: ok, confirmTool: ok },
   promptSessions: { loadActiveIndex: async () => ({ ok: true, sessions: [] }) },
-  billing: { fetch: async () => null },
+  billing: { fetch: async () => billing },
   logs: { write: () => {} },
   transcripts: { subscribe: async () => ({ ok: true, path: null }), unsubscribe: () => {}, onEvent: () => () => {}, buffer: async () => [] },
   shell: { open: ok },
@@ -87,14 +115,15 @@ function fallback(target: any, path: string): any {
 
 useScheduleState.setState({ snapshot: snapshot as any, loaded: true })
 if (populated) {
+  useBilling.setState({ data: billing as any })
   useSessions.setState({
     tabs: PROJECTS.map((name, i) => ({
-      id: `tab-${i}`, sessionId: `sess-${i}`, label: name, cwd: `/home/user/Projects/${name}`,
+      id: `tab-${i}`, sessionId: `sess-${i}`, label: name, cwd: P(name),
       pid: null, status: 'dormant', exitCode: null, startupCommand: null,
     })) as any,
   })
   usePromptSessions.setState({
-    sessions: { [EPIC]: { id: EPIC, cwd: CWD, goalText: 'Plan the next release', status: 'active', agentType: 'architect' } as any },
+    sessions: { [EPIC]: { id: EPIC, cwd: P('session-manager'), goalText: 'Plan the next release', status: 'active', agentType: 'architect' } as any },
   })
   useChat.setState({
     chats: { [EPIC]: { turns: [], running: true, queuedPosition: 0, started: true, stream: '', liveToolUses: [], queued: [] } as any },

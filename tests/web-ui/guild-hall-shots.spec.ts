@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Page } from '@playwright/test'
+import { test, expect, chromium } from '@playwright/test'
 import { build } from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,31 +7,15 @@ import { ensureWebCss } from './webCss.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-// Real Chromium (never Electron). The Guild Hall canvas was only ever exercised in jsdom (no
-// getContext); this mounts the real Home page (guild-hall-entry.tsx) over a stub window.api and
-// writes guild-hall-empty / guild-hall-populated / guild-hall-quest-board, light + dark, at the
-// main-area size 1592x1040. "Dark" = Chromium dark colour-scheme emulation plus an inverted render
-// (the app ships one light palette; same as tasks-shots). Output: test-results/guild-hall/ (gitignored).
+// Real Chromium (never Electron). Mounts the real Home page (guild-hall-entry.tsx) over a stub
+// window.api shaped like the DESIGN_SPEC sample (design-mocks/guild-hall-modern) and writes
+// guild-hall-empty / guild-hall-populated / guild-hall-quest-board, light + dark, at the main-area
+// viewport 1592x1040 (populated + quest board are fullPage). "Dark" = Chromium dark colour-scheme
+// emulation plus an inverted render (DESIGN_SPEC deviation 6). Output: test-results/guild-hall/ (gitignored).
 const root = path.resolve(__dirname, '../..')
 const OUT = path.join(root, 'test-results/guild-hall')
 const VIEWPORT = { width: 1592, height: 1040 }
 const NAMES = ['guild-hall-empty', 'guild-hall-populated', 'guild-hall-quest-board']
-const CAPTION = 'No one is out adventuring'
-
-/** Distinct non-transparent colours sampled from the canvas backing store. */
-async function canvasStats(page: Page) {
-  return page.getByTestId('world-canvas').evaluate((c: HTMLCanvasElement) => {
-    const ctx = c.getContext('2d')!
-    const { data } = ctx.getImageData(0, 0, c.width, c.height)
-    const colours = new Set<number>()
-    let opaque = 0
-    for (let i = 0; i < data.length; i += 4 * 7) {
-      if (data[i + 3] > 0) opaque++
-      colours.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2])
-    }
-    return { w: c.width, h: c.height, opaque, colours: colours.size }
-  })
-}
 
 test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 1592x1040', async () => {
   const css = ensureWebCss(root)
@@ -58,65 +42,46 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
         )
         await page.goto(`http://fx.test/#${world}`)
-        // Spy on fillText before the app draws: records every string the canvas paints.
-        await page.addInitScript(() => {
-          const w = window as any
-          w.__fillTexts = []
-          w.__fillYs = {}
-          const orig = CanvasRenderingContext2D.prototype.fillText
-          CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
-            w.__fillTexts.push(String(text))
-            w.__fillYs[String(text)] = rest[1]
-            return (orig as any).call(this, text, ...rest)
-          }
-        })
         await page.reload()
         await page.addScriptTag({ content: bundle })
         if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
 
         await expect(page.getByTestId('guild-hall')).toBeVisible()
-        const canvas = page.getByTestId('world-canvas')
-        await expect(canvas).toBeVisible()
-        await expect.poll(async () => (await canvasStats(page)).w, { message: 'canvas backing store sized' }).toBeGreaterThan(1000)
-        const texts = () => page.evaluate(() => (window as any).__fillTexts as string[])
+        await expect(page.getByTestId('world-canvas')).toHaveCount(0)
+        for (const c of ['slots', 'weekly', 'session']) await expect(page.getByTestId(`guild-card-${c}`)).toBeVisible()
 
         if (world === 'empty') {
-          await expect(page.getByTestId('guild-hall-slots')).toHaveText('0 of 5 slots busy')
-          await expect.poll(texts, { message: 'empty caption drawn' }).toContain(CAPTION)
-          // The caption pixels: the centre of the canvas is not a flat ground tile.
-          const s = await canvasStats(page)
-          expect(s.opaque).toBeGreaterThan(0)
+          await expect(page.getByTestId('guild-board-empty')).toBeVisible()
+          await expect(page.getByTestId('guild-room')).toHaveCount(0)
+          await expect(page.getByTestId('guild-agent-card')).toHaveCount(0)
+          await expect(page.getByTestId('guild-hold-banner')).toHaveCount(0)
+          await expect(page.getByTestId('guild-card-slots')).toContainText('0 / 5 busy')
           await page.waitForTimeout(300)
           await page.screenshot({ path: path.join(OUT, `guild-hall-empty-${scheme}.png`) })
         } else {
-          await expect(page.getByTestId('guild-hall-slots')).toHaveText('4 of 5 slots busy')
-          await expect(page.getByTestId('quest-board-toggle')).toContainText('Quest board (2)')
-          await expect(canvas).toHaveAttribute('data-room-count', '8')
-          // Group labels for dev-lead and architect are painted; the empty caption is not.
-          await expect.poll(async () => (await texts()).length, { message: 'group labels drawn' }).toBeGreaterThanOrEqual(3)
-          const drawn = (await texts()).join('|')
-          expect(drawn).not.toContain(CAPTION)
-          expect(drawn).toContain('dev-lead')
-          expect(drawn).toContain('architect')
-          // All three groups sit below the overlay bar: label baselines are under the bar's bottom edge.
-          const barBottom = await page.locator('header').first().evaluate((h) => h.getBoundingClientRect().bottom)
-          const ys = await page.evaluate(() => (window as any).__fillYs as Record<string, number>)
-          const labelYs = Object.entries(ys).filter(([t]) => /×\d+$/.test(t))
-          expect(labelYs.length, `${scheme}: group labels`).toBeGreaterThanOrEqual(2)
-          for (const [t, y] of labelYs) expect(y, `${scheme}: ${t} hidden under the bar`).toBeGreaterThan(barBottom)
-          const s = await canvasStats(page)
-          expect(s.opaque, `${scheme}: populated canvas is blank`).toBeGreaterThan(0)
-          expect(s.colours, `${scheme}: populated canvas has a single flat colour`).toBeGreaterThan(4)
+          await expect(page.getByTestId('guild-room')).toHaveCount(4)
+          await expect(page.getByTestId('guild-agent-card')).toHaveCount(7)
+          await expect(page.getByTestId('guild-room').last()).toContainText('Other projects')
+          await expect(page.locator('[data-testid="guild-agent-card"][data-status="unassigned"]')).toHaveCount(1)
+          await expect(page.getByTestId('guild-idle')).toBeVisible()
+          await expect(page.getByTestId('guild-idle-card')).toHaveText([/Bilko/, /3PMahjong/, /starry-night-2/, /Hatch-Day/])
+          await expect(page.getByTestId('guild-hold-banner')).toContainText('Automatic work is held')
+          await expect(page.getByTestId('guild-hold-banner')).toContainText('27%')
+          await expect(page.getByTestId('guild-card-slots')).toContainText('7 / 10 busy')
+          await expect(page.getByTestId('guild-card-weekly')).toContainText('36%')
+          await expect(page.getByTestId('guild-card-weekly')).toContainText('Hold line at 27%')
+          await expect(page.getByTestId('guild-over-hold')).toBeVisible()
+          await expect(page.getByTestId('guild-card-session')).toContainText('27%')
+          await expect(page.getByTestId('guild-quest-toggle')).toContainText('48')
           await page.waitForTimeout(300)
-          await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`) })
+          await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`), fullPage: true })
 
-          await page.getByTestId('quest-board-toggle').click()
+          await page.getByTestId('guild-quest-toggle').click()
           const board = page.getByTestId('quest-board')
           await expect(board).toBeVisible()
-          await expect(board).toContainText('Needs you')
           await expect(board).toContainText('Pick a name for the new idea')
           await page.waitForTimeout(300)
-          await page.screenshot({ path: path.join(OUT, `guild-hall-quest-board-${scheme}.png`) })
+          await page.screenshot({ path: path.join(OUT, `guild-hall-quest-board-${scheme}.png`), fullPage: true })
         }
         await ctx.close()
       }
@@ -131,6 +96,7 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
     expect(fs.existsSync(file), `${f} was not written`).toBe(true)
     expect(fs.statSync(file).size).toBeGreaterThan(10_000)
     const png = fs.readFileSync(file)
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([VIEWPORT.width, VIEWPORT.height])
+    expect(png.readUInt32BE(16)).toBe(VIEWPORT.width)
+    expect(png.readUInt32BE(20)).toBeGreaterThanOrEqual(VIEWPORT.height)
   }
 })

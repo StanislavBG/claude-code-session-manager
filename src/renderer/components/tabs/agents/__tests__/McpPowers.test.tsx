@@ -37,7 +37,7 @@ describe('McpPowers', () => {
   it('subset writes exactly the chosen tools', async () => {
     armory.mockResolvedValue(mk('checked'))
     await mount({ tools: ['Edit', 'mcp__blender__a', 'mcp__blender__b'], mcpServers: ['blender'] })
-    expect(q('[data-testid="agent-mcp-powers-count"]').textContent).toBe('2 of 3 powers')
+    expect(q('[data-testid="agent-mcp-powers-count"]').textContent).toBe('2 of 3 tools')
     expect(q('[data-power="mcp__blender__a"] [data-badge="risky"]').textContent).toBe('public')
     expect(q('[data-power="mcp__blender__a"] [data-badge="risky"]').className).not.toContain('honey')
     expect(q('[data-power="mcp__blender__b"] [data-badge="risky"]')).toBeNull()

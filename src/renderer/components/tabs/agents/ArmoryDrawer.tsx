@@ -169,7 +169,7 @@ export function ArmoryDrawer({ initialTab = 'all', armory, equipped, onEquip, on
         {servers.length > 0 && (
           <Group title="MCP servers" sub="magic items">
             {servers.map((s) => (
-              <Fragment key={s.id}>{renderItem({ kind: 'mcp', id: s.id, label: s.label, badges: s.badges, on: equipped.servers.includes(s.id), meta: <><span data-testid="armory-status-dot" className={`inline-block w-1.5 h-1.5 rounded-full ${DOT[s.status] ?? DOT['not-checked']}`} />{s.status === 'checked' ? 'connected' : s.status === 'failing' ? 'failing' : 'not checked'} · {s.tools.length} powers{s.status === 'not-checked' && <> · <button type="button" data-testid="armory-check-now" onClick={() => useLayout.getState().openPanel('claude-config', 'mcp')} className="underline text-accent-dark">Check now</button></>}</> })}</Fragment>
+              <Fragment key={s.id}>{renderItem({ kind: 'mcp', id: s.id, label: s.label, badges: s.badges, on: equipped.servers.includes(s.id), meta: <><span data-testid="armory-status-dot" className={`inline-block w-1.5 h-1.5 rounded-full ${DOT[s.status] ?? DOT['not-checked']}`} />{s.status === 'checked' ? 'connected' : s.status === 'failing' ? 'failing' : 'not checked'} · {s.tools.length} tools{s.status === 'not-checked' && <> · <button type="button" data-testid="armory-check-now" onClick={() => useLayout.getState().openPanel('claude-config', 'mcp')} className="underline text-accent-dark">Check now</button></>}</> })}</Fragment>
             ))}
           </Group>
         )}

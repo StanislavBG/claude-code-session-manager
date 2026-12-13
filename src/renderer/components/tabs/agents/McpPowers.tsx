@@ -40,10 +40,10 @@ export function McpPowers({
           <div data-testid="agent-mcp-powers-name" className="font-mono text-[13px] text-fg break-all">{server.label || server.id}</div>
           <div className="text-[11.5px] text-fg-dim">{server.status === 'checked' ? 'connected' : server.status === 'failing' ? 'failing' : 'not checked'}</div>
         </div>
-        <span data-testid="agent-mcp-powers-count" className="shrink-0 whitespace-nowrap font-mono text-[11.5px] text-fg-dim">{n} of {all.length} powers</span>
+        <span data-testid="agent-mcp-powers-count" className="shrink-0 whitespace-nowrap font-mono text-[11.5px] text-fg-dim">{n} of {all.length} tools</span>
         <button type="button" data-testid="agent-mcp-powers-all" onClick={() => onChange(all)} className="shrink-0 px-2 h-6 rounded-md border border-line text-[11.5px]">All</button>
         <button type="button" data-testid="agent-mcp-powers-none" onClick={() => onChange([])} className="shrink-0 px-2 h-6 rounded-md border border-line text-[11.5px]">None</button>
-        <button type="button" aria-label="Close powers" data-testid="agent-mcp-powers-close" onClick={onClose} className="px-1 text-fg-faint hover:text-fg">▴</button>
+        <button type="button" aria-label="Close tools" data-testid="agent-mcp-powers-close" onClick={onClose} className="px-1 text-fg-faint hover:text-fg">▴</button>
       </div>
       {server.status === 'not-checked' && (
         <div data-testid="agent-mcp-powers-unchecked" className="px-3 py-1.5 text-[11.5px] text-fg-faint border-b border-line">

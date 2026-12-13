@@ -44,6 +44,8 @@ describe('ArmoryDrawer', () => {
   it('searches across kinds', async () => {
     await mount({ tools: ['Edit'] })
     expect(item$('blender')).toBeTruthy()
+    expect(item$('blender').textContent).toContain('1 tools')
+    expect(item$('blender').textContent).not.toContain('powers')
     const input = q('[data-testid="armory-search"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'bash')

@@ -136,7 +136,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
   // Powers panel: a subset writes exactly those tool ids, all = whole-server grant, none = unequip.
   const setPowers = (s: ArmoryMcpItem, ids: string[]) => {
     if (ids.length === 0) {
-      if (typeof window.confirm === 'function' && !window.confirm(`Unequip ${s.id}? Choosing no powers removes the server from this agent.`)) return
+      if (typeof window.confirm === 'function' && !window.confirm(`Unequip ${s.id}? Choosing no tools removes the server from this agent.`)) return
       removeServer(s.id)
       setPowersOf(null)
       return

@@ -98,6 +98,7 @@ describe('GearPanel', () => {
     armory.mockResolvedValue(ARMORY)
     await mount({ tools: ['Edit', 'mcp__blender__a', 'mcp__blender__b'], mcpServers: ['blender'] })
     expect(q('[data-testid="agent-mcp-item"]').textContent).toContain('2 of 2 tools')
+    expect(q('[data-testid="agent-mcp-powers-open"]').textContent).toBe('Tools ›')
     await act(async () => { q('[data-testid="agent-mcp-remove"]').click() })
     expect(latest.mcpServers).toEqual([])
     expect(latest.tools).toEqual(['Edit'])

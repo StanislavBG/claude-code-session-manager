@@ -11,6 +11,7 @@ import { launchApp } from './_helpers/launchApp'
 test('sidebar collapse toggle shrinks to rail and expands back', async () => {
   const { app, win } = await launchApp()
   try {
+    // data-testid="tour-leftnav" — components/layout/AlmanacSidebar.tsx <aside>.
     const sidebar = win.locator('[data-testid="tour-leftnav"]')
     await sidebar.waitFor({ state: 'visible', timeout: 10_000 })
 
@@ -18,10 +19,14 @@ test('sidebar collapse toggle shrinks to rail and expands back', async () => {
     const expandedBox = await sidebar.boundingBox()
     expect(expandedBox?.width).toBeGreaterThan(80)
 
-    // A known nav label that should be visible in expanded mode.
-    const terminalLabel = win.locator('[data-testid="tour-leftnav"] button', { hasText: 'Terminal' }).first()
+    // A known Home-face nav label that should be visible in expanded mode:
+    // 'History' (NAV_ITEMS in src/renderer/lib/navGroups.ts, faces: HOME). The
+    // old 'Terminal' row is now labelled 'Sessions' and is PROJECT-face only.
+    const terminalLabel = win.locator('[data-testid="tour-leftnav"] button', { hasText: 'History' }).first()
     await expect(terminalLabel).toBeVisible()
 
+    // data-testid="sidebar-rail-toggle" — AlmanacSidebar.tsx ProjectCaption
+    // (home header "Collapse sidebar"; rail header "Expand sidebar").
     // Click the collapse toggle.
     const toggle = win.locator('[data-testid="sidebar-rail-toggle"]').first()
     await expect(toggle).toBeVisible()

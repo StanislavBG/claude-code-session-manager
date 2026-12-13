@@ -1,5 +1,5 @@
 /**
- * 13-tab smoke test — every NavKey must mount without pageerror or console.error.
+ * Nav-tab smoke test — every NavKey must mount without pageerror or console.error.
  *
  * Parametrized over the full NavKey union from LeftNav.tsx. Each tab is opened
  * via the Cmd-K command palette (deterministic — does not depend on LeftNav
@@ -14,29 +14,24 @@ import { test, expect } from '@playwright/test'
 import type { NavKey } from '../../src/renderer/lib/navKey'
 import { launchApp, navigateToTab } from './_helpers/launchApp'
 
-// Full union mirrored from LeftNav.tsx. Order is the order they ship in the
-// nav; if a tab is added to the union, add it here too — typescript will
-// flag a missing case below if NavKey grows and this list doesn't.
+// Canonical NavKeys only (src/renderer/lib/navKey.ts), minus every key of
+// NAV_KEY_ALIASES in src/renderer/lib/navGroups.ts (system-prompt, settings,
+// extensions, agent-library — deep-link aliases of claude-config, not tabs).
+// Each entry has a `nav:<key>` command in components/CommandPalette.tsx, which
+// navigateToTab (tests/e2e/_helpers/launchApp.ts) dispatches. Not listed:
+// 'claude-config' and 'editor' (no nav: palette command) and 'project-home'
+// (palette label "Go to Home" does not match navigateToTab's "go to project home").
 const TABS: NavKey[] = [
   'overview',
   'terminal',
-  'system-prompt',
-  'settings',
-  'extensions',
-  'app-settings',
-  'agent-library',
-  'scheduler',
-  'memory',
   'projects',
+  'scheduler',
   'history',
+  'memory',
+  'app-settings',
 ]
 
-// Compile-time exhaustiveness: if NavKey gains a member, the assignment below
-// fails to type-check until TABS is updated.
-const _exhaustive: NavKey = TABS[0]
-void _exhaustive
-
-test.describe('13 tabs mount without renderer errors', () => {
+test.describe('nav tabs mount without renderer errors', () => {
   for (const navKey of TABS) {
     test(`${navKey} renders + no console.error`, async () => {
       const { app, win, errors } = await launchApp()

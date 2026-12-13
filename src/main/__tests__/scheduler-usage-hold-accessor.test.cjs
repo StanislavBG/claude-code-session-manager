@@ -120,11 +120,11 @@ test('weekly_all 92% at threshold 90 holds; 80% does not', async () => {
   expect(scheduler.currentUsageHold()).toBeNull();
 });
 
-test('weekly_all 92% resetting 41 h ahead at threshold 90 gives no hold (pro-rated cap 99)', async () => {
+test('weekly_all 92% resetting 41 h ahead at threshold 90 holds at the flat base (no pro-rated rise)', async () => {
   await setConfig('when-available', 90);
   await goodReading(weekly(92, 41 * HOUR));
   expect(scheduler.usageHoldThreshold()).toBe(90);
-  expect(scheduler.currentUsageHold()).toBeNull();
+  expect(scheduler.currentUsageHold()).toMatchObject({ reason: 'utilization-held', percent: 92, threshold: 90 });
 });
 
 test('a saved threshold of 95 with 92% gives no hold', async () => {
@@ -170,23 +170,23 @@ test('currentScriptJobHold: script lane, never manual-fire-policy; currentUsageH
   const usage = scheduler.currentUsageHold();
   expect(usage).toMatchObject({ reason: 'utilization-held', threshold: 90 });
   expect(usage.lane).toBeUndefined();
-  // Script lane: pro-rated + reserve band -> 92% at a full week is not held.
+  // Script lane: flat base, no reserve band -> 92% holds.
+  expect(scheduler.currentScriptJobHold()).toMatchObject({ reason: 'utilization-held', lane: 'script', percent: 92, threshold: 90 });
+  await goodReading(weekly(89, WEEK_AHEAD));
   expect(scheduler.currentScriptJobHold()).toBeNull();
-  await goodReading(weekly(97, WEEK_AHEAD));
-  expect(scheduler.currentScriptJobHold()).toMatchObject({ reason: 'utilization-held', lane: 'script', percent: 97 });
   await setConfig('manual', 90);
   await goodReading(weekly(10));
   expect(scheduler.currentScriptJobHold()).toBeNull();
   await setConfig('when-available', 90);
 });
 
-test('currentQueueHold: paced queue lane over the saved machine config', async () => {
+test('currentQueueHold: flat queue lane over the saved machine config', async () => {
   await setConfig('when-available', 90);
-  // Weekly 60% three days in: paced cap (~51) is below the pro-rated 90+.
+  // Weekly 60% three days in: no pacing, runs.
   await goodReading(weekly(60, 4 * DAY));
-  const q = scheduler.currentQueueHold();
-  expect(q).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 60, lane: "queue" });
-  expect(scheduler.currentUsageHold()).toBeNull();
+  expect(scheduler.currentQueueHold()).toBeNull();
+  await goodReading(weekly(91, 4 * DAY));
+  expect(scheduler.currentQueueHold()).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 91, lane: "queue", threshold: 90 });
   await setConfig('when-available', 99);
   expect(scheduler.currentQueueHold()).toBeNull();
   await setConfig('manual', 90);

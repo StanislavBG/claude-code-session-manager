@@ -59,9 +59,8 @@ function queueOne() {
 }
 
 /** A reset time on an exact minute (±0.5 s never crosses holdIdentityKey rounding); callers pass > 7 days so the pro-rated threshold stays at the 90 base. */
-// The queue lane paces the weekly window (utilizationHold.pacedThreshold);
-// with a reset more than a full week out it sits at the start of the pace line.
-const PACED_FAR = require('../scheduler/utilizationHold.cjs').pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: new Date(Date.now() + 8 * 24 * HOUR).toISOString(), now: Date.now() });
+// Every lane holds at the flat saved 'pause above' (owner decision 2026-12-11).
+const PACED_FAR = 90;
 
 function minuteReset(offsetMs) { return Math.round((Date.now() + offsetMs) / MINUTE) * MINUTE; }
 

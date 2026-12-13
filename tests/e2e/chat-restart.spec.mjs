@@ -5,13 +5,12 @@
 //
 // Run: xvfb-run -a npx playwright test tests/e2e/chat-restart.spec.mjs
 
-import { test, expect, _electron as electron } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
-import os from 'node:os'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { installTabsJsonBackup, TABS_JSON } from './_helpers/tabsJsonBackup.mjs'
+import { launchApp, createSandbox, disposeSandbox } from './_helpers/launchApp.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..', '..')
@@ -30,7 +29,10 @@ async function gotoTerminal(win) {
   await palette.waitFor({ state: 'hidden', timeout: 3_000 })
 }
 
-installTabsJsonBackup(test)
+// Every path (HOME, tabs.json, user-data-dir, scheduler home) lives in one
+// temp sandbox — never the real HOME or live scheduler state.
+let sandbox
+test.afterEach(() => { disposeSandbox(sandbox); sandbox = undefined })
 
 // Count claude processes that are descendants of the given pid (the Electron
 // main process). Excludes unrelated claude sessions on the machine.
@@ -81,18 +83,21 @@ async function launch() {
     label: 'restart-rehearsal',
     presetId: 'pick-dangerous',
   }
-  fs.mkdirSync(path.dirname(TABS_JSON), { recursive: true })
-  fs.writeFileSync(TABS_JSON, JSON.stringify({ tabs: [seedTab], activeTabId: seedTab.id }))
+  sandbox = createSandbox()
+  // Shape + location read by src/main/sessionsStore.cjs (same as launchApp's openProject seed).
+  const tabsDir = path.join(sandbox.home, '.claude', 'session-manager')
+  fs.mkdirSync(tabsDir, { recursive: true })
+  fs.writeFileSync(path.join(tabsDir, 'tabs.json'), JSON.stringify({ tabs: [seedTab], activeTabId: seedTab.id, savedAt: Date.now() }))
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-restart-'))
-  // Electron flags (--user-data-dir, --no-sandbox) MUST precede the app path.
-  const app = await electron.launch({
-    args: [`--user-data-dir=${userDataDir}`, '--no-sandbox', path.join(ROOT, 'src', 'main', 'index.cjs')],
-    cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'development', SM_E2E: '1' },
+  const userDataDir = path.join(sandbox.root, 'user-data')
+  fs.mkdirSync(userDataDir, { recursive: true })
+  // launchApp places extraArgs before the app path, as Electron requires.
+  const { app, win } = await launchApp({
+    sandbox,
+    waitForReady: false,
+    extraArgs: [`--user-data-dir=${userDataDir}`, '--no-sandbox'],
   })
   app.process().stderr?.on('data', (d) => process.stdout.write(`[main:stderr] ${d}`))
-  const win = await app.firstWindow()
   const errors = []
   win.on('pageerror', (e) => errors.push(e.message))
   await win.waitForSelector('[data-testid="tour-tabbar"]', { timeout: 20_000 })
@@ -108,10 +113,8 @@ test('boot: dormant chat box renders + ZERO claude on boot', async () => {
   // 1) App booted, no fatal page errors.
   expect(errors, `page errors on boot: ${errors.join(' | ')}`).toEqual([])
 
-  // NOTE on locators: if the user's real Session Manager is open it rewrites
-  // ~/.claude/session-manager/tabs.json between our seed-write and app boot,
-  // so the test instance can hydrate MANY dormant tabs — every one mounts the
-  // Epics workspace. Filter to the visible one instead of assuming a single tab.
+  // Several dormant tabs could each mount an Epics workspace; filter to the
+  // visible one instead of assuming a single tab.
   const workspaces = win.locator('[data-testid="epics-workspace"]')
   const visibleWorkspace = workspaces.locator('visible=true')
 

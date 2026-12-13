@@ -2848,7 +2848,12 @@ export interface ChatRunPayload {
    *  prompt queue — absent for a fresh manual send. */
   promptId?: string;
   /** Who wrote the prompt: a local human, an injected external source, or an Epic proposal from another project. */
-  origin?: 'human' | 'external' | 'inbound-proposal';
+  origin?: 'human' | 'external' | 'inbound-proposal' | 'question-reply';
+  /** Structured Needs-you reply; required when origin is 'question-reply'. answers.length === questions.length. */
+  questionReply?: {
+    questions: string[];
+    answers: Array<{ kind: 'answer'; text: string } | { kind: 'delegate'; note?: string }>;
+  };
 }
 
 export interface ChatCreatePrdPayload {

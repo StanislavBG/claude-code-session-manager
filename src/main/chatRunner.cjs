@@ -568,7 +568,7 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
 function recordHumanMessage({ cwd, sessionId, prompt, origin, bootRecovery, relay }) {
   if (bootRecovery === true) return null;
   let kind; let via;
-  if (origin === 'human') { kind = 'human.message'; via = 'desktop'; }
+  if (origin === 'human' || origin === 'question-reply') { kind = 'human.message'; via = 'desktop'; }
   else if (origin === 'external' && relay === 'web-remote') { kind = 'human.message'; via = 'web-remote'; }
   else if (origin === 'external' && relay === 'admin-api') { kind = 'external.message'; via = 'admin-api'; }
   else return null;
@@ -1640,12 +1640,17 @@ function registerAdminRoute(adminHttp) {
  * Record a chat prompt into the human prompt ledger, only when the renderer
  * explicitly declared origin === 'human'. Absent/other origins are not-human
  * (fail-closed). Never throws.
- * @param {{ sessionId: string, prompt: string, origin?: string }} args
+ * Origin 'question-reply' records only the structured questionReply.
+ * @param {{ sessionId: string, prompt: string, origin?: string, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string }> } }} args
  */
-function noteChatRunOrigin({ sessionId, prompt, origin }) {
+function noteChatRunOrigin({ sessionId, prompt, origin, questionReply }) {
   try {
+    const ledger = require('./lib/feedback-remote/humanPromptLedger.cjs');
+    // A question-card reply's composed prompt embeds AGENT-written question
+    // text; only the structured answers are human words.
+    if (origin === 'question-reply') { ledger.recordQuestionReply(sessionId, questionReply); return; }
     if (origin !== 'human') return;
-    require('./lib/feedback-remote/humanPromptLedger.cjs').recordHumanPrompt(sessionId, prompt);
+    ledger.recordHumanPrompt(sessionId, prompt);
   } catch {
     /* never throws */
   }
@@ -1654,8 +1659,8 @@ function noteChatRunOrigin({ sessionId, prompt, origin }) {
 function registerChatHandlers() {
   const { schemas, validated } = require('./ipcSchemas.cjs');
 
-  ipcMain.handle('chat:run', validated(schemas.chatRun, async ({ tabId, sessionId, prompt, cwd, resume, promptId, origin }) => {
-    noteChatRunOrigin({ sessionId, prompt, origin });
+  ipcMain.handle('chat:run', validated(schemas.chatRun, async ({ tabId, sessionId, prompt, cwd, resume, promptId, origin, questionReply }) => {
+    noteChatRunOrigin({ sessionId, prompt, origin, questionReply });
     // Report what actually happened instead of an unconditional { ok: true }.
     // A user send is always accepted now (queued behind the tab's live run if
     // one holds it), but the renderer gets the truth either way rather than a

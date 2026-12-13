@@ -1433,8 +1433,23 @@ const chatRun = z.object({
   promptId: z.string().min(1).max(128).optional(),
   // Who authored this send. Only 'human' is auto-approve evidence for
   // crossProjectFeedback; absent or any other value is treated as not-human.
-  origin: z.enum(['human', 'external', 'inbound-proposal']).optional(),
-});
+  // 'question-reply' = a Needs-you question-card reply; its structured
+  // questionReply keeps agent-written question text apart from the human's answers.
+  origin: z.enum(['human', 'external', 'inbound-proposal', 'question-reply']).optional(),
+  questionReply: z.object({
+    questions: z.array(z.string().min(1).max(4000)).min(1).max(20),
+    answers: z.array(z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('answer'), text: z.string().min(1).max(4000) }).strict(),
+      z.object({ kind: z.literal('delegate'), note: z.string().max(4000).optional() }).strict(),
+    ])),
+  }).strict().optional(),
+}).refine(
+  (v) => !v.questionReply || v.questionReply.answers.length === v.questionReply.questions.length,
+  { message: 'questionReply.answers length must equal questions length', path: ['questionReply'] },
+).refine(
+  (v) => v.origin !== 'question-reply' || !!v.questionReply,
+  { message: "origin 'question-reply' requires questionReply", path: ['questionReply'] },
+);
 
 const chatCancel = z.object({
   tabId: z.string().min(1).max(128),

@@ -110,3 +110,31 @@ test("shouldFollowUp: only 'inbound-proposal'; scheduler never follows up", () =
   expect(cr.shouldFollowUp('inbound-proposal')).toBe(true);
   for (const o of ['scheduler', 'human', 'external', undefined]) expect(cr.shouldFollowUp(o)).toBe(false);
 });
+
+test("origin 'question-reply' records the answer, never the agent's question text", () => {
+  const question = 'Should I turn on the Tasks switch for this project now?';
+  const answer = 'yes please turn it on for this project';
+  const prompt = `${question}\n\n${answer}`;
+  cr.noteChatRunOrigin({
+    sessionId: 's3', prompt, origin: 'question-reply',
+    questionReply: { questions: [question], answers: [{ kind: 'answer', text: answer }] },
+  });
+  expect(ledger.findHumanPromptContaining('s3', answer)).not.toBeNull();
+  expect(ledger.findHumanPromptContaining('s3', question)).toBeNull();
+  expect(ledger.findHumanPromptContaining('s3', prompt)).toBeNull();
+
+  cr.noteChatRunOrigin({
+    sessionId: 's4', prompt: 'x', origin: 'question-reply',
+    questionReply: { questions: [question], answers: [{ kind: 'answer', text: 'yes' }] },
+  });
+  expect(ledger.findAffirmedQuestion('s4', question)).not.toBeNull();
+});
+
+test('chatRun schema: question-reply needs a matching questionReply', () => {
+  const base = { tabId: 't', sessionId: 's', prompt: 'hi', cwd: '/tmp' };
+  const qr = { questions: ['q1?', 'q2?'], answers: [{ kind: 'answer', text: 'yes' }, { kind: 'delegate' }] };
+  expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply', questionReply: qr }).success).toBe(true);
+  expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply' }).success).toBe(false);
+  expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply', questionReply: { ...qr, answers: qr.answers.slice(1) } }).success).toBe(false);
+  expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply', questionReply: { ...qr, extra: 1 } }).success).toBe(false);
+});

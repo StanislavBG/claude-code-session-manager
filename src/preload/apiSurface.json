@@ -1549,7 +1549,8 @@
   "kind": "invoke",
   "remote": "mutate",
   "pack": [
-   "slugs"
+   "slugs",
+   "cwd"
   ]
  },
  {

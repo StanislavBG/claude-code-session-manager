@@ -33,6 +33,8 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
+const { resolveProjectContext } = require('./lib/projectRootResolve.cjs');
 const { ipcMain } = require('electron');
 const { SCHEDULE_SLUG_RE: SLUG_RE, schemas } = require('./ipcSchemas.cjs');
 const logs = require('./logs.cjs');
@@ -399,6 +401,39 @@ async function archiveMany(slugs, cwd, { retire = true, jobs } = {}) {
   inner.results = [...refused, ...inner.results];
   if (warnings.length > 0) inner.warnings = warnings;
   return inner;
+}
+
+/**
+ * Validate a renderer-supplied archive scope cwd. Normalized like scheduler.cjs
+ * normalizeListCwd (tilde, trailing slash, Epic worktree -> main checkout), then
+ * realpath'd; must be absolute, inside HOME or a registered tab root
+ * (config.getAllowedRoots), and hold session-manager-operations/.
+ * Omitted cwd -> { ok:true, cwd: undefined } (machine-wide search).
+ */
+function resolveArchiveScopeCwd(cwd) {
+  if (cwd === undefined || cwd === null) return { ok: true, cwd: undefined };
+  const bad = { ok: false, error: 'unknown project cwd' };
+  if (typeof cwd !== 'string' || cwd.length === 0) return bad;
+  const expanded = expandHome(cwd);
+  if (!path.isAbsolute(expanded)) return bad;
+  let normalized = expanded;
+  try { normalized = resolveProjectContext({ cwd: expanded }).cwd || expanded; } catch { /* keep expanded */ }
+  let real;
+  try { real = fs.realpathSync(normalized); } catch { return bad; }
+  if (!path.isAbsolute(real)) return bad;
+  const inside = (root) => {
+    let r;
+    try { r = fs.realpathSync(root); } catch { r = path.resolve(root); }
+    const rel = path.relative(r, real);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  let roots = [];
+  try { roots = config.getAllowedRoots(); } catch { roots = []; }
+  if (!inside(os.homedir()) && !roots.some(inside)) return bad;
+  try {
+    if (!fs.statSync(path.join(real, 'session-manager-operations')).isDirectory()) return bad;
+  } catch { return bad; }
+  return { ok: true, cwd: real };
 }
 
 async function archiveAll(slugs, cwd, { retire }) {
@@ -886,7 +921,9 @@ function registerQueueOpsHandlers({ retireCompletedSlugs } = {}) {
     let parsed;
     try { parsed = schemas.scheduleArchivePrd.parse(payload); }
     catch (e) { return { ok: false, error: e?.message ?? 'invalid payload' }; }
-    return archiveMany(parsed.slugs);
+    const scope = resolveArchiveScopeCwd(parsed.cwd);
+    if (!scope.ok) return { ok: false, error: scope.error };
+    return archiveMany(parsed.slugs, scope.cwd);
   });
 
   ipcMain.handle('schedule:retag-prd', async (_e, payload) => {
@@ -903,6 +940,7 @@ module.exports = {
   lintAll,
   lintOneAsync,
   archiveMany,
+  resolveArchiveScopeCwd,
   bindQueueAccess,
   dismissCancelled,
   autoDismissCancelled,

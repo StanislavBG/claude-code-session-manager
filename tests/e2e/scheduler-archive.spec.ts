@@ -8,12 +8,9 @@
  * Scheduler scopes to it. Archiving moves the file to the Epic's sibling
  * prds-archived/<ISO-ts>/ (queueOps.cjs archive dir resolution).
  *
- * The archive IPC (queueOps.cjs `schedule:archive-prd` → archiveMany(slugs) with NO cwd)
- * finds the PRD via findPrdDir → candidatePrdsDirs → prdLocations.resolvePrdsDirs, which
- * only knows projects that have a Claude transcript under $HOME/.claude/projects
- * (activeSessions.allProjectCwds). A fresh sandbox has none, so archiving reported
- * "not found in any PRDs dir" and the card never left. seedTranscript() makes
- * sandbox.project a known project, as every real one is.
+ * The renderer passes its scope cwd through `schedule:archive-prd`, so main searches
+ * only that project's PRD dirs (resolveArchiveScopeCwd validates it) — a fresh
+ * project with no Claude history archives without any extra seeding.
  *
  * Do NOT queue this as a scheduler job — CI runs it.
  */
@@ -54,12 +51,7 @@ E2E test fixture. Safe to delete.
   fs.writeFileSync(queuePath, JSON.stringify({
     jobs: [{ slug: TEST_SLUG, title: 'E2E archive test', cwd: sandbox.project, epicId: EPIC_ID, status: 'pending' }],
   }, null, 2))
-  // One transcript line whose `cwd` is the project (scanProjectsDir reads the newest *.jsonl).
-  const transcriptDir = path.join(sandbox.home, '.claude', 'projects', sandbox.project.replace(/[^a-zA-Z0-9]/g, '-'))
-  const transcriptPath = path.join(transcriptDir, 'e2e-archive.jsonl')
-  fs.mkdirSync(transcriptDir, { recursive: true })
-  fs.writeFileSync(transcriptPath, JSON.stringify({ type: 'user', cwd: sandbox.project, sessionId: 'e2e-archive' }) + '\n')
-  for (const p of [prdsDir, prdPath, queuePath, transcriptPath]) expect(p.startsWith(sandbox.root)).toBe(true)
+  for (const p of [prdsDir, prdPath, queuePath]) expect(p.startsWith(sandbox.root)).toBe(true)
 })
 
 test.afterEach(() => disposeSandbox(sandbox))

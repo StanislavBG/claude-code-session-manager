@@ -3612,7 +3612,7 @@ export interface SessionManagerAPI {
     /** Bundle D — scan all PRDs for unbounded loops + missing frontmatter. */
     lintQueue: () => Promise<LintQueueResult>;
     /** Bundle D — move PRDs to prds-archived/<ISO>/. Never deletes. */
-    archivePrds: (slugs: string[]) => Promise<ArchivePrdResult>;
+    archivePrds: (slugs: string[], cwd?: string) => Promise<ArchivePrdResult>;
     /** Bundle D — bulk retag parallelGroup and/or estimateMinutes. */
     retagPrds: (items: RetagPrdItem[]) => Promise<RetagPrdResult>;
     /** Stamps a 'quarantined' PRD (no createdVia provenance) as legacy-adopted via the update-prd API, then reconciles it to 'pending'. */

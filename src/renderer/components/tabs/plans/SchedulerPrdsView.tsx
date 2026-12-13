@@ -285,7 +285,7 @@ export function SchedulerPrdsView({ scopeCwd = null }: { scopeCwd?: string | nul
     setBulkError(null)
     try {
       const slugs = [...checked]
-      const res = await window.api.schedule.archivePrds(slugs)
+      const res = await window.api.schedule.archivePrds(slugs, scopeCwd ?? undefined)
       if (!res.ok) {
         setBulkError(res.error ?? 'archive failed')
       } else {

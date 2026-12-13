@@ -411,7 +411,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     // Bundle D — queue ops (queueOps.cjs).
     lintQueue: () => ipcRenderer.invoke('schedule:lint-queue'),
-    archivePrds: (slugs) => ipcRenderer.invoke('schedule:archive-prd', { slugs }),
+    archivePrds: (slugs, cwd) => ipcRenderer.invoke('schedule:archive-prd', { slugs, cwd }),
     retagPrds: (items) => ipcRenderer.invoke('schedule:retag-prd', { items }),
     // Stamps a quarantined PRD's provenance (createdVia: legacy-adopted) via
     // the same update-prd API path the admin route/MCP tool use, then

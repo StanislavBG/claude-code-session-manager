@@ -9,7 +9,7 @@ export default defineConfig({
   // overview-billing, broadcast) were DELETED — they asserted removed UI; the
   // maintained tests/e2e/*.ts suite is the signal. tests/e2e/chat-restart.spec.mjs is the one .mjs spec.
   testIgnore: ['**/.claude/worktrees/**', 'web-remote/**', 'web/remote-app/**'],
-  timeout: 240_000,
+  timeout: 90_000,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],

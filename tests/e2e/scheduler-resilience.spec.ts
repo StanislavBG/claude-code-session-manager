@@ -6,7 +6,7 @@
  *
  * Seeds, inside the launchApp sandbox, in the CURRENT layout:
  *   - PRDs: <sandbox.project>/session-manager-operations/scheduler/epics/<epic-id>/prds/
- *   - Queue shard: .../scheduler/state/queue.json as `{ jobs: [] }` (queueStore.cjs writeSplit shape)
+ *   - Queue shard: .../scheduler/state/queue.json as `{ jobs: [one pending row] }` (queueStore.cjs writeSplit shape)
  * and reads `paused` from the machine-state file queueStore.cjs writeSplit writes:
  *   <sandbox.schedulerHome>/scheduler-machine.json (schedulerPaths.cjs machineStatePath).
  *
@@ -48,7 +48,11 @@ function seed(s: E2ESandbox) {
   const seeded = TEST_SLUGS.map((slug) => path.join(prdsDir, `${slug}.md`))
   TEST_SLUGS.forEach((slug, i) => fs.writeFileSync(seeded[i], prdBody(slug, s.project)))
   const queuePath = path.join(stateDir, 'queue.json')
-  fs.writeFileSync(queuePath, JSON.stringify({ jobs: [] }, null, 2))
+  // queueStore.cjs writeSplit shape: per-project shard `{ jobs }`, rows `{slug,title,cwd,epicId,status}`.
+  // One pending row so "Fire next batch" is enabled and the click is a real dispatch.
+  fs.writeFileSync(queuePath, JSON.stringify({
+    jobs: [{ slug: TEST_SLUGS[0], title: `E2E resilience test job ${TEST_SLUGS[0]}`, cwd: s.project, epicId: EPIC_ID, status: 'pending' }],
+  }, null, 2))
   for (const p of [...seeded, queuePath]) expect(p.startsWith(s.root)).toBe(true)
 }
 
@@ -67,30 +71,29 @@ test.beforeEach(() => {
 
 test.afterEach(() => disposeSandbox(sandbox))
 
-async function waitForStateBroadcast(win: Page) {
-  await win.evaluate(() => new Promise<void>((resolve) => {
-    const off = window.api.schedule.onState(() => { off(); resolve() })
-  }))
-}
+const fireButton = (win: Page) => win.locator('button', { hasText: /^fire next batch$/i }).first()
 
 // Queue subview hosts SchedulerTopBands, whose action row has "Fire next batch".
 async function openQueue(win: Page) {
   await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'queue'))
   await navigateToTab(win, 'scheduler')
-  await waitForStateBroadcast(win)
+  // schedule:state is pushed only on mutation, so wait on rendered UI instead of a broadcast.
+  await expect(fireButton(win)).toBeVisible({ timeout: 15_000 })
 }
 
-const fireButton = (win: Page) => win.locator('button', { hasText: /^fire next batch$/i }).first()
-
 test('meter_rate_limited billing responses do not pause the queue', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true })
   try {
     await openQueue(win)
-    const fireBtn = fireButton(win)
-    if (await fireBtn.count() > 0 && !(await fireBtn.isDisabled())) {
-      await fireBtn.click({ force: true })
-    }
-    await waitForStateBroadcast(win)
+    await expect(fireButton(win)).toBeEnabled({ timeout: 10_000 })
+    // Fire → ipc 'schedule:force-tick' (scheduler.cjs): clearPause('run-now') then
+    // runDueJobs({ bypassLoadGate, human }) — in the sandbox it tries to dispatch the seeded
+    // pending row against the mocked meter_rate_limited billing; no real claude run is expected.
+    await fireButton(win).click()
+    // clearPause → mutate() → writeQueue() → queueStore.writeSplit, which writes
+    // scheduler-machine.json (boot reconcile also writes it via the same writeQueue path).
+    await expect.poll(() => readMachineState(sandbox), { timeout: 15_000 }).not.toBeNull()
     expect(machineStatePath(sandbox).startsWith(sandbox.root)).toBe(true)
     expect(readMachineState(sandbox)?.paused?.reason).not.toBe('network')
   } finally {
@@ -99,6 +102,7 @@ test('meter_rate_limited billing responses do not pause the queue', async () => 
 })
 
 test('"Fire next batch" button is visible on the Queue view', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true })
   try {
     await openQueue(win)

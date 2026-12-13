@@ -10,7 +10,7 @@
  *
  * Do NOT queue this as a scheduler job — CI runs it.
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
 import { launchApp, navigateToTab, createSandbox, disposeSandbox, type E2ESandbox } from './_helpers/launchApp'
@@ -39,36 +39,36 @@ estimateMinutes: 1
 
 E2E test fixture. Safe to delete.
 `)
-  for (const p of [prdsDir, prdPath]) expect(p.startsWith(sandbox.root)).toBe(true)
+  // queueStore.cjs writeSplit/readSplit shape: per-project shard `{ jobs }`, rows
+  // `{slug,title,cwd,epicId,status}` (template: scheduler-needs-review.spec.ts seed).
+  const stateDir = path.join(sandbox.project, 'session-manager-operations', 'scheduler', 'state')
+  const queuePath = path.join(stateDir, 'queue.json')
+  fs.mkdirSync(stateDir, { recursive: true })
+  fs.writeFileSync(queuePath, JSON.stringify({
+    jobs: [{ slug: TEST_SLUG, title: 'E2E archive test', cwd: sandbox.project, epicId: EPIC_ID, status: 'pending' }],
+  }, null, 2))
+  for (const p of [prdsDir, prdPath, queuePath]) expect(p.startsWith(sandbox.root)).toBe(true)
 })
 
 test.afterEach(() => disposeSandbox(sandbox))
 
-/** Resolve once the main process broadcasts a `schedule:state` snapshot to the renderer. */
-async function waitForStateBroadcast(win: Page) {
-  await win.evaluate(() => new Promise<void>((resolve) => {
-    const off = window.api.schedule.onState(() => { off(); resolve() })
-  }))
-}
-
 test('Archive moves PRD from epics/<id>/prds/ to prds-archived/<ts>/', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok' } })
   try {
     // The Scheduler reads 'sm.schedulerTab.subView' in a mount-time useState initializer.
     await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'prds'))
     await navigateToTab(win, 'scheduler')
-    await waitForStateBroadcast(win)
-
     // SchedulerPrdsView renders the slug as a monospace button under the title.
     const slugBtn = win.locator('button', { hasText: new RegExp(`^${TEST_SLUG}$`) }).first()
     await expect(slugBtn).toBeVisible({ timeout: 15_000 })
 
     // Each PRD card is a `div.flex.items-stretch` holding a bulk-select checkbox.
     const card = win.locator('div.flex.items-stretch', { has: slugBtn }).first()
-    await card.locator('input[type="checkbox"]').first().check({ force: true })
+    await card.locator('input[type="checkbox"]').first().check({ force: true, timeout: 10_000 })
 
-    await win.locator('button', { hasText: /^archive…$/i }).first().click({ force: true })
-    await win.locator('button', { hasText: /^archive 1$/i }).first().click({ force: true })
+    await win.locator('button', { hasText: /^archive…$/i }).first().click({ force: true, timeout: 10_000 })
+    await win.locator('button', { hasText: /^archive 1$/i }).first().click({ force: true, timeout: 10_000 })
 
     await expect(win.locator('button', { hasText: new RegExp(`^${TEST_SLUG}$`) })).toHaveCount(0, { timeout: 10_000 })
 

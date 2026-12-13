@@ -65,19 +65,11 @@ test.beforeEach(() => {
 
 test.afterEach(() => disposeSandbox(sandbox))
 
-/** Resolve on the first `schedule:state` broadcast that carries the seeded row. */
-async function waitForStateBroadcast(win: Page) {
-  await win.evaluate((slug) => new Promise<void>((resolve) => {
-    const off = window.api.schedule.onState((s: { jobs?: { slug: string }[] }) => {
-      if (s?.jobs?.some((j) => j.slug === slug)) { off(); resolve() }
-    })
-  }), TEST_SLUG)
-}
-
 async function openPrds(win: Page) {
   await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'prds'))
   await navigateToTab(win, 'scheduler')
-  await waitForStateBroadcast(win)
+  // schedule:state is pushed only on mutation; wait on the rendered card, not a broadcast.
+  await expect(card(win)).toBeVisible({ timeout: 15_000 })
 }
 
 function card(win: Page) {
@@ -86,19 +78,21 @@ function card(win: Page) {
 }
 
 test('needs_review status is on the seeded PRD card', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok' } })
   try {
     await openPrds(win)
     const c = card(win)
     await expect(c).toBeVisible({ timeout: 15_000 })
     // SchedulerPrdsView keeps the raw status in an sr-only span next to the status pill.
-    await expect(c.locator('span.sr-only', { hasText: /^needs_review$/ })).toHaveCount(1)
+    await expect(c.locator('span.sr-only', { hasText: /^needs_review$/ })).toHaveCount(1, { timeout: 5_000 })
   } finally {
     await app.close()
   }
 })
 
 test('needs_review card shows verifier verdict and Re-fire button', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok' } })
   try {
     await openPrds(win)

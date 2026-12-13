@@ -8,9 +8,13 @@
  *   dispatch.json  — written by the app when a review-tool run is queued
  *   material.json  — + image-1.<ext> .. image-N.<ext>, written by the
  *                    agent-facing review write tool (writeMaterial)
- *   decision.json  — written ONLY by the human decision IPC (writeDecision)
- *   script.json    — the owner's approved video-script/v1, when the Video Studio approve carries an
- *                    edited script (writeApprovedScript, same human IPC); the build pass reads it
+ *   decision.json  — written by the human decision IPC or, for a scripted press, by the
+ *                    auto-approval path in videoReviewIpc.cjs — both through this module
+ *                    (writeDecision; single writer unchanged). Carries `by` provenance:
+ *                    { via: 'human' | 'script', caller?: { pipeline?, runId?, step? } }.
+ *   script.json    — the approved video-script/v1, when the Video Studio approve carries an
+ *                    edited script or a scripted press auto-approves it (writeApprovedScript,
+ *                    same paths, same `by` provenance); the build pass reads it
  *
  * reviewStatus() derives the state from those three records, purely.
  * Plain Node: no Electron import. Paths come from opsPath; every write goes
@@ -174,15 +178,42 @@ async function writeMaterial(cwd, entryId, input = {}) {
   return { ok: true, path: abs, material };
 }
 
+const BY_VIA = ['human', 'script'];
+const BY_STR_MAX = 200;
+const BY_ERROR = "by must be { via: 'human'|'script', caller?: { pipeline?, runId?, step? } } (strings <= 200 chars)";
+
 /**
- * writeDecision(cwd, entryId, { decision, note, at }) — the human decision.
+ * validBy(by) -> normalized provenance | null. Pure. Absent = { via: 'human' }.
+ */
+function validBy(by) {
+  if (by === undefined || by === null) return { via: 'human' };
+  if (typeof by !== 'object' || Array.isArray(by) || !BY_VIA.includes(by.via)) return null;
+  const out = { via: by.via };
+  if (by.caller !== undefined) {
+    const c = by.caller;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+    const caller = {};
+    for (const k of ['pipeline', 'runId', 'step']) {
+      if (c[k] === undefined) continue;
+      if (typeof c[k] !== 'string' || c[k].length > BY_STR_MAX) return null;
+      caller[k] = c[k];
+    }
+    out.caller = caller;
+  }
+  return out;
+}
+
+/**
+ * writeDecision(cwd, entryId, { decision, note, at, by? }) — the human decision.
  *   -> { ok: true, path, decision } | { ok: false, error }
  */
 async function writeDecision(cwd, entryId, input = {}) {
   if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
   const { decision, note, at } = input || {};
+  const by = validBy(input && input.by);
+  if (!by) return { ok: false, error: BY_ERROR };
   if (!DECISIONS.includes(decision)) return { ok: false, error: "decision must be 'approve' or 'changes'" };
-  const record = { entryId, decision };
+  const record = { entryId, decision, by };
   if (decision === 'changes') {
     const n = typeof note === 'string' ? note.replace(/\s*[\r\n]+\s*/g, ' ').trim() : '';
     if (n.length < 1 || n.length > NOTE_MAX) return { ok: false, error: `note must be 1-${NOTE_MAX} chars` };
@@ -233,18 +264,20 @@ function parseApprovedScript(json) {
 }
 
 /**
- * writeApprovedScript(cwd, entryId, json) -> { ok: true, path, rel } | { ok: false, error }
+ * writeApprovedScript(cwd, entryId, json, { by? }) -> { ok: true, path, rel } | { ok: false, error }
  * The owner's approved script; refused unless the entry has material waiting for a decision.
  */
-async function writeApprovedScript(cwd, entryId, json) {
+async function writeApprovedScript(cwd, entryId, json, opts = {}) {
   if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
+  const by = validBy(opts && opts.by);
+  if (!by) return { ok: false, error: BY_ERROR };
   const parsed = parseApprovedScript(json);
   if (!parsed.ok) return parsed;
   const dir = reviewDir(cwd, entryId);
   const { material } = await readRecords(dir);
   if (!material) return { ok: false, error: 'no material to decide on' };
   const abs = path.join(dir, 'script.json');
-  await writeJson(abs, { ...parsed.script, entryId, by: 'human', savedAt: nowIso() });
+  await writeJson(abs, { ...parsed.script, entryId, by, savedAt: nowIso() });
   return { ok: true, path: abs, rel: SCRIPT_REL.replace('{id}', entryId) };
 }
 
@@ -310,6 +343,7 @@ module.exports = {
   writeMaterial,
   writeDecision,
   writeApprovedScript,
+  validBy,
   parseApprovedScript,
   readReview,
   listReviews,

@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   REVIEW_MATERIAL_REL, REVIEW_TEXT_MAX,
-  recordDispatch, writeMaterial, writeDecision, readReview, listReviews, reviewStatus,
+  recordDispatch, writeMaterial, writeDecision, writeApprovedScript, readReview, listReviews, reviewStatus,
 } = require('../videoReview.cjs');
 
 const tmpDirs = [];
@@ -223,4 +223,34 @@ test('listReviews returns every entry with a review folder, newest first', async
   const list = await listReviews(cwd);
   expect(list.map((r) => r.entryId)).toEqual(['vid-a', 'vid-b']);
   expect(list.map((r) => r.status)).toEqual(['waiting', 'building']);
+});
+
+const SCRIPT_JSON = JSON.stringify({ contract: 'video-script/v1', lines: [{ id: 'l1', text: 'Hi.' }] });
+
+test('decision + script default to by { via: human }', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  const s = await writeApprovedScript(cwd, 'vid-1', SCRIPT_JSON);
+  expect(JSON.parse(fs.readFileSync(s.path, 'utf8')).by).toEqual({ via: 'human' });
+  await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'x' });
+  expect((await readReview(cwd, 'vid-1')).decision.by).toEqual({ via: 'human' });
+});
+
+test('by=script with caller is stored on decision and script', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  const by = { via: 'script', caller: { pipeline: 'demo', runId: 'r1', step: 'script' } };
+  const s = await writeApprovedScript(cwd, 'vid-1', SCRIPT_JSON, { by });
+  expect(JSON.parse(fs.readFileSync(s.path, 'utf8')).by).toEqual(by);
+  expect((await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'x', by })).ok).toBe(true);
+  expect((await readReview(cwd, 'vid-1')).decision.by).toEqual(by);
+});
+
+test('malformed by refused', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  for (const by of ['human', { via: 'robot' }, { via: 'script', caller: 'x' }, { via: 'script', caller: { runId: 'a'.repeat(201) } }, { via: 'script', caller: { step: 3 } }]) {
+    expect((await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'x', by })).ok).toBe(false);
+    expect((await writeApprovedScript(cwd, 'vid-1', SCRIPT_JSON, { by })).ok).toBe(false);
+  }
 });

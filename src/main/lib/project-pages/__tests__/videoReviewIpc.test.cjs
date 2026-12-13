@@ -382,7 +382,7 @@ test('studio approve with an edited script saves review/script.json and names it
   const r = await decide({ decision: 'approve', script: STUDIO_SCRIPT, style: 'Fun', voice: 'af_heart' });
   expect(r).toMatchObject({ ok: true, stage: 'final' });
   const saved = JSON.parse(fs.readFileSync(path.join(path.dirname(decisionPath(cwd)), 'script.json'), 'utf8'));
-  expect(saved).toMatchObject({ contract: 'video-script/v1', entryId: ENTRY, by: 'human' });
+  expect(saved).toMatchObject({ contract: 'video-script/v1', entryId: ENTRY, by: { via: 'human' } });
   expect(saved.lines.map((l) => l.text)).toEqual(['One window.', 'My own line.']);
   const goal = deps.createPrd.mock.calls[0][0].goal;
   expect(goal).toContain(`Approved script: session-manager-operations/project-pages/videos/${ENTRY}/review/script.json`);

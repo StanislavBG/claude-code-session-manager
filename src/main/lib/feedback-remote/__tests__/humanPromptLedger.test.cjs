@@ -76,3 +76,62 @@ test('bad input is ignored and long text truncated', () => {
   const hit = ledger.findHumanPromptContaining('s1', 'y'.repeat(20), 1000);
   expect(hit.text.length).toBe(20000);
 });
+
+const Q = 'Should I turn on the Scripts may run Tasks switch for this project?';
+
+test('recordQuestionReply: answer text matchable, question text is not human-matchable', () => {
+  ledger.recordQuestionReply('s1', { questions: [Q, 'Which day should the weekly pass run?'], answers: [
+    { kind: 'answer', text: 'yes' },
+    { kind: 'delegate', note: 'pick whichever day has the least traffic' },
+  ] }, 1000);
+  expect(ledger.findHumanPromptContaining('s1', 'turn on the Scripts may run Tasks', 2000)).toBeNull();
+  expect(ledger.findHumanPromptContaining('s1', 'which day should the weekly', 2000)).toBeNull();
+  expect(ledger.findHumanPromptContaining('s1', 'whichever day has the least', 2000)).not.toBeNull();
+  ledger.recordQuestionReply('s2', { questions: [Q], answers: [{ kind: 'answer', text: 'yes, go ahead and turn it on today' }] }, 1000);
+  expect(ledger.findHumanPromptContaining('s2', 'go ahead and turn it on', 2000)).not.toBeNull();
+});
+
+test('recordQuestionReply ignores malformed input and never throws', () => {
+  const bad = [
+    null, {}, { questions: [Q], answers: [] }, { questions: [], answers: [] },
+    { questions: [''], answers: [{ kind: 'answer', text: 'yes' }] },
+    { questions: [42], answers: [{ kind: 'answer', text: 'yes' }] },
+    { questions: [Q], answers: [{ kind: 'answer', text: 7 }] },
+    { questions: [Q], answers: [{ kind: 'bogus' }] },
+    { questions: 'x', answers: 'y' },
+  ];
+  for (const b of bad) expect(() => ledger.recordQuestionReply('s1', b, 1000)).not.toThrow();
+  expect(() => ledger.recordQuestionReply(null, { questions: [Q], answers: [{ kind: 'answer', text: 'yes' }] })).not.toThrow();
+  expect(ledger.findAffirmedQuestion('s1', 'turn on the Scripts may run Tasks', 1000)).toBeNull();
+});
+
+test('findAffirmedQuestion finds affirmed questions and rejects others', () => {
+  ledger.recordQuestionReply('s1', { questions: [Q], answers: [{ kind: 'answer', text: 'Yes.' }] }, 1000);
+  expect(ledger.findAffirmedQuestion('s1', '  turn ON the scripts may   run tasks ', 2000)).toEqual({ question: Q, answer: 'Yes.', at: 1000 });
+  expect(ledger.findAffirmedQuestion('s2', 'turn on the Scripts may run Tasks', 2000)).toBeNull();
+  expect(ledger.findAffirmedQuestion('s1', 'turn on', 2000)).toBeNull();
+  expect(ledger.findAffirmedQuestion('s1', 'turn on the Scripts may run Tasks', 1000 + 25 * HOUR)).toBeNull();
+  ledger.recordQuestionReply('s3', { questions: [Q], answers: [{ kind: 'delegate', note: 'you decide' }] }, 1000);
+  expect(ledger.findAffirmedQuestion('s3', 'turn on the Scripts may run Tasks', 2000)).toBeNull();
+  ledger.recordQuestionReply('s4', { questions: [Q], answers: [{ kind: 'answer', text: 'not yet' }] }, 1000);
+  expect(ledger.findAffirmedQuestion('s4', 'turn on the Scripts may run Tasks', 2000)).toBeNull();
+});
+
+test('isAffirmativeAnswer is conservative', () => {
+  for (const t of ['yes', 'Yes.', 'y', 'yep', 'yeah', 'ok', 'okay', 'sure', 'approved', 'do it', 'go ahead', 'yes please', 'yes, turn it on'])
+    expect(ledger.isAffirmativeAnswer(t)).toBe(true);
+  for (const t of ['no', 'not yet', 'yes but only next week', '', 'yes ' + 'x'.repeat(60), 42])
+    expect(ledger.isAffirmativeAnswer(t)).toBe(false);
+});
+
+test('answered questions obey per-session cap, MAX_SESSIONS, and text bound', () => {
+  for (let i = 0; i < 11; i++)
+    ledger.recordQuestionReply('s1', { questions: [`question number ${String(i).padStart(2, '0')} padding`], answers: [{ kind: 'answer', text: 'yes' }] }, 1000 + i);
+  expect(ledger.findAffirmedQuestion('s1', 'question number 00 padding', 2000)).toBeNull();
+  expect(ledger.findAffirmedQuestion('s1', 'question number 10 padding', 2000)).not.toBeNull();
+  ledger.recordQuestionReply('qa', { questions: [Q], answers: [{ kind: 'answer', text: 'yes' }] }, 3000);
+  for (let i = 0; i < 200; i++) ledger.recordHumanPrompt(`x${i}`, 'some prompt text here', 3001);
+  expect(ledger.findAffirmedQuestion('qa', 'turn on the Scripts may run Tasks', 3002)).toBeNull();
+  ledger.recordQuestionReply('big', { questions: ['z'.repeat(30000)], answers: [{ kind: 'answer', text: 'yes' }] }, 1000);
+  expect(ledger.findAffirmedQuestion('big', 'z'.repeat(20), 1000).question.length).toBe(20000);
+});

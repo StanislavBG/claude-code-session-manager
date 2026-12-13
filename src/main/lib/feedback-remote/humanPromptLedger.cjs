@@ -17,7 +17,14 @@
  * back to the ordinary 'proposed' path — it fails closed, so nothing is
  * persisted to disk.
  *
- * Bounds: 10 prompts per session, 24h TTL, 200 sessions (least-recently-
+ * Two lists per session. `prompts` holds human-typed text and is the only list
+ * findHumanPromptContaining searches. `questions` holds Needs-you question-card
+ * replies ({ question, answer }) recorded by recordQuestionReply: the question
+ * text is AGENT-written, so it is never put in `prompts`; only the human's
+ * answer texts / delegate notes are. findAffirmedQuestion searches `questions`
+ * for a question the human answered affirmatively (isAffirmativeAnswer).
+ *
+ * Bounds (each list): 10 entries per session, 24h TTL, 200 sessions (least-recently-
  * recorded evicted), 20000 chars per stored prompt. Pure Node, no Electron.
  */
 
@@ -27,12 +34,39 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 200;
 const MAX_TEXT_CHARS = 20000;
 
-/** @type {Map<string, Array<{ text: string, norm: string, at: number }>>} */
+/** @typedef {{ text: string, norm: string, at: number }} PromptEntry */
+/** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
+/** @type {Map<string, { prompts: PromptEntry[], questions: QuestionEntry[] }>} */
 const ledger = new Map();
 
 /** @param {string} s */
 function normalize(s) {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** @param {string} id @param {number} now */
+function touchSession(id, now) {
+  const prior = ledger.get(id) || { prompts: [], questions: [] };
+  const rec = {
+    prompts: prior.prompts.filter((e) => now - e.at <= TTL_MS),
+    questions: prior.questions.filter((e) => now - e.at <= TTL_MS),
+  };
+  // Re-insert so Map order is least-recently-recorded first.
+  ledger.delete(id);
+  ledger.set(id, rec);
+  while (ledger.size > MAX_SESSIONS) {
+    const oldest = ledger.keys().next().value;
+    if (oldest === undefined) break;
+    ledger.delete(oldest);
+  }
+  return rec;
+}
+
+/** @param {PromptEntry[]} list @param {string} text @param {number} now */
+function pushPrompt(list, text, now) {
+  const stored = text.slice(0, MAX_TEXT_CHARS);
+  list.push({ text: stored, norm: normalize(stored), at: now });
+  while (list.length > MAX_PER_SESSION) list.shift();
 }
 
 /**
@@ -44,20 +78,93 @@ function recordHumanPrompt(claudeSessionId, text, now = Date.now()) {
   try {
     if (typeof claudeSessionId !== 'string' || !claudeSessionId) return;
     if (typeof text !== 'string' || !text.trim()) return;
-    const stored = text.slice(0, MAX_TEXT_CHARS);
-    const prior = (ledger.get(claudeSessionId) || []).filter((e) => now - e.at <= TTL_MS);
-    prior.push({ text: stored, norm: normalize(stored), at: now });
-    while (prior.length > MAX_PER_SESSION) prior.shift();
-    // Re-insert so Map order is least-recently-recorded first.
-    ledger.delete(claudeSessionId);
-    ledger.set(claudeSessionId, prior);
-    while (ledger.size > MAX_SESSIONS) {
-      const oldest = ledger.keys().next().value;
-      if (oldest === undefined) break;
-      ledger.delete(oldest);
+    pushPrompt(touchSession(claudeSessionId, now).prompts, text, now);
+  } catch {
+    /* never throws */
+  }
+}
+
+/**
+ * Record a Needs-you question-card reply. answers[i] answers questions[i]:
+ * { kind:'answer', text } or { kind:'delegate', note? }. Malformed input is
+ * ignored whole; never throws.
+ * @param {unknown} claudeSessionId
+ * @param {unknown} reply
+ * @param {number} [now]
+ */
+function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
+  try {
+    if (typeof claudeSessionId !== 'string' || !claudeSessionId) return;
+    if (!reply || typeof reply !== 'object') return;
+    const { questions, answers } = /** @type {{ questions?: unknown, answers?: unknown }} */ (reply);
+    if (!Array.isArray(questions) || !Array.isArray(answers)) return;
+    if (questions.length === 0 || questions.length !== answers.length) return;
+    /** @type {Array<{ question: string, answer: QuestionEntry['answer'] }>} */
+    const pairs = [];
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      const a = answers[i];
+      if (typeof q !== 'string' || !q.trim() || !a || typeof a !== 'object') return;
+      if (a.kind === 'answer') {
+        if (typeof a.text !== 'string') return;
+        pairs.push({ question: q.slice(0, MAX_TEXT_CHARS), answer: { kind: 'answer', text: a.text.slice(0, MAX_TEXT_CHARS) } });
+      } else if (a.kind === 'delegate') {
+        if (a.note !== undefined && typeof a.note !== 'string') return;
+        pairs.push({
+          question: q.slice(0, MAX_TEXT_CHARS),
+          answer: a.note === undefined ? { kind: 'delegate' } : { kind: 'delegate', note: a.note.slice(0, MAX_TEXT_CHARS) },
+        });
+      } else return;
+    }
+    const rec = touchSession(claudeSessionId, now);
+    for (const p of pairs) {
+      const human = p.answer.kind === 'answer' ? p.answer.text : p.answer.note;
+      if (typeof human === 'string' && human.trim()) pushPrompt(rec.prompts, human, now);
+      rec.questions.push({ question: p.question, answer: p.answer, norm: normalize(p.question), at: now });
+      while (rec.questions.length > MAX_PER_SESSION) rec.questions.shift();
     }
   } catch {
     /* never throws */
+  }
+}
+
+const AFFIRM_RE = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|approved|approve|do it|go ahead|go for it)(?:,? please)?(?:,? (?:turn it on|go ahead|do it))?(?:,? please)?$/;
+
+/**
+ * True only when the WHOLE answer is a bare affirmation. Conservative: any
+ * qualifier ('but', 'only', 'after', 'not', …) makes it false.
+ * @param {unknown} text
+ */
+function isAffirmativeAnswer(text) {
+  if (typeof text !== 'string' || text.length > 60) return false;
+  const t = normalize(text).replace(/[.!\s]+$/, '');
+  return AFFIRM_RE.test(t);
+}
+
+/**
+ * @param {unknown} claudeSessionId
+ * @param {unknown} quote
+ * @param {number} [now]
+ * @returns {{ question: string, answer: string, at: number } | null}
+ */
+function findAffirmedQuestion(claudeSessionId, quote, now = Date.now()) {
+  try {
+    if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
+    const q = normalize(quote);
+    if (q.length < MIN_QUOTE_CHARS) return null;
+    const rec = ledger.get(claudeSessionId);
+    if (!rec) return null;
+    const list = rec.questions;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (now - e.at > TTL_MS || !e.norm.includes(q)) continue;
+      if (e.answer.kind === 'answer' && isAffirmativeAnswer(e.answer.text)) {
+        return { question: e.question, answer: e.answer.text, at: e.at };
+      }
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -72,11 +179,12 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
     if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
     const q = normalize(quote);
     if (q.length < MIN_QUOTE_CHARS) return null;
-    const entries = ledger.get(claudeSessionId);
-    if (!entries) return null;
-    const live = entries.filter((e) => now - e.at <= TTL_MS);
-    if (live.length === 0) ledger.delete(claudeSessionId);
-    else if (live.length !== entries.length) ledger.set(claudeSessionId, live);
+    const rec = ledger.get(claudeSessionId);
+    if (!rec) return null;
+    const live = rec.prompts.filter((e) => now - e.at <= TTL_MS);
+    rec.prompts = live;
+    rec.questions = rec.questions.filter((e) => now - e.at <= TTL_MS);
+    if (live.length === 0 && rec.questions.length === 0) ledger.delete(claudeSessionId);
     for (let i = live.length - 1; i >= 0; i--) {
       if (live[i].norm.includes(q)) return { text: live[i].text, at: live[i].at };
     }
@@ -90,4 +198,12 @@ function _resetForTests() {
   ledger.clear();
 }
 
-module.exports = { recordHumanPrompt, findHumanPromptContaining, MIN_QUOTE_CHARS, _resetForTests };
+module.exports = {
+  recordHumanPrompt,
+  findHumanPromptContaining,
+  recordQuestionReply,
+  findAffirmedQuestion,
+  isAffirmativeAnswer,
+  MIN_QUOTE_CHARS,
+  _resetForTests,
+};

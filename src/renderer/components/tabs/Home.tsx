@@ -166,7 +166,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
         <section data-testid="guild-board" className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
             <h2 className="m-0 text-[16px] font-semibold">Guild board</h2>
-            <span className="text-[12.5px] text-fg-dim">{board.agentCount} agents in {board.rooms.length} rooms</span>
+            <span className="text-[13px] text-fg-dim">{board.agentCount} agents in {board.rooms.length} rooms</span>
             <div className="ml-auto flex rounded-lg border border-line bg-bg-hi p-0.5 text-[12px]">
               {([
                 ['all', `All · ${board.agentCount}`],
@@ -215,7 +215,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
 
         {shown.idle.length > 0 && (
           <section data-testid="guild-idle" className="flex flex-col gap-3">
-            <h2 className="m-0 text-[16px]"><span className="font-semibold">Idle projects</span> <span className="text-[13px] font-normal text-fg-dim">· {shown.idle.length} · no agents running</span></h2>
+            <h2 className="m-0 text-[16px]"><span className="font-semibold">Idle projects</span> <span data-testid="guild-idle-count" className="text-[13px] font-normal text-fg-dim">{shown.idle.length} · no agents running</span></h2>
             <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {shown.idle.map((p) => (
                 <div key={p.cwd} data-testid="guild-idle-card" className={`flex min-w-0 items-center gap-2 px-4 py-3 ${SURFACE} rounded-[10px]`}>
@@ -407,7 +407,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
         </div>
       </div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
-        <label className="flex w-[280px] items-center gap-2 rounded-lg border border-line-warm bg-surface px-3 text-fg-faint">
+        <label className="flex w-[260px] items-center gap-2 rounded-lg border border-line-warm bg-surface px-3 text-fg-faint">
           <SearchIcon />
           <input
             type="search"
@@ -415,7 +415,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
             placeholder="Search agents or projects"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="min-h-[40px] min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
+            className="min-h-[40px] min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-faint"
           />
           <span className="rounded border border-line-warm px-1.5 font-mono text-[10.5px] text-fg-faint">⌘K</span>
         </label>
@@ -423,7 +423,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
           type="button"
           data-testid="guild-quest-toggle"
           onClick={onToggleQuest}
-          className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev"
+          className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-line-warm bg-surface px-[14px] py-1.5 text-[14px] font-medium text-fg-dim hover:bg-bg-elev"
         >
           <QuestIcon />
           Quest board <span className="rounded-full bg-bg-elev px-1.5 text-[12px] font-semibold">{questCount}</span>
@@ -432,7 +432,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
           type="button"
           data-testid="guild-start-agent"
           onClick={onStartAgent}
-          className="min-h-[40px] rounded-lg bg-accent px-3 py-1.5 text-[12.5px] font-semibold text-bg-hi hover:bg-accent-dark"
+          className="min-h-[40px] rounded-lg bg-accent px-4 py-1.5 text-[14px] font-semibold text-bg-hi hover:bg-accent-dark"
         >
           + Start agent
         </button>

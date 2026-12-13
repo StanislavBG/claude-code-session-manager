@@ -185,7 +185,24 @@ describe('Home — Guild Hall page', () => {
     expect(q(el, 'guild-agent-status')?.textContent).toBe('Working')
     expect(q(el, 'guild-filter-all')?.textContent).toBe('All · 1')
     expect(q(el, 'guild-filter-needs')?.textContent).toBe('Needs me · 0')
-    expect(q(el, 'guild-idle')?.textContent).toContain('Idle projects · 2 · no agents running')
+    expect(q(el, 'guild-idle')?.textContent).toContain('Idle projects 2 · no agents running')
+  })
+
+  it('idle count reads "<K> · no agents running" with mock header sizes', async () => {
+    seed()
+    useSessions.setState({ tabs: [tab('t1', '/p/a'), tab('t2', '/p/b'), tab('t3', '/p/c'), tab('t4', '/p/d'), tab('t5', '/p/e')] })
+    const el = await mount()
+    const c = q(el, 'guild-idle-count')!
+    expect(c.textContent).toBe('4 · no agents running')
+    expect(c.textContent!.startsWith('·')).toBe(false)
+    expect(q(el, 'guild-idle')!.textContent).toContain('Idle projects 4 · no agents running')
+    for (const k of ['text-[14px]', 'font-medium', 'px-[14px]']) expect(q(el, 'guild-quest-toggle')!.classList.contains(k)).toBe(true)
+    for (const k of ['text-[14px]', 'font-semibold', 'px-4']) expect(q(el, 'guild-start-agent')!.classList.contains(k)).toBe(true)
+    const search = q(el, 'guild-search')!
+    expect(search.classList.contains('text-[14px]')).toBe(true)
+    expect(search.closest('label')!.classList.contains('w-[260px]')).toBe(true)
+    const meta = el.querySelector('[data-testid="guild-board"] h2')!.nextElementSibling!
+    expect(meta.classList.contains('text-[13px]')).toBe(true)
   })
 
   it('filter Needs me hides working agents', async () => {

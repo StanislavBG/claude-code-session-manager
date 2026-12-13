@@ -125,6 +125,14 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           expect(ts.weekly.h).toBeGreaterThanOrEqual(145)
           expect(ts.weekly.h).toBeLessThanOrEqual(155)
           expect(ts.weeklyTitle.fs).toBe('14px')
+          for (const k of ['search', 'quest', 'start'] as const) expect(ts[k].fs).toBe('14px')
+          const hdr = await page.evaluate(() => ({
+            boxW: document.querySelector('[data-testid="guild-search"]')!.closest('label')!.getBoundingClientRect().width,
+            metaFs: getComputedStyle(document.querySelector('[data-testid="guild-board"] h2')!.nextElementSibling!).fontSize,
+          }))
+          expect(Math.round(hdr.boxW)).toBe(260)
+          expect(hdr.metaFs).toBe('13px')
+          await expect(page.getByTestId('guild-idle-count')).toHaveText('4 · no agents running')
           await page.waitForTimeout(300)
           await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`), fullPage: true })
 

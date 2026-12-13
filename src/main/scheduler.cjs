@@ -9028,13 +9028,17 @@ async function recordInterruptLeftovers(slug, runId, { dirtyPaths, salvagePatch 
 const PLAN_REVIEW_HELD_PREFIX = 'held: plan-review';
 const USAGE_HELD_PREFIX = 'held: usage';
 
-/** Row reason for a utilization auto-dispatch hold.
- * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null}} hold
+/** Row reason for a utilization auto-dispatch hold: names the lane and what
+ * releases it. Prefix stays byte-identical (Self scripts + starvation.cjs match it).
+ * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null, lane?: string|null}} hold
+ * @param {string|null} [planId] the held plan/row id; absent = no plan applies
  * @returns {string} */
-function usageHoldRowReason(hold) {
+function usageHoldRowReason(hold, planId) {
   const t = Number(hold?.threshold);
   const thr = Number.isFinite(t) ? String(Math.round(t * 10) / 10) : '?';
-  return `${USAGE_HELD_PREFIX} — ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}% ≥ ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}`;
+  const lane = hold?.lane || 'queue';
+  const release = planId ? 'Run now releases this plan' : 'raise pause above';
+  return `${USAGE_HELD_PREFIX} — ${lane} lane: ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}%, pause above ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}; ${release}`;
 }
 
 /** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */
@@ -9064,8 +9068,10 @@ function isStaleUsageHoldReason(row) {
 function usageHoldRowUpdates(jobs, hold, running) {
   const out = [];
   if (hold?.reason === 'utilization-held') {
-    const reason = usageHoldRowReason(hold);
-    for (const j of jobs || []) if (usageHoldRowStamp(j, reason, running) != null) out.push({ slug: j.slug, heldReason: reason });
+    for (const j of jobs || []) {
+      const reason = usageHoldRowReason(hold, j?.slug);
+      if (usageHoldRowStamp(j, reason, running) != null) out.push({ slug: j.slug, heldReason: reason });
+    }
   } else {
     for (const j of jobs || []) if (isStaleUsageHoldReason(j)) out.push({ slug: j.slug, heldReason: null });
   }

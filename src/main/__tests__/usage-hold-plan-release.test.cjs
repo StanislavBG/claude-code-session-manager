@@ -253,4 +253,24 @@ test('a release is dropped when the utilization hold ends', async () => {
   await scheduler.refreshNextReset();
   expect((await scheduler.tickQueue()).reason).not.toBe('utilization-held');
   expect(releaseOf('plan-E2')).toBeUndefined();
+  expect(rowOf(s1).heldReason ?? '').not.toMatch(/^held: usage/);
+});
+
+test('a released row waiting only for a free slot records the slot-gate reason, not utilization-held', async () => {
+  await heldWeekly();
+  const slug = `9518-slot-${process.pid}`;
+  writeRows([{ slug, planId: 'plan-S' }]);
+  await seedRelease('plan-S', { window: 'weekly_all', resetsAt: iso(7 * DAY + HOUR) });
+  const sessionSlots = require('../lib/scheduler/sessionSlots.cjs');
+  const spy = vi.spyOn(sessionSlots, 'availableFor').mockReturnValue(0);
+  try {
+    const r = await scheduler.tickQueue();
+    expect(r.fired).toBe(false);
+    expect(r.reason).not.toBe('utilization-held');
+    expect(r.reason).toMatch(/slot/);
+    expect(spawned).toEqual([]);
+  } finally {
+    spy.mockRestore();
+    await complete(slug);
+  }
 });

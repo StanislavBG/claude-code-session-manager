@@ -11866,7 +11866,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
         if (stale()) return STALE_TICK;
       }
     }
-    if (releasedUnderHold && batch.length === 0) {
+    if (releasedUnderHold && batch.length === 0 && freeSlots > 0) {
       // Released plans exist but none can start (e.g. dependsOn-blocked): the tick is still a usage hold.
       loadGate.endHold();
       const pendingCount = state.jobs.filter((j) => j.status === 'pending' && !runningSet.has(j.slug)).length;

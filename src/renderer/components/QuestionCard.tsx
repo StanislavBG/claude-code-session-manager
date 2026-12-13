@@ -74,7 +74,16 @@ export function QuestionCard({
     if (!allResolved(questions.length, current.resolved)) return
     const prompt = composePrompt(questions, freeForm, current.resolved)
     // send() toasts its own refusal — no second toast here.
-    const result = useChat.getState().send({ tabId, sessionId, cwd, prompt })
+    const result = freeForm
+      ? useChat.getState().send({ tabId, sessionId, cwd, prompt })
+      : useChat.getState().send({
+          tabId,
+          sessionId,
+          cwd,
+          prompt,
+          origin: 'question-reply',
+          questionReply: { questions, answers: questions.map((_, i) => current.resolved[i]) },
+        })
     if (result.disposition === 'sent' || result.disposition === 'queued') {
       useQuestionDrafts.getState().markSubmitted(key, result.disposition)
     }

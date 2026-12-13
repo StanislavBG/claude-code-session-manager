@@ -195,6 +195,29 @@ describe('chat.ts send() resume decision', () => {
   })
 })
 
+describe('chat.ts send() questionReply', () => {
+  const reply = { questions: ['Ship?'], answers: [{ kind: 'answer' as const, text: 'yes' }] }
+
+  it('forwards origin + questionReply to chat.run on an immediate send', async () => {
+    const { run } = installWindowApiMock({ transcriptExists: true })
+    useChat.getState().send({ tabId: 'qr-1', sessionId: 's1', cwd: '/proj', prompt: 'answer', origin: 'question-reply', questionReply: reply })
+    await vi.waitFor(() => expect(run).toHaveBeenCalled())
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ origin: 'question-reply', questionReply: reply }))
+  })
+
+  it('keeps questionReply on a queued ticket and forwards it when dequeued', async () => {
+    const { run, getCompleteHandler } = installWindowApiMock({ transcriptExists: true, classifyTicket: async () => 'inline' })
+    useChat.getState().send({ tabId: 'qr-2', sessionId: 's2', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    expect(run.mock.calls[0][0].questionReply).toBeUndefined()
+    useChat.getState().send({ tabId: 'qr-2', sessionId: 's2', cwd: '/proj', prompt: 'answer', origin: 'question-reply', questionReply: reply })
+    expect(useChat.getState().get('qr-2').queue[0]).toMatchObject({ origin: 'question-reply', questionReply: reply })
+    getCompleteHandler()!({ tabId: 'qr-2', sessionId: 's2', finalMessage: 'done' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect(run).toHaveBeenNthCalledWith(2, expect.objectContaining({ prompt: 'answer', origin: 'question-reply', questionReply: reply }))
+  })
+})
+
 describe('chat.ts resetThread()', () => {
   it('clears turns and run state for the tab', async () => {
     installWindowApiMock({ transcriptExists: true })

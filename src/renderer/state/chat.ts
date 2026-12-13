@@ -92,7 +92,10 @@ export interface ChatTurn {
  * client-side (chat.ts) and dispatched one at a time through the same
  * chatRunner FIFO lane a fresh manual send uses — never a second queue.
  */
-export type ChatPromptOrigin = 'human' | 'external' | 'inbound-proposal'
+export type ChatPromptOrigin = 'human' | 'external' | 'inbound-proposal' | 'question-reply'
+
+/** Structured Needs-you reply forwarded to chat:run alongside origin 'question-reply'. */
+export type ChatQuestionReply = NonNullable<Parameters<Window['api']['chat']['run']>[0]['questionReply']>
 
 export interface PromptTicket {
   id: string
@@ -141,6 +144,8 @@ export interface PromptTicket {
   external?: boolean
   /** Resolved prompt origin forwarded to chat:run (explicit ?? external ? 'external' : 'human'). */
   origin?: ChatPromptOrigin
+  /** Structured Needs-you reply (origin 'question-reply'); forwarded to chat:run on dequeue. */
+  questionReply?: ChatQuestionReply
 }
 
 /** Minimal job-status shape a chain-resolution check needs — kept structural
@@ -233,6 +238,8 @@ interface ChatState {
     external?: boolean
     /** Explicit origin; defaults to 'external' when `external` is set, else 'human'. */
     origin?: ChatPromptOrigin
+    /** Structured Needs-you reply; send with origin 'question-reply'. */
+    questionReply?: ChatQuestionReply
   }) => ChatSendResult
   /** Reset a tab's chat thread: clears turns and run state (paired with sessions.newSession). */
   resetThread: (tabId: string) => void
@@ -355,7 +362,7 @@ export const useChat = create<ChatState>((set, get) => ({
       window.api?.logs?.write('chat', 'warn', `exchange hydration failed for tab ${tabId}: ${msg}`)
     }
   },
-  send: ({ tabId, sessionId, cwd, prompt, tag, chainRootId, external, origin }) => {
+  send: ({ tabId, sessionId, cwd, prompt, tag, chainRootId, external, origin, questionReply }) => {
     const resolvedOrigin: ChatPromptOrigin = origin ?? (external ? 'external' : 'human')
     const trimmed = prompt.trim()
     if (!trimmed) return { disposition: 'refused', reason: 'empty-prompt' }
@@ -383,6 +390,7 @@ export const useChat = create<ChatState>((set, get) => ({
         chainRootId,
         external,
         origin: resolvedOrigin,
+        ...(questionReply ? { questionReply } : {}),
       }
       set({
         chats: {
@@ -398,7 +406,7 @@ export const useChat = create<ChatState>((set, get) => ({
     // dispatching so the queue panel/composer stop treating the tab as
     // stalled once the reply is in flight.
     clearNeedsInput(tabId)
-    dispatchSend({ tabId, sessionId, cwd, text: trimmed, tag, chainRootId, origin: resolvedOrigin })
+    dispatchSend({ tabId, sessionId, cwd, text: trimmed, tag, chainRootId, origin: resolvedOrigin, questionReply })
     return { disposition: 'sent' }
   },
   resetThread: (tabId) => {
@@ -560,8 +568,9 @@ function dispatchSend(args: {
   tag?: TicketTag
   chainRootId?: string
   origin?: ChatPromptOrigin
+  questionReply?: ChatQuestionReply
 }): void {
-  const { tabId, sessionId, cwd, text, promptId, tag, chainRootId, origin } = args
+  const { tabId, sessionId, cwd, text, promptId, tag, chainRootId, origin, questionReply } = args
   const cur = useChat.getState().chats[tabId] ?? EMPTY
   const userTurn: ChatTurn = { id: turnId(), role: 'user', text, at: Date.now(), ...(origin ? { origin } : {}) }
   capturePromptSessionTurn(tabId, 'user', text)
@@ -593,7 +602,7 @@ function dispatchSend(args: {
       window.api?.logs?.write('chat', 'warn', `transcript-exists check failed for tab ${tabId}: ${msg}`)
       return cur.started
     })
-    .then((resume) => window.api.chat.run({ tabId, sessionId, prompt: text, cwd, resume, promptId, origin }))
+    .then((resume) => window.api.chat.run({ tabId, sessionId, prompt: text, cwd, resume, promptId, origin, ...(questionReply ? { questionReply } : {}) }))
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
       applyError(tabId, sessionId, msg)
@@ -688,6 +697,7 @@ function dispatchQueuedInline(tabId: string, ticket: PromptTicket): void {
     tag: running.tag,
     chainRootId: running.chainRootId,
     origin: running.origin ?? (running.external ? 'external' : 'human'),
+    questionReply: running.questionReply,
   })
 }
 

@@ -148,6 +148,15 @@ describe('QuestionCard', () => {
         { kind: 'delegate' },
         { kind: 'answer', text: 'Yes' },
       ]),
+      origin: 'question-reply',
+      questionReply: {
+        questions: QUESTIONS,
+        answers: [
+          { kind: 'answer', text: 'Cap it' },
+          { kind: 'delegate' },
+          { kind: 'answer', text: 'Yes' },
+        ],
+      },
     })
     // Submitted 'sent' renders read-only.
     expect(all('[data-testid="question-answer-input"]')).toHaveLength(0)
@@ -233,5 +242,32 @@ describe('QuestionCard', () => {
     type(row(0).input!, 'Go ahead')
     press(row(0).input!, 'Enter')
     expect(send).toHaveBeenCalledTimes(1)
+    const args = send.mock.calls[0][0]
+    expect(args.prompt).toBe('Go ahead')
+    expect(args.origin).toBeUndefined()
+    expect(args.questionReply).toBeUndefined()
+  })
+
+  it('CORE: a 1-question "yes" answer sends origin question-reply with its structured reply', () => {
+    render('open', turn(['Turn the Tasks switch on?']))
+    type(row(0).input!, 'yes')
+    press(row(0).input!, 'Enter')
+    expect(send).toHaveBeenCalledTimes(1)
+    const args = send.mock.calls[0][0]
+    expect(args.origin).toBe('question-reply')
+    expect(args.questionReply).toEqual({
+      questions: ['Turn the Tasks switch on?'],
+      answers: [{ kind: 'answer', text: 'yes' }],
+    })
+    expect(args.prompt).toBe(composeQuestionReply(['Turn the Tasks switch on?'], [{ kind: 'answer', text: 'yes' }]))
+  })
+
+  it('CORE: a 1-question delegate sends origin question-reply with a delegate answer', () => {
+    render('open', turn(['Which branch?']))
+    click(row(0).delegate!)
+    expect(send).toHaveBeenCalledTimes(1)
+    const args = send.mock.calls[0][0]
+    expect(args.origin).toBe('question-reply')
+    expect(args.questionReply).toEqual({ questions: ['Which branch?'], answers: [{ kind: 'delegate' }] })
   })
 })

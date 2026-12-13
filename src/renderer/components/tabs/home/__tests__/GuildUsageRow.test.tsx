@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { GuildHoldBanner, GuildStatCards } from '../GuildUsageRow'
@@ -9,6 +9,7 @@ import { useScheduleState } from '../../../../state/scheduleState'
 import { useBilling } from '../../../../state/billing'
 import type { ScheduleStateSnapshot, BillingFetchResult } from '../../../../../preload/api'
 
+const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
 let container: HTMLDivElement
 let root: Root
 
@@ -25,7 +26,7 @@ function setSnapshot(over: Record<string, unknown> = {}) {
 }
 
 function setUsage(five: number, seven: number) {
-  const resets = new Date(Date.now() + 3 * 3600_000).toISOString()
+  const resets = new Date(NOW + 3 * 3600_000).toISOString()
   useBilling.setState({
     data: {
       kind: 'ok',
@@ -36,7 +37,7 @@ function setUsage(five: number, seven: number) {
           seven_day_sonnet: null, seven_day_opus: null, seven_day_oauth_apps: null,
           extra_usage: { is_enabled: false, monthly_limit: null, used_credits: null, utilization: null, currency: null },
         },
-        subscriptionType: null, rateLimitTier: null, credentialsExpiresAt: null, fetchedAt: Date.now(),
+        subscriptionType: null, rateLimitTier: null, credentialsExpiresAt: null, fetchedAt: NOW,
       },
     } as unknown as BillingFetchResult,
   })
@@ -45,6 +46,8 @@ function setUsage(five: number, seven: number) {
 const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
   ;(window as unknown as { api: unknown }).api = { schedule: { setConfig: async () => ({ ok: true }) } }
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -56,6 +59,7 @@ afterEach(() => {
   container.remove()
   useScheduleState.setState({ snapshot: null })
   useBilling.setState({ data: null })
+  vi.useRealTimers()
 })
 
 async function render(el: ReturnType<typeof createElement>) {
@@ -70,13 +74,13 @@ describe('GuildHoldBanner', () => {
   })
 
   it('shows hold detail and toggles the limits panel', async () => {
-    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 91, threshold: 85, resetsAt: new Date(Date.now() + 7200_000).toISOString() } })
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 91, threshold: 85, resetsAt: new Date(NOW + 7200_000).toISOString() } })
     await render(createElement(GuildHoldBanner))
     const text = q('guild-hold-banner')!.textContent!
     expect(text).toContain('Automatic work is held.')
     expect(text).toContain('91%')
     expect(text).toContain('85%')
-    expect(text).toContain('until the reset in 1 hour,')
+    expect(text).toContain('until the reset in 2 hours,')
     expect(q('home-usage-cap')).toBeNull()
     await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
     expect(q('home-usage-cap')).not.toBeNull()
@@ -85,12 +89,25 @@ describe('GuildHoldBanner', () => {
   })
 })
 
+describe('pinned clock', () => {
+  it('keeps the same wording when 1 ms elapses between fixture and render', async () => {
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 91, threshold: 85, resetsAt: new Date(NOW + 7200_000 + 30 * 60_000).toISOString() } })
+    await render(createElement(GuildHoldBanner))
+    const before = q('guild-hold-banner')!.textContent
+    vi.setSystemTime(NOW + 1)
+    await render(createElement('div'))
+    await render(createElement(GuildHoldBanner))
+    expect(before).toContain('until the reset in 2 hours,')
+    expect(q('guild-hold-banner')!.textContent).toBe(before)
+  })
+})
+
 describe('GuildHoldBanner copy', () => {
   const text = () => q('guild-hold-text')!.textContent!
   it('names seven_day as Weekly use with the reset clause', async () => {
-    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(Date.now() + 7200_000).toISOString() } })
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(NOW + 7200_000).toISOString() } })
     await render(createElement(GuildHoldBanner))
-    expect(text()).toMatch(/^Weekly use \(36%\) is past your 27% hold line\. Queued quests wait until the reset in 1 hour, or until you raise the line\.$/)
+    expect(text()).toMatch(/^Weekly use \(36%\) is past your 27% hold line\. Queued quests wait until the reset in 2 hours, or until you raise the line\.$/)
     expect(q('guild-hold-banner')!.textContent).not.toContain('seven_day')
   })
   it('uses Usage for a null window and drops the reset clause without resetsAt', async () => {
@@ -99,12 +116,12 @@ describe('GuildHoldBanner copy', () => {
     expect(text()).toBe('Usage (27.2%) is past your 25% hold line. Queued quests wait until you raise the line.')
   })
   it('drops the reset clause when resetsAt is past', async () => {
-    setSnapshot({ utilizationHold: { window: 'five_hour', percent: 90, threshold: 80, resetsAt: new Date(Date.now() - 1000).toISOString() } })
+    setSnapshot({ utilizationHold: { window: 'five_hour', percent: 90, threshold: 80, resetsAt: new Date(NOW - 1000).toISOString() } })
     await render(createElement(GuildHoldBanner))
     expect(text()).toBe('Session use (90%) is past your 80% hold line. Queued quests wait until you raise the line.')
   })
   it('shows the shared hold detail exactly once with Adjust open', async () => {
-    const hold = { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(Date.now() + 7200_000).toISOString() }
+    const hold = { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(NOW + 7200_000).toISOString() }
     setSnapshot({ utilizationHold: hold })
     await render(createElement(GuildHoldBanner))
     await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
@@ -120,7 +137,7 @@ describe('GuildStatCards', () => {
     await render(createElement(GuildStatCards, { inUse: 2, total: 4, segmentColors: ['#ff0000', '#00ff00', '#0000ff'] }))
     const rows = Array.from(container.querySelectorAll('[data-testid="guild-card-title-row"]')).map((r) => r.textContent)
     expect(rows[0]).toBe('Agent slots2 free')
-    expect(rows[1]).toMatch(/^Weekly use · all modelsresets in 2 hours/)
+    expect(rows[1]).toMatch(/^Weekly use · all modelsresets in 3 hours/)
     expect(rows[2]).toBe('Current session usepauses at 80%')
     expect(q('guild-card-session')!.textContent).toContain('27.2%')
     expect(q('guild-card-weekly')!.textContent).toContain('36%')

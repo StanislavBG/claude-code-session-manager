@@ -10,6 +10,7 @@ import { toast } from '../../../../state/toast'
 import type { ScheduleStateSnapshot } from '../../../../../preload/api'
 
 const api = { schedule: { setConfig: vi.fn() } }
+const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
 let container: HTMLDivElement
 let root: Root
 
@@ -26,6 +27,8 @@ function setSnapshot(over: Record<string, unknown> = {}, config: Record<string, 
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
   vi.clearAllMocks()
   api.schedule.setConfig.mockResolvedValue({ ok: true, config: {} })
   ;(window as unknown as { api: unknown }).api = api
@@ -39,6 +42,7 @@ afterEach(() => {
   container.remove()
   useScheduleState.setState({ snapshot: null })
   delete (window as unknown as { api?: unknown }).api
+  vi.useRealTimers()
 })
 
 async function render() {
@@ -175,20 +179,20 @@ describe('UsageCapControl', () => {
   it('shows Held now with the hold detail while usage holds automatic work', async () => {
     setSnapshot({
       utilization: 93,
-      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(Date.now() + 60 * 60_000).toISOString() },
+      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(NOW + 60 * 60_000).toISOString() },
     })
     await render()
     const held = q('home-usage-cap-held')?.textContent ?? ''
     expect(held).toContain('Held now')
     expect(held).toContain('Session · 5h')
     expect(held).toContain('93% ≥ 80%')
-    expect(held).toContain('resets in')
+    expect(held).toContain('resets in 1h')
   })
 
   it('renders the same hold text as the Scheduler band for the same snapshot', async () => {
     setSnapshot({
       utilization: 93,
-      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(Date.now() + 60 * 60_000).toISOString() },
+      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(NOW + 60 * 60_000).toISOString() },
     })
     await render()
     const snap = { ...useScheduleState.getState().snapshot!, jobs: [{ status: 'pending', slug: 'a', title: 'A' }] } as unknown as ScheduleStateSnapshot

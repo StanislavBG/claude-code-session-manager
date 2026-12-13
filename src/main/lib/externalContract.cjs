@@ -197,11 +197,13 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
   ]),
   // v2 (breaking): feedback_open_session now requires ask + where (proposal-ask-where-fields).
   // Additive since: 'jsonSchema' on taskRuntimeKeys (runtime.jsonSchema → --json-schema),
-  // then 'ledger' on taskBodyKeys (POST /admin/tasks ledger:'session-manager', RULE-17 own ledger).
+  // then 'ledger' on taskBodyKeys (POST /admin/tasks ledger:'session-manager', RULE-17 own ledger),
+  // then POST /admin/usage-hold (scheduler/usageHoldRoute.cjs: sets 'pause above' on a human's quoted words).
   2: Object.freeze([
     '6bbafa637a384b9f6a34f6edfb56a6cbef51fcff6c591c27ddb88a5bb47fd8dc',
     '9396d8a3c38ccfa1d87afa3dca621043d98348f19f5f9ec2abcfec0fd2c8c9a5',
     '5a56892d078a6d0f812ceaaa7b4f9654d5f16ea6d0fcb0a6b3937e6e01e7e169',
+    '756e63a4f2171f3df7e77e4cf1c52b6b6770a363eb6b5464d4c4b70ddac8e090',
   ]),
 });
 

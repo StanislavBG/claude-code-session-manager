@@ -17,6 +17,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // REFERENCE: session-manager-operations/design-mocks/agent-character-sheet/renders/ (light, 1592x1040):
 //   roster=1a-roster  sheet=1b-sheet-workbench  armory-drag=1e-armory-mid-drag  mcp-powers=1f-mcp-powers
 //   undecided=1g-undecided-first-run
+// Since the simplified sheet, shots 1b, 1e and 1g intentionally differ from their reference renders by
+// decision: one This agent card (no separate loadout choice) and the Root card top-right.
 // HOW TO COMPARE: run this spec, open each light PNG beside its reference render (same size) and check
 // layout, labels, counts and states against DESIGN_SPEC.md (deliberate deviations listed there); dark is
 // checked for legibility only. Output folder: ./shotsOutDir.ts (default test-results/agent-sheet/,
@@ -40,14 +42,13 @@ interface Frame {
 }
 
 // Roster card -> the sheet; the list column starts as the collapsed 64 px avatar rail (frame 1c's rail).
-const openSheet = (name: string, opts: { gear?: boolean } = {}) => async (page: Page) => {
+const openSheet = (name: string) => async (page: Page) => {
   await page.locator(`[data-testid="agent-card"][data-agent-row="${name}"]`).click()
   await page.getByTestId('agent-sheet').waitFor()
-  // GearPanel renders from the armory: wait for its floor chips + companions slot (frame 1b's gear area).
-  if (opts.gear === false) return // Undecided: the first-run choice replaces the Gear panel
+  // GearPanel always renders from the armory: wait for its floor chips + companions slot.
   await page.getByTestId('agent-floor-row').waitFor()
   await page.getByTestId('agent-companions-slot').waitFor()
-  // 1b layout: Gear sits in the centre column (before Personality); Constraints + Applies-to in the right column.
+  // Layout: Gear sits in the centre column, above Personality.
   const top = async (id: string) => (await page.getByTestId(id).boundingBox())!
   const gear = await top('agent-floor-row'); const pers = await top('agent-personality')
   if (!(gear.y < pers.y)) throw new Error('gear must sit above personality (centre column)')
@@ -55,7 +56,7 @@ const openSheet = (name: string, opts: { gear?: boolean } = {}) => async (page: 
 
 const FRAMES: Frame[] = [
   { name: 'roster', testid: 'agent-roster', reference: '1a-roster.png', setUp: async (page) => { await page.getByTestId('agent-card').first().waitFor() } },
-  // 1b workbench (collapsed rail by default); gear = GearPanel (built); constraints is a sibling PRD. Rail = 1c's left edge.
+  // 1b workbench (collapsed rail by default); gear = GearPanel. Rail = 1c's left edge.
   { name: 'sheet', testid: 'agent-roster', reference: '1b-sheet-workbench.png', setUp: openSheet('architect') },
   // The same sheet with the list column expanded to 1b's 316 px list.
   { name: 'sheet-list-expanded', testid: 'agent-roster', reference: '1b-sheet-workbench.png', setUp: async (page) => { await openSheet('architect')(page); await page.getByTestId('agent-list-toggle').click(); await page.locator('[data-agent-row="builder"]').waitFor() } },
@@ -92,7 +93,7 @@ const FRAMES: Frame[] = [
     if (nb.x + nb.width > count.x + 1) throw new Error('powers header text overlaps the count')
   } },
   // 1g: an Undecided agent's sheet shows the Tools 'no choice saved' note in the This agent card.
-  { name: 'undecided', testid: 'agent-roster', reference: '1g-undecided-first-run.png', setUp: async (page) => { await openSheet('page-history')(page); await page.getByTestId('agent-tools-undecided').waitFor() } },
+  { name: 'undecided', testid: 'agent-roster', reference: '1g-undecided-first-run.png', setUp: async (page) => { await openSheet('page-history')(page); await page.getByTestId('agent-tools-undecided').waitFor(); await page.getByTestId('agent-root-rules').waitFor() } },
   // A persona some open project still shadows with its own .claude/agents/<name>.md: the one-line notice.
   { name: 'shadowed-notice', testid: 'agent-roster', reference: '(none: no design mock)', setUp: async (page) => {
     await openSheet('builder')(page)

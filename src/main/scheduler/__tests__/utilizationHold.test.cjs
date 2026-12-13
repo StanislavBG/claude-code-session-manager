@@ -370,3 +370,7 @@ test('any lane at 90% weekly: held at the base, lane tagged for queue/script', (
   const plain = utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now: R - DAY });
   expect(Object.keys(plain ?? {}).sort()).toEqual(['baseThreshold', 'detail', 'percent', 'reason', 'resetsAt', 'threshold', 'window']);
 });
+
+test('proRatedThreshold with resetsAt in the past stays pinned at the ceiling', () => {
+  expect(utilizationHold.proRatedThreshold({ base: 80, window: 'seven_day', resetsAt: PAST, now: NOW })).toBe(99);
+});

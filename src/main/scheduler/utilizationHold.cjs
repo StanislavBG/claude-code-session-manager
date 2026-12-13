@@ -74,6 +74,25 @@ function windowLengthMs(window) {
 }
 
 /**
+ * Shared guards of proRatedThreshold and scriptReserveThreshold: null (caller
+ * returns base unchanged) on a non-finite base, base >= PRO_RATE_CEILING, an
+ * unknown window or an unparseable reset; otherwise the window length and reset.
+ * @param {unknown} base
+ * @param {string | null | undefined} window
+ * @param {string | null | undefined} resetsAt
+ * @returns {{ length: number, reset: number } | null}
+ */
+function knownWindow(base, window, resetsAt) {
+  if (typeof base !== 'number' || !Number.isFinite(base)) return null;
+  if (base >= PRO_RATE_CEILING) return null;
+  const length = windowLengthMs(window);
+  if (length === null) return null;
+  const reset = resetMs(resetsAt);
+  if (!Number.isFinite(reset)) return null;
+  return { length, reset };
+}
+
+/**
  * Effective 'pause above' value for one window: the owner would rather touch
  * the limit than leave credits unspent, so the threshold rises from `base`
  * (whole window left) linearly to PRO_RATE_CEILING once only
@@ -83,12 +102,9 @@ function windowLengthMs(window) {
  * @returns {number}
  */
 function proRatedThreshold({ base, window, resetsAt, now }) {
-  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
-  if (base >= PRO_RATE_CEILING) return base;
-  const length = windowLengthMs(window);
-  if (length === null) return base;
-  const reset = resetMs(resetsAt);
-  if (!Number.isFinite(reset)) return base;
+  const known = knownWindow(base, window, resetsAt);
+  if (known === null) return base;
+  const { length, reset } = known;
   const f = (reset - now) / length;
   if (!Number.isFinite(f)) return base;
   if (f >= 1) return base;
@@ -133,11 +149,8 @@ function pacedThreshold(args) {
  */
 function scriptReserveThreshold(args) {
   const { base, window, resetsAt, now } = args;
-  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
-  if (base >= PRO_RATE_CEILING) return base;
-  if (windowLengthMs(window) === null) return base;
-  const reset = resetMs(resetsAt);
-  if (!Number.isFinite(reset) || reset <= now) return base;
+  const known = knownWindow(base, window, resetsAt);
+  if (known === null || known.reset <= now) return base;
   return Math.min(PRO_RATE_CEILING, utilizationHold.proRatedThreshold(args) + SCRIPT_RESERVE_POINTS);
 }
 

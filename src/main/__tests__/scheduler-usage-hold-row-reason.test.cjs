@@ -5,7 +5,7 @@ const hold = { reason: 'utilization-held', window: 'weekly_all', percent: 95, th
 
 describe('usageHoldRowReason', () => {
   it('formats window, percent, 1-dp threshold and reset', () => {
-    expect(usageHoldRowReason(hold)).toBe('held: usage — weekly_all at 95% ≥ 94.2%, resets 2026-12-01T00:00:00Z');
+    expect(usageHoldRowReason(hold)).toBe('held: usage — queue lane: weekly_all at 95%, pause above 94.2%, resets 2026-12-01T00:00:00Z; Run now releases the plans it starts');
   });
 });
 

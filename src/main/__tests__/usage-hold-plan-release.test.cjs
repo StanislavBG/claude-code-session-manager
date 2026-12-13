@@ -177,3 +177,80 @@ test('one human press releases a 3-stage plan; an unrelated plan stays held; rel
   expect(spawned).toEqual([s1, s2, s3]);
   expect(queueStore.readMergedSync().usageHoldReleases['plan-A']).toBeUndefined();
 });
+
+async function seedRelease(planId, release) {
+  await scheduler._mutateForTests((s) => { s.usageHoldReleases = { ...(s.usageHoldReleases || {}), [planId]: { releasedAt: new Date().toISOString(), ...release } }; });
+}
+const releaseOf = (planId) => queueStore.readMergedSync().usageHoldReleases?.[planId];
+
+test('a release is dropped and its plan held again once its resetsAt passes', async () => {
+  await heldWeekly();
+  const slug = `9511-reset-${process.pid}`;
+  writeRows([{ slug, planId: 'plan-R' }]);
+  await seedRelease('plan-R', { window: 'weekly_all', resetsAt: iso(-HOUR) });
+  expect((await scheduler.tickQueue()).reason).toBe('utilization-held');
+  expect(spawned).toEqual([]);
+  expect(releaseOf('plan-R')).toBeUndefined();
+  expect(rowOf(slug).heldReason).toMatch(/^held: usage/);
+});
+
+test('a release is dropped and its plan held again when the hold window changes', async () => {
+  await heldWeekly();
+  const slug = `9512-window-${process.pid}`;
+  writeRows([{ slug, planId: 'plan-W' }]);
+  await seedRelease('plan-W', { window: 'session', resetsAt: iso(DAY) });
+  expect((await scheduler.tickQueue()).reason).toBe('utilization-held');
+  expect(spawned).toEqual([]);
+  expect(releaseOf('plan-W')).toBeUndefined();
+  expect(rowOf(slug).heldReason).toMatch(/^held: usage/);
+});
+
+test('a released plan whose rows are all dependsOn-blocked records a utilization-held tick', async () => {
+  await heldWeekly();
+  const p = process.pid;
+  const blocker = `9513-blocker-${p}`;
+  const blocked = `9514-blocked-${p}`;
+  writeRows([{ slug: blocker, planId: 'plan-X' }, { slug: blocked, planId: 'plan-D', dependsOn: [blocker] }]);
+  await seedRelease('plan-D', { window: 'weekly_all', resetsAt: iso(7 * DAY + HOUR) });
+  const r = await scheduler.tickQueue();
+  // tickQueue returns the record recordTick stores as lastTickReason.
+  expect(r).toMatchObject({ fired: false, reason: 'utilization-held' });
+  expect(spawned).toEqual([]);
+  expect(releaseOf('plan-D')).toBeTruthy();
+  // Clean up: complete both so later tests start without them pending.
+  await complete(blocker); await complete(blocked);
+});
+
+test('a manual-fire-policy hold never creates or honors a release', async () => {
+  await heldWeekly();
+  const slug = `9515-manual-${process.pid}`;
+  writeRows([{ slug, planId: 'plan-M' }]);
+  await seedRelease('plan-M', { window: 'weekly_all', resetsAt: iso(7 * DAY + HOUR) });
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'manual' }; });
+  expect((await scheduler.tickQueue()).reason).toBe('manual-fire-policy');
+  expect(spawned).toEqual([]);
+  expect(releaseOf('plan-M')).toBeUndefined();
+  const before = auditOf('usage_hold_plan_released').length;
+  await scheduler.runDueJobs({ bypassLoadGate: true, human: true });
+  expect(spawned).toContain(slug);
+  expect(auditOf('usage_hold_plan_released').length).toBe(before);
+  expect(releaseOf('plan-M')).toBeUndefined();
+});
+
+test('a release is dropped when the utilization hold ends', async () => {
+  await heldWeekly();
+  const p = process.pid;
+  const s1 = `9516-end-${p}`;
+  writeRows([{ slug: s1, planId: 'plan-E2', dependsOn: [`9517-never-${p}`] }]);
+  await seedRelease('plan-E2', { window: 'weekly_all', resetsAt: iso(7 * DAY + HOUR) });
+  billing.fetchUsage = async () => ({
+    kind: 'ok',
+    data: { usage: { five_hour: { utilization: 10, resets_at: iso(2 * HOUR) }, limits: [
+      { kind: 'session', percent: 10, resets_at: iso(2 * HOUR), scope: null },
+      { kind: 'weekly_all', percent: 10, resets_at: iso(7 * DAY + HOUR), scope: null },
+    ] } },
+  });
+  await scheduler.refreshNextReset();
+  expect((await scheduler.tickQueue()).reason).not.toBe('utilization-held');
+  expect(releaseOf('plan-E2')).toBeUndefined();
+});

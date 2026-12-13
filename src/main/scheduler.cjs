@@ -9079,14 +9079,12 @@ function pruneUsageHoldReleases(releases, jobs, hold, now = Date.now()) {
 /** Row reason for a utilization auto-dispatch hold: names the lane and what
  * releases it. Prefix stays byte-identical (Self scripts + starvation.cjs match it).
  * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null, lane?: string|null}} hold
- * @param {string|null} [planId] the held plan/row id; absent = no plan applies
  * @returns {string} */
-function usageHoldRowReason(hold, planId) {
+function usageHoldRowReason(hold) {
   const t = Number(hold?.threshold);
   const thr = Number.isFinite(t) ? String(Math.round(t * 10) / 10) : '?';
   const lane = hold?.lane || 'queue';
-  const release = planId ? 'Run now releases this plan' : 'raise pause above';
-  return `${USAGE_HELD_PREFIX} — ${lane} lane: ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}%, pause above ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}; ${release}`;
+  return `${USAGE_HELD_PREFIX} — ${lane} lane: ${hold?.window ?? 'unknown'} at ${hold?.percent ?? '?'}%, pause above ${thr}%, resets ${hold?.resetsAt ?? 'unknown'}; Run now releases the plans it starts`;
 }
 
 /** Preflight and interrupt holds own their row reason; the usage stamp never overwrites them. */
@@ -9117,7 +9115,7 @@ function usageHoldRowUpdates(jobs, hold, running) {
   const out = [];
   if (hold?.reason === 'utilization-held') {
     for (const j of jobs || []) {
-      const reason = usageHoldRowReason(hold, j?.slug);
+      const reason = usageHoldRowReason(hold);
       if (usageHoldRowStamp(j, reason, running) != null) out.push({ slug: j.slug, heldReason: reason });
     }
   } else {
@@ -11395,10 +11393,6 @@ async function auditHumanPress(press) {
   }
 }
 
-/**
- * One 'auto_dispatch_hold_bypassed' audit event for a human tick that passed
- * through `hold`, naming the slugs of the batch it launches. Never throws.
- */
 /** Record the plans of a human-bypassed batch as released under `hold` + audit it. Never throws on audit. */
 async function recordUsageHoldPlanRelease(hold, batch) {
   const planIds = [...new Set((batch || []).map(usageReleasePlanKey).filter(Boolean))];
@@ -11418,6 +11412,10 @@ async function recordUsageHoldPlanRelease(hold, batch) {
   }
 }
 
+/**
+ * One 'auto_dispatch_hold_bypassed' audit event for a human tick that passed
+ * through `hold`, naming the slugs of the batch it launches. Never throws.
+ */
 function auditHoldBypassed(hold, batch) {
   try {
     appendAuditEvent('auto_dispatch_hold_bypassed', {
@@ -11847,7 +11845,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       const released = new Set(releasedPendingSlugs);
       for (const j of state.jobs) {
         if (j.status !== 'pending' || released.has(j.slug) || heldSlugs.has(j.slug)) continue;
-        heldSlugs.set(j.slug, usageHoldRowReason(releasedUnderHold, j.slug));
+        heldSlugs.set(j.slug, usageHoldRowReason(releasedUnderHold));
       }
     }
     if (stale()) return STALE_TICK;
@@ -11867,6 +11865,12 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
         await recordUsageHoldPlanRelease(bypassedHold, batch);
         if (stale()) return STALE_TICK;
       }
+    }
+    if (releasedUnderHold && batch.length === 0) {
+      // Released plans exist but none can start (e.g. dependsOn-blocked): the tick is still a usage hold.
+      loadGate.endHold();
+      const pendingCount = state.jobs.filter((j) => j.status === 'pending' && !runningSet.has(j.slug)).length;
+      return recordTick({ fired: false, reason: releasedUnderHold.reason, deferredCount: pendingCount }, { detail: releasedUnderHold.detail, holds });
     }
     if (batch.length === 0 && freeSlots === 0) {
       const snap = sessionSlots.snapshot();

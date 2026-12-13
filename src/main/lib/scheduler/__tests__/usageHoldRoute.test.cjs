@@ -190,6 +190,9 @@ async function post(body, deps = {}) {
       return { from, threshold: saved.threshold, proRate: saved.proRate };
     },
     appendAuditEvent: (k, f) => audits.push({ k, f }),
+    // Default ledger: the human typed exactly the quote in this chat.
+    findHumanPromptContaining: (sess, q) => (sess ? { text: q } : null),
+    now: () => 1_000,
     ...deps,
   });
   const res = fakeRes();
@@ -198,15 +201,15 @@ async function post(body, deps = {}) {
 }
 
 test('POST saves threshold via the setter, audits once, answers holds computed after the write', async () => {
-  const { res, writes, audits } = await post({ threshold: 40, quote: 'set pause above to 40', originClaudeSessionId: 'sess-1' });
+  const { res, writes, audits } = await post({ threshold: 40, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' });
   expect(res.status).toBe(200);
   expect(writes).toEqual([{ threshold: 40 }]);
   expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null });
-  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'set pause above to 40', originClaudeSessionId: 'sess-1' } }]);
+  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' } }]);
 });
 
 test('POST with only proRate saves proRate', async () => {
-  const { res, writes } = await post({ proRate: true, quote: 'turn pro-rate on' });
+  const { res, writes } = await post({ proRate: true, quote: 'please turn pro-rate on now', originClaudeSessionId: 'sess-1' });
   expect(res.status).toBe(200);
   expect(writes).toEqual([{ proRate: true }]);
   expect(res.body).toMatchObject({ ok: true, threshold: 90, proRate: true, hold: null });
@@ -237,7 +240,7 @@ test.each([0, 100, 50.5, '50', null, -1])('POST threshold %s → 400 naming the 
 
 test('POST accepts the bounds 1 and 99', async () => {
   for (const t of [1, 99]) {
-    const { res } = await post({ threshold: t, quote: 'q' });
+    const { res } = await post({ threshold: t, quote: `set the pause threshold to ${t} percent`, originClaudeSessionId: 'sess-1' });
     expect(res.status).toBe(200);
     expect(res.body.threshold).toBe(t);
   }
@@ -249,4 +252,79 @@ test('POST from a headless job → 403 called_from_headless_job', async () => {
   expect(res.body.error).toBe('called_from_headless_job');
   expect(writes).toEqual([]);
   expect(audits).toEqual([]);
+});
+
+test('POST from a headless job with an invalid body → 403, not 400', async () => {
+  const { res, writes } = await post({ threshold: 500, bogus: true, callerJobSlug: '5526-x' });
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('called_from_headless_job');
+  expect(writes).toEqual([]);
+});
+
+test('POST without originClaudeSessionId → 403 human_request_unverified; finder never called', async () => {
+  const calls = [];
+  const { res, writes, audits } = await post(
+    { threshold: 40, quote: 'please set pause above to 40%' },
+    { findHumanPromptContaining: (...a) => { calls.push(a); return { text: a[1] }; } },
+  );
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('human_request_unverified');
+  expect(res.body.reason).toContain('no chat session identity');
+  expect(calls).toEqual([]);
+  expect(writes).toEqual([]);
+  expect(audits).toEqual([]);
+});
+
+test('POST with a quote not in the ledger → 403 human_request_unverified, nothing written', async () => {
+  const calls = [];
+  const { res, writes, audits } = await post(
+    { threshold: 40, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' },
+    { findHumanPromptContaining: (...a) => { calls.push(a); return null; } },
+  );
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('human_request_unverified');
+  expect(calls).toEqual([['sess-1', 'please set pause above to 40%', 1_000]]);
+  expect(writes).toEqual([]);
+  expect(audits).toEqual([]);
+});
+
+test.each([
+  ['wrong number', { threshold: 45, quote: 'please set pause above to 40%' }],
+  ['a question', { threshold: 40, quote: 'should we set pause above to 40%?' }],
+  ['names neither', { threshold: 40, quote: 'please do whatever you think is best here' }],
+  ['proRate quote naming nothing', { proRate: true, quote: 'please flip that switch for me now' }],
+  ['decimal does not read as the integer', { threshold: 40, quote: 'set the pause threshold to 40.5 percent' }],
+])('POST refuses %s → 403 quote_does_not_name_usage_hold', async (_n, body) => {
+  const { res, writes, audits } = await post({ ...body, originClaudeSessionId: 'sess-1' });
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('quote_does_not_name_usage_hold');
+  expect(res.body.reason).toContain('e.g.');
+  expect(writes).toEqual([]);
+  expect(audits).toEqual([]);
+});
+
+test('POST: finder matches but the prompt sentence around the quote is a question → 403', async () => {
+  const { res, writes } = await post(
+    { threshold: 40, quote: 'set pause above to 40 percent', originClaudeSessionId: 'sess-1' },
+    { findHumanPromptContaining: () => ({ text: 'Hmm. Would you set pause above to 40 percent?' }) },
+  );
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('quote_does_not_name_usage_hold');
+  expect(writes).toEqual([]);
+});
+
+test('POST: prompt sentence containing the quote is a plain request → accepted', async () => {
+  const { res, writes } = await post(
+    { threshold: 40, quote: 'set pause above to 40 percent', originClaudeSessionId: 'sess-1' },
+    { findHumanPromptContaining: () => ({ text: 'Thanks. Please set pause above to 40 percent today.' }) },
+  );
+  expect(res.status).toBe(200);
+  expect(writes).toEqual([{ threshold: 40 }]);
+});
+
+test('POST with both fields needs both named', async () => {
+  const ok = await post({ threshold: 70, proRate: false, quote: 'cap at 70%. turn off pacing please', originClaudeSessionId: 's' });
+  expect(ok.res.status).toBe(200);
+  const no = await post({ threshold: 70, proRate: false, quote: 'please set the cap to 70%', originClaudeSessionId: 's' });
+  expect(no.res.body.error).toBe('quote_does_not_name_usage_hold');
 });

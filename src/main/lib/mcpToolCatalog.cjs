@@ -1113,8 +1113,12 @@ const MCP_TOOL_CATALOG = [
     whenNotToUse: 'Never from a scheduled job or script, never on your own initiative, and never to lift a hold the '
       + 'human did not ask about. Do not use it just to read the hold — use usage_hold_get.',
     exampleArgs: { threshold: 90, quote: 'set pause above to 90' },
-    notes: 'Returns the route\'s answer. A refusal (400 invalid_request — threshold outside 1-99, blank quote, '
-      + 'neither field; 403 called_from_headless_job) carries error and reason; show the reason to the human.',
+    notes: 'Returns the route\'s answer. The quote must be the human\'s own words in this chat, found in a prompt '
+      + 'they typed here, with one non-question sentence naming the change: the threshold number with a pause, '
+      + 'hold, limit, threshold or cap word, and/or pro-rate, prorate or pace. A refusal (400 invalid_request — '
+      + 'threshold outside 1-99, blank quote, neither field; 403 called_from_headless_job; 403 '
+      + 'human_request_unverified — quote not found in this chat; 403 quote_does_not_name_usage_hold — quote does '
+      + 'not name the change) carries error and reason; show the reason to the human.',
   },
   {
     name: 'scheduler_slots_set',

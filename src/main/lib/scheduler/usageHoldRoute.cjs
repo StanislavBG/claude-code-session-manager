@@ -23,7 +23,11 @@ const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 //   body { threshold?: int 1..99, proRate?: boolean, quote, originClaudeSessionId?, callerJobSlug? }
 // Saved through scheduler.setUtilizationThreshold (the schedule:set-config
 // mutate + rescheduleTimer). Refused from headless jobs (403
-// called_from_headless_job); a blank quote, a body with neither field, a bad
+// called_from_headless_job) before any body validation. The quote must be
+// found in a prompt the human typed in this chat (humanPromptLedger, 403
+// human_request_unverified) and name the change in a non-question sentence,
+// both in the quote and in the prompt sentence it came from (403
+// quote_does_not_name_usage_hold). A blank quote, a body with neither field, a bad
 // threshold, non-JSON or an oversized body answer 400 invalid_request.
 const MAX_USAGE_HOLD_BODY_BYTES = 16 * 1024;
 const THRESHOLD_MIN = 1;
@@ -37,6 +41,105 @@ const usageHoldBodySchema = z.object({
   originProjectRoot: z.string().min(1).optional(),
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
+
+const HOLD_WORD = /\b(?:paus\w*|hold\w*|limit\w*|threshold\w*|caps?|capped)\b/;
+const PRORATE_WORD = /pro-?rat\w*|\bpac(?:e|es|ed|ing)\b/;
+
+/** @param {{ threshold?: number, proRate?: boolean }} patch */
+function acceptedFormHint(patch) {
+  const parts = [];
+  if (typeof patch.threshold === 'number') parts.push(`one sentence with ${patch.threshold} (as "${patch.threshold}", "${patch.threshold}%" or "${patch.threshold} percent") and a pause/hold/limit/threshold/cap word, e.g. 'set pause above to ${patch.threshold}%'`);
+  if (patch.proRate !== undefined) parts.push("one sentence with pro-rate, prorate or pace, e.g. 'turn pro-rate " + (patch.proRate ? 'on' : 'off') + "'");
+  return `the human's own words must say ${parts.join(' and ')}; a question never counts`;
+}
+
+/**
+ * Sentence spans of `text` (split on . ! ? ; and line breaks; a decimal is
+ * not split). Body is lowercased + whitespace-collapsed; decimals masked '#'.
+ * @param {string} text
+ * @returns {Array<{ body: string, start: number, end: number, term: string }>}
+ */
+function splitSentences(text) {
+  const masked = text.toLowerCase().replace(/(\d)[.,](?=\d)/g, '$1#');
+  const out = [];
+  const sentence = /([^.!?;\r\n]*)([.!?;\r\n]|$)/g;
+  let m;
+  while ((m = sentence.exec(masked)) !== null) {
+    const raw = m[1];
+    const lead = raw.length - raw.replace(/^\s+/, '').length;
+    const trail = raw.length - raw.replace(/\s+$/, '').length;
+    const start = m.index + lead;
+    const end = m.index + raw.length - trail;
+    if (end > start) out.push({ body: raw.replace(/\s+/g, ' ').trim(), start, end, term: m[2] });
+    if (m[2] === '') break;
+    if (m[0] === '') sentence.lastIndex++;
+  }
+  return out;
+}
+
+/** @param {string} body @param {string} term @param {number} n */
+function sentenceNamesThreshold(body, term, n) {
+  if (term === '?' || !body) return false;
+  const num = new RegExp(`(?<![\\d#])${n}(?![\\d#])`);
+  return num.test(body) && HOLD_WORD.test(body);
+}
+
+/** @param {string} body @param {string} term */
+function sentenceNamesProRate(body, term) {
+  return term !== '?' && !!body && PRORATE_WORD.test(body);
+}
+
+/**
+ * True when the given sentences name every field of `patch` (each field by
+ * some sentence).
+ * @param {Array<{ body: string, term: string }>} sentences
+ * @param {{ threshold?: number, proRate?: boolean }} patch
+ */
+function sentencesNamePatch(sentences, patch) {
+  if (typeof patch.threshold === 'number') {
+    const n = patch.threshold;
+    if (!sentences.some((s) => sentenceNamesThreshold(s.body, s.term, n))) return false;
+  }
+  if (patch.proRate !== undefined && !sentences.some((s) => sentenceNamesProRate(s.body, s.term))) return false;
+  return true;
+}
+
+/** @param {unknown} quote @param {{ threshold?: number, proRate?: boolean }} patch */
+function quoteNamesUsageHold(quote, patch) {
+  if (typeof quote !== 'string') return false;
+  return sentencesNamePatch(splitSentences(quote), patch);
+}
+
+/**
+ * True only when, at some occurrence of `quote` in `promptText` (matched the
+ * way humanPromptLedger does: lowercased, whitespace collapsed), the prompt
+ * sentences that contain the quote or lie wholly inside it name the patch.
+ * Refuses on doubt.
+ * @param {unknown} promptText @param {unknown} quote
+ * @param {{ threshold?: number, proRate?: boolean }} patch
+ */
+function promptSentenceNamesUsageHold(promptText, quote, patch) {
+  if (typeof promptText !== 'string' || typeof quote !== 'string') return false;
+  const q = quote.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!q) return false;
+  const lower = promptText.toLowerCase();
+  let norm = '';
+  /** @type {number[]} */
+  const map = [];
+  for (let i = 0; i < lower.length; i++) {
+    if (/\s/.test(lower[i])) {
+      if (norm.length && norm[norm.length - 1] !== ' ') { norm += ' '; map.push(i); }
+    } else { norm += lower[i]; map.push(i); }
+  }
+  const sentences = splitSentences(promptText);
+  for (let at = norm.indexOf(q); at !== -1; at = norm.indexOf(q, at + 1)) {
+    const qs = map[at];
+    const qe = map[at + q.length - 1] + 1;
+    const hit = sentences.filter((s) => (s.start <= qs && qe <= s.end) || (qs <= s.start && s.end <= qe));
+    if (hit.length && sentencesNamePatch(hit, patch)) return true;
+  }
+  return false;
+}
 
 /**
  * @typedef {import('../../scheduler/utilizationHold.cjs').AutoDispatchHold} AutoDispatchHold
@@ -100,7 +203,7 @@ function usageHeldBody(hold, hint) {
  * @param {{ usageHold?: () => AutoDispatchHold | null, threshold?: () => number, proRate?: () => boolean,
  *   scriptJobHold?: () => AutoDispatchHold | null, queueHold?: () => AutoDispatchHold | null,
  *   setUsageHold?: (patch: { threshold?: number, proRate?: boolean }) => Promise<{ from: number, threshold: number, proRate: boolean }>,
- *   appendAuditEvent?: Function }} [deps]
+ *   appendAuditEvent?: Function, findHumanPromptContaining?: Function, now?: () => number }} [deps]
  */
 function registerUsageHoldRoute(adminHttp, deps = {}) {
   const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentUsageHold());
@@ -112,6 +215,10 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
     || ((/** @type {any} */ p) => require('../../scheduler.cjs').setUtilizationThreshold(p));
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
+
+  const findPrompt = deps.findHumanPromptContaining
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanPromptContaining(s, q, n));
+  const now = deps.now || Date.now;
 
   const readHolds = () => ({
     hold: publicHold(usageHold() ?? null),
@@ -148,12 +255,21 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
       bad('body is not valid JSON');
       return;
     }
+    const refuse = (/** @type {string} */ error, /** @type {string} */ reason) =>
+      sendJson(res, 403, { ok: false, error, reason });
+    if (json && typeof json === 'object' && !Array.isArray(json)) {
+      const slug = /** @type {Record<string, unknown>} */ (json).callerJobSlug;
+      if (typeof slug === 'string' && slug) {
+        refuse('called_from_headless_job', `a headless scheduled job ('${slug}') never changes the usage hold; say in your final result what the human should set`);
+        return;
+      }
+    }
     const parsed = usageHoldBodySchema.safeParse(json);
     if (!parsed.success) {
       bad(parsed.error.issues);
       return;
     }
-    const { threshold: tIn, proRate: prIn, quote, originClaudeSessionId, callerJobSlug } = parsed.data;
+    const { threshold: tIn, proRate: prIn, quote, originClaudeSessionId } = parsed.data;
     if (!quote.trim()) {
       bad('quote is required: the human\'s own words asking for this change');
       return;
@@ -166,14 +282,23 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
       bad(`threshold must be an integer in [${THRESHOLD_MIN}, ${THRESHOLD_MAX}]`);
       return;
     }
-    if (callerJobSlug) {
-      sendJson(res, 403, { ok: false, error: 'called_from_headless_job', reason: `a headless scheduled job ('${callerJobSlug}') never changes the usage hold; say in your final result what the human should set` });
-      return;
-    }
     /** @type {{ threshold?: number, proRate?: boolean }} */
     const patch = {};
     if (typeof tIn === 'number') patch.threshold = tIn;
     if (prIn !== undefined) patch.proRate = prIn;
+    if (!originClaudeSessionId) {
+      refuse('human_request_unverified', 'no chat session identity: the quote can only be checked against a prompt the human typed in this chat session');
+      return;
+    }
+    const found = findPrompt(originClaudeSessionId, quote, now());
+    if (!found) {
+      refuse('human_request_unverified', 'quote was not found in a prompt the human typed in this chat session');
+      return;
+    }
+    if (!quoteNamesUsageHold(quote, patch) || !promptSentenceNamesUsageHold(found.text, quote, patch)) {
+      refuse('quote_does_not_name_usage_hold', `the human's quote does not ask for this usage-hold change; ${acceptedFormHint(patch)}`);
+      return;
+    }
     let saved;
     try {
       saved = await setUsageHold(patch);

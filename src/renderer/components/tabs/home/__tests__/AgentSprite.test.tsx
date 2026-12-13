@@ -42,11 +42,13 @@ describe('AgentSprite', () => {
   })
   it('draws once with smoothing off and no rAF loop', () => {
     const raf = vi.spyOn(window, 'requestAnimationFrame')
-    const ctx = { imageSmoothingEnabled: true, clearRect: vi.fn(), drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' }
+    const ctx = { imageSmoothingEnabled: true, clearRect: vi.fn(), drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '', beginPath: vi.fn(), ellipse: vi.fn(), fill: vi.fn() }
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never)
     render(<AgentSprite agentType="architect" slot={null} />)
     expect(ctx.drawImage).not.toHaveBeenCalled()
     expect(ctx.fillRect).toHaveBeenCalled()
+    expect(ctx.ellipse).toHaveBeenCalledWith(6 * 4, 13.6 * 4, 4.5 * 4, 0.6 * 4, 0, 0, Math.PI * 2)
+    expect(ctx.fill.mock.invocationCallOrder[0]).toBeLessThan(ctx.fillRect.mock.invocationCallOrder[0])
     expect(ctx.fillRect.mock.calls.length).toBeLessThanOrEqual(12 * 14)
     expect(ctx.imageSmoothingEnabled).toBe(false)
     expect(raf).not.toHaveBeenCalled()

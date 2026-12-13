@@ -8,20 +8,20 @@ export interface HoodedPalette {
 
 /** 12 wide × 14 tall. '.' = transparent. */
 export const HOODED_GRID: readonly string[] = [
-  '....HHHH....',
   '...HHHHHH...',
   '..HHHHHHHH..',
-  '..HSFFFFSH..',
+  '..HSSSSSSH..',
+  '..HFFFFFFH..',
   '..HFEFFEFH..',
-  '..HSFFFFSH..',
-  '.HHHSSSSHHH.',
-  '.HHHHHHHHHH.',
-  '.SHHTTTTHHS.',
-  '.SHHHHHHHHS.',
-  '..SHHHHHHS..',
+  '..HFFFFFFH..',
+  '..HHHTTHHH..',
+  '.SHHHTTHHHS.',
+  '.SHHHTTHHHS.',
+  '.SSSSTTSSSS.',
+  '.FHHHTTHHHF.',
   '...LL..LL...',
   '...LL..LL...',
-  '..BBB..BBB..',
+  '...BB..BB...',
 ]
 
 export const HOODED_LEGEND = {
@@ -35,7 +35,7 @@ export const HOODED_LEGEND = {
   B: 'boot',
 } as const
 
-const FIXED = { face: '#F2D3B1', eye: '#2A2420', leg: '#3B3631', boot: '#231F1C' }
+export const FIXED = { face: '#F2C9A0', eye: '#1F1D1A', leg: '#4F4A42', boot: '#2B2824' } as const
 
 export function drawHoodedCharacter(
   ctx: Pick<CanvasRenderingContext2D, 'fillRect' | 'fillStyle'>,
@@ -79,8 +79,7 @@ const PICKS = Object.values(AGENT_PALETTES)
 export function paletteForAgentType(agentType: unknown): HoodedPalette {
   if (typeof agentType !== 'string' || agentType.trim() === '') return AGENT_PALETTES.unknown
   const key = agentType.trim().toLowerCase()
-  const known = AGENT_PALETTES[key]
-  if (known) return known
+  if (Object.hasOwn(AGENT_PALETTES, key)) return AGENT_PALETTES[key]
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
   return PICKS[h % PICKS.length]

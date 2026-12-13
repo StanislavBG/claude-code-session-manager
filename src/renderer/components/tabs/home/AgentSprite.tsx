@@ -20,6 +20,11 @@ export function AgentSprite({ agentType, slot }: { agentType: string; slot: numb
     if (!ctx) return
     ctx.imageSmoothingEnabled = false
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+    const u = SCALE * dpr
+    ctx.fillStyle = 'rgba(30,50,20,0.25)'
+    ctx.beginPath()
+    ctx.ellipse(6 * u, 13.6 * u, 4.5 * u, 0.6 * u, 0, 0, Math.PI * 2)
+    ctx.fill()
     drawHoodedCharacter(ctx, 0, 0, SCALE * dpr, paletteForAgentType(agentType))
   }, [agentType])
   return (

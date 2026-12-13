@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { HOODED_GRID, HOODED_LEGEND, drawHoodedCharacter, paletteForAgentType } from '../guildSprites'
+import { AGENT_PALETTES, FIXED, HOODED_GRID, HOODED_LEGEND, drawHoodedCharacter, paletteForAgentType } from '../guildSprites'
 
 describe('guildSprites', () => {
   it('grid is 12×14 with equal rows', () => {
@@ -40,5 +40,26 @@ describe('guildSprites', () => {
     expect(fills).toContain('#222222')
     expect(fills).toContain('#333333')
     expect(ctx.fillRect).toHaveBeenCalledWith(4 * 4, 0, 4, 4)
+  })
+  it.each(['constructor', '__proto__', 'toString'])('prototype key %s -> known palette', (k) => {
+    const p = paletteForAgentType(k)
+    expect(Object.values(AGENT_PALETTES)).toContainEqual(p)
+    expect(typeof p.cloak).toBe('string')
+    expect(typeof p.shade).toBe('string')
+    expect(typeof p.trim).toBe('string')
+  })
+  it('trim is one contiguous stripe at cols 5-6, rows 6..10 (mock)', () => {
+    const rows = HOODED_GRID.map((r, i) => (r.includes('T') ? i : -1)).filter((i) => i >= 0)
+    expect(rows).toEqual([6, 7, 8, 9, 10])
+    for (let r = 6; r <= 10; r++) {
+      expect(HOODED_GRID[r][5]).toBe('T')
+      expect(HOODED_GRID[r][6]).toBe('T')
+    }
+    HOODED_GRID.forEach((row) => {
+      for (let c = 0; c < row.length; c++) if (c !== 5 && c !== 6) expect(row[c]).not.toBe('T')
+    })
+  })
+  it('fixed colours match the mock fills', () => {
+    expect(FIXED).toEqual({ face: '#F2C9A0', eye: '#1F1D1A', leg: '#4F4A42', boot: '#2B2824' })
   })
 })

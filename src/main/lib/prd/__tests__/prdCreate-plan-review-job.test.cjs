@@ -23,7 +23,7 @@ afterEach(() => {
 test('a no-disposition input is refused when the env is cleared', async () => {
   expect(process.env.SM_SCHEDULER_JOB_SLUG).toBeUndefined();
   const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-plan-review-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(cwd);
   config.addAllowedRoot(cwd);
   const rows = [{ slug: '10-a', epicId: 'epic-x', sourcePromptId: 'epic-x', status: 'pending' }];
   const remote = {
@@ -42,7 +42,7 @@ test('a no-disposition input is refused when the env is cleared', async () => {
 
 test('plan-review input is created (not refused) while the Epic has pending PRDs', async () => {
   const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-plan-review-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(cwd);
   const outDir = path.join(cwd, 'out');
   await fsp.mkdir(outDir, { recursive: true });
   config.addAllowedRoot(cwd);

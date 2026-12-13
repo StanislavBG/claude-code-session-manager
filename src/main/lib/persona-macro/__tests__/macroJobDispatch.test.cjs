@@ -413,7 +413,7 @@ const runGate = (cmd) => {
 
 test('built-in Demo Video: every gate passes on a fresh outcome.json, in both the review and the final stage', async () => {
   const root = fsx.mkdtempSync(path.join(osx.tmpdir(), 'mjd-outcome-'));
-  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(root);
   try {
     for (const extra of [{}, { reviewStage: true }]) {
       const d = mk({ now: () => Date.now() - 5000 });
@@ -448,7 +448,7 @@ test('built-in Demo Video: every gate passes on a fresh outcome.json, in both th
 
 test('a project Video tool keeps its single-path gate: outcome.json never passes it', async () => {
   const root = fsx.mkdtempSync(path.join(osx.tmpdir(), 'mjd-tool-'));
-  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(root);
   try {
     const t0 = Date.now() - 5000;
     const d = mk({ macros: [tool({}, { projects: [root] })], now: () => t0 });
@@ -531,7 +531,7 @@ test('dispatch through the real createPrd writes voiceId into the PRD frontmatte
   const { parsePrdFile } = require('../../prd/prdFrontmatter.cjs');
   const home = fsx.mkdtempSync(path.join(osx.tmpdir(), 'mjd-sched-home-'));
   const root = fsx.mkdtempSync(path.join(osx.tmpdir(), 'mjd-e2e-proj-'));
-  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(root);
   const prevHome = process.env.SM_SCHEDULER_HOME;
   process.env.SM_SCHEDULER_HOME = home;
   config.addAllowedRoot(root);

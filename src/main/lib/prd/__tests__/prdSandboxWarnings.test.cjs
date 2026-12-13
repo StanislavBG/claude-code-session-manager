@@ -46,7 +46,7 @@ test('acceptance criteria text counts; no warning without .claude path or verb',
 
 test('createPrdBatch result carries the warning', async () => {
   const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-sandbox-warn-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(cwd);
   try {
     const outDir = path.join(cwd, 'out');
     await fsp.mkdir(outDir, { recursive: true });

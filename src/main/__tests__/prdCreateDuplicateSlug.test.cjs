@@ -21,7 +21,7 @@ let remote;
 
 beforeEach(async () => {
   cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-dup-slug-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../tests/helpers/projectMarker.cjs').markProjectDir(cwd);
   config.addAllowedRoot(cwd);
   alloc = vi.fn(async () => 7);
   remote = {

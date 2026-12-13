@@ -52,7 +52,7 @@ const makeRemote = (o = {}) => ({
 
 beforeEach(async () => {
   cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-cross-epic-race-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(cwd);
   outDir = path.join(cwd, 'out');
   await fsp.mkdir(outDir, { recursive: true });
   config.addAllowedRoot(cwd);
@@ -105,7 +105,7 @@ test('two concurrent batches from two Epics with one bare slug: exactly one wins
 
 test('the lock is per project: a second project\'s batch finishes while the first project\'s is held', async () => {
   const cwdY = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-cross-epic-race-y-'));
-  require('node:fs').mkdirSync(require('node:path').join(cwdY, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
+  require('../../../../../tests/helpers/projectMarker.cjs').markProjectDir(cwdY);
   const outY = path.join(cwdY, 'out');
   await fsp.mkdir(outY, { recursive: true });
   config.addAllowedRoot(cwdY);

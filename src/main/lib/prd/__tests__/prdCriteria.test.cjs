@@ -125,6 +125,7 @@ let outDir;
 let remote;
 beforeEach(async () => {
   cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-prd-criteria-'));
+  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   outDir = path.join(cwd, 'out');
   await fsp.mkdir(outDir, { recursive: true });
   config.addAllowedRoot(cwd);

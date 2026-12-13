@@ -101,6 +101,8 @@ export function refusalMessage(reason?: string): string {
       return 'Type a message first.';
     case 'attachment-invalid':
       return 'Your computer could not accept one of the images (unsupported type or too large).';
+    case 'project-root-refused':
+      return 'Your computer refused to save images into this session\'s project folder.';
     default:
       return 'Your computer did not accept this message.';
   }

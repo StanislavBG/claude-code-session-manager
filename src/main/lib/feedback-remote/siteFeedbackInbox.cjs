@@ -142,13 +142,12 @@ function ensureIgnore(cwd) {
   ensureRuntimeIgnores(resolveProjectRoot(cwd));
 }
 
+const { isProjectRoot } = require('../projectRootBound.cjs');
+
 /**
  * Error for a cwd that is not a known widget project; `code` is 'unknown_project'.
  * @param {string} message
  */
-const { isProjectRoot } = require('../projectRootBound.cjs');
-
-/** @param {string} message */
 function unknownProject(message) {
   const err = new Error(`siteFeedbackInbox: ${message}`);
   /** @type {any} */ (err).code = 'unknown_project';

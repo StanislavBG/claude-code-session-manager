@@ -565,9 +565,7 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
   // such a project fails with "Write outside allowed write boundaries" even
   // though validatePath (the read boundary) just passed above.
   const bound = isProjectRoot(realCwd);
-  // Interim: a marker-less dir outside HOME is still accepted here (existing fixtures
-  // use bare tmp dirs); '/', HOME and HOME ancestors are refused.
-  if (!bound.realPath || (!bound.ok && bound.reason !== 'no project marker outside home')) {
+  if (!bound.ok || !bound.realPath) {
     return { ok: false, applied: false, status: 400, error: `cwd rejected: not a project root (${bound.reason ?? 'unresolvable'})` };
   }
   config.addAllowedRoot(bound.realPath);

@@ -704,9 +704,7 @@ async function installGuard(def, { cwd, homeDir = os.homedir(), skipShimEnsure =
   // never have spawned a pty — same cold-boot hazard config.cjs:73-81 already
   // documents for PromptSession archive writes. `cwd` here IS a project root.
   const bound = isProjectRoot(cwd);
-  // Interim: a marker-less dir outside HOME is still accepted here (existing fixtures
-  // use bare tmp dirs); '/', HOME and HOME ancestors are refused.
-  if (!bound.realPath || (!bound.ok && bound.reason !== 'no project marker outside home')) {
+  if (!bound.ok || !bound.realPath) {
     return { ok: false, action: 'error', error: `${cwd} is not a project root (${bound.reason ?? 'unresolvable'}) — refusing to install the guard there` };
   }
   addAllowedRoot(bound.realPath);

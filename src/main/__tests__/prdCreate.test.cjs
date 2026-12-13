@@ -175,6 +175,7 @@ function request(port, { method = 'GET', path: reqPath, token, body }) {
 // `<root>/.claude/...`, not directly under the temp root itself.
 async function mkTmpPrdsDir() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-admin-create-prd-'));
+  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   config.addAllowedRoot(root);
   const prdsDir = path.join(root, '.claude', 'prds');
   await fsp.mkdir(prdsDir, { recursive: true });
@@ -461,6 +462,7 @@ test('createPrd returns {ok:false, status:409} without clobbering when the desti
 
 test('validateWrite allows writes under <root>/session-manager-operations/scheduler/epics/<id>/prds/', async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-scheduler-epics-'));
+  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   config.addAllowedRoot(root);
   const prdsDir = path.join(root, 'session-manager-operations', 'scheduler', 'epics', 'epic-abc123', 'prds');
   await fsp.mkdir(prdsDir, { recursive: true });
@@ -639,6 +641,7 @@ async function writeActiveIndexFixture(cwd, sessions) {
 
 test('resolveSourcePromptIdFromClaudeSession finds the Epic whose claudeSessionId matches', async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-resolve-epic-'));
+  require('node:fs').mkdirSync(require('node:path').join(root, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   try {
     await writeActiveIndexFixture(root, {
       'psess-abc123': { id: 'psess-abc123', claudeSessionId: 'claude-sess-1', status: 'active' },
@@ -729,6 +732,7 @@ function initRepo(dir) {
 
 test('createPrd resolves a worktree cwd to the main tree and joins the Epic whose row only exists in main\'s active-index (live starry-night-ships shape)', async () => {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-worktree-cwd-hazard-'));
+  require('node:fs').mkdirSync(require('node:path').join(tmpRoot, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   const mainRepo = path.join(tmpRoot, 'main');
   const worktreeDir = path.join(tmpRoot, 'worktree', 'epic-1');
   config.addAllowedRoot(mainRepo);

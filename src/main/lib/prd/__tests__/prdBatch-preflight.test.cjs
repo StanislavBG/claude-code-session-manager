@@ -38,6 +38,7 @@ function writeAdminConfig(extra) {
 beforeEach(async () => {
   for (const k of ENV_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
   cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-batch-preflight-'));
+  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   outDir = path.join(cwd, 'out');
   await fsp.mkdir(outDir, { recursive: true });
   config.addAllowedRoot(cwd);

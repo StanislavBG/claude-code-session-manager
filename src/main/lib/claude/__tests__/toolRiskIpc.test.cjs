@@ -22,7 +22,7 @@ beforeEach(() => {
   home = path.join(tmp, 'home');
   proj = path.join(tmp, 'proj');
   fs.mkdirSync(home, { recursive: true });
-  fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true }); // project marker (isProjectRoot)
 });
 afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 

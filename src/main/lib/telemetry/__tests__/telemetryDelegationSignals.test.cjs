@@ -41,6 +41,7 @@ describe('telemetryDelegationSignals', () => {
 describe('createPrd -> prd.create', () => {
   const mk = async () => {
     const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-prd-tel-'));
+    require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
     config.addAllowedRoot(cwd);
     const remote = {
       allocateParallelGroup: async () => 7,

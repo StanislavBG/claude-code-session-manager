@@ -501,6 +501,7 @@ async function seedPersonas(prdsDir, names) {
   const root = path.dirname(path.dirname(prdsDir));
   const agentsDir = path.join(root, '.claude', 'agents');
   await fsp.mkdir(agentsDir, { recursive: true });
+  await fsp.mkdir(path.join(root, '.git'), { recursive: true }); // project marker (isProjectRoot)
   for (const name of names) {
     await fsp.writeFile(path.join(agentsDir, `${name}.md`), `---\nname: ${name}\n---\nTest persona.\n`);
   }

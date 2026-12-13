@@ -136,3 +136,40 @@ test('siteFeedbackInbox refuses / and HOME, registers a marked project', async (
   await inbox.writeItem(feedbackItem(dir));
   expect(add2).toHaveBeenCalledWith(dir);
 });
+
+/** A marker-less dir outside HOME (no .git, no ops root). */
+function mkBare() {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-bare-')));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+test('prdCreate refuses a marker-less dir outside HOME', async () => {
+  const dir = mkBare();
+  const add = spyAdd();
+  const r = await createPrd(prdInput(dir), noRemote);
+  expect(r.ok).toBe(false);
+  expect(add).not.toHaveBeenCalledWith(dir);
+});
+
+test('delegationReadiness.installGuard refuses a marker-less dir outside HOME', async () => {
+  const dir = mkBare();
+  const add = spyAdd();
+  const { installPrdWriteGuard } = require('../lib/epic/delegationReadiness.cjs');
+  const r = await installPrdWriteGuard({ cwd: dir });
+  expect(r.ok).toBe(false);
+  expect(add).not.toHaveBeenCalledWith(dir);
+  expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(false);
+});
+
+test('toolRiskIpc refuses a marker-less dir outside HOME', async () => {
+  const dir = mkBare();
+  fs.mkdirSync(path.join(dir, '.claude'));
+  const { removeToolRiskGuard, TOOL_RISK_GUARD_DEF } = require('../lib/claude/toolRiskIpc.cjs');
+  const settings = { hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node ${TOOL_RISK_GUARD_DEF.guardName}` }] }] } };
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(settings));
+  const add = spyAdd();
+  const r = await removeToolRiskGuard({ cwd: dir });
+  expect(r.ok).toBe(false);
+  expect(add).not.toHaveBeenCalledWith(dir);
+});

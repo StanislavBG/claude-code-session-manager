@@ -60,6 +60,7 @@ let handlers;
 
 beforeEach(async () => {
   cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-fixes-api-'));
+  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   config.addAllowedRoot(cwd);
   rows = [{ slug: '3601-earlier-thing', epicId: 'epic-a', status: 'completed' }];
   written = [];

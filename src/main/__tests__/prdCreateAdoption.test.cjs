@@ -47,6 +47,7 @@ let createPrd;
  *  config.cjs's allowedRoots snapshot was seeded with at import time. */
 function makeAllowedCwd(prefix) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   config.addAllowedRoot(cwd);
   return cwd;
 }
@@ -54,6 +55,7 @@ function makeAllowedCwd(prefix) {
 beforeAll(() => {
   originalHome = process.env.HOME;
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-prd-adoption-home-'));
+  require('node:fs').mkdirSync(require('node:path').join(tmpHome, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   process.env.HOME = tmpHome;
 
   // Required AFTER HOME is swapped, never at module top level: activeSessions.cjs
@@ -92,6 +94,7 @@ function registerActiveProject(cwd) {
 
 function makeFixtureProject(prefix) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  require('node:fs').mkdirSync(require('node:path').join(cwd, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   registerActiveProject(cwd);
   return cwd;
 }

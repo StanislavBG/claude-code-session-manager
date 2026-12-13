@@ -64,6 +64,7 @@ afterEach(async () => {
 
 async function mkTmp(prefix) {
   const d = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  require('node:fs').mkdirSync(require('node:path').join(d, 'session-manager-operations'), { recursive: true }); // project marker (isProjectRoot)
   tmpDirs.push(d);
   return d;
 }

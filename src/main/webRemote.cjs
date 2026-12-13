@@ -1892,7 +1892,7 @@ function getDispatchMap() {
       // projectCwd is an open tab's cwd: register it with the write boundary
       // (as promptSessionsIpc does) so the save never depends on a pty having spawned.
       const bound = require('./lib/projectRootBound.cjs').isProjectRoot(validatePath(target.projectCwd));
-      if (!bound.ok || !bound.realPath) return { ok: false, disposition: 'refused', reason: 'attachment-invalid' };
+      if (!bound.ok || !bound.realPath) return { ok: false, disposition: 'refused', reason: 'project-root-refused' };
       require('./config.cjs').addAllowedRoot(bound.realPath);
       const saved = await saveChatImages({ projectCwd: target.projectCwd, images });
       if (!saved.ok) return { ok: false, disposition: 'refused', reason: 'attachment-invalid' };

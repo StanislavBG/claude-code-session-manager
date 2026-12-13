@@ -97,9 +97,7 @@ async function removeToolRiskGuard({ cwd }) {
   if (Object.keys(nextHooks).length > 0) next.hooks = nextHooks;
   else delete next.hooks;
   const bound = require('../projectRootBound.cjs').isProjectRoot(cwd);
-  // Interim: a marker-less dir outside HOME is still accepted here (existing fixtures
-  // use bare tmp dirs); '/', HOME and HOME ancestors are refused.
-  if (!bound.realPath || (!bound.ok && bound.reason !== 'no project marker outside home')) {
+  if (!bound.ok || !bound.realPath) {
     return { ok: false, action: 'error', error: `${cwd} is not a project root (${bound.reason ?? 'unresolvable'}) — refusing to edit its settings` };
   }
   addAllowedRoot(bound.realPath);

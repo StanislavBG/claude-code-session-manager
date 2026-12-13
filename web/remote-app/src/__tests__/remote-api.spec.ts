@@ -134,6 +134,7 @@ describe('remoteApi', () => {
       ['unknown-target', 'Your computer no longer has this session open. Go back and refresh the list.'],
       ['empty-prompt', 'Type a message first.'],
       ['attachment-invalid', 'Your computer could not accept one of the images (unsupported type or too large).'],
+      ['project-root-refused', 'Your computer refused to save images into this session\'s project folder.'],
       ['weird', 'Your computer did not accept this message.'],
       [undefined, 'Your computer did not accept this message.'],
     ])('%s', (reason, msg) => {

@@ -3185,6 +3185,30 @@ function usageHoldProRate() {
 }
 
 /**
+ * Saves the usage hold's 'pause above' (config.utilizationThreshold) and/or
+ * config.utilizationProRate through mutate() — the same state write the
+ * schedule:set-config IPC does — then re-arms the timer like that handler.
+ * Used by POST /admin/usage-hold. Returns the saved values and the previous threshold.
+ * @param {{ threshold?: number, proRate?: boolean }} patch
+ */
+async function setUtilizationThreshold(patch) {
+  const out = await mutate((state) => {
+    const prev = state.config?.utilizationThreshold;
+    const next = { ...state.config };
+    if (typeof patch.threshold === 'number') next.utilizationThreshold = patch.threshold;
+    if (typeof patch.proRate === 'boolean') next.utilizationProRate = patch.proRate;
+    state.config = next;
+    return {
+      from: typeof prev === 'number' && Number.isFinite(prev) ? prev : DEFAULT_CONFIG.utilizationThreshold,
+      threshold: next.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold,
+      proRate: next.utilizationProRate === true,
+    };
+  });
+  await rescheduleTimer();
+  return out;
+}
+
+/**
  * The usage hold in force right now for claude -p runs started OUTSIDE the PRD
  * queue: Tasks (POST /admin/tasks), their timers, and outside readers. Applies
  * the same utilization rule as currentAutoDispatchHold over the last real
@@ -16816,6 +16840,8 @@ module.exports = {
   computeDegradedBudget,
   utilizationReading,
   usageHoldThreshold,
+  usageHoldProRate,
+  setUtilizationThreshold,
   currentUsageHold,
   currentScriptJobHold,
   noteScriptJobHeld,

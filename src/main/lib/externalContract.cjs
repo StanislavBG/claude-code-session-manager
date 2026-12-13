@@ -79,6 +79,7 @@ const CONTRACT = deepFreeze({
     { method: 'POST', path: '/admin/tasks/switch' },
     { method: 'GET', path: '/admin/validation-quality' },
     { method: 'GET', path: '/admin/usage-hold' },
+    { method: 'POST', path: '/admin/usage-hold' },
   ],
   tools: {
     feedback_open_session: { required: ['toCwd', 'fromCwd', 'title', 'ask', 'where', 'motivation', 'acceptanceCriteria', 'body'] },

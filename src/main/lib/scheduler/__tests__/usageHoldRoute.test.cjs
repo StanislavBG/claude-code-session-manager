@@ -12,7 +12,7 @@ const { registerUsageHoldRoute, publicHold, usageHeldBody } = require('../usageH
 const utilizationHold = require('../../../scheduler/utilizationHold.cjs');
 
 /** Lane deps default to "nothing held" so each test names only what it checks. */
-const LANES = { scriptJobHold: () => null, queueHold: () => null };
+const LANES = { scriptJobHold: () => null, queueHold: () => null, proRate: () => false };
 
 function fakeRes() {
   const res = new EventEmitter();
@@ -33,7 +33,7 @@ function fakeReq(url = '/admin/usage-hold') {
 async function call(deps, url) {
   const handlers = new Map();
   registerUsageHoldRoute({ registerRoute: (m, p, h) => handlers.set(`${m} ${p}`, h) }, { ...LANES, ...deps });
-  expect([...handlers.keys()]).toEqual(['GET /admin/usage-hold']);
+  expect([...handlers.keys()]).toEqual(['GET /admin/usage-hold', 'POST /admin/usage-hold']);
   const res = fakeRes();
   await handlers.get('GET /admin/usage-hold')(fakeReq(url), res);
   return res;
@@ -42,7 +42,7 @@ async function call(deps, url) {
 test('nothing held answers hold: null with the threshold', async () => {
   const res = await call({ usageHold: () => null, threshold: () => 90 });
   expect(res.status).toBe(200);
-  expect(res.body).toEqual({ ok: true, hold: null, threshold: 90, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold: null, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
 });
 
 test('a hold in force is returned as-is, and a query string is ignored', async () => {
@@ -56,7 +56,7 @@ test('a hold in force is returned as-is, and a query string is ignored', async (
   };
   const res = await call({ usageHold: () => hold, threshold: () => 90 }, '/admin/usage-hold?cwd=/x&hold=none');
   expect(res.status).toBe(200);
-  expect(res.body).toEqual({ ok: true, hold, threshold: 90, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
   expect(res.body.hold).toMatchObject({ window: 'seven_day', percent: 93, threshold: 90, resetsAt: '2026-11-25T08:00:00.000Z' });
 });
 
@@ -111,7 +111,7 @@ test('usageHeldBody keeps detail and hint at the top level only', () => {
 
 test('GET /admin/usage-hold answers through publicHold (baseThreshold forwarded)', async () => {
   const res = await call({ usageHold: () => ({ ...BASE_HOLD, baseThreshold: 90 }), threshold: () => 90 });
-  expect(res.body).toEqual({ ok: true, hold: { ...BASE_HOLD, baseThreshold: 90 }, threshold: 90, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold: { ...BASE_HOLD, baseThreshold: 90 }, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
 });
 
 test('scriptJobHold and queueHold are answered through publicHold beside the existing keys', async () => {
@@ -122,7 +122,7 @@ test('scriptJobHold and queueHold are answered through publicHold beside the exi
     queueHold: () => ({ ...BASE_HOLD, threshold: 40, baseThreshold: 90, lane: 'queue' }),
   });
   expect(res.status).toBe(200);
-  expect(Object.keys(res.body)).toEqual(['ok', 'hold', 'threshold', 'scriptJobHold', 'queueHold']);
+  expect(Object.keys(res.body)).toEqual(['ok', 'hold', 'threshold', 'proRate', 'scriptJobHold', 'queueHold']);
   expect(res.body.scriptJobHold).toEqual(BASE_HOLD);
   expect(res.body.queueHold).toEqual({ ...BASE_HOLD, threshold: 40, baseThreshold: 90 });
 });
@@ -158,4 +158,95 @@ test("firePolicy manual -> queueHold.reason 'manual-fire-policy'", async () => {
   const res = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'manual', utilizationThreshold: 90, utilizationProRate: true }) });
   expect(res.body.queueHold.reason).toBe('manual-fire-policy');
   expect(res.body.hold).toBeNull();
+});
+
+// ── POST /admin/usage-hold ──────────────────────────────────────────────
+
+function postReq(body) {
+  const req = new EventEmitter();
+  req.url = '/admin/usage-hold';
+  req.method = 'POST';
+  req.destroy = () => {};
+  setImmediate(() => {
+    if (body !== undefined) req.emit('data', Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)));
+    req.emit('end');
+  });
+  return req;
+}
+
+async function post(body, deps = {}) {
+  const handlers = new Map();
+  const writes = [];
+  const audits = [];
+  let saved = { threshold: 90, proRate: false };
+  registerUsageHoldRoute({ registerRoute: (m, p, h) => handlers.set(`${m} ${p}`, h) }, {
+    ...LANES,
+    usageHold: () => (saved.threshold <= 50 ? { ...BASE_HOLD, threshold: saved.threshold } : null),
+    threshold: () => saved.threshold,
+    setUsageHold: async (patch) => {
+      writes.push(patch);
+      const from = saved.threshold;
+      saved = { ...saved, ...patch };
+      return { from, threshold: saved.threshold, proRate: saved.proRate };
+    },
+    appendAuditEvent: (k, f) => audits.push({ k, f }),
+    ...deps,
+  });
+  const res = fakeRes();
+  await handlers.get('POST /admin/usage-hold')(postReq(body), res);
+  return { res, writes, audits };
+}
+
+test('POST saves threshold via the setter, audits once, answers holds computed after the write', async () => {
+  const { res, writes, audits } = await post({ threshold: 40, quote: 'set pause above to 40', originClaudeSessionId: 'sess-1' });
+  expect(res.status).toBe(200);
+  expect(writes).toEqual([{ threshold: 40 }]);
+  expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null });
+  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'set pause above to 40', originClaudeSessionId: 'sess-1' } }]);
+});
+
+test('POST with only proRate saves proRate', async () => {
+  const { res, writes } = await post({ proRate: true, quote: 'turn pro-rate on' });
+  expect(res.status).toBe(200);
+  expect(writes).toEqual([{ proRate: true }]);
+  expect(res.body).toMatchObject({ ok: true, threshold: 90, proRate: true, hold: null });
+});
+
+test.each([
+  ['missing quote', { threshold: 50 }],
+  ['blank quote', { threshold: 50, quote: '   ' }],
+  ['neither field', { quote: 'do it' }],
+  ['not JSON', '{nope'],
+  ['over the size cap', JSON.stringify({ threshold: 50, quote: 'x'.repeat(20 * 1024) })],
+  ['proRate not boolean', { proRate: 'yes', quote: 'q' }],
+])('POST %s → 400 invalid_request, nothing written', async (_name, body) => {
+  const { res, writes, audits } = await post(body);
+  expect(res.status).toBe(400);
+  expect(res.body.error).toBe('invalid_request');
+  expect(writes).toEqual([]);
+  expect(audits).toEqual([]);
+});
+
+test.each([0, 100, 50.5, '50', null, -1])('POST threshold %s → 400 naming the range', async (threshold) => {
+  const { res, writes } = await post({ threshold, quote: 'q' });
+  expect(res.status).toBe(400);
+  expect(res.body.error).toBe('invalid_request');
+  expect(String(res.body.details)).toContain('[1, 99]');
+  expect(writes).toEqual([]);
+});
+
+test('POST accepts the bounds 1 and 99', async () => {
+  for (const t of [1, 99]) {
+    const { res } = await post({ threshold: t, quote: 'q' });
+    expect(res.status).toBe(200);
+    expect(res.body.threshold).toBe(t);
+  }
+});
+
+test('POST from a headless job → 403 called_from_headless_job', async () => {
+  const { res, writes, audits } = await post({ threshold: 50, quote: 'q', callerJobSlug: '5526-x' });
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('called_from_headless_job');
+  expect(writes).toEqual([]);
+  expect(audits).toEqual([]);
 });

@@ -1948,6 +1948,27 @@
  },
  {
   "ns": "projectPages",
+  "method": "stylesList",
+  "channel": "project-videos:styles-list",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "projectPages",
+  "method": "stylesSave",
+  "channel": "project-videos:styles-save",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "projectPages",
+  "method": "stylesDelete",
+  "channel": "project-videos:styles-delete",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "projectPages",
   "method": "reviewRetry",
   "channel": "project-videos:review-retry",
   "kind": "invoke",

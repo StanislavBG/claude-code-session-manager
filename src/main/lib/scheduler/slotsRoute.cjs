@@ -35,6 +35,7 @@
 
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
 
 const MAX_SLOTS_BODY_BYTES = 64 * 1024;
 
@@ -52,8 +53,6 @@ const slotsBodySchema = z.object({
 //   [the|our] [session|slot|parallel] limit|cap|slots to <digits> [sessions|slots]
 // Nothing else may be in that sentence. Anything else —
 // questions, negations, percentages, number words, extra words — is refused.
-const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
-
 const SLOT_COMMAND = new RegExp(
   '^(?:(?:please|ok|okay|so|now|then),? )?'
   + '(?:set|raise|increase|bump|lower|reduce|change) '

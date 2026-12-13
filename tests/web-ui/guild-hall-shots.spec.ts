@@ -98,6 +98,28 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
             return { card: bgOf(document.querySelector('[data-testid="guild-agent-card"]')), page: bgOf(document.querySelector('[data-testid="guild-hall"]')) }
           })
           expect(bgs.card).not.toBe(bgs.page)
+          // Type scale + marker shape from the mock DOM.
+          const ts = await page.evaluate(() => {
+            const box = (sel: string) => { const e = document.querySelector(sel)!; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { w: r.width, h: r.height, fs: cs.fontSize, br: cs.borderTopLeftRadius } }
+            return {
+              h1: box('[data-testid="guild-hall"] h1'),
+              search: box('[data-testid="guild-search"]'),
+              quest: box('[data-testid="guild-quest-toggle"]'),
+              start: box('[data-testid="guild-start-agent"]'),
+              open: box('[data-testid="guild-agent-open"]'),
+              idle: box('[data-testid="guild-idle-card"]'),
+              marker: box('[data-testid="guild-room-marker"]'),
+            }
+          })
+          expect(ts.h1.fs).toBe('28px')
+          for (const k of ['search', 'quest', 'start'] as const) expect(ts[k].h).toBeGreaterThanOrEqual(40)
+          expect(ts.open.h).toBeGreaterThanOrEqual(36)
+          expect(ts.open.fs).toBe('13px')
+          expect(ts.idle.h).toBeGreaterThanOrEqual(58)
+          expect(ts.idle.h).toBeLessThanOrEqual(62)
+          expect(Math.round(ts.marker.w)).toBe(10)
+          expect(Math.round(ts.marker.h)).toBe(10)
+          expect(ts.marker.br).toBe('3px')
           await page.waitForTimeout(300)
           await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`), fullPage: true })
 

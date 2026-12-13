@@ -180,7 +180,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
                   aria-pressed={filter === k}
                   onClick={() => setFilter(k)}
                   title={k === 'working' ? `${workingCount} working` : undefined}
-                  className={`rounded-md px-2.5 py-1 font-medium ${filter === k ? 'bg-bg-elev text-fg shadow-sm' : 'text-fg-dim hover:text-fg'}`}
+                  className={`min-h-[32px] rounded-md px-2.5 py-1 font-medium ${filter === k ? 'bg-bg-elev text-fg shadow-sm' : 'text-fg-dim hover:text-fg'}`}
                 >
                   {label}
                 </button>
@@ -200,9 +200,9 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
               {shown.rooms.map((room) => (
                 <div key={room.key} data-testid="guild-room" className={`flex min-w-0 flex-col gap-2 p-3 ${SURFACE}`}>
                   <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: room.color }} />
-                    <span className="truncate text-[13px] font-semibold">{room.label}</span>
-                    <span className="ml-auto rounded-full bg-bg-elev px-2 py-0.5 text-[11px] text-fg-dim">{room.agents.length}</span>
+                    <span data-testid="guild-room-marker" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: room.color }} />
+                    <span className="truncate text-[14px] font-semibold">{room.label}</span>
+                    <span className="ml-auto rounded-full bg-bg-elev px-2 py-0.5 text-[12px] font-semibold text-fg-dim">{room.agents.length}</span>
                   </div>
                   {room.agents.map((a) => (
                     <AgentCard key={a.owner} agent={a} onOpen={() => openAgent(a)} />
@@ -215,16 +215,16 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
 
         {shown.idle.length > 0 && (
           <section data-testid="guild-idle" className="flex flex-col gap-3">
-            <h2 className="m-0 text-[14px]"><span className="font-semibold">Idle projects</span> <span className="font-normal text-fg-dim">· {shown.idle.length} · no agents running</span></h2>
+            <h2 className="m-0 text-[16px]"><span className="font-semibold">Idle projects</span> <span className="text-[13px] font-normal text-fg-dim">· {shown.idle.length} · no agents running</span></h2>
             <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {shown.idle.map((p) => (
-                <div key={p.cwd} data-testid="guild-idle-card" className={`flex min-w-0 items-center gap-2 px-3 py-2.5 ${SURFACE}`}>
-                  <span className="truncate text-[13px] font-medium">{p.label}</span>
+                <div key={p.cwd} data-testid="guild-idle-card" className={`flex min-w-0 items-center gap-2 px-4 py-3 ${SURFACE} rounded-[10px]`}>
+                  <span className="truncate text-[14px] font-medium">{p.label}</span>
                   <button
                     type="button"
                     data-testid="guild-idle-start"
                     onClick={() => startInProject(p.cwd)}
-                    className="ml-auto rounded-md border border-line-warm bg-surface px-2.5 py-1 text-[12px] font-semibold text-fg-dim hover:bg-bg-elev"
+                    className="ml-auto min-h-[36px] rounded-lg border border-line-warm bg-surface px-3 text-[13px] font-medium text-fg-dim hover:bg-bg-elev"
                   >
                     Start agent
                   </button>
@@ -300,21 +300,21 @@ function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void })
       <div className="overflow-hidden rounded-t-guild">
         <AgentSprite agentType={agent.role} slot={agent.slot} />
       </div>
-      <div className="flex flex-col gap-2 p-2.5">
+      <div className="flex flex-col gap-2 pt-[12px] px-[14px] pb-[14px]">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[13px] font-semibold">{agent.role}</span>
-          <span data-testid="guild-agent-status" className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${chip.cls}`}>
+          <span data-testid="guild-agent-role" className="truncate text-[15px] font-semibold">{agent.role}</span>
+          <span data-testid="guild-agent-status" className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-semibold ${chip.cls}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${chip.dot}`} />
             {chip.label}
           </span>
         </div>
-        <div className="truncate text-[12px] text-fg-dim">{agent.step}</div>
+        <div className="truncate text-[13px] text-fg-dim">{agent.step}</div>
         {agent.status !== 'unassigned' && (
           <button
             type="button"
             data-testid="guild-agent-open"
             onClick={onOpen}
-            className="self-end rounded-md border border-line-warm bg-surface px-2 py-0.5 text-[11.5px] font-semibold text-fg-dim hover:bg-bg-elev"
+            className="self-end min-h-[36px] rounded-lg border border-line-warm bg-surface px-3 text-[13px] font-medium text-fg-dim hover:bg-bg-elev"
           >
             Open
           </button>
@@ -401,13 +401,13 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
   return (
     <header className="flex flex-wrap items-center gap-3" data-slots-busy={`${inUse}/${total}`}>
       <div className="min-w-0">
-        <h1 className="m-0 text-[22px] font-semibold leading-tight text-fg">Guild Hall</h1>
-        <div data-testid="guild-subtitle" className="text-[12.5px] text-fg-dim">
+        <h1 className="m-0 text-[28px] font-bold leading-[1.2] text-fg">Guild Hall</h1>
+        <div data-testid="guild-subtitle" className="text-[14px] text-fg-dim">
           {agentCount} agents on the board · {idleCount} projects idle
         </div>
       </div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
-        <label className="flex w-[280px] items-center gap-2 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-fg-faint">
+        <label className="flex w-[280px] items-center gap-2 rounded-lg border border-line-warm bg-surface px-3 text-fg-faint">
           <SearchIcon />
           <input
             type="search"
@@ -415,7 +415,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
             placeholder="Search agents or projects"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
+            className="min-h-[40px] min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
           />
           <span className="rounded border border-line-warm px-1.5 font-mono text-[10.5px] text-fg-faint">⌘K</span>
         </label>
@@ -423,16 +423,16 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
           type="button"
           data-testid="guild-quest-toggle"
           onClick={onToggleQuest}
-          className="flex items-center gap-1.5 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev"
+          className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev"
         >
           <QuestIcon />
-          Quest board <span className="rounded-full bg-bg-elev px-1.5 text-[11px]">{questCount}</span>
+          Quest board <span className="rounded-full bg-bg-elev px-1.5 text-[12px] font-semibold">{questCount}</span>
         </button>
         <button
           type="button"
           data-testid="guild-start-agent"
           onClick={onStartAgent}
-          className="rounded-lg bg-accent px-3 py-1.5 text-[12.5px] font-semibold text-bg-hi hover:bg-accent-dark"
+          className="min-h-[40px] rounded-lg bg-accent px-3 py-1.5 text-[12.5px] font-semibold text-bg-hi hover:bg-accent-dark"
         >
           + Start agent
         </button>

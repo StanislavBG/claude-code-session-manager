@@ -154,6 +154,24 @@ describe('Home — Guild Hall page', () => {
     expect(q(el, 'home-updated-at')).toBeNull()
   })
 
+  it('uses the mock type scale and square room marker', async () => {
+    seed()
+    const el = await mount()
+    const markers = all(el, 'guild-room-marker')
+    expect(markers.length).toBeGreaterThan(0)
+    for (const m of markers) {
+      expect(m.classList.contains('rounded-[3px]')).toBe(true)
+      expect(m.classList.contains('rounded-full')).toBe(false)
+      expect(m.classList.contains('h-2.5') && m.classList.contains('w-2.5')).toBe(true)
+    }
+    const h1 = el.querySelector('h1')!
+    for (const c of ['text-[28px]', 'font-bold', 'leading-[1.2]']) expect(h1.classList.contains(c)).toBe(true)
+    for (const r of all(el, 'guild-agent-role')) for (const c of ['text-[15px]', 'font-semibold']) expect(r.classList.contains(c)).toBe(true)
+    const opens = all(el, 'guild-agent-open')
+    expect(opens.length).toBeGreaterThan(0)
+    for (const o of opens) for (const c of ['text-[13px]', 'font-medium', 'min-h-[36px]', 'px-3', 'rounded-lg', 'self-end']) expect(o.classList.contains(c)).toBe(true)
+  })
+
   it('renders header, cards, board and no world canvas', async () => {
     seed()
     const el = await mount()
@@ -298,7 +316,7 @@ describe('Home — Guild Hall steps and Open', () => {
     tabId, sessionUuid: `u-${tabId}`, cwd, path: null, todos: [], lastToolUses: [], plans: [], agents: [],
     usage: {}, lastEventAt: Date.now(), activityRing: [], activitySeq: 0, ...extra,
   }) as any
-  const steps = (el: Element) => all(el, 'guild-agent-card').map((c) => c.querySelector('.truncate.text-\\[12px\\]')?.textContent)
+  const steps = (el: Element) => all(el, 'guild-agent-card').map((c) => c.querySelector('.truncate.text-\\[13px\\]')?.textContent)
 
   it('scheduler step = job title', async () => {
     seed()

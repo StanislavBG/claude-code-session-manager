@@ -214,3 +214,64 @@ describe('scheduleState.ts — refreshScheduleState', () => {
     stopSchedulePolling()
   })
 })
+
+describe('scheduleState.ts — boot hydrate retries until a snapshot lands (no push needed)', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.unstubAllGlobals()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('a non-timeout boot rejection is retried, so a store that never receives a push still gets a snapshot', async () => {
+    let calls = 0
+    const { state } = installWindowApiMock(() => {
+      calls += 1
+      return calls === 1
+        ? Promise.reject(new Error("No handler registered for 'schedule:state'"))
+        : Promise.resolve(fakeSnapshot())
+    })
+    const { startSchedulePolling, stopSchedulePolling, useScheduleState } = await import('../scheduleState')
+
+    await startSchedulePolling()
+    expect(useScheduleState.getState().snapshot).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(10_000) // no onState push is ever emitted
+
+    expect(state.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(useScheduleState.getState().snapshot).not.toBeNull()
+    expect(useScheduleState.getState().loaded).toBe(true)
+    stopSchedulePolling()
+  })
+
+  it('a TIMEOUT whose grace retry also fails keeps retrying until a snapshot lands', async () => {
+    let calls = 0
+    installWindowApiMock(() => {
+      calls += 1
+      return calls <= 2 ? pendingForever() : Promise.resolve(fakeSnapshot())
+    })
+    const { startSchedulePolling, stopSchedulePolling, useScheduleState } = await import('../scheduleState')
+
+    const p = startSchedulePolling()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await p
+    await vi.advanceTimersByTimeAsync(35_000) // grace retry times out too
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    expect(useScheduleState.getState().snapshot).not.toBeNull()
+    stopSchedulePolling()
+  })
+
+  it('stopSchedulePolling cancels a pending hydrate retry', async () => {
+    const { state } = installWindowApiMock(() => Promise.reject(new Error('boom')))
+    const { startSchedulePolling, stopSchedulePolling } = await import('../scheduleState')
+    await startSchedulePolling()
+    stopSchedulePolling()
+    const before = state.mock.calls.length
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(state.mock.calls.length).toBe(before)
+  })
+})

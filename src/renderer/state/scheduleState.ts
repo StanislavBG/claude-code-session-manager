@@ -17,6 +17,12 @@ import { withTimeout } from '../lib/withTimeout'
 import { scheduleTimeoutGraceToast, type GraceWindowHandle } from '../lib/timeoutGraceToast'
 
 const SCHEDULE_IPC_TIMEOUT_MS = 5_000
+// Boot hydrate retry: main pushes `schedule:state` only on queue mutation, so a
+// failed first state() (e.g. the handler not registered yet) would otherwise
+// leave snapshot === null — and SchedulePanel rendering nothing — until the
+// next mutation. Retry with backoff until any snapshot lands.
+const HYDRATE_RETRY_BASE_MS = 2_000
+const HYDRATE_RETRY_MAX_MS = 30_000
 
 interface ScheduleState {
   snapshot: ScheduleStateSnapshot | null
@@ -32,6 +38,24 @@ let toastedFailure = false
 let pendingGraceHandle: GraceWindowHandle | null = null
 // undefined = not yet seeded; null = no pause; string = pause reason
 let prevPauseReason: string | null | undefined = undefined
+let hydrateRetryTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleHydrateRetry(attempt: number): void {
+  if (!started || hydrateRetryTimer || useScheduleState.getState().snapshot) return
+  const delay = Math.min(HYDRATE_RETRY_BASE_MS * 2 ** attempt, HYDRATE_RETRY_MAX_MS)
+  hydrateRetryTimer = setTimeout(() => {
+    hydrateRetryTimer = null
+    if (!started || useScheduleState.getState().snapshot) return
+    fetchState().then(
+      (snap) => {
+        if (!started || useScheduleState.getState().snapshot) return
+        useScheduleState.setState({ snapshot: snap, loaded: true })
+        prevPauseReason = snap.paused?.reason ?? null
+      },
+      () => scheduleHydrateRetry(attempt + 1),
+    )
+  }, delay)
+}
 
 function fetchState(): Promise<ScheduleStateSnapshot> {
   return withTimeout(window.api.schedule.state(), SCHEDULE_IPC_TIMEOUT_MS, 'schedule.state')
@@ -61,6 +85,7 @@ export async function startSchedulePolling(): Promise<void> {
           toastedFailure = true
           toast.error(`Scheduler state hydrate: ${message}`)
         }
+        scheduleHydrateRetry(0)
       },
     })
     if (handle) {
@@ -70,6 +95,7 @@ export async function startSchedulePolling(): Promise<void> {
       const msg = e instanceof Error ? e.message : String(e)
       toast.error(`Scheduler state hydrate failed: ${msg}`)
     }
+    if (!handle) scheduleHydrateRetry(0)
   }
   // Install the live subscription regardless of whether the initial hydrate
   // succeeded — if the first state() timed out, broadcasts will still drive
@@ -131,6 +157,10 @@ export function stopSchedulePolling(): void {
   if (pendingGraceHandle) {
     pendingGraceHandle.cancel()
     pendingGraceHandle = null
+  }
+  if (hydrateRetryTimer) {
+    clearTimeout(hydrateRetryTimer)
+    hydrateRetryTimer = null
   }
   started = false
   prevPauseReason = undefined

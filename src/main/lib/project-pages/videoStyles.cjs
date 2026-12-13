@@ -68,7 +68,27 @@ function nowIso() {
   return new Date(ms).toISOString();
 }
 
-async function saveStyle(cwd, input) {
+/** Per-cwd promise chain: count check + write (and delete) run one at a time per project. */
+const chains = new Map();
+function withCwdLock(cwd, fn) {
+  const key = path.resolve(cwd);
+  const prev = chains.get(key) || Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => {}, () => {});
+  chains.set(key, tail);
+  tail.then(() => { if (chains.get(key) === tail) chains.delete(key); });
+  return run;
+}
+
+function saveStyle(cwd, input) {
+  return withCwdLock(cwd, () => saveStyleLocked(cwd, input));
+}
+
+function deleteStyle(cwd, id) {
+  return withCwdLock(cwd, () => deleteStyleLocked(cwd, id));
+}
+
+async function saveStyleLocked(cwd, input) {
   const { name, base, referenceEntryId } = input || {};
   const trimmed = typeof name === 'string' ? name.trim() : '';
   if (!trimmed) return { ok: false, error: 'name is required' };
@@ -92,7 +112,7 @@ async function saveStyle(cwd, input) {
   return { ok: true, style };
 }
 
-async function deleteStyle(cwd, id) {
+async function deleteStyleLocked(cwd, id) {
   if (!validId(id)) return { ok: false, error: 'invalid id' };
   const abs = path.join(stylesDir(cwd), `${id}.json`);
   assertOpsWrite(abs, WRITER);
@@ -100,4 +120,4 @@ async function deleteStyle(cwd, id) {
   return { ok: true };
 }
 
-module.exports = { listStyles, saveStyle, deleteStyle, BASES, MAX_STYLES, NAME_MAX };
+module.exports = { listStyles, saveStyle, deleteStyle, BASES, MAX_STYLES, NAME_MAX, _withCwdLock: withCwdLock };

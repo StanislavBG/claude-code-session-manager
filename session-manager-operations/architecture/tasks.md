@@ -108,7 +108,7 @@ question in the same session that the human answered affirmatively (`humanPrompt
 a delegated, 'no' or unanswered question never matches, so the result is `human_request_unverified`). The
 question must name the switch, must name the project even when it is the session's own (else
 `quote_does_not_name_project`), must state the direction matching `enabled` (turn on/enable/switch on vs turn
-off/disable/switch off; else `403 question_does_not_state_direction`), and the answer must be newer than the
+off/disable/switch off; else `403 question_does_not_state_direction`, also when it states both on and off words), and the answer must be newer than the
 switch's last change (else `request_older_than_switch`, judged on the answer's time). The stored quote is
 `<question> — Answer: <answer>` and the audit event carries `evidence: 'answered-question'`. The agent's
 question text alone is never evidence.
@@ -118,10 +118,10 @@ Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reas
 | HTTP | `error` | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | Body unreadable or over 64 KiB, invalid JSON, schema failure, `cwd` not a project root, or no target (no `cwd` and the calling session's project cannot be resolved) |
-| 403 | `human_request_unverified` | The quote is not in a prompt the human typed in `originClaudeSessionId` (`humanPromptLedger` is the only proof) |
+| 403 | `human_request_unverified` | The quote is neither in a prompt the human typed in `originClaudeSessionId` nor in a Needs-you question there that the human answered affirmatively (`humanPromptLedger` is the only proof) |
 | 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed) |
 | 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it |
-| 403 | `question_does_not_state_direction` | Answered-question path only: the question has no direction word matching `enabled` |
+| 403 | `question_does_not_state_direction` | Answered-question path only: the question has no direction word matching `enabled`, or states both on and off words |
 | 409 | `request_older_than_switch` | The quoted prompt is not newer than the switch's last change: one instruction authorizes one write and never undoes a later click. Ask the human again. |
 | 500 | `switch_write_failed` | Writing the switch file threw (`details`) |
 

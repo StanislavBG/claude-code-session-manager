@@ -1037,7 +1037,8 @@ const MCP_TOOL_CATALOG = [
       + 'verbatim as `humanRequestQuote` — the route checks the quote against this session\'s transcript and '
       + 'that it names the switch and the project. If instead the human answered yes in the Needs-you form to your '
       + 'question naming the switch, the project and on/off, pass your question text verbatim as '
-      + '`humanRequestQuote` (never the bare \'yes\').',
+      + '`humanRequestQuote` (never the bare \'yes\'). Word that question with only the requested direction and no '
+      + 'current-state words such as \'disabled\'/\'enabled\' — a question with both on and off words is refused.',
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to get past a 403 '
       + "tasks_disabled without the human's words. Do not use it to run a Task.",
     exampleArgs: { enabled: true, humanRequestQuote: "turn on 'Scripts may run Tasks' for burrow" },
@@ -1057,17 +1058,15 @@ const MCP_TOOL_CATALOG = [
     summary: 'Turn Scripts may run Demo Video on or off when the human asks.',
     whenToUse: 'Use only when the human asked in this chat to turn the switch on or off, and pass their words '
       + 'verbatim as `humanRequestQuote` — the route checks the quote against this session\'s transcript and '
-      + 'that it names the switch and the project. If instead the human answered yes in the Needs-you form to your '
-      + 'question naming the switch, the project and on/off, pass your question text verbatim as '
-      + '`humanRequestQuote` (never the bare \'yes\').',
+      + 'that it names the switch and the project. Only words the human typed count.',
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to get past a 403 '
       + "scripts_not_allowed without the human's words. Do not use it to press Demo Video — a script does that with "
       + 'POST /admin/project-home/videos/run (recipe script-press-demo-video).',
     exampleArgs: { enabled: true, humanRequestQuote: "turn on 'Scripts may run Demo Video' for burrow" },
     notes: 'One instruction allows one change: do not reuse a quote to flip the switch again. Returns '
       + '{ ok: true, cwd, enabled, changedAt, by, previous }. A refusal (400 invalid_request, 403 '
-      + 'human_request_unverified / quote_does_not_name_switch / quote_does_not_name_project / '
-      + 'question_does_not_state_direction, 409 request_older_than_switch) carries error and reason; show the reason to the human.',
+      + 'human_request_unverified / quote_does_not_name_switch / quote_does_not_name_project, '
+      + '409 request_older_than_switch) carries error and reason; show the reason to the human.',
   },
   {
     name: 'scheduler_slots_get',

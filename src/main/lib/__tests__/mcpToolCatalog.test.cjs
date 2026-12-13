@@ -873,3 +873,16 @@ test('project_video_write catalog + live schema say real-content is recorded fro
   expect(text).not.toContain('live public site');
   expect(JSON.stringify(TOOLS.find((t) => t.name === 'project_video_write'))).not.toContain('live public site');
 });
+
+test('video_script_switch_set describes typed words only; task_switch_set keeps the answered-question path', () => {
+  const video = MCP_TOOL_CATALOG.find((e) => e.name === 'video_script_switch_set');
+  const task = MCP_TOOL_CATALOG.find((e) => e.name === 'task_switch_set');
+  for (const s of [video.whenToUse, video.notes]) {
+    expect(s).not.toContain('Needs-you');
+    expect(s).not.toContain('question_does_not_state_direction');
+  }
+  expect(task.whenToUse).toContain('Needs-you');
+  expect(task.notes).toContain('question_does_not_state_direction');
+  expect(task.whenToUse).toMatch(/only the requested direction/);
+  expect(task.whenToUse).toMatch(/'disabled'/);
+});

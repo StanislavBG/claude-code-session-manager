@@ -163,3 +163,37 @@ describe('GuildStatCards', () => {
     expect(q('guild-over-hold')).toBeNull()
   })
 })
+
+describe('Guild usage row visual polish', () => {
+  it('uses the shared surface, gold/green bar fills and N / M busy text', async () => {
+    setSnapshot({ effectiveUtilizationThreshold: 70 })
+    setUsage(90, 75)
+    await render(createElement(GuildStatCards, { inUse: 7, total: 10, segmentColors: [] }))
+    for (const id of ['guild-card-slots', 'guild-card-weekly', 'guild-card-session']) {
+      const cls = q(id)!.className
+      for (const c of ['rounded-guild', 'border', 'border-line-warm', 'bg-surface']) expect(cls.split(' ')).toContain(c)
+      expect(cls).not.toContain('bg-white')
+    }
+    expect(q('guild-card-slots')!.textContent).toContain('7 / 10 busy')
+    expect(q('guild-over-hold')).not.toBeNull()
+    expect(q('guild-card-weekly')!.querySelector('[data-testid="guild-bar-fill"]')!.className).toContain('bg-guild-gold')
+    expect(q('guild-card-session')!.querySelector('[data-testid="guild-bar-fill"]')!.className).toContain('bg-guild-green')
+    setUsage(10, 20)
+    await render(createElement(GuildStatCards, { inUse: 7, total: 10, segmentColors: [] }))
+    expect(q('guild-card-weekly')!.querySelector('[data-testid="guild-bar-fill"]')!.className).toContain('bg-guild-gold')
+    expect(q('guild-card-session')!.querySelector('[data-testid="guild-bar-fill"]')!.className).toContain('bg-guild-green')
+    expect(q('guild-card-weekly')!.querySelector('[data-testid="guild-bar-tick"]')!.className).toContain('bg-fg')
+  })
+
+  it('banner has the pause icon and peach surface', async () => {
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 91, threshold: 85, resetsAt: null } })
+    await render(createElement(GuildHoldBanner))
+    expect(q('home-usage-cap')).toBeNull()
+    const icon = q('guild-hold-icon')!
+    expect(icon.querySelector('svg')).not.toBeNull()
+    expect(icon.parentElement!.firstElementChild).toBe(icon)
+    const cls = q('guild-hold-banner')!.className
+    expect(cls).toContain('bg-guild-peach')
+    expect(cls).toContain('border-amber-300')
+  })
+})

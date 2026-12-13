@@ -23,6 +23,9 @@ export default {
         // Guild Hall (guild-hall-modern mock): white card surface + warm grey border.
         surface: '#ffffff',
         'line-warm': '#e4ded2',
+        'guild-gold': '#C99A2E',
+        'guild-green': '#2E7D4F',
+        'guild-peach': '#FDF3E3',
         rule: '#d9c9a8',
         // 2A Scheduler bands: structural = band separators + KPI verticals; inner = row separators inside a band.
         'rule-structural': '#d4ccb8',

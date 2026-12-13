@@ -92,7 +92,9 @@ async function mergeActiveIndex(cwd, { sessions: rawMemorySessions = {}, events:
   // boot before pty.cjs's addAllowedRoot call has ever run for it — without
   // this, every active-index.json write for such a project fails with
   // "Write outside allowed write boundaries".
-  config.addAllowedRoot(path.resolve(cwd));
+  // Refused roots ('/', HOME, marker-less outside HOME) are skipped; the write below then fails as before.
+  const bound = require('../projectRootBound.cjs').isProjectRoot(path.resolve(cwd));
+  if (bound.ok && bound.realPath) config.addAllowedRoot(bound.realPath);
   const filePath = activeIndexPath(cwd);
   // Null-prototype copies of the CALLER'S OWN payload too: an Epic id equal
   // to "__proto__" is a plain string key from the caller's perspective, but

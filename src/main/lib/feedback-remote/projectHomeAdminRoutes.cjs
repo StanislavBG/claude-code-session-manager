@@ -36,6 +36,16 @@ const { readBody, sendJson } = require('./localAdminHttp.cjs');
 const { resolveProjectContext } = require('../projectRootResolve.cjs');
 const { opsPath, OPS_ROOT_DIR, assertOpsWrite } = require('../opsOwnership.cjs');
 const config = require('../../config.cjs');
+const { isProjectRoot } = require('../projectRootBound.cjs');
+
+/** Register cwd as a write root only when isProjectRoot accepts it; null = refused. */
+function allowProjectRoot(cwd) {
+  const b = isProjectRoot(cwd);
+  if (!b.ok || !b.realPath) return null;
+  config.addAllowedRoot(b.realPath);
+  return b.realPath;
+}
+const refusedRootError = (cwd) => `cwd is not a project root that may be written to: ${cwd}`;
 const { schemas, ENTRY_ID_RE } = require('../../ipcSchemas.cjs');
 const { validateCharacterJson, validateCharacterJs, voiceIdRefsOf, inspectCharacter, characterDir, MAX_JSON_BYTES: MAX_CHARACTER_JSON_BYTES, MAX_JS_BYTES: MAX_CHARACTER_JS_BYTES } = require('../demo-video-kit/character.cjs');
 const voiceLibrary = require('../demo-video-kit/voiceLibrary.cjs');
@@ -260,7 +270,10 @@ function makeWriteHandler({ schema, bodyLimit, extraBodyBytes = 0, build }) {
     }
     // Only a route that is actually about to write widens config.cjs's
     // write boundary to this project root.
-    config.addAllowedRoot(resolved.cwd);
+    if (!allowProjectRoot(resolved.cwd)) {
+      sendJson(res, 400, { ok: false, error: refusedRootError(resolved.cwd) });
+      return;
+    }
     try {
       const dir = opsPath(resolved.cwd, 'project-pages', ...built.dirParts);
       await fs.promises.mkdir(dir, { recursive: true });
@@ -489,7 +502,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
     if (body.model !== undefined && typeof body.model !== 'string') {
       return { status: 400, body: { ok: false, error: 'model must be a string' } };
     }
-    config.addAllowedRoot(cwd);
+    if (!allowProjectRoot(cwd)) return { status: 400, body: { ok: false, error: refusedRootError(cwd) } };
     const r = await writeMatrix(cwd, body.matrix, { model: body.model ?? '' });
     return { status: r.ok ? 200 : 400, body: r };
   }));
@@ -584,7 +597,10 @@ async function reviewWriteHandler(req, res, deps = {}) {
     sendJson(res, resolved.status, { ok: false, error: resolved.error });
     return;
   }
-  config.addAllowedRoot(resolved.cwd);
+  if (!allowProjectRoot(resolved.cwd)) {
+    sendJson(res, 400, { ok: false, error: refusedRootError(resolved.cwd) });
+    return;
+  }
   try {
     const r = await videoReview.writeMaterial(resolved.cwd, videoId, { text, images: decoded });
     if (!r.ok) {
@@ -683,7 +699,10 @@ async function outcomeWriteHandler(req, res) {
     sendJson(res, 400, { ok: false, error: `entry ${videoId} already has a video (index.html) — an outcome is only for a run that ends without one` });
     return;
   }
-  config.addAllowedRoot(resolved.cwd);
+  if (!allowProjectRoot(resolved.cwd)) {
+    sendJson(res, 400, { ok: false, error: refusedRootError(resolved.cwd) });
+    return;
+  }
   try {
     await fs.promises.mkdir(dir, { recursive: true });
     const abs = opsPath(resolved.cwd, 'project-pages', 'videos', videoId, 'outcome.json');
@@ -830,7 +849,10 @@ async function characterWriteHandler(req, res) {
       return;
     }
   }
-  config.addAllowedRoot(resolved.cwd);
+  if (!allowProjectRoot(resolved.cwd)) {
+    sendJson(res, 400, { ok: false, error: refusedRootError(resolved.cwd) });
+    return;
+  }
   try {
     const dir = characterDir(resolved.cwd);
     await fs.promises.mkdir(dir, { recursive: true });

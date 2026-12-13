@@ -14,6 +14,10 @@ import { test, expect, beforeEach, afterEach } from 'vitest';
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+
+// A project dir inside HOME: createPrd refuses HOME itself as a write root (projectRootBound).
+const PROJECT_CWD = require('node:fs').mkdtempSync(path.join(os.homedir(), '.sm-prd-test-project-'));
+process.on('exit', () => { try { require('node:fs').rmSync(PROJECT_CWD, { recursive: true, force: true }); } catch { /* best effort */ } });
 const config = require('../config.cjs');
 const prdParser = require('../scheduler/prdParser.cjs');
 const { parsePrdFile } = require('../lib/prd/prdFrontmatter.cjs');
@@ -87,7 +91,7 @@ async function seedPrd(prdsDir, slug, { sourcePromptId, dependsOn } = {}) {
 function validBody(overrides = {}) {
   return {
     title: 'Wave 2 root',
-    cwd: os.homedir(),
+    cwd: PROJECT_CWD,
     estimateMinutes: 10,
     goal: 'Do the follow-on work.',
     acceptanceCriteria: ['a'],

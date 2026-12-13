@@ -14,6 +14,10 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+
+// A project dir inside HOME: createPrd refuses HOME itself as a write root (projectRootBound).
+const PROJECT_CWD = require('node:fs').mkdtempSync(path.join(os.homedir(), '.sm-prd-test-project-'));
+process.on('exit', () => { try { require('node:fs').rmSync(PROJECT_CWD, { recursive: true, force: true }); } catch { /* best effort */ } });
 const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const {
@@ -225,7 +229,7 @@ async function seedExistingPrd(prdsDir, slug) {
 function validCreateBody(overrides = {}) {
   return {
     title: 'Add widget frobnication',
-    cwd: os.homedir(),
+    cwd: PROJECT_CWD,
     estimateMinutes: 15,
     goal: 'Add frobnication to the widget subsystem.',
     acceptanceCriteria: ['widget frobnicates on click', 'timeout 300 npm run typecheck passes'],
@@ -477,13 +481,13 @@ test('createPrd normalizes a `~`-prefixed cwd via expandHome before calling remo
     async writePrd(slug, body, cwd) { receivedCwds.push(cwd); return { ok: true, bytesWritten: body.length }; },
   };
 
-  const result = await createPrd(validCreateBody({ cwd: '~' }), remote);
+  const result = await createPrd(validCreateBody({ cwd: `~/${path.basename(PROJECT_CWD)}` }), remote);
 
   expect(result.ok).toBe(true);
   expect(receivedCwds.length).toBeGreaterThan(0);
   for (const cwd of receivedCwds) {
     expect(cwd.startsWith('~')).toBe(false);
-    expect(cwd).toBe(os.homedir());
+    expect(cwd).toBe(PROJECT_CWD);
   }
 });
 

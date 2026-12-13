@@ -1891,7 +1891,9 @@ function getDispatchMap() {
       const { saveChatImages, composeAttachedPrompt, removeSavedAttachments } = require('./lib/epic/epicAttachments.cjs');
       // projectCwd is an open tab's cwd: register it with the write boundary
       // (as promptSessionsIpc does) so the save never depends on a pty having spawned.
-      require('./config.cjs').addAllowedRoot(validatePath(target.projectCwd));
+      const bound = require('./lib/projectRootBound.cjs').isProjectRoot(validatePath(target.projectCwd));
+      if (!bound.ok || !bound.realPath) return { ok: false, disposition: 'refused', reason: 'attachment-invalid' };
+      require('./config.cjs').addAllowedRoot(bound.realPath);
       const saved = await saveChatImages({ projectCwd: target.projectCwd, images });
       if (!saved.ok) return { ok: false, disposition: 'refused', reason: 'attachment-invalid' };
 

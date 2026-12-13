@@ -26,6 +26,7 @@ const { shimPath: guardShimPath, resolveShimTarget, ensureGuardShimsOrError } = 
 const { resolveProjectRoot } = require('../opsOwnership.cjs');
 const { nodeShellCommand } = require('../appRuntime.cjs');
 const { readJsonOrSync } = require('../util/atomicFs.cjs');
+const { isProjectRoot } = require('../projectRootBound.cjs');
 const { sandboxDependencies, sandboxInstallHint } = require('../claude/jobSandboxPolicy.cjs');
 const { environmentEnforcementStatus } = require('../scheduler/schedulerConfig.cjs');
 
@@ -702,7 +703,13 @@ async function installGuard(def, { cwd, homeDir = os.homedir(), skipShimEnsure =
   // and a project the user is merely *pointing* the New Epic dialog at may
   // never have spawned a pty — same cold-boot hazard config.cjs:73-81 already
   // documents for PromptSession archive writes. `cwd` here IS a project root.
-  addAllowedRoot(cwd);
+  const bound = isProjectRoot(cwd);
+  // Interim: a marker-less dir outside HOME is still accepted here (existing fixtures
+  // use bare tmp dirs); '/', HOME and HOME ancestors are refused.
+  if (!bound.realPath || (!bound.ok && bound.reason !== 'no project marker outside home')) {
+    return { ok: false, action: 'error', error: `${cwd} is not a project root (${bound.reason ?? 'unresolvable'}) — refusing to install the guard there` };
+  }
+  addAllowedRoot(bound.realPath);
 
   const existing = fs.existsSync(settingsPath) ? readJsonOrSync(settingsPath, undefined) : {};
   if (existing === undefined) {

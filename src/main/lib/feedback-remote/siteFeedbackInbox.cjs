@@ -146,6 +146,9 @@ function ensureIgnore(cwd) {
  * Error for a cwd that is not a known widget project; `code` is 'unknown_project'.
  * @param {string} message
  */
+const { isProjectRoot } = require('../projectRootBound.cjs');
+
+/** @param {string} message */
 function unknownProject(message) {
   const err = new Error(`siteFeedbackInbox: ${message}`);
   /** @type {any} */ (err).code = 'unknown_project';
@@ -250,7 +253,9 @@ async function registerRoot(cwd, scope = rootScope()) {
     known = !!ns && isDirSync(ns);
   }
   if (!known) throw unknownProject('cwd is not a project with a feedback widget');
-  config.addAllowedRoot(abs);
+  const bound = isProjectRoot(abs);
+  if (!bound.ok || !bound.realPath) throw unknownProject('cwd is not a project root that may be written to');
+  config.addAllowedRoot(bound.realPath);
   return abs;
 }
 

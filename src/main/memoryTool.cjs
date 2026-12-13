@@ -93,7 +93,9 @@ async function resolveDir({ workspace, cwd, agent } = {}) {
   const realRoot = config.validatePath(root);
   // Project-scoped native dirs live under <root>/.claude; validateWrite only
   // permits that subtree for registered roots.
-  config.addAllowedRoot(realRoot);
+  // Refused roots are skipped; a later write under them fails at validateWrite.
+  const bound = require('./lib/projectRootBound.cjs').isProjectRoot(realRoot);
+  if (bound.ok && bound.realPath) config.addAllowedRoot(bound.realPath);
   const settings = {
     user: await readSettings(path.join(home, '.claude', 'settings.json')),
     project: await readSettings(path.join(realRoot, '.claude', 'settings.json')),

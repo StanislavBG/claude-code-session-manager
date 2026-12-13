@@ -14,6 +14,10 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+// A project dir inside HOME: createPrd refuses HOME itself as a write root (projectRootBound).
+const PROJECT_CWD = require('node:fs').mkdtempSync(path.join(os.homedir(), '.sm-prd-test-project-'));
+process.on('exit', () => { try { require('node:fs').rmSync(PROJECT_CWD, { recursive: true, force: true }); } catch { /* best effort */ } });
+
 const { parsePrdFile, serializePrdFile, RECOGNIZED_KEYS, PRD_EFFORT_LEVELS } = require('../lib/prd/prdFrontmatter.cjs');
 const { buildPrdBody, createPrd } = require('../lib/prd/prdCreate.cjs');
 const prdParser = require('../scheduler/prdParser.cjs');
@@ -86,7 +90,7 @@ function makeFakeRemote(prdsDir) {
 function validCreateBody(overrides = {}) {
   return {
     title: 'Add widget frobnication',
-    cwd: os.homedir(),
+    cwd: PROJECT_CWD,
     estimateMinutes: 15,
     goal: 'Add frobnication to the widget subsystem.',
     acceptanceCriteria: ['widget frobnicates on click', 'timeout 300 npm run typecheck passes'],

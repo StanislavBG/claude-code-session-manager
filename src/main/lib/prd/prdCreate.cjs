@@ -21,6 +21,7 @@ const path = require('node:path');
 const { schemas, PRD_CREATE_SLUG_RE } = require('../../ipcSchemas.cjs');
 const { kebabCase } = require('../util/kebabCase.cjs');
 const config = require('../../config.cjs');
+const { isProjectRoot } = require('../projectRootBound.cjs');
 const { expandHome } = require('../util/expandHome.cjs');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 const { readActiveIndex, withPathLock } = require('../epic/epicMint.cjs');
@@ -563,7 +564,13 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
   // addAllowedRoot call ever having run — without this, every PRD write for
   // such a project fails with "Write outside allowed write boundaries" even
   // though validatePath (the read boundary) just passed above.
-  config.addAllowedRoot(realCwd);
+  const bound = isProjectRoot(realCwd);
+  // Interim: a marker-less dir outside HOME is still accepted here (existing fixtures
+  // use bare tmp dirs); '/', HOME and HOME ancestors are refused.
+  if (!bound.realPath || (!bound.ok && bound.reason !== 'no project marker outside home')) {
+    return { ok: false, applied: false, status: 400, error: `cwd rejected: not a project root (${bound.reason ?? 'unresolvable'})` };
+  }
+  config.addAllowedRoot(bound.realPath);
   input = { ...input, cwd };
 
   if (resolved.epicId) {

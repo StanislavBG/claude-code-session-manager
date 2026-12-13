@@ -40,7 +40,7 @@ test('saving the tab list registers its cwd; ui-prefs write then passes', async 
 
 test('loading tabs.json registers persisted tab cwds', async () => {
   const other = path.join(base, 'other');
-  fs.mkdirSync(other);
+  fs.mkdirSync(path.join(other, '.git'), { recursive: true });
   fs.writeFileSync(store.storePath(), JSON.stringify({ tabs: [{ id: 'x', cwd: other }], activeTabId: 'x' }));
   await store.load();
   expect(() => config.validatePath(prefs(other))).not.toThrow();
@@ -50,4 +50,52 @@ test('a write path alone never registers its own root', () => {
   expect(() => config.validatePath(prefs(evil))).toThrow(/outside allowed boundaries/);
   store.registerTabRoots([{ cwd: 'relative/evil' }, { cwd: 42 }, null]);
   expect(() => config.validatePath(prefs(evil))).toThrow(/outside allowed boundaries/);
+});
+
+const isRoot = (d) => config.getAllowedRoots().map((r) => path.resolve(r)).includes(fs.realpathSync(d));
+
+test("'/', HOME and a HOME ancestor are refused", () => {
+  store.registerTabRoots([{ cwd: '/' }, { cwd: home }, { cwd: base }]);
+  expect(isRoot('/')).toBe(false);
+  expect(isRoot(base)).toBe(false);
+  expect(() => config.validatePath(path.join(base, 'x.json'))).toThrow(/outside allowed boundaries/);
+});
+
+test('a plain dir outside HOME with no marker is refused', () => {
+  const plain = path.join(base, 'plain');
+  fs.mkdirSync(plain);
+  store.registerTabRoots([{ cwd: plain }]);
+  expect(isRoot(plain)).toBe(false);
+  expect(() => config.validatePath(prefs(plain))).toThrow(/outside allowed boundaries/);
+});
+
+test('a marker-less folder inside HOME registers', () => {
+  const inner = path.join(home, 'proj');
+  fs.mkdirSync(inner);
+  store.registerTabRoots([{ cwd: inner }]);
+  expect(isRoot(inner)).toBe(true);
+});
+
+test('an ops-root dir outside HOME registers; config:write-json to ui-prefs succeeds', async () => {
+  const ops = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-ops-'));
+  fs.mkdirSync(path.join(ops, 'session-manager-operations'));
+  store.registerTabRoots([{ cwd: ops }]);
+  expect(isRoot(ops)).toBe(true);
+  await config.writeJson(prefs(ops), { a: 1 }, { writer: 'ui-prefs' });
+  expect(JSON.parse(fs.readFileSync(prefs(ops), 'utf8'))).toEqual({ a: 1 });
+});
+
+test('a write under /tmp/evil for a non-tab dir is refused', async () => {
+  await expect(config.writeJson('/tmp/evil/session-manager-operations/ui-prefs/prefs.json', { a: 1 }, { writer: 'ui-prefs' })).rejects.toThrow();
+});
+
+test('the same refused cwd warns exactly once', async () => {
+  const refused = path.join(base, 'refused-once');
+  fs.mkdirSync(refused);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await store.save({ tabs: [{ id: 'r', cwd: refused }], activeTabId: 'r' });
+  await store.save({ tabs: [{ id: 'r', cwd: refused }], activeTabId: 'r' });
+  const hits = warn.mock.calls.filter((c) => String(c[0]).includes(refused));
+  expect(hits).toHaveLength(1);
+  warn.mockRestore();
 });

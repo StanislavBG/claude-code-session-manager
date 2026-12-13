@@ -29,7 +29,8 @@ export type E2ESandbox = {
   home: string
   schedulerHome: string
   worktrees: string
-  /** Plain non-git project dir (the cwd for `openProject`). */
+  /** Non-git project dir (the cwd for `openProject`) outside `home`; holds an empty
+   *  `session-manager-operations/` so main registers it as a tab allowed root. */
   project: string
 }
 
@@ -43,6 +44,7 @@ export function createSandbox(): E2ESandbox {
     project: path.join(root, 'project'),
   }
   for (const d of [s.home, s.schedulerHome, s.worktrees, s.project]) fs.mkdirSync(d, { recursive: true })
+  fs.mkdirSync(path.join(s.project, 'session-manager-operations'), { recursive: true })
   writeSandboxClaudeStub(root)
   return s
 }

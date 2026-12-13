@@ -1091,14 +1091,31 @@ const MCP_TOOL_CATALOG = [
     summary: 'See if automatic runs are on hold.',
     whenToUse: 'Use before starting or asking for automatic claude -p work (a Task, a queued PRD), or to explain '
       + 'why scheduled jobs or Tasks are not starting.',
-    whenNotToUse: 'Do not use it to change the threshold or lift the hold — this tool only reads. Not needed '
-      + 'before replying in a human chat.',
+    whenNotToUse: 'Do not use it to change the threshold or pro-rate switch — that is usage_hold_set, and only on '
+      + "the human's words. Not needed before replying in a human chat.",
     exampleArgs: {},
     notes: 'Read-only, no arguments. Returns the route\'s answer unchanged: { ok: true, hold, threshold, scriptJobHold, '
       + 'queueHold }. Each hold null = no hold, otherwise { reason, window, percent, threshold, resetsAt, detail }, '
       + 'with resetsAt the time the hold ends. POST /admin/tasks and script macro presses refuse on scriptJobHold (a '
       + 'reserve band above pause-above), automatic PRD dispatch on queueHold, internal timers on hold; human chats '
       + 'are never held. A failed read (503 usage_hold_error) comes back as an error.',
+  },
+  {
+    name: 'usage_hold_set',
+    group: 'scheduler',
+    purpose: "Change the usage hold's 'pause above' threshold and/or its pro-rate switch via the session-manager "
+      + "app's admin API (POST /admin/usage-hold), on behalf of the human in this chat. Runs only in a Session "
+      + 'Manager chat or terminal session; the caller identity is taken from this session, never from arguments, '
+      + 'and a scheduled job is refused.',
+    summary: "Tune 'pause above' when the human asks.",
+    whenToUse: "Use only when the human asked in this session to change the usage hold. Call it only on the human's "
+      + "words: pass the human's own words, quoted verbatim from this session, as `quote`, plus `threshold` "
+      + '(integer 1-99) and/or `proRate` (boolean). At least one of threshold or proRate is required.',
+    whenNotToUse: 'Never from a scheduled job or script, never on your own initiative, and never to lift a hold the '
+      + 'human did not ask about. Do not use it just to read the hold — use usage_hold_get.',
+    exampleArgs: { threshold: 90, quote: 'set pause above to 90' },
+    notes: 'Returns the route\'s answer. A refusal (400 invalid_request — threshold outside 1-99, blank quote, '
+      + 'neither field; 403 called_from_headless_job) carries error and reason; show the reason to the human.',
   },
   {
     name: 'scheduler_slots_set',

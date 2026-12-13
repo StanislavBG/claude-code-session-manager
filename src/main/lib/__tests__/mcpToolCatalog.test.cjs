@@ -370,8 +370,8 @@ test('summary schema rejects pipes, backticks, newlines and bad lengths', () => 
   expect(() => s.parse('A fine summary line.')).not.toThrow();
 });
 
-test('catalog has 55 entries and every summary is unique', () => {
-  expect(MCP_TOOL_CATALOG).toHaveLength(55);
+test('catalog has 56 entries and every summary is unique', () => {
+  expect(MCP_TOOL_CATALOG).toHaveLength(56);
   const summaries = MCP_TOOL_CATALOG.map((e) => e.summary);
   expect(new Set(summaries).size).toBe(summaries.length);
 });
@@ -641,6 +641,33 @@ test('usage_hold_get is a no-argument read-only scheduler tool over GET /admin/u
   const tool = TOOLS.find((t) => t.name === 'usage_hold_get');
   expect(tool.description).toBe(text);
   expect(tool.inputSchema).toEqual({ type: 'object', properties: {} });
+});
+
+test('usage_hold_set: scheduler tool over POST /admin/usage-hold, only on the human\'s quoted words', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'usage_hold_set');
+  expect(entry.group).toBe('scheduler');
+  const text = composeDescription(entry);
+  expect(text).toContain('POST /admin/usage-hold');
+  expect(entry.whenToUse).toMatch(/only on the human's\s+words/);
+  expect(entry.whenToUse).toMatch(/verbatim/);
+  expect(entry.whenNotToUse).toMatch(/scheduled job/);
+  expect(entry.whenNotToUse).toMatch(/never to lift a hold the human did not ask about/);
+  const tool = TOOLS.find((t) => t.name === 'usage_hold_set');
+  expect(tool.description).toBe(text);
+  const get = MCP_TOOL_CATALOG.find((e) => e.name === 'usage_hold_get');
+  expect(get.whenNotToUse).toContain('usage_hold_set');
+  expect(get.whenNotToUse).not.toMatch(/only reads/);
+});
+
+test('usage_hold_set input schema rejects threshold 100, a missing quote, and neither threshold nor proRate', () => {
+  const Ajv = require('ajv');
+  const validate = new Ajv().compile(TOOLS.find((t) => t.name === 'usage_hold_set').inputSchema);
+  expect(validate({ threshold: 90, quote: 'set pause above to 90' })).toBe(true);
+  expect(validate({ proRate: false, quote: 'turn off pro-rate' })).toBe(true);
+  expect(validate({ threshold: 100, quote: 'set pause above to 100' })).toBe(false);
+  expect(validate({ threshold: 0, quote: 'x' })).toBe(false);
+  expect(validate({ threshold: 90 })).toBe(false);
+  expect(validate({ quote: 'do something' })).toBe(false);
 });
 
 // ── voice_list / voice_preview: read-only voice library tools ─────────────

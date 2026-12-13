@@ -237,3 +237,49 @@ test('usage_hold_get returns the GET /admin/usage-hold answer unchanged', async 
   expect(JSON.parse(result.content[0].text)).toEqual(answer);
   expect(seen).toEqual([`GET /admin/usage-hold Bearer ${token}`]);
 });
+
+test('usage_hold_set forwards threshold/proRate/quote + origin to POST /admin/usage-hold; refuses outside a chat and bad args', async () => {
+  const homeDir = await mkTmp();
+  const token = 'test-token';
+  const seen = [];
+  const server = await new Promise((resolve) => {
+    const s = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        seen.push({ line: `${req.method} ${req.url}`, body: JSON.parse(body || '{}') });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, threshold: 80 }));
+      });
+    });
+    s.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  servers.push(server);
+  await writeAdminConfig(homeDir, { port: server.address().port, token });
+  const saved = { chat: process.env.SM_CHAT_SESSION_ID, job: process.env.SM_SCHEDULER_JOB_SLUG, internal: process.env.SM_KG_INTERNAL, root: process.env.SM_PROJECT_ROOT };
+  try {
+    delete process.env.SM_SCHEDULER_JOB_SLUG;
+    delete process.env.SM_KG_INTERNAL;
+    delete process.env.SM_PROJECT_ROOT;
+    delete process.env.SM_CHAT_SESSION_ID;
+    const { handleCallTool } = requireServerWithHome(homeDir);
+    const outside = await callTool(handleCallTool, 'usage_hold_set', { threshold: 80, quote: 'set pause above to 80' });
+    expect(outside.isError).toBe(true);
+    expect(outside.content[0].text).toMatch(/refused/);
+
+    process.env.SM_CHAT_SESSION_ID = 'chat-1';
+    for (const bad of [{ threshold: 100, quote: 'q' }, { threshold: 80 }, { quote: 'q' }, { proRate: 'yes', quote: 'q' }]) {
+      const r = await callTool(handleCallTool, 'usage_hold_set', bad);
+      expect(r.isError).toBe(true);
+    }
+    expect(seen).toEqual([]);
+
+    const ok = await callTool(handleCallTool, 'usage_hold_set', { threshold: 80, proRate: true, quote: 'set pause above to 80' });
+    expect(ok.isError).toBeFalsy();
+    expect(seen).toEqual([{ line: 'POST /admin/usage-hold', body: { threshold: 80, proRate: true, quote: 'set pause above to 80', originClaudeSessionId: 'chat-1' } }]);
+  } finally {
+    for (const [k, v] of [['SM_CHAT_SESSION_ID', saved.chat], ['SM_SCHEDULER_JOB_SLUG', saved.job], ['SM_KG_INTERNAL', saved.internal], ['SM_PROJECT_ROOT', saved.root]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});

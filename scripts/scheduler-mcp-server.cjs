@@ -53,6 +53,7 @@
  *   scheduler_slots_get() -> GET /admin/scheduler/slots
  *   scheduler_slots_set({ cap, quote }) -> POST /admin/scheduler/slots
  *   usage_hold_get() -> GET /admin/usage-hold
+ *   usage_hold_set({ threshold?, proRate?, quote }) -> POST /admin/usage-hold
  *
  * This is a separate process from the Electron app — it only ever reaches
  * it over the token-authed loopback HTTP API in admin-api.json, never by
@@ -829,6 +830,20 @@ const TOOLS = [
     name: 'usage_hold_get',
     description: descriptionFor('usage_hold_get'),
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'usage_hold_set',
+    description: descriptionFor('usage_hold_set'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        threshold: { type: 'integer', minimum: 1, maximum: 99, description: "The new 'pause above' percent (integer 1-99)" },
+        proRate: { type: 'boolean', description: 'Turn pro-rating of the threshold over the usage window on or off' },
+        quote: { type: 'string', minLength: 1, description: "The human's own words from this session asking for this change, quoted verbatim" },
+      },
+      required: ['quote'],
+      anyOf: [{ required: ['threshold'] }, { required: ['proRate'] }],
+    },
   },
   {
     name: 'scheduler_slots_set',
@@ -1617,6 +1632,11 @@ function videoScriptSwitchSetRefusal() {
     + "say in your final result that the human should turn on 'Scripts may run Demo Video' in Project Home > Video.");
 }
 
+function usageHoldSetRefusal() {
+  return humanSwitchRefusal('refused: usage_hold_set runs only in a Session Manager chat or terminal session where the human asked for the change; '
+    + "say in your final result what 'pause above' setting the human should choose.");
+}
+
 function slotsSetRefusal() {
   return humanSwitchRefusal('refused: scheduler_slots_set runs only in a Session Manager chat or terminal session where the human asked for the new limit; '
     + 'say in your final result what limit the human should set.');
@@ -1929,6 +1949,28 @@ async function handleCallTool(request) {
     if (name === 'usage_hold_get') {
       const result = await adminRequest('GET', '/admin/usage-hold');
       if (result?.ok === false) return errorResult(adminErrorText(result, 'usage_hold_get failed'));
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    }
+    if (name === 'usage_hold_set') {
+      const refusal = usageHoldSetRefusal();
+      if (refusal) return refusal;
+      const hasThreshold = args?.threshold !== undefined;
+      const hasProRate = args?.proRate !== undefined;
+      if (!hasThreshold && !hasProRate) return errorResult('missing argument: give threshold (integer 1-99), proRate (boolean), or both');
+      if (hasThreshold && !(Number.isInteger(args.threshold) && args.threshold >= 1 && args.threshold <= 99)) {
+        return errorResult('invalid argument: threshold (integer 1-99)');
+      }
+      if (hasProRate && typeof args.proRate !== 'boolean') return errorResult('invalid argument: proRate (boolean)');
+      if (typeof args?.quote !== 'string' || args.quote.trim() === '') {
+        return errorResult('missing or invalid required argument: quote (the human\'s words, verbatim)');
+      }
+      // Identity comes from this process's env only, as for scheduler_slots_set.
+      const payload = { quote: args.quote, originClaudeSessionId: process.env.SM_CHAT_SESSION_ID };
+      if (hasThreshold) payload.threshold = args.threshold;
+      if (hasProRate) payload.proRate = args.proRate;
+      if (process.env.SM_SCHEDULER_JOB_SLUG) payload.callerJobSlug = process.env.SM_SCHEDULER_JOB_SLUG;
+      const result = await adminRequest('POST', '/admin/usage-hold', payload);
+      if (result?.ok === false) return errorResult(adminErrorText(result, 'usage_hold_set failed'));
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
     if (name === 'scheduler_slots_set') {

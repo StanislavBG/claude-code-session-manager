@@ -24,7 +24,11 @@
  *       3b. 403 question_does_not_state_direction — the question has no
  *           direction word matching `enabled` (turn on/enable/switch on/turned on
  *           vs turn off/disable/switch off/turned off), or states both
- *           directions (on-words and off-words, e.g. 'currently disabled ... turn on');
+ *           directions (on-words and off-words, e.g. 'currently disabled ... turn on').
+ *           Each cause returns its own reason: both directions => 'names both
+ *           turning the switch on and turning it off; ask again with only the
+ *           requested direction'; no matching word => 'does not say to turn the
+ *           switch on/off';
  *     4. uses the answer's time; the stored quote is '<question> — Answer: <answer>'
  *     and the audit carries evidence:'answered-question'.
  *     Success: setTaskSwitch(target, enabled, { via:'agent', claudeSessionId,
@@ -67,13 +71,23 @@ function quoteNamesTaskSwitch(quote) {
 const ON_RE = /(^|[^a-z0-9])(turn(ed)?\s+on|enabled?|switch(ed)?\s+on)($|[^a-z0-9])/;
 const OFF_RE = /(^|[^a-z0-9])(turn(ed)?\s+off|disabled?|switch(ed)?\s+off)($|[^a-z0-9])/;
 
-/** True when the text states only the direction `enabled` (on-words for true, off-words for false); false when it states both. */
+/**
+ * Which direction words the text contains: { on } when ON_RE matches, { off } when OFF_RE matches.
+ * @param {unknown} text
+ * @returns {{ on: boolean, off: boolean }}
+ */
 function directionWords(text) {
   if (typeof text !== 'string') return { on: false, off: false };
   const t = text.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
   return { on: ON_RE.test(t), off: OFF_RE.test(t) };
 }
 
+/**
+ * True when the text states only the direction `enabled` (on-words for true, off-words for false); false when it states both.
+ * @param {unknown} text
+ * @param {boolean} enabled
+ * @returns {boolean}
+ */
 function statesDirection(text, enabled) {
   const { on, off } = directionWords(text);
   if (on && off) return false;

@@ -317,12 +317,13 @@ describe('answered Needs-you question path', () => {
     expect(audit).toHaveBeenCalledWith('task_switch_changed', expect.objectContaining({ evidence: 'answered-question', via: 'agent' }));
   });
 
-  test.each([true, false])('question stating both directions, enabled=%s => 403 question_does_not_state_direction', async (enabled) => {
+  test.each([true, false])('question with no adjacent direction phrase ("Turn \'...\' on"), enabled=%s => 403 with missing-direction reason', async (enabled) => {
     const q = "Turn 'Scripts may run Tasks' on or turn it off for the Bilko project (/home/bilko/Projects/Bilko)?";
     answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
     const res = await call(body({ humanRequestQuote: q, enabled }));
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(res.body.reason).toBe(`the answered question does not say to turn the switch ${enabled ? 'on' : 'off'}`);
     expect(audit).not.toHaveBeenCalled();
     expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
   });

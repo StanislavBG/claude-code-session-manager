@@ -20,9 +20,12 @@ function hasProjectMarker(realDir) {
   return fs.existsSync(path.join(realDir, '.git')) || fs.existsSync(path.join(realDir, OPS_ROOT_DIR));
 }
 
+const WARNED_CAP = 500;
 const warned = new Set();
 function warnOnce(p, reason) {
   if (warned.has(p)) return;
+  // Bounded: clear when full so the set never grows for the process lifetime.
+  if (warned.size >= WARNED_CAP) warned.clear();
   warned.add(p);
   console.warn(`[projectRootBound] refusing allowed root (${reason}): ${p}`);
 }
@@ -55,5 +58,6 @@ function isProjectRoot(dir, deps = {}) {
 }
 
 function __resetWarnedForTests() { warned.clear(); }
+function __warnedSizeForTests() { return warned.size; }
 
-module.exports = { isProjectRoot, hasProjectMarker, __resetWarnedForTests };
+module.exports = { isProjectRoot, hasProjectMarker, __resetWarnedForTests, __warnedSizeForTests, WARNED_CAP };

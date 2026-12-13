@@ -321,7 +321,7 @@ describe('EpicTerminalPane (PRD 831)', () => {
   })
 
 
-  it('an undefined sessionId never crosses IPC: no model/effort/packs resolve, --model pinned to sonnet', async () => {
+  it('an undefined sessionId never crosses IPC and writes no claude launch command at all', async () => {
     const { write } = installWindowApiMock()
     const resolveEpicModel = vi.fn().mockResolvedValue('opus')
     const resolveEpicEffort = vi.fn().mockResolvedValue({ effort: 'high' })
@@ -345,9 +345,7 @@ describe('EpicTerminalPane (PRD 831)', () => {
     expect(resolveEpicModel).not.toHaveBeenCalled()
     expect(resolveEpicEffort).not.toHaveBeenCalled()
     expect(terminalArgs).not.toHaveBeenCalled()
-    const cmdWrite = write.mock.calls.find(([payload]) => payload.data.includes('claude '))
-    expect(cmdWrite).toBeTruthy()
-    expect(cmdWrite![0].data).toContain("--model 'sonnet'")
+    expect(write).not.toHaveBeenCalled()
   })
   it("falls back to the hardcoded 'sonnet' floor (never an unpinned --model) when the resolve-epic-model IPC call rejects", async () => {
     const { write } = installWindowApiMock()

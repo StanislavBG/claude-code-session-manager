@@ -179,6 +179,8 @@ export function EpicTerminalPane({ epicId, cwd, sessionId, onReturnToChat }: Pro
         // First interaction of an Epic in Terminal mode has no transcript yet:
         // `--resume` of a nonexistent session errors out. Same durable
         // resume-vs-create decision chat.ts's send() makes (PRD 833 I2).
+        // No id = no launch command at all (never `--session-id ''`).
+        if (!sessionId) return
         const resume = await transcriptExists(cwd, sessionId).catch(() => true)
         // Guard: an empty/undefined id or cwd must never cross IPC — pin the
         // floor model and skip effort/packs (mirrors sessions.ts).

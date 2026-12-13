@@ -4,6 +4,7 @@ import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { GuildHoldBanner, GuildStatCards } from '../GuildUsageRow'
+import { formatHoldDetail } from '../UsageCapControl'
 import { useScheduleState } from '../../../../state/scheduleState'
 import { useBilling } from '../../../../state/billing'
 import type { ScheduleStateSnapshot, BillingFetchResult } from '../../../../../preload/api'
@@ -75,7 +76,7 @@ describe('GuildHoldBanner', () => {
     expect(text).toContain('Automatic work is held.')
     expect(text).toContain('91%')
     expect(text).toContain('85%')
-    expect(text).toContain('resets in')
+    expect(text).toContain('until the reset in')
     expect(q('home-usage-cap')).toBeNull()
     await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
     expect(q('home-usage-cap')).not.toBeNull()
@@ -84,7 +85,52 @@ describe('GuildHoldBanner', () => {
   })
 })
 
+describe('GuildHoldBanner copy', () => {
+  const text = () => q('guild-hold-text')!.textContent!
+  it('names seven_day as Weekly use with the reset clause', async () => {
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(Date.now() + 7200_000).toISOString() } })
+    await render(createElement(GuildHoldBanner))
+    expect(text()).toMatch(/^Weekly use \(36%\) is past your 27% hold line\. Queued quests wait until the reset in .+, or until you raise the line\.$/)
+    expect(q('guild-hold-banner')!.textContent).not.toContain('seven_day')
+  })
+  it('uses Usage for a null window and drops the reset clause without resetsAt', async () => {
+    setSnapshot({ utilizationHold: { window: null, percent: 27.24, threshold: 25, resetsAt: null } })
+    await render(createElement(GuildHoldBanner))
+    expect(text()).toBe('Usage (27.2%) is past your 25% hold line. Queued quests wait until you raise the line.')
+  })
+  it('drops the reset clause when resetsAt is past', async () => {
+    setSnapshot({ utilizationHold: { window: 'five_hour', percent: 90, threshold: 80, resetsAt: new Date(Date.now() - 1000).toISOString() } })
+    await render(createElement(GuildHoldBanner))
+    expect(text()).toBe('Session use (90%) is past your 80% hold line. Queued quests wait until you raise the line.')
+  })
+  it('shows the shared hold detail exactly once with Adjust open', async () => {
+    const hold = { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(Date.now() + 7200_000).toISOString() }
+    setSnapshot({ utilizationHold: hold })
+    await render(createElement(GuildHoldBanner))
+    await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
+    const detail = formatHoldDetail(hold)
+    expect(q('guild-hold-banner')!.textContent!.split(detail).length - 1).toBe(1)
+  })
+})
+
 describe('GuildStatCards', () => {
+  it('puts meta on the title row and colours busy segments only', async () => {
+    setSnapshot()
+    setUsage(27.24, 36)
+    await render(createElement(GuildStatCards, { inUse: 2, total: 4, segmentColors: ['#ff0000', '#00ff00', '#0000ff'] }))
+    const rows = Array.from(container.querySelectorAll('[data-testid="guild-card-title-row"]')).map((r) => r.textContent)
+    expect(rows[0]).toBe('Agent slots2 free')
+    expect(rows[1]).toMatch(/^Weekly use · all modelsresets in /)
+    expect(rows[2]).toBe('Current session usepauses at 80%')
+    expect(q('guild-card-session')!.textContent).toContain('27.2%')
+    expect(q('guild-card-weekly')!.textContent).toContain('36%')
+    const segs = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="guild-slot-segment"]'))
+    expect(segs[0].style.backgroundColor).toBe('rgb(255, 0, 0)')
+    expect(segs[1].style.backgroundColor).toBe('rgb(0, 255, 0)')
+    expect(segs[2].style.backgroundColor).toBe('')
+    expect(segs[3].style.backgroundColor).toBe('')
+  })
+
   it('renders one segment per slot', async () => {
     setSnapshot()
     await render(createElement(GuildStatCards, { inUse: 2, total: 5, segmentColors: ['#f00', '#0f0'] }))

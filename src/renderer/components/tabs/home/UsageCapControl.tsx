@@ -1,8 +1,30 @@
 import { useScheduleState } from '../../../state/scheduleState'
 import { formatRelative } from '../../../lib/formatTime'
-import { windowKindLabel } from '../../../lib/usageWindow'
-import { formatUsageHoldDetail } from '../scheduler/computeStatus'
+import { windowKindLabel, holdWindowName, formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControls } from '../../ui/UsageCapControls'
+
+export interface HoldLike { window?: string | null; percent: number; threshold: number; resetsAt?: string | null }
+
+/** Shared pieces of a usage hold, used by the Guild hold banner and the Held-now line. */
+export function holdParts(hold: HoldLike): { name: string; label: string | null; pct: string; threshold: string; resetIn: string | null } {
+  const wait = hold.resetsAt ? Date.parse(hold.resetsAt) - Date.now() : null
+  return {
+    name: holdWindowName(hold.window),
+    label: windowKindLabel(hold.window),
+    pct: formatPctValue(hold.percent),
+    threshold: formatPctValue(hold.threshold),
+    resetIn: wait != null && !Number.isNaN(wait) && wait > 0 ? formatRelative(wait) : null,
+  }
+}
+
+/** One-line hold detail: "Session · 5h at 93% ≥ 80% · resets in 1h 0m". */
+export function formatHoldDetail(hold: HoldLike): string {
+  const p = holdParts(hold)
+  return [
+    `${p.label ? `${p.label} ` : ''}at ${p.pct}% ≥ ${p.threshold}%`,
+    p.resetIn ? `resets in ${p.resetIn}` : null,
+  ].filter(Boolean).join(' · ')
+}
 
 /**
  * Home's one control (owner's explicit exception to the view-only Dashboard):
@@ -16,15 +38,7 @@ export function UsageCapControl() {
 
   const hold = snapshot.utilizationHold ?? null
 
-  let holdDetail: string | null = null
-  if (hold) {
-    const win = windowKindLabel(hold.window)
-    const wait = hold.resetsAt ? Date.parse(hold.resetsAt) - Date.now() : null
-    holdDetail = [
-      `${win ? `${win} ` : ''}at ${formatUsageHoldDetail(hold)}`,
-      wait != null && !Number.isNaN(wait) && wait > 0 ? `resets in ${formatRelative(wait)}` : null,
-    ].filter(Boolean).join(' · ')
-  }
+  const holdDetail = hold ? formatHoldDetail(hold) : null
 
   return (
     <div data-testid="home-usage-cap" className="mt-2 text-[12.5px] text-fg-dim">

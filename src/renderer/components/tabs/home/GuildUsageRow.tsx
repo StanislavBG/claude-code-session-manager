@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useScheduleState } from '../../../state/scheduleState'
 import { useBilling, getBillingData } from '../../../state/billing'
 import { formatRelative } from '../../../lib/formatTime'
-import { windowKindLabel } from '../../../lib/usageWindow'
-import { UsageCapControl } from './UsageCapControl'
+import { formatPctValue } from '../../../lib/usageWindow'
+import { UsageCapControl, holdParts } from './UsageCapControl'
 import type { UsageWindow } from '../../../../preload/api'
 
 function resetsIn(iso: string | null | undefined): string | null {
@@ -18,16 +18,16 @@ export function GuildHoldBanner() {
   const hold = useScheduleState((s) => s.snapshot?.utilizationHold ?? null)
   const [open, setOpen] = useState(false)
   if (!hold) return null
-  const win = windowKindLabel(hold.window)
-  const detail = [
-    `${win ? `${win} ` : ''}at ${hold.percent.toFixed(0)}% ≥ ${hold.threshold}%`,
-    resetsIn(hold.resetsAt),
-  ].filter(Boolean).join(' · ')
+  const p = holdParts(hold)
+  const detail = `${p.name} (${p.pct}%) is past your ${p.threshold}% hold line. ` +
+    (p.resetIn
+      ? `Queued quests wait until the reset in ${p.resetIn}, or until you raise the line.`
+      : 'Queued quests wait until you raise the line.')
   return (
     <div data-testid="guild-hold-banner" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
       <div className="flex items-center gap-3">
         <span className="font-semibold">Automatic work is held.</span>
-        <span className="text-amber-800">{detail}</span>
+        <span data-testid="guild-hold-text" className="text-amber-800">{detail}</span>
         <button
           type="button"
           data-testid="guild-adjust-limits"
@@ -42,10 +42,13 @@ export function GuildHoldBanner() {
   )
 }
 
-function Card({ testId, title, children }: { testId: string; title: string; children: React.ReactNode }) {
+function Card({ testId, title, meta, children }: { testId: string; title: string; meta?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div data-testid={testId} className="flex-1 rounded-xl border border-border bg-bg-elev px-4 py-3">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-dim">{title}</div>
+    <div data-testid={testId} className="flex-1 rounded-xl border border-line bg-white px-4 py-3">
+      <div data-testid="guild-card-title-row" className="flex items-baseline justify-between gap-2">
+        <span className="text-[12.5px] font-semibold text-fg">{title}</span>
+        {meta != null && <span data-testid="guild-card-meta" className="text-[12px] text-fg-dim">{meta}</span>}
+      </div>
       {children}
     </div>
   )
@@ -65,7 +68,7 @@ function UsageBar({ pct, tick, over }: { pct: number | null; tick: number | null
 }
 
 const fmtPct = (w: UsageWindow | null | undefined): number | null =>
-  w && typeof w.utilization === 'number' && Number.isFinite(w.utilization) ? Math.round(w.utilization) : null
+  w && typeof w.utilization === 'number' && Number.isFinite(w.utilization) ? Math.round(w.utilization * 10) / 10 : null
 
 /** Agent slots / Weekly use / Current session use cards. */
 export function GuildStatCards({ inUse, total, segmentColors }: { inUse: number; total: number; segmentColors: string[] }) {
@@ -81,9 +84,8 @@ export function GuildStatCards({ inUse, total, segmentColors }: { inUse: number;
 
   return (
     <div className="flex gap-3">
-      <Card testId="guild-card-slots" title="Agent slots">
+      <Card testId="guild-card-slots" title="Agent slots" meta={`${Math.max(0, total - inUse)} free`}>
         <div className="mt-1 text-[20px] font-semibold">{inUse} / {total} busy</div>
-        <div className="text-[12px] text-fg-dim">{Math.max(0, total - inUse)} free</div>
         <div className="mt-2 flex gap-1">
           {Array.from({ length: slots }, (_, i) => (
             <div
@@ -95,20 +97,18 @@ export function GuildStatCards({ inUse, total, segmentColors }: { inUse: number;
           ))}
         </div>
       </Card>
-      <Card testId="guild-card-weekly" title="Weekly use">
+      <Card testId="guild-card-weekly" title="Weekly use · all models" meta={resetsIn(usage?.seven_day?.resets_at) ?? '—'}>
         <div className="mt-1 flex items-center gap-2">
-          <span className="text-[20px] font-semibold">{weekly != null ? `${weekly}%` : '—'}</span>
+          <span className="text-[20px] font-semibold">{weekly != null ? `${formatPctValue(weekly)}%` : '—'}</span>
           {overHold && (
             <span data-testid="guild-over-hold" className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Over hold line</span>
           )}
         </div>
-        <div className="text-[12px] text-fg-dim">{resetsIn(usage?.seven_day?.resets_at) ?? '—'}</div>
         <UsageBar pct={weekly} tick={holdLine} over={overHold} />
         {holdLine != null && <div className="mt-1 text-[11.5px] text-fg-dim">Hold line at {holdLine}%</div>}
       </Card>
-      <Card testId="guild-card-session" title="Current session use">
-        <div className="mt-1 text-[20px] font-semibold">{session != null ? `${session}%` : '—'}</div>
-        {threshold != null && <div className="text-[12px] text-fg-dim">pauses at {threshold}%</div>}
+      <Card testId="guild-card-session" title="Current session use" meta={threshold != null ? `pauses at ${threshold}%` : undefined}>
+        <div className="mt-1 text-[20px] font-semibold">{session != null ? `${formatPctValue(session)}%` : '—'}</div>
         <UsageBar pct={session} tick={threshold} over={session != null && threshold != null && session >= threshold} />
         {session != null && threshold != null && (
           <div className="mt-1 text-[11.5px] text-fg-dim">

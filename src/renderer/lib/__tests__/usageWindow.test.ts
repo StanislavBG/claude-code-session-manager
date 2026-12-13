@@ -62,3 +62,20 @@ describe('usageTitle', () => {
     expect(t).toContain('10% used')
   })
 })
+
+describe('holdWindowName / formatPctValue', async () => {
+  const { holdWindowName, formatPctValue, windowKindLabel: wkl } = await import('../usageWindow')
+  it('maps every window kind to a friendly name', () => {
+    for (const k of ['seven_day', 'weekly_all', 'weekly_scoped']) expect(holdWindowName(k)).toBe('Weekly use')
+    for (const k of ['five_hour', 'session']) expect(holdWindowName(k)).toBe('Session use')
+    expect(holdWindowName(null)).toBe('Usage')
+    expect(holdWindowName(undefined)).toBe('Usage')
+    expect(holdWindowName('mystery')).toBe('Usage')
+    expect(wkl('seven_day')).toBe('Weekly use')
+  })
+  it('shows at most one decimal', () => {
+    expect(formatPctValue(36)).toBe('36')
+    expect(formatPctValue(27.24)).toBe('27.2')
+    expect(formatPctValue(27.96)).toBe('28')
+  })
+})

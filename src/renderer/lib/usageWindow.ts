@@ -50,7 +50,21 @@ export function usageTitle(label: string, w: UsageWindow | null | undefined): st
 export function windowKindLabel(kind: string | null | undefined, scopeModelName?: string | null): string | null {
   if (!kind) return null
   if (kind === 'session' || kind === 'five_hour') return 'Session · 5h'
+  if (kind === 'seven_day') return 'Weekly use'
   if (kind === 'weekly_all') return 'Weekly · all models'
   if (kind === 'weekly_scoped') return scopeModelName ? `Weekly · ${scopeModelName}` : 'Weekly · scoped'
   return kind
+}
+
+/** Friendly name for the usage window a hold fired on; never a raw window id. */
+export function holdWindowName(kind: string | null | undefined): 'Weekly use' | 'Session use' | 'Usage' {
+  if (kind === 'seven_day' || kind === 'weekly_all' || kind === 'weekly_scoped') return 'Weekly use'
+  if (kind === 'five_hour' || kind === 'session') return 'Session use'
+  return 'Usage'
+}
+
+/** Percent number with at most one decimal, none when whole: 36 → "36", 27.24 → "27.2". */
+export function formatPctValue(n: number): string {
+  const r = Math.round(n * 10) / 10
+  return Number.isInteger(r) ? String(r) : r.toFixed(1)
 }

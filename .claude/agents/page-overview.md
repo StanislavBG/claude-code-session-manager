@@ -18,7 +18,7 @@ First read session-manager-operations/architecture/page-stewards.md, then run `n
 - Faces: Home only
 - Entry: `src/renderer/components/tabs/Home.tsx`
 
-The Guild Hall is view-only: a full-page 2D world (`src/renderer/components/tabs/home/WorldView.tsx`, drawn by `src/renderer/lib/worldScene.ts`) with one character per active session-slot holder, grouped by agent type (`src/renderer/lib/worldRoster.ts`). A thin overlay bar carries the title, "N of M slots busy", Refresh, the usage "pause above" control (`home/UsageCapControl.tsx`, the owner's explicit Home exception) and the Quest board toggle. The Quest board is the Needs-you list, where tool confirmations and outside apps' questions are answered; every other action lives on its own page.
+The Guild Hall is a DOM board (redesign: `session-manager-operations/design-mocks/guild-hall-modern/DESIGN_SPEC.md`): a header with search, the Quest board toggle and Start agent; the usage hold banner and three stat cards (`home/GuildUsageRow.tsx`, with the 'pause above' control `home/UsageCapControl.tsx` behind Adjust limits, the owner's explicit Home exception); the Guild board, one room column per project with an agent card per session-slot holder (`src/renderer/lib/guildBoard.ts` over `guildRooms.ts`, characters from `home/AgentSprite.tsx`) and an All / Working / Needs me filter; and Idle projects. Start agent opens a New Session card for a project (a human press; nothing mints until it is submitted). The Quest board is the Needs-you list, where tool confirmations and outside apps' questions are answered; every other action lives on its own page.
 
 Reads:
 - The machine session-slot pool, via `schedule.sessionSlots` (`src/renderer/lib/useSessionSlots.ts`), read-only, joined with scheduler jobs (`agentType`) and chat runs into the world roster
@@ -33,10 +33,11 @@ Writes (answers and the one control only):
 
 ## Page invariants
 
-- The world is cheap: one canvas, sprites and ground cached once per agent type and devicePixelRatio, at most 12 fps, and the animation loop runs only while the panel is focused, the window is visible, someone is active and reduced motion is off. Never add per-frame allocation or a second loop.
-- The roster comes only from `worldRoster()` over slot holders; an unresolved holder is drawn as `unknown`, never dropped or guessed.
+- The board is plain DOM with no animation loop; each AgentSprite draws once. The canvas world (`WorldView.tsx`, `worldScene.ts`) is no longer rendered here; never bring back a per-frame loop on this page.
+- Cards come only from `buildGuildBoard()` over `guildRooms()` and slot holders; an unresolved holder shows as Unassigned in 'Other projects', never dropped or guessed.
+- Visual changes are checked by `tests/web-ui/guild-hall-shots.spec.ts` (real Chromium) against the mock's `renders/full-1600.png`.
 - The page stays mounted, so every re-read goes through `src/renderer/lib/useDashboardRefresh.ts`; its visit, gap and re-list rules live in [code-map.md's `lib/useDashboardRefresh.ts` entry](../../session-manager-operations/architecture/code-map.md). A new data source joins that hook rather than adding its own reload.
-- No control that belongs to another page lands here: New Epic, the session-slot cap and terminal appearance each live on their own page. Quest board rows open the page that owns each action.
+- No control that belongs to another page lands here (Start agent only opens the New Session card): the session-slot cap and terminal appearance each live on their own page. Quest board rows open the page that owns each action.
 - "Needs you" rows are real signals only, built by `src/renderer/lib/homeNeedsYou.ts` (`buildNeedsYouRows`). Outside-app items are real signals too: an app posts them through the admin API, and the page only lists them, answers them, or opens their link. Nothing on the page is mocked.
 - The Guild Hall appears on the Home face only and stays distinct from Project Home (header comment in `src/renderer/lib/navGroups.ts`, `NAV_ITEMS`).
 

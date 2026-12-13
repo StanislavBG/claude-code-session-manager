@@ -8,6 +8,7 @@ import { useTour } from '../state/tour'
 import { useLayout } from '../state/layout'
 import { toast } from '../state/toast'
 import { scrollWithin } from '../lib/scrollWithin'
+import { fuzzyScore } from '../lib/commandMatch'
 
 /**
  * CommandPalette — Cmd-K / Ctrl-K modal palette.
@@ -216,32 +217,6 @@ export function buildCommands(): Command[] {
     })),
   ]
   return cmds
-}
-
-/**
- * Fuzzy subsequence match. Returns null if `query` is not a subsequence of
- * `label.toLowerCase()`. Score: lower = better. Penalizes gaps between matched
- * characters and rewards matches near the start. O(L × Q) where L is label
- * length and Q is query length — trivial for our 30-item list.
- */
-function fuzzyScore(label: string, query: string): number | null {
-  if (!query) return 0
-  const hay = label.toLowerCase()
-  const q = query.toLowerCase()
-  let qi = 0
-  let prev = -1
-  let score = 0
-  for (let i = 0; i < hay.length && qi < q.length; i++) {
-    if (hay[i] === q[qi]) {
-      // Penalize the gap from the previous match.
-      score += i - prev
-      prev = i
-      qi++
-    }
-  }
-  if (qi !== q.length) return null
-  // Bonus for an early first-match.
-  return score
 }
 
 interface ScoredCommand extends Command {

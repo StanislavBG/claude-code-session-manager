@@ -7,28 +7,31 @@
  *   3. Job row buttons have aria-expanded + aria-label with status context
  *   4. Keyboard navigation (ArrowDown / ArrowUp) moves focus within the job list
  *   5. Screen-reader live region exists for status-change announcements
- *   6. Queue health section has aria-expanded on its toggle button
+ *   6. Scheduler footer health/lint toggle has aria-expanded
  *
- * Precondition: the Scheduler tab must be reachable. If no PRDs are queued,
- * many assertions still pass (ARIA structure is rendered before data arrives).
+ * Fixtures are seeded into a launchApp sandbox project (current layout).
  */
 
 import { test, expect } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
-import os from 'node:os'
-import { launchApp, navigateToTab } from './_helpers/launchApp'
+import { launchApp, navigateToTab, createSandbox, disposeSandbox, type E2ESandbox } from './_helpers/launchApp'
 
-const ROOT_DIR = path.join(os.homedir(), '.claude', 'session-manager', 'scheduled-plans')
-const PRDS_DIR = path.join(ROOT_DIR, 'prds')
-const QUEUE_PATH = path.join(ROOT_DIR, 'queue.json')
+// Current per-project layout (src/main/lib/scheduler/queueStore.cjs header):
+//   job rows: <cwd>/session-manager-operations/scheduler/state/queue.json
+//   PRDs:     <cwd>/session-manager-operations/scheduler/epics/<epic-id>/prds/<slug>.md
+// The retired flat ~/.claude/session-manager/scheduled-plans tree is never touched.
+const EPIC_ID = 'e2e-a11y-epic'
 const TEST_SLUG_A = 'test-a11y-pending-a'
 const TEST_SLUG_B = 'test-a11y-pending-b'
 
-function prdBody(title: string) {
+let sandbox: E2ESandbox
+
+function prdBody(title: string, cwd: string) {
   return `---
 title: ${title}
-cwd: /tmp
+cwd: ${cwd}
+epicId: ${EPIC_ID}
 estimateMinutes: 1
 ---
 
@@ -36,56 +39,31 @@ A11y test fixture. Safe to delete.
 `
 }
 
-function readQueue() {
-  try { return JSON.parse(fs.readFileSync(QUEUE_PATH, 'utf8')) } catch { return { jobs: [] } }
-}
-
-function writeQueue(state: { jobs: unknown[] }) {
-  fs.mkdirSync(ROOT_DIR, { recursive: true })
-  const tmp = QUEUE_PATH + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2))
-  fs.renameSync(tmp, QUEUE_PATH)
+function job(slug: string, title: string, cwd: string) {
+  return { slug, title, cwd, epicId: EPIC_ID, parallelGroup: 99, estimateMinutes: 1, bodyPreview: 'A11y test fixture.', status: 'pending', runId: null, startedAt: null, finishedAt: null, exitCode: null, error: null }
 }
 
 function seed() {
-  fs.mkdirSync(PRDS_DIR, { recursive: true })
-  fs.writeFileSync(path.join(PRDS_DIR, `${TEST_SLUG_A}.md`), prdBody('A11y test job A'))
-  fs.writeFileSync(path.join(PRDS_DIR, `${TEST_SLUG_B}.md`), prdBody('A11y test job B'))
-  // Inject pending queue entries at the front so they are the first visible rows.
-  const q = readQueue()
-  const withoutTest = (q.jobs ?? []).filter(
-    (j: { slug: string }) => j.slug !== TEST_SLUG_A && j.slug !== TEST_SLUG_B,
-  )
-  writeQueue({
-    ...q,
-    jobs: [
-      { slug: TEST_SLUG_A, title: 'A11y test job A', cwd: '/tmp', parallelGroup: 99, estimateMinutes: 1, bodyPreview: 'A11y test fixture.', status: 'pending', runId: null, startedAt: null, finishedAt: null, exitCode: null, error: null },
-      { slug: TEST_SLUG_B, title: 'A11y test job B', cwd: '/tmp', parallelGroup: 99, estimateMinutes: 1, bodyPreview: 'A11y test fixture.', status: 'pending', runId: null, startedAt: null, finishedAt: null, exitCode: null, error: null },
-      ...withoutTest,
-    ],
-  })
-}
-
-function cleanup() {
-  try { fs.unlinkSync(path.join(PRDS_DIR, `${TEST_SLUG_A}.md`)) } catch { /* */ }
-  try { fs.unlinkSync(path.join(PRDS_DIR, `${TEST_SLUG_B}.md`)) } catch { /* */ }
-  try {
-    const q = readQueue()
-    writeQueue({
-      ...q,
-      jobs: (q.jobs ?? []).filter(
-        (j: { slug: string }) => j.slug !== TEST_SLUG_A && j.slug !== TEST_SLUG_B,
-      ),
-    })
-  } catch { /* */ }
+  sandbox = createSandbox()
+  const cwd = sandbox.project
+  const ops = path.join(cwd, 'session-manager-operations', 'scheduler')
+  const prdsDir = path.join(ops, 'epics', EPIC_ID, 'prds')
+  const stateDir = path.join(ops, 'state')
+  fs.mkdirSync(prdsDir, { recursive: true })
+  fs.mkdirSync(stateDir, { recursive: true })
+  fs.writeFileSync(path.join(prdsDir, `${TEST_SLUG_A}.md`), prdBody('A11y test job A', cwd))
+  fs.writeFileSync(path.join(prdsDir, `${TEST_SLUG_B}.md`), prdBody('A11y test job B', cwd))
+  fs.writeFileSync(path.join(stateDir, 'queue.json'), JSON.stringify({
+    jobs: [job(TEST_SLUG_A, 'A11y test job A', cwd), job(TEST_SLUG_B, 'A11y test job B', cwd)],
+  }, null, 2))
 }
 
 test.beforeAll(seed)
-test.afterAll(cleanup)
+test.afterAll(() => disposeSandbox(sandbox))
 
 test.describe('Scheduler a11y — ARIA structure', () => {
   test('job list has role=list and job rows have role=listitem with aria-expanded', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       // Ensure Queue subview (not PRDs) is active regardless of localStorage state from other tests.
@@ -120,7 +98,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
   })
 
   test('StatusBadge has role=status and aria-label', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
@@ -142,7 +120,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
   })
 
   test('screen-reader live region is present', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
@@ -156,7 +134,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
   })
 
   test('queue health toggle has aria-expanded', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
@@ -164,7 +142,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
       await win.waitForSelector('[role="list"][aria-label="Job queue"]', { timeout: 10_000 })
 
       // The queue health disclosure button
-      const healthToggle = win.locator('[aria-expanded][title*="lint"]')
+      const healthToggle = win.locator('[data-testid="footer-info"][aria-expanded]')
       await expect(healthToggle).toBeAttached()
     } finally {
       await app.close()
@@ -174,7 +152,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
 
 test.describe('Scheduler a11y — keyboard navigation', () => {
   test('ArrowDown / ArrowUp move focus between job rows', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
@@ -209,7 +187,7 @@ test.describe('Scheduler a11y — keyboard navigation', () => {
   })
 
   test('Enter on a job row expands the details panel', async () => {
-    const { app, win } = await launchApp()
+    const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))

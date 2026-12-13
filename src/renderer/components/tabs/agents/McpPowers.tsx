@@ -9,8 +9,8 @@ function markFor(marks: Record<string, ToolRiskMark>, serverId: string, toolId: 
 }
 
 /**
- * Frame 1f: the "Powers" panel of one equipped MCP server. Lists the server's armory tools with
- * checkboxes, All / None, risky badges and "n of m powers". It only reports the chosen tool ids;
+ * Frame 1f: the tools panel of one equipped MCP server. Lists the server's armory tools with
+ * checkboxes, All / None, risky badges and an "n of m tools" count. It only reports the chosen tool ids;
  * GearPanel writes them (all = the whole-server grant equipServer writes, none = unequip).
  */
 export function McpPowers({

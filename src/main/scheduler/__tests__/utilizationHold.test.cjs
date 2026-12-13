@@ -316,9 +316,40 @@ test('pacedThreshold leaves five_hour, unknown windows and missing resets on the
   expect(utilizationHold.pacedThreshold({ base: 90, window: 'weekly_all', resetsAt: 'nope', now: R })).toBe(90);
 });
 
-test('scriptThreshold returns the flat base', () => {
-  expect(utilizationHold.scriptThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now: R - WEEK })).toBe(90);
-  expect(utilizationHold.scriptThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now: R - WEEK * 0.2 })).toBe(90);
+function reserve(elapsed, base = 90, window = 'weekly_all') {
+  return utilizationHold.scriptReserveThreshold({ base, window, resetsAt: RESET, now: R - WEEK * (1 - elapsed) });
+}
+
+test('scriptReserveThreshold = pro-rated + SCRIPT_RESERVE_POINTS, capped at 99', () => {
+  expect(utilizationHold.SCRIPT_RESERVE_POINTS).toBe(6);
+  for (const e of [0, 0.5, 0.95]) {
+    const args = { base: 90, window: 'weekly_all', resetsAt: RESET, now: R - WEEK * (1 - e) };
+    expect(reserve(e)).toBeCloseTo(Math.min(99, utilizationHold.proRatedThreshold(args) + 6), 9);
+  }
+  expect(reserve(0)).toBe(96);
+  expect(reserve(0.95)).toBe(99);
+});
+
+test('scriptReserveThreshold passes base >= 99 and non-finite base through', () => {
+  expect(reserve(0.5, 99)).toBe(99);
+  expect(reserve(0.5, 100)).toBe(100);
+  expect(Number.isNaN(reserve(0.5, NaN))).toBe(true);
+});
+
+test('scriptReserveThreshold: unknown window, bad or past reset -> base (no band)', () => {
+  expect(reserve(0.5, 90, 'weird')).toBe(90);
+  expect(utilizationHold.scriptReserveThreshold({ base: 90, window: 'weekly_all', resetsAt: null, now: R })).toBe(90);
+  expect(utilizationHold.scriptReserveThreshold({ base: 90, window: 'weekly_all', resetsAt: 'nope', now: R })).toBe(90);
+  expect(utilizationHold.scriptReserveThreshold({ base: 90, window: 'weekly_all', resetsAt: RESET, now: R + 1000 })).toBe(90);
+});
+
+test('proRate on, 90% weekly: queue lane held, script lane not', () => {
+  const r = { percent: 90, window: 'weekly_all', resetsAt: RESET, known: true, windows: null };
+  const ev = (lane, proRate) => utilizationHold.evaluateAutoDispatchHold({ firePolicy: 'auto', threshold: 90, reading: r, now: R - 6 * DAY, lane, proRate });
+  expect(ev('queue', true)).not.toBeNull();
+  expect(ev('script', true)).toBeNull();
+  expect(ev('script', false)).not.toBeNull();
+  expect(ev('script', undefined)).not.toBeNull();
 });
 
 test('queue lane at 36% weekly, base 90, 6 days left: no hold', () => {

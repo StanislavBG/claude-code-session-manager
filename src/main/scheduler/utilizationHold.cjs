@@ -123,13 +123,22 @@ function pacedThreshold(args) {
 }
 
 /**
- * Script-lane threshold: returns the flat saved base. Kept for callers; since the
- * 2026-12-11 flat 'pause above' decision no lane gets a reserve band or pro-rating.
+ * Script-lane threshold (proRate on only): the pro-rated 'pause above' plus a
+ * SCRIPT_RESERVE_POINTS band, capped at PRO_RATE_CEILING, so script-started
+ * daily jobs keep running after the usage lane pauses. Non-finite base or
+ * base >= PRO_RATE_CEILING -> base. Unknown window, null/unparseable reset or a
+ * reset in the past -> base (conservative: no band without a known window).
  * @param {{ base: number, window: string | null | undefined, resetsAt: string | null | undefined, now: number }} args
  * @returns {number}
  */
-function scriptThreshold(args) {
-  return args.base;
+function scriptReserveThreshold(args) {
+  const { base, window, resetsAt, now } = args;
+  if (typeof base !== 'number' || !Number.isFinite(base)) return base;
+  if (base >= PRO_RATE_CEILING) return base;
+  if (windowLengthMs(window) === null) return base;
+  const reset = resetMs(resetsAt);
+  if (!Number.isFinite(reset) || reset <= now) return base;
+  return Math.min(PRO_RATE_CEILING, utilizationHold.proRatedThreshold(args) + SCRIPT_RESERVE_POINTS);
 }
 
 /**
@@ -164,7 +173,7 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane, p
 
   // Flat 'pause above' for every lane by default (owner decision 2026-12-11).
   // proRate === true (saved switch utilizationProRate, owner 2026-12-13)
-  // brings back per-lane limits: queue paced, script scriptThreshold, others
+  // brings back per-lane limits: queue paced, script reserve band, others
   // pro-rated, each for its own window and reset.
   const base = threshold;
   /** @param {UsageWindow} c */
@@ -172,7 +181,7 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane, p
     if (proRate !== true) return base;
     const args = { base, window: c.window, resetsAt: c.resetsAt, now };
     if (lane === 'queue') return utilizationHold.pacedThreshold(args);
-    if (lane === 'script') return utilizationHold.scriptThreshold(args);
+    if (lane === 'script') return utilizationHold.scriptReserveThreshold(args);
     return utilizationHold.proRatedThreshold(args);
   };
   /** @type {{ window: string | null, percent: number, resetsAt: string | null, resetAt: number, limit: number } | null} */
@@ -196,7 +205,9 @@ function evaluateAutoDispatchHold({ firePolicy, threshold, reading, now, lane, p
     const shown = Math.round(limit * 10) / 10;
     suffix = lane === 'queue'
       ? ` (paced ${String(shown)}% from base ${String(base)}%)`
-      : ` (pro-rated ${String(shown)}% from base ${String(base)}%)`;
+      : lane === 'script'
+        ? ` (script reserve ${String(shown)}% from base ${String(base)}%)`
+        : ` (pro-rated ${String(shown)}% from base ${String(base)}%)`;
   }
 
   /** @type {AutoDispatchHold} */
@@ -237,7 +248,7 @@ const utilizationHold = {
   holdIdentityKey,
   proRatedThreshold,
   pacedThreshold,
-  scriptThreshold,
+  scriptReserveThreshold,
   PACE_SLACK,
   SCRIPT_RESERVE_POINTS,
   PRO_RATE_CEILING,

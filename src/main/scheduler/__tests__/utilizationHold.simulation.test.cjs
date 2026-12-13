@@ -43,15 +43,11 @@ function simulate(laned) {
   return { meter, longest };
 }
 
-// With utilizationProRate on, the script lane reads scriptThreshold, which is
-// the flat base since the 2026-12-11 decision (no reserve band), so the old
-// "never held > 24 h" bound no longer holds; pacing still shortens the
-// script hold versus the unlaned rule and spends the week.
-test('lanes (proRate on): the week is still spent to >= 90% and scripts are held less than the old rule', () => {
+test('lanes (proRate on): scripts never held > 24 h and the week is still spent to >= 90%', () => {
   const r = simulate(true);
+  expect(r.longest).toBeLessThanOrEqual(24);
   expect(r.meter).toBeLessThanOrEqual(100);
   expect(r.meter).toBeGreaterThanOrEqual(90);
-  expect(r.longest).toBeLessThan(simulate(false).longest);
 });
 
 test('old rule (no lane) holds scripts > 24 h in the same model', () => {

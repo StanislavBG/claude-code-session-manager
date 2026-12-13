@@ -203,3 +203,16 @@ test('currentQueueHold: a config read failure falls back to DEFAULT_CONFIG', asy
     spy.mockRestore();
   }
 });
+
+test('proRate on: for the same reading scriptJobHold is null while queueHold holds', async () => {
+  await setConfig('when-available', 90);
+  await goodReading(weekly(90, 6 * DAY));
+  const spy = vi.spyOn(queueStore, 'readMachineConfigSync').mockReturnValue({ firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true });
+  try {
+    expect(scheduler.usageHoldProRate()).toBe(true);
+    expect(scheduler.currentScriptJobHold()).toBeNull();
+    expect(scheduler.currentQueueHold()).toMatchObject({ reason: 'utilization-held', lane: 'queue' });
+  } finally {
+    spy.mockRestore();
+  }
+});

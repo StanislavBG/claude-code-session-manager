@@ -42,6 +42,8 @@ const usageHoldBodySchema = z.object({
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
 
+const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
+
 const HOLD_WORD = /\b(?:paus\w*|hold\w*|limit\w*|threshold\w*|caps?|capped)\b/;
 const PRORATE_WORD = /pro-?rat\w*|\bpac(?:e|es|ed|ing)\b/;
 
@@ -53,40 +55,16 @@ function acceptedFormHint(patch) {
   return `the human's own words must say ${parts.join(' and ')}; a question never counts`;
 }
 
-/**
- * Sentence spans of `text` (split on . ! ? ; and line breaks; a decimal is
- * not split). Body is lowercased + whitespace-collapsed; decimals masked '#'.
- * @param {string} text
- * @returns {Array<{ body: string, start: number, end: number, term: string }>}
- */
-function splitSentences(text) {
-  const masked = text.toLowerCase().replace(/(\d)[.,](?=\d)/g, '$1#');
-  const out = [];
-  const sentence = /([^.!?;\r\n]*)([.!?;\r\n]|$)/g;
-  let m;
-  while ((m = sentence.exec(masked)) !== null) {
-    const raw = m[1];
-    const lead = raw.length - raw.replace(/^\s+/, '').length;
-    const trail = raw.length - raw.replace(/\s+$/, '').length;
-    const start = m.index + lead;
-    const end = m.index + raw.length - trail;
-    if (end > start) out.push({ body: raw.replace(/\s+/g, ' ').trim(), start, end, term: m[2] });
-    if (m[2] === '') break;
-    if (m[0] === '') sentence.lastIndex++;
-  }
-  return out;
-}
-
 /** @param {string} body @param {string} term @param {number} n */
 function sentenceNamesThreshold(body, term, n) {
-  if (term === '?' || !body) return false;
+  if (isQuestion({ term }) || !body) return false;
   const num = new RegExp(`(?<![\\d#])${n}(?![\\d#])`);
   return num.test(body) && HOLD_WORD.test(body);
 }
 
 /** @param {string} body @param {string} term */
 function sentenceNamesProRate(body, term) {
-  return term !== '?' && !!body && PRORATE_WORD.test(body);
+  return !isQuestion({ term }) && !!body && PRORATE_WORD.test(body);
 }
 
 /**
@@ -107,7 +85,7 @@ function sentencesNamePatch(sentences, patch) {
 /** @param {unknown} quote @param {{ threshold?: number, proRate?: boolean }} patch */
 function quoteNamesUsageHold(quote, patch) {
   if (typeof quote !== 'string') return false;
-  return sentencesNamePatch(splitSentences(quote), patch);
+  return sentencesNamePatch(sentenceSpans(quote), patch);
 }
 
 /**
@@ -120,25 +98,7 @@ function quoteNamesUsageHold(quote, patch) {
  */
 function promptSentenceNamesUsageHold(promptText, quote, patch) {
   if (typeof promptText !== 'string' || typeof quote !== 'string') return false;
-  const q = quote.replace(/\s+/g, ' ').trim().toLowerCase();
-  if (!q) return false;
-  const lower = promptText.toLowerCase();
-  let norm = '';
-  /** @type {number[]} */
-  const map = [];
-  for (let i = 0; i < lower.length; i++) {
-    if (/\s/.test(lower[i])) {
-      if (norm.length && norm[norm.length - 1] !== ' ') { norm += ' '; map.push(i); }
-    } else { norm += lower[i]; map.push(i); }
-  }
-  const sentences = splitSentences(promptText);
-  for (let at = norm.indexOf(q); at !== -1; at = norm.indexOf(q, at + 1)) {
-    const qs = map[at];
-    const qe = map[at + q.length - 1] + 1;
-    const hit = sentences.filter((s) => (s.start <= qs && qe <= s.end) || (qs <= s.start && s.end <= qe));
-    if (hit.length && sentencesNamePatch(hit, patch)) return true;
-  }
-  return false;
+  return sentencesAtQuote(promptText, quote).some((hit) => hit.length > 0 && sentencesNamePatch(hit, patch));
 }
 
 /**

@@ -52,6 +52,8 @@ const slotsBodySchema = z.object({
 //   [the|our] [session|slot|parallel] limit|cap|slots to <digits> [sessions|slots]
 // Nothing else may be in that sentence. Anything else —
 // questions, negations, percentages, number words, extra words — is refused.
+const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
+
 const SLOT_COMMAND = new RegExp(
   '^(?:(?:please|ok|okay|so|now|then),? )?'
   + '(?:set|raise|increase|bump|lower|reduce|change) '
@@ -69,35 +71,9 @@ function acceptedFormHint(cap) {
     + 'the lead-in word, and no question mark)';
 }
 
-/**
- * Sentence spans of `text`: split on . ! ? ; and line breaks, the terminator
- * kept with its sentence; a decimal ("14.5") is not split. Returns the
- * lowercased, whitespace-collapsed body, its trimmed [start, end) in `text`,
- * and the terminator ('' at the end of the text).
- * @param {string} text
- * @returns {Array<{ body: string, start: number, end: number, term: string }>}
- */
-function splitSentences(text) {
-  // Same-length mask keeps indices aligned with `text`.
-  const masked = text.toLowerCase().replace(/(\d)[.,](?=\d)/g, '$1#');
-  const out = [];
-  const sentence = /([^.!?;\r\n]*)([.!?;\r\n]|$)/g;
-  let m;
-  while ((m = sentence.exec(masked)) !== null) {
-    const raw = m[1];
-    const lead = raw.length - raw.replace(/^\s+/, '').length;
-    const trail = raw.length - raw.replace(/\s+$/, '').length;
-    const start = m.index + lead;
-    const end = m.index + raw.length - trail;
-    if (end > start) out.push({ body: raw.replace(/\s+/g, ' ').trim(), start, end, term: m[2] });
-    if (m[2] === '') break; // end of the text
-  }
-  return out;
-}
-
 /** @param {string} body @param {string} term @param {number} cap */
 function sentenceNamesCap(body, term, cap) {
-  if (term === '?' || !body) return false;
+  if (isQuestion({ term }) || !body) return false;
   const hit = SLOT_COMMAND.exec(body);
   return !!hit && hit[1] === String(cap);
 }
@@ -116,29 +92,8 @@ function sentenceNamesCap(body, term, cap) {
 function promptSentenceNamesSlots(promptText, quote, cap) {
   if (typeof promptText !== 'string' || typeof quote !== 'string') return false;
   if (!Number.isInteger(cap) || cap < 0) return false;
-  const q = quote.replace(/\s+/g, ' ').trim().toLowerCase();
-  if (!q) return false;
-  // Normalized prompt + map from each normalized char to its index in promptText.
-  const lower = promptText.toLowerCase();
-  let norm = '';
-  /** @type {number[]} */
-  const map = [];
-  for (let i = 0; i < lower.length; i++) {
-    if (/\s/.test(lower[i])) {
-      if (norm.length && norm[norm.length - 1] !== ' ') { norm += ' '; map.push(i); }
-    } else { norm += lower[i]; map.push(i); }
-  }
-  const sentences = splitSentences(promptText);
-  for (let at = norm.indexOf(q); at !== -1; at = norm.indexOf(q, at + 1)) {
-    const qs = map[at];
-    const qe = map[at + q.length - 1] + 1;
-    for (const s of sentences) {
-      const contains = s.start <= qs && qe <= s.end;
-      const covered = qs <= s.start && s.end <= qe;
-      if ((contains || covered) && sentenceNamesCap(s.body, s.term, cap)) return true;
-    }
-  }
-  return false;
+  return sentencesAtQuote(promptText, quote)
+    .some((hit) => hit.some((s) => sentenceNamesCap(s.body, s.term, cap)));
 }
 
 /**
@@ -151,7 +106,7 @@ function promptSentenceNamesSlots(promptText, quote, cap) {
  */
 function quoteNamesSlots(quote, cap) {
   if (typeof quote !== 'string' || !Number.isInteger(cap) || cap < 0) return false;
-  return splitSentences(quote).some((x) => sentenceNamesCap(x.body, x.term, cap));
+  return sentenceSpans(quote).some((x) => sentenceNamesCap(x.body, x.term, cap));
 }
 
 /**

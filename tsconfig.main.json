@@ -20,6 +20,7 @@
     "src/main/lib/scheduler/usageHoldRoute.cjs",
     "src/main/lib/scheduler/sandboxWidenGuard.cjs",
     "src/main/lib/feedback-remote/servicePairLocalRoutes.cjs",
+    "src/main/lib/feedback-remote/humanQuoteSentences.cjs",
     "src/main/lib/feedback-remote/createdProjects.cjs",
     "src/main/lib/feedback-remote/projectCreate.cjs",
     "src/main/lib/feedback-remote/customerFeedbackAdminRoutes.cjs",

@@ -87,7 +87,7 @@ function computeScreenComponent(active: NavKey, ctx: ScreenRenderCtx): ReactNode
   switch (active) {
     case 'overview':
       return (
-        <Home onNavigate={ctx.onNavigate} />
+        <Home onNavigate={ctx.onNavigate} onNewSession={ctx.onNewSession} />
       )
     case 'project-home':
       return <ProjectHome />

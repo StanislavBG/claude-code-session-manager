@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import { buildGuildBoard, filterGuildBoard, roomColor, ROOM_PALETTE } from '../guildBoard'
+import type { GuildRoom } from '../guildRooms'
+
+const rooms: GuildRoom[] = [
+  { cwd: '/p/alpha', label: 'alpha', roster: [{ agentType: 'dev-lead', count: 2, owners: ['scheduler:j1', 'scheduler:j2'] }] },
+  { cwd: '/p/beta', label: 'beta', roster: [{ agentType: 'architect', count: 1, owners: ['chat:e1'] }, { agentType: 'claude', count: 1, owners: ['live:t1'] }] },
+  { cwd: '/p/gamma', label: 'gamma', roster: [] },
+  { cwd: null, label: 'Other projects', roster: [{ agentType: 'unknown', count: 1, owners: ['scheduler:zz'] }] },
+]
+const input = {
+  rooms,
+  holders: [{ owner: 'chat:e1' }, { owner: 'scheduler:j1' }, { owner: 'scheduler:j2' }, { owner: 'scheduler:zz' }],
+  needsRows: [{ epicId: 'e1' }, { epicId: 'e9' }, { epicId: null }],
+  jobs: [{ slug: 'j1', sourcePromptId: 'e9' }, { slug: 'j2', sourcePromptId: 'e5' }],
+  epics: {},
+  steps: { 'scheduler:j2': 'Running tests' },
+}
+const board = buildGuildBoard(input)
+const agent = (o: string) => board.rooms.flatMap((r) => r.agents).find((a) => a.owner === o)!
+
+describe('buildGuildBoard', () => {
+  it('splits empty rooms into idle', () => {
+    expect(board.rooms.map((r) => r.label)).toEqual(['alpha', 'beta', 'Other projects'])
+    expect(board.idle).toEqual([{ cwd: '/p/gamma', label: 'gamma' }])
+    expect(board.agentCount).toBe(5)
+  })
+  it('other room holds unassigned agents', () => {
+    const other = board.rooms[2]
+    expect(other.cwd).toBeNull()
+    expect(other.color).toBe('#7C766C')
+    expect(other.agents[0]).toMatchObject({ status: 'unassigned', step: 'Not linked to a known project', role: 'unknown' })
+  })
+  it('numbers slots by holder index, null for live-only', () => {
+    expect(agent('chat:e1').slot).toBe(1)
+    expect(agent('scheduler:j2').slot).toBe(3)
+    expect(agent('live:t1').slot).toBeNull()
+  })
+  it('marks needs via chat epic id or job sourcePromptId', () => {
+    expect(agent('chat:e1').status).toBe('needs')
+    expect(agent('scheduler:j1').status).toBe('needs')
+    expect(agent('scheduler:j2').status).toBe('working')
+    expect(agent('live:t1').status).toBe('working')
+    expect(board.needsCount).toBe(2)
+  })
+  it('falls back to Starting… step', () => {
+    expect(agent('scheduler:j2').step).toBe('Running tests')
+    expect(agent('scheduler:j1').step).toBe('Starting…')
+  })
+  it('room colour is stable and from the palette', () => {
+    expect(ROOM_PALETTE.slice(0, 4)).toEqual(['#B4532F', '#2D6CB0', '#2E7D4F', '#7C766C'])
+    expect(roomColor('/p/alpha')).toBe(roomColor('/p/alpha/'))
+    expect(ROOM_PALETTE).toContain(roomColor('/p/alpha'))
+    expect(roomColor(null)).toBe('#7C766C')
+    expect(agent('scheduler:j1').roomColor).toBe(roomColor('/p/alpha'))
+  })
+})
+
+describe('filterGuildBoard', () => {
+  it('all keeps everything', () => {
+    expect(filterGuildBoard(board, { filter: 'all', query: '' })).toEqual(board)
+  })
+  it('working hides needs/unassigned and empty rooms', () => {
+    const f = filterGuildBoard(board, { filter: 'working', query: '' })
+    expect(f.rooms.map((r) => r.label)).toEqual(['alpha', 'beta'])
+    expect(f.rooms.flatMap((r) => r.agents).map((a) => a.owner)).toEqual(['scheduler:j2', 'live:t1'])
+  })
+  it('needs keeps only needs agents', () => {
+    const f = filterGuildBoard(board, { filter: 'needs', query: '' })
+    expect(f.rooms.flatMap((r) => r.agents).map((a) => a.owner)).toEqual(['scheduler:j1', 'chat:e1'])
+  })
+  it('query matches role or room label case-insensitively', () => {
+    expect(filterGuildBoard(board, { filter: 'all', query: 'ARCHI' }).rooms.flatMap((r) => r.agents).map((a) => a.owner)).toEqual(['chat:e1'])
+    expect(filterGuildBoard(board, { filter: 'all', query: 'Alpha' }).rooms.map((r) => r.label)).toEqual(['alpha'])
+  })
+  it('query filters idle', () => {
+    expect(filterGuildBoard(board, { filter: 'all', query: 'gam' }).idle).toHaveLength(1)
+    expect(filterGuildBoard(board, { filter: 'all', query: 'alpha' }).idle).toHaveLength(0)
+  })
+})

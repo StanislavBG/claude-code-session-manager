@@ -130,7 +130,7 @@ afterAll(() => {
 });
 
 test('a 96% reading at threshold 90 refuses continue, keeps the row interrupted; under 90 the same call resumes', async () => {
-  await seed({ utilizationThreshold: 90, firePolicy: 'when-available' });
+  await seed({ utilizationThreshold: 90, utilizationProRate: true, firePolicy: 'when-available' });
   await reading(96);
 
   const held = await scheduler.remote.continueJob(SLUG, { cwd: cwdOf(), source: 'admin-api' });
@@ -162,7 +162,7 @@ test('a 96% reading at threshold 90 refuses continue, keeps the row interrupted;
 });
 
 test('the same 96% reading with its weekly reset 41 h ahead does not refuse continue (pro-rated cap 100)', async () => {
-  await seed({ utilizationThreshold: 90, firePolicy: 'when-available' });
+  await seed({ utilizationThreshold: 90, utilizationProRate: true, firePolicy: 'when-available' });
   await reading(96, iso(41 * HOUR));
   const heldBefore = auditEvents('job_continue_held', SLUG).length;
   const ok = await scheduler.remote.continueJob(SLUG, { cwd: cwdOf(), source: 'admin-api' });
@@ -173,7 +173,7 @@ test('the same 96% reading with its weekly reset 41 h ahead does not refuse cont
 });
 
 test("firePolicy 'manual' refuses continue the same way", async () => {
-  await seed({ utilizationThreshold: 90, firePolicy: 'manual' }, MANUAL_SLUG);
+  await seed({ utilizationThreshold: 90, utilizationProRate: true, firePolicy: 'manual' }, MANUAL_SLUG);
   await reading(10);
 
   const held = await scheduler.remote.continueJob(MANUAL_SLUG, { cwd: cwdOf() });

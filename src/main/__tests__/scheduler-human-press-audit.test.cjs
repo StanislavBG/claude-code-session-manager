@@ -115,7 +115,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   spawned = [];
-  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90 }; });
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }; });
   await reading(10, minuteReset(7 * DAY + HOUR));
   await scheduler.tickQueue();
   auditMark = auditLines().length;

@@ -169,10 +169,11 @@ function evaluateTickLiveness(queueState, heartbeat, now, runningCount) {
         ...(uhReset - now > LONG_HOLD_MS ? { longHold: true } : {}),
       };
     }
-    // Same paced queue-lane 'pause above' the scheduler's own dispatch hold
-    // reads (scheduler/utilizationHold.cjs pacedThreshold) — a flat cap here
-    // would call a dispatching queue held, or a held one stalled.
-    const effectiveThreshold = pacedThreshold({
+    // Same queue-lane 'pause above' the scheduler's dispatch hold reads: flat
+    // config.utilizationThreshold, or pacedThreshold when utilizationProRate
+    // is on (owner 2026-12-13) — a mismatch would call a dispatching queue
+    // held, or a held one stalled.
+    const effectiveThreshold = config.utilizationProRate !== true ? config.utilizationThreshold : pacedThreshold({
       base: config.utilizationThreshold,
       window: heartbeat.utilizationWindow,
       resetsAt: heartbeat.nextReset,

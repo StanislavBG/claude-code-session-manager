@@ -137,7 +137,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   spawned = [];
-  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90 }; });
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }; });
 });
 
 afterEach(() => {

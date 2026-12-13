@@ -46,7 +46,7 @@ async function withUsage(limits, fn) {
 }
 
 test('weekly_all reset 41 h ahead with base 90 -> PRO_RATE_CEILING', () => {
-  const t = bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt: new Date(NOW + 41 * HOUR).toISOString() }, NOW);
+  const t = bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt: new Date(NOW + 41 * HOUR).toISOString() }, NOW, true);
   assert.strictEqual(t, PRO_RATE_CEILING);
 });
 
@@ -58,8 +58,8 @@ test('five_hour reset 4 h ahead with a weekly cached name -> the five-hour value
   );
   const resetsAt = new Date(NOW + 4 * HOUR).toISOString();
   // Cached name alone (weekly) with this reset would pro-rate to the ceiling.
-  assert.strictEqual(bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt }, NOW), PRO_RATE_CEILING);
-  const t = bindingWindowPauseThreshold(90, { window: 'five_hour', resetsAt }, NOW);
+  assert.strictEqual(bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt }, NOW, true), PRO_RATE_CEILING);
+  const t = bindingWindowPauseThreshold(90, { window: 'five_hour', resetsAt }, NOW, true);
   assert.ok(Math.abs(t - FIVE_HOUR_EXPECTED) < 0.01, `threshold ${t}`);
 });
 
@@ -74,7 +74,7 @@ test('billingReadingForPause pairs the refreshed window name with its reset', as
     () => billingReadingForPause(),
   );
   assert.deepStrictEqual(reading, { window: 'five_hour', resetsAt });
-  const t = bindingWindowPauseThreshold(90, reading, NOW);
+  const t = bindingWindowPauseThreshold(90, reading, NOW, true);
   assert.ok(Math.abs(t - FIVE_HOUR_EXPECTED) < 0.01, `threshold ${t}`);
 });
 
@@ -84,8 +84,8 @@ test('no reading passed -> the cached pair', async () => {
     [{ kind: 'weekly_all', percent: 64, resets_at: resetsAt, scope: null, is_active: true }],
     () => billingReadingForPause(),
   );
-  assert.strictEqual(bindingWindowPauseThreshold(90, null, NOW), PRO_RATE_CEILING);
-  assert.strictEqual(bindingWindowPauseThreshold('x', null, NOW), 'x');
+  assert.strictEqual(bindingWindowPauseThreshold(90, null, NOW, true), PRO_RATE_CEILING);
+  assert.strictEqual(bindingWindowPauseThreshold('x', null, NOW, true), 'x');
 });
 
 test('rate_limit reap pause end to end: weekly cached name + refreshed five_hour reading 4 h before reset, base 90 -> the five-hour value (~92.5) decides', async () => {
@@ -119,7 +119,7 @@ test('rate_limit reap pause end to end: weekly cached name + refreshed five_hour
   ]);
   const machinePath = schedulerPaths.machineStatePath();
   fs.mkdirSync(path.dirname(machinePath), { recursive: true });
-  fs.writeFileSync(machinePath, JSON.stringify({ config: { utilizationThreshold: 90 } }, null, 2));
+  fs.writeFileSync(machinePath, JSON.stringify({ config: { utilizationThreshold: 90, utilizationProRate: true } }, null, 2));
 
   // Refreshed reading: five_hour at 93% (above the five-hour pro-rated ~92.5,
   // below the weekly pro-rated ceiling), resetting 4 h from now.
@@ -135,7 +135,7 @@ test('rate_limit reap pause end to end: weekly cached name + refreshed five_hour
   // fallback; the five-hour pairing (~92.5) accepts it and pauses to its reset.
   assert.strictEqual(machine.paused.resumeAt, fiveHourReset, JSON.stringify(machine.paused));
   // The scheduler's own threshold for that same reading, at the pause instant.
-  const t = bindingWindowPauseThreshold(90, { window: 'five_hour', resetsAt: fiveHourReset }, now);
+  const t = bindingWindowPauseThreshold(90, { window: 'five_hour', resetsAt: fiveHourReset }, now, true);
   assert.ok(Math.abs(t - FIVE_HOUR_EXPECTED) < 0.05, `threshold ${t}`);
 });
 
@@ -151,8 +151,8 @@ test('effectiveUtilizationThreshold reads the paced queue-lane cap; bindingWindo
   const paced = pacedThreshold({ base: 90, window: 'weekly_all', resetsAt, now });
   const proRated = proRatedThreshold({ base: 90, window: 'weekly_all', resetsAt, now });
   assert.ok(paced < proRated - 10, `paced ${paced} vs proRated ${proRated}`);
-  const eff = effectiveUtilizationThreshold(90, now);
+  const eff = effectiveUtilizationThreshold(90, now, true);
   assert.ok(Math.abs(eff - paced) < 0.01, `effective ${eff} vs paced ${paced}`);
-  const pause = bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt }, now);
+  const pause = bindingWindowPauseThreshold(90, { window: 'weekly_all', resetsAt }, now, true);
   assert.ok(Math.abs(pause - proRated) < 0.01, `pause ${pause} vs proRated ${proRated}`);
 });

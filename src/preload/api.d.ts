@@ -1116,6 +1116,8 @@ export interface ScheduleConfig {
   /** When firePolicy='when-available', fire only if binding-window utilization is
    *  strictly below this percent. 0–100. Default 90. */
   utilizationThreshold: number;
+  /** Opt-in per-lane pacing/pro-rating of utilizationThreshold (owner 2026-12-13); absent/false = flat. */
+  utilizationProRate?: boolean;
   schemaVersion: 1;
 }
 
@@ -1506,8 +1508,10 @@ export interface ScheduleStateSnapshot {
   utilizationWindow?: string | null;
   /** Non-null while the when-available gate is holding the queue on utilization: which window, and its reset. */
   utilizationHold?: { window: string | null; percent: number; threshold: number; resetsAt: string | null } | null;
-  /** Queue-lane paced cap (utilizationHold.pacedThreshold) for the binding window of the last known reading; may be below config.utilizationThreshold on a weekly window and never rises above 99 (or the saved value when that is 99 or more). null with no known reading. */
+  /** Cap in force for the binding window: config.utilizationThreshold when utilizationProRate is off, else the queue-lane paced cap (utilizationHold.pacedThreshold), which may be below config.utilizationThreshold on a weekly window and never rises above 99 (or the saved value when that is 99 or more). null with no known reading. */
   effectiveUtilizationThreshold?: number | null;
+  /** Paced queue-lane value (utilizationHold.pacedThreshold) for the binding window, shown in both modes; null with no known reading. */
+  utilizationPacePercent?: number | null;
   /** Poll health — last billing poll result; used to detect stale utilization. */
   pollHealth?: SchedulePollHealth;
   /** Effective concurrency cap and whether it's env-pinned or config-driven. */

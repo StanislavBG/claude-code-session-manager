@@ -64,7 +64,7 @@ const W = 'session';
 
 function state() {
   return {
-    config: { firePolicy: 'when-available', utilizationThreshold: 90 },
+    config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true },
     paused: null,
     jobs: [{ slug: '9002-hold', title: 'x', cwd: tmpHome, status: 'pending', dependsOn: ['never'] }],
   };
@@ -118,6 +118,7 @@ test('ticks and clears the hold when the binding window is under threshold (sess
 });
 
 test('the weekly window holds on the paced queue-lane cap, not the pro-rated one', async () => {
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }; });
   const { pacedThreshold, proRatedThreshold } = require('../scheduler/utilizationHold.cjs');
   billing.fetchUsage = async () => usageWith(10, 40);
   await scheduler.refreshNextReset();

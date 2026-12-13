@@ -828,6 +828,7 @@ const setConfigSchema = z.object({
   ).optional(),
   firePolicy: z.enum(['when-available', 'manual']).optional(),
   utilizationThreshold: z.number().min(0).max(200).optional(),
+  utilizationProRate: z.boolean().optional(),
   supervisor: z.object({
     enabled: z.boolean().optional(),
     intervalMinutes: z.number().int().min(5).max(60).optional(),

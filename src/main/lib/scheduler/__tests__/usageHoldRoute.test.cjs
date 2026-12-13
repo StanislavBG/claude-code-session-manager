@@ -143,18 +143,19 @@ function queueHoldFor(config) {
     reading: { known: true, percent: 60, window: "weekly_all", resetsAt, windows: [{ window: "weekly_all", percent: 60, resetsAt }] },
     now,
     lane: 'queue',
+    proRate: config.utilizationProRate === true,
   });
 }
 
 test('saved threshold 99 -> queueHold null; the same reading at 90 is paced-held', async () => {
-  const at99 = await call({ usageHold: () => null, threshold: () => 99, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 99 }) });
+  const at99 = await call({ usageHold: () => null, threshold: () => 99, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 99, utilizationProRate: true }) });
   expect(at99.body.queueHold).toBeNull();
-  const at90 = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 90 }) });
+  const at90 = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }) });
   expect(at90.body.queueHold).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 60 });
 });
 
 test("firePolicy manual -> queueHold.reason 'manual-fire-policy'", async () => {
-  const res = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'manual', utilizationThreshold: 90 }) });
+  const res = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'manual', utilizationThreshold: 90, utilizationProRate: true }) });
   expect(res.body.queueHold.reason).toBe('manual-fire-policy');
   expect(res.body.hold).toBeNull();
 });

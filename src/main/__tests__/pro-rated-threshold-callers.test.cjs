@@ -14,7 +14,7 @@ const NOW = Date.parse(LAST_RUN) + 2 * 3_600_000; // tick silent 2 h
 
 function queue() {
   return {
-    config: { firePolicy: 'when-available', utilizationThreshold: 90, enabled: true },
+    config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true, enabled: true },
     jobs: [{ slug: 'a-job', status: 'pending' }],
     lastRunAt: LAST_RUN,
     paused: null,

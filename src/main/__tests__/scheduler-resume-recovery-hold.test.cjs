@@ -115,7 +115,7 @@ function setupRow() {
   };
   const queueFile = path.join(stateDir, 'queue.json');
   fs.writeFileSync(queueFile, JSON.stringify({
-    config: { firePolicy: 'when-available', utilizationThreshold: 90 },
+    config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true },
     jobs: [job],
   }));
   queueStore.bustCwdCache();
@@ -203,6 +203,7 @@ test('spawnResumeRecovery under the threshold reaches spawnJob with the resume t
 });
 
 test('a five_hour 96% reading 40 min before its reset does not hold (pro-rated cap 99, never paced off the weekly window): spawnJob gets the resume target', async () => {
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }; });
   await sessionReading(96, 40 * 60_000);
   const t = setupRow();
   await scheduler.spawnResumeRecovery(rowOf(t), target(t.job));
@@ -270,13 +271,13 @@ test('a row removed from the queue while held loses its key on the next tick', a
   expect(heldEvents(t.slug)).toHaveLength(1);
 
   // The row is cancelled/archived away while the hold stays in force.
-  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90 }, jobs: [] }));
+  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }, jobs: [] }));
   queueStore.bustCwdCache();
   const r = await scheduler.tickQueue();
   expect(r.reason).toBe('utilization-held');
 
   // Same slug back under the same hold: its key was dropped, so it audits again.
-  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90 }, jobs: [t.job] }));
+  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }, jobs: [t.job] }));
   queueStore.bustCwdCache();
   await scheduler.spawnResumeRecovery(rowOf(t), target(t.job));
   expect(spawned).toEqual([]);

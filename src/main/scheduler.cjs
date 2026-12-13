@@ -763,6 +763,8 @@ const DEFAULT_CONFIG = {
   // gate holds on it — a hold that can last days, which is why it is surfaced
   // loudly (utilizationHold snapshot field, heartbeat window name, health).
   utilizationThreshold: 90,
+  // Opt-in per-lane pacing/pro-rating of 'pause above' (owner 2026-12-13); off = flat.
+  utilizationProRate: false,
   schemaVersion: 1,
   supervisor: {
     enabled: true,
@@ -3133,6 +3135,7 @@ function currentAutoDispatchHold(config) {
     threshold: cfg.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold,
     reading: utilizationReading(),
     now: Date.now(),
+    proRate: cfg.utilizationProRate === true,
     lane: 'queue',
   });
 }
@@ -3150,6 +3153,7 @@ function currentProRatedHold(config) {
     threshold: cfg.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold,
     reading: utilizationReading(),
     now: Date.now(),
+    proRate: cfg.utilizationProRate === true,
   });
 }
 
@@ -3169,6 +3173,18 @@ function usageHoldThreshold() {
 }
 
 /**
+ * The saved utilizationProRate switch (owner 2026-12-13) from the machine
+ * config; false when unset or unreadable.
+ */
+function usageHoldProRate() {
+  try {
+    return queueStore.readMachineConfigSync().utilizationProRate === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The usage hold in force right now for claude -p runs started OUTSIDE the PRD
  * queue: Tasks (POST /admin/tasks), their timers, and outside readers. Applies
  * the same utilization rule as currentAutoDispatchHold over the last real
@@ -3182,6 +3198,7 @@ function currentUsageHold() {
     threshold: usageHoldThreshold(),
     reading: utilizationReading(),
     now: Date.now(),
+    proRate: usageHoldProRate(),
   });
 }
 
@@ -3212,6 +3229,7 @@ function currentScriptJobHold() {
     threshold: usageHoldThreshold(),
     reading: utilizationReading(),
     now: Date.now(),
+    proRate: usageHoldProRate(),
     lane: 'script',
   });
 }
@@ -3326,7 +3344,9 @@ function resolveRateLimitPauseReset(logPath, billingResetIso, nowMs = Date.now()
 }
 
 /**
- * The 'pause above' a rate_limit pause compares the billing binding window
+ * Flat base unless the utilizationProRate switch is on (owner decision
+ * 2026-12-13: separate controls to SET the auto-job limit and to PRORATE it).
+ * When on: the 'pause above' a rate_limit pause compares the billing binding window
  * with: the pro-rated (usage lane) threshold (utilizationHold.proRatedThreshold),
  * NOT the paced queue-lane cap automatic dispatch obeys, for THAT window and its reset, so a
  * weekly window in its last days is not read as over a flat cap the hold
@@ -3338,9 +3358,11 @@ function resolveRateLimitPauseReset(logPath, billingResetIso, nowMs = Date.now()
  * @param {unknown} base
  * @param {{ window?: string | null, resetsAt?: string | null } | null | undefined} reading
  * @param {number} nowMs
+ * @param {boolean} [proRate]
  */
-function bindingWindowPauseThreshold(base, reading, nowMs) {
+function bindingWindowPauseThreshold(base, reading, nowMs, proRate = false) {
   if (typeof base !== 'number' || !Number.isFinite(base)) return base;
+  if (proRate !== true) return base;
   const pair = reading ?? { window: cachedBindingWindowName, resetsAt: cachedNextReset };
   return autoDispatchHold.proRatedThreshold({ base, window: pair.window ?? null, resetsAt: pair.resetsAt ?? null, now: nowMs });
 }
@@ -3348,12 +3370,28 @@ function bindingWindowPauseThreshold(base, reading, nowMs) {
 /**
  * Effective 'pause above' for the binding window of the last known reading
  * (renderer snapshot field effectiveUtilizationThreshold); null with no known
- * reading or no numeric base.
+ * reading or no numeric base. The flat base unless the utilizationProRate
+ * switch is on, then the paced queue-lane value (owner decision 2026-12-13).
+ * @param {unknown} base
+ * @param {number} [nowMs]
+ * @param {boolean} [proRate]
+ * @returns {number | null}
+ */
+function effectiveUtilizationThreshold(base, nowMs = Date.now(), proRate = false) {
+  const paced = utilizationPacePercent(base, nowMs);
+  if (paced === null) return null;
+  return proRate === true ? paced : /** @type {number} */ (base);
+}
+
+/**
+ * Paced queue-lane value for the binding window of the last known reading,
+ * shown as information in both modes (snapshot utilizationPacePercent); null
+ * with no known reading or no numeric base.
  * @param {unknown} base
  * @param {number} [nowMs]
  * @returns {number | null}
  */
-function effectiveUtilizationThreshold(base, nowMs = Date.now()) {
+function utilizationPacePercent(base, nowMs = Date.now()) {
   if (typeof base !== 'number' || !Number.isFinite(base)) return null;
   const reading = utilizationReading();
   if (reading.known !== true || typeof reading.percent !== 'number' || !Number.isFinite(reading.percent)) return null;
@@ -3756,8 +3794,10 @@ function buildScheduleStatePayload(state) {
     utilization: cachedUtilization,
     utilizationWindow: cachedBindingWindowName,
     utilizationHold,
-    // Queue-lane paced cap for the binding window (utilizationHold.pacedThreshold).
-    effectiveUtilizationThreshold: effectiveUtilizationThreshold(state.config?.utilizationThreshold),
+    // Cap in force for the binding window: flat base, or paced when utilizationProRate is on.
+    effectiveUtilizationThreshold: effectiveUtilizationThreshold(state.config?.utilizationThreshold, Date.now(), state.config?.utilizationProRate === true),
+    // Paced queue-lane value, always shown as information (utilizationHold.pacedThreshold).
+    utilizationPacePercent: utilizationPacePercent(state.config?.utilizationThreshold),
     pollHealth: {
       lastPollAt,
       lastPollOk,
@@ -10015,7 +10055,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       const billingReading = await billingReadingForPause();
       const billingResetIso = billingReading.resetsAt;
       const pauseState = await readQueue().catch(() => null);
-      const pauseThreshold = bindingWindowPauseThreshold(pauseState?.config?.utilizationThreshold, billingReading, Date.now());
+      const pauseThreshold = bindingWindowPauseThreshold(pauseState?.config?.utilizationThreshold, billingReading, Date.now(), pauseState?.config?.utilizationProRate === true);
       const resetIso = resolveRateLimitPauseReset(logPath, billingResetIso, Date.now(), { billingUtilization: cachedUtilization, threshold: pauseThreshold });
       if (resetIso == null) logBillingResetRejected(billingResetIso, cachedUtilization, pauseThreshold);
       const observedAt = dispatchStartedAtMs;
@@ -12636,7 +12676,7 @@ async function reapDeadRunningJobs() {
       const triggering = dead.find((d) => d.outcome === 'rate_limited');
       const billingReading = await billingReadingForPause();
       const billingResetIso = billingReading.resetsAt;
-      const pauseThreshold = bindingWindowPauseThreshold(state.config?.utilizationThreshold, billingReading, Date.now());
+      const pauseThreshold = bindingWindowPauseThreshold(state.config?.utilizationThreshold, billingReading, Date.now(), state.config?.utilizationProRate === true);
       const resetIso = resolveRateLimitPauseReset(triggering.logPath, billingResetIso, Date.now(), { billingUtilization: cachedUtilization, threshold: pauseThreshold });
       if (resetIso == null) logBillingResetRejected(billingResetIso, cachedUtilization, pauseThreshold);
       const triggeringRow = triggering ? state.jobs.find((x) => x.slug === triggering.slug) : null;
@@ -16848,7 +16888,7 @@ module.exports = {
   FOREIGN_WIP_BLOCK_STREAK_LIMIT,
   validateForeignWipBlockClaim,
   requeueForeignWipBlockedJobs,
-  __test: { bindingWindowPauseThreshold, effectiveUtilizationThreshold },
+  __test: { bindingWindowPauseThreshold, effectiveUtilizationThreshold, utilizationPacePercent },
   // Test-only seams (schedulerPlanRecordHarvest.test.cjs).
   __jobDeclaredArtifactPaths: jobDeclaredArtifactPaths,
   __harvestJobPlanRecords: harvestJobPlanRecords,

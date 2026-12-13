@@ -118,7 +118,7 @@ function setupRow(extra = {}) {
   };
   const queueFile = path.join(stateDir, 'queue.json');
   fs.writeFileSync(queueFile, JSON.stringify({
-    config: { firePolicy: 'when-available', utilizationThreshold: 90 },
+    config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true },
     jobs: [job],
   }));
   queueStore.bustCwdCache();
@@ -190,6 +190,7 @@ test('spawnInvestigation under the hold spawns nothing, leaves the row eligible,
 });
 
 test('a five_hour 96% reading 40 min before its reset does not hold (pro-rated cap 99, never paced off the weekly window): the auto-fix pass launches', async () => {
+  await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }; });
   await sessionReading(96, 40 * 60_000);
   const t = setupRow();
   await scheduler.reverifyNeedsReview();
@@ -263,13 +264,13 @@ test('a row removed from the queue while held loses its key on the next tick', a
   expect(heldEvents(t.slug)).toHaveLength(1);
 
   // The row is cancelled/archived away while the hold stays in force.
-  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90 }, jobs: [] }));
+  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }, jobs: [] }));
   queueStore.bustCwdCache();
   const r = await scheduler.tickQueue();
   expect(r.reason).toBe('utilization-held');
 
   // Same slug back under the same hold: its key was dropped, so it audits again.
-  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90 }, jobs: [t.job] }));
+  fs.writeFileSync(t.queueFile, JSON.stringify({ config: { firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }, jobs: [t.job] }));
   queueStore.bustCwdCache();
   await scheduler.spawnInvestigation(rowOf(t), t.runDir);
   expect(heldEvents(t.slug)).toHaveLength(2);

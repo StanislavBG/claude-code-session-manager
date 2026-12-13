@@ -34,6 +34,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { allProjectCwds, activeProjectCwds, bustProjectCwdCache } = require('../activeSessions.cjs');
 const { classifyCwd } = require('../cwdClassify.cjs');
+const { isProjectRoot } = require('../projectRootBound.cjs');
 const { assertOpsWrite, resolveOpsRoot, OPS_ROOT_DIR } = require('../opsOwnership.cjs');
 const { ScheduleJobSchema } = require('./scheduleJobSchema.cjs');
 const schedulerPaths = require('./schedulerPaths.cjs');
@@ -197,27 +198,40 @@ async function writeJsonAtomic(file, value) {
 // Above the 60 s dispatch-loop interval so one pass never re-scans cold; the
 // cached array is frozen (shared, never mutated).
 const CACHE_MS = 120_000;
-let cwdCache = { at: 0, cwds: Object.freeze([]) };
+// tabKey: the sorted bounded tab-cwd list the cache was built from. A change in
+// the open tabs (re-read on every uncached call) discards the cache at once.
+let cwdCache = { at: 0, cwds: Object.freeze([]), tabKey: '' };
 
 /**
  * openTabCwds(opts?) → absolute cwds of the persisted tabs (sessionsStore's
- * tabs.json, read directly: sessionsStore requires electron). `opts.tabsFile`
- * overrides the path for tests. Never throws.
+ * tabs.json, read directly: sessionsStore requires electron), kept only when
+ * isProjectRoot(cwd).ok (PRD 5620: never HOME, an ancestor or a root).
+ * `opts.tabsFile` / `opts.home` override for tests. Never throws; a missing or
+ * corrupt tabs.json yields [].
  */
 function openTabCwds(opts) {
+  let raw;
   try {
     const file = opts?.tabsFile ?? path.join(schedulerPaths.claudeHome(), 'session-manager', 'tabs.json');
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!data || !Array.isArray(data.tabs)) return [];
-    return data.tabs.map((t) => t?.cwd).filter((c) => typeof c === 'string' && path.isAbsolute(c));
+    raw = data.tabs.map((t) => t?.cwd).filter((c) => typeof c === 'string' && path.isAbsolute(c));
   } catch {
     return [];
   }
+  const deps = opts?.home ? { home: opts.home } : undefined;
+  const out = [];
+  for (const cwd of raw) {
+    try { if (isProjectRoot(cwd, deps).ok) out.push(cwd); } catch { /* skip this tab only */ }
+  }
+  return out;
 }
 
 function stateCwds(opts) {
   const now = Date.now();
-  if (!opts && now - cwdCache.at < CACHE_MS) return cwdCache.cwds;
+  const tabCwds = openTabCwds(opts);
+  const tabKey = JSON.stringify([...new Set(tabCwds)].sort());
+  if (!opts && now - cwdCache.at < CACHE_MS && cwdCache.tabKey === tabKey) return cwdCache.cwds;
   const seen = new Set();
   const cwds = [];
   const add = (cwd) => { if (cwd && !seen.has(cwd)) { seen.add(cwd); cwds.push(cwd); } };
@@ -228,18 +242,18 @@ function stateCwds(opts) {
   // Open tabs are projects too, even with no Claude transcript yet (a project
   // opened but never chatted in — every e2e sandbox project). Without this a
   // tab's own queue shard was invisible to the merged read (PRD 5612).
-  for (const cwd of openTabCwds(opts)) {
+  for (const cwd of tabCwds) {
     try { if (fs.existsSync(projectQueuePath(cwd))) add(cwd); } catch { /* skip */ }
   }
   // ...and active projects are included even before their first write.
   for (const cwd of activeProjectCwds(undefined, opts)) add(cwd);
   Object.freeze(cwds);
-  if (!opts) cwdCache = { at: now, cwds };
+  if (!opts) cwdCache = { at: now, cwds, tabKey };
   return cwds;
 }
 
 function bustCwdCache() {
-  cwdCache = { at: 0, cwds: Object.freeze([]) };
+  cwdCache = { at: 0, cwds: Object.freeze([]), tabKey: '' };
   // Shallow bust: activeSessions keeps its per-dir cache and the next scan
   // only picks up new project dirs. That is enough for new-project
   // visibility — a brand-new project's transcript dir changes

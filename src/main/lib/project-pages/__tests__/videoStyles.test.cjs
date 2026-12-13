@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -120,16 +120,23 @@ test('a pending save in cwd A does not delay cwd B', async () => {
   expect((await pa).ok).toBe(true);
 });
 
-test('the chain survives a failed write', async () => {
+// fsp is the same node:fs/promises object util/atomicFs.cjs calls rename on, so a
+// spy here fails exactly one write (writeJsonAtomic itself is destructured in
+// videoStyles.cjs, so spying on it would never reach the call).
+test('the chain survives a failed write', { repeats: 5 }, async () => {
   const cwd = await mkTmpCwd();
   const ref = mkEntry(cwd);
   const first = await saveStyle(cwd, { name: 'ok', base: 'Fun', referenceEntryId: ref });
-  const stylesDir = path.join(videosDir(cwd), '_styles');
-  fs.chmodSync(stylesDir, 0o555);
-  const failing = saveStyle(cwd, { name: 'boom', base: 'Fun', referenceEntryId: ref });
-  const next = saveStyle(cwd, { name: 'later', base: 'Fun', referenceEntryId: ref });
-  await expect(failing).rejects.toThrow();
-  fs.chmodSync(stylesDir, 0o755);
-  expect((await next).ok).toBe(true);
+  const spy = vi.spyOn(fsp, 'rename').mockRejectedValueOnce(new Error('boom'));
+  try {
+    const failing = saveStyle(cwd, { name: 'boom', base: 'Fun', referenceEntryId: ref });
+    const next = saveStyle(cwd, { name: 'later', base: 'Fun', referenceEntryId: ref });
+    await expect(failing).rejects.toThrow('boom');
+    const r = await next;
+    expect(r.ok).toBe(true);
+    expect((await listStyles(cwd)).map((s) => s.id).sort()).toEqual([first.style.id, r.style.id].sort());
+  } finally {
+    spy.mockRestore();
+  }
   expect(await deleteStyle(cwd, first.style.id)).toEqual({ ok: true });
 });

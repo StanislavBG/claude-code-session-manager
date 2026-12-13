@@ -179,14 +179,14 @@ describe('UsageCapControl', () => {
   it('shows Held now with the hold detail while usage holds automatic work', async () => {
     setSnapshot({
       utilization: 93,
-      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(NOW + 60 * 60_000).toISOString() },
+      utilizationHold: { window: 'five_hour', percent: 93, threshold: 80, resetsAt: new Date(NOW + 2 * 86_400_000 + 60_000).toISOString() },
     })
     await render()
     const held = q('home-usage-cap-held')?.textContent ?? ''
     expect(held).toContain('Held now')
     expect(held).toContain('Session · 5h')
     expect(held).toContain('93% ≥ 80%')
-    expect(held).toContain('resets in 1h')
+    expect(held).toContain('resets in 2 days')
   })
 
   it('renders the same hold text as the Scheduler band for the same snapshot', async () => {

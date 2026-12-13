@@ -1,5 +1,5 @@
 import { useScheduleState } from '../../../state/scheduleState'
-import { formatRelative } from '../../../lib/formatTime'
+import { formatResetIn } from '../../../lib/formatTime'
 import { windowKindLabel, holdWindowName, formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControls } from '../../ui/UsageCapControls'
 
@@ -13,11 +13,11 @@ export function holdParts(hold: HoldLike): { name: string; label: string | null;
     label: windowKindLabel(hold.window),
     pct: formatPctValue(hold.percent),
     threshold: formatPctValue(hold.threshold),
-    resetIn: wait != null && !Number.isNaN(wait) && wait > 0 ? formatRelative(wait) : null,
+    resetIn: wait != null && !Number.isNaN(wait) && wait > 0 ? formatResetIn(wait) : null,
   }
 }
 
-/** One-line hold detail: "Session · 5h at 93% ≥ 80% · resets in 1h 0m". */
+/** One-line hold detail: "Session · 5h at 93% ≥ 80% · resets in 1 hour". */
 export function formatHoldDetail(hold: HoldLike): string {
   const p = holdParts(hold)
   return [

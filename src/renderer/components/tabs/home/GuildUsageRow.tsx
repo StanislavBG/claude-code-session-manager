@@ -19,18 +19,18 @@ export function GuildHoldBanner() {
   const [open, setOpen] = useState(false)
   if (!hold) return null
   const p = holdParts(hold)
-  const wait = hold.resetsAt ? Date.parse(hold.resetsAt) - Date.now() : NaN
-  const resetIn = !Number.isNaN(wait) && wait > 0 ? formatResetIn(wait) : null
   const detail = `${p.name} (${p.pct}%) is past your ${p.threshold}% hold line. ` +
-    (resetIn
-      ? `Queued quests wait until the reset in ${resetIn}, or until you raise the line.`
+    (p.resetIn
+      ? `Queued quests wait until the reset in ${p.resetIn}, or until you raise the line.`
       : 'Queued quests wait until you raise the line.')
   return (
     <div data-testid="guild-hold-banner" className="rounded-[10px] border border-guild-banner-line bg-guild-peach px-4 py-2.5 text-[14px] text-guild-ink-warm">
       <div className="flex items-center gap-3">
         <span data-testid="guild-hold-icon" className="shrink-0 text-[#8A5A0B]"><svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg></span>
-        <span className="font-semibold text-guild-strong-warm">Automatic work is held.</span>
-        <span data-testid="guild-hold-text" className="text-guild-ink-warm">{detail}</span>
+        <p data-testid="guild-hold-text" className="min-w-0 text-guild-ink-warm">
+          <span className="font-semibold text-guild-strong-warm">Automatic work is held.</span>{' '}
+          <span>{detail}</span>
+        </p>
         <button
           type="button"
           data-testid="guild-adjust-limits"

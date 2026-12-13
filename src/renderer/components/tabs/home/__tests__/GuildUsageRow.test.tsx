@@ -81,6 +81,9 @@ describe('GuildHoldBanner', () => {
     expect(text).toContain('91%')
     expect(text).toContain('85%')
     expect(text).toContain('until the reset in 2 hours,')
+    const line = q('guild-hold-text')!.textContent!
+    expect(line).toContain('Automatic work is held. Weekly use')
+    expect(line).toContain('until the reset in 2 hours,')
     expect(q('home-usage-cap')).toBeNull()
     await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
     expect(q('home-usage-cap')).not.toBeNull()
@@ -103,7 +106,7 @@ describe('pinned clock', () => {
 })
 
 describe('GuildHoldBanner copy', () => {
-  const text = () => q('guild-hold-text')!.textContent!
+  const text = () => q('guild-hold-text')!.textContent!.replace(/^Automatic work is held\. /, '')
   it('names seven_day as Weekly use with the reset clause', async () => {
     setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(NOW + 7200_000).toISOString() } })
     await render(createElement(GuildHoldBanner))

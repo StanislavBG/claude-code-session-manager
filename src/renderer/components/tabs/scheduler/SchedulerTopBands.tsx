@@ -11,10 +11,11 @@ import { windowKindLabel } from '../../../lib/usageWindow'
 import { fetchHistoryTotals, formatSpend, summarizeSpend } from '../../../lib/historyTotals'
 import { buildPlans, summarizeQueue } from '../../../lib/schedulerStages'
 import { computeStatus } from './computeStatus'
+import { UsageCapControls } from '../../ui/UsageCapControls'
 import { LearningBody } from '../../LearningPanel'
 import { LEARNING_CONTENT } from '../../learningContent'
 import { scrollWithin } from '../../../lib/scrollWithin'
-import { BandRow, ClickToEditNumber, InfoDot, KpiCell, MiniBar, SegmentPills, Stepper } from './sched-primitives'
+import { BandRow, InfoDot, KpiCell, MiniBar, SegmentPills, Stepper } from './sched-primitives'
 
 /**
  * Design 2A's three full-bleed bands — title (40px), KPI (70px), PLANS toolbar
@@ -322,10 +323,6 @@ export function SchedulerTopBands({ scopeCwd, subView, onSubView, filterText, on
   const windowLabel = windowKindLabel(snapshot.utilizationWindow)
   const resetMs = snapshot.nextReset ? Date.parse(snapshot.nextReset) : null
   const resetsIn = resetMs ? (resetMs > now ? formatRelative(resetMs - now) : 'soon') : '—'
-  // Rounded once: the same one-decimal value decides whether the hint shows and is the text shown.
-  const effectiveCapShown = typeof snapshot.effectiveUtilizationThreshold === 'number'
-    ? Math.round(snapshot.effectiveUtilizationThreshold * 10) / 10
-    : null
 
   // Concurrency
   // One read channel: the cap comes from useSessionSlots (schedule:session-slots), never snapshot.effectiveConcurrency.
@@ -490,22 +487,10 @@ export function SchedulerTopBands({ scopeCwd, subView, onSubView, filterText, on
           sub="at once"
           third={
             policy === 'when-available' ? (
-              <span>
-                pause above{' '}
-                <ClickToEditNumber
-                  value={snapshot.config.utilizationThreshold ?? 90}
-                  min={0}
-                  max={100}
-                  testId="kpi-threshold"
-                  title="Holds new dispatches when the highest of the 5-hour and weekly usage windows is at/above this percent (when-available policy only). The cap rises from this value toward 99% as the usage window's reset nears (99% in the final 2 days of the week). Not the executor rate-limit pause — click to edit"
-                  onCommit={(n) => window.api.schedule.setConfig({ utilizationThreshold: n })}
-                />
-                {effectiveCapShown != null && effectiveCapShown !== (snapshot.config.utilizationThreshold ?? 90) && (
-                  <span data-testid="kpi-threshold-effective" title="Cap in force now for the queue — paced across the week, rising to 99% by the reset">
-                    {' · now '}{effectiveCapShown}%
-                  </span>
-                )}
-              </span>
+              <UsageCapControls
+                snapshot={snapshot}
+                testIds={{ limit: 'kpi-threshold', proRate: 'kpi-usage-prorate', effective: 'kpi-threshold-effective', pace: 'kpi-usage-pace' }}
+              />
             ) : null
           }
         />

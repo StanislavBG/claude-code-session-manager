@@ -37,7 +37,8 @@ Read-only feeds: `schedule.queueHealth(scopeCwd)` on mount / scope change / ever
 | --- | --- | --- | --- |
 | Start-jobs `<select>` (inside the CONCURRENCY ⓘ click popover) | `schedule.setConfig({ firePolicy })` | never | `kpi-concurrency-info` → `kpi-fire-policy` |
 | − / N / + stepper | `schedule.setSessionSlots(clamp 0..10)` | disabled when `effectiveConcurrency.source === 'env'` (`env` badge) | `kpi-concurrency-dec` / `-value` / `-inc` |
-| "pause above N%" — text at rest, click → number input | `schedule.setConfig({ utilizationThreshold })` | only when `firePolicy === 'when-available'` | `kpi-threshold-text` → `kpi-threshold` |
+| "Auto-job limit" bordered number input (1–99 %, commits on Enter/blur; shared `ui/UsageCapControls`, also on Home) | `schedule.setConfig({ utilizationThreshold })` | only when `firePolicy === 'when-available'` | `kpi-threshold` |
+| "Pro-rate across the week" switch (off by default; 'now X%' shows only when on; 'Even pace' line is information only) | `schedule.setConfig({ utilizationProRate })` | only when `firePolicy === 'when-available'` | `kpi-usage-prorate`, `kpi-threshold-effective`, `kpi-usage-pace` |
 
 ## 3. PLANS toolbar (`TB`, testid `scheduler-plans-toolbar`)
 
@@ -184,7 +185,7 @@ control or listed with a reason. **No member reachable before 2A lost its route*
 
 | Member | Reached from the Scheduler UI by |
 | --- | --- |
-| `setConfig` | §2 Start jobs, Pause above; §7 the four supervisor controls |
+| `setConfig` | §2 Start jobs, Auto-job limit, Pro-rate; §7 the four supervisor controls |
 | `setSessionSlots` | §2 stepper |
 | `resetJob` | §4 stage Retry; §5 reset to pending; §8a Re-fire; §8b Reset; §9 reset to pending |
 | `runNow` | §8a Queue job; §8b Run now (PRDs sub-view) |

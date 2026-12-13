@@ -137,7 +137,7 @@ describe('SchedulerTopBands — KPI cells', () => {
     expect(q('kpi-done').textContent).toContain('avg 18m')
     expect(q('kpi-concurrency-value').textContent).toBe('5')
     expect(q('kpi-concurrency').textContent).toContain('at once')
-    expect(q('kpi-concurrency').textContent).toContain('pause above')
+    expect(q('kpi-concurrency').textContent).toContain('Auto-job limit')
   })
 
   it('kpi-window names the binding window with the shared label vocabulary', async () => {
@@ -290,20 +290,20 @@ describe('SchedulerTopBands — concurrency + policy', () => {
     expect(api.schedule.setConfig).toHaveBeenCalledWith({ firePolicy: 'manual' })
     useScheduleState.setState({ snapshot: fixture({ config: { enabled: true, offsetMinutes: 0, defaultCwd: '/p', firePolicy: 'manual', schemaVersion: 1 } as never }) })
     await mount()
-    expect(container.querySelector('[data-testid="kpi-threshold-text"]')).toBeNull()
+    expect(container.querySelector('[data-testid="kpi-threshold"]')).toBeNull()
   })
 
-  it('threshold is plain text "pause above 90%" at rest; click-to-edit calls setConfig({ utilizationThreshold })', async () => {
+  it('auto-job limit is a bordered number input; blur commits setConfig({ utilizationThreshold })', async () => {
     await mount()
-    expect(q('kpi-concurrency').textContent).toContain('pause above 90%')
-    expect(container.querySelector('[data-testid="kpi-threshold"]')).toBeNull()
-    expect(container.querySelector('[data-testid="kpi-fire-policy"]')).toBeNull()
-    await click(q('kpi-threshold-text'))
     const input = q('kpi-threshold') as HTMLInputElement
+    expect(input.type).toBe('number')
+    expect(input.value).toBe('90')
+    expect(container.querySelector('[data-testid="kpi-fire-policy"]')).toBeNull()
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       setter.call(input, '80')
       input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
       await Promise.resolve()
     })
     expect(api.schedule.setConfig).toHaveBeenCalledWith({ utilizationThreshold: 80 })

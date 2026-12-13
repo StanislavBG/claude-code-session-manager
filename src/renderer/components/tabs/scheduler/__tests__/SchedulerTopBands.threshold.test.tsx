@@ -22,13 +22,14 @@ const props: SchedulerTopBandsProps = {
 let container: HTMLDivElement
 let root: Root
 
-function setSnapshot(effective: number | null | undefined) {
+function setSnapshot(effective: number | null | undefined, proRate = true, pace: number | null = null) {
   useScheduleState.setState({
     snapshot: {
-      config: { enabled: true, offsetMinutes: 0, defaultCwd: '/p', firePolicy: 'when-available', utilizationThreshold: 90, schemaVersion: 1 },
+      config: { enabled: true, offsetMinutes: 0, defaultCwd: '/p', firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: proRate, schemaVersion: 1 },
       jobs: [], lastRunAt: null, nextReset: null, paused: null, utilization: 92, pollHealth: undefined,
       effectiveConcurrency: { cap: 3, free: 3, source: 'pool' },
       effectiveUtilizationThreshold: effective,
+      utilizationPacePercent: pace,
     } as unknown as ScheduleStateSnapshot,
   })
 }
@@ -62,19 +63,18 @@ async function render() {
 
 const effective = () => container.querySelector('[data-testid="kpi-threshold-effective"]')
 
-describe('SchedulerTopBands — pro-rated pause above', () => {
+describe('SchedulerTopBands — auto-job limit + pro-rate', () => {
   it('shows the cap in force when it differs from the editable base', async () => {
     setSnapshot(99)
     await render()
     expect(effective()?.textContent).toContain('now 99%')
-    expect(container.querySelector('[data-testid="kpi-threshold-text"]')?.getAttribute('title')).toContain('rises from this value toward 99%')
   })
 
   it('rounds the cap in force to one decimal', async () => {
     setSnapshot(94.2857)
     await render()
     expect(effective()?.textContent).toContain('now 94.3%')
-    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week, rising to 99% by the reset')
+    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week, up to the limit')
   })
 
   it('compares the rounded cap: 90.03 beside a base of 90 shows nothing extra', async () => {
@@ -99,5 +99,37 @@ describe('SchedulerTopBands — pro-rated pause above', () => {
     setSnapshot(null)
     await render()
     expect(effective()).toBeNull()
+  })
+
+  it('hides the now line when pro-rate is off, and never says rising to 99%', async () => {
+    setSnapshot(70, false)
+    await render()
+    expect(effective()).toBeNull()
+    expect(container.textContent).not.toContain('rising to 99%')
+  })
+
+  it('switch reflects config and toggles via setConfig({ utilizationProRate })', async () => {
+    api.schedule.setConfig.mockResolvedValue({ ok: true, config: {} })
+    setSnapshot(null, false)
+    await render()
+    const sw = container.querySelector('[data-testid="kpi-usage-prorate"]') as HTMLButtonElement
+    expect(sw.getAttribute('role')).toBe('switch')
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { sw.click(); await Promise.resolve() })
+    expect(api.schedule.setConfig).toHaveBeenCalledWith({ utilizationProRate: true })
+    setSnapshot(null, true)
+    await render()
+    expect(container.querySelector('[data-testid="kpi-usage-prorate"]')?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows the pace line only when the pace is a number', async () => {
+    setSnapshot(null, false, 47)
+    await render()
+    const pace = container.querySelector('[data-testid="kpi-usage-pace"]')
+    expect(pace?.textContent).toBe('Even pace: 47% by now — information only')
+    expect(pace?.textContent).not.toMatch(/held/i)
+    setSnapshot(null, false, null)
+    await render()
+    expect(container.querySelector('[data-testid="kpi-usage-pace"]')).toBeNull()
   })
 })

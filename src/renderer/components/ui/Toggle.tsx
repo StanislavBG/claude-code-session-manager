@@ -3,6 +3,8 @@ interface Props {
   onChange: (v: boolean) => void
   label?: string
   disabled?: boolean
+  testId?: string
+  title?: string
 }
 
 /**
@@ -10,9 +12,10 @@ interface Props {
  * line colour when off — with a white (bg-bg-hi) thumb inside it. The track never shrinks
  * in a flex row, so the thumb can't spill over the optional label, which sits after it.
  */
-export function Toggle({ checked, onChange, label, disabled }: Props) {
+export function Toggle({ checked, onChange, label, disabled, testId, title }: Props) {
   return (
     <label
+      title={title}
       className={`inline-flex items-center gap-2 text-xs ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
       }`}
@@ -20,6 +23,7 @@ export function Toggle({ checked, onChange, label, disabled }: Props) {
       <button
         type="button"
         role="switch"
+        data-testid={testId}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}

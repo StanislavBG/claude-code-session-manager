@@ -121,7 +121,7 @@ describe('Scheduler 2A density (class-set approach — jsdom has no layout)', ()
   })
 
   it('Graph mode has no card chrome: no rounded-xl/2xl box, no filter pills, no coach card', () => {
-    expect(container.querySelectorAll('.rounded-xl, .rounded-2xl, button.rounded-full:not([aria-haspopup])')).toHaveLength(0)
+    expect(container.querySelectorAll('.rounded-xl, .rounded-2xl, button.rounded-full:not([aria-haspopup]):not([role="switch"])')).toHaveLength(0)
     expect(container.textContent).not.toContain('Nothing needed from you')
     expect(container.querySelector('[data-testid="scheduler-plans-toolbar"] select[aria-label="Filter by status"]')).not.toBeNull()
   })

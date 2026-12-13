@@ -50,3 +50,4 @@ ones only in `tailwind.config` theme, never inline hex in components.
 8. **Page background stays the app's `bg-bg`.** It is the shared page colour on every page; the mock's
    neutral `#F5F3EE` would restyle the whole app (same reason as deviation 1).
 9. **Unassigned agents have no action button** (restates deviation 2 for screenshot reviewers).
+10. **Agent sprite is 48×56 px (scale 4), not the mock's 60×70 (scale 5)** — same grid and colours, sized to the card tile.

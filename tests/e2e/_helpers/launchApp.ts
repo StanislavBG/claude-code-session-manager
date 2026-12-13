@@ -13,7 +13,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { NAV_KEY_ALIASES } from '../../../src/renderer/lib/navGroups'
 import type { NavKey } from '../../../src/renderer/lib/navKey'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -135,28 +134,52 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
  * Open the command palette and dispatch a `nav:<key>` command. Deterministic
  * across the 17 tabs — does not depend on LeftNav scroll/collapse state.
  */
+/**
+ * NavKey -> the palette command navigateToTab fires and the query it types
+ * ("go to <query>"). Each id/label mirrors src/renderer/components/CommandPalette.tsx:185-196
+ * (the `nav:` commands); tests/unit/navigateToTabMap.spec.ts checks every id exists there.
+ * Aliases (system-prompt, settings, extensions, agent-library) keep their own command;
+ * only canonical `claude-config` has none and rides `nav:system-prompt` ("Go to CLAUDE.md").
+ * `editor` is absent: the palette has no `nav:editor`.
+ */
+export const NAV_TAB_COMMANDS: Readonly<Partial<Record<NavKey, { cmd: string; query: string }>>> = {
+  'overview':      { cmd: 'nav:overview',      query: 'overview' },
+  'project-home':  { cmd: 'nav:project-home',  query: 'home' },
+  'terminal':      { cmd: 'nav:terminal',      query: 'terminal' },
+  'settings':      { cmd: 'nav:settings',      query: 'settings' },
+  'scheduler':     { cmd: 'nav:scheduler',     query: 'scheduler' },
+  'memory':        { cmd: 'nav:memory',        query: 'memory' },
+  'projects':      { cmd: 'nav:projects',      query: 'file explorer' },
+  'history':       { cmd: 'nav:history',       query: 'history' },
+  'system-prompt': { cmd: 'nav:system-prompt', query: 'claude.md' },
+  'claude-config': { cmd: 'nav:system-prompt', query: 'claude.md' },
+  'agent-library': { cmd: 'nav:agent-library', query: 'agents' },
+  'extensions':    { cmd: 'nav:extensions',    query: 'extensions' },
+  'app-settings':  { cmd: 'nav:app-settings',  query: 'app settings' },
+}
+
 export async function navigateToTab(win: Page, rawKey: string): Promise<void> {
-  // Aliased keys (e.g. 'extensions') have no nav command of their own.
-  const navKey: string = NAV_KEY_ALIASES[rawKey as NavKey] ? 'claude-config' : rawKey
+  const entry = NAV_TAB_COMMANDS[rawKey as NavKey]
+  if (!entry) throw new Error(`navigateToTab: unknown key "${rawKey}"`)
   await win.keyboard.press('Control+K')
   const palette = win.locator('[data-testid="command-palette"]')
   await palette.waitFor({ state: 'visible', timeout: 5_000 })
-  // Query with the full "go to <key>" label, not just the bare key. Bare
-  // 'scheduler' also matches action commands ("Scheduler — Run now") that
-  // outrank "Go to Scheduler", so Enter would fire the wrong command. Prefixing
-  // "go to " filters those out (they have no 'g' to subsequence-match), leaving
-  // the nav entry as the sole top result. We dispatch with Enter rather than a
-  // click because the palette list re-renders on the scheduler's 2s poller and
-  // is never "stable" enough for Playwright's click actionability checks.
+  // Query with the full "go to <label>" text so action commands ("Scheduler —
+  // Run now") drop out. Enter, not click: the list re-renders on the scheduler's
+  // 2s poller and never passes Playwright's click actionability checks.
   const input = win.locator('[data-testid="command-palette"] input[role="combobox"]')
-  // Keys whose palette label diverges from the nav key — the fuzzy filter
-  // matches the LABEL ("Go to File Explorer"), so "go to projects" finds nothing.
-  const LABEL_OVERRIDES: Record<string, string> = { projects: 'file explorer' }
-  await input.fill(`go to ${LABEL_OVERRIDES[navKey] ?? navKey.replace(/-/g, ' ')}`)
+  await input.fill(`go to ${entry.query}`)
+  const target = win.locator(`button[data-cmd-id="${entry.cmd}"]`).first()
   try {
-    await win.locator(`button[data-cmd-id="nav:${navKey}"]`).first().waitFor({ state: 'visible', timeout: 3_000 })
+    await target.waitFor({ state: 'visible', timeout: 3_000 })
   } catch {
-    throw new Error(`navigateToTab: no "nav:${navKey}" command in the palette for key "${rawKey}"`)
+    throw new Error(`navigateToTab: no "${entry.cmd}" command in the palette for key "${rawKey}"`)
+  }
+  // Enter fires the top-ranked row; refuse unless that row is our target.
+  const firstId = await palette.locator('[data-cmd-id]').first().getAttribute('data-cmd-id')
+  const selected = await target.getAttribute('aria-selected')
+  if (firstId !== entry.cmd && selected !== 'true') {
+    throw new Error(`navigateToTab: "${entry.cmd}" is not the top palette row (top is "${firstId}") for key "${rawKey}"`)
   }
   await win.keyboard.press('Enter')
   await palette.waitFor({ state: 'hidden', timeout: 3_000 })

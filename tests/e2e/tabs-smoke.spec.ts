@@ -14,27 +14,28 @@ import { test, expect } from '@playwright/test'
 import type { NavKey } from '../../src/renderer/lib/navKey'
 import { launchApp, navigateToTab } from './_helpers/launchApp'
 
-// Canonical NavKeys only (src/renderer/lib/navKey.ts), minus every key of
-// NAV_KEY_ALIASES in src/renderer/lib/navGroups.ts (system-prompt, settings,
-// extensions, agent-library — deep-link aliases of claude-config, not tabs).
-// Each entry has a `nav:<key>` command in components/CommandPalette.tsx, which
-// navigateToTab (tests/e2e/_helpers/launchApp.ts) dispatches. Not listed:
-// 'claude-config' and 'editor' (no nav: palette command) and 'project-home'
-// (palette label "Go to Home" does not match navigateToTab's "go to project home").
-const TABS: NavKey[] = [
-  'overview',
-  'terminal',
-  'projects',
-  'scheduler',
-  'history',
-  'memory',
-  'app-settings',
+// Every canonical NavKey the palette can reach (src/renderer/lib/navKey.ts),
+// dispatched by navigateToTab via NAV_TAB_COMMANDS (tests/e2e/_helpers/launchApp.ts).
+// NAV_KEY_ALIASES keys (system-prompt, settings, extensions, agent-library) are
+// deep links into claude-config, not tabs. Unreachable: 'editor' — CommandPalette.tsx
+// has no `nav:editor`; the editor opens only from Files and terminal links.
+// PROJECT-face keys need an open project.
+const TABS: { key: NavKey; openProject?: boolean }[] = [
+  { key: 'overview' },
+  { key: 'project-home', openProject: true },
+  { key: 'terminal' },
+  { key: 'projects' },
+  { key: 'scheduler' },
+  { key: 'history' },
+  { key: 'memory', openProject: true },
+  { key: 'claude-config' },
+  { key: 'app-settings' },
 ]
 
 test.describe('nav tabs mount without renderer errors', () => {
-  for (const navKey of TABS) {
+  for (const { key: navKey, openProject } of TABS) {
     test(`${navKey} renders + no console.error`, async () => {
-      const { app, win, errors } = await launchApp()
+      const { app, win, errors } = await launchApp(openProject ? { openProject: true } : {})
       try {
         await navigateToTab(win, navKey)
         // 500ms settle: covers initial scans + lazy IPC. Most tabs paint in

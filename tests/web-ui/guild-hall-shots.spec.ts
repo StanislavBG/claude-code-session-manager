@@ -72,6 +72,8 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           expect(await adjust.evaluate((el) => getComputedStyle(el).fontSize)).toBe('14px')
           expect((await adjust.boundingBox())!.height).toBeGreaterThanOrEqual(36)
           await expect(page.getByTestId('guild-hold-icon').locator('svg rect')).toHaveCount(2)
+          await expect(page.getByTestId('guild-start-agent').locator('svg')).toHaveCount(1)
+          expect((await page.getByTestId('guild-start-agent').textContent())!.trim()).toBe('Start agent')
           await expect(page.getByTestId('guild-card-slots')).toContainText('7 / 10 busy')
           await expect(page.getByTestId('guild-card-weekly')).toContainText('36%')
           await expect(page.getByTestId('guild-card-weekly')).toContainText('Hold line at 27%')

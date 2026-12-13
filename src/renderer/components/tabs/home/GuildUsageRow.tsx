@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useScheduleState } from '../../../state/scheduleState'
 import { useBilling, getBillingData } from '../../../state/billing'
-import { formatRelative } from '../../../lib/formatTime'
+import { formatResetIn } from '../../../lib/formatTime'
 import { formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControl, holdParts } from './UsageCapControl'
 import type { UsageWindow } from '../../../../preload/api'
@@ -10,7 +10,7 @@ function resetsIn(iso: string | null | undefined): string | null {
   if (!iso) return null
   const wait = Date.parse(iso) - Date.now()
   if (Number.isNaN(wait) || wait <= 0) return null
-  return `resets in ${formatRelative(wait)}`
+  return `resets in ${formatResetIn(wait)}`
 }
 
 /** Amber "Automatic work is held" banner; renders only while the scheduler holds on usage. */
@@ -19,14 +19,16 @@ export function GuildHoldBanner() {
   const [open, setOpen] = useState(false)
   if (!hold) return null
   const p = holdParts(hold)
+  const wait = hold.resetsAt ? Date.parse(hold.resetsAt) - Date.now() : NaN
+  const resetIn = !Number.isNaN(wait) && wait > 0 ? formatResetIn(wait) : null
   const detail = `${p.name} (${p.pct}%) is past your ${p.threshold}% hold line. ` +
-    (p.resetIn
-      ? `Queued quests wait until the reset in ${p.resetIn}, or until you raise the line.`
+    (resetIn
+      ? `Queued quests wait until the reset in ${resetIn}, or until you raise the line.`
       : 'Queued quests wait until you raise the line.')
   return (
     <div data-testid="guild-hold-banner" className="rounded-[10px] border border-guild-banner-line bg-guild-peach px-4 py-2.5 text-[14px] text-guild-ink-warm">
       <div className="flex items-center gap-3">
-        <span data-testid="guild-hold-icon" className="shrink-0 text-[#8A5A0B]"><svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="#8A5A0B" strokeWidth={2} aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="none" stroke="#8A5A0B" strokeWidth={2} /><rect x="14" y="5" width="4" height="14" rx="1" fill="none" stroke="#8A5A0B" strokeWidth={2} /></svg></span>
+        <span data-testid="guild-hold-icon" className="shrink-0 text-[#8A5A0B]"><svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg></span>
         <span className="font-semibold text-guild-strong-warm">Automatic work is held.</span>
         <span data-testid="guild-hold-text" className="text-guild-ink-warm">{detail}</span>
         <button

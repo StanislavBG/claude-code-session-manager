@@ -29,6 +29,17 @@ export function formatRelative(ms: number): string {
   return `${d}d`
 }
 
+/** Whole-unit long form for "resets in X": '5 days' / '3 hours' / '1 minute' / 'less than a minute'. */
+export function formatResetIn(ms: number): string {
+  const unit = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+  if (!(ms >= 60_000)) return 'less than a minute'
+  const m = Math.floor(ms / 60_000)
+  const h = Math.floor(m / 60)
+  if (h >= 24) return unit(Math.floor(h / 24), 'day')
+  if (h >= 1) return unit(h, 'hour')
+  return unit(m, 'minute')
+}
+
 /** Wall-clock time with timezone abbreviation. */
 export function formatClock(ms: number): string {
   const d = new Date(ms)

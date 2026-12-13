@@ -432,9 +432,10 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
           type="button"
           data-testid="guild-start-agent"
           onClick={onStartAgent}
-          className="min-h-[40px] rounded-lg bg-accent px-4 py-1.5 text-[14px] font-semibold text-bg-hi hover:bg-accent-dark"
+          className="inline-flex items-center gap-2 min-h-[40px] rounded-lg bg-accent px-4 py-1.5 text-[14px] font-semibold text-bg-hi hover:bg-accent-dark"
         >
-          + Start agent
+          <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+          Start agent
         </button>
       </div>
     </header>

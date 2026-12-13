@@ -76,7 +76,7 @@ describe('GuildHoldBanner', () => {
     expect(text).toContain('Automatic work is held.')
     expect(text).toContain('91%')
     expect(text).toContain('85%')
-    expect(text).toContain('until the reset in')
+    expect(text).toContain('until the reset in 1 hour,')
     expect(q('home-usage-cap')).toBeNull()
     await act(async () => { (q('guild-adjust-limits') as HTMLButtonElement).click() })
     expect(q('home-usage-cap')).not.toBeNull()
@@ -90,7 +90,7 @@ describe('GuildHoldBanner copy', () => {
   it('names seven_day as Weekly use with the reset clause', async () => {
     setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: new Date(Date.now() + 7200_000).toISOString() } })
     await render(createElement(GuildHoldBanner))
-    expect(text()).toMatch(/^Weekly use \(36%\) is past your 27% hold line\. Queued quests wait until the reset in .+, or until you raise the line\.$/)
+    expect(text()).toMatch(/^Weekly use \(36%\) is past your 27% hold line\. Queued quests wait until the reset in 1 hour, or until you raise the line\.$/)
     expect(q('guild-hold-banner')!.textContent).not.toContain('seven_day')
   })
   it('uses Usage for a null window and drops the reset clause without resetsAt', async () => {
@@ -120,7 +120,7 @@ describe('GuildStatCards', () => {
     await render(createElement(GuildStatCards, { inUse: 2, total: 4, segmentColors: ['#ff0000', '#00ff00', '#0000ff'] }))
     const rows = Array.from(container.querySelectorAll('[data-testid="guild-card-title-row"]')).map((r) => r.textContent)
     expect(rows[0]).toBe('Agent slots2 free')
-    expect(rows[1]).toMatch(/^Weekly use · all modelsresets in /)
+    expect(rows[1]).toMatch(/^Weekly use · all modelsresets in 2 hours/)
     expect(rows[2]).toBe('Current session usepauses at 80%')
     expect(q('guild-card-session')!.textContent).toContain('27.2%')
     expect(q('guild-card-weekly')!.textContent).toContain('36%')
@@ -208,9 +208,13 @@ describe('Guild usage row visual polish', () => {
     const rects = Array.from(icon.querySelectorAll('rect'))
     expect(rects.length).toBe(2)
     for (const r of rects) {
-      const f = r.getAttribute('fill'); if (f != null) expect(f).toBe('none')
-      expect(r.getAttribute('stroke')).not.toBe('none')
+      expect(r.getAttribute('fill')).toBeNull()
+      expect(r.getAttribute('stroke')).toBeNull()
     }
+    const svgEl = icon.querySelector('svg')!
+    expect(svgEl.getAttribute('fill')).toBe('none')
+    expect(svgEl.getAttribute('stroke')).toBe('currentColor')
+    expect(icon.className).toContain('text-[#8A5A0B]')
   })
 })
 
@@ -235,10 +239,12 @@ describe('GuildHoldBanner styling (mock)', () => {
       expect(r.getAttribute('width')).toBe('4')
       expect(r.getAttribute('height')).toBe('14')
       expect(r.getAttribute('rx')).toBe('1')
-      expect(r.getAttribute('fill')).toBe('none')
-      expect(r.getAttribute('fill')).not.toBe('currentColor')
-      expect(r.getAttribute('stroke')).toBe('#8A5A0B')
-      expect(r.getAttribute('stroke-width')).toBe('2')
+      expect(r.getAttribute('fill')).toBeNull()
+      expect(r.getAttribute('stroke')).toBeNull()
+      expect(r.getAttribute('stroke-width')).toBeNull()
     }
+    expect(svg.getAttribute('fill')).toBe('none')
+    expect(svg.getAttribute('stroke')).toBe('currentColor')
+    expect(svg.getAttribute('stroke-width')).toBe('2')
   })
 })

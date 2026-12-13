@@ -243,6 +243,11 @@ test('a release is dropped when the utilization hold ends', async () => {
   const s1 = `9516-end-${p}`;
   writeRows([{ slug: s1, planId: 'plan-E2', dependsOn: [`9517-never-${p}`] }]);
   await seedRelease('plan-E2', { window: 'weekly_all', resetsAt: iso(7 * DAY + HOUR) });
+  // Stamp the row as a held tick would, so the unheld tick must actively clear it.
+  await scheduler._mutateForTests((s) => {
+    for (const j of s.jobs) if (j.slug === s1) j.heldReason = 'held: usage — queue lane: weekly_all at 95%, pause above 90%, resets x; Run now releases the plans it starts';
+  });
+  expect(rowOf(s1).heldReason).toMatch(/^held: usage/);
   billing.fetchUsage = async () => ({
     kind: 'ok',
     data: { usage: { five_hour: { utilization: 10, resets_at: iso(2 * HOUR) }, limits: [
@@ -266,8 +271,7 @@ test('a released row waiting only for a free slot records the slot-gate reason, 
   try {
     const r = await scheduler.tickQueue();
     expect(r.fired).toBe(false);
-    expect(r.reason).not.toBe('utilization-held');
-    expect(r.reason).toMatch(/slot/);
+    expect(r.reason).toBe('slots-exhausted');
     expect(spawned).toEqual([]);
   } finally {
     spy.mockRestore();

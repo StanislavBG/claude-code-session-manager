@@ -327,6 +327,17 @@ describe('answered Needs-you question path', () => {
     expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
   });
 
+  test.each([true, false])('question naming both turn on and turn off, enabled=%s => 403 with both-directions reason', async (enabled) => {
+    const q = "Should 'Scripts may run Tasks' be turned on or turned off for the Bilko project (/home/bilko/Projects/Bilko)?";
+    answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ humanRequestQuote: q, enabled }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(res.body.reason).toBe('the answered question names both turning the switch on and turning it off; ask again with only the requested direction');
+    expect(audit).not.toHaveBeenCalled();
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+  });
+
   test('current state described without direction words still succeeds', async () => {
     const q = "Do you want 'Scripts may run Tasks' turned on for the Bilko project (/home/bilko/Projects/Bilko) (it is currently off)?";
     answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
@@ -375,6 +386,7 @@ describe('answered Needs-you question path', () => {
     const res = await call(body({ enabled: false }));
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(res.body.reason).toBe('the answered question does not say to turn the switch off');
     expect(audit).not.toHaveBeenCalled();
   });
 

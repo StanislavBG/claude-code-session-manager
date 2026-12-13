@@ -68,11 +68,14 @@ const ON_RE = /(^|[^a-z0-9])(turn(ed)?\s+on|enabled?|switch(ed)?\s+on)($|[^a-z0-
 const OFF_RE = /(^|[^a-z0-9])(turn(ed)?\s+off|disabled?|switch(ed)?\s+off)($|[^a-z0-9])/;
 
 /** True when the text states only the direction `enabled` (on-words for true, off-words for false); false when it states both. */
-function statesDirection(text, enabled) {
-  if (typeof text !== 'string') return false;
+function directionWords(text) {
+  if (typeof text !== 'string') return { on: false, off: false };
   const t = text.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
-  const on = ON_RE.test(t);
-  const off = OFF_RE.test(t);
+  return { on: ON_RE.test(t), off: OFF_RE.test(t) };
+}
+
+function statesDirection(text, enabled) {
+  const { on, off } = directionWords(text);
   if (on && off) return false;
   return enabled ? on : off;
 }
@@ -170,7 +173,10 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
       return;
     }
     if (affirmed && !statesDirection(affirmed.question, enabled)) {
-      refuse(403, 'question_does_not_state_direction', `the answered question does not say to turn the switch ${enabled ? 'on' : 'off'}`);
+      const words = directionWords(affirmed.question);
+      refuse(403, 'question_does_not_state_direction', words.on && words.off
+        ? 'the answered question names both turning the switch on and turning it off; ask again with only the requested direction'
+        : `the answered question does not say to turn the switch ${enabled ? 'on' : 'off'}`);
       return;
     }
     const current = taskSwitch().getTaskSwitch(target);

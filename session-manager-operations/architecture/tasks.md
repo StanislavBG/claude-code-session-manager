@@ -26,6 +26,8 @@ To run or import a Task, a human must turn on **'Scripts may run Tasks'** for th
 Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactly two writers: the human's click
 (`tasks:set-switch` IPC), and an agent in a human's chat session carrying the human's verified words through
 [`POST /admin/tasks/switch`](#post-admintasksswitch--set-the-switch-on-the-humans-words) (MCP `task_switch_set`).
+The agent's evidence is either words the human typed, or the human's affirmative answer in the Needs-you form
+to the agent's question naming the switch, the project and the direction (the answered-question path, below).
 A script, a scheduled job or a Task cannot change it. Why: [domain-model.md#tasks](domain-model.md#tasks).
 
 While the switch is off, `POST /admin/tasks` and `POST /admin/tasks/import` answer `403 tasks_disabled` with
@@ -101,6 +103,16 @@ re-syncs the held interactive slot, and answers `200`:
 `previous.by` is `null` when the project had no entry. Setting the value the switch already has still
 re-stamps `changedAt` and `by`.
 
+**Answered-question path.** When the quote is in no typed prompt, it may instead be contained in a Needs-you
+question in the same session that the human answered affirmatively (`humanPromptLedger.findAffirmedQuestion`;
+a delegated, 'no' or unanswered question never matches, so the result is `human_request_unverified`). The
+question must name the switch, must name the project even when it is the session's own (else
+`quote_does_not_name_project`), must state the direction matching `enabled` (turn on/enable/switch on vs turn
+off/disable/switch off; else `403 question_does_not_state_direction`), and the answer must be newer than the
+switch's last change (else `request_older_than_switch`, judged on the answer's time). The stored quote is
+`<question> — Answer: <answer>` and the audit event carries `evidence: 'answered-question'`. The agent's
+question text alone is never evidence.
+
 Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reason`):
 
 | HTTP | `error` | Meaning |
@@ -109,6 +121,7 @@ Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reas
 | 403 | `human_request_unverified` | The quote is not in a prompt the human typed in `originClaudeSessionId` (`humanPromptLedger` is the only proof) |
 | 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed) |
 | 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it |
+| 403 | `question_does_not_state_direction` | Answered-question path only: the question has no direction word matching `enabled` |
 | 409 | `request_older_than_switch` | The quoted prompt is not newer than the switch's last change: one instruction authorizes one write and never undoes a later click. Ask the human again. |
 | 500 | `switch_write_failed` | Writing the switch file threw (`details`) |
 

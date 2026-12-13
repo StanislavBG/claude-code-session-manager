@@ -4,7 +4,6 @@ import { useBilling, getBillingData } from '../../../state/billing'
 import { formatRelative } from '../../../lib/formatTime'
 import { formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControl, holdParts } from './UsageCapControl'
-import { AlmanacIcon } from '../../layout/AlmanacIcon'
 import type { UsageWindow } from '../../../../preload/api'
 
 function resetsIn(iso: string | null | undefined): string | null {
@@ -25,16 +24,16 @@ export function GuildHoldBanner() {
       ? `Queued quests wait until the reset in ${p.resetIn}, or until you raise the line.`
       : 'Queued quests wait until you raise the line.')
   return (
-    <div data-testid="guild-hold-banner" className="rounded-[10px] border border-guild-banner-line bg-guild-peach px-4 py-2.5 text-[13px] text-guild-ink-warm">
+    <div data-testid="guild-hold-banner" className="rounded-[10px] border border-guild-banner-line bg-guild-peach px-4 py-2.5 text-[14px] text-guild-ink-warm">
       <div className="flex items-center gap-3">
-        <span data-testid="guild-hold-icon" className="shrink-0 text-[#8A5A0B]"><AlmanacIcon name="pause" size={20} /></span>
+        <span data-testid="guild-hold-icon" className="shrink-0 text-[#8A5A0B]"><svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="#8A5A0B" strokeWidth={2} aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="none" stroke="#8A5A0B" strokeWidth={2} /><rect x="14" y="5" width="4" height="14" rx="1" fill="none" stroke="#8A5A0B" strokeWidth={2} /></svg></span>
         <span className="font-semibold text-guild-strong-warm">Automatic work is held.</span>
         <span data-testid="guild-hold-text" className="text-guild-ink-warm">{detail}</span>
         <button
           type="button"
           data-testid="guild-adjust-limits"
           onClick={() => setOpen((v) => !v)}
-          className="ml-auto rounded-md min-h-[36px] border border-guild-adjust-line bg-white/70 px-2.5 py-1 text-[12px] font-medium hover:bg-white"
+          className="ml-auto px-[14px] rounded-[8px] text-[14px] text-guild-strong-warm min-h-[36px] border border-guild-adjust-line bg-white/70 py-1 font-medium hover:bg-white"
         >
           Adjust limits
         </button>

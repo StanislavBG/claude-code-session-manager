@@ -213,3 +213,32 @@ describe('Guild usage row visual polish', () => {
     }
   })
 })
+
+describe('GuildHoldBanner styling (mock)', () => {
+  it('uses 14px body, mock Adjust button and an outlined pause glyph', async () => {
+    setSnapshot({ utilizationHold: { window: 'seven_day', percent: 36, threshold: 27, resetsAt: null } })
+    await render(createElement(GuildHoldBanner))
+    const banner = q('guild-hold-banner')!.className
+    expect(banner).toContain('text-[14px]')
+    expect(banner).not.toContain('text-[13px]')
+    const adj = q('guild-adjust-limits')!.className
+    for (const c of ['px-[14px]', 'rounded-[8px]', 'text-[14px]', 'text-guild-strong-warm', 'min-h-[36px]', 'border', 'border-guild-adjust-line']) expect(adj.split(/\s+/)).toContain(c)
+    for (const c of ['px-2.5', 'text-[12px]', 'rounded-md']) expect(adj.split(/\s+/)).not.toContain(c)
+    const svg = q('guild-hold-icon')!.querySelector('svg')!
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24')
+    expect(svg.getAttribute('width')).toBe('20')
+    expect(svg.getAttribute('height')).toBe('20')
+    const rects = Array.from(svg.querySelectorAll('rect'))
+    expect(rects.map((r) => r.getAttribute('x'))).toEqual(['6', '14'])
+    for (const r of rects) {
+      expect(r.getAttribute('y')).toBe('5')
+      expect(r.getAttribute('width')).toBe('4')
+      expect(r.getAttribute('height')).toBe('14')
+      expect(r.getAttribute('rx')).toBe('1')
+      expect(r.getAttribute('fill')).toBe('none')
+      expect(r.getAttribute('fill')).not.toBe('currentColor')
+      expect(r.getAttribute('stroke')).toBe('#8A5A0B')
+      expect(r.getAttribute('stroke-width')).toBe('2')
+    }
+  })
+})

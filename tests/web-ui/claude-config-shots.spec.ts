@@ -129,12 +129,13 @@ const TABS: Record<Face, { search: string; eyebrow: string; scope: string; count
         extra: async (page, panel) => {
           await expect(rows(page)).toHaveCount(9)
           await expect(page.getByTestId('agent-detail-description')).toContainText('Designs the shape of a change')
-          // Three compact selects under MODEL / EFFORT / RUNS ON (finding 23).
+          // Four compact selects under MODEL / EFFORT / RUNS ON / SANDBOX (finding 23; SANDBOX since 1fe0612e3).
           const runtime = panel.getByTestId('agent-runtime-row')
-          await expect(runtime.locator('select')).toHaveCount(3)
-          expect(await runtime.locator('select').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')?.toUpperCase()))).toEqual(['MODEL', 'EFFORT', 'RUNS ON'])
+          await expect(runtime.locator('select')).toHaveCount(4)
+          expect(await runtime.locator('select').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')?.toUpperCase()))).toEqual(['MODEL', 'EFFORT', 'RUNS ON', 'SANDBOX'])
           // Rendered label text (the labels are CSS-uppercased), each sitting above its select.
-          expect(await runtime.locator('label').evaluateAll((els) => els.map((e) => (e.firstElementChild as HTMLElement).innerText.trim()))).toEqual(['MODEL', 'EFFORT', 'RUNS ON'])
+          // Scoped to labels wrapping a select so ToolsChoice (no <label> today) can never shift the list.
+          expect(await runtime.locator('label:has(select)').evaluateAll((els) => els.map((e) => (e.firstElementChild as HTMLElement).innerText.trim()))).toEqual(['MODEL', 'EFFORT', 'RUNS ON', 'SANDBOX'])
           // The persona prompt editor is a full-screen dialog opened from the sheet (agent-open-editor).
           await expect(panel.getByTestId('agent-detail-editor')).toHaveCount(0)
           await panel.getByTestId('agent-open-editor').click()

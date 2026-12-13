@@ -60,6 +60,7 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `video_script_switch_set` | project-home | `enabled`, `humanRequestQuote` | Turn Scripts may run Demo Video on or off when the human asks. |
 | `scheduler_slots_get` | scheduler | — | See how many sessions may run at once and how many are busy. |
 | `usage_hold_get` | scheduler | — | See if automatic runs are on hold. |
+| `usage_hold_set` | scheduler | `quote` | Tune 'pause above' when the human asks. |
 | `scheduler_slots_set` | scheduler | `cap`, `quote` | Raise or lower the session limit when the human asks. |
 | `session_manager_help` | help | — | Start here: list every tool, or explain one tool or recipe. |
 | `artifact_publish` | artifacts | `path` | Publish a file for review. |

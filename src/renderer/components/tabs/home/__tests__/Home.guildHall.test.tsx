@@ -215,3 +215,87 @@ describe('Home — Guild Hall page', () => {
     expect(board.textContent).toContain('Ship it?')
   })
 })
+
+describe('Home — Guild Hall steps and Open', () => {
+  const liveTab = (tabId: string, cwd: string, extra: Record<string, unknown> = {}) => ({
+    tabId, sessionUuid: `u-${tabId}`, cwd, path: null, todos: [], lastToolUses: [], plans: [], agents: [],
+    usage: {}, lastEventAt: Date.now(), activityRing: [], activitySeq: 0, ...extra,
+  }) as any
+  const steps = (el: Element) => all(el, 'guild-agent-card').map((c) => c.querySelector('.truncate.text-\\[12px\\]')?.textContent)
+
+  it('scheduler step = job title', async () => {
+    seed()
+    seededSnap = { config: {}, jobs: [{ slug: 'a', cwd: '/p/b', status: 'running', agentType: 'dev-lead', title: 'Fix the board' }] }
+    const el = await mount()
+    expect(steps(el)).toEqual(['Fix the board'])
+  })
+
+  it('scheduler job with no title falls back to Starting…', async () => {
+    seed()
+    const el = await mount()
+    expect(steps(el)).toEqual(['Starting…'])
+  })
+
+  it('live step = newest activityRing label, else in_progress todo; Open activates the tab', async () => {
+    seed()
+    slotHolders.value = []
+    useLive.setState({ tabs: { t2: liveTab('t2', '/p/b', { activityRing: [{ id: 1, kind: 'tool', at: 1, label: 'old' }, { id: 2, kind: 'tool', at: 2, label: 'Bash · npm test' }] }) } })
+    const onNavigate = vi.fn()
+    const el = await mount({ onNavigate })
+    expect(steps(el)).toEqual(['Bash · npm test'])
+    await click(q(el, 'guild-agent-open'))
+    expect(onNavigate).toHaveBeenCalledWith('terminal')
+    expect(useSessions.getState().activeTabId).toBe('t2')
+    useLive.setState({ tabs: {} })
+  })
+
+  it('live todo fallback and empty live entry -> Starting…', async () => {
+    seed()
+    slotHolders.value = []
+    useLive.setState({ tabs: {
+      t1: liveTab('t1', '/p/a', { todos: [{ content: 'a', status: 'completed' }, { content: 'Write tests', status: 'in_progress' }] }),
+      t3: liveTab('t3', '/p/c'),
+    } })
+    const el = await mount()
+    expect(steps(el).sort()).toEqual(['Starting…', 'Write tests'])
+    useLive.setState({ tabs: {} })
+  })
+
+  it('guildSteps leaves a live owner with no useLive entry out (board shows Starting…)', async () => {
+    const { guildSteps } = await import('../../Home')
+    expect(guildSteps(['live:gone'], { jobs: [], live: {}, chats: {} })).toEqual({})
+  })
+
+  it('chat step = last assistant turn; multi-line collapsed with ellipsis at 80', async () => {
+    seed()
+    useSessions.setState({ tabs: [tab('t1', '/p/a')] })
+    seededSnap = { config: {}, jobs: [] }
+    const long = `Line one\n\nline two ${'x'.repeat(120)}`
+    const { useChat } = await import('../../../../state/chat')
+    const chat = { running: true, queuedPosition: 0, stream: '', liveToolUses: [], ticketHistory: [], turns: [
+      { id: '1', role: 'assistant', text: 'earlier', at: 1 }, { id: '2', role: 'user', text: 'hi', at: 2 }, { id: '3', role: 'assistant', text: long, at: 3 },
+    ] } as any
+    useChat.setState({ chats: { e1: chat } } as any)
+    chatSignals.value = { e1: chat }
+    slotHolders.value = [{ owner: 'chat:e1', at: '2026-08-02T20:00:00.000Z' }]
+    const { usePromptSessions } = await import('../../../../state/promptSessions')
+    usePromptSessions.setState({ sessions: { e1: { id: 'e1', cwd: '/p/a', status: 'active', goalText: 'g', agentType: 'architect' } } } as any)
+    const el = await mount()
+    const s = steps(el)[0]!
+    expect(s).not.toContain('\n')
+    expect(s.length).toBe(80)
+    expect(s.endsWith('…')).toBe(true)
+    expect(s.startsWith('Line one line two x')).toBe(true)
+    usePromptSessions.setState({ sessions: {} } as any)
+    useChat.setState({ chats: {} } as any)
+  })
+
+  it('Open on a scheduler owner navigates to scheduler; Working label shows its count', async () => {
+    seed()
+    const onNavigate = vi.fn()
+    const el = await mount({ onNavigate })
+    expect(q(el, 'guild-filter-working')?.textContent).toBe('Working · 1')
+    await click(q(el, 'guild-agent-open'))
+    expect(onNavigate).toHaveBeenCalledWith('scheduler')
+  })
+})

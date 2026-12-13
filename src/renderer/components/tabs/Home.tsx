@@ -23,7 +23,8 @@ import { setPendingPromptSessionId } from '../../lib/promptSessionDeepLink'
 import { useSessionSlots } from '../../lib/useSessionSlots'
 import { guildRooms } from '../../lib/guildRooms'
 import { useSessions, groupTabsByCwd } from '../../state/sessions'
-import { useLive } from '../../state/live'
+import { useLive, type LiveTab } from '../../state/live'
+import { useChat, type TabChat } from '../../state/chat'
 import { Z } from '../../lib/zLayers'
 import { usePagedList } from '../../lib/usePagedList'
 import { Pager } from '../ui/Pager'
@@ -71,9 +72,18 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
     () => guildRooms({ tabs: projectTabs, holders, jobs, chats, epics: sessions, liveTabs, now }),
     [projectTabs, holders, jobs, chats, sessions, liveTabs, now],
   )
+  const owners = useMemo(
+    () => rooms.flatMap((r) => r.roster.flatMap((e) => e.owners)).join('\n'),
+    [rooms],
+  )
+  // Read useChat.getState() keyed on the chat signals — never per streamed token.
+  const steps = useMemo(
+    () => guildSteps(owners ? owners.split('\n') : [], { jobs, live: liveStore, chats: useChat.getState().chats }),
+    [owners, jobs, liveStore, chats],
+  )
   const board = useMemo(
-    () => buildGuildBoard({ rooms, holders, needsRows, jobs, epics: sessions }),
-    [rooms, holders, needsRows, jobs, sessions],
+    () => buildGuildBoard({ rooms, holders, needsRows, jobs, epics: sessions, steps }),
+    [rooms, holders, needsRows, jobs, sessions, steps],
   )
   const shown = useMemo(() => filterGuildBoard(board, { filter, query }), [board, filter, query])
   const segmentColors = useMemo(() => {
@@ -97,6 +107,9 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
   const openAgent = (a: BoardAgent) => {
     if (a.owner.startsWith('chat:')) {
       setPendingPromptSessionId(a.owner.slice('chat:'.length))
+      onNavigate?.('terminal')
+    } else if (a.owner.startsWith('live:')) {
+      useSessions.getState().setActive(a.owner.slice('live:'.length))
       onNavigate?.('terminal')
     } else {
       onNavigate?.('scheduler')
@@ -140,7 +153,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
             <div className="ml-auto flex rounded-lg border border-line bg-bg-hi p-0.5 text-[12px]">
               {([
                 ['all', `All · ${board.agentCount}`],
-                ['working', 'Working'],
+                ['working', `Working · ${workingCount}`],
                 ['needs', `Needs me · ${board.needsCount}`],
               ] as const).map(([k, label]) => (
                 <button
@@ -214,6 +227,47 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
       )}
     </div>
   )
+}
+
+const STEP_MAX = 80
+
+/** One line, at most 80 chars, ellipsis when cut. */
+export function oneLineStep(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > STEP_MAX ? `${flat.slice(0, STEP_MAX - 1).trimEnd()}…` : flat
+}
+
+/** owner -> latest step text; owners with no source are left out (buildGuildBoard shows STARTING_STEP). */
+export function guildSteps(
+  owners: string[],
+  src: { jobs: { slug: string; title?: string | null }[]; live: Record<string, LiveTab>; chats: Record<string, TabChat> },
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const owner of owners) {
+    let raw: string | undefined
+    if (owner.startsWith('scheduler:')) {
+      const slug = owner.slice('scheduler:'.length)
+      raw = src.jobs.find((j) => j.slug === slug)?.title ?? undefined
+    } else if (owner.startsWith('live:')) {
+      const t = src.live[owner.slice('live:'.length)]
+      if (t) {
+        raw = t.activityRing[t.activityRing.length - 1]?.label
+        if (!raw) {
+          const todo = t.todos.find((x) => x.status === 'in_progress')
+          raw = todo ? todo.activeForm || todo.content : undefined
+        }
+      }
+    } else if (owner.startsWith('chat:')) {
+      const c = src.chats[owner.slice('chat:'.length)]
+      if (c) {
+        if (c.stream) raw = c.stream
+        else for (let i = c.turns.length - 1; i >= 0; i--) if (c.turns[i].role === 'assistant' && c.turns[i].text) { raw = c.turns[i].text; break }
+      }
+    }
+    const line = raw ? oneLineStep(raw) : ''
+    if (line) out[owner] = line
+  }
+  return out
 }
 
 const STATUS_CHIP: Record<BoardAgent['status'], { label: string; cls: string; dot: string }> = {

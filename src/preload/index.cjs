@@ -485,6 +485,7 @@ contextBridge.exposeInMainWorld('api', {
     delete: (cwd, kind, id) => ipcRenderer.invoke('project-pages:delete', { cwd, kind, id }),
     reviewList: (payload) => ipcRenderer.invoke('project-videos:review-list', payload),
     reviewDecide: (payload) => ipcRenderer.invoke('project-videos:review-decide', payload),
+    rebuildWithScript: (payload) => ipcRenderer.invoke('project-videos:rebuild-with-script', payload),
     stylesList: (payload) => ipcRenderer.invoke('project-videos:styles-list', payload),
     stylesSave: (payload) => ipcRenderer.invoke('project-videos:styles-save', payload),
     stylesDelete: (payload) => ipcRenderer.invoke('project-videos:styles-delete', payload),

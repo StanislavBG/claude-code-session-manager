@@ -2296,6 +2296,20 @@ export interface VideoReview {
   job: VideoReviewJob | null;
   /** True only for an approved entry whose recorded final-stage run ended failed (retryable()). */
   canRetry: boolean;
+  /** The saved review/script.json (the approved `video-script/v1`), or null/absent when none was saved. */
+  script?: VideoReviewScript | null;
+}
+
+/** A saved `video-script/v1` (review/script.json); mirrors the renderer's studio/videoScript.ts VideoScript. */
+export interface VideoReviewScript {
+  contract: 'video-script/v1';
+  claims: Array<{ id: string; text: string; source: string; ref: string }>;
+  lines: Array<{ id: string; text: string; claimId: string | null; keystone: string; seconds: number }>;
+  caption?: string;
+  /** Stamped by saveScript. */
+  entryId?: string;
+  by?: string;
+  savedAt?: string;
 }
 
 /** The queue job behind an entry's recorded dispatch; `state` follows stateOf in macroJobStatus.cjs. */
@@ -2330,6 +2344,23 @@ export interface VideoReviewDecidePayload {
 
 export type VideoReviewDecideResult =
   | { ok: true; slug: string; stage: string; decision: VideoReviewDecision }
+  | { ok: false; error: string };
+
+/** Re-build a finished video from an edited `video-script/v1` (one final run, replacing the entry). */
+export interface RebuildWithScriptPayload {
+  cwd: string;
+  entryId: string;
+  /** The edited `video-script/v1` JSON text. */
+  script: string;
+  style?: string;
+  /** `''` = Default. */
+  voice?: string;
+  /** A saved style id. */
+  savedStyle?: string;
+}
+
+export type RebuildWithScriptResult =
+  | { ok: true; slug: string; stage: string }
   | { ok: false; error: string };
 
 export interface VideoReviewRetryPayload {
@@ -3693,6 +3724,8 @@ export interface SessionManagerAPI {
     reviewList: (payload: VideoReviewListPayload) => Promise<VideoReview[]>;
     /** The human review decision for a 'waiting' entry: 'approve' queues the final run in the building Epic, 'changes' re-runs the review stage with the note. Desktop only (never via the phone relay); one in-flight decide per entry. */
     reviewDecide: (payload: VideoReviewDecidePayload) => Promise<VideoReviewDecideResult>;
+    /** Re-build a finished video entry from the owner's edited script as one final run in its building Epic. Desktop only (never via the phone relay). */
+    rebuildWithScript: (payload: RebuildWithScriptPayload) => Promise<RebuildWithScriptResult>;
     /** Re-dispatch the final stage of an approved entry whose final run failed (canRetry), reusing the recorded approval and inputs. Desktop only (never via the phone relay); one in-flight decide/retry per entry. */
     /** List this project's saved video styles, newest first. Rejects on an invalid cwd. */
     stylesList: (payload: VideoStylesListPayload) => Promise<SavedVideoStyle[]>;

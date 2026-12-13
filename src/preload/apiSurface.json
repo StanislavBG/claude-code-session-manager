@@ -1948,6 +1948,13 @@
  },
  {
   "ns": "projectPages",
+  "method": "rebuildWithScript",
+  "channel": "project-videos:rebuild-with-script",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "projectPages",
   "method": "stylesList",
   "channel": "project-videos:styles-list",
   "kind": "invoke",

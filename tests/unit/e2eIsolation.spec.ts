@@ -25,21 +25,57 @@ const RULES: Rule[] = [
   { name: 'electron.launch(', re: /\belectron\.launch\(/, exempt: LAUNCH_HELPER },
 ]
 
-/** Strip comments so prose like "never os.homedir()" doesn't trip the guard. */
-function codeOf(line: string): string {
-  const t = line.trim()
-  if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return ''
-  return line.replace(/\s\/\/.*$/, '')
+/**
+ * Strip comments so prose like "never os.homedir()" doesn't trip the guard.
+ * Tracks block comments across lines and string literals ('', "", ``), so a
+ * `/*` or `//` inside a string is code, and a code line starting with `*` is code.
+ * Returns one code string per source line (comment text replaced by a space).
+ */
+function codeLines(src: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let inBlock = false
+  let quote: string | null = null
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    const n = src[i + 1]
+    if (c === '\n') {
+      out.push(cur)
+      cur = ''
+      // Plain quotes cannot span lines; template literals can.
+      if (quote === "'" || quote === '"') quote = null
+      continue
+    }
+    if (inBlock) {
+      if (c === '*' && n === '/') { inBlock = false; i++; cur += ' ' }
+      continue
+    }
+    if (quote) {
+      cur += c
+      if (c === '\\') { if (n !== undefined && n !== '\n') { cur += n; i++ } }
+      else if (c === quote) quote = null
+      continue
+    }
+    if (c === '/' && n === '*') { inBlock = true; i++; continue }
+    if (c === '/' && n === '/') {
+      while (i + 1 < src.length && src[i + 1] !== '\n') i++
+      continue
+    }
+    if (c === "'" || c === '"' || c === '`') quote = c
+    cur += c
+  }
+  out.push(cur)
+  return out
 }
 
 export function scanSource(rel: string, src: string): string[] {
   const out: string[] = []
-  src.split('\n').forEach((line, i) => {
-    const code = codeOf(line)
-    if (!code) return
+  const lines = src.split('\n')
+  codeLines(src).forEach((code, i) => {
+    if (!code.trim()) return
     for (const r of RULES) {
       if (r.exempt === rel) continue
-      if (r.re.test(code)) out.push(`${rel}:${i + 1}: ${r.name} — ${line.trim()}`)
+      if (r.re.test(code)) out.push(`${rel}:${i + 1}: ${r.name} — ${lines[i].trim()}`)
     }
   })
   return out
@@ -89,5 +125,19 @@ describe('e2e isolation guard', () => {
     ].join('\n')
     expect(scanSource('tests/e2e/fake.spec.ts', ok)).toEqual([])
     expect(scanSource(LAUNCH_HELPER, "await electron.launch({})")).toEqual([])
+  })
+
+  it('comment stripping tracks block comments and string literals', () => {
+    const f = 'tests/e2e/fake.spec.ts'
+    // (1) a code line starting with `*` outside a block comment is code.
+    expect(scanSource(f, 'const a = 2\n  * os.homedir()')).toHaveLength(1)
+    // (2) inside a multi-line block comment it is not.
+    expect(scanSource(f, '/*\n  prose\n  os.homedir()\n*/\nconst x = 1')).toEqual([])
+    // (3) code after a closed one-line block comment is code.
+    expect(scanSource(f, '/* c */ os.homedir()')).toHaveLength(1)
+    // (4) `/*` inside a string does not open a block.
+    expect(scanSource(f, "const g = '**/*.ts'\nconst h = os.homedir()")).toHaveLength(1)
+    // (5) `//` inside a string does not truncate the line.
+    expect(scanSource(f, "const u = 'http://x'; os.homedir()")).toHaveLength(1)
   })
 })

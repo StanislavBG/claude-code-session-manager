@@ -60,6 +60,11 @@ export type LaunchOptions = {
   openProject?: boolean
   /** Extra Electron args, inserted before the app path. */
   extraArgs?: string[]
+  /**
+   * Collects the Electron main process's stdout+stderr, one entry per chunk.
+   * Attached before firstWindow() so boot-time logs are captured.
+   */
+  mainStdout?: string[]
 }
 
 export async function launchApp(opts: LaunchOptions = {}): Promise<{
@@ -117,6 +122,12 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
       ...(opts.env ?? {}),
     },
   })
+  if (opts.mainStdout) {
+    const sink = opts.mainStdout
+    const proc = app.process()
+    proc.stdout?.on('data', (d: Buffer) => sink.push(d.toString()))
+    proc.stderr?.on('data', (d: Buffer) => sink.push(d.toString()))
+  }
   const win = await app.firstWindow()
   // Capture renderer-side errors so callers can assert clean mounts.
   win.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))

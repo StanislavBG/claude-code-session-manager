@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { KIND_CARDS, briefKey, buildPhase, cfgFromDispatch, scriptState, studioReview } from '../studioModel'
+import { KIND_CARDS, approvedByLabel, briefKey, buildPhase, cfgFromDispatch, scriptState, studioReview } from '../studioModel'
 import { videoDefaults } from '../../composerTemplates'
 import type { VideoReview } from '../../../../../../../preload/api'
 
@@ -50,5 +50,15 @@ describe('studio model', () => {
     expect(cfg).toMatchObject({ kind: 'Feature', target: 'Search', style: 'Fun', voice: 'v1', length: 60, mascot: false, focus: 'No jargon' })
     expect(briefKey(cfg)).not.toBe(briefKey({ ...cfg, focus: 'other' }))
     expect(briefKey(cfg)).toBe(briefKey({ ...cfg, style: 'Auto' }))
+  })
+})
+
+describe('approvedByLabel', () => {
+  it('names the owner, else the script, else nothing', () => {
+    expect(approvedByLabel(null)).toBeNull()
+    expect(approvedByLabel(review())).toBeNull()
+    expect(approvedByLabel(review({ status: 'approved', decision: { entryId: 'e1', decision: 'approve', at: '2026-12-11 9:00 PST', decidedAt: 'x' } }))).toBe('by you at 2026-12-11 9:00 PST')
+    expect(approvedByLabel(review({ status: 'approved', approval: { entryId: 'e1', by: 'script', at: '2026-12-11 9:00 PST via script', approvedAt: 'x' } }))).toBe('by the script at 2026-12-11 9:00 PST')
+    expect(approvedByLabel(review({ decision: { entryId: 'e1', decision: 'changes', note: 'n', decidedAt: 'x' } }))).toBeNull()
   })
 })

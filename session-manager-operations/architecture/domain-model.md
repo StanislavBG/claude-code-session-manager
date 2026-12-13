@@ -166,7 +166,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   click** in Project Home ▸ Video approves it, asks for changes on it, or retries its failed final run
   ([limits, stored approval time, Retry](../project-pages/README.md#review-step-videosidreview)). No agent tool
   or route writes `decision.json`, so an agent can never approve its own review and the final build only follows
-  a human's say-so.
+  a human's say-so — or, for a scripted Demo Video press without Review first, the script's own `approval.json`,
+  which exists only because a human ticked 'Scripts may run Demo Video' for that project.
 - **An Epic's title and objective never change while its session lives, and they form its first prompt.** The New Epic
   card composes both through `composeEpicIntake` and sends the objective at creation; nothing rewrites
   `goalText` afterwards, because iteration belongs in follow-up messages and one short-lived Epic per unit of

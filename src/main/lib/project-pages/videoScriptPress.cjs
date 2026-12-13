@@ -185,6 +185,8 @@ function validRun(run) {
     if (c.success) out.caller = c.data;
   }
   if (boundedString(run.fromEpicId, 200)) out.fromEpicId = run.fromEpicId;
+  // Two-pass scripted press: approve the drafted script on the script's behalf (no reviewFirst).
+  if (run.autoApprove === true) out.autoApprove = true;
   return out;
 }
 

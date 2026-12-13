@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable, INACTIVE_ERROR, NOT_RETRYABLE_ERROR } = require('../videoReviewIpc.cjs');
+const { registerVideoReviewIpc, autoApproveScripted, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable, INACTIVE_ERROR, NOT_RETRYABLE_ERROR } = require('../videoReviewIpc.cjs');
 const videoReview = require('../videoReview.cjs');
 const { schemas } = require('../../../ipcSchemas.cjs');
 
@@ -411,4 +411,73 @@ test('buildPassInstructions replaces style and voice lines, Default drops Voice,
     'Video kind: TikTok\nVideo style: Fun\nVideo length: 30\nApproved script: a/script.json',
   );
   expect(buildPassInstructions('Video kind: Feature\nVideo style: Auto', { voice: 'v1' })).toBe('Video kind: Feature\nVideo style: Auto\nVoice: v1');
+});
+
+// ── scripted two-pass: the script approves its own drafted script ──
+
+const fakePress = (run, switchOn = true) => ({
+  findScriptRun: vi.fn(() => run),
+  isVideoScriptSwitchOn: vi.fn(() => switchOn),
+});
+
+test('autoApproveScripted: dispatches the final stage and writes approval.json, never decision.json', async () => {
+  const { cwd, deps } = await setup({ macroId: 'builtin-demo-video' });
+  deps.videoScriptPress = fakePress({ entryId: ENTRY, autoApprove: true });
+  const r = await autoApproveScripted(cwd, ENTRY, deps);
+  expect(r.ok).toBe(true);
+  expect(deps.createPrd).toHaveBeenCalledTimes(1);
+  const goal = deps.createPrd.mock.calls[0][0].goal;
+  expect(goal).toMatch(/Review: approved by the owner at .* via script/);
+  expect(fs.existsSync(decisionPath(cwd))).toBe(false);
+  const rev = await videoReview.readReview(cwd, ENTRY);
+  expect(rev.status).toBe('approved');
+  expect(rev.approval).toMatchObject({ entryId: ENTRY, by: 'script' });
+  expect(rev.approval.at).toMatch(/via script$/);
+  expect(rev.dispatch).toMatchObject({ stage: 'final', slug: r.slug });
+  // The owner can no longer decide on the same material.
+  const again = await videoReview.writeDecision(cwd, ENTRY, { decision: 'approve' });
+  expect(again).toMatchObject({ ok: false });
+});
+
+test.each([
+  ['no ledger run', null, true],
+  ['a reviewFirst run', { entryId: ENTRY }, true],
+  ['the switch turned off', { entryId: ENTRY, autoApprove: true }, false],
+])('autoApproveScripted skips %s and dispatches nothing', async (_name, run, switchOn) => {
+  const { cwd, deps } = await setup({ macroId: 'builtin-demo-video' });
+  deps.videoScriptPress = fakePress(run, switchOn);
+  const r = await autoApproveScripted(cwd, ENTRY, deps);
+  expect(r).toMatchObject({ ok: false, skipped: true });
+  expect(deps.createPrd).not.toHaveBeenCalled();
+  expect((await videoReview.readReview(cwd, ENTRY)).status).toBe('waiting');
+});
+
+test('autoApproveScripted skips a non-Demo-Video entry and refuses an inactive Epic', async () => {
+  const tool = await setup();
+  tool.deps.videoScriptPress = fakePress({ entryId: ENTRY, autoApprove: true });
+  expect(await autoApproveScripted(tool.cwd, ENTRY, tool.deps)).toMatchObject({ ok: false, skipped: true });
+  const parked = await setup({ macroId: 'builtin-demo-video', epicStatus: 'merged' });
+  parked.deps.videoScriptPress = fakePress({ entryId: ENTRY, autoApprove: true });
+  expect(await autoApproveScripted(parked.cwd, ENTRY, parked.deps)).toEqual({ ok: false, error: INACTIVE_ERROR });
+  expect(parked.deps.createPrd).not.toHaveBeenCalled();
+});
+
+test('autoApproveScripted runs once: a second call finds the entry approved', async () => {
+  const { cwd, deps } = await setup({ macroId: 'builtin-demo-video' });
+  deps.videoScriptPress = fakePress({ entryId: ENTRY, autoApprove: true });
+  expect((await autoApproveScripted(cwd, ENTRY, deps)).ok).toBe(true);
+  expect(await autoApproveScripted(cwd, ENTRY, deps)).toMatchObject({ ok: false, skipped: true });
+  expect(deps.createPrd).toHaveBeenCalledTimes(1);
+});
+
+test('a script-approved entry whose final run failed is retryable with the script stamp', async () => {
+  const { cwd, deps, retry } = await setup({ macroId: 'builtin-demo-video' });
+  deps.videoScriptPress = fakePress({ entryId: ENTRY, autoApprove: true });
+  const first = await autoApproveScripted(cwd, ENTRY, deps);
+  deps.loadJobs.mockImplementation(async () => [{ slug: first.slug, cwd, status: 'failed', finishedAt: new Date().toISOString() }]);
+  deps.readHistoryTail = vi.fn(async () => '');
+  deps.createPrd.mockClear();
+  const r = await retry();
+  expect(r.ok).toBe(true);
+  expect(deps.createPrd.mock.calls[0][0].goal).toMatch(/approved by the owner at .* via script/);
 });

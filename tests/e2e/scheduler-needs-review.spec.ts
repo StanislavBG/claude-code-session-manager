@@ -15,12 +15,19 @@
  * longer needs_review and the verdict block is hidden. That is the self-heal ladder working, not a
  * dropped status; this spec checks the parked card a human sees.
  *
+ * Root cause of CI run 49175355656 (both tests red): scheduler.cjs reconcilePass dropped any row
+ * whose PRD it could not see unless its status was pending/running/quarantined, and the tab-only
+ * sandbox project is not in prdPaths.candidatePrdsDirs() — so the first schedule:state fetch
+ * (getPayload → reconcile) silently deleted this needs_review row. Fixed there; pinned by
+ * src/main/__tests__/scheduler-reconcile-keeps-parked-row.test.cjs. On failure, withDiagnostics
+ * appends the main process's row (schedule:state) and the SM_E2E_BOOT_LOG tail.
+ *
  * Do NOT queue this as a scheduler job — CI runs it.
  */
 import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
-import { launchApp, navigateToTab, createSandbox, disposeSandbox, type E2ESandbox } from './_helpers/launchApp'
+import { launchApp, navigateToTab, createSandbox, disposeSandbox, MAIN_STDOUT_LOG, type E2ESandbox } from './_helpers/launchApp'
 
 const EPIC_ID = 'e2e-needs-review-epic'
 const TEST_SLUG = 'e2e-needs-review-test'
@@ -72,6 +79,37 @@ test.beforeEach(() => {
 
 test.afterEach(() => disposeSandbox(sandbox))
 
+/** Main-process view of TEST_SLUG's row + boot-log tail, for assertion messages. */
+async function diagnostics(win: Page): Promise<string> {
+  let row: string
+  try {
+    row = await win.evaluate(async (slug) => {
+      const snap = await window.api.schedule.state()
+      const j = snap?.jobs?.find((x: { slug: string }) => x.slug === slug)
+      return JSON.stringify(j ?? { missing: true, slugs: snap?.jobs?.map((x: { slug: string }) => x.slug) ?? null })
+    }, TEST_SLUG)
+  } catch (e) {
+    row = `schedule:state read failed: ${(e as Error).message}`
+  }
+  let tail: string
+  try {
+    tail = fs.readFileSync(path.join(sandbox.root, MAIN_STDOUT_LOG), 'utf8').split('\n').slice(-60).join('\n')
+  } catch (e) {
+    tail = `boot log unreadable: ${(e as Error).message}`
+  }
+  return `\n--- schedule:state row for ${TEST_SLUG} ---\n${row}\n--- ${MAIN_STDOUT_LOG} tail ---\n${tail}`
+}
+
+async function withDiagnostics(win: Page, body: () => Promise<void>): Promise<void> {
+  try {
+    await body()
+  } catch (e) {
+    const err = e as Error
+    err.message = `${err.message}${await diagnostics(win)}`
+    throw err
+  }
+}
+
 async function openPrds(win: Page) {
   await win.evaluate(() => localStorage.setItem('sm.schedulerTab.subView', 'prds'))
   await navigateToTab(win, 'scheduler')
@@ -88,11 +126,13 @@ test('needs_review status is on the seeded PRD card', async () => {
   test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok', SM_AUTOFIX_DISABLE: '1' } })
   try {
-    await openPrds(win)
-    const c = card(win)
-    await expect(c).toBeVisible({ timeout: 15_000 })
-    // SchedulerPrdsView keeps the raw status in an sr-only span next to the status pill.
-    await expect(c.locator('span.sr-only', { hasText: /^needs_review$/ })).toHaveCount(1, { timeout: 5_000 })
+    await withDiagnostics(win, async () => {
+      await openPrds(win)
+      const c = card(win)
+      await expect(c).toBeVisible({ timeout: 15_000 })
+      // SchedulerPrdsView keeps the raw status in an sr-only span next to the status pill.
+      await expect(c.locator('span.sr-only', { hasText: /^needs_review$/ })).toHaveCount(1, { timeout: 5_000 })
+    })
   } finally {
     await app.close()
   }
@@ -102,12 +142,14 @@ test('needs_review card shows verifier verdict and Re-fire button', async () => 
   test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok', SM_AUTOFIX_DISABLE: '1' } })
   try {
-    await openPrds(win)
-    const c = card(win)
-    await expect(c).toBeVisible({ timeout: 15_000 })
-    // verdictLabel('transcript_errors') in scheduler/sched-primitives.tsx VERDICT_LABELS.
-    await expect(c.getByText('transcript had errors')).toBeVisible({ timeout: 5_000 })
-    await expect(c.locator('button', { hasText: /^re-fire$/i })).toBeVisible({ timeout: 5_000 })
+    await withDiagnostics(win, async () => {
+      await openPrds(win)
+      const c = card(win)
+      await expect(c).toBeVisible({ timeout: 15_000 })
+      // verdictLabel('transcript_errors') in scheduler/sched-primitives.tsx VERDICT_LABELS.
+      await expect(c.getByText('transcript had errors')).toBeVisible({ timeout: 5_000 })
+      await expect(c.locator('button', { hasText: /^re-fire$/i })).toBeVisible({ timeout: 5_000 })
+    })
   } finally {
     await app.close()
   }

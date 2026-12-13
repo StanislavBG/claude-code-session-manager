@@ -2465,7 +2465,11 @@ async function reconcilePass(state) {
       // file may be unreadable, on a project whose dir failed to enumerate,
       // or mid-move. "I can't see it" is not "the user deleted it", so the
       // row survives — worst case it re-resolves on the next pass.
-      if (job.status === 'pending' || job.status === 'running' || job.status === 'quarantined') {
+      // Every NON-terminal status survives (needs_review, investigating, …):
+      // listing only pending/running/quarantined here silently dropped a
+      // parked needs_review row whose project was missing from
+      // candidatePrdsDirs (CI run 49175355656; scheduler-reconcile-keeps-parked-row.test.cjs).
+      if (job.status !== 'completed' && job.status !== 'failed' && job.status !== 'skipped') {
         // Exception: a PENDING row whose PRD has an archived twin was
         // retired on purpose (work landed by other means — e.g. implemented
         // inline — and the source .md moved to prds-archived/). Keeping it

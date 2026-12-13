@@ -62,7 +62,9 @@
  * Presentational: entries, macro, launch state, job status and the last launch come from ProjectHome
  * through ProjectPagesSection; rename / delete go through ProjectLibraryList's `v2` layout.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useToast } from '../../../../state/toast'
+import type { SavedStyle } from './studio/LookStage'
 import { AlmanacIcon } from '../../../layout/AlmanacIcon'
 import { VideoPlayer } from './VideoPlayer'
 import { createdLabel, fitInstructions } from './PagesPane'
@@ -95,7 +97,9 @@ import {
   type BuildLaunch,
 } from './BuildingPanel'
 import type { ProjectVideoEntry } from '../../../../lib/projectPages/useProjectPagesOutput'
-import type { Macro, MacroJobStatus, ProjectVideoMeta, ProjectVideoOutcome, VideoReview } from '../../../../../preload/api'
+import type { Macro, MacroJobStatus, ProjectVideoMeta, ProjectVideoOutcome, SavedVideoStyleBase, VideoReview } from '../../../../../preload/api'
+
+const NO_SAVED: readonly SavedStyle[] = []
 import type { LaunchFn } from './ToolsPane'
 
 const GENERATE_CLASS =
@@ -558,6 +562,25 @@ export function VideosPane({
   // The open studio (mounted per open — it reads `open` once): Generate video / an empty-state card at
   // Brief, Regenerate… at Brief pre-filled from the entry.
   const [studio, setStudio] = useState<StudioOpen | null>(null)
+  const showToast = useToast((s) => s.show)
+  // This project's saved looks (LookStage gallery), reloaded on mount and after each save.
+  const [savedStyles, setSavedStyles] = useState<readonly SavedStyle[]>(NO_SAVED)
+  const reloadStyles = useCallback(async () => {
+    const listFn = window.api?.projectPages?.stylesList
+    if (!cwd || typeof listFn !== 'function') return
+    try {
+      const list = await listFn({ cwd })
+      setSavedStyles((list ?? []).map((s) => ({ id: s.id, name: s.name, base: s.base, referenceEntryId: s.referenceEntryId })))
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    }
+  }, [cwd, showToast])
+  useEffect(() => {
+    void reloadStyles()
+  }, [reloadStyles])
+  // The inline 'Save this look as a style' name field; null = closed.
+  const [styleName, setStyleName] = useState<string | null>(null)
+  const [savingStyle, setSavingStyle] = useState(false)
   // VideoReviewPanel's last loaded list (every status).
   const [reviews, setReviews] = useState<VideoReview[]>(NO_REVIEWS)
   // Badge job status by macro id: each tool's job plus Demo Video's own (its reviewed entries).
@@ -759,6 +782,28 @@ export function VideosPane({
   const sub = buildingShown ? videoBuildSub(lastLaunch?.lines) : selected ? videoSub(selected) : ''
   const epicId = build?.epicId ?? null
 
+  const saveBase = selected && !buildingShown && !selectedTool ? videoStyle(selected.meta?.style).id : 'Auto'
+  const canSaveLook = !!cwd && !!selected?.meta && saveBase !== 'Auto'
+  const saveLook = async () => {
+    const name = (styleName ?? '').trim()
+    const saveFn = window.api?.projectPages?.stylesSave
+    if (!cwd || !selected || !name || savingStyle || typeof saveFn !== 'function') return
+    setSavingStyle(true)
+    try {
+      const res = await saveFn({ cwd, name, base: saveBase as SavedVideoStyleBase, referenceEntryId: selected.id })
+      if (res && res.ok) {
+        setStyleName(null)
+        await reloadStyles()
+      } else {
+        showToast('error', res && !res.ok ? res.error : 'Saving the style failed')
+      }
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingStyle(false)
+    }
+  }
+
   if (studio) {
     return (
       <VideoStudio
@@ -769,6 +814,7 @@ export function VideosPane({
         launching={launching}
         jobStatus={jobStatus}
         personaName={personaName}
+        savedStyles={savedStyles}
         reloadKey={reviewReloadKey}
         onDraft={launch}
         onClose={() => setStudio(null)}
@@ -857,6 +903,39 @@ export function VideosPane({
                   </button>
                 )
               )}
+              {canSaveLook &&
+                (styleName === null ? (
+                  <button type="button" data-testid="save-look-as-style" onClick={() => setStyleName('')} className={REGENERATE_CLASS}>
+                    Save this look as a style
+                  </button>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <input
+                      data-testid="save-look-name"
+                      aria-label="Style name"
+                      autoFocus
+                      value={styleName}
+                      onChange={(e) => setStyleName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void saveLook()
+                        if (e.key === 'Escape') setStyleName(null)
+                      }}
+                      className="rounded-md border border-rule-structural bg-bg-hi px-2 py-1 text-[13px] text-fg"
+                    />
+                    <button
+                      type="button"
+                      data-testid="save-look-save"
+                      disabled={!styleName.trim() || savingStyle}
+                      onClick={() => void saveLook()}
+                      className={REGENERATE_CLASS}
+                    >
+                      Save
+                    </button>
+                    <button type="button" data-testid="save-look-cancel" onClick={() => setStyleName(null)} className={REGENERATE_CLASS}>
+                      Cancel
+                    </button>
+                  </span>
+                ))}
             </div>
             {build && buildingShown ? (
               <BuildingPanel

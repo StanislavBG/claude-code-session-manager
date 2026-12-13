@@ -82,6 +82,14 @@ export interface VideoStudioProps {
 
 const NO_STYLES: readonly SavedStyle[] = []
 
+/** A `saved:<id>` pick sends its base as `style` plus `savedStyle: <id>`; a built-in style sends only `style`. */
+export function lookPayload(style: string, saved: readonly SavedStyle[]): { style: string; savedStyle?: string } {
+  if (!style.startsWith('saved:')) return { style }
+  const id = style.slice('saved:'.length)
+  const s = saved.find((x) => x.id === id)
+  return s ? { style: s.base, savedStyle: s.id } : { style }
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -229,7 +237,7 @@ export function VideoStudio({
               entryId: review.entryId,
               decision,
               // Look and Voice are build-pass inputs: the picks made since the draft reach the build.
-              style: cfg.style,
+              ...lookPayload(cfg.style, savedStyles),
               voice: cfg.voice ?? '',
               ...(edited && script ? { script: serializeScript(script) } : {}),
             }

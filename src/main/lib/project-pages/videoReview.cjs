@@ -265,7 +265,8 @@ function parseApprovedScript(json) {
 
 /**
  * writeApprovedScript(cwd, entryId, json, { by? }) -> { ok: true, path, rel } | { ok: false, error }
- * The owner's approved script; refused unless the entry has material waiting for a decision.
+ * The owner's approved script; refused unless the entry has material waiting for a decision, or
+ * opts.allowFinished is true and the entry is finished (videos/<id>/meta.json exists).
  */
 async function writeApprovedScript(cwd, entryId, json, opts = {}) {
   if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
@@ -274,19 +275,24 @@ async function writeApprovedScript(cwd, entryId, json, opts = {}) {
   const parsed = parseApprovedScript(json);
   if (!parsed.ok) return parsed;
   const dir = reviewDir(cwd, entryId);
-  const { material } = await readRecords(dir);
-  if (!material) return { ok: false, error: 'no material to decide on' };
+  const finished = !!(opts && opts.allowFinished === true)
+    && fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'));
+  if (!finished) {
+    const { material } = await readRecords(dir);
+    if (!material) return { ok: false, error: 'no material to decide on' };
+  }
   const abs = path.join(dir, 'script.json');
   await writeJson(abs, { ...parsed.script, entryId, by, savedAt: nowIso() });
   return { ok: true, path: abs, rel: SCRIPT_REL.replace('{id}', entryId) };
 }
 
-/** readReview(cwd, entryId) -> { entryId, dispatch, material, decision, status } | null */
+/** readReview(cwd, entryId) -> { entryId, dispatch, material, decision, script, status } | null */
 async function readReview(cwd, entryId) {
   if (!validEntryId(entryId)) return null;
   const dir = reviewDir(cwd, entryId);
   if (!fs.existsSync(dir)) return null;
   const records = await readRecords(dir);
+  const script = await readJsonOr(path.join(dir, 'script.json'), null);
   let material = records.material;
   if (material) {
     const images = Array.isArray(material.images) ? material.images : [];
@@ -302,6 +308,7 @@ async function readReview(cwd, entryId) {
     dispatch: records.dispatch,
     material,
     decision: records.decision,
+    script,
     status: reviewStatus(records),
   };
 }

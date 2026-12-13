@@ -82,7 +82,7 @@ const decisionPath = (cwd) => path.join(cwd, 'session-manager-operations', 'proj
 
 test('registers exactly the two renderer channels', async () => {
   const { handlers } = await setup();
-  expect(Object.keys(handlers).sort()).toEqual(['project-videos:review-decide', 'project-videos:review-list', 'project-videos:review-retry']);
+  expect(Object.keys(handlers).sort()).toEqual(['project-videos:rebuild-with-script', 'project-videos:review-decide', 'project-videos:review-list', 'project-videos:review-retry']);
 });
 
 test('review-list returns listReviews for a validatePath-checked cwd', async () => {
@@ -482,4 +482,57 @@ test('autoApproveScripted: legacy free-text material approves without script.jso
   expect(r).toMatchObject({ ok: true, stage: 'final' });
   expect(ctx.deps.createPrd.mock.calls[0][0].goal).not.toContain('Approved script:');
   expect(fs.existsSync(scriptPath(ctx.cwd))).toBe(false);
+});
+
+const SCRIPT = JSON.stringify({ contract: 'video-script/v1', claims: [], lines: [{ id: 'l1', text: 'New opening line' }] });
+const metaPath = (cwd) => path.join(cwd, 'session-manager-operations', 'project-pages', 'videos', ENTRY, 'meta.json');
+
+async function finished(over) {
+  const ctx = await approvedWithJob('completed', over);
+  fs.writeFileSync(metaPath(ctx.cwd), '{}');
+  const rebuild = (p) => ctx.handlers['project-videos:rebuild-with-script']({}, { cwd: ctx.cwd, entryId: ENTRY, ...p });
+  return { ...ctx, rebuild };
+}
+
+test('rebuild-with-script: one final run with Approved script + Replace entry; readReview returns the script', async () => {
+  const { cwd, deps, rebuild } = await finished();
+  const r = await rebuild({ script: SCRIPT, voice: '' });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  expect(deps.createPrd).toHaveBeenCalledTimes(1);
+  const goal = deps.createPrd.mock.calls[0][0].goal;
+  expect(goal).toContain('Approved script: session-manager-operations/project-pages/videos/vid-abc/review/script.json');
+  expect(goal).toContain(`Replace entry: ${ENTRY}`);
+  expect(goal).toMatch(/Review: approved by the owner at /);
+  const rev = await videoReview.readReview(cwd, ENTRY);
+  expect(rev.script).toMatchObject({ contract: 'video-script/v1', entryId: ENTRY, by: { via: 'human' } });
+  expect(rev.script.lines[0].text).toBe('New opening line');
+});
+
+test('rebuild-with-script refusals dispatch nothing', async () => {
+  const a = await finished();
+  fs.rmSync(metaPath(a.cwd));
+  expect((await a.rebuild({ script: SCRIPT })).ok).toBe(false);
+  const b = await finished();
+  expect((await b.rebuild({ script: '{"contract":"nope"}' })).ok).toBe(false);
+  const c = await finished();
+  fs.rmSync(path.join(c.cwd, 'session-manager-operations', 'project-pages', 'videos', ENTRY, 'review', 'dispatch.json'));
+  expect((await c.rebuild({ script: SCRIPT })).ok).toBe(false);
+  const d = await finished();
+  let release;
+  d.deps.createPrd.mockImplementationOnce(() => new Promise((res) => { release = () => res({ ok: true }); }));
+  const first = d.rebuild({ script: SCRIPT });
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  expect((await d.rebuild({ script: SCRIPT })).error).toMatch(/already in progress/);
+  release(); await first;
+  for (const x of [a, b, c]) expect(x.deps.createPrd).not.toHaveBeenCalled();
+  expect(d.deps.createPrd).toHaveBeenCalledTimes(1);
+});
+
+test('writeApprovedScript allowFinished needs meta.json', async () => {
+  const cwd = await mkTmpCwd();
+  await videoReview.recordDispatch(cwd, ENTRY, { macroId: 'm', stage: 'final' });
+  expect((await videoReview.writeApprovedScript(cwd, ENTRY, SCRIPT, { allowFinished: true })).ok).toBe(false);
+  fs.writeFileSync(metaPath(cwd), '{}');
+  expect((await videoReview.writeApprovedScript(cwd, ENTRY, SCRIPT, { allowFinished: true })).ok).toBe(true);
+  expect((await videoReview.readReview(cwd, ENTRY)).script.lines).toHaveLength(1);
 });

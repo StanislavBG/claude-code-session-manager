@@ -2,7 +2,7 @@
 
 /**
  * videoReviewIpc.cjs — IPC handlers `project-videos:review-list`,
- * `project-videos:review-decide` and `project-videos:review-retry`: the human
+ * `project-videos:review-decide`, `project-videos:rebuild-with-script` and `project-videos:review-retry`: the human
  * review step of a project Video tool entry or a built-in Demo Video entry
  * (dispatch.macroId 'builtin-demo-video') — decide/retry re-dispatch whatever
  * macroId dispatch.json recorded, with no tool lookup of their own. Renderer IPC only — no admin route or MCP tool reaches a
@@ -31,6 +31,8 @@
  *       optional readHistoryTail, and videoReview / runToolJob /
  *       jobStatusesBySlug / now overrides for tests.
  */
+
+const fs = require('node:fs');
 
 const NOT_RETRYABLE_ERROR = 'only an approved entry whose final run failed can be retried';
 const IN_FLIGHT_ERROR = 'a decision or retry for this entry is already in progress';
@@ -172,34 +174,9 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       ? { decision: 'approved', at }
       : { decision: 'changes', note: trimmedNote };
 
-    let extra = dispatch.extraInstructions;
-    let savedStyleRel = null;
-    if (decision === 'approve' && typeof savedStyle === 'string' && savedStyle) {
-      const videoStyles = deps.videoStyles || defaultVideoStyles();
-      if (!videoStyles) return { ok: false, error: 'saved video styles are unavailable' };
-      const styles = await videoStyles.listStyles(cwd);
-      if (!Array.isArray(styles) || !styles.some((s) => s && s.id === savedStyle)) {
-        return { ok: false, error: `saved style ${savedStyle} not found` };
-      }
-      savedStyleRel = `session-manager-operations/project-pages/videos/_styles/${savedStyle}.json`;
-    }
-    if (decision === 'approve' && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string' || savedStyleRel)) {
-      let scriptRel = null;
-      if (typeof script === 'string') {
-        const saved = await videoReview.writeApprovedScript(cwd, entryId, script, by ? { by } : {});
-        if (!saved || saved.ok !== true) return { ok: false, error: (saved && saved.error) || 'script not saved' };
-        scriptRel = saved.rel;
-      }
-      extra = buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel });
-    }
-
-    const result = await runToolJob(deps, {
-      cwd,
-      macroId: dispatch.macroId,
-      epicId: dispatch.epicId,
-      inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
-      extraInstructions: replaceEntryInstructions(extra, entryId),
-      review,
+    const result = await dispatchRun(deps, videoReview, runToolJob, {
+      cwd, entryId, dispatch, review, by,
+      buildPass: decision === 'approve', script, style, voice, savedStyle,
     });
     if (!result || result.ok !== true) {
       return { ok: false, error: (result && result.error) || 'dispatch failed' };
@@ -214,6 +191,83 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       return { ok: false, error: `run queued (${result.slug}) but the decision was not recorded: ${(written && written.error) || 'unknown error'}` };
     }
     return { ok: true, slug: result.slug, stage: result.stage, decision: written.decision };
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+/**
+ * dispatchRun — the one dispatch path for decide and rebuild-with-script: when `buildPass`, saves the
+ * approved script (writeApprovedScript, `allowFinished` passed through) and applies the build-pass
+ * lines (buildPassInstructions), then runs the recorded tool with `Replace entry: <id>`.
+ * -> runToolJob's result | { ok: false, error }.
+ */
+async function dispatchRun(deps, videoReview, runToolJob, {
+  cwd, entryId, dispatch, review, by, buildPass, script, style, voice, savedStyle, allowFinished,
+}) {
+  let extra = dispatch.extraInstructions;
+  let savedStyleRel = null;
+  if (buildPass && typeof savedStyle === 'string' && savedStyle) {
+    const videoStyles = deps.videoStyles || defaultVideoStyles();
+    if (!videoStyles) return { ok: false, error: 'saved video styles are unavailable' };
+    const styles = await videoStyles.listStyles(cwd);
+    if (!Array.isArray(styles) || !styles.some((s) => s && s.id === savedStyle)) {
+      return { ok: false, error: `saved style ${savedStyle} not found` };
+    }
+    savedStyleRel = `session-manager-operations/project-pages/videos/_styles/${savedStyle}.json`;
+  }
+  if (buildPass && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string' || savedStyleRel)) {
+    let scriptRel = null;
+    if (typeof script === 'string') {
+      const opts = by ? { by } : {};
+      if (allowFinished) opts.allowFinished = true;
+      const saved = await videoReview.writeApprovedScript(cwd, entryId, script, opts);
+      if (!saved || saved.ok !== true) return { ok: false, error: (saved && saved.error) || 'script not saved' };
+      scriptRel = saved.rel;
+    }
+    extra = buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel });
+  }
+  return runToolJob(deps, {
+    cwd,
+    macroId: dispatch.macroId,
+    epicId: dispatch.epicId,
+    inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
+    extraInstructions: replaceEntryInstructions(extra, entryId),
+    review,
+  });
+}
+
+/**
+ * rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) — 'Edit script & rebuild'
+ * for a finished entry (videos/<id>/meta.json + review/dispatch.json): saves the owner's script
+ * (by human, allowFinished) and dispatches the final run in place. Writes no decision.
+ */
+async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) {
+  const videoReview = deps.videoReview || defaultVideoReview();
+  const runToolJob = deps.runToolJob || defaultRunToolJob();
+  const key = `${cwd}\0${entryId}`;
+  if (inFlight.has(key)) return { ok: false, error: IN_FLIGHT_ERROR };
+  inFlight.add(key);
+  try {
+    const { opsPath } = require('../opsOwnership.cjs');
+    if (!fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'))) {
+      return { ok: false, error: `entry ${entryId} is not a finished video` };
+    }
+    const rev = await videoReview.readReview(cwd, entryId);
+    const dispatch = rev && rev.dispatch;
+    if (!dispatch || typeof dispatch.macroId !== 'string' || !dispatch.macroId) {
+      return { ok: false, error: `entry ${entryId} has no recorded tool run` };
+    }
+    const parsed = videoReview.parseApprovedScript(script);
+    if (!parsed || !parsed.ok) return { ok: false, error: (parsed && parsed.error) || 'invalid script' };
+    if (!epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { ok: false, error: INACTIVE_ERROR };
+    const at = formatLocalAt(deps.now ? deps.now() : new Date());
+    const result = await dispatchRun(deps, videoReview, runToolJob, {
+      cwd, entryId, dispatch, review: { decision: 'approved', at }, by: { via: 'human' },
+      buildPass: true, script, style, voice, savedStyle, allowFinished: true,
+    });
+    if (!result || result.ok !== true) return { ok: false, error: (result && result.error) || 'dispatch failed' };
+    return { ok: true, slug: result.slug, stage: result.stage };
   } finally {
     inFlight.delete(key);
   }
@@ -304,6 +358,15 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
       style: payload.style,
       voice: payload.voice,
       savedStyle: payload.savedStyle,
+    });
+  });
+
+  ipcMain.handle('project-videos:rebuild-with-script', async (_event, rawPayload) => {
+    const payload = deps.schemas.projectVideosRebuildWithScript.parse(rawPayload);
+    const cwd = deps.validatePath(payload.cwd);
+    return rebuildWithScript(deps, {
+      cwd, entryId: payload.entryId, script: payload.script,
+      style: payload.style, voice: payload.voice, savedStyle: payload.savedStyle,
     });
   });
 

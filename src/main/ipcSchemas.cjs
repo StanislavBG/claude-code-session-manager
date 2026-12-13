@@ -1163,6 +1163,16 @@ const ENTRY_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const entryId = z.string().regex(ENTRY_ID_RE);
 // Project Video review step (project-pages/videoReviewIpc.cjs): renderer IPC only.
 const projectVideosReviewList = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+// 'Edit script & rebuild' for a finished entry: the owner's video-script/v1 JSON + build-pass picks.
+const projectVideosRebuildWithScript = z.object({
+  cwd: z.string().min(1).max(4096),
+  entryId,
+  script: z.string().min(2).max(32000),
+  style: z.string().min(1).max(80).optional(),
+  voice: z.string().max(80).optional(),
+  savedStyle: z.string().regex(ENTRY_ID_RE).optional(),
+}).strict();
+
 const projectVideosReviewDecide = z.object({
   cwd: z.string().min(1).max(4096),
   entryId,
@@ -2057,6 +2067,7 @@ module.exports = {
     macrosJobStatus,
     projectVideosReviewList,
     projectVideosReviewDecide,
+    projectVideosRebuildWithScript,
     projectVideosStylesList,
     projectVideosStylesSave,
     projectVideosStylesDelete,

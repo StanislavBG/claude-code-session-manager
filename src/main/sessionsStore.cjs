@@ -17,6 +17,24 @@ const os = require('node:os');
 const { ipcMain } = require('electron');
 const config = require('./config.cjs');
 
+/**
+ * Register every persisted tab's cwd as a config.cjs allowed root. Main learns
+ * a tab's cwd here (tabs.json load + every renderer sessions:save), before any
+ * pty spawn — a chat-only or not-yet-spawned tab otherwise left its project's
+ * ops root (e.g. ui-prefs/prefs.json) outside validatePath's boundary. The root
+ * comes only from the tab list, never from a requested write path.
+ */
+function registerTabRoots(tabs) {
+  if (!Array.isArray(tabs)) return;
+  for (const t of tabs) {
+    const cwd = t && typeof t.cwd === 'string' ? t.cwd : '';
+    if (!cwd || !path.isAbsolute(cwd)) continue;
+    let real;
+    try { real = fs.realpathSync(cwd); } catch { continue; }
+    config.addAllowedRoot(real);
+  }
+}
+
 let migrated = false;
 function storePath() {
   const p = path.join(os.homedir(), '.claude', 'session-manager', 'tabs.json');
@@ -33,6 +51,7 @@ async function load() {
     const raw = await fsp.readFile(p, 'utf8');
     const data = JSON.parse(raw);
     if (!data || !Array.isArray(data.tabs)) return { tabs: [], activeTabId: null, freshStart: false };
+    registerTabRoots(data.tabs);
     return {
       tabs: data.tabs,
       activeTabId: typeof data.activeTabId === 'string' ? data.activeTabId : null,
@@ -45,6 +64,7 @@ async function load() {
 }
 
 async function save({ tabs, activeTabId, freshStart }) {
+  registerTabRoots(tabs);
   const payload = { tabs, activeTabId, savedAt: Date.now() };
   if (freshStart) payload.freshStart = true;
   await config.writeJson(storePath(), payload);
@@ -69,4 +89,4 @@ async function markFreshRestart() {
   await save({ tabs: freshTabs, activeTabId, freshStart: true });
 }
 
-module.exports = { registerSessionsHandlers, load, save, storePath, markFreshRestart };
+module.exports = { registerSessionsHandlers, load, save, storePath, markFreshRestart, registerTabRoots };

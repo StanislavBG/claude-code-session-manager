@@ -2,10 +2,10 @@
  * Cycle 2 coverage spec — bundle C deliverables.
  *
  * Five tests covering the work shipped in cycle 2 bundle C:
- *   1. Overview cockpit pill aria-labels (model / effort / team).
+ *   1. Overview (Guild Hall) header renders.
  *   2. Cmd-K opens CommandPalette, fuzzy filter narrows, Enter dispatches
  *      nav:settings, Esc closes and restores focus.
- *   3. Overview cockpit renders instrument tiles; clicking one fires onNavigate.
+ *   3. Guild Hall session-slot counter renders.
  *   4. RecordingStatus stays above CommandPalette when isRecording=true.
  *   5. Toast appears when toast.error() fires and auto-expires after 5s.
  *   6. Density toggle persists across reload (cycle 1 smoke).
@@ -18,15 +18,15 @@
 import { test, expect } from '@playwright/test'
 import { launchApp, navigateToTab } from './_helpers/launchApp'
 
-test('Overview renders the Home dashboard hero + 5-hour window meter', async () => {
+test('Overview renders the Guild Hall header', async () => {
   const { app, win } = await launchApp()
   try {
-    // The old CockpitStrip (model/effort/team pills) was replaced by the Home
-    // dashboard in the Almanac redesign. Assert the new hero + usage meter.
+    // NavKey 'overview' (src/renderer/lib/navKey.ts) is now the Guild Hall
+    // (components/tabs/Home.tsx: data-testid="guild-hall", h1 "Guild Hall").
+    // The old Home hero (h1 "Claude Code", "5-hour window" meter) was removed.
     await navigateToTab(win, 'overview')
-
-    await expect(win.locator('h1:has-text("Claude Code")')).toBeVisible({ timeout: 10_000 })
-    await expect(win.locator('text=5-hour window').first()).toBeVisible({ timeout: 5_000 })
+    await expect(win.locator('[data-testid="guild-hall"]')).toBeVisible({ timeout: 10_000 })
+    await expect(win.locator('[data-testid="guild-hall"] h1')).toHaveText('Guild Hall')
   } finally {
     await app.close()
   }
@@ -38,6 +38,7 @@ test('Cmd-K opens CommandPalette, fuzzy filters, Enter navigates, Esc closes', a
     // Cmd-K (Meta+K) — on Linux Electron, Ctrl is Mod, but the App listener
     // accepts either metaKey OR ctrlKey.
     await win.keyboard.press('Control+K')
+    // CommandPalette.tsx: data-testid="command-palette", #cmdk-listbox; nav:settings = NavKey 'settings'.
     const dialog = win.locator('[data-testid="command-palette"]')
     await expect(dialog).toBeVisible({ timeout: 5_000 })
     await expect(dialog).toHaveAttribute('role', 'dialog')
@@ -70,22 +71,16 @@ test('Cmd-K opens CommandPalette, fuzzy filters, Enter navigates, Esc closes', a
   }
 })
 
-test('Overview Home shows quick-start actions and the recent/scheduler cards', async () => {
+// Removed: "Overview Home shows quick-start actions and the recent/scheduler
+// cards" — Quick start / Recent sessions were dropped in the Guild Hall redesign.
+test('Guild Hall shows the session-slot counter', async () => {
   const { app, win } = await launchApp()
   try {
     await navigateToTab(win, 'overview')
-
-    // The Instrument Cluster was replaced by the Home dashboard's Quick start
-    // actions plus the Recent-sessions and Scheduler-peek cards.
-    await expect(win.locator('text=Quick start').first()).toBeVisible({ timeout: 15_000 })
-    await expect(win.locator('h2:has-text("Recent sessions")')).toBeVisible({ timeout: 5_000 })
-
-    // Quick-start exposes several actionable buttons (Resume last / Draft a PRD
-    // / Add a project / Start a session).
-    const actions = win.locator('button').filter({
-      hasText: /resume last|draft a prd|add a project|start a session/i,
-    })
-    expect(await actions.count()).toBeGreaterThanOrEqual(3)
+    // Home.tsx header: data-testid="guild-hall-slots" → "<n> of <m> slots busy".
+    const slots = win.locator('[data-testid="guild-hall-slots"]')
+    await expect(slots).toBeVisible({ timeout: 15_000 })
+    await expect(slots).toHaveText(/^\d+ of \d+ slots busy$/)
   } finally {
     await app.close()
   }
@@ -202,6 +197,7 @@ test('Density toggle persists across reload', async () => {
       await window.api.config.writeJson('~/.claude/session-manager/ui-chrome-prefs.json', { density: 'compact' })
     })
     await win.reload()
+    // TabBar.tsx: data-testid="tour-tabbar".
     await win.waitForSelector('[data-testid="tour-tabbar"]', { timeout: 15_000 })
 
     const persisted = await win.evaluate(async () => {

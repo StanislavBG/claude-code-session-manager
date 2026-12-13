@@ -16,6 +16,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { ipcMain } = require('electron');
 const config = require('./config.cjs');
+const { isProjectRoot } = require('./lib/projectRootBound.cjs');
 
 /**
  * Register every persisted tab's cwd as a config.cjs allowed root. Main learns
@@ -28,36 +29,9 @@ function registerTabRoots(tabs) {
   if (!Array.isArray(tabs)) return;
   for (const t of tabs) {
     const cwd = t && typeof t.cwd === 'string' ? t.cwd : '';
-    if (!cwd || !path.isAbsolute(cwd)) continue;
-    let real;
-    try { real = fs.realpathSync(cwd); } catch { continue; }
-    if (!isProjectRoot(real)) { warnRefused(cwd); continue; }
-    config.addAllowedRoot(real);
+    const r = isProjectRoot(cwd);
+    if (r.ok && r.realPath) config.addAllowedRoot(r.realPath);
   }
-}
-
-const refusedWarned = new Set();
-function warnRefused(cwd) {
-  if (refusedWarned.has(cwd)) return;
-  refusedWarned.add(cwd);
-  console.warn(`[sessionsStore] refusing tab cwd as allowed root: ${cwd}`);
-}
-
-/**
- * Lower bound for a tab root: never a filesystem root, HOME, or a HOME
- * ancestor. Inside HOME any dir counts (matches pty.cjs checkInsideHomeOrRoots);
- * outside HOME only a dir that itself holds `.git` or `session-manager-operations`.
- */
-function isProjectRoot(real) {
-  if (path.parse(real).root === real) return false;
-  let home;
-  try { home = fs.realpathSync(os.homedir()); } catch { home = path.resolve(os.homedir()); }
-  if (real === home) return false;
-  const up = path.relative(real, home);
-  if (!up.startsWith('..') && !path.isAbsolute(up)) return false;
-  const down = path.relative(home, real);
-  if (down && !down.startsWith('..') && !path.isAbsolute(down)) return true;
-  return fs.existsSync(path.join(real, '.git')) || fs.existsSync(path.join(real, 'session-manager-operations'));
 }
 
 let migrated = false;

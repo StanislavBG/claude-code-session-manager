@@ -28,6 +28,7 @@ const { runClaudeP } = require('./lib/claude/runClaudeP.cjs');
 const { writeJson } = require('./config.cjs');
 const config = require('./config.cjs');
 const { opsPath } = require('./lib/opsOwnership.cjs');
+const { isProjectRoot } = require('./lib/projectRootBound.cjs');
 const { MEMORY_SLUG_RE } = require('./lib/memorySlug.cjs');
 
 const HOME = os.homedir();
@@ -215,8 +216,13 @@ async function aggregate({ workspace, refresh, cwd }, deps = {}) {
 
     const result = { workspace: ws, generatedAt: Date.now(), clusters, orphans };
     if (realCwd) {
-      config.addAllowedRoot(realCwd);
-      await writeJson(clustersCachePath(realCwd), result, { writer: CACHE_WRITER });
+      const bound = isProjectRoot(realCwd);
+      if (bound.ok && bound.realPath) {
+        config.addAllowedRoot(bound.realPath);
+        await writeJson(clustersCachePath(realCwd), result, { writer: CACHE_WRITER });
+      } else {
+        console.error(`[memoryAggregate] cluster cache not written: ${realCwd} is not a project root (${bound.reason || 'refused'})`);
+      }
     }
     return { ...result, cached: false };
   } finally {

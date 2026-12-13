@@ -150,7 +150,9 @@ async function writeArchive(cwd, epicId, archive, { projectRoots = defaultProjec
     throw new Error('archive.session.id must match epicId');
   }
   const config = require('./config.cjs');
-  config.addAllowedRoot(norm(cwd));
+  const bound = require('./lib/projectRootBound.cjs').isProjectRoot(norm(cwd));
+  if (!bound.ok || !bound.realPath) return { ok: false, error: `not a project root (${bound.reason || 'refused'})` };
+  config.addAllowedRoot(bound.realPath);
   const file = path.join(promptSessionsDir(cwd), `${epicId}.json`);
   await (writeJson || config.writeJson)(file, archive, { writer: 'epics' });
   return { ok: true };

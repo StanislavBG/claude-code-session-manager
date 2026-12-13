@@ -20,6 +20,7 @@ const { addAllowedRoot, getAllowedRoots } = require('./config.cjs');
 const { aliasedShellBin } = require('./lib/process/smProcNames.cjs');
 const { cleanChildEnv, pathWithUserBins } = require('./lib/process/cleanEnv.cjs');
 const { checkInsideHomeOrRoots } = require('./lib/insideHome.cjs');
+const { isProjectRoot } = require('./lib/projectRootBound.cjs');
 const { defaultShell } = require('./lib/process/defaultShell.cjs');
 const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
 const opsErrorLog = require('./lib/telemetry/opsErrorLog.cjs');
@@ -215,7 +216,10 @@ class PtyManager {
     if (cwd) {
       const r = checkInsideHomeOrRoots(cwd, getAllowedRoots());
       if (!r.ok) throw new Error(`pty ${r.error}`);
-      addAllowedRoot(r.realPath);
+      // Containment above is unchanged; registration is bounded separately —
+      // a refused cwd (HOME, marker-less dir outside HOME) still spawns.
+      const bound = isProjectRoot(r.realPath);
+      if (bound.ok && bound.realPath) addAllowedRoot(bound.realPath);
     }
 
     // Idempotent reattach: renderer reloads (HMR/Ctrl+R) re-run App.tsx's

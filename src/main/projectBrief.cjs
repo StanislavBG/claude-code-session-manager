@@ -24,6 +24,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const os = require('node:os');
 const config = require('./config.cjs');
+const { isProjectRoot } = require('./lib/projectRootBound.cjs');
 const { encodeCwd } = require('./lib/util/encodeCwd.cjs');
 const { extractJson } = require('./lib/util/extractJson.cjs');
 const { runClaudeP } = require('./lib/claude/runClaudeP.cjs');
@@ -237,14 +238,18 @@ const inFlight = new Set();
  * proven the cwd is inside allowedRoots, so this widens nothing.
  */
 function allowBriefWrites(realCwd) {
-  config.addAllowedRoot(realCwd);
+  const r = isProjectRoot(realCwd);
+  if (!r.ok || !r.realPath) return { ok: false, error: `not a project root (${r.reason || 'refused'})` };
+  config.addAllowedRoot(r.realPath);
+  return { ok: true };
 }
 
 async function refresh({ cwd }, deps = {}) {
   const slots = deps.sessionSlots || sessionSlots;
   const run = deps.runClaudeP || runClaudeP;
   const realCwd = config.validatePath(cwd);
-  allowBriefWrites(realCwd);
+  const allowed = allowBriefWrites(realCwd);
+  if (!allowed.ok) return { ok: false, error: allowed.error };
 
   if (inFlight.has(realCwd)) {
     return { ok: false, error: 'refresh already running' };

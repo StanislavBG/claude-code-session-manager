@@ -136,7 +136,8 @@ const {
   isSafeEpicId,
 } = require('./lib/prd/prdLocations.cjs');
 const { readJsonOrSync } = require('./lib/util/atomicFs.cjs');
-const { opsPath, assertOpsWrite } = require('./lib/opsOwnership.cjs');
+const { opsPath, assertOpsWrite, OPS_ROOT_DIR } = require('./lib/opsOwnership.cjs');
+const { hasProjectMarker } = require('./lib/projectRootBound.cjs');
 const { appendAuditEvent } = require('./lib/telemetry/auditLog.cjs');
 const { readActiveIndex } = require('./lib/epic/epicMint.cjs');
 const cancelDependents = require('./scheduler/cancelDependents.cjs');
@@ -430,8 +431,9 @@ function resolveArchiveScopeCwd(cwd) {
   let roots = [];
   try { roots = config.getAllowedRoots(); } catch { roots = []; }
   if (!inside(os.homedir()) && !roots.some(inside)) return bad;
+  if (!hasProjectMarker(real)) return bad;
   try {
-    if (!fs.statSync(path.join(real, 'session-manager-operations')).isDirectory()) return bad;
+    if (!fs.statSync(path.join(real, OPS_ROOT_DIR)).isDirectory()) return bad;
   } catch { return bad; }
   return { ok: true, cwd: real };
 }

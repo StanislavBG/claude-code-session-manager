@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildGuildBoard, filterGuildBoard, roomColor, ROOM_PALETTE } from '../guildBoard'
+import { buildGuildBoard, filterGuildBoard, roomColor, ROOM_PALETTE, OTHER_ROOM_COLOR } from '../guildBoard'
 import type { GuildRoom } from '../guildRooms'
 
 const rooms: GuildRoom[] = [
@@ -48,10 +48,17 @@ describe('buildGuildBoard', () => {
     expect(agent('scheduler:j1').step).toBe('Starting…')
   })
   it('room colour is stable and from the palette', () => {
-    expect(ROOM_PALETTE.slice(0, 4)).toEqual(['#B4532F', '#2D6CB0', '#2E7D4F', '#7C766C'])
+    expect(ROOM_PALETTE).toHaveLength(7)
+    expect(ROOM_PALETTE).not.toContain(OTHER_ROOM_COLOR)
+    expect(OTHER_ROOM_COLOR).toBe('#7C766C')
+    expect(roomColor('/p/alpha')).toBe('#2D6CB0')
+    expect(roomColor('/p/beta')).toBe('#A33F5F')
+    expect(roomColor('/home/u/proj')).toBe('#8A4FA3')
+    expect(roomColor('/p/alpha')).toBe(roomColor('/p/alpha'))
     expect(roomColor('/p/alpha')).toBe(roomColor('/p/alpha/'))
     expect(ROOM_PALETTE).toContain(roomColor('/p/alpha'))
-    expect(roomColor(null)).toBe('#7C766C')
+    expect(roomColor(null)).toBe(OTHER_ROOM_COLOR)
+    for (let i = 0; i < 200; i++) expect(roomColor(`/home/user/project-${i}`)).not.toBe('#7C766C')
     expect(agent('scheduler:j1').roomColor).toBe(roomColor('/p/alpha'))
   })
 })

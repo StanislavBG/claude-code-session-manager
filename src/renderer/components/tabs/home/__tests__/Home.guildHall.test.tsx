@@ -132,6 +132,19 @@ describe('Home — Guild Hall page', () => {
     for (const c of cards) expect(c.className).not.toMatch(/w-\[(240|260)px\]/)
     for (const c of [...all(el, 'guild-room'), ...all(el, 'guild-agent-card')]) expect(c.classList.contains('bg-surface')).toBe(true)
     for (const b of all(el, 'guild-agent-open')) expect(b.classList.contains('w-full')).toBe(false)
+    for (const c of all(el, 'guild-agent-card')) {
+      expect(c.className).not.toMatch(/\bp-\d/)
+      const first = c.firstElementChild!
+      expect(first.classList.contains('rounded-t-guild')).toBe(true)
+      expect(first.querySelector('[data-testid="agent-sprite"]')).toBeTruthy()
+    }
+    const idle = all(el, 'guild-idle-start')
+    expect(idle.length).toBeGreaterThan(0)
+    for (const b of idle) {
+      expect(b.classList.contains('border-line-warm')).toBe(true)
+      expect(b.classList.contains('bg-surface')).toBe(true)
+      expect(b.classList.contains('bg-bg')).toBe(false)
+    }
     const search = q(el, 'guild-search')!
     expect(search.parentElement!.querySelector('svg')).toBeTruthy()
     expect(search.parentElement!.textContent).toContain('⌘K')

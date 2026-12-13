@@ -44,7 +44,6 @@ export const ROOM_PALETTE = [
   '#B4532F',
   '#2D6CB0',
   '#2E7D4F',
-  '#7C766C',
   '#8A4FA3',
   '#B08A2D',
   '#2D8A8A',

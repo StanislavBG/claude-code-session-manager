@@ -224,7 +224,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
                     type="button"
                     data-testid="guild-idle-start"
                     onClick={() => startInProject(p.cwd)}
-                    className="ml-auto rounded-md border border-line bg-bg px-2.5 py-1 text-[12px] font-semibold text-fg-dim hover:bg-bg-elev"
+                    className="ml-auto rounded-md border border-line-warm bg-surface px-2.5 py-1 text-[12px] font-semibold text-fg-dim hover:bg-bg-elev"
                   >
                     Start agent
                   </button>
@@ -296,26 +296,30 @@ const STATUS_CHIP: Record<BoardAgent['status'], { label: string; cls: string; do
 function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void }) {
   const chip = STATUS_CHIP[agent.status]
   return (
-    <div data-testid="guild-agent-card" data-status={agent.status} className={`flex flex-col gap-2 p-2.5 ${SURFACE}`}>
-      <AgentSprite agentType={agent.role} slot={agent.slot} />
-      <div className="flex items-center gap-2">
-        <span className="truncate text-[13px] font-semibold">{agent.role}</span>
-        <span data-testid="guild-agent-status" className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${chip.cls}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${chip.dot}`} />
-          {chip.label}
-        </span>
+    <div data-testid="guild-agent-card" data-status={agent.status} className={`flex flex-col ${SURFACE}`}>
+      <div className="overflow-hidden rounded-t-guild">
+        <AgentSprite agentType={agent.role} slot={agent.slot} />
       </div>
-      <div className="truncate text-[12px] text-fg-dim">{agent.step}</div>
-      {agent.status !== 'unassigned' && (
-        <button
-          type="button"
-          data-testid="guild-agent-open"
-          onClick={onOpen}
-          className="self-end rounded-md border border-line-warm bg-surface px-2 py-0.5 text-[11.5px] font-semibold text-fg-dim hover:bg-bg-elev"
-        >
-          Open
-        </button>
-      )}
+      <div className="flex flex-col gap-2 p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[13px] font-semibold">{agent.role}</span>
+          <span data-testid="guild-agent-status" className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${chip.cls}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${chip.dot}`} />
+            {chip.label}
+          </span>
+        </div>
+        <div className="truncate text-[12px] text-fg-dim">{agent.step}</div>
+        {agent.status !== 'unassigned' && (
+          <button
+            type="button"
+            data-testid="guild-agent-open"
+            onClick={onOpen}
+            className="self-end rounded-md border border-line-warm bg-surface px-2 py-0.5 text-[11.5px] font-semibold text-fg-dim hover:bg-bg-elev"
+          >
+            Open
+          </button>
+        )}
+      </div>
     </div>
   )
 }

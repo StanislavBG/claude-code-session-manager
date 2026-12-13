@@ -745,6 +745,51 @@ describe('chat.ts prompt queue', () => {
     expect(useChat.getState().get('t1').activeTicket?.status).toBe('running')
   })
 
+  it('never classifies a question-reply ticket — the answer always reaches the agent inline with origin + questionReply', async () => {
+    const { run, classifyTicket, createPrd, getCompleteHandler } = installWindowApiMock({
+      transcriptExists: true,
+      classifyTicket: async () => 'develop',
+    })
+    const questionReply = {
+      questions: ['Turn the switch on?'],
+      answers: [{ kind: 'answer' as const, text: 'yes, build the whole feature' }],
+    }
+
+    useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+
+    useChat.getState().send({
+      tabId: 't1', sessionId: 's1', cwd: '/proj',
+      prompt: 'yes, build the whole feature', origin: 'question-reply', questionReply,
+    })
+    const queuedId = useChat.getState().get('t1').queue[0].id
+
+    getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
+
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect(run).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      prompt: 'yes, build the whole feature', promptId: queuedId,
+      origin: 'question-reply', questionReply,
+    }))
+    expect(classifyTicket).not.toHaveBeenCalled()
+    expect(createPrd).not.toHaveBeenCalled()
+  })
+
+  it('still classifies an ordinary human ticket under the same "develop" classifier', async () => {
+    const { run, classifyTicket, getCompleteHandler } = installWindowApiMock({
+      transcriptExists: true,
+      classifyTicket: async () => 'develop',
+    })
+
+    useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+
+    useChat.getState().send({ tabId: 't1', sessionId: 's1', cwd: '/proj', prompt: 'build a feature' })
+    getCompleteHandler()!({ tabId: 't1', sessionId: 's1', finalMessage: 'done with first' })
+
+    await vi.waitFor(() => expect(classifyTicket).toHaveBeenCalledWith({ text: 'build a feature', cwd: '/proj' }))
+  })
+
   it('never classifies or dispatches to PRD a ticket queued on an Epic tab — Epic follow-ups stay in-session', async () => {
     // Regression: a follow-up sent into a BUSY Epic ("the full Orange should
     // follow the active tab", 2026-08-01) was queued, then classified

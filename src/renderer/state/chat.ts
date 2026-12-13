@@ -139,7 +139,9 @@ export interface PromptTicket {
    * a human typing into the composer. External tickets MUST skip
    * classifyPromptTicket entirely in dequeueNext() and are always dispatched
    * inline — they were never a feature request, so they must never reach
-   * dispatchToPrd()/chat:create-prd.
+   * dispatchToPrd()/chat:create-prd. Tickets with origin 'question-reply'
+   * (an answer to the agent's Needs-you question) skip the classifier the
+   * same way, alongside external ones: the answer must always reach the agent.
    */
   external?: boolean
   /** Resolved prompt origin forwarded to chat:run (explicit ?? external ? 'external' : 'human'). */
@@ -634,7 +636,9 @@ function dequeueNext(tabId: string): void {
   // were never a human's feature request, so they must never reach the
   // classifier and therefore can never be misrouted to dispatchToPrd().
   // Always dispatch inline, exactly like a non-'develop' verdict would.
-  if (next.external) {
+  // A 'question-reply' ticket is the human's answer to the agent's own
+  // Needs-you question — it must always reach the agent, never a PRD.
+  if (next.external || next.origin === 'question-reply') {
     dispatchQueuedInline(tabId, next)
     return
   }

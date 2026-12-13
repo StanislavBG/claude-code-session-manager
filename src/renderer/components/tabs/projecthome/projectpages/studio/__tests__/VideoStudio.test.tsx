@@ -177,6 +177,24 @@ describe('VideoStudio saved styles', () => {
     expect(useToast.getState().toasts.map((t) => t.message).join(' ')).toContain('gone')
   })
 
+  it('Draft script refuses an unknown saved id with a toast, no onDraft, and stays on Brief', async () => {
+    useToast.setState({ toasts: [] } as never)
+    const { props } = await mount({ open: { stage: 'brief', cfg: cfgWith('saved:missing') }, savedStyles: SAVED_ABC, macro: DEMO, entries: [] })
+    click(tid('studio-draft'))
+    await flush()
+    expect(props.onDraft).not.toHaveBeenCalled()
+    const toasts = useToast.getState().toasts
+    expect(toasts.some((t) => t.kind === 'error' && t.message.includes('missing'))).toBe(true)
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('brief')
+  })
+
+  it('Draft script with a known saved id calls onDraft once (positive control)', async () => {
+    const { props } = await mount({ open: { stage: 'brief', cfg: cfgWith('saved:abc') }, savedStyles: SAVED_ABC, macro: DEMO, entries: [] })
+    click(tid('studio-draft'))
+    await flush()
+    expect(props.onDraft).toHaveBeenCalledTimes(1)
+  })
+
   it('delete confirms inline, calls onDeleteStyle and resets the current pick to its base', async () => {
     const onDeleteStyle = vi.fn(async () => true)
     await mount({ open: { stage: 'look', entryId: 'e1', cfg: cfgWith('saved:abc') }, savedStyles: SAVED_ABC, onDeleteStyle })

@@ -9028,6 +9028,30 @@ async function recordInterruptLeftovers(slug, runId, { dirtyPaths, salvagePatch 
 const PLAN_REVIEW_HELD_PREFIX = 'held: plan-review';
 const USAGE_HELD_PREFIX = 'held: usage';
 
+/** Plan key a usage-hold release is recorded under: the row's planId, else its slug. */
+function usageReleasePlanKey(j) {
+  return j && typeof j.planId === 'string' && j.planId ? j.planId : j?.slug;
+}
+
+/** Drop releases that no longer apply: no utilization hold, its resetsAt passed, a
+ * different window, or the plan has no pending/running rows. Mutates `releases`.
+ * @returns {boolean} whether anything was dropped */
+function pruneUsageHoldReleases(releases, jobs, hold, now = Date.now()) {
+  if (!releases || typeof releases !== 'object') return false;
+  const live = new Set();
+  for (const j of jobs || []) if (j && (j.status === 'pending' || j.status === 'running')) live.add(usageReleasePlanKey(j));
+  let dropped = false;
+  for (const [planId, r] of Object.entries(releases)) {
+    const resetMs = Date.parse(r?.resetsAt ?? '');
+    const keep = hold?.reason === 'utilization-held'
+      && live.has(planId)
+      && (!r?.window || r.window === hold.window)
+      && !(Number.isFinite(resetMs) && resetMs <= now);
+    if (!keep) { delete releases[planId]; dropped = true; }
+  }
+  return dropped;
+}
+
 /** Row reason for a utilization auto-dispatch hold: names the lane and what
  * releases it. Prefix stays byte-identical (Self scripts + starvation.cjs match it).
  * @param {{window?: string|null, percent?: number|null, threshold?: number|null, resetsAt?: string|null, lane?: string|null}} hold
@@ -11351,6 +11375,25 @@ async function auditHumanPress(press) {
  * One 'auto_dispatch_hold_bypassed' audit event for a human tick that passed
  * through `hold`, naming the slugs of the batch it launches. Never throws.
  */
+/** Record the plans of a human-bypassed batch as released under `hold` + audit it. Never throws on audit. */
+async function recordUsageHoldPlanRelease(hold, batch) {
+  const planIds = [...new Set((batch || []).map(usageReleasePlanKey).filter(Boolean))];
+  if (planIds.length === 0) return;
+  const releasedAt = new Date().toISOString();
+  await mutate((s) => {
+    const r = s.usageHoldReleases && typeof s.usageHoldReleases === 'object' ? s.usageHoldReleases : {};
+    for (const planId of planIds) r[planId] = { window: hold.window ?? null, resetsAt: hold.resetsAt ?? null, releasedAt };
+    s.usageHoldReleases = r;
+  });
+  try {
+    appendAuditEvent('usage_hold_plan_released', {
+      planIds, window: hold.window ?? null, percent: hold.percent ?? null, threshold: hold.threshold ?? null, resetsAt: hold.resetsAt ?? null,
+    });
+  } catch (e) {
+    console.error('[scheduler] plan release audit failed', e?.message ?? String(e));
+  }
+}
+
 function auditHoldBypassed(hold, batch) {
   try {
     appendAuditEvent('auto_dispatch_hold_bypassed', {
@@ -11700,6 +11743,10 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     // 'manual'. Only a human Run now / Fire next batch now passes through.
     // bypassedHold = the hold a human tick passed through (audited after the picker).
     let bypassedHold = null;
+    // Automatic tick under a utilization hold that still dispatches released plans.
+    let releasedUnderHold = null;
+    /** @type {string[]} */
+    let releasedPendingSlugs = [];
     {
       const hold = currentAutoDispatchHold(state.config);
       const nextHold = hold && hold.reason === 'utilization-held'
@@ -11719,8 +11766,27 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       // does not broadcast then. Row stamping is skipped only for utilization holds (below).
       const humanTickUnderAnyHold = !!(hold && human);
       let rowsChanged = false;
-      if (!(human && hold?.reason === 'utilization-held') && usageHoldRowUpdates(state.jobs, hold, runningSet).length) {
-        await mutate((s) => { applyUsageHoldRowUpdates(s.jobs, usageHoldRowUpdates(s.jobs, hold, runningSet)); });
+      // Plan releases (a human press under a utilization hold releases its plans):
+      // pruned every tick; persisted in machine state so they survive a restart.
+      const releases = { ...(state.usageHoldReleases || {}) };
+      if (pruneUsageHoldReleases(releases, state.jobs, hold)) {
+        await mutate((s) => { pruneUsageHoldReleases(s.usageHoldReleases || (s.usageHoldReleases = {}), s.jobs, hold); });
+        if (stale()) return STALE_TICK;
+        state.usageHoldReleases = releases;
+      }
+      const releasedPlans = new Set(hold?.reason === 'utilization-held' ? Object.keys(releases) : []);
+      const isReleasedRow = (j) => releasedPlans.has(usageReleasePlanKey(j));
+      if (!human && hold?.reason === 'utilization-held' && releasedPlans.size > 0) {
+        releasedPendingSlugs = state.jobs.filter((j) => j.status === 'pending' && !runningSet.has(j.slug) && isReleasedRow(j)).map((j) => j.slug);
+      }
+      const rowUpdates = (jobs) => {
+        const unreleased = jobs.filter((j) => !isReleasedRow(j));
+        const out = usageHoldRowUpdates(unreleased, hold, runningSet);
+        for (const j of jobs) if (isReleasedRow(j) && isStaleUsageHoldReason(j)) out.push({ slug: j.slug, heldReason: null });
+        return out;
+      };
+      if (!(human && hold?.reason === 'utilization-held') && rowUpdates(state.jobs).length) {
+        await mutate((s) => { applyUsageHoldRowUpdates(s.jobs, rowUpdates(s.jobs)); });
         if (stale()) return STALE_TICK;
         rowsChanged = true;
       }
@@ -11734,6 +11800,9 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
         if (human) {
           bypassedHold = hold;
           console.log(`[scheduler] ${hold.reason}: ${hold.detail} — human run bypassed the hold`);
+        } else if (releasedPendingSlugs.length > 0) {
+          releasedUnderHold = hold;
+          console.log(`[scheduler] ${hold.reason}: dispatching released plan(s) ${[...releasedPlans].join(', ')}`);
         } else {
           loadGate.endHold();
           return recordTick({ fired: false, reason: hold.reason, deferredCount: pendingCount }, { detail: hold.detail });
@@ -11750,6 +11819,13 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       const prHeld = await applyPlanReviewHolds(state, {});
       for (const [slug, why] of prHeld) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     }
+    if (releasedUnderHold) {
+      const released = new Set(releasedPendingSlugs);
+      for (const j of state.jobs) {
+        if (j.status !== 'pending' || released.has(j.slug) || heldSlugs.has(j.slug)) continue;
+        heldSlugs.set(j.slug, usageHoldRowReason(releasedUnderHold, j.slug));
+      }
+    }
     if (stale()) return STALE_TICK;
     const satisfiedSlugsByCwd = await budget.computeDepHistorySatisfaction(state);
     lastSatisfiedSlugsByCwd = satisfiedSlugsByCwd;
@@ -11761,7 +11837,13 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       heldSlugs,
       satisfiedSlugsByCwd,
     });
-    if (bypassedHold) auditHoldBypassed(bypassedHold, batch);
+    if (bypassedHold) {
+      auditHoldBypassed(bypassedHold, batch);
+      if (bypassedHold.reason === 'utilization-held' && batch.length > 0) {
+        await recordUsageHoldPlanRelease(bypassedHold, batch);
+        if (stale()) return STALE_TICK;
+      }
+    }
     if (batch.length === 0 && freeSlots === 0) {
       const snap = sessionSlots.snapshot();
       const pendingCount = state.jobs.filter((j) => j.status === 'pending').length;

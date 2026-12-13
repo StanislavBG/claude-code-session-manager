@@ -183,7 +183,7 @@ describe(ROUTE, () => {
       agentName: 'demo-video-builder',
       tag: DEMO.tag,
       title: DEMO.label,
-      prompt: `${DEMO.prompt}\n\nAdditional instructions: ${pressLines(cfg).join('\n')}`,
+      prompt: `${DEMO.prompt}\n\nAdditional instructions: ${[...pressLines(cfg), 'Script format: video-script/v1'].join('\n')}`,
       macroId: 'builtin-demo-video',
       via: 'script',
       startedBy: { kind: 'script', route: '/admin/project-home/videos/run' },
@@ -238,11 +238,12 @@ describe(ROUTE, () => {
     expect(launches).toEqual([]);
   });
 
-  test('without reviewFirst the payload carries no reviewStage or externalRef', async () => {
+  test('without reviewFirst every press still runs the review stage with the script format; no externalRef', async () => {
     switchOn();
     const res = await call({ cwd, kind: 'Project demo' });
     expect(res.status).toBe(200);
-    expect(launches[0]).not.toHaveProperty('reviewStage');
+    expect(launches[0].reviewStage).toBe(true);
+    expect(launches[0].prompt).toContain('\nScript format: video-script/v1');
     expect(launches[0]).not.toHaveProperty('externalRef');
   });
 

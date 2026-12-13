@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, describe, vi } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -195,4 +195,57 @@ test('no Project Home or macro admin route can decide, approve or retry a review
   expect(keys).toContain('POST /admin/project-home/videos/review/write');
   expect(keys).toContain('POST /admin/macros/run');
   expect(keys.filter((k) => /decide|approve|retry/i.test(k))).toEqual([]);
+});
+
+describe('review write auto-approves a scripted press entry', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+  async function dispatched(cwd, id) {
+    const r = await require('../../project-pages/videoReview.cjs').recordDispatch(cwd, id, { macroId: 'builtin-demo-video', stage: 'review' });
+    expect(r.ok).toBe(true);
+  }
+  function setupWith(runs) {
+    const http = makeFakeAdminHttp();
+    const autoApproveScripted = vi.fn(async () => ({ ok: true, stage: 'final', slug: 's' }));
+    const audit = [];
+    registerAdminRoute(http, {
+      findScriptRun: (_c, q) => runs[q.entryId] ?? null,
+      autoApproveScripted,
+      appendAuditEvent: (k, f) => audit.push([k, f]),
+    });
+    return { http, autoApproveScripted, audit };
+  }
+
+  test('ledger entry: auto-approved once, audited, 200 autoApproved', async () => {
+    const cwd = await mkProjectCwd();
+    const caller = { pipeline: 'blog' };
+    const { http, autoApproveScripted, audit } = setupWith({ 'vid-a1': { entryId: 'vid-a1', epicId: 'e1', caller } });
+    await dispatched(cwd, 'vid-a1');
+    const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-a1', text: 'draft', images: [{ base64: PNG }] } });
+    expect(r.status).toBe(200);
+    expect(r.body.autoApproved).toBe(true);
+    expect(autoApproveScripted).toHaveBeenCalledTimes(1);
+    expect(autoApproveScripted).toHaveBeenCalledWith(cwd, 'vid-a1', { caller });
+    expect(audit.map((a) => a[0])).toEqual(['admin_video_script_auto_approve']);
+  });
+
+  test('ledger entry whose approve fails: still 200 with autoApproveError', async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted } = setupWith({ 'vid-a2': { entryId: 'vid-a2', epicId: 'e2' } });
+    autoApproveScripted.mockResolvedValueOnce({ ok: false, error: 'busy' });
+    await dispatched(cwd, 'vid-a2');
+    const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-a2', text: 'draft', images: [{ base64: PNG }] } });
+    expect(r.status).toBe(200);
+    expect(r.body.autoApproveError).toBe('busy');
+  });
+
+  test('human press entry (no ledger run): untouched', async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted, audit } = setupWith({});
+    await dispatched(cwd, 'vid-h1');
+    const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-h1', text: 'draft', images: [{ base64: PNG }] } });
+    expect(r.status).toBe(200);
+    expect(r.body).not.toHaveProperty('autoApproved');
+    expect(autoApproveScripted).not.toHaveBeenCalled();
+    expect(audit).toEqual([]);
+  });
 });

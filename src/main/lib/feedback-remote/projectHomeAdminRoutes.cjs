@@ -400,7 +400,12 @@ function newVideoId() {
   return `vid-${Date.now().toString(36)}${rnd}`;
 }
 
-function registerAdminRoute(adminHttp) {
+/**
+ * @param {{ registerRoute: Function }} adminHttp
+ * @param {{ findScriptRun?: Function, autoApproveScripted?: Function, appendAuditEvent?: Function }} [deps]
+ *   injected for tests; defaults are videoScriptPress / videoReviewIpc / auditLog.
+ */
+function registerAdminRoute(adminHttp, deps = {}) {
   // POST /admin/project-home/pages/write {cwd, pageId, title, topic?, html}
   adminHttp.registerRoute('POST', '/admin/project-home/pages/write', makeWriteHandler({
     schema: schemas.projectPageAdminWriteBody,
@@ -463,7 +468,7 @@ function registerAdminRoute(adminHttp) {
   }));
 
   // POST /admin/project-home/videos/review/write {cwd, videoId, text, images:[{base64}]} -> review/material.json
-  adminHttp.registerRoute('POST', '/admin/project-home/videos/review/write', reviewWriteHandler);
+  adminHttp.registerRoute('POST', '/admin/project-home/videos/review/write', (req, res) => reviewWriteHandler(req, res, deps));
 
   // POST /admin/project-home/videos/outcome/write {cwd, videoId, outcome, text} -> videos/<videoId>/outcome.json
   adminHttp.registerRoute('POST', '/admin/project-home/videos/outcome/write', outcomeWriteHandler);
@@ -528,8 +533,12 @@ function makeMatrixHandler(run) {
 /**
  * Saves review material for one review-stage video entry. Never records a
  * decision: a body carrying any decision-shaped key is refused outright.
+ * Exception: an entry the scripted-press ledger owns (POST /admin/project-home/videos/run,
+ * videoScriptPress.findScriptRun) is auto-approved after the write
+ * (videoReviewIpc.autoApproveScripted) so a scripted build follows with no human;
+ * the answer adds autoApproved:true or autoApproveError, the write still answers 200.
  */
-async function reviewWriteHandler(req, res) {
+async function reviewWriteHandler(req, res, deps = {}) {
   let raw;
   try {
     raw = await readBody(req, REVIEW_WRITE_BODY_MAX);
@@ -582,11 +591,43 @@ async function reviewWriteHandler(req, res) {
       sendJson(res, 400, { ok: false, error: r.error });
       return;
     }
+    const extra = await maybeAutoApproveScripted(resolved.cwd, videoId, deps);
     const review = await videoReview.readReview(resolved.cwd, videoId);
-    sendJson(res, 200, { ok: true, entryId: videoId, status: review ? review.status : 'waiting' });
+    sendJson(res, 200, { ok: true, entryId: videoId, status: review ? review.status : 'waiting', ...extra });
   } catch (e) {
     sendJson(res, 500, { ok: false, error: e?.message ?? 'review write failed' });
   }
+}
+
+/**
+ * Auto-approves a scripted press's freshly written draft. {} for a human press's entry.
+ * @param {string} cwd @param {string} entryId @param {any} deps
+ */
+async function maybeAutoApproveScripted(cwd, entryId, deps) {
+  const findScriptRun = deps.findScriptRun
+    || ((c, q) => require('../project-pages/videoScriptPress.cjs').findScriptRun(c, q));
+  const run = findScriptRun(cwd, { entryId });
+  if (!run) return {};
+  const autoApprove = deps.autoApproveScripted
+    || ((c, id, o) => require('../project-pages/videoReviewIpc.cjs').autoApproveScripted(c, id, o));
+  const audit = deps.appendAuditEvent
+    || ((k, f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
+  const caller = run.caller;
+  let r;
+  try {
+    r = await autoApprove(cwd, entryId, caller === undefined ? {} : { caller });
+  } catch (e) {
+    r = { ok: false, error: e?.message ?? 'auto-approve failed' };
+  }
+  const ok = !!(r && r.ok);
+  const error = ok ? null : String(r?.error ?? 'auto-approve failed');
+  try {
+    audit('admin_video_script_auto_approve', {
+      route: '/admin/project-home/videos/review/write', cwd, entryId, epicId: run.epicId ?? null,
+      ok, ...(error ? { error } : { stage: r.stage ?? null }), ...(caller ? { caller } : {}),
+    });
+  } catch { /* audit is best-effort */ }
+  return ok ? { autoApproved: true } : { autoApproveError: error };
 }
 
 /** Returns a refusal reason for an outcome body, or null when it is valid. */

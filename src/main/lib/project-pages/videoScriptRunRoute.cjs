@@ -24,6 +24,10 @@
  *      share one launch under withExternalRefLock);
  *   5. 409 already_building — a pending/held/running builtin-demo-video job
  *      row for the cwd (deps.listJobRows), or a launch in flight here.
+ * Every press runs the review stage (reviewStage: true — no video without a
+ * script) and its prompt names 'Script format: video-script/v1'; body
+ * reviewFirst is still accepted and ignored. The review-write route
+ * auto-approves the draft for a ledger-owned entry (projectHomeAdminRoutes.cjs).
  * Success: 200 { ok, entryId, epicId, slug, stage }, the run recorded with
  * videoScriptPress.recordScriptRun and one 'admin_video_script_run' audit
  * event. A launch failure, or a result without entryId, is 503.
@@ -59,6 +63,7 @@ const MACRO_ID = 'builtin-demo-video';
 const ACTIVE = new Set(['pending', 'held', 'running']);
 const PRESS_KEYS = ['kind', 'target', 'length', 'style', 'character', 'voiceId', 'focus', 'reviewFirst'];
 const ALLOWED_KEYS = new Set(['cwd', 'externalRef', 'caller', ...PRESS_KEYS]);
+const SCRIPT_FORMAT_LINE = 'Script format: video-script/v1';
 const SWITCH_REASON = "the 'Scripts may run Demo Video' switch is off for this project; a human turns it on in Project Home > Video";
 
 /** cwd -> launch promise; one scripted launch per project at a time. */
@@ -200,11 +205,11 @@ function registerAdminRoute(adminHttp, deps = {}) {
         agentName: macro.agentName,
         tag: macro.tag,
         title: macro.label,
-        prompt: `${macro.prompt}\n\nAdditional instructions: ${pressLines(cfg).join('\n')}`,
+        prompt: `${macro.prompt}\n\nAdditional instructions: ${[...pressLines(cfg), SCRIPT_FORMAT_LINE].join('\n')}`,
         macroId: MACRO_ID,
         via: 'script',
         startedBy,
-        ...(cfg.review ? { reviewStage: true } : {}),
+        reviewStage: true,
         ...(externalRef !== undefined ? { externalRef } : {}),
       };
       const launch = (async () => {

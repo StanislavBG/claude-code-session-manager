@@ -843,11 +843,12 @@ With `stream: true`, every refusal before the ledger start line keeps its normal
   counted in `droppedLines`. The result line is still written.
 - The stream never carries stderr, env or argv.
 
-#### The usage hold: `GET /admin/usage-hold`
+#### The usage hold: `GET` and `POST /admin/usage-hold`
 
 | Route | MCP tool | Query / body | Answer |
 | --- | --- | --- | --- |
-| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold, scriptJobHold, queueHold }` |
+| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold, proRate, scriptJobHold, queueHold }` |
+| `POST /admin/usage-hold` | `usage_hold_set` | `{ threshold?: int 1..99, proRate?: boolean, quote }` — at least one of `threshold` / `proRate` required | `200 { ok, threshold, proRate, hold, scriptJobHold, queueHold }` |
 
 Code: `src/main/lib/scheduler/usageHoldRoute.cjs`. `hold` is `currentUsageHold()` (usage lane), `scriptJobHold`
 is `currentScriptJobHold()`, which `POST /admin/tasks` and script macro presses refuse on, and `queueHold` is
@@ -862,7 +863,7 @@ Authorization: Bearer <token>
 Nothing held:
 
 ```json
-{ "ok": true, "hold": null, "threshold": 90, "scriptJobHold": null, "queueHold": null }
+{ "ok": true, "hold": null, "threshold": 90, "proRate": false, "scriptJobHold": null, "queueHold": null }
 ```
 
 Held:
@@ -880,6 +881,7 @@ Held:
     "baseThreshold": 90
   },
   "threshold": 90,
+  "proRate": true,
   "scriptJobHold": null,
   "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 52, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 }
 }
@@ -898,12 +900,30 @@ Held:
 | `scriptJobHold` | Same shape as `hold`, judged on the script lane (flat 'pause above'; pro-rated + reserve only when pro-rating is switched on); `null` = scripted runs may start. |
 | `queueHold` | Same shape, judged on the queue lane automatic PRD dispatch obeys (flat 'pause above'; paced only when pro-rating is switched on). |
 | `threshold` | The saved "pause above" percent (`usageHoldThreshold()`), held or not. |
+| `proRate` | The saved 'Pro-rate across the week' switch (`usageHoldProRate()`, `config.utilizationProRate`). |
 
 A failed read answers `503 { ok: false, error: 'usage_hold_error', details }`.
 
 The `usage_hold_get` MCP tool (`scripts/scheduler-mcp-server.cjs`) takes no arguments and returns the route's
 answer unchanged; a `503 usage_hold_error` comes back as a tool error. It only reads: it cannot change the
 threshold or lift the hold.
+
+`POST /admin/usage-hold` saves 'pause above' and/or the pro-rate switch (`scheduler.setUtilizationThreshold`),
+audits `usage_threshold_set`, and answers the saved values plus the fresh holds. `quote` is the human's own
+words, checked against a prompt the human typed in this chat session; it must name the change in a
+non-question sentence. The MCP tool fills `originClaudeSessionId` (and `callerJobSlug` in a job) itself.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| `403` | `called_from_headless_job` | Checked first, before body validation: the call came from a headless scheduled job. |
+| `400` | `invalid_request` | Non-JSON or oversized body, blank `quote`, neither field given, or `threshold` not an integer 1..99. |
+| `403` | `human_request_unverified` | No chat session identity, or the quote is not found in a prompt the human typed in this chat. |
+| `403` | `quote_does_not_name_usage_hold` | The quote (or its prompt sentence) does not ask for this change. |
+| `500` | `usage_hold_write_failed` | Saving the setting failed (`details`). |
+| `503` | `usage_hold_error` | The save landed but re-reading the holds failed (`details`). |
+
+The `usage_hold_set` MCP tool takes `{ threshold?, proRate?, quote }` and posts to this route; a refusal comes
+back as a tool error. A headless job never calls it: it says in its final result what the human should set.
 
 ### Reading Tasks and importing direct calls
 

@@ -71,8 +71,33 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           await expect(page.getByTestId('guild-card-weekly')).toContainText('36%')
           await expect(page.getByTestId('guild-card-weekly')).toContainText('Hold line at 27%')
           await expect(page.getByTestId('guild-over-hold')).toBeVisible()
-          await expect(page.getByTestId('guild-card-session')).toContainText('27%')
-          await expect(page.getByTestId('guild-quest-toggle')).toContainText('48')
+          await expect(page.getByTestId('guild-card-session')).toContainText('27.2%')
+          await expect(page.getByTestId('guild-quest-toggle')).toContainText('49') // 48 outside items + 1 chat
+          await expect(page.getByTestId('guild-filter-needs')).toHaveText('Needs me · 1')
+          await expect(page.locator('[data-testid="guild-agent-status"]', { hasText: 'Needs me' })).toHaveCount(1)
+          await expect(page.locator('[data-testid="guild-agent-card"][data-status="needs"]')).toHaveCount(1)
+          // Pixel-free layout checks.
+          const rooms = await page.getByTestId('guild-room').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))
+          for (const r of rooms) {
+            expect(Math.abs(r.top - rooms[0].top)).toBeLessThanOrEqual(1)
+            expect(Math.abs(r.width - rooms[0].width)).toBeLessThanOrEqual(1)
+          }
+          for (let i = 1; i < rooms.length; i++) expect(rooms[i].left).toBeGreaterThanOrEqual(rooms[i - 1].right - 1)
+          const opens = await page.getByTestId('guild-agent-card').evaluateAll((cards) => cards.map((c) => {
+            const b = c.querySelector('[data-testid="guild-agent-open"]')
+            return { card: c.getBoundingClientRect().width, open: b ? b.getBoundingClientRect().width : -1 }
+          }))
+          const withOpen = opens.filter((o) => o.open > 0) // the unassigned card has no Open button
+          expect(withOpen.length).toBeGreaterThan(0)
+          for (const o of withOpen) expect(o.open).toBeLessThan(o.card * 0.5)
+          const bgs = await page.evaluate(() => {
+            const bgOf = (el: Element | null): string => {
+              for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return c }
+              return 'rgb(255, 255, 255)'
+            }
+            return { card: bgOf(document.querySelector('[data-testid="guild-agent-card"]')), page: bgOf(document.querySelector('[data-testid="guild-hall"]')) }
+          })
+          expect(bgs.card).not.toBe(bgs.page)
           await page.waitForTimeout(300)
           await page.screenshot({ path: path.join(OUT, `guild-hall-populated-${scheme}.png`), fullPage: true })
 

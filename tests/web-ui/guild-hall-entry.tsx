@@ -5,7 +5,8 @@
 //               4 rooms — Self (bilko-outreach, validator), session-manager (architect chat,
 //               plan-reviewer), burrow (dev-lead, validator), Other projects (1 unknown) — plus idle
 //               projects Bilko, 3PMahjong, starry-night-2, Hatch-Day; slots 7/10; weekly 36% held at
-//               threshold 27; session 27.2%; 48 quest (needs-you) rows.
+//               threshold 27; session 27.2%; 48 outside quest rows + 1 needs-input chat
+//               ticket on the architect Epic (49 quest rows; 'Needs me · 1').
 import { createRoot } from 'react-dom/client'
 import { Home } from '../../src/renderer/components/tabs/Home'
 import { useScheduleState } from '../../src/renderer/state/scheduleState'
@@ -126,7 +127,9 @@ if (populated) {
     sessions: { [EPIC]: { id: EPIC, cwd: P('session-manager'), goalText: 'Plan the next release', status: 'active', agentType: 'architect' } as any },
   })
   useChat.setState({
-    chats: { [EPIC]: { turns: [], running: true, queuedPosition: 0, started: true, stream: '', liveToolUses: [], queued: [] } as any },
+    chats: { [EPIC]: { turns: [], running: true, queuedPosition: 0, started: true, stream: '', liveToolUses: [], queued: [],
+      // One needs-input ticket -> buildNeedsYouRows yields one row with epicId = EPIC -> 'Needs me · 1'.
+      ticketHistory: [{ id: 't-1', tabId: EPIC, cwd: P('session-manager'), status: 'needs-input', text: 'Which release branch should I cut?' }] } as any },
   })
 }
 

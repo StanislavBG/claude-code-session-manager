@@ -6,7 +6,7 @@
  *
  * The Quest board is a collapsible right-hand panel holding the Needs-you list
  * (lib/homeNeedsYou.ts). Refresh model: `useDashboardRefresh` re-reads sources
- * each time the page is opened (at most every 30 s) and on the Refresh button.
+ * each time the page is opened (at most every 30 s); a failure set toasts once.
  */
 
 import { memo, useMemo, useEffect, useState, type ReactNode } from 'react'
@@ -33,7 +33,6 @@ import { AgentSprite } from './home/AgentSprite'
 import { GuildHoldBanner, GuildStatCards } from './home/GuildUsageRow'
 import { buildGuildBoard, filterGuildBoard, type GuildBoardFilter, type BoardAgent } from '../../lib/guildBoard'
 import { toast } from '../../state/toast'
-import { formatAgo } from '../../lib/formatTime'
 import type { ScheduleJob } from '../../../preload/api'
 
 const EMPTY_JOBS: ScheduleJob[] = []
@@ -51,7 +50,12 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
   const { projects } = useKnownProjects()
   const cwdsKey = useMemo(() => [...new Set(projects.map((p) => p.cwd))].join('\n'), [projects])
   const cwds = useMemo(() => (cwdsKey ? cwdsKey.split('\n') : []), [cwdsKey])
-  const { refresh, refreshing, lastRefreshedAt, failedSources } = useDashboardRefresh({ focused, cwds, extra: reloadOutside })
+  const { failedSources } = useDashboardRefresh({ focused, cwds, extra: reloadOutside })
+  // One toast per distinct failure set — never on every render.
+  const failedKey = failedSources.join(', ')
+  useEffect(() => {
+    if (failedKey) toast.error(`Refresh failed: ${failedKey}`)
+  }, [failedKey])
   const [questOpen, setQuestOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<GuildBoardFilter>('all')
@@ -145,19 +149,13 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
   return (
     <div className="relative h-full w-full overflow-auto bg-bg text-fg" data-testid="guild-hall">
       <div className="mx-auto flex max-w-[1500px] flex-col gap-4 px-6 py-5">
-        <GuildHallBar
+        <GuildHeader
           inUse={slots?.inUse ?? 0}
           total={slots?.total ?? 5}
           agentCount={board.agentCount}
           idleCount={board.idle.length}
           questCount={needsRows.length}
-          questOpen={questOpen}
           onToggleQuest={() => setQuestOpen((o) => !o)}
-          onRefresh={refresh}
-          refreshing={refreshing}
-          lastRefreshedAt={lastRefreshedAt}
-          failedSources={failedSources}
-          focused={focused}
           query={query}
           onQuery={setQuery}
           onStartAgent={startInActiveProject}
@@ -198,9 +196,9 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
               No agents or projects match
             </div>
           ) : (
-            <div className="flex items-start gap-3 overflow-x-auto pb-1">
+            <div className="grid items-start gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {shown.rooms.map((room) => (
-                <div key={room.key} data-testid="guild-room" className="flex w-[260px] shrink-0 flex-col gap-2 rounded-xl border border-line bg-bg-hi p-3">
+                <div key={room.key} data-testid="guild-room" className={`flex min-w-0 flex-col gap-2 p-3 ${SURFACE}`}>
                   <div className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: room.color }} />
                     <span className="truncate text-[13px] font-semibold">{room.label}</span>
@@ -217,10 +215,10 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
 
         {shown.idle.length > 0 && (
           <section data-testid="guild-idle" className="flex flex-col gap-3">
-            <h2 className="m-0 text-[14px] font-semibold">Idle projects · {shown.idle.length} · no agents running</h2>
-            <div className="flex flex-wrap gap-3">
+            <h2 className="m-0 text-[14px]"><span className="font-semibold">Idle projects</span> <span className="font-normal text-fg-dim">· {shown.idle.length} · no agents running</span></h2>
+            <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {shown.idle.map((p) => (
-                <div key={p.cwd} data-testid="guild-idle-card" className="flex w-[240px] items-center gap-2 rounded-xl border border-line bg-bg-hi px-3 py-2.5">
+                <div key={p.cwd} data-testid="guild-idle-card" className={`flex min-w-0 items-center gap-2 px-3 py-2.5 ${SURFACE}`}>
                   <span className="truncate text-[13px] font-medium">{p.label}</span>
                   <button
                     type="button"
@@ -298,7 +296,7 @@ const STATUS_CHIP: Record<BoardAgent['status'], { label: string; cls: string; do
 function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void }) {
   const chip = STATUS_CHIP[agent.status]
   return (
-    <div data-testid="guild-agent-card" data-status={agent.status} className="flex flex-col gap-2 rounded-lg border border-line bg-bg p-2.5">
+    <div data-testid="guild-agent-card" data-status={agent.status} className={`flex flex-col gap-2 p-2.5 ${SURFACE}`}>
       <AgentSprite agentType={agent.role} slot={agent.slot} />
       <div className="flex items-center gap-2">
         <span className="truncate text-[13px] font-semibold">{agent.role}</span>
@@ -313,7 +311,7 @@ function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void })
           type="button"
           data-testid="guild-agent-open"
           onClick={onOpen}
-          className="rounded-md border border-line bg-bg-hi px-2.5 py-1 text-[12px] font-semibold text-fg-dim hover:bg-bg-elev"
+          className="self-end rounded-md border border-line-warm bg-surface px-2 py-0.5 text-[11.5px] font-semibold text-fg-dim hover:bg-bg-elev"
         >
           Open
         </button>
@@ -366,59 +364,36 @@ function useGuildNow(focused: boolean): number {
   return now
 }
 
-const REFRESH_STAMP_TICK_MS = 15_000
+const SURFACE = 'rounded-guild border border-line-warm bg-surface'
 
-// ────────────────────────────────────────────────────────────────────
-// Header — title + subtitle, search, Refresh + stamp, Quest board toggle,
-// Start agent. Exported for Home.refresh.test.tsx.
-// ────────────────────────────────────────────────────────────────────
-export function GuildHallBar({
-  inUse,
-  total,
-  agentCount = 0,
-  idleCount = 0,
-  questCount,
-  onToggleQuest,
-  onRefresh,
-  refreshing = false,
-  lastRefreshedAt = null,
-  failedSources,
-  focused = true,
-  query = '',
-  onQuery,
-  onStartAgent,
-}: {
+function SearchIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+    </svg>
+  )
+}
+
+function QuestIcon() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" />
+    </svg>
+  )
+}
+
+// Header — title + subtitle, search (icon + ⌘K hint), Quest board toggle, + Start agent.
+function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggleQuest, query, onQuery, onStartAgent }: {
   inUse: number
   total: number
-  agentCount?: number
-  idleCount?: number
+  agentCount: number
+  idleCount: number
   questCount: number
-  questOpen: boolean
   onToggleQuest: () => void
-  /** useDashboardRefresh().refresh — with none, neither the button nor the stamp renders. */
-  onRefresh?: () => void
-  refreshing?: boolean
-  lastRefreshedAt?: number | null
-  failedSources?: string[]
-  /** Panel focus — the stamp only ticks while the page is visible. */
-  focused?: boolean
-  query?: string
-  onQuery?: (q: string) => void
-  onStartAgent?: () => void
+  query: string
+  onQuery: (q: string) => void
+  onStartAgent: () => void
 }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!focused) return
-    setNow(Date.now())
-    const id = setInterval(() => setNow(Date.now()), REFRESH_STAMP_TICK_MS)
-    return () => clearInterval(id)
-  }, [focused, lastRefreshedAt])
-
-  const failed = failedSources ?? []
-  const stamp = failed.length > 0
-    ? `Refresh failed: ${failed.join(', ')}`
-    : lastRefreshedAt != null ? `Updated ${formatAgo(lastRefreshedAt, now)}` : null
-
   return (
     <header className="flex flex-wrap items-center gap-3" data-slots-busy={`${inUse}/${total}`}>
       <div className="min-w-0">
@@ -428,58 +403,37 @@ export function GuildHallBar({
         </div>
       </div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
-        {onRefresh && stamp && (
-          <span
-            data-testid="home-updated-at"
-            className={`font-mono text-[11px] ${failed.length > 0 ? 'text-honey-dark' : 'text-fg-faint'}`}
-          >
-            {stamp}
-          </span>
-        )}
-        <input
-          type="search"
-          data-testid="guild-search"
-          placeholder="Search agents or projects"
-          value={query}
-          onChange={(e) => onQuery?.(e.target.value)}
-          className="w-[260px] rounded-lg border border-line bg-bg-hi px-3 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint"
-        />
-        {onRefresh && (
-          <HeroButton testId="home-refresh" disabled={refreshing} onClick={onRefresh}>
-            {refreshing ? 'Refreshing…' : 'Refresh'}
-          </HeroButton>
-        )}
-        <HeroButton testId="guild-quest-toggle" onClick={onToggleQuest}>
-          <>Quest board <span className="ml-1 rounded-full bg-bg-elev px-1.5 text-[11px]">{questCount}</span></>
-        </HeroButton>
+        <label className="flex w-[280px] items-center gap-2 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-fg-faint">
+          <SearchIcon />
+          <input
+            type="search"
+            data-testid="guild-search"
+            placeholder="Search agents or projects"
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
+          />
+          <span className="rounded border border-line-warm px-1.5 font-mono text-[10.5px] text-fg-faint">⌘K</span>
+        </label>
+        <button
+          type="button"
+          data-testid="guild-quest-toggle"
+          onClick={onToggleQuest}
+          className="flex items-center gap-1.5 rounded-lg border border-line-warm bg-surface px-3 py-1.5 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev"
+        >
+          <QuestIcon />
+          Quest board <span className="rounded-full bg-bg-elev px-1.5 text-[11px]">{questCount}</span>
+        </button>
         <button
           type="button"
           data-testid="guild-start-agent"
-          onClick={() => onStartAgent?.()}
+          onClick={onStartAgent}
           className="rounded-lg bg-accent px-3 py-1.5 text-[12.5px] font-semibold text-bg-hi hover:bg-accent-dark"
         >
-          Start agent
+          + Start agent
         </button>
       </div>
     </header>
-  )
-}
-
-function HeroButton({ children, onClick, disabled, testId }: {
-  children: ReactNode
-  onClick: () => void
-  disabled?: boolean
-  testId?: string
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      data-testid={testId}
-      className="rounded-lg border border-line bg-bg-hi px-3 py-1.5 text-[12.5px] font-semibold text-fg-dim hover:bg-bg-elev disabled:opacity-50"
-    >
-      {children}
-    </button>
   )
 }
 

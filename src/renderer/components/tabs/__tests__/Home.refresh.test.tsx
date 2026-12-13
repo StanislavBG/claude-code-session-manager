@@ -5,38 +5,52 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 
 /**
- * Dashboard refresh wiring: Home adopts useDashboardRefresh, and its bar
- * renders a Refresh button plus an 'Updated <ago>' / 'Refresh failed' stamp.
+ * Home's refresh wiring: refresh on visit, refresh on re-focus after the 30 s
+ * gap (useDashboardRefresh's real gate), and one toast per distinct failure set.
  */
 
-const refreshState = vi.hoisted(() => ({
-  value: {
-    refresh: (() => {}) as () => void,
-    refreshing: false,
-    lastRefreshedAt: null as number | null,
-    failedSources: [] as string[],
-  },
-}))
+const hooks = vi.hoisted(() => ({ focused: true, failed: null as string[] | null, runs: 0 }))
 
-vi.mock('../../../lib/useDashboardRefresh', () => ({
-  DASHBOARD_VISIT_MIN_GAP_MS: 30_000,
-  useDashboardRefresh: () => refreshState.value,
-}))
+vi.mock('../../../lib/panelFocus', () => ({ usePanelFocus: () => hooks.focused }))
+
+vi.mock('../../../lib/useDashboardRefresh', async (orig) => {
+  const actual = await orig<typeof import('../../../lib/useDashboardRefresh')>()
+  return {
+    ...actual,
+    useDashboardRefresh: (opts: Parameters<typeof actual.useDashboardRefresh>[0]) => {
+      const r = actual.useDashboardRefresh({ ...opts, extra: () => { hooks.runs++; opts.extra?.() } })
+      return hooks.failed ? { ...r, failedSources: hooks.failed } : r
+    },
+  }
+})
 
 vi.mock('../../../lib/useKnownProjects', async (orig) => {
   const actual = await orig<typeof import('../../../lib/useKnownProjects')>()
   return { ...actual, useKnownProjects: () => ({ projects: [], recentSessions: [], loading: false }) }
 })
 
-import { Home, GuildHallBar } from '../Home'
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('../../../state/toast', async (orig) => {
+  const actual = await orig<typeof import('../../../state/toast')>()
+  return { ...actual, toast: { ...actual.toast, error: toastError } }
+})
+
+import { Home } from '../Home'
 
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 
 beforeEach(() => {
+  hooks.runs = 0
+  hooks.focused = true
+  hooks.failed = null
+  toastError.mockClear()
   const EMPTY_JSON = { ok: true, exists: false, raw: '', data: null, parseError: null, error: null, mtimeMs: 0 }
-  ;(window as unknown as { api: unknown }).api = new Proxy({}, { get: () => new Proxy(() => Promise.resolve(null), { get: (_t, m) => (m === 'readJson' ? () => Promise.resolve(EMPTY_JSON) : () => Promise.resolve(null)) }) })
-  refreshState.value = { refresh: () => {}, refreshing: false, lastRefreshedAt: null, failedSources: [] }
+  ;(window as unknown as { api: unknown }).api = new Proxy({}, {
+    get: () => new Proxy(() => Promise.resolve(null), {
+      get: (_t, m) => (m === 'readJson' ? () => Promise.resolve(EMPTY_JSON) : () => Promise.resolve(null)),
+    }),
+  })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -50,60 +64,49 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function render(el: ReturnType<typeof createElement>) {
+async function render() {
   await act(async () => {
-    root!.render(el)
-    await Promise.resolve()
-    await Promise.resolve()
+    root!.render(createElement(Home, { onNavigate: () => {} }))
+    for (let i = 0; i < 5; i++) await Promise.resolve()
   })
 }
 
-function header(props: Partial<{ onRefresh: () => void; refreshing: boolean; lastRefreshedAt: number | null; failedSources: string[] }>) {
-  return createElement(GuildHallBar, {
-    inUse: 0, total: 5, questCount: 0, questOpen: false, onToggleQuest: () => {}, ...props,
-  })
-}
-
-const q = (id: string) => container!.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null
+const q = (id: string) => container!.querySelector(`[data-testid="${id}"]`)
 
 describe('Home refresh', () => {
-  it('clicking home-refresh calls refresh()', async () => {
-    const refresh = vi.fn()
-    refreshState.value = { ...refreshState.value, refresh, lastRefreshedAt: Date.now() }
-    await render(createElement(Home, {}))
-    const btn = q('home-refresh')!
-    expect(btn).toBeTruthy()
-    expect(btn.textContent).toBe('Refresh')
-    await act(async () => { btn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(refresh).toHaveBeenCalledTimes(1)
-  })
-
-  it('refreshing disables the button and reads Refreshing…', async () => {
-    await render(header({ onRefresh: () => {}, refreshing: true, lastRefreshedAt: Date.now(), failedSources: [] }))
-    const btn = q('home-refresh')!
-    expect(btn.disabled).toBe(true)
-    expect(btn.textContent).toBe('Refreshing…')
-  })
-
-  it('stamp shows Updated after a success', async () => {
-    await render(header({ onRefresh: () => {}, refreshing: false, lastRefreshedAt: Date.now() - 5_000, failedSources: [] }))
-    expect(q('home-updated-at')!.textContent).toMatch(/^Updated /)
-  })
-
-  it('stamp shows the failed sources', async () => {
-    await render(header({ onRefresh: () => {}, refreshing: false, lastRefreshedAt: null, failedSources: ['projects'] }))
-    expect(q('home-updated-at')!.textContent).toBe('Refresh failed: projects')
-  })
-
-  it('stamp is absent before the first refresh', async () => {
-    await render(header({ onRefresh: () => {}, refreshing: false, lastRefreshedAt: null, failedSources: [] }))
-    expect(q('home-updated-at')).toBeNull()
-    expect(container!.textContent).not.toContain('Updated never')
-  })
-
-  it('without onRefresh neither the button nor the stamp renders', async () => {
-    await render(header({ lastRefreshedAt: Date.now() }))
+  it('refreshes on visit and has no Refresh button or Updated stamp', async () => {
+    await render()
+    expect(hooks.runs).toBeGreaterThan(0)
     expect(q('home-refresh')).toBeNull()
     expect(q('home-updated-at')).toBeNull()
+  })
+
+  it('refreshes again on re-focus after the 30 s gap, not before', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await render()
+    hooks.focused = false
+    await render()
+    const afterFirst = hooks.runs
+    vi.setSystemTime(Date.now() + 5_000)
+    hooks.focused = true
+    await render()
+    expect(hooks.runs).toBe(afterFirst)
+    hooks.focused = false
+    await render()
+    vi.setSystemTime(Date.now() + 31_000)
+    hooks.focused = true
+    await render()
+    expect(hooks.runs).toBeGreaterThan(afterFirst)
+  })
+
+  it('toasts a failure set once, and again only when the set changes', async () => {
+    hooks.failed = ['projects']
+    await render()
+    await render()
+    const ours = () => toastError.mock.calls.filter(([m]) => String(m).startsWith('Refresh failed'))
+    expect(ours()).toEqual([['Refresh failed: projects']])
+    hooks.failed = ['projects', 'jobs']
+    await render()
+    expect(ours()).toEqual([['Refresh failed: projects'], ['Refresh failed: projects, jobs']])
   })
 })

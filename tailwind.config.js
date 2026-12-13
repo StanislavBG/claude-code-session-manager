@@ -20,6 +20,9 @@ export default {
           hi: '#fbf6ec',
         },
         line: '#e0d3b8',
+        // Guild Hall (guild-hall-modern mock): white card surface + warm grey border.
+        surface: '#ffffff',
+        'line-warm': '#e4ded2',
         rule: '#d9c9a8',
         // 2A Scheduler bands: structural = band separators + KPI verticals; inner = row separators inside a band.
         'rule-structural': '#d4ccb8',
@@ -70,6 +73,7 @@ export default {
       },
       borderRadius: {
         card: '14px',
+        guild: '12px',
       },
     },
   },

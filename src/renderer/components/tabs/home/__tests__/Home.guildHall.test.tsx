@@ -124,6 +124,23 @@ afterEach(() => {
 })
 
 describe('Home — Guild Hall page', () => {
+  it('matches the mock structurally (grid, surface token, compact Open, header icons)', async () => {
+    seed()
+    const el = await mount()
+    const cards = [...all(el, 'guild-room'), ...all(el, 'guild-idle-card'), ...all(el, 'guild-agent-card')]
+    expect(cards.length).toBeGreaterThan(0)
+    for (const c of cards) expect(c.className).not.toMatch(/w-\[(240|260)px\]/)
+    for (const c of [...all(el, 'guild-room'), ...all(el, 'guild-agent-card')]) expect(c.classList.contains('bg-surface')).toBe(true)
+    for (const b of all(el, 'guild-agent-open')) expect(b.classList.contains('w-full')).toBe(false)
+    const search = q(el, 'guild-search')!
+    expect(search.parentElement!.querySelector('svg')).toBeTruthy()
+    expect(search.parentElement!.textContent).toContain('⌘K')
+    expect(q(el, 'guild-quest-toggle')!.querySelector('svg')).toBeTruthy()
+    expect(q(el, 'guild-start-agent')!.textContent!.trim().startsWith('+')).toBe(true)
+    expect(q(el, 'home-refresh')).toBeNull()
+    expect(q(el, 'home-updated-at')).toBeNull()
+  })
+
   it('renders header, cards, board and no world canvas', async () => {
     seed()
     const el = await mount()

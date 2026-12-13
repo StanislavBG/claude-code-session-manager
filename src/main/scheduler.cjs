@@ -15432,6 +15432,17 @@ function _setPeriodicReverifyEnabledForTests(enabled) {
   periodicReverifyEnabled = enabled !== false;
 }
 
+/**
+ * Boot hook for the supervisor. Always calls startSupervisor — the
+ * SM_SUPERVISOR_DISABLE kill-switch lives in supervisor.cjs startSupervisor,
+ * which logs '[supervisor] disabled via SM_SUPERVISOR_DISABLE=1'. A caller-side
+ * env guard used to skip the call, so that line never reached the boot log
+ * (tests/e2e/supervisor.spec.ts). `sup` is injectable for tests.
+ */
+function startSupervisorAtBoot(sup = supervisor) {
+  sup.startSupervisor({ readQueue: readQueueSync });
+}
+
 async function init() {
   ensureDirs();
   // Held scheduler turns (heldSchedulerTurns.cjs) consult the same auto-dispatch
@@ -15668,9 +15679,8 @@ async function init() {
   // its injected readQueue() synchronously from supervisorTick and applyAction,
   // so pass the sync variant; the 15-min probe cadence makes the blocking cost
   // negligible vs IPC handler latency.
-  if (process.env.SM_SUPERVISOR_DISABLE !== '1') {
-    supervisor.startSupervisor({ readQueue: readQueueSync });
-  }
+  // Always called: startSupervisor owns the SM_SUPERVISOR_DISABLE kill-switch and logs it.
+  startSupervisorAtBoot();
 
   // Heartbeat: once per minute, log queue state for 24h visibility.
   // setInterval callback is sync; readQueueSync stays sync to avoid awaiting
@@ -16925,6 +16935,7 @@ module.exports = {
   FOREIGN_WIP_DELIMITER,
   FOREIGN_WIP_END_DELIMITER,
   TRANSIENT_RETRY_CAP,
+  startSupervisorAtBoot,
   buildScheduleStatePayload,
   refreshNextReset,
   partitionBootOrphans,

@@ -97,12 +97,23 @@ test('meter_rate_limited billing responses do not pause the queue', async () => 
     await expect.poll(() => readMachineState(sandbox), { timeout: 15_000 }).not.toBeNull()
     expect(machineStatePath(sandbox).startsWith(sandbox.root)).toBe(true)
     expect(readMachineState(sandbox)?.paused?.reason).not.toBe('network')
-    // Guards against a REAL claude starting: every launch line must be stub-written,
-    // and at most one. It does not prove a dispatch happened (0 lines is fine).
+    // Guards against a REAL claude starting: every launch line must be stub-written.
+    // The stub logs EVERY claude spawn, not just dispatches: boot probes (claudeCliCaps
+    // `--help`, probeClaudeVersion, builtinTools' init probe) plus, after the one job,
+    // its post-run auto-fix investigation. Only headless sessions (`-p` with
+    // `--session-id`/`--resume`, scheduler.cjs buildJobArgs + spawnInvestigation) are
+    // dispatches. Bound: the one seeded pending row × (1 + TRANSIENT_RETRY_CAP = 2,
+    // scheduler.cjs) attempts, + MAX_CONCURRENT_INVESTIGATIONS (1) investigation.
+    // It does not prove a dispatch happened (0 lines is fine).
     const logPath = path.join(sandbox.root, CLAUDE_LAUNCH_LOG)
     const lines = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean) : []
     for (const l of lines) expect(l.startsWith(CLAUDE_STUB_LINE_PREFIX)).toBe(true)
-    expect(lines.length).toBeLessThanOrEqual(1)
+    const argvs = lines.map((l) => JSON.parse(l.slice(CLAUDE_STUB_LINE_PREFIX.length)) as string[])
+    const headless = argvs.filter((a) => a.includes('-p') && (a.includes('--session-id') || a.includes('--resume')))
+    const SEEDED_PENDING_ROWS = 1
+    const TRANSIENT_RETRY_CAP = 2
+    const MAX_CONCURRENT_INVESTIGATIONS = 1
+    expect(headless.length, lines.join('\n')).toBeLessThanOrEqual(SEEDED_PENDING_ROWS * (1 + TRANSIENT_RETRY_CAP) + MAX_CONCURRENT_INVESTIGATIONS)
   } finally {
     await app.close()
   }

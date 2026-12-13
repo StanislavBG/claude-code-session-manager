@@ -8,6 +8,13 @@
  *     readSplit merges (machine fields live in sandbox.schedulerHome/scheduler-machine.json).
  * Then asserts the PRDs view's needs_review card: raw status, verifier verdict label, Re-fire.
  *
+ * Launched with SM_AUTOFIX_DISABLE=1: otherwise boot's reverifyNeedsReview (scheduler.cjs, the
+ * `SM_AUTOFIX_DISABLE !== '1'` block) picks this row via reviewLadder.selectAutoFixTargets and
+ * spawnInvestigation flips it needs_review → 'investigating' (scheduler.cjs transitionJob
+ * 'spawning investigation probe'), so the card's status (SchedulerPrdsView.tsx `j.status`) is no
+ * longer needs_review and the verdict block is hidden. That is the self-heal ladder working, not a
+ * dropped status; this spec checks the parked card a human sees.
+ *
  * Do NOT queue this as a scheduler job — CI runs it.
  */
 import { test, expect, type Page } from '@playwright/test'
@@ -79,7 +86,7 @@ function card(win: Page) {
 
 test('needs_review status is on the seeded PRD card', async () => {
   test.setTimeout(60_000)
-  const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok' } })
+  const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok', SM_AUTOFIX_DISABLE: '1' } })
   try {
     await openPrds(win)
     const c = card(win)
@@ -93,7 +100,7 @@ test('needs_review status is on the seeded PRD card', async () => {
 
 test('needs_review card shows verifier verdict and Re-fire button', async () => {
   test.setTimeout(60_000)
-  const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok' } })
+  const { app, win } = await launchApp({ sandbox, openProject: true, env: { SM_MOCK_BILLING_KIND: 'ok', SM_AUTOFIX_DISABLE: '1' } })
   try {
     await openPrds(win)
     const c = card(win)

@@ -413,6 +413,30 @@ test('buildPassInstructions replaces style and voice lines, Default drops Voice,
   expect(buildPassInstructions('Video kind: Feature\nVideo style: Auto', { voice: 'v1' })).toBe('Video kind: Feature\nVideo style: Auto\nVoice: v1');
 });
 
+test('buildPassInstructions adds one Saved style line, replacing an earlier one', () => {
+  const rel = 'session-manager-operations/project-pages/videos/_styles/s1.json';
+  expect(buildPassInstructions('Video style: Auto', { savedStyleRel: rel })).toBe(`Video style: Auto\nSaved style: ${rel}`);
+  expect(buildPassInstructions('Saved style: old.json\nVideo style: Auto', { style: 'Fun', savedStyleRel: rel }))
+    .toBe(`Video style: Fun\nSaved style: ${rel}`);
+});
+
+test('approve with a saved style names its file to the final run; a missing style is refused', async () => {
+  const { cwd, deps, decide } = await setup({ macroId: 'builtin-demo-video' });
+  const missing = await decide({ decision: 'approve', savedStyle: 'nope' });
+  expect(missing).toMatchObject({ ok: false });
+  expect(deps.createPrd).not.toHaveBeenCalled();
+  const id = 'calm';
+  const dir = path.join(cwd, 'session-manager-operations/project-pages/videos/_styles');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, name: 'Calm', base: 'Fun', referenceEntryId: ENTRY, createdAt: '2026-12-13' }));
+  const r = await decide({ decision: 'approve', style: 'Fun', savedStyle: id });
+  expect(r).toMatchObject({ ok: true });
+  const goal = deps.createPrd.mock.calls[0][0].goal;
+  expect(goal.match(/Saved style:/g)).toHaveLength(1);
+  expect(goal).toContain(`Saved style: session-manager-operations/project-pages/videos/_styles/${id}.json`);
+  expect(schemas.projectVideosReviewDecide.safeParse({ cwd: '/x', entryId: ENTRY, decision: 'approve', savedStyle: 'Bad Id' }).success).toBe(false);
+});
+
 // ── autoApproveScripted (scripted press auto-approval) ──
 const { autoApproveScripted } = require('../videoReviewIpc.cjs');
 const SCRIPT_JSON = JSON.stringify({ contract: 'video-script/v1', claims: [], lines: [{ id: 'l1', text: 'Hello there' }] });

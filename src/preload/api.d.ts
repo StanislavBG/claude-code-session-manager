@@ -2324,6 +2324,8 @@ export interface VideoReviewDecidePayload {
   style?: string;
   /** Approve only: the build-pass voice pick (`''` = Default), replacing the press's `Voice:` line. */
   voice?: string;
+  /** Approve only: a saved style id; the build gets a `Saved style:` line naming its _styles/<id>.json. Refused if missing. */
+  savedStyle?: string;
 }
 
 export type VideoReviewDecideResult =

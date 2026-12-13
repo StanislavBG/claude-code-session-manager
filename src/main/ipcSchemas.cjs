@@ -1173,6 +1173,8 @@ const projectVideosReviewDecide = z.object({
   script: z.string().min(2).max(32000).optional(),
   style: z.string().min(1).max(80).optional(),
   voice: z.string().max(80).optional(),
+  // A saved style id (videoStyles.cjs, ENTRY_ID_RE): the build matches that saved look.
+  savedStyle: z.string().regex(ENTRY_ID_RE).optional(),
 }).strict();
 const projectVideosReviewRetry = z.object({ cwd: z.string().min(1).max(4096), entryId }).strict();
 // Saved video styles (project-pages/videoStylesIpc.cjs): renderer IPC only.

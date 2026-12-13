@@ -116,9 +116,15 @@ function epicIsActive(readActiveIndex, cwd, epicId) {
 /**
  * buildPassInstructions(extra, { style, voice, scriptRel }) — the recorded press's lines with the
  * studio's build-pass picks: `Video style:` / `Voice:` replaced (voice '' = Default, no line), and an
- * 'Approved script:' line naming the owner's script. Pure.
+ * 'Approved script:' line naming the owner's script, and one 'Saved style:' line (replacing any
+ * earlier one) naming the saved look to match. Pure.
  */
-function buildPassInstructions(extra, { style, voice, scriptRel } = {}) {
+/** videoStyles store, or null when the module is unavailable (guarded runtime require). */
+function defaultVideoStyles() {
+  try { return require('./videoStyles.cjs'); } catch { return null; }
+}
+
+function buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel } = {}) {
   let lines = (typeof extra === 'string' ? extra : '').split(/\r?\n/).filter((l) => !/^\s*approved script:/i.test(l));
   const oneLine = (v) => String(v).replace(/[\r\n]+/g, ' ').trim();
   if (typeof style === 'string' && oneLine(style)) {
@@ -132,12 +138,16 @@ function buildPassInstructions(extra, { style, voice, scriptRel } = {}) {
     if (oneLine(voice)) kept.splice(at >= 0 ? at + 1 : kept.length, 0, `Voice: ${oneLine(voice)}`);
     lines = kept;
   }
+  if (typeof savedStyleRel === 'string' && savedStyleRel) {
+    lines = lines.filter((l) => !/^\s*saved style:/i.test(l));
+    lines.push(`Saved style: ${oneLine(savedStyleRel)}`);
+  }
   if (scriptRel) lines.push(`Approved script: ${scriptRel}`);
   return lines.join('\n').trim();
 }
 
 /** decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated. */
-async function decide(deps, { cwd, entryId, decision, note, script, style, voice, by }) {
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -163,14 +173,24 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       : { decision: 'changes', note: trimmedNote };
 
     let extra = dispatch.extraInstructions;
-    if (decision === 'approve' && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string')) {
+    let savedStyleRel = null;
+    if (decision === 'approve' && typeof savedStyle === 'string' && savedStyle) {
+      const videoStyles = deps.videoStyles || defaultVideoStyles();
+      if (!videoStyles) return { ok: false, error: 'saved video styles are unavailable' };
+      const styles = await videoStyles.listStyles(cwd);
+      if (!Array.isArray(styles) || !styles.some((s) => s && s.id === savedStyle)) {
+        return { ok: false, error: `saved style ${savedStyle} not found` };
+      }
+      savedStyleRel = `session-manager-operations/project-pages/videos/_styles/${savedStyle}.json`;
+    }
+    if (decision === 'approve' && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string' || savedStyleRel)) {
       let scriptRel = null;
       if (typeof script === 'string') {
         const saved = await videoReview.writeApprovedScript(cwd, entryId, script, by ? { by } : {});
         if (!saved || saved.ok !== true) return { ok: false, error: (saved && saved.error) || 'script not saved' };
         scriptRel = saved.rel;
       }
-      extra = buildPassInstructions(extra, { style, voice, scriptRel });
+      extra = buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel });
     }
 
     const result = await runToolJob(deps, {
@@ -283,6 +303,7 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
       script: payload.script,
       style: payload.style,
       voice: payload.voice,
+      savedStyle: payload.savedStyle,
     });
   });
 

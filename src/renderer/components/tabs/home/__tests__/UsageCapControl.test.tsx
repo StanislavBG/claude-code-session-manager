@@ -111,7 +111,40 @@ describe('UsageCapControl', () => {
     await render()
     await typeValue('70')
     expect(spy).toHaveBeenCalledWith(expect.stringContaining('boom'))
+    expect((q('home-usage-cap-value') as HTMLInputElement).value).toBe('80')
     spy.mockRestore()
+  })
+
+  it('resets the field and toasts when saving resolves ok:false', async () => {
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never)
+    api.schedule.setConfig.mockResolvedValue({ ok: false })
+    setSnapshot()
+    await render()
+    await typeValue('70')
+    expect(spy).toHaveBeenCalled()
+    expect((q('home-usage-cap-value') as HTMLInputElement).value).toBe('80')
+    spy.mockRestore()
+  })
+
+  it('keeps the pro-rate switch on the snapshot value when saving fails', async () => {
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never)
+    setSnapshot()
+    await render()
+    for (const fail of [() => api.schedule.setConfig.mockResolvedValue({ ok: false }), () => api.schedule.setConfig.mockRejectedValue(new Error('x'))]) {
+      spy.mockClear(); fail()
+      await act(async () => { (q('home-usage-prorate') as HTMLButtonElement).click(); for (let i = 0; i < 5; i++) await Promise.resolve() })
+      expect(q('home-usage-prorate')?.getAttribute('aria-checked')).toBe('false')
+      expect(spy).toHaveBeenCalled()
+    }
+    spy.mockRestore()
+  })
+
+  it('describes pro-rating as rising toward 99%', async () => {
+    setSnapshot()
+    await render()
+    const title = q('home-usage-prorate')!.closest('label')?.getAttribute('title') ?? ''
+    expect(title).toContain('rises toward 99%')
+    expect(title).toContain('runs freely until the limit')
   })
 
   it('toggles pro-rate via setConfig({ utilizationProRate })', async () => {

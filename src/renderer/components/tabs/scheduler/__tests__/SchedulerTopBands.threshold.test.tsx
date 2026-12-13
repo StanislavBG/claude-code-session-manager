@@ -74,7 +74,7 @@ describe('SchedulerTopBands — auto-job limit + pro-rate', () => {
     setSnapshot(94.2857)
     await render()
     expect(effective()?.textContent).toContain('now 94.3%')
-    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week, up to the limit')
+    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week toward 99%')
   })
 
   it('compares the rounded cap: 90.03 beside a base of 90 shows nothing extra', async () => {

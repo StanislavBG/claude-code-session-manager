@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ScheduleStateSnapshot } from '../../../preload/api.d'
 import { toast } from '../../state/toast'
 import { Toggle } from './Toggle'
@@ -11,14 +11,14 @@ export interface UsageCapControlsTestIds {
 }
 
 const PRO_RATE_TITLE =
-  'On: automatic work is paced across the week, up to the limit. Off: automatic work runs freely until the limit.'
+  'On: automatic work is paced across the week and the limit rises toward 99% near the reset. Off: automatic work runs freely until the limit.'
 
-function reportSave(p: Promise<unknown> | unknown, what: string) {
+function reportSave(p: Promise<unknown> | unknown, what: string, onFail?: () => void) {
   Promise.resolve(p)
     .then((res) => {
-      if (res && typeof res === 'object' && (res as { ok?: boolean }).ok === false) toast.error(`Could not save ${what}`)
+      if (res && typeof res === 'object' && (res as { ok?: boolean }).ok === false) { toast.error(`Could not save ${what}`); onFail?.() }
     })
-    .catch((err) => { toast.error(`Could not save ${what}: ${err instanceof Error ? err.message : String(err)}`) })
+    .catch((err) => { toast.error(`Could not save ${what}: ${err instanceof Error ? err.message : String(err)}`); onFail?.() })
 }
 
 /**
@@ -29,6 +29,8 @@ export function UsageCapControls({ snapshot, testIds }: { snapshot: ScheduleStat
   const saved = snapshot.config.utilizationThreshold ?? 90
   const proRate = snapshot.config.utilizationProRate === true
   const [draft, setDraft] = useState(String(saved))
+  const savedRef = useRef(saved)
+  savedRef.current = saved
   useEffect(() => { setDraft(String(saved)) }, [saved])
 
   const effective = typeof snapshot.effectiveUtilizationThreshold === 'number'
@@ -47,7 +49,7 @@ export function UsageCapControls({ snapshot, testIds }: { snapshot: ScheduleStat
       return
     }
     if (n === saved) return
-    reportSave(window.api.schedule.setConfig({ utilizationThreshold: n }), 'the auto-job limit')
+    reportSave(window.api.schedule.setConfig({ utilizationThreshold: n }), 'the auto-job limit', () => setDraft(String(savedRef.current)))
   }
 
   return (
@@ -81,7 +83,7 @@ export function UsageCapControls({ snapshot, testIds }: { snapshot: ScheduleStat
           onChange={(v) => reportSave(window.api.schedule.setConfig({ utilizationProRate: v }), 'pro-rating')}
         />
         {proRate && effective != null && effective !== saved && (
-          <span data-testid={testIds.effective} title="Cap in force now for the queue — paced across the week, up to the limit">
+          <span data-testid={testIds.effective} title="Cap in force now for the queue — paced across the week toward 99%">
             now {effective}%
           </span>
         )}

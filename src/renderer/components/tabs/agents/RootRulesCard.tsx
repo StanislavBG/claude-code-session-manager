@@ -70,9 +70,16 @@ export function RootRulesCard() {
 
     const cfgFn = api?.claudeConfig?.read
     if (!cfgFn) setPerms({ state: 'error' })
-    else cfgFn({ fileId: 'settings', scope: 'user' }).then((r) => {
+    else cfgFn({ fileId: 'settings', scope: 'user' }).then((res) => {
       if (!live) return
-      const p = (r?.data?.permissions ?? {}) as { allow?: unknown; deny?: unknown }
+      // The real IPC only throws or resolves { path, data }; this guards untyped or
+      // stubbed replies (e.g. web-remote) so a failure never reads as "0 allow · 0 deny".
+      const r = res as { ok?: boolean; data?: unknown } | null | undefined
+      if (!r || r.ok === false || typeof r.data !== 'object' || r.data === null || Array.isArray(r.data)) {
+        setPerms({ state: 'error' })
+        return
+      }
+      const p = ((r.data as { permissions?: unknown }).permissions ?? {}) as { allow?: unknown; deny?: unknown }
       const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
       setPerms({ state: 'ok', value: { allow: list(p.allow), deny: list(p.deny) } })
     }).catch(fail(setPerms))

@@ -12,12 +12,13 @@ const ARMORY = { builtins: [item('Task', ['banned']), item('Bash', ['risky'])], 
 let container: HTMLDivElement
 let root: Root
 
-async function mount(overrides: { toolRiskRejects?: boolean; noConfig?: boolean } = {}) {
+async function mount(overrides: { toolRiskRejects?: boolean; noConfig?: boolean; configResult?: unknown } = {}) {
   ;(window as unknown as { api: unknown }).api = {
     agents: { armory: vi.fn().mockResolvedValue(ARMORY) },
     toolRisk: { read: overrides.toolRiskRejects ? vi.fn().mockRejectedValue(new Error('boom'))
       : vi.fn().mockResolvedValue({ ok: true, marks: { 'mcp__x__post': 'public', 'mcp__x__rm': 'irreversible', Read: 'read' } }) },
-    claudeConfig: overrides.noConfig ? {} : { read: vi.fn().mockResolvedValue({ path: '', data: { permissions: { allow: ['a', 'b', 'c'], deny: ['d'] } } }) },
+    claudeConfig: overrides.noConfig ? {} : { read: vi.fn().mockResolvedValue('configResult' in overrides ? overrides.configResult
+      : { path: '', data: { permissions: { allow: ['a', 'b', 'c'], deny: ['d'] } } }) },
   }
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -63,6 +64,18 @@ describe('RootRulesCard', () => {
     expect(q('[data-testid="root-risk-marks-summary"]').textContent).toBe('unavailable')
     expect(q('[data-testid="root-settings-summary"]').textContent).toBe('unavailable')
     expect(q('[data-testid="root-banned-summary"]').textContent).toBe('1 banned in unattended runs')
+  })
+
+  it.each([['null', null], ['ok:false', { ok: false }], ['no data', { path: '' }]])('settings row shows unavailable when read resolves %s', async (_n, res) => {
+    await mount({ configResult: res })
+    expect(q('[data-testid="root-settings-summary"]').textContent).toBe('unavailable')
+    await act(async () => { q('[data-testid="root-settings-toggle"]').click() })
+    expect(q('[data-testid="root-settings-list"]').textContent).toContain('unavailable')
+  })
+
+  it('a settings.json with no permissions block still shows 0 allow · 0 deny', async () => {
+    await mount({ configResult: { path: 'x', data: {} } })
+    expect(q('[data-testid="root-settings-summary"]').textContent).toBe('0 allow · 0 deny')
   })
 
   it('link buttons navigate to Settings', async () => {

@@ -21,6 +21,7 @@ let tmpHome;
 let originalHome;
 let originalMeminfo;
 let scheduler;
+let createLoadGate;
 let billing;
 let queueStore;
 let schedulerPaths;
@@ -93,6 +94,14 @@ beforeAll(() => {
   fs.writeFileSync(ample, 'MemAvailable:    67108864 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n');
   process.env.SM_MEMINFO_PATH = ample;
   scheduler = require('../scheduler.cjs');
+  // Pin the CPU load gate open: on a busy host the real gate returns
+  // 'load-deferred' and these hold/release assertions never get reached.
+  ({ createLoadGate } = require('../lib/scheduler/loadGate.cjs'));
+  scheduler._setLoadGateForTests(createLoadGate({
+    loadavg: () => [0, 0, 0],
+    cores: () => 14,
+    cpu: { observe() {}, sample: () => ({ busyFraction: 0, iowaitFraction: 0, windowMs: 61_000 }) },
+  }));
   billing = require('../usage.cjs');
   queueStore = require('../lib/scheduler/queueStore.cjs');
   schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
@@ -112,6 +121,7 @@ beforeEach(async () => {
 
 afterAll(() => {
   scheduler._setSpawnJobForTests(null);
+  scheduler._setLoadGateForTests(createLoadGate());
   billing.fetchUsage = originalFetchUsage;
   if (originalMeminfo === undefined) delete process.env.SM_MEMINFO_PATH;
   else process.env.SM_MEMINFO_PATH = originalMeminfo;

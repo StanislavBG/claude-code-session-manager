@@ -13,37 +13,90 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { NAV_KEY_ALIASES } from '../../../src/renderer/lib/navGroups'
+import type { NavKey } from '../../../src/renderer/lib/navKey'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const ROOT = path.resolve(__dirname, '../../..')
+
+/**
+ * One temp sandbox per launch. Specs that seed fixtures BEFORE launch must
+ * create it with createSandbox(), write under `sandbox.home` /
+ * `sandbox.schedulerHome` / `sandbox.project` — never os.homedir() — and pass
+ * it to launchApp({ sandbox }). Dispose with disposeSandbox() in afterAll.
+ */
+export type E2ESandbox = {
+  root: string
+  home: string
+  schedulerHome: string
+  worktrees: string
+  /** Plain non-git project dir (the cwd for `openProject`). */
+  project: string
+}
+
+export function createSandbox(): E2ESandbox {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-e2e-sandbox-'))
+  const s: E2ESandbox = {
+    root,
+    home: path.join(root, 'home'),
+    schedulerHome: path.join(root, 'scheduler-home'),
+    worktrees: path.join(root, 'worktrees'),
+    project: path.join(root, 'project'),
+  }
+  for (const d of [s.home, s.schedulerHome, s.worktrees, s.project]) fs.mkdirSync(d, { recursive: true })
+  return s
+}
+
+export function disposeSandbox(s: E2ESandbox | undefined): void {
+  if (s) fs.rmSync(s.root, { recursive: true, force: true })
+}
 
 export type LaunchOptions = {
   env?: Record<string, string>
   /** Wait for the main shell heading before returning. Default true. */
   waitForReady?: boolean
+  /** Reuse a sandbox the spec already seeded; else a fresh one is created. */
+  sandbox?: E2ESandbox
+  /** Seed tabs.json with one active tab whose cwd is `sandbox.project`. */
+  openProject?: boolean
+  /** Extra Electron args, inserted before the app path. */
+  extraArgs?: string[]
 }
 
 export async function launchApp(opts: LaunchOptions = {}): Promise<{
   app: ElectronApplication
   win: Page
   errors: string[]
+  sandbox: E2ESandbox
 }> {
   const errors: string[] = []
   // Same sandbox contract as the vitest setup (tests/setup/schedulerSandbox.*): a
   // Playwright-launched app never resolves the live scheduler home, job-worktree
   // root, admin token, or HOME. Callers may still override any key via opts.env.
-  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-e2e-sandbox-'))
+  if (opts.sandbox && !fs.existsSync(opts.sandbox.home)) {
+    throw new Error(`launchApp: opts.sandbox.home does not exist: ${opts.sandbox.home} (use createSandbox())`)
+  }
+  const sandbox = opts.sandbox ?? createSandbox()
   const sandboxEnv: Record<string, string> = {
-    SM_SCHEDULER_HOME: path.join(sandbox, 'scheduler-home'),
-    SM_WORKTREE_ROOT: path.join(sandbox, 'worktrees'),
-    SM_ADMIN_TOKEN_PATH: path.join(sandbox, 'scheduler-home', 'admin-api.e2e.json'),
+    SM_SCHEDULER_HOME: sandbox.schedulerHome,
+    SM_WORKTREE_ROOT: sandbox.worktrees,
+    SM_ADMIN_TOKEN_PATH: path.join(sandbox.schedulerHome, 'admin-api.e2e.json'),
     SM_CLAUDE_VERSION: '0.0.0-e2e',
-    HOME: path.join(sandbox, 'home'),
+    HOME: sandbox.home,
     // Fresh sandbox HOME = new installId per run = phantom install on bilko.run.
     SM_TELEMETRY: '0',
   }
-  for (const d of [sandboxEnv.SM_SCHEDULER_HOME, sandboxEnv.SM_WORKTREE_ROOT, sandboxEnv.HOME]) {
-    fs.mkdirSync(d, { recursive: true })
+  if (opts.openProject) {
+    // Shape read by src/main/sessionsStore.cjs load():
+    // { tabs: PersistedTab[], activeTabId, savedAt } (PersistedTab in src/preload/api.d.ts).
+    const dir = path.join(sandbox.home, '.claude', 'session-manager')
+    fs.mkdirSync(dir, { recursive: true })
+    const id = 'e2e-project-tab'
+    fs.writeFileSync(path.join(dir, 'tabs.json'), JSON.stringify({
+      tabs: [{ id, sessionId: id, cwd: sandbox.project, label: 'project', presetId: null }],
+      activeTabId: id,
+      savedAt: Date.now(),
+    }))
   }
   const app = await electron.launch({
     // Force the X11 ozone backend: under `xvfb-run` DISPLAY points at a virtual
@@ -51,7 +104,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
     // Electron will otherwise probe — creating a live terminal (xterm opens a
     // new surface) then crashes the renderer with "zxdg_exporter_v2 … invalid
     // role". Pinning x11 + clearing WAYLAND_DISPLAY keeps headless runs stable.
-    args: ['--ozone-platform=x11', path.join(ROOT, 'src', 'main', 'index.cjs')],
+    args: ['--ozone-platform=x11', ...(opts.extraArgs ?? []), path.join(ROOT, 'src', 'main', 'index.cjs')],
     cwd: ROOT,
     env: {
       ...process.env,
@@ -75,14 +128,16 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
     await win.waitForSelector('[data-testid="tour-tabbar"]', { timeout: 15_000 })
     await win.waitForTimeout(300)
   }
-  return { app, win, errors }
+  return { app, win, errors, sandbox }
 }
 
 /**
  * Open the command palette and dispatch a `nav:<key>` command. Deterministic
  * across the 17 tabs — does not depend on LeftNav scroll/collapse state.
  */
-export async function navigateToTab(win: Page, navKey: string): Promise<void> {
+export async function navigateToTab(win: Page, rawKey: string): Promise<void> {
+  // Aliased keys (e.g. 'extensions') have no nav command of their own.
+  const navKey: string = NAV_KEY_ALIASES[rawKey as NavKey] ? 'claude-config' : rawKey
   await win.keyboard.press('Control+K')
   const palette = win.locator('[data-testid="command-palette"]')
   await palette.waitFor({ state: 'visible', timeout: 5_000 })
@@ -98,7 +153,11 @@ export async function navigateToTab(win: Page, navKey: string): Promise<void> {
   // matches the LABEL ("Go to File Explorer"), so "go to projects" finds nothing.
   const LABEL_OVERRIDES: Record<string, string> = { projects: 'file explorer' }
   await input.fill(`go to ${LABEL_OVERRIDES[navKey] ?? navKey.replace(/-/g, ' ')}`)
-  await win.locator(`button[data-cmd-id="nav:${navKey}"]`).first().waitFor({ state: 'visible', timeout: 3_000 })
+  try {
+    await win.locator(`button[data-cmd-id="nav:${navKey}"]`).first().waitFor({ state: 'visible', timeout: 3_000 })
+  } catch {
+    throw new Error(`navigateToTab: no "nav:${navKey}" command in the palette for key "${rawKey}"`)
+  }
   await win.keyboard.press('Enter')
   await palette.waitFor({ state: 'hidden', timeout: 3_000 })
 }

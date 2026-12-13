@@ -15,7 +15,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
-import { launchApp, navigateToTab, createSandbox, disposeSandbox, type E2ESandbox } from './_helpers/launchApp'
+import { launchApp, navigateToTab, createSandbox, disposeSandbox, CLAUDE_LAUNCH_LOG, CLAUDE_STUB_LINE_PREFIX, type E2ESandbox } from './_helpers/launchApp'
 
 const EPIC_ID = 'e2e-resilience-epic'
 const TEST_SLUGS = ['e2e-test-resilience-a', 'e2e-test-resilience-b', 'e2e-test-resilience-c']
@@ -89,13 +89,20 @@ test('meter_rate_limited billing responses do not pause the queue', async () => 
     await expect(fireButton(win)).toBeEnabled({ timeout: 10_000 })
     // Fire → ipc 'schedule:force-tick' (scheduler.cjs): clearPause('run-now') then
     // runDueJobs({ bypassLoadGate, human }) — in the sandbox it tries to dispatch the seeded
-    // pending row against the mocked meter_rate_limited billing; no real claude run is expected.
-    await fireButton(win).click()
+    // pending row against the mocked meter_rate_limited billing. launchApp points
+    // SM_CLAUDE_BIN at a sandbox stub, so any dispatch runs the stub, never a real claude.
+    await fireButton(win).click({ timeout: 10_000 })
     // clearPause → mutate() → writeQueue() → queueStore.writeSplit, which writes
     // scheduler-machine.json (boot reconcile also writes it via the same writeQueue path).
     await expect.poll(() => readMachineState(sandbox), { timeout: 15_000 }).not.toBeNull()
     expect(machineStatePath(sandbox).startsWith(sandbox.root)).toBe(true)
     expect(readMachineState(sandbox)?.paused?.reason).not.toBe('network')
+    // Guards against a REAL claude starting: every launch line must be stub-written,
+    // and at most one. It does not prove a dispatch happened (0 lines is fine).
+    const logPath = path.join(sandbox.root, CLAUDE_LAUNCH_LOG)
+    const lines = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean) : []
+    for (const l of lines) expect(l.startsWith(CLAUDE_STUB_LINE_PREFIX)).toBe(true)
+    expect(lines.length).toBeLessThanOrEqual(1)
   } finally {
     await app.close()
   }

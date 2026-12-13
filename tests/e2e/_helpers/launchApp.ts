@@ -43,7 +43,27 @@ export function createSandbox(): E2ESandbox {
     project: path.join(root, 'project'),
   }
   for (const d of [s.home, s.schedulerHome, s.worktrees, s.project]) fs.mkdirSync(d, { recursive: true })
+  writeSandboxClaudeStub(root)
   return s
+}
+
+/** Log the claude stub appends one line to per launch. Absent = 0 launches. */
+export const CLAUDE_LAUNCH_LOG = 'claude-launches.log'
+export const CLAUDE_STUB_LINE_PREFIX = 'stub-launch '
+
+/**
+ * Executable stub for SM_CLAUDE_BIN (lib/claude/claudeBin.cjs honors it verbatim).
+ * Lives under sandbox.root — never the runner's HOME — so no e2e dispatch can
+ * reach a real `claude` (PATH would not do: resolveClaudeBin prefers absolute paths).
+ */
+function writeSandboxClaudeStub(root: string): string {
+  const bin = path.join(root, 'claude-stub')
+  const log = path.join(root, CLAUDE_LAUNCH_LOG)
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+require('fs').appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(CLAUDE_STUB_LINE_PREFIX)} + JSON.stringify(process.argv.slice(2)) + '\\n')
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'e2e stub', session_id: 'e2e-stub' }) + '\\n')
+`, { mode: 0o755 })
+  return bin
 }
 
 export function disposeSandbox(s: E2ESandbox | undefined): void {
@@ -86,6 +106,8 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
     SM_WORKTREE_ROOT: sandbox.worktrees,
     SM_ADMIN_TOKEN_PATH: path.join(sandbox.schedulerHome, 'admin-api.e2e.json'),
     SM_CLAUDE_VERSION: '0.0.0-e2e',
+    // Hermetic dispatch: every claude launch runs the sandbox stub (override via opts.env).
+    SM_CLAUDE_BIN: path.join(sandbox.root, 'claude-stub'),
     HOME: sandbox.home,
     // Fresh sandbox HOME = new installId per run = phantom install on bilko.run.
     SM_TELEMETRY: '0',
@@ -142,10 +164,6 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
 }
 
 /**
- * Open the command palette and dispatch a `nav:<key>` command. Deterministic
- * across the 17 tabs — does not depend on LeftNav scroll/collapse state.
- */
-/**
  * NavKey -> the palette command navigateToTab fires and the query it types
  * ("go to <query>"). Each id/label mirrors src/renderer/components/CommandPalette.tsx:185-196
  * (the `nav:` commands); tests/unit/navigateToTabMap.spec.ts checks every id exists there.
@@ -169,6 +187,10 @@ export const NAV_TAB_COMMANDS: Readonly<Partial<Record<NavKey, { cmd: string; qu
   'app-settings':  { cmd: 'nav:app-settings',  query: 'app settings' },
 }
 
+/**
+ * Open the command palette and dispatch a `nav:<key>` command. Deterministic
+ * across the 17 tabs — does not depend on LeftNav scroll/collapse state.
+ */
 export async function navigateToTab(win: Page, rawKey: string): Promise<void> {
   const entry = NAV_TAB_COMMANDS[rawKey as NavKey]
   if (!entry) throw new Error(`navigateToTab: unknown key "${rawKey}"`)

@@ -78,6 +78,14 @@ interface LayoutState {
   /** Show/hide the Epics workspace over the terminal. Never touches tab selection. */
   setEpicsWorkspaceOpen: (open: boolean) => void
   /**
+   * One-shot "open the New Session card for this project" request (Guild Hall
+   * Start agent). EpicsWorkspace consumes it when its scoped cwd matches and
+   * clears it, so it never replays on remount. Nothing is minted here.
+   */
+  newSessionRequest: { cwd: string } | null
+  requestNewSession: (cwd: string) => void
+  clearNewSessionRequest: () => void
+  /**
    * Which sidebar item set + scope default is showing: 'home' (machine-level)
    * or 'project' (scoped to the active tab's project). See lib/navFace.ts.
    *
@@ -167,6 +175,9 @@ export const useLayout = create<LayoutState>((set, get) => ({
   resetToken: 0,
   epicsWorkspaceOpen: false,
   setEpicsWorkspaceOpen: (open: boolean) => set({ epicsWorkspaceOpen: open }),
+  newSessionRequest: null,
+  requestNewSession: (cwd: string) => set({ newSessionRequest: { cwd } }),
+  clearNewSessionRequest: () => set({ newSessionRequest: null }),
   navFace: 'home',
   setNavFace: (face: NavFace) => set({ navFace: face }),
   openPanel: (rawId: string, rawTab?: string) => {

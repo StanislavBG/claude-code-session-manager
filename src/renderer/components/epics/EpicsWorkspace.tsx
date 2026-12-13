@@ -22,6 +22,7 @@ import { EpicComposer, canCompose } from './EpicComposer'
 import { EpicApprovalBar } from './EpicApprovalBar'
 import { NewEpicCard } from './NewEpicCard'
 import { usePendingRestore } from '../../state/pendingRestore'
+import { useLayout } from '../../state/layout'
 import { isEditableDraft } from '../../lib/epicDraft'
 import { EmptyState } from '../ui/EmptyState'
 
@@ -235,6 +236,16 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
     setSelectedId(null)
     setShowNewEpic(true)
   }, [pendingRestoreCwd, effectiveCwd])
+
+  // Guild Hall's Start agent parks a one-shot New Session request for a
+  // project; consume it once (clear) so a remount never reopens the card.
+  const newSessionRequestCwd = useLayout((s) => s.newSessionRequest?.cwd ?? null)
+  useEffect(() => {
+    if (!newSessionRequestCwd || !effectiveCwd || newSessionRequestCwd !== effectiveCwd) return
+    useLayout.getState().clearNewSessionRequest()
+    setSelectedId(null)
+    setShowNewEpic(true)
+  }, [newSessionRequestCwd, effectiveCwd])
 
   // Preselect the scoped project's most recently active Epic (Terminal.tsx's
   // dormant-tab mount) so switching to that tab lands directly in its own

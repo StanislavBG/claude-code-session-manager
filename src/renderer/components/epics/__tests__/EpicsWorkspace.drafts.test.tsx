@@ -12,6 +12,7 @@ import { useSessions, type SessionTab } from '../../../state/sessions'
 import { flushAsync } from '../../../testUtils/domFlush'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
 import { composeEpicIntake } from '../../../lib/epicIntake'
+import { useLayout } from '../../../state/layout'
 
 const CWD = '/home/bilko/Projects/alpha'
 const TAB: SessionTab = {
@@ -157,5 +158,26 @@ describe('EpicsWorkspace drafts', () => {
     // Bound to the draft: edit mode exposes the discard control.
     expect(q(el, 'new-epic-discard-draft')).not.toBeNull()
     expect((q(el, 'new-epic-title') as HTMLInputElement).value).toBe('Fresh draft')
+  })
+})
+
+describe('EpicsWorkspace one-shot New Session request', () => {
+  it('opens the card once for a matching cwd, clears it, and never replays on remount', () => {
+    act(() => useLayout.getState().requestNewSession(CWD))
+    let el = mount(<EpicsWorkspace />)
+    expect(q(el, 'new-epic-card')).toBeTruthy()
+    expect(useLayout.getState().newSessionRequest).toBeNull()
+    act(() => root?.unmount())
+    container?.remove()
+    el = mount(<EpicsWorkspace />)
+    expect(q(el, 'new-epic-card')).toBeNull()
+  })
+
+  it('ignores a request for another project', () => {
+    act(() => useLayout.getState().requestNewSession('/other'))
+    const el = mount(<EpicsWorkspace />)
+    expect(q(el, 'new-epic-card')).toBeNull()
+    expect(useLayout.getState().newSessionRequest).toEqual({ cwd: '/other' })
+    act(() => useLayout.getState().clearNewSessionRequest())
   })
 })

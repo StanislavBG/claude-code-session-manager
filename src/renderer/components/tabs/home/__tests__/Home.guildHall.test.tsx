@@ -30,6 +30,7 @@ import { useLayout } from '../../../../state/layout'
 import { useSessions } from '../../../../state/sessions'
 import { useLive } from '../../../../state/live'
 import { useScheduleState } from '../../../../state/scheduleState'
+import { toast } from '../../../../state/toast'
 import { takePendingPromptSessionId } from '../../../../lib/promptSessionDeepLink'
 
 const slotHolders = vi.hoisted(() => ({ value: [{ owner: 'scheduler:a', at: '2026-08-02T20:00:00.000Z' }] as { owner: string; at: string }[] }))
@@ -186,15 +187,61 @@ describe('Home — Guild Hall page', () => {
     usePromptSessions.setState({ sessions: {} } as any)
   })
 
-  it('Start agent buttons call onNewSession; idle Start activates that project tab', async () => {
+  it('idle Start agent requests the New Session card for that project', async () => {
     seed()
+    useLayout.setState({ newSessionRequest: null, epicsWorkspaceOpen: false } as any)
+    const onNewSession = vi.fn()
+    const onNavigate = vi.fn()
+    const el = await mount({ onNewSession, onNavigate })
+    await click(all(el, 'guild-idle-start')[0])
+    const cwd = useLayout.getState().newSessionRequest?.cwd
+    expect(['/p/a', '/p/c']).toContain(cwd)
+    const t = useSessions.getState().tabs.find((x) => x.cwd === cwd)!
+    expect(useSessions.getState().activeTabId).toBe(t.id)
+    expect(useLayout.getState().epicsWorkspaceOpen).toBe(true)
+    expect(onNavigate).toHaveBeenCalledWith('terminal')
+    expect(onNewSession).not.toHaveBeenCalled()
+    useLayout.setState({ newSessionRequest: null } as any)
+  })
+
+  it('header Start agent requests the card for the active project tab', async () => {
+    seed()
+    useSessions.setState({ activeTabId: 't2' })
+    useLayout.setState({ newSessionRequest: null } as any)
+    const onNewSession = vi.fn()
+    const onNavigate = vi.fn()
+    const el = await mount({ onNewSession, onNavigate })
+    await click(q(el, 'guild-start-agent'))
+    expect(useLayout.getState().newSessionRequest).toEqual({ cwd: '/p/b' })
+    expect(onNavigate).toHaveBeenCalledWith('terminal')
+    expect(onNewSession).not.toHaveBeenCalled()
+    useLayout.setState({ newSessionRequest: null } as any)
+  })
+
+  it('header Start agent with no project tabs opens the Start Project dialog', async () => {
+    useSessions.setState({ tabs: [], activeTabId: null })
+    useLayout.setState({ newSessionRequest: null } as any)
     const onNewSession = vi.fn()
     const el = await mount({ onNewSession })
     await click(q(el, 'guild-start-agent'))
     expect(onNewSession).toHaveBeenCalledTimes(1)
-    await click(all(el, 'guild-idle-start')[0])
-    expect(onNewSession).toHaveBeenCalledTimes(2)
-    expect(['t1', 't3']).toContain(useSessions.getState().activeTabId)
+    expect(useLayout.getState().newSessionRequest).toBeNull()
+  })
+
+  it('idle Start agent whose tab vanished falls back to onNewSession + toast.error', async () => {
+    seed()
+    useLayout.setState({ newSessionRequest: null } as any)
+    const err = vi.spyOn(toast, 'error').mockImplementation(() => undefined as any)
+    const onNewSession = vi.fn()
+    const el = await mount({ onNewSession })
+    const btn = all(el, 'guild-idle-start')[0]
+    // Tab closed between render and press.
+    useSessions.setState({ tabs: [] })
+    await click(btn)
+    expect(onNewSession).toHaveBeenCalledTimes(1)
+    expect(err).toHaveBeenCalledTimes(1)
+    expect(useLayout.getState().newSessionRequest).toBeNull()
+    err.mockRestore()
   })
 
   it('empty board shows the empty state and hides idle row when none', async () => {

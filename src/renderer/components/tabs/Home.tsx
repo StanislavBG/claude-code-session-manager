@@ -23,6 +23,7 @@ import { setPendingPromptSessionId } from '../../lib/promptSessionDeepLink'
 import { useSessionSlots } from '../../lib/useSessionSlots'
 import { guildRooms } from '../../lib/guildRooms'
 import { useSessions, groupTabsByCwd } from '../../state/sessions'
+import { useLayout } from '../../state/layout'
 import { useLive, type LiveTab } from '../../state/live'
 import { useChat, type TabChat } from '../../state/chat'
 import { Z } from '../../lib/zLayers'
@@ -115,10 +116,28 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
       onNavigate?.('scheduler')
     }
   }
+  // Open the Sessions rail's New Session card for a project tab: a one-shot
+  // request EpicsWorkspace consumes, then show the workspace on 'terminal'.
+  const openNewSessionCard = (tab: { id: string; cwd: string }) => {
+    useLayout.getState().requestNewSession(tab.cwd)
+    useSessions.getState().setActive(tab.id)
+    useLayout.getState().setEpicsWorkspaceOpen(true)
+    onNavigate?.('terminal')
+  }
   const startInProject = (cwd: string) => {
-    const tab = allTabs.find((t) => t.cwd === cwd)
-    if (tab) useSessions.getState().setActive(tab.id)
-    onNewSession?.()
+    const tab = useSessions.getState().tabs.find((t) => t.cwd === cwd)
+    if (!tab) {
+      toast.error('That project is no longer open — pick it again to start an agent.')
+      onNewSession?.()
+      return
+    }
+    openNewSessionCard(tab)
+  }
+  const startInActiveProject = () => {
+    const { tabs, activeTabId } = useSessions.getState()
+    const tab = tabs.find((t) => t.id === activeTabId && t.cwd)
+    if (!tab) { onNewSession?.(); return }
+    openNewSessionCard(tab)
   }
   const workingCount = board.agentCount - board.needsCount - board.rooms.reduce((n, r) => n + r.agents.filter((a) => a.status === 'unassigned').length, 0)
   const empty = shown.rooms.length === 0 && shown.idle.length === 0 && (query.trim() !== '' || filter !== 'all')
@@ -141,7 +160,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
           focused={focused}
           query={query}
           onQuery={setQuery}
-          onStartAgent={onNewSession}
+          onStartAgent={startInActiveProject}
         />
         <GuildHoldBanner />
         <GuildStatCards inUse={slots?.inUse ?? 0} total={slots?.total ?? 5} segmentColors={segmentColors} />

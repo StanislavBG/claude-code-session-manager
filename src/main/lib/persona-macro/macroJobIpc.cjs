@@ -79,10 +79,11 @@ async function listLibraryMacros(deps) {
 }
 
 /**
- * runToolJob(deps, { cwd, macroId, epicId, extraInstructions, inputValues, effort, review, reviewStage, voiceId })
+ * runToolJob(deps, { cwd, macroId, epicId, extraInstructions, inputValues, effort, review, reviewStage, voiceId, ignoreActiveSlug })
+ * `ignoreActiveSlug` (main-process callers only; never from the renderer IPC) skips that one active row.
  * `cwd` must already be validated. Returns dispatchMacroJob's result.
  */
-async function runToolJob(deps = {}, { cwd, macroId, epicId, extraInstructions, inputValues, effort, review, reviewStage, voiceId } = {}) {
+async function runToolJob(deps = {}, { cwd, macroId, epicId, extraInstructions, inputValues, effort, review, reviewStage, voiceId, ignoreActiveSlug } = {}) {
   const dispatch = deps.dispatchMacroJob || realDispatch;
   const index = deps.readActiveIndex(cwd);
   const sessions = index && index.sessions ? index.sessions : {};
@@ -108,6 +109,7 @@ async function runToolJob(deps = {}, { cwd, macroId, epicId, extraInstructions, 
     if (review !== undefined) args.review = review;
     if (reviewStage !== undefined) args.reviewStage = reviewStage;
     if (voiceId !== undefined) args.voiceId = voiceId;
+    if (typeof ignoreActiveSlug === 'string' && ignoreActiveSlug) args.ignoreActiveSlug = ignoreActiveSlug;
     const dispatchDeps = {
       createPrd: deps.createPrd,
       listRows: async () => deps.loadJobs(),

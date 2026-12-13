@@ -121,7 +121,7 @@ function stageFor(tool, builtin, review, reviewStage) {
 }
 
 async function dispatchMacroJob(
-  { cwd, macroId, epicId, extraInstructions, effort, inputValues, review, reviewStage, voiceId } = {},
+  { cwd, macroId, epicId, extraInstructions, effort, inputValues, review, reviewStage, voiceId, ignoreActiveSlug } = {},
   { createPrd, listRows, archivePrd, builtins = BUILTIN_MACROS, macros = [], now = Date.now } = {},
 ) {
   const builtin = (builtins || []).find((m) => m && m.id === macroId);
@@ -167,7 +167,8 @@ async function dispatchMacroJob(
     return { ok: false, error: `could not read queue: ${e?.message ?? e}` };
   }
   const mine = rows.filter((r) => r && r.macroId === macroId && (!r.cwd || r.cwd === cwd));
-  const active = mine.find((r) => ACTIVE.has(r.status));
+  const ignore = typeof ignoreActiveSlug === 'string' && ignoreActiveSlug ? ignoreActiveSlug : null;
+  const active = mine.find((r) => ACTIVE.has(r.status) && !(ignore && r.slug === ignore));
   if (active) return { ok: false, error: `${macro.label} is already building`, activeSlug: active.slug };
 
   // Newest row decides: a stale needs_review/failed attempt is archived so the

@@ -536,3 +536,21 @@ test('writeApprovedScript allowFinished needs meta.json', async () => {
   expect((await videoReview.writeApprovedScript(cwd, ENTRY, SCRIPT, { allowFinished: true })).ok).toBe(true);
   expect((await videoReview.readReview(cwd, ENTRY)).script.lines).toHaveLength(1);
 });
+
+test('autoApproveScripted: its own running review row does not block the final dispatch', async () => {
+  const ctx = await setup();
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: 'short-video-build-1', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  expect(ctx.deps.createPrd).toHaveBeenCalledTimes(1);
+});
+
+test('autoApproveScripted: another running row of the same tool still refuses', async () => {
+  const ctx = await setup();
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: 'short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(r.ok).toBe(false);
+  expect(r.error).toMatch(/already building/);
+  expect(ctx.deps.createPrd).not.toHaveBeenCalled();
+  expect(fs.existsSync(decisionPath(ctx.cwd))).toBe(false);
+});

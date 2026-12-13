@@ -577,3 +577,13 @@ test('dispatch through the real createPrd writes voiceId into the PRD frontmatte
     fsx.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('ignoreActiveSlug skips exactly that active row', async () => {
+  const row = (slug) => ({ slug, status: 'running', macroId: 'builtin-demo-video', cwd: '/tmp/proj' });
+  const own = mk({ listRows: async () => [row('X')] });
+  expect((await dispatchMacroJob({ ...base, ignoreActiveSlug: 'X' }, own)).ok).toBe(true);
+  expect(own.createPrd).toHaveBeenCalledTimes(1);
+  const other = mk({ listRows: async () => [row('Y')] });
+  const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'X' }, other);
+  expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/already building/), activeSlug: 'Y' });
+});

@@ -149,7 +149,7 @@ function buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel }
 }
 
 /** decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated. */
-async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by }) {
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by, ignoreOwnReviewRow }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -177,6 +177,7 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
     const result = await dispatchRun(deps, videoReview, runToolJob, {
       cwd, entryId, dispatch, review, by,
       buildPass: decision === 'approve', script, style, voice, savedStyle,
+      ignoreActiveSlug: ignoreOwnReviewRow && typeof dispatch.slug === 'string' ? dispatch.slug : undefined,
     });
     if (!result || result.ok !== true) {
       return { ok: false, error: (result && result.error) || 'dispatch failed' };
@@ -203,7 +204,7 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
  * -> runToolJob's result | { ok: false, error }.
  */
 async function dispatchRun(deps, videoReview, runToolJob, {
-  cwd, entryId, dispatch, review, by, buildPass, script, style, voice, savedStyle, allowFinished,
+  cwd, entryId, dispatch, review, by, buildPass, script, style, voice, savedStyle, allowFinished, ignoreActiveSlug,
 }) {
   let extra = dispatch.extraInstructions;
   let savedStyleRel = null;
@@ -234,6 +235,7 @@ async function dispatchRun(deps, videoReview, runToolJob, {
     inputValues: dispatch.inputValues && typeof dispatch.inputValues === 'object' ? dispatch.inputValues : {},
     extraInstructions: replaceEntryInstructions(extra, entryId),
     review,
+    ...(ignoreActiveSlug ? { ignoreActiveSlug } : {}),
   });
 }
 
@@ -324,7 +326,7 @@ async function autoApproveScripted(cwd, entryId, { caller } = {}) {
   const parsed = videoReview.parseApprovedScript(text);
   const by = caller === undefined ? { via: 'script' } : { via: 'script', caller };
   const result = await decide(deps, {
-    cwd, entryId, decision: 'approve', by,
+    cwd, entryId, decision: 'approve', by, ignoreOwnReviewRow: true,
     script: parsed && parsed.ok ? text : undefined,
   });
   if (!result || result.ok !== true) return result;

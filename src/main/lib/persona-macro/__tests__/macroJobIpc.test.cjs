@@ -377,3 +377,22 @@ describe('runToolJob — project-video runnable check', () => {
     expect(dispatchMacroJob).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ignoreActiveSlug forwarding', () => {
+  it('runToolJob forwards ignoreActiveSlug only when given', async () => {
+    const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));
+    const { deps } = setup({ dispatchMacroJob });
+    await runToolJob(deps, { ...good, ignoreActiveSlug: 'X' });
+    expect(dispatchMacroJob.mock.calls[0][0].ignoreActiveSlug).toBe('X');
+    await runToolJob(deps, good);
+    expect('ignoreActiveSlug' in dispatchMacroJob.mock.calls[1][0]).toBe(false);
+  });
+
+  it('macros:dispatch-job never forwards ignoreActiveSlug', async () => {
+    const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));
+    // Pass-through schema so the payload key reaches the handler body.
+    const { handlers } = setup({ dispatchMacroJob, schemas: { ...schemas, macrosDispatchJob: { parse: (p) => p } } });
+    await handlers['macros:dispatch-job']({}, { ...good, ignoreActiveSlug: 'X' });
+    expect('ignoreActiveSlug' in dispatchMacroJob.mock.calls[0][0]).toBe(false);
+  });
+});

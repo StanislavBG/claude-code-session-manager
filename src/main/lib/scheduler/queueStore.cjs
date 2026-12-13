@@ -650,6 +650,7 @@ module.exports = {
   projectQueuePath,
   projectHistoryPath,
   stateCwds,
+  openTabCwds,
   bustCwdCache,
   shapeJobs,
   readMerged,

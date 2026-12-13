@@ -207,15 +207,20 @@ function memoizedAssembledDirs(cache, maxAgeMin, opts, compute) {
   const callerKey = callerOptsKey(maxAgeMin, opts);
   const allCwds = allProjectCwds(opts);
   const activeCwds = activeProjectCwds(maxAgeMin, opts);
-  const cwdUnion = [...new Set([...allCwds, ...activeCwds])];
-  const freshnessKey = `${allCwds.join(',')}#${activeCwds.join(',')}#${epicsRootsFreshnessKey(cwdUnion)}`;
+  // Open-tab projects (PRD 5638): the SAME bounded source queueStore.stateCwds
+  // reads (PRD 5612/5620), so a project known only from an open tab (no
+  // transcripts yet) still has its Epic PRDs scanned by reconcile(). Lazy
+  // require: queueStore pulls in the scheduler module graph.
+  const tabCwds = require('../scheduler/queueStore.cjs').openTabCwds(opts);
+  const cwdUnion = [...new Set([...allCwds, ...activeCwds, ...tabCwds])];
+  const freshnessKey = `${allCwds.join(',')}#${activeCwds.join(',')}#${tabCwds.join(',')}#${epicsRootsFreshnessKey(cwdUnion)}`;
 
   const cached = cache.get(callerKey);
   if (cached && cached.freshnessKey === freshnessKey && Date.now() - cached.cachedAt < ASSEMBLED_DIRS_CACHE_TTL_MS) {
     return cached.result;
   }
 
-  const result = compute(allCwds, activeCwds);
+  const result = compute(allCwds, activeCwds, tabCwds);
   if (Array.isArray(result)) Object.freeze(result);
   cache.set(callerKey, { freshnessKey, cachedAt: Date.now(), result });
   return result;
@@ -242,7 +247,7 @@ function memoizedAssembledDirs(cache, maxAgeMin, opts, compute) {
  * underlying scan (e.g. `projectsDir` override for tests).
  */
 function resolvePrdsDirs(maxAgeMin, opts) {
-  return memoizedAssembledDirs(assembledPrdsDirsCache, maxAgeMin, opts, (allCwds, activeCwds) => {
+  return memoizedAssembledDirs(assembledPrdsDirsCache, maxAgeMin, opts, (allCwds, activeCwds, tabCwds) => {
     const dirs = [];
     const seen = new Set();
     const add = (dir) => {
@@ -267,6 +272,14 @@ function resolvePrdsDirs(maxAgeMin, opts) {
     // find it. Scans over a non-existent dir are a harmless ENOENT no-op.
     for (const cwd of activeCwds) {
       try { add(resolvePrdWriteDir(cwd)); } catch { /* unusable cwd */ }
+      for (const epicDir of listEpicPrdDirs(cwd)) add(epicDir);
+    }
+
+    // Open-tab projects with no transcripts: existing dirs only.
+    for (const cwd of tabCwds) {
+      let dir;
+      try { dir = resolvePrdWriteDir(cwd); } catch { continue; }
+      if (fs.existsSync(dir)) add(dir);
       for (const epicDir of listEpicPrdDirs(cwd)) add(epicDir);
     }
 

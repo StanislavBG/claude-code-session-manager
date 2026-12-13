@@ -26,7 +26,7 @@ function readBootLog(): string {
 
 /**
  * Boots the app and returns the main process's output captured FROM PROCESS START
- * (launchApp's tee.cjs preload). Polls up to 15 s for `expected` — never one
+ * (SM_E2E_BOOT_LOG, teed by src/main/index.cjs installBootLogTee). Polls up to 15 s for `expected` — never one
  * synchronous read — and on timeout fails with the captured text in the message.
  */
 async function bootAndCapture(disable: string, expected: string): Promise<string> {

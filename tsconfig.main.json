@@ -46,6 +46,7 @@
     "src/main/lib/mdDocCensus.cjs",
     "src/main/lib/mdDocRefs.cjs",
     "src/main/lib/process/procGroupRss.cjs",
+    "src/main/lib/process/bootLogTee.cjs",
     "src/main/lib/project-pages/playerBridge.cjs",
     "src/main/lib/epic/artifactAdminRoutes.cjs",
     "src/main/lib/epic/epicBlockedSince.cjs",

@@ -3,6 +3,11 @@
 // as one uncaughtException per console line. The notice goes to the file logger
 // (required lazily: logs.cjs pulls in electron's app), never to the dead stream.
 try { require('./lib/process/bootStdioGuard.cjs').installBootStdioGuard(); } catch { /* the guard must never stop boot */ }
+// E2E boot-log tee (SM_E2E=1 + SM_E2E_BOOT_LOG only). Installed AFTER the guard so it wraps
+// the guarded write: the tee records every line first, so a dead-stream guard can never
+// swallow a line the tee needs. It runs before any app module loads — notably before
+// supervisor.cjs startSupervisor logs "[supervisor] started/disabled" during boot.
+try { require('./lib/process/bootLogTee.cjs').installBootLogTee(process.env); } catch { /* the tee must never stop boot */ }
 // Boot diagnostic (SM_BOOT_DIAG=1, set by the packaged smoke): one stderr line that
 // shows whether `electron` resolved to the built-in module or ran in node mode.
 if (process.env.SM_BOOT_DIAG === '1') {

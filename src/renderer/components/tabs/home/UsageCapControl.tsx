@@ -1,5 +1,5 @@
 import { useScheduleState } from '../../../state/scheduleState'
-import { formatResetIn } from '../../../lib/formatTime'
+import { formatResetInFromIso } from '../../../lib/formatTime'
 import { windowKindLabel, holdWindowName, formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControls } from '../../ui/UsageCapControls'
 
@@ -7,13 +7,12 @@ export interface HoldLike { window?: string | null; percent: number; threshold: 
 
 /** Shared pieces of a usage hold, used by the Guild hold banner and the Held-now line. */
 export function holdParts(hold: HoldLike): { name: string; label: string | null; pct: string; threshold: string; resetIn: string | null } {
-  const wait = hold.resetsAt ? Date.parse(hold.resetsAt) - Date.now() : null
   return {
     name: holdWindowName(hold.window),
     label: windowKindLabel(hold.window),
     pct: formatPctValue(hold.percent),
     threshold: formatPctValue(hold.threshold),
-    resetIn: wait != null && !Number.isNaN(wait) && wait > 0 ? formatResetIn(wait) : null,
+    resetIn: formatResetInFromIso(hold.resetsAt),
   }
 }
 

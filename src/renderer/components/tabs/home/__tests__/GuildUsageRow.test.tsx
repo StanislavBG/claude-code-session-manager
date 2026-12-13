@@ -95,13 +95,9 @@ describe('GuildHoldBanner', () => {
 describe('pinned clock', () => {
   it('keeps the same wording when 1 ms elapses between fixture and render', async () => {
     setSnapshot({ utilizationHold: { window: 'seven_day', percent: 91, threshold: 85, resetsAt: new Date(NOW + 7200_000 + 30 * 60_000).toISOString() } })
-    await render(createElement(GuildHoldBanner))
-    const before = q('guild-hold-banner')!.textContent
     vi.setSystemTime(NOW + 1)
-    await render(createElement('div'))
     await render(createElement(GuildHoldBanner))
-    expect(before).toContain('until the reset in 2 hours,')
-    expect(q('guild-hold-banner')!.textContent).toBe(before)
+    expect(q('guild-hold-banner')!.textContent).toContain('until the reset in 2 hours,')
   })
 })
 

@@ -1,16 +1,14 @@
 import { useState } from 'react'
 import { useScheduleState } from '../../../state/scheduleState'
 import { useBilling, getBillingData } from '../../../state/billing'
-import { formatResetIn } from '../../../lib/formatTime'
+import { formatResetInFromIso } from '../../../lib/formatTime'
 import { formatPctValue } from '../../../lib/usageWindow'
 import { UsageCapControl, holdParts } from './UsageCapControl'
 import type { UsageWindow } from '../../../../preload/api'
 
 function resetsIn(iso: string | null | undefined): string | null {
-  if (!iso) return null
-  const wait = Date.parse(iso) - Date.now()
-  if (Number.isNaN(wait) || wait <= 0) return null
-  return `resets in ${formatResetIn(wait)}`
+  const wait = formatResetInFromIso(iso)
+  return wait ? `resets in ${wait}` : null
 }
 
 /** Amber "Automatic work is held" banner; renders only while the scheduler holds on usage. */

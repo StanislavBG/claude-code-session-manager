@@ -40,6 +40,14 @@ export function formatResetIn(ms: number): string {
   return unit(m, 'minute')
 }
 
+/** Long reset wording for an ISO reset time, or null when missing, unparsable or not in the future. */
+export function formatResetInFromIso(iso: string | null | undefined, now = Date.now()): string | null {
+  if (!iso) return null
+  const wait = Date.parse(iso) - now
+  if (Number.isNaN(wait) || wait <= 0) return null
+  return formatResetIn(wait)
+}
+
 /** Wall-clock time with timezone abbreviation. */
 export function formatClock(ms: number): string {
   const d = new Date(ms)

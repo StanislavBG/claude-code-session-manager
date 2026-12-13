@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { VideoStudio, type VideoStudioProps } from '../VideoStudio'
 import { videoDefaults } from '../../composerTemplates'
+import { serializeScript } from '../videoScript'
 import type { Macro, VideoReview } from '../../../../../../../preload/api'
 
 const SCRIPT = {
@@ -124,5 +125,27 @@ describe('VideoStudio script stage', () => {
     click(document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="script"]'))
     expect(tid('script-state')?.getAttribute('data-state')).toBe('stale')
     expect(tid('studio-draft')?.textContent).toBe('Redraft from this brief')
+  })
+})
+
+describe('VideoStudio edit script & rebuild', () => {
+  const SAVED = {
+    contract: 'video-script/v1' as const,
+    claims: [{ id: 'c1', text: 'It runs sessions', source: 'README.md', ref: '' }],
+    lines: [{ id: 'l1', text: 'Saved line one.', claimId: 'c1', keystone: 'Hook', seconds: 1 }],
+  }
+  it('pre-fills the Script stage with the saved script; Approve calls rebuildWithScript and shows Build', async () => {
+    const done = { ...REVIEW, status: 'approved' as const, material: null }
+    const rebuildWithScript = vi.fn(async (_p: Record<string, unknown>) => ({ ok: true, slug: 's', stage: 'final' }))
+    const { reviewDecide } = await mount({ open: { stage: 'script', entryId: 'e1', cfg: videoDefaults('demo'), script: SAVED } })
+    const api = (window as unknown as { api: { projectPages: Record<string, unknown> } }).api
+    api.projectPages.rebuildWithScript = rebuildWithScript
+    api.projectPages.reviewList = vi.fn(async () => [done])
+    expect(tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)).toEqual(['Saved line one.'])
+    click(tid('studio-approve'))
+    await flush()
+    expect(reviewDecide).not.toHaveBeenCalled()
+    expect(rebuildWithScript).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/proj', entryId: 'e1', script: serializeScript(SAVED) }))
+    expect(tid("studio-body")?.getAttribute("data-stage")).toBe("build")
   })
 })

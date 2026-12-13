@@ -71,6 +71,7 @@ import { createdLabel, fitInstructions } from './PagesPane'
 import { ProjectLibraryList, type LibraryRow } from './ProjectLibraryList'
 import { VideoStudio, type StudioOpen } from './studio/VideoStudio'
 import { cfgFromDispatch } from './studio/studioModel'
+import { coerceScript } from './studio/videoScript'
 import { LibraryEmptyState } from './LibraryEmptyState'
 import { VideoReviewPanel } from './VideoReviewPanel'
 import { ScriptPressSwitch } from './ScriptPressSwitch'
@@ -666,6 +667,15 @@ export function VideosPane({
     setStudio({ stage: 'brief', cfg, entryId: entry.id, title: `Rebuild “${entry.meta?.title || entry.id}”` })
   }
 
+  /** A finished Demo Video's saved script, editable and rebuilt in place (null for tool entries / no script). */
+  const savedScriptFor = (entry: ProjectVideoEntry) => (toolFor(entry) ? null : coerceScript(reviewById.get(entry.id)?.script ?? null))
+  const editScript = (entry: ProjectVideoEntry) => {
+    const script = savedScriptFor(entry)
+    if (!script) return
+    const { cfg } = entry.meta ? videoCfgFromEntry(entry.meta) : { cfg: videoDefaults(FALLBACK_TEMPLATE) }
+    setStudio({ stage: 'script', cfg, entryId: entry.id, title: `Edit script of “${entry.meta?.title || entry.id}”`, script })
+  }
+
   const generateButton = (
     <button
       type="button"
@@ -902,6 +912,11 @@ export function VideosPane({
                     Regenerate…
                   </button>
                 )
+              )}
+              {!buildingShown && selected && savedScriptFor(selected) && (
+                <button type="button" data-testid="edit-script-rebuild" disabled={busy} onClick={() => editScript(selected)} className={REGENERATE_CLASS}>
+                  Edit script &amp; rebuild
+                </button>
               )}
               {canSaveLook &&
                 (styleName === null ? (

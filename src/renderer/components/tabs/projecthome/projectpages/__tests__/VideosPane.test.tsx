@@ -1256,3 +1256,41 @@ describe('kindLabel — Real content', () => {
     expect(kindLabel('real-content')).toBe('Real content')
   })
 })
+
+describe('VideosPane Edit script & rebuild', () => {
+  const SAVED = {
+    contract: 'video-script/v1' as const,
+    claims: [],
+    lines: [{ id: 'l1', text: 'Saved tour line.', claimId: null, keystone: 'Hook', seconds: 1 }],
+  }
+  const demoReview = (script: VideoReview['script']): VideoReview => ({
+    entryId: 'product-tour',
+    status: 'approved',
+    dispatch: { entryId: 'product-tour', macroId: 'builtin-demo-video', epicId: 'e', slug: 's', stage: 'final', inputValues: {}, extraInstructions: '', dispatchedAt: isoAgo(HOUR) },
+    material: null,
+    decision: null,
+    job: null,
+    canRetry: false,
+    script,
+  })
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve() })
+
+  it('is hidden without a saved script', async () => {
+    reviewList.mockResolvedValue([demoReview(null)])
+    mount({ entries: [TOUR] })
+    await settle()
+    expect(tid('project-home-regenerate')).not.toBeNull()
+    expect(tid('edit-script-rebuild')).toBeNull()
+  })
+
+  it('opens the studio at Script pre-filled with the saved script', async () => {
+    reviewList.mockResolvedValue([demoReview(SAVED)])
+    mount({ entries: [TOUR] })
+    await settle()
+    expect(tid('edit-script-rebuild')?.textContent).toBe('Edit script & rebuild')
+    act(() => tid('edit-script-rebuild')!.click())
+    await settle()
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('script')
+    expect(tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)).toEqual(['Saved tour line.'])
+  })
+})

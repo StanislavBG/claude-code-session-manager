@@ -60,6 +60,8 @@ export interface StudioOpen {
   /** The entry being rebuilt, or whose script is being edited. */
   entryId?: string
   title?: string
+  /** Edit script & rebuild: the entry's saved script. Approve rebuilds `entryId` in place via rebuildWithScript. */
+  script?: VideoScript
 }
 
 export interface VideoStudioProps {
@@ -161,6 +163,8 @@ export function VideoStudio({
   const [redraftOpen, setRedraftOpen] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  // Edit script & rebuild mode: the editable saved script until Approve hands it to rebuildWithScript.
+  const [rebuild, setRebuild] = useState<VideoScript | null>(open.script ?? null)
   const [hearingId, setHearingId] = useState<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
@@ -176,11 +180,13 @@ export function VideoStudio({
   const savedAt = review?.material?.savedAt ?? ''
   // Local edits belong to one draft: a newer draft (or another entry) drops them.
   const localScript = edit && review && edit.entryId === review.entryId && edit.savedAt === savedAt ? edit.script : null
-  const script = localScript ?? parsed?.script ?? null
-  const edited = localScript !== null && !sameScript(localScript, parsed?.script ?? null)
+  const script = rebuild ?? localScript ?? parsed?.script ?? null
+  const edited = rebuild ? !sameScript(rebuild, open.script ?? null) : localScript !== null && !sameScript(localScript, parsed?.script ?? null)
   const stale = draftBrief !== null && review?.status === 'waiting' && draftBrief !== briefKey(cfg)
   const pending = draftAt !== null && !review
-  const sState = scriptState({ review, pending: pending || (draftAt !== null && launching !== null), edited, stale })
+  const sState = rebuild
+    ? edited ? 'edited' : 'ready'
+    : scriptState({ review, pending: pending || (draftAt !== null && launching !== null), edited, stale })
   const phase = buildPhase(review, jobStatus, entries)
   const images = (review?.material?.images ?? []).map((i) => ({ name: i.name, src: smfileUrl(i.path) }))
   const approval = scriptApproval(review)
@@ -199,6 +205,7 @@ export function VideoStudio({
   }, [cfg])
 
   const setScript = (next: VideoScript) => {
+    if (rebuild) return setRebuild(next)
     if (review?.material) setEdit({ entryId: review.entryId, savedAt: review.material.savedAt, script: next })
   }
   const patch = (p: Partial<VideoCfg>) => setCfg((c) => ({ ...c, ...p }))
@@ -223,7 +230,31 @@ export function VideoStudio({
     setStage('script')
   }
 
+  const rebuildNow = async () => {
+    const entry = open.entryId
+    if (!cwd || !rebuild || !entry || busy) return
+    const fn = window.api?.projectPages?.rebuildWithScript
+    if (typeof fn !== 'function') return
+    setBusy(true)
+    try {
+      const res = await fn({ cwd, entryId: entry, script: serializeScript(rebuild), ...lookPayload(cfg.style, savedStyles), voice: cfg.voice ?? '' })
+      if (res && res.ok) {
+        setRebuild(null)
+        setEntryId(entry)
+        setStage('build')
+        await reload()
+      } else {
+        showToast('error', res && !res.ok ? res.error : 'Rebuild failed')
+      }
+    } catch (err) {
+      showToast('error', errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const decide = async (decision: 'approve' | 'changes') => {
+    if (decision === 'approve' && rebuild) return rebuildNow()
     if (!cwd || !review || busy) return
     const decideFn = window.api?.projectPages?.reviewDecide
     if (typeof decideFn !== 'function') return
@@ -378,19 +409,19 @@ export function VideoStudio({
               <button
                 type="button"
                 data-testid="studio-redraft-send"
-                disabled={!decidable || !note.trim()}
+                disabled={!decidable || !!rebuild || !note.trim()}
                 onClick={() => void decide('changes')}
                 className={STUDIO_SECONDARY}
               >
                 Send redraft note
               </button>
             ) : (
-              <button type="button" data-testid="studio-redraft" disabled={!decidable} onClick={() => setRedraftOpen(true)} className={STUDIO_SECONDARY}>
+              <button type="button" data-testid="studio-redraft" disabled={!decidable || !!rebuild} onClick={() => setRedraftOpen(true)} className={STUDIO_SECONDARY}>
                 Ask for a redraft
               </button>
             )}
-            <button type="button" data-testid="studio-approve" disabled={!decidable || !script} onClick={() => void decide('approve')} className={STUDIO_PRIMARY}>
-              {edited ? 'Approve my edits' : sState === 'stale' ? 'Keep & approve' : 'Approve script'}
+            <button type="button" data-testid="studio-approve" disabled={!(decidable || (rebuild && !busy)) || !script} onClick={() => void decide('approve')} className={STUDIO_PRIMARY}>
+              {rebuild ? 'Approve & rebuild' : edited ? 'Approve my edits' : sState === 'stale' ? 'Keep & approve' : 'Approve script'}
             </button>
           </>
         )

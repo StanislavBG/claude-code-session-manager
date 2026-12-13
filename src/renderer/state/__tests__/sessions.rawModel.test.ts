@@ -32,4 +32,12 @@ describe('raw tab model resolution', () => {
     const { startupCommand } = await resolveStartupCommand({ cwd: '/p', sessionId: 's1' }, true)
     expect(startupCommand).toContain("--model 'sonnet'")
   })
+
+  it('missing sessionId: no IPC with undefined, fresh start, sonnet fallback', async () => {
+    const exists = (window as unknown as { api: { transcripts: { exists: ReturnType<typeof vi.fn> } } }).api.transcripts.exists
+    const { startupCommand } = await resolveStartupCommand({ cwd: '/p', sessionId: undefined as unknown as string }, false)
+    expect(exists).not.toHaveBeenCalled()
+    for (const c of resolveEpicModel.mock.calls) expect(c[0].claudeSessionId).toEqual(expect.any(String))
+    expect(startupCommand).not.toContain('--resume')
+  })
 })

@@ -6,5 +6,8 @@
  * remote-readable transcripts.exists (works on desktop and in the web shim).
  */
 export async function transcriptExists(cwd: string, sessionId: string): Promise<boolean> {
+  // No id yet (tab still hydrating): no transcript can exist → fresh start.
+  // Never send undefined over IPC (main's zod schema rejects it).
+  if (!cwd || !sessionId) return false
   return window.api.transcripts.exists(cwd, sessionId)
 }

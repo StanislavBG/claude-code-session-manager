@@ -76,6 +76,8 @@ function labelFromCwd(cwd: string): string {
 
 /** Model a raw tab launches with: main's `resolveEpicModel` (same as agentless Epics). Never rejects; --model is always pinned. */
 async function resolveRawModel(cwd: string, claudeSessionId: string): Promise<string> {
+  // No id yet: skip the IPC (main's schema rejects undefined) and pin the fallback.
+  if (!cwd || !claudeSessionId) return 'sonnet'
   try {
     const m = await window.api.agents.resolveEpicModel({ cwd, claudeSessionId })
     if (typeof m === 'string' && m) return m
@@ -115,7 +117,7 @@ export async function resolveStartupCommand(
   // Only generate a new UUID on a fresh-start with no JSONL; otherwise the
   // existing sessionId is already authoritative (avoids UUID churn on
   // repeated wakeTab calls for tabs that never had a transcript).
-  const sessionId = freshStart && !useResume ? crypto.randomUUID() : p.sessionId
+  const sessionId = (freshStart && !useResume) || !p.sessionId ? crypto.randomUUID() : p.sessionId
   // No override → the agentless-Epic resolver (settings.json model, pinned) via its
   // existing IPC; a raw tab has no Epic, so it takes the settings/fallback branch.
   const model = modelOverride ?? (await resolveRawModel(p.cwd, sessionId))

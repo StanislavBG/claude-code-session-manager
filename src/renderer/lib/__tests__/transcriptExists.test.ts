@@ -11,4 +11,12 @@ describe('transcriptExists', () => {
     expect(cfg).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
+
+  it('returns false without calling IPC when the session id is missing', async () => {
+    const exists = vi.fn()
+    vi.stubGlobal('window', { api: { transcripts: { exists } } })
+    await expect(transcriptExists('/p', undefined as unknown as string)).resolves.toBe(false)
+    expect(exists).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })

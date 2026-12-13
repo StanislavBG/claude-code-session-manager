@@ -119,12 +119,20 @@ folds it to a column of avatars.</p>
 
 <p>The sheet header shows the agent's name and its loadout state. If any project has its own
 agent file with the same name, a notice under the header names those projects and says Session
-Manager ignores their copy. Below the header the sheet
-has two columns. The centre column holds the description, <strong>Stats</strong> (model and effort)
-and <strong>Gear</strong>. The right column holds <strong>Constraints</strong> and <strong>This loadout
-applies to</strong>, where the agent is used (<strong>Epic chat</strong>, <strong>Scheduler
-jobs</strong>, <strong>Tasks</strong>). Edits show <strong>No unsaved changes</strong> or a Save prompt
-(Ctrl S), and <strong>Delete</strong> removes the agent.</p>
+Manager ignores their copy. Below the header the sheet has two columns. The centre column holds the
+description, the <strong>This agent</strong> card, the <strong>Gear</strong> panel and the
+personality text. The right column holds the read-only <strong>Root</strong> card. Edits show
+<strong>No unsaved changes</strong> or a Save prompt (Ctrl S), and <strong>Delete</strong> removes
+the agent.</p>
+
+<p>The <strong>This agent</strong> card holds five settings, all saved in the agent's own file:
+<strong>Model</strong>, <strong>Effort</strong>, <strong>Runs on</strong> (which CLI runs it),
+<strong>Tools</strong> and <strong>Sandbox</strong>. Tools is one choice of <strong>None</strong>,
+<strong>Chosen</strong> or <strong>All</strong>. None gives no extra tools, only the floor every
+agent keeps. Chosen gives exactly the tools picked in Gear. All gives every tool on this machine.
+If no choice is saved yet the agent is <strong>Undecided</strong> and runs with every tool.
+Sandbox is per agent: it picks the environment this agent's unattended runs use.</p>
+
 
 <h2>Bundled agents and app updates</h2>
 
@@ -157,27 +165,27 @@ Claude Code for that project or for you. A server that holds a secret in its set
 to a job, and the scheduler warns you when you queue a plan whose agent names a server the job
 could not load. Changing a plan's agent re-pins the job to the new agent.</p>
 
-<p>The sheet has two panels. <strong>Gear</strong>, in the centre column, holds the loadout:
-<strong>Built-in tools</strong> with the <strong>Always granted</strong> floor, <strong>MCP
-servers</strong> and <strong>Packs</strong>, plus the buttons <strong>Choose a loadout</strong>,
-<strong>Go bare</strong>, <strong>Go unbound</strong> and <strong>Open Armory</strong>.
-<strong>Constraints</strong>, in the right column, shows what limits the agent:
-<strong>Banned in unattended runs</strong>, <strong>Risk marks</strong> (READ,
-WRITE, MONEY, PUBLIC, IRREVERSIBLE) and the <strong>Sandbox environment</strong>.</p>
+<p><strong>Gear</strong> lists what the agent carries: <strong>Built-in tools</strong> with the
+<strong>Always granted</strong> floor, <strong>MCP servers</strong> and <strong>Packs</strong>, plus
+<strong>Open Armory</strong> to add more.</p>
+
+<p>The <strong>Root</strong> card shows machine-wide rules every agent inherits:
+<strong>Risk marks</strong> (READ, WRITE, CONFIRM, MONEY, PUBLIC, IRREVERSIBLE), the tools
+<strong>Banned</strong> in unattended runs, and the <strong>settings.json</strong> allow and deny
+rules. It is read-only here; edit these rules in Settings.</p>
 
 <h2>The Armory</h2>
 
 <p>The <strong>Armory</strong> drawer lists everything <strong>Installed on this machine</strong>, with a
-search box. While it is open it takes over the right column, and <strong>Constraints</strong> folds to a
-single line under <strong>Gear</strong>. Each item is added either by dragging it onto the sheet (<strong>Release to
+search box. While it is open it takes over the right column in place of the <strong>Root</strong> card. Each item is added either by dragging it onto the sheet (<strong>Release to
 equip</strong>) or by pressing <strong>Equip</strong>; <strong>Unequip</strong> takes it off. For an
 equipped MCP server, open its <strong>Powers</strong> to tick the individual tools it may use
 (<strong>All</strong> / <strong>None</strong>, shown as "n of m powers"); risky ones carry a badge.</p>
 
 <h2>First run</h2>
 
-<p>An agent that is still Undecided shows <strong>Needs a decision first</strong>, and the sheet offers
-<strong>Choose a loadout</strong> (or <strong>Not now</strong>). A loadout belongs to the agent
+<p>An agent that is still Undecided runs with every tool until you pick <strong>None</strong>, <strong>Chosen</strong>
+or <strong>All</strong> under Tools on the <strong>This agent</strong> card. A loadout belongs to the agent
 everywhere; to give one project extra tools or instructions, add them to that project, not to the
 agent.</p>
 

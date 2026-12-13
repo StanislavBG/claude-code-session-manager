@@ -317,6 +317,31 @@ export function RunsOnSelect({ value, onChange }: { value: AgentCliChoice; onCha
   )
 }
 
+export const DEFAULT_ENVIRONMENT = 'headless-default'
+
+/** Compact SANDBOX select: the declared environment profiles (armory), each summary as its hint. */
+export function SandboxSelect({ value, onChange }: { value: string | undefined; onChange: (v: string) => void }) {
+  const [envs, setEnvs] = useState<{ name: string; summary: string }[] | null>(null)
+  useEffect(() => {
+    let live = true
+    const fallback = () => { if (live) setEnvs([{ name: DEFAULT_ENVIRONMENT, summary: '' }]) }
+    const fn = window.api?.agents?.armory
+    if (!fn) fallback()
+    else fn({}).then((a) => { if (!live) return; if (a?.environments?.length) setEnvs(a.environments); else fallback() }).catch(fallback)
+    return () => { live = false }
+  }, [])
+  const current = value || DEFAULT_ENVIRONMENT
+  const list = envs ?? [{ name: DEFAULT_ENVIRONMENT, summary: '' }]
+  const cur = list.find((e) => e.name === current)
+  const hint = cur?.summary || 'The sandbox environment this agent\'s headless runs use.'
+  return (
+    <CompactSelect label="sandbox" hint={hint} testId="agent-sandbox-select" value={current} onChange={onChange}>
+      {!cur && <option value={current}>{current} (current)</option>}
+      {list.map((e) => <option key={e.name} value={e.name} title={e.summary || undefined}>{e.name}</option>)}
+    </CompactSelect>
+  )
+}
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>

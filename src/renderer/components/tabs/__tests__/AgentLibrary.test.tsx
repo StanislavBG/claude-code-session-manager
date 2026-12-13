@@ -342,14 +342,30 @@ describe('AgentLibrary', () => {
     expect(sent).toContain('Read')
   })
 
-  it('MODEL, EFFORT and RUNS ON are three compact selects in one row, help as a title', async () => {
+  it('the This agent card holds MODEL, EFFORT, RUNS ON, Tools and SANDBOX, help as a title', async () => {
     const el = await mount()
+    const card = el.querySelector('[data-testid="agent-runtime-card"]')!
+    expect(card.textContent).toContain('This agent')
+    expect(card.textContent).toContain("saved in this agent's file")
     const row = el.querySelector('[data-testid="agent-runtime-row"]')!
     const selects = Array.from(row.querySelectorAll('select'))
-    expect(selects.map((s) => s.getAttribute('data-testid'))).toEqual(['model-select', 'effort-select', 'agent-persona-cli-select'])
+    expect(selects.map((s) => s.getAttribute('data-testid'))).toEqual(['model-select', 'effort-select', 'agent-persona-cli-select', 'agent-sandbox-select'])
     for (const s of selects) expect(s.title.length).toBeGreaterThan(0)
+    expect(row.querySelector('[data-testid="agent-tools-choice"]')).toBeTruthy()
     expect(row.textContent).not.toContain("This persona's default model for its Epics")
-    expect(row.querySelector('button')).toBeNull()
+  })
+
+  it('changing the sandbox marks the draft dirty', async () => {
+    const el = await mount()
+    const s = el.querySelector('[data-testid="agent-sandbox-select"]') as HTMLSelectElement
+    expect(s.value).toBe('headless-default')
+    await act(async () => {
+      const opt = document.createElement('option'); opt.value = 'strict-net'; s.appendChild(opt)
+      s.value = 'strict-net'
+      s.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(el.querySelector('[data-testid="config-detail-pill"]')!.textContent).toBe('edited')
   })
 
   it('MODEL, EFFORT and RUNS ON are styled like the Settings row selects, each with its own chevron', async () => {
@@ -373,8 +389,8 @@ describe('AgentLibrary', () => {
     for (const c of ['flex', 'flex-col', 'min-h-full', 'shrink-0']) expect(detailCls).toContain(c)
     expect(detailCls).not.toContain('min-h-0')
     expect(el.querySelector('[data-testid="agent-detail-body"]')!.className).not.toContain('min-h-0')
-    for (const id of ['agent-gear-slot', 'agent-constraints-slot', 'agent-applies-to', 'agent-save-bar']) expect(el.querySelector(`[data-testid="${id}"]`)).toBeTruthy()
-    expect(el.querySelector('[data-testid="agent-applies-to"]')!.textContent).toContain('Changes apply to new sessions')
+    for (const id of ['agent-gear-slot', 'agent-root-rules', 'agent-save-bar']) expect(el.querySelector(`[data-testid="${id}"]`)).toBeTruthy()
+    for (const id of ['agent-applies-to', 'agent-runs-today', 'agent-undecided-choice', 'agent-constraints-slot', 'constraints-environment']) expect(el.querySelector(`[data-testid="${id}"]`)).toBeNull()
     // The persona body editor opens full screen from the preview, not inline.
     expect(el.querySelector('[data-testid="agent-detail-editor"]')).toBeNull()
     await act(async () => { (el.querySelector('[data-testid="agent-open-editor"]') as HTMLElement).click(); await Promise.resolve() })

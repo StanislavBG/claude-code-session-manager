@@ -63,11 +63,9 @@ const FRAMES: Frame[] = [
   { name: 'armory-drag', testid: 'agent-roster', reference: '1e-armory-mid-drag.png', setUp: async (page) => { await openSheet('architect')(page); await page.getByTestId('agent-open-armory').click(); await page.getByTestId('agent-armory').waitFor()
     const drawer = await page.getByTestId('agent-armory').boundingBox(); const row = await page.getByTestId('agent-mcp-row').boundingBox()
     if (!drawer || !row || row.x + row.width > drawer.x) throw new Error('the armory drawer must not cover the Gear drop rows')
-    if ((await page.getByTestId('agent-constraints-slot').getAttribute('data-collapsed')) !== 'true') throw new Error('Constraints must collapse to one line while the Armory is open')
-    if (await page.getByTestId('constraints-environment').count()) throw new Error('collapsed Constraints must not render the environment cards')
-    if (await page.getByTestId('agent-applies-to').count()) throw new Error("'This loadout applies to' must be hidden while the Armory is open")
+    if (await page.getByTestId('agent-root-rules').count()) throw new Error('the Root rules card must be hidden while the Armory is open')
     await page.getByTestId('agent-open-armory').click(); await page.getByTestId('agent-armory').waitFor({ state: 'detached' })
-    await expect(page.getByTestId('agent-applies-to'), "'This loadout applies to' must return when the Armory closes").toHaveCount(1)
+    await expect(page.getByTestId('agent-root-rules'), 'the Root rules card must return when the Armory closes').toHaveCount(1)
     await page.getByTestId('agent-open-armory').click(); await page.getByTestId('agent-armory').waitFor()
     await page.locator('[data-testid="armory-item"][data-item="session-manager-scheduler"]').dispatchEvent('dragstart')
     await page.getByTestId('agent-mcp-row').dispatchEvent('dragenter')
@@ -93,14 +91,8 @@ const FRAMES: Frame[] = [
     const count = (await page.getByTestId('agent-mcp-powers-count').boundingBox())!; const nb = (await name.boundingBox())!
     if (nb.x + nb.width > count.x + 1) throw new Error('powers header text overlaps the count')
   } },
-  // 1g: an Undecided agent's sheet shows the first-run choice in the gear area.
-  { name: 'undecided', testid: 'agent-roster', reference: '1g-undecided-first-run.png', setUp: async (page) => { await openSheet('page-history', { gear: false })(page); await page.getByTestId('agent-undecided-choice').waitFor()
-    if (await page.getByTestId('agent-gear-slot').count()) throw new Error('the Gear panel must not render under the first-run choice')
-    const cards = page.locator('[data-testid="agent-undecided-choice"] [data-choice]')
-    if (await cards.count() !== 3) throw new Error('first-run choice needs three cards')
-    const box = await cards.first().boundingBox(); const sec = await page.getByTestId('agent-undecided-choice').boundingBox()
-    if (!box || !sec || box.width < sec.width * 0.8) throw new Error('first-run cards must be full width')
-    await page.getByTestId('agent-runs-today').waitFor() } },
+  // 1g: an Undecided agent's sheet shows the Tools 'no choice saved' note in the This agent card.
+  { name: 'undecided', testid: 'agent-roster', reference: '1g-undecided-first-run.png', setUp: async (page) => { await openSheet('page-history')(page); await page.getByTestId('agent-tools-undecided').waitFor() } },
   // A persona some open project still shadows with its own .claude/agents/<name>.md: the one-line notice.
   { name: 'shadowed-notice', testid: 'agent-roster', reference: '(none: no design mock)', setUp: async (page) => {
     await openSheet('builder')(page)

@@ -78,3 +78,33 @@ describe('AgentSheet header summary', () => {
     expect(badge(el)).toBe('Equipped · 2 tools · 1 server · 1 pack')
   })
 })
+
+describe('AgentSheet layout', () => {
+  it('an Undecided agent gets the This agent card with five controls, GearPanel and the Root rules card — no duplicates', async () => {
+    const el = await mount(persona('undecided', []))
+    const card = el.querySelector('[data-testid="agent-runtime-card"]')!
+    expect(card.textContent).toContain('This agent')
+    for (const id of ['model-select', 'effort-select', 'agent-persona-cli-select', 'agent-tools-choice', 'agent-sandbox-select']) {
+      expect(card.querySelector(`[data-testid="${id}"]`), id).toBeTruthy()
+    }
+    expect(el.querySelector('[data-testid="agent-tools-undecided"]')).toBeTruthy()
+    expect(el.querySelector('[data-testid="agent-gear-slot"]')).toBeTruthy()
+    expect(el.querySelector('[data-testid="agent-root-rules"]')).toBeTruthy()
+    for (const id of ['agent-applies-to', 'agent-runs-today', 'agent-undecided-choice', 'agent-constraints-slot', 'constraints-environment']) {
+      expect(el.querySelector(`[data-testid="${id}"]`), id).toBeNull()
+    }
+  })
+  it('the sandbox select lists armory environments and a change marks the draft dirty', async () => {
+    const el = await mount(persona('bare', []))
+    const api = (window as unknown as { api: { agents: { armory: ReturnType<typeof vi.fn> } } }).api
+    api.agents.armory.mockResolvedValue({ builtins: [], bundledSkills: [], mcpServers: [], packs: [], unpackedSkills: [], errors: [], environments: [{ name: 'headless-default', summary: 'default' }, { name: 'net-off', summary: 'no network' }] })
+    expect(el.querySelector('[data-testid="config-detail-pill"]')).toBeNull()
+    const s = el.querySelector('[data-testid="agent-sandbox-select"]') as HTMLSelectElement
+    expect(s.value).toBe('headless-default')
+    await act(async () => {
+      const o = document.createElement('option'); o.value = 'net-off'; s.appendChild(o)
+      s.value = 'net-off'; s.dispatchEvent(new Event('change', { bubbles: true })); await flush()
+    })
+    expect(el.querySelector('[data-testid="config-detail-pill"]')!.textContent).toBe('edited')
+  })
+})

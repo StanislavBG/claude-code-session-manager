@@ -14,12 +14,12 @@ import { toast } from '../../../state/toast'
 import { Z } from '../../../lib/zLayers'
 import type { AgentPersona } from '../../../../preload/api'
 import {
-  COLORS, COLOR_SWATCH, MoreMenu, RowLabel, ModelSelect, EffortSelect, RunsOnSelect,
+  COLORS, COLOR_SWATCH, MoreMenu, RowLabel, ModelSelect, EffortSelect, RunsOnSelect, SandboxSelect,
   toDraft, type Draft,
 } from './AgentDetail'
 import { GearPanel, headerLoadout } from './GearPanel'
-import { LoadoutFirstRun, showsFirstRun } from './LoadoutFirstRun'
-import { ConstraintsPanel } from './ConstraintsPanel'
+import { ToolsChoice } from './ToolsChoice'
+import { RootRulesCard } from './RootRulesCard'
 import { loadoutOf, type LoadoutState } from './AgentRoster'
 
 /**
@@ -27,7 +27,7 @@ import { loadoutOf, type LoadoutState } from './AgentRoster'
  * 64 px avatar rail by default, the 316 px list when expanded — deviation 1), and the sheet itself:
  * header (avatar, name, loadout badge + counts, `edited`, class line + tags,
  * Duplicate, ⋯), DESCRIPTION, STATS, PERSONALITY & GROUNDING preview (Open editor = the shared
- * DocumentEditorPane, full screen), the Gear (GearPanel) card in the centre column, a right column with the Constraints (ConstraintsPanel) card and THIS LOADOUT APPLIES TO, and the bottom save bar. Save / revert / delete /
+ * DocumentEditorPane, full screen), the Gear (GearPanel) card in the centre column, a right column with the machine-wide RootRulesCard, and the bottom save bar. Save / revert / delete /
  * duplicate go through the same AgentLibrary handlers and IPC calls as before.
  */
 
@@ -158,24 +158,9 @@ export function ShadowedNotice({ name, shadowedIn }: { name: string; shadowedIn:
 
 // ---- the sheet ----------------------------------------------------------------------------------
 
-function AppliesToCard() {
-  const rows: Array<[string, string]> = [['Epic chat', 'the chat opens as this agent'], ['Scheduler jobs', 'PRDs with this agentType'], ['Tasks', 'headless runs that name it']]
-  return (
-    <section data-testid="agent-applies-to" className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">This loadout applies to</div>
-      <ul className="mt-2 flex flex-col gap-1.5 text-[13px] text-fg">
-        {rows.map(([k, v]) => (
-          <li key={k} className="flex items-baseline gap-2"><span className="font-medium">{k}</span><span className="text-[11.5px] text-fg-faint">{v}</span></li>
-        ))}
-      </ul>
-      <div className="mt-2 text-[11.5px] text-fg-faint italic">Changes apply to new sessions</div>
-    </section>
-  )
-}
-
 const FIELD_LABELS: Array<[keyof Draft, string]> = [
   ['name', 'name'], ['description', 'description'], ['tools', 'tools'], ['model', 'model'], ['effort', 'effort'],
-  ['color', 'colour'], ['tags', 'tags'], ['body', 'personality'], ['agentCli', 'runs on'], ['agentCliModel', 'CLI model'],
+  ['color', 'colour'], ['tags', 'tags'], ['body', 'personality'], ['agentCli', 'runs on'], ['agentCliModel', 'CLI model'], ['environment', 'sandbox'],
 ]
 
 /** Changed field labels of the draft against the saved persona (a new draft: every field is new). */
@@ -206,8 +191,6 @@ export function AgentSheet({
   const { catalog, loading: catalogLoading, degraded, refresh: refreshCatalog } = useModelCatalog(null)
   const { checking: cliChecking, recheck: recheckClis } = useAgentCliDetect()
   const [editorOpen, setEditorOpen] = useState(false)
-  const [picking, setPicking] = useState(false)
-  const [choiceDismissed, setChoiceDismissed] = useState(false)
   const path = !isNew && saved ? saved.path : `${home ?? '~'}/.claude/agents/${obj.name}.md`
   const canRevertOrSave = dirty || isNew
   const view = obj
@@ -215,7 +198,6 @@ export function AgentSheet({
   const personaKey = saved?.name ?? null
   useEffect(() => { setArmoryOpen(false) }, [personaKey])
   const changes = canRevertOrSave ? changedFields(obj, saved, isNew) : []
-  const state: LoadoutState = saved && !isNew ? loadoutOf(saved) : 'undecided'
   const headState: LoadoutState = headerLoadout(view)
   const servers = new Set(view.tools.map((t) => /^mcp__(.+?)__/.exec(t)?.[1]).filter(Boolean)).size
   const builtins = view.tools.filter((t) => t !== '*' && !t.startsWith('mcp__')).length
@@ -400,7 +382,9 @@ export function AgentSheet({
             </ConfigCard>
 
             <section data-testid="agent-runtime-card" className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line flex flex-col gap-3">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">Stats</div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">
+                This agent <span className="font-serif italic normal-case tracking-normal font-normal text-fg-dim">saved in this agent's file</span>
+              </div>
               <div data-testid="agent-runtime-row" className="grid grid-cols-3 gap-4">
                 <div className="min-w-0">
                   <ModelSelect value={view.model} onChange={(v) => set({ model: v })} />
@@ -429,14 +413,16 @@ export function AgentSheet({
                     />
                   )}
                 </div>
+                <div className="min-w-0 col-span-2 self-end">
+                  <ToolsChoice obj={view} set={set} />
+                </div>
+                <div className="min-w-0">
+                  <SandboxSelect value={view.environment} onChange={(v) => set({ environment: v })} />
+                </div>
               </div>
             </section>
 
-            {showsFirstRun(state === 'undecided' && !isNew && !!saved, obj, saved?.tools ?? [], picking, choiceDismissed)
-              ? <LoadoutFirstRun obj={obj} set={set} picking={picking} setPicking={setPicking} onDismiss={() => setChoiceDismissed(true)} />
-              : <GearPanel obj={view} set={set} onOpenChange={setArmoryOpen} />}
-
-            {armoryOpen && <ConstraintsPanel obj={view} set={set} collapsed />}
+            <GearPanel obj={view} set={set} onOpenChange={setArmoryOpen} />
 
             <section data-testid="agent-personality" data-busy={busy ? 'true' : undefined} className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line">
               <div className="flex items-center gap-2">
@@ -459,10 +445,7 @@ export function AgentSheet({
           </div>
 
           <div className="flex flex-col gap-4 min-w-0">
-            {!armoryOpen && <>
-            <ConstraintsPanel obj={view} set={set} />
-            <AppliesToCard />
-            </>}
+            {!armoryOpen && <RootRulesCard />}
           </div>
         </div>
 

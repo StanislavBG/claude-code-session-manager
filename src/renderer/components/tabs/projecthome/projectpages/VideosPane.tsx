@@ -579,6 +579,24 @@ export function VideosPane({
   useEffect(() => {
     void reloadStyles()
   }, [reloadStyles])
+  /** Delete one saved style; toasts a failure and reloads the list either way. True = deleted. */
+  const deleteStyle = useCallback(
+    async (id: string): Promise<boolean> => {
+      const delFn = window.api?.projectPages?.stylesDelete
+      if (!cwd || typeof delFn !== 'function') return false
+      let ok = false
+      try {
+        const res = await delFn({ cwd, id })
+        ok = !!res && res.ok
+        if (!ok) showToast('error', res && !res.ok ? res.error : 'Deleting the style failed')
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : String(err))
+      }
+      await reloadStyles()
+      return ok
+    },
+    [cwd, showToast, reloadStyles],
+  )
   // The inline 'Save this look as a style' name field; null = closed.
   const [styleName, setStyleName] = useState<string | null>(null)
   const [savingStyle, setSavingStyle] = useState(false)
@@ -825,6 +843,7 @@ export function VideosPane({
         jobStatus={jobStatus}
         personaName={personaName}
         savedStyles={savedStyles}
+        onDeleteStyle={deleteStyle}
         reloadKey={reviewReloadKey}
         onDraft={launch}
         onClose={() => setStudio(null)}

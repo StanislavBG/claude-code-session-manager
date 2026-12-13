@@ -6,6 +6,7 @@
  *
  * Sent to the builder as `Video style: <id>`. A build-pass input only — settable before or after the script.
  */
+import { useState } from 'react'
 import { smfileUrl } from '../../../../../state/editor'
 import { VIDEO_STYLES, type VideoKind } from '../composerTemplates'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
@@ -62,9 +63,11 @@ export function LookStage({
   onStyle,
   entries,
   savedStyles,
+  onDeleteStyle,
   personaName,
   mascot,
 }: {
+  onDeleteStyle?: (id: string) => void | Promise<void>
   kind: VideoKind
   style: string
   onStyle: (style: string) => void
@@ -76,6 +79,7 @@ export function LookStage({
   const byStyle = entriesByStyle(entries)
   const override = lookOverride(kind)
   const persona = personaName?.trim() ?? ''
+  const [confirmId, setConfirmId] = useState<string | null>(null)
   return (
     <div className="flex max-w-[1000px] flex-col gap-5">
       <div className="flex flex-col gap-1">
@@ -137,8 +141,8 @@ export function LookStage({
             {savedStyles.map((s) => {
               const on = style === `saved:${s.id}`
               return (
+                <div key={s.id} data-testid="look-saved-style-item" className="flex items-stretch gap-1">
                 <button
-                  key={s.id}
                   type="button"
                   data-testid="look-saved-style"
                   aria-pressed={on}
@@ -148,6 +152,36 @@ export function LookStage({
                   <span className="text-[12.5px] font-semibold text-fg">{s.name}</span>
                   <span className="font-mono text-[10px] text-fg-faint">{`${s.base} · from ${s.referenceEntryId}`}</span>
                 </button>
+                {onDeleteStyle &&
+                  (confirmId === s.id ? (
+                    <span className="flex items-center gap-1 text-[11.5px]">
+                      <button
+                        type="button"
+                        data-testid="look-saved-style-delete-confirm"
+                        onClick={() => {
+                          setConfirmId(null)
+                          void onDeleteStyle(s.id)
+                        }}
+                        className="rounded border border-rule-structural px-2 py-1 text-fg"
+                      >
+                        Confirm
+                      </button>
+                      <button type="button" data-testid="look-saved-style-delete-cancel" onClick={() => setConfirmId(null)} className="rounded px-2 py-1 text-fg-faint">
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="look-saved-style-delete"
+                      aria-label={`Delete saved style ${s.name}`}
+                      onClick={() => setConfirmId(s.id)}
+                      className="rounded px-2 text-[11.5px] text-fg-faint hover:text-fg"
+                    >
+                      Delete
+                    </button>
+                  ))}
+                </div>
               )
             })}
           </div>

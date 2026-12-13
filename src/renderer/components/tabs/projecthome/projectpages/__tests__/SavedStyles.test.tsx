@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { VideosPane } from '../VideosPane'
 import { lookPayload } from '../studio/VideoStudio'
 import { useToast } from '../../../../../state/toast'
+import type { Macro } from '../../../../../../preload/api'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
 
 const stylesList = vi.fn()
@@ -35,11 +36,11 @@ function entry(id: string, style: string): ProjectVideoEntry {
 const tid = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-async function mount(e: ProjectVideoEntry) {
+async function mount(e: ProjectVideoEntry, macro?: Macro) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  act(() => root!.render(<VideosPane cwd="/proj" entries={[e]} macro={undefined} launching={null} onLaunch={vi.fn()} />))
+  act(() => root!.render(<VideosPane cwd="/proj" entries={[e]} macro={macro} launching={null} onLaunch={vi.fn()} />))
   await flush()
 }
 
@@ -84,5 +85,39 @@ describe('saved styles', () => {
     const saved = [{ id: 'abc', name: 'Sunny', base: 'Fun', referenceEntryId: 'tour' }]
     expect(lookPayload('saved:abc', saved)).toEqual({ style: 'Fun', savedStyle: 'abc' })
     expect(lookPayload('Professional', saved)).toEqual({ style: 'Professional' })
+  })
+
+  describe('delete', () => {
+    const SAVED = [{ id: 'x', name: 'Sunny', base: 'Fun', referenceEntryId: 'tour', palette: null, createdAt: '' }]
+    async function openLookAndPick(stylesDelete: ReturnType<typeof vi.fn>) {
+      stylesList.mockResolvedValue(SAVED)
+      ;(window as unknown as { api: { projectPages: Record<string, unknown> } }).api.projectPages.stylesDelete = stylesDelete
+      await mount(entry('tour', 'Fun'), { id: 'builtin-demo-video', label: 'Demo Video', agentName: 'demo-video-builder' } as Macro)
+      await flush()
+      act(() => tid('project-home-generate')!.click())
+      await flush()
+      act(() => document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="look"]')!.click())
+      act(() => tid('look-saved-style')!.click())
+      act(() => tid('look-saved-style-delete')!.click())
+      act(() => tid('look-saved-style-delete-confirm')!.click())
+      await flush()
+      await flush()
+    }
+
+    it('confirm calls stylesDelete and reloads the list', async () => {
+      const del = vi.fn().mockResolvedValue({ ok: true })
+      await openLookAndPick(del)
+      expect(del).toHaveBeenCalledWith({ cwd: '/proj', id: 'x' })
+      expect(stylesList).toHaveBeenCalledTimes(2)
+    })
+
+    it('a failed delete toasts, closes Confirm, reloads and keeps the pick', async () => {
+      const del = vi.fn().mockResolvedValue({ ok: false, error: 'no saved style x' })
+      await openLookAndPick(del)
+      expect(useToast.getState().toasts.map((t) => t.message)).toContain('no saved style x')
+      expect(tid('look-saved-style-delete-confirm')).toBeNull()
+      expect(stylesList).toHaveBeenCalledTimes(2)
+      expect(tid('look-saved-style')?.getAttribute('aria-pressed')).toBe('true')
+    })
   })
 })

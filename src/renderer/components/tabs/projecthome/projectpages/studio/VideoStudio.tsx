@@ -77,6 +77,8 @@ export interface VideoStudioProps {
   savedStyles?: readonly SavedStyle[]
   /** Draft script: VideosPane launches builtin-demo-video with `reviewStage` and these lines. */
   onDraft: (lines: string[], replaceEntryId?: string) => void
+  /** Delete a saved style (VideosPane calls stylesDelete, toasts and reloads); resolves true when deleted. */
+  onDeleteStyle?: (id: string) => Promise<boolean>
   onClose: () => void
   onOpenEntry?: (entryId: string) => void
   onOpenSession?: (epicId: string) => void
@@ -90,6 +92,22 @@ export function lookPayload(style: string, saved: readonly SavedStyle[]): { styl
   const id = style.slice('saved:'.length)
   const s = saved.find((x) => x.id === id)
   return s ? { style: s.base, savedStyle: s.id } : { style }
+}
+
+/** The saved:<id> pick whose id is not in `saved`, else null (a built-in or a known saved style). */
+export function missingSavedStyle(style: string, saved: readonly SavedStyle[]): string | null {
+  if (!style.startsWith('saved:')) return null
+  const id = style.slice('saved:'.length)
+  return saved.some((x) => x.id === id) ? null : id
+}
+
+/** The Draft script press lines: a saved:<id> pick drafts with its base — the saved look reaches only the build. */
+export function draftLines(cfg: VideoCfg, saved: readonly SavedStyle[]): string[] {
+  const lines = videoPromptLines({ ...cfg, style: lookPayload(cfg.style, saved).style })
+  // The contract line goes before `Character:` — VideosPane reads whatever follows that line as Focus.
+  const at = lines.findIndex((l) => l.startsWith('Character: '))
+  lines.splice(at < 0 ? lines.length : at, 0, SCRIPT_CONTRACT_LINE)
+  return lines
 }
 
 function errorText(err: unknown): string {
@@ -147,6 +165,7 @@ export function VideoStudio({
   personaName,
   reloadKey,
   savedStyles = NO_STYLES,
+  onDeleteStyle,
   onDraft,
   onClose,
   onOpenEntry,
@@ -196,13 +215,20 @@ export function VideoStudio({
     : review?.decision?.decision === 'approve' && review.decision.at ? `by you at ${review.decision.at}` : null
   const jobBusy = jobStatus?.state === 'queued' || jobStatus?.state === 'running'
   const ready = canGenerate('video', 'demo', cfg)
-  const lines = useMemo(() => {
-    // The contract line goes before `Character:` — VideosPane reads whatever follows that line as Focus.
-    const base = videoPromptLines(cfg)
-    const at = base.findIndex((l) => l.startsWith('Character: '))
-    base.splice(at < 0 ? base.length : at, 0, SCRIPT_CONTRACT_LINE)
-    return base
-  }, [cfg])
+  const lines = useMemo(() => draftLines(cfg, savedStyles), [cfg, savedStyles])
+  /** Refuse a saved:<id> pick that is no longer in the list (toast); true = the pick is usable. */
+  const styleKnown = () => {
+    const missing = missingSavedStyle(cfg.style, savedStyles)
+    if (missing === null) return true
+    showToast('error', `Saved style "${missing}" no longer exists — pick another look`)
+    return false
+  }
+  const deleteStyle = async (id: string) => {
+    if (!onDeleteStyle) return
+    const base = savedStyles.find((x) => x.id === id)?.base
+    const ok = await onDeleteStyle(id)
+    if (ok && base) setCfg((c) => (c.style === `saved:${id}` ? { ...c, style: base } : c))
+  }
 
   const setScript = (next: VideoScript) => {
     if (rebuild) return setRebuild(next)
@@ -219,6 +245,7 @@ export function VideoStudio({
 
   const draft = () => {
     if (!ready || !macro || jobBusy || launching) return
+    if (!styleKnown()) return
     setDraftAt(Date.now())
     setDraftBrief(briefKey(cfg))
     setEdit(null)
@@ -233,6 +260,7 @@ export function VideoStudio({
   const rebuildNow = async () => {
     const entry = open.entryId
     if (!cwd || !rebuild || !entry || busy) return
+    if (!styleKnown()) return
     const fn = window.api?.projectPages?.rebuildWithScript
     if (typeof fn !== 'function') return
     setBusy(true)
@@ -258,6 +286,7 @@ export function VideoStudio({
     if (!cwd || !review || busy) return
     const decideFn = window.api?.projectPages?.reviewDecide
     if (typeof decideFn !== 'function') return
+    if (decision === 'approve' && !styleKnown()) return
     setBusy(true)
     try {
       const payload =
@@ -525,6 +554,7 @@ export function VideoStudio({
           onStyle={(style) => patch({ style })}
           entries={entries}
           savedStyles={savedStyles}
+          onDeleteStyle={onDeleteStyle ? deleteStyle : undefined}
           personaName={personaName}
           mascot={cfg.mascot}
         />

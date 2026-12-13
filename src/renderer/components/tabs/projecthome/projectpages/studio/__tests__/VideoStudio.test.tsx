@@ -2,7 +2,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { VideoStudio, type VideoStudioProps } from '../VideoStudio'
+import { VideoStudio, draftLines, type VideoStudioProps } from '../VideoStudio'
+import { useToast } from '../../../../../../state/toast'
 import { videoDefaults } from '../../composerTemplates'
 import { serializeScript } from '../videoScript'
 import type { Macro, VideoReview } from '../../../../../../../preload/api'
@@ -147,5 +148,43 @@ describe('VideoStudio edit script & rebuild', () => {
     expect(reviewDecide).not.toHaveBeenCalled()
     expect(rebuildWithScript).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/proj', entryId: 'e1', script: serializeScript(SAVED) }))
     expect(tid("studio-body")?.getAttribute("data-stage")).toBe("build")
+  })
+})
+
+describe('VideoStudio saved styles', () => {
+  const SAVED_ABC = [{ id: 'abc', name: 'Sunny', base: 'Fun', referenceEntryId: 'tour' }]
+  const cfgWith = (style: string) => ({ ...videoDefaults('demo'), style })
+
+  it('draft lines send the base for a saved pick and never a saved: line', () => {
+    const lines = draftLines(cfgWith('saved:abc'), SAVED_ABC)
+    expect(lines).toContain('Video style: Fun')
+    expect(lines.some((l) => l.includes('saved:') || l.startsWith('Saved style:'))).toBe(false)
+  })
+
+  it('the real approve click sends base + savedStyle', async () => {
+    const { reviewDecide } = await mount({ open: { stage: 'script', entryId: 'e1', cfg: cfgWith('saved:abc') }, savedStyles: SAVED_ABC })
+    click(tid('studio-approve'))
+    await flush()
+    expect(reviewDecide).toHaveBeenCalledWith({ cwd: '/proj', entryId: 'e1', decision: 'approve', style: 'Fun', savedStyle: 'abc', voice: '' })
+  })
+
+  it('an unknown saved id is refused with a toast and no IPC', async () => {
+    useToast.setState({ toasts: [] } as never)
+    const { reviewDecide } = await mount({ open: { stage: 'script', entryId: 'e1', cfg: cfgWith('saved:gone') }, savedStyles: SAVED_ABC })
+    click(tid('studio-approve'))
+    await flush()
+    expect(reviewDecide).not.toHaveBeenCalled()
+    expect(useToast.getState().toasts.map((t) => t.message).join(' ')).toContain('gone')
+  })
+
+  it('delete confirms inline, calls onDeleteStyle and resets the current pick to its base', async () => {
+    const onDeleteStyle = vi.fn(async () => true)
+    await mount({ open: { stage: 'look', entryId: 'e1', cfg: cfgWith('saved:abc') }, savedStyles: SAVED_ABC, onDeleteStyle })
+    expect(tid('look-saved-style')?.querySelector('[data-testid="look-saved-style-delete"]')).toBeNull()
+    click(tid('look-saved-style-delete'))
+    click(tid('look-saved-style-delete-confirm'))
+    await flush()
+    expect(onDeleteStyle).toHaveBeenCalledWith('abc')
+    expect(document.querySelector('[data-testid="look-style"][data-style="Fun"]')?.getAttribute('aria-checked')).toBe('true')
   })
 })

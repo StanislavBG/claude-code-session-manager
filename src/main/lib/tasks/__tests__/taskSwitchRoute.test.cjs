@@ -299,3 +299,62 @@ describe('POST /admin/tasks/switch', () => {
     expect(seen[0]).toEqual({ originClaudeSessionId: SID, originProjectRoot: own });
   });
 });
+
+describe('answered Needs-you question path', () => {
+  const BILKO = '/home/bilko/Projects/Bilko';
+  const Q = "Do you want 'Scripts may run Tasks' turned on for the Bilko project (/home/bilko/Projects/Bilko) so its scripts can start Tasks?";
+  const answer = (question, a, at) => humanPromptLedger.recordQuestionReply(SID, { questions: [question], answers: [a] }, at);
+  const body = (extra = {}) => ({ enabled: true, humanRequestQuote: Q, originClaudeSessionId: SID, cwd: BILKO, ...extra });
+  afterEach(() => taskSwitch._resetForTests());
+
+  test('answered yes to a question naming switch + project turns it on', async () => {
+    answer(Q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body());
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(true);
+    expect(taskSwitch.getTaskSwitch(BILKO).enabled).toBe(true);
+    expect(audit).toHaveBeenCalledWith('task_switch_changed', expect.objectContaining({ evidence: 'answered-question', via: 'agent' }));
+  });
+
+  test.each([
+    ['delegate', { kind: 'delegate' }],
+    ['no', { kind: 'answer', text: 'no' }],
+  ])('answered %s => 403 human_request_unverified', async (_n, a) => {
+    answer(Q, a, clock - 1000);
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('unanswered question text => 403 human_request_unverified', async () => {
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+  });
+
+  test('answered question not naming the project => 403 quote_does_not_name_project', async () => {
+    const q = "Do you want 'Scripts may run Tasks' turned on for this project so scripts can start Tasks?";
+    answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ humanRequestQuote: q, cwd: undefined }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('quote_does_not_name_project');
+    expectNoWrite();
+  });
+
+  test('direction mismatch => 403 question_does_not_state_direction', async () => {
+    answer(Q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ enabled: false }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('answer older than last switch change => 409', async () => {
+    answer(Q, { kind: 'answer', text: 'yes' }, Date.now() - 60_000);
+    taskSwitch.setTaskSwitch(BILKO, false, { via: 'ui' });
+    const res = await call(body());
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_older_than_switch');
+  });
+});

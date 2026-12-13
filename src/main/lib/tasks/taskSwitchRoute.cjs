@@ -16,6 +16,16 @@
  *       4. 409 request_older_than_switch — the matched prompt is not later
  *          than the switch's last change: one human instruction authorizes one
  *          write, and never undoes a later click.
+ *     Answered-question path: when the quote is in no typed prompt, it may be
+ *     contained in a Needs-you question in the same session the human answered
+ *     affirmatively (humanPromptLedger.findAffirmedQuestion; delegate / 'no' /
+ *     unanswered never match => 1. above). Then 2. applies, 3. applies even for
+ *     the session's own project, and
+ *       3b. 403 question_does_not_state_direction — the question has no
+ *           direction word matching `enabled` (turn on/enable/switch on/turned on
+ *           vs turn off/disable/switch off/turned off);
+ *     4. uses the answer's time; the stored quote is '<question> — Answer: <answer>'
+ *     and the audit carries evidence:'answered-question'.
  *     Success: setTaskSwitch(target, enabled, { via:'agent', claudeSessionId,
  *     quote, promptAt }), one task_switch_changed audit event, the held
  *     interactive slot re-synced, 200 { ok, cwd, enabled, changedAt, by, previous }.
@@ -53,15 +63,27 @@ function quoteNamesTaskSwitch(quote) {
   return SWITCH_RE.test(q);
 }
 
+const ON_RE = /(^|[^a-z0-9])(turn(ed)?\s+on|enabled?|switch(ed)?\s+on)($|[^a-z0-9])/;
+const OFF_RE = /(^|[^a-z0-9])(turn(ed)?\s+off|disabled?|switch(ed)?\s+off)($|[^a-z0-9])/;
+
+/** True when the text states the direction `enabled` (on-words for true, off-words for false). */
+function statesDirection(text, enabled) {
+  if (typeof text !== 'string') return false;
+  const t = text.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
+  return (enabled ? ON_RE : OFF_RE).test(t);
+}
+
 /**
  * @param {{ registerRoute: Function }} adminHttp
  * @param {{ findHumanPromptContaining?: Function, resolveProjectContext?: Function,
  *   resolveProjectRoot?: Function, taskSwitch?: any, appendAuditEvent?: Function,
- *   quoteNamesTarget?: Function, now?: () => number }} [deps]
+ *   quoteNamesTarget?: Function, findAffirmedQuestion?: Function, now?: () => number }} [deps]
  */
 function registerTaskSwitchRoute(adminHttp, deps = {}) {
   const findPrompt = deps.findHumanPromptContaining
     || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanPromptContaining(s, q, n));
+  const findAffirmed = deps.findAffirmedQuestion
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findAffirmedQuestion(s, q, n));
   const resolveContext = deps.resolveProjectContext
     || ((/** @type {any} */ o) => require('../projectRootResolve.cjs').resolveProjectContext(o));
   const projectRoot = deps.resolveProjectRoot
@@ -121,17 +143,30 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
       return;
     }
 
-    const found = findPrompt(originClaudeSessionId, quote, now());
+    const t = now();
+    let found = findPrompt(originClaudeSessionId, quote, t);
+    /** @type {{ question: string, answer: string, at: number } | null} */
+    let affirmed = null;
     if (!found) {
-      refuse(403, 'human_request_unverified', 'humanRequestQuote was not found in a prompt the human typed in this chat session');
-      return;
+      affirmed = findAffirmed(originClaudeSessionId, quote, t) || null;
+      if (!affirmed) {
+        refuse(403, 'human_request_unverified', 'humanRequestQuote was not found in a prompt the human typed, or in a question the human answered yes to, in this chat session');
+        return;
+      }
+      found = { text: affirmed.question, at: affirmed.at };
     }
     if (!quoteNamesTaskSwitch(quote)) {
       refuse(403, 'quote_does_not_name_switch', "the human's quote does not name the 'Scripts may run Tasks' switch");
       return;
     }
-    if (target !== origin && !namesTarget(quote, target)) {
-      refuse(403, 'quote_does_not_name_project', `the target is not this session's project and the human's quote does not name it (${path.basename(target)})`);
+    if ((affirmed || target !== origin) && !namesTarget(quote, target)) {
+      refuse(403, 'quote_does_not_name_project', affirmed
+        ? `the answered question does not name the target project (${path.basename(target)})`
+        : `the target is not this session's project and the human's quote does not name it (${path.basename(target)})`);
+      return;
+    }
+    if (affirmed && !statesDirection(affirmed.question, enabled)) {
+      refuse(403, 'question_does_not_state_direction', `the answered question does not say to turn the switch ${enabled ? 'on' : 'off'}`);
       return;
     }
     const current = taskSwitch().getTaskSwitch(target);
@@ -145,13 +180,14 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
     const promptAt = new Date(promptMs).toISOString();
     let saved;
     try {
-      saved = taskSwitch().setTaskSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote, promptAt });
+      const storedQuote = affirmed ? `${affirmed.question} — Answer: ${affirmed.answer}` : quote;
+      saved = taskSwitch().setTaskSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote: storedQuote, promptAt });
     } catch (e) {
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
     try {
-      audit('task_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote });
+      audit('task_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote, ...(affirmed ? { evidence: 'answered-question' } : {}) });
     } catch { /* audit is best-effort, like taskIpc */ }
     try { taskSwitch().syncInteractiveReserve(); } catch { /* a failed sync never changes the response */ }
 

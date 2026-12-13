@@ -23,7 +23,8 @@
  *     the session's own project, and
  *       3b. 403 question_does_not_state_direction — the question has no
  *           direction word matching `enabled` (turn on/enable/switch on/turned on
- *           vs turn off/disable/switch off/turned off);
+ *           vs turn off/disable/switch off/turned off), or states both
+ *           directions (on-words and off-words, e.g. 'currently disabled ... turn on');
  *     4. uses the answer's time; the stored quote is '<question> — Answer: <answer>'
  *     and the audit carries evidence:'answered-question'.
  *     Success: setTaskSwitch(target, enabled, { via:'agent', claudeSessionId,
@@ -66,11 +67,14 @@ function quoteNamesTaskSwitch(quote) {
 const ON_RE = /(^|[^a-z0-9])(turn(ed)?\s+on|enabled?|switch(ed)?\s+on)($|[^a-z0-9])/;
 const OFF_RE = /(^|[^a-z0-9])(turn(ed)?\s+off|disabled?|switch(ed)?\s+off)($|[^a-z0-9])/;
 
-/** True when the text states the direction `enabled` (on-words for true, off-words for false). */
+/** True when the text states only the direction `enabled` (on-words for true, off-words for false); false when it states both. */
 function statesDirection(text, enabled) {
   if (typeof text !== 'string') return false;
   const t = text.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
-  return (enabled ? ON_RE : OFF_RE).test(t);
+  const on = ON_RE.test(t);
+  const off = OFF_RE.test(t);
+  if (on && off) return false;
+  return enabled ? on : off;
 }
 
 /**

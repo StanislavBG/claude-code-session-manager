@@ -313,7 +313,35 @@ describe('answered Needs-you question path', () => {
     expect(res.status).toBe(200);
     expect(res.body.enabled).toBe(true);
     expect(taskSwitch.getTaskSwitch(BILKO).enabled).toBe(true);
+    expect(taskSwitch.getTaskSwitch(BILKO).by).toEqual(expect.objectContaining({ via: 'agent', quote: `${Q} — Answer: yes` }));
     expect(audit).toHaveBeenCalledWith('task_switch_changed', expect.objectContaining({ evidence: 'answered-question', via: 'agent' }));
+  });
+
+  test.each([true, false])('question stating both directions, enabled=%s => 403 question_does_not_state_direction', async (enabled) => {
+    const q = "Turn 'Scripts may run Tasks' on or turn it off for the Bilko project (/home/bilko/Projects/Bilko)?";
+    answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ humanRequestQuote: q, enabled }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(audit).not.toHaveBeenCalled();
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+  });
+
+  test('current state described without direction words still succeeds', async () => {
+    const q = "Do you want 'Scripts may run Tasks' turned on for the Bilko project (/home/bilko/Projects/Bilko) (it is currently off)?";
+    answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ humanRequestQuote: q }));
+    expect(res.status).toBe(200);
+    expect(taskSwitch.getTaskSwitch(BILKO).enabled).toBe(true);
+  });
+
+  test("'currently disabled ... turn on' => 403 question_does_not_state_direction", async () => {
+    const q = "'Scripts may run Tasks' is currently disabled for the Bilko project (/home/bilko/Projects/Bilko); turn on?";
+    answer(q, { kind: 'answer', text: 'yes' }, clock - 1000);
+    const res = await call(body({ humanRequestQuote: q }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
   });
 
   test.each([

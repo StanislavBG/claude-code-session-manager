@@ -851,7 +851,7 @@ With `stream: true`, every refusal before the ledger start line keeps its normal
 
 Code: `src/main/lib/scheduler/usageHoldRoute.cjs`. `hold` is `currentUsageHold()` (usage lane), `scriptJobHold`
 is `currentScriptJobHold()`, which `POST /admin/tasks` and script macro presses refuse on, and `queueHold` is
-`currentQueueHold()`, the paced lane PRD dispatch obeys. A scripted runner that starts `claude -p` directly
+`currentQueueHold()`, the lane PRD dispatch obeys. By default every automatic lane (PRD queue, script Tasks/macro presses, internal timers) pauses only at the saved 'pause above' (default 90%), so `queueHold` and `scriptJobHold` hold at that flat threshold unless pro-rating is switched on: the 'Pro-rate across the week' switch (`config.utilizationProRate`, default off) re-enables the paced queue lane, the pro-rated lanes and the script reserve. With the switch off, pace is information only. A scripted runner that starts `claude -p` directly
 reads it first and starts nothing while `scriptJobHold` is not `null`. It is read-only and works whatever the Task switch state.
 
 ```http
@@ -895,8 +895,8 @@ Held:
 | `hold.resetsAt` | ISO time that window resets, when the hold ends at the latest. |
 | `hold.detail` | One readable line about the hold. |
 | `hold.baseThreshold` | The saved "pause above" percent the hold started from; present only when it is a number. |
-| `scriptJobHold` | Same shape as `hold`, judged on the script lane (pro-rated + 6, max 99); `null` = scripted runs may start. |
-| `queueHold` | Same shape, judged on the paced queue lane automatic PRD dispatch obeys. |
+| `scriptJobHold` | Same shape as `hold`, judged on the script lane (flat 'pause above'; pro-rated + reserve only when pro-rating is switched on); `null` = scripted runs may start. |
+| `queueHold` | Same shape, judged on the queue lane automatic PRD dispatch obeys (flat 'pause above'; paced only when pro-rating is switched on). |
 | `threshold` | The saved "pause above" percent (`usageHoldThreshold()`), held or not. |
 
 A failed read answers `503 { ok: false, error: 'usage_hold_error', details }`.

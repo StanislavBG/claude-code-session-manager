@@ -74,6 +74,16 @@ export function studioReview(reviews: readonly VideoReview[], entryId: string | 
   return mine[0] ?? null
 }
 
+export type ScriptApproval = { kind: 'approved-by-script'; pipeline: string | null } | { kind: 'approved-by-human' } | null
+
+/** Who approved the script: 'approved-by-script' when a scripted press auto-approved it. */
+export function scriptApproval(review: VideoReview | null): ScriptApproval {
+  const d = review?.decision
+  if (!d || d.decision !== 'approve') return null
+  if (d.by?.via === 'script') return { kind: 'approved-by-script', pipeline: d.by.caller?.pipeline ?? null }
+  return { kind: 'approved-by-human' }
+}
+
 /** The Script stage's state from the review record, the job, and the local edit / brief state. */
 export function scriptState(input: {
   review: VideoReview | null
@@ -84,6 +94,8 @@ export function scriptState(input: {
 }): ScriptState {
   const { review, pending, edited, stale } = input
   if (!review) return pending ? 'drafting' : 'none'
+  // A script-approved review never shows a waiting-for-your-OK row.
+  if (scriptApproval(review)?.kind === 'approved-by-script' && review.status === 'waiting') return 'approved'
   switch (review.status) {
     case 'building':
       if (review.dispatch?.stage === 'final') return 'approved'

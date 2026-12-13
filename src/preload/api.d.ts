@@ -2264,6 +2264,8 @@ export interface VideoReviewDecision {
   at?: string;
   /** ISO timestamp. */
   decidedAt: string;
+  /** Who decided: the owner, or a scripted press that auto-approved its script. Absent = human. */
+  by?: { via: 'human' | 'script'; caller?: { pipeline?: string; runId?: string; step?: string } };
 }
 
 /** One entry with a review folder, as returned by `projectPages.reviewList`. */

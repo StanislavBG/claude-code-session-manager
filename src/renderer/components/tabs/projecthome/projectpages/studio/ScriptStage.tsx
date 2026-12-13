@@ -109,6 +109,7 @@ export function ScriptStage({
   lengthS,
   showCaption,
   approvedBy,
+  approvedByScript = null,
   onChange,
   onHear,
   hearingId,
@@ -126,6 +127,8 @@ export function ScriptStage({
   showCaption: boolean
   /** `by you at …` / `by the script at …` once approved. */
   approvedBy: string | null
+  /** Set when a scripted press auto-approved the script; `pipeline` is the caller's, when known. */
+  approvedByScript?: { pipeline: string | null } | null
   onChange: (script: VideoScript) => void
   onHear: (lineId: string, text: string) => void
   hearingId: string | null
@@ -144,7 +147,15 @@ export function ScriptStage({
       <div className="flex flex-col gap-1">
         <span className={STUDIO_LABEL}>STAGE 2 · SCRIPT</span>
         <div data-testid="script-state" data-state={state} className={`rounded-lg border px-3 py-2 text-[12.5px] ${STATE_TONE[state]}`}>
-          <span className="font-semibold">{SCRIPT_STATE_LABEL[state]}.</span> {stateNote(state, legacy, approvedBy)}
+          {state === 'approved' && approvedByScript ? (
+            <span data-testid="script-approved-by-script">
+              <span className="font-semibold">Approved by script{approvedByScript.pipeline ? ` (${approvedByScript.pipeline})` : ''}.</span> No one reviewed it by hand; the build pass is using this text.
+            </span>
+          ) : (
+            <>
+              <span className="font-semibold">{SCRIPT_STATE_LABEL[state]}.</span> {stateNote(state, legacy, approvedBy)}
+            </>
+          )}
         </div>
       </div>
 

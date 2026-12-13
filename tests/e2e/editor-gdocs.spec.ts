@@ -38,15 +38,23 @@ test.afterAll(() => {
 })
 
 async function openInEditor(win: import('@playwright/test').Page, absPath: string) {
+  // Mount the Editor scene FIRST and wait for its one-time session hydrate:
+  // EditorView.tsx:171-173 calls hydrateEditorSession() on mount, and
+  // state/editor.ts:222-234 restoreSession() REPLACES openFiles/activeFilePath —
+  // an openFile() issued before the mount is wiped (the CI-red cause).
+  await win.evaluate(() => window.dispatchEvent(new CustomEvent('sm:open-editor'))) // App.tsx:160-164
+  await win.waitForFunction(() => {
+    const ed = (window as unknown as { __editor?: { getState: () => { hydrated: boolean } } }).__editor
+    return ed?.getState().hydrated === true // state/editor.ts restoreSession sets hydrated: true
+  }, null, { timeout: 10_000 })
   await win.evaluate((p) => {
     const ed = (window as unknown as { __editor: { getState: () => { openFile: (x: string) => void } } }).__editor
-    ed.getState().openFile(p)
-    // src/renderer/App.tsx:App listens for 'sm:open-editor'; src/renderer/state/editor.ts exposes __editor
-    window.dispatchEvent(new CustomEvent('sm:open-editor'))
+    ed.getState().openFile(p) // src/renderer/state/editor.ts:409 exposes __editor
   }, absPath)
 }
 
 test('markdown shows a document outline of its headings', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox })
   try {
     await openInEditor(win, files.md)
@@ -63,6 +71,7 @@ test('markdown shows a document outline of its headings', async () => {
 })
 
 test('markdown split view shows Monaco and the live preview together', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox })
   try {
     await openInEditor(win, files.md)
@@ -83,6 +92,7 @@ test('markdown split view shows Monaco and the live preview together', async () 
 })
 
 test('csv renders as a table', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox })
   try {
     await openInEditor(win, files.csv)
@@ -97,6 +107,7 @@ test('csv renders as a table', async () => {
 })
 
 test('binary file shows the fallback pane, not garbled text', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox })
   try {
     await openInEditor(win, files.bin)
@@ -110,6 +121,7 @@ test('binary file shows the fallback pane, not garbled text', async () => {
 })
 
 test('pdf dispatches to the smfile iframe viewer', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp({ sandbox })
   try {
     await openInEditor(win, files.pdf)

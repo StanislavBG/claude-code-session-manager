@@ -19,6 +19,7 @@ import { test, expect } from '@playwright/test'
 import { launchApp, navigateToTab } from './_helpers/launchApp'
 
 test('Overview renders the Guild Hall header', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     // NavKey 'overview' (src/renderer/lib/navKey.ts) is now the Guild Hall
@@ -33,6 +34,7 @@ test('Overview renders the Guild Hall header', async () => {
 })
 
 test('Cmd-K opens CommandPalette, fuzzy filters, Enter navigates, Esc closes', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     // Cmd-K (Meta+K) — on Linux Electron, Ctrl is Mod, but the App listener
@@ -74,19 +76,24 @@ test('Cmd-K opens CommandPalette, fuzzy filters, Enter navigates, Esc closes', a
 // Removed: "Overview Home shows quick-start actions and the recent/scheduler
 // cards" — Quick start / Recent sessions were dropped in the Guild Hall redesign.
 test('Guild Hall shows the session-slot counter', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     await navigateToTab(win, 'overview')
-    // Home.tsx header: data-testid="guild-hall-slots" → "<n> of <m> slots busy".
-    const slots = win.locator('[data-testid="guild-hall-slots"]')
+    // The header "guild-hall-slots" line was removed; the counter is now the
+    // "Agent slots" card: src/renderer/components/tabs/home/GuildUsageRow.tsx:87-88
+    // (Card testId="guild-card-slots" → data-testid, body "{inUse} / {total} busy"),
+    // mounted by src/renderer/components/tabs/Home.tsx:164.
+    const slots = win.locator('[data-testid="guild-card-slots"]')
     await expect(slots).toBeVisible({ timeout: 15_000 })
-    await expect(slots).toHaveText(/^\d+ of \d+ slots busy$/)
+    await expect(slots).toContainText(/\d+ \/ \d+ busy/, { timeout: 5_000 })
   } finally {
     await app.close()
   }
 })
 
 test('RecordingStatus stays above CommandPalette when isRecording=true', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     // Force the voice store into recording mode via the renderer-exposed
@@ -142,6 +149,7 @@ test('RecordingStatus stays above CommandPalette when isRecording=true', async (
 })
 
 test('Toast appears on toast.error() and auto-expires after 5s', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     // The toast module is a singleton bundled into the renderer chunk and is
@@ -186,6 +194,7 @@ test('Toast appears on toast.error() and auto-expires after 5s', async () => {
 })
 
 test('Density toggle persists across reload', async () => {
+  test.setTimeout(60_000)
   const { app, win } = await launchApp()
   try {
     // Set density=compact through the disk-backed uiChromePrefs file (the

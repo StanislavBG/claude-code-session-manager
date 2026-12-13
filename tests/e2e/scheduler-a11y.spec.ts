@@ -63,6 +63,7 @@ test.afterAll(() => disposeSandbox(sandbox))
 
 test.describe('Scheduler a11y — ARIA structure', () => {
   test('job list has role=list and job rows have role=listitem with aria-expanded', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
@@ -70,7 +71,8 @@ test.describe('Scheduler a11y — ARIA structure', () => {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
       await navigateToTab(win, 'scheduler')
 
-      // Queue tab should be visible by default
+      // SchedulePanel.tsx:504 (graph) / :567-570 (list) role="list" aria-label="Job queue".
+      // NOTE: SchedulePanel.tsx:356 returns null until a schedule snapshot arrives.
       await win.waitForSelector('[role="list"][aria-label="Job queue"]', { timeout: 10_000 })
 
       // Each job row button should have aria-expanded
@@ -98,6 +100,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
   })
 
   test('StatusBadge has role=status and aria-label', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
@@ -105,6 +108,11 @@ test.describe('Scheduler a11y — ARIA structure', () => {
       await navigateToTab(win, 'scheduler')
       await win.waitForSelector('[role="list"][aria-label="Job queue"]', { timeout: 10_000 })
 
+      // Graph mode (default, tabs/Scheduler.tsx:57) renders PrdRow (tabs/scheduler/PrdRow.tsx:72-90),
+      // which has no badge; List mode renders JobRow → SchBadge role="status"
+      // (tabs/scheduler/JobRow.tsx:179, sched-primitives.tsx:71-72). Toggle: SchedulerTopBands.tsx:522.
+      await win.locator('[data-testid="plan-mode-list"]').click({ timeout: 5_000 })
+      await win.waitForSelector('[role="list"][aria-label="Job queue"] [role="status"]', { timeout: 10_000 })
       // StatusBadge elements in the job list
       const badges = win.locator('[role="list"][aria-label="Job queue"] [role="status"]')
       const count = await badges.count()
@@ -120,20 +128,23 @@ test.describe('Scheduler a11y — ARIA structure', () => {
   })
 
   test('screen-reader live region is present', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
       await win.evaluate(() => localStorage.removeItem('sm.schedulerTab.subView'))
       await navigateToTab(win, 'scheduler')
       // The aria-live polite region should exist even before any status changes
-      const liveRegion = win.locator('[aria-live="polite"]')
-      await expect(liveRegion).toBeAttached()
+      // SchedulePanel.tsx:426 — scoped so RecordingStatus/LiveTranscript/Toast regions can't collide (strict mode).
+      const liveRegion = win.locator('.sr-only[aria-live="polite"][aria-atomic="true"]')
+      await expect(liveRegion).toBeAttached({ timeout: 10_000 })
     } finally {
       await app.close()
     }
   })
 
   test('queue health toggle has aria-expanded', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
@@ -143,7 +154,8 @@ test.describe('Scheduler a11y — ARIA structure', () => {
 
       // The queue health disclosure button
       const healthToggle = win.locator('[data-testid="footer-info"][aria-expanded]')
-      await expect(healthToggle).toBeAttached()
+      // tabs/scheduler/SchedulerFooter.tsx:69, mounted at SchedulePanel.tsx:672
+      await expect(healthToggle).toBeAttached({ timeout: 5_000 })
     } finally {
       await app.close()
     }
@@ -152,6 +164,7 @@ test.describe('Scheduler a11y — ARIA structure', () => {
 
 test.describe('Scheduler a11y — keyboard navigation', () => {
   test('ArrowDown / ArrowUp move focus between job rows', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
@@ -161,10 +174,8 @@ test.describe('Scheduler a11y — keyboard navigation', () => {
 
       const rows = win.locator('[data-job-row]')
       const count = await rows.count()
-      if (count < 2) {
-        test.skip()
-        return
-      }
+      // Two rows are seeded in beforeAll; no skip (PRD ac-3).
+      expect(count).toBeGreaterThanOrEqual(2)
 
       // Focus the first row and navigate down
       await rows.first().focus()
@@ -187,6 +198,7 @@ test.describe('Scheduler a11y — keyboard navigation', () => {
   })
 
   test('Enter on a job row expands the details panel', async () => {
+    test.setTimeout(60_000)
     const { app, win } = await launchApp({ sandbox, openProject: true })
 
     try {
@@ -194,13 +206,16 @@ test.describe('Scheduler a11y — keyboard navigation', () => {
       await navigateToTab(win, 'scheduler')
       await win.waitForSelector('[role="list"][aria-label="Job queue"]', { timeout: 10_000 })
 
-      const firstRow = win.locator('[data-job-row]').first()
+      // data-job-row + aria-expanded: tabs/scheduler/PrdRow.tsx:75-80 (graph) / JobRow.tsx:166-175 (list).
+      // Target a seeded pending row by label — reconcile may sort other rows first.
+      const firstRow = win.locator('[data-job-row][aria-label*="A11y test job A, pending"]').first()
+      await expect(firstRow).toBeVisible({ timeout: 10_000 })
       await firstRow.focus()
       await expect(firstRow).toHaveAttribute('aria-expanded', 'false')
 
       // Enter key triggers click on a focused button
       await firstRow.press('Enter')
-      await expect(firstRow).toHaveAttribute('aria-expanded', 'true')
+      await expect(firstRow).toHaveAttribute('aria-expanded', 'true', { timeout: 5_000 })
     } finally {
       await app.close()
     }

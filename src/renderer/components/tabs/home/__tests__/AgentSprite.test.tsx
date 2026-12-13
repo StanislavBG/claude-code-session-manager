@@ -45,8 +45,17 @@ describe('AgentSprite', () => {
     const ctx = { imageSmoothingEnabled: true, clearRect: vi.fn(), drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' }
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never)
     render(<AgentSprite agentType="architect" slot={null} />)
-    expect(ctx.drawImage).toHaveBeenCalledTimes(1)
+    expect(ctx.drawImage).not.toHaveBeenCalled()
+    expect(ctx.fillRect).toHaveBeenCalled()
+    expect(ctx.fillRect.mock.calls.length).toBeLessThanOrEqual(12 * 14)
     expect(ctx.imageSmoothingEnabled).toBe(false)
     expect(raf).not.toHaveBeenCalled()
+  })
+  it('sizes the canvas 48×56 CSS px', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const c = render(<AgentSprite agentType="dev-lead" slot={null} />)
+    const cv = c.querySelector('[data-testid="agent-sprite-canvas"]') as HTMLCanvasElement
+    expect(cv.style.width).toBe('48px')
+    expect(cv.style.height).toBe('56px')
   })
 })

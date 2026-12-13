@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
-import { createSpriteCache, SPRITE_PX } from '../../../lib/worldScene'
+import { drawHoodedCharacter, HOODED_GRID, paletteForAgentType } from '../../../lib/guildSprites'
 
-const cache = createSpriteCache()
-const CHAR_PX = SPRITE_PX * 6 // 48 CSS px character
+const SCALE = 4
+const CHAR_W = HOODED_GRID[0].length * SCALE // 48 CSS px
+const CHAR_H = HOODED_GRID.length * SCALE // 56 CSS px
 const CHECKER =
   'repeating-conic-gradient(#e6f2dc 0% 25%, #d7eac8 0% 50%) 0 0 / 16px 16px'
 
@@ -13,13 +14,13 @@ export function AgentSprite({ agentType, slot }: { agentType: string; slot: numb
     const canvas = ref.current
     if (!canvas) return
     const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1))
-    canvas.width = CHAR_PX * dpr
-    canvas.height = CHAR_PX * dpr
+    canvas.width = CHAR_W * dpr
+    canvas.height = CHAR_H * dpr
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.imageSmoothingEnabled = false
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(cache.sprite(agentType, dpr) as CanvasImageSource, 0, 0, canvas.width, canvas.height)
+    drawHoodedCharacter(ctx, 0, 0, SCALE * dpr, paletteForAgentType(agentType))
   }, [agentType])
   return (
     <div
@@ -35,9 +36,9 @@ export function AgentSprite({ agentType, slot }: { agentType: string; slot: numb
       <canvas
         ref={ref}
         data-testid="agent-sprite-canvas"
-        width={CHAR_PX}
-        height={CHAR_PX}
-        style={{ width: CHAR_PX, height: CHAR_PX, imageRendering: 'pixelated' }}
+        width={CHAR_W}
+        height={CHAR_H}
+        style={{ width: CHAR_W, height: CHAR_H, imageRendering: 'pixelated' }}
       />
     </div>
   )

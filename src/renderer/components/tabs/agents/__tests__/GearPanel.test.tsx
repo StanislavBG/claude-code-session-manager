@@ -97,7 +97,7 @@ describe('GearPanel', () => {
   it('removing an MCP server keeps tools and mcpServers in step', async () => {
     armory.mockResolvedValue(ARMORY)
     await mount({ tools: ['Edit', 'mcp__blender__a', 'mcp__blender__b'], mcpServers: ['blender'] })
-    expect(q('[data-testid="agent-mcp-item"]').textContent).toContain('2 of 2 powers')
+    expect(q('[data-testid="agent-mcp-item"]').textContent).toContain('2 of 2 tools')
     await act(async () => { q('[data-testid="agent-mcp-remove"]').click() })
     expect(latest.mcpServers).toEqual([])
     expect(latest.tools).toEqual(['Edit'])
@@ -127,7 +127,7 @@ describe('GearPanel', () => {
       await mount({ tools: [], loadout: 'bare' })
       expect(q('[data-tool="Edit"]').getAttribute('aria-pressed')).toBe('false')
       expect(q('[data-floor="Read"]')).toBeTruthy()
-      expect(q('[data-testid="agent-tools-note"]').textContent).toContain('Bare — floor only')
+      expect(q('[data-testid="agent-tools-note"]').textContent).toContain('Bare — only the always-granted tools')
       expect(q('[data-testid="agent-tools-note"]').textContent).not.toContain('All tools')
     })
     it('Unbound: all lit, every tool granted', async () => {

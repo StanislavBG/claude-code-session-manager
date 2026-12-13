@@ -62,7 +62,7 @@ function Row({ testid, title, sub, children, drop }: { testid: string; title: st
       onDrop={drop ? (e) => { e.preventDefault(); setOver(false); drop.onDrop() } : undefined}
       className={`relative grid grid-cols-[132px_1fr] gap-3 py-3 border-t border-line first:border-t-0 ${target ? `rounded-[12px] border border-dashed border-accent/60 ${over ? 'bg-accent/15' : 'bg-accent/5'}` : ''}`}
     >
-      {target && over && <span data-testid="agent-release-hint" className="absolute right-2 top-1 text-[11px] font-semibold text-accent-dark">Release to equip</span>}
+      {target && over && <span data-testid="agent-release-hint" className="absolute right-2 top-1 text-[11px] font-semibold text-accent-dark">Release to add</span>}
       <div><div className="text-[13px] font-semibold text-fg">{title}</div><SubLabel>{sub}</SubLabel></div>
       <div className="min-w-0">{children}</div>
     </div>
@@ -206,7 +206,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
         <button type="button" data-testid="agent-gear-hint-open" onClick={() => openArmory()} className="underline text-fg-dim hover:text-fg">Open Armory</button>
       </div>
 
-      <Row testid="agent-tools-row" title="Built-in tools" sub="class abilities" drop={dropProps('builtin')}>
+      <Row testid="agent-tools-row" title="Built-in tools" sub="Claude Code tools like Read and Bash" drop={dropProps('builtin')}>
         <div className="flex flex-wrap gap-1.5">
           {builtins.map((b) => {
             const on = unbound || obj.tools.includes(b.id)
@@ -237,12 +237,12 @@ export function GearPanel({ obj, set, onOpenChange }: {
         <div data-testid="agent-tools-note" className="text-[11px] text-fg-faint mt-1 leading-snug">
           {unbound ? (
             undecided
-              ? 'Undecided — no loadout chosen, so it runs with every tool (MCP included). Click one to restrict.'
-              : 'All tools — every tool (MCP included) is granted. Click one to restrict.'
+              ? 'Undecided — no choice saved, so it runs with every tool (MCP included). Pick tools below to restrict.'
+              : 'All tools — every tool (MCP included) is allowed. Pick tools below to restrict.'
           ) : (
             <>
-              {bare && <span data-testid="agent-tools-bare">Bare — floor only. </span>}
-              {obj.tools.filter((t) => !t.startsWith('mcp__')).length} of {builtins.length + floor.length} built-ins granted. Anything not filled is refused at call time.{' '}
+              {bare && <span data-testid="agent-tools-bare">Bare — only the always-granted tools. </span>}
+              {obj.tools.filter((t) => !t.startsWith('mcp__')).length} of {builtins.length + floor.length} built-in tools allowed. Anything not picked is refused when called.{' '}
               <button type="button" data-testid="agent-tools-all" onClick={() => set({ loadout: 'unbound', tools: ['*'] })} className="underline text-fg-dim hover:text-fg">
                 Grant all tools
               </button>
@@ -251,7 +251,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
         </div>
       </Row>
 
-      <Row testid="agent-mcp-row" title="MCP servers" sub="magic items" drop={dropProps('mcp')}>
+      <Row testid="agent-mcp-row" title="MCP servers" sub="external tool servers" drop={dropProps('mcp')}>
         <div className="flex flex-col gap-2">
           {servers.map((id) => {
             const a = armoryServer(id)
@@ -265,7 +265,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
                   <div title={id} className="font-mono text-[13px] font-semibold text-fg truncate">{id}<Badges badges={a?.badges ?? []} /></div>
                   <div className="text-[11.5px] text-fg-dim flex items-center gap-1.5">
                     <span data-testid="agent-mcp-dot" className={`inline-block w-1.5 h-1.5 rounded-full ${st.dot}`} />
-                    {st.text}{a ? ` · ${have} of ${total} powers` : ''}
+                    {st.text}{a ? ` · ${have} of ${total} tools` : ''}
                   </div>
                   {obj.tools.filter((t) => t.startsWith(MCP_PREFIX(id))).length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
@@ -276,7 +276,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
                   )}
                 </div>
                 {a && (
-                  <button type="button" data-testid="agent-mcp-powers-open" aria-expanded={powersOf === id} onClick={() => setPowersOf(powersOf === id ? null : id)} className="text-[12px] text-fg-dim hover:text-fg px-1">Powers ›</button>
+                  <button type="button" data-testid="agent-mcp-powers-open" aria-expanded={powersOf === id} onClick={() => setPowersOf(powersOf === id ? null : id)} className="text-[12px] text-fg-dim hover:text-fg px-1">Tools ›</button>
                 )}
                 <button type="button" aria-label={`Remove ${id}`} data-testid="agent-mcp-remove" onClick={() => removeServer(id)} className="text-fg-faint hover:text-fg px-1">×</button>
               </div>
@@ -290,7 +290,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
         </div>
       </Row>
 
-      <Row testid="agent-packs-row" title="Packs" sub="spellbooks" drop={dropProps('pack')}>
+      <Row testid="agent-packs-row" title="Packs" sub="skill bundles" drop={dropProps('pack')}>
         <div className="flex flex-col gap-2">
           {packs.map((id) => {
             const p = armoryPack(id)
@@ -313,7 +313,7 @@ export function GearPanel({ obj, set, onOpenChange }: {
         </div>
       </Row>
 
-      <Row testid="agent-companions-row" title="Companions" sub="party">
+      <Row testid="agent-companions-row" title="Companions" sub="sub-agents">
         <div data-testid="agent-companions-slot" className={slot}>Other agents it can call — designed later, not part of this build</div>
       </Row>
       {open && (

@@ -80,7 +80,7 @@ async function approvedWithJob(status, over = {}) {
 
 const decisionPath = (cwd) => path.join(cwd, 'session-manager-operations', 'project-pages', 'videos', ENTRY, 'review', 'decision.json');
 
-test('registers exactly the two renderer channels', async () => {
+test('registers exactly the four renderer channels', async () => {
   const { handlers } = await setup();
   expect(Object.keys(handlers).sort()).toEqual(['project-videos:rebuild-with-script', 'project-videos:review-decide', 'project-videos:review-list', 'project-videos:review-retry']);
 });
@@ -441,7 +441,14 @@ test('approve with a saved style names its file to the final run; a missing styl
 const { autoApproveScripted } = require('../videoReviewIpc.cjs');
 const SCRIPT_JSON = JSON.stringify({ contract: 'video-script/v1', claims: [], lines: [{ id: 'l1', text: 'Hello there' }] });
 const scriptPath = (cwd) => path.join(cwd, 'session-manager-operations/project-pages/videos', ENTRY, 'review/script.json');
-const caller = { pipeline: 'p1', runId: 'r1' };
+const caller = { pipeline: 'p1', runId: 'r1', attempt: 2 };
+
+test('validBy keeps caller.attempt with CallerSchema semantics (non-negative integer, no cap)', () => {
+  expect(videoReview.validBy({ via: 'script', caller: { attempt: 5000 } })).toEqual({ via: 'script', caller: { attempt: 5000 } });
+  expect(videoReview.validBy({ via: 'script', caller: { attempt: 0 } })).toEqual({ via: 'script', caller: { attempt: 0 } });
+  expect(videoReview.validBy({ via: 'script', caller: { attempt: 1.5 } })).toBeNull();
+  expect(videoReview.validBy({ via: 'script', caller: { attempt: -1 } })).toBeNull();
+});
 
 test('autoApproveScripted: video-script/v1 material dispatches one final run with Approved script', async () => {
   const ctx = await setup();

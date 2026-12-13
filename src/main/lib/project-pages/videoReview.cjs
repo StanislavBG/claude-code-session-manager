@@ -180,7 +180,7 @@ async function writeMaterial(cwd, entryId, input = {}) {
 
 const BY_VIA = ['human', 'script'];
 const BY_STR_MAX = 200;
-const BY_ERROR = "by must be { via: 'human'|'script', caller?: { pipeline?, runId?, step? } } (strings <= 200 chars)";
+const BY_ERROR = "by must be { via: 'human'|'script', caller?: { pipeline?, runId?, step?, attempt? } } (strings <= 200 chars; attempt a non-negative integer)";
 
 /**
  * validBy(by) -> normalized provenance | null. Pure. Absent = { via: 'human' }.
@@ -197,6 +197,10 @@ function validBy(by) {
       if (c[k] === undefined) continue;
       if (typeof c[k] !== 'string' || c[k].length > BY_STR_MAX) return null;
       caller[k] = c[k];
+    }
+    if (c.attempt !== undefined) {
+      if (!Number.isInteger(c.attempt) || c.attempt < 0) return null;
+      caller.attempt = c.attempt;
     }
     out.caller = caller;
   }

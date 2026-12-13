@@ -2265,8 +2265,11 @@ export interface VideoReviewDecision {
   /** ISO timestamp. */
   decidedAt: string;
   /** Who decided: the owner, or a scripted press that auto-approved its script. Absent = human. */
-  by?: { via: 'human' | 'script'; caller?: { pipeline?: string; runId?: string; step?: string } };
+  by?: VideoReviewBy;
 }
+
+/** Provenance of a decision or saved script (videoReview.cjs validBy). Absent = human. */
+export type VideoReviewBy = { via: 'human' | 'script'; caller?: { pipeline?: string; runId?: string; step?: string; attempt?: number } };
 
 /** Base look of a saved video style (videoStyles.cjs BASES). */
 export type SavedVideoStyleBase = 'Professional' | 'Fun' | 'Animated whiteboard' | 'Kinetic typography';
@@ -2308,7 +2311,7 @@ export interface VideoReviewScript {
   caption?: string;
   /** Stamped by saveScript. */
   entryId?: string;
-  by?: string;
+  by?: VideoReviewBy;
   savedAt?: string;
 }
 
@@ -3731,13 +3734,13 @@ export interface SessionManagerAPI {
     reviewDecide: (payload: VideoReviewDecidePayload) => Promise<VideoReviewDecideResult>;
     /** Re-build a finished video entry from the owner's edited script as one final run in its building Epic. Desktop only (never via the phone relay). */
     rebuildWithScript: (payload: RebuildWithScriptPayload) => Promise<RebuildWithScriptResult>;
-    /** Re-dispatch the final stage of an approved entry whose final run failed (canRetry), reusing the recorded approval and inputs. Desktop only (never via the phone relay); one in-flight decide/retry per entry. */
     /** List this project's saved video styles, newest first. Rejects on an invalid cwd. */
     stylesList: (payload: VideoStylesListPayload) => Promise<SavedVideoStyle[]>;
     /** Save a named style (base + reference video entry). Resolves {ok:false,error} on bad input or the 50-style cap. */
     stylesSave: (payload: VideoStylesSavePayload) => Promise<VideoStylesSaveResult>;
     /** Delete one saved style by id. Resolves {ok:false,error} on a bad or missing id. */
     stylesDelete: (payload: VideoStylesDeletePayload) => Promise<VideoStylesDeleteResult>;
+    /** Re-dispatch the final stage of an approved entry whose final run failed (canRetry), reusing the recorded approval and inputs. Desktop only (never via the phone relay); one in-flight decide/retry per entry. */
     reviewRetry: (payload: VideoReviewRetryPayload) => Promise<VideoReviewRetryResult>;
     /** Read this project's 'Scripts may run Demo Video' switch; off with null changedAt/by when never set. Rejects on an invalid cwd. */
     scriptSwitchGet: (payload: VideoScriptSwitchGetPayload) => Promise<VideoScriptSwitchState>;

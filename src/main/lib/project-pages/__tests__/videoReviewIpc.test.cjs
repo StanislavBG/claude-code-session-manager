@@ -412,3 +412,50 @@ test('buildPassInstructions replaces style and voice lines, Default drops Voice,
   );
   expect(buildPassInstructions('Video kind: Feature\nVideo style: Auto', { voice: 'v1' })).toBe('Video kind: Feature\nVideo style: Auto\nVoice: v1');
 });
+
+// ── autoApproveScripted (scripted press auto-approval) ──
+const { autoApproveScripted } = require('../videoReviewIpc.cjs');
+const SCRIPT_JSON = JSON.stringify({ contract: 'video-script/v1', claims: [], lines: [{ id: 'l1', text: 'Hello there' }] });
+const scriptPath = (cwd) => path.join(cwd, 'session-manager-operations/project-pages/videos', ENTRY, 'review/script.json');
+const caller = { pipeline: 'p1', runId: 'r1' };
+
+test('autoApproveScripted: video-script/v1 material dispatches one final run with Approved script', async () => {
+  const ctx = await setup();
+  expect((await videoReview.writeMaterial(ctx.cwd, ENTRY, { text: SCRIPT_JSON, images: [{ bytes: PNG }] })).ok).toBe(true);
+  const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  expect(ctx.deps.createPrd).toHaveBeenCalledTimes(1);
+  expect(ctx.deps.createPrd.mock.calls[0][0].goal).toContain('Approved script:');
+  const saved = JSON.parse(fs.readFileSync(scriptPath(ctx.cwd), 'utf8'));
+  expect(saved.by).toEqual({ via: 'script', caller });
+  const rev = await videoReview.readReview(ctx.cwd, ENTRY);
+  expect(rev.decision).toMatchObject({ decision: 'approve', by: { via: 'script', caller } });
+});
+
+test('autoApproveScripted: a second call while in flight is refused', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const ctx = await setup({ createPrd: vi.fn(async () => { await gate; return { ok: true }; }) });
+  const first = autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  await new Promise((res) => setTimeout(res, 20));
+  const second = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(second.ok).toBe(false);
+  release();
+  expect((await first).ok).toBe(true);
+});
+
+test('autoApproveScripted: an entry with no material is refused', async () => {
+  const ctx = await setup();
+  await fsp.rm(path.join(ctx.cwd, 'session-manager-operations/project-pages/videos', ENTRY, 'review/material.json'));
+  const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(r.ok).toBe(false);
+  expect(ctx.deps.createPrd).not.toHaveBeenCalled();
+});
+
+test('autoApproveScripted: legacy free-text material approves without script.json', async () => {
+  const ctx = await setup();
+  const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  expect(ctx.deps.createPrd.mock.calls[0][0].goal).not.toContain('Approved script:');
+  expect(fs.existsSync(scriptPath(ctx.cwd))).toBe(false);
+});

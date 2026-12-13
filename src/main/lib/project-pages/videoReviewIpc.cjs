@@ -137,7 +137,7 @@ function buildPassInstructions(extra, { style, voice, scriptRel } = {}) {
 }
 
 /** decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated. */
-async function decide(deps, { cwd, entryId, decision, note, script, style, voice }) {
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice, by }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -166,7 +166,7 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
     if (decision === 'approve' && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string')) {
       let scriptRel = null;
       if (typeof script === 'string') {
-        const saved = await videoReview.writeApprovedScript(cwd, entryId, script);
+        const saved = await videoReview.writeApprovedScript(cwd, entryId, script, by ? { by } : {});
         if (!saved || saved.ok !== true) return { ok: false, error: (saved && saved.error) || 'script not saved' };
         scriptRel = saved.rel;
       }
@@ -185,9 +185,11 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       return { ok: false, error: (result && result.error) || 'dispatch failed' };
     }
 
-    const written = await videoReview.writeDecision(cwd, entryId, decision === 'approve'
+    const decisionInput = decision === 'approve'
       ? { decision: 'approve', at }
-      : { decision: 'changes', note: trimmedNote });
+      : { decision: 'changes', note: trimmedNote };
+    if (by) decisionInput.by = by;
+    const written = await videoReview.writeDecision(cwd, entryId, decisionInput);
     if (!written || written.ok !== true) {
       return { ok: false, error: `run queued (${result.slug}) but the decision was not recorded: ${(written && written.error) || 'unknown error'}` };
     }
@@ -229,7 +231,34 @@ async function retry(deps, { cwd, entryId }) {
   }
 }
 
+/** deps captured by registerVideoReviewIpc, for autoApproveScripted. */
+let registeredDeps = null;
+
+/**
+ * autoApproveScripted(cwd, entryId, { caller }) -> { ok: true, stage: 'final', slug } | { ok: false, error }.
+ * A scripted press's auto-approval: the drafted material text is the approved script when it parses
+ * as video-script/v1 (else the material is approved verbatim, no script.json). Same lock, refusals
+ * and dispatch as a human approve (decide()), recorded as by { via: 'script', caller }.
+ */
+async function autoApproveScripted(cwd, entryId, { caller } = {}) {
+  const deps = registeredDeps;
+  if (!deps) return { ok: false, error: 'video review IPC is not registered' };
+  const videoReview = deps.videoReview || defaultVideoReview();
+  const rev = await videoReview.readReview(cwd, entryId);
+  if (!rev || !rev.material) return { ok: false, error: `entry ${entryId} has no drafted material` };
+  const text = typeof rev.material.text === 'string' ? rev.material.text : '';
+  const parsed = videoReview.parseApprovedScript(text);
+  const by = caller === undefined ? { via: 'script' } : { via: 'script', caller };
+  const result = await decide(deps, {
+    cwd, entryId, decision: 'approve', by,
+    script: parsed && parsed.ok ? text : undefined,
+  });
+  if (!result || result.ok !== true) return result;
+  return { ok: true, stage: result.stage || 'final', slug: result.slug };
+}
+
 function registerVideoReviewIpc(ipcMain, deps = {}) {
+  registeredDeps = deps;
   ipcMain.handle('project-videos:review-list', async (_event, rawPayload) => {
     const payload = deps.schemas.projectVideosReviewList.parse(rawPayload);
     const cwd = deps.validatePath(payload.cwd);
@@ -265,6 +294,6 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
 }
 
 module.exports = {
-  registerVideoReviewIpc, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
+  registerVideoReviewIpc, autoApproveScripted, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
   INACTIVE_ERROR, NOT_RETRYABLE_ERROR,
 };

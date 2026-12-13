@@ -39,8 +39,8 @@ ones only in `tailwind.config` theme, never inline hex in components.
 1. **Left nav is out of scope.** The mock's sidebar is context; this Epic restyles the Guild Hall page only.
 2. **"Assign to project" is not built.** No mechanism links an unknown slot holder to a project; the
    Unassigned card shows its status and step line with no action button.
-3. **Room colours** are a stable hash of the project cwd into an 8-colour palette that starts with the
-   mock's four; the mock's exact project→colour pairs are sample data.
+3. **Room colours** are a stable hash of the project cwd into a 7-colour palette (the mock's room colours
+   plus extras); grey `#7C766C` is reserved for the 'Other projects' room. The mock's exact project→colour pairs are sample data.
 4. **"[latest step from session]"** is placeholder text; real cards show the latest step or
    "Starting…" when none is known yet.
 5. **The canvas world is retired** from this page (WorldView/worldScene stay only as the sprite source).
@@ -51,3 +51,4 @@ ones only in `tailwind.config` theme, never inline hex in components.
    neutral `#F5F3EE` would restyle the whole app (same reason as deviation 1).
 9. **Unassigned agents have no action button** (restates deviation 2 for screenshot reviewers).
 10. **Agent sprite is 48×56 px (scale 4), not the mock's 60×70 (scale 5)** — same grid and colours, sized to the card tile.
+11. **The 'Working' filter pill shows a count** ('Working · N'), like All and Needs me (decided in 5529).

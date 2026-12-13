@@ -637,6 +637,7 @@ require('./lib/persona-macro/macroJobIpc.cjs').registerMacroJobIpc(ipcMain, macr
 // Project Video review step: list + human decide (approve / ask for changes). Same deps
 // as macroJobIpc — a decision dispatches through runToolJob. Renderer IPC only.
 require('./lib/project-pages/videoReviewIpc.cjs').registerVideoReviewIpc(ipcMain, macroJobIpcDeps);
+require('./lib/project-pages/videoStylesIpc.cjs').registerVideoStylesIpc(ipcMain, macroJobIpcDeps);
 // 'Scripts may run Demo Video' switch: get + the human-click set (by.via 'ui'). Renderer IPC only.
 require('./lib/project-pages/videoScriptSwitchIpc.cjs').registerVideoScriptSwitchIpc(ipcMain, {
   schemas,

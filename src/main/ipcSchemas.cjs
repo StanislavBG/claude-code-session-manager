@@ -1175,6 +1175,15 @@ const projectVideosReviewDecide = z.object({
   voice: z.string().max(80).optional(),
 }).strict();
 const projectVideosReviewRetry = z.object({ cwd: z.string().min(1).max(4096), entryId }).strict();
+// Saved video styles (project-pages/videoStylesIpc.cjs): renderer IPC only.
+const projectVideosStylesList = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+const projectVideosStylesSave = z.object({
+  cwd: z.string().min(1).max(4096),
+  name: z.string().min(1).max(200),
+  base: z.string().min(1).max(80),
+  referenceEntryId: entryId,
+}).strict();
+const projectVideosStylesDelete = z.object({ cwd: z.string().min(1).max(4096), id: entryId }).strict();
 // 'Scripts may run Demo Video' switch (project-pages/videoScriptSwitchIpc.cjs): renderer IPC only,
 // the human-click writer (by.via 'ui').
 const videosScriptSwitchGet = z.object({ cwd: z.string().min(1).max(4096) }).strict();
@@ -2046,6 +2055,9 @@ module.exports = {
     macrosJobStatus,
     projectVideosReviewList,
     projectVideosReviewDecide,
+    projectVideosStylesList,
+    projectVideosStylesSave,
+    projectVideosStylesDelete,
     projectVideosReviewRetry,
     videosScriptSwitchGet,
     videosScriptSwitchSet,

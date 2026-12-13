@@ -47,3 +47,6 @@ ones only in `tailwind.config` theme, never inline hex in components.
 6. **Dark shots** keep the existing invert-filter convention of `tests/web-ui/*-shots.spec.ts`.
 7. **View-only rule (Epic 9f2682ff) is superseded for "Start agent"**: the owner's own mock puts
    New Session presses back on this page. All other Needs-you actions still open their owning page.
+8. **Page background stays the app's `bg-bg`.** It is the shared page colour on every page; the mock's
+   neutral `#F5F3EE` would restyle the whole app (same reason as deviation 1).
+9. **Unassigned agents have no action button** (restates deviation 2 for screenshot reviewers).

@@ -70,6 +70,49 @@ export function disposeSandbox(s: E2ESandbox | undefined): void {
   if (s) fs.rmSync(s.root, { recursive: true, force: true })
 }
 
+/** File under sandbox.root that tee.cjs fills with main-process stdout+stderr from process start. */
+export const MAIN_STDOUT_LOG = 'main-stdout.log'
+
+/**
+ * Boot-output capture from process start (mechanism (a)).
+ *
+ * Playwright has no early-output hook: electron.launch() resolves only after the
+ * app's inspector handshake, and app.process() listeners attached afterwards can
+ * miss lines the main process already wrote (e.g. src/main/supervisor.cjs
+ * startSupervisor's "[supervisor] started/disabled" line, logged during boot).
+ *
+ * So launchApp writes tee.cjs under the sandbox and loads it with
+ * NODE_OPTIONS=--require=<path>. electron.launch spawns Electron with the `env`
+ * we pass (https://playwright.dev/docs/api/class-electron#electron-launch), and
+ * Electron's main process honors NODE_OPTIONS, preloading --require modules
+ * before the app entry (src/main/index.cjs) runs
+ * (https://www.electronjs.org/docs/latest/api/environment-variables#node_options,
+ * https://nodejs.org/api/cli.html#-r---require-module). The tee therefore wraps
+ * process.stdout/stderr.write before any app code — including startSupervisor —
+ * can log. It is a no-op outside Electron's main (browser) process, because
+ * NODE_OPTIONS is inherited by child node processes such as the claude stub.
+ */
+function writeSandboxTee(root: string): { tee: string; log: string } {
+  const tee = path.join(root, 'tee.cjs')
+  const log = path.join(root, MAIN_STDOUT_LOG)
+  fs.writeFileSync(tee, `'use strict'
+if (process.versions.electron && process.type === 'browser') {
+  const fs = require('fs')
+  const LOG = ${JSON.stringify(log)}
+  for (const stream of [process.stdout, process.stderr]) {
+    const orig = stream.write.bind(stream)
+    stream.write = function (chunk, ...rest) {
+      try { fs.appendFileSync(LOG, typeof chunk === 'string' ? chunk : Buffer.from(chunk)) } catch {}
+      return orig(chunk, ...rest)
+    }
+  }
+}
+`)
+  // Fresh log per launch (a sandbox may be reused across launches).
+  fs.writeFileSync(log, '')
+  return { tee, log }
+}
+
 export type LaunchOptions = {
   env?: Record<string, string>
   /** Wait for the main shell heading before returning. Default true. */
@@ -82,7 +125,8 @@ export type LaunchOptions = {
   extraArgs?: string[]
   /**
    * Collects the Electron main process's stdout+stderr, one entry per chunk.
-   * Attached before firstWindow() so boot-time logs are captured.
+   * Attached after electron.launch() resolves, so EARLY boot lines can be
+   * missed — read `<sandbox.root>/main-stdout.log` (MAIN_STDOUT_LOG) for those.
    */
   mainStdout?: string[]
 }
@@ -112,6 +156,9 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<{
     // Fresh sandbox HOME = new installId per run = phantom install on bilko.run.
     SM_TELEMETRY: '0',
   }
+  const { tee } = writeSandboxTee(sandbox.root)
+  const parentNodeOptions = opts.env?.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? ''
+  sandboxEnv.NODE_OPTIONS = `${parentNodeOptions} --require=${JSON.stringify(tee)}`.trim()
   if (opts.openProject) {
     // Shape read by src/main/sessionsStore.cjs load():
     // { tabs: PersistedTab[], activeTabId, savedAt } (PersistedTab in src/preload/api.d.ts).

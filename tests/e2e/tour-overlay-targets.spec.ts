@@ -16,13 +16,6 @@ import { test, expect } from '@playwright/test'
 import { launchApp } from './_helpers/launchApp'
 import { TOUR_STEPS } from '../../src/renderer/lib/tourSteps'
 
-// Step targets absent from the Home-face shell on a fresh launch, beyond the
-// steps flagged projectFaceOnly. '[data-testid="mic-button"]' (TOUR_STEPS
-// 'voice') lives in components/VoiceButton.tsx, which mounts only inside
-// layout/VoiceModal.tsx and tabs/memory/explorer/AskView.tsx — never in the
-// Home shell chrome.
-const NOT_IN_HOME_SHELL = new Set(['[data-testid="mic-button"]'])
-
 test('tour: every step renders, and every non-project-face target is spotlit', async () => {
   const { app, win } = await launchApp()
   try {
@@ -49,7 +42,7 @@ test('tour: every step renders, and every non-project-face target is spotlit', a
       // A target that isn't PROJECT-face-only must actually be in the DOM on
       // this launch — that's the silent-degradation failure this file exists
       // to catch.
-      if (step.target && !step.projectFaceOnly && !NOT_IN_HOME_SHELL.has(step.target)) {
+      if (step.target && !step.projectFaceOnly) {
         await expect(win.locator(step.target).first()).toBeVisible()
       }
 

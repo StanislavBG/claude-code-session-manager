@@ -69,6 +69,38 @@ describe('TOUR_STEPS', () => {
     expect(body).not.toMatch(/restart-app/)
   })
 
+  it('voice step is centered with no target (no Home-shell voice control)', () => {
+    const voice = TOUR_STEPS.find((s) => s.id === 'voice')!
+    expect(voice).toBeDefined()
+    expect(voice.target).toBeUndefined()
+    expect(voice.position).toBe('center')
+  })
+
+  it('no step body points at the mic button or a Home-sidebar Voice entry', () => {
+    for (const step of TOUR_STEPS) {
+      expect(step.body, `step ${step.id}`).not.toMatch(/click the mic/i)
+      expect(step.body, `step ${step.id}`).not.toMatch(/Voice on the Home sidebar/)
+    }
+  })
+
+  it('no target is rendered only inside VoiceButton/VoiceModal/AskView', () => {
+    const VOICE_ONLY = /[\\/](VoiceButton|VoiceModal|AskView)\.tsx$/
+    const files = sourceFiles(RENDERER_ROOT)
+    for (const step of TOUR_STEPS) {
+      if (!step.target) continue
+      const m = /^\[data-testid="([^"]+)"\]$/.exec(step.target)
+      if (!m) continue
+      const hits = files.filter((f) => {
+        const src = readFileSync(f, 'utf8')
+        return src.includes(`"${m[1]}"`) || src.includes(`'${m[1]}'`)
+      })
+      expect(
+        hits.length > 0 && hits.every((f) => VOICE_ONLY.test(f)),
+        `step ${step.id} targets ${m[1]}, rendered only in ${hits.join(', ')}`,
+      ).toBe(false)
+    }
+  })
+
   it('covers the domain model a new user has to learn', () => {
     const ids = TOUR_STEPS.map((s) => s.id)
     for (const required of ['tabs', 'leftnav', 'new-session', 'sessions', 'scheduler', 'statusbar']) {

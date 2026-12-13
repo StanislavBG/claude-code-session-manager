@@ -87,9 +87,8 @@ export const TOUR_STEPS: ReadonlyArray<TourStep> = [
   {
     id: 'voice',
     title: 'Push-to-talk dictation',
-    body: 'Hold Ctrl+Shift+Space (Cmd+Option+V on macOS) to dictate, or click the mic. The hotkey, mode and input device live in Voice on the Home sidebar.',
-    target: '[data-testid="mic-button"]',
-    position: 'right',
+    body: 'Hold Ctrl+Shift+Space (Cmd+Option+V on macOS) to dictate. The hotkey, mode and input device live in App Settings > Voice.',
+    position: 'center',
   },
   {
     id: 'mainpane-actions',

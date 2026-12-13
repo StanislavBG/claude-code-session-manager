@@ -28,7 +28,10 @@ function seedJobs() {
       slug: `e2e-${String(i).padStart(3, '0')}`, title: `E2E PRD ${i}`, status: running ? 'running' : 'pending', cwd: ROOT,
       parallelGroup: 1, estimateMinutes: null, bodyPreview: '', runId: null, exitCode: null, error: null, epicId: 'e2e-epic',
       startedAt: running ? new Date(Date.now() - 60_000).toISOString() : null, finishedAt: null,
-      dependsOn: stage === 0 ? [] : [`e2e-${String(i - PER_STAGE).padStart(3, '0')}`],
+      // Every row depends on the previous stage's FIRST row so all 96 form ONE connected plan:
+      // lib/schedulerStages.ts sectionGroups/planGroups split disconnected chains into separate
+      // plans, which left 1 row per stage and never exceeded StageColumn.tsx ROW_CAP (7) → no stage-footer.
+      dependsOn: stage === 0 ? [] : [`e2e-${String((stage - 1) * PER_STAGE).padStart(3, '0')}`],
     })
   }
   return jobs

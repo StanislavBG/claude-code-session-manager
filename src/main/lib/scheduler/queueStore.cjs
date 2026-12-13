@@ -199,6 +199,22 @@ async function writeJsonAtomic(file, value) {
 const CACHE_MS = 120_000;
 let cwdCache = { at: 0, cwds: Object.freeze([]) };
 
+/**
+ * openTabCwds(opts?) → absolute cwds of the persisted tabs (sessionsStore's
+ * tabs.json, read directly: sessionsStore requires electron). `opts.tabsFile`
+ * overrides the path for tests. Never throws.
+ */
+function openTabCwds(opts) {
+  try {
+    const file = opts?.tabsFile ?? path.join(schedulerPaths.claudeHome(), 'session-manager', 'tabs.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!data || !Array.isArray(data.tabs)) return [];
+    return data.tabs.map((t) => t?.cwd).filter((c) => typeof c === 'string' && path.isAbsolute(c));
+  } catch {
+    return [];
+  }
+}
+
 function stateCwds(opts) {
   const now = Date.now();
   if (!opts && now - cwdCache.at < CACHE_MS) return cwdCache.cwds;
@@ -207,6 +223,12 @@ function stateCwds(opts) {
   const add = (cwd) => { if (cwd && !seen.has(cwd)) { seen.add(cwd); cwds.push(cwd); } };
   // Projects that already have a state file are authoritative sources...
   for (const cwd of allProjectCwds(opts)) {
+    try { if (fs.existsSync(projectQueuePath(cwd))) add(cwd); } catch { /* skip */ }
+  }
+  // Open tabs are projects too, even with no Claude transcript yet (a project
+  // opened but never chatted in — every e2e sandbox project). Without this a
+  // tab's own queue shard was invisible to the merged read (PRD 5612).
+  for (const cwd of openTabCwds(opts)) {
     try { if (fs.existsSync(projectQueuePath(cwd))) add(cwd); } catch { /* skip */ }
   }
   // ...and active projects are included even before their first write.

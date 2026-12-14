@@ -117,6 +117,15 @@ describe('cleanupJobSandbox', () => {
     assert.equal(busy, true);
   });
 
+  it('the job own running row in the same cwd does not make isBusy true', async () => {
+    let busy;
+    cleanupJobSandbox(base({ tmpDir: null, policy: OS,
+      readQueue: async () => ({ config: { defaultCwd: '/p' }, jobs: [{ slug: 'me', status: 'running', cwd: '/p' }] }),
+      sweep: (a) => { busy = a.isBusy(); } }));
+    await flush();
+    assert.equal(busy, false);
+  });
+
   it('rejecting readQueue or throwing sweep/rm does not throw', async () => {
     assert.doesNotThrow(() => cleanupJobSandbox(base({ tmpDir: '/t', rm: () => { throw new Error('x'); }, policy: OS, readQueue: () => Promise.reject(new Error('q')) })));
     assert.doesNotThrow(() => cleanupJobSandbox(base({ tmpDir: null, policy: OS, readQueue: async () => ({ jobs: [] }), sweep: () => { throw new Error('s'); } })));

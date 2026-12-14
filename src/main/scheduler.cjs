@@ -53,7 +53,8 @@ const schedulerPaths = require('./lib/scheduler/schedulerPaths.cjs');
 const { VOICE_ID_RE } = require('./lib/demo-video-kit/voiceLibrary.cjs');
 const { randomUUID } = require('node:crypto');
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
-const { buildJobSandboxSettings, sandboxDependencies, sandboxChildEnv, jobEnvironmentName, environmentHookEnv, wouldBlockRecord } = require('./lib/claude/jobSandboxPolicy.cjs');
+const { buildJobSandboxSettings, environmentDirs, sandboxDependencies, sandboxChildEnv, jobEnvironmentName, environmentHookEnv, wouldBlockRecord } = require('./lib/claude/jobSandboxPolicy.cjs');
+const { prepareDenyWriteDirs, sweepSandboxPlaceholders } = require('./lib/claude/sandboxPlaceholders.cjs');
 const { loadEnvironment } = require('./lib/claude/environmentProfiles.cjs');
 const { ipcMain } = require('electron');
 const billing = require('./usage.cjs');
@@ -7491,9 +7492,24 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         safeLog(`[scheduler] sandbox: private tmp dir not created (${(e && e.message) || e}); using ${os.tmpdir()}\n`);
       }
     }
+    /** @type {any} */
+    let sweepPolicy = null;
     const removeSandboxTmp = () => {
       if (!sandboxTmpDir) return;
       try { fs.rmSync(sandboxTmpDir, { recursive: true, force: true }); } catch { /* never throws */ }
+      if (sweepPolicy) {
+        const policyToSweep = sweepPolicy;
+        sweepPolicy = null;
+        // Fire-and-forget: never delays resolve(). Busy = another job running in the swept root.
+        readQueue().then((q) => {
+          const defaultCwd = (q && q.config && q.config.defaultCwd) || DEFAULT_PROJECT_CWD;
+          const running = (Array.isArray(q && q.jobs) ? q.jobs : []).filter((j) => j && j.slug !== job.slug && j.status === 'running');
+          sweepJobPlaceholders({
+            policy: policyToSweep, cwd, spawnCwd, log: (m) => safeLog(`${m}\n`),
+            isBusy: () => running.some((j) => (j.cwd || defaultCwd) === cwd),
+          });
+        }).catch(() => {});
+      }
     };
     const sandboxPolicy = buildJobSandboxSettings({
       agentType: sandboxAgentType,
@@ -7525,6 +7541,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       resolve({ exitCode: -1, durationMs: 0, error: refusalError, sessionId, personaRefusal: { code, detail } });
       return;
     }
+    prepareJobSandboxDirs({ policy: sandboxPolicy, cwd, spawnCwd, homeDir: os.homedir(), log: (m) => safeLog(`${m}\n`) });
+    sweepPolicy = sandboxPolicy;
     // childEnv was built (and cleanChildEnv already ran) above.
     Object.assign(childEnv, sandboxChildEnv(sandboxPolicy, sandboxTmpDir || os.tmpdir()));
     // guard-tool-risk reads these to deny (enforce) or report (report mode)
@@ -16787,7 +16805,39 @@ queueOps.bindQueueAccess({
   transitionJob,
 });
 
+/**
+ * Before an os-sandbox spawn, make the environment denyWrite dirs real
+ * directories so bwrap binds over a dir instead of leaving a 0-byte file.
+ * @param {{ policy: any, cwd: string, spawnCwd: string, homeDir: string, log?: (m: string) => void, prepare?: Function }} a
+ */
+function prepareJobSandboxDirs({ policy, cwd, spawnCwd, homeDir, log, prepare = prepareDenyWriteDirs }) {
+  if (!policy || policy.level !== 'os-sandbox') return;
+  try {
+    prepare(environmentDirs({ projectRoot: cwd, worktreeDir: spawnCwd, homeDir }), { log });
+  } catch { /* never blocks dispatch */ }
+}
+
+/**
+ * After an os-sandbox job, sweep the CLI's untracked 0-byte placeholders from
+ * the project root (and the worktree when distinct). Fire-and-forget.
+ * @param {{ policy: any, cwd: string, spawnCwd?: string, log?: (m: string) => void, isBusy?: () => boolean, sweep?: Function }} a
+ */
+function sweepJobPlaceholders({ policy, cwd, spawnCwd, log, isBusy, sweep = sweepSandboxPlaceholders }) {
+  if (!policy || policy.level !== 'os-sandbox') return;
+  const roots = [cwd];
+  if (spawnCwd && spawnCwd !== cwd) roots.push(spawnCwd);
+  for (const root of roots) {
+    if (!root) continue;
+    try {
+      const p = sweep(root, { log, isBusy });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* never throws */ }
+  }
+}
+
 module.exports = {
+  prepareJobSandboxDirs,
+  sweepJobPlaceholders,
   noStructuredOutputReason,
   readEpicGoalForPlanReview,
   usageHoldRowReason,

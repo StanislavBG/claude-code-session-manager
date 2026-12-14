@@ -434,6 +434,7 @@ module.exports = {
   jobEnvironmentName,
   sandboxDependencies,
   buildJobSandboxSettings,
+  environmentDirs,
   sandboxChildEnv,
   environmentHookEnv,
   webToolWouldBlock,

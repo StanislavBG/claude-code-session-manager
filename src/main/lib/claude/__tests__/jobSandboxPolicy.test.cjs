@@ -236,3 +236,13 @@ describe('sandboxChildEnv', () => {
     assert.deepEqual(sandboxChildEnv(null, '/tmp/smj-abc123'), {});
   });
 });
+
+describe('environmentDirs export', () => {
+  it('lists project, worktree and home environment dirs, deduped', () => {
+    const { environmentDirs } = require('../jobSandboxPolicy.cjs');
+    assert.deepEqual(environmentDirs({ projectRoot: '/p', worktreeDir: '/w', homeDir: '/h' }), [
+      '/p/.claude/environments', '/w/.claude/environments', '/h/.claude/session-manager/environments',
+    ]);
+    assert.deepEqual(environmentDirs({ projectRoot: '/p', worktreeDir: '/p' }), ['/p/.claude/environments']);
+  });
+});

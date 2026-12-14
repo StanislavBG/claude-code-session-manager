@@ -203,3 +203,32 @@ describe('persona + snapshot wiring', () => {
     expect(bad.refusal.code).toBe('environment_unknown');
   });
 });
+
+describe('missing-layer read errors', () => {
+  it('a 0-byte .claude/environments file (ENOTDIR) falls through to built-in and logs once', () => {
+    fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude', 'environments'), '');
+    const lines = [];
+    const r = env.loadEnvironment({ cwd, name: 'headless-default', homeDir: home, log: (l) => lines.push(l) });
+    expect(r.id).toBe('headless-default');
+    expect(r.source).toBe('builtin');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('ENOTDIR');
+    expect(lines[0]).toContain(path.join(cwd, '.claude', 'environments', 'headless-default.json'));
+  });
+
+  it('a 0-byte .claude/environments file falls through to the global file', () => {
+    fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude', 'environments'), '');
+    writeEnv(globalDir(), 'headless-default', custom({ description: 'global-hd' }));
+    const r = env.loadEnvironment({ cwd, name: 'headless-default', homeDir: home, log: () => {} });
+    expect(r.source).toBe('global');
+    expect(r.profile.description).toBe('global-hd');
+  });
+
+  it('a directory at <name>.json (EISDIR) is still environment_invalid', () => {
+    fs.mkdirSync(path.join(projectDir(), 'mine.json'), { recursive: true });
+    const r = env.loadEnvironment({ cwd, name: 'mine', homeDir: home, log: () => {} });
+    expect(r.code).toBe('environment_invalid');
+  });
+});

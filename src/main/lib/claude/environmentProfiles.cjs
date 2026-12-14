@@ -22,6 +22,9 @@
  *   the built-ins below (headless-default, validator-readonly, open-web)
  * A file that exists but fails the zod-strict schema (or is not JSON) is
  * REFUSED ('environment_invalid') — never silently skipped to a lower layer.
+ * Only a missing file is skipped: ENOENT, or ENOTDIR (a file — e.g. a 0-byte
+ * bubblewrap sandbox placeholder — sits where .claude/environments belongs;
+ * logged once per call via opts.log, default console.warn).
  * A name found nowhere is refused as 'environment_unknown'.
  *
  * Personas reference one by `environment:` frontmatter; absent = DEFAULT_ENVIRONMENT.
@@ -168,12 +171,12 @@ function zodErrors(error) {
 
 /**
  * Resolve environment `name` (default headless-default) for project `cwd`.
- * @param {{ cwd?: string, name?: string|null, homeDir?: string }} opts
+ * @param {{ cwd?: string, name?: string|null, homeDir?: string, log?: (line: string) => void }} opts
  * @returns {{ id: string, hash: string, profile: object, source: 'project'|'global'|'builtin', file: string|null }
  *   | { code: 'environment_unknown', name: string }
  *   | { code: 'environment_invalid', name: string, file: string, errors: string[] }}
  */
-function loadEnvironment({ cwd, name, homeDir } = {}) {
+function loadEnvironment({ cwd, name, homeDir, log } = {}) {
   const id = name === undefined || name === null || name === '' ? DEFAULT_ENVIRONMENT : String(name);
   if (!ENV_NAME_RE.test(id)) return { code: 'environment_unknown', name: id };
 
@@ -183,6 +186,12 @@ function loadEnvironment({ cwd, name, homeDir } = {}) {
       text = fs.readFileSync(file, 'utf8');
     } catch (e) {
       if (e && e.code === 'ENOENT') continue;
+      if (e && e.code === 'ENOTDIR') {
+        try {
+          (log || console.warn)(`[environment] ${file}: ENOTDIR (a file sits where the .claude/environments directory belongs, likely a sandbox placeholder); treating as no environment`);
+        } catch { /* logging never throws */ }
+        continue;
+      }
       return { code: 'environment_invalid', name: id, file, errors: [`unreadable: ${e && e.message}`] };
     }
     let raw;

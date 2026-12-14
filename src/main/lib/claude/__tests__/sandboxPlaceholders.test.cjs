@@ -65,6 +65,21 @@ describe('sweepSandboxPlaceholders', () => {
     expect(fs.lstatSync(path.join(root, '.mcp.json')).isSymbolicLink()).toBe(true);
   });
 
+  it('removes 0-byte untracked settings files, keeps a non-empty one', async () => {
+    setup();
+    fs.writeFileSync(path.join(root, '.claude', 'settings.local.json'), '');
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '');
+    let removed = await sp.sweepSandboxPlaceholders(root, {});
+    expect(removed).toContain('.claude/settings.json');
+    expect(removed).toContain('.claude/settings.local.json');
+    expect(fs.existsSync(path.join(root, '.claude', 'settings.json'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '.claude', 'settings.local.json'))).toBe(false);
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{}');
+    removed = await sp.sweepSandboxPlaceholders(root, {});
+    expect(removed).not.toContain('.claude/settings.json');
+    expect(fs.readFileSync(path.join(root, '.claude', 'settings.json'), 'utf8')).toBe('{}');
+  });
+
   it('removes nothing when git fails', async () => {
     setup();
     const removed = await sp.sweepSandboxPlaceholders(root, { git: async () => { throw new Error('boom'); } });

@@ -14,6 +14,10 @@
  * prepareDenyWriteDirs replaces such a placeholder with a real directory before
  * a run; sweepSandboxPlaceholders removes leftover 0-byte, untracked
  * placeholders after runs (skipped while a sibling job is busy in the root).
+ *
+ * The path list was confirmed by a live killed-run probe on 2026-12-13 (real
+ * claude CLI os-sandbox run, SIGKILLed mid-Bash): 24 placeholders, including
+ * .claude/settings.json and .claude/settings.local.json (0 bytes = invalid JSON).
  */
 'use strict';
 
@@ -28,6 +32,7 @@ const SANDBOX_PLACEHOLDER_PATHS = Object.freeze([
   '.claude/launch.json', '.claude/loop.md', '.claude/scheduled_tasks.json',
   '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.gitconfig',
   '.gitmodules', '.mcp.json', '.ripgreprc', '.idea', '.vscode',
+  '.claude/settings.json', '.claude/settings.local.json',
 ]);
 
 /** @typedef {(msg: string) => void} LogFn */

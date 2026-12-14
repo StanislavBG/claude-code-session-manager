@@ -7495,21 +7495,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     /** @type {any} */
     let sweepPolicy = null;
     const removeSandboxTmp = () => {
-      if (!sandboxTmpDir) return;
-      try { fs.rmSync(sandboxTmpDir, { recursive: true, force: true }); } catch { /* never throws */ }
-      if (sweepPolicy) {
-        const policyToSweep = sweepPolicy;
-        sweepPolicy = null;
-        // Fire-and-forget: never delays resolve(). Busy = another job running in the swept root.
-        readQueue().then((q) => {
-          const defaultCwd = (q && q.config && q.config.defaultCwd) || DEFAULT_PROJECT_CWD;
-          const running = (Array.isArray(q && q.jobs) ? q.jobs : []).filter((j) => j && j.slug !== job.slug && j.status === 'running');
-          sweepJobPlaceholders({
-            policy: policyToSweep, cwd, spawnCwd, log: (m) => safeLog(`${m}\n`),
-            isBusy: () => running.some((j) => (j.cwd || defaultCwd) === cwd),
-          });
-        }).catch(() => {});
-      }
+      const p = sweepPolicy;
+      sweepPolicy = null;
+      cleanupJobSandbox({ tmpDir: sandboxTmpDir, policy: p, cwd, spawnCwd, slug: job.slug, readQueue, defaultProjectCwd: DEFAULT_PROJECT_CWD, log: (m) => safeLog(`${m}\n`) });
+      sandboxTmpDir = null;
     };
     const sandboxPolicy = buildJobSandboxSettings({
       agentType: sandboxAgentType,
@@ -16835,9 +16824,33 @@ function sweepJobPlaceholders({ policy, cwd, spawnCwd, log, isBusy, sweep = swee
   }
 }
 
+/**
+ * Remove a job's sandbox tmp dir (sync) and, when the policy is os-sandbox,
+ * fire-and-forget a placeholder sweep gated on no sibling job running in cwd.
+ * Never throws; returns undefined.
+ */
+function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, slug, readQueue, defaultProjectCwd, log, rm, sweep = sweepJobPlaceholders }) {
+  const remove = rm || ((p) => fs.rmSync(p, { recursive: true, force: true }));
+  if (tmpDir) {
+    try { remove(tmpDir); } catch { /* never throws */ }
+  }
+  if (!policy || policy.level !== 'os-sandbox' || typeof readQueue !== 'function') return undefined;
+  try {
+    Promise.resolve().then(() => readQueue()).then((q) => {
+      const queueCwd = (q && q.config && q.config.defaultCwd) || defaultProjectCwd;
+      const running = (Array.isArray(q && q.jobs) ? q.jobs : []).filter((j) => j && j.slug !== slug && j.status === 'running');
+      try {
+        sweep({ policy, cwd, spawnCwd, log, isBusy: () => running.some((j) => (j.cwd || queueCwd) === cwd) });
+      } catch { /* never throws */ }
+    }).catch(() => {});
+  } catch { /* never throws */ }
+  return undefined;
+}
+
 module.exports = {
   prepareJobSandboxDirs,
   sweepJobPlaceholders,
+  cleanupJobSandbox,
   noStructuredOutputReason,
   readEpicGoalForPlanReview,
   usageHoldRowReason,

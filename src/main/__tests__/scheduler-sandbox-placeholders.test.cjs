@@ -78,3 +78,48 @@ describe('sweepJobPlaceholders', () => {
     await new Promise((r) => setTimeout(r, 0));
   });
 });
+
+describe('cleanupJobSandbox', () => {
+  const { cleanupJobSandbox } = require('../scheduler.cjs');
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const base = (over) => ({ cwd: '/p', spawnCwd: '/w', slug: 'me', defaultProjectCwd: '/def', log: () => {}, rm: () => {}, ...over });
+
+  it('null tmpDir + os-sandbox still sweeps', async () => {
+    const calls = [];
+    cleanupJobSandbox(base({ tmpDir: null, policy: OS, readQueue: async () => ({ jobs: [] }), sweep: (a) => calls.push(a) }));
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].policy, OS);
+    assert.equal(calls[0].isBusy(), false);
+  });
+
+  it('null policy never sweeps but removes tmpDir', async () => {
+    const removed = []; let swept = 0;
+    cleanupJobSandbox(base({ tmpDir: '/t', policy: null, rm: (p) => removed.push(p), readQueue: async () => ({ jobs: [] }), sweep: () => { swept++; } }));
+    await flush();
+    assert.deepEqual(removed, ['/t']);
+    assert.equal(swept, 0);
+  });
+
+  it('returns before a never-resolving readQueue settles', () => {
+    let swept = 0;
+    const r = cleanupJobSandbox(base({ tmpDir: null, policy: OS, readQueue: () => new Promise(() => {}), sweep: () => { swept++; } }));
+    assert.equal(r, undefined);
+    assert.equal(swept, 0);
+  });
+
+  it('a running sibling in the same cwd makes isBusy true', async () => {
+    let busy;
+    cleanupJobSandbox(base({ tmpDir: null, policy: OS,
+      readQueue: async () => ({ config: { defaultCwd: '/p' }, jobs: [{ slug: 'me', status: 'running', cwd: '/p' }, { slug: 'other', status: 'running' }] }),
+      sweep: (a) => { busy = a.isBusy(); } }));
+    await flush();
+    assert.equal(busy, true);
+  });
+
+  it('rejecting readQueue or throwing sweep/rm does not throw', async () => {
+    assert.doesNotThrow(() => cleanupJobSandbox(base({ tmpDir: '/t', rm: () => { throw new Error('x'); }, policy: OS, readQueue: () => Promise.reject(new Error('q')) })));
+    assert.doesNotThrow(() => cleanupJobSandbox(base({ tmpDir: null, policy: OS, readQueue: async () => ({ jobs: [] }), sweep: () => { throw new Error('s'); } })));
+    await flush();
+  });
+});

@@ -217,6 +217,19 @@ describe('missing-layer read errors', () => {
     expect(lines[0]).toContain(path.join(cwd, '.claude', 'environments', 'headless-default.json'));
   });
 
+  // In-sandbox view of a bwrap mask is a /dev/null char device, not a 0-byte file (Burrow 2026-12-14).
+  it.skipIf(process.platform === 'win32')('a /dev/null char-device .claude/environments (ENOTDIR) falls through to built-in and logs once', () => {
+    fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
+    const masked = path.join(cwd, '.claude', 'environments');
+    fs.symlinkSync('/dev/null', masked);
+    expect(fs.statSync(masked).isCharacterDevice()).toBe(true);
+    const lines = [];
+    const r = env.loadEnvironment({ cwd, name: 'headless-default', homeDir: home, log: (l) => lines.push(l) });
+    expect(r.source).toBe('builtin');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('ENOTDIR');
+  });
+
   it('a 0-byte .claude/environments file falls through to the global file', () => {
     fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.claude', 'environments'), '');

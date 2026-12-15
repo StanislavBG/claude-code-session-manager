@@ -57,6 +57,8 @@ Task-route runs, so the 'Scripts may run Tasks' switch does not apply. `caller.s
 `memory-clusters`, `project-brief`, `memory-assist` (as `memory-assist:<kind>`), `owner-review`, `doc-edit`,
 `classify-ticket`, `supervisor-probe`. Inventory: [llm-call-sites.md](../architecture/llm-call-sites.md).
 
+Who may turn on 'Scripts may run Tasks', and on what evidence: [The human switch](../architecture/tasks.md#the-human-switch).
+
 ## Retention
 
 `tasksDays` in `~/.claude/session-manager/ops-retention.json` (`opsRetentionSettings.cjs`,

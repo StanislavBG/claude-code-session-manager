@@ -26,8 +26,9 @@ To run or import a Task, a human must turn on **'Scripts may run Tasks'** for th
 Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactly two writers: the human's click
 (`tasks:set-switch` IPC), and an agent in a human's chat session carrying the human's verified words through
 [`POST /admin/tasks/switch`](#post-admintasksswitch--set-the-switch-on-the-humans-words) (MCP `task_switch_set`).
-The agent's evidence is either words the human typed, or the human's affirmative answer in the Needs-you form
-to the agent's question naming the switch, the project and the direction (the answered-question path, below).
+The agent's evidence is one of three: words the human typed, the human's affirmative answer in the Needs-you form
+to the agent's question naming the switch, the project and the direction (the answered-question path), or an
+app's Needs-you item the human answered in Session Manager (the Needs-you path). Both paths are below.
 A script, a scheduled job or a Task cannot change it. Why: [domain-model.md#tasks](domain-model.md#tasks).
 
 While the switch is off, `POST /admin/tasks` and `POST /admin/tasks/import` answer `403 tasks_disabled` with
@@ -47,7 +48,8 @@ Each project entry in the machine-level `task-switches.json` (`schedulerPaths.ta
 | `by` | Writer |
 | --- | --- |
 | `{ via: 'ui' }` | A human click on the Scheduler → Tasks pill |
-| `{ via: 'agent', claudeSessionId, quote, promptAt }` | `POST /admin/tasks/switch`; `promptAt` is when the human typed the quoted prompt |
+| `{ via: 'agent', claudeSessionId, quote, promptAt }` | `POST /admin/tasks/switch`; `promptAt` is when the human typed the quoted prompt (or answered) |
+| `{ via: 'agent', …, needsYou: { app, id } }` | The same route on the Needs-you path; `needsYou` names the cited item, so it can never be used again |
 | `{ via: 'unknown' }` | Read for an entry with no well-formed `by` (written before attribution, by a direct module call or by hand). Reads never rewrite the file; the Tasks page shows "Changed outside Session Manager". |
 
 ### The one outside write so far (2026-11-23)
@@ -80,7 +82,8 @@ Body (strict, at most **64 KiB**):
 | Field | Rule |
 | --- | --- |
 | `enabled` | boolean, required |
-| `humanRequestQuote` | 1–2000 chars, required; verbatim from a prompt the human typed in that session |
+| `humanRequestQuote` | 1–2000 chars; verbatim from a prompt the human typed in that session. Send exactly one of this or `needsYou` (both or neither = `400`) |
+| `needsYou` | `{ app, id }` (app 1–40, id 1–128 chars); an answered Needs-you item, instead of `humanRequestQuote` |
 | `originClaudeSessionId` | 1–128 chars, required |
 | `cwd` | optional; must be a project root. Absent = the calling session's own project |
 | `originProjectRoot` | optional hint for resolving the calling session's project |
@@ -113,6 +116,20 @@ switch's last change (else `request_older_than_switch`, judged on the answer's t
 `<question> — Answer: <answer>` and the audit event carries `evidence: 'answered-question'`. The agent's
 question text alone is never evidence.
 
+**Needs-you path.** The body cites `needsYou: { app, id }` instead of `humanRequestQuote`. The item counts as the
+human's words only when the human answered it in Session Manager; an answer given on the app's own page does not
+count (missing, not `answered`, or no `answeredAt` = `human_request_unverified`; a lookup that throws fails closed
+the same way). The caller must be an interactive chat session: a session with no Epic (a job or a Task) gets
+`403 caller_not_interactive`. The item's title must name the switch, and its title (or title plus answer) must
+name the project, even the session's own; the item's `cwd`/`epicId` fields are never used. The direction rule
+fails closed: either the answer is a bare yes and the title states only the `enabled` direction, or the answer
+itself states only that direction with no negation or deferral word (no, not, never, later, wait, hold, cancel,
+pause, instead, unless, but, only, after); else `question_does_not_state_direction`. A refusal never reads as
+consent. One answer allows one change across all projects: if any project's `by.needsYou` already names this
+item, `409 request_already_used`. The answer must be at most 7 days old and newer than the switch's last change
+(else `request_older_than_switch`). The stored quote is `<title> — Answer: <answer>`, `by` and the audit event
+carry `needsYou`, the audit carries `evidence: 'needs-you'`, and the response adds `evidence`.
+
 Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reason`):
 
 | HTTP | `error` | Meaning |
@@ -121,8 +138,10 @@ Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reas
 | 403 | `human_request_unverified` | The quote is neither in a prompt the human typed in `originClaudeSessionId` nor in a Needs-you question there that the human answered affirmatively (`humanPromptLedger` is the only proof) |
 | 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed) |
 | 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it |
-| 403 | `question_does_not_state_direction` | Answered-question path only: the question has no direction word matching `enabled`, or states both on and off words |
-| 409 | `request_older_than_switch` | The quoted prompt is not newer than the switch's last change: one instruction authorizes one write and never undoes a later click. Ask the human again. |
+| 403 | `caller_not_interactive` | Needs-you path only: the calling session has no Epic (a scheduled job or a Task) |
+| 403 | `question_does_not_state_direction` | Answered-question and Needs-you paths: the question (or answer) has no direction matching `enabled`, or states both |
+| 409 | `request_already_used` | Needs-you path only: a project's `by.needsYou` already names this item; one answer allows one change |
+| 409 | `request_older_than_switch` | The quoted prompt is not newer than the switch's last change: one instruction authorizes one write and never undoes a later click. On the Needs-you path, also when the answer is over 7 days old. Ask the human again. |
 | 500 | `switch_write_failed` | Writing the switch file threw (`details`) |
 
 ## `POST /admin/tasks` — run one Task

@@ -82,3 +82,38 @@ test('no files list is left unchanged', async () => {
   expect(r.ok).toBe(true);
   expect(read('300-nofiles.md')).not.toMatch(/^deliverable:/m);
 });
+
+const BAD = 'session-manager-operations/plan-records/An-owner-s-x-2e57b3ab/validate-x.md';
+const BAD_LOWER = BAD.toLowerCase();
+
+test('an explicit artifactPaths entry with a capital-letter epic folder is refused (400, no NN, no file)', async () => {
+  const r = await createPrd(entry('cap-explicit', { deliverable: 'artifact', artifactPaths: [BAD] }), remote);
+  expect(r.ok).toBe(false);
+  expect(r.status).toBe(400);
+  expect(r.error).toContain('would never be harvested');
+  expect(r.error).toContain('declared epic folder not allowed');
+  expect(r.error).toContain(`did you mean "${BAD_LOWER}"`);
+  expect(nextNn).toBe(300);
+  expect(fs.readdirSync(outDir)).toEqual([]);
+});
+
+test('a capital-letter epic folder given only through files is refused the same way', async () => {
+  const r = await createPrd(entry('cap-files', { files: [BAD] }), remote);
+  expect(r.ok).toBe(false);
+  expect(r.status).toBe(400);
+  expect(r.error).toContain('would never be harvested');
+  expect(r.error).toContain(`did you mean "${BAD_LOWER}"`);
+  expect(nextNn).toBe(300);
+  expect(fs.readdirSync(outDir)).toEqual([]);
+});
+
+test('a nested plan-records path is refused, with no case-only suggestion', async () => {
+  const nested = 'session-manager-operations/plan-records/epic-a/sub/x.md';
+  const r = await createPrd(entry('nested', { files: [nested] }), remote);
+  expect(r.ok).toBe(false);
+  expect(r.status).toBe(400);
+  expect(r.error).toContain('would never be harvested');
+  expect(r.error).not.toContain('did you mean');
+  expect(nextNn).toBe(300);
+  expect(fs.readdirSync(outDir)).toEqual([]);
+});

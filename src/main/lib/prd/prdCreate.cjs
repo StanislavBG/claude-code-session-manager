@@ -36,6 +36,7 @@ const { isIncomplete, resolveChainTerminals, isValidPlanId, mintPlanId, resolveI
 const { splitFrontmatter, PRD_EFFORT_LEVELS, formatQuotedInlineList } = require('./prdFrontmatter.cjs');
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
+const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
 const { qualifiesForReview, planReviewEnabled } = require('../../scheduler/planReviewHold.cjs');
 
 // Cap on riskTools entries — mirrors ipcSchemas.cjs RiskToolsSchema.
@@ -704,6 +705,20 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
       }
       if (ap.includes('..')) {
         return { ok: false, applied: false, status: 400, error: `artifactPaths entry "${ap}" must not contain ".."` };
+      }
+      // A plan record the post-run harvest would refuse is silently dropped
+      // (the run then parks silent_no_op), so apply the harvester's own
+      // shape rules here, before any NN is allocated.
+      const apPosix = path.posix.normalize(ap.replace(/\\/g, '/'));
+      if (apPosix.startsWith(PLAN_RECORDS_PREFIX)) {
+        const parsed = parseDeclaredPath(apPosix);
+        if (!('folder' in parsed)) {
+          // Lowercase only the epic-folder segment: names may keep capitals.
+          const segs = apPosix.slice(PLAN_RECORDS_PREFIX.length).split('/');
+          const lower = segs.length === 2 ? `${PLAN_RECORDS_PREFIX}${segs[0].toLowerCase()}/${segs[1]}` : apPosix.toLowerCase();
+          const hint = 'folder' in parseDeclaredPath(lower) ? ` (did you mean "${lower}"?)` : '';
+          return { ok: false, applied: false, status: 400, error: `artifactPaths entry "${ap}" would never be harvested: ${parsed.reason} — plan records must be session-manager-operations/plan-records/<epic-id>/<name>.md with a lowercase epic id${hint}` };
+        }
       }
     }
   }

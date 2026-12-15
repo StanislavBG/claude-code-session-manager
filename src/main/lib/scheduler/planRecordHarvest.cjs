@@ -295,4 +295,4 @@ async function saveValidatorVerdicts({
   return file;
 }
 
-module.exports = { harvestPlanRecords, saveValidatorVerdicts, MAX_BYTES, NAME_RE, EPIC_ID_RE };
+module.exports = { harvestPlanRecords, saveValidatorVerdicts, parseDeclaredPath, MAX_BYTES, NAME_RE, EPIC_ID_RE };

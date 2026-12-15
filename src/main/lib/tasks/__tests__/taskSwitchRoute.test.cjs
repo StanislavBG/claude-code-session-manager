@@ -423,7 +423,7 @@ describe('needsYou evidence', () => {
     expect((await call(body())).status).toBe(200);
     const res = await call(body());
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe('request_older_than_switch');
+    expect(res.body.error).toBe('request_already_used');
   });
 
   test.each([
@@ -461,6 +461,57 @@ describe('needsYou evidence', () => {
     const res = await call(body());
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["No, don't turn it on"],
+    ['Not yet: turn it on later'],
+    ['Keep it off and pause G-blog'],
+  ])('refusal answer %s with enabled:true => 403', async (answer) => {
+    item.answer = answer;
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test("'Keep it off' with enabled:false succeeds", async () => {
+    item.title = "Keep 'Scripts may run Tasks' off for the Bilko project?";
+    item.answer = 'Keep it off';
+    const res = await call(body({ enabled: false }));
+    expect(res.status).toBe(200);
+    expect(taskSwitch.getTaskSwitch(BILKO).enabled).toBe(false);
+  });
+
+  test('one item used for Bilko is refused for Self => 409 request_already_used', async () => {
+    const SELF = '/home/bilko/Self';
+    item.title = "Turn on 'Scripts may run Tasks' for Bilko and Self?";
+    item.answer = 'yes';
+    expect((await call(body())).status).toBe(200);
+    audit.mockClear();
+    const res = await call(body({ cwd: SELF }));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_already_used');
+    expect(taskSwitch.getTaskSwitch(SELF).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('answer older than 7 days => 409 request_older_than_switch', async () => {
+    item.answeredAt = new Date(clock - 8 * 24 * 3600 * 1000).toISOString();
+    const res = await call(body());
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_older_than_switch');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+  });
+
+  test('findNeedsYouItem throws => 403 human_request_unverified', async () => {
+    register({ findNeedsYouItem: async () => { throw new Error('store down'); } });
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
     expect(audit).not.toHaveBeenCalled();
   });
 

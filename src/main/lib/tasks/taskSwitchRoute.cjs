@@ -37,16 +37,28 @@
  *     it in the app. Checks, in order: 1. 403 human_request_unverified (missing /
  *     not 'answered' / no answeredAt); 1b. 403 caller_not_interactive (the session
  *     resolves to no Epic: jobs, Tasks); 2. on the title; 3. on title (or title +
- *     answer), even for the own project (items have no cwd); 3b. the answer's
- *     direction words must state only `enabled`, or, with none, the answer is a
- *     bare yes (isAffirmativeAnswer) and the title states only `enabled`; 4. uses
- *     answeredAt, so one answer allows one change. Stored quote
+ *     answer), even for the own project: naming is text-based via quoteNamesTarget,
+ *     an item's cwd/epicId fields are NEVER used for authorization; 3b. 403
+ *     question_does_not_state_direction unless (a) the answer is a bare yes
+ *     (isAffirmativeAnswer) and the title states only `enabled`, or (b) the answer
+ *     states only `enabled` and has no negation/deferral token (no, not, n't,
+ *     never, later, wait, hold, cancel, pause, instead, unless, but, only, after;
+ *     'keep (it) off' is a direction phrase for enabled:false) — a refusal never
+ *     reads as consent; 3c. 409 request_already_used when any listTaskProjects()
+ *     entry's by.needsYou is this {app,id}: one answered item authorizes at most
+ *     one change across all projects; 4. 409 request_older_than_switch when
+ *     answeredAt is more than NEEDS_YOU_MAX_AGE_MS (7 days) before now, or not
+ *     later than the switch's last change. A findNeedsYouItem that throws => 1.
+ *     (fail closed). Every refusal writes nothing. Stored quote
  *     '<title> — Answer: <answer>', attribution + audit carry needsYou, audit
  *     evidence:'needs-you', response adds evidence.
  *     Success: setTaskSwitch(target, enabled, { via:'agent', claudeSessionId,
  *     quote, promptAt }), one task_switch_changed audit event, the held
  *     interactive slot re-synced, 200 { ok, cwd, enabled, changedAt, by, previous }.
  *     Setting the value the switch already has re-stamps the attribution.
+ *
+ * Live proof is an architect probe after release: this is an authed admin route
+ * and job sandboxes have no host loopback.
  *
  * Scripts, scheduled jobs and Tasks cannot reach this: their prompts are never
  * recorded in humanPromptLedger (only the Chat view records them).
@@ -113,6 +125,21 @@ function statesDirection(text, enabled, needsYou = false) {
   const { on, off } = directionWords(text, needsYou);
   if (on && off) return false;
   return enabled ? on : off;
+}
+
+const NEEDS_YOU_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// Needs-you answers only: any of these tokens means the answer is not a plain consent.
+const NEGATION_RE = /(^|[^a-z0-9])(no|not|never|later|wait|hold|cancel|pause|instead|unless|but|only|after)($|[^a-z0-9])|n't/;
+
+/**
+ * Needs-you rule 3b: (a) bare-yes answer + title states only `enabled`, or
+ * (b) answer states only `enabled` and carries no negation/deferral token.
+ * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
+ */
+function needsYouStatesDirection(title, answer, enabled, isAffirmative) {
+  if (isAffirmative(answer) && statesDirection(title, enabled, true)) return true;
+  const a = answer.toLowerCase().replace(/[’‘`]/g, "'");
+  return statesDirection(answer, enabled, true) && !NEGATION_RE.test(a);
 }
 
 /**
@@ -221,12 +248,21 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
         refuse(403, 'quote_does_not_name_project', `the Needs-you question does not name the target project (${path.basename(target)})`);
         return;
       }
-      const answerWords = directionWords(item.answer, true);
-      const ok = (answerWords.on || answerWords.off)
-        ? statesDirection(item.answer, enabled, true)
-        : (isAffirmative(item.answer) && statesDirection(item.title, enabled, true));
-      if (!ok) {
+      if (!needsYouStatesDirection(item.title, item.answer, enabled, isAffirmative)) {
         refuse(403, 'question_does_not_state_direction', `the Needs-you question and answer do not state only turning the switch ${enabled ? 'on' : 'off'}`);
+        return;
+      }
+      let used = false;
+      try {
+        used = taskSwitch().listTaskProjects().some((/** @type {any} */ e) =>
+          e && e.by && e.by.needsYou && e.by.needsYou.app === needsYou.app && e.by.needsYou.id === needsYou.id);
+      } catch { used = true; }
+      if (used) {
+        refuse(409, 'request_already_used', `Needs-you item ${needsYou.app}/${needsYou.id} already authorized a switch change; ask the human again`);
+        return;
+      }
+      if (t - answeredMs > NEEDS_YOU_MAX_AGE_MS) {
+        refuse(409, 'request_older_than_switch', 'the Needs-you answer is more than 7 days old; ask the human again');
         return;
       }
       found = { text: item.title, at: answeredMs };
@@ -297,4 +333,4 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
   });
 }
 
-module.exports = { registerTaskSwitchRoute, quoteNamesTaskSwitch, MAX_SWITCH_BODY_BYTES };
+module.exports = { registerTaskSwitchRoute, quoteNamesTaskSwitch, MAX_SWITCH_BODY_BYTES, NEEDS_YOU_MAX_AGE_MS };

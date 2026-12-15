@@ -399,3 +399,81 @@ describe('answered Needs-you question path', () => {
     expect(res.body.error).toBe('request_older_than_switch');
   });
 });
+
+describe('needsYou evidence', () => {
+  const BILKO = '/home/bilko/Projects/Bilko';
+  const TITLE = "Turn on 'Scripts may run Tasks' for the Bilko project on the Scheduler → Tasks page, so blog posts can be drafted again?";
+  let item;
+  const body = (extra = {}) => ({ enabled: true, needsYou: { app: 'portfolio', id: 'Q-0020' }, originClaudeSessionId: SID, cwd: BILKO, ...extra });
+  beforeEach(() => {
+    item = { app: 'portfolio', id: 'Q-0020', title: TITLE, status: 'answered', answer: 'Turn it on now on the Scheduler → Tasks page (Bilko row)', answeredAt: new Date(Date.now() - 1000).toISOString() };
+    register({ findNeedsYouItem: async (app, id) => (item && item.app === app && item.id === id ? item : null) });
+  });
+
+  test('answered Q-0020-shaped item turns the switch on', async () => {
+    const res = await call(body());
+    expect(res.status).toBe(200);
+    expect(res.body.evidence).toEqual({ needsYou: { app: 'portfolio', id: 'Q-0020' } });
+    const by = taskSwitch.getTaskSwitch(BILKO).by;
+    expect(by).toEqual(expect.objectContaining({ via: 'agent', quote: `${TITLE} — Answer: ${item.answer}`, promptAt: item.answeredAt, needsYou: { app: 'portfolio', id: 'Q-0020' } }));
+    expect(audit).toHaveBeenCalledWith('task_switch_changed', expect.objectContaining({ evidence: 'needs-you', needsYou: { app: 'portfolio', id: 'Q-0020' } }));
+  });
+
+  test('second use of the same answer => 409', async () => {
+    expect((await call(body())).status).toBe(200);
+    const res = await call(body());
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_older_than_switch');
+  });
+
+  test.each([
+    ['missing', () => { item = null; }],
+    ['unanswered', () => { item.status = 'open'; delete item.answeredAt; delete item.answer; }],
+    ['withdrawn', () => { item.status = 'withdrawn'; }],
+    ['no answeredAt', () => { delete item.answeredAt; }],
+  ])('%s item => 403 human_request_unverified', async (_n, mut) => {
+    mut();
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('non-Epic caller => 403 caller_not_interactive', async () => {
+    ctxFn = () => ({ cwd: own, epicId: null, source: 'job' });
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('caller_not_interactive');
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('both-direction title => 403', async () => {
+    item.title = "Scripts may run Tasks is currently disabled for Bilko; turn it on?";
+    item.answer = 'yes';
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+  });
+
+  test('wrong-direction answer => 403', async () => {
+    item.answer = 'Keep it off and pause G-blog';
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('title not naming the project => 403 even for own project', async () => {
+    item.title = "Turn on 'Scripts may run Tasks'?";
+    item.answer = 'yes';
+    const res = await call(body({ cwd: undefined }));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('quote_does_not_name_project');
+  });
+
+  test('both or neither evidence => 400', async () => {
+    expect((await call(body({ humanRequestQuote: QUOTE }))).body.error).toBe('invalid_request');
+    expect((await call({ enabled: true, originClaudeSessionId: SID, cwd: BILKO })).status).toBe(400);
+  });
+});

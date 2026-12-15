@@ -54,7 +54,8 @@ function boundedString(v, max) {
 /**
  * Normalized copy of a well-formed attribution, or null.
  * { via:'ui' } exactly; agent keeps exactly claudeSessionId (1-128),
- * quote (1-2000), promptAt (parseable ISO string).
+ * quote (1-2000), promptAt (parseable ISO string), and an optional
+ * needsYou { app (1-40), id (1-128) } naming the answered Needs-you item.
  */
 function validBy(by) {
   if (!by || typeof by !== 'object' || Array.isArray(by)) return null;
@@ -66,7 +67,11 @@ function validBy(by) {
     if (!boundedString(claudeSessionId, 128)) return null;
     if (!boundedString(quote, 2000)) return null;
     if (typeof promptAt !== 'string' || promptAt.trim() === '' || Number.isNaN(Date.parse(promptAt))) return null;
-    return { via: 'agent', claudeSessionId, quote, promptAt };
+    if (by.needsYou === undefined) return { via: 'agent', claudeSessionId, quote, promptAt };
+    const ny = by.needsYou;
+    if (!ny || typeof ny !== 'object' || Array.isArray(ny) || Object.keys(ny).length !== 2) return null;
+    if (!boundedString(ny.app, 40) || !boundedString(ny.id, 128)) return null;
+    return { via: 'agent', claudeSessionId, quote, promptAt, needsYou: { app: ny.app, id: ny.id } };
   }
   return null;
 }

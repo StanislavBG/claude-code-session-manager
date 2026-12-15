@@ -191,3 +191,14 @@ test('taskSwitch.cjs does not load the slot pool at require time', () => {
   const topLevelRequires = src.split('\n').filter((l) => /^const .*require\(/.test(l));
   expect(topLevelRequires.some((l) => /sessionSlots/.test(l))).toBe(false);
 });
+
+test('needsYou attribution round-trips; malformed needsYou rejected', () => {
+  const by = { via: 'agent', claudeSessionId: 's1', quote: 'q', promptAt: new Date().toISOString(), needsYou: { app: 'portfolio', id: 'Q-0020' } };
+  sw.setTaskSwitch('/p/ny', true, by);
+  expect(sw.getTaskSwitch('/p/ny').by).toEqual(by);
+  sw.setTaskSwitch('/p/ny2', true, { ...by, needsYou: undefined });
+  expect(sw.getTaskSwitch('/p/ny2').by.needsYou).toBeUndefined();
+  for (const needsYou of [null, 'x', [], {}, { app: 'a' }, { app: '', id: 'i' }, { app: 'a'.repeat(41), id: 'i' }, { app: 'a', id: 'i'.repeat(129) }, { app: 'a', id: 'i', extra: 1 }]) {
+    expect(() => sw.setTaskSwitch('/p/ny3', true, { ...by, needsYou })).toThrow(/by must be/);
+  }
+});

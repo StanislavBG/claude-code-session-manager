@@ -232,6 +232,7 @@ function requireAbs(args, field) {
  *   projectRoot: string,
  *   homeDir: string,
  *   tmpDir: string,
+ *   artifactsDir?: string|null,
  *   deps?: { available: boolean, missing?: string[] }|null,
  *   mode?: 'report'|'enforce'|string|null,
  * }} args
@@ -243,6 +244,9 @@ function buildJobSandboxSettings(args) {
   const projectRoot = requireAbs(raw, 'projectRoot');
   const homeDir = requireAbs(raw, 'homeDir');
   const tmpDir = requireAbs(raw, 'tmpDir');
+  // The run's SM_ARTIFACTS_DIR staging folder (outside the worktree): writable
+  // so a job's own copy there succeeds; harvestJobArtifacts ingests it.
+  const artifactsDir = typeof raw.artifactsDir === 'string' && path.isAbsolute(raw.artifactsDir) ? raw.artifactsDir : null;
   const agentType = typeof args.agentType === 'string' && args.agentType ? args.agentType : null;
   const deps = args.deps;
   const mode = normalizeMode(args.mode);
@@ -310,7 +314,10 @@ function buildJobSandboxSettings(args) {
         // .git: a job worktree commits into the main checkout's .git (objects,
         // refs, worktrees/<name>); the CLI sandbox keeps .git/hooks and
         // .git/config read-only itself. The roots come from the profile.
-        allowWrite: expandRoots(profile.writeRoots, { worktreeDir, projectRoot, homeDir, tmpDir }),
+        allowWrite: [
+          ...expandRoots(profile.writeRoots, { worktreeDir, projectRoot, homeDir, tmpDir }),
+          ...(artifactsDir ? [artifactsDir] : []),
+        ],
         denyRead: secretAbs,
         // Bash writes into the environment-profile dirs: `sandbox.filesystem.denyWrite`
         // (confirmed in the native binary of Claude Code 2.1.332 next to allowWrite/denyRead).

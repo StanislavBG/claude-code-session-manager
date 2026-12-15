@@ -120,6 +120,19 @@ describe('os-sandbox profiles', () => {
   }
 });
 
+describe('artifacts staging dir', () => {
+  it('SM_ARTIFACTS_DIR staging folder is writable inside the OS sandbox', () => {
+    const r = buildJobSandboxSettings({ ...BASE, artifactsDir: '/home/u/.local/state/sm/artifact-staging/run-1', agentType: 'dev-lead', environment: envFor('dev-lead'), deps: OK_DEPS });
+    assert.equal(r.level, 'os-sandbox');
+    assert.ok(r.settings.sandbox.filesystem.allowWrite.includes('/home/u/.local/state/sm/artifact-staging/run-1'));
+  });
+  it('a relative or missing artifactsDir adds no write root', () => {
+    const a = buildJobSandboxSettings({ ...BASE, agentType: 'dev-lead', environment: envFor('dev-lead'), deps: OK_DEPS });
+    const b = buildJobSandboxSettings({ ...BASE, artifactsDir: 'rel/dir', agentType: 'dev-lead', environment: envFor('dev-lead'), deps: OK_DEPS });
+    assert.deepEqual(b.settings.sandbox.filesystem.allowWrite, a.settings.sandbox.filesystem.allowWrite);
+  });
+});
+
 describe('tool-rules fallback', () => {
   it('a persona without a profile gets tool rules and a reason', () => {
     const r = buildJobSandboxSettings({ ...BASE, agentType: 'architect', deps: OK_DEPS });

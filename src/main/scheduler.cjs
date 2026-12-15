@@ -7507,6 +7507,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       projectRoot: cwd,
       homeDir: os.homedir(),
       tmpDir: sandboxTmpDir || os.tmpdir(),
+      artifactsDir: childEnv.SM_ARTIFACTS_DIR || null,
       deps: sandboxDeps,
       mode: enforcementMode,
     });

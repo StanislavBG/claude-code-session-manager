@@ -1038,14 +1038,18 @@ const MCP_TOOL_CATALOG = [
       + 'that it names the switch and the project. If instead the human answered yes in the Needs-you form to your '
       + 'question naming the switch, the project and on/off, pass your question text verbatim as '
       + '`humanRequestQuote` (never the bare \'yes\'). Word that question with only the requested direction and no '
-      + 'current-state words such as \'disabled\'/\'enabled\' — a question with both on and off words is refused.',
+      + 'current-state words such as \'disabled\'/\'enabled\' — a question with both on and off words is refused. '
+      + 'Or cite an item the human answered in Session Manager\'s Needs you list (posted via POST /admin/needs-you) '
+      + 'whose title names the switch, the project and on/off, via `needsYouApp`+`needsYouId` instead of '
+      + '`humanRequestQuote`. An answer given on another app\'s own page is not evidence.',
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to get past a 403 '
       + "tasks_disabled without the human's words. Do not use it to run a Task.",
     exampleArgs: { enabled: true, humanRequestQuote: "turn on 'Scripts may run Tasks' for burrow" },
     notes: 'One instruction allows one change: do not reuse a quote to flip the switch again. Returns '
       + '{ ok: true, cwd, enabled, changedAt, by, previous }. A refusal (400 invalid_request, 403 '
       + 'human_request_unverified / quote_does_not_name_switch / quote_does_not_name_project / '
-      + 'question_does_not_state_direction, 409 request_older_than_switch) carries error and reason; show the reason to the human.',
+      + 'question_does_not_state_direction / caller_not_interactive, 409 request_older_than_switch / request_already_used) '
+      + 'carries error and reason; show the reason to the human. A Needs you citation adds evidence.needsYou to the result.',
   },
   {
     name: 'video_script_switch_set',

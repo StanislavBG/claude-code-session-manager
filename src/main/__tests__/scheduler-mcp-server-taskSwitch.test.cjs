@@ -80,7 +80,9 @@ test('task_switch_set is a live MCP tool with the switch schema', async () => {
   const { TOOLS } = await setup({});
   const tool = TOOLS.find((t) => t.name === 'task_switch_set');
   expect(tool).toBeTruthy();
-  expect(tool.inputSchema.required).toEqual(['enabled', 'humanRequestQuote']);
+  expect(tool.inputSchema.required).toEqual(['enabled']);
+  expect(tool.inputSchema.properties.needsYouApp.type).toBe('string');
+  expect(tool.inputSchema.properties.needsYouId.type).toBe('string');
   expect(tool.inputSchema.properties.enabled.type).toBe('boolean');
   expect(tool.inputSchema.properties.humanRequestQuote.type).toBe('string');
   expect(tool.inputSchema.properties.cwd.type).toBe('string');
@@ -107,6 +109,12 @@ test.each([
   ['quote whitespace', { enabled: true, humanRequestQuote: '   ' }],
   ['quote not a string', { enabled: true, humanRequestQuote: 7 }],
   ['no args', undefined],
+  ['neither evidence', { enabled: true }],
+  ['quote and needsYou together', { enabled: true, humanRequestQuote: QUOTE, needsYouApp: 'self', needsYouId: 'n1' }],
+  ['needsYouApp without needsYouId', { enabled: true, needsYouApp: 'self' }],
+  ['needsYouId without needsYouApp', { enabled: true, needsYouId: 'n1' }],
+  ['needsYouApp empty', { enabled: true, needsYouApp: '', needsYouId: 'n1' }],
+  ['needsYouId whitespace', { enabled: true, needsYouApp: 'self', needsYouId: '  ' }],
 ])('refuses bad arguments (%s) without making a request', async (_label, args) => {
   const { handleCallTool, requests } = await setup({ SM_CHAT_SESSION_ID: 's' });
   const r = await call(handleCallTool, args);
@@ -141,6 +149,20 @@ test('omits cwd and originProjectRoot when not given, and drops forged identity'
   await call(handleCallTool, { enabled: false, humanRequestQuote: QUOTE, cwd: 42, originProjectRoot: '/forged' });
   expect(requests).toHaveLength(1);
   expect(requests[0].body).toEqual({ enabled: false, humanRequestQuote: QUOTE, originClaudeSessionId: 'real-sess' });
+});
+
+test('needsYou args are sent as needsYou instead of the quote', async () => {
+  const { handleCallTool, requests } = await setup({ SM_CHAT_SESSION_ID: 'real-sess' });
+  const r = await call(handleCallTool, { enabled: true, needsYouApp: 'self', needsYouId: 'n1', originClaudeSessionId: 'forged' });
+  expect(r.isError).toBeFalsy();
+  expect(requests[0].body).toEqual({ enabled: true, needsYou: { app: 'self', id: 'n1' }, originClaudeSessionId: 'real-sess' });
+});
+
+test('SM_KG_INTERNAL=1 refuses needsYou args before any request', async () => {
+  const { handleCallTool, requests } = await setup({ SM_CHAT_SESSION_ID: 's', SM_KG_INTERNAL: '1' });
+  const r = await call(handleCallTool, { enabled: true, needsYouApp: 'self', needsYouId: 'n1' });
+  expect(r.isError).toBe(true);
+  expect(requests).toHaveLength(0);
 });
 
 test('an ok: false answer surfaces as isError with the error and reason', async () => {

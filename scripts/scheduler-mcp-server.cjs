@@ -48,7 +48,7 @@
  *
  *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset?, groupBy? }) -> GET /admin/tasks?cwd=<encoded>&...
  *   task_get({ cwd, id, after? }) -> GET /admin/task?cwd=<encoded>&id=<encoded>[&after=<n>]
- *   task_switch_set({ enabled, humanRequestQuote, cwd? }) -> POST /admin/tasks/switch
+ *   task_switch_set({ enabled, humanRequestQuote | needsYouApp+needsYouId, cwd? }) -> POST /admin/tasks/switch
  *   video_script_switch_set({ enabled, humanRequestQuote, cwd? }) -> POST /admin/project-home/videos/script-switch
  *   scheduler_slots_get() -> GET /admin/scheduler/slots
  *   scheduler_slots_set({ cap, quote }) -> POST /admin/scheduler/slots
@@ -802,10 +802,12 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Tasks' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim" },
+        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim. Give this OR needsYouApp+needsYouId, never both." },
+        needsYouApp: { type: 'string', description: "With needsYouId: the app of a Needs you item the human answered in Session Manager (posted via POST /admin/needs-you) whose title names the switch, project and on/off" },
+        needsYouId: { type: 'string', description: 'With needsYouApp: the id of that answered Needs you item' },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },
       },
-      required: ['enabled', 'humanRequestQuote'],
+      required: ['enabled'],
     },
   },
   {
@@ -1906,14 +1908,28 @@ async function handleCallTool(request) {
       const refusal = taskSwitchSetRefusal();
       if (refusal) return refusal;
       if (typeof args?.enabled !== 'boolean') return errorResult('missing or invalid required argument: enabled (boolean)');
-      if (typeof args?.humanRequestQuote !== 'string' || args.humanRequestQuote.trim() === '') {
-        return errorResult('missing or invalid required argument: humanRequestQuote (the human\'s words, verbatim)');
+      const hasQuote = args?.humanRequestQuote !== undefined;
+      const hasNy = args?.needsYouApp !== undefined || args?.needsYouId !== undefined;
+      const nonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
+      if (hasQuote && hasNy) return errorResult('invalid arguments: give humanRequestQuote OR needsYouApp+needsYouId, not both');
+      /** @type {Record<string, unknown>} */
+      const evidence = {};
+      if (hasNy) {
+        if (!nonEmpty(args.needsYouApp) || !nonEmpty(args.needsYouId)) {
+          return errorResult('missing or invalid argument: needsYouApp and needsYouId must both be non-empty strings');
+        }
+        evidence.needsYou = { app: args.needsYouApp, id: args.needsYouId };
+      } else {
+        if (!nonEmpty(args?.humanRequestQuote)) {
+          return errorResult('missing or invalid required argument: humanRequestQuote (the human\'s words, verbatim) or needsYouApp+needsYouId');
+        }
+        evidence.humanRequestQuote = args.humanRequestQuote;
       }
       // Identity comes from this process's env only; caller-supplied
       // originClaudeSessionId / originProjectRoot are never read.
       const payload = {
         enabled: args.enabled,
-        humanRequestQuote: args.humanRequestQuote,
+        ...evidence,
         originClaudeSessionId: process.env.SM_CHAT_SESSION_ID,
       };
       if (process.env.SM_PROJECT_ROOT) payload.originProjectRoot = process.env.SM_PROJECT_ROOT;

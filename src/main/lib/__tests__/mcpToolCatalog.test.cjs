@@ -885,4 +885,7 @@ test('video_script_switch_set describes typed words only; task_switch_set keeps 
   expect(task.notes).toContain('question_does_not_state_direction');
   expect(task.whenToUse).toMatch(/only the requested direction/);
   expect(task.whenToUse).toMatch(/'disabled'/);
+  expect(task.whenToUse).toContain('needsYouApp');
+  expect(task.notes).toContain('caller_not_interactive');
+  expect(task.notes).toContain('evidence.needsYou');
 });

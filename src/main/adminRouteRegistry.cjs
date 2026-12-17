@@ -6,7 +6,7 @@
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ onMacrosChanged?: Function, onNeedsYouChanged?: Function, onEpicMarkCompletedRequested?: Function }} [deps]
+ * @param {{ onMacrosChanged?: Function, onNeedsYouChanged?: Function, onEpicMarkCompletedRequested?: Function, sendToRenderer?: Function }} [deps]
  */
 function registerAppAdminRoutes(adminHttp, deps = {}) {
   const scheduler = require('./scheduler.cjs');
@@ -67,6 +67,13 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
   // POST /admin/epic/mark-completed — an agent closes its OWN Epic; the renderer runs the Mark completed flow.
   require('./lib/epic/epicMarkCompletedRoute.cjs').registerEpicMarkCompletedRoute(adminHttp, {
     onMarkCompletedRequested: deps.onEpicMarkCompletedRequested,
+  });
+  // POST /admin/ops/get + /admin/ops/set — the one agent-op registry (lib/agentOps); domains add ops, never routes.
+  require('./lib/agentOps/agentOps.cjs').registerAgentOpsRoutes(adminHttp, {
+    sendToRenderer: deps.sendToRenderer,
+    onMacrosChanged: deps.onMacrosChanged,
+    onNeedsYouChanged: deps.onNeedsYouChanged,
+    onEpicMarkCompletedRequested: deps.onEpicMarkCompletedRequested,
   });
   // Validator quality numbers per project for outside callers (read-only).
   require('./validationQualityHandlers.cjs').registerAdminRoute(adminHttp);

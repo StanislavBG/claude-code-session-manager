@@ -106,6 +106,12 @@ require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
     sendIfAlive(mainWindow, 'promptSessions:markCompletedRequested', payload);
     return alive;
   },
+  // Agent ops (lib/agentOps): true when the window was alive to receive it.
+  sendToRenderer: (/** @type {string} */ channel, /** @type {any} */ payload) => {
+    const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());
+    sendIfAlive(mainWindow, channel, payload);
+    return alive;
+  },
 });
 // Event-driven epic_state_changed (lib/epic/epicStateEmitter.cjs): chat turns poke it,
 // and its job rows wait for any in-flight queue write before a recompute reads them.

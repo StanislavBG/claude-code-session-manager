@@ -168,7 +168,6 @@ async function recordToolDispatch(deps, cwd, result, { macroId, epicId, inputVal
 }
 
 function registerMacroJobIpc(ipcMain, deps = {}) {
-  const statuses = deps.macroJobStatuses || realStatuses;
 
   ipcMain.handle('macros:dispatch-job', async (_event, rawPayload) => {
     const payload = deps.schemas.macrosDispatchJob.parse(rawPayload);
@@ -185,22 +184,26 @@ function registerMacroJobIpc(ipcMain, deps = {}) {
     });
   });
 
-  ipcMain.handle('macros:job-status', async (_event, rawPayload) => {
-    const payload = deps.schemas.macrosJobStatus.parse(rawPayload);
-    const cwd = deps.validatePath(payload.cwd);
-    let macros = [];
-    try {
-      macros = await listLibraryMacros(deps);
-    } catch (e) {
-      console.warn('[macroJobIpc] macro library unreadable for job-status', e?.message ?? e);
-    }
-    return statuses({ cwd }, {
-      loadJobs: deps.loadJobs,
-      macros,
-      ...(deps.readHistoryTail ? { readHistoryTail: deps.readHistoryTail } : {}),
-      ...(deps.listReviews ? { listReviews: deps.listReviews } : {}),
-    });
+  ipcMain.handle('macros:job-status', async (_event, rawPayload) => macroJobStatus(rawPayload, deps));
+}
+
+/** macros:job-status + scheduler.view macro_job_status. */
+async function macroJobStatus(rawPayload, deps) {
+  const payload = deps.schemas.macrosJobStatus.parse(rawPayload);
+  const cwd = deps.validatePath(payload.cwd);
+  let macros = [];
+  try {
+    macros = await listLibraryMacros(deps);
+  } catch (e) {
+    console.warn('[macroJobIpc] macro library unreadable for job-status', e?.message ?? e);
+  }
+  const statuses = deps.macroJobStatuses || realStatuses;
+  return statuses({ cwd }, {
+    loadJobs: deps.loadJobs,
+    macros,
+    ...(deps.readHistoryTail ? { readHistoryTail: deps.readHistoryTail } : {}),
+    ...(deps.listReviews ? { listReviews: deps.listReviews } : {}),
   });
 }
 
-module.exports = { registerMacroJobIpc, runToolJob, JOB_NOT_QUEUED_NOTICE };
+module.exports = { registerMacroJobIpc, macroJobStatus, runToolJob, JOB_NOT_QUEUED_NOTICE };

@@ -674,6 +674,16 @@ function writeRendererJson(p, data, { writer } = {}) {
   return writeJson(p, data, { writer });
 }
 
+/** @-imports of one instruction file (config:parse-imports + config.view parse_imports). */
+function parseImports(p) {
+  try {
+    const real = validatePath(expandHome(p));
+    return { ok: true, imports: listReferencedFiles(real) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 function registerConfigHandlers() {
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
   ipcMain.handle('config:read-json', v(s.configPath, ({ path: p }) => readJson(p)));
@@ -685,14 +695,7 @@ function registerConfigHandlers() {
   ipcMain.handle('config:list-dir', v(s.configListDir, ({ path: p, opts }) => listDir(p, opts || {})));
   ipcMain.handle('config:can-write', v(s.configCanWrite, ({ path: p, importedBy }) => canWrite(p, { importedBy })));
   ipcMain.handle('config:exists', v(s.configPath, ({ path: p }) => exists(p)));
-  ipcMain.handle('config:parse-imports', v(s.configParseImports, async ({ path: p }) => {
-    try {
-      const real = validatePath(expandHome(p));
-      return { ok: true, imports: listReferencedFiles(real) };
-    } catch (e) {
-      return { ok: false, error: e.message };
-    }
-  }));
+  ipcMain.handle('config:parse-imports', v(s.configParseImports, async ({ path: p }) => parseImports(p)));
   ipcMain.on('config:watch', (e, { paths, opts }) => { try { s.configWatch.parse(paths); s.configWatchOpts.parse(opts); watch(paths, e.sender.id, opts); } catch (err) { logs.writeLine({ level: 'warn', scope: 'config', message: 'config:watch schema reject', meta: { error: err?.message } }); } });
   ipcMain.on('config:unwatch', (e, { paths, opts }) => { try { s.configWatch.parse(paths); s.configWatchOpts.parse(opts); unwatch(paths, e.sender.id, opts); } catch (err) { logs.writeLine({ level: 'warn', scope: 'config', message: 'config:unwatch schema reject', meta: { error: err?.message } }); } });
 }
@@ -720,6 +723,7 @@ module.exports = {
   canWrite,
   listDir,
   exists,
+  parseImports,
   addAllowedRoot,
   removeAllowedRoot,
   getAllowedRoots,

@@ -1436,6 +1436,21 @@ async function confirmServiceSasLocal(pairingId, sas) {
   return confirmServiceSas(pairingId, sas, { via: 'local' });
 }
 
+/** Last N lines of today's remote audit log (webRemote:audit-tail + webRemote.view). */
+async function auditTail(lines) {
+  const lineCount = lines || 50;
+  const ymd = new Date().toISOString().slice(0, 10);
+  const logPath = path.join(AUDIT_LOG_DIR, `remote-audit-${ymd}.log`);
+  try {
+    const text = await fsp.readFile(logPath, 'utf8');
+    const all = text.split('\n').filter(Boolean);
+    return { ok: true, lines: all.slice(-lineCount) };
+  } catch (e) {
+    if (e?.code === 'ENOENT') return { ok: true, lines: [] };
+    return { ok: false, error: e?.message };
+  }
+}
+
 async function servicesList() {
   const store = getServiceStore();
   const services = store.list().map(redactService);
@@ -2216,19 +2231,7 @@ function registerRemoteHandlers() {
     return relayClientRevoke(clientId);
   }));
 
-  ipcMain.handle('webRemote:audit-tail', validated(schemas.webRemoteAuditTail, async ({ lines }) => {
-    const lineCount = lines || 50;
-    const ymd = new Date().toISOString().slice(0, 10);
-    const logPath = path.join(AUDIT_LOG_DIR, `remote-audit-${ymd}.log`);
-    try {
-      const text = await fsp.readFile(logPath, 'utf8');
-      const all = text.split('\n').filter(Boolean);
-      return { ok: true, lines: all.slice(-lineCount) };
-    } catch (e) {
-      if (e?.code === 'ENOENT') return { ok: true, lines: [] };
-      return { ok: false, error: e?.message };
-    }
-  }));
+  ipcMain.handle('webRemote:audit-tail', validated(schemas.webRemoteAuditTail, async ({ lines }) => auditTail(lines)));
 }
 
 // ─── Module lifecycle ────────────────────────────────────────────────────────
@@ -2261,6 +2264,8 @@ function destroy() {
 
 module.exports = {
   REMOTE_CAPABILITIES,
+  servicesList,
+  auditTail,
   getRemoteStatus,
   setRemoteEnabled,
   loadConfig,

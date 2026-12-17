@@ -27,6 +27,26 @@ const TOOL_BUDGET = 61;
 
 /** Channel -> agent op name (listOps()). */
 const CHANNEL_TO_OP = {
+  // Former UNCOVERED_READS -> grouped view ops (lib/agentOps/ops/views.cjs) + app.status.
+  'app:seed-status': 'app.status', 'app:prereqs': 'app.status',
+  'agentCli:detect': 'agents.view', 'agents:armory': 'agents.view', 'agents:get-persona-body': 'agents.view',
+  'agents:resolve-epic-effort': 'agents.view', 'agents:resolve-epic-model': 'agents.view', 'agents:resolve-model-info': 'agents.view',
+  'config:can-write': 'config.view', 'config:exists': 'config.view', 'config:list-dir': 'config.view',
+  'config:parse-imports': 'config.view', 'config:read-json': 'config.view', 'config:read-text': 'config.view',
+  'customerFeedback:inbox-image': 'feedback.view', 'customerFeedback:inbox-list': 'feedback.view',
+  'customerFeedback:list': 'feedback.view', 'customerFeedback:owner-info': 'feedback.view',
+  'siteFeedback:inbox-image': 'feedback.view', 'needsYou:list': 'feedback.view',
+  'desktop:get-settings': 'desktop.view',
+  'app:engage-rules-path': 'project.view', 'artifacts:worktrees': 'project.view', 'git:file-status': 'project.view',
+  'promptSessions:get-worktree-disabled': 'project.view', 'tasks:get-switch': 'project.view',
+  'macros:job-status': 'scheduler.view', 'opsRetention:preview': 'scheduler.view', 'schedule:lint-queue': 'scheduler.view',
+  'schedule:queue-health': 'scheduler.view', 'schedule:worktree-base': 'scheduler.view', 'supervisor:get-log': 'scheduler.view',
+  'mcp:check-server': 'mcp.view', 'mcp:status': 'mcp.view', 'packs:list': 'mcp.view', 'plugins:list': 'mcp.view',
+  'otel:config-path': 'telemetry.view', 'otel:status': 'telemetry.view', 'telemetry:config-path': 'telemetry.view',
+  'telemetry:recent-records': 'telemetry.view', 'telemetry:status': 'telemetry.view',
+  'transcript:exists': 'transcript.view', 'transcript:path': 'transcript.view', 'transcript:readRef': 'transcript.view',
+  'voice:engine-status': 'voice.view', 'voice:get-tts-enabled': 'voice.view', 'voice:get-turn-detector': 'voice.view',
+  'voice:wizard-state': 'voice.view', 'webRemote:audit-tail': 'web_remote.view', 'webRemote:services-list': 'web_remote.view',
   'agents:dismiss-persona-upgrade': 'persona.dismiss_upgrade',
   'agents:take-bundled-persona': 'persona.take_bundled',
   'app:test-fire-hook': 'hook.test_fire',
@@ -264,28 +284,8 @@ const UNCOVERED_WRITES = {};
 const UNCOVERED_WRITES_SIZE = 0;
 
 /** Read channels no op or tool covers yet. RATCHET: this list may only shrink. */
-const UNCOVERED_READS = {
-  'agentCli:detect': 'no op', 'agents:armory': 'no op', 'agents:get-persona-body': 'no op',
-  'agents:resolve-epic-effort': 'no op', 'agents:resolve-epic-model': 'no op', 'agents:resolve-model-info': 'no op',
-  'app:engage-rules-path': 'no op', 'app:prereqs': 'no op', 'app:seed-status': 'no op',
-  'artifacts:worktrees': 'no op',
-  'config:can-write': 'no op', 'config:exists': 'no op', 'config:list-dir': 'no op',
-  'config:parse-imports': 'no op', 'config:read-json': 'no op', 'config:read-text': 'no op',
-  'customerFeedback:inbox-image': 'no op', 'customerFeedback:inbox-list': 'no op',
-  'customerFeedback:list': 'no op', 'customerFeedback:owner-info': 'no op',
-  'desktop:get-settings': 'no op', 'git:file-status': 'no op',
-  'macros:job-status': 'no op', 'mcp:check-server': 'no op', 'mcp:status': 'no op',
-  'needsYou:list': 'no op', 'opsRetention:preview': 'no op',
-  'otel:config-path': 'no op', 'otel:status': 'no op', 'packs:list': 'no op', 'plugins:list': 'no op',
-  'promptSessions:get-worktree-disabled': 'no op',
-  'schedule:lint-queue': 'no op', 'schedule:queue-health': 'no op', 'schedule:worktree-base': 'no op',
-  'siteFeedback:inbox-image': 'no op', 'supervisor:get-log': 'no op', 'tasks:get-switch': 'no op',
-  'telemetry:config-path': 'no op', 'telemetry:recent-records': 'no op', 'telemetry:status': 'no op',
-  'transcript:exists': 'no op', 'transcript:path': 'no op', 'transcript:readRef': 'no op',
-  'voice:engine-status': 'no op', 'voice:get-tts-enabled': 'no op', 'voice:get-turn-detector': 'no op',
-  'voice:wizard-state': 'no op', 'webRemote:audit-tail': 'no op', 'webRemote:services-list': 'no op',
-};
-const UNCOVERED_READS_SIZE = 50;
+const UNCOVERED_READS = {};
+const UNCOVERED_READS_SIZE = 0;
 
 const MAPS = { CHANNEL_TO_OP, CHANNEL_TO_TOOL, HUMAN_ONLY, UI_LOCAL, UNCOVERED_WRITES, UNCOVERED_READS };
 

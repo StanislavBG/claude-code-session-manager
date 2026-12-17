@@ -15088,54 +15088,8 @@ function registerScheduleHandlers() {
   // look stale" — reuses classifyQueueHealth so the UI and the starvation
   // watchdog can never disagree. `cwd` is optional (null = machine-wide,
   // matching WindowStrip's own scopeCwd fallback).
-  ipcMain.handle('schedule:queue-health', async (_e, payload) => {
-    const cwd = (payload && typeof payload.cwd === 'string') ? payload.cwd : null;
-    const state = await readQueue();
-    if (state.unreadable) {
-      return { unknown: true, reason: state.unreadable };
-    }
-    const now = Date.now();
-    const slotSnapshot = sessionSlots.snapshot();
-    const freeSlots = jobFreeSlots(slotSnapshot);
-    const verdict = starvation.classifyQueueHealth({
-      jobs: state.jobs,
-      paused: upgradeDrain.effectivePaused(state),
-      launchBlocks: state.launchBlocks,
-      runningSet,
-      freeSlots,
-      totalSlots: slotSnapshot.total,
-      lastRunAtMs: Date.parse(state.lastRunAt ?? ''),
-      lastPauseClearedAtMs: lastPauseClearedAt,
-      schedulerBootedAtMs: Date.parse(SCHEDULER_BOOTED_AT),
-      now,
-      cwd,
-    });
-    // Oldest running job across the whole machine (any project) — the
-    // number that actually explains slot saturation, alongside the
-    // machine-wide slot pool itself.
-    let oldestRunningAgeMs = null;
-    for (const j of state.jobs) {
-      if (j.status !== 'running' && !runningSet.has(j.slug)) continue;
-      const startedAtMs = j.startedAt ? Date.parse(j.startedAt) : NaN;
-      if (!Number.isFinite(startedAtMs)) continue;
-      const age = now - startedAtMs;
-      if (oldestRunningAgeMs === null || age > oldestRunningAgeMs) oldestRunningAgeMs = age;
-    }
-    return {
-      unknown: false,
-      now,
-      verdict,
-      slots: {
-        inUse: slotSnapshot.inUse,
-        total: slotSnapshot.total,
-        free: freeSlots,
-        source: slotSnapshot.envOverride ? 'env' : 'pool',
-      },
-      oldestRunningAgeMs,
-      lastRunAt: state.lastRunAt ?? null,
-      lastDispatchAttemptAt: state.lastDispatchAttemptAt ?? null,
-    };
-  });
+  ipcMain.handle('schedule:queue-health', async (_e, payload) =>
+    readQueueHealth((payload && typeof payload.cwd === 'string') ? payload.cwd : null));
 
   ipcMain.handle('schedule:force-tick', () => schedulerForceTick());
 
@@ -16892,7 +16846,57 @@ function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, slug, readQueue, def
   return undefined;
 }
 
+/** schedule:queue-health + scheduler.view queue_health. @param {string|null} cwd */
+async function readQueueHealth(cwd) {
+  const state = await readQueue();
+  if (state.unreadable) {
+    return { unknown: true, reason: state.unreadable };
+  }
+  const now = Date.now();
+  const slotSnapshot = sessionSlots.snapshot();
+  const freeSlots = jobFreeSlots(slotSnapshot);
+  const verdict = starvation.classifyQueueHealth({
+    jobs: state.jobs,
+    paused: upgradeDrain.effectivePaused(state),
+    launchBlocks: state.launchBlocks,
+    runningSet,
+    freeSlots,
+    totalSlots: slotSnapshot.total,
+    lastRunAtMs: Date.parse(state.lastRunAt ?? ''),
+    lastPauseClearedAtMs: lastPauseClearedAt,
+    schedulerBootedAtMs: Date.parse(SCHEDULER_BOOTED_AT),
+    now,
+    cwd,
+  });
+  // Oldest running job across the whole machine (any project) — the
+  // number that actually explains slot saturation, alongside the
+  // machine-wide slot pool itself.
+  let oldestRunningAgeMs = null;
+  for (const j of state.jobs) {
+    if (j.status !== 'running' && !runningSet.has(j.slug)) continue;
+    const startedAtMs = j.startedAt ? Date.parse(j.startedAt) : NaN;
+    if (!Number.isFinite(startedAtMs)) continue;
+    const age = now - startedAtMs;
+    if (oldestRunningAgeMs === null || age > oldestRunningAgeMs) oldestRunningAgeMs = age;
+  }
+  return {
+    unknown: false,
+    now,
+    verdict,
+    slots: {
+      inUse: slotSnapshot.inUse,
+      total: slotSnapshot.total,
+      free: freeSlots,
+      source: slotSnapshot.envOverride ? 'env' : 'pool',
+    },
+    oldestRunningAgeMs,
+    lastRunAt: state.lastRunAt ?? null,
+    lastDispatchAttemptAt: state.lastDispatchAttemptAt ?? null,
+  };
+}
+
 module.exports = {
+  readQueueHealth,
   readScheduleState,
   readScheduleHealth,
   readRunLog,

@@ -116,6 +116,14 @@ require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
     updaterInstall: (/** @type {{ force: boolean }} */ o) => { if (!updaterHandle) throw new Error('updater not registered'); updaterHandle.updater.requestInstall(o); },
     updaterCancelDeferred: () => { if (!updaterHandle) throw new Error('updater not registered'); updaterHandle.updater.cancelDeferred(); return require('./updaterIpc.cjs').getUpdaterStatus(); },
   },
+  // views.cjs agent ops: the Electron-bound / index-local functions their IPC handlers call (late-bound).
+  viewsImpl: {
+    mcpStatus: () => probeMcpStatus(),
+    mcpCheckServer: (/** @type {any} */ p) => checkConfiguredMcpServer(p, { clientVersion: app.getVersion() }),
+    engageRulesPath: () => process.env.SESSION_MANAGER_ENGAGE_RULES || null,
+    voiceEngineStatus: () => require('./voiceHotkey.cjs').getVoiceEngine().engineStatus(),
+    macroJobStatus: (/** @type {any} */ p) => require('./lib/persona-macro/macroJobIpc.cjs').macroJobStatus(p, macroJobIpcDeps),
+  },
   // Agent ops (lib/agentOps): true when the window was alive to receive it.
   sendToRenderer: (/** @type {string} */ channel, /** @type {any} */ payload) => {
     const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());

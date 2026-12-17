@@ -587,6 +587,7 @@ function registerHandlers() {
 }
 
 module.exports = {
+  readSupervisorLog,
   startSupervisor,
   stopSupervisor,
   supervisorTick,

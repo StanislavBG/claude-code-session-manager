@@ -54,23 +54,26 @@ function buildTerminalPackArgs(payload, deps = {}) {
   }
 }
 
+/** packs:list + mcp.view packs. @param {() => { packs: any[] }} [listPacks] */
+function listPacksForDisplay(listPacks = require('./packCatalog.cjs').listPacks) {
+  try {
+    const res = listPacks();
+    const packs = (res && Array.isArray(res.packs) ? res.packs : []).map(toDisplay);
+    return { ok: true, packs };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
 /**
  * @param {{ ipcMain?: any, listPacks?: () => { packs: any[] }, findEpic?: Function, composePackSpawnArgs?: Function }} [opts]
  */
 function registerPacksHandlers(opts = {}) {
   const ipcMain = opts.ipcMain || require('electron').ipcMain;
   const listPacks = opts.listPacks || require('./packCatalog.cjs').listPacks;
-  ipcMain.handle('packs:list', async () => {
-    try {
-      const res = listPacks();
-      const packs = (res && Array.isArray(res.packs) ? res.packs : []).map(toDisplay);
-      return { ok: true, packs };
-    } catch (e) {
-      return { ok: false, error: e && e.message ? e.message : String(e) };
-    }
-  });
+  ipcMain.handle('packs:list', async () => listPacksForDisplay(listPacks));
   ipcMain.handle('packs:terminal-args', async (_e, payload) =>
     buildTerminalPackArgs(payload, { findEpic: opts.findEpic, composePackSpawnArgs: opts.composePackSpawnArgs }));
 }
 
-module.exports = { registerPacksHandlers, buildTerminalPackArgs };
+module.exports = { registerPacksHandlers, listPacksForDisplay, buildTerminalPackArgs };

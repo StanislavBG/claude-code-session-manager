@@ -11,6 +11,7 @@
 const { z } = require('zod');
 const { defineOp } = require('../agentOps.cjs');
 const { schemas: s } = require('../../../ipcSchemas.cjs');
+const { scrubSecrets } = require('../scrubSecrets.cjs');
 
 const M = '../../../';
 function defaultImpl() {
@@ -47,19 +48,6 @@ function defaultImpl() {
 /** @param {any} ctx @returns {any} */
 function impl(ctx) {
   return { ...defaultImpl(), ...((ctx && ctx.deps && ctx.deps.insightsImpl) || {}) };
-}
-
-const SECRET_KEY_RE = /token|secret|password|credential|cookie|authorization|api[_-]?key/i;
-/** Deep copy without any key that names a credential. @param {any} v @returns {any} */
-function scrubSecrets(v) {
-  if (Array.isArray(v)) return v.map(scrubSecrets);
-  if (v && typeof v === 'object') {
-    /** @type {any} */
-    const out = {};
-    for (const [k, x] of Object.entries(v)) if (!SECRET_KEY_RE.test(k)) out[k] = scrubSecrets(x);
-    return out;
-  }
-  return v;
 }
 
 /** One section of app.status; a failing probe reports its error instead of failing the op. @param {() => any} fn */

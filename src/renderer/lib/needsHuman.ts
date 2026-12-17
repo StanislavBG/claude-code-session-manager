@@ -8,13 +8,17 @@
  * Pure: no window access, no React.
  */
 
+/** True only when a ticket history holds a ticket with status 'needs-input'. */
+export function hasOpenQuestion(ticketHistory: ReadonlyArray<{ status: string }> | undefined | null): boolean {
+  return (ticketHistory ?? []).some((t) => t.status === 'needs-input')
+}
+
 /** True only when this Epic's chat has a ticket with status 'needs-input'. */
 export function epicHasOpenQuestion(
   epicId: string,
   chats: Record<string, { ticketHistory?: { status: string }[] }>,
 ): boolean {
-  const chat = chats[epicId]
-  return (chat?.ticketHistory ?? []).some((t) => t.status === 'needs-input')
+  return hasOpenQuestion(chats[epicId]?.ticketHistory)
 }
 
 /** Case-insensitive substrings of job.error → one plain cause sentence. First match wins. */

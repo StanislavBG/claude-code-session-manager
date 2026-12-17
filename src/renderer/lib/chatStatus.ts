@@ -1,13 +1,15 @@
 /**
  * chatStatus — one compact label for what a chat's agent is doing right now.
  * Pure: derived from the TabChat fields Chat already has. 'Waiting for you'
- * uses needsHuman's meaning (a ticket with status 'needs-input').
+ * reuses needsHuman.hasOpenQuestion. 'Working: <tool>' while the turn's last
+ * event is a tool_use; 'Thinking' once text follows it (or no tool ran).
  */
+import { hasOpenQuestion } from './needsHuman'
 import type { BadgeTone } from '../components/ui/Badge'
 
 export interface ChatStatusInput {
   running: boolean
-  stream?: string
+  lastEventKind?: 'text' | 'tool' | null
   liveToolUses?: ReadonlyArray<{ label: string }>
   ticketHistory?: ReadonlyArray<{ status: string }>
 }
@@ -28,10 +30,10 @@ export function chatStatusLabel(state: ChatStatusInput | undefined | null): Chat
   if (state.running) {
     const tools = state.liveToolUses ?? []
     const last = tools[tools.length - 1]
-    if (last && !(state.stream ?? '')) return { label: `Working: ${truncate(last.label)}`, tone: 'accent' }
+    if (last && state.lastEventKind === 'tool') return { label: `Working: ${truncate(last.label)}`, tone: 'accent' }
     return { label: 'Thinking', tone: 'default' }
   }
-  if ((state.ticketHistory ?? []).some((t) => t.status === 'needs-input')) {
+  if (hasOpenQuestion(state.ticketHistory)) {
     return { label: 'Waiting for you', tone: 'warn' }
   }
   return { label: 'Idle', tone: 'dim' }

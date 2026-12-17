@@ -183,6 +183,8 @@ export interface TabChat {
   stream: string
   /** Tool/skill/MCP calls accumulated for the in-flight run (mirrors `stream`). */
   liveToolUses: ToolUseTrace[]
+  /** Kind of the latest event this turn (text delta vs tool_use); null between turns. */
+  lastEventKind?: 'text' | 'tool' | null
   /** Prompts submitted while `running` was true, FIFO — dispatched one at a time on completion. */
   queue: PromptTicket[]
   /**
@@ -285,7 +287,7 @@ const EMPTY: TabChat = {
   queuedPosition: 0,
   started: false,
   stream: '',
-  liveToolUses: [],
+  liveToolUses: [], lastEventKind: null,
   queue: [],
   activeTicket: null,
   ticketHistory: [],
@@ -522,7 +524,7 @@ function pushTurn(
       running: false,
       queuedPosition: 0,
       stream: '',
-      liveToolUses: [],
+      liveToolUses: [], lastEventKind: null,
       activeTicket: null,
       ticketHistory,
       ...extra,
@@ -911,7 +913,7 @@ function dispatchToPrd(tabId: string, ticket: PromptTicket): void {
       running: false,
       queuedPosition: 0,
       stream: '',
-      liveToolUses: [],
+      liveToolUses: [], lastEventKind: null,
       activeTicket: null,
       ticketHistory: appendTicketHistory(c.ticketHistory ?? [], { ...ticket, status: 'failed', completedAt: Date.now() }),
     }))
@@ -986,7 +988,7 @@ function dispatchToPrd(tabId: string, ticket: PromptTicket): void {
             running: false,
             queuedPosition: 0,
             stream: '',
-            liveToolUses: [],
+            liveToolUses: [], lastEventKind: null,
             activeTicket: null,
             ticketHistory: history,
           }
@@ -1425,13 +1427,13 @@ if (typeof window !== 'undefined' && window.api?.chat) {
     patch(tabId, (c) => ({ ...c, running: true, queuedPosition: position }))
   })
   window.api.chat.onRunStarted(({ tabId }) => {
-    patch(tabId, (c) => ({ ...c, running: true, started: true, queuedPosition: 0, stream: '', liveToolUses: [] }))
+    patch(tabId, (c) => ({ ...c, running: true, started: true, queuedPosition: 0, stream: '', liveToolUses: [], lastEventKind: null }))
   })
   window.api.chat.onOutput(({ tabId, delta }) => {
-    patch(tabId, (c) => ({ ...c, stream: c.stream + delta }))
+    patch(tabId, (c) => ({ ...c, stream: c.stream + delta, lastEventKind: 'text' }))
   })
   window.api.chat.onToolUse(({ tabId, id, kind, label, diff, detail }) => {
-    patch(tabId, (c) => ({ ...c, liveToolUses: [...c.liveToolUses, { id, kind, label, diff, detail }] }))
+    patch(tabId, (c) => ({ ...c, liveToolUses: [...c.liveToolUses, { id, kind, label, diff, detail }], lastEventKind: 'tool' }))
   })
   window.api.chat.onComplete(({ tabId, finalMessage }) => {
     capturePromptSessionTurn(tabId, 'assistant', finalMessage)
@@ -1456,7 +1458,7 @@ if (typeof window !== 'undefined' && window.api?.chat) {
           turns: dup
             ? c.turns
             : [...c.turns, { id: turnId(), role: 'assistant', text: answerBody, at: Date.now(), toolUses: c.liveToolUses }],
-          liveToolUses: [],
+          liveToolUses: [], lastEventKind: null,
         }
       })
       pushTurn(

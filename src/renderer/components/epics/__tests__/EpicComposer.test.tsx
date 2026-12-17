@@ -322,9 +322,9 @@ describe('EpicComposer', () => {
       await vi.waitFor(() => expect(capturedVoiceOpts).not.toBeNull())
     })
 
-    act(() => capturedVoiceOpts.onFinal('cancel'))
+    act(() => capturedVoiceOpts.onFinal('submit'))
     const textarea = el.querySelector('[data-testid="epic-composer-textarea"]') as HTMLTextAreaElement
-    expect(textarea.value).toBe('cancel')
+    expect(textarea.value).toBe('submit')
     expect(cancelSpy).not.toHaveBeenCalled()
   })
 })

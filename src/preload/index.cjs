@@ -703,6 +703,12 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('promptSessions:inbound-auto-approve', listener);
       return () => ipcRenderer.removeListener('promptSessions:inbound-auto-approve', listener);
     },
+    /** Main (agentOps epic.cjs) asks the renderer to complete/approve/discard an Epic. */
+    onAgentRequest: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('promptSessions:agentRequest', listener);
+      return () => ipcRenderer.removeListener('promptSessions:agentRequest', listener);
+    },
     /** Fires when the main process (currently only the scheduler's
      *  response-event append) appends an event to a PromptSession's chain on
      *  disk — lets an already-hydrated Epic pick it up live instead of

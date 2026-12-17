@@ -4002,6 +4002,7 @@ export interface SessionManagerAPI {
   promptSessions: {
     /** Main requests approve-and-start of a verified inbound proposal. */
     onInboundAutoApprove: (handler: (e: { cwd: string; epicId: string }) => void) => () => void;
+    onAgentRequest: (handler: (e: { action: 'complete' | 'approve' | 'discard'; cwd: string; epicId: string; claudeSessionId: string }) => void) => () => void;
     /** Fires when the main process appends an event to a PromptSession's
      *  chain on disk (currently only the scheduler's response-event append
      *  from notifyOriginatingTab) — lets an already-hydrated Epic pick it up

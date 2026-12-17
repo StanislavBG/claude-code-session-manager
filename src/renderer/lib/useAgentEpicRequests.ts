@@ -1,0 +1,116 @@
+/**
+ * Agent Epic requests — main's agentOps (src/main/lib/agentOps/ops/epic.cjs) asks the
+ * renderer, over 'promptSessions:agentRequest', to complete, approve or discard an
+ * Epic. The renderer owns those flows, so this hook runs the SAME store actions the
+ * buttons run (markCompleted / approveAndStart) — same toasts, same rollback, no
+ * second status writer.
+ *
+ * The action waits until that Epic's chat run is idle so the agent's last message is
+ * not cut off. A pending request is dropped (with a toast) after 10 minutes or when
+ * the Epic's status changes meanwhile. Pending requests live only in memory: an app
+ * reload drops them. An unknown Epic, or a second request for an Epic that already
+ * has one pending, is ignored.
+ *
+ * Stores are islands: chat + promptSessions are read via getState()/subscribe inside
+ * the effect, never via a cross-store subscription.
+ */
+import { useEffect } from 'react'
+import { usePromptSessions } from '../state/promptSessions'
+import { useChat } from '../state/chat'
+import { toast } from '../state/toast'
+import { approveAndStart } from './inboundAutoApprove'
+
+export type AgentEpicRequest = {
+  action: 'complete' | 'approve' | 'discard'
+  cwd: string
+  epicId: string
+  claudeSessionId: string
+}
+
+export const AGENT_REQUEST_TTL_MS = 10 * 60 * 1000
+
+function isIdle(epicId: string): boolean {
+  const c = useChat.getState().chats[epicId]
+  return !c || (!c.running && c.queuedPosition === 0)
+}
+
+function run(req: AgentEpicRequest): void {
+  const ps = usePromptSessions.getState()
+  const epic = ps.sessions[req.epicId]
+  if (!epic) return
+  if (req.action === 'complete') {
+    void ps.markCompleted(req.epicId, 'agent').catch(() => {})
+  } else if (req.action === 'discard') {
+    void ps.markCompleted(req.epicId, 'agent discard').catch(() => {})
+  } else {
+    approveAndStart(epic, 'agent', 'external')
+  }
+}
+
+/** Returns a request handler + a dispose that clears every pending request. */
+export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicRequest) => void; dispose: () => void } {
+  const pending = new Map<string, () => void>()
+
+  const handle = (req: AgentEpicRequest): void => {
+    if (!req || typeof req.epicId !== 'string') return
+    const epic = usePromptSessions.getState().sessions[req.epicId]
+    if (!epic) return
+    if (pending.has(req.epicId)) return
+    if (isIdle(req.epicId)) {
+      run(req)
+      return
+    }
+    const status = epic.status
+    let unsubChat = (): void => {}
+    let unsubPs = (): void => {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clear = (): void => {
+      unsubChat()
+      unsubPs()
+      if (timer) clearTimeout(timer)
+      pending.delete(req.epicId)
+    }
+    const drop = (why: string): void => {
+      clear()
+      toast.error(`Agent ${req.action} request for "${req.epicId}" dropped: ${why}.`)
+    }
+    unsubChat = useChat.subscribe(() => {
+      if (!pending.has(req.epicId) || !isIdle(req.epicId)) return
+      clear()
+      const fresh = usePromptSessions.getState().sessions[req.epicId]
+      if (!fresh) return
+      if (fresh.status !== status) {
+        toast.error(`Agent ${req.action} request for "${req.epicId}" dropped: its status changed.`)
+        return
+      }
+      run(req)
+    })
+    unsubPs = usePromptSessions.subscribe((s) => {
+      if (!pending.has(req.epicId)) return
+      const fresh = s.sessions[req.epicId]
+      if (!fresh) drop('the session is gone')
+      else if (fresh.status !== status) drop('its status changed')
+    })
+    timer = setTimeout(() => drop('the chat run did not finish within 10 minutes'), AGENT_REQUEST_TTL_MS)
+    pending.set(req.epicId, clear)
+  }
+
+  const dispose = (): void => {
+    for (const clear of [...pending.values()]) clear()
+  }
+  return { handle, dispose }
+}
+
+/** Mount once (App.tsx). */
+export function useAgentEpicRequests(): void {
+  useEffect(() => {
+    const sub = window.api?.promptSessions?.onAgentRequest
+    if (typeof sub !== 'function') return
+    const h = createAgentEpicRequestHandler()
+    const off = sub(h.handle)
+    return () => {
+      off()
+      h.dispose()
+    }
+  }, [])
+}

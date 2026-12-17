@@ -456,6 +456,16 @@ describe('needsYou evidence', () => {
     expect(res.body.error).toBe('question_does_not_state_direction');
   });
 
+  test('negated title answered yes => 403, nothing written', async () => {
+    item.title = "Should I not turn on 'Scripts may run Tasks' for the Bilko project?";
+    item.answer = 'Yes';
+    const res = await call(body());
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('question_does_not_state_direction');
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
   test('wrong-direction answer => 403', async () => {
     item.answer = 'Keep it off and pause G-blog';
     const res = await call(body());

@@ -40,7 +40,8 @@
  *     answer), even for the own project: naming is text-based via quoteNamesTarget,
  *     an item's cwd/epicId fields are NEVER used for authorization; 3b. 403
  *     question_does_not_state_direction unless (a) the answer is a bare yes
- *     (isAffirmativeAnswer) and the title states only `enabled`, or (b) the answer
+ *     (isAffirmativeAnswer) and the title states only `enabled` with no
+ *     negation/deferral token, or (b) the answer
  *     states only `enabled` and has no negation/deferral token (no, not, n't,
  *     never, later, wait, hold, cancel, pause, instead, unless, but, only, after;
  *     'keep (it) off' is a direction phrase for enabled:false) — a refusal never
@@ -60,8 +61,12 @@
  * Live proof is an architect probe after release: this is an authed admin route
  * and job sandboxes have no host loopback.
  *
- * Scripts, scheduled jobs and Tasks cannot reach this: their prompts are never
- * recorded in humanPromptLedger (only the Chat view records them).
+ * Trust boundary: the admin token. Any caller holding it is trusted to call this
+ * route; caller_not_interactive only refuses origin session ids that resolve to
+ * no Epic (jobs, Tasks) — it does not authenticate the caller. What a caller
+ * cannot do is forge the evidence: scripts, scheduled jobs and Tasks never have
+ * their prompts recorded in humanPromptLedger (only the Chat view records them),
+ * so a quote from them never verifies.
  * Registered by taskAdminRoutes.cjs registerAdminRoute.
  */
 'use strict';
@@ -137,7 +142,8 @@ const NEGATION_RE = /(^|[^a-z0-9])(no|not|never|later|wait|hold|cancel|pause|ins
  * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
  */
 function needsYouStatesDirection(title, answer, enabled, isAffirmative) {
-  if (isAffirmative(answer) && statesDirection(title, enabled, true)) return true;
+  const t = title.toLowerCase().replace(/[’‘`]/g, "'");
+  if (isAffirmative(answer) && statesDirection(title, enabled, true) && !NEGATION_RE.test(t)) return true;
   const a = answer.toLowerCase().replace(/[’‘`]/g, "'");
   return statesDirection(answer, enabled, true) && !NEGATION_RE.test(a);
 }

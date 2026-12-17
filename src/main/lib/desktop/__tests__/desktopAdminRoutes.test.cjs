@@ -55,6 +55,15 @@ function auditLines() {
   return fs.readFileSync(settings.auditPath(home), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 }
 
+test('settings: a stored provider survives a changed default (merge over DEFAULTS)', () => {
+  fs.mkdirSync(path.dirname(settings.settingsPath(home)), { recursive: true });
+  fs.writeFileSync(settings.settingsPath(home), JSON.stringify({ provider: 'ollama:qwen2.5vl:7b' }));
+  const got = settings.readDesktopSettings(home);
+  expect(got.provider).toBe('ollama:qwen2.5vl:7b');
+  expect(got.provider).not.toBe(settings.DEFAULTS.provider);
+  expect(got.defaultMode).toBe(settings.DEFAULTS.defaultMode);
+});
+
 test('settings: defaults, malformed fallback, strict zod', () => {
   expect(settings.readDesktopSettings(home)).toEqual({ enabled: false, provider: 'ollama:qwen3-vl:4b-instruct', defaultMode: 'dry-run', hostedConsent: false });
   fs.mkdirSync(path.dirname(settings.settingsPath(home)), { recursive: true });

@@ -95,7 +95,7 @@ describe('assetFor', () => {
 });
 
 describe('validatePin', () => {
-  const good = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'freefall.lock.json'), 'utf8'));
+  const good = readPin();
   test('accepts the shipped lock', () => {
     expect(validatePin(good).ok).toBe(true);
   });

@@ -14,7 +14,7 @@ const { bump, main } = require('../freefall-bump.cjs');
 const { readPin } = require('../../src/main/lib/desktop/freefallPin.cjs');
 
 const SHIPPED = path.resolve(__dirname, '../../src/main/lib/desktop/freefall.lock.json');
-const pin = JSON.parse(fs.readFileSync(SHIPPED, 'utf8'));
+const pin = readPin(SHIPPED);
 
 let dir;
 let lockPath;
@@ -60,7 +60,7 @@ test('newer -> PINNED, readPin succeeds, only tag/publishedAt/sha change', async
   const p = readPin(lockPath);
   expect(p.tag).toBe('v0.4.0');
   expect(p.publishedAt).toBe('2026-12-20T00:00:00Z');
-  expect(Object.keys(JSON.parse(fs.readFileSync(lockPath, 'utf8')))).toEqual(Object.keys(pin));
+  expect(Object.keys(JSON.parse(fs.readFileSync(lockPath, 'utf8')))).toEqual(Object.keys(JSON.parse(before)));
   expect(Object.values(p.assets).map((a) => a.sha256)).toEqual([h('a'), h('b'), h('c')]);
   expect(p.mcpTools).toEqual(pin.mcpTools);
   expect(fs.readFileSync(lockPath, 'utf8').endsWith('}\n')).toBe(true);

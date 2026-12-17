@@ -42,6 +42,7 @@ function harness(o = {}) {
     spawnImpl,
     settings,
     connectProbe: vi.fn(async () => listening),
+    isPortFree: o.isPortFree || (async (p) => !(o.busy || []).includes(p)),
     findFile: vi.fn(async (dir, name) => `${dir}/x/${name}`),
     kill: (pid, sig) => { kills.push({ pid: Math.abs(pid), sig }); },
     execFile: (f, a, op, cb) => { kills.push({ pid: Number(a[1]), sig: 'taskkill' }); cb(null); },
@@ -92,12 +93,14 @@ test('ac-3 provider change restarts brain', async () => {
 
 test('ac-3 failures', async () => {
   expect(await harness({ notInstalled: true }).rt.start()).toEqual({ ok: false, reason: 'not-installed' });
-  expect(await harness({ listening: true }).rt.start()).toEqual({ ok: false, reason: 'port-in-use' });
+  const all = [8765]; for (let p = 18765; p <= 18800; p++) all.push(p);
+  expect(await harness({ busy: all }).rt.start()).toEqual({ ok: false, reason: 'port-in-use' });
+  expect(await harness({ isPortFree: async () => { throw new Error('x'); } }).rt.start()).toEqual({ ok: false, reason: 'port-in-use' });
   const hang = harness({ brainBehavior: 'hang' });
   expect(await hang.rt.start()).toEqual({ ok: false, reason: 'brain-not-ready' });
   expect(hang.kills).toEqual([{ pid: hang.spawns[0].child.pid, sig: 'SIGKILL' }]);
   const bad = createFreefallRuntime({ platform: 'linux', install: async () => INST, spawnImpl: () => { throw new Error('x'); },
-    settings: () => ({ provider: 'ollama:a' }), connectProbe: async () => false, findFile: async () => null });
+    settings: () => ({ provider: 'ollama:a' }), connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null });
   expect(await bad.start()).toEqual({ ok: false, reason: 'spawn-failed' });
 });
 
@@ -106,7 +109,7 @@ test('ac-3 brain-exited when child exits before ready', async () => {
   const rt = createFreefallRuntime({ platform: 'linux', install: async () => INST,
     spawnImpl: () => { child = fakeChild(); return child; },
     settings: () => ({ provider: 'ollama:a' }),
-    connectProbe: async () => false, findFile: async () => null,
+    connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null,
     kill: () => {}, sleep: async () => { child.emit('exit', 1); }, now: () => 0 });
   expect(await rt.start()).toEqual({ ok: false, reason: 'brain-exited' });
 });
@@ -196,6 +199,7 @@ function macHarness(o = {}) {
     spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
     settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
     connectProbe: async () => false,
+    isPortFree: async () => true,
     controlCall,
     sleep: async (ms) => { t += ms; },
     now: () => t,
@@ -263,9 +267,9 @@ test('ac-6 status, stop, stopAllSync', async () => {
   const h = harness();
   const s0 = h.rt.status();
   expect(s0).toBeInstanceOf(Promise);
-  expect(await s0).toEqual({ installed: true, tag: 'vTEST-fixture', brainRunning: false, taskRunning: false, platform: 'linux', modes: ['dry-run', 'guide', 'background'] });
+  expect(await s0).toEqual({ installed: true, tag: 'vTEST-fixture', brainRunning: false, taskRunning: false, platform: 'linux', port: null, modes: ['dry-run', 'guide', 'background'] });
   await h.rt.start();
-  expect((await h.rt.status()).brainRunning).toBe(true);
+  expect(await h.rt.status()).toMatchObject({ brainRunning: true, port: 8765 });
   h.rt.stopAllSync();
   expect(h.kills.at(-1)).toEqual({ pid: h.spawns[0].child.pid, sig: 'SIGKILL' });
   expect((await h.rt.status()).brainRunning).toBe(false);
@@ -275,4 +279,39 @@ test('ac-6 status, stop, stopAllSync', async () => {
   await h.rt.stop();
   expect(h.kills.at(-1)).toEqual({ pid: h.spawns[1].child.pid, sig: 'SIGTERM' });
   expect((await harness({ notInstalled: true }).rt.status())).toMatchObject({ installed: false, reason: 'not-installed' });
+});
+
+test('owner token + brain URL shared with client; fallback port', async () => {
+  const h = clientHarness({ busy: [8765, 18765] });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  const [b, c] = h.spawns;
+  expect(b.args.slice(0, 3)).toEqual(['brain', '--port', '18766']);
+  expect(c.opts.env.FREEFALL_OWNER_TOKEN).toBe(b.opts.env.FREEFALL_OWNER_TOKEN);
+  const url = c.args[c.args.indexOf('--brain') + 1];
+  expect(url).toBe('ws://127.0.0.1:18766/v1/session');
+  expect(c.opts.env.FREEFALL_OWNER_BRAIN).toBe(url);
+  expect(b.opts.env.FREEFALL_OWNER_BRAIN).toBeUndefined();
+  expect(await h.rt.status()).toMatchObject({ port: 18766 });
+});
+
+test('env: only the vendor key reaches the brain, none reaches the client', async () => {
+  const keys = { OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a', CLAUDE_API_KEY: 'c', GEMINI_API_KEY: 'g', OPENROUTER_API_KEY: 'r' };
+  for (const [k, v] of Object.entries(keys)) vi.stubEnv(k, v);
+  try {
+    const h = clientHarness({ settings: { provider: 'OpenAI:gpt', hostedConsent: true } });
+    expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+    const [b, c] = h.spawns;
+    expect(b.opts.env.OPENAI_API_KEY).toBe('o');
+    for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY']) expect(b.opts.env[k]).toBeUndefined();
+    for (const k of Object.keys(keys)) expect(c.opts.env[k]).toBeUndefined();
+    const a = harness({ settings: { provider: 'anthropic:x' } });
+    await a.rt.start();
+    expect(a.spawns[0].opts.env).toMatchObject({ ANTHROPIC_API_KEY: 'a', CLAUDE_API_KEY: 'c' });
+    expect(a.spawns[0].opts.env.OPENAI_API_KEY).toBeUndefined();
+    for (const p of ['mystery:x', 'nocolon', 'ollama:m']) {
+      const u = harness({ settings: { provider: p } });
+      await u.rt.start();
+      for (const k of Object.keys(keys)) expect(u.spawns[0].opts.env[k]).toBeUndefined();
+    }
+  } finally { vi.unstubAllEnvs(); }
 });

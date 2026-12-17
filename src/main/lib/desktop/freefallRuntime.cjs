@@ -11,13 +11,24 @@
  */
 
 const crypto = require('node:crypto');
+const net = require('node:net');
 const path = require('node:path');
+const { cleanChildEnv } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const freefallControlSocket = require('./freefallControlSocket.cjs');
 
 const HOST = '127.0.0.1';
 const PORT = 8765;
-const BRAIN_URL = `ws://${HOST}:${PORT}/v1/session`;
+const FALLBACK_PORTS = [18765, 18800];
+const brainUrl = (port) => `ws://${HOST}:${port}/v1/session`;
+const BRAIN_URL = brainUrl(PORT);
+const VENDOR_KEYS = {
+  anthropic: ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  gemini: ['GEMINI_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  ollama: [], lmstudio: [], vllm: [],
+};
 const READY_TIMEOUT_MS = 15000;
 const PROBE_INTERVAL_MS = 250;
 const OUTPUT_CAP = 8 * 1024;
@@ -33,6 +44,23 @@ function capTail(s) {
   return s.length > OUTPUT_CAP ? s.slice(s.length - OUTPUT_CAP) : s;
 }
 
+/** Production port check: bind 127.0.0.1:<port> briefly. */
+function defaultIsPortFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, HOST, () => srv.close(() => resolve(true)));
+  });
+}
+
+/** Vendor = lowercase text before the first colon; unknown/no colon → no keys. */
+function vendorKeys(provider) {
+  const i = String(provider || '').indexOf(':');
+  if (i < 0) return [];
+  const v = provider.slice(0, i).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(VENDOR_KEYS, v) ? VENDOR_KEYS[v] : [];
+}
+
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
@@ -40,6 +68,7 @@ function createFreefallRuntime(opts = {}) {
   const now = opts.now || (() => Date.now());
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
+  const isPortFree = opts.isPortFree || defaultIsPortFree;
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
 
   let brain = null; // { child, provider, exited }
@@ -52,12 +81,29 @@ function createFreefallRuntime(opts = {}) {
     return { provider: String(s.provider || ''), hostedConsent: s.hostedConsent === true };
   }
 
-  function childEnv(token) {
-    return { ...process.env, FREEFALL_OWNER_TOKEN: token, APPIMAGE_EXTRACT_AND_RUN: '1' };
+  /** role 'brain' gets only its vendor key; 'client' gets no key plus the brain URL. */
+  function childEnv(role, token, port, provider) {
+    const env = cleanChildEnv();
+    env.FREEFALL_OWNER_TOKEN = token;
+    env.APPIMAGE_EXTRACT_AND_RUN = '1';
+    if (role === 'client') env.FREEFALL_OWNER_BRAIN = brainUrl(port);
+    else {
+      for (const k of vendorKeys(provider)) {
+        if (process.env[k] !== undefined) env[k] = process.env[k];
+      }
+    }
+    return env;
   }
 
-  function spawnOpts(token) {
-    return { ...detachedSpawnOpts({ platform }), env: childEnv(token), stdio: ['ignore', 'pipe', 'pipe'] };
+  function spawnOpts(env) {
+    return { ...detachedSpawnOpts({ platform }), env, stdio: ['ignore', 'pipe', 'pipe'] };
+  }
+
+  async function pickPort() {
+    const free = async (p) => { try { return (await isPortFree(p)) === true; } catch { return false; } };
+    if (await free(PORT)) return PORT;
+    for (let p = FALLBACK_PORTS[0]; p <= FALLBACK_PORTS[1]; p++) if (await free(p)) return p;
+    return null;
   }
 
   async function doInstall() {
@@ -67,12 +113,12 @@ function createFreefallRuntime(opts = {}) {
     return lastInstall;
   }
 
-  async function probe() {
-    try { return !!(await connectProbe(HOST, PORT)); } catch { return false; }
+  async function probe(port) {
+    try { return !!(await connectProbe(HOST, port)); } catch { return false; }
   }
 
-  async function brainCommand(inst, provider) {
-    const flags = ['--port', String(PORT), '--only-named-hosted', '--decider', 'local', '--provider', provider];
+  async function brainCommand(inst, provider, port) {
+    const flags = ['--port', String(port), '--only-named-hosted', '--decider', 'local', '--provider', provider];
     if (platform === 'win32') {
       const py = await findFile(inst.dir, 'python.exe');
       if (!py) return null;
@@ -136,14 +182,15 @@ function createFreefallRuntime(opts = {}) {
     }
     const inst = await doInstall();
     if (!inst) return { ok: false, reason: 'not-installed' };
-    if (await probe()) return { ok: false, reason: 'port-in-use' };
-    const c = await brainCommand(inst, provider);
+    const port = await pickPort();
+    if (port === null) return { ok: false, reason: 'port-in-use' };
+    const c = await brainCommand(inst, provider, port);
     if (!c) return { ok: false, reason: 'not-installed' };
     const token = crypto.randomBytes(32).toString('hex');
     let child;
-    try { child = spawnImpl(c.cmd, c.args, spawnOpts(token)); } catch { return { ok: false, reason: 'spawn-failed' }; }
+    try { child = spawnImpl(c.cmd, c.args, spawnOpts(childEnv('brain', token, port, provider))); } catch { return { ok: false, reason: 'spawn-failed' }; }
     if (!child) return { ok: false, reason: 'spawn-failed' };
-    const b = { child, provider, exited: false, spawnError: false };
+    const b = { child, provider, port, token, exited: false, spawnError: false };
     brain = b;
     child.on('exit', () => { b.exited = true; if (brain === b) brain = null; });
     child.on('error', () => { b.exited = true; b.spawnError = true; if (brain === b) brain = null; });
@@ -155,7 +202,7 @@ function createFreefallRuntime(opts = {}) {
         if (child.pid) kill(child.pid, 'SIGKILL');
         return { ok: false, reason: b.spawnError ? 'spawn-failed' : 'brain-exited' };
       }
-      if (await probe()) {
+      if (await probe(port)) {
         if (b.exited) continue;
         return { ok: true };
       }
@@ -235,12 +282,14 @@ function createFreefallRuntime(opts = {}) {
         cmd = inst.entry;
         pre = ['client'];
       }
-      const args = [...pre, '--brain', BRAIN_URL, '--mode', v.mode, '--text', v.text];
+      const b = brain;
+      if (!b || b.exited) return { ok: false, reason: 'brain-exited' };
+      const url = brainUrl(b.port);
+      const args = [...pre, '--brain', url, '--mode', v.mode, '--text', v.text];
       if (v.app) args.push('--private', v.app);
       args.push('--seconds', String(v.seconds), '--yes');
-      const token = crypto.randomBytes(32).toString('hex');
       let child;
-      try { child = spawnImpl(cmd, args, spawnOpts(token)); } catch { return { ok: false, reason: 'spawn-failed' }; }
+      try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, ''))); } catch { return { ok: false, reason: 'spawn-failed' }; }
       slot.child = child;
       return await new Promise((resolve) => {
         let out = ''; let err = ''; let timedOut = false; let done = false;
@@ -271,6 +320,7 @@ function createFreefallRuntime(opts = {}) {
       brainRunning: false,
       taskRunning: !!task,
       platform,
+      port: null,
       modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive'),
     };
     if (platform === 'darwin') {
@@ -285,11 +335,13 @@ function createFreefallRuntime(opts = {}) {
       };
     }
     if (!inst) return { ...base, reason: 'not-installed' };
-    base.brainRunning = !!(brain && !brain.exited) && (await probe());
+    const b = brain && !brain.exited ? brain : null;
+    base.port = b ? b.port : null;
+    base.brainRunning = !!b && (await probe(b.port));
     return base;
   }
 
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT };
+module.exports = { createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

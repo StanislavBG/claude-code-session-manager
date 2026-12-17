@@ -81,6 +81,10 @@ Settings live in `~/.claude/session-manager/desktop.json` (`desktopSettings.cjs`
 to **false**. While off, every run is refused with `desktop-control-off`. Install is still allowed
 while off, so a user can download before turning it on.
 
+The default `provider` is `ollama:qwen2.5vl:7b` (FreeFall's own documented example). Pull it first
+with `ollama pull qwen2.5vl:7b` (about 6 GB). `qwen3-vl` needs a newer Ollama: 0.18 answers its
+pull with 412. Existing `desktop.json` files keep whatever provider they already name.
+
 ## hostedConsent
 
 The client is passed `--yes` only when the provider is local (`ollama:`, `lmstudio:`, `vllm:`) or

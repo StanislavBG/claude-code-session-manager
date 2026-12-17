@@ -55,6 +55,8 @@ describe('DesktopControlSection', () => {
     expect(q('desktop-control-status')!.textContent).toContain('not supported')
     expect(container.textContent).toContain('Off by default. Runs on this computer only; agents in scheduled jobs can never use it.')
     expect(container.textContent).toContain('Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them.')
+    expect(container.textContent).toContain('ollama pull qwen2.5vl:7b')
+    expect(container.textContent).toContain('qwen3-vl needs a newer Ollama')
   })
   it('no pinned line without pinnedTag; installed tag when installed', async () => {
     mkApi({}, { installed: true })

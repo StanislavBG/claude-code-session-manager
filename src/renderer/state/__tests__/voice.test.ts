@@ -151,11 +151,26 @@ describe('voice.ts onFinal — dormant vs live tab delivery', () => {
     useSessions.setState({ tabs: [makeTab({ id: 't1', status: 'dormant' })] })
 
     const opts = await startAndCapture(useVoice, 't1')
+    opts.onFinal('clear')
+
+    // Not treated as the "clear" voice command (which would pty.write \x15).
+    expect(ptyWrite).not.toHaveBeenCalled()
+    expect(useChat.getState().chats['t1']?.pendingVoiceText).toBe('clear')
+  })
+
+  it('a lone "cancel" (stop utterance) is dropped for a dormant tab', async () => {
+    const { ptyWrite } = installWindowApiMock()
+    const { useSessions } = await import('../sessions')
+    const { useChat } = await import('../chat')
+    const { useVoice } = await import('../voice')
+
+    useSessions.setState({ tabs: [makeTab({ id: 't1', status: 'dormant' })] })
+
+    const opts = await startAndCapture(useVoice, 't1')
     opts.onFinal('cancel')
 
-    // Not treated as the "cancel" voice command (which would pty.write \x1b).
     expect(ptyWrite).not.toHaveBeenCalled()
-    expect(useChat.getState().chats['t1']?.pendingVoiceText).toBe('cancel')
+    expect(useChat.getState().chats['t1']?.pendingVoiceText).toBeUndefined()
   })
 
   it('regression: a matched voice command still dispatches its control sequence for a live tab', async () => {
@@ -227,9 +242,24 @@ describe('voice.ts onFinal — sink mode (e.g. EpicComposer dictation)', () => {
 
     const sink = vi.fn()
     const opts = await startAndCapture(useVoice, 'epic-1', { sink })
+    opts.onFinal('clear')
+
+    expect(sink).toHaveBeenCalledWith('clear')
+    expect(ptyWrite).not.toHaveBeenCalled()
+  })
+
+  it('a lone "cancel" (stop utterance) is dropped in sink mode', async () => {
+    const { ptyWrite } = installWindowApiMock()
+    const { useSessions } = await import('../sessions')
+    const { useVoice } = await import('../voice')
+
+    useSessions.setState({ tabs: [] })
+
+    const sink = vi.fn()
+    const opts = await startAndCapture(useVoice, 'epic-1', { sink })
     opts.onFinal('cancel')
 
-    expect(sink).toHaveBeenCalledWith('cancel')
+    expect(sink).not.toHaveBeenCalled()
     expect(ptyWrite).not.toHaveBeenCalled()
   })
 

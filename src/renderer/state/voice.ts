@@ -517,6 +517,14 @@ const ASR_HALLUCINATIONS = new Set([
   'Bye!',
 ])
 
+/** E2E test hook: append a delivered transcript to window.__transcripts (capped at 500). No-op when absent. */
+function recordTranscriptHook(entry: { tabId: string; text: string }): void {
+  const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
+  if (!w.__transcripts) return
+  w.__transcripts.push(entry)
+  if (w.__transcripts.length > 500) w.__transcripts.shift()
+}
+
 export const useVoice = create<VoiceState>((set, get) => {
   function armModelIdleRelease() {
     clearModelIdleRelease()
@@ -711,11 +719,7 @@ export const useVoice = create<VoiceState>((set, get) => {
             useChat.getState().setPendingVoiceText(tabId, trimmed)
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             if (get().autoSubmit) armSubmit(tabId)
-            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-            if (w.__transcripts) {
-              w.__transcripts.push({ tabId, text: trimmed })
-              if (w.__transcripts.length > 500) w.__transcripts.shift()
-            }
+            recordTranscriptHook({ tabId, text: trimmed })
             return
           }
           const cmd = matchVoiceCommand(trimmed)
@@ -725,22 +729,14 @@ export const useVoice = create<VoiceState>((set, get) => {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             // Voice commands ARE the submission — no separate countdown needed.
             cancelSubmitInternal()
-            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-            if (w.__transcripts) {
-              w.__transcripts.push({ tabId, text: trimmed })
-              if (w.__transcripts.length > 500) w.__transcripts.shift()
-            }
+            recordTranscriptHook({ tabId, text: trimmed })
             return
           }
           window.api.pty.write({ tabId, data: trimmed })
           set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
           // Auto-submit: arm the countdown. Fires Enter + closes mic at submitDelayMs.
           if (get().autoSubmit) armSubmit(tabId)
-          const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-          if (w.__transcripts) {
-            w.__transcripts.push({ tabId, text: trimmed })
-            if (w.__transcripts.length > 500) w.__transcripts.shift()
-          }
+          recordTranscriptHook({ tabId, text: trimmed })
       }
       const handle = createRecognition({
         inputDeviceId: deviceId,

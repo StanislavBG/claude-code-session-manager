@@ -56,7 +56,7 @@ function auditLines() {
 }
 
 test('settings: defaults, malformed fallback, strict zod', () => {
-  expect(settings.readDesktopSettings(home)).toEqual({ enabled: false, provider: 'ollama:qwen2.5vl:7b', defaultMode: 'dry-run', hostedConsent: false });
+  expect(settings.readDesktopSettings(home)).toEqual({ enabled: false, provider: 'ollama:qwen3-vl:4b-instruct', defaultMode: 'dry-run', hostedConsent: false });
   fs.mkdirSync(path.dirname(settings.settingsPath(home)), { recursive: true });
   fs.writeFileSync(settings.settingsPath(home), '{nope');
   expect(settings.readDesktopSettings(home).enabled).toBe(false);

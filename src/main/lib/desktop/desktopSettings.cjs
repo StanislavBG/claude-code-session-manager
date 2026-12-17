@@ -22,7 +22,7 @@ const { z } = require('zod');
 const { writeJsonAtomicSync, readJsonOrSync } = require('../util/atomicFs.cjs');
 
 const MODES = ['dry-run', 'guide', 'background', 'drive'];
-const DEFAULTS = Object.freeze({ enabled: false, provider: 'ollama:qwen2.5vl:7b', defaultMode: 'dry-run', hostedConsent: false });
+const DEFAULTS = Object.freeze({ enabled: false, provider: 'ollama:qwen3-vl:4b-instruct', defaultMode: 'dry-run', hostedConsent: false });
 const AUDIT_ROLL_BYTES = 1024 * 1024;
 
 const SettingsSchema = z.object({

@@ -81,9 +81,13 @@ Settings live in `~/.claude/session-manager/desktop.json` (`desktopSettings.cjs`
 to **false**. While off, every run is refused with `desktop-control-off`. Install is still allowed
 while off, so a user can download before turning it on.
 
-The default `provider` is `ollama:qwen2.5vl:7b` (FreeFall's own documented example). Pull it first
-with `ollama pull qwen2.5vl:7b` (about 6 GB). `qwen3-vl` needs a newer Ollama: 0.18 answers its
-pull with 412. Existing `desktop.json` files keep whatever provider they already name.
+The default `provider` is `ollama:qwen3-vl:4b-instruct` (FreeFall's own `LOCAL_DEFAULT`; its
+`model_space` maps qwen3-vl to the norm1000 grid). Pull it first with
+`ollama pull qwen3-vl:4b-instruct`; it needs a recent Ollama (0.18 answers the pull with 412).
+On a real screenshot (2026-12-17, CPU-only, 14 cores, Ollama 0.40.23) it took 5.5 s and landed
+within about 5 px, where qwen2.5vl:7b took 8.0 s and missed by about 137 px. For higher accuracy
+use `qwen3-vl:8b-instruct`. Avoid the thinking variant (plain `qwen3-vl`): it is far slower
+without a GPU. Existing `desktop.json` files keep whatever provider they already name.
 
 ## hostedConsent
 

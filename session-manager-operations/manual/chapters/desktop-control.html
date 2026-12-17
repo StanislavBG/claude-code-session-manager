@@ -17,9 +17,10 @@ checks its fingerprint (SHA-256) before it runs anything. If the fingerprint is 
 Studio or vLLM) keeps your screen on your computer. A hosted model sees screenshots of your screen,
 so it only runs after you tick the consent box.</p>
 
-<p>The default model is <code>ollama:qwen2.5vl:7b</code>. Download it once with
-<code>ollama pull qwen2.5vl:7b</code> (about 6 GB). <code>qwen3-vl</code> needs a newer Ollama;
-older versions (such as 0.18) refuse to pull it.</p>
+<p>The default model is <code>ollama:qwen3-vl:4b-instruct</code>. Download it once with
+<code>ollama pull qwen3-vl:4b-instruct</code>; it needs a recent Ollama (older versions such as
+0.18 refuse to pull it). For higher accuracy use <code>qwen3-vl:8b-instruct</code>. Avoid the
+thinking variant (plain <code>qwen3-vl</code>): it is far slower without a GPU.</p>
 
 <h2>Your first dry run</h2>
 

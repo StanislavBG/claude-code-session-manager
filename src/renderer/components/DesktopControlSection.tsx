@@ -135,12 +135,12 @@ export function DesktopControlSection() {
                   key={settings?.provider ?? ''}
                   onBlur={(e) => { if (e.target.value !== (settings?.provider ?? '')) void patch({ provider: e.target.value }) }}
                   data-testid="desktop-control-provider"
-                  placeholder="ollama:qwen2.5vl:7b"
+                  placeholder="ollama:qwen3-vl:4b-instruct"
                   className="bg-transparent border border-border px-1"
                 />
               </label>
               <p className="text-fg-faint">Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them.</p>
-              <p className="text-fg-faint">Default: ollama:qwen2.5vl:7b — run <code>ollama pull qwen2.5vl:7b</code> first. qwen3-vl needs a newer Ollama (0.18 refuses it).</p>
+              <p className="text-fg-faint">Default: ollama:qwen3-vl:4b-instruct — run <code>ollama pull qwen3-vl:4b-instruct</code> first (needs a recent Ollama). For higher accuracy use qwen3-vl:8b-instruct. Avoid the thinking variant (plain qwen3-vl): far slower without a GPU.</p>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"

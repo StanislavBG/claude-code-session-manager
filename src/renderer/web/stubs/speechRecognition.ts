@@ -12,6 +12,7 @@ export function preloadModel(..._a: unknown[]): void {}
 export function resetModel(): void {}
 export function releaseModel(): void {}
 export function isRecognitionSupported(): boolean { return false }
+export function refreshEngineStatus(): Promise<null> { return Promise.resolve(null) }
 export function transcribeOnce(_audio: Float32Array): Promise<string> {
   return Promise.reject(new Error('Not available in the web version'))
 }

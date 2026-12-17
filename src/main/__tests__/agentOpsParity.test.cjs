@@ -27,6 +27,25 @@ const TOOL_BUDGET = 61;
 
 /** Channel -> agent op name (listOps()). */
 const CHANNEL_TO_OP = {
+  'agents:dismiss-persona-upgrade': 'persona.dismiss_upgrade',
+  'agents:take-bundled-persona': 'persona.take_bundled',
+  'app:test-fire-hook': 'hook.test_fire',
+  'customerFeedback:inbox-set-status': 'feedback.customer_set_status',
+  'desktop:install': 'desktop.install',
+  'desktop:set-settings': 'desktop.set_settings',
+  'docedit:run-in-session': 'doc.edit_in_session',
+  'epic:refresh-agent-snapshot': 'epic.refresh_snapshot',
+  'plugins:abort': 'plugin.abort',
+  'promptSessions:create-worktree': 'epic.create_worktree',
+  'telemetry:flush-now': 'telemetry.flush',
+  'updater:cancel-deferred': 'updater.cancel_deferred',
+  'updater:check': 'updater.check',
+  'updater:install': 'updater.install',
+  'voice:install-engine': 'voice.install_engine',
+  'voice:set-engine': 'voice.set_engine',
+  'voice:set-tts-enabled': 'voice.set_tts',
+  'voice:set-turn-detector': 'voice.set_turn_detector',
+  'voice:wizard-complete': 'voice.wizard_complete',
   'agents:delete-persona': 'persona.delete',
   'agents:save-persona': 'persona.save',
   'app:archive-project': 'project.folder_archive',
@@ -236,33 +255,13 @@ const UI_LOCAL = {
   'promptSessions:load-active-index': 'promptSessions persistence', 'promptSessions:merge-active-index': 'promptSessions persistence',
   'promptSessions:list-restorable': 'promptSessions persistence', 'promptSessions:list-restorable-recent': 'promptSessions persistence',
   'promptSessionTranscript:append': 'promptSessions persistence', 'promptSessionTranscript:read': 'promptSessions persistence',
+  'config:write-json': 'raw file write: agents use native file tools; named files are claude.patch / app.settings_set',
+  'config:write-text': 'raw file write: agents use native file tools; named files are claude.patch / app.settings_set',
 };
 
 /** Write channels no op or tool covers yet. RATCHET: this list may only shrink. */
-const UNCOVERED_WRITES = {
-  'agents:dismiss-persona-upgrade': 'persona upgrade notice dismissal has no op',
-  'agents:take-bundled-persona': 'adopting the bundled persona seed has no op',
-  'app:test-fire-hook': 'test-firing a watcher hook has no op',
-  'config:write-json': 'raw Claude-config file write; claude.patch / app.settings_set cover named files only',
-  'config:write-text': 'raw Claude-config file write; no op',
-  'customerFeedback:inbox-set-status': 'owner customer-feedback inbox status has no op',
-  'desktop:install': 'desktop companion install has no op',
-  'desktop:set-settings': 'desktop companion settings have no op',
-  'docedit:run-in-session': 'doc edit inside a live session has no op',
-  'epic:refresh-agent-snapshot': 'AgentSnapshot refresh has no op',
-  'plugins:abort': 'aborting a plugin install has no op',
-  'promptSessions:create-worktree': 'creating an Epic worktree has no op',
-  'telemetry:flush-now': 'telemetry flush has no op',
-  'updater:cancel-deferred': 'updater has only status/set-enabled ops',
-  'updater:check': 'updater has only status/set-enabled ops',
-  'updater:install': 'updater has only status/set-enabled ops',
-  'voice:install-engine': 'voice engine install has no op',
-  'voice:set-engine': 'voice engine choice has no op',
-  'voice:set-tts-enabled': 'TTS toggle has no op',
-  'voice:set-turn-detector': 'turn detector choice has no op',
-  'voice:wizard-complete': 'voice wizard completion has no op',
-};
-const UNCOVERED_WRITES_SIZE = 21;
+const UNCOVERED_WRITES = {};
+const UNCOVERED_WRITES_SIZE = 0;
 
 /** Read channels no op or tool covers yet. RATCHET: this list may only shrink. */
 const UNCOVERED_READS = {

@@ -338,6 +338,13 @@ async function init(win) {
   applyConfig(currentConfig);
 }
 
+/** The speech-engine handlers registerHotkeyHandlers built (the voice.* agent ops call the same ones). @type {any} */
+let voiceEngine = null;
+function getVoiceEngine() {
+  if (!voiceEngine) throw new Error('voice engine not registered');
+  return voiceEngine;
+}
+
 function registerHotkeyHandlers() {
   ipcMain.handle('voice:get-hotkey-config', async () => {
     if (!currentConfig) currentConfig = await voiceSettings.load();
@@ -385,7 +392,7 @@ function registerHotkeyHandlers() {
   });
 
   // Speech engine (moonshine in renderer | parakeet in main). Logic in voiceEngineIpc.cjs.
-  const engine = createVoiceEngineHandlers({ settings: voiceSettings, model: parakeetModel, ortRuntime, createEngine: createParakeet, windowOf: (wc) => BrowserWindow.fromWebContents(wc) });
+  const engine = voiceEngine = createVoiceEngineHandlers({ settings: voiceSettings, model: parakeetModel, ortRuntime, createEngine: createParakeet, windowOf: (wc) => BrowserWindow.fromWebContents(wc) });
   ipcMain.handle('voice:transcribe', (e, samples) => engine.transcribe(e, samples));
   ipcMain.handle('voice:engine-status', (e) => engine.engineStatus(e));
   ipcMain.handle('voice:install-engine', (e) => engine.installEngine(e));
@@ -413,6 +420,7 @@ function disposeOnQuit() {
 module.exports = {
   init,
   registerHotkeyHandlers,
+  getVoiceEngine,
   disposeOnQuit,
   // exported for tests
   parseAccelerator,

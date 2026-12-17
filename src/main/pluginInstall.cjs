@@ -370,21 +370,24 @@ function registerPluginInstallHandlers() {
 
   // plugins:abort — send SIGKILL to a stuck install and release the inFlight
   // lock immediately, analogous to pty:kill. UI wiring is a follow-up PRD.
-  ipcMain.handle('plugins:abort', async (_e, payload) => {
-    const parsed = schemas.pluginsAbort.safeParse(payload);
-    if (!parsed.success) {
-      return { ok: false, error: 'invalid slug' };
-    }
-    const { slug } = parsed.data;
-    const proc = inFlight.get(slug);
-    if (!proc) return { ok: false, error: 'no install in progress for slug' };
-    try { proc.kill('SIGKILL'); } catch { /* */ }
-    inFlight.delete(slug);
-    return { ok: true };
-  });
+  ipcMain.handle('plugins:abort', async (_e, payload) => abortInstall(payload));
+}
+
+/** plugins:abort body (also the plugin.abort agent op). @param {any} payload */
+function abortInstall(payload) {
+  const parsed = schemas.pluginsAbort.safeParse(payload);
+  if (!parsed.success) {
+    return { ok: false, error: 'invalid slug' };
+  }
+  const { slug } = parsed.data;
+  const proc = inFlight.get(slug);
+  if (!proc) return { ok: false, error: 'no install in progress for slug' };
+  try { proc.kill('SIGKILL'); } catch { /* */ }
+  inFlight.delete(slug);
+  return { ok: true };
 }
 
 module.exports = {
-  registerPluginInstallHandlers, attachWindow, install, update, bundledMarketplaceDir,
+  registerPluginInstallHandlers, abortInstall, attachWindow, install, update, bundledMarketplaceDir,
   listInstalled, isInstalled, setEnabled, uninstall, installPlugin, setPluginEnabled, uninstallPlugin,
 };

@@ -95,6 +95,8 @@ const { resolveProjectContext } = require('./lib/projectRootResolve.cjs');
 const upgradeDrain = require('./lib/scheduler/upgradeDrain.cjs');
 const { writeGuardShims } = require('./lib/guardShims.cjs');
 const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
+/** registerUpdaterIpc's { updater } — the updater.* agent ops call it (null until registered). @type {any} */
+let updaterHandle = null;
 const adminHttp = createAdminHttp();
 require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
   onMacrosChanged: () => broadcastMacrosChanged(),
@@ -103,6 +105,17 @@ require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
   getWindow: () => mainWindow,
   // app.status agent op: the SAME values app:version / app:claude-bin-status / app:home-self-check return.
   getBootStatus: () => ({ version: app.getVersion(), claudeBin: bootClaudeBin, homeSelfCheck: bootHomeSelfCheck }),
+  // remaining.cjs agent ops: the Electron-bound functions their IPC handlers call (late-bound; hoisted/assigned below).
+  remainingImpl: {
+    testFireHook: (/** @type {any} */ p) => testFireHook(p),
+    docEditInSession: (/** @type {any} */ p) => require('./docEdit.cjs').docEditViaSession(p),
+    pluginAbort: (/** @type {any} */ p) => require('./pluginInstall.cjs').abortInstall(p),
+    voiceInstallEngine: () => require('./voiceHotkey.cjs').getVoiceEngine().installEngine({ sender: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null }),
+    voiceSetEngine: (/** @type {any} */ p) => require('./voiceHotkey.cjs').getVoiceEngine().setEngine(null, p),
+    updaterCheck: async () => { if (!updaterHandle) throw new Error('updater not registered'); await updaterHandle.updater.checkNow(); return require('./updaterIpc.cjs').getUpdaterStatus(); },
+    updaterInstall: (/** @type {{ force: boolean }} */ o) => { if (!updaterHandle) throw new Error('updater not registered'); updaterHandle.updater.requestInstall(o); },
+    updaterCancelDeferred: () => { if (!updaterHandle) throw new Error('updater not registered'); updaterHandle.updater.cancelDeferred(); return require('./updaterIpc.cjs').getUpdaterStatus(); },
+  },
   // Agent ops (lib/agentOps): true when the window was alive to receive it.
   sendToRenderer: (/** @type {string} */ channel, /** @type {any} */ payload) => {
     const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());
@@ -880,7 +893,8 @@ ipcMain.handle('clipboard:write-text', validated(schemas.clipboardWriteText, ({ 
 // to stdin. shell:true is intentional — Claude Code's hook field is a shell
 // string. Timeout is enforced via SIGKILL on a timer because spawn's built-in
 // `timeout` option only sends SIGTERM, which a wedged shell may ignore.
-ipcMain.handle('app:test-fire-hook', async (_e, payload) => {
+/** app:test-fire-hook body (also the hook.test_fire agent op). @param {any} payload */
+async function testFireHook(payload) {
   // Zod-validate up front so a malformed renderer payload can never reach the
   // shell. We `safeParse` (not throw) because the existing return shape is
   // `{ exitCode, stdout, stderr, durationMs }` — callers (Hooks.tsx) don't
@@ -993,7 +1007,8 @@ ipcMain.handle('app:test-fire-hook', async (_e, payload) => {
       // child may have already exited; close handler will resolve.
     }
   });
-});
+}
+ipcMain.handle('app:test-fire-hook', (_e, payload) => testFireHook(payload));
 
 // StatusBar: best-effort current branch for the active tab's cwd. Returns null
 // for non-git dirs, detached HEAD, missing git, or timeouts so callers can
@@ -1158,7 +1173,7 @@ registerAgentsHandlers({ ipcMain, getWindow: () => mainWindow });
 require('./lib/agent-cli/agentCliIpc.cjs').registerAgentCliHandlers({ ipcMain });
 require('./lib/packs/packsIpc.cjs').registerPacksHandlers({ ipcMain });
 try {
-  registerUpdaterIpc({ ipcMain, getWindow: () => mainWindow, ptyManager });
+  updaterHandle = registerUpdaterIpc({ ipcMain, getWindow: () => mainWindow, ptyManager });
 } catch (e) {
   logs.writeLine({ scope: 'main', level: 'error', message: 'updater IPC registration failed', meta: { error: e?.message } });
 }

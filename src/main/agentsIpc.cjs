@@ -64,16 +64,9 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
   const emitAgents = () => broadcastAgentsChanged();
   ipcMain.handle('agents:save-persona', validated(schemas.agentsSavePersona, (payload) => savePersonaAndNotify(payload, emitAgents)));
   ipcMain.handle('agents:delete-persona', validated(schemas.agentsDeletePersona, (payload) => deletePersonaAndNotify(payload, emitAgents)));
-  ipcMain.handle('agents:take-bundled-persona', validated(schemas.agentsTakeBundledPersona, async ({ name }) => {
-    const result = await personaUpgrade.takeBundledPersona(name);
-    broadcastAgentsChanged();
-    return result;
-  }));
-  ipcMain.handle('agents:dismiss-persona-upgrade', validated(schemas.agentsDismissPersonaUpgrade, async ({ name, bundledVersion }) => {
-    const result = await personaUpgrade.dismissPersonaUpgrade(name, bundledVersion);
-    broadcastAgentsChanged();
-    return result;
-  }));
+  ipcMain.handle('agents:take-bundled-persona', validated(schemas.agentsTakeBundledPersona, ({ name }) => takeBundledPersonaAndNotify(name, emitAgents)));
+  ipcMain.handle('agents:dismiss-persona-upgrade', validated(schemas.agentsDismissPersonaUpgrade, ({ name, bundledVersion }) =>
+    dismissPersonaUpgradeAndNotify(name, bundledVersion, emitAgents)));
   // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): the
   // global ~/.claude/agents/<name>.md wins when it exists; <cwd>/.claude/agents/<name>.md
   // is used only when there is no global file (a project-only agent), so an Epic's
@@ -110,4 +103,26 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
     })));
 }
 
-module.exports = { registerAgentsHandlers, savePersonaAndNotify, deletePersonaAndNotify };
+/**
+ * agents:take-bundled-persona body — adopt the bundled seed, then one `agents:changed`.
+ * Shared by the IPC handler and the persona.take_bundled agent op.
+ * @param {string} name @param {(ch: string, p: any) => void} [emit]
+ */
+async function takeBundledPersonaAndNotify(name, emit) {
+  const result = await personaUpgrade.takeBundledPersona(name);
+  if (emit) emit('agents:changed', {});
+  return result;
+}
+
+/**
+ * agents:dismiss-persona-upgrade body — record the dismissal, then one `agents:changed`.
+ * Shared by the IPC handler and the persona.dismiss_upgrade agent op.
+ * @param {string} name @param {number} bundledVersion @param {(ch: string, p: any) => void} [emit]
+ */
+async function dismissPersonaUpgradeAndNotify(name, bundledVersion, emit) {
+  const result = await personaUpgrade.dismissPersonaUpgrade(name, bundledVersion);
+  if (emit) emit('agents:changed', {});
+  return result;
+}
+
+module.exports = { registerAgentsHandlers, savePersonaAndNotify, deletePersonaAndNotify, takeBundledPersonaAndNotify, dismissPersonaUpgradeAndNotify };

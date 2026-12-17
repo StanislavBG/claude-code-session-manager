@@ -1,0 +1,57 @@
+<h1>Desktop control — let an agent use your apps</h1>
+<p class="lede">Install FreeFall, turn desktop control on, try a safe dry run, and learn what works on each computer — and how to stop it.</p>
+
+<p>Session Manager can let an agent look at your screen and use other apps on this computer. It
+does this with a free open-source tool called <strong>FreeFall</strong>. It is off until you turn
+it on.</p>
+
+<h2>Install</h2>
+
+<p>Open <strong>Settings</strong> and find <strong>Desktop control</strong>. Press
+<strong>Install</strong>. Session Manager downloads one fixed FreeFall release for your computer and
+checks its fingerprint (SHA-256) before it runs anything. If the fingerprint is wrong, nothing runs.</p>
+
+<h2>Enable</h2>
+
+<p>Turn on the <strong>Desktop control</strong> switch. Pick a model. A local model (Ollama, LM
+Studio or vLLM) keeps your screen on your computer. A hosted model sees screenshots of your screen,
+so it only runs after you tick the consent box.</p>
+
+<h2>Your first dry run</h2>
+
+<p>A <strong>dry run</strong> plans the steps but touches nothing. Always start there.</p>
+
+<ul>
+  <li><strong>From an agent:</strong> ask it, for example, "Use <code>desktop_run_task</code> in
+  dry-run mode to open the calculator." The agent calls the tool and reports the plan.</li>
+  <li><strong>From Settings:</strong> type a short task in the Desktop control panel, choose
+  <strong>dry-run</strong>, and press <strong>Run</strong>.</li>
+</ul>
+
+<p>Other modes: <strong>guide</strong> shows you what to do, <strong>background</strong> works in
+one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
+
+<h2>What works where</h2>
+
+<table>
+  <thead><tr><th>Computer</th><th>Modes</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Linux (x64)</td><td>dry-run, guide, background</td><td>Needs the PipeWire library. On Wayland you get a screen-share prompt for each task.</td></tr>
+    <tr><td>Windows (x64)</td><td>dry-run, guide, background</td><td></td></tr>
+    <tr><td>Mac (Apple silicon)</td><td>all four, including drive</td><td>Runs through Freefall.app. Keep it open and grant Screen Recording, Accessibility and Microphone. Give drive consent in the app.</td></tr>
+    <tr><td>Anything else</td><td colspan="2">Not supported.</td></tr>
+  </tbody>
+</table>
+
+<p>On Linux and Windows nobody is there to answer FreeFall's "are you sure?" questions mid-task,
+so they are always answered no.</p>
+
+<h2>Stopping</h2>
+
+<p>Press <strong>Stop</strong> in the Desktop control panel, or have the agent call
+<code>desktop_stop</code>. FreeFall also has its own emergency stop: press <kbd>Esc</kbd> twice on
+Windows, macOS and X11, or <kbd>Super+Esc</kbd> on Wayland. Quitting Session Manager stops
+FreeFall too.</p>
+
+<aside class="manual-analogy"><strong>Think of it like this:</strong> a dry run is a driving
+lesson in a parked car. Only take the wheel once the plan looks right.</aside>

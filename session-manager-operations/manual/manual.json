@@ -102,6 +102,14 @@
       "file": "good-habits.html"
     },
     {
+      "slug": "desktop-control",
+      "title": "Desktop control — let an agent use your apps",
+      "blurb": "Install FreeFall, turn desktop control on, try a safe dry run, and learn what works on Linux, Windows and Mac — and how to stop it.",
+      "part": "Make it yours",
+      "free": true,
+      "file": "desktop-control.html"
+    },
+    {
       "slug": "glossary",
       "title": "Glossary — every term in plain English",
       "blurb": "Every word this manual uses, explained in a sentence or two, with a pointer to where it is covered.",

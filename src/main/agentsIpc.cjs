@@ -41,7 +41,7 @@ async function deletePersonaAndNotify(payload, emit, opts = {}) {
   const { name } = schemas.agentsDeletePersona.parse(payload);
   const globalDir = opts.globalDir || path.join(os.homedir(), '.claude', 'agents');
   if (opts.requireExisting && !fs.existsSync(path.join(globalDir, `${name}.md`))) throw new Error(`unknown persona: ${name}`);
-  const result = await agentLibrary.deletePersona({ name, globalDir, ...(opts.validatePath ? { validatePath: opts.validatePath } : {}) });
+  const result = await agentLibrary.deletePersona({ name, ...(opts.globalDir ? { globalDir: opts.globalDir } : {}), ...(opts.validatePath ? { validatePath: opts.validatePath } : {}) });
   if (emit) emit('agents:changed', {});
   return result;
 }

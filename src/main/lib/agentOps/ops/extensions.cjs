@@ -97,7 +97,7 @@ module.exports = [
     name: 'plugin.install',
     kind: 'set',
     summary: 'Install a Claude Code plugin { slug, marketplace? } (as plugins:install).',
-    args: schemas.pluginsInstall,
+    args: schemas.pluginsInstall.strict(),
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
       const r = okOrThrow(await d.installPlugin(a), 'plugin install');

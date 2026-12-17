@@ -136,6 +136,14 @@ describe('extensions agent ops', () => {
     expect(t.sent).toEqual([]);
   });
 
+  it('plugin.install rejects unknown keys with invalid_args and never installs', async () => {
+    const t = setup();
+    const r = await t.call('set', 'plugin.install', { slug: 'foo', bogus: 1 });
+    expect([r.status, r.body.error]).toEqual([400, 'invalid_args']);
+    expect(t.calls).toEqual([]);
+    expect(t.sent).toEqual([]);
+  });
+
   it.each([
     ['macro.set_project', { id: 'm', cwd: '/p', enabled: true }, 'setMacroProject'],
     ['macro.remove_from_project', { id: 'm', cwd: '/p' }, 'removeMacroFromProject'],

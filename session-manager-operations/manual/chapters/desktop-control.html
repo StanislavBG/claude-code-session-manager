@@ -46,6 +46,26 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
 <p>On Linux and Windows nobody is there to answer FreeFall's "are you sure?" questions mid-task,
 so they are always answered no.</p>
 
+<h2>Drive apps by voice</h2>
+
+<p>Start a voice message with the wake word <strong>computer</strong> ("computer, open the
+calculator and add 12 and 30") and Session Manager hands the rest to FreeFall instead of typing it
+into the terminal. You can also press the global voice hotkey while another app has focus: anything
+you say from that press goes to FreeFall, no wake word needed.</p>
+
+<p>On Wayland the default (XWayland) mode cannot catch keys pressed in Wayland apps. Bind an OS
+custom shortcut to the launcher with <code>--voice-toggle</code> (for example
+<code>npx claude-code-session-manager --voice-toggle</code>); it toggles recording without stealing
+focus. Or start Session Manager with <code>SM_OZONE_PLATFORM=wayland</code> so the hotkey goes
+through the desktop portal; the desktop may ask you once to allow the shortcut.</p>
+
+<p>Each task asks you to share your screen. When desktop control is off, a voice task falls back to
+the terminal as plain text.</p>
+
+<p>To stop a voice task, press <strong>Stop</strong> in Settings or have the agent call
+<code>desktop_stop</code>. FreeFall's own stop is <kbd>Esc</kbd> twice on Windows, macOS and X11,
+or <kbd>Super+Esc</kbd> on Wayland.</p>
+
 <h2>Stopping</h2>
 
 <p>Press <strong>Stop</strong> in the Desktop control panel, or have the agent call

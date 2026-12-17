@@ -43,6 +43,16 @@ needs an `app`), `busy`, `drive-unsupported-headless`, `hosted-provider-needs-co
 `not-installed`, `checksum-mismatch`, `port-in-use`, `spawn-failed`, `brain-not-ready`,
 `macos-use-freefall-app`, `freefall-refused`.
 
+## Voice
+
+`matchDesktopCommand` (`src/renderer/lib/voiceCommands.ts`) routes a final transcript that starts
+with the wake word `computer` to desktop control; `state/voice.ts` also routes any final from an
+unfocused-global-press (global hotkey pressed while the window lacked focus). When off, the text
+falls back to the terminal. `globalShortcutPlan` (`lib/process/ozonePlatform.cjs`) decides whether
+the global hotkey can register (XWayland cannot see Wayland keys; `SM_OZONE_PLATFORM=wayland` uses
+the portal), and `toggleFromCommand` (`voiceHotkey.cjs`) serves the `--voice-toggle` second launch
+an OS custom shortcut runs.
+
 ## Off switch
 
 Settings live in `~/.claude/session-manager/desktop.json` (`desktopSettings.cjs`). `enabled` defaults

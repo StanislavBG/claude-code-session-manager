@@ -90,11 +90,18 @@ test('not installed -> not-installed result, audited, no run', async () => {
   expect(audits[0].outcome).toBe('not-installed');
 });
 
-test('schema reject -> invalid-input error, audited, no run', async () => {
+test('schema reject -> 400 invalid_args, not audited, no run', async () => {
   const { call, audits, runs } = setup();
   const r = await call('set', 'desktop.run_task', { text: '', mode: 'fly' });
-  expect(r.status).toBe(500);
-  expect(JSON.stringify(r.body)).toMatch(/invalid-input/);
+  expect(r.status).toBe(400);
+  expect(r.body.error).toBe('invalid_args');
   expect(runs).toHaveLength(0);
-  expect(audits).toHaveLength(1);
+  expect(audits).toHaveLength(0);
+});
+
+test('ops.list shows the RunTaskSchema fields, closed', () => {
+  const op = listOps().find((o) => o.name === 'desktop.run_task');
+  const js = JSON.stringify(op);
+  for (const k of ['text', 'mode', 'app', 'seconds']) expect(js).toContain(`"${k}"`);
+  expect(js).toContain('"additionalProperties":false');
 });

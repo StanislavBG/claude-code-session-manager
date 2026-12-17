@@ -167,7 +167,14 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
     const off = window.api.schedule.onState(() => {
       window.api.schedule.health().then(setHealth).catch(() => {})
     })
-    return off
+    // config:changed area 'scheduler' (agent op): re-read; keep identity when unchanged.
+    const offCfg = window.api.config?.onChanged?.((info) => {
+      if (info?.area !== 'scheduler') return
+      window.api.schedule.health()
+        .then((h) => setHealth((prev) => (prev && JSON.stringify(prev) === JSON.stringify(h) ? prev : h)))
+        .catch(() => {})
+    })
+    return () => { off(); offCfg?.() }
   }, [])
 
   // Gated on panel focus — this ticker only drives relative-time labels, so a

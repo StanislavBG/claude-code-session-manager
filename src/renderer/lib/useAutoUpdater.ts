@@ -65,6 +65,14 @@ export function useAutoUpdater(): AutoUpdaterStatus | null {
   return snapshot
 }
 
+/** Re-read status (config:changed area 'updater'); unchanged data keeps the snapshot identity; failures are silent. */
+export function refreshAutoUpdater(): void {
+  window.api.updater.status().then((next) => {
+    if (snapshot && JSON.stringify(snapshot) === JSON.stringify(next)) return
+    publish(next)
+  }).catch(() => {})
+}
+
 /** Test-only reset — clears the singleton so tests don't leak subscriptions/state. */
 export function __resetAutoUpdaterForTests(): void {
   stop()

@@ -3,7 +3,9 @@
  * Desktop control (FreeFall) ops — over the SAME functions as /admin/desktop/*
  * (desktopAdminRoutes.cjs): desktopStatus and runDesktopTask (schema, owner switch,
  * not-installed check, one audit line with origin op:<claudeSessionId>).
- * A refusal (bad input, switch off) throws -> 500 op_failed with the reason.
+ * Args are RunTaskSchema (desktopContract.cjs), so ops.list shows the fields and a bad
+ * body is 400 invalid_args from the op layer — NOT audited on this path. Owner-switch
+ * and not-installed refusals are still audited; a refusal throws -> 500 op_failed.
  * desktop_stop stays an MCP tool (safety stop from any session).
  * Test seam: ctx.deps.desktopDeps (runtime, readSettings, audit, now, isInstalled, readPin).
  */
@@ -23,8 +25,8 @@ module.exports = [
   defineOp({
     name: 'desktop.run_task', kind: 'set',
     summary: 'Run one plain-words desktop task through FreeFall {text, mode, app?, seconds?} (as POST /admin/desktop/run-task).',
-    // Validated inside runDesktopTask (so a schema reject is audited, as on the route).
-    args: z.any(),
+    // Schema rejects stop at the op layer (400 invalid_args, no audit line).
+    args: require('../../desktop/desktopContract.cjs').RunTaskSchema,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const origin = `op:${String((ctx && ctx.originClaudeSessionId) || 'unknown')}`.slice(0, 100);
       const { status, out } = await routes().runDesktopTask(depsFor(ctx), async () => a, origin);

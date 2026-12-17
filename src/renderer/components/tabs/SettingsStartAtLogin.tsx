@@ -27,7 +27,18 @@ export function SettingsStartAtLogin() {
       .status()
       .then((s) => { if (alive) setStatus(s) })
       .catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)))
-    return () => { alive = false }
+    // An agent op emits config:changed area 'loginItem': re-read; a failure keeps the
+    // previous state silently, and unchanged data keeps the object identity.
+    const off = window.api.config?.onChanged?.((info) => {
+      if (info?.area !== 'loginItem') return
+      window.api.loginItem
+        .status()
+        .then((s) => {
+          if (alive) setStatus((prev) => (prev && JSON.stringify(prev) === JSON.stringify(s) ? prev : s))
+        })
+        .catch(() => {})
+    })
+    return () => { alive = false; off?.() }
   }, [])
 
   const change = async (value: boolean) => {

@@ -64,4 +64,25 @@ describe('config:changed listeners ignore empty / non-string / non-matching path
     expect(api.config.readText.mock.calls.length).toBe(n)
     act(() => root.unmount())
   })
+
+  it('appSettingsFile fires once for its exact path', () => {
+    const cb = vi.fn()
+    const off = appSettingsFile('~/.claude/session-manager/guard.json').subscribe(cb)
+    fire({ path: '/home/u/.claude/session-manager/guard.json', area: 'app' })
+    expect(cb).toHaveBeenCalledTimes(1)
+    off()
+  })
+
+  it('useFileAges re-reads on its own path', async () => {
+    const api = (window as unknown as { api: { config: { readText: ReturnType<typeof vi.fn> } } }).api
+    const sources = [{ path: '/a/f.json', kind: 'file' as const }]
+    function P() { useFileAges(sources); return null }
+    const root = createRoot(document.createElement('div'))
+    act(() => root.render(createElement(P)))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    const n = api.config.readText.mock.calls.length
+    await act(async () => { fire({ path: '/a/f.json' }); await new Promise((r) => setTimeout(r, 0)) })
+    expect(api.config.readText.mock.calls.length).toBeGreaterThan(n)
+    act(() => root.unmount())
+  })
 })

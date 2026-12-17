@@ -88,3 +88,21 @@ describe.each(ACTIONS)('agent request %s', (action) => {
     expect(markCompleted).toHaveBeenCalledTimes(action === 'approve' ? 0 : 1)
   })
 })
+
+describe('unknown-Epic toast re-arm', () => {
+  it('toasts once per unknown id; a known Y does not re-arm X; X loaded then removed re-arms', () => {
+    seed('active')
+    const h = createAgentEpicRequestHandler()
+    h.handle(req('complete', 'X'))
+    h.handle(req('complete', 'X'))
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    h.handle(req('complete', 'e1'))
+    h.handle(req('complete', 'X'))
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    usePromptSessions.setState({ sessions: { X: { id: 'X', cwd: '/p', status: 'active', title: 'T', claudeSessionId: 'X' } as unknown as PromptSession } } as never)
+    h.handle(req('complete', 'X'))
+    usePromptSessions.setState({ sessions: {} } as never)
+    h.handle(req('complete', 'X'))
+    expect(toastInfo).toHaveBeenCalledTimes(2)
+  })
+})

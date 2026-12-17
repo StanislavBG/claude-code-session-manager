@@ -1,4 +1,5 @@
-import { useAutoUpdater } from '../../lib/useAutoUpdater'
+import { useEffect } from 'react'
+import { refreshAutoUpdater, useAutoUpdater } from '../../lib/useAutoUpdater'
 import { useToast } from '../../state/toast'
 import { Toggle } from '../ui/Toggle'
 
@@ -8,6 +9,14 @@ const BTN = 'px-2 py-1 rounded border border-line text-xs text-fg hover:bg-bg-hi
 export function SettingsUpdates() {
   const status = useAutoUpdater()
   const show = useToast((s) => s.show)
+
+  // An agent op that changes updater settings emits config:changed area 'updater'.
+  useEffect(() => {
+    const off = window.api.config?.onChanged?.((info) => {
+      if (info?.area === 'updater') refreshAutoUpdater()
+    })
+    return () => { off?.() }
+  }, [])
 
   const run = async (fn: () => Promise<unknown>) => {
     try {

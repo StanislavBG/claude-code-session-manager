@@ -62,6 +62,8 @@ export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicReques
       toast.info(`Agent ${req.action} request for "${req.epicId}" skipped: that session is not loaded in this window.`)
       return
     }
+    // Loaded now: re-arm the unknown toast for this id only (it may be removed later).
+    unknownNotified.delete(req.epicId)
     if (pending.has(req.epicId)) return
     if (isIdle(req.epicId)) {
       run(req)

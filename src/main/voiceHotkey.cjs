@@ -182,6 +182,26 @@ function emitHotkey(phase, source) {
   voiceHotkeyLog('info', phase === 'down' ? 'down' : 'up', { source });
 }
 
+// `--voice-toggle` on a second launch (an OS custom shortcut running the launcher) toggles
+// push-to-talk like the global hotkey — the one path that works under XWayland on Wayland.
+const VOICE_TOGGLE_FLAG = '--voice-toggle';
+const COMMAND_TOGGLE_DEBOUNCE_MS = 300;
+let lastCommandToggleAt = -Infinity;
+
+function wantsVoiceToggle(argv) {
+  return Array.isArray(argv) && argv.includes(VOICE_TOGGLE_FLAG);
+}
+
+// Returns true when the toggle was emitted, false when debounced (key bounce).
+function toggleFromCommand() {
+  const now = Date.now();
+  if (now - lastCommandToggleAt < COMMAND_TOGGLE_DEBOUNCE_MS) return false;
+  lastCommandToggleAt = now;
+  voiceHotkeyLog('info', 'command-toggle');
+  emitHotkey('down', 'global');
+  return true;
+}
+
 function unregisterGlobal() {
   if (globalRegisteredAccel) {
     try { globalShortcut.unregister(globalRegisteredAccel); } catch { /* */ }
@@ -386,5 +406,8 @@ module.exports = {
   // exported for tests
   parseAccelerator,
   registerGlobalIfWanted,
+  wantsVoiceToggle,
+  toggleFromCommand,
+  __setWindowForTest: (win) => { mainWindow = win; },
   __setConfigForTest: (cfg) => { currentConfig = cfg; },
 };

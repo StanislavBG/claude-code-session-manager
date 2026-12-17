@@ -1327,7 +1327,12 @@ if (!isDev) {
     lostInstanceLock = true;
     terminateLosingInstance(app);
   } else {
-    app.on('second-instance', () => {
+    app.on('second-instance', (_event, argv) => {
+      // `--voice-toggle` (OS custom shortcut): toggle push-to-talk, never steal focus.
+      if (voiceHotkey.wantsVoiceToggle(argv)) {
+        voiceHotkey.toggleFromCommand();
+        return;
+      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();

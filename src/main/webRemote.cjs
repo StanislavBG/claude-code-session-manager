@@ -2079,16 +2079,32 @@ async function revokeAllDevices() {
 
 // ─── IPC handlers ─────────────────────────────────────────────────────────────
 
+/** webRemote:get-status body (token-free). */
+async function getRemoteStatus() {
+  return computeStatus(await loadConfig());
+}
+
+/**
+ * webRemote:enable / disable body — TOGGLES the relay connection only (never
+ * removes the relay, its config or paired devices). Returns the new status;
+ * the caller emits it on `webRemote:status`.
+ * @param {boolean} enabled
+ */
+async function setRemoteEnabled(enabled) {
+  const cfg = await loadConfig();
+  await saveConfig({ ...cfg, remoteEnabled: !!enabled });
+  if (enabled) connect().catch(() => {});
+  else await disconnect();
+  return computeStatus(loadConfigSync());
+}
+
 function registerRemoteHandlers() {
   setRemoteFanout(fanoutIpcEvent);
   removeOrphanedClientFiles(path.join(claudeHome(), 'session-manager'));
   const { validated } = require('./ipcSchemas.cjs');
 
   // Returns current status without tokens — safe to expose to renderer.
-  ipcMain.handle('webRemote:get-status', async () => {
-    const cfg = await loadConfig();
-    return computeStatus(cfg);
-  });
+  ipcMain.handle('webRemote:get-status', async () => getRemoteStatus());
 
   // User confirmed that the SAS shown on both desktop and browser match.
   // Returns ok:false if the session is not in the pending_sas state (e.g. key
@@ -2133,17 +2149,13 @@ function registerRemoteHandlers() {
   }));
 
   ipcMain.handle('webRemote:enable', async () => {
-    const cfg = await loadConfig();
-    await saveConfig({ ...cfg, remoteEnabled: true });
-    connect().catch(() => {});
+    await setRemoteEnabled(true);
     broadcastStatus();
     return { ok: true };
   });
 
   ipcMain.handle('webRemote:disable', async () => {
-    const cfg = await loadConfig();
-    await saveConfig({ ...cfg, remoteEnabled: false });
-    await disconnect();
+    await setRemoteEnabled(false);
     broadcastStatus();
     return { ok: true };
   });
@@ -2249,6 +2261,8 @@ function destroy() {
 
 module.exports = {
   REMOTE_CAPABILITIES,
+  getRemoteStatus,
+  setRemoteEnabled,
   loadConfig,
   getLinkedDeviceToken,
   setIpcDispatcher,

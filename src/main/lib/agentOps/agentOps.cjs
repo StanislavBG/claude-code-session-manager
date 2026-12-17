@@ -8,7 +8,7 @@
  *   Add a file src/main/lib/agentOps/ops/<domain>.cjs exporting an ARRAY of
  *   defineOp({...}) results. ops/index.cjs auto-discovers it — edit nothing else.
  *   defineOp({ name, kind, summary, args, humanQuote?, run })
- *     name       'domain.action' — /^[a-z]+(\.[a-z_]+)+$/, unique (duplicate throws).
+ *     name       'domain.action' — /^[a-z][a-z_]*(\.[a-z_]+)+$/, unique (duplicate throws).
  *     kind       'get' (read, POST /admin/ops/get) | 'set' (change, POST /admin/ops/set).
  *     summary    one line for ops.list.
  *     args       zod schema; validated before run (400 invalid_args on failure).
@@ -35,7 +35,7 @@ const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const QUOTE_TTL_MS = 24 * 60 * 60 * 1000;
-const NAME_RE = /^[a-z]+(\.[a-z_]+)+$/;
+const NAME_RE = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
 
 /** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, run: Function }} AgentOp */
 

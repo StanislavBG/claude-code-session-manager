@@ -334,34 +334,39 @@ async function uninstall({ slug, marketplaceName, runner }) {
   }
 }
 
+/** plugins:install body (shared with the plugin.install agent op). @param {any} payload */
+async function installPlugin(payload) {
+  const parsed = schemas.pluginsInstall.safeParse(payload);
+  if (!parsed.success) return { ok: false, exitCode: -1, error: 'invalid slug' };
+  return install({ slug: parsed.data.slug, marketplace: parsed.data.marketplace });
+}
+
+/** plugins:set-enabled body (shared with plugin.set_enabled). @param {any} payload */
+async function setPluginEnabled(payload) {
+  const parsed = schemas.pluginsSetEnabled.safeParse(payload);
+  if (!parsed.success) return { ok: false, error: 'invalid plugin key' };
+  return setEnabled(parsed.data);
+}
+
+/** plugins:uninstall body (shared with plugin.uninstall). @param {any} payload */
+async function uninstallPlugin(payload) {
+  const parsed = schemas.pluginsUninstall.safeParse(payload);
+  if (!parsed.success) return { ok: false, exitCode: -1, error: 'invalid slug or marketplace' };
+  return uninstall(parsed.data);
+}
+
 function registerPluginInstallHandlers() {
-  ipcMain.handle('plugins:install', async (_e, payload) => {
-    // safeParse to preserve the existing `{ ok:false, exitCode:-1, error }`
-    // return shape on invalid input (the renderer expects this shape, not a
-    // thrown promise rejection).
-    const parsed = schemas.pluginsInstall.safeParse(payload);
-    if (!parsed.success) {
-      return { ok: false, exitCode: -1, error: 'invalid slug' };
-    }
-    return install({ slug: parsed.data.slug, marketplace: parsed.data.marketplace });
-  });
+  // installPlugin safeParses to preserve the `{ ok:false, exitCode:-1, error }` shape.
+  ipcMain.handle('plugins:install', async (_e, payload) => installPlugin(payload));
 
   ipcMain.handle('plugins:list', async (_e, payload) => {
     schemas.pluginsList.parse(payload ?? {});
     return listInstalled();
   });
 
-  ipcMain.handle('plugins:set-enabled', async (_e, payload) => {
-    const parsed = schemas.pluginsSetEnabled.safeParse(payload);
-    if (!parsed.success) return { ok: false, error: 'invalid plugin key' };
-    return setEnabled(parsed.data);
-  });
+  ipcMain.handle('plugins:set-enabled', async (_e, payload) => setPluginEnabled(payload));
 
-  ipcMain.handle('plugins:uninstall', async (_e, payload) => {
-    const parsed = schemas.pluginsUninstall.safeParse(payload);
-    if (!parsed.success) return { ok: false, exitCode: -1, error: 'invalid slug or marketplace' };
-    return uninstall(parsed.data);
-  });
+  ipcMain.handle('plugins:uninstall', async (_e, payload) => uninstallPlugin(payload));
 
   // plugins:abort — send SIGKILL to a stuck install and release the inFlight
   // lock immediately, analogous to pty:kill. UI wiring is a follow-up PRD.
@@ -381,5 +386,5 @@ function registerPluginInstallHandlers() {
 
 module.exports = {
   registerPluginInstallHandlers, attachWindow, install, update, bundledMarketplaceDir,
-  listInstalled, isInstalled, setEnabled, uninstall,
+  listInstalled, isInstalled, setEnabled, uninstall, installPlugin, setPluginEnabled, uninstallPlugin,
 };

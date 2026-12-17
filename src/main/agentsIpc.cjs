@@ -14,6 +14,38 @@ const agentEffortResolve = require('./lib/claude/agentEffortResolve.cjs');
 const { resolveEffectiveModelInfo } = require('./lib/claude/effectiveModelInfo.cjs');
 const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+/**
+ * agents:save-persona body — strict persona schema, then write, then one
+ * `agents:changed`. Shared by the IPC handler and the persona.save agent op.
+ * Throws (writes nothing) on an invalid persona.
+ * @param {any} payload @param {(ch: string, p: any) => void} [emit] @param {{ globalDir?: string, validatePath?: (p: string) => string, writeTextAtomic?: (p: string, t: string) => Promise<void> }} [opts]
+ */
+async function savePersonaAndNotify(payload, emit, opts = {}) {
+  const parsed = schemas.agentsSavePersona.safeParse(payload);
+  if (!parsed.success) throw new Error(`invalid persona: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  const result = await agentLibrary.savePersona({ ...parsed.data, ...(opts.globalDir ? { globalDir: opts.globalDir } : {}), ...(opts.validatePath ? { validatePath: opts.validatePath } : {}), ...(opts.writeTextAtomic ? { writeTextAtomic: opts.writeTextAtomic } : {}) });
+  if (emit) emit('agents:changed', {});
+  return result;
+}
+
+/**
+ * agents:delete-persona body. `requireExisting` (agent op) throws on an unknown
+ * persona instead of the IPC's idempotent no-op.
+ * @param {any} payload @param {(ch: string, p: any) => void} [emit] @param {{ globalDir?: string, requireExisting?: boolean, validatePath?: (p: string) => string }} [opts]
+ */
+async function deletePersonaAndNotify(payload, emit, opts = {}) {
+  const { name } = schemas.agentsDeletePersona.parse(payload);
+  const globalDir = opts.globalDir || path.join(os.homedir(), '.claude', 'agents');
+  if (opts.requireExisting && !fs.existsSync(path.join(globalDir, `${name}.md`))) throw new Error(`unknown persona: ${name}`);
+  const result = await agentLibrary.deletePersona({ name, globalDir, ...(opts.validatePath ? { validatePath: opts.validatePath } : {}) });
+  if (emit) emit('agents:changed', {});
+  return result;
+}
+
 /**
  * @param {{ ipcMain: any, getWindow: () => any }} opts
  */
@@ -29,16 +61,9 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
   function broadcastAgentsChanged() {
     sendIfAlive(getWindow(), 'agents:changed', {});
   }
-  ipcMain.handle('agents:save-persona', validated(schemas.agentsSavePersona, async (payload) => {
-    const result = await agentLibrary.savePersona(payload);
-    broadcastAgentsChanged();
-    return result;
-  }));
-  ipcMain.handle('agents:delete-persona', validated(schemas.agentsDeletePersona, async (payload) => {
-    const result = await agentLibrary.deletePersona(payload);
-    broadcastAgentsChanged();
-    return result;
-  }));
+  const emitAgents = () => broadcastAgentsChanged();
+  ipcMain.handle('agents:save-persona', validated(schemas.agentsSavePersona, (payload) => savePersonaAndNotify(payload, emitAgents)));
+  ipcMain.handle('agents:delete-persona', validated(schemas.agentsDeletePersona, (payload) => deletePersonaAndNotify(payload, emitAgents)));
   ipcMain.handle('agents:take-bundled-persona', validated(schemas.agentsTakeBundledPersona, async ({ name }) => {
     const result = await personaUpgrade.takeBundledPersona(name);
     broadcastAgentsChanged();
@@ -85,4 +110,4 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
     })));
 }
 
-module.exports = { registerAgentsHandlers };
+module.exports = { registerAgentsHandlers, savePersonaAndNotify, deletePersonaAndNotify };

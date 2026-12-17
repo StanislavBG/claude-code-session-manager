@@ -14,6 +14,7 @@ import { MicVAD } from '@ricky0123/vad-web'
 import type { SpeechProbabilities } from '@ricky0123/vad-web/dist/models/common'
 import { log } from './logger'
 import { heardSpeech, finalizeTranscript } from './transcriptSanitize'
+import { createPauseTracker, earlyDecision, isResumedSpeech } from './earlyTranscription'
 
 /**
  * F6 P0-2: status enum that the recognition emits to the host. Replaces the
@@ -507,7 +508,54 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
     }
   }
 
+  // Early transcription (FreeFall early.py rules). Segment-local; at most one
+  // early run per segment, never queued behind another (worker is single-threaded).
+  const pauseTracker = createPauseTracker({ negativeThreshold: VAD_DEFAULT_NEGATIVE })
+  let earlyRequested = false
+  let earlyInFlight = false
+  let earlySeq = 0 // seq of this segment's early run; 0 = none/dropped
+  let earlyResult: string | null = null
+  let earlyPauseStartedAtSample: number | null = null
+  let earlyResumedSpeech = false
+  let segmentSamples = 0
+
+  const resetEarlyState = () => {
+    pauseTracker.reset()
+    earlyRequested = false
+    earlyInFlight = false
+    earlySeq = 0
+    earlyResult = null
+    earlyPauseStartedAtSample = null
+    earlyResumedSpeech = false
+    segmentSamples = 0
+  }
+
+  const maybeStartEarly = (pauseStartedAtSample: number | null) => {
+    if (earlyRequested) return
+    const skip = (reason: string) => {
+      earlyRequested = true // at most one attempt per segment
+      log.info('speech', `early: skipped (${reason})`)
+    }
+    if (partialInFlight) return skip('partial in flight')
+    if (finalOnlyMode || speechDisabled) return skip('final-only mode')
+    if (tailLength === WINDOW_SAMPLES) return skip('audio exceeds tail window')
+    const buf = tailBuffer
+    if (!buf || tailLength === 0) return skip('no audio')
+    const slice = new Float32Array(tailLength)
+    slice.set(buf.subarray(0, tailLength))
+    if (!heardSpeech(slice)) return skip('no speech heard')
+    earlyRequested = true
+    earlyInFlight = true
+    earlyPauseStartedAtSample = pauseStartedAtSample
+    cancelPartialSchedule()
+    partialSeq += 1
+    earlySeq = partialSeq
+    log.info('speech', 'early: started', { samples: slice.length, seq: earlySeq })
+    currentWorker.postMessage({ type: 'transcribe', audio: slice, seq: earlySeq, early: true }, [slice.buffer])
+  }
+
   const resetPartialState = () => {
+    resetEarlyState()
     cancelPartialSchedule()
     segmentActive = false
     partialInFlight = false
@@ -525,6 +573,7 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
     if (!segmentActive) return
     if (partialsDisabledForSegment) return
     if (partialInFlight) return
+    if (earlyInFlight) return
     if (partialScheduleTimer) return
     if (tailLength < MIN_PARTIAL_AUDIO_SAMPLES) {
       // Re-check after a short tick — frames are still arriving.
@@ -592,6 +641,17 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
   }
 
   const onWorkerMessage = (e: MessageEvent) => {
+    if (e.data.early === true && (e.data.type === 'result' || e.data.type === 'error')) {
+      // Early run: never reaches onFinal, never shifts pendingResolvers.
+      const seq: number = e.data.seq ?? 0
+      if (seq !== 0 && seq === earlySeq) {
+        earlyInFlight = false
+        if (e.data.type === 'result') earlyResult = finalizeTranscript((e.data.text as string) ?? '')
+        else log.warn('speech', 'early: failed', { error: e.data.error, seq })
+        schedulePartialMaybe()
+      }
+      return
+    }
     if (e.data.type === 'result') {
       const text = finalizeTranscript((e.data.text as string) ?? '')
       // F6 P0-3: echoed seq from the worker. Logged when out-of-order so a
@@ -833,6 +893,12 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
             opts.onFrame?.(probabilities)
             if (!segmentActive) return
             appendFrame(frame)
+            segmentSamples += frame.length
+            const step = pauseTracker.push(probabilities.isSpeech)
+            if (earlyRequested && isResumedSpeech(probabilities.isSpeech, VAD_DEFAULT_POSITIVE)) {
+              earlyResumedSpeech = true
+            }
+            if (step.fire) maybeStartEarly(step.pauseStartedAtSample)
             schedulePartialMaybe()
           },
           onSpeechStart: () => {
@@ -856,9 +922,25 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
               return
             }
             opts.onStatusChange?.('transcribing')
+            // Early transcription: capture segment-local state before reset.
+            const hadEarly = earlyRequested && earlySeq !== 0
+            const decision = earlyDecision({
+              earlyResult,
+              pauseStartedAtSample: earlyPauseStartedAtSample,
+              segmentEndSample: segmentSamples,
+              resumedSpeech: earlyResumedSpeech,
+            })
+            const early = earlyResult
             // F6: end the partial segment. Buffer cleared — final encode runs
             // through the existing path (full vad-collected audio).
             resetPartialState()
+            if (decision === 'use-early' && early !== null) {
+              log.info('speech', 'early: used')
+              if (early) opts.onFinal(early)
+              else opts.onStatusChange?.('idle')
+              return
+            }
+            if (hadEarly) log.info('speech', 'early: discarded', { resumedSpeech: decision === 'transcribe-full' && early !== null })
 
             // TODO(F8-followup): decideEndpoint() goes HERE.
             //

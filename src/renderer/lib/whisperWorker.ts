@@ -132,9 +132,11 @@ self.onmessage = async (e: MessageEvent) => {
     // authoritative final-seq from the worker instead of an optimistic
     // submission-time guess. Falls back to 0 if the host didn't tag.
     const seq: number = e.data.seq ?? 0
+    // Early transcription: echo the flag so the host keeps this result out of onFinal.
+    const early = e.data.early === true
     if (!transcriber) {
-      workerLog('warn', 'transcribe: model not loaded, dropping segment', { samples: audio?.length, seq })
-      self.postMessage({ type: 'error', error: 'Model not loaded', seq })
+      workerLog('warn', 'transcribe: model not loaded, dropping segment', { samples: audio?.length, seq, early })
+      self.postMessage({ type: 'error', error: 'Model not loaded', seq, early })
       return
     }
     const start = Date.now()
@@ -142,11 +144,11 @@ self.onmessage = async (e: MessageEvent) => {
       const result = await transcriber(audio, GEN_OPTS)
       const text = collapseRepetition((result as { text?: string }).text?.trim() ?? '')
       workerLog('debug', 'transcribe: ok', { ms: Date.now() - start, samples: audio.length, chars: text.length, seq })
-      self.postMessage({ type: 'result', text, seq })
+      self.postMessage({ type: 'result', text, seq, early })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Transcription failed'
       workerLog('error', 'transcribe: failed', { error: msg, ms: Date.now() - start, seq })
-      self.postMessage({ type: 'error', error: msg, seq })
+      self.postMessage({ type: 'error', error: msg, seq, early })
     }
     return
   }

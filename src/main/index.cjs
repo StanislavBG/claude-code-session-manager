@@ -99,6 +99,8 @@ const adminHttp = createAdminHttp();
 require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
   onMacrosChanged: () => broadcastMacrosChanged(),
   onNeedsYouChanged: broadcastNeedsYouChanged,
+  // diagnostics.heap_snapshot agent op snapshots this window only.
+  getWindow: () => mainWindow,
   // app.status agent op: the SAME values app:version / app:claude-bin-status / app:home-self-check return.
   getBootStatus: () => ({ version: app.getVersion(), claudeBin: bootClaudeBin, homeSelfCheck: bootHomeSelfCheck }),
   // Agent ops (lib/agentOps): true when the window was alive to receive it.

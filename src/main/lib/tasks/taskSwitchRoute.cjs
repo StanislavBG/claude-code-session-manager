@@ -141,10 +141,15 @@ const NEGATION_RE = /(^|[^a-z0-9])(no|not|never|later|wait|hold|cancel|pause|ins
  * (b) answer states only `enabled` and carries no negation/deferral token.
  * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
  */
+/** Lower-case + fold curly quotes/backticks to "'" (title and answer alike). @param {string} s */
+function norm(s) {
+  return s.toLowerCase().replace(/[’‘`]/g, "'");
+}
+
 function needsYouStatesDirection(title, answer, enabled, isAffirmative) {
-  const t = title.toLowerCase().replace(/[’‘`]/g, "'");
+  const t = norm(title);
   if (isAffirmative(answer) && statesDirection(title, enabled, true) && !NEGATION_RE.test(t)) return true;
-  const a = answer.toLowerCase().replace(/[’‘`]/g, "'");
+  const a = norm(answer);
   return statesDirection(answer, enabled, true) && !NEGATION_RE.test(a);
 }
 
@@ -339,4 +344,4 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
   });
 }
 
-module.exports = { registerTaskSwitchRoute, quoteNamesTaskSwitch, MAX_SWITCH_BODY_BYTES, NEEDS_YOU_MAX_AGE_MS };
+module.exports = { registerTaskSwitchRoute, quoteNamesTaskSwitch, needsYouStatesDirection, MAX_SWITCH_BODY_BYTES, NEEDS_YOU_MAX_AGE_MS };

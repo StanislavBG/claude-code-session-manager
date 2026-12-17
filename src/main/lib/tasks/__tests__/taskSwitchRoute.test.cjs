@@ -538,3 +538,14 @@ describe('needsYou evidence', () => {
     expect((await call({ enabled: true, originClaudeSessionId: SID, cwd: BILKO })).status).toBe(400);
   });
 });
+
+describe('needsYouStatesDirection — benign negation token in the title', () => {
+  const { needsYouStatesDirection } = require('../taskSwitchRoute.cjs');
+  const { isAffirmativeAnswer: isAffirmative } = require('../../feedback-remote/humanPromptLedger.cjs');
+  test('"... project only?" is refused (fail-closed by design)', () => {
+    expect(needsYouStatesDirection('Turn on Scripts may run Tasks for the Bilko project only?', 'yes', true, isAffirmative)).toBe(false);
+  });
+  test('the same title without "only" passes', () => {
+    expect(needsYouStatesDirection('Turn on Scripts may run Tasks for the Bilko project?', 'yes', true, isAffirmative)).toBe(true);
+  });
+});

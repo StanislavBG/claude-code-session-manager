@@ -13,7 +13,8 @@ const { defineOp } = require('../agentOps.cjs');
 const { schemas: s } = require('../../../ipcSchemas.cjs');
 
 const M = '../../../';
-function defaultImpl() {
+/** @param {any} [ctx] */
+function defaultImpl(ctx) {
   return {
     pageGet: (/** @type {any} */ a) => require(M + 'projectPages.cjs').get(a),
     pageMdNetwork: (/** @type {any} */ a) => require(M + 'projectPages.cjs').mdNetwork(a),
@@ -29,8 +30,10 @@ function defaultImpl() {
     docEdit: (/** @type {any} */ a) => require(M + 'docEdit.cjs').runDocEdit(a),
     supervisorTick: async () => { await require(M + 'supervisor.cjs').supervisorTick(); return { ok: true }; },
     heapSnapshot: () => {
-      const { BrowserWindow } = require('electron');
-      const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) || null;
+      // The app's main window only (index.cjs getWindow) — never some other live window.
+      const getWindow = ctx && ctx.deps && ctx.deps.getWindow;
+      const win = typeof getWindow === 'function' ? getWindow() : null;
+      if (!win || win.isDestroyed()) throw new Error('heap snapshot: main window is not available (closed or destroyed)');
       return require(M + 'heapSnapshot.cjs').captureSnapshot(win);
     },
   };
@@ -38,7 +41,7 @@ function defaultImpl() {
 
 /** @param {any} ctx @returns {any} */
 function impl(ctx) {
-  return { ...defaultImpl(), ...((ctx && ctx.deps && ctx.deps.projectHomeImpl) || {}) };
+  return { ...defaultImpl(ctx), ...((ctx && ctx.deps && ctx.deps.projectHomeImpl) || {}) };
 }
 
 const EMPTY = z.object({}).strict();

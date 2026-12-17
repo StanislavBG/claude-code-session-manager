@@ -68,3 +68,16 @@ describe('projectHome agent ops', () => {
     expect(seen).toEqual([['acquire', 'doc-edit'], ['run', 'sonnet'], ['release', 't1']]);
   });
 });
+
+describe('diagnostics.heap_snapshot uses ctx.deps.getWindow only', () => {
+  const op = byName.get('diagnostics.heap_snapshot');
+  test('getWindow() null throws a clear error', () => {
+    expect(() => op.run({}, { deps: { getWindow: () => null } })).toThrow(/main window is not available/);
+  });
+  test('destroyed window throws a clear error', () => {
+    expect(() => op.run({}, { deps: { getWindow: () => ({ isDestroyed: () => true }) } })).toThrow(/main window is not available/);
+  });
+  test('no getWindow dep throws', () => {
+    expect(() => op.run({}, { deps: {} })).toThrow(/main window is not available/);
+  });
+});

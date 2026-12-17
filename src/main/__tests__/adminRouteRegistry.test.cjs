@@ -62,3 +62,14 @@ test('no METHOD path is registered twice', () => {
 test('deps omitted does not throw', () => {
   expect(() => record()).not.toThrow();
 });
+
+test('forwards deps.getWindow to registerAgentOpsRoutes', () => {
+  const agentOps = require('../lib/agentOps/agentOps.cjs');
+  const spy = vi.spyOn(agentOps, 'registerAgentOpsRoutes').mockImplementation(() => {});
+  const getWindow = () => null;
+  try {
+    record({ onMacrosChanged: () => {}, onNeedsYouChanged: () => {}, getWindow });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1].getWindow).toBe(getWindow);
+  } finally { spy.mockRestore(); }
+});

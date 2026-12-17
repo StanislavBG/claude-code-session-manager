@@ -23,6 +23,14 @@ const REDACT_KEY_RE = /^(env|environment|headers|auth|credentials|secrets)$/i;
 const KEY_SRC = '[A-Za-z0-9_.-]*(?:token|secret|password|api[_-]?key|accesstoken|authorization)[A-Za-z0-9_.-]*';
 const SUFFIX_KEY_SRC = '[A-Za-z0-9_.-]*(?:_KEY|_SK|_TOKEN|_SECRET|PASSWORD|PASS)';
 
+/** Credential words that must be a WHOLE segment of a key name (author/monkey/passage never match). */
+const SECRET_SEGMENTS = new Set(['PWD', 'PASSWD', 'PASSWORD', 'PASS', 'SECRET', 'TOKEN', 'KEY', 'APIKEY', 'AUTH', 'AUTHORIZATION']);
+
+/** True when a key name, split on _ - . and case boundaries, has a credential segment. @param {string} key */
+function isSecretKeyName(key) {
+  return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[_.-]+/).some((seg) => SECRET_SEGMENTS.has(seg.toUpperCase()));
+}
+
 /**
  * scrubText — redact secrets inside free text: credential-named "key": "value" pairs, KEY=value and
  * KEY: value lines, URL userinfo, known token prefixes, Bearer values and PEM blocks.
@@ -36,10 +44,10 @@ function scrubText(str) {
     .replace(new RegExp(`("${KEY_SRC}"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi'), '$1"[redacted]"')
     .replace(new RegExp(`(^|[\\s;,])(${KEY_SRC}\\s*[=:]\\s*)("[^"\\n]*"|'[^'\\n]*'|[^\\s;,]*)`, 'gim'), '$1$2[redacted]')
     .replace(new RegExp(`(^|[\\s;,"'])(${SUFFIX_KEY_SRC}"?\\s*[=:]\\s*)("[^"\\n]*"|'[^'\\n]*'|[^\\s;,]*)`, 'gim'), '$1$2[redacted]')
-    .replace(/(^|[\s;,"'])([A-Za-z0-9_.-]*(?:PWD|PASSWD|PASS|SECRET|TOKEN|KEY|AUTH)[A-Za-z0-9_.-]*"?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s;,]*)/gim, '$1$2[redacted]')
+    .replace(/(^|[\s;,"'])([A-Za-z0-9_.-]+)("?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s;,]*)/gm, (m, pre, key, sep) => (isSecretKeyName(key) ? `${pre}${key}${sep}[redacted]` : m))
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@(?=[^\s@/?#]*(?:[\s/?#]|$))/gi, '$1[redacted]@')
     .replace(/([?&](?:key|token|api_key|apikey|access_token|secret|sig|password)=)[^&#\s"']*/gi, '$1[redacted]')
-    .replace(/((?:^|[\s"'])(?:--api-key|--token|--password|--secret|-p)(?:=|\s+))("[^"]*"|'[^']*'|[^\s"']+)/g, '$1[redacted]')
+    .replace(/((?:^|[\s"'])(?:--api-key|--token|--password|--secret)(?:=|\s+))("[^"]*"|'[^']*'|[^\s"']+)/g, '$1[redacted]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]+/gi, 'Bearer [redacted]')
     .replace(/\bsk-[A-Za-z0-9]{20,}/g, '[redacted]')
     .replace(/(?:glpat-|xoxe-|npm_)[A-Za-z0-9_.-]+/g, '[redacted]')
@@ -48,7 +56,7 @@ function scrubText(str) {
 }
 
 /** Values that follow a secret flag inside an args array. */
-const SECRET_FLAG_RE = /^(--api-key|--token|--password|--secret|-p)$/;
+const SECRET_FLAG_RE = /^(--api-key|--token|--password|--secret)$/;
 
 /** Deep copy: every string through scrubText; inside arrays, the item after a secret flag becomes '[redacted]'. @param {any} v @returns {any} */
 function scrubDeep(v) {
@@ -86,4 +94,4 @@ function redactAll(v) {
   return '[redacted]';
 }
 
-module.exports = { scrubSecrets, scrubText, scrubDeep, redactValues, SECRET_KEY_RE, REDACT_KEY_RE };
+module.exports = { scrubSecrets, scrubText, isSecretKeyName, scrubDeep, redactValues, SECRET_KEY_RE, REDACT_KEY_RE };

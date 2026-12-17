@@ -174,3 +174,10 @@ test('auto-discovery loads sorted *.cjs except index.cjs', () => {
   fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
   expect(loadOps(dir).map((o) => o.name)).toEqual(['alpha.read', 'zeta.read']);
 });
+
+test('sensitive get: non-Epic caller gets 403 before args validation', async () => {
+  const { call } = setup({ ops: [defineOp({ name: 'demo.secret', kind: 'get', summary: 's', sensitive: true, args: z.object({ n: z.number() }), run: () => 1 })] });
+  const r = await call('get', { op: 'demo.secret', args: { n: 'bad' }, originClaudeSessionId: 'job-sess' });
+  expect([r.status, r.body.error]).toEqual([403, 'caller_not_interactive']);
+  expect((await call('get', { op: 'demo.secret', args: { n: 'bad' }, originClaudeSessionId: 'epic-sess' })).body.error).toBe('invalid_args');
+});

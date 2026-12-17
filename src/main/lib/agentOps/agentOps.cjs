@@ -151,10 +151,6 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
         sendJson(res, 400, { ok: false, error: 'wrong_kind', op: name, reason: `${name} is a ${op.kind} op; POST /admin/ops/${op.kind}` });
         return;
       }
-      const argsParsed = op.args.safeParse(rawArgs);
-      if (!argsParsed.success) { sendJson(res, 400, { ok: false, error: 'invalid_args', op: name, issues: argsParsed.error.issues }); return; }
-      const args = argsParsed.data;
-
       /** @type {any} */
       let pc = null;
       if (originClaudeSessionId || originProjectRoot) {
@@ -168,6 +164,9 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
         sendJson(res, 403, { ok: false, error: 'caller_not_interactive', reason: `${kind === 'set' ? 'set ops' : `${name} (sensitive)`} run only from an interactive Epic session` });
         return;
       }
+      const argsParsed = op.args.safeParse(rawArgs);
+      if (!argsParsed.success) { sendJson(res, 400, { ok: false, error: 'invalid_args', op: name, issues: argsParsed.error.issues }); return; }
+      const args = argsParsed.data;
       if (kind === 'set') {
         if (op.humanQuote) {
           const t = now();

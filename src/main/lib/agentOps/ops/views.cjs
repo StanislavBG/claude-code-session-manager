@@ -127,7 +127,7 @@ function realAllowed(real, cwd) {
   const proj = cwd ? realResolve(cwd) : null;
   if (within(real, path.join(home, '.claude'))) return true;
   if (!proj) return false;
-  if (proj && within(real, path.join(proj, '.claude'))) return true;
+  if (within(real, path.join(proj, '.claude'))) return true;
   if (!ROOT_FILES.has(path.basename(real))) return false;
   return within(real, proj) || path.dirname(real) === home;
 }

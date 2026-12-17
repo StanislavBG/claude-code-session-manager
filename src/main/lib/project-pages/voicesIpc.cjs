@@ -180,6 +180,10 @@ function registerVoicesIpc(ipcMain, deps = {}) {
 
 module.exports = {
   registerVoicesIpc,
+  approve,
+  unapprove,
+  deleteVoice,
+  projectRootOf,
   BUILTIN_ERROR,
   APPROVED_DELETE_ERROR,
   CHANNELS: Object.freeze(['voices:list', 'voices:preview', 'voices:approve', 'voices:unapprove', 'voices:delete']),

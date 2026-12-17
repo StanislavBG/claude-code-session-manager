@@ -333,19 +333,29 @@ async function autoApproveScripted(cwd, entryId, { caller } = {}) {
   return { ok: true, stage: result.stage || 'final', slug: result.slug };
 }
 
+/** The review list + job state the review-list channel returns (also the video.reviews agent op). */
+async function listReviews(deps, cwd) {
+  const videoReview = deps.videoReview || defaultVideoReview();
+  const reviews = await videoReview.listReviews(cwd);
+  const list = Array.isArray(reviews) ? reviews : [];
+  const jobs = await jobsFor(deps, cwd, list);
+  return list.map((r) => {
+    const job = jobOf(jobs, r);
+    return { ...r, job, canRetry: retryable(r, job) };
+  });
+}
+
+/** deps the IPC was registered with (agent ops reuse them); null before registration. */
+function getRegisteredDeps() {
+  return registeredDeps;
+}
+
 function registerVideoReviewIpc(ipcMain, deps = {}) {
   registeredDeps = deps;
   ipcMain.handle('project-videos:review-list', async (_event, rawPayload) => {
     const payload = deps.schemas.projectVideosReviewList.parse(rawPayload);
     const cwd = deps.validatePath(payload.cwd);
-    const videoReview = deps.videoReview || defaultVideoReview();
-    const reviews = await videoReview.listReviews(cwd);
-    const list = Array.isArray(reviews) ? reviews : [];
-    const jobs = await jobsFor(deps, cwd, list);
-    return list.map((r) => {
-      const job = jobOf(jobs, r);
-      return { ...r, job, canRetry: retryable(r, job) };
-    });
+    return listReviews(deps, cwd);
   });
 
   ipcMain.handle('project-videos:review-decide', async (_event, rawPayload) => {
@@ -380,6 +390,6 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
 }
 
 module.exports = {
-  registerVideoReviewIpc, autoApproveScripted, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
+  registerVideoReviewIpc, autoApproveScripted, listReviews, decide, retry, rebuildWithScript, getRegisteredDeps, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
   INACTIVE_ERROR, NOT_RETRYABLE_ERROR,
 };

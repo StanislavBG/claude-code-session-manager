@@ -2575,6 +2575,13 @@
  },
  {
   "ns": "promptSessions",
+  "method": "onAgentRequest",
+  "channel": "promptSessions:agentRequest",
+  "kind": "on",
+  "remote": "deny"
+ },
+ {
+  "ns": "promptSessions",
   "method": "onEventAppended",
   "channel": "promptSession:event-appended",
   "kind": "on",

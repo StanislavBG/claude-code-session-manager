@@ -23,3 +23,34 @@ describe('chooseOzonePlatform', () => {
     expect(chooseOzonePlatform()).toBeNull();
   });
 });
+
+const { globalShortcutPlan, mergeEnableFeatures } = require('../ozonePlatform.cjs');
+
+describe('globalShortcutPlan', () => {
+  it('registers off Linux', () => {
+    expect(globalShortcutPlan({ platform: 'darwin', sessionType: 'wayland', ozone: '' })).toBe('register');
+    expect(globalShortcutPlan({ platform: 'win32' })).toBe('register');
+  });
+  it('registers on X11 or unknown Linux sessions', () => {
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'x11', ozone: 'x11' })).toBe('register');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: '', ozone: '' })).toBe('register');
+  });
+  it('registers on Wayland with native wayland ozone', () => {
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'wayland' })).toBe('register');
+  });
+  it('skips under XWayland (x11 or default ozone)', () => {
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'x11' })).toBe('skip-xwayland');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: '' })).toBe('skip-xwayland');
+  });
+});
+
+describe('mergeEnableFeatures', () => {
+  it('adds to empty', () => {
+    expect(mergeEnableFeatures('', 'GlobalShortcutsPortal')).toBe('GlobalShortcutsPortal');
+    expect(mergeEnableFeatures(undefined, 'X')).toBe('X');
+  });
+  it('keeps existing and adds once', () => {
+    expect(mergeEnableFeatures('A,B', 'X')).toBe('A,B,X');
+    expect(mergeEnableFeatures('A,X', 'X')).toBe('A,X');
+  });
+});

@@ -49,7 +49,7 @@ try {
 }
 
 const sup = require('./supervise.cjs');
-const { chooseOzonePlatform } = require('../src/main/lib/process/ozonePlatform.cjs');
+const { chooseOzonePlatform, mergeEnableFeatures } = require('../src/main/lib/process/ozonePlatform.cjs');
 
 const appRoot = path.join(__dirname, '..');
 const dir = sup.logsDir();
@@ -69,6 +69,28 @@ function ozoneArgs(args) {
   return choice ? [`--ozone-platform=${choice}`] : [];
 }
 
+// Effective ozone: an explicit launcher arg wins, else what ozoneArgs picked.
+function effectiveOzone(args, picked) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith('--ozone-platform=')) return a.slice('--ozone-platform='.length).trim().toLowerCase();
+    if (a === '--ozone-platform') return String(args[i + 1] || '').trim().toLowerCase();
+  }
+  const p = picked.find((a) => a.startsWith('--ozone-platform='));
+  return p ? p.slice('--ozone-platform='.length) : null;
+}
+
+// Native Wayland only: GlobalShortcutsPortal routes globalShortcut through xdg-desktop-portal
+// (voice push-to-talk while another app is focused). Merged into a user --enable-features.
+function portalArgs(userArgs, picked) {
+  if (effectiveOzone(userArgs, picked) !== 'wayland') return { extra: [], user: userArgs };
+  const idx = userArgs.findIndex((a) => a.startsWith('--enable-features='));
+  if (idx === -1) return { extra: ['--enable-features=GlobalShortcutsPortal'], user: userArgs };
+  const user = userArgs.slice();
+  user[idx] = `--enable-features=${mergeEnableFeatures(user[idx].slice('--enable-features='.length), 'GlobalShortcutsPortal')}`;
+  return { extra: [], user };
+}
+
 // The child's 'close' waits for every holder of its stderr pipe, and Electron's
 // chrome_crashpad_handler inherits that pipe as fd 2 and can outlive the main process — so
 // 'close' may never fire. Decide on 'exit'; wait this long for 'close' to flush the stderr tail.
@@ -77,7 +99,9 @@ const CLOSE_GRACE_MS = 2000;
 function launch() {
   const startedAt = Date.now();
   const userArgs = process.argv.slice(2);
-  const child = spawn(electronBin, [...ozoneArgs(userArgs), appRoot, ...userArgs], {
+  const picked = ozoneArgs(userArgs);
+  const portal = portalArgs(userArgs, picked);
+  const child = spawn(electronBin, [...picked, ...portal.extra, appRoot, ...portal.user], {
     stdio: ['inherit', 'inherit', 'pipe'],
     env: process.env,
   });

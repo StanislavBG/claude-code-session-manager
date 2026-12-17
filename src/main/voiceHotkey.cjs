@@ -10,9 +10,11 @@
  * Precedence: when window is focused, globalShortcut is unregistered so the
  * window-local layer owns the chord. On blur we re-register if global=true.
  *
- * Wayland: globalShortcut is broken on Wayland in Electron 32–40 (see
- * electron#45607, #49806). For v1 we just disable global mode if
- * XDG_SESSION_TYPE=wayland and log a warn. The DBus portal probe is deferred.
+ * Wayland: a native Wayland client (ozone 'wayland') registers through
+ * xdg-desktop-portal's GlobalShortcuts (Chromium feature GlobalShortcutsPortal,
+ * enabled by bin/cli.cjs / index.cjs). Under XWayland (default x11 ozone) X11
+ * grabs only fire while an X11 client is focused, so global is skipped with a
+ * one-time warn — see globalShortcutPlan in lib/process/ozonePlatform.cjs.
  */
 
 const { app, globalShortcut, ipcMain } = require('electron');
@@ -21,6 +23,7 @@ const voiceWizard = require('./voiceWizard.cjs');
 const { voiceHotkeyLog } = require('./lib/voice-hotkey-log.cjs');
 const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
 const { schemas, validated } = require('./ipcSchemas.cjs');
+const { globalShortcutPlan } = require('./lib/process/ozonePlatform.cjs');
 
 let mainWindow = null;
 let currentConfig = null;
@@ -32,6 +35,9 @@ let globalRegisteredAccel = null;
 // Suppress the first global callback within 500ms of registration to dodge
 // the "key held during cold start" edge case (PRD §Edge Cases #4).
 let globalRegisteredAt = 0;
+// One-time Wayland warns (per process).
+let warnedXwayland = false;
+let warnedPortal = false;
 
 /**
  * Map an Electron Accelerator string to a token set we can compare against
@@ -188,16 +194,22 @@ function registerGlobalIfWanted() {
   const cfg = currentConfig;
   if (!cfg || !cfg.global) return;
 
-  // Wayland: disable global for v1 (PRD §Wayland is experimental).
-  if (process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland') {
-    voiceHotkeyLog('warn', 'global-disabled-wayland', {
-      accelerator: cfg.accelerator,
-      sessionType: 'wayland',
-    });
+  const sessionType = String(process.env.XDG_SESSION_TYPE || '').trim().toLowerCase();
+  let ozone = '';
+  try { ozone = app.commandLine.getSwitchValue('ozone-platform') || ''; } catch { /* */ }
+  const plan = globalShortcutPlan({ platform: process.platform, sessionType, ozone });
+  if (plan === 'skip-xwayland') {
+    if (!warnedXwayland) {
+      warnedXwayland = true;
+      voiceHotkeyLog('warn', 'global-disabled-wayland', {
+        accelerator: cfg.accelerator,
+        sessionType: 'wayland',
+        hint: 'set SM_OZONE_PLATFORM=wayland or bind an OS shortcut to the voice toggle command',
+      });
+    }
     return;
-    // TODO(F1-followup): DBus probe org.freedesktop.portal.GlobalShortcuts
-    // and enable global mode when present (xdg-desktop-portal ≥ 1.17).
   }
+  const viaPortal = process.platform === 'linux' && sessionType === 'wayland';
 
   let ok = false;
   try {
@@ -228,6 +240,14 @@ function registerGlobalIfWanted() {
       ok: true,
       sessionType: process.env.XDG_SESSION_TYPE || null,
     });
+  } else if (viaPortal) {
+    if (!warnedPortal) {
+      warnedPortal = true;
+      voiceHotkeyLog('warn', 'global-portal-unavailable', {
+        accelerator: cfg.accelerator,
+        sessionType: 'wayland',
+      });
+    }
   } else {
     voiceHotkeyLog('warn', 'collision', {
       accelerator: cfg.accelerator,
@@ -365,4 +385,6 @@ module.exports = {
   disposeOnQuit,
   // exported for tests
   parseAccelerator,
+  registerGlobalIfWanted,
+  __setConfigForTest: (cfg) => { currentConfig = cfg; },
 };

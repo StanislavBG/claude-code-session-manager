@@ -53,7 +53,8 @@ function nonEmptyString(v) {
  * MCP is always strict: --strict-mcp-config is pushed unconditionally (the
  * CLI then ignores the user/project MCP config), and the only servers loaded
  * inline are `declaredMcpServers` — the persona's `mcpServers:` plus the
- * project's approved MCP pool (unioned by the Task route) —
+ * project's approved MCP pool (unioned by the Task route unless the caller
+ * sent runtime.strictMcpConfig: true) —
  * each resolved in `knownMcpServers` via personaToolScopeArgs. A declared
  * name that resolves nowhere throws { code: 'capability_unknown' } — it never
  * widens to every server. The caller's explicit `runtime.mcpConfig` files are

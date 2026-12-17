@@ -406,7 +406,8 @@ function issueText(/** @type {any} */ error) {
  * model — never agentModelResolve's FALLBACK_MODEL.
  * @param {{ cwd: string, agent: string }} a
  * declaredMcpServers = the persona's `mcpServers:` (global-first); the route
- * unions in the project's approved MCP pool before the strict Task spawn.
+ * unions in the project's approved MCP pool before the strict Task spawn,
+ * unless the caller sent runtime.strictMcpConfig: true.
  * @returns {Promise<{ personaFound: boolean, resolvedModelId: string|null, personaEffort: string|null, declaredMcpServers: string[] }>}
  */
 async function defaultResolveInfo({ cwd, agent }) {
@@ -708,8 +709,11 @@ function registerAdminRoute(adminHttp, deps = {}) {
       }
       // Union in the project's approved MCP pool; a pool name absent from `known`
       // (credentialed, unapproved, disabled) is skipped, never an error.
+      // runtime.strictMcpConfig === true opts out: the caller's mcpConfig files
+      // (plus the persona's declared mcpServers) are the whole MCP set, like
+      // `claude --strict-mcp-config --mcp-config <file>` — no project .mcp.json pool.
       let poolNames = [];
-      try {
+      if (runtime.strictMcpConfig !== true) try {
         const { resolveProjectMcpPool } = require('../claude/headlessMcpServers.cjs');
         poolNames = resolveProjectMcpPool({ cwd, ...(deps.mcpHome ? { home: deps.mcpHome } : {}) }).names || [];
       } catch { /* no pool on failure */ }

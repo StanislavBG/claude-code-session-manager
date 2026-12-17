@@ -898,7 +898,7 @@ describe('POST /admin/tasks/import provider (real ledger)', () => {
 
 describe('Task route unions the project MCP pool', () => {
   const { buildTaskArgs } = require('../taskRun.cjs');
-  async function run(approved) {
+  async function run(approved, runtime) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-poolhome-'));
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-poolcwd-'));
     fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({
@@ -913,7 +913,7 @@ describe('Task route unions the project MCP pool', () => {
         resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'sonnet', personaEffort: 'low', declaredMcpServers: ['A'] }),
         buildTaskArgs: (o) => { calls.args.push(o); return buildTaskArgs(o); },
       });
-      const res = await call(base({ cwd }));
+      const res = await call(base(runtime ? { cwd, runtime } : { cwd }));
       expect(res.status).not.toBe(400);
       const argv = buildTaskArgs(calls.args[0]);
       const i = argv.indexOf('--mcp-config');
@@ -932,6 +932,17 @@ describe('Task route unions the project MCP pool', () => {
     const s = await run(false);
     expect(s).toContain('"A"');
     expect(s).not.toContain('"B"');
+  });
+  test('runtime.strictMcpConfig: true → approved project B never loads (Kiln isolation)', async () => {
+    const own = path.join(os.tmpdir(), `sm-strict-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(own, JSON.stringify({ mcpServers: { kiln: { command: 'node', args: ['k.js'] } } }));
+    try {
+      const s = await run(true, { strictMcpConfig: true, mcpConfig: [own] });
+      expect(s).toContain(own);
+      expect(s).not.toContain('"B"');
+    } finally {
+      fs.rmSync(own, { force: true });
+    }
   });
 });
 

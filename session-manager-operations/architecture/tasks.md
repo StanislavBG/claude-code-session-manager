@@ -190,7 +190,7 @@ The body is JSON, at most **4 MiB**. The schema is strict: an unknown key at any
 | `outputFormat` | `'json'` \| `'text'` \| `'stream-json'` | Default `'json'`. The `text` format still runs the CLI with `--output-format json` (see [text output](#text-output)). |
 | `settingSources` | string | `--setting-sources <value>`. |
 | `mcpConfig` | string[] (each non-empty) | Each path is resolved against the **project cwd** (relative paths included). A missing file gives `400 mcp_config_missing` with `details` = the missing absolute paths. |
-| `strictMcpConfig` | boolean | Accepted. `--strict-mcp-config` is sent on every Task whatever its value (MCP is always strict). |
+| `strictMcpConfig` | boolean | `--strict-mcp-config` is sent on every Task whatever its value (MCP is always strict). `true` also skips the project's approved `.mcp.json` pool: only `mcpConfig` files plus the persona's `mcpServers:` load. |
 | `allowedTools` | string[] | `--allowedTools a,b`. An **empty array** is valid and denies all tools (see [argv](#the-argv-a-task-runs-with)). |
 | `tools` | string[] | `--tools a,b`. The empty-array rule is the same. |
 | `maxTurns` | int | 1–200 → `--max-turns`. |

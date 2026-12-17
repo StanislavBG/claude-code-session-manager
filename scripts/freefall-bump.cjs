@@ -10,16 +10,17 @@
  *
  * Outcomes (last line printed; exit code):
  *   PINNED  'freefall-bump: PINNED <old> -> <new>'                       0 (lock written)
+ *   PINNED  'freefall-bump: WOULD PIN <old> -> <new>' (--check dry run)  0 (no write)
  *   SAME    'freefall-bump: SAME <tag>'                                  0 (no write)
  *   KEEP    'freefall-bump: KEEP <pinned> (latest <tag> is not newer)'   0 (no write)
- *   HOLD    'freefall-bump: HOLD <tag> <reason: missing tool/asset, bad-tag, 404>'  0 (no write)
+ *   HOLD    'freefall-bump: HOLD <tag> <reason: missing tool/asset, bad-tag, 404, invalid-lock>'  0 (no write)
  *   SKIP    'freefall-bump: SKIP <reason>' (network/timeout/rate limit/5xx)  0 (no write)
  *   ERROR   'freefall-bump: ERROR <reason>' (unreadable/invalid local lock, failed write)  1
  */
 'use strict';
 
 const fs = require('node:fs');
-const { readPin, DEFAULT_LOCK_PATH } = require('../src/main/lib/desktop/freefallPin.cjs');
+const { readPin, validatePin, DEFAULT_LOCK_PATH } = require('../src/main/lib/desktop/freefallPin.cjs');
 const { writeJsonAtomicSync } = require('../src/main/lib/util/atomicFs.cjs');
 
 const TAG_RE = /^v\d+\.\d+\.\d+$/;
@@ -116,7 +117,9 @@ async function bump({ fetchImpl = globalThis.fetch, lockPath = DEFAULT_LOCK_PATH
 
     const next = { ...raw, tag, publishedAt: latest.published_at, assets: {} };
     for (const [k, a] of Object.entries(raw.assets)) next.assets[k] = { ...a, sha256: sha.get(a.name) };
-    if (write) {
+    if (!validatePin(next).ok) throw new Hold('invalid-lock');
+    if (!write) return { status: 'PINNED', line: `${P} WOULD PIN ${pin.tag} -> ${tag}`, exitCode: 0 };
+    {
       try {
         writeJsonAtomicSync(lockPath, next);
         readPin(lockPath);

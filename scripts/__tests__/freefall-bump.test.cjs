@@ -31,7 +31,7 @@ const h = (c) => c.repeat(64);
 const assetNames = Object.values(pin.assets).map((a) => a.name);
 const toolsPy = (tools) => tools.map((t, i) => (i % 2 ? `async def ${t}(x):\n  pass\n` : `def ${t}():\n  pass\n`)).join('\n');
 
-function fake({ tag = 'v0.4.0', status = {}, sums, tools, hang = false, netErr = false } = {}) {
+function fake({ tag = 'v0.4.0', publishedAt = '2026-12-20T00:00:00Z', status = {}, sums, tools, hang = false, netErr = false } = {}) {
   const sumsBody = sums ?? assetNames.map((n, i) => `${h('abc'[i])}  ${i === 1 ? '*' : ''}${n}`).join('\n') + '\n';
   const toolsBody = tools ?? toolsPy(pin.mcpTools);
   return async (url, opts) => {
@@ -45,7 +45,7 @@ function fake({ tag = 'v0.4.0', status = {}, sums, tools, hang = false, netErr =
       : url.includes('SHA256SUMS') ? 'sums'
       : url.includes('freefall-protocol') ? 'protocol' : 'tools';
     const st = status[key] ?? 200;
-    const body = { latest: JSON.stringify({ tag_name: tag, published_at: '2026-12-20T00:00:00Z' }), sums: sumsBody, protocol: '{}', tools: toolsBody }[key];
+    const body = { latest: JSON.stringify({ tag_name: tag, published_at: publishedAt }), sums: sumsBody, protocol: '{}', tools: toolsBody }[key];
     return { status: st, ok: st === 200, text: async () => body, json: async () => JSON.parse(body) };
   };
 }
@@ -145,6 +145,21 @@ test('main --check never writes', async () => {
   const logs = [];
   const code = await main(['--check'], { fetchImpl: fake(), lockPath, log: (s) => logs.push(s) });
   expect(code).toBe(0);
-  expect(logs[0]).toBe(`freefall-bump: PINNED ${pin.tag} -> v0.4.0`);
+  expect(logs[0]).toBe(`freefall-bump: WOULD PIN ${pin.tag} -> v0.4.0`);
+  unchanged();
+});
+
+test('write:false -> PINNED status with WOULD PIN line, no write', async () => {
+  const r = await bump({ fetchImpl: fake(), lockPath, write: false });
+  expect(r.status).toBe('PINNED');
+  expect(r.line).toBe(`freefall-bump: WOULD PIN ${pin.tag} -> v0.4.0`);
+  unchanged();
+});
+
+test('invalid candidate lock -> HOLD invalid-lock, lock untouched', async () => {
+  const r = await bump({ fetchImpl: fake({ publishedAt: '' }), lockPath });
+  expect(r.status).toBe('HOLD');
+  expect(r.exitCode).toBe(0);
+  expect(r.line).toBe('freefall-bump: HOLD v0.4.0 invalid-lock');
   unchanged();
 });

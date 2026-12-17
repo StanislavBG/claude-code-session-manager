@@ -25,6 +25,19 @@ const PinSchema = z.object({
   assets: z.record(z.string(), AssetSchema),
 }).strict();
 
+function issuesText(error) {
+  return error.issues.map((i) => {
+    const field = [...i.path, ...(i.keys || [])].join('.') || '(root)';
+    return `${field}: ${i.message}`;
+  }).join('; ');
+}
+
+/** Validates a candidate lock object against PinSchema. @returns {{ok:true,data:object}|{ok:false,error:string}} */
+function validatePin(obj) {
+  const r = PinSchema.safeParse(obj);
+  return r.success ? { ok: true, data: r.data } : { ok: false, error: issuesText(r.error) };
+}
+
 /** @param {string} [lockPath] */
 function readPin(lockPath = DEFAULT_LOCK_PATH) {
   let raw;
@@ -39,14 +52,8 @@ function readPin(lockPath = DEFAULT_LOCK_PATH) {
   } catch (e) {
     throw new Error(`freefall lock is not valid JSON at ${lockPath}: ${e.message}`);
   }
-  const r = PinSchema.safeParse(data);
-  if (!r.success) {
-    const msg = r.error.issues.map((i) => {
-      const field = [...i.path, ...(i.keys || [])].join('.') || '(root)';
-      return `${field}: ${i.message}`;
-    }).join('; ');
-    throw new Error(`freefall lock invalid at ${lockPath}: ${msg}`);
-  }
+  const r = validatePin(data);
+  if (!r.ok) throw new Error(`freefall lock invalid at ${lockPath}: ${r.error}`);
   return r.data;
 }
 
@@ -66,4 +73,4 @@ function assetFor(pin, platform, arch) {
   };
 }
 
-module.exports = { readPin, assetFor, PinSchema, DEFAULT_LOCK_PATH };
+module.exports = { readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };

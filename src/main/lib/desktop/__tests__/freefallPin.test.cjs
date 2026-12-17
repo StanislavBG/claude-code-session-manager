@@ -8,7 +8,7 @@ import { test, expect, describe, beforeAll, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readPin, assetFor } = require('../freefallPin.cjs');
+const { readPin, assetFor, validatePin } = require('../freefallPin.cjs');
 
 const TOOLS = ['freefall_observe', 'freefall_run_task', 'freefall_task_status', 'freefall_tasks',
   'freefall_act', 'freefall_point', 'freefall_decide', 'freefall_stop', 'freefall_set_mode'];
@@ -91,5 +91,17 @@ describe('assetFor', () => {
     expect(assetFor(FIXTURE, 'toString', '')).toBeNull();
     expect(assetFor({ ...FIXTURE, assets: undefined }, 'linux', 'x64')).toBeNull();
     expect(assetFor(null, 'linux', 'x64')).toBeNull();
+  });
+});
+
+describe('validatePin', () => {
+  const good = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'freefall.lock.json'), 'utf8'));
+  test('accepts the shipped lock', () => {
+    expect(validatePin(good).ok).toBe(true);
+  });
+  test('rejects empty publishedAt with a field message', () => {
+    const r = validatePin({ ...good, publishedAt: '' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/publishedAt/);
   });
 });

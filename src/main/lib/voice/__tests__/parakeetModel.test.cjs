@@ -37,8 +37,14 @@ function fakeFetch(over = {}) {
 
 test('shipped MODEL pins', () => {
   expect(pm.MODEL.repo).toBe('istupakov/parakeet-tdt-0.6b-v3-onnx');
-  expect(pm.MODEL.revision).toBe('36f28a2de19134f6ff12d6fe9da639041b92ae7f');
-  expect(pm.MODEL.files).toHaveLength(4);
+  expect(pm.MODEL.revision).toMatch(/^[0-9a-f]{40}$/);
+  expect(pm.MODEL.revision).toBe('12905fe4f1766394867ef901b8ef4673a1f4fe2b');
+  expect(pm.MODEL.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256 }))).toEqual([
+    { name: 'config.json', size: 221, sha256: 'eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c' },
+    { name: 'vocab.txt', size: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
+    { name: 'decoder_joint-model.int8.onnx', size: 30045854, sha256: 'f47653b884df8e3ff8fb8153140398c2e3cbc76ef90d1265e2051041e6822c2c' },
+    { name: 'encoder-model.int8.onnx', size: 636386400, sha256: 'e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642' },
+  ]);
   for (const f of pm.MODEL.files) {
     expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(Number.isInteger(f.size) && f.size > 0).toBe(true);

@@ -9,7 +9,7 @@ optional one is installed, and the rules applied before and after transcription.
 | --- | --- | --- |
 | Model | Moonshine base (`onnx-community/moonshine-base-ONNX`) | NVIDIA Parakeet TDT 0.6B v3, int8 ONNX (`istupakov/parakeet-tdt-0.6b-v3-onnx`) |
 | Languages | English only | 25 European languages |
-| Size | small, fetched by the renderer worker on first use | ~670 MB model + ~220 MB runtime (≈870 MB) |
+| Size | small, fetched by the renderer worker on first use | ~666 MB model + ~220 MB runtime (≈886 MB) |
 | Runs | renderer Web Worker (`src/renderer/lib/whisperWorker.ts`) | main process, native multi-threaded CPU via `onnxruntime-node` (`src/main/lib/voice/parakeetStt.cjs`) |
 | Code | `src/renderer/lib/speechRecognition.ts` | `src/main/lib/voice/` (`parakeetModel.cjs`, `ortRuntime.cjs`, `parakeetStt.cjs`, `voiceEngineIpc.cjs`) |
 
@@ -36,8 +36,10 @@ devDependency for tests only. Never `require('onnxruntime-node')` bare in shippe
 
 `parakeetModel.cjs` `MODEL` pins the Hugging Face repo, an exact commit `revision`, and each
 file's byte size + sha256. Files download to `~/.claude/session-manager/models/<model id>/`
-as `.part`, are size- and sha256-checked, then renamed. The pins mirror FreeFall's
-`local_speech.py`; to move to a newer export, update revision, sizes and hashes together.
+as `.part`, are size- and sha256-checked, then renamed. Current pin: revision
+`12905fe4f1766394867ef901b8ef4673a1f4fe2b`, taken from the Hugging Face tree API on 2026-12-17
+because the earlier `36f28a2de19134f6ff12d6fe9da639041b92ae7f` (still pinned by FreeFall v0.3.0's
+`local_speech.py`) was removed upstream. To move to a newer export, update revision, sizes and hashes together.
 
 ## Before and after transcription
 

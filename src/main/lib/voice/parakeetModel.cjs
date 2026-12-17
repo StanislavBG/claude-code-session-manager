@@ -2,7 +2,10 @@
 
 /**
  * parakeetModel.cjs — opt-in download + verify of NVIDIA Parakeet TDT 0.6B v3
- * (int8 ONNX, istupakov export). Pins mirror FreeFall's local_speech.py (MIT).
+ * (int8 ONNX, istupakov export). Originally adapted from FreeFall's local_speech.py (MIT).
+ * Pins were taken from the HuggingFace tree API on 2026-12-17 because the earlier revision
+ * (36f28a2de19134f6ff12d6fe9da639041b92ae7f) was removed upstream (history rewritten, 404s);
+ * FreeFall v0.3.0 still pins that removed revision.
  * Nothing downloads until install() is called. install() never throws.
  */
 
@@ -14,12 +17,12 @@ const crypto = require('node:crypto');
 const MODEL = Object.freeze({
   id: 'parakeet-tdt-0.6b-v3-int8',
   repo: 'istupakov/parakeet-tdt-0.6b-v3-onnx',
-  revision: '36f28a2de19134f6ff12d6fe9da639041b92ae7f',
+  revision: '12905fe4f1766394867ef901b8ef4673a1f4fe2b',
   files: Object.freeze([
-    { name: 'config.json', size: 131, sha256: '7bca5613d27a6afbd685bc7fed04a216e75370c5e62db1d14dbd97bbdc8b29cd' },
+    { name: 'config.json', size: 221, sha256: 'eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c' },
     { name: 'vocab.txt', size: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
-    { name: 'decoder_joint-model.int8.onnx', size: 18202004, sha256: 'eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70' },
-    { name: 'encoder-model.int8.onnx', size: 652183999, sha256: '6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09' },
+    { name: 'decoder_joint-model.int8.onnx', size: 30045854, sha256: 'f47653b884df8e3ff8fb8153140398c2e3cbc76ef90d1265e2051041e6822c2c' },
+    { name: 'encoder-model.int8.onnx', size: 636386400, sha256: 'e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642' },
   ].map(Object.freeze)),
 });
 

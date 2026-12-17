@@ -29,7 +29,7 @@ Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactl
 The agent's evidence is one of four: words the human typed, the human's affirmative answer in the Needs-you form
 to the agent's question naming the switch, the project and the direction (the answered-question path), or an
 app's Needs-you item the human answered in Session Manager (the Needs-you path), or the human's short consent
-reply ('do it', 'yes') to the agent's message asking to change the switch (the consent-reply path). All three are below.
+reply ('do it', 'yes') to the agent's message asking to change the switch (the consent-reply path). All four are below.
 A script, a scheduled job or a Task cannot change it. Why: [domain-model.md#tasks](domain-model.md#tasks).
 
 While the switch is off, `POST /admin/tasks` and `POST /admin/tasks/import` answer `403 tasks_disabled` with
@@ -153,8 +153,8 @@ Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reas
 | --- | --- | --- |
 | 400 | `invalid_request` | Body unreadable or over 64 KiB, invalid JSON, schema failure, `cwd` not a project root, or no target (no `cwd` and the calling session's project cannot be resolved) |
 | 403 | `human_request_unverified` | The quote is neither in a prompt the human typed in `originClaudeSessionId` nor in a Needs-you question there that the human answered affirmatively (`humanPromptLedger` is the only proof) |
-| 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed) |
-| 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it |
+| 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed). A prompt of 20+ chars that is not a consent reply and does not name the switch also gets this code (the more actionable one), not `human_request_unverified` |
+| 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it. On the consent-reply path the agent message must name the project even when it is the session's own |
 | 403 | `caller_not_interactive` | Needs-you path only: the calling session has no Epic (a scheduled job or a Task) |
 | 403 | `question_does_not_state_direction` | Answered-question, Needs-you and consent-reply paths: the question (or answer, or the agent message the consent reply answered) has no direction matching `enabled`, or states both |
 | 409 | `request_already_used` | Needs-you path: a project's `by.needsYou` already names this item; consent-reply path: a project's `by.consentReply` already holds this reply. One answer allows one change |

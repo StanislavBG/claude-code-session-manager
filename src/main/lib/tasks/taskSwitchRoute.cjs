@@ -187,21 +187,16 @@ function consentAsk(replyTo, enabled) {
   return { askSentence: sentences.join(' ').slice(0, 2000), direction };
 }
 
-/**
- * Needs-you rule 3b: (a) bare-yes answer + title states only `enabled`, or
- * (b) answer states only `enabled` and carries no negation/deferral token.
- * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
- */
-/** Ledger-style normalization (whitespace collapsed, lowercased). @param {string} s */
-function normalizeText(s) {
-  return s.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 /** Lower-case + fold curly quotes/backticks to "'" (title and answer alike). @param {string} s */
 function norm(s) {
   return s.toLowerCase().replace(/[’‘`]/g, "'");
 }
 
+/**
+ * Needs-you rule 3b: (a) bare-yes answer + title states only `enabled`, or
+ * (b) answer states only `enabled` and carries no negation/deferral token.
+ * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
+ */
 function needsYouStatesDirection(title, answer, enabled, isAffirmative) {
   const t = norm(title);
   if (isAffirmative(answer) && statesDirection(title, enabled, true) && !NEGATION_RE.test(t)) return true;
@@ -367,12 +362,12 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
               : `the message the human replied to does not say to turn the switch ${enabled ? 'on' : 'off'}`);
           return;
         }
-        const consentNorm = normalizeText(consent.text);
+        const consentNorm = require('../feedback-remote/humanPromptLedger.cjs').normalize(consent.text);
         const consentAt = new Date(consent.at).toISOString();
         let used = false;
         try {
           used = taskSwitch().listTaskProjects().some((/** @type {any} */ e) =>
-            e && e.by && e.by.consentReply && e.by.promptAt === consentAt && normalizeText(e.by.consentReply.prompt) === consentNorm);
+            e && e.by && e.by.consentReply && e.by.promptAt === consentAt && require('../feedback-remote/humanPromptLedger.cjs').normalize(e.by.consentReply.prompt) === consentNorm);
         } catch { used = true; }
         if (used) {
           refuse(409, 'request_already_used', "the human's consent reply already authorized a switch change; ask the human again");

@@ -251,6 +251,7 @@ module.exports = {
   findAffirmedQuestion,
   isAffirmativeAnswer,
   findConsentReply,
+  normalize,
   MIN_QUOTE_CHARS,
   MAX_TEXT_CHARS,
   _resetForTests,

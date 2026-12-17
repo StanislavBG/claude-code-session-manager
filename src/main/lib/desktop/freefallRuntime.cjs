@@ -145,9 +145,13 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function macRunTask(v) {
-    const st = await start();
-    if (!st.ok) return { ok: false, reason: st.reason };
-    if (macBusy(await macTasks())) return { ok: false, reason: 'busy' };
+    let tasks = await macTasks();
+    if (!tasks) {
+      const st = await start();
+      if (!st.ok) return { ok: false, reason: st.reason };
+      tasks = await macTasks();
+    }
+    if (macBusy(tasks)) return { ok: false, reason: 'busy' };
     try {
       const value = await controlCall('run_task', { text: v.text, mode: v.mode });
       if (!value || typeof value.task_id !== 'string' && typeof value.task_id !== 'number') return { ok: false, reason: 'bad-response' };

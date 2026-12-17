@@ -35,8 +35,9 @@ function call(op, args = {}, opts = {}) {
     sock.on('error', () => end(fail('brain-not-running')));
     sock.on('close', () => end(fail('bad-response')));
     sock.on('end', () => end(fail('bad-response')));
+    if (typeof sock.setEncoding === 'function') sock.setEncoding('utf8');
     sock.on('data', (d) => {
-      buf += d.toString();
+      buf += typeof d === 'string' ? d : d.toString('utf8');
       const i = buf.indexOf('\n');
       if (i < 0) return;
       let r;
@@ -47,7 +48,7 @@ function call(op, args = {}, opts = {}) {
       end(null, r.value);
     });
     // net buffers writes until the connection opens.
-    try { sock.write(JSON.stringify({ op, ...args }) + '\n'); } catch { end(fail('brain-not-running')); }
+    try { sock.write(JSON.stringify({ ...args, op }) + '\n'); } catch { end(fail('brain-not-running')); }
   });
 }
 

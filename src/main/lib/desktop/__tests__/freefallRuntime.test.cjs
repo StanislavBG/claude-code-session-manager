@@ -237,6 +237,18 @@ test('darwin runTask sends only text+mode, accepts drive', async () => {
   expect('provider' in req.args).toBe(false);
 });
 
+test('darwin runTask: one tasks call when running, one open when closed', async () => {
+  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 't1' } : []) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  expect(h.calls.map((c) => c.op)).toEqual(['tasks', 'run_task']);
+  expect(h.spawns).toHaveLength(0);
+  let n = 0;
+  const c = macHarness({ answer: (op) => { if (op === 'tasks' && ++n < 3) off(); return op === 'run_task' ? { task_id: 't2' } : []; } });
+  expect(await c.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: true, outcome: 'started', taskId: 't2' });
+  expect(c.spawns).toEqual([{ cmd: 'open', args: ['-a', '/fx/ff/Freefall.app'] }]);
+  expect(c.calls.filter((x) => x.op === 'run_task')).toHaveLength(1);
+});
+
 test('darwin runTask: missing task_id, refused detail, offline', async () => {
   const bad = macHarness({ answer: (op) => (op === 'run_task' ? {} : []) });
   expect(await bad.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'bad-response' });

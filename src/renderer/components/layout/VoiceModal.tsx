@@ -5,6 +5,7 @@ import { MicDevicePicker } from '../MicDevicePicker'
 import { MicLevelMeter } from '../MicLevelMeter'
 import { SubmitCountdown } from '../SubmitCountdown'
 import { useVoice } from '../../state/voice'
+import { DesktopControlSection } from '../DesktopControlSection'
 import { log } from '../../lib/logger'
 import type { VoiceHotkeyConfig } from '../../../preload/api'
 
@@ -38,6 +39,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
           <HotkeyModeToggle />
         </div>
         <MicLevelMeter />
+        {variant === 'page' && <DesktopControlSection />}
       </div>
     </TabModal>
   )

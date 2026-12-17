@@ -157,6 +157,14 @@ function installBroadWindowApiMock() {
       getTtsEnabled: vi.fn().mockResolvedValue(false),
       setTtsEnabled: vi.fn().mockResolvedValue({ ok: true }),
     },
+    desktop: {
+      status: vi.fn().mockResolvedValue({ ok: true, enabled: false, installed: false, tag: 'v0.0.0', brainRunning: false, taskRunning: false, platform: 'linux', modes: [] }),
+      getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { enabled: false, provider: '', defaultMode: 'dry-run', hostedConsent: false } }),
+      setSettings: vi.fn().mockResolvedValue({ ok: true, settings: { enabled: false, provider: '', defaultMode: 'dry-run', hostedConsent: false } }),
+      install: vi.fn().mockResolvedValue({ ok: true }),
+      runTask: vi.fn().mockResolvedValue({ ok: true }),
+      stopTask: vi.fn().mockResolvedValue({ ok: true }),
+    },
     memory: {
       list: vi.fn().mockResolvedValue({ entries: [], error: null }),
       stale: vi.fn().mockResolvedValue({ entries: [] }),

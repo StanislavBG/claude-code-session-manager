@@ -97,7 +97,7 @@ function Appearance() {
 const f = (name: string, keyPath?: string[]) => ({ path: `~/${SM_DIR}/${name}`, keyPath })
 
 const CHIPS: Record<TabKey, Array<{ path: string; keyPath?: string[] }>> = {
-  voice: [f('voice.json')],
+  voice: [f('voice.json'), f('desktop.json')],
   appearance: [{ path: UI_SETTINGS_PREFS_FILE, keyPath: ['terminal'] }, f('ui-chrome-prefs.json')],
   telemetry: [f('telemetry.json'), f('otel.json')],
   remote: [f('web-remote.json')],

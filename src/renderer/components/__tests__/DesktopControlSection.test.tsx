@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+import { DesktopControlSection } from '../DesktopControlSection'
+import { useToast } from '../../state/toast'
+
+let container: HTMLDivElement
+let root: Root
+const settings = { enabled: false, provider: '', defaultMode: 'dry-run', hostedConsent: false }
+
+function mkApi(over: Record<string, unknown> = {}, statusOver: Record<string, unknown> = {}) {
+  const api = {
+    status: vi.fn().mockResolvedValue({ ok: true, enabled: false, installed: false, tag: 'v1.2.3', brainRunning: false, taskRunning: false, platform: 'linux', modes: ['dry-run', 'guide'], ...statusOver }),
+    getSettings: vi.fn().mockResolvedValue({ ok: true, settings }),
+    setSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, enabled: true } }),
+    install: vi.fn().mockResolvedValue({ ok: true }),
+    runTask: vi.fn(),
+    stopTask: vi.fn().mockResolvedValue({ ok: true }),
+    ...over,
+  }
+  ;(window as unknown as { api: unknown }).api = { desktop: api }
+  return api
+}
+const q = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve() })
+async function mountOpen() {
+  act(() => root.render(createElement(DesktopControlSection)))
+  act(() => q('desktop-control-toggle')!.click())
+  await flush()
+}
+
+let show: ReturnType<typeof vi.fn>
+beforeEach(() => {
+  container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+  show = vi.fn(); useToast.setState({ show } as never)
+})
+afterEach(() => { act(() => root.unmount()); container.remove() })
+
+describe('DesktopControlSection', () => {
+  it('is collapsed by default and does not call the api', () => {
+    const api = mkApi()
+    act(() => root.render(createElement(DesktopControlSection)))
+    expect(q('desktop-control-section')).not.toBeNull()
+    expect(q('desktop-control-body')).toBeNull()
+    expect(api.status).not.toHaveBeenCalled()
+  })
+  it('expanding shows tag and status', async () => {
+    mkApi({}, { reason: 'unsupported-platform' })
+    await mountOpen()
+    expect(q('desktop-control-tag')!.textContent).toContain('v1.2.3')
+    expect(q('desktop-control-status')!.textContent).toContain('Not installed')
+    expect(q('desktop-control-status')!.textContent).toContain('not supported')
+    expect(container.textContent).toContain('Off by default. Runs on this computer only; agents in scheduled jobs can never use it.')
+    expect(container.textContent).toContain('Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them.')
+  })
+  it('enabling calls setSettings', async () => {
+    const api = mkApi()
+    await mountOpen()
+    act(() => q('desktop-control-enable')!.click())
+    await flush()
+    expect(api.setSettings).toHaveBeenCalledWith({ enabled: true })
+  })
+  it('install failure toasts', async () => {
+    mkApi({ install: vi.fn().mockResolvedValue({ ok: false, reason: 'download-failed' }) })
+    await mountOpen()
+    act(() => q('desktop-control-install')!.click())
+    await flush()
+    expect(show).toHaveBeenCalledWith('error', 'download-failed')
+  })
+  it('status rejection shows Unavailable + Retry, toasts once', async () => {
+    const api = mkApi({ status: vi.fn().mockRejectedValue(new Error('x')) })
+    await mountOpen()
+    expect(q('desktop-control-unavailable')!.textContent).toContain('Desktop control unavailable')
+    act(() => q('desktop-control-retry')!.click())
+    await flush()
+    expect(api.status).toHaveBeenCalledTimes(2)
+    expect(show).toHaveBeenCalledTimes(1)
+  })
+  it('empty modes disables the select', async () => {
+    mkApi({}, { modes: [] })
+    await mountOpen()
+    const sel = q('desktop-control-mode') as HTMLSelectElement
+    expect(sel.disabled).toBe(true)
+    expect(sel.textContent).toContain('Not available on this computer')
+  })
+  it('darwin disables provider fields', async () => {
+    mkApi({}, { platform: 'darwin' })
+    await mountOpen()
+    expect((q('desktop-control-provider') as HTMLInputElement).disabled).toBe(true)
+    expect((q('desktop-control-consent') as HTMLInputElement).disabled).toBe(true)
+    expect(container.textContent).toContain('Set in the Freefall app')
+  })
+})

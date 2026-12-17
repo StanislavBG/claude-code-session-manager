@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+
+vi.mock('../../VoiceButton', () => ({ VoiceButton: () => null, TTSToggle: () => null }))
+vi.mock('../../MicDevicePicker', () => ({ MicDevicePicker: () => null }))
+vi.mock('../../MicLevelMeter', () => ({ MicLevelMeter: () => null }))
+vi.mock('../../SubmitCountdown', () => ({ SubmitCountdown: () => null }))
+
+import { VoiceModal } from '../VoiceModal'
+
+let container: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  ;(window as unknown as { api: unknown }).api = {
+    voice: {
+      getHotkeyConfig: vi.fn().mockResolvedValue({ accelerator: 'X', mode: 'hold', global: true, schemaVersion: 1 }),
+      onHotkeyConfigChanged: vi.fn(() => () => {}),
+      setHotkeyConfig: vi.fn().mockResolvedValue({ ok: true }),
+    },
+  }
+  container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+})
+afterEach(() => { act(() => root.unmount()); container.remove() })
+
+describe('VoiceModal desktop section', () => {
+  it('present for page', () => {
+    act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'page' })))
+    expect(document.querySelector('[data-testid="desktop-control-section"]')).not.toBeNull()
+  })
+  it('absent for overlay', () => {
+    act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'overlay' })))
+    expect(document.querySelector('[data-testid="desktop-control-section"]')).toBeNull()
+  })
+})

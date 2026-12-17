@@ -56,7 +56,7 @@ describe('AppSettings', () => {
   })
 
   const cases: Array<[string, string[], string[]]> = [
-    ['Voice', ['stub-voice'], ['voice.json']],
+    ['Voice', ['stub-voice'], ['voice.json', 'desktop.json']],
     ['Appearance', ['stub-terminal'], ['ui-settings-prefs.json', 'ui-chrome-prefs.json']],
     ['Telemetry', ['stub-telemetry'], ['telemetry.json', 'otel.json']],
     ['Web remote', ['stub-remote'], ['web-remote.json']],

@@ -14,7 +14,7 @@
  *     args       zod schema; validated before run (400 invalid_args on failure).
  *     humanQuote sets default TRUE: the caller must pass humanRequestQuote that the
  *                human typed (or affirmed) in originClaudeSessionId; single-use per
- *                (session, op, sha256(args)). Opt out ONLY with humanQuote:false.
+ *                (session, op, sha256(humanRequestQuote)), reserved before run, freed only if run throws. Opt out ONLY with humanQuote:false.
  *     run(args, ctx) -> result (may be async). ctx = { originClaudeSessionId,
  *                cwd, epicId, deps } — deps = what index.cjs wired
  *                (sendToRenderer, onMacrosChanged, onNeedsYouChanged). Throw => 500 op_failed.
@@ -178,11 +178,13 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
             return;
           }
           for (const [k, at] of usedQuotes) if (t - at > QUOTE_TTL_MS) usedQuotes.delete(k);
-          quoteKey = `${originClaudeSessionId}\n${name}\n${crypto.createHash('sha256').update(stable(args)).digest('hex')}`;
+          quoteKey = `${originClaudeSessionId}\n${name}\n${crypto.createHash('sha256').update(String(humanRequestQuote)).digest('hex')}`;
           if (usedQuotes.has(quoteKey)) {
-            sendJson(res, 409, { ok: false, error: 'request_already_used', reason: 'this human request already authorized this exact op' });
+            sendJson(res, 409, { ok: false, error: 'request_already_used', reason: 'this human request already authorized this op' });
             return;
           }
+          // Reserve synchronously (no await since the check) so a concurrent identical call sees it.
+          usedQuotes.set(quoteKey, t);
         }
       }
 
@@ -190,6 +192,7 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
       try {
         result = await op.run(args, { originClaudeSessionId: originClaudeSessionId || null, cwd, epicId, deps, listOps: () => listOps(reg) });
       } catch (e) {
+        if (quoteKey) usedQuotes.delete(quoteKey);
         sendJson(res, 500, { ok: false, error: 'op_failed', op: name, reason: e instanceof Error ? e.message : String(e) });
         return;
       }

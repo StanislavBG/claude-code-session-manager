@@ -37,7 +37,7 @@ function setup(extra = {}) {
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops,
     resolveProjectContext: ({ originClaudeSessionId }) => (originClaudeSessionId === 'epic-sess' ? { epicId: 'E1', cwd: '/p', epicCwd: '/p/wt' } : { cwd: '/p' }),
-    findHumanPromptContaining: (s, q) => (q === 'please do the write thing' ? { text: q, at: 1 } : null),
+    findHumanPromptContaining: (s, q) => (q === 'please do the write thing' || q === 'a second request' ? { text: q, at: 1 } : null),
     findAffirmedQuestion: (s, q) => (q === 'affirmed question text' ? { question: q, answer: 'yes', at: 1 } : null),
     appendAuditEvent: (k, f) => audits.push([k, f]),
     sentinel: 'dep',
@@ -109,10 +109,34 @@ test('set: humanQuote verification, single-use quote, audit, ctx', async () => {
   expect(runs[0].deps.sentinel).toBe('dep');
   const again = await call('set', { op: 'demo.write', args: { v: 'a' }, ...SET });
   expect([again.status, again.body.error]).toEqual([409, 'request_already_used']);
-  expect((await call('set', { op: 'demo.write', args: { v: 'b' }, ...SET })).status).toBe(200);
+  const otherArgs = await call('set', { op: 'demo.write', args: { v: 'b' }, ...SET });
+  expect([otherArgs.status, otherArgs.body.error]).toEqual([409, 'request_already_used']);
+  expect((await call('set', { op: 'demo.write', args: { v: 'b' }, originClaudeSessionId: 'epic-sess', humanRequestQuote: 'a second request' })).status).toBe(200);
   const aff = await call('set', { op: 'demo.write', args: { v: 'c' }, originClaudeSessionId: 'epic-sess', humanRequestQuote: 'affirmed question text' });
   expect(aff.status).toBe(200);
   expect(audits.filter(([k]) => k === 'agent_op')).toHaveLength(3);
+});
+
+test('set: concurrent identical calls reserve the quote synchronously (one 200, one 409)', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = defineOp({ name: 'demo.slow', kind: 'set', summary: 's', args: z.object({}), run: async () => { await gate; return 'ok'; } });
+  const { call } = setup({ ops: [slow] });
+  const both = Promise.all([call('set', { op: 'demo.slow', ...SET }), call('set', { op: 'demo.slow', ...SET })]);
+  setTimeout(() => release(), 20);
+  const rs = await both;
+  expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(rs.find((r) => r.status === 409).body.error).toBe('request_already_used');
+});
+
+test('set: a throwing run frees the quote; a later success keeps it', async () => {
+  let fail = true;
+  const flaky = defineOp({ name: 'demo.flaky', kind: 'set', summary: 'f', args: z.object({}), run: () => { if (fail) throw new Error('nope'); return 1; } });
+  const { call } = setup({ ops: [flaky], appendAuditEvent: () => { throw new Error('audit down'); } });
+  expect((await call('set', { op: 'demo.flaky', ...SET })).status).toBe(500);
+  fail = false;
+  expect((await call('set', { op: 'demo.flaky', ...SET })).status).toBe(200);
+  expect((await call('set', { op: 'demo.flaky', ...SET })).status).toBe(409);
 });
 
 test('set opt-out runs without a quote', async () => {

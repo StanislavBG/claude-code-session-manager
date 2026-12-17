@@ -16,7 +16,6 @@ const M = '../../../';
 function defaultImpl() {
   return {
     historyAggregate: (/** @type {any} */ a) => require(M + 'historyAggregator.cjs').aggregateFor(a),
-    historyScanProjects: () => require(M + 'historyAggregator.cjs').scanProjects(),
     historyDashboard: (/** @type {any} */ a) => require(M + 'historyDashboard.cjs').dashboardFor(a),
     loopEfficiency: async () => {
       const le = require(M + 'loopEfficiencyHandlers.cjs');
@@ -69,7 +68,7 @@ async function section(fn) {
 }
 
 const historyArgs = z.object({
-  kind: z.enum(['aggregate', 'dashboard', 'loop_efficiency', 'scan_projects', 'validation_quality']),
+  kind: z.enum(['aggregate', 'dashboard', 'loop_efficiency', 'validation_quality']),
   fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   rangeDays: z.union([z.literal(30), z.literal(60), z.literal(90), z.literal(0)]).optional(),
@@ -80,13 +79,12 @@ const EMPTY = z.object({}).strict();
 module.exports = [
   defineOp({
     name: 'history.get', kind: 'get', args: historyArgs,
-    summary: 'History analytics: kind aggregate (fromDate/toDate) | dashboard (rangeDays) | loop_efficiency | scan_projects | validation_quality.',
+    summary: 'History analytics: kind aggregate (fromDate/toDate) | dashboard (rangeDays) | loop_efficiency | validation_quality.',
     run: (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const i = impl(ctx);
       if (a.kind === 'aggregate') return i.historyAggregate({ fromDate: a.fromDate, toDate: a.toDate });
       if (a.kind === 'dashboard') return i.historyDashboard({ rangeDays: a.rangeDays ?? 30 });
       if (a.kind === 'loop_efficiency') return i.loopEfficiency();
-      if (a.kind === 'scan_projects') return i.historyScanProjects();
       return i.validationQuality();
     },
   }),
@@ -139,7 +137,7 @@ module.exports = [
     },
   }),
   defineOp({
-    name: 'git.status', kind: 'get', args: s.gitStatus,
+    name: 'git.status', kind: 'get', args: s.gitStatus.strict(),
     summary: 'Git branch/ahead/behind/dirty summary for a cwd.',
     run: (/** @type {any} */ a, /** @type {any} */ ctx) => impl(ctx).gitStatus(a),
   }),

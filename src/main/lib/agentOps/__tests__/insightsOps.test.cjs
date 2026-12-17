@@ -17,7 +17,7 @@ function mkRes() {
   return res;
 }
 
-const FNS = ['historyAggregate', 'historyScanProjects', 'historyDashboard', 'loopEfficiency', 'validationQuality',
+const FNS = ['historyAggregate', 'historyDashboard', 'loopEfficiency', 'validationQuality',
   'delegationStats', 'listExchanges', 'modelsCatalog', 'transcriptPage', 'transcriptUsage', 'seedStatus', 'prereqs',
   'delegationReadiness', 'gitStatus', 'epicChanges', 'scheduleState', 'scheduleHealth', 'scheduleLog', 'scheduleHistory'];
 
@@ -51,7 +51,6 @@ const CASES = [
   ['history.get', { kind: 'aggregate', fromDate: '2026-01-01' }, 'historyAggregate'],
   ['history.get', { kind: 'dashboard', rangeDays: 60 }, 'historyDashboard'],
   ['history.get', { kind: 'loop_efficiency' }, 'loopEfficiency'],
-  ['history.get', { kind: 'scan_projects' }, 'historyScanProjects'],
   ['history.get', { kind: 'validation_quality' }, 'validationQuality'],
   ['billing.usage', {}, 'billingFetch'],
   ['epic.delegation_stats', { cwd: '/p', epicId: EPIC }, 'delegationStats'],

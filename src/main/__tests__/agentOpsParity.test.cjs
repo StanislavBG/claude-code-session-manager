@@ -61,7 +61,6 @@ const CHANNEL_TO_OP = {
   'history:aggregate': 'history.get',
   'history:dashboard': 'history.get',
   'history:loop-efficiency': 'history.get',
-  'history:scan-projects': 'history.get',
   'history:validation-quality': 'history.get',
   'loginItem:set-enabled': 'app.option_set',
   'loginItem:status': 'app.option',
@@ -189,6 +188,7 @@ const CHANNEL_TO_TOOL = {
 
 /** Human-only: an agent must never drive these. */
 const HUMAN_ONLY = {
+  'history:scan-projects': 'all-projects scan stays a window action (cost)',
   'needsYou:answer': 'answering an open question is the human decision itself',
   'epic:purge': 'only a human purges an Epic',
   'promptSessions:create-epic': 'SINGLE-CREATOR LAW: only a human pressing New Epic mints an Epic',

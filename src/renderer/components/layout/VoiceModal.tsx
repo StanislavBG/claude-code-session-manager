@@ -244,7 +244,7 @@ export function VoiceEngineChoice() {
       </label>
       <label className="flex items-center gap-1 cursor-pointer hover:text-fg-dim">
         <input type="radio" name="voice-engine" checked={status.engine === 'parakeet'} onChange={() => onSelect('parakeet')} data-testid="voice-engine-parakeet" />
-        <span>Accurate (Parakeet v3, 25 languages, about 870 MB download incl. runtime, runs on this computer)</span>
+        <span>Accurate (Parakeet v3, 25 languages, about 886 MB download incl. runtime, runs on this computer)</span>
       </label>
       {!status.installed && (
         <div className="flex items-center gap-2">

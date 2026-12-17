@@ -45,7 +45,7 @@ describe('VoiceModal engine choice', () => {
     await render()
     expect(q('voice-engine')).not.toBeNull()
     expect(q('voice-engine')!.textContent).toContain('Fast (Moonshine, English')
-    expect(q('voice-engine')!.textContent).toContain('Accurate (Parakeet v3, 25 languages, about 870 MB download incl. runtime')
+    expect(q('voice-engine')!.textContent).toContain('Accurate (Parakeet v3, 25 languages, about 886 MB download incl. runtime')
     expect((q('voice-engine-moonshine') as HTMLInputElement).checked).toBe(true)
     await act(async () => { q('voice-engine-parakeet')!.click() })
     expect(voice.setEngine).toHaveBeenCalledWith('parakeet')

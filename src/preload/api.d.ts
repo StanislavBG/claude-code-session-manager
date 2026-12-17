@@ -758,7 +758,7 @@ export type VoiceInstallEngineResult =
   | { ok: false; reason: string; stage?: 'runtime' | 'model'; detail?: string; file?: string | null; package?: string };
 
 export type VoiceEngineProgress =
-  | { done?: false; stage: 'runtime' | 'model'; [k: string]: unknown }
+  | { done?: false; stage: 'runtime' | 'model'; bytes: number; total: number | null; file?: string }
   | { done: true; ok: boolean; reason?: string };
 
 export interface TestFireHookArgs {

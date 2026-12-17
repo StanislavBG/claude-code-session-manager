@@ -5,7 +5,7 @@
  * (getDesktopRuntime) and settings (desktopSettings.cjs) as /admin/desktop/*,
  * so the renderer needs no HTTP.
  *
- *   desktop:status        -> { ok:true, enabled, ...runtime.status() }  (never downloads)
+ *   desktop:status        -> { ok:true, enabled, ...runtime.status(), pinnedTag? }  (never downloads)
  *   desktop:get-settings  -> { ok:true, settings }
  *   desktop:set-settings  {enabled?, provider?, defaultMode?, hostedConsent?} -> writeDesktopSettings result
  *   desktop:install       -> ensureInstalled() result (allowed while off)
@@ -17,7 +17,7 @@
  * a throw -> {ok:false, reason:'internal-error'}.
  *
  * deps: { schemas } plus optional test overrides { runtime, install, readSettings, writeSettings, audit, now,
- *   isInstalled, platform, socketUp }. run-task answers not-installed (desktopContract) without downloading.
+ *   isInstalled, platform, socketUp, readPin }. run-task answers not-installed (desktopContract) without downloading.
  */
 
 const desktopSettings = require('./desktopSettings.cjs');
@@ -38,6 +38,7 @@ function depsOf(deps) {
     isInstalled: contract.defaultIsInstalled(deps),
     platform: deps.platform,
     socketUp: deps.socketUp,
+    readPin: deps.readPin,
   };
 }
 
@@ -63,7 +64,7 @@ function registerDesktopIpc(ipcMain, deps = {}) {
 
   ipcMain.handle('desktop:status', safe(async () => {
     const st = await d.runtime().status();
-    return { ok: true, enabled: d.readSettings().enabled, ...st };
+    return { ok: true, enabled: d.readSettings().enabled, ...st, ...contract.pinnedTagOf(d.readPin) };
   }));
   ipcMain.handle('desktop:get-settings', safe(async () => ({ ok: true, settings: d.readSettings() })));
   ipcMain.handle('desktop:set-settings', safe(async (payload) => {

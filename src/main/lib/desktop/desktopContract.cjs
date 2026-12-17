@@ -72,4 +72,15 @@ function defaultIsInstalled(deps) {
   return () => require('./freefallInstall.cjs').isInstalled();
 }
 
-module.exports = { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };
+/** `{ pinnedTag }` from the FreeFall lock, or `{}` when it is unreadable — never throws.
+ *  Shared by GET /admin/desktop/status and the desktop:status IPC. */
+function pinnedTagOf(readPin = () => require('./freefallPin.cjs').readPin()) {
+  try {
+    const tag = readPin().tag;
+    return tag ? { pinnedTag: tag } : {};
+  } catch {
+    return {};
+  }
+}
+
+module.exports = { pinnedTagOf, RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };

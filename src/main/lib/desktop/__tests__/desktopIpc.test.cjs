@@ -4,7 +4,7 @@ import { test, expect } from 'vitest';
 const { schemas } = require('../../../ipcSchemas.cjs');
 const { registerDesktopIpc, stopDesktopOnQuit } = require('../desktopIpc.cjs');
 
-function setup({ enabled = true, runtime = {} } = {}) {
+function setup({ enabled = true, runtime = {}, readPin = () => ({ tag: 'v9.9.9' }) } = {}) {
   const handlers = {};
   const audits = [];
   const calls = { install: 0, writes: [] };
@@ -22,6 +22,7 @@ function setup({ enabled = true, runtime = {} } = {}) {
     writeSettings: (p) => { calls.writes.push(p); return { ok: true, settings: p }; },
     audit: (l) => audits.push(l),
     now: () => 'T',
+    readPin,
   });
   const call = (ch, payload) => handlers[ch]({}, payload);
   return { handlers, audits, calls, call };
@@ -84,4 +85,16 @@ test('stopDesktopOnQuit calls the stub once and swallows a throw', () => {
   stopDesktopOnQuit(() => { n += 1; });
   expect(n).toBe(1);
   expect(() => stopDesktopOnQuit(() => { throw new Error('x'); })).not.toThrow();
+});
+
+test('status includes pinnedTag from readPin', async () => {
+  const { call } = setup();
+  expect(await call('desktop:status')).toMatchObject({ ok: true, pinnedTag: 'v9.9.9' });
+});
+
+test('status answers ok without pinnedTag when readPin throws', async () => {
+  const { call } = setup({ readPin: () => { throw new Error('no lock'); } });
+  const r = await call('desktop:status');
+  expect(r.ok).toBe(true);
+  expect(r).not.toHaveProperty('pinnedTag');
 });

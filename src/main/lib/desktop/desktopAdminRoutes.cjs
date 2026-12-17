@@ -151,9 +151,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   const reply = (fn) => async (_req, res) => { sendJson(res, 200, await fn()); };
   adminHttp.registerRoute('GET', '/admin/desktop/status', guarded(async (_req, res) => {
     const st = await d.runtime().status();
-    let pinnedTag;
-    try { pinnedTag = d.readPin().tag; } catch { pinnedTag = undefined; }
-    sendJson(res, 200, { ok: true, enabled: d.readSettings().enabled, ...st, ...(pinnedTag ? { pinnedTag } : {}) });
+    sendJson(res, 200, { ok: true, enabled: d.readSettings().enabled, ...st, ...contract.pinnedTagOf(d.readPin) });
   }));
   adminHttp.registerRoute('POST', '/admin/desktop/install', guarded(reply(() => d.install())));
   adminHttp.registerRoute('POST', '/admin/desktop/start', guarded(gated(reply(() => d.runtime().start()))));

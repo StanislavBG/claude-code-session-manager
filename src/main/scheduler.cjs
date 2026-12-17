@@ -14986,6 +14986,67 @@ async function schedulerClearQueue() {
   return { ok: true, archived, archivedTo: archiveDir };
 }
 
+// Read-only bodies of schedule:state / health / read-log / get-history — shared
+// with the agent ops (lib/agentOps/ops/insights.cjs).
+async function readScheduleState() {
+  const state = await readQueue();
+  return buildScheduleStatePayload(state);
+}
+
+async function readScheduleHealth() {
+  const state = await readQueue();
+  const runningJobs = [];
+  for (const j of state.jobs) {
+    if (j.status === 'running' && j.runtime) {
+      runningJobs.push({
+        slug: j.slug,
+        startedAt: j.startedAt ? Date.parse(j.startedAt) : 0,
+        pid: j.runtime.pid ?? 0,
+      });
+    }
+  }
+  return {
+    bootedAt,
+    lastPollAt,
+    lastPollOk,
+    consecutiveFailures,
+    lastFailureKind,
+    backoffNextAt,
+    nextResetCached: cachedNextReset,
+    pausedSince: state.paused ? Date.parse(state.paused.since) : null,
+    pauseReason: state.paused?.reason ?? null,
+    runningJobs,
+  };
+}
+
+/** @param {{ slug: string, runId: string }} a */
+async function readRunLog({ slug, runId }) {
+  // Defense-in-depth: re-check containment after path.resolve even though
+  // SLUG_RE / RUN_ID_RE already forbid path separators.
+  const logPath = path.resolve(path.join(schedulerPaths.runsDir(), runId, `${slug}.log`));
+  if (!logPath.startsWith(schedulerPaths.runsDir() + path.sep)) {
+    return { ok: false, error: 'invalid slug or runId' };
+  }
+  try {
+    const text = await fsp.readFile(logPath, 'utf8');
+    return { ok: true, text };
+  } catch (e) {
+    return { ok: false, error: e?.message };
+  }
+}
+
+/** @param {any} payload */
+async function readScheduleHistory(payload) {
+  const limit = (payload && typeof payload.limit === 'number') ? payload.limit : 50;
+  try {
+    const state = await readQueue();
+    const historyEntries = await queueHistory.readHistory({ limit });
+    return { ok: true, jobs: selectHistoryJobs(state.jobs, limit, historyEntries) };
+  } catch (e) {
+    return { ok: false, jobs: [], error: e?.message ?? 'read failed' };
+  }
+}
+
 function registerScheduleHandlers() {
   ensureDirs();
   supervisor.registerHandlers();
@@ -15002,10 +15063,7 @@ function registerScheduleHandlers() {
   // case, a PRD dropped on disk while the Scheduler tab is open surfaces
   // here within ~POLL_INTERVAL_MS + BROADCAST_COALESCE_MS (~60.2s) — via
   // tickQueue's reconcile + its trailing broadcast() — not via this handler.
-  ipcMain.handle('schedule:state', async () => {
-    const state = await readQueue();
-    return buildScheduleStatePayload(state);
-  });
+  ipcMain.handle('schedule:state', () => readScheduleState());
 
   // Session-Manager-wide claude -p slot pool (lib/scheduler/sessionSlots.cjs) —
   // read-only diagnostic surface for the Home widget and the global
@@ -15024,31 +15082,7 @@ function registerScheduleHandlers() {
     return sessionSlots.snapshot();
   }));
 
-  ipcMain.handle('schedule:health', async () => {
-    const state = await readQueue();
-    const runningJobs = [];
-    for (const j of state.jobs) {
-      if (j.status === 'running' && j.runtime) {
-        runningJobs.push({
-          slug: j.slug,
-          startedAt: j.startedAt ? Date.parse(j.startedAt) : 0,
-          pid: j.runtime.pid ?? 0,
-        });
-      }
-    }
-    return {
-      bootedAt,
-      lastPollAt,
-      lastPollOk,
-      consecutiveFailures,
-      lastFailureKind,
-      backoffNextAt,
-      nextResetCached: cachedNextReset,
-      pausedSince: state.paused ? Date.parse(state.paused.since) : null,
-      pauseReason: state.paused?.reason ?? null,
-      runningJobs,
-    };
-  });
+  ipcMain.handle('schedule:health', () => readScheduleHealth());
 
   // Queue-health header (PRD): the one honest read of "why does the queue
   // look stale" — reuses classifyQueueHealth so the UI and the starvation
@@ -15185,20 +15219,8 @@ function registerScheduleHandlers() {
     }
   }));
 
-  ipcMain.handle('schedule:read-log', validated(schemas.scheduleReadLog, async ({ slug, runId }) => {
-    // Defense-in-depth: re-check containment after path.resolve even though
-    // SLUG_RE / RUN_ID_RE already forbid path separators.
-    const logPath = path.resolve(path.join(schedulerPaths.runsDir(), runId, `${slug}.log`));
-    if (!logPath.startsWith(schedulerPaths.runsDir() + path.sep)) {
-      return { ok: false, error: 'invalid slug or runId' };
-    }
-    try {
-      const text = await fsp.readFile(logPath, 'utf8');
-      return { ok: true, text };
-    } catch (e) {
-      return { ok: false, error: e?.message };
-    }
-  }));
+  ipcMain.handle('schedule:read-log', validated(schemas.scheduleReadLog, readRunLog));
+
 
   ipcMain.handle('schedule:write-prd', validated(schemas.scheduleWritePrd, async (data) => {
     // Editing an existing PRD writes back to whichever dir it already lives
@@ -15229,16 +15251,8 @@ function registerScheduleHandlers() {
 
   // Return last N completed/failed jobs from queue.json, newest first.
   // Purely additive: no schema change, no archive-folder read needed.
-  ipcMain.handle('schedule:get-history', async (_e, payload) => {
-    const limit = (payload && typeof payload.limit === 'number') ? payload.limit : 50;
-    try {
-      const state = await readQueue();
-      const historyEntries = await queueHistory.readHistory({ limit });
-      return { ok: true, jobs: selectHistoryJobs(state.jobs, limit, historyEntries) };
-    } catch (e) {
-      return { ok: false, jobs: [], error: e?.message ?? 'read failed' };
-    }
-  });
+  ipcMain.handle('schedule:get-history', (_e, payload) => readScheduleHistory(payload));
+
 }
 
 function stopDispatchLoop() {
@@ -16879,6 +16893,10 @@ function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, slug, readQueue, def
 }
 
 module.exports = {
+  readScheduleState,
+  readScheduleHealth,
+  readRunLog,
+  readScheduleHistory,
   prepareJobSandboxDirs,
   sweepJobPlaceholders,
   cleanupJobSandbox,

@@ -69,6 +69,7 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
     sendToRenderer: deps.sendToRenderer,
     onMacrosChanged: deps.onMacrosChanged,
     onNeedsYouChanged: deps.onNeedsYouChanged,
+    getBootStatus: deps.getBootStatus,
   });
   // Validator quality numbers per project for outside callers (read-only).
   require('./validationQualityHandlers.cjs').registerAdminRoute(adminHttp);

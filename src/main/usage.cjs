@@ -303,8 +303,9 @@ function withCachedPayload(r) {
   return r;
 }
 
-function registerBillingHandlers() {
-  ipcMain.handle('billing:fetch', async () => {
+/** billing:fetch body (shared with the billing.usage agent op). */
+async function billingFetch() {
+  {
     const r = await fetchUsage();
     if (r.kind === 'ok') return { kind: 'ok', data: r.data };
     if (r.kind === 'auth') {
@@ -320,10 +321,15 @@ function registerBillingHandlers() {
       return r;
     }
     return r; // config
-  });
+  }
+}
+
+function registerBillingHandlers() {
+  ipcMain.handle('billing:fetch', () => billingFetch());
 }
 
 module.exports = {
+  billingFetch,
   registerBillingHandlers,
   fetchUsage,
   classifyUsageResponse,

@@ -292,16 +292,20 @@ async function computeDashboard(req, deps = {}) {
   };
 }
 
+/** history:dashboard body — malformed request falls back to 30 days. @param {any} rawReq */
+function dashboardFor(rawReq) {
+  const parsed = schemas.historyDashboard.safeParse(rawReq);
+  const req = parsed.success ? parsed.data : { rangeDays: 30 };
+  return computeDashboard(req);
+}
+
 function registerHistoryDashboardHandlers() {
-  ipcMain.handle('history:dashboard', async (_e, rawReq) => {
-    const parsed = schemas.historyDashboard.safeParse(rawReq);
-    const req = parsed.success ? parsed.data : { rangeDays: 30 };
-    return computeDashboard(req);
-  });
+  ipcMain.handle('history:dashboard', async (_e, rawReq) => dashboardFor(rawReq));
 }
 
 module.exports = {
   registerHistoryDashboardHandlers,
   computeDashboard,
+  dashboardFor,
   TASK_PROJECT_PREFIX,
 };

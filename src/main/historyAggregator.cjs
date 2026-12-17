@@ -1079,55 +1079,61 @@ async function aggregate(req) {
 
 // ── IPC registration ──────────────────────────────────────────────────────────
 
-function registerHistoryAggregatorHandlers() {
-  ipcMain.handle('history:aggregate', async (_e, rawReq) => {
-    // Wire the historyAggregate schema (previously defined but never used).
-    // safeParse so a malformed payload still falls through to defaults
-    // (today − 30d) rather than throwing — matches the current "best-effort"
-    // semantics expected by the History tab.
-    const parsed = schemas.historyAggregate.safeParse(rawReq);
-    const req = parsed.success ? (parsed.data ?? {}) : {};
-    return aggregate(req);
-  });
+/** history:aggregate body (shared with the history.get agent op). @param {any} rawReq */
+function aggregateFor(rawReq) {
+  // Wire the historyAggregate schema (previously defined but never used).
+  // safeParse so a malformed payload still falls through to defaults
+  // (today − 30d) rather than throwing — matches the current "best-effort"
+  // semantics expected by the History tab.
+  const parsed = schemas.historyAggregate.safeParse(rawReq);
+  const req = parsed.success ? (parsed.data ?? {}) : {};
+  return aggregate(req);
+}
 
-  /** Flat list of all JSONL session files — sessionId, project, mtime, size.
-   *  Single main-side scan replaces the renderer's serial per-dir IPC loop. */
-  ipcMain.handle('history:scan-projects', async () => {
-    const t0 = Date.now();
-    const sessions = [];
-    let projectDirs;
-    try {
-      projectDirs = await fsp.readdir(PROJECTS_DIR, { withFileTypes: true });
-    } catch {
-      return { sessions: [], scannedMs: 0 };
+/** Flat list of all JSONL session files — sessionId, project, mtime, size.
+ *  Single main-side scan replaces the renderer's serial per-dir IPC loop. */
+async function scanProjects() {
+  const t0 = Date.now();
+  const sessions = [];
+  let projectDirs;
+  try {
+    projectDirs = await fsp.readdir(PROJECTS_DIR, { withFileTypes: true });
+  } catch {
+    return { sessions: [], scannedMs: 0 };
+  }
+  for (const proj of projectDirs) {
+    if (!proj.isDirectory()) continue;
+    const projectDir = path.join(PROJECTS_DIR, proj.name);
+    let files;
+    try { files = await fsp.readdir(projectDir, { withFileTypes: true }); } catch { continue; }
+    for (const f of files) {
+      if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+      const filePath = path.join(projectDir, f.name);
+      let stat;
+      try { stat = await fsp.stat(filePath); } catch { continue; }
+      sessions.push({
+        sessionId: f.name.replace(/\.jsonl$/, ''),
+        projectEncoded: proj.name,
+        path: filePath,
+        mtimeMs: stat.mtimeMs,
+        sizeBytes: stat.size,
+      });
     }
-    for (const proj of projectDirs) {
-      if (!proj.isDirectory()) continue;
-      const projectDir = path.join(PROJECTS_DIR, proj.name);
-      let files;
-      try { files = await fsp.readdir(projectDir, { withFileTypes: true }); } catch { continue; }
-      for (const f of files) {
-        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
-        const filePath = path.join(projectDir, f.name);
-        let stat;
-        try { stat = await fsp.stat(filePath); } catch { continue; }
-        sessions.push({
-          sessionId: f.name.replace(/\.jsonl$/, ''),
-          projectEncoded: proj.name,
-          path: filePath,
-          mtimeMs: stat.mtimeMs,
-          sizeBytes: stat.size,
-        });
-      }
-    }
-    sessions.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    return { sessions, scannedMs: Date.now() - t0 };
-  });
+  }
+  sessions.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return { sessions, scannedMs: Date.now() - t0 };
+}
+
+function registerHistoryAggregatorHandlers() {
+  ipcMain.handle('history:aggregate', async (_e, rawReq) => aggregateFor(rawReq));
+  ipcMain.handle('history:scan-projects', () => scanProjects());
 }
 
 const remote = { aggregate };
 
 module.exports = {
+  aggregateFor,
+  scanProjects,
   registerHistoryAggregatorHandlers,
   remote,
   finalizeClosedDays,

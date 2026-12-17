@@ -46,6 +46,12 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
 <p>On Linux and Windows nobody is there to answer FreeFall's "are you sure?" questions mid-task,
 so they are always answered no.</p>
 
+<p>On a Mac, Session Manager hands each task to Freefall.app and does not wait for it: the task is
+started, and you read when it finished from <code>desktop_status</code>. The app asks you its
+"are you sure?" questions and you answer them there. Session Manager's model provider and hosted
+consent settings do not apply on a Mac, because the app owns them. If the app is closed or has no
+session, the task is refused with <code>macos-use-freefall-app</code>.</p>
+
 <h2>Drive apps by voice</h2>
 
 <p>Start a voice message with the wake word <strong>computer</strong> ("computer, open the

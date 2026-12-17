@@ -25,7 +25,17 @@ strict live dependency), and a bad download can never execute.
   (`client --brain … --mode … --text … --seconds … --yes`). One task at a time (`busy` otherwise).
   No spawn uses `shell: true`.
 - macOS: no spawn. It talks to the running Freefall.app over its control socket
-  (`~/.freefall/control-8765.sock`, `freefallControlSocket.cjs`).
+  (`~/.freefall/control-8765.sock`, `freefallControlSocket.cjs`, one newline-JSON request per
+  call). The darwin bridge reuses an app that is already running, opens Freefall.app at most once
+  per run if the socket is absent, and sends only `text` and `mode` — the app owns everything else.
+
+### Mac differences
+
+- A task is **started, not awaited**: `desktop_run_task` returns once the app accepts it; read
+  completion from `desktop_status`.
+- In-task risk confirmations are answered **in the app by the owner**, not denied.
+- SM's provider and `hostedConsent` settings do not apply — the app owns provider and consent.
+- With the app closed, or no app session, run-task answers `macos-use-freefall-app`.
 - The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
   (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) and the MCP tools.
 

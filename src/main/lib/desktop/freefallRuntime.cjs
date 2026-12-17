@@ -64,6 +64,7 @@ function vendorKeys(provider) {
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
+  const isInstalledImpl = opts.isInstalled || (() => ({ installed: false, tag: null }));
   const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = opts.now || (() => Date.now());
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
@@ -111,6 +112,14 @@ function createFreefallRuntime(opts = {}) {
     try { r = await install(); } catch { r = { ok: false }; }
     lastInstall = r && r.ok ? r : null;
     return lastInstall;
+  }
+
+  /** Read-only marker check; never downloads. */
+  async function checkInstalled() {
+    try {
+      const r = await isInstalledImpl();
+      return r && typeof r === 'object' ? { installed: r.installed === true, tag: r.tag || null } : { installed: false, tag: null };
+    } catch { return { installed: false, tag: null }; }
   }
 
   async function probe(port) {
@@ -167,6 +176,7 @@ function createFreefallRuntime(opts = {}) {
     const { provider } = readSettings();
     if (platform === 'darwin') {
       if (await macTasks()) return { ok: true };
+      if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
       const inst = await doInstall();
       if (!inst) return { ok: false, reason: 'not-installed' };
       try {
@@ -184,6 +194,7 @@ function createFreefallRuntime(opts = {}) {
       if (brain.provider === provider) return { ok: true };
       killBrain();
     }
+    if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
     const inst = await doInstall();
     if (!inst) return { ok: false, reason: 'not-installed' };
     const port = await pickPort();
@@ -273,6 +284,7 @@ function createFreefallRuntime(opts = {}) {
     const slot = { child: null };
     task = slot;
     try {
+      if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
       const inst = await doInstall();
       if (!inst) return { ok: false, reason: 'not-installed' };
       const st = await start();
@@ -317,10 +329,10 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function status() {
-    const inst = await doInstall();
+    const inst = await checkInstalled();
     const base = {
-      installed: !!inst,
-      tag: inst ? inst.tag : null,
+      installed: inst.installed,
+      tag: inst.tag,
       brainRunning: false,
       taskRunning: !!task,
       platform,
@@ -338,7 +350,7 @@ function createFreefallRuntime(opts = {}) {
         modes: MODES.slice(),
       };
     }
-    if (!inst) return { ...base, reason: 'not-installed' };
+    if (!inst.installed) return { ...base, reason: 'not-installed' };
     const b = brain && !brain.exited ? brain : null;
     base.port = b ? b.port : null;
     base.brainRunning = !!b && (await probe(b.port));

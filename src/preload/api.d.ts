@@ -2523,6 +2523,8 @@ export type DesktopStatusResult =
       platform: string;
       modes: DesktopMode[];
       reason?: string;
+      /** Tag pinned in freefall.lock.json, known before install. */
+      pinnedTag?: string;
     }
   | DesktopFailure;
 

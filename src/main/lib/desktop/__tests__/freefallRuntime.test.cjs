@@ -38,7 +38,9 @@ function harness(o = {}) {
   let t = 0;
   const rt = createFreefallRuntime({
     platform: o.platform || 'linux',
-    install: vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
+    install: o.install || vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
+    isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: INST.tag })),
+    controlCall: o.controlCall,
     spawnImpl,
     settings,
     connectProbe: vi.fn(async () => listening),
@@ -99,14 +101,14 @@ test('ac-3 failures', async () => {
   const hang = harness({ brainBehavior: 'hang' });
   expect(await hang.rt.start()).toEqual({ ok: false, reason: 'brain-not-ready' });
   expect(hang.kills).toEqual([{ pid: hang.spawns[0].child.pid, sig: 'SIGKILL' }]);
-  const bad = createFreefallRuntime({ platform: 'linux', install: async () => INST, spawnImpl: () => { throw new Error('x'); },
+  const bad = createFreefallRuntime({ platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }), spawnImpl: () => { throw new Error('x'); },
     settings: () => ({ provider: 'ollama:a' }), connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null });
   expect(await bad.start()).toEqual({ ok: false, reason: 'spawn-failed' });
 });
 
 test('ac-3 brain-exited when child exits before ready', async () => {
   let child;
-  const rt = createFreefallRuntime({ platform: 'linux', install: async () => INST,
+  const rt = createFreefallRuntime({ platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: () => { child = fakeChild(); return child; },
     settings: () => ({ provider: 'ollama:a' }),
     connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null,
@@ -195,7 +197,7 @@ function macHarness(o = {}) {
   });
   const rt = createFreefallRuntime({
     platform: 'darwin',
-    install: async () => INST,
+    install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
     settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
     connectProbe: async () => false,
@@ -326,4 +328,28 @@ test('env: only the vendor key reaches the brain, none reaches the client', asyn
       for (const k of Object.keys(keys)) expect(u.spawns[0].opts.env[k]).toBeUndefined();
     }
   } finally { vi.unstubAllEnvs(); }
+});
+
+test('status() never calls install; start/runTask refuse not-installed without install', async () => {
+  const install = vi.fn(async () => INST);
+  const h = harness({ install, notInstalled: true });
+  expect(await h.rt.status()).toMatchObject({ installed: false, tag: 'vTEST-fixture', reason: 'not-installed' });
+  expect(install).toHaveBeenCalledTimes(0);
+  expect(await h.rt.start()).toEqual({ ok: false, reason: 'not-installed' });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('not-installed');
+  expect(install).toHaveBeenCalledTimes(0);
+  const ok = harness({ install });
+  expect(await ok.rt.status()).toMatchObject({ installed: true, tag: 'vTEST-fixture' });
+  expect(install).toHaveBeenCalledTimes(0);
+});
+
+test('darwin: reachable control socket skips the install pre-check', async () => {
+  const install = vi.fn(async () => INST);
+  const controlCall = vi.fn(async (op) => (op === 'tasks' ? [] : { task_id: 't1' }));
+  const h = harness({ platform: 'darwin', install, notInstalled: true, controlCall });
+  expect(await h.rt.start()).toEqual({ ok: true });
+  expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: true, outcome: 'started', taskId: 't1' });
+  const down = harness({ platform: 'darwin', install, notInstalled: true, controlCall: vi.fn(async () => { throw new Error('down'); }) });
+  expect(await down.rt.start()).toEqual({ ok: false, reason: 'not-installed' });
+  expect(install).toHaveBeenCalledTimes(0);
 });

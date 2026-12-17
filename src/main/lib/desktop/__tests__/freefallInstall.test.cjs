@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { ensureInstalled } = require('../freefallInstall.cjs');
+const { ensureInstalled, isInstalled } = require('../freefallInstall.cjs');
 
 const BODY = Buffer.from('fake-artifact-bytes');
 const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
@@ -134,4 +134,19 @@ test('concurrent calls download once', async () => {
   expect(a).toEqual(b);
   expect(a.ok).toBe(true);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test('isInstalled: marker-only, read-only, never throws', async () => {
+  const base = { pin: PIN, home, arch: 'x64', platform: 'linux' };
+  expect(isInstalled(base)).toEqual({ installed: false, tag: 'v9.9.9' });
+  expect(fs.existsSync(path.join(home, '.claude'))).toBe(false);
+  expect(isInstalled({ ...base, platform: 'aix' })).toEqual({ installed: false, tag: 'v9.9.9' });
+  await ensureInstalled(opts({ platform: 'linux' }));
+  expect(isInstalled(base)).toEqual({ installed: true, tag: 'v9.9.9', dir: dirOf(), entry: path.join(dirOf(), 'T.AppImage') });
+  fs.writeFileSync(path.join(dirOf(), '.verified'), 'stale');
+  expect(isInstalled(base)).toEqual({ installed: false, tag: 'v9.9.9' });
+  expect(isInstalled({ ...base, fsImpl: { readFileSync: () => { throw new Error('EACCES'); } } })).toEqual({ installed: false, tag: 'v9.9.9' });
+  fs.mkdirSync(path.join(home, '.claude/session-manager/freefall/v9.9.9'), { recursive: true });
+  fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
+  expect(isInstalled({ ...base, platform: 'darwin', arch: 'arm64' }).entry).toBe(path.join(dirOf(), 'Freefall.app'));
 });

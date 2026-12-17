@@ -10,7 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const settings = require('../desktopSettings.cjs');
-const { registerAdminRoute } = require('../desktopAdminRoutes.cjs');
+const { registerAdminRoute, buildDesktopRuntime } = require('../desktopAdminRoutes.cjs');
+const { readPin } = require('../freefallPin.cjs');
 
 let home;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'desk-')); });
@@ -29,7 +30,7 @@ function fakeRuntime(over = {}) {
   };
 }
 
-function harness(rt = fakeRuntime(), install = vi.fn(async () => ({ ok: true, tag: 'vT' }))) {
+function harness(rt = fakeRuntime(), install = vi.fn(async () => ({ ok: true, tag: 'vT' })), extra = {}) {
   const routes = new Map();
   registerAdminRoute({ registerRoute: (m, p, h) => routes.set(`${m} ${p}`, h) }, {
     runtime: rt,
@@ -37,6 +38,7 @@ function harness(rt = fakeRuntime(), install = vi.fn(async () => ({ ok: true, ta
     readSettings: () => settings.readDesktopSettings(home),
     audit: (e) => settings.appendDesktopAudit(e, home),
     now: () => 'T',
+    ...extra,
   });
   async function call(method, p, body, headers = {}) {
     const req = Readable.from(body === undefined ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
@@ -160,4 +162,50 @@ test('audit rolls at 1 MB and never throws', () => {
   expect(fs.statSync(path.join(path.dirname(file), 'desktop-audit.1.jsonl')).size).toBe(settings.AUDIT_ROLL_BYTES);
   expect(auditLines()).toEqual([{ a: 1 }]);
   expect(() => settings.appendDesktopAudit({ a: 1 }, '/proc/nonexistent/\0bad')).not.toThrow();
+});
+
+function realHarness(o = {}) {
+  const fetchImpl = vi.fn(async () => { throw new Error('no network in test'); });
+  const rt = buildDesktopRuntime({ home, platform: o.platform || 'linux', arch: 'x64', fetchImpl, settings: () => settings.readDesktopSettings(home), controlCall: o.controlCall });
+  const install = vi.fn(async () => require('../freefallInstall.cjs').ensureInstalled({ home, platform: 'linux', arch: 'x64', fetchImpl }));
+  return { ...harness(rt, install), fetchImpl };
+}
+const ffDir = () => path.join(home, '.claude/session-manager/freefall');
+
+test('real runtime: GET status never downloads or creates the freefall dir; reports pinnedTag', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const h = realHarness();
+  const r = await h.call('GET', '/admin/desktop/status');
+  expect(r.status).toBe(200);
+  expect(r.body).toMatchObject({ ok: true, installed: false, reason: 'not-installed', pinnedTag: readPin().tag, tag: readPin().tag });
+  expect(fs.existsSync(ffDir())).toBe(false);
+  expect(h.fetchImpl).not.toHaveBeenCalled();
+});
+
+test('real runtime: uninstalled start + run-task answer not-installed with zero fetches; install downloads', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  enable(true);
+  const h = realHarness();
+  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'not-installed' } });
+  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 200, body: { ok: false, reason: 'not-installed' } });
+  expect(h.fetchImpl).not.toHaveBeenCalled();
+  expect(fs.existsSync(ffDir())).toBe(false);
+  const i = await h.call('POST', '/admin/desktop/install');
+  expect(i.body).toEqual({ ok: false, reason: 'download-failed' });
+  expect(h.fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test('real runtime darwin: reachable control socket skips the not-installed pre-check', async () => {
+  enable(true);
+  const controlCall = vi.fn(async (op) => (op === 'tasks' ? [] : { task_id: 7 }));
+  const h = realHarness({ platform: 'darwin', controlCall });
+  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 200, body: { ok: true } });
+  expect((await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'guide' })).body).toEqual({ ok: true, outcome: 'started', taskId: 7 });
+  expect(h.fetchImpl).not.toHaveBeenCalled();
+});
+
+test('status omits pinnedTag when the lock is unreadable', async () => {
+  const h = harness(fakeRuntime(), undefined, { readPin: () => { throw new Error('bad'); } });
+  const r = await h.call('GET', '/admin/desktop/status');
+  expect(r.body.pinnedTag).toBeUndefined();
 });

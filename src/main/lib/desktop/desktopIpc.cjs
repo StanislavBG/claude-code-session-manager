@@ -32,7 +32,6 @@ function depsOf(deps) {
     writeSettings: deps.writeSettings || ((p) => desktopSettings.writeDesktopSettings(p)),
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
-    noDownload: deps.runtime ? (fn) => fn() : admin.withNoDownload,
   };
 }
 
@@ -61,7 +60,7 @@ function registerDesktopIpc(ipcMain, deps = {}) {
   };
 
   ipcMain.handle('desktop:status', safe(async () => {
-    const st = await d.noDownload(() => d.runtime().status());
+    const st = await d.runtime().status();
     return { ok: true, enabled: d.readSettings().enabled, ...st };
   }));
   ipcMain.handle('desktop:get-settings', safe(async () => ({ ok: true, settings: d.readSettings() })));

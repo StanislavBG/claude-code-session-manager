@@ -4,9 +4,9 @@
  * desktopAdminRoutes.cjs — FreeFall desktop control on the loopback admin API,
  * so the MCP server and the renderer reach ONE runtime (freefallRuntime.cjs).
  *
- *   GET  /admin/desktop/status     -> runtime.status() (never downloads)
+ *   GET  /admin/desktop/status     -> runtime.status() + pinnedTag (marker read only; never downloads)
  *   POST /admin/desktop/install    -> ensureInstalled() (allowed while off)
- *   POST /admin/desktop/start      -> runtime.start()     409 while off
+ *   POST /admin/desktop/start      -> runtime.start()     409 while off; not-installed instead of downloading
  *   POST /admin/desktop/stop       -> runtime.stop()
  *   POST /admin/desktop/run-task   {text, mode, app?, seconds?} -> runtime.runTask()  409 while off
  *   POST /admin/desktop/stop-task  -> runtime.stopTask()
@@ -16,10 +16,9 @@
  * Every run-task call appends one audit line (desktopSettings.appendDesktopAudit);
  * the task text itself is never logged, only its length.
  *
- * deps (tests): { runtime, install, readSettings, audit, now }.
+ * Only /install downloads. deps (tests): { runtime, install, readSettings, audit, now, readPin }.
  */
 
-const { AsyncLocalStorage } = require('node:async_hooks');
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 const desktopSettings = require('./desktopSettings.cjs');
@@ -34,23 +33,26 @@ const RunTaskSchema = z.object({
   seconds: z.number().int().min(5).max(300).optional(),
 }).strict();
 
-// status() must never download: inside this scope the runtime's install only checks the marker.
-const noDownload = new AsyncLocalStorage();
 let runtime = null;
 
-function getDesktopRuntime() {
-  if (!runtime) {
-    const { createFreefallRuntime } = require('./freefallRuntime.cjs');
-    const { ensureInstalled } = require('./freefallInstall.cjs');
-    const net = require('node:net');
-    const fsp = require('node:fs/promises');
-    const path = require('node:path');
-    runtime = createFreefallRuntime({
-      install: () => (noDownload.getStore()
-        ? ensureInstalled({ fetchImpl: async () => { throw new Error('status never downloads'); } })
-        : ensureInstalled()),
-      spawnImpl: require('node:child_process').spawn,
-      settings: () => desktopSettings.readDesktopSettings(),
+/**
+ * Build the production runtime. o (tests): { home, platform, arch, fetchImpl, spawnImpl, settings, controlCall }.
+ * install() may download (start/run-task, after the isInstalled pre-check); isInstalled() never does.
+ */
+function buildDesktopRuntime(o = {}) {
+  const { createFreefallRuntime } = require('./freefallRuntime.cjs');
+  const { ensureInstalled, isInstalled } = require('./freefallInstall.cjs');
+  const net = require('node:net');
+  const fsp = require('node:fs/promises');
+  const path = require('node:path');
+  const where = { home: o.home, platform: o.platform, arch: o.arch };
+  return createFreefallRuntime({
+      platform: o.platform,
+      controlCall: o.controlCall,
+      install: () => ensureInstalled({ ...where, fetchImpl: o.fetchImpl, spawnImpl: o.spawnImpl }),
+      isInstalled: () => isInstalled(where),
+      spawnImpl: o.spawnImpl || require('node:child_process').spawn,
+      settings: o.settings || (() => desktopSettings.readDesktopSettings()),
       connectProbe: (host, port) => new Promise((resolve) => {
         const s = net.connect({ host, port });
         const done = (v) => { s.destroy(); resolve(v); };
@@ -74,7 +76,10 @@ function getDesktopRuntime() {
         return walk(dir, 4);
       },
     });
-  }
+}
+
+function getDesktopRuntime() {
+  if (!runtime) runtime = buildDesktopRuntime();
   return runtime;
 }
 
@@ -90,6 +95,7 @@ function depsOf(deps) {
     readSettings: deps.readSettings || (() => desktopSettings.readDesktopSettings()),
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
+    readPin: deps.readPin || (() => require('./freefallPin.cjs').readPin()),
   };
 }
 
@@ -152,8 +158,10 @@ function registerAdminRoute(adminHttp, deps = {}) {
   };
   const reply = (fn) => async (_req, res) => { sendJson(res, 200, await fn()); };
   adminHttp.registerRoute('GET', '/admin/desktop/status', guarded(async (_req, res) => {
-    const st = await noDownload.run(true, () => d.runtime().status());
-    sendJson(res, 200, { ok: true, enabled: d.readSettings().enabled, ...st });
+    const st = await d.runtime().status();
+    let pinnedTag;
+    try { pinnedTag = d.readPin().tag; } catch { pinnedTag = undefined; }
+    sendJson(res, 200, { ok: true, enabled: d.readSettings().enabled, ...st, ...(pinnedTag ? { pinnedTag } : {}) });
   }));
   adminHttp.registerRoute('POST', '/admin/desktop/install', guarded(reply(() => d.install())));
   adminHttp.registerRoute('POST', '/admin/desktop/start', guarded(gated(reply(() => d.runtime().start()))));
@@ -162,7 +170,4 @@ function registerAdminRoute(adminHttp, deps = {}) {
   adminHttp.registerRoute('POST', '/admin/desktop/stop-task', guarded(reply(() => d.runtime().stopTask())));
 }
 
-/** Run fn inside the no-download scope (status reads must never fetch FreeFall). */
-function withNoDownload(fn) { return noDownload.run(true, fn); }
-
-module.exports = { registerAdminRoute, getDesktopRuntime, stopAllSync, withNoDownload, RunTaskSchema };
+module.exports = { registerAdminRoute, getDesktopRuntime, buildDesktopRuntime, stopAllSync, RunTaskSchema };

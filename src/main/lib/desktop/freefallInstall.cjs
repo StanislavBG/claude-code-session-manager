@@ -109,7 +109,7 @@ async function install(o) {
   const dir = path.join(home, '.claude/session-manager/freefall', tag);
   const marker = path.join(dir, '.verified');
   const artifact = path.join(dir, asset.name);
-  const entryFor = () => (platform === 'win32' ? dir : platform === 'darwin' ? path.join(dir, 'Freefall.app') : artifact);
+  const entryFor = () => entryOf(platform, dir, asset.name);
 
   try {
     if (fsImpl.existsSync(marker) && fsImpl.readFileSync(marker, 'utf8').trim() === asset.sha256) {
@@ -181,4 +181,33 @@ async function ensureInstalled(opts = {}) {
   }
 }
 
-module.exports = { ensureInstalled, DOWNLOAD_TIMEOUT_MS };
+function entryOf(platform, dir, assetName) {
+  return platform === 'win32' ? dir : platform === 'darwin' ? path.join(dir, 'Freefall.app') : path.join(dir, assetName);
+}
+
+/**
+ * Read-only install check: the .verified marker must equal the pinned asset
+ * sha256 (same test install() uses). Never creates dirs, never fetches, never throws.
+ * @returns {{installed:true, tag:string, dir:string, entry:string} | {installed:false, tag:string|null}}
+ */
+function isInstalled(opts = {}) {
+  let tag = null;
+  try {
+    const platform = opts.platform || process.platform;
+    const arch = opts.arch || process.arch;
+    const home = opts.home || os.homedir();
+    const fsImpl = opts.fsImpl || nodeFs;
+    const pin = opts.pin || readPin();
+    tag = pin.tag;
+    const asset = assetFor(pin, platform, arch);
+    if (!asset) return { installed: false, tag };
+    const dir = path.join(home, '.claude/session-manager/freefall', tag);
+    const marker = path.join(dir, '.verified');
+    if (fsImpl.readFileSync(marker, 'utf8').trim() !== asset.sha256) return { installed: false, tag };
+    return { installed: true, tag, dir, entry: entryOf(platform, dir, asset.name) };
+  } catch {
+    return { installed: false, tag };
+  }
+}
+
+module.exports = { ensureInstalled, isInstalled, DOWNLOAD_TIMEOUT_MS };

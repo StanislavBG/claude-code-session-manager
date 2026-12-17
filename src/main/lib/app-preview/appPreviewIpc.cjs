@@ -96,6 +96,27 @@ async function ensureWorktreeDeps({ cwd, dir, inWorktree, deps = {} }) {
 }
 
 /**
+ * appPreview:scripts + preview.scripts agent op.
+ * @param {{ cwd: string, epicId: string }} args @param {any} [deps]
+ */
+function appPreviewScriptsFor({ cwd, epicId }, deps = {}) {
+  const r = resolveAppPreviewDir({ cwd, epicId, deps: deps.resolveDeps });
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ...listPreviewScripts(r.dir), dir: r.dir, inWorktree: r.inWorktree };
+}
+
+/**
+ * appPreview:start + preview.start agent op.
+ * @param {{ cwd: string, epicId: string, script: string }} args @param {any} [deps]
+ */
+async function startAppPreview({ cwd, epicId, script }, deps = {}) {
+  const r = resolveAppPreviewDir({ cwd, epicId, deps: deps.resolveDeps });
+  if (!r.ok) return { ok: false, error: r.error };
+  await ensureWorktreeDeps({ cwd, dir: r.dir, inWorktree: r.inWorktree, deps });
+  return (deps.getManager || getAppPreviewManager)().start({ cwd, epicId, dir: r.dir, script });
+}
+
+/**
  * @param {{ handle: (channel: string, fn: (...args: any[]) => any) => void }} ipcMain
  * @param {{ getWindow?: () => any, deps?: { resolveDeps?: any, existsSync?: (p: string) => boolean, linkDependencyDirs?: (a: { mainCwd: string, worktreeCwd: string }) => any, getManager?: () => any, log?: (...a: any[]) => void } }} [opts]
  */
@@ -104,22 +125,13 @@ function registerAppPreviewHandlers(ipcMain, { getWindow, deps = {} } = {}) {
   const getManager = deps.getManager || getAppPreviewManager;
   const { schemas: s, validated: v } = require('../../ipcSchemas.cjs');
 
-  ipcMain.handle('appPreview:scripts', v(s.appPreviewScripts, ({ cwd, epicId }) => {
-    const r = resolveAppPreviewDir({ cwd, epicId, deps: deps.resolveDeps });
-    if (!r.ok) return { ok: false, error: r.error };
-    return { ...listPreviewScripts(r.dir), dir: r.dir, inWorktree: r.inWorktree };
-  }));
+  ipcMain.handle('appPreview:scripts', v(s.appPreviewScripts, (args) => appPreviewScriptsFor(args, deps)));
 
-  ipcMain.handle('appPreview:start', v(s.appPreviewStart, async ({ cwd, epicId, script }) => {
-    const r = resolveAppPreviewDir({ cwd, epicId, deps: deps.resolveDeps });
-    if (!r.ok) return { ok: false, error: r.error };
-    await ensureWorktreeDeps({ cwd, dir: r.dir, inWorktree: r.inWorktree, deps });
-    return getManager().start({ cwd, epicId, dir: r.dir, script });
-  }));
+  ipcMain.handle('appPreview:start', v(s.appPreviewStart, (args) => startAppPreview(args, { ...deps, getManager })));
 
   ipcMain.handle('appPreview:stop', v(s.appPreviewStop, ({ epicId }) => getManager().stop(epicId)));
 
   ipcMain.handle('appPreview:list', () => getManager().list());
 }
 
-module.exports = { getAppPreviewManager, resolveAppPreviewDir, ensureWorktreeDeps, registerAppPreviewHandlers };
+module.exports = { getAppPreviewManager, resolveAppPreviewDir, ensureWorktreeDeps, appPreviewScriptsFor, startAppPreview, registerAppPreviewHandlers };

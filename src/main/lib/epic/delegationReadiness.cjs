@@ -976,7 +976,52 @@ async function ensureGuardsInstalled(cwd, { homeDir = os.homedir() } = {}) {
   return promise;
 }
 
+/** @param {string} guard @param {string} cwd @param {any} outcome */
+function logGuardInstallAttempt(guard, cwd, outcome) {
+  // A press that reached main is recorded (ok or failed) in the project's logs/errors-<date>.jsonl.
+  const opsErrorLog = require('../telemetry/opsErrorLog.cjs');
+  opsErrorLog.appendError({
+    cwd,
+    scope: 'delegationReadinessGuardInstall',
+    level: outcome.ok ? 'info' : 'error',
+    message: outcome.ok
+      ? `${guard} install ${outcome.action}`
+      : `${guard} install failed: ${outcome.error || 'unknown error'}`,
+    meta: { guard, ...outcome },
+  });
+}
+
+const GUARD_INSTALLERS = Object.freeze({
+  'prd-write-guard': installPrdWriteGuard,
+  'destructive-git-guard': installDestructiveGitGuard,
+  'inline-implementation-guard': installInlineImplementationGuard,
+  'self-schedule-guard': installSelfScheduleGuard,
+});
+
+/**
+ * One-press guard install (app:install-*-guard IPC + guard.install agent op).
+ * cwd is normalized to the main-tree project root first, so a worktree cwd never
+ * installs into an ephemeral .claude/settings.json.
+ * @param {string} guard @param {{ cwd: string }} payload
+ */
+async function installGuardHook(guard, payload) {
+  const installFn = /** @type {any} */ (GUARD_INSTALLERS)[guard];
+  if (!installFn) throw new Error(`unknown guard: ${guard}`);
+  const resolved = require('../projectRootResolve.cjs').resolveProjectContext({ cwd: payload.cwd });
+  const cwd = resolved.cwd || payload.cwd;
+  try {
+    const result = await installFn({ ...payload, cwd });
+    logGuardInstallAttempt(guard, cwd, result);
+    return result;
+  } catch (err) {
+    logGuardInstallAttempt(guard, cwd, { ok: false, action: 'error', error: /** @type {any} */ (err)?.message ?? String(err) });
+    throw err;
+  }
+}
+
 module.exports = {
+  installGuardHook,
+  GUARD_NAMES: Object.keys(GUARD_INSTALLERS),
   checkDevPlugin,
   DEV_PLUGIN_REINSTALL_FIX,
   checkDelegationReadiness,

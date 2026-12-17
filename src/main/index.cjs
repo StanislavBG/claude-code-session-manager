@@ -90,7 +90,7 @@ const { registerAppPreviewHandlers, getAppPreviewManager } = require('./lib/app-
 const epicWorktreeProjectConfig = require('./lib/epic/epicWorktreeProjectConfig.cjs');
 const macroLibrary = require('./lib/persona-macro/macroLibrary.cjs');
 const { resolveModelCatalog } = require('./lib/claude/modelCatalog.cjs');
-const { checkDelegationReadiness, ensureGuardsInstalled, installPrdWriteGuard, installDestructiveGitGuard, installInlineImplementationGuard, installSelfScheduleGuard } = require('./lib/epic/delegationReadiness.cjs');
+const { checkDelegationReadiness, ensureGuardsInstalled, installGuardHook } = require('./lib/epic/delegationReadiness.cjs');
 const { resolveProjectContext } = require('./lib/projectRootResolve.cjs');
 const upgradeDrain = require('./lib/scheduler/upgradeDrain.cjs');
 const { writeGuardShims } = require('./lib/guardShims.cjs');
@@ -177,8 +177,8 @@ const { registerLoginItemIpc } = require('./loginItemIpc.cjs');
 const { listExchanges } = require('./exchanges.cjs');
 const { resolveClaudeBin } = require('./lib/claude/claudeBin.cjs');
 const { checkInsideHome, assertInsideHome } = require('./lib/insideHome.cjs');
-const { openInEditor, openFileInEditor, openInFinder, openInTerminal, runInTerminal } = require('./lib/openExternalApp.cjs');
-const { checkPrereqs } = require('./lib/prereqs.cjs');
+const { openInEditor, openFileInEditor, openInFinder, openInTerminal } = require('./lib/openExternalApp.cjs');
+const { checkPrereqs, runPrereqFix } = require('./lib/prereqs.cjs');
 const { rebuildActiveIndex } = require('./lib/epic/activeIndexRebuild.cjs');
 const { activeIndexPath: promptSessionsActiveIndexPath } = require('./lib/epic/epicMint.cjs');
 const { allProjectCwds } = require('./lib/activeSessions.cjs');
@@ -767,39 +767,8 @@ let bootSeedingPromise = Promise.resolve();
 // the record lands in the project's own
 // session-manager-operations/logs/errors-<date>.jsonl, same shape as every
 // other structured error line.
-function logGuardInstallAttempt(guard, cwd, outcome) {
-  const opsErrorLog = require('./lib/telemetry/opsErrorLog.cjs');
-  opsErrorLog.appendError({
-    cwd,
-    scope: 'delegationReadinessGuardInstall',
-    level: outcome.ok ? 'info' : 'error',
-    message: outcome.ok
-      ? `${guard} install ${outcome.action}`
-      : `${guard} install failed: ${outcome.error || 'unknown error'}`,
-    meta: { guard, ...outcome },
-  });
-}
-
-async function handleGuardInstall(guard, installFn, payload) {
-  // Normalized the SAME way the sibling app:delegation-readiness handler
-  // above normalizes cwd, before either installing or logging — without
-  // this, a worktree/ops-internal cwd installs the guard into an ephemeral
-  // `.claude/settings.json` that vanishes with the worktree (this repo's
-  // "Worktree cwd ops-root hazard" incident class), diverging from the
-  // main-tree root the readiness banner (and its own auto-heal path,
-  // ensureGuardsInstalled) actually reads.
-  const resolved = resolveProjectContext({ cwd: payload.cwd });
-  const cwd = resolved.cwd || payload.cwd;
-  const normalizedPayload = { ...payload, cwd };
-  try {
-    const result = await installFn(normalizedPayload);
-    logGuardInstallAttempt(guard, cwd, result);
-    return result;
-  } catch (err) {
-    logGuardInstallAttempt(guard, cwd, { ok: false, action: 'error', error: err?.message ?? String(err) });
-    throw err;
-  }
-}
+// logGuardInstallAttempt + handleGuardInstall live in delegationReadiness.cjs
+// (installGuardHook) so the guard.install agent op calls the same function.
 
 // The three readiness checks with a sanctioned one-press install. Session
 // Manager standardizes on the REFERENCE approach (absolute path to this
@@ -810,16 +779,16 @@ async function handleGuardInstall(guard, installFn, payload) {
 // header. inline-implementation-guard shares prd-write-guard's matcher, so
 // its installer appends into that SAME matcher's `hooks` array instead.
 ipcMain.handle('app:install-prd-write-guard', validated(schemas.delegationReadinessCwd, (payload) =>
-  handleGuardInstall('prd-write-guard', installPrdWriteGuard, payload)
+  installGuardHook('prd-write-guard', payload)
 ));
 ipcMain.handle('app:install-destructive-git-guard', validated(schemas.delegationReadinessCwd, (payload) =>
-  handleGuardInstall('destructive-git-guard', installDestructiveGitGuard, payload)
+  installGuardHook('destructive-git-guard', payload)
 ));
 ipcMain.handle('app:install-inline-implementation-guard', validated(schemas.delegationReadinessCwd, (payload) =>
-  handleGuardInstall('inline-implementation-guard', installInlineImplementationGuard, payload)
+  installGuardHook('inline-implementation-guard', payload)
 ));
 ipcMain.handle('app:install-self-schedule-guard', validated(schemas.delegationReadinessCwd, (payload) =>
-  handleGuardInstall('self-schedule-guard', installSelfScheduleGuard, payload)
+  installGuardHook('self-schedule-guard', payload)
 ));
 
 ipcMain.handle('app:engage-rules-path', () => process.env.SESSION_MANAGER_ENGAGE_RULES || null);
@@ -830,13 +799,7 @@ ipcMain.handle('app:claude-bin-status', () => bootClaudeBin);
 ipcMain.handle('app:home-self-check', () => bootHomeSelfCheck);
 ipcMain.handle('app:prereqs', async () => await checkPrereqs());
 // Renderer sends only an id; the command always comes from a fresh main-side probe.
-ipcMain.handle('app:prereqs-run-fix', async (_e, id) => {
-  const items = await checkPrereqs();
-  const item = typeof id === 'string' ? items.find((i) => i.id === id) : undefined;
-  if (!item) throw new Error(`unknown prereq id: ${String(id)}`);
-  if (!item.fix || !item.fix.command) throw new Error(`prereq ${id} has no fix command`);
-  return runInTerminal({ command: item.fix.command, shell: item.fix.shell });
-});
+ipcMain.handle('app:prereqs-run-fix', (_e, id) => runPrereqFix(id));
 // First-boot seeder outcomes ('done' | 'pending' | 'exhausted' per seeder),
 // read live from each seeder's own marker file — see seedStatus.cjs.
 ipcMain.handle('app:seed-status', () => getSeedStatus());

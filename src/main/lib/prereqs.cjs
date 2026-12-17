@@ -142,4 +142,18 @@ async function checkPrereqs(opts = {}) {
   return Promise.all(jobs);
 }
 
-module.exports = { checkPrereqs };
+/**
+ * Run one prereq's fix in a terminal (app:prereqs-run-fix + app.prereqs_fix op).
+ * Caller sends only an id; the command always comes from a fresh probe.
+ * @param {unknown} id @param {{ checkPrereqs?: Function, runInTerminal?: Function }} [deps]
+ */
+async function runPrereqFix(id, deps = {}) {
+  const items = await (deps.checkPrereqs || checkPrereqs)();
+  const item = typeof id === 'string' ? items.find((/** @type {any} */ i) => i.id === id) : undefined;
+  if (!item) throw new Error(`unknown prereq id: ${String(id)}`);
+  if (!item.fix || !item.fix.command) throw new Error(`prereq ${id} has no fix command`);
+  const run = deps.runInTerminal || require('./openExternalApp.cjs').runInTerminal;
+  return run({ command: item.fix.command, shell: item.fix.shell });
+}
+
+module.exports = { checkPrereqs, runPrereqFix };

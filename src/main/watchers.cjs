@@ -157,6 +157,14 @@ class WatcherManager {
     return { ok: true };
   }
 
+  // watchers:kill-tab + watcher.kill_tab agent op.
+  killTab({ tabId }) {
+    for (const [id, w] of this.watchers) {
+      if (w.tabId === tabId) this.remove({ watcherId: id });
+    }
+    return { ok: true };
+  }
+
   killAll() {
     for (const watcherId of [...this.watchers.keys()]) {
       this.remove({ watcherId });
@@ -177,12 +185,7 @@ function registerWatcherHandlers() {
   ipcMain.handle('watchers:add', v(s.watchersAdd, (payload) => manager.add(payload)));
   ipcMain.handle('watchers:list', v(s.watchersList, (payload) => manager.list(payload)));
   ipcMain.handle('watchers:remove', v(s.watchersRemove, (payload) => manager.remove(payload)));
-  ipcMain.handle('watchers:kill-tab', v(s.watchersKillTab, ({ tabId }) => {
-    for (const [id, w] of manager.watchers) {
-      if (w.tabId === tabId) manager.remove({ watcherId: id });
-    }
-    return { ok: true };
-  }));
+  ipcMain.handle('watchers:kill-tab', v(s.watchersKillTab, (payload) => manager.killTab(payload)));
 }
 
 module.exports = { manager, attachWindow, registerWatcherHandlers };

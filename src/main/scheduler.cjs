@@ -14858,6 +14858,134 @@ function applyClearQueueVictims(state, victimSlugs, archiveNoteBySlug, archiveDi
   return historyEntries;
 }
 
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerForceTick() {
+  await auditHumanPress('force-tick');
+  // Bypass the billing-poll gate entirely — fire pending jobs immediately regardless of meter state.
+  // Clears any existing pause first (same semantics as run-now).
+  await clearPause('run-now');
+  try {
+    const result = await runDueJobs({ bypassLoadGate: true, human: true });
+    return forceTickOutcome(result);
+  } catch (e) {
+    logs.writeLine({ level: 'error', scope: 'scheduler', message: 'runDueJobs error (force-tick)', meta: { error: e?.message } });
+    return { ok: false, kind: 'error', message: `Failed to fire batch: ${e?.message ?? String(e)}` };
+  }
+}
+
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerAdoptPrd({ slug }) {
+  if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, kind: 'error', message: 'invalid slug' };
+  const state = await readQueue();
+  const job = state.jobs.find((j) => j.slug === slug);
+  if (!job) return { ok: false, kind: 'error', message: 'not found' };
+  if (job.status !== 'quarantined') {
+    return { ok: false, kind: 'error', message: `job status is "${job.status}" — only a quarantined PRD may be adopted` };
+  }
+  const result = await remote.updatePrd({
+    slug,
+    cwd: job.cwd,
+    frontmatter: { createdVia: 'legacy-adopted', issuedAt: new Date().toISOString() },
+  });
+  if (!result.ok) return { ok: false, kind: 'error', message: result.error ?? 'adopt failed' };
+  appendAuditEvent('scheduler_prd_adopted', { slug, cwd: job.cwd ?? null, source: 'ipc:schedule:adopt-prd' });
+  // Promote the row to 'pending' immediately rather than waiting for the
+  // next poll tick — the Scheduler tab's "adopt PRD" click should be
+  // visibly effective within this one round-trip.
+  const freshState = await readQueue();
+  await reconcile(freshState);
+  await writeQueue(freshState);
+  await broadcast({ flush: true });
+  return { ok: true, kind: 'info', message: `Adopted ${slug} — it will run as a normal pending job` };
+}
+
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerSetPrdDisposition({ slug, cwd, disposition, dependsOn }) {
+  if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, kind: 'error', message: 'invalid slug' };
+  const result = await remote.setPrdDisposition({ slug, cwd, disposition, dependsOn });
+  if (!result.ok) return { ok: false, kind: 'error', message: result.error ?? 'disposition change failed' };
+  appendAuditEvent('scheduler_prd_disposition_set', { slug, cwd: cwd ?? null, disposition, source: 'ipc:schedule:set-prd-disposition' });
+  await broadcast({ flush: true });
+  return { ok: true, kind: 'info', message: `${slug} is now ${disposition === 'new-head' ? 'an independent head' : 'attached behind the chosen chain'}` };
+}
+
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerRunNow() {
+  await auditHumanPress('run-now');
+  // Manual run-now overrides any auto-pause. Clear it first.
+  await clearPause('run-now');
+  runDueJobs({ bypassLoadGate: true, human: true }).catch((e) => logs.writeLine({ level: 'error', scope: 'scheduler', message: 'runDueJobs error (run-now)', meta: { error: e?.message } }));
+  return { ok: true };
+}
+
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerRescan() {
+  const { added, removed } = await mutate(async (state) => {
+    const before = new Set(state.jobs.map((j) => j.slug));
+    await reconcile(state);
+    const after = new Set(state.jobs.map((j) => j.slug));
+    const added = [...after].filter((slug) => !before.has(slug)).length;
+    const removed = [...before].filter((slug) => !after.has(slug)).length;
+    return { added, removed };
+  });
+  await broadcast();
+  let message;
+  if (added === 0 && removed === 0) message = 'Rescanned — no new/removed PRD files';
+  else if (added > 0 && removed === 0) message = `Rescanned — ${added} new PRD file(s) picked up`;
+  else if (added === 0 && removed > 0) message = `Rescanned — ${removed} PRD file(s) removed from disk`;
+  else message = `Rescanned — ${added} new PRD file(s) picked up, ${removed} removed from disk`;
+  return { ok: true, kind: 'info', message };
+}
+
+// Body of the 'schedule:*' IPC handler, exported so the agent op (agentOps/ops/actions.cjs) calls the same function.
+async function schedulerClearQueue() {
+  ensureDirs();
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const archiveDir = path.join(schedulerPaths.scheduledPlansRoot(), 'prds-archived', ts);
+  const state = await readQueue();
+  const victims = state.jobs.filter((j) => j.status !== 'running');
+  if (victims.length === 0) {
+    return { ok: true, archived: 0, archivedTo: null };
+  }
+  await fsp.mkdir(archiveDir, { recursive: true });
+  let archived = 0;
+  const archiveNoteBySlug = new Map();
+  for (const job of victims) {
+    const srcDir = await prdPaths.findPrdDir(job.slug) ?? prdPaths.prdDirForCwd(job.cwd);
+    const src = path.resolve(path.join(srcDir, `${job.slug}.md`));
+    if (!src.startsWith(srcDir + path.sep)) continue;
+    const dst = path.join(archiveDir, `${job.slug}.md`);
+    try {
+      await fsp.rename(src, dst);
+      archived++;
+      archiveNoteBySlug.set(job.slug, `PRD file archived to ${archiveDir}`);
+    } catch (e) {
+      // ENOENT: the .md is already gone (reconcile would drop it on next
+      // read anyway). Either way, fall through and remove from queue.
+      if (e?.code !== 'ENOENT') {
+        logs.writeLine({ level: 'warn', scope: 'scheduler', message: 'clear-queue: rename failed', meta: { slug: job.slug, error: e?.message } });
+      }
+      archiveNoteBySlug.set(job.slug, `PRD file already gone (ENOENT) when archiving to ${archiveDir}`);
+    }
+  }
+  await mutate(async (s) => {
+    const victimSlugs = new Set(victims.map((j) => j.slug));
+    const historyEntries = applyClearQueueVictims(s, victimSlugs, archiveNoteBySlug, archiveDir);
+    // Append BEFORE this mutate's writeQueue persists s.jobs without the
+    // victims (mutate() only writes after this callback resolves) — same
+    // append-before-drop ordering queueHistory.cjs's reconcile() callers
+    // use, so a crash right after this handler returns can never leave a
+    // row gone from queue.json with nothing in history.jsonl yet.
+    if (historyEntries.length > 0) {
+      await queueHistory.appendHistory(historyEntries);
+    }
+    await reconcile(s);
+    return null;
+  });
+  await broadcast();
+  return { ok: true, archived, archivedTo: archiveDir };
+}
+
 function registerScheduleHandlers() {
   ensureDirs();
   supervisor.registerHandlers();
@@ -14975,19 +15103,7 @@ function registerScheduleHandlers() {
     };
   });
 
-  ipcMain.handle('schedule:force-tick', async () => {
-    await auditHumanPress('force-tick');
-    // Bypass the billing-poll gate entirely — fire pending jobs immediately regardless of meter state.
-    // Clears any existing pause first (same semantics as run-now).
-    await clearPause('run-now');
-    try {
-      const result = await runDueJobs({ bypassLoadGate: true, human: true });
-      return forceTickOutcome(result);
-    } catch (e) {
-      logs.writeLine({ level: 'error', scope: 'scheduler', message: 'runDueJobs error (force-tick)', meta: { error: e?.message } });
-      return { ok: false, kind: 'error', message: `Failed to fire batch: ${e?.message ?? String(e)}` };
-    }
-  });
+  ipcMain.handle('schedule:force-tick', () => schedulerForceTick());
 
   // .default({}) so callers may omit the payload entirely (same as the old `partial || {}`).
   ipcMain.handle('schedule:set-config', validated(schemas.setConfigSchema.default({}), setSchedulerConfig));
@@ -15021,30 +15137,7 @@ function registerScheduleHandlers() {
   // tool use, so "stamps it through the API" holds for the Scheduler tab's
   // one-click adopt action too, not just a direct fs write. Only a
   // 'quarantined' row is eligible — see reconcile()'s provenance gate.
-  ipcMain.handle('schedule:adopt-prd', validated(schemas.scheduleSlug, async ({ slug }) => {
-    if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, kind: 'error', message: 'invalid slug' };
-    const state = await readQueue();
-    const job = state.jobs.find((j) => j.slug === slug);
-    if (!job) return { ok: false, kind: 'error', message: 'not found' };
-    if (job.status !== 'quarantined') {
-      return { ok: false, kind: 'error', message: `job status is "${job.status}" — only a quarantined PRD may be adopted` };
-    }
-    const result = await remote.updatePrd({
-      slug,
-      cwd: job.cwd,
-      frontmatter: { createdVia: 'legacy-adopted', issuedAt: new Date().toISOString() },
-    });
-    if (!result.ok) return { ok: false, kind: 'error', message: result.error ?? 'adopt failed' };
-    appendAuditEvent('scheduler_prd_adopted', { slug, cwd: job.cwd ?? null, source: 'ipc:schedule:adopt-prd' });
-    // Promote the row to 'pending' immediately rather than waiting for the
-    // next poll tick — the Scheduler tab's "adopt PRD" click should be
-    // visibly effective within this one round-trip.
-    const freshState = await readQueue();
-    await reconcile(freshState);
-    await writeQueue(freshState);
-    await broadcast({ flush: true });
-    return { ok: true, kind: 'info', message: `Adopted ${slug} — it will run as a normal pending job` };
-  }));
+  ipcMain.handle('schedule:adopt-prd', validated(schemas.scheduleSlug, (args) => schedulerAdoptPrd(args)));
 
   // Scheduler UI's "change disposition" action (scheduler wave-disposition
   // PRD): promotes an appended wave to its own head, or re-attaches a head
@@ -15052,22 +15145,9 @@ function registerScheduleHandlers() {
   // validates the rewrite (cycle-safety, running/completed rows untouched)
   // before delegating to the same remote.updatePrd every other PRD edit
   // path uses — see that method's own comment in this file.
-  ipcMain.handle('schedule:set-prd-disposition', validated(schemas.scheduleSetPrdDisposition, async ({ slug, cwd, disposition, dependsOn }) => {
-    if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, kind: 'error', message: 'invalid slug' };
-    const result = await remote.setPrdDisposition({ slug, cwd, disposition, dependsOn });
-    if (!result.ok) return { ok: false, kind: 'error', message: result.error ?? 'disposition change failed' };
-    appendAuditEvent('scheduler_prd_disposition_set', { slug, cwd: cwd ?? null, disposition, source: 'ipc:schedule:set-prd-disposition' });
-    await broadcast({ flush: true });
-    return { ok: true, kind: 'info', message: `${slug} is now ${disposition === 'new-head' ? 'an independent head' : 'attached behind the chosen chain'}` };
-  }));
+  ipcMain.handle('schedule:set-prd-disposition', validated(schemas.scheduleSetPrdDisposition, (args) => schedulerSetPrdDisposition(args)));
 
-  ipcMain.handle('schedule:run-now', async () => {
-    await auditHumanPress('run-now');
-    // Manual run-now overrides any auto-pause. Clear it first.
-    await clearPause('run-now');
-    runDueJobs({ bypassLoadGate: true, human: true }).catch((e) => logs.writeLine({ level: 'error', scope: 'scheduler', message: 'runDueJobs error (run-now)', meta: { error: e?.message } }));
-    return { ok: true };
-  });
+  ipcMain.handle('schedule:run-now', () => schedulerRunNow());
 
   ipcMain.handle('schedule:pause', async () => {
     await setPaused('manual', null);
@@ -15084,71 +15164,9 @@ function registerScheduleHandlers() {
   // explicit, immediate discovery path (mutate() + reconcile() + broadcast())
   // for "I just dropped a PRD on disk and want it to show up now" rather than
   // waiting for tickQueue's next ~60s pass.
-  ipcMain.handle('schedule:rescan', async () => {
-    const { added, removed } = await mutate(async (state) => {
-      const before = new Set(state.jobs.map((j) => j.slug));
-      await reconcile(state);
-      const after = new Set(state.jobs.map((j) => j.slug));
-      const added = [...after].filter((slug) => !before.has(slug)).length;
-      const removed = [...before].filter((slug) => !after.has(slug)).length;
-      return { added, removed };
-    });
-    await broadcast();
-    let message;
-    if (added === 0 && removed === 0) message = 'Rescanned — no new/removed PRD files';
-    else if (added > 0 && removed === 0) message = `Rescanned — ${added} new PRD file(s) picked up`;
-    else if (added === 0 && removed > 0) message = `Rescanned — ${removed} PRD file(s) removed from disk`;
-    else message = `Rescanned — ${added} new PRD file(s) picked up, ${removed} removed from disk`;
-    return { ok: true, kind: 'info', message };
-  });
+  ipcMain.handle('schedule:rescan', () => schedulerRescan());
 
-  ipcMain.handle('schedule:clear-queue', async () => {
-    ensureDirs();
-    const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const archiveDir = path.join(schedulerPaths.scheduledPlansRoot(), 'prds-archived', ts);
-    const state = await readQueue();
-    const victims = state.jobs.filter((j) => j.status !== 'running');
-    if (victims.length === 0) {
-      return { ok: true, archived: 0, archivedTo: null };
-    }
-    await fsp.mkdir(archiveDir, { recursive: true });
-    let archived = 0;
-    const archiveNoteBySlug = new Map();
-    for (const job of victims) {
-      const srcDir = await prdPaths.findPrdDir(job.slug) ?? prdPaths.prdDirForCwd(job.cwd);
-      const src = path.resolve(path.join(srcDir, `${job.slug}.md`));
-      if (!src.startsWith(srcDir + path.sep)) continue;
-      const dst = path.join(archiveDir, `${job.slug}.md`);
-      try {
-        await fsp.rename(src, dst);
-        archived++;
-        archiveNoteBySlug.set(job.slug, `PRD file archived to ${archiveDir}`);
-      } catch (e) {
-        // ENOENT: the .md is already gone (reconcile would drop it on next
-        // read anyway). Either way, fall through and remove from queue.
-        if (e?.code !== 'ENOENT') {
-          logs.writeLine({ level: 'warn', scope: 'scheduler', message: 'clear-queue: rename failed', meta: { slug: job.slug, error: e?.message } });
-        }
-        archiveNoteBySlug.set(job.slug, `PRD file already gone (ENOENT) when archiving to ${archiveDir}`);
-      }
-    }
-    await mutate(async (s) => {
-      const victimSlugs = new Set(victims.map((j) => j.slug));
-      const historyEntries = applyClearQueueVictims(s, victimSlugs, archiveNoteBySlug, archiveDir);
-      // Append BEFORE this mutate's writeQueue persists s.jobs without the
-      // victims (mutate() only writes after this callback resolves) — same
-      // append-before-drop ordering queueHistory.cjs's reconcile() callers
-      // use, so a crash right after this handler returns can never leave a
-      // row gone from queue.json with nothing in history.jsonl yet.
-      if (historyEntries.length > 0) {
-        await queueHistory.appendHistory(historyEntries);
-      }
-      await reconcile(s);
-      return null;
-    });
-    await broadcast();
-    return { ok: true, archived, archivedTo: archiveDir };
-  });
+  ipcMain.handle('schedule:clear-queue', () => schedulerClearQueue());
 
   ipcMain.handle('schedule:open-folder', async () => {
     const { shell } = require('electron');
@@ -16921,6 +16939,12 @@ module.exports = {
   stripAppOwnedChurn,
   BUDGET_WARNING_FRACTION,
   registerScheduleHandlers,
+  schedulerRunNow,
+  schedulerForceTick,
+  schedulerRescan,
+  schedulerAdoptPrd,
+  schedulerSetPrdDisposition,
+  schedulerClearQueue,
   attachWindow,
   init,
   loadSchedulerState,

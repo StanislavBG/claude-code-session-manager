@@ -1,0 +1,100 @@
+'use strict';
+// desktop.status / desktop.run_task ops over the same functions as /admin/desktop/*.
+import { test, expect } from 'vitest';
+const { EventEmitter } = require('events');
+const { registerAgentOpsRoutes, listOps } = require('../agentOps.cjs');
+const desktopOps = require('../ops/desktop.cjs');
+
+function mkReq(body) {
+  const req = new EventEmitter();
+  req.destroy = () => {};
+  setImmediate(() => { req.emit('data', Buffer.from(body)); req.emit('end'); });
+  return req;
+}
+function mkRes() {
+  const res = { status: 0, body: null };
+  res.writeHead = (s) => { res.status = s; };
+  res.end = (b) => { res.body = JSON.parse(b); };
+  return res;
+}
+
+const ARGS = { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 };
+
+function setup({ enabled = true, installed = true } = {}) {
+  const routes = {};
+  const audits = [];
+  const runs = [];
+  const desktopDeps = {
+    runtime: { runTask: async (a) => { runs.push(a); return { ok: true, outcome: 'started' }; }, status: async () => ({ running: false }) },
+    readSettings: () => ({ enabled }),
+    audit: (l) => audits.push(l),
+    now: () => 'T',
+    isInstalled: () => ({ installed }),
+    platform: 'linux',
+    readPin: () => ({ tag: 'v1' }),
+  };
+  registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
+    ops: desktopOps,
+    resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
+    findHumanPromptContaining: (s, q) => (q === 'yes' ? { text: q, at: 1 } : null),
+    findAffirmedQuestion: () => null,
+    appendAuditEvent: () => {},
+    desktopDeps,
+  });
+  let n = 0;
+  const call = async (kind, op, args) => {
+    const res = mkRes();
+    await routes[`/admin/ops/${kind}`](mkReq(JSON.stringify({ op, args, originClaudeSessionId: `s${n++}`, humanRequestQuote: 'yes' })), res);
+    return res;
+  };
+  return { call, audits, runs };
+}
+
+test('ops are registered: status get, run_task set with humanQuote', () => {
+  const ops = new Map(listOps().map((o) => [o.name, o]));
+  expect(ops.get('desktop.status')).toMatchObject({ kind: 'get', humanQuote: false });
+  expect(ops.get('desktop.run_task')).toMatchObject({ kind: 'set', humanQuote: true });
+});
+
+test('desktop.status returns the route status payload', async () => {
+  const { call } = setup();
+  const r = await call('get', 'desktop.status', {});
+  expect(r.status).toBe(200);
+  expect(r.body.result).toEqual({ ok: true, enabled: true, running: false, pinnedTag: 'v1' });
+});
+
+test('run_task runs and writes one audit line with op origin', async () => {
+  const { call, audits, runs } = setup();
+  const r = await call('set', 'desktop.run_task', ARGS);
+  expect(r.status).toBe(200);
+  expect(r.body.result).toEqual({ ok: true, outcome: 'started' });
+  expect(runs).toEqual([ARGS]);
+  expect(audits).toEqual([{ ts: 'T', textLength: ARGS.text.length, mode: 'dry-run', app: null, outcome: 'started', origin: 'op:s0' }]);
+});
+
+test('owner switch off -> error, audited, no run', async () => {
+  const { call, audits, runs } = setup({ enabled: false });
+  const r = await call('set', 'desktop.run_task', ARGS);
+  expect(r.status).toBe(500);
+  expect(JSON.stringify(r.body)).toMatch(/desktop-control-off/);
+  expect(runs).toHaveLength(0);
+  expect(audits).toHaveLength(1);
+  expect(audits[0].outcome).toBe('refused');
+});
+
+test('not installed -> not-installed result, audited, no run', async () => {
+  const { call, audits, runs } = setup({ installed: false });
+  const r = await call('set', 'desktop.run_task', ARGS);
+  expect(r.body.result).toEqual({ ok: false, reason: 'not-installed' });
+  expect(runs).toHaveLength(0);
+  expect(audits[0].outcome).toBe('not-installed');
+});
+
+test('schema reject -> invalid-input error, audited, no run', async () => {
+  const { call, audits, runs } = setup();
+  const r = await call('set', 'desktop.run_task', { text: '', mode: 'fly' });
+  expect(r.status).toBe(500);
+  expect(JSON.stringify(r.body)).toMatch(/invalid-input/);
+  expect(runs).toHaveLength(0);
+  expect(audits).toHaveLength(1);
+});

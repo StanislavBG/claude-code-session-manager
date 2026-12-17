@@ -370,8 +370,8 @@ test('summary schema rejects pipes, backticks, newlines and bad lengths', () => 
   expect(() => s.parse('A fine summary line.')).not.toThrow();
 });
 
-test('catalog has 61 entries and every summary is unique', () => {
-  expect(MCP_TOOL_CATALOG).toHaveLength(61);
+test('catalog has 59 entries and every summary is unique', () => {
+  expect(MCP_TOOL_CATALOG).toHaveLength(59);
   const summaries = MCP_TOOL_CATALOG.map((e) => e.summary);
   expect(new Set(summaries).size).toBe(summaries.length);
 });
@@ -890,12 +890,9 @@ test('video_script_switch_set describes typed words only; task_switch_set keeps 
   expect(task.notes).toContain('evidence.needsYou');
 });
 
-test('desktop group lists the three desktop tools; run_task states the refusals and mode notes', () => {
-  expect(MCP_TOOL_CATALOG.filter((e) => e.group === 'desktop').map((e) => e.name)).toEqual(['desktop_status', 'desktop_run_task', 'desktop_stop']);
-  const run = MCP_TOOL_CATALOG.find((e) => e.name === 'desktop_run_task');
-  expect(run.whenNotToUse).toMatch(/job or Task/);
-  expect(run.whenNotToUse).toMatch(/App Settings > Voice/);
-  expect(run.notes).toMatch(/background needs app/);
-  expect(run.notes).toMatch(/drive works only on macOS/);
-  expect(run.notes).toMatch(/desktop_status/);
+test('desktop group keeps only the desktop_stop safety tool; status and run_task are ops', () => {
+  expect(MCP_TOOL_CATALOG.filter((e) => e.group === 'desktop').map((e) => e.name)).toEqual(['desktop_stop']);
+  const stop = MCP_TOOL_CATALOG.find((e) => e.name === 'desktop_stop');
+  expect(stop.whenNotToUse).toMatch(/jobs and Tasks/);
+  expect(stop.whenNotToUse).toMatch(/desktop\.run_task/);
 });

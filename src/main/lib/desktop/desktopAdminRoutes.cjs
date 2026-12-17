@@ -114,31 +114,48 @@ function guarded(fn) {
   };
 }
 
+/**
+ * The ONE run-task path for POST /admin/desktop/run-task and the desktop.run_task op.
+ * Checks in order: body, RunTaskSchema, the owner's enabled switch, notInstalledCheck;
+ * always appends one audit line (origin as given). getBody() may throw (bad JSON -> 400).
+ * @returns {Promise<{ status: number, out: any }>}
+ */
+async function runDesktopTask(d, getBody, origin) {
+  let line = buildAuditEntry({ body: null, origin, ts: d.now() });
+  let status = 500; let out = { ok: false, reason: 'internal' };
+  try {
+    let body;
+    try { body = await getBody(); } catch (e) {
+      status = 400; out = { ok: false, reason: 'invalid-input', detail: (e && e.message) || 'invalid JSON body' };
+      return { status, out };
+    }
+    line = buildAuditEntry({ body, origin, ts: line.ts });
+    const p = RunTaskSchema.safeParse(body);
+    if (!p.success) { status = 400; out = { ok: false, reason: 'invalid-input', detail: issueText(p.error) }; return { status, out }; }
+    if (!d.readSettings().enabled) { status = 409; out = OFF; return { status, out }; }
+    const ni = await notInstalledCheck(d);
+    if (ni) { status = 200; out = ni; line.outcome = ni.reason; return { status, out }; }
+    const r = await d.runtime().runTask(p.data);
+    status = 200; out = r;
+    line.outcome = outcomeOf(r);
+    return { status, out };
+  } finally {
+    d.audit(line);
+  }
+}
+
+/** GET /admin/desktop/status and the desktop.status op. */
+async function desktopStatus(d) {
+  const st = await d.runtime().status();
+  return { ok: true, enabled: d.readSettings().enabled, ...st, ...contract.pinnedTagOf(d.readPin) };
+}
+
 function runTaskHandler(d) {
   return async (req, res) => {
     const h = req.headers || {};
     const origin = typeof h['x-sm-origin'] === 'string' && h['x-sm-origin'] ? h['x-sm-origin'].slice(0, 100) : 'unknown';
-    let line = buildAuditEntry({ body: null, origin, ts: d.now() });
-    let status = 500; let out = { ok: false, reason: 'internal' };
-    try {
-      let body;
-      try { body = await readJson(req); } catch (e) {
-        status = 400; out = { ok: false, reason: 'invalid-input', detail: (e && e.message) || 'invalid JSON body' };
-        return;
-      }
-      line = buildAuditEntry({ body, origin, ts: line.ts });
-      const p = RunTaskSchema.safeParse(body);
-      if (!p.success) { status = 400; out = { ok: false, reason: 'invalid-input', detail: issueText(p.error) }; return; }
-      if (!d.readSettings().enabled) { status = 409; out = OFF; return; }
-      const ni = await notInstalledCheck(d);
-      if (ni) { status = 200; out = ni; line.outcome = ni.reason; return; }
-      const r = await d.runtime().runTask(p.data);
-      status = 200; out = r;
-      line.outcome = outcomeOf(r);
-    } finally {
-      d.audit(line);
-      sendJson(res, status, out);
-    }
+    let r = { status: 500, out: { ok: false, reason: 'internal' } };
+    try { r = await runDesktopTask(d, () => readJson(req), origin); } finally { sendJson(res, r.status, r.out); }
   };
 }
 
@@ -150,8 +167,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   };
   const reply = (fn) => async (_req, res) => { sendJson(res, 200, await fn()); };
   adminHttp.registerRoute('GET', '/admin/desktop/status', guarded(async (_req, res) => {
-    const st = await d.runtime().status();
-    sendJson(res, 200, { ok: true, enabled: d.readSettings().enabled, ...st, ...contract.pinnedTagOf(d.readPin) });
+    sendJson(res, 200, await desktopStatus(d));
   }));
   adminHttp.registerRoute('POST', '/admin/desktop/install', guarded(reply(() => d.install())));
   adminHttp.registerRoute('POST', '/admin/desktop/start', guarded(gated(reply(() => d.runtime().start()))));
@@ -160,4 +176,4 @@ function registerAdminRoute(adminHttp, deps = {}) {
   adminHttp.registerRoute('POST', '/admin/desktop/stop-task', guarded(reply(() => d.runtime().stopTask())));
 }
 
-module.exports = { registerAdminRoute, getDesktopRuntime, buildDesktopRuntime, stopAllSync, RunTaskSchema };
+module.exports = { registerAdminRoute, runDesktopTask, desktopStatus, depsOf, getDesktopRuntime, buildDesktopRuntime, stopAllSync, RunTaskSchema };

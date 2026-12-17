@@ -24,8 +24,8 @@ from an agent in a chat or from your voice; the Settings panel only installs, tu
 model and mode, and stops. Scheduled jobs and Tasks are never allowed to run desktop tasks.</p>
 
 <ul>
-  <li><strong>From an agent:</strong> ask it, for example, "Use <code>desktop_run_task</code> in
-  dry-run mode to open the calculator." The agent calls the tool and reports the plan.</li>
+  <li><strong>From an agent:</strong> ask it, for example, "Use the <code>desktop.run_task</code> op in
+  dry-run mode to open the calculator." The agent runs the op with your words as its quote and reports the plan.</li>
   <li><strong>By voice:</strong> say "computer, ..." (see below) — the task runs in the mode set in
   Settings, so set it to <strong>dry-run</strong> first.</li>
 </ul>
@@ -49,7 +49,7 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
 so they are always answered no.</p>
 
 <p>On a Mac, Session Manager hands each task to Freefall.app and does not wait for it: the task is
-started, and you read when it finished from <code>desktop_status</code>. The app asks you its
+started, and you read when it finished from the <code>desktop.status</code> op. The app asks you its
 "are you sure?" questions and you answer them there. Session Manager's model provider and hosted
 consent settings do not apply on a Mac, because the app owns them. If the app is closed, Session
 Manager opens it and waits up to 15 seconds; only if it still has no session is the task refused

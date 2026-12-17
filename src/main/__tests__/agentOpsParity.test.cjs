@@ -23,7 +23,7 @@ const REPO = path.join(__dirname, '../../..');
 const PRELOAD_REL = 'src/preload/index.cjs';
 
 /** MCP tool count when this test landed. Raise it only by deliberate decision. */
-const TOOL_BUDGET = 61;
+const TOOL_BUDGET = 59;
 
 /** Channel -> agent op name (listOps()). */
 const CHANNEL_TO_OP = {
@@ -52,7 +52,9 @@ const CHANNEL_TO_OP = {
   'app:test-fire-hook': 'hook.test_fire',
   'customerFeedback:inbox-set-status': 'feedback.customer_set_status',
   'desktop:install': 'desktop.install',
+  'desktop:run-task': 'desktop.run_task',
   'desktop:set-settings': 'desktop.set_settings',
+  'desktop:status': 'desktop.status',
   'docedit:run-in-session': 'doc.edit_in_session',
   'epic:refresh-agent-snapshot': 'epic.refresh_snapshot',
   'plugins:abort': 'plugin.abort',
@@ -193,8 +195,6 @@ const CHANNEL_TO_TOOL = {
   'artifacts:list': 'artifact_list',
   'chat:create-prd': 'scheduler_create_prd',
   'customerFeedback:submit': 'customer_feedback_submit',
-  'desktop:run-task': 'desktop_run_task',
-  'desktop:status': 'desktop_status',
   'desktop:stop-task': 'desktop_stop',
   'macros:delete': 'macro_delete',
   'macros:list': 'macro_list',

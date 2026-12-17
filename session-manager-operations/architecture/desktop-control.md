@@ -33,29 +33,31 @@ strict live dependency), and a bad download can never execute.
 - `start` and `run-task` **never download**: with nothing installed they answer `not-installed`
   until the owner presses Install (on macOS too — no app opened).
 - The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
-  (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) and the MCP tools.
+  (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) the agent ops (`agentOps/ops/desktop.cjs`) and the `desktop_stop` MCP tool.
 
 ### Mac differences
 
-- A task is **started, not awaited**: `desktop_run_task` returns once the app accepts it; read
-  completion from `desktop_status`.
+- A task is **started, not awaited**: the `desktop.run_task` op returns once the app accepts it; read
+  completion from the `desktop.status` op.
 - In-task risk confirmations are answered **in the app by the owner**, not denied.
 - SM's provider and `hostedConsent` settings do not apply — the app owns provider and consent.
 - With the app closed, SM opens it and waits up to 15 s; only if no app session appears does
   run-task answer `macos-use-freefall-app`. Not installed answers `not-installed`.
 
-## MCP tools and refusals
+## Agent ops, the stop tool, and refusals
 
-| tool | does |
+| surface | does |
 | --- | --- |
-| `desktop_status` | enabled flag, install and process state; never downloads |
-| `desktop_run_task` | one task: `text`, `mode` (`dry-run`/`guide`/`background`/`drive`), optional `app`, `seconds` 5-300 |
-| `desktop_stop` | stops the running task |
+| `desktop.status` op (`sm_get`) | enabled flag, install and process state; never downloads |
+| `desktop.run_task` op (`sm_set`) | one task: `text`, `mode` (`dry-run`/`guide`/`background`/`drive`), optional `app`, `seconds` 5-300 |
+| `desktop_stop` MCP tool | stops the running task |
 
-**Where they run:** `desktop_run_task` is refused in scheduled jobs and Tasks — when
-`SM_SCHEDULER_JOB_SLUG` is set or there is no `SM_CHAT_SESSION_ID` — because a background job must
-never move the owner's mouse; only an agent in a chat may run one. `desktop_status` and
-`desktop_stop` are allowed everywhere.
+**Where they run:** `desktop.run_task` is a set op with `humanQuote` on: it needs the caller's
+Epic and a quote the human typed in it, so a scheduled job or Task cannot run one — a background
+job must never move the owner's mouse. Both ops call the same functions as `/admin/desktop/*`
+(`desktopAdminRoutes.cjs` `desktopStatus`, `runDesktopTask`); each run is audited with origin
+`op:<claudeSessionId>`. `desktop_stop` stays an MCP tool, allowed everywhere, so any session can
+stop a task at once.
 
 Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`, `invalid-input`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`

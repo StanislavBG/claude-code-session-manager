@@ -1,7 +1,6 @@
 /**
- * schedulerMcpServerDesktop.test.cjs — desktop_status / desktop_run_task /
- * desktop_stop MCP tools over GET /admin/desktop/status, POST
- * /admin/desktop/run-task and POST /admin/desktop/stop-task. Same fake
+ * schedulerMcpServerDesktop.test.cjs — the desktop_stop MCP tool over POST
+ * /admin/desktop/stop-task (status/run_task are agent ops: desktopOps.test.cjs). Same fake
  * admin server + HOME-repointing pattern as schedulerMcpServerMacros.test.cjs.
  *
  * Run: timeout 120 npx vitest run src/main/lib/__tests__/schedulerMcpServerDesktop.test.cjs
@@ -77,77 +76,35 @@ async function load(port) {
 
 const call = (mod, name, args) => mod.handleCallTool({ params: { name, arguments: args } });
 const textOf = (r) => r.content[0].text;
-const ARGS = { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 };
-
-test('the three tools are listed with catalog descriptions; run_task schema is strict', async () => {
+test('only desktop_stop is listed, with its catalog description', async () => {
   const { TOOLS } = await load();
-  for (const n of ['desktop_status', 'desktop_run_task', 'desktop_stop']) {
-    const t = TOOLS.find((x) => x.name === n);
-    expect(t.description).toBe(composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === n)));
-  }
-  const s = TOOLS.find((x) => x.name === 'desktop_run_task').inputSchema;
-  expect(s.additionalProperties).toBe(false);
-  expect(s.properties.mode.enum).toEqual(['dry-run', 'guide', 'background', 'drive']);
-  expect([s.properties.text.minLength, s.properties.text.maxLength]).toEqual([1, 500]);
-  expect([s.properties.seconds.minimum, s.properties.seconds.maximum]).toEqual([5, 300]);
+  expect(TOOLS.filter((x) => x.name.startsWith('desktop_')).map((x) => x.name)).toEqual(['desktop_stop']);
+  const t = TOOLS.find((x) => x.name === 'desktop_stop');
+  expect(t.description).toBe(composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === 'desktop_stop')));
 });
 
-test('job + chat: run_task refused with no call', async () => {
-  const fake = await startFake(() => ({ status: 200, body: { ok: true } }));
-  process.env.SM_SCHEDULER_JOB_SLUG = 'some-job';
-  process.env.SM_CHAT_SESSION_ID = 'chat-1';
-  const r = await call(await load(fake.port), 'desktop_run_task', ARGS);
-  expect(r.isError).toBe(true);
-  expect(textOf(r)).toMatch(/refused/);
-  expect(fake.requests).toHaveLength(0);
-});
-
-test('neither job nor chat: run_task refused with no call', async () => {
-  const fake = await startFake(() => ({ status: 200, body: { ok: true } }));
-  const r = await call(await load(fake.port), 'desktop_run_task', ARGS);
-  expect(r.isError).toBe(true);
-  expect(fake.requests).toHaveLength(0);
-});
-
-test('chat only: run_task posts the body with X-SM-Origin', async () => {
-  const fake = await startFake(() => ({ status: 200, body: { ok: true, outcome: 'started' } }));
-  process.env.SM_CHAT_SESSION_ID = 'chat-1';
-  const r = await call(await load(fake.port), 'desktop_run_task', ARGS);
-  expect(r.isError).toBeFalsy();
-  expect(fake.requests).toHaveLength(1);
-  const q = fake.requests[0];
-  expect([q.method, q.url]).toEqual(['POST', '/admin/desktop/run-task']);
-  expect(q.body).toEqual(ARGS);
-  expect(q.headers['x-sm-origin']).toBe('mcp:chat-1');
-  expect(q.headers.authorization).toBe(`Bearer ${TOKEN}`);
-});
-
-test('status and stop are allowed in a job and with no chat', async () => {
+test('stop is allowed in a job and with no chat', async () => {
   const fake = await startFake(() => ({ status: 200, body: { ok: true } }));
   process.env.SM_SCHEDULER_JOB_SLUG = 'some-job';
   const mod = await load(fake.port);
-  expect((await call(mod, 'desktop_status', {})).isError).toBeFalsy();
   expect((await call(mod, 'desktop_stop', {})).isError).toBeFalsy();
-  expect(fake.requests.map((q) => `${q.method} ${q.url}`)).toEqual(['GET /admin/desktop/status', 'POST /admin/desktop/stop-task']);
+  expect(fake.requests.map((q) => `${q.method} ${q.url}`)).toEqual(['POST /admin/desktop/stop-task']);
 });
 
 test.each([
-  [409, { ok: false, reason: 'desktop-control-off' }, /App Settings > Voice/],
-  [400, { ok: false, reason: 'invalid-input', detail: 'text: too long' }, /invalid-input — text: too long/],
   [500, { ok: false, reason: 'internal' }, /internal/],
   [502, { ok: false }, /HTTP 502/],
   [404, { ok: false, error: 'not found' }, /running app is older than the MCP server, so restart/],
 ])('HTTP %i maps to a clear error', async (status, body, re) => {
   const fake = await startFake(() => ({ status, body }));
-  process.env.SM_CHAT_SESSION_ID = 'chat-1';
-  const r = await call(await load(fake.port), 'desktop_run_task', ARGS);
+  const r = await call(await load(fake.port), 'desktop_stop', {});
   expect(r.isError).toBe(true);
   expect(textOf(r)).toMatch(re);
 });
 
 test('app not running surfaces NOT_RUNNING_ERROR', async () => {
   const mod = await load();
-  const r = await call(mod, 'desktop_status', {});
+  const r = await call(mod, 'desktop_stop', {});
   expect(r.isError).toBe(true);
   expect(textOf(r)).toBe(mod.NOT_RUNNING_ERROR);
 });

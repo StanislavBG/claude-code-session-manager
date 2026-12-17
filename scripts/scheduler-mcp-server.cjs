@@ -46,8 +46,6 @@
  *   voice_list({ cwd? }) -> GET /admin/voices?cwd=<encoded>
  *   voice_preview({ cwd?, voiceId, text }) -> POST /admin/voices/preview
  *
- *   desktop_status() -> GET /admin/desktop/status
- *   desktop_run_task({ text, mode, app?, seconds? }) -> POST /admin/desktop/run-task (human chat sessions only)
  *   desktop_stop() -> POST /admin/desktop/stop-task
  *
  *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset?, groupBy? }) -> GET /admin/tasks?cwd=<encoded>&...
@@ -1340,26 +1338,6 @@ const TOOLS = [
     },
   },
   {
-    name: 'desktop_status',
-    description: descriptionFor('desktop_status'),
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'desktop_run_task',
-    description: descriptionFor('desktop_run_task'),
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', minLength: 1, maxLength: 500, description: 'The task in plain words, 1-500 characters.' },
-        mode: { type: 'string', enum: ['dry-run', 'guide', 'background', 'drive'], description: 'dry-run plans only; guide shows steps; background acts in one app; drive moves the mouse.' },
-        app: { type: 'string', description: 'Target app name; required by background mode.' },
-        seconds: { type: 'integer', minimum: 5, maximum: 300, description: 'Time budget in seconds, 5-300.' },
-      },
-      required: ['text', 'mode'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'desktop_stop',
     description: descriptionFor('desktop_stop'),
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1591,14 +1569,6 @@ function humanSessionRefusal(message) {
     return errorResult(message);
   }
   return null;
-}
-
-function desktopRunTaskRefusal() {
-  return humanSessionRefusal(
-    'refused: desktop_run_task runs only in a Session Manager chat or terminal session a human is attached to — '
-    + 'a headless scheduled job or Task must never move the owner\'s mouse or keyboard. '
-    + 'Say in your final result which desktop task a human should run.',
-  );
 }
 
 // One text for every desktop reply: ok results pass through as JSON; an
@@ -2459,23 +2429,6 @@ async function handleCallTool(request) {
       const cwd = resolveCwdArg(args);
       const result = await adminRequest('POST', '/admin/project-home/write', { cwd, html: args.html });
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
-    }
-    if (name === 'desktop_status') {
-      let result;
-      try { result = await adminRequest('GET', '/admin/desktop/status'); } catch (e) { throw desktopRouteError(e); }
-      return desktopResult(result);
-    }
-    if (name === 'desktop_run_task') {
-      const refusal = desktopRunTaskRefusal();
-      if (refusal) return refusal;
-      const body = { text: args?.text, mode: args?.mode };
-      if (args?.app !== undefined) body.app = args.app;
-      if (args?.seconds !== undefined) body.seconds = args.seconds;
-      let result;
-      try {
-        result = await adminRequest('POST', '/admin/desktop/run-task', body, { 'X-SM-Origin': `mcp:${process.env.SM_CHAT_SESSION_ID}` });
-      } catch (e) { throw desktopRouteError(e); }
-      return desktopResult(result);
     }
     if (name === 'desktop_stop') {
       let result;

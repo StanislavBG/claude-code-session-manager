@@ -58,3 +58,50 @@ export function collapseRepetition(
   }
   return out.join(' ')
 }
+
+/**
+ * True when at least one 20 ms window's RMS reaches `thresholdDbfs` (16 kHz).
+ * Rule ported from FreeFall (MIT) utterance.py heard_speech: a recording with
+ * no single loud-enough moment is never transcribed. A buffer shorter than one
+ * window is judged as one window. O(n).
+ */
+export function heardSpeech(samples: Float32Array, thresholdDbfs = -45): boolean {
+  if (samples.length === 0) return false
+  const win = 320 // 20 ms at 16 kHz
+  const threshold = Math.pow(10, thresholdDbfs / 20)
+  for (let start = 0; start < samples.length; start += win) {
+    const end = Math.min(start + win, samples.length)
+    let sum = 0
+    for (let i = start; i < end; i++) sum += samples[i] * samples[i]
+    if (Math.sqrt(sum / (end - start)) >= threshold) return true
+  }
+  return false
+}
+
+const NOISE_TAGS = [
+  'blank_audio', 'silence', 'music', 'noise', 'applause', 'laughter', 'laughs',
+  'coughing', 'cough', 'sneezing', 'breathing', 'sighs', 'gunshot', 'gunshots',
+  'background noise', 'inaudible',
+]
+const NOISE_TAG_RE = new RegExp(
+  `[\\[(]\\s*(?:${NOISE_TAGS.map((t) => t.replace(/[ _]/g, '[ _]')).join('|')})\\s*[\\])]|♪`,
+  'gi',
+)
+
+/** Remove known non-speech tags ([BLANK_AUDIO], (coughing), ♪ …) and collapse whitespace. */
+export function cleanTranscript(text: string): string {
+  return text.replace(NOISE_TAG_RE, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** Final transcript pipeline: repetition collapse, then tag removal. */
+export function finalizeTranscript(text: string): string {
+  return cleanTranscript(collapseRepetition(text))
+}
+
+const STOP_WORDS = new Set(['stop', 'cancel', 'never mind', 'nevermind'])
+
+/** True only when the WHOLE utterance is a stop word ('stop the timer' is false). */
+export function isStopUtterance(text: string): boolean {
+  const t = text.trim().toLowerCase().replace(/[\s.!?,;:…]+$/u, '').replace(/\s+/g, ' ')
+  return STOP_WORDS.has(t)
+}

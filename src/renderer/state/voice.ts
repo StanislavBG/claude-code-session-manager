@@ -11,6 +11,7 @@ import { stopSpeaking, isSpeaking, getSpeakStartedAt } from '../lib/speechSynthe
 import { attachVadDucking } from '../lib/vadDucking'
 import { log } from '../lib/logger'
 import { matchVoiceCommand, matchDesktopCommand } from '../lib/voiceCommands'
+import { isStopUtterance } from '../lib/transcriptSanitize'
 import { toast } from './toast'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
@@ -699,6 +700,11 @@ export const useVoice = create<VoiceState>((set, get) => {
           }
           const tabStatus = useSessions.getState().tabs.find((t) => t.id === tabId)?.status
           if (tabStatus === 'dormant') {
+            if (isStopUtterance(trimmed)) {
+              // Stop word: cancel, never type it into the composer.
+              set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+              return
+            }
             // No PTY to write into (Chat view, PRD 772) — voice commands are
             // raw terminal control sequences with no meaning here, so always
             // treat the final transcript as literal text for the composer.
@@ -805,6 +811,10 @@ export const useVoice = create<VoiceState>((set, get) => {
           armIdleAutoStop()
           const trimmed = text.trim()
           if (!trimmed || ASR_HALLUCINATIONS.has(trimmed)) {
+            set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+            return
+          }
+          if (currentSink && isStopUtterance(trimmed)) {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             return
           }

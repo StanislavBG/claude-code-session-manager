@@ -13,6 +13,7 @@ import { installOrtFetchTap, ortWasmFilesLoaded } from './ortWasmProbe'
 import { MicVAD } from '@ricky0123/vad-web'
 import type { SpeechProbabilities } from '@ricky0123/vad-web/dist/models/common'
 import { log } from './logger'
+import { heardSpeech, finalizeTranscript } from './transcriptSanitize'
 
 /**
  * F6 P0-2: status enum that the recognition emits to the host. Replaces the
@@ -592,7 +593,7 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
 
   const onWorkerMessage = (e: MessageEvent) => {
     if (e.data.type === 'result') {
-      const text = e.data.text as string
+      const text = finalizeTranscript((e.data.text as string) ?? '')
       // F6 P0-3: echoed seq from the worker. Logged when out-of-order so a
       // future regression in worker FIFO ordering is observable. We still
       // deliver the text — the seq is informational on `result`; dropping
@@ -602,7 +603,10 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
       if (seq && seq < latestFinalSeq) {
         log.warn('speech', 'result: seq below latestFinalSeq (delivering anyway)', { seq, latestFinalSeq })
       }
-      if (!destroyed && text) opts.onFinal(text)
+      if (!destroyed) {
+        if (text) opts.onFinal(text)
+        else opts.onStatusChange?.('idle')
+      }
       pendingResolvers.shift()?.()
     } else if (e.data.type === 'partial') {
       // F6: cancel-by-suppress. A partial result is delivered only if it is
@@ -846,6 +850,11 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
           },
           onSpeechEnd: (audio: Float32Array) => {
             if (destroyed) return
+            if (!heardSpeech(audio)) {
+              log.info('speech', 'segment skipped: silent')
+              resetPartialState()
+              return
+            }
             opts.onStatusChange?.('transcribing')
             // F6: end the partial segment. Buffer cleared — final encode runs
             // through the existing path (full vad-collected audio).

@@ -1,3 +1,5 @@
+import { isStopUtterance } from './transcriptSanitize'
+
 export interface VoiceCommand {
   match: RegExp
   data: string
@@ -12,6 +14,7 @@ export const VOICE_COMMANDS: VoiceCommand[] = [
 
 export function matchVoiceCommand(text: string): VoiceCommand | null {
   const t = text.trim()
+  if (isStopUtterance(t)) return VOICE_COMMANDS.find((c) => c.label === 'cancel') ?? null
   return VOICE_COMMANDS.find((c) => c.match.test(t)) ?? null
 }
 

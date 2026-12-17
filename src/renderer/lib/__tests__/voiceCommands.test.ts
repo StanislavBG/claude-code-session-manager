@@ -17,3 +17,11 @@ describe('matchDesktopCommand', () => {
     expect(matchDesktopCommand('')).toBeNull()
   })
 })
+
+describe('matchVoiceCommand stop utterances', () => {
+  it('maps stop words to the cancel command', async () => {
+    const { matchVoiceCommand } = await import('../voiceCommands')
+    for (const t of ['stop', 'Never mind.', 'nevermind', 'cancel']) expect(matchVoiceCommand(t)?.label).toBe('cancel')
+    expect(matchVoiceCommand('stop the timer')).toBeNull()
+  })
+})

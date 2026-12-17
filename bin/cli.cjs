@@ -49,7 +49,7 @@ try {
 }
 
 const sup = require('./supervise.cjs');
-const { chooseOzonePlatform, mergeEnableFeatures } = require('../src/main/lib/process/ozonePlatform.cjs');
+const { chooseOzonePlatform, isNativeWayland, mergeEnableFeatures } = require('../src/main/lib/process/ozonePlatform.cjs');
 
 const appRoot = path.join(__dirname, '..');
 const dir = sup.logsDir();
@@ -83,7 +83,11 @@ function effectiveOzone(args, picked) {
 // Native Wayland only: GlobalShortcutsPortal routes globalShortcut through xdg-desktop-portal
 // (voice push-to-talk while another app is focused). Merged into a user --enable-features.
 function portalArgs(userArgs, picked) {
-  if (effectiveOzone(userArgs, picked) !== 'wayland') return { extra: [], user: userArgs };
+  const native = isNativeWayland({
+    platform: process.platform, sessionType: process.env.XDG_SESSION_TYPE,
+    ozone: effectiveOzone(userArgs, picked) || '', display: process.env.DISPLAY,
+  });
+  if (!native) return { extra: [], user: userArgs };
   const idx = userArgs.findIndex((a) => a.startsWith('--enable-features='));
   if (idx === -1) return { extra: ['--enable-features=GlobalShortcutsPortal'], user: userArgs };
   const user = userArgs.slice();

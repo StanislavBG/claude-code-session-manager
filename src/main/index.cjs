@@ -1359,10 +1359,11 @@ app.on('web-contents-created', (_e, wc) => {
 // GlobalShortcutsPortal (native Wayland only) when not launched via bin/cli.cjs, which sets it on
 // the real argv; feature flags are read at browser init, so this must run before ready.
 try {
-  const { mergeEnableFeatures } = require('./lib/process/ozonePlatform.cjs');
-  const ozone = (app.commandLine.getSwitchValue('ozone-platform') || String(process.env.SM_OZONE_PLATFORM || '')).trim().toLowerCase();
+  const { mergeEnableFeatures, isNativeWayland, chooseOzonePlatform } = require('./lib/process/ozonePlatform.cjs');
+  const ozone = app.commandLine.getSwitchValue('ozone-platform') || chooseOzonePlatform(process.env) || '';
   const existing = app.commandLine.getSwitchValue('enable-features') || '';
-  if (process.platform === 'linux' && ozone === 'wayland' && !existing.split(',').includes('GlobalShortcutsPortal')) {
+  const native = isNativeWayland({ platform: process.platform, sessionType: process.env.XDG_SESSION_TYPE, ozone, display: process.env.DISPLAY });
+  if (native && !existing.split(',').includes('GlobalShortcutsPortal')) {
     app.commandLine.appendSwitch('enable-features', mergeEnableFeatures(existing, 'GlobalShortcutsPortal'));
   }
 } catch { /* default features */ }

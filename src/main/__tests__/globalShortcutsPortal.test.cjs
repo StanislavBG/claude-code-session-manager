@@ -50,6 +50,7 @@ beforeEach(() => {
   registerResult = true;
   Object.defineProperty(process, 'platform', { value: 'linux' });
   process.env.XDG_SESSION_TYPE = 'wayland';
+  process.env.DISPLAY = ':0';
 });
 
 const warns = (ev) => logs.filter((l) => l.level === 'warn' && l.event === ev);
@@ -81,6 +82,17 @@ test('native Wayland register success logs no warn', () => {
   m.registerGlobalIfWanted();
   expect(registerCalls).toBe(1);
   expect(logs.filter((l) => l.level === 'warn')).toHaveLength(0);
+});
+
+test('empty ozone + DISPLAY unset = native Wayland: registers, portal flag on', () => {
+  ozoneSwitch = '';
+  delete process.env.DISPLAY;
+  const m = loadFresh();
+  m.registerGlobalIfWanted();
+  expect(registerCalls).toBe(1);
+  expect(warns('global-disabled-wayland')).toHaveLength(0);
+  const { isNativeWayland } = require('../lib/process/ozonePlatform.cjs');
+  expect(isNativeWayland({ platform: 'linux', sessionType: 'wayland', ozone: ozoneSwitch, display: undefined })).toBe(true);
 });
 
 test('restore platform', () => {

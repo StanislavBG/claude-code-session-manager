@@ -36,11 +36,43 @@ describe('globalShortcutPlan', () => {
     expect(globalShortcutPlan({ platform: 'linux', sessionType: '', ozone: '' })).toBe('register');
   });
   it('registers on Wayland with native wayland ozone', () => {
-    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'wayland' })).toBe('register');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'wayland', display: '' })).toBe('register');
   });
   it('skips under XWayland (x11 or default ozone)', () => {
-    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'x11' })).toBe('skip-xwayland');
-    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: '' })).toBe('skip-xwayland');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'x11', display: '' })).toBe('skip-xwayland');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: '', display: ':0' })).toBe('skip-xwayland');
+  });
+  it('registers on Wayland with empty ozone and no DISPLAY (native default)', () => {
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: '', display: '' })).toBe('register');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: '', display: undefined })).toBe('register');
+  });
+  it('auto/bogus ozone falls through to the default rule', () => {
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'auto', display: ':0' })).toBe('skip-xwayland');
+    expect(globalShortcutPlan({ platform: 'linux', sessionType: 'wayland', ozone: 'bogus', display: '' })).toBe('register');
+  });
+});
+
+const { isNativeWayland } = require('../ozonePlatform.cjs');
+
+describe('isNativeWayland', () => {
+  const w = { platform: 'linux', sessionType: 'wayland' };
+  it('wayland + no DISPLAY + empty ozone is native', () => {
+    expect(isNativeWayland({ ...w, ozone: '', display: '' })).toBe(true);
+  });
+  it('wayland + DISPLAY + empty ozone is XWayland', () => {
+    expect(isNativeWayland({ ...w, ozone: '', display: ':0' })).toBe(false);
+  });
+  it('explicit overrides win', () => {
+    expect(isNativeWayland({ ...w, ozone: 'wayland', display: ':0' })).toBe(true);
+    expect(isNativeWayland({ ...w, ozone: 'x11', display: '' })).toBe(false);
+  });
+  it('auto/bogus fall through to default', () => {
+    expect(isNativeWayland({ ...w, ozone: 'auto', display: '' })).toBe(true);
+    expect(isNativeWayland({ ...w, ozone: 'bogus', display: ':0' })).toBe(false);
+  });
+  it('X11 session or non-linux is never native wayland', () => {
+    expect(isNativeWayland({ platform: 'linux', sessionType: 'x11', ozone: '', display: '' })).toBe(false);
+    expect(isNativeWayland({ platform: 'darwin', sessionType: 'wayland', ozone: 'wayland', display: '' })).toBe(false);
   });
 });
 

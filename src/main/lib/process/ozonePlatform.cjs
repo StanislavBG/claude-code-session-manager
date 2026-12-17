@@ -12,14 +12,24 @@ function chooseOzonePlatform(env = {}) {
   return null;
 }
 
+// True when Electron runs as a native Wayland client: linux + Wayland session and the effective
+// ozone is wayland (explicit, or no x11/wayland override and no DISPLAY for XWayland).
+function isNativeWayland({ platform, sessionType, ozone, display } = {}) {
+  if (platform !== 'linux') return false;
+  if (String(sessionType || '').trim().toLowerCase() !== 'wayland') return false;
+  const o = String(ozone || '').trim().toLowerCase();
+  if (o === 'wayland') return true;
+  if (o === 'x11') return false;
+  return !String(display || '').trim();
+}
+
 // How to register Electron's globalShortcut. On a Wayland session only a native Wayland client
-// (ozone 'wayland' + GlobalShortcutsPortal) gets real global keys via xdg-desktop-portal; under
-// XWayland (default x11 ozone) X11 grabs only fire while an X11 client is focused.
-function globalShortcutPlan({ platform, sessionType, ozone } = {}) {
+// (+ GlobalShortcutsPortal) gets real global keys via xdg-desktop-portal; under XWayland
+// (x11 ozone) X11 grabs only fire while an X11 client is focused.
+function globalShortcutPlan({ platform, sessionType, ozone, display } = {}) {
   if (platform !== 'linux') return 'register';
   if (String(sessionType || '').trim().toLowerCase() !== 'wayland') return 'register';
-  if (String(ozone || '').trim().toLowerCase() === 'wayland') return 'register';
-  return 'skip-xwayland';
+  return isNativeWayland({ platform, sessionType, ozone, display }) ? 'register' : 'skip-xwayland';
 }
 
 // Merge one feature into a comma-separated --enable-features value, keeping existing entries.
@@ -29,4 +39,4 @@ function mergeEnableFeatures(existing, feature) {
   return parts.join(',');
 }
 
-module.exports = { chooseOzonePlatform, globalShortcutPlan, mergeEnableFeatures };
+module.exports = { chooseOzonePlatform, isNativeWayland, globalShortcutPlan, mergeEnableFeatures };

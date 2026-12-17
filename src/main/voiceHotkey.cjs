@@ -221,7 +221,7 @@ function registerGlobalIfWanted() {
   const sessionType = String(process.env.XDG_SESSION_TYPE || '').trim().toLowerCase();
   let ozone = '';
   try { ozone = app.commandLine.getSwitchValue('ozone-platform') || ''; } catch { /* */ }
-  const plan = globalShortcutPlan({ platform: process.platform, sessionType, ozone });
+  const plan = globalShortcutPlan({ platform: process.platform, sessionType, ozone, display: process.env.DISPLAY });
   if (plan === 'skip-xwayland') {
     if (!warnedXwayland) {
       warnedXwayland = true;

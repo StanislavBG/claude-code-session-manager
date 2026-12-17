@@ -56,6 +56,8 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `agent_list` | agents | — | List the agents you can launch and the model each one runs on. |
 | `task_list` | tasks | `cwd` | List a project's Tasks with their status, model and cost. |
 | `task_get` | tasks | `cwd`, `id` | Read one Task in full, with its prompt and output. |
+| `sm_get` | epics | `op` | Read anything in Session Manager; call ops.list first. |
+| `sm_set` | epics | `op` | Change anything the human asked for, one op per call. |
 | `task_switch_set` | tasks | `enabled` | Turn Scripts may run Tasks on or off when the human asks. |
 | `video_script_switch_set` | project-home | `enabled`, `humanRequestQuote` | Turn Scripts may run Demo Video on or off when the human asks. |
 | `scheduler_slots_get` | scheduler | — | See how many sessions may run at once and how many are busy. |

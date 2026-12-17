@@ -49,6 +49,8 @@
  *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset?, groupBy? }) -> GET /admin/tasks?cwd=<encoded>&...
  *   task_get({ cwd, id, after? }) -> GET /admin/task?cwd=<encoded>&id=<encoded>[&after=<n>]
  *   task_switch_set({ enabled, humanRequestQuote | needsYouApp+needsYouId, cwd? }) -> POST /admin/tasks/switch
+ *   sm_get({ op, args? }) -> POST /admin/ops/get
+ *   sm_set({ op, args?, humanRequestQuote? }) -> POST /admin/ops/set (human chat sessions only)
  *   video_script_switch_set({ enabled, humanRequestQuote, cwd? }) -> POST /admin/project-home/videos/script-switch
  *   scheduler_slots_get() -> GET /admin/scheduler/slots
  *   scheduler_slots_set({ cap, quote }) -> POST /admin/scheduler/slots
@@ -793,6 +795,31 @@ const TOOLS = [
         after: { type: 'integer', minimum: 0, description: "Optional: stdout byte offset to read from — pass a running Task's live.outputEnd to get only newer lines" },
       },
       required: ['cwd', 'id'],
+    },
+  },
+  {
+    name: 'sm_get',
+    description: descriptionFor('sm_get'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', description: "Read op name, e.g. 'ops.list' (call it first to see every op)" },
+        args: { type: 'object', description: "The op's arguments (see ops.list)" },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'sm_set',
+    description: descriptionFor('sm_set'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', description: "Change op name, e.g. 'epic.complete' (see ops.list)" },
+        args: { type: 'object', description: "The op's arguments (see ops.list)" },
+        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for this change, verbatim; omit only when ops.list shows humanQuote:false" },
+      },
+      required: ['op'],
     },
   },
   {
@@ -1902,6 +1929,30 @@ async function handleCallTool(request) {
         qs.set('after', String(args.after));
       }
       const result = await adminRequest('GET', `/admin/task?${qs.toString()}`);
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    }
+    if (name === 'sm_get' || name === 'sm_set') {
+      if (name === 'sm_set') {
+        const refusal = humanSwitchRefusal('refused: sm_set runs only in a Session Manager chat or terminal session where the human asked for the change; '
+          + 'say in your final result what the human should change.');
+        if (refusal) return refusal;
+      }
+      if (typeof args?.op !== 'string' || args.op.trim() === '') return errorResult('missing or invalid required argument: op (string)');
+      if (args.args !== undefined && (args.args === null || typeof args.args !== 'object' || Array.isArray(args.args))) {
+        return errorResult('invalid argument: args must be an object');
+      }
+      // Identity comes from this process's env only; caller-supplied
+      // originClaudeSessionId / originProjectRoot are never read.
+      /** @type {Record<string, unknown>} */
+      const payload = { op: args.op };
+      if (args.args !== undefined) payload.args = args.args;
+      if (process.env.SM_CHAT_SESSION_ID) payload.originClaudeSessionId = process.env.SM_CHAT_SESSION_ID;
+      if (process.env.SM_PROJECT_ROOT) payload.originProjectRoot = process.env.SM_PROJECT_ROOT;
+      if (name === 'sm_set' && args.humanRequestQuote !== undefined) payload.humanRequestQuote = args.humanRequestQuote;
+      const result = name === 'sm_get'
+        ? await adminRequest('POST', '/admin/ops/get', payload)
+        : await adminRequest('POST', '/admin/ops/set', payload);
+      if (result?.ok === false) return errorResult(adminErrorText(result, `${name} failed`));
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
     if (name === 'task_switch_set') {

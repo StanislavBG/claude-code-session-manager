@@ -1025,6 +1025,34 @@ const MCP_TOOL_CATALOG = [
       + 'to a line start.',
   },
   {
+    name: 'sm_get',
+    group: 'epics',
+    purpose: 'Read anything in Session Manager through one tool: runs one named read op via the session-manager '
+      + "app's admin API (POST /admin/ops/get). The caller identity is taken from this session, never from arguments.",
+    summary: 'Read anything in Session Manager; call ops.list first.',
+    whenToUse: "Call { op: 'ops.list' } first to see every op, its kind, args and humanQuote flag; then call the read op you need.",
+    whenNotToUse: 'Do not use it to change anything — that is sm_set.',
+    exampleArgs: { op: 'ops.list' },
+    notes: 'Returns { ok: true, op, result }. A refusal (400 invalid_request / wrong_kind / invalid_args, 404 unknown_op, '
+      + '500 op_failed) carries error and reason.',
+  },
+  {
+    name: 'sm_set',
+    group: 'epics',
+    purpose: 'Change anything in Session Manager the human asked for: runs one named change op via the session-manager '
+      + "app's admin API (POST /admin/ops/set). Runs only in a Session Manager chat or terminal session; a scheduled job, "
+      + 'a Task or any other internal headless run is refused before any request. The caller identity is taken from this '
+      + 'session, never from arguments.',
+    summary: 'Change anything the human asked for, one op per call.',
+    whenToUse: 'Use when the human asked in this chat for a change. One op per call. Pass the human\'s words verbatim as '
+      + '`humanRequestQuote` unless ops.list shows humanQuote:false for that op.',
+    whenNotToUse: 'Never on your own initiative, never from a job or script, and never to read — that is sm_get.',
+    exampleArgs: { op: 'epic.complete' },
+    notes: 'Each quote works once (409 request_already_used). Returns { ok: true, op, result }. A refusal (400 invalid_request / '
+      + 'wrong_kind / invalid_args, 403 caller_not_interactive / human_request_unverified, 404 unknown_op, 500 op_failed) '
+      + 'carries error and reason; show the reason to the human.',
+  },
+  {
     name: 'task_switch_set',
     group: 'tasks',
     purpose: "Turn one project's 'Scripts may run Tasks' switch on or off via the session-manager app's admin API "

@@ -1,0 +1,95 @@
+/**
+ * freefallPin.test.cjs — lock reader + per-OS asset pick for the pinned
+ * FreeFall release. Run: timeout 120 npx vitest run src/main/lib/desktop/__tests__/freefallPin.test.cjs
+ */
+'use strict';
+
+import { test, expect, describe, beforeAll, afterAll } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { readPin, assetFor } = require('../freefallPin.cjs');
+
+const TOOLS = ['freefall_observe', 'freefall_run_task', 'freefall_task_status', 'freefall_tasks',
+  'freefall_act', 'freefall_point', 'freefall_decide', 'freefall_stop', 'freefall_set_mode'];
+const FIXTURE = {
+  repo: 'acme/tool',
+  tag: 'v9.9.9',
+  publishedAt: '2030-01-01T00:00:00Z',
+  protocol: 'v1',
+  mcpTools: TOOLS,
+  assets: {
+    'linux-x64': { name: 'T-linux.AppImage', sha256: 'a'.repeat(64) },
+    'darwin-arm64': { name: 'T-mac.dmg', sha256: 'b'.repeat(64) },
+    'win32-x64': { name: 'T-win.msi', sha256: 'c'.repeat(64) },
+  },
+};
+
+let dir;
+beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ffpin-')); });
+afterAll(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+function write(name, content) {
+  const p = path.join(dir, name);
+  fs.writeFileSync(p, typeof content === 'string' ? content : JSON.stringify(content));
+  return p;
+}
+const clone = () => JSON.parse(JSON.stringify(FIXTURE));
+
+describe('readPin', () => {
+  test('reads a valid fixture', () => {
+    expect(readPin(write('ok.json', FIXTURE))).toEqual(FIXTURE);
+  });
+  test('shipped lock has the right shape, tools and URL', () => {
+    const pin = readPin();
+    expect(Object.keys(pin).sort()).toEqual(['assets', 'mcpTools', 'protocol', 'publishedAt', 'repo', 'tag']);
+    expect(pin.mcpTools).toEqual(TOOLS);
+    expect(Object.keys(pin.assets).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64']);
+    const a = assetFor(pin, 'linux', 'x64');
+    expect(a.url).toBe(`https://github.com/${pin.repo}/releases/download/${pin.tag}/${pin.assets['linux-x64'].name}`);
+  });
+  test('63-char sha256 throws naming the field', () => {
+    const b = clone(); b.assets['linux-x64'].sha256 = 'a'.repeat(63);
+    expect(() => readPin(write('sha.json', b))).toThrow(/sha256/);
+  });
+  test('extra key throws', () => {
+    const b = clone(); b.extra = 1;
+    expect(() => readPin(write('extra.json', b))).toThrow(/extra/);
+  });
+  test("asset name '../evil' throws", () => {
+    const b = clone(); b.assets['linux-x64'].name = '../evil';
+    expect(() => readPin(write('evil.json', b))).toThrow(/name/);
+  });
+  test('bad tag throws', () => {
+    const b = clone(); b.tag = 'latest';
+    expect(() => readPin(write('tag.json', b))).toThrow(/tag/);
+  });
+  test('missing file throws naming the path', () => {
+    const p = path.join(dir, 'nope.json');
+    expect(() => readPin(p)).toThrow(p);
+  });
+  test('invalid JSON throws naming the path', () => {
+    const p = write('bad.json', '{not json');
+    expect(() => readPin(p)).toThrow(p);
+  });
+});
+
+describe('assetFor', () => {
+  test('computes url from the fixture', () => {
+    const a = assetFor(FIXTURE, 'darwin', 'arm64');
+    expect(a).toEqual({
+      name: FIXTURE.assets['darwin-arm64'].name,
+      sha256: FIXTURE.assets['darwin-arm64'].sha256,
+      url: `https://github.com/${FIXTURE.repo}/releases/download/${FIXTURE.tag}/${FIXTURE.assets['darwin-arm64'].name}`,
+    });
+  });
+  test('returns null for unsupported or non-string inputs', () => {
+    expect(assetFor(FIXTURE, 'darwin', 'x64')).toBeNull();
+    expect(assetFor(FIXTURE, 'freebsd', 'x64')).toBeNull();
+    expect(assetFor(FIXTURE, null, 'x64')).toBeNull();
+    expect(assetFor(FIXTURE, 'linux', 64)).toBeNull();
+    expect(assetFor(FIXTURE, {}, [])).toBeNull();
+    expect(assetFor(FIXTURE, 'toString', '')).toBeNull();
+    expect(assetFor({ ...FIXTURE, assets: undefined }, 'linux', 'x64')).toBeNull();
+    expect(assetFor(null, 'linux', 'x64')).toBeNull();
+  });
+});

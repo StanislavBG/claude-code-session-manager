@@ -8,6 +8,7 @@ Shared main-process helpers (CommonJS `.cjs`). `scripts/lib-layout.json` maps to
 - `app-preview/` — Epic dev-server preview processes (spawn, URL detect, stop, orphan sweep).
 - `claude/` — claude CLI binary, caps, model/effort resolution.
 - `demo-video-kit/` — demo-video build tools (capture, sound, frames, checks), seeded to `~/.claude/session-manager/demo-video-kit/`.
+- `desktop/` — FreeFall desktop-control pin: `freefall.lock.json` (pinned upstream release) + `freefallPin.cjs` reader/asset pick.
 - `epic/` — Epic mint, worktrees, active index, spawn plan/cwd, transcripts.
 - `feedback-remote/` — cross-project and customer feedback conduits.
 - `git/` — git exec, worktrees, branch sweeps, job worktrees.

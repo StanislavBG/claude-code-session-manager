@@ -1,0 +1,22 @@
+{
+  "repo": "walidboulanouar/freefall",
+  "tag": "v0.3.0",
+  "publishedAt": "2026-12-17T06:43:31Z",
+  "protocol": "v1",
+  "mcpTools": [
+    "freefall_observe",
+    "freefall_run_task",
+    "freefall_task_status",
+    "freefall_tasks",
+    "freefall_act",
+    "freefall_point",
+    "freefall_decide",
+    "freefall_stop",
+    "freefall_set_mode"
+  ],
+  "assets": {
+    "linux-x64": { "name": "Freefall-linux-x86_64.AppImage", "sha256": "40750bd353c954faa61611cdf4afc6e819dec972d1028a6199eb9b20e6834327" },
+    "darwin-arm64": { "name": "Freefall-macOS.dmg", "sha256": "2a86c581c55e96d7a2e3fcbcff136808734fe26e5398c5364826ddaafe6a7a97" },
+    "win32-x64": { "name": "Freefall-windows-x64.msi", "sha256": "3d8e58fe9de50db96f83176f8855cac56ed002b3a0c885660820832f03c96da9" }
+  }
+}

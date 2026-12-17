@@ -2478,6 +2478,54 @@ export type VoicesDeleteResult =
   | { ok: true; voiceId: string; scope: 'project' | 'machine'; file: string }
   | { ok: false; error: string };
 
+// ────────────────────────────────────────────── Desktop control (FreeFall)
+// Mirrors src/main/lib/desktop/desktopIpc.cjs + desktopSettings.cjs. Handlers never reject.
+
+export type DesktopMode = 'dry-run' | 'guide' | 'background' | 'drive';
+
+export interface DesktopSettings {
+  enabled: boolean;
+  provider: string;
+  defaultMode: DesktopMode;
+  hostedConsent: boolean;
+}
+
+export type DesktopFailure = { ok: false; reason: string; detail?: string };
+
+export type DesktopStatusResult =
+  | {
+      ok: true;
+      enabled: boolean;
+      installed: boolean;
+      tag: string | null;
+      brainRunning: boolean;
+      taskRunning: boolean;
+      platform: string;
+      modes: DesktopMode[];
+      reason?: string;
+    }
+  | DesktopFailure;
+
+export interface DesktopRunTaskPayload {
+  text: string;
+  mode: DesktopMode;
+  app?: string | null;
+  seconds?: number;
+}
+
+export interface DesktopApi {
+  /** Install + brain + task state; never downloads. */
+  status: () => Promise<DesktopStatusResult>;
+  getSettings: () => Promise<{ ok: true; settings: DesktopSettings } | DesktopFailure>;
+  /** Partial patch; unknown keys and provider > 100 chars are 'invalid-input'. */
+  setSettings: (patch: Partial<DesktopSettings>) => Promise<{ ok: true; settings: DesktopSettings } | DesktopFailure>;
+  /** Install the pinned FreeFall release; allowed while desktop control is off. */
+  install: () => Promise<{ ok: boolean; [k: string]: unknown }>;
+  /** 'desktop-control-off' while disabled; every call is audited (origin 'ipc'). */
+  runTask: (payload: DesktopRunTaskPayload) => Promise<{ ok: boolean; reason?: string; outcome?: string; [k: string]: unknown }>;
+  stopTask: () => Promise<{ ok: boolean; [k: string]: unknown }>;
+}
+
 // ────────────────────────────────────────────── Project Pages: markdown link network
 // Mirrors the JSDoc typedefs of the same names in src/main/lib/mdNetworkScan.cjs.
 // Every path is repo-relative POSIX.
@@ -3761,6 +3809,7 @@ export interface SessionManagerAPI {
     /** Delete the effective project or machine voice file; refuses an approved voice and a built-in. Desktop only. */
     delete: (payload: VoicesVoicePayload) => Promise<VoicesDeleteResult>;
   };
+  desktop: DesktopApi;
   promptSessionTranscript: {
     /** Append one full-text turn to an Epic's durable JSONL transcript. Best-effort — resolves `{ok:false}` rather than throwing on failure. */
     append: (

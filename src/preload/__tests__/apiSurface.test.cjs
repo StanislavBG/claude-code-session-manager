@@ -239,3 +239,17 @@ test('2026-11-23 rows: confirmTool and purge are desktop-only (deny); refreshAge
   assert.deepStrictEqual(pick('promptSessions', 'purge'), ['epic:purge', 'invoke', 'deny']);
   assert.deepStrictEqual(pick('promptSessions', 'refreshAgentSnapshot'), ['epic:refresh-agent-snapshot', 'invoke', 'mutate']);
 });
+
+// Desktop control drives the owner's real PC: the phone relay must never reach any of it.
+test('every desktop.* row is invoke and desktop-only (deny)', () => {
+  const table = require('../apiSurface.cjs');
+  const rows = table.filter((r) => r.ns === 'desktop').map((r) => [r.method, r.channel, r.kind, r.remote]);
+  assert.deepStrictEqual(rows, [
+    ['status', 'desktop:status', 'invoke', 'deny'],
+    ['getSettings', 'desktop:get-settings', 'invoke', 'deny'],
+    ['setSettings', 'desktop:set-settings', 'invoke', 'deny'],
+    ['install', 'desktop:install', 'invoke', 'deny'],
+    ['runTask', 'desktop:run-task', 'invoke', 'deny'],
+    ['stopTask', 'desktop:stop-task', 'invoke', 'deny'],
+  ]);
+});

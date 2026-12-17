@@ -1825,6 +1825,22 @@ const siteFeedbackDrainNow = z.object({}).strict().optional();
 const artifactsList = z.object({ cwd: z.string().min(1).max(4096) }).strict();
 const artifactsWorktrees = z.object({ cwd: z.string().min(1).max(4096) }).strict();
 
+// ──────────────────────────────────────────── Desktop control (lib/desktop/desktopIpc.cjs)
+// Same mode set as the admin route (desktopSettings.MODES).
+const DESKTOP_MODES = ['dry-run', 'guide', 'background', 'drive'];
+const desktopSetSettings = z.object({
+  enabled: z.boolean().optional(),
+  provider: z.string().min(1).max(100).optional(),
+  defaultMode: z.enum(DESKTOP_MODES).optional(),
+  hostedConsent: z.boolean().optional(),
+}).strict();
+const desktopRunTask = z.object({
+  text: z.string().min(1).max(500),
+  mode: z.enum(DESKTOP_MODES),
+  app: z.string().max(80).nullable().optional(),
+  seconds: z.number().int().min(5).max(300).optional(),
+}).strict();
+
 /**
  * Wrap an IPC handler with schema validation. Returns a new handler that
  * parses the payload before calling the original. On invalid payload throws
@@ -2124,6 +2140,8 @@ module.exports = {
     siteFeedbackDrainNow,
     artifactsList,
     artifactsWorktrees,
+    desktopSetSettings,
+    desktopRunTask,
   },
   validated,
 };

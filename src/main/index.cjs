@@ -667,6 +667,8 @@ require('./lib/project-pages/voicesIpc.cjs').registerVoicesIpc(ipcMain, {
   schemas,
   validatePath: require('./config.cjs').validatePath,
 });
+// Desktop control (FreeFall): renderer IPC over the same runtime + settings as /admin/desktop/*.
+require('./lib/desktop/desktopIpc.cjs').registerDesktopIpc(ipcMain, { schemas });
 // claudeConfig (lib/claudeConfig.cjs): key-scoped read/patch of Claude's JSON config files.
 // A successful patch broadcasts `config:changed` so renderer state refreshes.
 ipcMain.handle('claudeConfig:read', validated(schemas.claudeConfigRead, async (p) => {
@@ -1899,6 +1901,8 @@ function runShutdownCleanup() {
   try { scheduler.stop(); } catch { /* */ }
   // App preview dev servers die with the app (sync SIGKILL of each tree).
   try { getAppPreviewManager().stopAll(); } catch { /* */ }
+  // FreeFall processes die with the app (sync).
+  require('./lib/desktop/desktopIpc.cjs').stopDesktopOnQuit();
   // PRD F1 v2 §IPC plumbing: must unregisterAll on will-quit.
   try { globalShortcut.unregisterAll(); } catch { /* */ }
   voiceHotkey.disposeOnQuit();

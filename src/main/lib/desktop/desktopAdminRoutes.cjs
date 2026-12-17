@@ -162,4 +162,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   adminHttp.registerRoute('POST', '/admin/desktop/stop-task', guarded(reply(() => d.runtime().stopTask())));
 }
 
-module.exports = { registerAdminRoute, getDesktopRuntime, stopAllSync, RunTaskSchema };
+/** Run fn inside the no-download scope (status reads must never fetch FreeFall). */
+function withNoDownload(fn) { return noDownload.run(true, fn); }
+
+module.exports = { registerAdminRoute, getDesktopRuntime, stopAllSync, withNoDownload, RunTaskSchema };

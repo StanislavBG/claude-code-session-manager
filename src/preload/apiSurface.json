@@ -2039,6 +2039,48 @@
   "remote": "deny"
  },
  {
+  "ns": "desktop",
+  "method": "status",
+  "channel": "desktop:status",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "getSettings",
+  "channel": "desktop:get-settings",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "setSettings",
+  "channel": "desktop:set-settings",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "install",
+  "channel": "desktop:install",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "runTask",
+  "channel": "desktop:run-task",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "stopTask",
+  "channel": "desktop:stop-task",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
   "ns": "promptSessionTranscript",
   "method": "append",
   "channel": "promptSessionTranscript:append",

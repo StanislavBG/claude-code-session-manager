@@ -505,6 +505,14 @@ contextBridge.exposeInMainWorld('api', {
     unapprove: (payload) => ipcRenderer.invoke('voices:unapprove', payload),
     delete: (payload) => ipcRenderer.invoke('voices:delete', payload),
   },
+  desktop: {
+    status: () => ipcRenderer.invoke('desktop:status'),
+    getSettings: () => ipcRenderer.invoke('desktop:get-settings'),
+    setSettings: (payload) => ipcRenderer.invoke('desktop:set-settings', payload),
+    install: () => ipcRenderer.invoke('desktop:install'),
+    runTask: (payload) => ipcRenderer.invoke('desktop:run-task', payload),
+    stopTask: () => ipcRenderer.invoke('desktop:stop-task'),
+  },
   promptSessionTranscript: {
     append: (cwd, epicId, turn) =>
       ipcRenderer.invoke('promptSessionTranscript:append', { cwd, epicId, ...turn }),

@@ -1167,6 +1167,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
         // Use the authoritative `result` field when available; fall back to
         // accumulated assistant text (same content, different source).
         const text = typeof event.result === 'string' ? event.result : finalAssistantText;
+        noteTurnResult({ sessionId, silent, subtype: event.subtype, text });
 
         if (event.subtype === 'success') {
           if (silent) {
@@ -1634,6 +1635,36 @@ function registerAdminRoute(adminHttp) {
   });
 }
 
+// ─── Last finished turn (consent-reply context) ─────────────────────────────
+
+/** Final assistant text of each chat session's last finished turn. @type {Map<string, string>} */
+const lastTurnText = new Map();
+const LAST_TURN_MAX_SESSIONS = 200;
+
+/**
+ * Remember the final assistant text of a finished turn so the next human
+ * prompt can record what it replies to (humanPromptLedger replyTo). Only a
+ * non-silent success result without the needs-input stop signal counts.
+ * Keeps the LAST MAX_TEXT_CHARS chars so a trailing ask survives. Never throws.
+ * @param {{ sessionId: string, silent?: boolean, subtype?: string, text: unknown }} args
+ */
+function noteTurnResult({ sessionId, silent, subtype, text }) {
+  try {
+    if (silent || subtype !== 'success' || typeof sessionId !== 'string' || !sessionId) return;
+    if (typeof text !== 'string' || !text.trim() || splitStopSignal(text)) return;
+    const { MAX_TEXT_CHARS } = require('./lib/feedback-remote/humanPromptLedger.cjs');
+    lastTurnText.delete(sessionId);
+    lastTurnText.set(sessionId, text.length > MAX_TEXT_CHARS ? text.slice(-MAX_TEXT_CHARS) : text);
+    while (lastTurnText.size > LAST_TURN_MAX_SESSIONS) {
+      const oldest = lastTurnText.keys().next().value;
+      if (oldest === undefined) break;
+      lastTurnText.delete(oldest);
+    }
+  } catch {
+    /* never throws */
+  }
+}
+
 // ─── IPC handler registration ─────────────────────────────────────────────
 
 /**
@@ -1650,7 +1681,9 @@ function noteChatRunOrigin({ sessionId, prompt, origin, questionReply }) {
     // text; only the structured answers are human words.
     if (origin === 'question-reply') { ledger.recordQuestionReply(sessionId, questionReply); return; }
     if (origin !== 'human') return;
-    ledger.recordHumanPrompt(sessionId, prompt);
+    // replyTo = the last FINISHED turn's text: a prompt queued behind a running
+    // turn replies to what the human last saw, not to the turn still running.
+    ledger.recordHumanPrompt(sessionId, prompt, undefined, lastTurnText.get(sessionId));
   } catch {
     /* never throws */
   }
@@ -1825,6 +1858,8 @@ module.exports = {
   attachWindow,
   registerChatHandlers,
   noteChatRunOrigin,
+  noteTurnResult,
+  __resetLastTurnForTests: () => lastTurnText.clear(),
   turnInstructionFor,
   gearChatArgs,
   ungrantedMcpServers,

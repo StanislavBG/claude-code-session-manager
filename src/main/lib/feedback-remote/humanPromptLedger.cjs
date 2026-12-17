@@ -34,7 +34,7 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 200;
 const MAX_TEXT_CHARS = 20000;
 
-/** @typedef {{ text: string, norm: string, at: number }} PromptEntry */
+/** @typedef {{ text: string, norm: string, at: number, replyTo?: string }} PromptEntry */
 /** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
 /** @type {Map<string, { prompts: PromptEntry[], questions: QuestionEntry[] }>} */
 const ledger = new Map();
@@ -62,10 +62,15 @@ function touchSession(id, now) {
   return rec;
 }
 
-/** @param {PromptEntry[]} list @param {string} text @param {number} now */
-function pushPrompt(list, text, now) {
+/** @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] */
+function pushPrompt(list, text, now, replyTo) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
-  list.push({ text: stored, norm: normalize(stored), at: now });
+  /** @type {PromptEntry} */
+  const entry = { text: stored, norm: normalize(stored), at: now };
+  // replyTo is AGENT text (the turn the human replied to): kept only to locate
+  // what a consent reply refers to; never searched as the human's words.
+  if (typeof replyTo === 'string' && replyTo.trim()) entry.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
+  list.push(entry);
   while (list.length > MAX_PER_SESSION) list.shift();
 }
 
@@ -73,12 +78,13 @@ function pushPrompt(list, text, now) {
  * @param {unknown} claudeSessionId
  * @param {unknown} text
  * @param {number} [now]
+ * @param {unknown} [replyTo] final assistant text of the turn right before this prompt
  */
-function recordHumanPrompt(claudeSessionId, text, now = Date.now()) {
+function recordHumanPrompt(claudeSessionId, text, now = Date.now(), replyTo = undefined) {
   try {
     if (typeof claudeSessionId !== 'string' || !claudeSessionId) return;
     if (typeof text !== 'string' || !text.trim()) return;
-    pushPrompt(touchSession(claudeSessionId, now).prompts, text, now);
+    pushPrompt(touchSession(claudeSessionId, now).prompts, text, now, replyTo);
   } catch {
     /* never throws */
   }
@@ -194,6 +200,46 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
   }
 }
 
+const CONSENT_MAX_CHARS = 200;
+const CONSENT_RE = /^(?:you do it|do it|go ahead|please do|approved|okay|ok|yes|sure)(?![a-z0-9'])/;
+
+/**
+ * A consent reply: a live human prompt with a replyTo, at most 200 chars,
+ * starting on a word boundary with a consent phrase and carrying no
+ * negation/deferral token anywhere. The quote must be the whole normalized
+ * prompt, or a >= MIN_QUOTE_CHARS substring of its first sentence.
+ * @param {unknown} claudeSessionId
+ * @param {unknown} quote
+ * @param {number} [now]
+ * @returns {{ text: string, replyTo: string, at: number } | null}
+ */
+function findConsentReply(claudeSessionId, quote, now = Date.now()) {
+  try {
+    if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
+    const q = normalize(quote);
+    if (!q) return null;
+    const rec = ledger.get(claudeSessionId);
+    if (!rec) return null;
+    const { NEGATION_RE, sentenceSpans } = require('./humanQuoteSentences.cjs');
+    for (let i = rec.prompts.length - 1; i >= 0; i--) {
+      const e = rec.prompts[i];
+      if (now - e.at > TTL_MS || !e.replyTo || e.text.length > CONSENT_MAX_CHARS) continue;
+      const p = e.norm.replace(/[’‘`]/g, "'");
+      if (!CONSENT_RE.test(p) || NEGATION_RE.test(p)) continue;
+      const whole = q === e.norm || q === e.norm.replace(/[.!\s]+$/, '');
+      let ok = whole;
+      if (!ok && q.length >= MIN_QUOTE_CHARS) {
+        const first = sentenceSpans(e.text)[0];
+        ok = !!first && first.body.includes(q);
+      }
+      if (ok) return { text: e.text, replyTo: e.replyTo, at: e.at };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function _resetForTests() {
   ledger.clear();
 }
@@ -204,6 +250,8 @@ module.exports = {
   recordQuestionReply,
   findAffirmedQuestion,
   isAffirmativeAnswer,
+  findConsentReply,
   MIN_QUOTE_CHARS,
+  MAX_TEXT_CHARS,
   _resetForTests,
 };

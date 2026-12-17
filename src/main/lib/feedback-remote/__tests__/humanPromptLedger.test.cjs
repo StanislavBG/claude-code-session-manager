@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { test, expect, beforeEach } from 'vitest';
+import { test, expect, beforeEach, describe } from 'vitest';
 const ledger = require('../humanPromptLedger.cjs');
 
 const HOUR = 60 * 60 * 1000;
@@ -134,4 +134,34 @@ test('answered questions obey per-session cap, MAX_SESSIONS, and text bound', ()
   expect(ledger.findAffirmedQuestion('qa', 'turn on the Scripts may run Tasks', 3002)).toBeNull();
   ledger.recordQuestionReply('big', { questions: ['z'.repeat(30000)], answers: [{ kind: 'answer', text: 'yes' }] }, 1000);
   expect(ledger.findAffirmedQuestion('big', 'z'.repeat(20), 1000).question.length).toBe(20000);
+});
+
+describe('findConsentReply', () => {
+  const L = require('../humanPromptLedger.cjs');
+  const ASK = "Turn on Bilko's Scripts may run Tasks switch.";
+  test.each([
+    ['do it', 'do it', true],
+    ['Yes.', 'yes', true],
+    ['you do it or implement mcp for next time', 'you do it or implement mcp for next time', true],
+    ['go ahead and turn it on for the blog. thanks', 'go ahead and turn it on for the blog', true],
+    ['do it later', 'do it later', false],
+    ['yesterday I did it', 'yesterday I did it', false],
+    ["sure, but don't", "sure, but don't", false],
+    ['do it now please ok', 'do it', false],
+  ])('%s / quote %s -> %s', (prompt, quote, ok) => {
+    L._resetForTests();
+    L.recordHumanPrompt('s', prompt, 1000, ASK);
+    const r = L.findConsentReply('s', quote, 2000);
+    expect(!!r).toBe(ok);
+    if (ok) expect(r).toEqual({ text: prompt, replyTo: ASK, at: 1000 });
+  });
+  test('no replyTo, expired, or over 200 chars -> null', () => {
+    L._resetForTests();
+    L.recordHumanPrompt('s', 'do it', 1000);
+    expect(L.findConsentReply('s', 'do it', 2000)).toBeNull();
+    L.recordHumanPrompt('t', 'do it', 1000, ASK);
+    expect(L.findConsentReply('t', 'do it', 1000 + 25 * 3600 * 1000)).toBeNull();
+    L.recordHumanPrompt('u', `ok ${'x'.repeat(250)}`, 1000, ASK);
+    expect(L.findConsentReply('u', `ok ${'x'.repeat(250)}`, 2000)).toBeNull();
+  });
 });

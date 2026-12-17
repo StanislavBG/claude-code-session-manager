@@ -837,7 +837,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Tasks' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim. Give this OR needsYouApp+needsYouId, never both." },
+        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim — or the human's whole consent reply ('do it', 'yes') to your own last message that named the switch, the project and on or off. Give this OR needsYouApp+needsYouId, never both." },
         needsYouApp: { type: 'string', description: "With needsYouId: the app of a Needs you item the human answered in Session Manager (posted via POST /admin/needs-you) whose title names the switch, project and on/off" },
         needsYouId: { type: 'string', description: 'With needsYouApp: the id of that answered Needs you item' },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },

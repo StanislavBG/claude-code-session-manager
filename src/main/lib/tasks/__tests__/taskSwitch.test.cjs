@@ -202,3 +202,19 @@ test('needsYou attribution round-trips; malformed needsYou rejected', () => {
     expect(() => sw.setTaskSwitch('/p/ny3', true, { ...by, needsYou })).toThrow(/by must be/);
   }
 });
+
+test('agent by.consentReply round trips; bad shapes and consentReply+needsYou are refused', () => {
+  const by = { ...AGENT, consentReply: { prompt: 'do it', askSentence: "Turn on Bilko's Scripts may run Tasks switch." } };
+  const saved = sw.setTaskSwitch('/p/c', true, by);
+  expect(saved.by.consentReply).toEqual(by.consentReply);
+  expect(sw.getTaskSwitch('/p/c').by.consentReply).toEqual(by.consentReply);
+  expect(JSON.parse(fs.readFileSync(taskSwitchesPath(), 'utf8')).projects['/p/c'].by.consentReply).toEqual(by.consentReply);
+  for (const bad of [
+    { prompt: '', askSentence: 'x' },
+    { prompt: 'x', askSentence: 'y'.repeat(2001) },
+    { prompt: 'x' },
+    { prompt: 'x', askSentence: 'y', extra: 1 },
+    'do it',
+  ]) expect(() => sw.setTaskSwitch('/p/d', true, { ...AGENT, consentReply: bad })).toThrow();
+  expect(() => sw.setTaskSwitch('/p/d', true, { ...AGENT, consentReply: by.consentReply, needsYou: { app: 'a', id: 'b' } })).toThrow();
+});

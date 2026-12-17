@@ -55,7 +55,9 @@ function boundedString(v, max) {
  * Normalized copy of a well-formed attribution, or null.
  * { via:'ui' } exactly; agent keeps exactly claudeSessionId (1-128),
  * quote (1-2000), promptAt (parseable ISO string), and an optional
- * needsYou { app (1-40), id (1-128) } naming the answered Needs-you item.
+ * needsYou { app (1-40), id (1-128) } naming the answered Needs-you item, OR
+ * (never both) an optional consentReply { prompt (1-2000), askSentence (1-2000) }:
+ * the human's consent reply and the agent sentence it consented to.
  */
 function validBy(by) {
   if (!by || typeof by !== 'object' || Array.isArray(by)) return null;
@@ -67,6 +69,13 @@ function validBy(by) {
     if (!boundedString(claudeSessionId, 128)) return null;
     if (!boundedString(quote, 2000)) return null;
     if (typeof promptAt !== 'string' || promptAt.trim() === '' || Number.isNaN(Date.parse(promptAt))) return null;
+    if (by.needsYou !== undefined && by.consentReply !== undefined) return null;
+    if (by.consentReply !== undefined) {
+      const cr = by.consentReply;
+      if (!cr || typeof cr !== 'object' || Array.isArray(cr) || Object.keys(cr).length !== 2) return null;
+      if (!boundedString(cr.prompt, 2000) || !boundedString(cr.askSentence, 2000)) return null;
+      return { via: 'agent', claudeSessionId, quote, promptAt, consentReply: { prompt: cr.prompt, askSentence: cr.askSentence } };
+    }
     if (by.needsYou === undefined) return { via: 'agent', claudeSessionId, quote, promptAt };
     const ny = by.needsYou;
     if (!ny || typeof ny !== 'object' || Array.isArray(ny) || Object.keys(ny).length !== 2) return null;

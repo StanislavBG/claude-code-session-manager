@@ -549,3 +549,81 @@ describe('needsYouStatesDirection — benign negation token in the title', () =>
     expect(needsYouStatesDirection('Turn on Scripts may run Tasks for the Bilko project?', 'yes', true, isAffirmative)).toBe(true);
   });
 });
+
+describe('consent-reply path', () => {
+  const BILKO = '/home/bilko/Projects/Bilko';
+  const ASK_ON = "Needs you: Bilko's blog stays blocked until you turn on the Bilko row's 'Scripts may run Tasks' switch on Scheduler -> Tasks.";
+  const ASK_OFF = "Please turn off Bilko's Scripts may run Tasks switch on Scheduler -> Tasks.";
+  const TWO = "Turn on the 'Scripts may run Tasks' switch for Bilko and burrow-app.";
+  const consent = (text, replyTo, at = clock - 1000) => humanPromptLedger.recordHumanPrompt(SID, text, at, replyTo);
+  const body = (quote, enabled = true, cwd = BILKO) => ({ enabled, humanRequestQuote: quote, originClaudeSessionId: SID, cwd });
+
+  test.each([
+    { name: '12-17 reply', prompt: 'you do it or implement mcp for next time', replyTo: ASK_ON, enabled: true },
+    { name: 'bare do it', prompt: 'do it', replyTo: ASK_ON, enabled: true },
+    { name: 'turn-off ask', prompt: 'yes', replyTo: ASK_OFF, enabled: false },
+  ])('accepts $name', async ({ prompt, replyTo, enabled }) => {
+    consent(prompt, replyTo);
+    const res = await call(body(prompt, enabled));
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(enabled);
+    expect(res.body.by.consentReply).toEqual({ prompt, askSentence: expect.stringContaining('Scripts may run Tasks') });
+    expect(taskSwitch.getTaskSwitch(BILKO).by.consentReply.prompt).toBe(prompt);
+    expect(audit).toHaveBeenCalledWith('task_switch_changed', expect.objectContaining({ evidence: 'consent-reply' }));
+  });
+
+  test.each([
+    { name: 'no replyTo', prompt: 'do it', replyTo: undefined, code: 'human_request_unverified' },
+    { name: "no, don't do it", prompt: "no, don't do it", replyTo: ASK_ON, code: 'human_request_unverified' },
+    { name: 'do it later', prompt: 'do it later', replyTo: ASK_ON, code: 'human_request_unverified' },
+    { name: 'yesterday I did it', prompt: 'yesterday I did it', replyTo: ASK_ON, code: 'human_request_unverified' },
+    // A typed prompt >= 20 chars that is no consent reply stays on the typed-quote path: it does not name the switch.
+    { name: 'nothing to add, do it', prompt: 'nothing to add, do it', replyTo: ASK_ON, code: 'quote_does_not_name_switch' },
+    { name: '400-char ok', prompt: `ok ${'x'.repeat(397)}`, replyTo: ASK_ON, code: 'quote_does_not_name_switch' },
+    { name: 'short substring quote', prompt: 'do it now for the blog please', quote: 'do it', replyTo: ASK_ON, code: 'human_request_unverified' },
+    { name: 'ask without the switch', prompt: 'do it', replyTo: 'Shall I publish the Bilko blog?', code: 'quote_does_not_name_switch' },
+    { name: 'another project', prompt: 'do it', replyTo: "Turn on burrow-app's Scripts may run Tasks switch.", code: 'quote_does_not_name_project' },
+    { name: 'negated ask', prompt: 'do it', replyTo: "Do not turn on Bilko's Scripts may run Tasks switch.", code: 'question_does_not_state_direction' },
+    { name: 'both directions', prompt: 'do it', replyTo: "Turn on or turn off Bilko's Scripts may run Tasks switch?", code: 'question_does_not_state_direction' },
+    { name: 'sentences disagree', prompt: 'do it', replyTo: "Turn on Bilko's Scripts may run Tasks switch. Or turn off Bilko's Scripts may run Tasks switch.", code: 'question_does_not_state_direction' },
+    { name: 'enabled:false vs turn-on ask', prompt: 'do it', replyTo: ASK_ON, enabled: false, code: 'question_does_not_state_direction' },
+  ])('refuses $name with 403 $code', async ({ prompt, quote, replyTo, enabled = true, code }) => {
+    consent(prompt, replyTo);
+    const res = await call(body(quote || prompt, enabled));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe(code);
+    expect(taskSwitch.getTaskSwitch(BILKO).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('empty ledger (app restarted) is unverified', async () => {
+    const res = await call(body('do it'));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+  });
+
+  test('second use of the same consent is 409 request_already_used', async () => {
+    consent('do it', ASK_ON);
+    expect((await call(body('do it'))).status).toBe(200);
+    const again = await call(body('do it'));
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe('request_already_used');
+  });
+
+  test('a two-project ask changes only one project', async () => {
+    consent('do it', TWO);
+    expect((await call(body('do it', true, BILKO))).status).toBe(200);
+    const second = await call(body('do it', true, other));
+    expect(second.status).toBe(409);
+    expect(second.body.error).toBe('request_already_used');
+    expect(taskSwitch.getTaskSwitch(other).changedAt).toBe(null);
+  });
+
+  test('consent older than the switch change is 409 request_older_than_switch', async () => {
+    consent('do it', ASK_ON, Date.now() - 60_000);
+    taskSwitch.setTaskSwitch(BILKO, false, { via: 'ui' });
+    const res = await call(body('do it'));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_older_than_switch');
+  });
+});

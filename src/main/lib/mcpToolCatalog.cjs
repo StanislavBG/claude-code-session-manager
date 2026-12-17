@@ -1075,7 +1075,9 @@ const MCP_TOOL_CATALOG = [
     summary: 'Turn Scripts may run Tasks on or off when the human asks.',
     whenToUse: 'Use only when the human asked in this chat to turn the switch on or off, and pass their words '
       + 'verbatim as `humanRequestQuote` — the route checks the quote against this session\'s transcript and '
-      + 'that it names the switch and the project. If instead the human answered yes in the Needs-you form to your '
+      + 'that it names the switch and the project. If the human replied with consent (\'do it\', \'yes\') to your own '
+      + 'message that named the switch, the project and on or off, pass the human\'s reply verbatim as '
+      + '`humanRequestQuote`. If instead the human answered yes in the Needs-you form to your '
       + 'question naming the switch, the project and on/off, pass your question text verbatim as '
       + '`humanRequestQuote` (never the bare \'yes\'). Word that question with only the requested direction and no '
       + 'current-state words such as \'disabled\'/\'enabled\' — a question with both on and off words is refused. '

@@ -74,4 +74,11 @@ function sentencesAtQuote(promptText, quote) {
   return out;
 }
 
-module.exports = { sentenceSpans, isQuestion, sentencesAtQuote };
+/**
+ * Negation/deferral tokens: any match means a text is not plain consent.
+ * Word-bounded; "n't" matches as a suffix. Callers lowercase and fold curly
+ * quotes to "'" first. Shared by taskSwitchRoute and humanPromptLedger.
+ */
+const NEGATION_RE = /(^|[^a-z0-9])(no|not|never|later|wait|hold|cancel|pause|instead|unless|but|only|after)($|[^a-z0-9])|n't/;
+
+module.exports = { sentenceSpans, isQuestion, sentencesAtQuote, NEGATION_RE };

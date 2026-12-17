@@ -31,6 +31,24 @@
  *           switch on/off';
  *     4. uses the answer's time; the stored quote is '<question> — Answer: <answer>'
  *     and the audit carries evidence:'answered-question'.
+ *     Consent-reply path: when the quote is in no typed prompt and no answered
+ *     question, it may be a consent reply (humanPromptLedger.findConsentReply:
+ *     a live human prompt <= 200 chars starting with yes/ok/do it/go ahead/…,
+ *     no negation/deferral token, quote = whole prompt or a >= 20-char piece of
+ *     its first sentence). The prompt's replyTo (the AGENT's final text of the
+ *     turn right before it) only locates what the consent refers to: its
+ *     sentence(s) naming the switch are the askSentence. Checks, in order:
+ *     2. 403 quote_does_not_name_switch (no replyTo sentence names it);
+ *     3. 403 quote_does_not_name_project (askSentence, even for the own
+ *     project); 3b. 403 question_does_not_state_direction (askSentence has a
+ *     negation token, both directions, none, the other one, or two sentences
+ *     disagree; Needs-you-wide patterns, 'switch on <Capitalized place>' is not
+ *     an ON word); 3c. 409 request_already_used when any listTaskProjects()
+ *     entry's by.consentReply has this prompt + promptAt (one 'do it' changes
+ *     one project); 4. as above with the prompt's time. Not a consent reply, or
+ *     ledger empty after restart => 1. Stored quote '<askSentence> — Reply:
+ *     <prompt>', by.consentReply { prompt, askSentence }, audit
+ *     evidence:'consent-reply'.
  *     Needs-you path: the body cites needsYou {app,id} INSTEAD of humanRequestQuote
  *     (exactly one; both/neither => 400). The item (deps.findNeedsYouItem, default
  *     needsYouStore.listNeedsYou) is the human's words only when the human answered
@@ -133,14 +151,52 @@ function statesDirection(text, enabled, needsYou = false) {
 }
 
 const NEEDS_YOU_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-// Needs-you answers only: any of these tokens means the answer is not a plain consent.
-const NEGATION_RE = /(^|[^a-z0-9])(no|not|never|later|wait|hold|cancel|pause|instead|unless|but|only|after)($|[^a-z0-9])|n't/;
+// Any of these tokens means the text is not a plain consent (shared with humanPromptLedger).
+const { NEGATION_RE, sentenceSpans } = require('../feedback-remote/humanQuoteSentences.cjs');
+
+/**
+ * Consent-reply path: the replyTo sentences naming the switch, and whether
+ * they state only `enabled`. 'switch on <Capitalized place>' ('switch on
+ * Scheduler') is a location, not an ON word.
+ * @param {string} replyTo
+ * @param {boolean} enabled
+ * @returns {{ askSentence: string, direction: 'ok' | 'none' | 'both' | 'negated' | 'wrong' } | null}
+ */
+function consentAsk(replyTo, enabled) {
+  const sentences = sentenceSpans(replyTo)
+    .map((sp) => replyTo.slice(sp.start, sp.end))
+    .filter((txt) => quoteNamesTaskSwitch(txt));
+  if (sentences.length === 0) return null;
+  /** @type {Set<boolean>} */
+  const dirs = new Set();
+  /** @type {'ok' | 'none' | 'both' | 'negated' | 'wrong'} */
+  let direction = 'ok';
+  for (const txt of sentences) {
+    const cleaned = txt.replace(/\bswitch(ed)?(\s+)on(\s+)(?=[A-Z])/g, 'switch$1$2at$3');
+    if (NEGATION_RE.test(norm(cleaned))) { direction = 'negated'; break; }
+    const w = directionWords(cleaned, true);
+    if (w.on && w.off) { direction = 'both'; break; }
+    if (w.on) dirs.add(true);
+    if (w.off) dirs.add(false);
+  }
+  if (direction === 'ok') {
+    if (dirs.size === 0) direction = 'none';
+    else if (dirs.size > 1) direction = 'both';
+    else if (!dirs.has(enabled)) direction = 'wrong';
+  }
+  return { askSentence: sentences.join(' ').slice(0, 2000), direction };
+}
 
 /**
  * Needs-you rule 3b: (a) bare-yes answer + title states only `enabled`, or
  * (b) answer states only `enabled` and carries no negation/deferral token.
  * @param {string} title @param {string} answer @param {boolean} enabled @param {(a: string) => boolean} isAffirmative
  */
+/** Ledger-style normalization (whitespace collapsed, lowercased). @param {string} s */
+function normalizeText(s) {
+  return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /** Lower-case + fold curly quotes/backticks to "'" (title and answer alike). @param {string} s */
 function norm(s) {
   return s.toLowerCase().replace(/[’‘`]/g, "'");
@@ -175,6 +231,8 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
     || ((/** @type {string} */ q, /** @type {string} */ c) => require('../feedback-remote/crossProjectFeedback.cjs').quoteNamesTarget(q, c));
   const isAffirmative = deps.isAffirmativeAnswer
     || ((/** @type {string} */ a) => require('../feedback-remote/humanPromptLedger.cjs').isAffirmativeAnswer(a));
+  const findConsent = deps.findConsentReply
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findConsentReply(s, q, n));
   const now = deps.now || Date.now;
   const findNeedsYouItem = deps.findNeedsYouItem
     || (async (/** @type {string} */ app, /** @type {string} */ id) => {
@@ -281,20 +339,59 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
       quote = item.title;
     } else {
       found = findPrompt(originClaudeSessionId, quote, t);
+      // A typed prompt that does not name the switch is not accepted on its own;
+      // it may still be a consent reply to an ask that did (below).
+      if (found && !quoteNamesTaskSwitch(quote) && findConsent(originClaudeSessionId, quote, t)) found = null;
     }
+    /** @type {{ text: string, replyTo: string, at: number } | null} */
+    let consent = null;
+    let askSentence = '';
     if (!found) {
       affirmed = findAffirmed(originClaudeSessionId, quote, t) || null;
-      if (!affirmed) {
+      if (!affirmed) consent = findConsent(originClaudeSessionId, quote, t) || null;
+      if (consent) {
+        const ask = consentAsk(consent.replyTo, enabled);
+        if (!ask) {
+          refuse(403, 'quote_does_not_name_switch', "the message the human replied to does not name the 'Scripts may run Tasks' switch");
+          return;
+        }
+        if (!namesTarget(ask.askSentence, target)) {
+          refuse(403, 'quote_does_not_name_project', `the message the human replied to does not name the target project (${path.basename(target)})`);
+          return;
+        }
+        if (ask.direction !== 'ok') {
+          refuse(403, 'question_does_not_state_direction', ask.direction === 'both'
+            ? 'the message the human replied to names both turning the switch on and turning it off; ask again with only the requested direction'
+            : ask.direction === 'negated'
+              ? 'the message the human replied to says not to change the switch (negation/deferral); ask again'
+              : `the message the human replied to does not say to turn the switch ${enabled ? 'on' : 'off'}`);
+          return;
+        }
+        const consentNorm = normalizeText(consent.text);
+        const consentAt = new Date(consent.at).toISOString();
+        let used = false;
+        try {
+          used = taskSwitch().listTaskProjects().some((/** @type {any} */ e) =>
+            e && e.by && e.by.consentReply && e.by.promptAt === consentAt && normalizeText(e.by.consentReply.prompt) === consentNorm);
+        } catch { used = true; }
+        if (used) {
+          refuse(409, 'request_already_used', "the human's consent reply already authorized a switch change; ask the human again");
+          return;
+        }
+        askSentence = ask.askSentence;
+        found = { text: consent.text, at: consent.at };
+      } else if (!affirmed) {
         refuse(403, 'human_request_unverified', 'humanRequestQuote was not found in a prompt the human typed, or in a question the human answered yes to, in this chat session');
         return;
       }
-      found = { text: affirmed.question, at: affirmed.at };
+      if (affirmed) found = { text: affirmed.question, at: affirmed.at };
     }
-    if (!needsYou && !quoteNamesTaskSwitch(quote)) {
+    if (!found) return;
+    if (!needsYou && !consent && !quoteNamesTaskSwitch(quote)) {
       refuse(403, 'quote_does_not_name_switch', "the human's quote does not name the 'Scripts may run Tasks' switch");
       return;
     }
-    if (!needsYou && (affirmed || target !== origin) && !namesTarget(quote, target)) {
+    if (!needsYou && !consent && (affirmed || target !== origin) && !namesTarget(quote, target)) {
       refuse(403, 'quote_does_not_name_project', affirmed
         ? `the answered question does not name the target project (${path.basename(target)})`
         : `the target is not this session's project and the human's quote does not name it (${path.basename(target)})`);
@@ -318,14 +415,18 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
     const promptAt = new Date(promptMs).toISOString();
     let saved;
     try {
-      const storedQuote = (affirmed ? `${affirmed.question} — Answer: ${affirmed.answer}` : quote).slice(0, 2000);
-      saved = taskSwitch().setTaskSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote: storedQuote, promptAt, ...(needsYou ? { needsYou: { app: needsYou.app, id: needsYou.id } } : {}) });
+      const storedQuote = (consent ? `${askSentence} — Reply: ${consent.text}` : affirmed ? `${affirmed.question} — Answer: ${affirmed.answer}` : quote).slice(0, 2000);
+      saved = taskSwitch().setTaskSwitch(target, enabled, {
+        via: 'agent', claudeSessionId: originClaudeSessionId, quote: storedQuote, promptAt,
+        ...(needsYou ? { needsYou: { app: needsYou.app, id: needsYou.id } } : {}),
+        ...(consent ? { consentReply: { prompt: consent.text.slice(0, 2000), askSentence } } : {}),
+      });
     } catch (e) {
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
     try {
-      audit('task_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote, ...(needsYou ? { evidence: 'needs-you', needsYou: { app: needsYou.app, id: needsYou.id } } : affirmed ? { evidence: 'answered-question' } : {}) });
+      audit('task_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote, ...(needsYou ? { evidence: 'needs-you', needsYou: { app: needsYou.app, id: needsYou.id } } : consent ? { evidence: 'consent-reply', askSentence } : affirmed ? { evidence: 'answered-question' } : {}) });
     } catch { /* audit is best-effort, like taskIpc */ }
     try { taskSwitch().syncInteractiveReserve(); } catch { /* a failed sync never changes the response */ }
 

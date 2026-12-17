@@ -7,7 +7,7 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { test, expect, beforeAll, afterAll, beforeEach, describe } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -137,4 +137,44 @@ test('chatRun schema: question-reply needs a matching questionReply', () => {
   expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply' }).success).toBe(false);
   expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply', questionReply: { ...qr, answers: qr.answers.slice(1) } }).success).toBe(false);
   expect(schemas.chatRun.safeParse({ ...base, origin: 'question-reply', questionReply: { ...qr, extra: 1 } }).success).toBe(false);
+});
+
+describe('replyTo: the last finished turn', () => {
+  const ASK = "Turn on Bilko's 'Scripts may run Tasks' switch.";
+  beforeEach(() => cr.__resetLastTurnForTests());
+  const replyToOf = (sid, prompt) => {
+    cr.noteChatRunOrigin({ sessionId: sid, prompt, origin: 'human' });
+    const r = ledger.findConsentReply(sid, prompt);
+    return r ? r.replyTo : null;
+  };
+
+  test('recorded after a success turn', () => {
+    cr.noteTurnResult({ sessionId: 'r1', silent: false, subtype: 'success', text: ASK });
+    expect(replyToOf('r1', 'do it')).toBe(ASK);
+  });
+
+  test('keeps the LAST chars of a long turn', () => {
+    const long = 'x'.repeat(30000) + ASK;
+    cr.noteTurnResult({ sessionId: 'r2', subtype: 'success', text: long });
+    const got = replyToOf('r2', 'do it');
+    expect(got.endsWith(ASK)).toBe(true);
+    expect(got.length).toBe(ledger.MAX_TEXT_CHARS);
+  });
+
+  test.each([
+    ['silent probe', { silent: true, subtype: 'success', text: 'probe' }],
+    ['error result', { subtype: 'error_during_execution', text: 'boom' }],
+    ['needs-input result', { subtype: 'success', text: 'NEEDS_INPUT' }],
+  ])('not updated by a %s', (_n, ev) => {
+    if (ev.text === 'NEEDS_INPUT') ev = { ...ev, text: `asking\n${cr.STOP_SENTINEL}\n{"questions":["which?"]}` };
+    cr.noteTurnResult({ sessionId: 'r3', subtype: 'success', text: ASK });
+    cr.noteTurnResult({ sessionId: 'r3', ...ev });
+    expect(replyToOf('r3', 'do it')).toBe(ASK);
+  });
+
+  test.each(['external', 'question-reply', undefined])('origin %s records no replyTo', (origin) => {
+    cr.noteTurnResult({ sessionId: 'r4', subtype: 'success', text: ASK });
+    cr.noteChatRunOrigin({ sessionId: 'r4', prompt: 'do it', origin });
+    expect(ledger.findConsentReply('r4', 'do it')).toBeNull();
+  });
 });

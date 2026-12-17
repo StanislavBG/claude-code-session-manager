@@ -81,6 +81,8 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
   require('./lib/persona-macro/agentAdminRoutes.cjs').registerAdminRoute(adminHttp);
   // Task primitive: one headless claude -p run for a project, under the slot cap (POST /admin/tasks).
   require('./lib/tasks/taskAdminRoutes.cjs').registerAdminRoute(adminHttp);
+  // /admin/desktop/* — FreeFall desktop control (one runtime for MCP + renderer); off until the owner enables it.
+  require('./lib/desktop/desktopAdminRoutes.cjs').registerAdminRoute(adminHttp);
 }
 
 module.exports = { registerAppAdminRoutes };

@@ -33,6 +33,12 @@ const EXPECTED = [
   'POST /admin/project-home/videos/run',
   'GET /admin/project-home/videos/status',
   'POST /admin/project-home/videos/script-switch',
+  'GET /admin/desktop/status',
+  'POST /admin/desktop/install',
+  'POST /admin/desktop/start',
+  'POST /admin/desktop/stop',
+  'POST /admin/desktop/run-task',
+  'POST /admin/desktop/stop-task',
 ];
 
 function record(deps) {

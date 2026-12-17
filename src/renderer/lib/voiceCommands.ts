@@ -14,3 +14,14 @@ export function matchVoiceCommand(text: string): VoiceCommand | null {
   const t = text.trim()
   return VOICE_COMMANDS.find((c) => c.match.test(t)) ?? null
 }
+
+/**
+ * Desktop wake word: 'computer' (any case, optional comma) followed by a task.
+ * Returns the task text, or null when the wake word is absent or alone.
+ */
+export function matchDesktopCommand(text: string): { task: string } | null {
+  const m = /^computer\b[,:]?\s+(.+)$/is.exec(text.trim())
+  if (!m) return null
+  const task = m[1].trim()
+  return task ? { task } : null
+}

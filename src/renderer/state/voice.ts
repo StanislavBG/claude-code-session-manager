@@ -10,7 +10,7 @@ import {
 import { stopSpeaking, isSpeaking, getSpeakStartedAt } from '../lib/speechSynthesis'
 import { attachVadDucking } from '../lib/vadDucking'
 import { log } from '../lib/logger'
-import { matchVoiceCommand } from '../lib/voiceCommands'
+import { matchVoiceCommand, matchDesktopCommand } from '../lib/voiceCommands'
 import { toast } from './toast'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
@@ -386,6 +386,43 @@ let detachVadDucking: (() => void) | null = null
  */
 let currentSink: ((text: string) => void) | null = null
 
+// Hotkey press context, written by armHotkey just before it starts a
+// recording and snapshotted (then cleared) by startRecording.
+let pressSource: 'window' | 'global' | null = null
+let pressUnfocused = false
+
+/**
+ * Hand a voice task to desktop control. One getSettings call; enabled →
+ * fire-and-forget runTask with result toasts, nothing written to the PTY;
+ * disabled → `fallthrough` (normal PTY path). Rejections toast the error.
+ */
+function routeToDesktop(task: string, fallthrough: () => void): void {
+  const desktop = window.api?.desktop
+  if (!desktop) {
+    fallthrough()
+    return
+  }
+  const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  desktop
+    .getSettings()
+    .then((r) => {
+      if (!r.ok || !r.settings.enabled) {
+        fallthrough()
+        return
+      }
+      log.info('voice', 'desktop-task', { task })
+      desktop
+        .runTask({ text: task, mode: r.settings.defaultMode })
+        .then((res) => {
+          if (res.ok) toast.info(res.outcome ? String(res.outcome) : 'Desktop task done')
+          else if (res.reason === 'busy') toast.error('A desktop task is already running')
+          else toast.error(`Desktop task failed: ${res.reason ?? 'unknown'}`)
+        })
+        .catch((e: unknown) => toast.error(`Desktop task failed: ${errMsg(e)}`))
+    })
+    .catch((e: unknown) => toast.error(`Desktop control unavailable: ${errMsg(e)}`))
+}
+
 /**
  * F3: read-only getter for <MicLevelMeter />. Returns the active recognition
  * handle's AnalyserNode, or null if no recording is in flight (or the handle
@@ -418,7 +455,7 @@ function clearDrainWatchdog() {
 // armHotkey checks this and transitions armed → recording on their behalf.
 // The unsubscribe runs on every armHotkey transition out of `armed` so we
 // never auto-start after the user has released the key.
-type ArmedContext = { tabId: string | null; source: 'window' | 'global'; mode: HotkeyMode }
+type ArmedContext = { tabId: string | null; source: 'window' | 'global'; mode: HotkeyMode; unfocused: boolean }
 let armedContext: ArmedContext | null = null
 let armedUnsubscribe: (() => void) | null = null
 
@@ -608,6 +645,12 @@ export const useVoice = create<VoiceState>((set, get) => {
       log.warn('voice', 'startRecording: prior handle still draining, ignoring')
       return
     }
+    // Snapshot the hotkey press that started this recording; a later
+    // button press must not inherit it.
+    const pressSnap = { source: pressSource, unfocused: pressUnfocused }
+    const unfocusedGlobal = pressSnap.source === 'global' && pressSnap.unfocused
+    pressSource = null
+    pressUnfocused = false
     if (!isRecognitionSupported()) {
       set({ error: 'Microphone or Web Worker not available', errorKind: 'recording' })
       return
@@ -621,6 +664,8 @@ export const useVoice = create<VoiceState>((set, get) => {
       ensureModelReady()
         .then(() => {
           loadingForRecord = false
+          pressSource = pressSnap.source
+          pressUnfocused = pressSnap.unfocused
           get().startRecording(tabId, opts)
         })
         .catch((e: unknown) => {
@@ -647,6 +692,50 @@ export const useVoice = create<VoiceState>((set, get) => {
       // partial-driven side effect, it MUST NOT touch pty.write — that
       // would break the contract that finals are authoritative and partials
       // are advisory display-only (PRD F6 §Scope, §Edge Cases #6).
+      const deliverToTab = (trimmed: string): void => {
+          if (!tabId) {
+            toast.error('Open a session first')
+            return
+          }
+          const tabStatus = useSessions.getState().tabs.find((t) => t.id === tabId)?.status
+          if (tabStatus === 'dormant') {
+            // No PTY to write into (Chat view, PRD 772) — voice commands are
+            // raw terminal control sequences with no meaning here, so always
+            // treat the final transcript as literal text for the composer.
+            useChat.getState().setPendingVoiceText(tabId, trimmed)
+            set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+            if (get().autoSubmit) armSubmit(tabId)
+            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
+            if (w.__transcripts) {
+              w.__transcripts.push({ tabId, text: trimmed })
+              if (w.__transcripts.length > 500) w.__transcripts.shift()
+            }
+            return
+          }
+          const cmd = matchVoiceCommand(trimmed)
+          if (cmd) {
+            log.info('voice', 'voice-command', { tabId, label: cmd.label, transcript: trimmed })
+            window.api.pty.write({ tabId, data: cmd.data })
+            set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+            // Voice commands ARE the submission — no separate countdown needed.
+            cancelSubmitInternal()
+            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
+            if (w.__transcripts) {
+              w.__transcripts.push({ tabId, text: trimmed })
+              if (w.__transcripts.length > 500) w.__transcripts.shift()
+            }
+            return
+          }
+          window.api.pty.write({ tabId, data: trimmed })
+          set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+          // Auto-submit: arm the countdown. Fires Enter + closes mic at submitDelayMs.
+          if (get().autoSubmit) armSubmit(tabId)
+          const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
+          if (w.__transcripts) {
+            w.__transcripts.push({ tabId, text: trimmed })
+            if (w.__transcripts.length > 500) w.__transcripts.shift()
+          }
+      }
       const handle = createRecognition({
         inputDeviceId: deviceId,
         // F6 P0-2: status strings flow to statusPill, never lastTranscript.
@@ -727,44 +816,15 @@ export const useVoice = create<VoiceState>((set, get) => {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             return
           }
-          const tabStatus = useSessions.getState().tabs.find((t) => t.id === tabId)?.status
-          if (tabStatus === 'dormant') {
-            // No PTY to write into (Chat view, PRD 772) — voice commands are
-            // raw terminal control sequences with no meaning here, so always
-            // treat the final transcript as literal text for the composer.
-            useChat.getState().setPendingVoiceText(tabId, trimmed)
+          // Desktop route: a 'computer, …' wake word, or any final captured
+          // from a global hotkey press while this window was unfocused.
+          const desktopTask = matchDesktopCommand(trimmed)?.task ?? (unfocusedGlobal ? trimmed : null)
+          if (desktopTask !== null) {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
-            if (get().autoSubmit) armSubmit(tabId)
-            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-            if (w.__transcripts) {
-              w.__transcripts.push({ tabId, text: trimmed })
-              if (w.__transcripts.length > 500) w.__transcripts.shift()
-            }
+            routeToDesktop(desktopTask, () => deliverToTab(trimmed))
             return
           }
-          const cmd = matchVoiceCommand(trimmed)
-          if (cmd) {
-            log.info('voice', 'voice-command', { tabId, label: cmd.label, transcript: trimmed })
-            window.api.pty.write({ tabId, data: cmd.data })
-            set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
-            // Voice commands ARE the submission — no separate countdown needed.
-            cancelSubmitInternal()
-            const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-            if (w.__transcripts) {
-              w.__transcripts.push({ tabId, text: trimmed })
-              if (w.__transcripts.length > 500) w.__transcripts.shift()
-            }
-            return
-          }
-          window.api.pty.write({ tabId, data: trimmed })
-          set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
-          // Auto-submit: arm the countdown. Fires Enter + closes mic at submitDelayMs.
-          if (get().autoSubmit) armSubmit(tabId)
-          const w = window as unknown as { __transcripts?: Array<{ tabId: string; text: string }> }
-          if (w.__transcripts) {
-            w.__transcripts.push({ tabId, text: trimmed })
-            if (w.__transcripts.length > 500) w.__transcripts.shift()
-          }
+          deliverToTab(trimmed)
         },
         onError: (err) => {
           log.error('voice', 'recognition error', { err })
@@ -990,7 +1050,7 @@ export const useVoice = create<VoiceState>((set, get) => {
         // knows which tab/source/mode to launch. Replace any prior armed
         // context so re-arming a different tab works.
         clearArmedContext()
-        armedContext = { tabId, source, mode }
+        armedContext = { tabId, source, mode, unfocused: typeof document !== 'undefined' && !document.hasFocus() }
         armedUnsubscribe = useVoice.subscribe((curr, prev) => {
           // Fire only on the loading→ready transition, while we're still
           // armed and the user hasn't released the key. Hold mode also
@@ -1003,26 +1063,32 @@ export const useVoice = create<VoiceState>((set, get) => {
           ) {
             const ctx = armedContext
             clearArmedContext()
-            if (!ctx.tabId) {
+            if (!ctx.tabId && ctx.source !== 'global') {
               log.warn('voice-hotkey', 'armed-promote-no-tab', { source: ctx.source })
               set({ hotkeyState: 'idle' })
               return
             }
             log.info('voice-hotkey', 'armed-promote', ctx)
             set({ hotkeyState: 'recording' })
-            useVoice.getState().startRecording(ctx.tabId)
+            pressSource = ctx.source
+            pressUnfocused = ctx.unfocused
+            useVoice.getState().startRecording(ctx.tabId ?? '')
           }
         })
         return
       }
 
       // canRecord && reason === 'ready' → start recording.
-      if (!tabId) {
+      // A global press with no tab still records sink-less; onFinal routes
+      // it to the desktop or toasts 'Open a session first'.
+      if (!tabId && source !== 'global') {
         log.warn('voice-hotkey', 'no-active-tab', { source })
         return
       }
       log.info('voice-hotkey', 'start', { source, mode, tabId })
-      s.startRecording(tabId)
+      pressSource = source
+      pressUnfocused = typeof document !== 'undefined' && !document.hasFocus()
+      s.startRecording(tabId ?? '')
       // startRecording flips isRecording synchronously on the success path
       // and short-circuits without flipping it on guarded paths (already
       // recording, prior handle draining, unsupported env). Mirror that

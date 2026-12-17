@@ -182,15 +182,81 @@ test('ac-5 refusals, consent, busy, timeout', async () => {
   expect((await p).outcome).toBe('timeout');
 });
 
-test('ac-5 darwin', async () => {
-  const h = harness({ platform: 'darwin' });
-  expect((await h.rt.start()).ok).toBe(true);
-  expect(h.spawns[0].cmd).toBe('open');
-  expect(h.spawns[0].args).toEqual(['-a', '/fx/ff/Freefall.app']);
-  expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: MACOS_REASON });
+function macHarness(o = {}) {
+  const calls = [];
+  const spawns = [];
+  let t = 0;
+  const controlCall = vi.fn(async (op, args) => {
+    calls.push({ op, args });
+    return o.answer(op, args, calls);
+  });
+  const rt = createFreefallRuntime({
+    platform: 'darwin',
+    install: async () => INST,
+    spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
+    settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
+    connectProbe: async () => false,
+    controlCall,
+    sleep: async (ms) => { t += ms; },
+    now: () => t,
+  });
+  return { rt, calls, spawns };
+}
+const off = () => { const e = new Error('brain-not-running'); e.reason = 'brain-not-running'; throw e; };
+
+test('darwin start reuses a running app (never re-opens)', async () => {
+  const h = macHarness({ answer: () => [] });
+  expect(await h.rt.start()).toEqual({ ok: true });
+  expect(h.spawns).toHaveLength(0);
+});
+
+test('darwin start opens the app and succeeds on the third poll', async () => {
+  let n = 0;
+  const h = macHarness({ answer: (op) => { if (op === 'tasks' && ++n < 4) off(); return []; } });
+  expect(await h.rt.start()).toEqual({ ok: true });
+  expect(h.spawns).toEqual([{ cmd: 'open', args: ['-a', '/fx/ff/Freefall.app'] }]);
+  expect(n).toBe(4);
+});
+
+test('darwin start gives up after 15 s', async () => {
+  const h = macHarness({ answer: off });
+  expect(await h.rt.start()).toEqual({ ok: false, reason: MACOS_REASON });
   expect(MACOS_REASON).toBe('macos-use-freefall-app');
+});
+
+test('darwin runTask sends only text+mode, accepts drive', async () => {
+  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 't1' } : []) });
+  const r = await h.rt.runTask({ text: 'open notes', mode: 'drive', app: 'Notes', seconds: 30 });
+  expect(r).toEqual({ ok: true, outcome: 'started', taskId: 't1' });
+  const req = h.calls.find((c) => c.op === 'run_task');
+  expect(req.args).toEqual({ text: 'open notes', mode: 'drive' });
+  expect('provider' in req.args).toBe(false);
+});
+
+test('darwin runTask: missing task_id, refused detail, offline', async () => {
+  const bad = macHarness({ answer: (op) => (op === 'run_task' ? {} : []) });
+  expect(await bad.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'bad-response' });
+  const ref = macHarness({ answer: (op) => { if (op === 'run_task') throw new Error('x'.repeat(300)); return []; } });
+  const r = await ref.rt.runTask({ text: 'a', mode: 'guide' });
+  expect(r.reason).toBe('freefall-refused');
+  expect(r.detail).toHaveLength(200);
+  const dead = macHarness({ answer: (op) => { if (op === 'run_task') off(); return []; } });
+  expect(await dead.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: MACOS_REASON });
+});
+
+test('darwin busy, freed slot, status, stopTask', async () => {
+  let tasks = [{ task_id: 'a', state: 'running', outcome: null }];
+  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 'b' } : op === 'stop' ? true : tasks) });
+  expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'busy' });
   const s = await h.rt.status();
-  expect(s).toMatchObject({ installed: true, platform: 'darwin', reason: MACOS_REASON });
+  expect(s).toMatchObject({ taskRunning: true, brainRunning: true, modes: ['dry-run', 'guide', 'background', 'drive'], tasks });
+  tasks = [{ task_id: 'a', state: 'done', outcome: 'success' }];
+  expect((await h.rt.status()).taskRunning).toBe(false);
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).taskId).toBe('b');
+  expect(await h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+  expect(h.calls.at(-1).op).toBe('stop');
+  const d = macHarness({ answer: off });
+  expect(await d.rt.status()).toMatchObject({ modes: [], tasks: [], taskRunning: false });
 });
 
 test('ac-6 status, stop, stopAllSync', async () => {

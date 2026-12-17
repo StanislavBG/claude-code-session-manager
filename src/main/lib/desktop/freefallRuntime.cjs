@@ -13,6 +13,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
+const freefallControlSocket = require('./freefallControlSocket.cjs');
 
 const HOST = '127.0.0.1';
 const PORT = 8765;
@@ -23,6 +24,8 @@ const OUTPUT_CAP = 8 * 1024;
 const MODES = ['dry-run', 'guide', 'background', 'drive'];
 const MACOS_REASON = 'macos-use-freefall-app';
 const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/;
+const MAC_POLL_MS = 500;
+const MAC_READY_MS = 15000;
 const APP_RE = /^[\w .+-]{1,80}$/;
 const PY_MAIN = 'from freefall.cli import main; import sys; sys.exit(main())';
 
@@ -36,6 +39,7 @@ function createFreefallRuntime(opts = {}) {
   const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = opts.now || (() => Date.now());
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
+  const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
 
   let brain = null; // { child, provider, exited }
@@ -82,16 +86,49 @@ function createFreefallRuntime(opts = {}) {
     brain = null;
   }
 
+  /** Returns the app's task list, or null when the control socket fails. */
+  async function macTasks() {
+    try {
+      const v = await controlCall('tasks', {});
+      return Array.isArray(v) ? v : (v && Array.isArray(v.tasks) ? v.tasks : []);
+    } catch { return null; }
+  }
+
+  function macBusy(tasks) {
+    return !!tasks && tasks.some((t) => t && (t.outcome === null || t.outcome === undefined));
+  }
+
+  async function macRunTask(v) {
+    const st = await start();
+    if (!st.ok) return { ok: false, reason: st.reason };
+    if (macBusy(await macTasks())) return { ok: false, reason: 'busy' };
+    try {
+      const value = await controlCall('run_task', { text: v.text, mode: v.mode });
+      if (!value || typeof value.task_id !== 'string' && typeof value.task_id !== 'number') return { ok: false, reason: 'bad-response' };
+      return { ok: true, outcome: 'started', taskId: value.task_id };
+    } catch (e) {
+      const reason = e && e.reason;
+      if (reason === 'brain-not-running') return { ok: false, reason: MACOS_REASON };
+      return { ok: false, reason: 'freefall-refused', detail: String((e && e.message) || reason || 'error').slice(0, 200) };
+    }
+  }
+
   async function startInner() {
     const { provider } = readSettings();
     if (platform === 'darwin') {
+      if (await macTasks()) return { ok: true };
       const inst = await doInstall();
       if (!inst) return { ok: false, reason: 'not-installed' };
       try {
         const child = spawnImpl('open', ['-a', path.join(inst.dir, 'Freefall.app')], { ...detachedSpawnOpts({ platform }), stdio: 'ignore' });
         if (child && typeof child.unref === 'function') child.unref();
       } catch { return { ok: false, reason: 'spawn-failed' }; }
-      return { ok: true };
+      const deadline = now() + MAC_READY_MS;
+      for (;;) {
+        await sleep(MAC_POLL_MS);
+        if (await macTasks()) return { ok: true };
+        if (now() >= deadline) return { ok: false, reason: MACOS_REASON };
+      }
     }
     if (brain && !brain.exited) {
       if (brain.provider === provider) return { ok: true };
@@ -137,6 +174,9 @@ function createFreefallRuntime(opts = {}) {
   }
 
   function stopTask() {
+    if (platform === 'darwin') {
+      return controlCall('stop', {}).then(() => ({ ok: true, stopped: true }), () => ({ ok: true, stopped: false }));
+    }
     if (!task) return { ok: true, stopped: false };
     if (task.child && task.child.pid) kill(task.child.pid, 'SIGTERM');
     task.stopped = true;
@@ -144,6 +184,7 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function stop() {
+    if (platform === 'darwin') return { ok: true };
     stopTask();
     killBrain('SIGTERM');
     return { ok: true };
@@ -170,7 +211,9 @@ function createFreefallRuntime(opts = {}) {
   async function runTask(input) {
     const v = validate(input);
     if (v.error) return { ok: false, reason: v.error };
-    if (platform === 'darwin') return { ok: false, reason: MACOS_REASON };
+    if (platform === 'darwin') {
+      try { return await macRunTask(v); } catch { return { ok: false, reason: MACOS_REASON }; }
+    }
     if (v.mode === 'drive') return { ok: false, reason: 'drive-unsupported-headless' };
     if (task) return { ok: false, reason: 'busy' };
     const { provider, hostedConsent } = readSettings();
@@ -230,7 +273,17 @@ function createFreefallRuntime(opts = {}) {
       platform,
       modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive'),
     };
-    if (platform === 'darwin') return { ...base, brainRunning: await probe(), reason: MACOS_REASON };
+    if (platform === 'darwin') {
+      const tasks = await macTasks();
+      if (!tasks) return { ...base, tasks: [], reason: MACOS_REASON };
+      return {
+        ...base,
+        brainRunning: true,
+        taskRunning: macBusy(tasks),
+        tasks: tasks.map((t) => ({ task_id: t && t.task_id, state: t && t.state, outcome: t && t.outcome !== undefined ? t.outcome : null })),
+        modes: MODES.slice(),
+      };
+    }
     if (!inst) return { ...base, reason: 'not-installed' };
     base.brainRunning = !!(brain && !brain.exited) && (await probe());
     return base;

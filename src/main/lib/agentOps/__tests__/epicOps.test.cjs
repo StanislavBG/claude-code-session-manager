@@ -47,7 +47,7 @@ function setup(over = {}) {
     ops: epicOps,
     resolveProjectContext: ({ originClaudeSessionId }) => (originClaudeSessionId === 'own'
       ? { epicId: 'own', cwd: '/p' } : originClaudeSessionId === 'prop' ? { epicId: 'prop', cwd: '/p' } : { epicId: null, cwd: null }),
-    findHumanPromptContaining: (s, q) => (q === 'yes' ? { text: q, at: 1 } : null),
+    findHumanPromptContaining: (s, q) => (q.startsWith('yes') ? { text: q, at: 1 } : null),
     findAffirmedQuestion: () => null,
     appendAuditEvent: () => {},
     sendToRenderer: over.sendToRenderer || ((ch, p) => { sent.push([ch, p]); return true; }),
@@ -155,10 +155,10 @@ describe('main-function ops', () => {
   });
   test('merge uses the row worktree; no worktree refused', async () => {
     const s = setup();
-    const r = await s.set('epic.merge', { epicId: 'wt' }, { humanRequestQuote: 'yes' });
+    const r = await s.set('epic.merge', { epicId: 'wt' }, { humanRequestQuote: 'yes merge wt' });
     expect(r.body.result.status).toBe('merged');
     expect(s.calls).toContainEqual(['mergeToMain', '/p', 'wt', 'sm-epic/wt', '/p/wt', undefined]);
-    expect((await s.set('epic.merge', { epicId: 'own' }, { humanRequestQuote: 'yes' })).body.reason).toMatch(/no_active_worktree/);
+    expect((await s.set('epic.merge', { epicId: 'own' }, { humanRequestQuote: 'yes merge own' })).body.reason).toMatch(/no_active_worktree/);
   });
   test('worktree_set needs no quote; explicit cwd wins', async () => {
     const s = setup();

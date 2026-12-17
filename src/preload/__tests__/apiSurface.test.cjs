@@ -253,3 +253,17 @@ test('every desktop.* row is invoke and desktop-only (deny)', () => {
     ['stopTask', 'desktop:stop-task', 'invoke', 'deny'],
   ]);
 });
+
+// Speech engine: transcribe/install/set are desktop-only; only status is readable remotely.
+test('voice engine rows carry the expected channels and remote policies', () => {
+  const table = require('../apiSurface.cjs');
+  const want = ['transcribe', 'getEngineStatus', 'installEngine', 'setEngine', 'onEngineProgress'];
+  const rows = table.filter((r) => r.ns === 'voice' && want.includes(r.method)).map((r) => [r.method, r.channel, r.kind, r.remote]);
+  assert.deepStrictEqual(rows, [
+    ['transcribe', 'voice:transcribe', 'invoke', 'deny'],
+    ['getEngineStatus', 'voice:engine-status', 'invoke', 'read'],
+    ['installEngine', 'voice:install-engine', 'invoke', 'deny'],
+    ['setEngine', 'voice:set-engine', 'invoke', 'deny'],
+    ['onEngineProgress', 'voice:engine-progress', 'on', 'deny'],
+  ]);
+});

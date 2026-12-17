@@ -321,7 +321,33 @@ async function saveTtsEnabled(enabled) {
   return writeMerged(patch);
 }
 
+// ──────────────────────────────────────────── Speech engine
+// Top-level `engine` on voice.json: 'moonshine' (default, renderer) or
+// 'parakeet' (main-process ONNX). Unknown/absent values read as 'moonshine'.
+const ENGINES = Object.freeze(['moonshine', 'parakeet']);
+
+function normalizeEngine(v) {
+  return ENGINES.includes(v) ? v : 'moonshine';
+}
+
+async function loadEngine() {
+  const raw = await readRaw();
+  return normalizeEngine(raw && raw.engine);
+}
+
+async function saveEngine(engine) {
+  if (!ENGINES.includes(engine)) throw new Error('Invalid voice engine');
+  const raw = await readRaw();
+  const patch = { engine };
+  if (!raw || typeof raw.schemaVersion !== 'number') patch.schemaVersion = SCHEMA_VERSION;
+  return writeMerged(patch);
+}
+
 module.exports = {
+  ENGINES,
+  normalizeEngine,
+  loadEngine,
+  saveEngine,
   loadTtsEnabled,
   saveTtsEnabled,
   load,

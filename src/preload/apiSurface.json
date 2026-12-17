@@ -884,6 +884,44 @@
   "remote": "mutate"
  },
  {
+  "ns": "voice",
+  "method": "transcribe",
+  "channel": "voice:transcribe",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "voice",
+  "method": "getEngineStatus",
+  "channel": "voice:engine-status",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "voice",
+  "method": "installEngine",
+  "channel": "voice:install-engine",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "voice",
+  "method": "setEngine",
+  "channel": "voice:set-engine",
+  "kind": "invoke",
+  "remote": "deny",
+  "pack": [
+   "engine"
+  ]
+ },
+ {
+  "ns": "voice",
+  "method": "onEngineProgress",
+  "channel": "voice:engine-progress",
+  "kind": "on",
+  "remote": "deny"
+ },
+ {
   "ns": "watchers",
   "method": "add",
   "channel": "watchers:add",

@@ -1661,6 +1661,9 @@ const voiceSetTurnDetector = z.object({
 }).passthrough();
 
 const voiceSetRecording = z.boolean();
+// Shape only; length limits are the handler's ok:false reasons (voiceEngineIpc.cjs).
+const voiceTranscribe = z.instanceof(Float32Array);
+const voiceSetEngine = z.object({ engine: z.enum(['moonshine', 'parakeet']) });
 
 // ──────────────────────────────────────────── Watchers
 // watchers:add runs `spawn(command, { shell: true })` — second-highest blast
@@ -2001,6 +2004,8 @@ module.exports = {
     voiceSetDevicePref,
     voiceSetTurnDetector,
     voiceSetRecording,
+    voiceTranscribe,
+    voiceSetEngine,
     appTestFireHook,
     appGitBranch,
     gitStatus,

@@ -23,6 +23,10 @@ const voiceWizard = require('./voiceWizard.cjs');
 const { voiceHotkeyLog } = require('./lib/voice-hotkey-log.cjs');
 const { sendIfAlive } = require('./lib/sendToRenderer.cjs');
 const { schemas, validated } = require('./ipcSchemas.cjs');
+const { createVoiceEngineHandlers } = require('./lib/voice/voiceEngineIpc.cjs');
+const parakeetModel = require('./lib/voice/parakeetModel.cjs');
+const ortRuntime = require('./lib/voice/ortRuntime.cjs');
+const { createParakeet } = require('./lib/voice/parakeetStt.cjs');
 const { globalShortcutPlan } = require('./lib/process/ozonePlatform.cjs');
 
 let mainWindow = null;
@@ -379,6 +383,13 @@ function registerHotkeyHandlers() {
     await voiceSettings.saveTtsEnabled(enabled);
     return { ok: true, ttsEnabled: enabled };
   });
+
+  // Speech engine (moonshine in renderer | parakeet in main). Logic in voiceEngineIpc.cjs.
+  const engine = createVoiceEngineHandlers({ settings: voiceSettings, model: parakeetModel, ortRuntime, createEngine: createParakeet });
+  ipcMain.handle('voice:transcribe', (e, samples) => engine.transcribe(e, samples));
+  ipcMain.handle('voice:engine-status', (e) => engine.engineStatus(e));
+  ipcMain.handle('voice:install-engine', (e) => engine.installEngine(e));
+  ipcMain.handle('voice:set-engine', (e, payload) => engine.setEngine(e, payload));
 
   // Renderer pings this when isRecording flips so we can prefix the window
   // title with `● REC — ` (PRD F1 v2 §Security: privacy invariant). This is

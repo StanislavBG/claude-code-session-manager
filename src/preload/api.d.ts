@@ -739,6 +739,26 @@ export interface VoiceSetTurnDetectorResult {
   state: VoiceTurnDetectorState;
 }
 
+export type VoiceEngine = 'moonshine' | 'parakeet';
+
+export type VoiceTranscribeResult =
+  | { ok: true; text: string; ms: number }
+  | { ok: false; reason: 'too-long' | 'not-installed' | 'engine-error'; detail?: string };
+
+export interface VoiceEngineStatus {
+  engine: VoiceEngine;
+  installed: boolean;
+  downloading: boolean;
+}
+
+export type VoiceInstallEngineResult =
+  | { ok: true }
+  | { ok: false; reason: string; stage?: 'runtime' | 'model'; detail?: string; file?: string | null; package?: string };
+
+export type VoiceEngineProgress =
+  | { done?: false; stage: 'runtime' | 'model'; [k: string]: unknown }
+  | { done: true; ok: boolean; reason?: string };
+
 export interface TestFireHookArgs {
   command: string;
   env?: Record<string, string>;
@@ -3460,6 +3480,13 @@ export interface SessionManagerAPI {
     getTurnDetector: () => Promise<VoiceTurnDetectorState>;
     /** F8 — persist turn-detector settings. */
     setTurnDetector: (state: VoiceTurnDetectorState) => Promise<VoiceSetTurnDetectorResult>;
+    /** Transcribe one finished 16 kHz mono segment with the main-process Parakeet engine. */
+    transcribe: (samples: Float32Array) => Promise<VoiceTranscribeResult>;
+    getEngineStatus: () => Promise<VoiceEngineStatus>;
+    /** Download the ONNX runtime then the Parakeet model; progress on onEngineProgress. */
+    installEngine: () => Promise<VoiceInstallEngineResult>;
+    setEngine: (engine: VoiceEngine) => Promise<{ ok: boolean; engine: VoiceEngine }>;
+    onEngineProgress: (handler: (p: VoiceEngineProgress) => void) => () => void;
   };
   watchers: {
     add: (payload: { tabId: string; label?: string; command: string; cwd?: string | null }) => Promise<WatcherAddResult>;

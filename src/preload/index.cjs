@@ -259,6 +259,16 @@ contextBridge.exposeInMainWorld('api', {
     setTtsEnabled: (enabled) => ipcRenderer.invoke('voice:set-tts-enabled', !!enabled),
     getTurnDetector: () => ipcRenderer.invoke('voice:get-turn-detector'),
     setTurnDetector: (state) => ipcRenderer.invoke('voice:set-turn-detector', state),
+    // Speech engine: 'moonshine' (renderer) | 'parakeet' (main-process ONNX).
+    transcribe: (samples) => ipcRenderer.invoke('voice:transcribe', samples),
+    getEngineStatus: () => ipcRenderer.invoke('voice:engine-status'),
+    installEngine: () => ipcRenderer.invoke('voice:install-engine'),
+    setEngine: (engine) => ipcRenderer.invoke('voice:set-engine', { engine }),
+    onEngineProgress: (handler) => {
+      const listener = (_e, p) => handler(p);
+      ipcRenderer.on('voice:engine-progress', listener);
+      return () => ipcRenderer.removeListener('voice:engine-progress', listener);
+    },
   },
   watchers: {
     add: (payload) => ipcRenderer.invoke('watchers:add', payload),

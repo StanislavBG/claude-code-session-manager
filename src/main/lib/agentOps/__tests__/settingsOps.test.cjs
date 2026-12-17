@@ -93,21 +93,21 @@ test.each(GETS)('get %s %j returns data', async (op, args, fn, data) => {
   expect(sent).toEqual([]);
 });
 
-// [op, args, setter, expected setter arg, channel]
+// [op, args, setter, expected setter arg, area, path]
 const SETS = [
   ['claude.patch', { fileId: 'settings', scope: 'user', keyPath: ['model'], value: 'y' }, 'claudePatch',
-    { fileId: 'settings', scope: 'user', keyPath: ['model'], value: 'y' }, 'config:changed'],
-  ['app.settings_set', { file: 'appPrefs', patch: { b: 2 } }, 'writeRendererJson', APP_SETTINGS_FILES.appPrefs, 'config:changed'],
-  ['app.option_set', { option: 'telemetry', value: TELEMETRY }, 'setTelemetry', TELEMETRY, 'config:changed'],
-  ['app.option_set', { option: 'otel', value: { enabled: true } }, 'setOtel', { enabled: true }, 'config:changed'],
-  ['app.option_set', { option: 'toolRisk', value: { scope: 'user', marks: {} } }, 'setToolRisk', { scope: 'user', marks: {} }, 'config:changed'],
-  ['app.option_set', { option: 'opsRetention', value: { days: 3 } }, 'setOpsRetention', { days: 3 }, 'config:changed'],
-  ['app.option_set', { option: 'updater', value: false }, 'setUpdater', false, 'updater:status'],
-  ['app.option_set', { option: 'loginItem', value: true }, 'setLoginItem', true, 'loginItem:status'],
-  ['scheduler.config_set', { enabled: false }, 'setScheduler', { enabled: false }, 'schedule:config-changed'],
+    { fileId: 'settings', scope: 'user', keyPath: ['model'], value: 'y' }, 'claude', '/h/.claude/settings.json'],
+  ['app.settings_set', { file: 'appPrefs', patch: { b: 2 } }, 'writeRendererJson', APP_SETTINGS_FILES.appPrefs, 'app', APP_SETTINGS_FILES.appPrefs],
+  ['app.option_set', { option: 'telemetry', value: TELEMETRY }, 'setTelemetry', TELEMETRY, 'telemetry', '/h/telemetry.json'],
+  ['app.option_set', { option: 'otel', value: { enabled: true } }, 'setOtel', { enabled: true }, 'otel', '/h/otel.json'],
+  ['app.option_set', { option: 'toolRisk', value: { scope: 'user', marks: {} } }, 'setToolRisk', { scope: 'user', marks: {} }, 'toolRisk', '/h/tool-risk.json'],
+  ['app.option_set', { option: 'opsRetention', value: { days: 3 } }, 'setOpsRetention', { days: 3 }, 'opsRetention', '/h/ops-retention.json'],
+  ['app.option_set', { option: 'updater', value: false }, 'setUpdater', false, 'updater', ''],
+  ['app.option_set', { option: 'loginItem', value: true }, 'setLoginItem', true, 'loginItem', ''],
+  ['scheduler.config_set', { enabled: false }, 'setScheduler', { enabled: false }, 'scheduler', ''],
 ];
 
-test.each(SETS)('set %s %j calls the setter and emits once', async (op, args, fn, arg0, channel) => {
+test.each(SETS)('set %s %j calls the setter and emits once', async (op, args, fn, arg0, area, p) => {
   const { call, calls, sent } = setup();
   const res = await call('set', op, args);
   expect(res.status).toBe(200);
@@ -115,7 +115,8 @@ test.each(SETS)('set %s %j calls the setter and emits once', async (op, args, fn
   expect(c).toHaveLength(1);
   expect(c[0][1]).toEqual(arg0);
   expect(sent).toHaveLength(1);
-  expect(sent[0][0]).toBe(channel);
+  expect(sent[0][0]).toBe('config:changed');
+  expect(sent[0][1]).toEqual({ path: p, mtimeMs: expect.any(Number), kind: 'change', area });
 });
 
 test('app.settings_set merges the patch over the current file', async () => {

@@ -50,7 +50,7 @@ export function appSettingsFile<T extends object = Record<string, unknown>>(path
     const cfg = typeof window === 'undefined' ? undefined : window.api?.config
     if (!cfg?.onChanged) return () => {}
     try { cfg.watch?.([path]) } catch { /* watch is best-effort */ }
-    const off = cfg.onChanged((info) => { if (samePath(info.path, path)) cb() })
+    const off = cfg.onChanged((info) => { if (typeof info?.path === 'string' && info.path !== '' && samePath(info.path, path)) cb() })
     return () => {
       off()
       try { cfg.unwatch?.([path]) } catch { /* best-effort */ }

@@ -154,6 +154,8 @@ export interface ConfigChangedEvent {
   path: string;
   mtimeMs: number;
   kind: 'add' | 'change' | 'unlink';
+  /** Set by agent-op emits (claude|app|telemetry|otel|toolRisk|opsRetention|updater|loginItem|scheduler|plugins); file-less areas send path ''. */
+  area?: string;
 }
 
 export type TranscriptEventKind =

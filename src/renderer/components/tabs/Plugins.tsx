@@ -188,6 +188,15 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
 
   useEffect(() => { void loadRows() }, [loadRows])
 
+  // A plugin agent op (install / set_enabled / uninstall) emits config:changed with
+  // area 'plugins' and path '' — re-read the list so the open window shows it.
+  useEffect(() => {
+    const off = window.api.config?.onChanged?.((info) => {
+      if (info?.area === 'plugins') void loadRows()
+    })
+    return () => { off?.() }
+  }, [loadRows])
+
   // A "Search all config" pick for this tab: once the list has loaded, select the plugin
   // (`plugins:<name@marketplace>`), clearing a filter that would hide it; a miss keeps the
   // selection. Either way the request is consumed.

@@ -51,7 +51,8 @@ function okOrThrow(r, what) {
   return r;
 }
 
-const changed = (/** @type {string} */ p) => ({ path: p, mtimeMs: Date.now(), kind: 'change' });
+/** Plugin ops are file-less on the wire: path '' + area 'plugins'. */
+const pluginsChanged = () => ({ path: '', mtimeMs: Date.now(), kind: 'change', area: 'plugins' });
 
 /** Renderer channel each set op emits (exactly once per success). */
 const CHANNELS = Object.freeze({
@@ -101,7 +102,7 @@ module.exports = [
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
       const r = okOrThrow(await d.installPlugin(a), 'plugin install');
-      sender(ctx)(CHANNELS['plugin.install'], changed(path.join(d.claudeHome(), 'plugins', 'installed_plugins.json')));
+      sender(ctx)(CHANNELS['plugin.install'], pluginsChanged());
       return r;
     },
   }),
@@ -113,7 +114,7 @@ module.exports = [
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
       const r = okOrThrow(await d.setPluginEnabled(a), 'plugin set-enabled');
-      sender(ctx)(CHANNELS['plugin.set_enabled'], changed(path.join(d.claudeHome(), 'settings.json')));
+      sender(ctx)(CHANNELS['plugin.set_enabled'], pluginsChanged());
       return r;
     },
   }),
@@ -125,7 +126,7 @@ module.exports = [
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
       const r = okOrThrow(await d.uninstallPlugin(a), 'plugin uninstall');
-      sender(ctx)(CHANNELS['plugin.uninstall'], changed(path.join(d.claudeHome(), 'plugins', 'installed_plugins.json')));
+      sender(ctx)(CHANNELS['plugin.uninstall'], pluginsChanged());
       return r;
     },
   }),

@@ -124,7 +124,8 @@ describe('extensions agent ops', () => {
     expect(t.calls).toEqual([[fn, args]]);
     expect(t.sent.length).toBe(1);
     expect(t.sent[0][0]).toBe('config:changed');
-    expect(t.sent[0][1].path).toBe(p);
+    expect(t.sent[0][1]).toEqual({ path: '', mtimeMs: expect.any(Number), kind: 'change', area: 'plugins' });
+    void p;
   });
 
   it('unreachable plugin source fails op_failed and emits nothing', async () => {

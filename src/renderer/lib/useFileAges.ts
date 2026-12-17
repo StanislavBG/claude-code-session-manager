@@ -99,6 +99,7 @@ export function useFileAges(sources: ReadonlyArray<FileAgeSource>): Record<strin
     }
     read()
     const off = window.api.config.onChanged((e) => {
+      if (typeof e?.path !== 'string' || e.path === '') return
       if (list.some((s) => e.path === s.path || (s.kind === 'dir' && isUnder(e.path, s.path)))) read()
     })
     return () => {

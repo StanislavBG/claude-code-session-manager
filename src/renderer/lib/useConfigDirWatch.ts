@@ -40,6 +40,7 @@ export function useConfigDirWatch(
     if (resolved.length === 0) return
     window.api.config.watch(resolved, opts)
     const unsubscribe = window.api.config.onChanged((info) => {
+      if (typeof info?.path !== 'string' || info.path === '') return
       if (resolved.includes(info.path)) onChangeRef.current(info.path)
     })
     return () => {

@@ -25,17 +25,20 @@ const FILE_KEYS = /** @type {[string, ...string[]]} */ (Object.keys(APP_SETTINGS
 
 const OPTIONS = /** @type {const} */ (['telemetry', 'otel', 'toolRisk', 'opsRetention', 'updater', 'loginItem']);
 
-/** Channel each set path emits (exactly once per successful set). */
-const CHANNELS = Object.freeze({
-  'claude.patch': 'config:changed',
-  'app.settings_set': 'config:changed',
-  'scheduler.config_set': 'schedule:config-changed',
-  telemetry: 'config:changed',
-  otel: 'config:changed',
-  toolRisk: 'config:changed',
-  opsRetention: 'config:changed',
-  updater: 'updater:status',
-  loginItem: 'loginItem:status',
+/** Every set op emits exactly once on this ONE channel (the preload's config.onChanged). */
+const CHANNEL = 'config:changed';
+
+/** `area` each set path tags its config:changed payload with. */
+const AREAS = Object.freeze({
+  'claude.patch': 'claude',
+  'app.settings_set': 'app',
+  'scheduler.config_set': 'scheduler',
+  telemetry: 'telemetry',
+  otel: 'otel',
+  toolRisk: 'toolRisk',
+  opsRetention: 'opsRetention',
+  updater: 'updater',
+  loginItem: 'loginItem',
 });
 
 function defaultImpl() {
@@ -71,13 +74,11 @@ function impl(ctx) {
   return { ...defaultImpl(), ...((ctx && ctx.deps && ctx.deps.settingsImpl) || {}) };
 }
 
-/** @param {any} ctx @param {string} channel @param {any} payload */
-function emit(ctx, channel, payload) {
+/** File-less areas (scheduler, loginItem, updater) pass path ''. @param {any} ctx @param {string} area @param {string} p */
+function emit(ctx, area, p) {
   const send = ctx && ctx.deps && ctx.deps.sendToRenderer;
-  if (typeof send === 'function') send(channel, payload);
+  if (typeof send === 'function') send(CHANNEL, { path: p, mtimeMs: Date.now(), kind: 'change', area });
 }
-
-const changed = (/** @type {string} */ p) => ({ path: p, mtimeMs: Date.now(), kind: 'change' });
 
 const optionGetArgs = z.discriminatedUnion('option', [
   z.object({ option: z.literal('toolRisk'), value: schemas.toolRiskRead }).strict(),
@@ -114,7 +115,7 @@ module.exports = [
       const d = impl(ctx);
       if (a.cwd) d.validatePath(a.cwd);
       const result = await d.claudePatch(a);
-      emit(ctx, CHANNELS['claude.patch'], changed(result.path));
+      emit(ctx, AREAS['claude.patch'], result.path);
       return result;
     },
   }),
@@ -140,7 +141,7 @@ module.exports = [
       const cur = (r && r.exists && r.data && typeof r.data === 'object') ? r.data : {};
       const next = { ...cur, ...a.patch };
       const result = await d.writeRendererJson(p, next);
-      emit(ctx, CHANNELS['app.settings_set'], changed(p));
+      emit(ctx, AREAS['app.settings_set'], p);
       return { result, data: next };
     },
   }),
@@ -168,36 +169,36 @@ module.exports = [
     args: optionSetArgs,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
-      const ch = /** @type {any} */ (CHANNELS)[a.option];
+      const ch = /** @type {any} */ (AREAS)[a.option];
       /** @type {any} */
       let result;
       switch (a.option) {
         case 'telemetry':
           result = await d.setTelemetry(a.value);
-          emit(ctx, ch, changed(d.telemetryPath()));
+          emit(ctx, ch, d.telemetryPath());
           return result;
         case 'otel':
           result = await d.setOtel(a.value);
           if (result && result.error === 'invalid config') throw new Error('invalid otel config');
-          emit(ctx, ch, changed(d.otelPath()));
+          emit(ctx, ch, d.otelPath());
           return result;
         case 'toolRisk':
           result = await d.setToolRisk(a.value);
           if (!result || !result.ok) throw new Error((result && result.error) || 'toolRisk write failed');
-          emit(ctx, ch, changed(result.path));
+          emit(ctx, ch, result.path);
           return result;
         case 'opsRetention':
           result = await d.setOpsRetention(a.value);
-          emit(ctx, ch, changed(d.opsRetentionPath()));
+          emit(ctx, ch, d.opsRetentionPath());
           return result;
         case 'updater':
           result = await d.setUpdater(a.value);
-          emit(ctx, ch, result);
+          emit(ctx, ch, '');
           return result;
         default:
           result = await d.setLoginItem(a.value);
           if (!result || !result.ok) throw new Error((result && result.error) || 'loginItem set failed');
-          emit(ctx, ch, result.status);
+          emit(ctx, ch, '');
           return result;
       }
     },
@@ -216,11 +217,12 @@ module.exports = [
     args: schemas.setConfigSchema,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const result = await impl(ctx).setScheduler(a);
-      emit(ctx, CHANNELS['scheduler.config_set'], { config: result && result.config });
+      emit(ctx, AREAS['scheduler.config_set'], '');
       return result;
     },
   }),
 ];
 
 module.exports.APP_SETTINGS_FILES = APP_SETTINGS_FILES;
-module.exports.CHANNELS = CHANNELS;
+module.exports.CHANNEL = CHANNEL;
+module.exports.AREAS = AREAS;

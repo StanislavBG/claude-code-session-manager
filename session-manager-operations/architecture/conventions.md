@@ -115,6 +115,11 @@ Published as `claude-code-session-manager` on npm (`npx claude-code-session-mana
 `bin/cli.cjs` spawns the bundled Electron binary; `node-pty` is loaded from its N-API
 prebuilds, with no postinstall step. Linux+darwin only.
 
+**Releases re-pin FreeFall** via `preRelease: ["freefall:bump"]` in
+[`build-target.json`](build-target.md): the builder runs it before the gates and commits any new
+pin. `SKIP` (GitHub unreachable) and `HOLD` (latest release incompatible) both keep the previous
+pin without blocking the release.
+
 **Simple mode**: `--simple` boots a chrome-free single-terminal cockpit (`app:launch-mode` IPC →
 `SimpleShell.tsx`, `DEFAULT_PRESETS[0]`; no persisted-tab hydration).
 

@@ -2,6 +2,7 @@
   "registry": "npm",
   "packageName": "claude-code-session-manager",
   "versionBumpPolicy": "conventional-commits",
+  "preRelease": ["freefall:bump"],
   "gates": ["typecheck", "test:unit"],
   "gateTimeoutSeconds": { "test:unit": 900 }
 }

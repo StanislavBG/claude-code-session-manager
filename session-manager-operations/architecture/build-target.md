@@ -26,6 +26,7 @@ besides one npm convenience fallback.
 | `registry` | Free-form. Where this project actually ships — `npm`, `git-tag`, `container`, … A project that publishes to no registry and releases by tagging says `git-tag`; that is a normal answer, not a missing one. |
 | `packageName` | The name the release is known by. The one field the resolver validates (non-empty string) — a config without it is ignored. |
 | `versionBumpPolicy` | How the next version is chosen, e.g. `conventional-commits`. |
+| `preRelease` | Optional array of project npm script names the builder runs before the gates (e.g. `["freefall:bump"]`), each committed as `chore(deps): <name>` when it changes files. Absent or empty: nothing runs and nothing changes. The discovered `package.json` fallback target has no `preRelease`. |
 | `gates` | Commands/checks that must pass before a release. Names are project-local (npm scripts here; `make test` elsewhere). |
 
 The file only says **what** the target is. **How** to release — the exact command sequence,

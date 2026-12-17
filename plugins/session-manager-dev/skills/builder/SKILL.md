@@ -39,6 +39,17 @@ to walk back once published.
 
 ## 3. Gate and publish preflight
 
+**preRelease.** If `build-target.json` has a non-empty `preRelease` array (absent or empty: skip
+this, nothing runs), first record `git status --porcelain`. Then run each name, in order, as
+`timeout 120 npm run <name>`. After exit 0, stage only the paths newly modified relative to that
+snapshot (`git add -- <path>` per path, never `-A` or `-u`) and, if any, commit
+`chore(deps): <name>` on the branch being released (main), before the version bump. If the commit
+fails, stop the release and quote the git output. Exit handling follows the outcome table in
+`scripts/freefall-bump.cjs`'s header: exit 0 with a `HOLD` or `SKIP` last line → copy that line
+verbatim into the release report and continue (the previous pin stays). Exit 124 (timeout), a
+missing npm script, or any other non-zero exit → stop the release before the gates below, quoting
+the last output line; no bump, tag or publish.
+
 Run each name in `build-target.json`'s `gates` as `timeout <gateTimeoutSeconds[gate] or 300> npm run <gate>`
 (default 300 when `gateTimeoutSeconds` has no entry for that gate), in order,
 against `HEAD`, with no `--skip` flags. With no `gates` entry, run the pre-commit checks the

@@ -16,11 +16,14 @@
  * Handlers never reject: a schema failure -> {ok:false, reason:'invalid-input'};
  * a throw -> {ok:false, reason:'internal-error'}.
  *
- * deps: { schemas } plus optional test overrides { runtime, install, readSettings, writeSettings, audit, now }.
+ * deps: { schemas } plus optional test overrides { runtime, install, readSettings, writeSettings, audit, now,
+ *   isInstalled, platform, socketUp }. run-task answers not-installed (desktopContract) without downloading.
  */
 
 const desktopSettings = require('./desktopSettings.cjs');
 const admin = require('./desktopAdminRoutes.cjs');
+const contract = require('./desktopContract.cjs');
+const { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck } = contract;
 
 const OFF = { ok: false, reason: 'desktop-control-off' };
 
@@ -32,11 +35,10 @@ function depsOf(deps) {
     writeSettings: deps.writeSettings || ((p) => desktopSettings.writeDesktopSettings(p)),
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
+    isInstalled: contract.defaultIsInstalled(deps),
+    platform: deps.platform,
+    socketUp: deps.socketUp,
   };
-}
-
-function issueText(err) {
-  return err.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
 }
 
 /** Wrap so the handler never rejects. */
@@ -71,18 +73,15 @@ function registerDesktopIpc(ipcMain, deps = {}) {
   }));
   ipcMain.handle('desktop:install', safe(async () => d.install()));
   ipcMain.handle('desktop:run-task', safe(async (payload) => {
-    const line = { ts: d.now(), textLength: 0, mode: null, app: null, outcome: 'refused', origin: 'ipc' };
+    const line = buildAuditEntry({ body: payload, origin: 'ipc', ts: d.now() });
     try {
-      if (payload && typeof payload === 'object') {
-        if (typeof payload.text === 'string') line.textLength = payload.text.length;
-        if (typeof payload.mode === 'string') line.mode = payload.mode.slice(0, 20);
-        if (typeof payload.app === 'string') line.app = payload.app.slice(0, 80);
-      }
-      const p = parse(schemas.desktopRunTask, payload);
+      const p = parse(RunTaskSchema, payload);
       if (p.err) return p.err;
       if (!d.readSettings().enabled) return OFF;
+      const ni = await notInstalledCheck(d);
+      if (ni) { line.outcome = ni.reason; return ni; }
       const r = await d.runtime().runTask(p.data);
-      line.outcome = r && r.ok ? (r.outcome || 'done') : (r && (r.outcome || r.reason)) || 'error';
+      line.outcome = outcomeOf(r);
       return r;
     } finally {
       d.audit(line);

@@ -1,0 +1,75 @@
+'use strict';
+
+/**
+ * desktopContract.cjs — the ONE run-task contract shared by /admin/desktop/run-task
+ * (desktopAdminRoutes.cjs) and desktop:run-task IPC (desktopIpc.cjs), so the two
+ * entry points cannot drift: schema, issue text, audit line, not-installed rule.
+ */
+
+const { z } = require('zod');
+const { MODES } = require('./desktopSettings.cjs');
+
+const RunTaskSchema = z.object({
+  text: z.string().min(1).max(500),
+  mode: z.enum(MODES),
+  app: z.string().max(80).nullable().optional(),
+  seconds: z.number().int().min(5).max(300).optional(),
+}).strict();
+
+/** Zod error -> "path: message; ..." */
+function issueText(err) {
+  return err.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
+}
+
+/**
+ * Audit line from the RAW, unparsed body (so refused invalid bodies audit the same
+ * on both paths). The task text is never logged, only its length.
+ */
+function buildAuditEntry({ body, outcome = 'refused', origin, ts }) {
+  const line = { ts, textLength: 0, mode: null, app: null, outcome, origin };
+  if (body && typeof body === 'object') {
+    if (typeof body.text === 'string') line.textLength = body.text.length;
+    if (typeof body.mode === 'string') line.mode = body.mode.slice(0, 20);
+    if (typeof body.app === 'string') line.app = body.app.slice(0, 80);
+  }
+  return line;
+}
+
+/** Outcome string for a runtime.runTask() result. */
+function outcomeOf(r) {
+  return r && r.ok ? (r.outcome || 'done') : (r && (r.outcome || r.reason)) || 'error';
+}
+
+const NOT_INSTALLED = { ok: false, reason: 'not-installed' };
+
+/**
+ * Not-installed pre-check; never downloads. Returns NOT_INSTALLED or null (go on).
+ * darwin carve-out: a running Freefall.app answering its control socket counts as
+ * installed even without our marker (the user may have installed it themselves).
+ * o: { isInstalled, platform?, socketUp? }
+ */
+async function notInstalledCheck({ isInstalled, platform = process.platform, socketUp } = {}) {
+  let installed = false;
+  try {
+    const r = await isInstalled();
+    installed = !!(r && r.installed === true);
+  } catch { installed = false; }
+  if (installed) return null;
+  if (platform === 'darwin') {
+    const up = socketUp || (async () => {
+      await require('./freefallControlSocket.cjs').call('tasks', {});
+      return true;
+    });
+    try { if (await up()) return null; } catch { /* socket down */ }
+  }
+  return NOT_INSTALLED;
+}
+
+/** Default isInstalled for an entry point's deps: fakes (injected runtime) skip the check. */
+function defaultIsInstalled(deps) {
+  if (deps.isInstalled) return deps.isInstalled;
+  if (deps.runtime) return () => ({ installed: true });
+  return () => require('./freefallInstall.cjs').isInstalled();
+}
+
+module.exports = { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };

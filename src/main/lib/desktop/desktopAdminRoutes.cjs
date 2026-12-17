@@ -19,19 +19,14 @@
  * Only /install downloads. deps (tests): { runtime, install, readSettings, audit, now, readPin }.
  */
 
-const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 const desktopSettings = require('./desktopSettings.cjs');
 
 const BODY_MAX = 64 * 1024;
 const OFF = { ok: false, reason: 'desktop-control-off' };
 
-const RunTaskSchema = z.object({
-  text: z.string().min(1).max(500),
-  mode: z.enum(desktopSettings.MODES),
-  app: z.string().max(80).nullable().optional(),
-  seconds: z.number().int().min(5).max(300).optional(),
-}).strict();
+const contract = require('./desktopContract.cjs');
+const { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck } = contract;
 
 let runtime = null;
 
@@ -95,12 +90,11 @@ function depsOf(deps) {
     readSettings: deps.readSettings || (() => desktopSettings.readDesktopSettings()),
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
+    isInstalled: contract.defaultIsInstalled(deps),
+    platform: deps.platform,
+    socketUp: deps.socketUp,
     readPin: deps.readPin || (() => require('./freefallPin.cjs').readPin()),
   };
-}
-
-function issueText(err) {
-  return err.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
 }
 
 async function readJson(req) {
@@ -124,7 +118,7 @@ function runTaskHandler(d) {
   return async (req, res) => {
     const h = req.headers || {};
     const origin = typeof h['x-sm-origin'] === 'string' && h['x-sm-origin'] ? h['x-sm-origin'].slice(0, 100) : 'unknown';
-    const line = { ts: d.now(), textLength: 0, mode: null, app: null, outcome: 'refused', origin };
+    let line = buildAuditEntry({ body: null, origin, ts: d.now() });
     let status = 500; let out = { ok: false, reason: 'internal' };
     try {
       let body;
@@ -132,17 +126,15 @@ function runTaskHandler(d) {
         status = 400; out = { ok: false, reason: 'invalid-input', detail: (e && e.message) || 'invalid JSON body' };
         return;
       }
-      if (body && typeof body === 'object') {
-        if (typeof body.text === 'string') line.textLength = body.text.length;
-        if (typeof body.mode === 'string') line.mode = body.mode.slice(0, 20);
-        if (typeof body.app === 'string') line.app = body.app.slice(0, 80);
-      }
+      line = buildAuditEntry({ body, origin, ts: line.ts });
       const p = RunTaskSchema.safeParse(body);
       if (!p.success) { status = 400; out = { ok: false, reason: 'invalid-input', detail: issueText(p.error) }; return; }
       if (!d.readSettings().enabled) { status = 409; out = OFF; return; }
+      const ni = await notInstalledCheck(d);
+      if (ni) { status = 200; out = ni; line.outcome = ni.reason; return; }
       const r = await d.runtime().runTask(p.data);
       status = 200; out = r;
-      line.outcome = r && r.ok ? (r.outcome || 'done') : (r && (r.outcome || r.reason)) || 'error';
+      line.outcome = outcomeOf(r);
     } finally {
       d.audit(line);
       sendJson(res, status, out);

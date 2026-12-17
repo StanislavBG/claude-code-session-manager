@@ -1837,12 +1837,8 @@ const desktopSetSettings = z.object({
   defaultMode: z.enum(DESKTOP_MODES).optional(),
   hostedConsent: z.boolean().optional(),
 }).strict();
-const desktopRunTask = z.object({
-  text: z.string().min(1).max(500),
-  mode: z.enum(DESKTOP_MODES),
-  app: z.string().max(80).nullable().optional(),
-  seconds: z.number().int().min(5).max(300).optional(),
-}).strict();
+// One run-task contract for IPC + admin route (lib/desktop/desktopContract.cjs).
+const desktopRunTask = require('./lib/desktop/desktopContract.cjs').RunTaskSchema;
 
 /**
  * Wrap an IPC handler with schema validation. Returns a new handler that

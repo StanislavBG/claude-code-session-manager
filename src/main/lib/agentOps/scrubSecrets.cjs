@@ -21,7 +21,7 @@ function scrubSecrets(v) {
 /** Object keys whose whole subtree config.view replaces with '[redacted]' (structural, any depth). */
 const REDACT_KEY_RE = /^(env|environment|headers|auth|credentials|secrets)$/i;
 const KEY_SRC = '[A-Za-z0-9_.-]*(?:token|secret|password|api[_-]?key|accesstoken|authorization)[A-Za-z0-9_.-]*';
-const SUFFIX_KEY_SRC = '[A-Za-z0-9_.-]*(?:_KEY|_SK|_TOKEN|_SECRET|PASSWORD|PASS)';
+const SUFFIX_KEY_SRC = '[A-Za-z0-9_.-]*(?:_KEY|_SK|_TOKEN|_SECRET|PASSWORD|PASS|PWD|PASSWD|PRIVATEKEY|SSHKEY|APIKEY)';
 
 /** Credential words that must be a WHOLE segment of a key name (author/monkey/passage never match). */
 const SECRET_SEGMENTS = new Set(['PWD', 'PASSWD', 'PASSWORD', 'PASS', 'SECRET', 'TOKEN', 'KEY', 'APIKEY', 'AUTH', 'AUTHORIZATION']);

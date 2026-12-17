@@ -14,3 +14,9 @@ test('secret key lines and flags are still redacted', () => {
   const out = scrubText(['MY_PWD=S1', 'api_key: S2', 'apiKey=S3', 'AUTH_TOKEN=S4', 'passwd: S5', 'run --password S6', '--secret=S7'].join('\n'));
   for (const leak of ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7']) expect(out, leak).not.toContain(leak);
 });
+
+test('concatenated credential names ending in PWD/PASSWD/PRIVATEKEY/SSHKEY/APIKEY are redacted', () => {
+  for (const [s, leak] of [['PRIVATEKEY=abc1', 'abc1'], ['DBPWD=abc2', 'abc2'], ['SSHKEY=abc3', 'abc3'], ['dbPasswd: abc4', 'abc4'], ['MYAPIKEY=abc5', 'abc5']]) {
+    expect(scrubText(s), s).not.toContain(leak);
+  }
+});

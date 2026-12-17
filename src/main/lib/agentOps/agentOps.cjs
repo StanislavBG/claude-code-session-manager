@@ -17,8 +17,7 @@
  *                (session, op, sha256(args)). Opt out ONLY with humanQuote:false.
  *     run(args, ctx) -> result (may be async). ctx = { originClaudeSessionId,
  *                cwd, epicId, deps } — deps = what index.cjs wired
- *                (sendToRenderer, onMacrosChanged, onNeedsYouChanged,
- *                onEpicMarkCompletedRequested). Throw => 500 op_failed.
+ *                (sendToRenderer, onMacrosChanged, onNeedsYouChanged). Throw => 500 op_failed.
  *
  * ROUTES  POST /admin/ops/get | /admin/ops/set  (body ≤ 1 MiB, strict)
  *   { op, args?, originClaudeSessionId?, originProjectRoot?, humanRequestQuote? }

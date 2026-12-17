@@ -99,13 +99,6 @@ const adminHttp = createAdminHttp();
 require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
   onMacrosChanged: () => broadcastMacrosChanged(),
   onNeedsYouChanged: broadcastNeedsYouChanged,
-  // The renderer owns the Mark completed flow; false = no live window to run it.
-  onEpicMarkCompletedRequested: (/** @type {{ cwd: string, epicId: string, claudeSessionId: string }} */ payload) =>
-  {
-    const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());
-    sendIfAlive(mainWindow, 'promptSessions:markCompletedRequested', payload);
-    return alive;
-  },
   // Agent ops (lib/agentOps): true when the window was alive to receive it.
   sendToRenderer: (/** @type {string} */ channel, /** @type {any} */ payload) => {
     const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());

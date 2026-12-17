@@ -1,0 +1,185 @@
+'use strict';
+const { EventEmitter } = require('events');
+const { registerAgentOpsRoutes } = require('../agentOps.cjs');
+const epicOps = require('../ops/epic.cjs');
+
+function mkReq(body) {
+  const req = new EventEmitter();
+  req.destroy = () => {};
+  setImmediate(() => { req.emit('data', Buffer.from(body)); req.emit('end'); });
+  return req;
+}
+function mkRes() {
+  const res = { status: 0, body: null };
+  res.writeHead = (s) => { res.status = s; };
+  res.setHeader = () => {};
+  res.end = (b) => { res.body = JSON.parse(b); };
+  return res;
+}
+
+const NOTE = 'runs after your turn ends; check epic status afterwards';
+
+function setup(over = {}) {
+  const routes = {};
+  const calls = [];
+  const sent = [];
+  const sessions = {
+    own: { id: 'own', status: 'active', claudeSessionId: 'own' },
+    prop: { id: 'prop', status: 'proposed', claudeSessionId: 'prop' },
+    wt: { id: 'wt', status: 'active', claudeSessionId: 'wt', worktree: { branch: 'sm-epic/wt', dir: '/p/wt', status: 'active' } },
+    ...(over.sessions || {}),
+  };
+  const rec = (name, ret) => (...a) => { calls.push([name, ...a]); return typeof ret === 'function' ? ret(...a) : ret; };
+  const epicImpl = {
+    validatePath: (p) => p,
+    readActiveIndex: () => ({ sessions }),
+    readArchived: (cwd, id) => (id === 'done' ? { exists: true, data: { status: 'completed', session: { id: 'done', claudeSessionId: 'done' } } } : { exists: false, data: null }),
+    listArchived: rec('listArchived', { ok: true, ids: ['done'] }),
+    readSessionTranscript: rec('readSessionTranscript', { exists: true, text: '{}' }),
+    reopenEpic: rec('reopenEpic', { ok: true, session: { status: 'active' }, alreadyOpen: false }),
+    recordOwnerComment: rec('recordOwnerComment', { ok: true }),
+    sendBack: rec('sendBack', { ok: true, delivery: 'x', recorded: { ok: true } }),
+    mergeToMain: rec('mergeToMain', { ok: true, status: 'merged', integrated: true }),
+    setWorktreeDisabled: rec('setWorktreeDisabled', (_c, d) => d),
+    ...(over.epicImpl || {}),
+  };
+  registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
+    ops: epicOps,
+    resolveProjectContext: ({ originClaudeSessionId }) => (originClaudeSessionId === 'own'
+      ? { epicId: 'own', cwd: '/p' } : originClaudeSessionId === 'prop' ? { epicId: 'prop', cwd: '/p' } : { epicId: null, cwd: null }),
+    findHumanPromptContaining: (s, q) => (q === 'yes' ? { text: q, at: 1 } : null),
+    findAffirmedQuestion: () => null,
+    appendAuditEvent: () => {},
+    sendToRenderer: over.sendToRenderer || ((ch, p) => { sent.push([ch, p]); return true; }),
+    epicImpl,
+  });
+  const call = async (kind, body) => {
+    const res = mkRes();
+    await routes[`/admin/ops/${kind}`](mkReq(JSON.stringify(body)), res);
+    return res;
+  };
+  const set = (op, args, extra = {}) => call('set', { op, args, originClaudeSessionId: 'own', ...extra });
+  const get = (op, args) => call('get', { op, args, originClaudeSessionId: 'own' });
+  return { set, get, calls, sent };
+}
+
+test('registers every epic op with the right kind and quote default', () => {
+  const by = Object.fromEntries(epicOps.map((o) => [o.name, o]));
+  for (const n of ['epic.complete', 'epic.worktree_set']) expect(by[n].humanQuote).toBe(false);
+  for (const n of ['epic.approve', 'epic.discard', 'epic.reopen', 'epic.comment', 'epic.send_back', 'epic.merge']) {
+    expect(by[n].kind).toBe('set');
+    expect(by[n].humanQuote).toBe(true);
+  }
+  expect(by['epic.archived'].kind).toBe('get');
+  expect(by['epic.transcript'].kind).toBe('get');
+});
+
+describe('epic.complete (was POST /admin/epic/mark-completed)', () => {
+  test('own active Epic → handed to renderer, scheduled', async () => {
+    const { set, sent } = setup();
+    const r = await set('epic.complete', {});
+    expect(r.status).toBe(200);
+    expect(r.body.result).toEqual({ scheduled: true, note: NOTE });
+    expect(sent).toEqual([['promptSessions:agentRequest', { action: 'complete', cwd: '/p', epicId: 'own', claudeSessionId: 'own' }]]);
+  });
+  test('wrong Epic → op_failed not_own_epic', async () => {
+    const { set, sent } = setup();
+    const r = await set('epic.complete', { epicId: 'prop' });
+    expect(r.status).toBe(500);
+    expect(r.body.reason).toMatch(/not_own_epic/);
+    expect(sent).toEqual([]);
+  });
+  test('non-Epic caller → 403 caller_not_interactive', async () => {
+    const r = await setup().set('epic.complete', {}, { originClaudeSessionId: 'job' });
+    expect(r.status).toBe(403);
+  });
+  test('proposed → not_active; completed → already_completed', async () => {
+    let r = await setup().set('epic.complete', {}, { originClaudeSessionId: 'prop' });
+    expect(r.body.reason).toMatch(/not_active/);
+    r = await setup({ sessions: { own: { id: 'own', status: 'completed' } } }).set('epic.complete', {});
+    expect(r.body.reason).toMatch(/already_completed/);
+  });
+  test('no live window → app_window_unavailable', async () => {
+    const r = await setup({ sendToRenderer: () => false }).set('epic.complete', {});
+    expect(r.status).toBe(500);
+    expect(r.body.reason).toMatch(/app_window_unavailable/);
+  });
+});
+
+describe('epic.approve / epic.discard', () => {
+  test('approve needs a human quote', async () => {
+    const r = await setup().set('epic.approve', { epicId: 'prop' });
+    expect(r.status).toBe(403);
+    expect(r.body.error).toBe('human_request_unverified');
+  });
+  test('approve proposed → renderer', async () => {
+    const { set, sent } = setup();
+    const r = await set('epic.approve', { epicId: 'prop' }, { humanRequestQuote: 'yes' });
+    expect(r.body.result).toEqual({ scheduled: true, note: NOTE });
+    expect(sent[0]).toEqual(['promptSessions:agentRequest', { action: 'approve', cwd: '/p', epicId: 'prop', claudeSessionId: 'prop' }]);
+  });
+  test('approve refuses non-proposed; unknown → epic_not_found', async () => {
+    let r = await setup().set('epic.approve', { epicId: 'own' }, { humanRequestQuote: 'yes' });
+    expect(r.body.reason).toMatch(/not_proposed/);
+    r = await setup().set('epic.approve', { epicId: 'nope' }, { humanRequestQuote: 'yes' });
+    expect(r.body.reason).toMatch(/epic_not_found/);
+  });
+  test('discard → renderer; completed refused; no window → fail', async () => {
+    const s = setup();
+    const r = await s.set('epic.discard', { epicId: 'prop' }, { humanRequestQuote: 'yes' });
+    expect(r.body.result.scheduled).toBe(true);
+    expect(s.sent[0][1].action).toBe('discard');
+    expect((await setup().set('epic.discard', { epicId: 'done' }, { humanRequestQuote: 'yes' })).body.reason).toMatch(/already_completed/);
+    expect((await setup({ sendToRenderer: () => false }).set('epic.discard', { epicId: 'prop' }, { humanRequestQuote: 'yes' })).body.reason).toMatch(/app_window_unavailable/);
+  });
+});
+
+describe('main-function ops', () => {
+  test('reopen calls reopenEpic; missing quote refused', async () => {
+    const s = setup();
+    expect((await s.set('epic.reopen', { epicId: 'done' })).status).toBe(403);
+    const r = await s.set('epic.reopen', { epicId: 'done' }, { humanRequestQuote: 'yes' });
+    expect(r.body.result).toEqual({ epicId: 'done', alreadyOpen: false, status: 'active' });
+    expect(s.calls).toContainEqual(['reopenEpic', { cwd: '/p', epicId: 'done' }]);
+  });
+  test('comment + send_back call ownerComment', async () => {
+    const s = setup();
+    await s.set('epic.comment', { epicId: 'prop', comment: 'hi' }, { humanRequestQuote: 'yes' });
+    expect(s.calls).toContainEqual(['recordOwnerComment', { cwd: '/p', epicId: 'prop', comment: 'hi', mode: 'approve' }]);
+    const r = await s.set('epic.send_back', { epicId: 'prop', comment: 'no' }, { humanRequestQuote: 'yes' });
+    expect(r.body.result.ok).toBe(true);
+    expect(s.calls).toContainEqual(['sendBack', { cwd: '/p', epicId: 'prop', comment: 'no' }]);
+    const bad = await setup({ epicImpl: { recordOwnerComment: () => ({ ok: false, error: 'x' }) } })
+      .set('epic.comment', { epicId: 'prop', comment: 'hi' }, { humanRequestQuote: 'yes' });
+    expect(bad.body.reason).toMatch(/comment_failed/);
+  });
+  test('merge uses the row worktree; no worktree refused', async () => {
+    const s = setup();
+    const r = await s.set('epic.merge', { epicId: 'wt' }, { humanRequestQuote: 'yes' });
+    expect(r.body.result.status).toBe('merged');
+    expect(s.calls).toContainEqual(['mergeToMain', '/p', 'wt', 'sm-epic/wt', '/p/wt', undefined]);
+    expect((await s.set('epic.merge', { epicId: 'own' }, { humanRequestQuote: 'yes' })).body.reason).toMatch(/no_active_worktree/);
+  });
+  test('worktree_set needs no quote; explicit cwd wins', async () => {
+    const s = setup();
+    const r = await s.set('epic.worktree_set', { disabled: true, cwd: '/q' });
+    expect(r.body.result).toEqual({ disabled: true });
+    expect(s.calls).toContainEqual(['setWorktreeDisabled', '/q', true]);
+  });
+});
+
+describe('gets', () => {
+  test('archived list + one', async () => {
+    const s = setup();
+    expect((await s.get('epic.archived', {})).body.result).toEqual({ ok: true, ids: ['done'] });
+    expect((await s.get('epic.archived', { epicId: 'done' })).body.result.status).toBe('completed');
+    expect((await s.get('epic.archived', { epicId: 'nope' })).body.reason).toMatch(/epic_not_found/);
+  });
+  test('transcript reads by claudeSessionId', async () => {
+    const s = setup();
+    const r = await s.get('epic.transcript', { epicId: 'own' });
+    expect(r.body.result).toEqual({ exists: true, text: '{}' });
+    expect(s.calls).toContainEqual(['readSessionTranscript', '/p', 'own']);
+    expect((await s.get('epic.transcript', { epicId: 'nope' })).body.reason).toMatch(/epic_not_found/);
+  });
+});

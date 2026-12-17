@@ -15,6 +15,8 @@
  *     humanQuote sets default TRUE: the caller must pass humanRequestQuote that the
  *                human typed (or affirmed) in originClaudeSessionId; single-use per
  *                (session, op, sha256(humanRequestQuote)), reserved before run, freed only if run throws. Opt out ONLY with humanQuote:false.
+ *     sensitive  get only, default false: can return file/transcript/MCP command text, so it
+ *                refuses (403 caller_not_interactive) any caller without an interactive Epic.
  *     run(args, ctx) -> result (may be async). ctx = { originClaudeSessionId,
  *                cwd, epicId, deps } — deps = what index.cjs wired
  *                (sendToRenderer, onMacrosChanged, onNeedsYouChanged). Throw => 500 op_failed.
@@ -22,7 +24,7 @@
  * ROUTES  POST /admin/ops/get | /admin/ops/set  (body ≤ 1 MiB, strict)
  *   { op, args?, originClaudeSessionId?, originProjectRoot?, humanRequestQuote? }
  *   400 invalid_request | 404 unknown_op | 400 wrong_kind | 400 invalid_args |
- *   403 caller_not_interactive (set, no Epic) | 403 human_request_unverified |
+ *   403 caller_not_interactive (set or sensitive get, no Epic) | 403 human_request_unverified |
  *   409 request_already_used | 500 op_failed | 200 { ok, op, result }.
  *   One agent_op audit row per successful set.
  * No Electron requires here.
@@ -36,16 +38,16 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const QUOTE_TTL_MS = 24 * 60 * 60 * 1000;
 const NAME_RE = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
 
-/** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, run: Function }} AgentOp */
+/** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, sensitive: boolean, run: Function }} AgentOp */
 
-/** @param {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote?: boolean, run: Function }} spec @returns {AgentOp} */
+/** @param {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote?: boolean, sensitive?: boolean, run: Function }} spec @returns {AgentOp} */
 function defineOp(spec) {
   if (!spec || typeof spec.name !== 'string' || !NAME_RE.test(spec.name)) throw new Error(`agentOps: bad op name ${spec && spec.name}`);
   if (spec.kind !== 'get' && spec.kind !== 'set') throw new Error(`agentOps: ${spec.name} kind must be get|set`);
   if (typeof spec.run !== 'function') throw new Error(`agentOps: ${spec.name} needs run()`);
   if (!spec.args || typeof spec.args.safeParse !== 'function') throw new Error(`agentOps: ${spec.name} args must be a zod schema`);
   const humanQuote = spec.kind === 'set' ? spec.humanQuote !== false : spec.humanQuote === true;
-  return { name: spec.name, kind: spec.kind, summary: String(spec.summary || ''), args: spec.args, humanQuote, run: spec.run };
+  return { name: spec.name, kind: spec.kind, summary: String(spec.summary || ''), args: spec.args, humanQuote, sensitive: spec.sensitive === true, run: spec.run };
 }
 
 /** @param {AgentOp[]} ops @returns {Map<string, AgentOp>} */
@@ -61,7 +63,7 @@ function buildRegistry(ops) {
 /** @param {AgentOp} op */
 function describe(op) {
   /** @type {any} */
-  const row = { name: op.name, kind: op.kind, summary: op.summary, humanQuote: op.humanQuote };
+  const row = { name: op.name, kind: op.kind, summary: op.summary, humanQuote: op.humanQuote, sensitive: op.sensitive };
   try {
     const js = /** @type {any} */ (z).toJSONSchema(op.args, { unrepresentable: 'any' });
     // 'any' turns an unrepresentable schema (z.custom) into {} — say so instead of implying "anything goes".
@@ -162,11 +164,11 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
       const cwd = (pc && (pc.epicCwd || pc.cwd)) || null;
 
       let quoteKey = null;
+      if ((kind === 'set' || op.sensitive) && (!epicId || !originClaudeSessionId)) {
+        sendJson(res, 403, { ok: false, error: 'caller_not_interactive', reason: `${kind === 'set' ? 'set ops' : `${name} (sensitive)`} run only from an interactive Epic session` });
+        return;
+      }
       if (kind === 'set') {
-        if (!epicId || !originClaudeSessionId) {
-          sendJson(res, 403, { ok: false, error: 'caller_not_interactive', reason: 'set ops run only from an interactive Epic session' });
-          return;
-        }
         if (op.humanQuote) {
           const t = now();
           let found = null;

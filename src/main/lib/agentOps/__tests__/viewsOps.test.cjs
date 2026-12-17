@@ -37,12 +37,15 @@ function mkRes() {
   return res;
 }
 
-function setup(viewsImpl) {
+// Default caller = an interactive Epic session (cwd null); { interactive: false } = a script/job without an Epic.
+function setup(viewsImpl, { interactive = true, cwd = null } = {}) {
   const routes = {};
-  registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, { ops: viewsOps, viewsImpl });
+  registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
+    ops: viewsOps, viewsImpl, resolveProjectContext: () => (interactive ? { epicId: 'e1', cwd } : { epicId: null, cwd }),
+  });
   return async (op, args) => {
     const res = mkRes();
-    await routes['/admin/ops/get'](mkReq(JSON.stringify({ op, args })), res);
+    await routes['/admin/ops/get'](mkReq(JSON.stringify({ op, args, originClaudeSessionId: 's1' })), res);
     return res;
   };
 }
@@ -172,4 +175,55 @@ test('dispatch: each what reaches its impl function with the IPC arguments', asy
     ['voiceEngineStatus', []],
     ['validatePath', ['/p']],
   ]);
+});
+
+test('sensitive views refuse a caller without an interactive Epic; ops.list shows the flag; other gets answer 200', async () => {
+  const call = setup({ mcpStatus: () => ({ ok: true }), transcriptReadRef: () => 'x', desktopSettings: () => ({ enabled: true }) }, { interactive: false });
+  for (const [op, args] of [['config.view', { what: 'exists', path: path.join(HOME, '.claude/settings.json') }],
+    ['transcript.view', { what: 'read_ref', filePath: '/f', byteOffset: 0, byteLength: 10 }], ['mcp.view', { what: 'status' }]]) {
+    const r = await call(op, args);
+    expect(r.status, op).toBe(403);
+    expect(r.body.error).toBe('caller_not_interactive');
+  }
+  expect((await call('desktop.view', { what: 'settings' })).status).toBe(200);
+  const list = (await call('ops.list', {})).body.result;
+  const flag = Object.fromEntries(list.map((o) => [o.name, o.sensitive]));
+  expect(flag).toMatchObject({ 'config.view': true, 'transcript.view': true, 'mcp.view': true, 'desktop.view': false });
+});
+
+test('refutation probe strings never reach the response', async () => {
+  write('.claude/probe.json', JSON.stringify({ mcpServers: { s: { command: 'x', args: ['--api-key', 'S4', 'https://S7@host', 'https://h/x?key=S8', 'postgres://u:S9p@ss@h/db'], environment: { X: 'S11' } } } }));
+  write('.claude/probe.md', ['passwd: S13', 'Authorization: Basic S18', 'MY_PWD=S22', 'k sk-' + 'A'.repeat(24), 'g glpat-S24', 'run --token S25 now'].join('\n'));
+  const call = setup({});
+  const rj = await call('config.view', { what: 'read_json', path: path.join(HOME, '.claude/probe.json') });
+  const rt = await call('config.view', { what: 'read_text', path: path.join(HOME, '.claude/probe.md') });
+  expect(rj.status).toBe(200);
+  expect(rt.status).toBe(200);
+  const out = JSON.stringify(rj.body) + JSON.stringify(rt.body);
+  for (const leak of ['S4', 'S7', 'S8', 'S9p', 'ss@h', 'S11', 'S13', 'S18', 'S22', 'A'.repeat(24), 'S24', 'S25']) expect(out, leak).not.toContain(leak);
+  expect(rj.body.result.data.mcpServers.s.command).toBe('x');
+});
+
+test('transcript read_ref and mcp status/check_server output is scrubbed', async () => {
+  const call = setup({
+    transcriptReadRef: () => ({ ok: true, text: 'curl -H "Authorization: Bearer T1secret" https://T2tok@h' }),
+    mcpStatus: () => ({ servers: [{ name: 's', command: 'srv --api-key T3key', args: ['--token', 'T4tok'] }] }),
+    mcpCheckServer: () => ({ ok: true, detail: 'TOKEN=T5tok' }),
+  });
+  const out = JSON.stringify((await call('transcript.view', { what: 'read_ref', filePath: '/f', byteOffset: 0, byteLength: 10 })).body)
+    + JSON.stringify((await call('mcp.view', { what: 'status' })).body)
+    + JSON.stringify((await call('mcp.view', { what: 'check_server', name: 's', source: 'user' })).body);
+  for (const leak of ['T1secret', 'T2tok', 'T3key', 'T4tok', 'T5tok']) expect(out, leak).not.toContain(leak);
+});
+
+test('with a cwd, CLAUDE.md is allowed under cwd or directly in HOME, not elsewhere under HOME', async () => {
+  write('other/CLAUDE.md', 'other');
+  write('CLAUDE.md', 'home');
+  write('proj/sub/CLAUDE.md', 'deep');
+  const call = setup({}, { cwd: path.join(HOME, 'proj') });
+  const bad = await call('config.view', { what: 'read_text', path: path.join(HOME, 'other/CLAUDE.md') });
+  expect(bad.body).toMatchObject({ error: 'op_failed', reason: 'path_not_allowed' });
+  for (const rel of ['CLAUDE.md', 'proj/CLAUDE.md', 'proj/sub/CLAUDE.md']) {
+    expect((await call('config.view', { what: 'read_text', path: path.join(HOME, rel) })).status, rel).toBe(200);
+  }
 });

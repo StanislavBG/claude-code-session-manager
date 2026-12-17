@@ -6,9 +6,10 @@
  * Each `what` calls the SAME function its IPC handler calls: lazy require() for
  * modules without an Electron-bound instance; the rest come from ctx.deps.viewsImpl,
  * wired in index.cjs (forwarded by adminRouteRegistry.cjs).
+ * SENSITIVE: config.view, transcript.view, mcp.view refuse callers without an interactive Epic (403).
  * SECRETS: every result runs through scrubSecrets; config.view fails closed: real paths only
- * under ~/.claude/, <ctx.cwd>/.claude/ or a CLAUDE.md/AGENTS.md/.mcp.json (null cwd: ~/.claude/ only), never a credential name;
- * read_json answers { data } with env|headers|auth|credentials|secrets subtrees redacted; read_text is .md only. No op here scans ~/.claude/projects (no project-wide cwd scan).
+ * under ~/.claude/, <ctx.cwd>/.claude/ or a CLAUDE.md/AGENTS.md/.mcp.json at <ctx.cwd> (any depth) or directly in ~ (null cwd: ~/.claude/ only), never a credential name;
+ * read_json answers { data } with env|environment|headers|auth|credentials|secrets subtrees redacted; read_text is .md only. No op here scans ~/.claude/projects (no project-wide cwd scan).
  * Test seam: ctx.deps.viewsImpl overrides any function in defaultImpl().
  */
 const fs = require('fs');
@@ -17,7 +18,7 @@ const path = require('path');
 const { z } = require('zod');
 const { defineOp } = require('../agentOps.cjs');
 const { schemas: s } = require('../../../ipcSchemas.cjs');
-const { scrubSecrets, scrubText, redactValues } = require('../scrubSecrets.cjs');
+const { scrubSecrets, scrubText, scrubDeep, redactValues } = require('../scrubSecrets.cjs');
 
 const M = '../../../';
 function defaultImpl() {
@@ -127,7 +128,8 @@ function realAllowed(real, cwd) {
   if (within(real, path.join(home, '.claude'))) return true;
   if (!proj) return false;
   if (proj && within(real, path.join(proj, '.claude'))) return true;
-  return ROOT_FILES.has(path.basename(real)) && (within(real, home) || (!!proj && within(real, proj)));
+  if (!ROOT_FILES.has(path.basename(real))) return false;
+  return within(real, proj) || path.dirname(real) === home;
 }
 
 /** Resolve + guard a config.view path; returns the real path. @param {string} p @param {string|null} cwd */
@@ -184,9 +186,9 @@ const union = (members) => z.discriminatedUnion('what', members);
 const cwdArg = z.object({ cwd: z.string().min(1).max(4096) });
 
 /** @param {string} name @param {string} summary @param {any} args @param {(a: any, i: any, ctx: any) => any} run */
-function view(name, summary, args, run) {
+function view(name, summary, args, run, sensitive = false) {
   return defineOp({
-    name, kind: 'get', summary, args,
+    name, kind: 'get', summary, args, sensitive,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => scrubSecrets(await run(a, impl(ctx), ctx)),
   });
 }
@@ -220,7 +222,7 @@ module.exports = [
       }
       if (a.what === 'parse_imports') return filterImports(await i.configParseImports(p), cwd);
       return filterListing(await i.configListDir(p, a.opts), cwd);
-    }),
+    }, true),
   view('telemetry.view', 'Telemetry reads: what otel_status|otel_config_path|status|config_path|recent_records (as otel:* / telemetry:*).',
     union([w('otel_status'), w('otel_config_path'), w('status'), w('config_path'), w('recent_records')]),
     (a, i) => {
@@ -266,24 +268,24 @@ module.exports = [
     }),
   view('transcript.view', 'Transcript reads: what path|exists (cwd, sessionUuid) | read_ref (filePath, byteOffset, byteLength).',
     union([w('path', s.transcriptPath), w('exists', s.transcriptPath), w('read_ref', s.transcriptReadRef)]),
-    (a, i) => {
+    async (a, i) => {
       const { what, ...p } = a;
       if (what === 'path') return i.transcriptPath(p.cwd, p.sessionUuid);
       if (what === 'exists') return i.transcriptExists(p.cwd, p.sessionUuid);
-      return i.transcriptReadRef(p);
-    }),
+      return scrubDeep(await i.transcriptReadRef(p));
+    }, true),
   view('mcp.view', 'MCP/extension reads: what status|check_server|packs|plugins (as mcp:* / packs:list / plugins:list).',
     union([w('status'), w('check_server', s.mcpCheckServer), w('packs'), w('plugins')]),
-    (a, i) => {
+    async (a, i) => {
       const { what, ...p } = a;
-      if (what === 'status') return i.mcpStatus();
+      if (what === 'status') return scrubDeep(await i.mcpStatus());
       if (what === 'check_server') {
         if (p.source === 'project') i.validatePath(p.cwd);
-        return i.mcpCheckServer(p);
+        return scrubDeep(await i.mcpCheckServer(p));
       }
       if (what === 'packs') return i.packsList();
       return i.pluginsList();
-    }),
+    }, true),
   view('desktop.view', 'FreeFall desktop reads: what settings (as desktop:get-settings).',
     union([w('settings')]),
     (_a, i) => ({ ok: true, settings: i.desktopSettings() })),

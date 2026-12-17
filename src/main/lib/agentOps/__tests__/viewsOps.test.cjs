@@ -16,6 +16,11 @@ write('.docker/config.json', '{"auths":{}}');
 write('.claude/rules/valid_input.md', 'rules ok');
 write('.claude/skills/android_notes.md', 'notes ok');
 write('.claude.json', '{"x":1}');
+const ENV = { env: { OPENAI_KEY: 'sk-proj-a', STRIPE_SK: 'sk_live_b', DATABASE_URL: 'postgres://u:pw@h/db' }, headers: { X: 'y' } };
+write('.claude/proj-settings.json', JSON.stringify({ ...ENV, note: 'db postgres://u:pw@h/db', mcpServers: { s: { ...ENV, auth: { k: 'v1' } } } }));
+write('.claude/.mcp.json', JSON.stringify({ mcpServers: { s: { command: 'x', ...ENV } } }));
+write('.claude/notes.md', 'password: hunter2\nAPI=sk-proj-c\nfine line\n@~/.ssh/config\n');
+write('proj/CLAUDE.md', 'hi');
 const { registerAgentOpsRoutes } = require('../agentOps.cjs');
 const viewsOps = require('../ops/views.cjs');
 
@@ -79,8 +84,34 @@ test('config.view redacts secrets in read_json and read_text, raw included', asy
   expect(rj.status).toBe(200);
   expect(JSON.stringify(rj.body)).not.toContain('sk-ant-xyz');
   expect(rj.body.result.data.model).toBe('opus');
-  const rt = await call('config.view', { what: 'read_text', path: path.join(HOME, '.claude/settings.json') });
-  expect(JSON.stringify(rt.body)).not.toContain('sk-ant-xyz');
+  expect(rj.body.result).not.toHaveProperty('raw');
+});
+
+test('config.view read_json redacts env/headers/auth subtrees structurally and answers { data } only', async () => {
+  const call = setup({});
+  for (const rel of ['.claude/proj-settings.json', '.claude/.mcp.json']) {
+    const r = await call('config.view', { what: 'read_json', path: path.join(HOME, rel) });
+    expect(r.status, rel).toBe(200);
+    expect(Object.keys(r.body.result)).toEqual(['data']);
+    const out = JSON.stringify(r.body);
+    for (const leak of ['sk-proj-a', 'sk_live_b', 'pw@', '"y"', 'v1']) expect(out, `${rel} ${leak}`).not.toContain(leak);
+  }
+});
+
+test('config.view read_text: .md only, secrets scrubbed; null cwd refuses project roots; imports outside roots dropped', async () => {
+  const call = setup({});
+  const md = await call('config.view', { what: 'read_text', path: path.join(HOME, '.claude/notes.md') });
+  expect(md.status).toBe(200);
+  expect(md.body.result.text).toContain('fine line');
+  for (const leak of ['hunter2', 'sk-proj-c']) expect(JSON.stringify(md.body)).not.toContain(leak);
+  for (const rel of ['.claude/settings.json', 'proj/CLAUDE.md']) {
+    const r = await call('config.view', { what: 'read_text', path: path.join(HOME, rel) });
+    expect(r.body, rel).toMatchObject({ error: 'op_failed', reason: 'path_not_allowed' });
+  }
+  const call2 = setup({ configParseImports: () => ({ ok: true, imports: [
+    { path: path.join(HOME, '.ssh/config') }, { path: path.join(HOME, '.claude/notes.md') }] }) });
+  const pi = await call2('config.view', { what: 'parse_imports', path: path.join(HOME, '.claude/notes.md') });
+  expect(pi.body.result.imports.map((e) => e.path)).toEqual([path.join(HOME, '.claude/notes.md')]);
 });
 
 test('config.view list_dir hides credential files and symlinks to them; plain files stay readable', async () => {

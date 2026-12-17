@@ -7,7 +7,8 @@
  * modules without an Electron-bound instance; the rest come from ctx.deps.viewsImpl,
  * wired in index.cjs (forwarded by adminRouteRegistry.cjs).
  * SECRETS: every result runs through scrubSecrets; config.view fails closed: real paths only
- * under ~/.claude/, <ctx.cwd>/.claude/ or a CLAUDE.md/AGENTS.md/.mcp.json, never a credential name. No op here scans ~/.claude/projects (no project-wide cwd scan).
+ * under ~/.claude/, <ctx.cwd>/.claude/ or a CLAUDE.md/AGENTS.md/.mcp.json (null cwd: ~/.claude/ only), never a credential name;
+ * read_json answers { data } with env|headers|auth|credentials|secrets subtrees redacted; read_text is .md only. No op here scans ~/.claude/projects (no project-wide cwd scan).
  * Test seam: ctx.deps.viewsImpl overrides any function in defaultImpl().
  */
 const fs = require('fs');
@@ -124,6 +125,7 @@ function realAllowed(real, cwd) {
   const home = realResolve(os.homedir());
   const proj = cwd ? realResolve(cwd) : null;
   if (within(real, path.join(home, '.claude'))) return true;
+  if (!proj) return false;
   if (proj && within(real, path.join(proj, '.claude'))) return true;
   return ROOT_FILES.has(path.basename(real)) && (within(real, home) || (!!proj && within(real, proj)));
 }
@@ -149,15 +151,18 @@ function filterListing(r, cwd) {
   return r;
 }
 
-/** @param {any} r */
+/** read_json answers { data } only — never raw text. @param {any} r */
 function redactJson(r) {
-  if (!r || typeof r !== 'object') return r;
-  const out = { ...r };
-  if (r.data != null && !r.parseError) {
-    out.data = redactValues(r.data);
-    if (typeof r.raw === 'string') out.raw = JSON.stringify(out.data, null, 2);
-  } else if (typeof r.raw === 'string') out.raw = scrubText(r.raw);
-  return out;
+  if (!r || typeof r !== 'object' || r.parseError) return { data: null };
+  return { data: redactValues(r.data) };
+}
+
+/** Drop imports whose real path is outside the allowed roots. @param {any} r @param {string|null} cwd */
+function filterImports(r, cwd) {
+  if (!r || !Array.isArray(r.imports)) return r;
+  /** @param {any} e */
+  const ok = (e) => { try { return realAllowed(realResolve(String(e && e.path)), cwd); } catch { return false; } };
+  return { ...r, imports: r.imports.filter(ok) };
 }
 
 /** @param {any} r */
@@ -209,8 +214,11 @@ module.exports = [
       if (a.what === 'exists') return i.configExists(p);
       if (a.what === 'can_write') return i.configCanWrite(p, { importedBy: a.importedBy });
       if (a.what === 'read_json') return redactJson(await i.configReadJson(p));
-      if (a.what === 'read_text') return redactText(await i.configReadText(p, { maxBytes: a.maxBytes }));
-      if (a.what === 'parse_imports') return i.configParseImports(p);
+      if (a.what === 'read_text') {
+        if (!/\.md$/i.test(p)) throw new Error('path_not_allowed');
+        return redactText(await i.configReadText(p, { maxBytes: a.maxBytes }));
+      }
+      if (a.what === 'parse_imports') return filterImports(await i.configParseImports(p), cwd);
       return filterListing(await i.configListDir(p, a.opts), cwd);
     }),
   view('telemetry.view', 'Telemetry reads: what otel_status|otel_config_path|status|config_path|recent_records (as otel:* / telemetry:*).',

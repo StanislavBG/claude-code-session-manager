@@ -42,6 +42,21 @@ function defaultDeps() {
  * @param {{ ipcMain: any, getWindow: () => any, ptyManager: any, deps?: object }} opts
  * @returns {{ updater: object, ready: Promise<void> }}
  */
+/** The registered updater's { status, setEnabled } (null before registerUpdaterIpc). */
+let active = null;
+
+/** updater:status snapshot (without the network check). */
+function getUpdaterStatus() {
+  if (!active) throw new Error('updater not registered');
+  return active.snapshot();
+}
+
+/** updater:set-enabled body (also the app.option_set updater op); emits nothing. */
+async function setUpdaterEnabled(next) {
+  if (!active) throw new Error('updater not registered');
+  return active.setEnabled(schemas.setEnabled.parse({ enabled: next }).enabled);
+}
+
 function registerUpdaterIpc({ ipcMain, getWindow, ptyManager, deps = {} }) {
   const d = { ...defaultDeps(), ...deps };
   const supported = isAutoUpdateSupported({ packaged: d.isPackaged() === true, platform: d.platform, env: d.env });
@@ -74,6 +89,16 @@ function registerUpdaterIpc({ ipcMain, getWindow, ptyManager, deps = {} }) {
   updater.subscribe(() => sendIfAlive(getWindow(), 'updater:status', snapshot()));
 
   // One status API: updater state plus the latest-version probe result (`check`), which honours `enabled`.
+  active = {
+    snapshot,
+    setEnabled: async (/** @type {boolean} */ next) => {
+      await d.settings.save({ enabled: next });
+      enabled = next;
+      updater.setEnabled(next);
+      return snapshot();
+    },
+  };
+
   const checkResult = () => (d.getUpdateStatus || require('./lib/updateCheck.cjs').getUpdateStatus)({
     deps: { isAutoUpdateEnabled: () => enabled },
   });
@@ -91,11 +116,9 @@ function registerUpdaterIpc({ ipcMain, getWindow, ptyManager, deps = {} }) {
     return snapshot();
   });
   ipcMain.handle('updater:set-enabled', validated(schemas.setEnabled, async ({ enabled: next }) => {
-    await d.settings.save({ enabled: next });
-    enabled = next;
-    updater.setEnabled(next);
-    sendIfAlive(getWindow(), 'updater:status', snapshot());
-    return snapshot();
+    const snap = await setUpdaterEnabled(next);
+    sendIfAlive(getWindow(), 'updater:status', snap);
+    return snap;
   }));
 
   const ready = (async () => {
@@ -111,4 +134,4 @@ function registerUpdaterIpc({ ipcMain, getWindow, ptyManager, deps = {} }) {
   return { updater, ready };
 }
 
-module.exports = { registerUpdaterIpc };
+module.exports = { registerUpdaterIpc, getUpdaterStatus, setUpdaterEnabled };

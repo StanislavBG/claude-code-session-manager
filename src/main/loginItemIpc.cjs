@@ -16,20 +16,33 @@ const schemas = {
 /**
  * @param {{ ipcMain: any, loginItem: { status: () => any, setEnabled: (on: boolean) => Promise<any> } }} opts
  */
-function registerLoginItemIpc({ ipcMain, loginItem }) {
-  ipcMain.handle('loginItem:status', () => loginItem.status());
-  ipcMain.handle('loginItem:set-enabled', async (_event, payload) => {
-    const parsed = schemas.setEnabled.safeParse(payload);
-    if (!parsed.success) {
-      return { ok: false, error: `Invalid payload: ${parsed.error.issues.map((i) => i.message).join('; ') || 'expected { enabled: boolean }'}` };
-    }
-    try {
-      const status = await loginItem.setEnabled(parsed.data.enabled);
-      return { ok: true, status };
-    } catch (e) {
-      return { ok: false, error: (e && e.message) || String(e) };
-    }
-  });
+let activeLoginItem = null;
+
+/** loginItem:status (also the app.option loginItem op). */
+function getLoginItemStatus() {
+  if (!activeLoginItem) throw new Error('loginItem not registered');
+  return activeLoginItem.status();
 }
 
-module.exports = { registerLoginItemIpc };
+/** loginItem:set-enabled body (also the app.option_set loginItem op). */
+async function setLoginItemEnabled(payload) {
+  const parsed = schemas.setEnabled.safeParse(payload);
+  if (!parsed.success) {
+    return { ok: false, error: `Invalid payload: ${parsed.error.issues.map((i) => i.message).join('; ') || 'expected { enabled: boolean }'}` };
+  }
+  if (!activeLoginItem) return { ok: false, error: 'loginItem not registered' };
+  try {
+    const status = await activeLoginItem.setEnabled(parsed.data.enabled);
+    return { ok: true, status };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) };
+  }
+}
+
+function registerLoginItemIpc({ ipcMain, loginItem }) {
+  activeLoginItem = loginItem;
+  ipcMain.handle('loginItem:status', () => getLoginItemStatus());
+  ipcMain.handle('loginItem:set-enabled', async (_event, payload) => setLoginItemEnabled(payload));
+}
+
+module.exports = { registerLoginItemIpc, getLoginItemStatus, setLoginItemEnabled };

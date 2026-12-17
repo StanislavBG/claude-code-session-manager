@@ -3189,6 +3189,29 @@ function usageHoldProRate() {
   }
 }
 
+/** Current scheduler config (the scheduler.config agent op). */
+async function getSchedulerConfig() {
+  return mutate((state) => ({ ...DEFAULT_CONFIG, ...(state.config || {}) }));
+}
+
+/**
+ * schedule:set-config body (also the scheduler.config_set agent op): merge the
+ * validated partial (supervisor merged one level) and re-arm the timer.
+ * @param {any} data
+ */
+async function setSchedulerConfig(data) {
+  const config = await mutate((state) => {
+    const { supervisor: supPartial, ...rest } = data;
+    state.config = { ...state.config, ...rest };
+    if (supPartial !== undefined) {
+      state.config.supervisor = { ...(state.config.supervisor ?? {}), ...supPartial };
+    }
+    return state.config;
+  });
+  await rescheduleTimer();
+  return { ok: true, config };
+}
+
 /**
  * Saves the usage hold's 'pause above' (config.utilizationThreshold) and/or
  * config.utilizationProRate through mutate() — the same state write the
@@ -14967,18 +14990,7 @@ function registerScheduleHandlers() {
   });
 
   // .default({}) so callers may omit the payload entirely (same as the old `partial || {}`).
-  ipcMain.handle('schedule:set-config', validated(schemas.setConfigSchema.default({}), async (data) => {
-    const config = await mutate((state) => {
-      const { supervisor: supPartial, ...rest } = data;
-      state.config = { ...state.config, ...rest };
-      if (supPartial !== undefined) {
-        state.config.supervisor = { ...(state.config.supervisor ?? {}), ...supPartial };
-      }
-      return state.config;
-    });
-    await rescheduleTimer();
-    return { ok: true, config };
-  }));
+  ipcMain.handle('schedule:set-config', validated(schemas.setConfigSchema.default({}), setSchedulerConfig));
 
   ipcMain.handle('schedule:reset-job', validated(schemas.scheduleResetJob, async ({ slug, cwd }) => {
     if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, error: 'invalid slug' };
@@ -16924,6 +16936,8 @@ module.exports = {
   usageHoldThreshold,
   usageHoldProRate,
   setUtilizationThreshold,
+  getSchedulerConfig,
+  setSchedulerConfig,
   currentUsageHold,
   currentScriptJobHold,
   noteScriptJobHeld,

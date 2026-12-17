@@ -664,17 +664,23 @@ function closeAllWatchers() {
   watchers.clear();
 }
 
+/**
+ * The config:write-json path (also the app.settings_set agent op): register a
+ * prompt-sessions root, apply the archive edge, then write.
+ */
+function writeRendererJson(p, data, { writer } = {}) {
+  registerPromptSessionsRoot(p);
+  transitionEpicArchiveWrite(p, data);
+  return writeJson(p, data, { writer });
+}
+
 function registerConfigHandlers() {
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
   ipcMain.handle('config:read-json', v(s.configPath, ({ path: p }) => readJson(p)));
   ipcMain.handle('config:read-text', v(s.configReadText, ({ path: p, maxBytes }) => readText(p, { maxBytes })));
   // `writer` is the renderer's declared owner id for the single-writer law
   // (lib/opsOwnership.cjs). Ignored outside the ops root; required inside it.
-  ipcMain.handle('config:write-json', v(s.configWriteJson, ({ path: p, data, writer }) => {
-    registerPromptSessionsRoot(p);
-    transitionEpicArchiveWrite(p, data);
-    return writeJson(p, data, { writer });
-  }));
+  ipcMain.handle('config:write-json', v(s.configWriteJson, ({ path: p, data, writer }) => writeRendererJson(p, data, { writer })));
   ipcMain.handle('config:write-text', v(s.configWriteText, ({ path: p, text, writer, importedBy }) => writeRendererText(p, text, { writer, importedBy })));
   ipcMain.handle('config:list-dir', v(s.configListDir, ({ path: p, opts }) => listDir(p, opts || {})));
   ipcMain.handle('config:can-write', v(s.configCanWrite, ({ path: p, importedBy }) => canWrite(p, { importedBy })));
@@ -702,6 +708,7 @@ module.exports = {
   unwatch,
   // exported for tests / direct use
   readJson,
+  writeRendererJson,
   readText,
   writeJson,
   writeJsonSync,

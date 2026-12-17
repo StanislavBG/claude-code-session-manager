@@ -5,12 +5,18 @@ import type { DesktopMode, DesktopSettings, DesktopStatusResult } from '../../pr
 type Status = Extract<DesktopStatusResult, { ok: true }>
 
 const REASON_TEXT: Record<string, string> = {
+  'not-installed': 'Desktop control is not installed yet.',
   'unsupported-platform': 'This computer\'s system is not supported.',
   'macos-use-freefall-app': 'On macOS, use the Freefall app to run desktop control.',
+  'port-in-use': 'Another program is using the port desktop control needs.',
+  'brain-not-ready': 'Desktop control is still starting. Try again in a moment.',
+  'hosted-provider-needs-consent': 'Allow a hosted provider to receive screen images first.',
+  'desktop-control-off': 'Desktop control is turned off.',
 }
 
-function plainReason(reason: string): string {
-  return REASON_TEXT[reason] ?? reason
+/** Plain sentence for a desktop reason code; never returns the raw code. */
+export function reasonText(code: string): string {
+  return REASON_TEXT[code] ?? 'Desktop control could not finish that. Try again.'
 }
 
 /**
@@ -25,16 +31,17 @@ export function DesktopControlSection() {
   const [busy, setBusy] = useState(false)
   const toasted = useRef(false)
 
-  const toastError = (reason: string) => useToast.getState().show('error', reason)
+  const toastError = (msg: string) => useToast.getState().show('error', msg)
+  const toastReason = (code: string) => toastError(reasonText(code))
 
   const load = useCallback(async () => {
     const api = window.api?.desktop
     try {
       if (!api) throw new Error('missing')
       const [st, se] = await Promise.all([api.status(), api.getSettings()])
-      if (!st.ok) toastError(st.reason)
+      if (!st.ok) toastReason(st.reason)
       else setStatus(st)
-      if (!se.ok) toastError(se.reason)
+      if (!se.ok) toastReason(se.reason)
       else setSettings(se.settings)
       setUnavailable(false)
     } catch {
@@ -54,7 +61,7 @@ export function DesktopControlSection() {
     try {
       const r = await window.api?.desktop?.setSettings(p)
       if (!r) throw new Error('Desktop control unavailable')
-      if (!r.ok) toastError(r.reason)
+      if (!r.ok) toastReason(r.reason)
       else setSettings(r.settings)
     } catch (e) {
       toastError(e instanceof Error ? e.message : String(e))
@@ -66,7 +73,7 @@ export function DesktopControlSection() {
     try {
       const r = await window.api?.desktop?.[fn]()
       if (!r) throw new Error('Desktop control unavailable')
-      if (!r.ok) toastError(String(r.reason ?? `${fn} failed`))
+      if (!r.ok) toastReason(String(r.reason ?? ''))
       await load()
     } catch (e) {
       toastError(e instanceof Error ? e.message : String(e))
@@ -98,10 +105,11 @@ export function DesktopControlSection() {
             </div>
           ) : (
             <>
-              <div data-testid="desktop-control-tag">Pinned release: {status?.tag ?? '—'}</div>
+              {status?.pinnedTag && <div data-testid="desktop-control-tag">Pinned release {status.pinnedTag}</div>}
+              {status?.installed && status.tag && <div data-testid="desktop-control-installed">Installed {status.tag}</div>}
               <div data-testid="desktop-control-status">
                 Status: {!status ? 'Loading…' : !status.installed ? 'Not installed' : status.taskRunning ? 'Running a task' : 'Installed'}
-                {status?.reason ? ` — ${plainReason(status.reason)}` : ''}
+                {status?.reason ? ` — ${reasonText(status.reason)}` : ''}
               </div>
               <div className="flex items-center gap-2">
                 <button type="button" disabled={busy} onClick={() => void call('install')} data-testid="desktop-control-install" className="underline">Install</button>

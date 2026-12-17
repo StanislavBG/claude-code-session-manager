@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { DesktopControlSection } from '../DesktopControlSection'
+import { DesktopControlSection, reasonText } from '../DesktopControlSection'
 import { useToast } from '../../state/toast'
 
 let container: HTMLDivElement
@@ -47,13 +47,32 @@ describe('DesktopControlSection', () => {
     expect(api.status).not.toHaveBeenCalled()
   })
   it('expanding shows tag and status', async () => {
-    mkApi({}, { reason: 'unsupported-platform' })
+    mkApi({}, { reason: 'unsupported-platform', pinnedTag: 'v1.2.3' })
     await mountOpen()
-    expect(q('desktop-control-tag')!.textContent).toContain('v1.2.3')
+    expect(q('desktop-control-tag')!.textContent).toBe('Pinned release v1.2.3')
+    expect(q('desktop-control-installed')).toBeNull()
     expect(q('desktop-control-status')!.textContent).toContain('Not installed')
     expect(q('desktop-control-status')!.textContent).toContain('not supported')
     expect(container.textContent).toContain('Off by default. Runs on this computer only; agents in scheduled jobs can never use it.')
     expect(container.textContent).toContain('Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them.')
+  })
+  it('no pinned line without pinnedTag; installed tag when installed', async () => {
+    mkApi({}, { installed: true })
+    await mountOpen()
+    expect(q('desktop-control-tag')).toBeNull()
+    expect(q('desktop-control-installed')!.textContent).toBe('Installed v1.2.3')
+  })
+  it('reasonText maps codes to plain sentences', () => {
+    expect(reasonText('port-in-use')).toBe('Another program is using the port desktop control needs.')
+    expect(reasonText('hosted-provider-needs-consent')).toContain('hosted provider')
+    expect(reasonText('weird-code')).not.toContain('weird-code')
+  })
+  it('port-in-use toast is plain text', async () => {
+    mkApi({ stopTask: vi.fn().mockResolvedValue({ ok: false, reason: 'port-in-use' }) })
+    await mountOpen()
+    act(() => q('desktop-control-stop')!.click())
+    await flush()
+    expect(show).toHaveBeenCalledWith('error', 'Another program is using the port desktop control needs.')
   })
   it('enabling calls setSettings', async () => {
     const api = mkApi()
@@ -67,7 +86,8 @@ describe('DesktopControlSection', () => {
     await mountOpen()
     act(() => q('desktop-control-install')!.click())
     await flush()
-    expect(show).toHaveBeenCalledWith('error', 'download-failed')
+    expect(show).toHaveBeenCalledWith('error', reasonText('download-failed'))
+    expect(show.mock.calls[0][1]).not.toContain('download-failed')
   })
   it('status rejection shows Unavailable + Retry, toasts once', async () => {
     const api = mkApi({ status: vi.fn().mockRejectedValue(new Error('x')) })

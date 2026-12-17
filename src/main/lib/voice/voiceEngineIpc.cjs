@@ -13,7 +13,20 @@ const { sendIfAlive } = require('../sendToRenderer.cjs');
 
 const MAX_SAMPLES = 480000; // 30 s at 16 kHz
 
-function createVoiceEngineHandlers({ settings, model, ortRuntime, createEngine, home = os.homedir() }) {
+/** Wrap a bare webContents as the minimal window shape sendIfAlive expects. */
+function defaultWindowOf(sender) {
+  if (!sender) return null;
+  return { isDestroyed: () => sender.isDestroyed(), webContents: sender };
+}
+
+/** Normalize a { bytes, total } progress report (parakeetModel / ortRuntime shape). */
+function progressOf(stage, p) {
+  const bytes = p && Number.isFinite(p.bytes) ? p.bytes : 0;
+  const total = p && Number.isFinite(p.total) && p.total > 0 ? p.total : null;
+  return { stage, bytes, total };
+}
+
+function createVoiceEngineHandlers({ settings, model, ortRuntime, createEngine, home = os.homedir(), windowOf = defaultWindowOf }) {
   let engine = null;
   let downloading = false;
 
@@ -56,17 +69,17 @@ function createVoiceEngineHandlers({ settings, model, ortRuntime, createEngine, 
     if (downloading) return { ok: false, reason: 'already-downloading' };
     downloading = true;
     const sender = event && event.sender;
-    const send = (p) => {
-      try { if (sender && !(sender.isDestroyed && sender.isDestroyed())) sender.send('voice:engine-progress', p); } catch { /* */ }
-    };
+    let win = null;
+    try { win = sender ? windowOf(sender) : null; } catch { win = null; }
+    const send = (p) => sendIfAlive(win, 'voice:engine-progress', p);
     let result;
     try {
-      send({ stage: 'runtime' });
-      const rt = await ortRuntime.install({ home });
+      send({ stage: 'runtime', bytes: 0, total: null });
+      const rt = await ortRuntime.install({ home, onProgress: (p) => send(progressOf('runtime', p)) });
       if (!rt || !rt.ok) {
         result = { ok: false, stage: 'runtime', ...(rt || {}), reason: (rt && rt.reason) || 'install-failed' };
       } else {
-        const md = await model.install({ home, onProgress: (p) => send({ stage: 'model', ...(p || {}) }) });
+        const md = await model.install({ home, onProgress: (p) => send(progressOf('model', p)) });
         result = md && md.ok ? { ok: true } : { ok: false, stage: 'model', ...(md || {}), reason: (md && md.reason) || 'install-failed' };
       }
     } catch (e) {

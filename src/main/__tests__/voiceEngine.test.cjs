@@ -94,3 +94,30 @@ test('voiceSettings engine: default moonshine, unknown falls back, invalid save 
   expect(vs.normalizeEngine('parakeet')).toBe('parakeet');
   await expect(vs.saveEngine('nope')).rejects.toThrow('Invalid voice engine');
 });
+
+test('install-engine forwards runtime + model progress as { stage, bytes, total } through windowOf', async () => {
+  const sent = [];
+  const wc = { send: (c, p) => sent.push([c, p]), isDestroyed: () => false };
+  const windowOf = vi.fn((s) => ({ isDestroyed: () => false, webContents: s }));
+  const { d, h } = deps({ windowOf });
+  d.ortRuntime.install.mockImplementation(async ({ onProgress }) => {
+    onProgress({ file: 'onnxruntime-node', bytes: 5, total: 10 });
+    onProgress({ file: 'onnxruntime-common', bytes: 3, total: null });
+    return { ok: true };
+  });
+  d.model.install.mockImplementation(async ({ onProgress }) => { onProgress({ file: 'enc', bytes: 42, total: 100 }); return { ok: true }; });
+  expect(await h.installEngine({ sender: wc })).toEqual({ ok: true });
+  expect(windowOf).toHaveBeenCalledWith(wc);
+  const payloads = sent.map(([, p]) => p);
+  expect(payloads).toContainEqual({ stage: 'runtime', bytes: 5, total: 10 });
+  expect(payloads).toContainEqual({ stage: 'runtime', bytes: 3, total: null });
+  expect(payloads).toContainEqual({ stage: 'model', bytes: 42, total: 100 });
+  expect(payloads.at(-1)).toEqual({ done: true, ok: true });
+});
+
+test('install-engine default windowOf skips a destroyed sender', async () => {
+  const sent = [];
+  const { h } = deps();
+  await h.installEngine({ sender: { send: (c, p) => sent.push([c, p]), isDestroyed: () => true } });
+  expect(sent).toEqual([]);
+});

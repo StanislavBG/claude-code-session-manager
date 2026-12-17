@@ -95,3 +95,39 @@ test('shipped PINS have valid sha512 SRI strings', () => {
     expect(p.url).toBe(`https://registry.npmjs.org/${p.name}/-/${p.name}-1.24.3.tgz`);
   }
 });
+
+test('onProgress reports { file, bytes, total } per tarball, total from content-length else null, final bytes==total', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const buf = Buffer.from(bodies[url]);
+    const chunks = [];
+    for (let i = 0; i < buf.length; i += 2) chunks.push(buf.subarray(i, i + 2));
+    const headers = { get: (k) => (k === 'content-length' && url === 'https://x/a.tgz' ? String(buf.length) : null) };
+    return { status: 200, body: chunks, headers };
+  };
+  const r = await ort.install({ home, fetchImpl, spawnImpl: fakeSpawn(), pins: FIX, onProgress: (p) => calls.push(p) });
+  expect(r.ok).toBe(true);
+  const a = calls.filter((c) => c.file === 'onnxruntime-node');
+  const b = calls.filter((c) => c.file === 'onnxruntime-common');
+  expect(a.length).toBeGreaterThan(1);
+  expect(a.every((c) => c.total === A.length)).toBe(true);
+  expect(a.at(-1)).toEqual({ file: 'onnxruntime-node', bytes: A.length, total: A.length });
+  for (let i = 1; i < a.length; i++) expect(a[i].bytes).toBeGreaterThan(a[i - 1].bytes);
+  expect(b.every((c) => c.total === null)).toBe(true);
+  expect(b.at(-1)).toEqual({ file: 'onnxruntime-common', bytes: B.length, total: null });
+});
+
+test('onProgress throttles to one call per integer percent', async () => {
+  const big = Buffer.alloc(100000, 7);
+  const pins = [{ name: 'onnxruntime-node', version: '1.24.3', url: 'https://x/big.tgz', integrity: sri(big) }];
+  const calls = [];
+  const fetchImpl = async () => {
+    const chunks = [];
+    for (let i = 0; i < big.length; i += 100) chunks.push(big.subarray(i, i + 100));
+    return { status: 200, body: chunks, headers: { get: () => String(big.length) } };
+  };
+  const r = await ort.install({ home, fetchImpl, spawnImpl: fakeSpawn(), pins, onProgress: (p) => calls.push(p) });
+  expect(r.ok).toBe(true);
+  expect(calls.length).toBeLessThanOrEqual(102);
+  expect(calls.at(-1)).toEqual({ file: 'onnxruntime-node', bytes: big.length, total: big.length });
+});

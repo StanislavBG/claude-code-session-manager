@@ -41,7 +41,31 @@ function isInstalled(home) {
   try { return fs.statSync(markerPath(home)).isFile(); } catch { return false; }
 }
 
-async function download(pin, dest, fetchImpl, timeoutMs) {
+const PROGRESS_INTERVAL_MS = 250;
+
+/** Throttled progress reporter: at most one call per integer percent or 250 ms; final call always emitted. */
+function makeReporter(file, total, onProgress, now = Date.now) {
+  if (typeof onProgress !== 'function') return { tick() {}, finish() {} };
+  let lastPct = -1;
+  let lastAt = 0;
+  let lastBytes = -1;
+  const emit = (bytes) => {
+    lastBytes = bytes;
+    try { onProgress({ file, bytes, total }); } catch { /* caller bug */ }
+  };
+  return {
+    tick(bytes) {
+      const t = now();
+      const pct = total ? Math.floor((100 * bytes) / total) : -1;
+      if ((total && pct !== lastPct) || t - lastAt >= PROGRESS_INTERVAL_MS) {
+        lastPct = pct; lastAt = t; emit(bytes);
+      }
+    },
+    finish(bytes) { if (bytes !== lastBytes) emit(bytes); },
+  };
+}
+
+async function download(pin, dest, fetchImpl, timeoutMs, onProgress) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   const [algo, want] = [pin.integrity.slice(0, pin.integrity.indexOf('-')), pin.integrity.slice(pin.integrity.indexOf('-') + 1)];
@@ -50,12 +74,19 @@ async function download(pin, dest, fetchImpl, timeoutMs) {
     const res = await fetchImpl(pin.url, { signal: ac.signal, redirect: 'follow' });
     if (!res || res.status !== 200 || !res.body) return 'download-failed';
     const hash = crypto.createHash(algo);
+    const len = Number(res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : NaN);
+    const total = Number.isFinite(len) && len > 0 ? len : null;
+    const reporter = makeReporter(pin.name, total, onProgress);
+    let bytes = 0;
     handle = await fsp.open(dest, 'w');
     for await (const chunk of res.body) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       hash.update(buf);
       await handle.write(buf);
+      bytes += buf.length;
+      reporter.tick(bytes);
     }
+    reporter.finish(bytes);
     await handle.close(); handle = null;
     if (hash.digest('base64') !== want) return 'integrity-mismatch';
     return null;
@@ -80,7 +111,7 @@ function extract(spawnImpl, tgz, outDir) {
 
 let running = false;
 
-async function install({ home, fetchImpl = globalThis.fetch, spawnImpl = spawn, pins = PINS, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {}) {
+async function install({ home, fetchImpl = globalThis.fetch, spawnImpl = spawn, pins = PINS, timeoutMs = DOWNLOAD_TIMEOUT_MS, onProgress } = {}) {
   if (running) return { ok: false, reason: 'already-running' };
   running = true;
   const dir = runtimeDir(home);
@@ -91,7 +122,7 @@ async function install({ home, fetchImpl = globalThis.fetch, spawnImpl = spawn, 
     for (const pin of pins) {
       const part = path.join(dir, `${pin.name}-${pin.version}.tgz.part`);
       parts.push(part);
-      const err = await download(pin, part, fetchImpl, timeoutMs);
+      const err = await download(pin, part, fetchImpl, timeoutMs, onProgress);
       if (err) return { ok: false, reason: err, package: pin.name };
       const out = path.join(dir, 'node_modules', pin.name);
       await fsp.rm(out, { recursive: true, force: true });

@@ -17,7 +17,7 @@
  * one-time warn — see globalShortcutPlan in lib/process/ozonePlatform.cjs.
  */
 
-const { app, globalShortcut, ipcMain } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain } = require('electron');
 const voiceSettings = require('./voiceSettings.cjs');
 const voiceWizard = require('./voiceWizard.cjs');
 const { voiceHotkeyLog } = require('./lib/voice-hotkey-log.cjs');
@@ -385,7 +385,7 @@ function registerHotkeyHandlers() {
   });
 
   // Speech engine (moonshine in renderer | parakeet in main). Logic in voiceEngineIpc.cjs.
-  const engine = createVoiceEngineHandlers({ settings: voiceSettings, model: parakeetModel, ortRuntime, createEngine: createParakeet });
+  const engine = createVoiceEngineHandlers({ settings: voiceSettings, model: parakeetModel, ortRuntime, createEngine: createParakeet, windowOf: (wc) => BrowserWindow.fromWebContents(wc) });
   ipcMain.handle('voice:transcribe', (e, samples) => engine.transcribe(e, samples));
   ipcMain.handle('voice:engine-status', (e) => engine.engineStatus(e));
   ipcMain.handle('voice:install-engine', (e) => engine.installEngine(e));

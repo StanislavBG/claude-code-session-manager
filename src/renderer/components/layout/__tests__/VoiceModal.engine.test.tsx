@@ -67,4 +67,17 @@ describe('VoiceModal engine choice', () => {
     expect(toastError).toHaveBeenCalledTimes(1)
     expect(toastError.mock.calls[0][0]).toContain('network')
   })
+
+  it('shows percent, MB when total is null, and clears on done', async () => {
+    setup({ engine: 'parakeet', installed: false })
+    let handler: (p: unknown) => void = () => {}
+    voice.onEngineProgress.mockImplementation(((h: (p: unknown) => void) => { handler = h; return () => {} }) as never)
+    await render()
+    await act(async () => { handler({ stage: 'model', bytes: 42, total: 100 }) })
+    expect(q('voice-engine-progress')!.textContent).toBe('Model 42%')
+    await act(async () => { handler({ stage: 'runtime', bytes: 12.3 * 1024 * 1024, total: null }) })
+    expect(q('voice-engine-progress')!.textContent).toBe('Runtime 12.3 MB')
+    await act(async () => { handler({ done: true, ok: true }) })
+    expect(q('voice-engine-progress')).toBeNull()
+  })
 })

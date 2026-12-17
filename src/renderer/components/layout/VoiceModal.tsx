@@ -196,8 +196,12 @@ export function VoiceEngineChoice() {
       .catch((e) => toast.error(`Voice engine status failed: ${e instanceof Error ? e.message : String(e)}`))
     const off = window.api.voice.onEngineProgress((p) => {
       if (p.done) { setProgress(''); return }
-      const pct = typeof p.pct === 'number' ? ` ${Math.round(p.pct)}%` : ''
-      setProgress(`${p.stage === 'runtime' ? 'Runtime' : 'Model'}${pct}`)
+      const bytes = typeof p.bytes === 'number' ? p.bytes : 0
+      const total = typeof p.total === 'number' ? p.total : 0
+      const amount = total > 0
+        ? `${Math.round((100 * bytes) / total)}%`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+      setProgress(`${p.stage === 'runtime' ? 'Runtime' : 'Model'} ${amount}`)
     })
     return () => { cancelled = true; off() }
   }, [])

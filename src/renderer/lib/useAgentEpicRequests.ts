@@ -8,8 +8,9 @@
  * The action waits until that Epic's chat run is idle so the agent's last message is
  * not cut off. A pending request is dropped (with a toast) after 10 minutes or when
  * the Epic's status changes meanwhile. Pending requests live only in memory: an app
- * reload drops them. An unknown Epic, or a second request for an Epic that already
- * has one pending, is ignored.
+ * reload drops them. A request for an Epic this renderer has not loaded shows one
+ * info toast naming the Epic (repeats for the same id are silent) and runs nothing;
+ * a second request for an Epic that already has one pending is ignored.
  *
  * Stores are islands: chat + promptSessions are read via getState()/subscribe inside
  * the effect, never via a cross-store subscription.
@@ -50,11 +51,17 @@ function run(req: AgentEpicRequest): void {
 /** Returns a request handler + a dispose that clears every pending request. */
 export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicRequest) => void; dispose: () => void } {
   const pending = new Map<string, () => void>()
+  const unknownNotified = new Set<string>()
 
   const handle = (req: AgentEpicRequest): void => {
     if (!req || typeof req.epicId !== 'string') return
     const epic = usePromptSessions.getState().sessions[req.epicId]
-    if (!epic) return
+    if (!epic) {
+      if (unknownNotified.has(req.epicId)) return
+      unknownNotified.add(req.epicId)
+      toast.info(`Agent ${req.action} request for "${req.epicId}" skipped: that session is not loaded in this window.`)
+      return
+    }
     if (pending.has(req.epicId)) return
     if (isIdle(req.epicId)) {
       run(req)
@@ -97,6 +104,7 @@ export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicReques
 
   const dispose = (): void => {
     for (const clear of [...pending.values()]) clear()
+    unknownNotified.clear()
   }
   return { handle, dispose }
 }

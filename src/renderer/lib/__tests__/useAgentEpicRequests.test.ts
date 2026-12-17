@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { approveAndStart, toastError } = vi.hoisted(() => ({ approveAndStart: vi.fn(), toastError: vi.fn() }))
+const { approveAndStart, toastError, toastInfo } = vi.hoisted(() => ({ approveAndStart: vi.fn(), toastError: vi.fn(), toastInfo: vi.fn() }))
 vi.mock('../inboundAutoApprove', () => ({ approveAndStart }))
-vi.mock('../../state/toast', () => ({ toast: { error: toastError } }))
+vi.mock('../../state/toast', () => ({ toast: { error: toastError, info: toastInfo } }))
 
 import { usePromptSessions, type PromptSession } from '../../state/promptSessions'
 import { useChat, type TabChat } from '../../state/chat'
@@ -20,20 +20,11 @@ function seed(status: string): void {
 function setRunning(running: boolean): void {
   useChat.setState({ chats: { e1: { running, queuedPosition: 0 } as unknown as TabChat } })
 }
-function expectRan(action: AgentEpicRequest['action'], times = 1): void {
-  if (action === 'approve') {
-    expect(approveAndStart).toHaveBeenCalledTimes(times)
-    if (times) expect(approveAndStart.mock.calls[0][1]).toBe('agent')
-  } else {
-    expect(markCompleted).toHaveBeenCalledTimes(times)
-    if (times) expect(markCompleted).toHaveBeenCalledWith('e1', action === 'complete' ? 'agent' : 'agent discard')
-  }
-}
 const req = (action: AgentEpicRequest['action'], epicId = 'e1'): AgentEpicRequest => ({ action, cwd: '/p', epicId, claudeSessionId: epicId })
 
 beforeEach(() => {
   vi.useFakeTimers()
-  approveAndStart.mockReset(); toastError.mockReset(); markCompleted.mockClear()
+  approveAndStart.mockReset(); toastError.mockReset(); toastInfo.mockReset(); markCompleted.mockClear()
   useChat.setState({ chats: {} })
 })
 afterEach(() => vi.useRealTimers())
@@ -44,15 +35,18 @@ describe.each(ACTIONS)('agent request %s', (action) => {
   it('runs at once when idle', () => {
     seed(status)
     createAgentEpicRequestHandler().handle(req(action))
-    expectRan(action)
+    expect(approveAndStart).toHaveBeenCalledTimes(action === 'approve' ? 1 : 0)
+    expect(markCompleted.mock.calls).toEqual(action === 'approve' ? [] : [['e1', action === 'complete' ? 'agent' : 'agent discard']])
   })
 
   it('waits for a busy run, then runs once it ends', () => {
     seed(status); setRunning(true)
     createAgentEpicRequestHandler().handle(req(action))
-    expectRan(action, 0)
+    expect(approveAndStart).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
     setRunning(false)
-    expectRan(action)
+    expect(approveAndStart.mock.calls.map((c) => c[1])).toEqual(action === 'approve' ? ['agent'] : [])
+    expect(markCompleted.mock.calls).toEqual(action === 'approve' ? [] : [['e1', action === 'complete' ? 'agent' : 'agent discard']])
   })
 
   it('drops after 10 minutes with a toast', () => {
@@ -61,7 +55,8 @@ describe.each(ACTIONS)('agent request %s', (action) => {
     vi.advanceTimersByTime(AGENT_REQUEST_TTL_MS)
     expect(toastError).toHaveBeenCalledTimes(1)
     setRunning(false)
-    expectRan(action, 0)
+    expect(approveAndStart).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
   })
 
   it('drops when the Epic status changes', () => {
@@ -70,12 +65,16 @@ describe.each(ACTIONS)('agent request %s', (action) => {
     seed('completed')
     expect(toastError).toHaveBeenCalledTimes(1)
     setRunning(false)
-    expectRan(action, 0)
+    expect(approveAndStart).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
   })
 
-  it('ignores an unknown Epic', () => {
+  it('shows one info toast naming an unknown Epic and runs nothing', () => {
     seed(status)
-    createAgentEpicRequestHandler().handle(req(action, 'nope'))
+    const h = createAgentEpicRequestHandler()
+    h.handle(req(action, 'nope')); h.handle(req(action, 'nope'))
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    expect(toastInfo.mock.calls[0][0]).toContain('"nope"')
     expect(approveAndStart).not.toHaveBeenCalled()
     expect(markCompleted).not.toHaveBeenCalled()
   })
@@ -85,6 +84,7 @@ describe.each(ACTIONS)('agent request %s', (action) => {
     const h = createAgentEpicRequestHandler()
     h.handle(req(action)); h.handle(req(action))
     setRunning(false)
-    expectRan(action, 1)
+    expect(approveAndStart).toHaveBeenCalledTimes(action === 'approve' ? 1 : 0)
+    expect(markCompleted).toHaveBeenCalledTimes(action === 'approve' ? 0 : 1)
   })
 })

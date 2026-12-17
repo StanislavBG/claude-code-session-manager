@@ -6,7 +6,7 @@
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ onMacrosChanged?: Function, onNeedsYouChanged?: Function }} [deps]
+ * @param {{ onMacrosChanged?: Function, onNeedsYouChanged?: Function, onEpicMarkCompletedRequested?: Function }} [deps]
  */
 function registerAppAdminRoutes(adminHttp, deps = {}) {
   const scheduler = require('./scheduler.cjs');
@@ -63,6 +63,10 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
   require('./lib/epic/epicAdminRoutes.cjs').registerAdminRoute(adminHttp, {
     isTabBusy: chatRunner.isTabBusy,
     listJobs: () => scheduler.remote.listJobRows(),
+  });
+  // POST /admin/epic/mark-completed — an agent closes its OWN Epic; the renderer runs the Mark completed flow.
+  require('./lib/epic/epicMarkCompletedRoute.cjs').registerEpicMarkCompletedRoute(adminHttp, {
+    onMarkCompletedRequested: deps.onEpicMarkCompletedRequested,
   });
   // Validator quality numbers per project for outside callers (read-only).
   require('./validationQualityHandlers.cjs').registerAdminRoute(adminHttp);

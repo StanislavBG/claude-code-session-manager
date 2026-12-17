@@ -99,6 +99,13 @@ const adminHttp = createAdminHttp();
 require('./adminRouteRegistry.cjs').registerAppAdminRoutes(adminHttp, {
   onMacrosChanged: () => broadcastMacrosChanged(),
   onNeedsYouChanged: broadcastNeedsYouChanged,
+  // The renderer owns the Mark completed flow; false = no live window to run it.
+  onEpicMarkCompletedRequested: (/** @type {{ cwd: string, epicId: string, claudeSessionId: string }} */ payload) =>
+  {
+    const alive = !!(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed());
+    sendIfAlive(mainWindow, 'promptSessions:markCompletedRequested', payload);
+    return alive;
+  },
 });
 // Event-driven epic_state_changed (lib/epic/epicStateEmitter.cjs): chat turns poke it,
 // and its job rows wait for any in-flight queue write before a recompute reads them.

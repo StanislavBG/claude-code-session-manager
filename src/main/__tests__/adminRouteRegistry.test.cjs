@@ -27,6 +27,7 @@ const EXPECTED = [
   'GET /admin/agents',
   'POST /admin/tasks',
   'POST /admin/tasks/switch',
+  'POST /admin/epic/mark-completed',
   'POST /admin/project-home/videos/run',
   'GET /admin/project-home/videos/status',
   'POST /admin/project-home/videos/script-switch',

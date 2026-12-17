@@ -71,3 +71,27 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `artifact_publish` | artifacts | `path` | Publish a file for review. |
 | `artifact_list` | artifacts | — | List stored artifacts. |
 <!-- /gen:mcp-tools -->
+
+## Agent ops (sm_get / sm_set)
+
+Every Session Manager feature is reachable by an agent in a chat through two MCP tools, not one tool per feature
+(registry: `src/main/lib/agentOps/agentOps.cjs`; ops: `src/main/lib/agentOps/ops/*.cjs`).
+
+- **`sm_get({ op, args? })`** → `POST /admin/ops/get` — reads. **`sm_set({ op, args?, humanRequestQuote? })`** →
+  `POST /admin/ops/set` — changes.
+- **Discovery:** `sm_get({ op: 'ops.list' })` returns every op with its kind, summary, args JSON Schema and
+  `humanQuote` flag. Ask it; never guess an op name.
+- **Sets need the human's words by default.** A `set` op requires `humanRequestQuote` — text the human typed (or
+  affirmed) in the calling session — and each quote is single-use per (session, op, args hash); reuse is
+  `409 request_already_used`, a quote not found is `403 human_request_unverified`. Opt-outs are declared per op with
+  `humanQuote: false` and listed in `ops.list` (e.g. `brief.update`, `brief.refresh`, `page.md_review`).
+- **Only interactive chats can change anything.** A set with no Epic behind it — scheduler jobs, Tasks, internal
+  runs — is refused with `403 caller_not_interactive`. They may still `sm_get`.
+- **Human-only:** some actions never become ops — answering a Needs-you question, purging an Epic, minting an
+  Epic or pressing a macro (single-creator law), raw PRD writes, confirming a risky tool, rebooting the app, and
+  every Web remote pairing, grant and revocation. The authoritative list, with reasons, is `HUMAN_ONLY` in
+  `src/main/__tests__/agentOpsParity.test.cjs`.
+- **New features add an op, never a new MCP tool or admin route.** Add `ops/<domain>.cjs` exporting
+  `defineOp({...})` results; `ops/index.cjs` auto-discovers it. `agentOpsParity.test.cjs` fails when an IPC
+  channel is neither mapped to an op/tool nor listed as human-only, UI-local or a known gap, and pins the MCP tool
+  count at `TOOL_BUDGET`.

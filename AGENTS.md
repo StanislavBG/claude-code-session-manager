@@ -134,4 +134,5 @@ Each is a real incident (post-mortem: `conventions.md`) — read it before worki
 - Reading remote URLs in prod.
 - Adding a LeftNav tab before checking if an existing surface owns that data.
 - Adding pane state to parent tabs, or importing design primitives via wildcard.
+- Adding an MCP tool or admin route per feature — add an op in `lib/agentOps/ops` ([why](session-manager-operations/architecture/mcp-tools.md#agent-ops-sm_get--sm_set)).
 - `scrollIntoView` / nested page scrollers — use `PageShell` + `lib/scrollWithin` (`lint:scroll`).

@@ -7,7 +7,9 @@ import { SubmitCountdown } from '../SubmitCountdown'
 import { useVoice } from '../../state/voice'
 import { DesktopControlSection } from '../DesktopControlSection'
 import { log } from '../../lib/logger'
-import type { VoiceHotkeyConfig } from '../../../preload/api'
+import { toast } from '../../state/toast'
+import { refreshEngineStatus } from '../../lib/speechRecognition'
+import type { VoiceHotkeyConfig, VoiceEngine, VoiceEngineStatus } from '../../../preload/api'
 
 /**
  * Voice / Microphone modal — replaces the MicrophoneSection that used to
@@ -39,6 +41,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
           <HotkeyModeToggle />
         </div>
         <MicLevelMeter />
+        <VoiceEngineChoice />
         {variant === 'page' && <DesktopControlSection />}
       </div>
     </TabModal>
@@ -176,6 +179,83 @@ function MicActivityPanel() {
       <span className="truncate" title={lastTranscript}>
         {lastTranscript || 'Listening…'}
       </span>
+    </div>
+  )
+}
+
+export function VoiceEngineChoice() {
+  const [status, setStatus] = useState<VoiceEngineStatus | null>(null)
+  const [installing, setInstalling] = useState(false)
+  const [progress, setProgress] = useState<string>('')
+
+  useEffect(() => {
+    let cancelled = false
+    if (typeof window.api.voice.getEngineStatus !== 'function') return
+    window.api.voice.getEngineStatus()
+      .then((s) => { if (!cancelled) setStatus(s) })
+      .catch((e) => toast.error(`Voice engine status failed: ${e instanceof Error ? e.message : String(e)}`))
+    const off = window.api.voice.onEngineProgress((p) => {
+      if (p.done) { setProgress(''); return }
+      const pct = typeof p.pct === 'number' ? ` ${Math.round(p.pct)}%` : ''
+      setProgress(`${p.stage === 'runtime' ? 'Runtime' : 'Model'}${pct}`)
+    })
+    return () => { cancelled = true; off() }
+  }, [])
+
+  if (!status) return null
+
+  const onSelect = async (engine: VoiceEngine) => {
+    if (status.engine === engine) return
+    try {
+      const r = await window.api.voice.setEngine(engine)
+      if (!r.ok) { toast.error('Could not save the voice engine choice.'); return }
+      const s = await refreshEngineStatus()
+      setStatus(s ?? { ...status, engine: r.engine })
+    } catch (e: unknown) {
+      toast.error(`Could not save the voice engine choice: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  const onInstall = async () => {
+    setInstalling(true)
+    try {
+      const r = await window.api.voice.installEngine()
+      if (!r.ok) toast.error(`Accurate engine download failed: ${r.reason}${r.detail ? ` (${r.detail})` : ''}`)
+      const s = await refreshEngineStatus()
+      if (s) setStatus(s)
+    } catch (e: unknown) {
+      toast.error(`Accurate engine download failed: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setInstalling(false)
+      setProgress('')
+    }
+  }
+
+  return (
+    <div className="space-y-2 text-[11px] text-fg-faint" data-testid="voice-engine" role="radiogroup" aria-label="Engine">
+      <div className="text-fg-dim">Engine</div>
+      <label className="flex items-center gap-1 cursor-pointer hover:text-fg-dim">
+        <input type="radio" name="voice-engine" checked={status.engine === 'moonshine'} onChange={() => onSelect('moonshine')} data-testid="voice-engine-moonshine" />
+        <span>Fast (Moonshine, English, in the app)</span>
+      </label>
+      <label className="flex items-center gap-1 cursor-pointer hover:text-fg-dim">
+        <input type="radio" name="voice-engine" checked={status.engine === 'parakeet'} onChange={() => onSelect('parakeet')} data-testid="voice-engine-parakeet" />
+        <span>Accurate (Parakeet v3, 25 languages, about 870 MB download incl. runtime, runs on this computer)</span>
+      </label>
+      {!status.installed && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onInstall}
+            disabled={installing || status.downloading}
+            className="px-2 py-0.5 rounded border border-line hover:text-fg-dim disabled:opacity-50"
+            data-testid="voice-engine-download"
+          >
+            {installing || status.downloading ? 'Downloading…' : 'Download'}
+          </button>
+          {progress && <span className="font-mono" data-testid="voice-engine-progress">{progress}</span>}
+        </div>
+      )}
     </div>
   )
 }

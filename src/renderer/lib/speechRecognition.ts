@@ -13,8 +13,31 @@ import { installOrtFetchTap, ortWasmFilesLoaded } from './ortWasmProbe'
 import { MicVAD } from '@ricky0123/vad-web'
 import type { SpeechProbabilities } from '@ricky0123/vad-web/dist/models/common'
 import { log } from './logger'
-import { heardSpeech, finalizeTranscript } from './transcriptSanitize'
+import { heardSpeech } from './transcriptSanitize'
 import { createPauseTracker, earlyDecision, isResumedSpeech } from './earlyTranscription'
+import { pickEngineRoute, routeTranscribe, createOnceFlag } from './voiceEngineRoute'
+import { toast } from '../state/toast'
+import type { VoiceEngineStatus } from '../../preload/api'
+
+// Cached engine choice (Moonshine vs Parakeet). Read when a handle is created
+// and again after setEngine/installEngine resolve (refreshEngineStatus).
+let engineStatus: VoiceEngineStatus | null = null
+
+/** Re-read the selected engine from main; cached for every recognition handle. */
+export async function refreshEngineStatus(): Promise<VoiceEngineStatus | null> {
+  try {
+    const api = typeof window !== 'undefined' ? window.api?.voice : undefined
+    if (!api?.getEngineStatus) return engineStatus
+    engineStatus = await api.getEngineStatus()
+  } catch (e: unknown) {
+    log.warn('speech', 'getEngineStatus failed', { error: e instanceof Error ? e.message : String(e) })
+  }
+  return engineStatus
+}
+
+export function __setEngineStatusForTests(s: VoiceEngineStatus | null): void {
+  engineStatus = s
+}
 
 /**
  * F6 P0-2: status enum that the recognition emits to the host. Replaces the
@@ -393,6 +416,13 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
   // worker; postMessage targets it directly.
   let currentWorker = getWorker()
   let destroyed = false
+  void refreshEngineStatus()
+  const warnOnce = createOnceFlag()
+  const onParakeetFallback = (reason: string) => {
+    log.warn('speech', 'parakeet failed; falling back to Moonshine', { reason })
+    if (warnOnce()) toast.warn(`Accurate voice engine failed (${reason}); using Fast (Moonshine) instead.`)
+  }
+  const parakeetCall = (samples: Float32Array) => window.api.voice.transcribe(samples)
   let vad: MicVAD | null = null
   // F5: we own the stream + AudioContext so the deviceId stays pinned
   // across MicVAD's pause/resume cycles. Stream is created once in start()
@@ -410,7 +440,8 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
   // processes messages serially and posts back in order, so shift() matches
   // results to requests. stop() awaits draining so the final utterance isn't
   // lost when destroy() removes the listener.
-  const pendingResolvers: Array<() => void> = []
+  // Each resolver gets the raw worker text, or null on a worker error / death.
+  const pendingResolvers: Array<(text: string | null) => void> = []
   const inFlight = new Set<Promise<void>>()
 
   // F6 — Streaming partials state. Per-handle, reset on each speech segment.
@@ -518,9 +549,20 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
   let earlyPauseStartedAtSample: number | null = null
   let earlyResumedSpeech = false
   let segmentSamples = 0
+  // Resolver for this segment's early run on the Moonshine worker.
+  let earlyWaiter: ((text: string | null) => void) | null = null
+
+  const earlyViaWorker = (slice: Float32Array, seq: number): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      earlyWaiter = (text) => { if (text === null) reject(new Error('early run failed')); else resolve(text) }
+      currentWorker.postMessage({ type: 'transcribe', audio: slice, seq, early: true }, [slice.buffer])
+    })
 
   const resetEarlyState = () => {
     pauseTracker.reset()
+    const w = earlyWaiter
+    earlyWaiter = null
+    w?.(null)
     earlyRequested = false
     earlyInFlight = false
     earlySeq = 0
@@ -551,7 +593,28 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
     partialSeq += 1
     earlySeq = partialSeq
     log.info('speech', 'early: started', { samples: slice.length, seq: earlySeq })
-    currentWorker.postMessage({ type: 'transcribe', audio: slice, seq: earlySeq, early: true }, [slice.buffer])
+    const seq = earlySeq
+    const run = routeTranscribe(slice, {
+      status: engineStatus,
+      parakeet: parakeetCall,
+      moonshine: (s) => earlyViaWorker(s, seq),
+      onFallback: onParakeetFallback,
+    }).then(
+      (text) => {
+        if (seq !== earlySeq) return
+        earlyInFlight = false
+        earlyResult = text
+        schedulePartialMaybe()
+      },
+      (err: unknown) => {
+        if (seq !== earlySeq) return
+        earlyInFlight = false
+        log.warn('speech', 'early: failed', { error: err instanceof Error ? err.message : String(err), seq })
+        schedulePartialMaybe()
+      },
+    )
+    inFlight.add(run)
+    run.finally(() => { inFlight.delete(run) })
   }
 
   const resetPartialState = () => {
@@ -623,13 +686,30 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
       if (!destroyed) opts.onError('Speech recognition disabled — please reload the app.')
       return Promise.resolve()
     }
-    return new Promise<void>((resolve) => {
-      pendingResolvers.push(resolve)
-      // F6: tag the final with the next seq, used to gate stale partials.
-      partialSeq += 1
-      const seq = partialSeq
-      latestFinalSeq = seq
-      currentWorker.postMessage({ type: 'transcribe', audio, seq }, [audio.buffer])
+    // F6: tag the final with the next seq, used to gate stale partials.
+    partialSeq += 1
+    const seq = partialSeq
+    latestFinalSeq = seq
+    let workerFailed = false
+    const viaWorker = (samples: Float32Array) => new Promise<string>((resolve) => {
+      pendingResolvers.push((text) => {
+        if (text === null) workerFailed = true
+        resolve(text ?? '')
+      })
+      currentWorker.postMessage({ type: 'transcribe', audio: samples, seq }, [samples.buffer])
+    })
+    if (pickEngineRoute(engineStatus) === 'parakeet') log.info('speech', 'final: routed to parakeet', { samples: audio.length })
+    return routeTranscribe(audio, {
+      status: engineStatus,
+      parakeet: parakeetCall,
+      moonshine: viaWorker,
+      onFallback: onParakeetFallback,
+    }).then((text) => {
+      if (destroyed || workerFailed) return
+      if (text) opts.onFinal(text)
+      else opts.onStatusChange?.('idle')
+    }, (err: unknown) => {
+      log.warn('speech', 'final transcription failed', { error: err instanceof Error ? err.message : String(err) })
     })
   }
 
@@ -644,16 +724,16 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
     if (e.data.early === true && (e.data.type === 'result' || e.data.type === 'error')) {
       // Early run: never reaches onFinal, never shifts pendingResolvers.
       const seq: number = e.data.seq ?? 0
-      if (seq !== 0 && seq === earlySeq) {
-        earlyInFlight = false
-        if (e.data.type === 'result') earlyResult = finalizeTranscript((e.data.text as string) ?? '')
-        else log.warn('speech', 'early: failed', { error: e.data.error, seq })
-        schedulePartialMaybe()
+      if (seq !== 0 && seq === earlySeq && earlyWaiter) {
+        const w = earlyWaiter
+        earlyWaiter = null
+        if (e.data.type === 'result') w((e.data.text as string) ?? '')
+        else { log.warn('speech', 'early: worker error', { error: e.data.error, seq }); w(null) }
       }
       return
     }
     if (e.data.type === 'result') {
-      const text = finalizeTranscript((e.data.text as string) ?? '')
+      const text = (e.data.text as string) ?? ''
       // F6 P0-3: echoed seq from the worker. Logged when out-of-order so a
       // future regression in worker FIFO ordering is observable. We still
       // deliver the text — the seq is informational on `result`; dropping
@@ -663,11 +743,7 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
       if (seq && seq < latestFinalSeq) {
         log.warn('speech', 'result: seq below latestFinalSeq (delivering anyway)', { seq, latestFinalSeq })
       }
-      if (!destroyed) {
-        if (text) opts.onFinal(text)
-        else opts.onStatusChange?.('idle')
-      }
-      pendingResolvers.shift()?.()
+      pendingResolvers.shift()?.(text)
     } else if (e.data.type === 'partial') {
       // F6: cancel-by-suppress. A partial result is delivered only if it is
       // the most-recently scheduled partial AND no final has superseded it.
@@ -723,7 +799,7 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
       schedulePartialMaybe()
     } else if (e.data.type === 'error') {
       if (!destroyed) opts.onError(e.data.error)
-      pendingResolvers.shift()?.()
+      pendingResolvers.shift()?.(null)
     } else if (e.data.type === 'status') {
       if (!destroyed) opts.onModelStatus?.(e.data.status, e.data.message)
       if (e.data.status === 'ready') {
@@ -749,8 +825,9 @@ export function createRecognition(opts: RecognitionCallbacks): RecognitionHandle
     // Drain any pending resolvers — they were tied to the dead worker's
     // result messages which will never arrive.
     while (pendingResolvers.length) {
-      pendingResolvers.shift()?.()
+      pendingResolvers.shift()?.(null)
     }
+    if (earlyWaiter) { const w = earlyWaiter; earlyWaiter = null; w(null) }
     inFlight.clear()
     // Reset partial scheduling state; finalOnlyMode (set by respawnWorker)
     // will block subsequent partial dispatches.

@@ -486,4 +486,11 @@ module.exports = {
   deleteEntry,
   agents,
   stale,
+  // shared by IPC and agent ops (lib/agentOps/ops/memory.cjs)
+  verifyEntry,
+  archiveEntry,
+  restoreEntry,
+  listArchivedEntries,
+  askMemory,
+  proposeFix,
 };

@@ -370,8 +370,8 @@ test('summary schema rejects pipes, backticks, newlines and bad lengths', () => 
   expect(() => s.parse('A fine summary line.')).not.toThrow();
 });
 
-test('catalog has 58 entries and every summary is unique', () => {
-  expect(MCP_TOOL_CATALOG).toHaveLength(58);
+test('catalog has 61 entries and every summary is unique', () => {
+  expect(MCP_TOOL_CATALOG).toHaveLength(61);
   const summaries = MCP_TOOL_CATALOG.map((e) => e.summary);
   expect(new Set(summaries).size).toBe(summaries.length);
 });
@@ -888,4 +888,14 @@ test('video_script_switch_set describes typed words only; task_switch_set keeps 
   expect(task.whenToUse).toContain('needsYouApp');
   expect(task.notes).toContain('caller_not_interactive');
   expect(task.notes).toContain('evidence.needsYou');
+});
+
+test('desktop group lists the three desktop tools; run_task states the refusals and mode notes', () => {
+  expect(MCP_TOOL_CATALOG.filter((e) => e.group === 'desktop').map((e) => e.name)).toEqual(['desktop_status', 'desktop_run_task', 'desktop_stop']);
+  const run = MCP_TOOL_CATALOG.find((e) => e.name === 'desktop_run_task');
+  expect(run.whenNotToUse).toMatch(/job or Task/);
+  expect(run.whenNotToUse).toMatch(/App Settings > Voice/);
+  expect(run.notes).toMatch(/background needs app/);
+  expect(run.notes).toMatch(/drive works only on macOS/);
+  expect(run.notes).toMatch(/desktop_status/);
 });

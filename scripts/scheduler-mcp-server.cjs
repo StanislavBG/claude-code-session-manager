@@ -46,6 +46,10 @@
  *   voice_list({ cwd? }) -> GET /admin/voices?cwd=<encoded>
  *   voice_preview({ cwd?, voiceId, text }) -> POST /admin/voices/preview
  *
+ *   desktop_status() -> GET /admin/desktop/status
+ *   desktop_run_task({ text, mode, app?, seconds? }) -> POST /admin/desktop/run-task (human chat sessions only)
+ *   desktop_stop() -> POST /admin/desktop/stop-task
+ *
  *   task_list({ cwd, since?, until?, pipeline?, runId?, step?, agent?, status?, source?, provider?, limit?, offset?, groupBy? }) -> GET /admin/tasks?cwd=<encoded>&...
  *   task_get({ cwd, id, after? }) -> GET /admin/task?cwd=<encoded>&id=<encoded>[&after=<n>]
  *   task_switch_set({ enabled, humanRequestQuote | needsYouApp+needsYouId, cwd? }) -> POST /admin/tasks/switch
@@ -484,7 +488,7 @@ async function readAdminConfig() {
   return parsed;
 }
 
-async function adminRequest(method, urlPath, body) {
+async function adminRequest(method, urlPath, body, headers) {
   let port, token;
   try {
     ({ port, token } = await readAdminConfig());
@@ -498,6 +502,7 @@ async function adminRequest(method, urlPath, body) {
       headers: {
         Authorization: `Bearer ${token}`,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(headers || {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -512,6 +517,11 @@ async function adminRequest(method, urlPath, body) {
     throw new Error(`admin API answered HTTP ${res.status} with a non-JSON body`);
   }
   if (isUnknownRouteReply(res.status, json)) throw unknownRouteError(method, urlPath, json);
+  // Non-enumerable: callers that stringify the reply never see it; desktop
+  // tools read it to name the HTTP status of a reason-less { ok:false }.
+  if (json && typeof json === 'object') {
+    try { Object.defineProperty(json, '__httpStatus', { value: res.status, enumerable: false }); } catch { /* frozen */ }
+  }
   return json;
 }
 
@@ -1330,6 +1340,31 @@ const TOOLS = [
     },
   },
   {
+    name: 'desktop_status',
+    description: descriptionFor('desktop_status'),
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'desktop_run_task',
+    description: descriptionFor('desktop_run_task'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', minLength: 1, maxLength: 500, description: 'The task in plain words, 1-500 characters.' },
+        mode: { type: 'string', enum: ['dry-run', 'guide', 'background', 'drive'], description: 'dry-run plans only; guide shows steps; background acts in one app; drive moves the mouse.' },
+        app: { type: 'string', description: 'Target app name; required by background mode.' },
+        seconds: { type: 'integer', minimum: 5, maximum: 300, description: 'Time budget in seconds, 5-300.' },
+      },
+      required: ['text', 'mode'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'desktop_stop',
+    description: descriptionFor('desktop_stop'),
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'voice_list',
     description: descriptionFor('voice_list'),
     inputSchema: {
@@ -1556,6 +1591,37 @@ function humanSessionRefusal(message) {
     return errorResult(message);
   }
   return null;
+}
+
+function desktopRunTaskRefusal() {
+  return humanSessionRefusal(
+    'refused: desktop_run_task runs only in a Session Manager chat or terminal session a human is attached to — '
+    + 'a headless scheduled job or Task must never move the owner\'s mouse or keyboard. '
+    + 'Say in your final result which desktop task a human should run.',
+  );
+}
+
+// One text for every desktop reply: ok results pass through as JSON; an
+// { ok:false } names its reason (and detail), or the HTTP status when no reason.
+function desktopResult(result) {
+  if (result && result.ok === false) {
+    if (result.reason === 'desktop-control-off') {
+      return errorResult('desktop control is off: the owner has not enabled desktop control in App Settings > Voice. '
+        + 'Ask the human to turn it on there; do not retry until they do.');
+    }
+    if (result.reason) {
+      return errorResult(`desktop call failed: ${result.reason}${result.detail ? ` — ${result.detail}` : ''}`);
+    }
+    return errorResult(`desktop call failed with HTTP ${result.__httpStatus ?? 'unknown'} and no reason`);
+  }
+  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+}
+
+function desktopRouteError(e) {
+  if (e && e.code === 'SM_UNKNOWN_ROUTE') {
+    e.message += ' Desktop control needs a Session Manager app at least as new as this MCP server: the running app is older than the MCP server, so restart (update) it and call again.';
+  }
+  return e;
 }
 
 function macroDeleteRefusal() {
@@ -2393,6 +2459,28 @@ async function handleCallTool(request) {
       const cwd = resolveCwdArg(args);
       const result = await adminRequest('POST', '/admin/project-home/write', { cwd, html: args.html });
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    }
+    if (name === 'desktop_status') {
+      let result;
+      try { result = await adminRequest('GET', '/admin/desktop/status'); } catch (e) { throw desktopRouteError(e); }
+      return desktopResult(result);
+    }
+    if (name === 'desktop_run_task') {
+      const refusal = desktopRunTaskRefusal();
+      if (refusal) return refusal;
+      const body = { text: args?.text, mode: args?.mode };
+      if (args?.app !== undefined) body.app = args.app;
+      if (args?.seconds !== undefined) body.seconds = args.seconds;
+      let result;
+      try {
+        result = await adminRequest('POST', '/admin/desktop/run-task', body, { 'X-SM-Origin': `mcp:${process.env.SM_CHAT_SESSION_ID}` });
+      } catch (e) { throw desktopRouteError(e); }
+      return desktopResult(result);
+    }
+    if (name === 'desktop_stop') {
+      let result;
+      try { result = await adminRequest('POST', '/admin/desktop/stop-task'); } catch (e) { throw desktopRouteError(e); }
+      return desktopResult(result);
     }
     if (name === 'voice_list') {
       const qs = new URLSearchParams({ cwd: resolveCwdArg(args) });

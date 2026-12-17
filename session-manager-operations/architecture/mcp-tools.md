@@ -37,6 +37,9 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `project_character_write` | project-home | `json`, one of `js` / `jsPath` | Save the reusable character used in this project's videos. |
 | `project_video_review_write` | project-home | `videoId`, `text`, `imagePaths` | Save a script and images for a human to review a video. |
 | `project_video_outcome_write` | project-home | `videoId`, `outcome`, `text` | Record that a video run ended with no video on purpose. |
+| `desktop_status` | desktop | — | Check whether desktop control is on, installed and running a task. |
+| `desktop_run_task` | desktop | `text`, `mode` | Run one plain-words desktop task through FreeFall in a chosen mode. |
+| `desktop_stop` | desktop | — | Stop the desktop task that is running now. |
 | `voice_list` | project-home | — | List the voices this project can use for speech. |
 | `voice_preview` | project-home | `voiceId`, `text` | Hear one voice say a short line and get the clip path. |
 | `customer_feedback_list` | customer-feedback | — | List feedback that users sent to the owner's inbox. |

@@ -25,7 +25,7 @@ const { KINDS: ARTIFACT_KINDS } = require('./epic/artifactStore.cjs');
 
 const CatalogEntrySchema = z.object({
   name: z.string().min(1),
-  group: z.enum(['scheduler', 'chat', 'feedback', 'help', 'project-home', 'macros', 'customer-feedback', 'feedback-widget', 'epics', 'agents', 'tasks', 'artifacts']),
+  group: z.enum(['scheduler', 'chat', 'feedback', 'help', 'project-home', 'macros', 'customer-feedback', 'feedback-widget', 'epics', 'agents', 'tasks', 'artifacts', 'desktop']),
   purpose: z.string().min(1),
   summary: z.string().min(10).max(90).regex(/^[^|`\n]+$/),
   whenToUse: z.string().min(1),
@@ -656,6 +656,43 @@ const MCP_TOOL_CATALOG = [
       text: 'The series is complete: all 12 episodes are out, so there is no episode 13.',
     },
     notes: "cwd is optional — defaults to the calling session's own project root (SM_PROJECT_ROOT or process.cwd()) when omitted.",
+  },
+  {
+    name: 'desktop_status',
+    group: 'desktop',
+    purpose: "Read the state of desktop control (FreeFall) via the session-manager app's admin API (GET /admin/desktop/status): "
+      + 'whether it is enabled, installed and running, and the current task if any. Never downloads anything.',
+    summary: 'Check whether desktop control is on, installed and running a task.',
+    whenToUse: 'Use before desktop_run_task to see if desktop control is enabled and idle, and after starting a task to follow it.',
+    whenNotToUse: 'Do not use it to start or stop anything; it is read-only. It is allowed in any session, including jobs and Tasks; '
+      + 'only desktop_run_task is refused in a headless job or Task and while the owner switch is off.',
+    exampleArgs: {},
+    notes: 'Takes no arguments. Returns the runtime status JSON.',
+  },
+  {
+    name: 'desktop_run_task',
+    group: 'desktop',
+    purpose: "Run one desktop task through FreeFall's planner and safety gate via the session-manager app's admin API "
+      + '(POST /admin/desktop/run-task). The task is plain words; FreeFall plans and gates every step.',
+    summary: 'Run one plain-words desktop task through FreeFall in a chosen mode.',
+    whenToUse: 'Use when the human in this chat asks to do something in an app on this computer. Pass `text` (1-500 characters), '
+      + '`mode` (dry-run, guide, background or drive), and optionally `app` and `seconds` (5-300).',
+    whenNotToUse: 'Refused in a headless scheduler job or Task (SM_SCHEDULER_JOB_SLUG set, or no SM_CHAT_SESSION_ID): a background job must never move the owner\'s mouse. Refused with desktop-control-off until the owner turns on desktop control in App Settings > Voice.',
+    exampleArgs: { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 },
+    notes: 'background needs app. drive works only on macOS through the app. On macOS the call returns once the task has started, '
+      + 'so check desktop_status to follow it. Each call is audited with origin mcp:<session id>.',
+  },
+  {
+    name: 'desktop_stop',
+    group: 'desktop',
+    purpose: "Stop the running desktop task via the session-manager app's admin API (POST /admin/desktop/stop-task).",
+    summary: 'Stop the desktop task that is running now.',
+    whenToUse: 'Use when a desktop task must stop at once: the human asks, or desktop_status shows it going wrong.',
+    whenNotToUse: 'Do not use it to turn desktop control off; only the owner does that in App Settings > Voice. '
+      + 'It is allowed in any session, including jobs and Tasks; only desktop_run_task is refused in a headless job or Task '
+      + 'and while the owner switch is off.',
+    exampleArgs: {},
+    notes: 'Takes no arguments. Safe to call when no task runs.',
   },
   {
     name: 'voice_list',

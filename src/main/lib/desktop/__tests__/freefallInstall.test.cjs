@@ -1,0 +1,137 @@
+/**
+ * freefallInstall.test.cjs — verified download + per-OS unpack of the pinned
+ * FreeFall artifact, with injected fetch/spawn/fs and a fixture pin.
+ * Run: timeout 120 npx vitest run src/main/lib/desktop/__tests__/freefallInstall.test.cjs
+ */
+'use strict';
+
+import { test, expect, beforeEach, afterEach, vi } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const { ensureInstalled } = require('../freefallInstall.cjs');
+
+const BODY = Buffer.from('fake-artifact-bytes');
+const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
+const PIN = {
+  repo: 'acme/tool', tag: 'v9.9.9', protocol: 'v1', publishedAt: 'x', mcpTools: [],
+  assets: {
+    'linux-x64': { name: 'T.AppImage', sha256: SHA },
+    'win32-x64': { name: 'T.msi', sha256: SHA },
+    'darwin-arm64': { name: 'T.dmg', sha256: SHA },
+  },
+};
+
+let home;
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'ffinst-'));
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); vi.restoreAllMocks(); });
+
+const okFetch = (body = BODY) => vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => body }));
+function fakeSpawn(codeFor = () => 0) {
+  const calls = [];
+  const fn = vi.fn((cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    const c = new EventEmitter();
+    setImmediate(() => c.emit('close', codeFor(cmd, args)));
+    return c;
+  });
+  fn.calls = calls;
+  return fn;
+}
+const dirOf = () => path.join(home, '.claude/session-manager/freefall', PIN.tag);
+const opts = (o) => ({ pin: PIN, home, arch: 'x64', fetchImpl: okFetch(), spawnImpl: fakeSpawn(), ...o });
+
+test('linux happy path: chmod 0755, entry = AppImage, .verified written', async () => {
+  const r = await ensureInstalled(opts({ platform: 'linux' }));
+  const entry = path.join(dirOf(), 'T.AppImage');
+  expect(r).toEqual({ ok: true, tag: 'v9.9.9', dir: dirOf(), entry });
+  expect(fs.statSync(entry).mode & 0o777).toBe(0o755);
+  expect(fs.readFileSync(path.join(dirOf(), '.verified'), 'utf8')).toBe(SHA);
+  expect(fs.existsSync(`${entry}.part`)).toBe(false);
+});
+
+test('win32 happy path: msiexec /a admin extract, no shell', async () => {
+  const spawnImpl = fakeSpawn();
+  const r = await ensureInstalled(opts({ platform: 'win32', spawnImpl }));
+  expect(r).toMatchObject({ ok: true, entry: dirOf() });
+  expect(spawnImpl.calls).toHaveLength(1);
+  const c = spawnImpl.calls[0];
+  expect(c.cmd).toBe('msiexec');
+  expect(c.args).toEqual(['/a', path.join(dirOf(), 'T.msi'), '/qn', `TARGETDIR=${dirOf()}`]);
+  expect(c.opts.shell).toBeFalsy();
+});
+
+test('darwin happy path: attach, copy, detach, then xattr', async () => {
+  const spawnImpl = fakeSpawn();
+  const r = await ensureInstalled(opts({ platform: 'darwin', arch: 'arm64', spawnImpl }));
+  const app = path.join(dirOf(), 'Freefall.app');
+  expect(r).toMatchObject({ ok: true, entry: app });
+  const seq = spawnImpl.calls.map((c) => `${c.cmd} ${c.args[0]}`);
+  expect(seq).toEqual(['hdiutil attach', 'cp -R', 'hdiutil detach', 'xattr -dr']);
+  const attach = spawnImpl.calls[0].args;
+  expect(attach).toEqual(expect.arrayContaining(['-nobrowse', '-readonly', '-mountpoint']));
+  expect(spawnImpl.calls[3].args).toEqual(['-dr', 'com.apple.quarantine', app]);
+  for (const c of spawnImpl.calls) expect(c.opts.shell).toBeFalsy();
+});
+
+test('checksum mismatch deletes download, extracts nothing', async () => {
+  const spawnImpl = fakeSpawn();
+  const r = await ensureInstalled(opts({ platform: 'win32', spawnImpl, fetchImpl: okFetch(Buffer.from('evil')) }));
+  expect(r).toEqual({ ok: false, reason: 'checksum-mismatch' });
+  expect(spawnImpl).not.toHaveBeenCalled();
+  expect(fs.readdirSync(dirOf())).toEqual([]);
+});
+
+test('download-failed: network error, non-2xx, throwing fs write', async () => {
+  let r = await ensureInstalled(opts({ platform: 'linux', fetchImpl: vi.fn(async () => { throw new Error('net'); }) }));
+  expect(r).toEqual({ ok: false, reason: 'download-failed' });
+  r = await ensureInstalled(opts({ platform: 'linux', fetchImpl: vi.fn(async () => ({ ok: false, status: 404 })) }));
+  expect(r).toEqual({ ok: false, reason: 'download-failed' });
+  const fsImpl = { ...fs, writeSync: () => { throw new Error('ENOSPC'); } };
+  r = await ensureInstalled(opts({ platform: 'linux', fsImpl }));
+  expect(r).toEqual({ ok: false, reason: 'download-failed' });
+  expect(fs.existsSync(path.join(dirOf(), 'T.AppImage.part'))).toBe(false);
+});
+
+test('extract-failed clears dir and writes no .verified', async () => {
+  const r = await ensureInstalled(opts({ platform: 'win32', spawnImpl: fakeSpawn(() => 1603) }));
+  expect(r).toEqual({ ok: false, reason: 'extract-failed' });
+  expect(fs.readdirSync(dirOf())).toEqual([]);
+});
+
+test('reuse: verified install skips download', async () => {
+  await ensureInstalled(opts({ platform: 'linux' }));
+  const fetchImpl = okFetch();
+  const r = await ensureInstalled(opts({ platform: 'linux', fetchImpl }));
+  expect(r.ok).toBe(true);
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test('unsupported platform', async () => {
+  const r = await ensureInstalled(opts({ platform: 'freebsd' }));
+  expect(r).toEqual({ ok: false, reason: 'unsupported-platform' });
+});
+
+test('stale .part is removed, never resumed', async () => {
+  fs.mkdirSync(dirOf(), { recursive: true });
+  fs.writeFileSync(path.join(dirOf(), 'T.AppImage.part'), 'STALE-PREFIX');
+  const r = await ensureInstalled(opts({ platform: 'linux' }));
+  expect(r.ok).toBe(true);
+  expect(fs.readFileSync(path.join(dirOf(), 'T.AppImage'))).toEqual(BODY);
+});
+
+test('concurrent calls download once', async () => {
+  const fetchImpl = okFetch();
+  const [a, b] = await Promise.all([
+    ensureInstalled(opts({ platform: 'linux', fetchImpl })),
+    ensureInstalled(opts({ platform: 'linux', fetchImpl })),
+  ]);
+  expect(a).toEqual(b);
+  expect(a.ok).toBe(true);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

@@ -20,14 +20,20 @@ strict live dependency), and a bad download can never execute.
 
 `freefallRuntime.cjs` is the single owner of FreeFall processes in the main process.
 
-- Linux and Windows: it starts the FreeFall **brain** on loopback (`ws://127.0.0.1:8765/v1/session`)
-  with a fresh owner token, then runs **one headless task** through the per-OS client
+- Linux and Windows: it starts the FreeFall **brain** on loopback (`ws://127.0.0.1:<port>/v1/session`)
+  with a fresh owner token. The port is 8765, or the first free one in 18765-18800 when 8765 is taken
+  (`port-in-use` if none is free). It then runs **one headless task** through the per-OS client
   (`client --brain … --mode … --text … --seconds … --yes`). One task at a time (`busy` otherwise).
   No spawn uses `shell: true`.
-- macOS: no spawn. It talks to the running Freefall.app over its control socket
-  (`~/.freefall/control-8765.sock`, `freefallControlSocket.cjs`, one newline-JSON request per
-  call). The darwin bridge reuses an app that is already running, opens Freefall.app at most once
-  per run if the socket is absent, and sends only `text` and `mode` — the app owns everything else.
+- macOS: it talks to Freefall.app over its control socket (`~/.freefall/control-8765.sock`,
+  `freefallControlSocket.cjs`, one newline-JSON request per call). The darwin bridge reuses an app
+  that is already running; if the socket is absent it opens Freefall.app at most once per run, waits
+  up to 15 s for the socket, and only then answers `macos-use-freefall-app`. It sends only `text` and
+  `mode` — the app owns everything else.
+- `start` and `run-task` **never download**: with nothing installed they answer `not-installed`
+  until the owner presses Install (on macOS too — no app opened).
+- The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
+  (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) and the MCP tools.
 
 ### Mac differences
 
@@ -35,9 +41,8 @@ strict live dependency), and a bad download can never execute.
   completion from `desktop_status`.
 - In-task risk confirmations are answered **in the app by the owner**, not denied.
 - SM's provider and `hostedConsent` settings do not apply — the app owns provider and consent.
-- With the app closed, or no app session, run-task answers `macos-use-freefall-app`.
-- The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
-  (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) and the MCP tools.
+- With the app closed, SM opens it and waits up to 15 s; only if no app session appears does
+  run-task answer `macos-use-freefall-app`. Not installed answers `not-installed`.
 
 ## MCP tools and refusals
 
@@ -46,6 +51,11 @@ strict live dependency), and a bad download can never execute.
 | `desktop_status` | enabled flag, install and process state; never downloads |
 | `desktop_run_task` | one task: `text`, `mode` (`dry-run`/`guide`/`background`/`drive`), optional `app`, `seconds` 5-300 |
 | `desktop_stop` | stops the running task |
+
+**Where they run:** `desktop_run_task` is refused in scheduled jobs and Tasks — when
+`SM_SCHEDULER_JOB_SLUG` is set or there is no `SM_CHAT_SESSION_ID` — because a background job must
+never move the owner's mouse; only an agent in a chat may run one. `desktop_status` and
+`desktop_stop` are allowed everywhere.
 
 Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`, `invalid-input`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`
@@ -98,13 +108,13 @@ the file is the one we pinned; it says nothing Apple has checked.
 | --- | --- | --- |
 | linux-x64 | dry-run, guide, background | headless client; `drive` refused |
 | win32-x64 | dry-run, guide, background | same as Linux |
-| darwin-arm64 | all four (dry-run, guide, background, drive) | through Freefall.app, which must be running and granted Screen Recording, Accessibility and Microphone, with drive consent given in the app. With the app closed, run-task answers `macos-use-freefall-app` |
+| darwin-arm64 | all four (dry-run, guide, background, drive) | through Freefall.app, granted Screen Recording, Accessibility and Microphone, with drive consent given in the app. With the app closed SM opens it and waits up to 15 s, then answers `macos-use-freefall-app`; uninstalled answers `not-installed` |
 | anything else | unsupported | |
 
 - In-task risk confirmations are **denied** by the headless Linux/Windows client (no one to ask).
 - Linux needs the PipeWire library for screen capture.
 - On Wayland, the desktop shows a screen-share prompt for every task.
-- Voice: see the voice docs in [code-map.md](code-map.md); desktop control adds no voice path of its own.
+- Voice: `computer, ...` finals (and unfocused-global-press finals) route to desktop control — see [Voice](#voice); the STT engine is in [code-map.md](code-map.md).
 
 ## UI ideas taken from FreeFall for Chat
 

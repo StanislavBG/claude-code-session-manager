@@ -19,13 +19,15 @@ so it only runs after you tick the consent box.</p>
 
 <h2>Your first dry run</h2>
 
-<p>A <strong>dry run</strong> plans the steps but touches nothing. Always start there.</p>
+<p>A <strong>dry run</strong> plans the steps but touches nothing. Always start there. Tasks run
+from an agent in a chat or from your voice; the Settings panel only installs, turns on, picks the
+model and mode, and stops. Scheduled jobs and Tasks are never allowed to run desktop tasks.</p>
 
 <ul>
   <li><strong>From an agent:</strong> ask it, for example, "Use <code>desktop_run_task</code> in
   dry-run mode to open the calculator." The agent calls the tool and reports the plan.</li>
-  <li><strong>From Settings:</strong> type a short task in the Desktop control panel, choose
-  <strong>dry-run</strong>, and press <strong>Run</strong>.</li>
+  <li><strong>By voice:</strong> say "computer, ..." (see below) — the task runs in the mode set in
+  Settings, so set it to <strong>dry-run</strong> first.</li>
 </ul>
 
 <p>Other modes: <strong>guide</strong> shows you what to do, <strong>background</strong> works in
@@ -49,8 +51,10 @@ so they are always answered no.</p>
 <p>On a Mac, Session Manager hands each task to Freefall.app and does not wait for it: the task is
 started, and you read when it finished from <code>desktop_status</code>. The app asks you its
 "are you sure?" questions and you answer them there. Session Manager's model provider and hosted
-consent settings do not apply on a Mac, because the app owns them. If the app is closed or has no
-session, the task is refused with <code>macos-use-freefall-app</code>.</p>
+consent settings do not apply on a Mac, because the app owns them. If the app is closed, Session
+Manager opens it and waits up to 15 seconds; only if it still has no session is the task refused
+with <code>macos-use-freefall-app</code>. If FreeFall is not installed, the answer is
+<code>not-installed</code> — press Install first; Session Manager never downloads on its own.</p>
 
 <h2>Drive apps by voice</h2>
 

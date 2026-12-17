@@ -8,8 +8,9 @@ Shared main-process helpers (CommonJS `.cjs`). `scripts/lib-layout.json` maps to
 - `agent-cli/` — other agent CLIs: registry, adapters, session store, turn planner, IPC.
 - `app-preview/` — Epic dev-server preview processes (spawn, URL detect, stop, orphan sweep).
 - `claude/` — claude CLI binary, caps, model/effort resolution.
-- `demo-video-kit/` — demo-video build tools (capture, sound, frames, checks), seeded to `~/.claude/session-manager/demo-video-kit/`.
-- `desktop/` — FreeFall pin: `freefall.lock.json` + `freefallPin.cjs` reader.
+- `demo-video-kit/` — demo-video build tools (capture, sound, frames, checks).
+- `desktop/` — FreeFall: pin, runtime, installer, control socket, admin routes, IPC, settings.
+- `voice/` — Parakeet model/runtime fetch, STT engine, engine IPC.
 - `epic/` — Epic mint, worktrees, active index, spawn plan/cwd, transcripts.
 - `feedback-remote/` — cross-project and customer feedback conduits.
 - `git/` — git exec, worktrees, branch sweeps, job worktrees.
@@ -18,7 +19,7 @@ Shared main-process helpers (CommonJS `.cjs`). `scripts/lib-layout.json` maps to
 - `process/` — child processes, kill tree, env cleaning, pid liveness, instance lock.
 - `project-pages/` — Project Home pages library, competitor matrix store/HTML, player bridge.
 - `scheduler/` — dispatch loop, session slots, gates, supervisors, queue helpers.
-- `tasks/` — Task ledger, switch, runner, admin routes and IPC (one headless claude -p run per project); store: [`tasks/README.md`](../../../session-manager-operations/tasks/README.md).
+- `tasks/` — Task ledger, switch, runner, admin routes and IPC; store: [`tasks/README.md`](../../../session-manager-operations/tasks/README.md).
 - `telemetry/` — audit/ops error logs, crash and OTLP telemetry.
 - `util/` — generic pure helpers (atomic fs, kebab, home/cwd encoding, JSON extract, tail).
 - top-level files — cross-cutting modules that fit no domain (`opsOwnership`, `activeSessions`, `projectRootResolve`, `cwdClassify`).

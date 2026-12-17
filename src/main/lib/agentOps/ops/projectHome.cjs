@@ -1,0 +1,75 @@
+'use strict';
+/**
+ * Project Home agent ops — Knowledge Pages, Project Brief, project folders, doc
+ * edit, supervisor tick and heap snapshot. Each op calls the SAME function its IPC
+ * handler calls and validates args with the SAME zod schema (ipcSchemas.cjs), made
+ * strict where the IPC schema is not. Destructive / spending ops (page.delete,
+ * project.folder_archive, doc.edit, diagnostics.heap_snapshot) keep the default
+ * humanQuote:true. doc.edit is runDocEdit — already pins --model sonnet and takes a
+ * sessionSlots slot. Test seam: ctx.deps.projectHomeImpl overrides defaultImpl().
+ */
+const { z } = require('zod');
+const { defineOp } = require('../agentOps.cjs');
+const { schemas: s } = require('../../../ipcSchemas.cjs');
+
+const M = '../../../';
+function defaultImpl() {
+  return {
+    pageGet: (/** @type {any} */ a) => require(M + 'projectPages.cjs').get(a),
+    pageMdNetwork: (/** @type {any} */ a) => require(M + 'projectPages.cjs').mdNetwork(a),
+    pageMdReview: (/** @type {any} */ a) => require(M + 'projectPages.cjs').mdReview(a),
+    pageRename: (/** @type {any} */ a) => require(M + 'projectPages.cjs').renameEntry(a),
+    pageDelete: (/** @type {any} */ a) => require(M + 'projectPages.cjs').deleteEntry(a),
+    briefGet: (/** @type {any} */ a) => require(M + 'projectBrief.cjs').get(a),
+    briefRefresh: (/** @type {any} */ a) => require(M + 'projectBrief.cjs').refresh(a),
+    briefSetPin: (/** @type {any} */ a) => require(M + 'projectBrief.cjs').setPin(a),
+    briefUpdate: (/** @type {any} */ a) => require(M + 'projectBrief.cjs').update(a),
+    folderCreate: (/** @type {any} */ a) => require('../../projectFolder.cjs').createProjectFolder(a),
+    folderArchive: (/** @type {any} */ a) => require(M + 'projectPages.cjs').archiveProject(a),
+    docEdit: (/** @type {any} */ a) => require(M + 'docEdit.cjs').runDocEdit(a),
+    supervisorTick: async () => { await require(M + 'supervisor.cjs').supervisorTick(); return { ok: true }; },
+    heapSnapshot: () => {
+      const { BrowserWindow } = require('electron');
+      const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) || null;
+      return require(M + 'heapSnapshot.cjs').captureSnapshot(win);
+    },
+  };
+}
+
+/** @param {any} ctx @returns {any} */
+function impl(ctx) {
+  return { ...defaultImpl(), ...((ctx && ctx.deps && ctx.deps.projectHomeImpl) || {}) };
+}
+
+const EMPTY = z.object({}).strict();
+
+module.exports = [
+  defineOp({ name: 'page.get', kind: 'get', summary: 'Project Home Knowledge Pages + Video library for a cwd (project-pages:get).',
+    args: s.projectPagesCwd, run: (a, ctx) => impl(ctx).pageGet(a) }),
+  defineOp({ name: 'page.md_network', kind: 'get', summary: 'Markdown-network census for a cwd (project-pages:md-network).',
+    args: s.projectPagesMdNetwork, run: (a, ctx) => impl(ctx).pageMdNetwork(a) }),
+  defineOp({ name: 'brief.get', kind: 'get', summary: 'Project Brief + its sources for a cwd (project-brief:get).',
+    args: s.projectBriefCwd, run: (a, ctx) => impl(ctx).briefGet(a) }),
+  defineOp({ name: 'page.rename', kind: 'set', humanQuote: false, summary: 'Rename a Knowledge Page or Video entry (project-pages:rename).',
+    args: s.projectPagesRename, run: (a, ctx) => impl(ctx).pageRename(a) }),
+  defineOp({ name: 'page.md_review', kind: 'set', humanQuote: false, summary: 'Newest Review MD network record + per-Epic validation records (project-pages:md-review).',
+    args: s.projectPagesMdReview, run: (a, ctx) => impl(ctx).pageMdReview(a) }),
+  defineOp({ name: 'brief.refresh', kind: 'set', humanQuote: false, summary: 'Regenerate the Project Brief via one slotted, model-pinned claude -p (project-brief:refresh).',
+    args: s.projectBriefCwd, run: (a, ctx) => impl(ctx).briefRefresh(a) }),
+  defineOp({ name: 'brief.set_pin', kind: 'set', humanQuote: false, summary: 'Pin/unpin a Brief block (project-brief:set-pin).',
+    args: s.projectBriefSetPin, run: (a, ctx) => impl(ctx).briefSetPin(a) }),
+  defineOp({ name: 'brief.update', kind: 'set', humanQuote: false, summary: 'Hand-edit Brief fields (project-brief:update).',
+    args: s.projectBriefUpdate, run: (a, ctx) => impl(ctx).briefUpdate(a) }),
+  defineOp({ name: 'project.folder_create', kind: 'set', humanQuote: false, summary: 'Create a new project folder under parentDir (app:create-project-folder).',
+    args: s.appCreateProjectFolder, run: (a, ctx) => impl(ctx).folderCreate(a) }),
+  defineOp({ name: 'supervisor.tick', kind: 'set', humanQuote: false, summary: 'Run one supervisor tick now (supervisor:tick-now).',
+    args: EMPTY, run: (_a, ctx) => impl(ctx).supervisorTick() }),
+  defineOp({ name: 'page.delete', kind: 'set', summary: 'Delete a Knowledge Page or Video entry (project-pages:delete).',
+    args: s.projectPagesDelete, run: (a, ctx) => impl(ctx).pageDelete(a) }),
+  defineOp({ name: 'project.folder_archive', kind: 'set', summary: 'Move ~/.claude/projects/<encoded> into projects-archive (app:archive-project).',
+    args: s.archiveProject.strict(), run: (a, ctx) => impl(ctx).folderArchive(a) }),
+  defineOp({ name: 'doc.edit', kind: 'set', summary: 'Rewrite a span with one slotted claude -p --model sonnet (docedit:run).',
+    args: s.docEditRun, run: (a, ctx) => impl(ctx).docEdit(a) }),
+  defineOp({ name: 'diagnostics.heap_snapshot', kind: 'set', summary: 'Write a renderer V8 heap snapshot; needs SM_HEAP_SNAPSHOT=1 (diagnostics:heap-snapshot).',
+    args: EMPTY, run: (_a, ctx) => impl(ctx).heapSnapshot() }),
+];

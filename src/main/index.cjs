@@ -1075,14 +1075,7 @@ ipcMain.handle('shell:open', validated(schemas.shellOpen, async (opts) => {
   }
 }));
 
-ipcMain.handle('app:archive-project', validated(schemas.archiveProject, async ({ encoded }) => {
-  const home = os.homedir();
-  const src = path.join(home, '.claude', 'projects', encoded);
-  const dst = path.join(home, '.claude', 'projects-archive', encoded);
-  await fsp.mkdir(path.dirname(dst), { recursive: true });
-  await fsp.rename(src, dst);
-  return { ok: true };
-}));
+ipcMain.handle('app:archive-project', validated(schemas.archiveProject, (args) => require('./projectPages.cjs').archiveProject(args)));
 
 registerPtyHandlers();
 configMgr.registerConfigHandlers();

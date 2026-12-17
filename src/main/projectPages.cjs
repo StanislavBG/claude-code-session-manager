@@ -320,6 +320,20 @@ async function deleteEntry(input) {
   return { ok: true };
 }
 
+/**
+ * app:archive-project — move ~/.claude/projects/<encoded> into projects-archive/.
+ * Shared by the IPC handler (index.cjs) and the project.folder_archive agent op.
+ * @param {{ encoded: string }} args @param {{ home?: string }} [opts]
+ */
+async function archiveProject({ encoded }, opts = {}) {
+  const home = opts.home || require('os').homedir();
+  const src = path.join(home, '.claude', 'projects', encoded);
+  const dst = path.join(home, '.claude', 'projects-archive', encoded);
+  await fs.promises.mkdir(path.dirname(dst), { recursive: true });
+  await fs.promises.rename(src, dst);
+  return { ok: true };
+}
+
 function registerProjectPagesIpc() {
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
   ipcMain.handle('project-pages:get', v(s.projectPagesCwd, get));
@@ -345,6 +359,7 @@ module.exports = {
   isLibraryPath,
   renameEntry,
   deleteEntry,
+  archiveProject,
   watchOutput,
   unwatchOutput,
   closeAllOutputWatchers,

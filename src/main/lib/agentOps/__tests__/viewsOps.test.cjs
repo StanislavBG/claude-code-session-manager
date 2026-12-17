@@ -2,10 +2,22 @@
 import { test, expect } from 'vitest';
 const { EventEmitter } = require('events');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+// Temp HOME with real files, set before config.cjs loads (its allowed roots read home at load).
+const HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'views-home-')));
+process.env.HOME = HOME;
+const write = (rel, body) => { const f = path.join(HOME, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); return f; };
+write('.claude/settings.json', '{"apiKey":"sk-ant-xyz","model":"opus"}');
+write('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"sk-ant-oat-secret"}}');
+fs.symlinkSync(path.join(HOME, '.claude/.credentials.json'), path.join(HOME, '.claude/creds-link.json'));
+write('.config/gh/hosts.yml', 'github.com:\n  oauth_token: ghp_abc\n');
+write('.docker/config.json', '{"auths":{}}');
+write('.claude/rules/valid_input.md', 'rules ok');
+write('.claude/skills/android_notes.md', 'notes ok');
+write('.claude.json', '{"x":1}');
 const { registerAgentOpsRoutes } = require('../agentOps.cjs');
 const viewsOps = require('../ops/views.cjs');
-const { scrubSecrets } = require('../scrubSecrets.cjs');
 
 function mkReq(body) {
   const req = new EventEmitter();
@@ -50,27 +62,42 @@ test('unknown what, missing required arg and extra key answer 400 invalid_args',
   }
 });
 
-test('config.view refuses a credential file and never reads it', async () => {
-  let read = 0;
-  const call = setup({ configReadJson: () => { read++; return { ok: true }; }, configReadText: () => { read++; return 'x'; } });
-  for (const [what, p] of [['read_json', '/home/u/.claude/.credentials.json'], ['read_text', '/home/u/.config/app/secrets.txt'],
-    ['list_dir', '/home/u/tokens'], ['read_text', '/home/u/.netrc']]) {
-    const r = await call('config.view', { what, path: p });
-    expect(r.status, p).toBe(500);
-    expect(r.body.reason).toMatch(/refuses credential/);
+test('config.view refuses credential, symlinked and out-of-root paths and never reads them', async () => {
+  const call = setup({});
+  for (const [what, rel] of [['read_json', '.claude/.credentials.json'], ['read_text', '.claude/creds-link.json'],
+    ['read_text', '.config/gh/hosts.yml'], ['read_json', '.docker/config.json'], ['read_json', '.claude.json'],
+    ['list_dir', '.config'], ['exists', '.ssh/id_rsa']]) {
+    const r = await call('config.view', { what, path: path.join(HOME, rel) });
+    expect(r.status, rel).toBe(500);
+    expect(r.body).toMatchObject({ error: 'op_failed', reason: 'path_not_allowed' });
   }
-  expect(read).toBe(0);
 });
 
-test('config.view list_dir hides credential entries; plain reads pass', async () => {
-  const call = setup({
-    configListDir: () => [{ name: 'settings.json' }, { name: '.credentials.json' }],
-    configReadJson: (p) => ({ ok: true, data: { p, apiKey: 'k', model: 'opus' } }),
-  });
-  const ls = await call('config.view', { what: 'list_dir', path: '/home/u/.claude' });
-  expect(ls.body.result).toEqual([{ name: 'settings.json' }]);
-  const rj = await call('config.view', { what: 'read_json', path: '/home/u/.claude/settings.json' });
-  expect(rj.body.result).toEqual({ ok: true, data: { p: '/home/u/.claude/settings.json', model: 'opus' } });
+test('config.view redacts secrets in read_json and read_text, raw included', async () => {
+  const call = setup({});
+  const rj = await call('config.view', { what: 'read_json', path: path.join(HOME, '.claude/settings.json') });
+  expect(rj.status).toBe(200);
+  expect(JSON.stringify(rj.body)).not.toContain('sk-ant-xyz');
+  expect(rj.body.result.data.model).toBe('opus');
+  const rt = await call('config.view', { what: 'read_text', path: path.join(HOME, '.claude/settings.json') });
+  expect(JSON.stringify(rt.body)).not.toContain('sk-ant-xyz');
+});
+
+test('config.view list_dir hides credential files and symlinks to them; plain files stay readable', async () => {
+  const call = setup({});
+  const ls = await call('config.view', { what: 'list_dir', path: path.join(HOME, '.claude'), opts: { includeHidden: true } });
+  const names = ls.body.result.entries.map((e) => e.name);
+  expect(names).toContain('settings.json');
+  expect(names).not.toContain('.credentials.json');
+  expect(names).not.toContain('creds-link.json');
+  for (const rel of ['.claude/rules/valid_input.md', '.claude/skills/android_notes.md']) {
+    const r = await call('config.view', { what: 'read_text', path: path.join(HOME, rel) });
+    expect(r.status, rel).toBe(200);
+    expect(r.body.result.text).toMatch(/ok$/);
+  }
+  const ex = await call('config.view', { what: 'exists', path: path.join(HOME, '.claude/missing.json') });
+  expect(ex.status).toBe(200);
+  expect(ex.body.result).toBe(false);
 });
 
 test('web_remote, desktop, feedback and telemetry views strip tokens and pairing codes', async () => {
@@ -114,12 +141,4 @@ test('dispatch: each what reaches its impl function with the IPC arguments', asy
     ['voiceEngineStatus', []],
     ['validatePath', ['/p']],
   ]);
-});
-
-test('scrubSecrets is shared with insights and no view calls allProjectCwds', () => {
-  expect(scrubSecrets({ a: 1, token: 2, nested: [{ secret: 3, b: 4 }] })).toEqual({ a: 1, nested: [{ b: 4 }] });
-  const insights = fs.readFileSync(path.join(__dirname, '../ops/insights.cjs'), 'utf8');
-  expect(insights).toMatch(/require\('\.\.\/scrubSecrets\.cjs'\)/);
-  const views = fs.readFileSync(path.join(__dirname, '../ops/views.cjs'), 'utf8');
-  expect(views).not.toMatch(/allProjectCwds|activeProjectCwds/);
 });

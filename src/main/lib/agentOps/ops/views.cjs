@@ -6,15 +6,17 @@
  * Each `what` calls the SAME function its IPC handler calls: lazy require() for
  * modules without an Electron-bound instance; the rest come from ctx.deps.viewsImpl,
  * wired in index.cjs (forwarded by adminRouteRegistry.cjs).
- * SECRETS: every result runs through scrubSecrets; config.view refuses credential
- * files by basename. No op here scans ~/.claude/projects (no project-wide cwd scan).
+ * SECRETS: every result runs through scrubSecrets; config.view fails closed: real paths only
+ * under ~/.claude/, <ctx.cwd>/.claude/ or a CLAUDE.md/AGENTS.md/.mcp.json, never a credential name. No op here scans ~/.claude/projects (no project-wide cwd scan).
  * Test seam: ctx.deps.viewsImpl overrides any function in defaultImpl().
  */
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { z } = require('zod');
 const { defineOp } = require('../agentOps.cjs');
 const { schemas: s } = require('../../../ipcSchemas.cjs');
-const { scrubSecrets } = require('../scrubSecrets.cjs');
+const { scrubSecrets, scrubText, redactValues } = require('../scrubSecrets.cjs');
 
 const M = '../../../';
 function defaultImpl() {
@@ -94,13 +96,75 @@ function impl(ctx) {
   return { ...defaultImpl(), ...((ctx && ctx.deps && ctx.deps.viewsImpl) || {}) };
 }
 
-/** Basenames an agent may never read or list through config.view. */
-const CREDENTIAL_NAME_RE = /^\.credentials\.json$|credential|secret|token|password|\.netrc$|^\.npmrc$|^\.env(\..*)?$|^id_(rsa|ed25519|ecdsa|dsa)|\.pem$|\.key$|device-keys|vault/i;
+/** Basenames an agent may never read or list through config.view (checked on the REAL path). */
+const CREDENTIAL_NAME_RE = /^\.credentials\.json$|credential|secret|token|password|\.netrc$|^\.npmrc$|^\.env(\..*)?$|^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$|\.pem$|\.key$|device-keys|vault|hosts\.yml/i;
+const ROOT_FILES = new Set(['CLAUDE.md', 'AGENTS.md', '.mcp.json']);
 
-/** @param {string} p */
-function refuseCredentialPath(p) {
-  const base = path.basename(String(p).replace(/[\\/]+$/, ''));
-  if (CREDENTIAL_NAME_RE.test(base)) throw new Error(`config.view refuses credential/secret path: ${base}`);
+/** realpath; a missing path resolves via its nearest existing ancestor. @param {string} p */
+function realResolve(p) {
+  const abs = path.resolve(String(p).replace(/^~(?=$|[\\/])/, os.homedir()));
+  /** @type {string[]} */
+  const tail = [];
+  let cur = abs;
+  for (;;) {
+    try { return path.join(fs.realpathSync(cur), ...tail); } catch { /* walk up */ }
+    const up = path.dirname(cur);
+    if (up === cur) return abs;
+    tail.unshift(path.basename(cur));
+    cur = up;
+  }
+}
+
+/** @param {string} child @param {string} root */
+const within = (child, root) => child === root || child.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+
+/** True when a real path is allowed (fail closed). @param {string} real @param {string|null} cwd */
+function realAllowed(real, cwd) {
+  if (CREDENTIAL_NAME_RE.test(path.basename(real))) return false;
+  const home = realResolve(os.homedir());
+  const proj = cwd ? realResolve(cwd) : null;
+  if (within(real, path.join(home, '.claude'))) return true;
+  if (proj && within(real, path.join(proj, '.claude'))) return true;
+  return ROOT_FILES.has(path.basename(real)) && (within(real, home) || (!!proj && within(real, proj)));
+}
+
+/** Resolve + guard a config.view path; returns the real path. @param {string} p @param {string|null} cwd */
+function guardPath(p, cwd) {
+  const real = realResolve(p);
+  if (!realAllowed(real, cwd)) throw new Error('path_not_allowed');
+  return real;
+}
+
+/** @param {any} r @param {string|null} cwd */
+function filterListing(r, cwd) {
+  /** @param {any} e */
+  const ok = (e) => {
+    const n = String((e && (e.name || e.path)) || e);
+    if (CREDENTIAL_NAME_RE.test(n.split(/[\\/]/).pop() || '')) return false;
+    if (e && e.path) { try { return realAllowed(realResolve(e.path), cwd); } catch { return false; } }
+    return true;
+  };
+  if (Array.isArray(r)) return r.filter(ok);
+  if (r && Array.isArray(r.entries)) return { ...r, entries: r.entries.filter(ok) };
+  return r;
+}
+
+/** @param {any} r */
+function redactJson(r) {
+  if (!r || typeof r !== 'object') return r;
+  const out = { ...r };
+  if (r.data != null && !r.parseError) {
+    out.data = redactValues(r.data);
+    if (typeof r.raw === 'string') out.raw = JSON.stringify(out.data, null, 2);
+  } else if (typeof r.raw === 'string') out.raw = scrubText(r.raw);
+  return out;
+}
+
+/** @param {any} r */
+function redactText(r) {
+  if (typeof r === 'string') return scrubText(r);
+  if (r && typeof r === 'object' && typeof r.text === 'string') return { ...r, text: scrubText(r.text) };
+  return r;
 }
 
 /** Member of a `what` union: base schema (zod object) + what literal, strict. @param {string} what @param {any} [base] */
@@ -114,11 +178,11 @@ const union = (members) => z.discriminatedUnion('what', members);
 
 const cwdArg = z.object({ cwd: z.string().min(1).max(4096) });
 
-/** @param {string} name @param {string} summary @param {any} args @param {(a: any, i: any) => any} run */
+/** @param {string} name @param {string} summary @param {any} args @param {(a: any, i: any, ctx: any) => any} run */
 function view(name, summary, args, run) {
   return defineOp({
     name, kind: 'get', summary, args,
-    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => scrubSecrets(await run(a, impl(ctx))),
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => scrubSecrets(await run(a, impl(ctx), ctx)),
   });
 }
 
@@ -139,17 +203,15 @@ module.exports = [
   view('config.view', 'Config file reads: what exists|list_dir|read_json|read_text|can_write|parse_imports (as config:*); credential files are refused.',
     union([w('exists', s.configPath), w('list_dir', s.configListDir), w('read_json', s.configPath), w('read_text', s.configReadText),
       w('can_write', s.configCanWrite), w('parse_imports', s.configParseImports)]),
-    async (a, i) => {
-      if (a.what === 'exists') return i.configExists(a.path);
-      if (a.what === 'can_write') return i.configCanWrite(a.path, { importedBy: a.importedBy });
-      refuseCredentialPath(a.path);
-      if (a.what === 'read_json') return i.configReadJson(a.path);
-      if (a.what === 'read_text') return i.configReadText(a.path, { maxBytes: a.maxBytes });
-      if (a.what === 'parse_imports') return i.configParseImports(a.path);
-      const r = await i.configListDir(a.path, a.opts);
-      // Never even name a credential file in a listing.
-      if (Array.isArray(r)) return r.filter((e) => !CREDENTIAL_NAME_RE.test(String((e && (e.name || e.path)) || e).split(/[\\/]/).pop() || ''));
-      return r;
+    async (a, i, ctx) => {
+      const cwd = (ctx && ctx.cwd) || null;
+      const p = guardPath(a.path, cwd);
+      if (a.what === 'exists') return i.configExists(p);
+      if (a.what === 'can_write') return i.configCanWrite(p, { importedBy: a.importedBy });
+      if (a.what === 'read_json') return redactJson(await i.configReadJson(p));
+      if (a.what === 'read_text') return redactText(await i.configReadText(p, { maxBytes: a.maxBytes }));
+      if (a.what === 'parse_imports') return i.configParseImports(p);
+      return filterListing(await i.configListDir(p, a.opts), cwd);
     }),
   view('telemetry.view', 'Telemetry reads: what otel_status|otel_config_path|status|config_path|recent_records (as otel:* / telemetry:*).',
     union([w('otel_status'), w('otel_config_path'), w('status'), w('config_path'), w('recent_records')]),

@@ -110,7 +110,9 @@ in favor of this pool — see commit `4c8916d`).
 - A fresh job worktree gets the main checkout's gitignored dependency dirs via `linkDependencyDirs`
   (`src/main/lib/git/worktreeDeps.cjs`, called from `gitWorktree.cjs` right after the worktree is
   created): `node_modules`, `.venv` and `venv` are symlinked in when they exist and are gitignored in
-  the main checkout, and each linked name is appended as `/<name>` to the repo's shared
+  the main checkout (`node_modules` as a real folder of per-entry links — scope folders such as `@types`
+  and `.bin` one level deeper, since npm retires a package by renaming it inside its parent folder
+  and a whole-folder scope link put that rename in the main checkout: Hatch-Day 2026-12-17), and each linked name is appended as `/<name>` to the repo's shared
   `info/exclude` (a `node_modules/` gitignore line matches directories only, so the symlink would
   otherwise show as untracked and park the job `uncommitted_changes`). Exceptions that get their own
   copy instead of a link: pnpm `node_modules` (offline frozen install) and a uv project's

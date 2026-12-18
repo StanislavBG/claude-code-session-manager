@@ -415,9 +415,14 @@ test('node_modules is a real worktree folder of per-entry links (root and nested
     expect(st.isSymbolicLink()).toBe(false);
     expect(st.isDirectory()).toBe(true);
     expect(fs.readdirSync(dest).sort()).toEqual(['.bin', '@types', 'dummy-pkg']);
-    for (const e of ['.bin', '@types', 'dummy-pkg']) {
-      expect(fs.lstatSync(path.join(dest, e)).isSymbolicLink()).toBe(true);
-      expect(fs.readlinkSync(path.join(dest, e))).toBe(path.join(main, rel, e));
+    expect(fs.readlinkSync(path.join(dest, 'dummy-pkg'))).toBe(path.join(main, rel, 'dummy-pkg'));
+    // scope folders and .bin are real worktree folders of per-entry links (2026-12-17)
+    for (const [dir, leaf] of [['@types', 'dummy'], ['.bin', 'dummy']]) {
+      const st2 = fs.lstatSync(path.join(dest, dir));
+      expect(st2.isSymbolicLink()).toBe(false);
+      expect(st2.isDirectory()).toBe(true);
+      expect(fs.readdirSync(path.join(dest, dir))).toEqual([leaf]);
+      expect(fs.readlinkSync(path.join(dest, dir, leaf))).toBe(path.join(main, rel, dir, leaf));
     }
   }
   expect(git(wt, 'status', '--porcelain')).toBe('');
@@ -460,6 +465,37 @@ test('npm ci in a worktree package removes only links, never the main checkout e
   expect(before.nested).toEqual(expect.arrayContaining(['dummy-pkg', '@types', '.bin', path.join('@types', 'dummy', 'index.d.ts')]));
 }, 60_000);
 
+/** A local tarball package `name` (may be scoped) under root/pkgs; returns its file: spec. */
+function packTarball(name, extra = {}) {
+  const dir = path.join(root, 'pkgs', name.replace('/', '__'));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0', ...extra }));
+  if (extra.bin) for (const f of Object.values(extra.bin)) fs.writeFileSync(path.join(dir, f), '#!/usr/bin/env node\n');
+  const out = execFileSync('npm', ['pack', '-q'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
+  return `file:${path.join(dir, out)}`;
+}
+
+// 2026-12-17: `npx expo install` (npm install) in a Hatch-Day Epic worktree retired main's
+// @types/react and other scoped packages through a whole-folder scope link.
+test('npm install of a new dep in a worktree leaves main scoped packages and .bin untouched', async () => {
+  const scoped = packTarball('@sc/a');
+  const withBin = packTarball('b', { bin: { bb: 'x.js' } });
+  const added = packTarball('c', { bin: { cc: 'y.js' } });
+  fs.writeFileSync(path.join(main, 'package.json'), JSON.stringify({ name: 'm', version: '1.0.0', dependencies: { '@sc/a': scoped, b: withBin } }));
+  fs.rmSync(path.join(main, 'node_modules'), { recursive: true });
+  execFileSync('npm', ['install', '--offline', '--no-audit', '--no-fund'], { cwd: main, stdio: 'pipe', timeout: 60_000 });
+  git(main, 'add', 'package.json', 'package-lock.json');
+  git(main, 'commit', '-q', '-m', 'deps');
+  git(wt, 'merge', '-q', 'main');
+  const before = tree(path.join(main, 'node_modules'));
+  await linkDependencyDirs({ mainCwd: main, worktreeCwd: wt });
+  execFileSync('npm', ['install', '--offline', '--no-audit', '--no-fund', added], { cwd: wt, stdio: 'pipe', timeout: 60_000 });
+  expect(tree(path.join(main, 'node_modules'))).toEqual(before);
+  expect(before).toEqual(expect.arrayContaining([path.join('@sc', 'a', 'package.json'), path.join('.bin', 'bb')]));
+  execFileSync('npm', ['ls'], { cwd: main, stdio: 'pipe' }); // throws on UNMET / missing
+  expect(fs.existsSync(path.join(wt, 'node_modules', 'c', 'package.json'))).toBe(true);
+}, 60_000);
+
 // ── syncNodeModulesLinks: refresh a live worktree's per-entry links ──
 
 test('sync links a main entry added after the initial link, skipping dot caches', async () => {
@@ -470,9 +506,9 @@ test('sync links a main entry added after the initial link, skipping dot caches'
   fs.mkdirSync(path.join(main, 'node_modules', '.vite'));
   fs.mkdirSync(path.join(main, 'node_modules', '.bin'));
   const r = await syncNodeModulesLinks({ mainCwd: main, worktreeCwd: wt });
-  expect(r).toEqual({ added: 2, removed: 0, kept: 0 });
+  expect(r).toEqual({ added: 1, removed: 0, kept: 0 });
   expect(fs.readlinkSync(path.join(wt, 'node_modules', 'newpkg'))).toBe(path.join(main, 'node_modules', 'newpkg'));
-  expect(fs.readlinkSync(path.join(wt, 'node_modules', '.bin'))).toBe(path.join(main, 'node_modules', '.bin'));
+  expect(fs.lstatSync(path.join(wt, 'node_modules', '.bin')).isDirectory()).toBe(true);
   expect(fs.existsSync(path.join(wt, 'node_modules', '.vite'))).toBe(false);
   expect(git(wt, 'status', '--porcelain')).toBe('');
   expect(await syncNodeModulesLinks({ mainCwd: main, worktreeCwd: wt })).toEqual({ added: 0, removed: 0, kept: 0 });
@@ -533,6 +569,32 @@ test('sync refreshes a nested package node_modules too', async () => {
   const r = await syncNodeModulesLinks({ mainCwd: main, worktreeCwd: wt });
   expect(r).toEqual({ added: 1, removed: 0, kept: 0 });
   expect(fs.readlinkSync(path.join(wt, 'web', 'app', 'node_modules', 'b'))).toBe(path.join(main, 'web', 'app', 'node_modules', 'b'));
+});
+
+test('sync replaces a legacy whole-folder scope link with per-entry links, never touching main', async () => {
+  const { syncNodeModulesLinks } = require('../worktreeDeps.cjs');
+  fs.mkdirSync(path.join(main, 'node_modules', '@types', 'react'), { recursive: true });
+  fs.writeFileSync(path.join(main, 'node_modules', '@types', 'react', 'index.d.ts'), 'x');
+  await linkDependencyDirs({ mainCwd: main, worktreeCwd: wt });
+  const scope = path.join(wt, 'node_modules', '@types');
+  fs.rmSync(scope, { recursive: true });
+  fs.symlinkSync(path.join(main, 'node_modules', '@types'), scope, 'dir'); // pre-fix layout
+  const r = await syncNodeModulesLinks({ mainCwd: main, worktreeCwd: wt });
+  expect(r).toEqual({ added: 1, removed: 0, kept: 0 });
+  expect(fs.lstatSync(scope).isSymbolicLink()).toBe(false);
+  expect(fs.readlinkSync(path.join(scope, 'react'))).toBe(path.join(main, 'node_modules', '@types', 'react'));
+  expect(fs.readFileSync(path.join(main, 'node_modules', '@types', 'react', 'index.d.ts'), 'utf8')).toBe('x');
+});
+
+test('sync links a scoped package added to main later and prunes a removed one', async () => {
+  const { syncNodeModulesLinks } = require('../worktreeDeps.cjs');
+  fs.mkdirSync(path.join(main, 'node_modules', '@x', 'old'), { recursive: true });
+  await linkDependencyDirs({ mainCwd: main, worktreeCwd: wt });
+  fs.rmSync(path.join(main, 'node_modules', '@x', 'old'), { recursive: true });
+  fs.mkdirSync(path.join(main, 'node_modules', '@x', 'new'));
+  const r = await syncNodeModulesLinks({ mainCwd: main, worktreeCwd: wt });
+  expect(r).toEqual({ added: 1, removed: 1, kept: 0 });
+  expect(fs.readdirSync(path.join(wt, 'node_modules', '@x'))).toEqual(['new']);
 });
 
 test('sync leaves a whole-folder node_modules symlink alone', async () => {

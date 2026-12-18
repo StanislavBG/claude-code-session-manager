@@ -3,15 +3,19 @@
  * dependency dirs (node_modules, .venv, venv) into a fresh worktree.
  *
  * node_modules is never linked whole: the worktree gets a REAL node_modules
- * folder holding one symlink per entry of the main checkout's node_modules
- * (packages, scope folders such as @types linked whole, and .bin; other dot
+ * folder holding one symlink per entry of the main checkout's node_modules.
+ * Scope folders (@types, @react-native-async-storage, …) and .bin are REAL
+ * worktree folders too, holding one symlink per package / bin entry; other dot
  * entries — .vite, .cache, .package-lock.json — are not linked, so caches and
- * npm's hidden lockfile stay worktree-local). Why: npm ci reads node_modules'
- * entries and removes each one; through a whole-folder link that deletes the
- * main checkout's packages (2026-11-24: a widget gate's
+ * npm's hidden lockfile stay worktree-local. Why: npm reifies by retiring
+ * (renaming away) and removing each entry it replaces; through a whole-folder
+ * link that happens inside the main checkout (2026-11-24: a widget gate's
  * `npm --prefix web/feedback-widget ci` emptied the main checkout's
- * web/feedback-widget/node_modules). With per-entry links an install removes
- * only links. .venv/venv keep the whole-folder link.
+ * web/feedback-widget/node_modules; 2026-12-17: `npx expo install` in a
+ * Hatch-Day Epic worktree retired main's @types/react and other scoped
+ * packages through a whole-folder scope link). With every package a link
+ * inside a worktree-local folder, an install moves and removes only links.
+ * .venv/venv keep the whole-folder link.
  *
  * `git worktree add` checks out tracked files only, so a job worktree has no
  * dependencies and executors park needs_review. A gitignore pattern like
@@ -87,20 +91,60 @@ function isLinkedModulesEntry(name) {
   return !name.startsWith('.') || name === '.bin';
 }
 
+/** True for a node_modules entry built as a real worktree folder of links: scope folders and `.bin`. */
+function isSplitModulesEntry(name) {
+  return name.startsWith('@') || name === '.bin';
+}
+
+/**
+ * Symlink every non-dot entry of `src` that `dest` lacks; `dest` is a real directory.
+ * Returns the count of links made. `strict` rethrows a symlink failure.
+ */
+function linkMissingLeafEntries(src, dest, strict) {
+  let added = 0;
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    if (e.name.startsWith('.')) continue; // npm's retired `.<name>-<hash>` leftovers
+    const link = path.join(dest, e.name);
+    if (exists(link)) continue;
+    const target = path.join(src, e.name);
+    try {
+      fs.symlinkSync(target, link, isDir(target) ? 'dir' : 'file');
+      added++;
+    } catch (err) {
+      if (strict) throw err;
+    }
+  }
+  return added;
+}
+
 /**
  * Link every linked entry of `src` (a main-checkout node_modules) that `dest` (a real
- * worktree node_modules folder) lacks. Existing dest entries — links or real — are never
- * touched. `strict` rethrows a symlink failure (initial build); otherwise failures are
- * skipped per entry. Returns the count of links made.
+ * worktree node_modules folder) lacks. Scope folders and `.bin` become real dest folders
+ * of per-entry links; a legacy whole-folder link to main's copy (pre-2026-12-17 worktrees)
+ * is replaced by one — unlinking the link only, never its target. Other existing dest
+ * entries — links or real — are never touched. `strict` rethrows a symlink failure
+ * (initial build); otherwise failures are skipped per entry. Returns the count of links made.
  */
 function linkMissingModulesEntries(src, dest, strict) {
   let added = 0;
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
     if (!isLinkedModulesEntry(e.name)) continue;
     const link = path.join(dest, e.name);
-    if (exists(link)) continue;
     const target = path.join(src, e.name);
     try {
+      if (isSplitModulesEntry(e.name) && isDir(target)) {
+        let st = null;
+        try { st = fs.lstatSync(link); } catch { /* absent */ }
+        if (st && st.isSymbolicLink() && path.resolve(dest, fs.readlinkSync(link)) === path.resolve(target)) {
+          fs.unlinkSync(link); // legacy whole-folder link: removes the link, never main's folder
+          st = null;
+        }
+        if (!st) fs.mkdirSync(link);
+        else if (!st.isDirectory()) continue; // something else the worktree owns: leave it
+        added += linkMissingLeafEntries(target, link, strict);
+        continue;
+      }
+      if (exists(link)) continue;
       fs.symlinkSync(target, link, isDir(target) ? 'dir' : 'file');
       added++;
     } catch (err) {
@@ -387,16 +431,21 @@ function syncModulesDir(mainCwd, worktreeCwd, rel, counts) {
     const src = path.join(mainCwd, rel);
     if (isDir(src)) counts.added += linkMissingModulesEntries(src, dest, false);
     const ownPrefix = path.resolve(src) + path.sep; // trailing sep: main/node_modules-x is not inside
-    for (const name of fs.readdirSync(dest)) {
-      const link = path.join(dest, name);
-      try {
-        if (!fs.lstatSync(link).isSymbolicLink() || fs.existsSync(link)) continue;
-        const target = path.resolve(dest, fs.readlinkSync(link));
-        if (!target.startsWith(ownPrefix)) { counts.kept++; continue; } // not linker-made: leave it
-        fs.unlinkSync(link); // removes the dangling link itself, never a target
-        counts.removed++;
-      } catch { /* best-effort per entry */ }
-    }
+    const pruneDangling = (dir) => {
+      for (const name of fs.readdirSync(dir)) {
+        const link = path.join(dir, name);
+        try {
+          const lst = fs.lstatSync(link);
+          if (dir === dest && isSplitModulesEntry(name) && lst.isDirectory()) { pruneDangling(link); continue; }
+          if (!lst.isSymbolicLink() || fs.existsSync(link)) continue;
+          const target = path.resolve(dir, fs.readlinkSync(link));
+          if (!target.startsWith(ownPrefix)) { counts.kept++; continue; } // not linker-made: leave it
+          fs.unlinkSync(link); // removes the dangling link itself, never a target
+          counts.removed++;
+        } catch { /* best-effort per entry */ }
+      }
+    };
+    pruneDangling(dest);
   } catch { /* absent or unreadable */ }
 }
 

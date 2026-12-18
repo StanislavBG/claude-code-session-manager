@@ -33,5 +33,13 @@ describe('VoiceModal desktop section', () => {
   it('absent for overlay', () => {
     act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'overlay' })))
     expect(document.querySelector('[data-testid="desktop-control-section"]')).toBeNull()
+    expect(document.querySelector('[data-testid="voice-overlay-body"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="voice-page-cards"]')).toBeNull()
+    expect(document.querySelector('section.rounded-xl')).toBeNull()
+  })
+  it('page shows cards in order', () => {
+    act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'page' })))
+    const ids = Array.from(document.querySelectorAll('[data-testid="voice-page-cards"] > section')).map((e) => e.getAttribute('data-testid'))
+    expect(ids).toEqual(['voice-card-microphone', 'voice-card-ptt', 'voice-card-engine', 'desktop-control-section'])
   })
 })

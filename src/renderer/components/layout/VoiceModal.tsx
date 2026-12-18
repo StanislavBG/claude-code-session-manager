@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { TabModal } from './TabModal'
 import { VoiceButton, TTSToggle } from '../VoiceButton'
 import { MicDevicePicker } from '../MicDevicePicker'
@@ -20,31 +20,97 @@ import type { VoiceHotkeyConfig, VoiceEngine, VoiceEngineStatus } from '../../..
 export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boolean; onClose: () => void; variant?: 'overlay' | 'page' }) {
   return (
     <TabModal open={open} onClose={onClose} title="Voice / Microphone" variant={variant}>
-      <div className="p-4 space-y-4">
-        <MicActivityPanel />
-        <SubmitCountdown />
-        <div className="flex items-center gap-3 flex-wrap">
-          <VoiceButton />
-          <MicDevicePicker />
-          <TTSToggle />
+      {variant === 'page' ? (
+        <div className="p-4 space-y-4" data-testid="voice-page-cards">
+          <VoiceCard title="Microphone" testId="voice-card-microphone">
+            <div className="space-y-2 pb-2" data-testid="voice-status-strip">
+              <MicActivityPanel />
+              <SubmitCountdown />
+              <MicLevelMeter />
+            </div>
+            <VoiceRow label="Record" hint="Start or stop recording by hand.">
+              <VoiceButton />
+            </VoiceRow>
+            <VoiceRow label="Input device" hint="Which microphone the app listens to.">
+              <MicDevicePicker />
+            </VoiceRow>
+            <VoiceRow label="Read replies aloud" hint="Speak the agent's answers back to you.">
+              <TTSToggle />
+            </VoiceRow>
+            <VoiceRow label="Mic check" hint="Walk through a short test of your microphone.">
+              <MicCheckButton page />
+            </VoiceRow>
+          </VoiceCard>
+          <VoiceCard title="Push-to-talk" testId="voice-card-ptt">
+            <VoiceRow label="Hotkey" hint="The key that starts recording from anywhere.">
+              <HotkeyHint />
+            </VoiceRow>
+            <VoiceRow label="Hotkey behavior" hint="Tap once to start and again to stop, or hold while you talk.">
+              <HotkeyModeToggle />
+            </VoiceRow>
+          </VoiceCard>
+          <VoiceCard title="Engine" testId="voice-card-engine">
+            <VoiceEngineChoice />
+          </VoiceCard>
+          <DesktopControlSection />
         </div>
-        <HotkeyHint />
-        <div className="flex items-center gap-4 flex-wrap">
-          <button
-            type="button"
-            onClick={() => useVoice.getState().openWizard()}
-            className="text-xs text-fg-faint hover:text-fg-dim underline"
-            data-testid="run-mic-check"
-          >
-            Run mic check
-          </button>
-          <HotkeyModeToggle />
+      ) : (
+        <div className="p-4 space-y-4" data-testid="voice-overlay-body">
+          <MicActivityPanel />
+          <SubmitCountdown />
+          <div className="flex items-center gap-3 flex-wrap">
+            <VoiceButton />
+            <MicDevicePicker />
+            <TTSToggle />
+          </div>
+          <HotkeyHint />
+          <div className="flex items-center gap-4 flex-wrap">
+            <MicCheckButton />
+            <HotkeyModeToggle />
+          </div>
+          <MicLevelMeter />
+          <VoiceEngineChoice />
         </div>
-        <MicLevelMeter />
-        <VoiceEngineChoice />
-        {variant === 'page' && <DesktopControlSection />}
-      </div>
+      )}
     </TabModal>
+  )
+}
+
+/** Titled card for the Voice page (same chrome as TerminalAppearanceCard). */
+function VoiceCard({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
+  return (
+    <section data-testid={testId} className="border border-line rounded-xl bg-bg-hi px-5 py-4">
+      <h2 className="m-0 mb-2 font-serif text-[18px] font-medium text-fg">{title}</h2>
+      <div className="divide-y divide-line">{children}</div>
+    </section>
+  )
+}
+
+/** One setting per row: label + one-line hint on the left, control on the right. */
+function VoiceRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2.5" data-testid="voice-row">
+      <div className="min-w-0">
+        <div className="text-[13px] text-fg">{label}</div>
+        <div className="text-[11px] text-fg-dim">{hint}</div>
+      </div>
+      <div className="shrink-0 flex items-center gap-2">{children}</div>
+    </div>
+  )
+}
+
+function MicCheckButton({ page }: { page?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => useVoice.getState().openWizard()}
+      className={page
+        ? 'px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint'
+        : 'text-xs text-fg-faint hover:text-fg-dim underline'}
+      data-testid="run-mic-check"
+    >
+      Run mic check
+    </button>
   )
 }
 
@@ -237,7 +303,7 @@ export function VoiceEngineChoice() {
 
   return (
     <div className="space-y-2 text-[11px] text-fg-faint" data-testid="voice-engine" role="radiogroup" aria-label="Engine">
-      <div className="text-fg-dim">Engine</div>
+      <div className="text-fg-dim">Engine <span className="text-fg-faint" data-testid="voice-engine-install-state">— Accurate {status.installed ? 'installed' : status.downloading || installing ? 'downloading' : 'not installed'}</span></div>
       <label className="flex items-center gap-1 cursor-pointer hover:text-fg-dim">
         <input type="radio" name="voice-engine" checked={status.engine === 'moonshine'} onChange={() => onSelect('moonshine')} data-testid="voice-engine-moonshine" />
         <span>Fast (Moonshine, English, in the app)</span>

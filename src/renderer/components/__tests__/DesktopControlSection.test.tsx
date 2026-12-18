@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { DesktopControlSection, reasonText } from '../DesktopControlSection'
+import { DesktopControlSection, reasonText, isLocalProvider } from '../DesktopControlSection'
 import { useToast } from '../../state/toast'
 
 let container: HTMLDivElement
@@ -65,6 +65,24 @@ describe('DesktopControlSection', () => {
     expect(q('desktop-control-tag')).toBeNull()
     expect(q('desktop-control-installed')!.textContent).toBe('Installed v1.2.3')
   })
+  it('isLocalProvider', () => {
+    expect(isLocalProvider('ollama:qwen3-vl:4b-instruct')).toBe(true)
+    expect(isLocalProvider('lmstudio:x')).toBe(true)
+    expect(isLocalProvider('openai:gpt-5')).toBe(false)
+    expect(isLocalProvider('')).toBe(false)
+  })
+  it('consent hidden for a local provider', async () => {
+    mkApi({ getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'ollama:m' } }) })
+    await mountOpen()
+    expect(q('desktop-control-consent')).toBeNull()
+  })
+  it('status says Idle when installed and not running, never Stopped', async () => {
+    mkApi({}, { installed: true })
+    await mountOpen()
+    expect(q('desktop-control-status')!.textContent!.startsWith('Installed')).toBe(true)
+    expect(q('desktop-control-status')!.textContent).toContain('Idle')
+    expect(q('desktop-control-status')!.textContent).not.toContain('Stopped')
+  })
   it('reasonText maps codes to plain sentences', () => {
     expect(reasonText('port-in-use')).toBe('Another program is using the port desktop control needs.')
     expect(reasonText('hosted-provider-needs-consent')).toContain('hosted provider')
@@ -104,12 +122,12 @@ describe('DesktopControlSection', () => {
   it('empty modes disables the select', async () => {
     mkApi({}, { modes: [] })
     await mountOpen()
-    const sel = q('desktop-control-mode') as HTMLSelectElement
-    expect(sel.disabled).toBe(true)
+    const sel = q('desktop-control-mode')!
+    expect(sel.getAttribute('aria-disabled')).toBe('true')
     expect(sel.textContent).toContain('Not available on this computer')
   })
   it('darwin disables provider fields', async () => {
-    mkApi({}, { platform: 'darwin' })
+    mkApi({ getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'openai:gpt-5' } }) }, { platform: 'darwin' })
     await mountOpen()
     expect((q('desktop-control-provider') as HTMLInputElement).disabled).toBe(true)
     expect((q('desktop-control-consent') as HTMLInputElement).disabled).toBe(true)

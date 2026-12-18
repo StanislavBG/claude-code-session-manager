@@ -122,7 +122,17 @@ test('packs with the loop on: --plugin-dir per pack + laws, before --output-form
   expect(composeCalls).toHaveLength(1);
   expect(composeCalls[0].packIds).toEqual(['alpha', 'beta']);
   expect(pluginDirs(argv)).toEqual(['/packs/alpha', '/packs/beta']);
-  expect(argv).not.toContain('--settings');
+  // Loop on: no develop-loop-off settings — the one --settings is the tool-risk guard file,
+  // carrying only the guard PreToolUse hook (no user settings, no develop-loop keys).
+  expect(argv.filter((a) => a === '--settings')).toHaveLength(1);
+  const settingsPath = argv[argv.indexOf('--settings') + 1];
+  expect(path.isAbsolute(settingsPath)).toBe(true);
+  const guard = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  expect(Object.keys(guard)).toEqual(['hooks']);
+  expect(Object.keys(guard.hooks)).toEqual(['PreToolUse']);
+  const cmds = guard.hooks.PreToolUse.flatMap((m) => m.hooks.map((h) => h.command));
+  expect(cmds.length).toBeGreaterThan(0);
+  for (const c of cmds) expect(c).toMatch(/tool-risk/);
   const ap = argv.indexOf('--append-system-prompt');
   expect(ap).toBeGreaterThan(-1);
   expect(argv[ap + 1]).toContain('Always alpha.');

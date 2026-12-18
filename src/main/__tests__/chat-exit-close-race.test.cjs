@@ -41,7 +41,9 @@ const path = require('node:path');
 // captures this mock instead of the real implementation.
 const originalSpawn = cp.spawn;
 let nextChild = null;
-cp.spawn = () => {
+let lastArgv = null;
+cp.spawn = (_bin, argv) => {
+  lastArgv = argv;
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
@@ -50,6 +52,14 @@ cp.spawn = () => {
   nextChild = child;
   return child;
 };
+
+// Chat turns await the tool-risk guard path before spawning (b556aba18). The real writer
+// does disk I/O under ~/.claude that can outlast the tick loop below; stub it (chatRunner
+// calls it through the module object) so it resolves immediately with a fixed path.
+const guardSpawnSettings = require('../lib/epic/guardSpawnSettings.cjs');
+const originalGuardWriter = guardSpawnSettings.writeToolRiskGuardSettingsFile;
+let guardWrites = 0;
+guardSpawnSettings.writeToolRiskGuardSettingsFile = async () => { guardWrites++; return '/stub/guards.json'; };
 
 const cr = require('../chatRunner.cjs');
 
@@ -74,6 +84,8 @@ test('a final-text-only turn whose stdout chunk lands after exit still surfaces 
   for (let i = 0; i < 20 && !nextChild; i++) await tick();
   const child = nextChild;
   assert.ok(child, 'spawn should have been invoked');
+  assert.ok(guardWrites > 0, 'spawn should wait on the tool-risk guard path');
+  assert.equal(lastArgv[lastArgv.indexOf('--settings') + 1], '/stub/guards.json');
 
   const text = 'Here is your sample post, all in one go.';
   const lines =
@@ -119,6 +131,8 @@ test('a crashed process with no result event ever emitted still fires the fallba
   for (let i = 0; i < 20 && !nextChild; i++) await tick();
   const child = nextChild;
   assert.ok(child, 'spawn should have been invoked');
+  assert.ok(guardWrites > 0, 'spawn should wait on the tool-risk guard path');
+  assert.equal(lastArgv[lastArgv.indexOf('--settings') + 1], '/stub/guards.json');
 
   // Crashes with no stdout at all — 'close' is the only event that fires.
   child.emit('close', 1, null);
@@ -142,5 +156,6 @@ function isTerminal(channel) {
 
 afterAll(() => {
   cp.spawn = originalSpawn;
+  guardSpawnSettings.writeToolRiskGuardSettingsFile = originalGuardWriter;
   delete process.env.SM_CHAT_CONCURRENCY;
 });

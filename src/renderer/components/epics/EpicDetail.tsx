@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChat, attachTranscriptFeed, detachTranscriptFeed, type ChatTurn } from '../../state/chat'
 import { buildEpicTimeline, groupUpdateRuns, updateTone, updateText, type TimelineEvent } from '../../lib/epicTimeline'
 import { FoldLine, FoldTimeline } from '../chat/FoldLine'
@@ -26,6 +26,7 @@ import { useMacros } from '../../lib/useMacros'
 import { openPrdSlug } from '../../lib/epicNav'
 import { StatusPill, chatToneFor, CHAT_TONE_LABEL, type ChatLiveState } from '../chat/StatusPill'
 import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
+import { RawLog, rawRowsFrom, type RawEvent, type RawTone } from '../chat/RawLog'
 import { hasOpenQuestion } from '../../lib/needsHuman'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { RunLogViewer } from '../tabs/plans/RunLogViewer'
@@ -732,6 +733,27 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
     () => buildEpicTimeline(turns, sessionEvents, verbosity),
     [turns, sessionEvents, verbosity],
   )
+  // Raw level: every turn (unfiltered chat.turns) + the Epic's scheduler
+  // events, merged by time inside rawRowsFrom.
+  const isRaw = verbosity === 'raw'
+  const rawRows = useMemo(() => {
+    if (!isRaw) return []
+    const evs: RawEvent[] = []
+    for (const e of sessionEvents) {
+      if (e.kind !== 'response' && e.kind !== 'prd_created' && e.kind !== 'closed') continue
+      const tone: RawTone = e.kind === 'closed'
+        ? 'neutral'
+        : e.validation === 'refuted' || e.outcome === 'failed' || e.outcome === 'needs_review'
+          ? 'failed'
+          : e.validation === 'verified' || e.outcome === 'completed'
+            ? 'passed'
+            : 'neutral'
+      const text = e.kind === 'prd_created' ? `dispatched to PRD #${e.prdSlug ?? ''}` : e.kind === 'closed' ? 'epic closed' : (e.text ?? '')
+      evs.push({ at: Date.parse(e.at), text, tone })
+    }
+    return rawRowsFrom(turns, evs)
+  }, [isRaw, turns, sessionEvents])
+  const onShowRaw = useCallback(() => setProjectVerbosity(cwd, 'raw'), [setProjectVerbosity, cwd])
   // Runs of scheduler/validator updates fold into one `N updates` line —
   // applied after the memoised derivation so its memo contract is unchanged.
   const groupedTimeline = useMemo(() => groupUpdateRuns(timeline), [timeline])
@@ -1112,7 +1134,31 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
               </div>
             )}
 
-            {groupedTimeline.map((item) => {
+            {isRaw && (
+              <>
+                <RawLog rows={rawRows} />
+                {timeline.map((item) => item.kind === 'turn' && item.questionCardState === 'open' ? (
+                  <div key={`raw-q-${item.turn.id}`} id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
+                    <Turn
+                      turn={item.turn}
+                      cwd={cwd}
+                      linkCwd={linkCwd}
+                      tabId={epicId}
+                      sessionId={sessionId}
+                      consentActionDisabled={running}
+                      enableRawSessionActions={false}
+                      needsDecisionStyle
+                      precedingUserPrompt={item.precedingUserPrompt}
+                      questionCardState="open"
+                      onQuote={onQuote}
+                      onShowRaw={onShowRaw}
+                      level={verbosity}
+                    />
+                  </div>
+                ) : null)}
+              </>
+            )}
+            {!isRaw && groupedTimeline.map((item) => {
               const renderEvent = (e: TimelineEvent) => {
 
                 if (e.kind === 'prd_created') {
@@ -1232,6 +1278,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
                         precedingUserPrompt={precedingUserPrompt}
                         questionCardState={item.questionCardState}
                         onQuote={onQuote}
+                        onShowRaw={onShowRaw}
                         level={verbosity}
                       />
                     </div>

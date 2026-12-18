@@ -1682,4 +1682,61 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelectorAll('[data-testid="chat-fold-timeline-row"]')).toHaveLength(3)
     })
   })
+
+  describe('raw level (PRD 5871)', () => {
+    async function setup(level: 'standard' | 'raw', turns: unknown[]) {
+      installWindowApiMock()
+      const { useChatPrefs } = await import('../../../state/chatPrefs')
+      useChatPrefs.setState({ verbosity: level, perProject: {} })
+      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      let prev = usePromptSessions.getState().events[session.id][0].id
+      for (const [kind, extra] of [
+        ['prd_created', { prdSlug: '7-a' }],
+        ['response', { text: 'PRD 7-a finished', outcome: 'completed' }],
+        ['response', { text: 'refuted 7-a', validation: 'refuted' }],
+      ] as const) {
+        usePromptSessions.getState().appendPromptSessionEvent(session.id, { kind, causedByEventId: prev, ...extra } as never)
+        const evs = usePromptSessions.getState().events[session.id]
+        prev = evs[evs.length - 1].id
+      }
+      useChat.setState({ chats: { [session.id]: { turns, running: false, stream: '', queuedPosition: 0 } as any } })
+      return { el: mount(createElement(EpicDetail, { promptSession: session })), useChatPrefs }
+    }
+    const now = Date.now()
+    const turns = [
+      { id: 'u0', role: 'user', text: 'do it', at: now - 30_000 },
+      { id: 'e0', role: 'event', kind: 'mode', text: 'mode', at: now - 25_000 },
+      { id: 'a0', role: 'assistant', text: 'done', at: now - 20_000 },
+      { id: 'q1', role: 'question', text: 'Which option?', at: now - 10_000 },
+    ]
+
+    it('at raw renders one RawLog row per turn + event, plus the open question card', async () => {
+      const { el } = await setup('raw', turns)
+      expect(el.querySelector('[data-testid="chat-raw-log"]')).not.toBeNull()
+      expect(el.querySelectorAll('[data-testid="chat-raw-row"]')).toHaveLength(turns.length + 3)
+      expect(el.querySelector('[data-testid="question-answer-input"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-composer"], textarea')).not.toBeNull()
+    })
+
+    it('at raw an answered question renders the raw row only', async () => {
+      const { el } = await setup('raw', [...turns, { id: 'u2', role: 'user', text: 'B', at: now - 5_000 }])
+      expect(el.querySelector('[data-testid="question-answer-input"]')).toBeNull()
+      expect(el.querySelector('[data-testid="question-card-answered"]')).toBeNull()
+    })
+
+    it('at standard RawLog is absent', async () => {
+      const { el } = await setup('standard', turns)
+      expect(el.querySelector('[data-testid="chat-raw-log"]')).toBeNull()
+    })
+
+    it('Show raw switches the level to raw', async () => {
+      const { el, useChatPrefs } = await setup('standard', turns.slice(0, 3))
+      const menu = el.querySelector('[data-testid="chat-message-menu"]') as HTMLButtonElement
+      expect(menu).not.toBeNull()
+      act(() => menu.click())
+      act(() => (el.querySelector('[data-testid="chat-message-menu-raw"]') as HTMLButtonElement).click())
+      expect(useChatPrefs.getState().perProject['/tmp/proj']).toBe('raw')
+      expect(el.querySelector('[data-testid="chat-raw-log"]')).not.toBeNull()
+    })
+  })
 })

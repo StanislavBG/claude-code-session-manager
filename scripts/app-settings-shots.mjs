@@ -14,6 +14,7 @@ const outDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'app-setti
 const WAIT = 15_000
 const TABS = ['voice', 'appearance', 'telemetry', 'remote', 'updates', 'startup', 'storage']
 mkdirSync(outDir, { recursive: true })
+console.log(`out dir: ${outDir}`)
 
 const server = await createServer({
   configFile: path.join(root, 'vite.config.ts'),
@@ -45,14 +46,26 @@ try {
           await see('[data-testid="desktop-control-body"]')
         }
       }
-      // DataModel has no root testid; its ERD boxes mark that it rendered.
-      if (tab === 'storage') await see('[data-testid="app-settings-storage"] [data-testid^="erd-box-"]')
+      if (tab === 'storage') await see('[data-testid="app-settings-storage"] [data-testid="data-model"]')
       await page.waitForTimeout(350)
+      if (tab === 'voice' && (await page.locator('[data-testid="desktop-control-body"]').count())) {
+        // Second shot: scroll the page's own scroll container so the expanded Desktop rows show in full.
+        await page.screenshot({ path: path.join(outDir, 'app-settings-voice.png') })
+        await page.locator('[data-testid="desktop-control-body"]').first().evaluate((el) => {
+          let s = el.parentElement
+          while (s && !(s.scrollHeight > s.clientHeight && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement
+          if (s) s.scrollTop += el.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 16
+        })
+        await page.waitForTimeout(200)
+        const desk = path.join(outDir, 'app-settings-voice-desktop.png')
+        await page.screenshot({ path: desk })
+        console.log(desk)
+      }
     } catch (e) {
       errors.push(`timeout: ${e.message.split('\n')[0]}`)
     }
     const file = path.join(outDir, `app-settings-${tab}.png`)
-    await page.screenshot({ path: file })
+    if (tab !== 'voice' || !(await page.locator('[data-testid="desktop-control-body"]').count())) await page.screenshot({ path: file })
     console.log(file)
     if (errors.length) {
       failures.push(`${tab}: ${errors.join(' | ')}`)
@@ -69,4 +82,4 @@ if (failures.length) {
   console.error(`FAILED pages:\n${failures.join('\n')}`)
   process.exit(1)
 }
-console.log(`ok: ${TABS.length} pages in ${outDir}`)
+console.log(`ok: ${TABS.length} pages, 0 page/console errors, written to ${outDir}`)

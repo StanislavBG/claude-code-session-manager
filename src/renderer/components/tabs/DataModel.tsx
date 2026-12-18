@@ -61,6 +61,7 @@ function DataModelComponent() {
   const isVisible = (id: string) => visibleEntities.some((e) => e.id === id)
 
   return (
+    <div data-testid="data-model" className="h-full">
     <Panel
       toolbar={
         <>
@@ -94,6 +95,7 @@ function DataModelComponent() {
         <TablesView />
       )}
     </Panel>
+    </div>
   )
 }
 

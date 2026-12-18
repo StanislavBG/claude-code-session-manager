@@ -51,35 +51,35 @@ export function EpicQueuePanel({ chat }: Props) {
 
   return (
     <div
-      className="grid gap-2 rounded-lg border border-line bg-bg-hi/40 px-3 py-2.5 text-xs"
+      className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg border border-line bg-bg-hi/40 px-3 py-2.5 text-xs"
       data-testid="epic-queue-panel"
     >
       {activeTicket && (
-        <div className="flex items-center gap-2" data-testid="epic-queue-panel-active">
+        <div className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-active">
           <span className="shrink-0 rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-accent">
             {activeLabel}
           </span>
-          <span className="truncate text-fg-dim">{truncate(activeTicket.text, PREVIEW_MAX)}</span>
+          <span className="min-w-0 truncate text-fg-dim">{truncate(activeTicket.text, PREVIEW_MAX)}</span>
         </div>
       )}
 
       {queue.length > 0 && (
-        <div className="grid gap-1">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
           {queue.map((ticket, i) => (
-            <div key={ticket.id} className="flex items-center gap-2" data-testid="epic-queue-panel-item">
+            <div key={ticket.id} className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-item">
               <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">#{i + 1}</span>
-              <span className="truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+              <span className="min-w-0 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
             </div>
           ))}
         </div>
       )}
 
       {recentHistory.length > 0 && (
-        <div className="grid gap-1 border-t border-line pt-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-line pt-1.5">
           {recentHistory.map((ticket) => (
-            <div key={ticket.id} className="flex items-center gap-2" data-testid="epic-queue-panel-history-item">
+            <div key={ticket.id} className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-history-item">
               <PrdStatusPill status={ticketDisplayStatus(ticket)} />
-              <span className="truncate text-fg-faint">{truncate(ticket.text, PREVIEW_MAX)}</span>
+              <span className="min-w-0 truncate text-fg-faint">{truncate(ticket.text, PREVIEW_MAX)}</span>
             </div>
           ))}
         </div>

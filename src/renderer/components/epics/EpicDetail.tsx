@@ -36,6 +36,7 @@ import { useBranch } from '../../lib/useBranch'
 import type { ScheduleJob } from '../../../preload/api'
 import { parseTranscriptTurns, selectNewTurns } from '../../lib/terminalHandoffTranscript'
 import { useChatPrefs, resolveEpicVerbosity } from '../../state/chatPrefs'
+import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
 import {
   ASSISTANT_CLAMP_CHARS,
   CHAT_VERBOSITY_DISPLAY_ORDER,
@@ -1191,7 +1192,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
       ) : (
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-5" data-testid="epic-detail-body">
         {view === 'discussion' && (
-          <div className="grid max-w-[900px] min-w-0 gap-4">
+          <div className={EPIC_FEED_COLUMN_CLASS}>
             {attachedPrds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3" data-testid="epic-attached-prds">
                 <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-fg-faint">attached</span>
@@ -1403,7 +1404,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
         )}
 
         {view === 'prds' && (
-          <div className="grid max-w-[900px] gap-4" data-testid="epic-prds-placeholder">
+          <div className="grid max-w-[900px] min-w-0 grid-cols-[minmax(0,1fr)] gap-4" data-testid="epic-prds-placeholder">
             {attachedPrds.length === 0 ? (
               <EmptyPlaceholder text="No PRD yet for this session. Ask Claude in the thread — it will attach here." />
             ) : (
@@ -1422,7 +1423,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
         )}
 
         {view === 'runs' && (
-          <div className="grid max-w-[900px] gap-2" data-testid="epic-runs-placeholder">
+          <div className="grid max-w-[900px] min-w-0 grid-cols-[minmax(0,1fr)] gap-2" data-testid="epic-runs-placeholder">
             {runsCount === 0 ? (
               <EmptyPlaceholder text="No agent runs in this session yet." />
             ) : (

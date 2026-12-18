@@ -26,8 +26,12 @@ const INVENTORY = ['components/VoiceButton.tsx', 'components/epics/EpicComposer.
 const GATE_RE = /selectCan(Start)?Record(ing)?\b/
 const DEF_RE = /export (const|function) selectCan(Start)?Record(ing)?\b/
 const COMMENT_RE = /^\s*(\*|\/\/)/
-const IMPORT_RE = /^\s*import\b(?!\s*\()/ // a dynamic import('...') is an expression, not a statement
-const IMPORT_END_RE = /\bfrom\s*['"]|^\s*import\s*['"]|;\s*$/
+// Whitelist: only a static `import [type] [X,] {` opens a multi-line import; import.meta,
+// import(...) and any other `import`-prefixed expression never can.
+const IMPORT_OPEN_RE = /^\s*import\s+(type\s+)?([A-Za-z_$][\w$]*\s*,\s*)?\{/
+// A complete single-line static import (`... from '...'` or a bare `import '...'`) is skipped.
+const IMPORT_LINE_RE = /^\s*import\s[^(]*\bfrom\s*['"]|^\s*import\s*['"]/
+const IMPORT_END_RE = /\bfrom\s*['"]/
 const IDLE_RE = /reason\s*!==\s*'idle'/
 
 function fail(msgs) {
@@ -62,7 +66,8 @@ for (const f of files) {
   lines.forEach((l, i) => {
     if (COMMENT_RE.test(l)) return
     // An import statement (single- or multi-line) runs until its `from '...'` line.
-    if (!inImport && IMPORT_RE.test(l)) inImport = true
+    if (!inImport && IMPORT_LINE_RE.test(l)) return
+    if (!inImport && IMPORT_OPEN_RE.test(l)) inImport = true
     if (inImport) {
       if (IMPORT_END_RE.test(l)) inImport = false
       return

@@ -83,6 +83,17 @@ describe('check-record-gate-callers', () => {
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('components/Dyn.tsx')
   })
+  it('does not treat import.meta as an import statement', () => {
+    const body = 'import.meta.env.DEV && foo()\nconst a = selectCanRecord()\n'
+    const r = run(tree({ ...clean(), 'components/Meta.tsx': body }))
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('components/Meta.tsx')
+  })
+  it('ignores a default-plus-named multi-line import', () => {
+    const body = "import Foo, {\n  selectCanRecord,\n} from './x'\nexport { Foo }\n"
+    const r = run(tree({ ...clean(), 'components/Def.tsx': body }))
+    expect(r.status, r.stderr).toBe(0)
+  })
   it.each(['0', 'abc'])('fails on --max-files=%s', (v) => {
     const r = run(tree(clean()), `--max-files=${v}`)
     expect(r.status).toBe(1)

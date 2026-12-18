@@ -693,3 +693,44 @@ describe('ChatTranscriptTurn artifact cards', () => {
     }
   })
 })
+
+describe('Turn — settled question has no needs frame (PRD 5889)', () => {
+  beforeEach(() => { vi.resetModules() })
+  afterEach(() => {
+    if (root && container) { act(() => root!.unmount()); container.remove() }
+    container = null
+    root = null
+    delete (window as unknown as { api?: unknown }).api
+  })
+
+  async function renderQ(state: 'open' | 'answered' | 'superseded') {
+    installWindowApiMock()
+    const { Turn, ERROR_TINT } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'q', role: 'question', text: 'Ship it?', questions: ['Ship it?'], at: Date.now() } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+      needsDecisionStyle: true, questionCardState: state,
+    } as any))
+    return { el, ERROR_TINT }
+  }
+
+  it.each(['answered', 'superseded'] as const)('%s: no tint, no NEEDS YOUR DECISION', async (state) => {
+    const { el, ERROR_TINT } = await renderQ(state)
+    const q = el.querySelector('[data-testid="chat-turn-question"]')!
+    expect(q).not.toBeNull()
+    const tintFirst = ERROR_TINT.split(' ')[0]
+    for (const node of [q, ...Array.from(q.querySelectorAll('*'))]) {
+      const cls = node.getAttribute('class') ?? ''
+      expect(cls).not.toContain('border-[#b8443c]')
+      expect(cls.split(/\s+/)).not.toContain(tintFirst)
+    }
+    expect(q.textContent).not.toContain('NEEDS YOUR DECISION')
+    expect(q.textContent).not.toContain('Needs your answer')
+    expect(q.querySelector('[data-testid="chat-decided-notice"]')).not.toBeNull()
+  })
+
+  it('open: still renders the NeedsYouCard', async () => {
+    const { el } = await renderQ('open')
+    expect(el.querySelector('[data-testid="chat-turn-question"] [data-testid="chat-needs-you-card"]')).not.toBeNull()
+  })
+})

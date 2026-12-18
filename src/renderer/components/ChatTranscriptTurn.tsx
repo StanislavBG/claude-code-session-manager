@@ -1520,6 +1520,33 @@ function TurnComponent({
     )
   }
   if (turn.role === 'question') {
+    if (questionCardState !== 'open') {
+      // Settled (answered/superseded): no needs frame, plain Claude header.
+      return (
+        <div className="flex max-w-[90%] items-start gap-2" data-testid="chat-turn-question">
+          <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg border border-line bg-elev text-xs font-semibold text-fg-dim">
+            C
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1.5 flex items-center gap-2 font-mono text-[10.5px] text-fg-faint">
+              <span>claude · {formatAgo(turn.at, Date.now())}</span>
+              <AttributionChips attribution={turn.attribution} />
+            </div>
+            <div className="text-sm text-fg">
+              <QuestionCard
+                turn={turn}
+                tabId={tabId}
+                sessionId={sessionId}
+                cwd={cwd}
+                cardState={questionCardState}
+                tintClass="border-line"
+                textClass="text-fg-dim"
+              />
+            </div>
+          </div>
+        </div>
+      )
+    }
     const tint = needsDecisionStyle ? ERROR_TINT : AMBER_TINT
     const text = needsDecisionStyle ? ERROR_TEXT : AMBER_TEXT
     const label = needsDecisionStyle ? 'NEEDS YOUR DECISION' : 'Needs your answer'

@@ -134,7 +134,7 @@ export function QuestionCard({
             </li>
           ))}
         </ol>
-        <div className={`mt-2 border-t pt-2 text-xs ${tintClass}`}>
+        <div className={`mt-2 border-t pt-2 text-xs ${cardState !== 'open' ? 'border-line' : tintClass}`}>
           {cardState === 'answered' ? (
             <DecidedNotice tone="done" text={<span data-testid="question-card-answered" className={textClass}>Answered</span>} />
           ) : cardState === 'superseded' ? (

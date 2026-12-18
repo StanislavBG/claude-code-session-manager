@@ -11,7 +11,12 @@ import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
 import { EpicChangesView } from './EpicChangesView'
 import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
-import { EpicKindTag, EpicAgentCliChip, EpicStartedByTag, InboundProposalCard } from './epic-primitives'
+import { EpicKindTag, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
+import { agentCliLabel } from '../../lib/agentCliCatalog'
+import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
+import { formatEffectiveRuntimeLine, formatCompactRuntime } from './EffectiveRuntimeLine'
+import { useBranch } from '../../lib/useBranch'
+import { ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen } from '../chat/ChatPanel'
 import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrigin'
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
@@ -28,7 +33,7 @@ import { ArtifactReadyCard } from './ArtifactReadyCard'
 import { CrossProjectReplyCard, CrossProjectReplyReceipt } from './CrossProjectReplyCard'
 import { OwnerCommentCard } from './OwnerCommentCard'
 import { useMacros } from '../../lib/useMacros'
-import { openPrdSlug } from '../../lib/epicNav'
+import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
 import { StatusPill, chatToneFor, CHAT_TONE_LABEL, type ChatLiveState } from '../chat/StatusPill'
 import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
 import { RawLog, rawRowsFrom, type RawEvent, type RawTone } from '../chat/RawLog'
@@ -610,8 +615,6 @@ function lastActivityAt(session: PromptSession, events: PromptSessionEvent[], tu
 
 interface Props {
   promptSession: PromptSession
-  /** Supplied by the side-panel host; the Activity button renders only when set. */
-  onOpenActivity?: () => void
   /** Wired from EpicsWorkspace (the shared parent of this component and the
    *  sibling EpicComposer) — forwarded to every Turn rendered in the
    *  Discussion timeline so its hover "Quote" button can seed the composer's
@@ -652,7 +655,93 @@ function DetailTabs({
   )
 }
 
-export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
+const NARROW_QUERY = '(max-width: 1099px)'
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY).matches : false,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(NARROW_QUERY)
+    const onChange = () => setNarrow(mql.matches)
+    onChange()
+    mql.addEventListener?.('change', onChange)
+    return () => mql.removeEventListener?.('change', onChange)
+  }, [])
+  return narrow
+}
+
+/** Session facts moved out of the header into Activity ▸ About this session. */
+function EpicAboutChips({ promptSession, context, contextLarge }: { promptSession: PromptSession; context?: string | null; contextLarge?: boolean }) {
+  const { cwd } = promptSession
+  const agentType = promptSession.agentType
+  const developLoopOff = promptSession.developLoop === false
+  const nonClaudeCli = agentCliLabel(promptSession.agentCli) !== null
+  const runtimeInfo = useEffectiveModelInfo(cwd, agentType ?? null, { model: promptSession.model, effort: promptSession.effort })
+  const branch = useBranch(cwd)
+  const isCompleted = promptSession.status === 'completed'
+  const worktreeBranch = !isCompleted ? promptSession.worktree?.branch ?? branch : null
+  const worktreeStatus = promptSession.worktree?.status
+  const branchText = worktreeBranch
+    ? `${worktreeBranch}${worktreeStatus && worktreeStatus !== 'active' ? ` (${WORKTREE_TONE[worktreeStatus].label})` : ''}`
+    : null
+  return (
+    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-fg-dim">
+      {agentType ? (
+        <button
+          type="button"
+          onClick={() => openAgentLibrary(agentType)}
+          title={`Agent: ${agentType}${runtimeInfo && !nonClaudeCli ? ` — ${formatEffectiveRuntimeLine(runtimeInfo).text}` : ''} — click to open in Agent Library`}
+          data-testid="epic-agent-tag"
+          className="hover:text-fg"
+        >
+          {runtimeInfo && !nonClaudeCli ? formatCompactRuntime(runtimeInfo) : agentType}
+        </button>
+      ) : (
+        <span data-testid="epic-no-agent-chip" className="rounded border border-line px-1.5 py-px text-fg-faint">No agent</span>
+      )}
+      {!agentType && runtimeInfo && !nonClaudeCli && (
+        <span data-testid="epic-runtime-line" title={formatEffectiveRuntimeLine(runtimeInfo).text}>
+          {formatCompactRuntime(runtimeInfo)}
+        </span>
+      )}
+      {developLoopOff && (
+        <span data-testid="epic-develop-loop-off-chip" className="rounded border border-line px-1.5 py-px text-fg-faint">Develop loop off</span>
+      )}
+      {branchText && <span data-testid="epic-detail-branch">{branchText}</span>}
+      {!isCompleted && <EpicWorktreeChip worktree={promptSession.worktree} small />}
+      {context && (
+        <span
+          data-testid="epic-detail-context"
+          className={contextLarge ? AMBER_TEXT : undefined}
+          title={
+            contextLarge
+              ? `Context ${context} tokens — every turn re-reads this much; start new work as a New Session`
+              : `Context ${context} tokens — re-read by every turn`
+          }
+        >
+          {`context ${context}`}
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function EpicDetail(props: Props) {
+  // Keyed by Epic: panel state (open tabs, active tab) resets on Epic change.
+  return (
+    <ChatPanelProvider key={props.promptSession.id}>
+      <EpicDetailInner {...props} />
+    </ChatPanelProvider>
+  )
+}
+
+function EpicDetailInner({ promptSession, onQuote }: Props) {
+  const panel = useChatPanel()
+  const panelOpen = useChatPanelOpen()
+  const narrow = useNarrowViewport()
+  const onOpenActivity = panel?.openActivity
   const epicId = promptSession.id
   const { cwd, claudeSessionId: sessionId } = promptSession
   const isCompleted = promptSession.status === 'completed'
@@ -1148,8 +1237,10 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
           <EpicTerminalPane key={sessionId} epicId={epicId} cwd={cwd} sessionId={sessionId} onReturnToChat={returnToChat} />
         </div>
       ) : (
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-5" data-testid="epic-detail-body">
+      <div className="flex min-h-0 flex-1 min-w-0">
+      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-5 ${view === 'discussion' && panelOpen && narrow ? 'hidden' : ''}`} data-testid="epic-detail-body">
         {view === 'discussion' && (
+          <div className="mx-auto w-full max-w-[760px]" data-testid="epic-feed-wrap">
           <div className={EPIC_FEED_COLUMN_CLASS}>
             {attachedPrds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3" data-testid="epic-attached-prds">
@@ -1473,6 +1564,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
 
             <EpicQueuePanel chat={chat} />
           </div>
+          </div>
         )}
 
         {view === 'prds' && (
@@ -1510,6 +1602,29 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
         {view === 'changes' && (
           <EpicChangesView promptSession={promptSession} onSent={() => setView('discussion')} />
         )}
+      </div>
+      {view === 'discussion' && (
+        <div className={`flex min-h-0 flex-col ${panelOpen && narrow ? 'flex-1' : ''}`}>
+          {panelOpen && narrow && (
+            <button
+              type="button"
+              onClick={() => panel?.close()}
+              data-testid="chat-panel-back"
+              className="shrink-0 border-b border-line px-4 py-2 text-left text-[13px] text-fg-dim hover:text-fg"
+            >
+              ← Back to conversation
+            </button>
+          )}
+          <div className="min-h-0 flex-1 flex">
+            <ChatPanelHost
+              turns={turns}
+              linkRoot={linkCwd || cwd}
+              fallbacks={linkCwd && linkCwd !== cwd ? [cwd] : []}
+              about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextLarge={stats?.contextLarge} />}
+            />
+          </div>
+        </div>
+      )}
       </div>
       )}
     </section>

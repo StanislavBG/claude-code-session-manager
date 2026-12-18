@@ -1458,23 +1458,41 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="epic-hidden-events-divider"]')).toBeNull()
     })
 
-    it('renders Activity only when onOpenActivity is provided, before Mark completed', async () => {
+    it('Activity button sits before Mark completed and opens the side panel Activity tab', async () => {
       installWindowApiMock()
       const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
       const session = usePromptSessions.getState().approveProposed(proposed.id)!
-      let el = mount(createElement(EpicDetail, { promptSession: session }))
-      expect(el.querySelector('[data-testid="epic-activity-open"]')).toBeNull()
-      act(() => root?.unmount())
-      container?.remove()
-
-      const onOpenActivity = vi.fn()
-      el = mount(createElement(EpicDetail, { promptSession: session, onOpenActivity }))
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(el.querySelector('[data-testid="side-panel"]')).toBeNull()
       const btn = el.querySelector('[data-testid="epic-activity-open"]') as HTMLButtonElement
       expect(btn).not.toBeNull()
       const mark = el.querySelector('[data-testid="epic-mark-completed"]')!
       expect(btn.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       act(() => btn.click())
-      expect(onOpenActivity).toHaveBeenCalled()
+      expect(el.querySelector('[data-testid="side-panel"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="chat-activity"]')).not.toBeNull()
+      act(() => (el.querySelector('[data-testid="side-panel-close"]') as HTMLButtonElement).click())
+      expect(el.querySelector('[data-testid="side-panel"]')).toBeNull()
+    })
+
+    it('About this session holds the agent, develop-loop, branch, worktree and context chips (not the header)', async () => {
+      installWindowApiMock({ branch: 'main' })
+      const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      const approved = usePromptSessions.getState().approveProposed(proposed.id)!
+      const session = { ...approved, agentType: 'dev-lead', developLoop: false } as typeof approved
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      await act(async () => { await flushAsync() })
+      const header = el.querySelector('header')!
+      for (const id of ['epic-agent-tag', 'epic-develop-loop-off-chip', 'epic-worktree-chip']) {
+        expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+      }
+      act(() => (el.querySelector('[data-testid="epic-activity-open"]') as HTMLButtonElement).click())
+      await act(async () => { await flushAsync() })
+      const about = el.querySelector('[data-testid="chat-activity-about"]')!
+      expect(about.textContent).toContain('About this session')
+      expect(about.querySelector('[data-testid="epic-agent-tag"]')).not.toBeNull()
+      expect(about.querySelector('[data-testid="epic-develop-loop-off-chip"]')).not.toBeNull()
+      expect(about.querySelector('[data-testid="epic-worktree-chip"]')).not.toBeNull()
     })
   })
 

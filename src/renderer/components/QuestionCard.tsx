@@ -165,10 +165,13 @@ export function QuestionCard({
           const text = texts[i] ?? ''
           return (
             <li key={i} data-testid="question-row" className="break-words">
-              <div className="whitespace-pre-wrap">
-                {questions.length > 1 ? <span className="font-semibold">{i + 1}. </span> : null}
-                {q}
-              </div>
+              {/* Question 0 is the card headline — its row shows controls only. */}
+              {i > 0 ? (
+                <div className="whitespace-pre-wrap">
+                  <span className="font-semibold">{i + 1}. </span>
+                  {q}
+                </div>
+              ) : null}
               {r ? (
                 <div className="mt-1 flex items-start gap-2 text-xs">
                   <div className="min-w-0 flex-1 opacity-90">{renderResolution(r)}</div>
@@ -224,11 +227,13 @@ export function QuestionCard({
           )
         })}
       </ol>
-      <div className="mt-2 border-t border-line pt-2 text-xs">
-        <span data-testid="question-progress">
-          {resolvedCount} of {questions.length} answered · your reply sends when every question has an answer or “You decide”.
-        </span>
-      </div>
+      {questions.length > 1 ? (
+        <div className="mt-2 border-t border-line pt-2 text-xs">
+          <span data-testid="question-progress">
+            {resolvedCount} of {questions.length} answered · your reply sends when every question has an answer or “You decide”.
+          </span>
+        </div>
+      ) : null}
     </div>
   )
 

@@ -886,7 +886,7 @@ describe('EpicDetail (PRD 827)', () => {
     expect(el.querySelector('[data-testid="chat-turn-quote"]')).toBeNull()
   })
 
-  it('renders a needs-input turn with the red "NEEDS YOUR DECISION" styling', async () => {
+  it('renders a needs-input turn as one NeedsYouCard under the shared Claude header', async () => {
     installWindowApiMock()
 
     const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
@@ -913,9 +913,8 @@ describe('EpicDetail (PRD 827)', () => {
 
     const questionCard = el.querySelector('[data-testid="chat-turn-question"]')
     expect(questionCard).not.toBeNull()
-    expect(questionCard!.textContent).toContain('NEEDS YOUR DECISION')
-    const tintedCard = questionCard!.querySelector('.border-\\[\\#b8443c\\]\\/40')
-    expect(tintedCard).not.toBeNull()
+    expect(questionCard!.querySelectorAll('[data-testid="chat-needs-you-card"]').length).toBe(1)
+    expect(questionCard!.textContent).not.toContain('NEEDS YOUR DECISION')
   })
 
   it('answering a one-question card by typing and pressing Enter submits the reply through chat.send', async () => {
@@ -968,7 +967,7 @@ describe('EpicDetail (PRD 827)', () => {
     )
   })
 
-  it('renders "claude · <age>" and "you · <age>" captions above turns', async () => {
+  it('renders the shared "Claude <age>" header and "you · <age>" caption', async () => {
     installWindowApiMock()
 
     const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')

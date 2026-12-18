@@ -96,8 +96,8 @@ async function captureTerminalHandoffTurns(cwd: string, epicId: string, sessionI
  * (that file is retired by PRD 829, not here — keep it compiling until then).
  * The Discussion timeline reuses PromptSessionConversation's own merge logic
  * (chat turns + prd_created/closed events, sorted by time) and the shared
- * Turn renderer from ChatTranscriptTurn.tsx, extended behind two new props
- * (toolStripVariant, needsDecisionStyle) rather than forked.
+ * Turn renderer from ChatTranscriptTurn.tsx, extended behind a new prop
+ * (toolStripVariant) rather than forked.
  *
  * PRDs/Runs tab real content is PRD 828's sibling — this file renders
  * placeholder empty states for both. The composer (827-epic-composer) and
@@ -1317,7 +1317,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                       sessionId={sessionId}
                       consentActionDisabled={running}
                       enableRawSessionActions={false}
-                      needsDecisionStyle
                       precedingUserPrompt={item.precedingUserPrompt}
                       questionCardState="open"
                       onQuote={onQuote}
@@ -1380,7 +1379,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                         sessionId={sessionId}
                         consentActionDisabled={running}
                         enableRawSessionActions={false}
-                        needsDecisionStyle
                         precedingUserPrompt={item.precedingUserPrompt}
                         questionCardState="open"
                         onQuote={onQuote}
@@ -1508,7 +1506,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                         toolStripVariant={toolStripVariant}
                         clampBodyChars={i === 0 && t.role === 'user' ? openingClamp : clampBodyChars}
                         injectedPreamble={injectedPreamble}
-                        needsDecisionStyle
                         precedingUserPrompt={precedingUserPrompt}
                         questionCardState={item.questionCardState}
                         onQuote={onQuote}
@@ -1562,7 +1559,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   // RECORD of what happened, never live interaction. Once the
                   // run lands as a real turn above, it obeys the dial.
                   toolStripVariant="collapsible"
-                  needsDecisionStyle
                   // Deliberately NOT clamped: this bubble is the live stream,
                   // and re-clamping it on every delta would fight the user's
                   // own expand toggle mid-run. The clamp applies once the run

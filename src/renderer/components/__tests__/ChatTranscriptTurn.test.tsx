@@ -62,6 +62,7 @@ function mount(el: React.ReactElement) {
 
 const CONSENT_NOTICE_TEXT = 'This session needs interactive consent for an MCP server before it can continue.'
 
+const ERROR_TINT_FIRST = 'border-[#b8443c]/40'
 describe('toolChipLabel', () => {
   it('Read -> "Read <basename>"', async () => {
     const { toolChipLabel } = await import('../ChatTranscriptTurn')
@@ -288,8 +289,18 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     const after = el.querySelector<HTMLElement>('[data-testid="chat-needs-you-details"]')!
     expect(after.hidden).toBe(true)
     expect(el.querySelector('[data-testid="fake-consent-granted"]')).toBe(term)
-    const grant = el.querySelector<HTMLButtonElement>('[data-testid="chat-consent-grant"]')!
-    expect(grant.disabled).toBe(true)
+    expect(el.querySelector('[data-testid="chat-consent-grant"]')).toBeNull()
+  })
+
+  it('user-turn footer is hidden until hover/focus', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'u', role: 'user', text: 'hello', at: Date.now() } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+    }))
+    const f = el.querySelector('[data-testid="chat-turn-user-footer"]')!
+    for (const c of ['opacity-0', 'group-hover:opacity-100', 'focus-within:opacity-100']) expect(f.classList.contains(c)).toBe(true)
   })
 
   it('renders LiveStep inside the working row of a streaming turn', async () => {
@@ -731,7 +742,7 @@ describe('Turn — settled question has no needs frame (PRD 5889)', () => {
     const el = mount(createElement(Turn, {
       turn: { id: 'q', role: 'question', text: 'Ship it?', questions: ['Ship it?'], at: Date.now() } as any,
       cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
-      needsDecisionStyle: true, questionCardState: state,
+      questionCardState: state,
     } as any))
     return { el, ERROR_TINT }
   }
@@ -754,5 +765,36 @@ describe('Turn — settled question has no needs frame (PRD 5889)', () => {
   it('open: still renders the NeedsYouCard', async () => {
     const { el } = await renderQ('open')
     expect(el.querySelector('[data-testid="chat-turn-question"] [data-testid="chat-needs-you-card"]')).not.toBeNull()
+  })
+
+  it('open: exactly one NeedsYouCard, no tinted ancestor, shared header', async () => {
+    const { el } = await renderQ('open')
+    const { AMBER_TINT } = await import('../ChatTranscriptTurn')
+    const cards = el.querySelectorAll('[data-testid="chat-needs-you-card"]')
+    expect(cards.length).toBe(1)
+    const tints = [ERROR_TINT_FIRST, AMBER_TINT.split(' ')[0]]
+    for (let n = cards[0].parentElement; n; n = n.parentElement) {
+      const cls = (n.getAttribute('class') ?? '').split(/\s+/)
+      for (const t of tints) expect(cls).not.toContain(t)
+    }
+    const q = el.querySelector('[data-testid="chat-turn-question"]')!
+    expect(q.textContent).not.toContain('NEEDS YOUR DECISION')
+    expect(q.querySelector('[data-testid="chat-turn-avatar"]')!.className).toContain('bg-accent')
+  })
+
+  it.each(['answered', 'superseded'] as const)('%s: shared header reads Claude', async (state) => {
+    const { el } = await renderQ(state)
+    const h = el.querySelector('[data-testid="chat-turn-question"] [data-testid="chat-turn-header"]')!
+    expect(h.textContent).toContain('Claude')
+    expect(h.textContent).not.toContain('claude ·')
+  })
+
+  it('open single question: row has no question text and no progress line', async () => {
+    const { el } = await renderQ('open')
+    const headline = el.querySelector('[data-testid="chat-needs-you-headline"]')!.textContent!
+    expect(headline).toContain('Ship it?')
+    const row = el.querySelector('[data-testid="question-row"]')!
+    expect(row.textContent).not.toContain(headline)
+    expect(el.querySelector('[data-testid="question-progress"]')).toBeNull()
   })
 })

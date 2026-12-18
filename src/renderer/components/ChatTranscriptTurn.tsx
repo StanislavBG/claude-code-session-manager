@@ -1261,6 +1261,25 @@ function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
   return <span data-testid="chat-turn-sender" className="block text-[12px] text-fg-dim">{senderLabel(origin)}</span>
 }
 
+/** The one Claude turn header (accent C avatar, bold Claude, age, chips) —
+ *  shared by assistant replies and question turns. Extras go in children. */
+function ClaudeTurnHeader({ turn, children }: { turn: ChatTurn; children?: ReactNode }) {
+  return (
+    <div className="mb-1.5 flex items-center gap-2" data-testid="chat-turn-header">
+      <div
+        data-testid="chat-turn-avatar"
+        className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-accent text-[12px] font-semibold text-white"
+      >
+        C
+      </div>
+      <span className="text-[14px] font-bold text-fg">Claude</span>
+      <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
+      <AttributionChips attribution={turn.attribution} />
+      {children}
+    </div>
+  )
+}
+
 function TurnComponent({
   turn,
   cwd,
@@ -1273,7 +1292,6 @@ function TurnComponent({
   enableRawSessionActions = true,
   inlineFilePreview = false,
   toolStripVariant = 'inline',
-  needsDecisionStyle = false,
   precedingUserPrompt,
   clampBodyChars = null,
   injectedPreamble = 'shown',
@@ -1319,10 +1337,6 @@ function TurnComponent({
    *  TerminalChat.tsx/PromptSessionConversation.tsx keep the default 'inline'
    *  behavior unchanged. */
   toolStripVariant?: 'inline' | 'collapsible' | 'hidden'
-  /** Red-tinted "NEEDS YOUR DECISION" styling for question turns instead of
-   *  the default amber "Needs your answer" — set only by EpicDetail
-   *  (PRD 827), per the Epics design spec's needs-you treatment. */
-  needsDecisionStyle?: boolean
   /** The text of the chat turn immediately preceding this one, ONLY when that
    *  turn is a plain user prompt — set by the caller (which owns the full
    *  turns array; this component only ever sees one turn at a time). Used
@@ -1502,7 +1516,9 @@ function TurnComponent({
             Quote
           </button>
         )}
-        <TurnRawFooter turnRef={turn.ref} copyText={turn.text} testId="chat-turn-user-footer" />
+        <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100" data-testid="chat-turn-user-footer">
+          <TurnRawFooter turnRef={turn.ref} copyText={turn.text} />
+        </div>
       </div>
     )
   }
@@ -1515,67 +1531,42 @@ function TurnComponent({
   }
   if (turn.role === 'question') {
     if (questionCardState !== 'open') {
-      // Settled (answered/superseded): no needs frame, plain Claude header.
+      // Settled (answered/superseded): same header, no needs frame.
       return (
-        <div className="flex max-w-[90%] items-start gap-2" data-testid="chat-turn-question">
-          <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg border border-line bg-elev text-xs font-semibold text-fg-dim">
-            C
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="mb-1.5 flex items-center gap-2 font-mono text-[10.5px] text-fg-faint">
-              <span>claude · {formatAgo(turn.at, Date.now())}</span>
-              <AttributionChips attribution={turn.attribution} />
-            </div>
-            <div className="text-sm text-fg">
-              <QuestionCard
-                turn={turn}
-                tabId={tabId}
-                sessionId={sessionId}
-                cwd={cwd}
-                cardState={questionCardState}
-                tintClass="border-line"
-                textClass="text-fg-dim"
-              />
-            </div>
-          </div>
-        </div>
-      )
-    }
-    const tint = needsDecisionStyle ? ERROR_TINT : AMBER_TINT
-    const text = needsDecisionStyle ? ERROR_TEXT : AMBER_TEXT
-    const label = needsDecisionStyle ? 'NEEDS YOUR DECISION' : 'Needs your answer'
-    return (
-      <div className="flex max-w-[90%] items-start gap-2" data-testid="chat-turn-question">
-        <div className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg border text-xs font-semibold ${tint} ${text}`}>
-          C
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="mb-1.5 flex items-center gap-2 font-mono text-[10.5px] text-fg-faint">
-            <span>claude · {formatAgo(turn.at, Date.now())}</span>
-            <AttributionChips attribution={turn.attribution} />
-          </div>
-          {toolStripVariant === 'hidden' ? null : toolStripVariant === 'collapsible' ? (
-            <CollapsibleToolStrip items={turn.toolUses} />
-          ) : (
-            <ToolUseTraceStrip items={turn.toolUses} />
-          )}
-          <div className={`rounded-tl-sm rounded-tr-lg rounded-br-lg rounded-bl-lg border px-4 py-3 text-sm ${tint} ${text}`}>
-            <div
-              className={`mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide ${needsDecisionStyle ? 'font-mono' : ''} ${text}`}
-            >
-              <span aria-hidden>❓</span>
-              {label}
-            </div>
+        <div className="max-w-[90%]" data-testid="chat-turn-question">
+          <ClaudeTurnHeader turn={turn} />
+          <div className="min-w-0 pl-[30px] text-sm text-fg">
             <QuestionCard
               turn={turn}
               tabId={tabId}
               sessionId={sessionId}
               cwd={cwd}
               cardState={questionCardState}
-              tintClass={tint}
-              textClass={text}
+              tintClass="border-line"
+              textClass="text-fg-dim"
             />
           </div>
+        </div>
+      )
+    }
+    return (
+      <div className="max-w-[90%]" data-testid="chat-turn-question">
+        <ClaudeTurnHeader turn={turn} />
+        <div className="min-w-0 pl-[30px]">
+          {toolStripVariant === 'hidden' ? null : toolStripVariant === 'collapsible' ? (
+            <CollapsibleToolStrip items={turn.toolUses} />
+          ) : (
+            <ToolUseTraceStrip items={turn.toolUses} />
+          )}
+          <QuestionCard
+            turn={turn}
+            tabId={tabId}
+            sessionId={sessionId}
+            cwd={cwd}
+            cardState={questionCardState}
+            tintClass={AMBER_TINT}
+            textClass={AMBER_TEXT}
+          />
         </div>
       </div>
     )
@@ -1606,7 +1597,7 @@ function TurnComponent({
             kind="approval"
             headline={`Claude wants to use ${consentTargetName(turn.text)}`}
             body={turn.text}
-            actions={consentGranted && !consentExpanded ? (
+            actions={consentExpanded ? null : consentGranted ? (
               precedingUserPrompt ? (
                 <NeedsYouAction variant="primary" onClick={onRetry} disabled={chatRunning}>Retry →</NeedsYouAction>
               ) : null
@@ -1615,7 +1606,7 @@ function TurnComponent({
                 variant="primary"
                 testId="chat-consent-grant"
                 onClick={() => { void onGrantConsent() }}
-                disabled={consentActionDisabled || consentExpanded}
+                disabled={consentActionDisabled}
               >
                 Grant consent
               </NeedsYouAction>
@@ -1728,16 +1719,7 @@ function TurnComponent({
   const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
     <div className="group max-w-[90%]" data-testid="chat-turn-assistant">
-      <div className="mb-1.5 flex items-center gap-2">
-        <div
-          data-testid="chat-turn-avatar"
-          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-accent text-[12px] font-semibold text-white"
-        >
-          C
-        </div>
-        <span className="text-[14px] font-bold text-fg">Claude</span>
-        <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
-        <AttributionChips attribution={turn.attribution} />
+      <ClaudeTurnHeader turn={turn}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
         {onQuote && presentation === 'text' && (
           <button
@@ -1751,7 +1733,7 @@ function TurnComponent({
             Quote
           </button>
         )}
-      </div>
+      </ClaudeTurnHeader>
       <div className="min-w-0 pl-[30px]">
         {toolStripVariant === 'inline' && (
           <ToolUseTraceStrip items={turn.toolUses} running={presentation === 'working'} />

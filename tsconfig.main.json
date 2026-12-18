@@ -13,6 +13,7 @@
     "types": ["node"]
   },
   "include": [
+    "src/main/lib/claude/sandboxPlaceholders.cjs",
     "src/main/lib/promptSessionSchema.cjs",
     "src/main/lib/persona-macro/agentPersonaSchema.cjs",
     "src/main/lib/persona-macro/personaFrontmatterSchema.cjs",

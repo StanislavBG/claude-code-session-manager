@@ -52,6 +52,7 @@ const telemetryCounters = require('./lib/telemetry/telemetryCounters.cjs');
 const { killTree, detachedSpawnOpts } = require('./lib/process/killTree.cjs');
 const agentModelResolve = require('./lib/claude/agentModelResolve.cjs');
 const { developLoopOffSettingsArgs } = require('./lib/epic/developLoopSpawn.cjs');
+const { writeToolRiskGuardSettingsFile, mergeGuardIntoInlineSettingsArgs } = require('./lib/epic/guardSpawnSettings.cjs');
 // Called through the module object (not destructured) so tests can inject a catalog.
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
@@ -747,6 +748,24 @@ sessionSlots.subscribe(() => { try { pump(); } catch { /* defensive */ } });
  * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string }} opts
  * @returns {Promise<void>}
  */
+/**
+ * Load the guard-tool-risk PreToolUse hook into a Claude chat turn's argv.
+ * Merges into an existing inline JSON --settings (develop-loop-off) so the
+ * CLI still sees exactly one; otherwise inserts '--settings', path after '-p'.
+ * @param {string[]} args
+ * @param {string|null|undefined} settingsPath
+ * @returns {string[]}
+ */
+function withChatToolRiskGuard(args, settingsPath) {
+  if (typeof settingsPath !== 'string' || !settingsPath) return args;
+  const merged = mergeGuardIntoInlineSettingsArgs(args, settingsPath);
+  if (merged) return merged;
+  const out = args.slice();
+  const i = out.indexOf('-p');
+  out.splice(i === -1 ? 0 : i + 1, 0, '--settings', settingsPath);
+  return out;
+}
+
 function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, worktreeDirHint }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
@@ -965,6 +984,9 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
 
     // Build argv as an array — no shell: true, no string interpolation. Also
     // used for the flag-swap retry so both attempts share one construction path.
+    // Resolved once before the first attempt (see the start below); shared by the retry.
+    /** @type {string|null} */
+    let riskGuardPath = null;
     const buildArgs = (resumeFlag) => {
       const a = [
         '-p',
@@ -981,7 +1003,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
       // --resume carries the session context; no --session-id needed
       if (resumeFlag) a.push('--resume', sessionId);
       else a.push('--session-id', sessionId);
-      return a;
+      return withChatToolRiskGuard(a, riskGuardPath);
     };
 
     if (!silent) broadcast('chat:run:started', { tabId, sessionId });
@@ -1375,7 +1397,15 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     });
     };
 
-    startAttempt(useResume, 1);
+    // Tool-risk guard (Claude turns only): worktrees never see the project's untracked
+    // .claude/settings.json. Null on failure — never fails the turn.
+    const riskGuardReady = isAgentCli || agentPlan
+      ? Promise.resolve(null)
+      : writeToolRiskGuardSettingsFile().catch(() => null);
+    riskGuardReady.then((p) => {
+      riskGuardPath = p;
+      startAttempt(useResume, 1);
+    });
   });
 }
 
@@ -1850,6 +1880,7 @@ function gearChatArgs({ snapshot, cwd, projectRoot, deps = {} }) {
 
 module.exports = {
   run,
+  withChatToolRiskGuard,
   cancel,
   __resetQueueForTests,
   holdOrphanSession,

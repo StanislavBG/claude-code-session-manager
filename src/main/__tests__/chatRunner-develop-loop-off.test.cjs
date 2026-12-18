@@ -88,9 +88,10 @@ test('developLoop false Epic: --settings present, before --output-format', async
   expect(i).toBeLessThan(argv.indexOf('--output-format'));
 });
 
-test('developLoop true / absent / no Epic: no --settings', async () => {
+test('developLoop true / absent / no Epic: no develop-loop-off settings', async () => {
   for (const [n, epic] of [['a', { developLoop: true }], ['b', {}], ['c', null]]) {
     const argv = await runTurn(`sess-loopon-${n}`, epic);
-    expect(argv).not.toContain('--settings');
+    // The only --settings allowed is the tool-risk guard file (chatRunner-tool-risk-guard.test.cjs).
+    expect(argv.join(' ')).not.toContain('enabledPlugins');
   }
 });

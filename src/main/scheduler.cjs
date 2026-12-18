@@ -303,7 +303,7 @@ const { applyStructuredPrdPatch } = require('./lib/prd/prdBodyPatch.cjs');
 const { resolvePersonaDefaultEstimate, DEFAULT_PRD_AGENT_TYPE } = require('./lib/prd/prdAgentType.cjs');
 const { resolveDepSlug, findNearMatches, bareSlug } = require('./lib/prd/depSlugResolve.cjs');
 const { writeJsonAtomic, readJsonOrSync, readJsonOr, writeTextAtomicSync } = require('./lib/util/atomicFs.cjs');
-const { writeToolRiskGuardSettingsFile } = require('./lib/epic/guardSpawnSettings.cjs');
+const { writeToolRiskGuardSettingsFile, mergeGuardIntoInlineSettingsArgs } = require('./lib/epic/guardSpawnSettings.cjs');
 const toolRiskMarks = require('./lib/claude/toolRiskMarks.cjs');
 const toolClearance = require('./lib/scheduler/toolClearance.cjs');
 const { computeDispositionRewrite, mintPlanId, resolveInheritedPlanId } = require('./lib/prd/prdDisposition.cjs');
@@ -6502,33 +6502,6 @@ const HEADLESS_DISALLOWED_TOOLS = Object.freeze([
  * 2026-10-26 incident). `claude -p` with no positional prompt reads stdin.
  */
 /**
- * The CLI keeps only the LAST --settings value, and the job sandbox argv
- * already carries one inline JSON --settings. When it does, fold the
- * tool-risk guard file's PreToolUse hooks into that JSON instead of adding a
- * second --settings that would silently drop one of the two. Returns null
- * when there is nothing to merge into (or the guard file cannot be read).
- * @param {string[]} sandboxArgs
- * @param {string} riskGuardSettingsPath
- * @returns {string[]|null}
- */
-function mergeRiskGuardIntoSandboxArgs(sandboxArgs, riskGuardSettingsPath) {
-  const i = sandboxArgs.indexOf('--settings');
-  if (i === -1 || typeof sandboxArgs[i + 1] !== 'string') return null;
-  let inline;
-  try { inline = JSON.parse(sandboxArgs[i + 1]); } catch { return null; }
-  if (!inline || typeof inline !== 'object' || Array.isArray(inline)) return null;
-  const guard = readJsonOrSync(riskGuardSettingsPath, null);
-  const guardHooks = guard && guard.hooks && Array.isArray(guard.hooks.PreToolUse) ? guard.hooks.PreToolUse : null;
-  if (!guardHooks) return null;
-  const hooks = inline.hooks && typeof inline.hooks === 'object' ? inline.hooks : {};
-  const pre = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
-  const merged = { ...inline, hooks: { ...hooks, PreToolUse: [...pre, ...guardHooks] } };
-  const out = sandboxArgs.slice();
-  out[i + 1] = JSON.stringify(merged);
-  return out;
-}
-
-/**
  * A job's tool-risk clearance list (env SM_SCHEDULER_JOB_RISK_TOOLS): the
  * PRD's riskTools plus the persona's tools, keeping only entries
  * toolRiskMarks.parseRule accepts (MCP names, Bash(...) rules). Deduped,
@@ -6555,7 +6528,7 @@ function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, 
   let permissionArgs = Array.isArray(sandboxArgs) && sandboxArgs.length ? sandboxArgs : ['--dangerously-skip-permissions'];
   let riskArgs = [];
   if (typeof riskGuardSettingsPath === 'string' && riskGuardSettingsPath) {
-    const merged = mergeRiskGuardIntoSandboxArgs(permissionArgs, riskGuardSettingsPath);
+    const merged = mergeGuardIntoInlineSettingsArgs(permissionArgs, riskGuardSettingsPath);
     if (merged) permissionArgs = merged;
     else riskArgs = ['--settings', riskGuardSettingsPath];
   }

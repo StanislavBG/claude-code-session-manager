@@ -122,3 +122,21 @@ test('writeToolRiskGuardSettingsFile: a throwing ensureShims → null, never thr
   const r = await writeToolRiskGuardSettingsFile({ homeDir: home, deps: { ensureShims: async () => { throw new Error('x'); } } });
   expect(r).toBeNull();
 });
+
+describe('mergeGuardIntoInlineSettingsArgs', () => {
+  const { mergeGuardIntoInlineSettingsArgs: merge, buildToolRiskGuardSettings: build } = require('../guardSpawnSettings.cjs');
+  const fsx = require('node:fs');
+  const osx = require('node:os');
+  const px = require('node:path');
+  it('merges guard hooks into inline JSON settings; null without one', () => {
+    const f = px.join(fsx.mkdtempSync(px.join(osx.tmpdir(), 'sm-merge-')), 'g.json');
+    fsx.writeFileSync(f, JSON.stringify(build({ homeDir: '/h' })));
+    expect(merge(['-p'], f)).toBeNull();
+    expect(merge(['--settings', '/some/file.json'], f)).toBeNull();
+    const out = merge(['--settings', JSON.stringify({ a: 1 })], f);
+    const s = JSON.parse(out[1]);
+    expect(s.a).toBe(1);
+    expect(s.hooks.PreToolUse).toHaveLength(1);
+    expect(merge(['--settings', '{}'], f + '.missing')).toBeNull();
+  });
+});

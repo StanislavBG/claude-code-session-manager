@@ -124,7 +124,35 @@ async function writeToolRiskGuardSettingsFile({ homeDir = os.homedir(), deps = {
   }
 }
 
+/**
+ * The CLI keeps only the LAST --settings value. When args already carry one
+ * inline JSON --settings, fold the guard file's PreToolUse hooks into that
+ * JSON instead of adding a second --settings. Returns null when there is
+ * nothing to merge into (or the guard file cannot be read).
+ * @param {string[]} args
+ * @param {string} guardSettingsPath
+ * @returns {string[]|null}
+ */
+function mergeGuardIntoInlineSettingsArgs(args, guardSettingsPath) {
+  const i = args.indexOf('--settings');
+  if (i === -1 || typeof args[i + 1] !== 'string') return null;
+  let inline;
+  try { inline = JSON.parse(args[i + 1]); } catch { return null; }
+  if (!inline || typeof inline !== 'object' || Array.isArray(inline)) return null;
+  let guard = null;
+  try { guard = JSON.parse(fs.readFileSync(guardSettingsPath, 'utf8')); } catch { guard = null; }
+  const guardHooks = guard && guard.hooks && Array.isArray(guard.hooks.PreToolUse) ? guard.hooks.PreToolUse : null;
+  if (!guardHooks) return null;
+  const hooks = inline.hooks && typeof inline.hooks === 'object' ? inline.hooks : {};
+  const pre = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
+  const merged = { ...inline, hooks: { ...hooks, PreToolUse: [...pre, ...guardHooks] } };
+  const out = args.slice();
+  out[i + 1] = JSON.stringify(merged);
+  return out;
+}
+
 module.exports = {
+  mergeGuardIntoInlineSettingsArgs,
   buildGuardSpawnSettings,
   writeGuardSpawnSettingsFile,
   TOOL_RISK_MATCHER,

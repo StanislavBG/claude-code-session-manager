@@ -97,3 +97,40 @@ test('spawned chat turn argv carries --settings <tool-risk-*.json>', async () =>
   expect(i).toBeGreaterThan(-1);
   expect(path.basename(argv[i + 1])).toMatch(/^tool-risk-.*\.json$/);
 });
+
+test('cancel while guard settings path resolves -> no spawn, cancelled terminal, cancel resolves', async () => {
+  const { vi } = await import('vitest');
+  amr.findEpicByClaudeSessionId = () => null;
+  const logFile = path.join(os.tmpdir(), `sm-toolrisk-cancel-log-${process.pid}-${Math.floor(Math.random() * 1e9)}.log`);
+  const stub = path.join(os.tmpdir(), `sm-toolrisk-cancel-stub-${process.pid}-${Math.floor(Math.random() * 1e9)}.cjs`);
+  fs.writeFileSync(stub, `#!${process.execPath}
+    require('fs').appendFileSync(${JSON.stringify(logFile)}, 'spawned\\n');
+    process.exit(0);
+  `, { mode: 0o755 });
+  process.env.SM_CLAUDE_BIN = stub;
+  let release;
+  const spy = vi.spyOn(gss, 'writeToolRiskGuardSettingsFile').mockImplementation(() => new Promise((r) => { release = r; }));
+  try {
+    const sent = [];
+    cr.attachWindow({
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: (channel, payload) => sent.push({ channel, payload }) },
+    });
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-toolrisk-cwd-'));
+    cr.run({ tabId: 'sess-toolrisk-cancel', sessionId: 'sess-toolrisk-cancel', cwd, prompt: 'hello' });
+    const start = Date.now();
+    while (!release && Date.now() - start < 5000) await new Promise((r) => setTimeout(r, 10));
+    expect(release).toBeTypeOf('function');
+    const cancelled = cr.cancel('sess-toolrisk-cancel');
+    release(guardFile());
+    await cancelled;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3000 && !sent.some((e) => e.channel === 'chat:run:error')) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fs.existsSync(logFile)).toBe(false);
+    const err = sent.find((e) => e.channel === 'chat:run:error');
+    expect(err?.payload?.message).toBe('run cancelled');
+  } finally {
+    spy.mockRestore();
+  }
+});

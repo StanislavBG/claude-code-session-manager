@@ -52,7 +52,8 @@ const telemetryCounters = require('./lib/telemetry/telemetryCounters.cjs');
 const { killTree, detachedSpawnOpts } = require('./lib/process/killTree.cjs');
 const agentModelResolve = require('./lib/claude/agentModelResolve.cjs');
 const { developLoopOffSettingsArgs } = require('./lib/epic/developLoopSpawn.cjs');
-const { writeToolRiskGuardSettingsFile, mergeGuardIntoInlineSettingsArgs } = require('./lib/epic/guardSpawnSettings.cjs');
+const guardSpawnSettings = require('./lib/epic/guardSpawnSettings.cjs');
+const { mergeGuardIntoInlineSettingsArgs } = guardSpawnSettings;
 // Called through the module object (not destructured) so tests can inject a catalog.
 const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
@@ -740,15 +741,6 @@ sessionSlots.subscribe(() => { try { pump(); } catch { /* defensive */ } });
 // ─── Core runner ──────────────────────────────────────────────────────────
 
 /**
- * Spawn the headless claude -p child for ONE run and resolve when it fully
- * settles (exit / error / spawn failure). Registers a cancel fn in `inFlight`
- * for the run's lifetime so cancel() can reach it. Never rejects — the queue
- * pump relies on the returned promise always settling so the lane frees.
- *
- * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string }} opts
- * @returns {Promise<void>}
- */
-/**
  * Load the guard-tool-risk PreToolUse hook into a Claude chat turn's argv.
  * Merges into an existing inline JSON --settings (develop-loop-off) so the
  * CLI still sees exactly one; otherwise inserts '--settings', path after '-p'.
@@ -766,6 +758,15 @@ function withChatToolRiskGuard(args, settingsPath) {
   return out;
 }
 
+/**
+ * Spawn the headless claude -p child for ONE run and resolve when it fully
+ * settles (exit / error / spawn failure). Registers a cancel fn in `inFlight`
+ * for the run's lifetime so cancel() can reach it. Never rejects — the queue
+ * pump relies on the returned promise always settling so the lane frees.
+ *
+ * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string }} opts
+ * @returns {Promise<void>}
+ */
 function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, worktreeDirHint }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
@@ -1401,11 +1402,24 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // .claude/settings.json. Null on failure — never fails the turn.
     const riskGuardReady = isAgentCli || agentPlan
       ? Promise.resolve(null)
-      : writeToolRiskGuardSettingsFile().catch(() => null);
+      : guardSpawnSettings.writeToolRiskGuardSettingsFile().catch(() => null);
+    // A cancel while the guard path resolved sets killed with child null —
+    // spawning now would leave an uncancellable child, so bail out instead.
+    const failStart = (err) => {
+      const message = `chat run failed to start: ${err && err.message ? err.message : String(err)}`;
+      try { logs.writeLine({ scope: 'chatRunner', level: 'error', message }); } catch { /* never throw */ }
+      emitTerminal('chat:run:error', { tabId, sessionId, message }, { code: 'start-failed' });
+      settle();
+    };
     riskGuardReady.then((p) => {
+      if (killed) {
+        emitTerminal('chat:run:error', { tabId, sessionId, message: 'run cancelled' }, { level: 'info', code: 'cancelled' });
+        settle();
+        return;
+      }
       riskGuardPath = p;
-      startAttempt(useResume, 1);
-    });
+      try { startAttempt(useResume, 1); } catch (err) { failStart(err); }
+    }).catch(failStart);
   });
 }
 

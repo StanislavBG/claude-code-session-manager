@@ -145,3 +145,32 @@ test('optional scenes: 1440x1000 light + dark (skip with a note when absent)', a
   }
   expect(errors).toEqual([])
 })
+
+test('LONG_REPLY at standard: heading + list styles, menu hugs the tools fold', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open(WIDE, 'light', errors)
+  await selectLevel(page, 'standard')
+  const turn = page.getByTestId('chat-turn-assistant').filter({ hasText: 'Root cause' }).last()
+  const m = await turn.evaluate((t) => {
+    const body = t.querySelector('.prose-chat') as HTMLElement
+    const h2 = body.querySelector('h2') as HTMLElement
+    const ol = body.querySelector('ol') as HTMLElement
+    const p = body.querySelector('p') as HTMLElement
+    const menu = t.querySelector('[data-testid="chat-message-menu"]') as HTMLElement | null
+    const fold = t.querySelector('[data-testid="chat-fold-tools"]') as HTMLElement | null
+    return {
+      h2Size: parseFloat(getComputedStyle(h2).fontSize), bodySize: parseFloat(getComputedStyle(p ?? body).fontSize),
+      h2Weight: parseInt(getComputedStyle(h2).fontWeight, 10), olType: getComputedStyle(ol).listStyleType,
+      plan: body.classList.contains('prose-chat--plan'),
+      menuLeft: menu?.getBoundingClientRect().left ?? null, foldRight: fold?.getBoundingClientRect().right ?? null,
+    }
+  })
+  expect(m.h2Size).toBeGreaterThan(m.bodySize)
+  expect(m.h2Weight).toBeGreaterThanOrEqual(600)
+  expect(m.olType).toBe('decimal')
+  expect(m.plan).toBe(false)
+  expect(m.menuLeft).not.toBeNull()
+  if (m.foldRight !== null) expect(m.menuLeft!).toBeLessThanOrEqual(m.foldRight + 16)
+  await ctx.close()
+  expect(errors).toEqual([])
+})

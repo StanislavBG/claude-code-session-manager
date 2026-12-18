@@ -72,9 +72,10 @@ export function briefTextFor(turn: Pick<ChatTurn, 'text' | 'at'>, exchanges: rea
 
 // Raw-markdown heuristic for "does this turn contain a list" — used only to add a
 // CSS class to the container; not a real markdown AST parse (see renderChatMarkdown).
-const HAS_LIST_RE = /^\s*(?:[-*+]\s+.+|\d+\.\s+.+)/m
-function hasMarkdownList(text: string): boolean {
-  return HAS_LIST_RE.test(text)
+// Plan-mode output is a checklist (`- [ ] step` / `- [x] step`); an ordinary list is not a plan.
+const PLAN_CHECKLIST_RE = /^\s*(?:[-*+]|\d+\.)\s+\[[ xX]\]\s+.+/m
+function isPlanChecklist(text: string): boolean {
+  return PLAN_CHECKLIST_RE.test(text)
 }
 
 /** "Copied" flash: one timer in a ref, restarted on repeat, cleared on unmount. */
@@ -1257,9 +1258,7 @@ function UserAttachmentThumbs({ text }: { text: string }) {
 }
 
 function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
-  const panel = useChatPanel()
-  if (!panel) return null
-  return <div data-testid="chat-turn-sender" className="text-[10.5px] font-semibold text-fg-faint">{senderLabel(origin)}</div>
+  return <span data-testid="chat-turn-sender" className="block text-[12px] text-fg-dim">{senderLabel(origin)}</span>
 }
 
 function TurnComponent({
@@ -1443,10 +1442,11 @@ function TurnComponent({
     const shownText = hasPreamble && !preambleOpen ? split!.body : turn.text
     if (level === 'brief') {
       return (
-        <div className="grid justify-items-end" data-testid="chat-turn-user-brief">
+        <div className="grid justify-items-end gap-1" data-testid="chat-turn-user-brief">
+          <SenderLabel origin={turn.origin} />
           <div
             title={split?.body ?? turn.text ?? ''}
-            className="max-w-[80%] truncate whitespace-nowrap rounded-2xl bg-fg px-3 py-2 text-sm text-bg"
+            className="truncate whitespace-nowrap max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
           >
             {(split?.body ?? turn.text ?? '').replace(/\s+/g, ' ').trim()}
           </div>
@@ -1490,7 +1490,7 @@ function TurnComponent({
         <SenderLabel origin={turn.origin} />
         <div
           title={`you · ${formatAgo(turn.at, Date.now())}`}
-          className="max-w-[80%] break-words rounded-2xl bg-fg px-3 py-2 text-sm text-bg whitespace-pre-wrap"
+          className="break-words whitespace-pre-wrap max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
         >
           {shownText}
         </div>
@@ -1675,7 +1675,7 @@ function TurnComponent({
     const first = all.slice(0, 3)
     return [...first, ...all.slice(3).filter((p) => mediaTypeForPath(p))]
   })()
-  const isPlan = hasMarkdownList(shownText)
+  const isPlan = isPlanChecklist(shownText)
   const isRunning = presentation === 'working'
   // The single in-flight progress row (data-testid="turn-working-row" below)
   // replaces what used to be three competing signals — the header 'running'
@@ -1775,7 +1775,7 @@ function TurnComponent({
         {(foldTools || presentation === 'text') && (
           <div className="mt-2 flex items-start gap-2">
             {foldTools && (
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0">
                 <FoldLine
                   variant="tools"
                   count={turn.toolUses!.length}

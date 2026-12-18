@@ -476,9 +476,11 @@ describe('Turn — chat turn visuals restyle (PRD chat-turn-visuals)', () => {
     expect(el.textContent).not.toContain('you ·')
     const bubble = Array.from(el.querySelectorAll('div')).find((d) => d.textContent === 'Hi, please help.')!
     expect(bubble).not.toBeUndefined()
-    expect(bubble.className).toContain('bg-fg')
-    expect(bubble.className).toContain('text-bg')
-    expect(bubble.className).toContain('rounded-2xl')
+    expect(bubble.className).toContain('bg-elev')
+    expect(bubble.className).not.toContain('bg-fg')
+    expect(bubble.className).toContain('rounded-[14px_14px_4px_14px]')
+    expect(bubble.className).toContain('max-w-[520px]')
+    expect(el.querySelector('[data-testid="chat-turn-sender"]')).not.toBeNull()
     expect(bubble.getAttribute('title')).toMatch(/^you ·/)
     expect(el.querySelector('[data-testid="chat-turn-quote"]')).not.toBeNull()
   })
@@ -567,6 +569,8 @@ describe('brief level (PRD 5872)', () => {
     const user = el.querySelector('[data-testid="chat-turn-user-brief"] > div')!
     expect(user.textContent).toBe('line one line two')
     expect(user.className).toContain('truncate')
+    expect(user.className).toContain('bg-elev')
+    expect(el.querySelector('[data-testid="chat-turn-user-brief"] [data-testid="chat-turn-sender"]')).not.toBeNull()
   })
 })
 

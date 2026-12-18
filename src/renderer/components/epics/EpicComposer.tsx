@@ -82,7 +82,8 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
       useVoice.getState().stopRecording()
       return
     }
-    if (isRecording || !voiceGate.canRecord) return
+    // 'idle' = lazy model not loaded yet; startRecording loads it, then records.
+    if (isRecording || (!voiceGate.canRecord && voiceGate.reason !== 'idle')) return
     setDictating(true)
     useVoice.getState().startRecording(epic.id, {
       sink: (transcript) => setText((prev) => (prev ? `${prev} ${transcript}` : transcript)),

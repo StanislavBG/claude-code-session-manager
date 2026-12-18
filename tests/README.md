@@ -146,6 +146,12 @@ Test-quality reports: [`quality/MUTATION.md`](quality/MUTATION.md), [`quality/RE
 New coverage defaults to unit/RTL tests, not Electron launches.
 Raising the ceiling requires deleting or merging an existing spec first.
 
+## Release-time checks
+
+Run by the architect at release, from the main checkout, only when no scheduler jobs are live — never in a job or a PRD gate:
+
+- `tests/e2e/voice-cold-start.spec.ts` — fresh launch, window push-to-talk hotkey with an idle (never-loaded) model must start recording (Chromium fake-audio flags). `xvfb-run -a npx playwright test tests/e2e/voice-cold-start.spec.ts`.
+
 ## Scratch
 
 `test-results/` is gitignored and safe to delete.

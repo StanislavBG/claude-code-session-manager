@@ -4,7 +4,7 @@ import { useChat } from '../../state/chat'
 import type { PromptSession } from '../../state/promptSessions'
 import { epicDisplayStatus, type EpicSnapshots } from '../../lib/epicDerive'
 import { AttachButton, AttachTray, attachPastedFiles, resolveAttachmentPaths, useAttachments } from './attachments'
-import { useVoice, selectCanRecord } from '../../state/voice'
+import { useVoice, selectCanStartRecording, logRecordRefusal } from '../../state/voice'
 import { copyFor } from '../../lib/voiceCopy'
 import { takePendingEpicDraft } from '../../lib/epicDraftText'
 
@@ -61,7 +61,7 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
   // else's session.
   const [dictating, setDictating] = useState(false)
   const isRecording = useVoice((s) => s.isRecording)
-  const voiceGate = useVoice(useShallow(selectCanRecord))
+  const voiceGate = useVoice(useShallow(selectCanStartRecording))
 
   // Composer state (text, attachments) is scoped to the Epic being iterated
   // on — switching Epics must not leak a draft across.
@@ -82,8 +82,8 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
       useVoice.getState().stopRecording()
       return
     }
-    // 'idle' = lazy model not loaded yet; startRecording loads it, then records.
-    if (isRecording || (!voiceGate.canRecord && voiceGate.reason !== 'idle')) return
+    if (isRecording) return
+    if (!voiceGate.ok) return logRecordRefusal(voiceGate.reason, 'epic-composer')
     setDictating(true)
     useVoice.getState().startRecording(epic.id, {
       sink: (transcript) => setText((prev) => (prev ? `${prev} ${transcript}` : transcript)),

@@ -52,15 +52,17 @@ vi.mock('../../lib/logger', () => {
 
 /** Every non-test caller of selectCanRecord must have a row below (ac-3). */
 const COVERED_CALLERS = [
-  'components/VoiceButton.tsx',
-  'components/epics/EpicComposer.tsx',
-  'state/voice.ts', // armHotkey
+  'components/VoiceButton.tsx', // via selectCanStartRecording
+  'components/epics/EpicComposer.tsx', // via selectCanStartRecording
+  'state/voice.ts', // armHotkey + selectCanStartRecording
 ]
 
-const REFUSALS = /miss-model-loading|click_rejected|did not engage|no-active-tab/
+// Structural refusal detection: every refusal goes through recordRefusal.log
+// (wrapped by logRecordRefusal), so the spy sees them regardless of log wording.
+let refusalSpy: ReturnType<typeof vi.fn> | null = null
 
 function refusals() {
-  return logCalls.filter((c) => REFUSALS.test(c.msg))
+  return refusalSpy ? refusalSpy.mock.calls : []
 }
 
 const runTask = vi.fn()
@@ -91,7 +93,9 @@ function runningTab(id = 't1') {
 
 async function load() {
   const { useSessions } = await import('../sessions')
-  const { useVoice } = await import('../voice')
+  const voiceMod = await import('../voice')
+  const { useVoice } = voiceMod
+  refusalSpy = vi.spyOn(voiceMod.recordRefusal, 'log') as any
   const sr = await import('../../lib/speechRecognition')
   useSessions.setState({ tabs: [runningTab() as any], activeTabId: 't1' } as any)
   useVoice.setState({
@@ -201,7 +205,22 @@ describe('voice cold-start matrix: every entry point records from an idle model'
     act(() => useVoice.getState().stopRecording())
   })
 
-  it('every selectCanRecord caller has a matrix row', () => {
+  it('refusal spy is live: a denied-permission press is caught structurally', async () => {
+    const { useVoice } = await load()
+    useVoice.setState({ permissionState: 'denied' } as any)
+    useVoice.getState().armHotkey({ phase: 'down', source: 'window', mode: 'toggle', tabId: 't1' })
+    expect(refusals()).toEqual([['permission-denied', 'hotkey', expect.anything()]])
+  })
+
+  it('no component compares the gate reason to idle itself', () => {
+    for (const f of ['components/VoiceButton.tsx', 'components/epics/EpicComposer.tsx']) {
+      const src = readFileSync(resolve(__dirname, '../..', f), 'utf8')
+      expect(src).not.toMatch(/reason\s*!==\s*'idle'/)
+      expect(src).toMatch(/selectCanStartRecording/)
+    }
+  })
+
+  it('every record-gate caller has a matrix row', () => {
     const rendererRoot = resolve(__dirname, '../..')
     const callers: string[] = []
     const walk = (dir: string) => {
@@ -214,8 +233,8 @@ describe('voice cold-start matrix: every entry point records from an idle model'
           const src = readFileSync(p, 'utf8')
           // A call or a selector reference, not the definition or a comment.
           const uses = src.split('\n').filter((l) =>
-            /selectCanRecord\b/.test(l) &&
-            !/export const selectCanRecord/.test(l) &&
+            /selectCan(Start)?Record(ing)?\b/.test(l) &&
+            !/export const selectCan(Start)?Record(ing)? /.test(l) &&
             !/^\s*(\*|\/\/)/.test(l) &&
             !/^\s*import\b/.test(l))
           if (uses.length) callers.push(relative(rendererRoot, p).split('\\').join('/'))

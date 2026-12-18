@@ -1009,7 +1009,7 @@ export const useVoice = create<VoiceState>((set, get) => {
   armHotkey: ({ phase, source, mode, tabId }) => {
     // Lazy model (bdf5a27b9): an idle model is not a refusal. A press starts the
     // load, then takes the 'loading' arm path and auto-promotes when ready.
-    if (phase === 'down' && selectCanRecord(get()).reason === 'idle') get().initModel()
+    if (phase === 'down' && selectCanStartRecording(get()).reason === 'idle') get().initModel()
     const s = get()
     const { canRecord, reason } = selectCanRecord(s)
 
@@ -1022,7 +1022,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       }
       // F2 gate short-circuit: if not allowed and not a retry case, log + bail.
       if (!canRecord && reason !== 'loading') {
-        log.warn('voice-hotkey', 'miss-model-loading', { modelStatus: s.modelStatus, reason })
+        logRecordRefusal(reason, 'hotkey', { modelStatus: s.modelStatus })
         return
       }
 
@@ -1091,7 +1091,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       // A global press with no tab still records sink-less; onFinal routes
       // it to the desktop or toasts 'Open a session first'.
       if (!tabId && source !== 'global') {
-        log.warn('voice-hotkey', 'no-active-tab', { source })
+        logRecordRefusal('no-active-tab', 'hotkey', { source })
         return
       }
       log.info('voice-hotkey', 'start', { source, mode, tabId })
@@ -1106,7 +1106,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       if (get().isRecording) {
         set({ hotkeyState: 'recording' })
       } else {
-        log.warn('voice-hotkey', 'start: recording did not engage', {
+        logRecordRefusal('did-not-engage', 'hotkey', {
           errorKind: get().errorKind,
         })
         set({ hotkeyState: 'idle' })
@@ -1175,6 +1175,47 @@ export const selectLiveTranscript = (s: VoiceState) => ({
  * Pure predicate. F1 hotkey imports this directly. View-layer copy lives in
  * voiceCopy.ts; never put strings in here.
  */
+/**
+ * The one record gate every UI entry point uses. 'idle' (lazy model, never
+ * loaded — bdf5a27b9) is NOT a refusal: the press loads the model, then records.
+ */
+export const selectCanStartRecording = (
+  s: VoiceState,
+): { ok: boolean; reason: GateReason } => {
+  const { canRecord, reason } = selectCanRecord(s)
+  return { ok: canRecord || reason === 'idle', reason }
+}
+
+/** Why a record press was refused (gate reason or a press-path failure). */
+export type RecordRefusalReason = GateReason | 'no-active-tab' | 'did-not-engage'
+export type RecordRefusalSource = 'hotkey' | 'voice-button' | 'epic-composer'
+
+let lastButtonRefusal = 0
+/**
+ * Single sink for every refused record press. Tests spy on
+ * `recordRefusal.log` (an object member, so in-module calls are interceptable)
+ * instead of matching log wording. The button path is throttled so a
+ * double-click doesn't flood.
+ */
+export const recordRefusal = {
+  log(reason: RecordRefusalReason, source: RecordRefusalSource, meta: Record<string, unknown> = {}): void {
+    if (source === 'voice-button') {
+      const now = performance.now()
+      if (now - lastButtonRefusal < 1000) return
+      lastButtonRefusal = now
+    }
+    log.warn('voice', 'record.refused', { reason, source, ...meta })
+  },
+}
+
+export function logRecordRefusal(
+  reason: RecordRefusalReason,
+  source: RecordRefusalSource,
+  meta?: Record<string, unknown>,
+): void {
+  recordRefusal.log(reason, source, meta)
+}
+
 export const selectCanRecord = (
   s: VoiceState,
 ): { canRecord: boolean; reason: GateReason } => {

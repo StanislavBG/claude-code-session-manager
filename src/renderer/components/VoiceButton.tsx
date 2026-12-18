@@ -1,19 +1,7 @@
-import { useVoice, selectCanRecord, type GateReason } from '../state/voice'
+import { useVoice, selectCanStartRecording, logRecordRefusal } from '../state/voice'
 import { useSessions } from '../state/sessions'
 import { copyFor } from '../lib/voiceCopy'
-import { log } from '../lib/logger'
 import { useShallow } from 'zustand/react/shallow'
-
-// Throttle the click-rejected log so a frustrated double-click doesn't flood.
-let lastRejectedLog = 0
-const REJECTED_LOG_THROTTLE_MS = 1000
-
-function logRejectedThrottled(reason: GateReason) {
-  const now = performance.now()
-  if (now - lastRejectedLog < REJECTED_LOG_THROTTLE_MS) return
-  lastRejectedLog = now
-  log.debug('voice', 'mic.gate.click_rejected', { reason })
-}
 
 /** Mic button — toggles local (Moonshine) speech-to-text recording. */
 export function VoiceButton() {
@@ -22,14 +10,14 @@ export function VoiceButton() {
   const isRecording = useVoice((s) => s.isRecording)
   const errorMessage = useVoice((s) => s.error)
   const loadingPct = useVoice((s) => s.loadingProgress)
-  // Wrap with useShallow: selectCanRecord returns a fresh object each call,
+  // Wrap with useShallow: selectCanStartRecording returns a fresh object each call,
   // which fails React 18's useSyncExternalStore snapshot stability check and
   // triggers React #185 (Maximum update depth) under any concurrent setState.
-  const gate = useVoice(useShallow(selectCanRecord))
+  const gate = useVoice(useShallow(selectCanStartRecording))
 
   const onClick = () => {
     const s = useVoice.getState()
-    const { canRecord, reason } = selectCanRecord(s)
+    const { ok, reason } = selectCanStartRecording(s)
     if (s.isRecording) return s.stopRecording()
     // F7: first-time mic click while the wizard is armed opens the wizard
     // INSTEAD of starting recording. The wizard's "Skip & record now" CTA
@@ -42,8 +30,7 @@ export function VoiceButton() {
       s.resetAndRetryModel()
       return
     }
-    // 'idle' = lazy model not loaded yet; startRecording loads it, then records.
-    if (!canRecord && reason !== 'idle') return logRejectedThrottled(reason)
+    if (!ok) return logRecordRefusal(reason, 'voice-button')
     const tabId = useSessions.getState().activeTabId
     if (tabId) s.startRecording(tabId)
   }
@@ -58,7 +45,7 @@ export function VoiceButton() {
   // aria-disabled keeps the control focusable for transient reasons so the
   // user can tab to it and (for error/load-timeout) trigger a retry.
   const nativeDisabled = gate.reason === 'unsupported'
-  const ariaDisabled = !gate.canRecord
+  const ariaDisabled = !gate.ok
 
   const visualClass = (() => {
     if (gate.reason === 'loading') return 'text-fg-faint animate-pulse cursor-wait'

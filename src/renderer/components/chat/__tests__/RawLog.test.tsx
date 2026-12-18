@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { RawLog, rawRowsFrom, type RawLogRow } from '../RawLog'
 import type { ChatTurn } from '../../../state/chat'
+import { summarizeSignal } from '../../../lib/chatSignals'
 
 let host: HTMLDivElement
 let root: Root
@@ -149,14 +150,19 @@ describe('RawLog', () => {
       ], [])
       expect(rows.map((r) => r.kind === 'tool' ? r.trace.id : r.kind === 'turn' ? r.turn.id : '')).toEqual(['a', 't1', 't2', 'b', 'c'])
     })
-    it('dedups a trace already logged as an event tool_use turn', () => {
+    it('keeps the trace row and skips matching event turns built via summarizeSignal', () => {
       noIO()
       const rows = rawRowsFrom([
-        turn({ id: 'a', at: 10, toolUses: [tr('t1')] }),
-        turn({ id: 'ev', role: 'event', kind: 'tool_use', at: 11, signal: { id: 't1' } as never }),
+        turn({ id: 'a', at: 10, toolUses: [tr('t1', { result: 'out' }), tr('t2')] }),
+        turn({ id: 'ev1', role: 'event', kind: 'tool_use', at: 11, signal: summarizeSignal('tool_use', { id: 't1', name: 'Bash' }, {}) }),
+        turn({ id: 'res1', role: 'event', kind: 'tool_result', at: 12, signal: summarizeSignal('tool_result', {}, { message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'out' }] } }) }),
+        turn({ id: 'ev2', role: 'event', kind: 'tool_use', at: 13, signal: summarizeSignal('tool_use', { id: 't2', name: 'Bash' }, {}) }),
+        turn({ id: 'res2', role: 'event', kind: 'tool_result', at: 14, signal: summarizeSignal('tool_result', { toolUseId: 't2' }, {}) }),
+        turn({ id: 'lone', role: 'event', kind: 'tool_use', at: 15, signal: summarizeSignal('tool_use', { id: 'zz', name: 'Read' }, {}) }),
       ], [])
+      expect(rows.map((r) => r.kind === 'tool' ? `x:${r.trace.id}` : r.kind === 'turn' ? r.turn.id : '')).toEqual(['a', 'x:t1', 'x:t2', 'res2', 'lone'])
       render(createElement(RawLog, { rows }))
-      expect(all('chat-raw-glyph').filter((g) => g.textContent === '●')).toHaveLength(1)
+      expect(all('chat-raw-row')).toHaveLength(5)
     })
     it('tool row shows name(detail) + result, full text via ref', async () => {
       noIO()

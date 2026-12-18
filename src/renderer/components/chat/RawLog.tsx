@@ -12,26 +12,26 @@ export type RawLogRow =
 
 const rowAt = (r: RawLogRow) => (r.kind === 'turn' ? r.turn.at : r.at)
 
-/** tool_use id carried by an event turn's signal / raw projection, if any. */
-function eventToolUseId(t: ChatTurn): string | undefined {
-  if (t.role !== 'event' || t.kind !== 'tool_use') return undefined
-  const o = t as unknown as { signal?: Record<string, unknown>; raw?: Record<string, unknown> }
-  for (const src of [o.signal, o.raw]) {
-    if (!src) continue
-    for (const k of ['toolUseId', 'tool_use_id', 'id']) if (typeof src[k] === 'string') return src[k] as string
-  }
-  return undefined
-}
-
 /** Merge turns and events by time; stable (ties keep turns-then-events input order).
- *  An assistant turn's toolUses follow it as tool rows unless an event turn already logs that call. */
+ *  An assistant turn's toolUses follow it as tool rows. A tool_use event turn whose
+ *  signal.toolUseId matches a trace is skipped (the trace row carries detail + result);
+ *  a matching tool_result event turn is skipped only when that trace has its result. */
 export function rawRowsFrom(turns: ChatTurn[], events: RawEvent[]): RawLogRow[] {
-  const logged = new Set(turns.map(eventToolUseId).filter((x): x is string => !!x))
+  const traces = new Map<string, ToolUseTrace>()
+  for (const t of turns) if (t.role === 'assistant') for (const tr of t.toolUses ?? []) traces.set(tr.id, tr)
+  const duplicate = (t: ChatTurn): boolean => {
+    if (t.role !== 'event') return false
+    const id = t.signal?.toolUseId
+    const trace = id ? traces.get(id) : undefined
+    if (!trace) return false
+    if (t.kind === 'tool_use') return true
+    if (t.kind === 'tool_result') return trace.result !== undefined
+    return false
+  }
   const rows: RawLogRow[] = [
-    ...turns.flatMap((turn): RawLogRow[] => [
+    ...turns.filter((t) => !duplicate(t)).flatMap((turn): RawLogRow[] => [
       { kind: 'turn', turn },
       ...(turn.role === 'assistant' ? (turn.toolUses ?? []) : [])
-        .filter((trace) => !logged.has(trace.id))
         .map((trace): RawLogRow => ({ kind: 'tool', trace, at: turn.at })),
     ]),
     ...events.map((e): RawLogRow => ({ kind: 'event', ...e })),

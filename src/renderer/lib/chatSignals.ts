@@ -44,6 +44,8 @@ export interface ChatSignal {
   diff?: { filePath: string; oldText?: string; newText?: string }
   /** Tool-family events (tool_use/todo_write/plan/agent_spawn): chip trace data. */
   tool?: { kind: 'skill' | 'mcp' | 'tool'; label: string }
+  /** tool_use / tool_result: the call's tool_use id — RawLog dedups trace rows by it. */
+  toolUseId?: string
 }
 
 function capText(s: unknown): { text?: string; textTruncated?: boolean } {
@@ -116,6 +118,17 @@ function extractToolResultText(raw: Record<string, unknown>): { body: string; is
     }
   }
   return { body, isError }
+}
+
+/** tool_use_id of the first tool_result block in a raw line's message.content. */
+function firstToolResultId(raw: Record<string, unknown>): string | undefined {
+  const content = asObj(raw.message)?.content
+  if (!Array.isArray(content)) return undefined
+  for (const block of content) {
+    const b = asObj(block)
+    if (b?.type === 'tool_result') return str(b.tool_use_id)
+  }
+  return undefined
 }
 
 /** Edit-style toolUseResult → DiffCard payload, when the line carries one. */
@@ -217,11 +230,11 @@ export function summarizeSignal(kind: string, data: unknown, raw: unknown): Chat
     }
     case 'tool_result': {
       const { body, isError } = extractToolResultText(rawObj)
-      return { value: firstLine(body), isError, diff: extractToolResultDiff(rawObj) }
+      return { value: firstLine(body), isError, diff: extractToolResultDiff(rawObj), toolUseId: str(obj?.toolUseId) ?? firstToolResultId(rawObj) }
     }
     case 'tool_use': {
       const name = str(obj?.name) ?? 'tool'
-      return { tool: toolTraceFor(name) }
+      return { tool: toolTraceFor(name), toolUseId: str(obj?.id) }
     }
     case 'todo_write':
       return { tool: { kind: 'tool', label: 'TodoWrite' } }

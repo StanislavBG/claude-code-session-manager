@@ -32,7 +32,7 @@ function depsOf(deps) {
     runtime: () => deps.runtime || admin.getDesktopRuntime(),
     install: deps.install || (() => require('./freefallInstall.cjs').ensureInstalled()),
     readSettings: deps.readSettings || (() => desktopSettings.readDesktopSettings()),
-    writeSettings: deps.writeSettings || ((p) => desktopSettings.writeDesktopSettings(p)),
+    writeSettings: deps.writeSettings || ((p) => desktopSettings.applyDesktopSettings(p, deps.applyOpts || {})),
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
     isInstalled: contract.defaultIsInstalled(deps),
@@ -70,7 +70,7 @@ function registerDesktopIpc(ipcMain, deps = {}) {
   ipcMain.handle('desktop:set-settings', safe(async (payload) => {
     const p = parse(schemas.desktopSetSettings, payload);
     if (p.err) return p.err;
-    return d.writeSettings(p.data);
+    return await d.writeSettings(p.data);
   }));
   ipcMain.handle('desktop:install', safe(async () => d.install()));
   ipcMain.handle('desktop:run-task', safe(async (payload) => {

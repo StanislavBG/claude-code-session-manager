@@ -44,6 +44,7 @@ function buildDesktopRuntime(o = {}) {
   return createFreefallRuntime({
       platform: o.platform,
       controlCall: o.controlCall,
+      ...(o.macReadiness ? { macReadiness: o.macReadiness } : {}),
       install: () => ensureInstalled({ ...where, fetchImpl: o.fetchImpl, spawnImpl: o.spawnImpl }),
       isInstalled: () => isInstalled(where),
       spawnImpl: o.spawnImpl || require('node:child_process').spawn,

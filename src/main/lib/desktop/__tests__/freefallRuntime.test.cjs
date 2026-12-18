@@ -41,6 +41,8 @@ function harness(o = {}) {
     install: o.install || vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
     isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: INST.tag })),
     controlCall: o.controlCall,
+    macReadiness: async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] }),
+    prefsWrittenAt: () => null,
     spawnImpl,
     settings,
     connectProbe: vi.fn(async () => listening),
@@ -199,11 +201,13 @@ function macHarness(o = {}) {
     platform: 'darwin',
     install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
-    settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
+    settings: () => ({ provider: 'anthropic:x', hostedConsent: o.hostedConsent === true }),
     connectProbe: async () => false,
     isPortFree: async () => true,
     controlCall,
-    macReadiness: o.readiness || (async () => ({ problems: [] })),
+    macReadiness: o.readiness || (async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] })),
+    prefsWrittenAt: o.prefsWrittenAt || (() => null),
+    clearPrefsWrittenAt: o.clearPrefsWrittenAt || (() => {}),
     sleep: async (ms) => { t += ms; },
     now: () => t,
   });
@@ -372,4 +376,54 @@ test('darwin status: socket down + onboarding-incomplete → ready false, reason
   const s = await h.rt.status();
   expect(s).toMatchObject({ ready: false, reason: MACOS_REASON, readiness: rd });
   expect(s.readiness.problems.length).toBeGreaterThan(0);
+});
+
+const okAnswer = (op) => (op === 'run_task' ? { task_id: 't1' } : []);
+const rdOf = (x) => async () => ({ running: true, launchedAt: 0, problems: [], ...x });
+
+test('darwin provider guard: refusal order unknown -> Demo -> not-local -> restart-needed', async () => {
+  const W = () => 100;
+  // unreadable provider wins over everything
+  let h = macHarness({ answer: okAnswer, hostedConsent: true, prefsWrittenAt: W, readiness: rdOf({ provider: null }) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
+  h = macHarness({ answer: okAnswer, readiness: async () => { throw new Error('x'); } });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
+  // Demo refused even with consent, before restart check
+  h = macHarness({ answer: okAnswer, hostedConsent: true, prefsWrittenAt: W, readiness: rdOf({ provider: 'Demo' }) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('demo-provider');
+  // hosted without consent, before restart check, names the provider
+  h = macHarness({ answer: okAnswer, prefsWrittenAt: W, readiness: rdOf({ provider: 'OpenAI' }) });
+  const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
+  expect(r).toMatchObject({ ok: false, reason: 'provider-not-local', provider: 'OpenAI' });
+  expect(r.detail).toContain('OpenAI');
+  // restart pending last
+  h = macHarness({ answer: okAnswer, prefsWrittenAt: W, readiness: rdOf({ provider: 'Local', launchedAt: 50 }) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('restart-needed');
+  expect(h.calls).toHaveLength(0);
+});
+
+test('darwin provider guard: Local allowed, hosted with consent allowed, unknown name refused', async () => {
+  let h = macHarness({ answer: okAnswer, readiness: rdOf({ provider: 'Local' }) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  h = macHarness({ answer: okAnswer, hostedConsent: true, readiness: rdOf({ provider: 'Anthropic' }) });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  for (const name of ['local', 'Ollama', 'SomethingNew']) {
+    h = macHarness({ answer: okAnswer, hostedConsent: true, readiness: rdOf({ provider: name }) });
+    expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
+  }
+});
+
+test('darwin: write while running -> restart-needed; relaunch after the write -> allowed when Local', async () => {
+  let written = 1000;
+  let launchedAt = 500;
+  const h = macHarness({
+    answer: okAnswer,
+    prefsWrittenAt: () => written,
+    clearPrefsWrittenAt: () => { written = null; },
+    readiness: async () => ({ provider: 'Local', running: true, launchedAt, problems: [] }),
+  });
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('restart-needed');
+  launchedAt = 2000;
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  expect(written).toBe(null);
 });

@@ -17,6 +17,8 @@ const { cleanChildEnv } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const freefallControlSocket = require('./freefallControlSocket.cjs');
 const { readMacReadiness } = require('./freefallMacReadiness.cjs');
+const desktopSettings = require('./desktopSettings.cjs');
+const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
 
 const HOST = '127.0.0.1';
 const PORT = 8765;
@@ -155,7 +157,30 @@ function createFreefallRuntime(opts = {}) {
     return !!tasks && tasks.some((t) => t && (t.outcome === null || t.outcome === undefined));
   }
 
+  const prefsWrittenAt = opts.prefsWrittenAt || desktopSettings.getMacPrefsWrittenAt;
+  const clearPrefsWrittenAt = opts.clearPrefsWrittenAt || desktopSettings.clearMacPrefsWrittenAt;
+
+  /** Provider guard, in order: unknown/unreadable, Demo, hosted w/o consent, restart pending. */
+  async function macProviderGuard() {
+    let rd = null;
+    try { rd = await macReadiness(); } catch { rd = null; }
+    const name = rd && typeof rd.provider === 'string' && rd.provider ? rd.provider : null;
+    if (!name || !MAC_PROVIDERS.includes(name)) return { ok: false, reason: 'provider-unknown', ...(name ? { detail: name.slice(0, 80) } : {}) };
+    if (name === 'Demo') return { ok: false, reason: 'demo-provider' };
+    if (!LOCAL_MAC_PROVIDERS.includes(name) && !readSettings().hostedConsent) {
+      return { ok: false, reason: 'provider-not-local', detail: `Freefall.app uses ${name}`, provider: name };
+    }
+    const w = prefsWrittenAt();
+    if (w !== null && w !== undefined) {
+      if (rd.running && typeof rd.launchedAt === 'number' && rd.launchedAt > w) clearPrefsWrittenAt();
+      else if (rd.running) return { ok: false, reason: 'restart-needed' };
+    }
+    return null;
+  }
+
   async function macRunTask(v) {
+    const refused = await macProviderGuard();
+    if (refused) return refused;
     let tasks = await macTasks();
     if (!tasks) {
       const st = await start();

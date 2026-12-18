@@ -32,7 +32,7 @@ function defaultImpl() {
     voiceSetTurnDetector: (/** @type {any} */ s) => require('../../../voiceWizard.cjs').setTurnDetector(s),
     voiceWizardComplete: () => require('../../../voiceWizard.cjs').wizardComplete(),
     desktopInstall: () => require('../../desktop/freefallInstall.cjs').ensureInstalled(),
-    desktopSetSettings: (/** @type {any} */ p) => require('../../desktop/desktopSettings.cjs').writeDesktopSettings(p),
+    desktopSetSettings: (/** @type {any} */ p, /** @type {any} */ o) => require('../../desktop/desktopSettings.cjs').applyDesktopSettings(p, o || {}),
     testFireHook: notWired('testFireHook'),
     docEditInSession: notWired('docEditInSession'),
     pluginAbort: notWired('pluginAbort'),
@@ -195,6 +195,6 @@ module.exports = [
     name: 'desktop.set_settings', kind: 'set',
     summary: 'Change desktop-control settings (as desktop:set-settings).',
     args: schemas.desktopSetSettings,
-    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).desktopSetSettings(a)),
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).desktopSetSettings(a, ctx && ctx.deps && ctx.deps.desktopApplyOpts)),
   }),
 ];

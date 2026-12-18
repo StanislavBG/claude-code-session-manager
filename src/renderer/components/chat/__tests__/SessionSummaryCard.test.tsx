@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { createElement, type ReactElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { SessionSummaryCard, splitHeadline, useReplySummaries, type ReplySummaries } from '../SessionSummaryCard'
+import { useToast } from '../../../state/toast'
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host) })
+afterEach(() => { act(() => root.unmount()); host.remove(); delete (window as unknown as { api?: unknown }).api })
+const render = (el: ReactElement) => act(() => root.render(el))
+const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+
+describe('SessionSummaryCard', () => {
+  it('renders nothing-needs-you footer and chips', () => {
+    const onRead = vi.fn(); const chip = vi.fn()
+    render(createElement(SessionSummaryCard, { meta: 'm', headline: 'H', body: 'B', chips: [{ label: 'Diff', onClick: chip }], onReadConversation: onRead }))
+    expect(q('chat-summary-headline')!.className).toContain('text-[24px]')
+    expect(q('chat-session-summary')!.textContent).toContain('Nothing needs you right now.')
+    act(() => q('chat-summary-read')!.click()); expect(onRead).toHaveBeenCalled()
+    act(() => q('chat-summary-chip')!.click()); expect(chip).toHaveBeenCalled()
+  })
+  it('renders needs-you footer with Show me', () => {
+    const jump = vi.fn()
+    render(createElement(SessionSummaryCard, { meta: 'm', headline: 'H', body: 'B', chips: [], needsYou: 'Pick a db', onReadConversation: vi.fn(), onJumpToNeedsYou: jump }))
+    expect(q('chat-summary-read')).toBeNull()
+    expect(q('chat-summary-needs-you')!.textContent).toBe('Pick a db')
+    act(() => q('chat-summary-show-me')!.click()); expect(jump).toHaveBeenCalled()
+  })
+})
+
+describe('splitHeadline', () => {
+  it('handles cases', () => {
+    expect(splitHeadline('')).toEqual({ headline: '', body: '' })
+    expect(splitHeadline('no punctuation here')).toEqual({ headline: 'no punctuation here', body: '' })
+    expect(splitHeadline('Shipped v0.1. Next we test.')).toEqual({ headline: 'Shipped v0.1.', body: 'Next we test.' })
+    expect(splitHeadline('Use e.g. x then. Done')).toEqual({ headline: 'Use e.g. x then.', body: 'Done' })
+    expect(splitHeadline('Up 3. 5 more')).toEqual({ headline: 'Up 3. 5 more', body: '' })
+    const long = splitHeadline('word '.repeat(60).trim())
+    expect(long.headline.length).toBeLessThanOrEqual(141)
+    expect(long.headline.endsWith('word…')).toBe(true)
+  })
+})
+
+let got: ReplySummaries | null = null
+function Probe() { got = useReplySummaries('/p', 's1'); return null }
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+
+describe('useReplySummaries', () => {
+  beforeEach(() => { got = null; useToast.setState({ toasts: [], history: [], unreadCount: 0 }) })
+  it('reads summaries, skipping degraded empty ones', async () => {
+    const list = vi.fn().mockResolvedValue([
+      { ts: '2026-01-02T00:00:00Z', summary: 'second', sessionId: 's1', cwd: '/p', prompt: '', result: '' },
+      { ts: '2026-01-01T00:00:00Z', summary: 'first', sessionId: 's1', cwd: '/p', prompt: '', result: '' },
+      { ts: '2026-01-03T00:00:00Z', summary: '', degraded: true, sessionId: 's1', cwd: '/p', prompt: '', result: '' },
+    ])
+    ;(window as unknown as { api: unknown }).api = { exchanges: { list } }
+    render(createElement(Probe)); await flush()
+    expect(list).toHaveBeenCalledWith({ cwd: '/p', sessionId: 's1', limit: 500 })
+    expect(got!.byTs.size).toBe(2)
+    expect(got!.byTs.get('2026-01-01T00:00:00Z')).toBe('first')
+    expect(got!.latest).toBe('second')
+  })
+  it('missing API → empty, no toast', async () => {
+    render(createElement(Probe)); await flush()
+    expect(got!.latest).toBeNull(); expect(useToast.getState().toasts).toHaveLength(0)
+  })
+  it('web remote → empty, no call, no toast', async () => {
+    const list = vi.fn().mockRejectedValue(new Error('x'))
+    ;(window as unknown as { api: unknown }).api = { __remote: true, exchanges: { list } }
+    render(createElement(Probe)); await flush()
+    expect(list).not.toHaveBeenCalled(); expect(useToast.getState().toasts).toHaveLength(0)
+  })
+  it('rejected call toasts once', async () => {
+    const list = vi.fn().mockRejectedValue(new Error('boom'))
+    ;(window as unknown as { api: unknown }).api = { exchanges: { list } }
+    render(createElement(Probe)); await flush()
+    const t = useToast.getState().toasts
+    expect(t).toHaveLength(1); expect(t[0].kind).toBe('error')
+  })
+})

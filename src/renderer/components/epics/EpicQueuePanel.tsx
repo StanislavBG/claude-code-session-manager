@@ -64,11 +64,19 @@ export function EpicQueuePanel({ chat }: Props) {
       )}
 
       {queue.length > 0 && (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          {queue.map((ticket, i) => (
-            <div key={ticket.id} className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-item">
-              <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">#{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+          {queue.map((ticket) => (
+            <div
+              key={ticket.id}
+              className="flex min-w-0 items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2"
+              data-testid="epic-queue-panel-item"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wide text-fg-faint">
+                  Queued · sends when this step ends
+                </div>
+                <span className="mt-0.5 block min-w-0 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+              </div>
               <button
                 type="button"
                 aria-label="Remove queued prompt"

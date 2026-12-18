@@ -1533,6 +1533,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   sessionId={sessionId}
                   runActive
                   streaming
+                  onStop={() => window.api.chat.cancel(epicId)}
                   consentActionDisabled={running}
                   enableRawSessionActions={false}
                   inlineFilePreview

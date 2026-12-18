@@ -46,7 +46,9 @@ interface Props {
  */
 export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: Props) {
   const status = epicDisplayStatus(epic.id, snapshots)
-  const running = status === 'running' || status === 'queued'
+  const chatRunning = useChat((s) => Boolean(s.chats[epic.id]?.running))
+  // busy = the Epic's derived status says it's working OR its chat is mid-turn.
+  const running = status === 'running' || status === 'queued' || chatRunning
 
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -175,7 +177,8 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
             onKeyDown={onKeyDown}
             onPaste={(e) => attachPastedFiles(e, att)}
             rows={1}
-            placeholder="Queue a follow-up… ⌘V to attach a screenshot"
+            placeholder="Message Claude…"
+            title="⌘V to attach a screenshot"
             className="min-h-[44px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl bg-transparent px-3 py-2.5 pr-[72px] text-[13px] leading-relaxed text-fg placeholder:text-fg-faint focus:outline-none"
           />
           <div className="absolute bottom-1.5 right-2 flex items-center gap-1.5">
@@ -228,6 +231,11 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
           {running ? 'Queue' : 'Send'}
         </button>
       </div>
+      {running && (
+        <p data-testid="epic-composer-hint" className="mt-1.5 text-[11.5px] text-fg-faint">
+          Claude is working. Queued messages are read when this step ends.
+        </p>
+      )}
     </div>
   )
 }

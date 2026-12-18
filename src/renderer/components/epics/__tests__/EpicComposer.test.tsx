@@ -140,6 +140,27 @@ describe('EpicComposer', () => {
     expect(cancelSpy).toHaveBeenCalledWith('epic-1')
   })
 
+  it('shows the working hint when the Epic status is running', () => {
+    const e = epic()
+    const snaps = snapshots({ chats: { [e.id]: { running: true, queuedPosition: 0 } as any } })
+    const el = mount(createElement(EpicComposer, { epic: e, snapshots: snaps }))
+    expect(el.querySelector('[data-testid="epic-composer-hint"]')?.textContent).toBe(
+      'Claude is working. Queued messages are read when this step ends.',
+    )
+  })
+
+  it('shows the working hint and Queue when only the chat store says running', () => {
+    useChat.setState({ chats: { 'epic-1': { running: true } as any } })
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    expect(el.querySelector('[data-testid="epic-composer-hint"]')).not.toBeNull()
+    expect((el.querySelector('[data-testid="epic-composer-send"]') as HTMLButtonElement).textContent).toBe('Queue')
+  })
+
+  it('shows no hint when idle', () => {
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    expect(el.querySelector('[data-testid="epic-composer-hint"]')).toBeNull()
+  })
+
   it('shows Send (no Cancel) when the Epic is not running', () => {
     const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
     expect((el.querySelector('[data-testid="epic-composer-send"]') as HTMLButtonElement).textContent).toBe('Send')
@@ -164,7 +185,8 @@ describe('EpicComposer', () => {
   it('keeps the paste hint inside the prompt itself', () => {
     const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
     const textarea = el.querySelector('[data-testid="epic-composer-textarea"]') as HTMLTextAreaElement
-    expect(textarea.placeholder).toBe('Queue a follow-up… ⌘V to attach a screenshot')
+    expect(textarea.placeholder).toBe('Message Claude…')
+    expect(textarea.title).toBe('⌘V to attach a screenshot')
     expect(textarea.rows).toBe(1)
   })
 

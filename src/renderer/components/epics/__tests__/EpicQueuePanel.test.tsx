@@ -79,7 +79,7 @@ describe('EpicQueuePanel', () => {
     expect(active!.textContent).toContain('classifying')
   })
 
-  it('renders queued tickets in FIFO order with correct position numbers', () => {
+  it('renders queued tickets in FIFO order as dashed cards', () => {
     const chat = baseChat({
       queue: [
         makeTicket({ id: 'q-1', text: 'first queued' }),
@@ -90,11 +90,14 @@ describe('EpicQueuePanel', () => {
     const el = mount(<EpicQueuePanel chat={chat} />)
     const items = Array.from(el.querySelectorAll('[data-testid="epic-queue-panel-item"]'))
     expect(items).toHaveLength(3)
-    expect(items[0].textContent).toContain('#1')
+    expect(items[0].textContent).toContain('Queued · sends when this step ends')
+    expect(items[0].className).toContain('border-dashed')
     expect(items[0].textContent).toContain('first queued')
-    expect(items[1].textContent).toContain('#2')
+    expect(items[1].textContent).toContain('Queued · sends when this step ends')
+    expect(items[1].className).toContain('border-dashed')
     expect(items[1].textContent).toContain('second queued')
-    expect(items[2].textContent).toContain('#3')
+    expect(items[2].textContent).toContain('Queued · sends when this step ends')
+    expect(items[2].className).toContain('border-dashed')
     expect(items[2].textContent).toContain('third queued')
   })
 

@@ -169,8 +169,30 @@ test('LONG_REPLY at standard: heading + list styles, menu hugs the tools fold', 
   expect(m.h2Weight).toBeGreaterThanOrEqual(600)
   expect(m.olType).toBe('decimal')
   expect(m.plan).toBe(false)
-  expect(m.menuLeft).not.toBeNull()
-  if (m.foldRight !== null) expect(m.menuLeft!).toBeLessThanOrEqual(m.foldRight + 16)
+  expect(m.menuLeft, 'chat-message-menu on the LONG_REPLY turn').not.toBeNull()
+  expect(m.foldRight, 'chat-fold-tools on the LONG_REPLY turn').not.toBeNull()
+  expect(m.menuLeft!).toBeLessThanOrEqual(m.foldRight! + 16)
   await ctx.close()
+  expect(errors).toEqual([])
+})
+
+test('streaming LiveStep: elapsed reads 3:xx, one line, command truncates', async () => {
+  const errors: string[] = []
+  for (const vp of VIEWPORTS) {
+    const { ctx, page } = await open(vp, 'light', errors, '#streaming')
+    const step = page.getByTestId('chat-live-step').first()
+    await step.scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('chat-live-step-elapsed').first()).toHaveText(/^3:\d\d$/)
+    const m = await step.evaluate((el) => {
+      const cmd = el.querySelector('[data-testid="chat-live-step-command"]') as HTMLElement
+      const label = el.querySelector('[data-testid="chat-live-step-label"]') as HTMLElement
+      const lh = parseFloat(getComputedStyle(label).lineHeight) || parseFloat(getComputedStyle(label).fontSize) * 1.5
+      return { h: el.getBoundingClientRect().height, sw: cmd.scrollWidth, cw: cmd.clientWidth, labelH: label.getBoundingClientRect().height, lh }
+    })
+    expect(m.h, `${vp.width}: live step height`).toBeLessThan(48)
+    expect(m.sw, `${vp.width}: command truncates`).toBeGreaterThan(m.cw)
+    expect(m.labelH, `${vp.width}: label single line`).toBeLessThan(m.lh * 1.5)
+    await ctx.close()
+  }
   expect(errors).toEqual([])
 })

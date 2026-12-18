@@ -18,11 +18,11 @@ export function LiveStep({
   return (
     <div data-testid="chat-live-step" className="flex items-center gap-2.5 rounded-lg bg-bg-elev px-3 py-2 text-sm">
       <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent" aria-hidden="true" />
-      <span data-testid="chat-live-step-label" className="font-semibold text-fg">{label}</span>
+      <span data-testid="chat-live-step-label" className="shrink-0 whitespace-nowrap font-semibold text-fg">{label}</span>
       {command && (
-        <span data-testid="chat-live-step-command" className="min-w-0 truncate font-mono text-[12px] text-fg-dim">{command}</span>
+        <span data-testid="chat-live-step-command" className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[12px] text-fg-dim">{command}</span>
       )}
-      <span data-testid="chat-live-step-elapsed" className="ml-auto font-mono text-[12px] tabular-nums text-fg-dim">
+      <span data-testid="chat-live-step-elapsed" className="ml-auto shrink-0 whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-dim">
         {formatElapsed(now - startedAt)}
       </span>
       {onStop && (
@@ -30,7 +30,7 @@ export function LiveStep({
           type="button"
           data-testid="chat-live-step-stop"
           onClick={onStop}
-          className="rounded-md border border-line bg-white px-2.5 py-1 text-xs text-fg"
+          className="shrink-0 whitespace-nowrap rounded-md border border-line bg-white px-2.5 py-1 text-xs text-fg"
         >
           Stop
         </button>

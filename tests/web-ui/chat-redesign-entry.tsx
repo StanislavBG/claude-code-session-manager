@@ -71,7 +71,13 @@ const turns: ChatTurn[] = [
   { id: 'tu1', role: 'event', kind: 'tool_use', at: at(3), text: 'Bash', signal: { tool: { kind: 'tool', label: 'Bash' } } as any },
   { id: 'q1', role: 'question', at: at(5), text: 'Should a subagent inherit marks from the parent job, or resolve its own from its persona?', questions: ['Should a subagent inherit marks from the parent job, or resolve its own from its persona?'] },
   { id: 'u2', role: 'user', at: at(7), text: 'Resolve its own from its persona.' },
-  { id: 'a2', role: 'assistant', at: at(9), text: LONG_REPLY, outcome: 'PRD ready for review' },
+  { id: 'a2', role: 'assistant', at: at(9), text: LONG_REPLY, outcome: 'PRD ready for review',
+    toolUses: [
+      { ...tool('r2', 'Read', 'src/main/lib/toolRisk.cjs'), result: 'module.exports = { resolveMarks, … }' },
+      { ...tool('g2', 'Grep', 'spawnSubagent src/main'), result: 'src/main/lib/subagent.cjs:42: spawnSubagent(job, allowedTools)' },
+      { ...tool('b2', 'Bash', 'npx vitest run src/main/lib/__tests__/toolRisk.nested.test.ts'), result: '1 failed | 0 passed' },
+    ],
+  },
 ]
 
 const ticket = (id: string, status: PromptTicket['status'], text: string): PromptTicket =>
@@ -89,7 +95,10 @@ const chat = {
   ticketHistory: [],
 } as unknown as TabChat
 if (scene === 'open-question') Object.assign(chat, { running: false, stream: '', liveToolUses: [], activeTicket: null, queue: [], lastEventKind: undefined })
-if (scene === 'streaming') Object.assign(chat, { running: true, stream: '', liveToolUses: [tool('l1', 'Bash', 'npx vitest run src/main/lib/__tests__/toolRisk.nested.test.ts')] })
+if (scene === 'streaming') Object.assign(chat, { running: true, stream: '', liveToolUses: [{
+  ...tool('l1', 'Bash', 'npx vitest run src/main/lib/__tests__/toolRisk.nested.test.ts src/main/lib/__tests__/toolRisk.test.ts --reporter=verbose --no-coverage --pool=forks'),
+  startedAt: Date.now() - 180_000, // computed at load so the elapsed timer reads 3:xx
+}] })
 
 const ev = (id: string, min: number, caused: string | null, extra: Partial<PromptSessionEvent>): PromptSessionEvent =>
   ({ id, promptSessionId: EPIC, causedByEventId: caused, at: iso(min), kind: 'response', ...extra }) as PromptSessionEvent

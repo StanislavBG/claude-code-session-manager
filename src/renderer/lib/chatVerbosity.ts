@@ -18,23 +18,22 @@ import { isToolFamilyKind } from './chatSignals'
  * record back, byte for byte, with no re-fetch.
  *
  * ── Five levels, numbered LOUDEST-FIRST for humans ─────────────────────────
- * The user-facing numbering runs 1 = most verbose … 5 = quietest, which is
- * the inverse of this module's internal rank (low rank = quiet). `levelNumber`
- * is the only place that inversion is expressed; everything else compares
- * ranks. The ladder:
+ * The user-facing numbering (the Detail menu's keys 1–5) runs 1 = quietest
+ * … 5 = loudest, i.e. internal rank + 1 (`levelNumber`). The ladder, listed
+ * loudest first:
  *
- *   1 raw       everything, including transcript plumbing — usage rollups,
+ *   5 raw       everything, including transcript plumbing — usage rollups,
  *               last-prompt/ai-title echoes, mode switches, attachment deltas,
  *               and chatRunner's injected prompt preamble shown inline.
- *   2 detail    the agent's work in full — tool_use / tool_result cards,
+ *   4 detail    the agent's work in full — tool_use / tool_result cards,
  *               thinking blocks — without the plumbing.
  *   3 standard  what CHANGED, not how — file diffs, queue operations,
  *               snapshots. NO tool cards.
- *   4 brief     conversation only, replies in full.
- *   5 summary   conversation only, replies clamped to a lead excerpt behind a
+ *   2 brief     conversation only, replies in full.
+ *   1 summary   conversation only, replies clamped to a lead excerpt behind a
  *               per-turn "Show full message".
  *
- * Tool cards live at 2 and 1 ONLY. At 3–5 the feed answers "what happened to
+ * Tool cards live at 4 and 5 ONLY. At 1–3 the feed answers "what happened to
  * my code", not "which tools ran".
  *
  * ── The invariant that outranks the dial (`ALWAYS_VISIBLE_ROLES`) ──────────
@@ -54,30 +53,15 @@ export const CHAT_VERBOSITY_DEFAULT: ChatVerbosity = 'standard'
 /** Ordered quietest → loudest. Index doubles as the internal comparison rank. */
 export const CHAT_VERBOSITY_ORDER: ChatVerbosity[] = ['summary', 'brief', 'standard', 'detail', 'raw']
 
-/** Display order for the dial, matching the human numbering (1 … 5). */
-export const CHAT_VERBOSITY_DISPLAY_ORDER: ChatVerbosity[] = [...CHAT_VERBOSITY_ORDER].reverse()
+/** Display order for the Detail menu, matching the human numbering (1 … 5). */
+export const CHAT_VERBOSITY_DISPLAY_ORDER: ChatVerbosity[] = [...CHAT_VERBOSITY_ORDER]
 
 export const CHAT_VERBOSITY_META: Record<ChatVerbosity, { label: string; hint: string }> = {
-  raw: {
-    label: 'Raw',
-    hint: 'Everything — tool cards, thinking, usage/mode plumbing, and the injected prompt preamble inline.',
-  },
-  detail: {
-    label: 'Detail',
-    hint: 'The agent’s work in full — tool calls, tool results, thinking. No transcript plumbing.',
-  },
-  standard: {
-    label: 'Standard',
-    hint: 'What changed, not how — file diffs, queue operations, snapshots. No tool cards.',
-  },
-  brief: {
-    label: 'Brief',
-    hint: 'Conversation only, replies in full.',
-  },
-  summary: {
-    label: 'Summary',
-    hint: 'Conversation only, replies clamped to a lead excerpt.',
-  },
+  summary: { label: 'Summary', hint: 'One card for the whole session' },
+  brief: { label: 'Brief', hint: 'Each reply in a sentence or two' },
+  standard: { label: 'Standard', hint: 'Claude’s words in full; the rest folded' },
+  detail: { label: 'Detail', hint: 'Tools, updates and thinking start open' },
+  raw: { label: 'Raw', hint: 'Everything Claude produced, line for line' },
 }
 
 export function verbosityRank(level: ChatVerbosity): number {
@@ -87,9 +71,9 @@ export function verbosityRank(level: ChatVerbosity): number {
   return i === -1 ? CHAT_VERBOSITY_ORDER.length - 1 : i
 }
 
-/** The human-facing number: 1 is the LOUDEST level, 5 the quietest. */
+/** The human-facing number (the Detail menu's keys): 1 Summary … 5 Raw. */
 export function levelNumber(level: ChatVerbosity): number {
-  return CHAT_VERBOSITY_ORDER.length - verbosityRank(level)
+  return verbosityRank(level) + 1
 }
 
 export function isChatVerbosity(v: unknown): v is ChatVerbosity {

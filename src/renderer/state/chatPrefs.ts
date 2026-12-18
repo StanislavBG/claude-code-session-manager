@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { CHAT_VERBOSITY_DEFAULT, isChatVerbosity, type ChatVerbosity } from '../lib/chatVerbosity'
 import { readUiPrefs, writeUiPrefsPatch } from '../lib/uiPrefs'
-import { knownEpicIdsForCwd } from '../lib/epicIdsForCwd'
 import { toast } from './toast'
 import { appSettingsFile } from '../lib/appSettingsFile'
 
@@ -10,35 +9,26 @@ import { appSettingsFile } from '../lib/appSettingsFile'
  * zustand store + tmp+rename JSON via `appSettingsFile`, hydrated
  * once on mount.
  *
- * Two tiers deliberately, mirroring how the dial is actually used: a global
- * default (how you like to read chat in general) and a sparse per-Epic
- * override (this ONE noisy Epic you want to watch in verbose). Only Epics you
- * explicitly dialled appear in `perEpic` — the map is never pre-filled, so it
- * stays small and a change to the global default still moves every
- * un-overridden Epic.
- *
- * The global default is a personal display preference and stays machine-wide
- * in the file below. `perEpic` is per-Epic-keyed project data — an Epic
- * belongs to exactly one project — so it lives in the active project's own
- * `ui-prefs/prefs.json` instead (PRD 1399: the old global file mixed every
- * project's overrides into one map).
+ * Two tiers: a global machine-wide default (how you like to read chat in
+ * general, in the file below) and a sparse per-PROJECT override picked in the
+ * chat's Detail menu ("Remembered per project"). The override lives in the
+ * project's own `ui-prefs/prefs.json` (`chatVerbosity`); `perProject` maps
+ * cwd → level for every project hydrated this session. A project set back to
+ * the global level drops its override, so it follows the default again.
  */
 interface PersistedChatPrefs {
   verbosity: ChatVerbosity
 }
 
 interface ChatPrefsState extends PersistedChatPrefs {
-  perEpic: Record<string, ChatVerbosity>
+  perProject: Record<string, ChatVerbosity>
   hydrated: boolean
-  /** cwd whose `perEpic` overrides are currently loaded, or null before the first hydrate(). */
-  perEpicCwd: string | null
+  /** cwds whose override has been read from ui-prefs. */
+  loadedCwds: Record<string, true>
   hydrate: (cwd: string) => Promise<void>
   setVerbosity: (level: ChatVerbosity) => void
-  /** Passing the current global level CLEARS the override rather than pinning
-   *  a redundant copy — so an Epic dialled back to the default resumes
-   *  following it. */
-  setEpicVerbosity: (cwd: string, epicId: string, level: ChatVerbosity) => void
-  clearEpicVerbosity: (cwd: string, epicId: string) => void
+  /** Passing the current global level CLEARS the override. */
+  setProjectVerbosity: (cwd: string, level: ChatVerbosity) => void
 }
 
 export const CHAT_PREFS_FILE = '~/.claude/session-manager/chat-prefs.json'
@@ -46,8 +36,6 @@ export const CHAT_PREFS_FILE = '~/.claude/session-manager/chat-prefs.json'
 /**
  * Values written by the first (3-level) shipment of the dial. Mapped forward
  * on read so an existing prefs file doesn't silently reset to the default.
- * This is a one-line data migration, not a compat shim — delete it once no
- * file on disk can still hold the old value.
  */
 const LEGACY_LEVELS: Record<string, ChatVerbosity> = { verbose: 'raw' }
 
@@ -63,35 +51,11 @@ function persist(get: () => ChatPrefsState): void {
   appSettingsFile<PersistedChatPrefs>(CHAT_PREFS_FILE).patch(payload).catch(() => {})
 }
 
-/**
- * One-shot migration for a project that has never had a `ui-prefs/prefs.json`
- * `chatVerbosityPerEpic` field: pull the legacy global file's `perEpic` map,
- * keep only entries for Epics that actually belong to this cwd, and seed the
- * per-project file with that narrowed copy. The legacy file/field is left in
- * place, untouched — this only ever reads it.
- */
-async function migratePerEpic(cwd: string): Promise<Record<string, ChatVerbosity>> {
-  const legacy = (await appSettingsFile<{ perEpic?: Record<string, unknown> }>(CHAT_PREFS_FILE).read()).perEpic ?? {}
-  const knownIds = await knownEpicIdsForCwd(cwd)
-  const seeded: Record<string, ChatVerbosity> = {}
-  for (const [epicId, v] of Object.entries(legacy)) {
-    if (!knownIds.has(epicId)) continue
-    const level = readLevel(v)
-    if (level) seeded[epicId] = level
-  }
-  // One-shot best-effort seed: nothing to revert (no user-visible optimistic
-  // state was set yet), but a failure must still surface rather than vanish.
-  await writeUiPrefsPatch(cwd, { chatVerbosityPerEpic: seeded }).catch((e) => {
-    console.warn('migratePerEpic: failed to seed ui-prefs chatVerbosityPerEpic', e)
-  })
-  return seeded
-}
-
 export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
   verbosity: CHAT_VERBOSITY_DEFAULT,
-  perEpic: {},
+  perProject: {},
   hydrated: false,
-  perEpicCwd: null,
+  loadedCwds: {},
 
   hydrate: async (cwd) => {
     if (!get().hydrated) {
@@ -102,19 +66,13 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
       set({ hydrated: true })
     }
 
-    if (get().perEpicCwd !== cwd) {
+    if (!get().loadedCwds[cwd]) {
       const prefs = await readUiPrefs(cwd)
-      if (prefs.chatVerbosityPerEpic) {
-        const perEpic: Record<string, ChatVerbosity> = {}
-        for (const [k, v] of Object.entries(prefs.chatVerbosityPerEpic)) {
-          const level = readLevel(v)
-          if (level) perEpic[k] = level
-        }
-        set({ perEpic, perEpicCwd: cwd })
-      } else {
-        const seeded = await migratePerEpic(cwd)
-        set({ perEpic: seeded, perEpicCwd: cwd })
-      }
+      const level = readLevel(prefs.chatVerbosity)
+      const perProject = { ...get().perProject }
+      if (level) perProject[cwd] = level
+      else delete perProject[cwd]
+      set({ perProject, loadedCwds: { ...get().loadedCwds, [cwd]: true } })
     }
   },
 
@@ -123,47 +81,29 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
     persist(get)
   },
 
-  setEpicVerbosity: (cwd, epicId, level) => {
-    const { verbosity, perEpic } = get()
-    const next = { ...perEpic }
-    if (level === verbosity) delete next[epicId]
-    else next[epicId] = level
-    set({ perEpic: next })
-    writeUiPrefsPatch(cwd, { chatVerbosityPerEpic: next }).catch(() => {
-      // Only revert if nothing else has moved perEpic on since this call
-      // (writeUiPrefsPatch serializes per-cwd, so a later Epic's write can
-      // settle and persist successfully before this one's failure is caught
-      // here) — otherwise this stale failure would stomp that later,
-      // already-persisted change.
-      if (get().perEpic !== next) return
-      set({ perEpic })
-      toast.error("Couldn't save chat verbosity — reverted.")
-    })
-  },
-
-  clearEpicVerbosity: (cwd, epicId) => {
-    const prev = get().perEpic
-    const next = { ...prev }
-    delete next[epicId]
-    set({ perEpic: next })
-    writeUiPrefsPatch(cwd, { chatVerbosityPerEpic: next }).catch(() => {
-      if (get().perEpic !== next) return
-      set({ perEpic: prev })
+  setProjectVerbosity: (cwd, level) => {
+    const { verbosity, perProject } = get()
+    const next = { ...perProject }
+    if (level === verbosity) delete next[cwd]
+    else next[cwd] = level
+    set({ perProject: next })
+    writeUiPrefsPatch(cwd, { chatVerbosity: next[cwd] }).catch(() => {
+      // A later write may already have moved perProject on; don't stomp it.
+      if (get().perProject !== next) return
+      set({ perProject })
       toast.error("Couldn't save chat verbosity — reverted.")
     })
   },
 }))
 
 /**
- * Resolve the level for one Epic. Call from a component with the two RAW
- * slices already selected — never build this inside a zustand selector (a
- * fresh object/derived value per call re-renders forever; see CLAUDE.md's
- * "Returning a freshly-built value from a zustand selector").
+ * Resolve the level for one project. Call from a component with the RAW
+ * slices already selected — never build this inside a zustand selector.
  */
-export function resolveEpicVerbosity(
+export function resolveProjectVerbosity(
   globalLevel: ChatVerbosity,
-  perEpic: Record<string, ChatVerbosity>,
-  epicId: string,
+  perProject: Record<string, ChatVerbosity>,
+  cwd: string,
 ): ChatVerbosity {
-  return perEpic[epicId] ?? globalLevel
+  return perProject[cwd] ?? globalLevel
 }

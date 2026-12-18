@@ -1,0 +1,121 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  CHAT_VERBOSITY_DEFAULT,
+  CHAT_VERBOSITY_DISPLAY_ORDER,
+  CHAT_VERBOSITY_META,
+  type ChatVerbosity,
+} from '../../lib/chatVerbosity'
+import { Z } from '../../lib/zLayers'
+
+/**
+ * DetailMenu — the chat's single "Detail <level> ▾" control. Replaces the
+ * 5-button verbosity strip. Keys 1–5 (useDetailLevelKeys) pick the same levels.
+ */
+export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange: (level: ChatVerbosity) => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  return (
+    <div ref={rootRef} className="relative inline-block">
+      <button
+        type="button"
+        data-testid="chat-detail-menu"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-dim hover:bg-bg-elev"
+      >
+        Detail <span className="font-semibold text-fg">{CHAT_VERBOSITY_META[value].label}</span> ▾
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Chat detail level"
+          className={`absolute right-0 top-full ${Z.dialog} mt-1 w-[340px] rounded-xl border border-line bg-bg p-1.5 shadow-lg`}
+        >
+          {CHAT_VERBOSITY_DISPLAY_ORDER.map((level) => {
+            const checked = level === value
+            return (
+              <button
+                key={level}
+                type="button"
+                role="menuitemradio"
+                aria-checked={checked}
+                data-testid={`chat-detail-${level}`}
+                onClick={() => {
+                  onChange(level)
+                  setOpen(false)
+                }}
+                className={`flex w-full items-start gap-2 rounded-lg px-3 py-[9px] text-left hover:bg-bg-elev ${checked ? 'bg-bg-elev' : ''}`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-fg">
+                    {CHAT_VERBOSITY_META[level].label}
+                    {level === CHAT_VERBOSITY_DEFAULT && (
+                      <span className="text-[11px] font-normal text-fg-dim">default</span>
+                    )}
+                  </span>
+                  <span className="block text-[13px] text-fg-dim">{CHAT_VERBOSITY_META[level].hint}</span>
+                </span>
+                <span aria-hidden="true" className="w-4 text-sm">{checked ? '✓' : ''}</span>
+              </button>
+            )
+          })}
+          <div className="mt-1 border-t border-line px-3 pb-1 pt-2 text-xs text-fg-dim">
+            Remembered per project · keys 1–5
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const KEY_LEVELS: Record<string, ChatVerbosity> = {
+  '1': 'summary',
+  '2': 'brief',
+  '3': 'standard',
+  '4': 'detail',
+  '5': 'raw',
+}
+
+function isTypingTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable || !!el.closest('[contenteditable="true"]')
+}
+
+/** Keys 1–5 pick Summary … Raw; ignored while typing or with a modifier held. */
+export function useDetailLevelKeys(onChange: (level: ChatVerbosity) => void): void {
+  const ref = useRef(onChange)
+  ref.current = onChange
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const level = KEY_LEVELS[e.key]
+      if (!level) return
+      if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return
+      ref.current(level)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}

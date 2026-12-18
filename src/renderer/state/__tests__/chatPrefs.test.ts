@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { useChatPrefs, resolveEpicVerbosity, CHAT_PREFS_FILE } from '../chatPrefs'
+import { useChatPrefs, resolveProjectVerbosity, CHAT_PREFS_FILE } from '../chatPrefs'
 import { CHAT_VERBOSITY_DEFAULT } from '../../lib/chatVerbosity'
 import { useToast } from '../toast'
 
@@ -47,7 +47,7 @@ function installApi(opts: {
 }
 
 function resetStore() {
-  useChatPrefs.setState({ verbosity: CHAT_VERBOSITY_DEFAULT, perEpic: {}, hydrated: false, perEpicCwd: null })
+  useChatPrefs.setState({ verbosity: CHAT_VERBOSITY_DEFAULT, perProject: {}, hydrated: false, loadedCwds: {} })
 }
 
 describe('chatPrefs', () => {
@@ -77,62 +77,48 @@ describe('chatPrefs', () => {
     expect(useChatPrefs.getState().verbosity).toBe('summary')
   })
 
-  it('on first read, seeds the per-project ui-prefs file from the legacy global perEpic map, keeping only ids known to this cwd and migrating legacy level names', async () => {
-    const { writeJson } = installApi({
-      global: { verbosity: 'standard', perEpic: { 'epic-a': 'verbose', 'epic-b': 'detail', 'epic-other-project': 'raw' } },
-      knownIds: ['epic-a'],
-      archivedIds: ['epic-b'],
-    })
+  it('reads the project override from the active project ui-prefs', async () => {
+    const { writeJson } = installApi({ uiPrefs: { chatVerbosity: 'detail' } })
     await useChatPrefs.getState().hydrate(CWD)
-    expect(useChatPrefs.getState().perEpic).toEqual({ 'epic-a': 'raw', 'epic-b': 'detail' })
-    expect(writeJson).toHaveBeenCalledWith(
-      UI_PREFS_PATH,
-      expect.objectContaining({ chatVerbosityPerEpic: { 'epic-a': 'raw', 'epic-b': 'detail' } }),
-      'ui-prefs',
-    )
-  })
-
-  it('once the project file has a chatVerbosityPerEpic field, reads it directly and skips migration', async () => {
-    const { writeJson } = installApi({
-      global: { perEpic: { 'epic-a': 'raw' } },
-      uiPrefs: { chatVerbosityPerEpic: { 'epic-z': 'detail' } },
-      knownIds: ['epic-a'],
-    })
-    await useChatPrefs.getState().hydrate(CWD)
-    expect(useChatPrefs.getState().perEpic).toEqual({ 'epic-z': 'detail' })
+    expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: 'detail' })
     expect(writeJson).not.toHaveBeenCalled()
   })
 
-  it('setting an Epic to the current global level CLEARS its override and writes to the project file', async () => {
-    const { writeJson } = installApi({ uiPrefs: { chatVerbosityPerEpic: {} } })
+  it('setProjectVerbosity writes the override to the project ui-prefs file', async () => {
+    const { writeJson } = installApi({ uiPrefs: {} })
     await useChatPrefs.getState().hydrate(CWD)
-    useChatPrefs.setState({ verbosity: 'standard', perEpic: { 'epic-a': 'raw' } })
-    useChatPrefs.getState().setEpicVerbosity(CWD, 'epic-a', 'standard')
-    expect(useChatPrefs.getState().perEpic).toEqual({})
+    useChatPrefs.getState().setProjectVerbosity(CWD, 'raw')
+    expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: 'raw' })
     await vi.waitFor(() => {
-      expect(writeJson).toHaveBeenCalledWith(UI_PREFS_PATH, expect.objectContaining({ chatVerbosityPerEpic: {} }), 'ui-prefs')
+      expect(writeJson).toHaveBeenCalledWith(UI_PREFS_PATH, expect.objectContaining({ chatVerbosity: 'raw' }), 'ui-prefs')
     })
   })
 
-  it('setEpicVerbosity reverts the optimistic update and toasts when the write rejects', async () => {
-    installApi({ uiPrefs: { chatVerbosityPerEpic: {} } })
+  it('setting a project to the current global level CLEARS its override', async () => {
+    installApi({ uiPrefs: { chatVerbosity: 'raw' } })
+    await useChatPrefs.getState().hydrate(CWD)
+    useChatPrefs.getState().setProjectVerbosity(CWD, 'standard')
+    expect(useChatPrefs.getState().perProject).toEqual({})
+  })
+
+  it('setProjectVerbosity reverts the optimistic update and toasts when the write rejects', async () => {
+    installApi({ uiPrefs: {} })
     await useChatPrefs.getState().hydrate(CWD)
     useToast.setState({ toasts: [], history: [], unreadCount: 0 })
     ;(window as unknown as { api: { config: { writeJson: unknown } } }).api.config.writeJson =
       vi.fn(async () => { throw new Error('boom') })
 
-    useChatPrefs.setState({ verbosity: 'standard', perEpic: {} })
-    useChatPrefs.getState().setEpicVerbosity(CWD, 'epic-a', 'raw')
-    expect(useChatPrefs.getState().perEpic).toEqual({ 'epic-a': 'raw' })
+    useChatPrefs.getState().setProjectVerbosity(CWD, 'raw')
+    expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: 'raw' })
 
     await vi.waitFor(() => {
-      expect(useChatPrefs.getState().perEpic).toEqual({})
+      expect(useChatPrefs.getState().perProject).toEqual({})
     })
     expect(useToast.getState().toasts.some((t) => t.kind === 'error' && /chat verbosity/.test(t.message))).toBe(true)
   })
 
-  it('resolveEpicVerbosity prefers the override, else the global default', () => {
-    expect(resolveEpicVerbosity('standard', { 'epic-a': 'raw' }, 'epic-a')).toBe('raw')
-    expect(resolveEpicVerbosity('standard', { 'epic-a': 'raw' }, 'epic-b')).toBe('standard')
+  it('resolveProjectVerbosity prefers the override, else the global default', () => {
+    expect(resolveProjectVerbosity('standard', { [CWD]: 'raw' }, CWD)).toBe('raw')
+    expect(resolveProjectVerbosity('standard', { [CWD]: 'raw' }, '/other')).toBe('standard')
   })
 })

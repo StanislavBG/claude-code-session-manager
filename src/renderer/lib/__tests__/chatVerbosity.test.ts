@@ -5,6 +5,7 @@ import {
   clampTurnText,
   verbosityRank,
   levelNumber,
+  CHAT_VERBOSITY_META,
   isChatVerbosity,
   showsToolStrip,
   showsInjectedPreamble,
@@ -25,17 +26,27 @@ function ev(kind: string, signal?: ChatTurn['signal']): ChatTurn {
   return turn({ role: 'event', kind, signal })
 }
 
+describe('level hints', () => {
+  it('uses the design copy', () => {
+    expect(CHAT_VERBOSITY_META.summary.hint).toBe('One card for the whole session')
+    expect(CHAT_VERBOSITY_META.brief.hint).toBe('Each reply in a sentence or two')
+    expect(CHAT_VERBOSITY_META.standard.hint).toBe('Claude’s words in full; the rest folded')
+    expect(CHAT_VERBOSITY_META.detail.hint).toBe('Tools, updates and thinking start open')
+    expect(CHAT_VERBOSITY_META.raw.hint).toBe('Everything Claude produced, line for line')
+  })
+})
+
 describe('level numbering', () => {
-  it('numbers 1 = loudest … 5 = quietest, matching the dial the user reads', () => {
-    expect(levelNumber('raw')).toBe(1)
-    expect(levelNumber('detail')).toBe(2)
+  it('numbers 1 = Summary … 5 = Raw, matching the Detail menu keys', () => {
+    expect(levelNumber('raw')).toBe(5)
+    expect(levelNumber('detail')).toBe(4)
     expect(levelNumber('standard')).toBe(3)
-    expect(levelNumber('brief')).toBe(4)
-    expect(levelNumber('summary')).toBe(5)
+    expect(levelNumber('brief')).toBe(2)
+    expect(levelNumber('summary')).toBe(1)
   })
 
-  it('display order runs loudest-first, the inverse of the internal rank order', () => {
-    expect(CHAT_VERBOSITY_DISPLAY_ORDER).toEqual([...CHAT_VERBOSITY_ORDER].reverse())
+  it('display order runs Summary-first, matching the internal rank order', () => {
+    expect(CHAT_VERBOSITY_DISPLAY_ORDER).toEqual(CHAT_VERBOSITY_ORDER)
     expect(CHAT_VERBOSITY_DISPLAY_ORDER.map(levelNumber)).toEqual([1, 2, 3, 4, 5])
   })
 })
@@ -51,7 +62,7 @@ describe('turnMinVerbosity', () => {
     expect(turnMinVerbosity(ev('tool_use'))).toBe('detail')
     expect(turnMinVerbosity(ev('tool_result'))).toBe('detail')
     expect(turnMinVerbosity(ev('content_thinking'))).toBe('detail')
-    expect(levelNumber(turnMinVerbosity(ev('tool_use')))).toBe(2)
+    expect(levelNumber(turnMinVerbosity(ev('tool_use')))).toBe(4)
   })
 
   it('classifies "what changed" as standard (level 3)', () => {
@@ -84,7 +95,7 @@ describe('filterTurnsByVerbosity', () => {
     turn({ role: 'question', questions: ['Ship it?'], text: 'Ship it?' }),
   ]
 
-  it('CORE: levels 3, 4 and 5 hide every tool card', () => {
+  it('CORE: Standard, Brief and Summary hide every tool card', () => {
     for (const level of ['standard', 'brief', 'summary'] as ChatVerbosity[]) {
       const { visible } = filterTurnsByVerbosity(feed, level)
       expect(visible.some((t) => t.kind === 'tool_use')).toBe(false)
@@ -107,7 +118,7 @@ describe('filterTurnsByVerbosity', () => {
     expect(hiddenCount).toBe(3) // tool_use, tool_result, usage
   })
 
-  it('levels 4 and 5 are conversation-only', () => {
+  it('Brief and Summary are conversation-only', () => {
     for (const level of ['brief', 'summary'] as ChatVerbosity[]) {
       const { visible } = filterTurnsByVerbosity(feed, level)
       expect(visible.every((t) => t.role !== 'event')).toBe(true)
@@ -174,7 +185,7 @@ describe('per-level affordances', () => {
     }
   })
 
-  it('only level 5 clamps assistant prose', () => {
+  it('only Summary clamps assistant prose', () => {
     expect(ASSISTANT_CLAMP_CHARS.summary).toBeGreaterThan(0)
     for (const level of ['brief', 'standard', 'detail', 'raw'] as ChatVerbosity[]) {
       expect(ASSISTANT_CLAMP_CHARS[level]).toBe(null)

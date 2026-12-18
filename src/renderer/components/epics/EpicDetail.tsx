@@ -35,7 +35,7 @@ import { useScheduledPrds } from '../../lib/useScheduledPrds'
 import { useBranch } from '../../lib/useBranch'
 import type { ScheduleJob } from '../../../preload/api'
 import { parseTranscriptTurns, selectNewTurns } from '../../lib/terminalHandoffTranscript'
-import { useChatPrefs, resolveEpicVerbosity } from '../../state/chatPrefs'
+import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
 import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
 import {
   ASSISTANT_CLAMP_CHARS,
@@ -784,12 +784,11 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
   // Raw slices only — never derive inside the selector (zustand v5 compares
   // snapshots by reference; a freshly-built value re-renders forever).
   const globalVerbosity = useChatPrefs((s) => s.verbosity)
-  const perEpicVerbosity = useChatPrefs((s) => s.perEpic)
+  const perProjectVerbosity = useChatPrefs((s) => s.perProject)
   const hydrateChatPrefs = useChatPrefs((s) => s.hydrate)
-  const setEpicVerbosityRaw = useChatPrefs((s) => s.setEpicVerbosity)
-  const setEpicVerbosity = (id: string, level: ChatVerbosity) => setEpicVerbosityRaw(cwd, id, level)
+  const setProjectVerbosity = useChatPrefs((s) => s.setProjectVerbosity)
   useEffect(() => { void hydrateChatPrefs(cwd) }, [hydrateChatPrefs, cwd])
-  const verbosity = resolveEpicVerbosity(globalVerbosity, perEpicVerbosity, epicId)
+  const verbosity = resolveProjectVerbosity(globalVerbosity, perProjectVerbosity, cwd)
 
   const turns = chat?.turns ?? EMPTY_TURNS
   const running = chat?.running ?? false
@@ -1174,7 +1173,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
             <DetailTabs options={views} active={view} onChange={setView} />
             {view === 'discussion' && (
               <div className="ml-auto">
-                <VerbosityDial value={verbosity} onChange={(level) => setEpicVerbosity(epicId, level)} />
+                <VerbosityDial value={verbosity} onChange={(level) => setProjectVerbosity(cwd, level)} />
               </div>
             )}
           </div>
@@ -1320,7 +1319,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
                     <HiddenEventsDivider
                       hiddenCount={hiddenCount}
                       onReveal={() => {
-                        if (revealLevel) setEpicVerbosity(epicId, revealLevel)
+                        if (revealLevel) setProjectVerbosity(cwd, revealLevel)
                       }}
                     />
                   </Fragment>
@@ -1335,7 +1334,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
             {hiddenCount > 0 && revealLevel && (
               <button
                 type="button"
-                onClick={() => setEpicVerbosity(epicId, revealLevel)}
+                onClick={() => setProjectVerbosity(cwd, revealLevel)}
                 data-testid="epic-verbosity-reveal"
                 className="mx-auto rounded-full border border-dashed border-rule px-3 py-1 font-mono text-[10.5px] text-fg-faint hover:border-line hover:text-fg-dim"
               >

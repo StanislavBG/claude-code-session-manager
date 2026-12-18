@@ -37,6 +37,9 @@ export interface UiPrefs {
    *  1399: same reasoning as epicPins, moved off the global
    *  ~/.claude/session-manager/chat-prefs.json). */
   chatVerbosityPerEpic?: Record<string, string>
+  /** chatPrefs.ts — this project's chat Detail level override (the Detail menu
+   *  is remembered per project); absent = follow the global default. */
+  chatVerbosity?: string
   /** editor.ts — the Editor scene's open-files tab strip for this project. */
   editorSession?: EditorSessionPrefs
   /** NewEpicCard.tsx — Agent the human last started a session with in this project; the card's default pick (lib/epicAgentDefault.ts). */

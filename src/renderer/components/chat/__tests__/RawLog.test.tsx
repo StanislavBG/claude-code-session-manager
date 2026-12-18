@@ -198,3 +198,30 @@ describe('RawLog', () => {
     })
   })
 })
+
+describe('RawLog polish (PRD 5905)', () => {
+  it('a replayed call shows exactly one mono Name(arg) row with a bold name', () => {
+    const rows = rawRowsFrom([
+      turn({ id: 'a', role: 'assistant', at: 10, toolUses: [{ id: 't1', kind: 'tool', label: 'Read', detail: 'src/x.ts' } as never] }),
+      turn({ id: 'ev', role: 'event', kind: 'tool_use', at: 11, signal: summarizeSignal('tool_use', { id: 't1', name: 'Read' }, {}) }),
+    ], [])
+    render(createElement(RawLog, { rows }))
+    const tools = all('chat-raw-text').filter((e) => e.textContent === 'Read(src/x.ts)')
+    expect(tools).toHaveLength(1)
+    expect(tools[0].className).toContain('font-mono')
+    expect(tools[0].className).toContain('text-[12.5px]')
+    expect(tools[0].querySelector('b')?.textContent).toBe('Read')
+  })
+
+  it('user rows prefix the sender by origin', () => {
+    const rows: RawLogRow[] = [
+      { kind: 'turn', turn: turn({ id: 'u1', role: 'user', text: 'a', at: 1 }) },
+      { kind: 'turn', turn: turn({ id: 'u2', role: 'user', text: 'b', at: 2, origin: 'external' }) },
+      { kind: 'turn', turn: turn({ id: 'u3', role: 'user', text: 'c', at: 3, origin: 'inbound-proposal' }) },
+      { kind: 'turn', turn: turn({ id: 'a1', role: 'assistant', text: 'd', at: 4 }) },
+    ]
+    render(createElement(RawLog, { rows }))
+    expect(all('chat-raw-sender').map((e) => e.textContent)).toEqual(['You:', 'Another project:', 'Proposal:'])
+  })
+})
+

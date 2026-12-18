@@ -37,7 +37,7 @@ import { useMacros } from '../../lib/useMacros'
 import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
 import { StatusPill, chatToneFor, type ChatLiveState, type ChatTone } from '../chat/StatusPill'
 import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
-import { RawLog, rawRowsFrom, type RawEvent, type RawTone } from '../chat/RawLog'
+import { RawLog, rawRowsFrom, type RawEvent, type RawLogRow, type RawTone } from '../chat/RawLog'
 import { hasOpenQuestion, hasOpenFeedQuestion } from '../../lib/needsHuman'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { RunLogViewer } from '../tabs/plans/RunLogViewer'
@@ -890,6 +890,12 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   // Runs of scheduler/validator updates fold into one `N updates` line —
   // applied after the memoised derivation so its memo contract is unchanged.
   const groupedTimeline = useMemo(() => groupUpdateRuns(timeline), [timeline])
+  // Raw renderAfter: open question cards by turn id, built once per timeline.
+  const openQuestions = useMemo(() => {
+    const m = new Map<string, Extract<(typeof timeline)[number], { kind: 'turn' }>>()
+    for (const t of timeline) if (t.kind === 'turn' && t.questionCardState === 'open') m.set(t.turn.id, t)
+    return m
+  }, [timeline])
   const [updateFoldOpen, setUpdateFoldOpen] = useState<Record<string, boolean>>({})
   const [revealedUpdates, setRevealedUpdates] = useState<Record<string, boolean>>({})
   const updatesStartOpen = foldsStartOpen(verbosity)
@@ -959,6 +965,20 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
       .filter((n): n is number => typeof n === 'number')
     return toolStarts.length ? Math.min(...toolStarts) : null
   }, [chat?.activeTicket?.startedAt, chat?.liveToolUses])
+  // Raw level: the in-flight turn is rows too (stream text + live tool uses),
+  // appended after the sorted log — never a Claude card.
+  const liveRawRows = useMemo((): RawLogRow[] => {
+    const at = liveStartedAt ?? Date.now()
+    const rows: RawLogRow[] = []
+    const stream = chat?.stream ?? ''
+    if (stream) rows.push({ kind: 'turn', turn: { id: 'live-text', role: 'assistant', text: stream, at } })
+    for (const trace of chat?.liveToolUses ?? []) rows.push({ kind: 'tool', trace, at: trace.startedAt ?? at })
+    return rows
+  }, [chat?.stream, chat?.liveToolUses, liveStartedAt])
+  const rawLogRows = useMemo(
+    () => (isRaw && running && liveRawRows.length ? [...rawRows, ...liveRawRows] : rawRows),
+    [isRaw, running, rawRows, liveRawRows],
+  )
   const chatTone = chatToneFor(status, liveChatState)
   const attachedPrds = epicPrds(epicId, snapshots)
   const isSummary = verbosity === 'summary'
@@ -1304,10 +1324,10 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
 
             {isRaw && (
               <>
-                <RawLog rows={rawRows} renderAfter={(row) => {
+                <RawLog rows={rawLogRows} renderAfter={(row) => {
                   if (row.kind !== 'turn') return null
-                  const item = timeline.find((t) => t.kind === 'turn' && t.turn.id === row.turn.id && t.questionCardState === 'open')
-                  if (!item || item.kind !== 'turn') return null
+                  const item = openQuestions.get(row.turn.id)
+                  if (!item) return null
                   return (
                   <div id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
                     <Turn
@@ -1540,7 +1560,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 pushTurn's single atomic set() flips running:false and
                 appends it — no separate teardown step, so no flicker of
                 both being on screen together. */}
-            {running && !isSummary && !(chat && chat.queuedPosition > 0) && (
+            {running && !isSummary && !isRaw && !(chat && chat.queuedPosition > 0) && (
               <div key={`epic-live-turn-${epicId}`} data-testid="epic-live-turn">
                 <Turn
                   turn={{

@@ -1820,6 +1820,19 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="question-card-answered"]')).toBeNull()
     })
 
+    it('at raw a running chat renders no live card; live stream + tool are raw rows', async () => {
+      const { el } = await setup('raw', turns)
+      const id = Object.keys(useChat.getState().chats)[0]
+      act(() => {
+        useChat.setState({ chats: { [id]: { turns, running: true, stream: 'thinking out loud', queuedPosition: 0, liveToolUses: [{ id: 'tu-live', kind: 'tool', label: 'Read', detail: 'src/a.ts' }], ticketHistory: [] } as any } })
+      })
+      expect(el.querySelector('[data-testid="epic-live-turn"]')).toBeNull()
+      const rows = Array.from(el.querySelectorAll('[data-testid="chat-raw-row"]')) as HTMLElement[]
+      expect(rows).toHaveLength(turns.length + 3 + 2)
+      expect(rows[rows.length - 2].textContent).toContain('thinking out loud')
+      expect(rows[rows.length - 1].textContent).toContain('Read(src/a.ts)')
+    })
+
     it('at standard RawLog is absent', async () => {
       const { el } = await setup('standard', turns)
       expect(el.querySelector('[data-testid="chat-raw-log"]')).toBeNull()

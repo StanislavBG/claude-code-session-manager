@@ -247,6 +247,8 @@ const HUMAN_ONLY = {
   'webRemote:service-confirm-sas': 'pairing SAS confirmation is a human check',
   'webRemote:service-revoke': 'service revocation is human-only',
   'webRemote:service-set-start-work': 'the start-work grant is a human grant',
+  'chat:note-queued-human-prompt': 'records human-origin evidence in the human-prompt ledger; an agent driving it would forge a human quote',
+  'chat:note-queued-human-prompt-removed': 'clears human-origin evidence in the human-prompt ledger; human-only like its pair',
 };
 
 /** Window-bound: meaningless without the renderer window. */

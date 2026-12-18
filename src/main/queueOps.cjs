@@ -133,7 +133,7 @@ const INTERACTIVE_AC_PATTERNS = [
 const { splitFrontmatter } = require('./lib/prd/prdFrontmatter.cjs');
 const {
   resolvePrdsDirs, resolvePrdWriteDir, listEpicPrdDirs, deriveEpicIdFromPrdPath, deriveProjectCwdFromPrdPath,
-  isSafeEpicId,
+  isSafeEpicId, findSlugInArchiveTree, listArchivedPrdDirs, resolveArchivedPrdsDirs,
 } = require('./lib/prd/prdLocations.cjs');
 const { readJsonOrSync } = require('./lib/util/atomicFs.cjs');
 const { opsPath, assertOpsWrite, OPS_ROOT_DIR } = require('./lib/opsOwnership.cjs');
@@ -327,7 +327,16 @@ function archiveDirForSource(srcDir, ts) {
 async function archiveOne(slug, ts, cwd) {
   if (!SLUG_RE.test(slug)) return { ok: false, slug, error: 'invalid slug' };
   const srcDir = await findPrdDir(slug, cwd);
-  if (!srcDir) return { ok: false, slug, error: 'not found in any PRDs dir' };
+  if (!srcDir) {
+    // Already archived (any depth, e.g. prds-archived/<ISO>/): answer ok so the
+    // caller can clear an orphan queue row instead of hitting a dead end.
+    const archiveDirs = cwd ? listArchivedPrdDirs(cwd) : resolveArchivedPrdsDirs();
+    for (const d of archiveDirs) {
+      const hit = await findSlugInArchiveTree(d, slug);
+      if (hit) return { ok: true, slug, alreadyArchived: true, archivedTo: hit };
+    }
+    return { ok: false, slug, error: 'not found in any PRDs dir' };
+  }
   const src = path.resolve(path.join(srcDir, `${slug}.md`));
   if (!src.startsWith(srcDir + path.sep)) return { ok: false, slug, error: 'path escape (src)' };
   // Destination is derived per-slug (not once for the whole batch): a single
@@ -438,6 +447,26 @@ function resolveArchiveScopeCwd(cwd) {
   return { ok: true, cwd: real };
 }
 
+/**
+ * Remove queue rows for slugs whose PRD is already archived: every
+ * non-running, non-terminal row (terminal rows leave via the history path).
+ */
+async function dropOrphanRows(slugs, cwd) {
+  if (!queueAccess) return;
+  const set = new Set(slugs);
+  const keep = new Set(['running', 'completed', 'failed', 'skipped']);
+  try {
+    await queueAccess.mutate((s) => {
+      s.jobs = s.jobs.filter((j) => !(j && set.has(j.slug) && (!cwd || j.cwd === cwd) && !keep.has(j.status)));
+    });
+    if (typeof queueAccess.broadcast === 'function') {
+      await Promise.resolve(queueAccess.broadcast({ flush: true })).catch(() => {});
+    }
+  } catch (e) {
+    logs.writeLine({ level: 'warn', scope: 'queueOps', message: 'archiveMany: orphan-row drop failed', meta: { error: e?.message } });
+  }
+}
+
 async function archiveAll(slugs, cwd, { retire }) {
   // One timestamp for the whole batch (so a multi-slug archive reads as one
   // event), but each slug's destination DIRECTORY is resolved from its own
@@ -448,8 +477,10 @@ async function archiveAll(slugs, cwd, { retire }) {
   for (const slug of slugs) {
     results.push(await archiveOne(slug, ts, cwd));
   }
-  const archived = results.filter((r) => r.ok).length;
-  const archivedSlugs = results.filter((r) => r.ok).map((r) => r.slug);
+  const archived = results.filter((r) => r.ok && !r.alreadyArchived).length;
+  const archivedSlugs = results.filter((r) => r.ok && !r.alreadyArchived).map((r) => r.slug);
+  const already = results.filter((r) => r.ok && r.alreadyArchived).map((r) => r.slug);
+  if (retire && already.length > 0) await dropOrphanRows(already, cwd);
   if (retire && archivedSlugs.length > 0) {
     await retireCompletedSlugsFn(archivedSlugs).catch((e) => {
       logs.writeLine({ level: 'warn', scope: 'queueOps', message: 'archiveMany: retireCompletedSlugs failed', meta: { error: e?.message } });
@@ -459,8 +490,10 @@ async function archiveAll(slugs, cwd, { retire }) {
   // destinations that is only well-defined when every move agreed on one dir
   // (the common single-project case); a genuinely cross-project batch reports
   // null rather than naming one project's dir as if it covered them all.
-  const dirs = new Set(results.filter((r) => r.ok).map((r) => path.dirname(r.archivedTo)));
-  return { ok: true, archived, archivedTo: dirs.size === 1 ? [...dirs][0] : null, results };
+  const dirs = new Set(results.filter((r) => r.ok && !r.alreadyArchived).map((r) => path.dirname(r.archivedTo)));
+  const out = { ok: true, archived, archivedTo: dirs.size === 1 ? [...dirs][0] : null, results };
+  if (already.length > 0) out.alreadyArchived = true;
+  return out;
 }
 
 // ────────────────────────────────────────────── auto-archive completed PRDs

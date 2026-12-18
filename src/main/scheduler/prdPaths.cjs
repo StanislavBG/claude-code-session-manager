@@ -13,7 +13,7 @@ const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 const logs = require('../logs.cjs');
 const { SCHEDULE_SLUG_RE } = require('../ipcSchemas.cjs');
 const { DEFAULT_PROJECT_CWD } = require('../lib/scheduler/schedulerBatch.cjs');
-const { resolvePrdsDirs, resolveArchivedPrdsDirs, resolvePrdWriteDir, listEpicPrdDirs, resolveEpicPrdWriteDir, isSafeEpicId, listArchivedPrdDirs, ancestorEpicPrdDirs, ancestorEpicArchivedPrdDirs } = require('../lib/prd/prdLocations.cjs');
+const { resolvePrdsDirs, resolveArchivedPrdsDirs, resolvePrdWriteDir, listEpicPrdDirs, resolveEpicPrdWriteDir, isSafeEpicId, listArchivedPrdDirs, ancestorEpicPrdDirs, ancestorEpicArchivedPrdDirs, findSlugInArchiveTree } = require('../lib/prd/prdLocations.cjs');
 const { migratePrds, consolidateFlatPrds, legacyAdoptExistingPrds } = require('../lib/prd/prdMigration.cjs');
 const { opsPath } = require('../lib/opsOwnership.cjs');
 const { bareSlug, resolveDepSlug } = require('../lib/prd/depSlugResolve.cjs');
@@ -120,12 +120,9 @@ async function archivedTwinExists(job) {
     dirs.push(...ancestorEpicArchivedPrdDirs(job.cwd, job.epicId));
   }
   for (const dir of dirs) {
-    const candidate = module.exports.safeSlugPathIn(dir, slug);
-    if (!candidate) continue;
-    try {
-      await fsp.access(candidate);
-      return true;
-    } catch { /* not here — try the next archive dir */ }
+    if (!module.exports.safeSlugPathIn(dir, slug)) continue;
+    // Any depth: archives land in prds-archived/<ISO>/<slug>.md.
+    if (await findSlugInArchiveTree(dir, slug)) return true;
   }
   return false;
 }

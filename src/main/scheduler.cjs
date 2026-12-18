@@ -2471,7 +2471,8 @@ async function reconcilePass(state) {
       // parked needs_review row whose project was missing from
       // candidatePrdsDirs (CI run 49175355656; scheduler-reconcile-keeps-parked-row.test.cjs).
       if (job.status !== 'completed' && job.status !== 'failed' && job.status !== 'skipped') {
-        // Exception: a PENDING row whose PRD has an archived twin was
+        // Exception: any non-running row (pending, needs_review, …) whose PRD
+        // has an archived twin at any depth (prds-archived/<ISO>/) was
         // retired on purpose (work landed by other means — e.g. implemented
         // inline — and the source .md moved to prds-archived/). Keeping it
         // would show a phantom "scheduled" job forever; firing it would just
@@ -2480,8 +2481,8 @@ async function reconcilePass(state) {
         // going merely-not-visible must survive too — quarantine is meant to
         // be loud and reversible, never a silent drop (see this function's
         // header comment on the 2026-08-01 outage a silent skip caused).
-        if (job.status === 'pending' && (await prdPaths.archivedTwinExists(job))) {
-          console.log(`[scheduler] reconcile: retiring pending job ${job.slug} — PRD already archived (work landed elsewhere)`);
+        if (job.status !== 'running' && (await prdPaths.archivedTwinExists(job))) {
+          console.log(`[scheduler] reconcile: retiring ${job.status} job ${job.slug} — PRD already archived (work landed elsewhere)`);
           continue;
         }
         seen.add(job.slug);

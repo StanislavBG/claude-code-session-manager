@@ -455,7 +455,33 @@ function ancestorEpicArchivedPrdDirs(cwd, epicId) {
   return ancestorEpicDirs(cwd, epicId, ['prds-archived']);
 }
 
+/**
+ * findSlugInArchiveTree(archiveDir, slug) → absolute path of `<slug>.md` at
+ * any depth (bounded) under one prds-archived/ dir, or null. Archives land in
+ * timestamped subfolders (`prds-archived/<ISO>/<slug>.md`), so a top-level
+ * existence check alone misses every manual/auto archive (5656 orphan row).
+ */
+async function findSlugInArchiveTree(archiveDir, slug, maxDepth = 3) {
+  if (!archiveDir || typeof slug !== 'string' || !slug || slug.includes('/') || slug.includes('\\') || slug.startsWith('.')) return null;
+  const fsp = fs.promises;
+  const walk = async (dir, depth) => {
+    const direct = path.join(dir, `${slug}.md`);
+    try { if ((await fsp.stat(direct)).isFile()) return direct; } catch { /* not here */ }
+    if (depth >= maxDepth) return null;
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return null; }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const hit = await walk(path.join(dir, ent.name), depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(archiveDir, 0);
+}
+
 module.exports = {
+  findSlugInArchiveTree,
   resolvePrdWriteDir,
   resolvePrdsDirs,
   resolveArchivedPrdsDirs,

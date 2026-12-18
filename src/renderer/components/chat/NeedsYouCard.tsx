@@ -9,11 +9,23 @@ export interface NeedsYouCardProps {
   actions: ReactNode
   details?: ReactNode
   detailsLabel?: string
+  /** Controlled open state for details; omit for internal state (closed by default). */
+  detailsOpen?: boolean
+  onDetailsToggle?: (open: boolean) => void
 }
 
-export function NeedsYouCard({ kind, headline, body, meta, actions, details, detailsLabel }: NeedsYouCardProps) {
-  const [open, setOpen] = useState(false)
+export function NeedsYouCard({ kind, headline, body, meta, actions, details, detailsLabel, detailsOpen, onDetailsToggle }: NeedsYouCardProps) {
+  const [innerOpen, setInnerOpen] = useState(false)
+  const open = detailsOpen ?? innerOpen
   const hasDetails = details != null && details !== false
+  // Once shown, details stay mounted (hidden when collapsed) so stateful bodies don't remount.
+  const [everOpen, setEverOpen] = useState(false)
+  if (open && hasDetails && !everOpen) setEverOpen(true)
+  const toggle = () => {
+    const next = !open
+    if (detailsOpen === undefined) setInnerOpen(next)
+    onDetailsToggle?.(next)
+  }
   return (
     <div
       data-testid="chat-needs-you-card"
@@ -34,15 +46,15 @@ export function NeedsYouCard({ kind, headline, body, meta, actions, details, det
             type="button"
             data-testid="chat-needs-you-details-toggle"
             aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
+            onClick={toggle}
             className="ml-auto text-xs text-fg-dim hover:text-fg"
           >
             {open ? '▾' : '▸'} {detailsLabel ?? 'Details'}
           </button>
         )}
       </div>
-      {hasDetails && open && (
-        <div data-testid="chat-needs-you-details" className="mt-3 text-sm text-fg-dim">{details}</div>
+      {hasDetails && (open || everOpen) && (
+        <div data-testid="chat-needs-you-details" hidden={!open} className="mt-3 text-sm text-fg-dim">{details}</div>
       )}
     </div>
   )

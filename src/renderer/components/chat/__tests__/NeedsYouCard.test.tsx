@@ -41,6 +41,33 @@ describe('NeedsYouCard', () => {
   })
 })
 
+describe('NeedsYouCard controlled details', () => {
+  it('renders details immediately when detailsOpen=true and reports toggles', () => {
+    const onT = vi.fn()
+    render(createElement(NeedsYouCard, { kind: 'k', headline: 'h', actions: null, details: 'body', detailsOpen: true, onDetailsToggle: onT }))
+    expect(q('chat-needs-you-details')!.textContent).toBe('body')
+    act(() => q('chat-needs-you-details-toggle')!.click())
+    expect(onT).toHaveBeenCalledWith(false)
+    expect(q('chat-needs-you-details')!.hidden).toBe(false)
+    render(createElement(NeedsYouCard, { kind: 'k', headline: 'h', actions: null, details: 'body', detailsOpen: false, onDetailsToggle: onT }))
+    expect(q('chat-needs-you-details')!.hidden).toBe(true)
+  })
+  it('renders no body when detailsOpen=true but no details', () => {
+    render(createElement(NeedsYouCard, { kind: 'k', headline: 'h', actions: null, detailsOpen: true }))
+    expect(q('chat-needs-you-details')).toBeNull()
+  })
+  it('uncontrolled toggles open and closed, calling onDetailsToggle', () => {
+    const onT = vi.fn()
+    render(createElement(NeedsYouCard, { kind: 'k', headline: 'h', actions: null, details: 'x', onDetailsToggle: onT }))
+    expect(q('chat-needs-you-details')).toBeNull()
+    act(() => q('chat-needs-you-details-toggle')!.click())
+    expect(q('chat-needs-you-details')!.hidden).toBe(false)
+    act(() => q('chat-needs-you-details-toggle')!.click())
+    expect(q('chat-needs-you-details')!.hidden).toBe(true)
+    expect(onT.mock.calls).toEqual([[true], [false]])
+  })
+})
+
 describe('NeedsYouAction', () => {
   it('styles variants and fires clicks', () => {
     const p = vi.fn(); const s = vi.fn(); const qu = vi.fn()

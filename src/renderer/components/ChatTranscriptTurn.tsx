@@ -1393,6 +1393,7 @@ function TurnComponent({
   // never respawn it (spawnedRef guards re-spawn to the first mount only).
   const [consentExpanded, setConsentExpanded] = useState(false)
   const [consentGranted, setConsentGranted] = useState(false)
+  const [consentDetailsOpen, setConsentDetailsOpen] = useState(false)
   // Per-turn override of `clampBodyChars` — reset whenever the caller changes
   // the clamp (i.e. the user moved the verbosity dial), so switching to
   // Summary re-collapses turns they had expanded under the previous level.
@@ -1411,13 +1412,6 @@ function TurnComponent({
     setConsentGranted(true)
   }, [])
   const onConsentClose = useCallback(() => setConsentExpanded(false), [])
-  // Consent card: open the Details section once the terminal mounts in it.
-  const consentCardRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!consentExpanded) return
-    const t = consentCardRef.current?.querySelector<HTMLButtonElement>('[data-testid="chat-needs-you-details-toggle"]')
-    if (t && t.getAttribute('aria-expanded') !== 'true') t.click()
-  }, [consentExpanded])
   // LiveStep fallback start time: when this row first saw the current latest tool id.
   const latestToolIdForStep = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1].id : undefined
   const toolSeenRef = useRef<{ id: string | undefined; at: number }>({ id: undefined, at: 0 })
@@ -1599,6 +1593,7 @@ function TurnComponent({
         toast.info('Cancelled the in-progress chat run to open a live session.')
       }
       setConsentExpanded(true)
+      setConsentDetailsOpen(true)
     }
     const onRetry = () => {
       if (!precedingUserPrompt) return
@@ -1606,7 +1601,7 @@ function TurnComponent({
     }
     if (isConsentNotice && enableRawSessionActions) {
       return (
-        <div ref={consentCardRef} data-testid="chat-consent-card">
+        <div data-testid="chat-consent-card">
           <NeedsYouCard
             kind="approval"
             headline={`Claude wants to use ${consentTargetName(turn.text)}`}
@@ -1635,6 +1630,8 @@ function TurnComponent({
               />
             ) : undefined}
             detailsLabel="Consent terminal"
+            detailsOpen={consentDetailsOpen}
+            onDetailsToggle={setConsentDetailsOpen}
           />
         </div>
       )

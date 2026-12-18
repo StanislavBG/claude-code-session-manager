@@ -270,6 +270,28 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     expect(el.querySelector('[data-testid="chat-needs-you-details"] [data-testid="fake-consent-granted"]')).not.toBeNull()
   })
 
+  it('shows the terminal right after Grant; collapsing hides it without remount and keeps Grant hidden', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'n', role: 'notice', text: 'This run needs interactive consent for an MCP server (e.g. Claude Design), which x', at: Date.now() } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+    }))
+    expect(el.querySelector('[data-testid="fake-consent-granted"]')).toBeNull()
+    await act(async () => { el.querySelector<HTMLButtonElement>('[data-testid="chat-consent-grant"]')!.click() })
+    await act(async () => { await Promise.resolve() })
+    const details = el.querySelector<HTMLElement>('[data-testid="chat-needs-you-details"]')!
+    expect(details.hidden).toBe(false)
+    const term = details.querySelector('[data-testid="fake-consent-granted"]')
+    expect(term).not.toBeNull()
+    act(() => { el.querySelector<HTMLButtonElement>('[data-testid="chat-needs-you-details-toggle"]')!.click() })
+    const after = el.querySelector<HTMLElement>('[data-testid="chat-needs-you-details"]')!
+    expect(after.hidden).toBe(true)
+    expect(el.querySelector('[data-testid="fake-consent-granted"]')).toBe(term)
+    const grant = el.querySelector<HTMLButtonElement>('[data-testid="chat-consent-grant"]')!
+    expect(grant.disabled).toBe(true)
+  })
+
   it('renders LiveStep inside the working row of a streaming turn', async () => {
     installWindowApiMock()
     const { Turn } = await import('../ChatTranscriptTurn')

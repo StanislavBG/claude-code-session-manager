@@ -83,4 +83,19 @@ function pinnedTagOf(readPin = () => require('./freefallPin.cjs').readPin()) {
   }
 }
 
-module.exports = { pinnedTagOf, RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };
+const REFUSAL_TEXT = Object.freeze(Object.fromEntries(Object.entries(require('./desktopRefusals.json')).filter(([k]) => k !== '_unknown')));
+const UNKNOWN_TEXT = require('./desktopRefusals.json')._unknown;
+
+/** Plain sentence for a refusal code; an unknown code gets a generic sentence, never the raw code. */
+function refusalText(code, detail) {
+  void detail;
+  return (typeof code === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code)) ? REFUSAL_TEXT[code] : UNKNOWN_TEXT;
+}
+
+/** Copy of a reply with message: refusalText(reason) added when it carries a reason. */
+function withMessage(r) {
+  if (!r || typeof r !== 'object' || typeof r.reason !== 'string' || !r.reason) return r;
+  return { ...r, message: refusalText(r.reason, r.detail) };
+}
+
+module.exports = { REFUSAL_TEXT, refusalText, withMessage, pinnedTagOf, RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };

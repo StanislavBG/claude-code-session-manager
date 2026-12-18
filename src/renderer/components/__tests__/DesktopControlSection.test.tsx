@@ -139,11 +139,32 @@ describe('DesktopControlSection', () => {
     expect(sel.getAttribute('aria-disabled')).toBe('true')
     expect(sel.textContent).toContain('Not available on this computer')
   })
-  it('darwin disables provider fields', async () => {
-    mkApi({ getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'openai:gpt-5' } }) }, { platform: 'darwin' })
+  it('darwin keeps provider fields enabled and shows restart hint after save', async () => {
+    const api = mkApi({
+      getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'openai:gpt-5' } }),
+      setSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'ollama:m' }, restartNeeded: true }),
+    }, { platform: 'darwin' })
     await mountOpen()
-    expect((q('desktop-control-provider') as HTMLInputElement).disabled).toBe(true)
-    expect((q('desktop-control-consent') as HTMLInputElement).disabled).toBe(true)
+    const input = q('desktop-control-provider') as HTMLInputElement
+    expect(input.disabled).toBe(false)
+    expect((q('desktop-control-consent') as HTMLInputElement).disabled).toBe(false)
     expect(container.textContent).toContain('Set in the Freefall app')
+    expect(q('desktop-control-restart-needed')).toBeNull()
+    act(() => { input.value = 'ollama:m'; input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    await flush()
+    expect(api.setSettings).toHaveBeenCalledWith({ provider: 'ollama:m' })
+    expect(q('desktop-control-restart-needed')!.textContent).toBe('Quit and reopen Freefall to apply.')
+  })
+  it('not ready lists readiness fix sentences under the pills', async () => {
+    mkApi({}, { platform: 'darwin', ready: false, reason: 'onboarding-incomplete', readiness: { problems: [{ code: 'accessibility-off', fix: 'x' }, { code: 'onboarding-incomplete', fix: 'y' }] } })
+    await mountOpen()
+    const list = q('desktop-control-problems')!
+    expect(list.textContent).toContain('Privacy & Security > Accessibility')
+    expect(list.textContent).toContain('finish its setup steps')
+    expect(q('desktop-control-status')!.textContent).not.toContain('onboarding-incomplete')
+  })
+  it('unknown codes never leak', () => {
+    expect(reasonText('macos-use-freefall-app')).not.toContain('macos-use')
+    expect(reasonText('zz-code')).not.toContain('zz-code')
   })
 })

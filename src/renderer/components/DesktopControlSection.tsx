@@ -3,19 +3,11 @@ import { VoiceRow as Row, VOICE_BTN as BTN } from './layout/VoiceModal'
 import { Toggle } from './ui/Toggle'
 import { Choice } from './ui/Choice'
 import { useToast } from '../state/toast'
+import { refusalText } from '../lib/desktopRefusals'
 import type { DesktopMode, DesktopSettings, DesktopStatusResult } from '../../preload/api'
 
 type Status = Extract<DesktopStatusResult, { ok: true }>
 
-const REASON_TEXT: Record<string, string> = {
-  'not-installed': 'Desktop control is not installed yet.',
-  'unsupported-platform': 'This computer\'s system is not supported.',
-  'macos-use-freefall-app': 'On macOS, use the Freefall app to run desktop control.',
-  'port-in-use': 'Another program is using the port desktop control needs.',
-  'brain-not-ready': 'Desktop control is still starting. Try again in a moment.',
-  'hosted-provider-needs-consent': 'Allow a hosted provider to receive screen images first.',
-  'desktop-control-off': 'Desktop control is turned off.',
-}
 
 /** Mirrors main's LOCAL_PROVIDER_RE (src/main/lib/desktop/freefallRuntime.cjs). */
 const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/
@@ -27,7 +19,7 @@ export function isLocalProvider(provider: string): boolean {
 
 /** Plain sentence for a desktop reason code; never returns the raw code. */
 export function reasonText(code: string): string {
-  return REASON_TEXT[code] ?? 'Desktop control could not finish that. Try again.'
+  return refusalText(code)
 }
 
 /**
@@ -40,6 +32,7 @@ export function DesktopControlSection() {
   const [settings, setSettings] = useState<DesktopSettings | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [restartNeeded, setRestartNeeded] = useState(false)
   const toasted = useRef(false)
 
   const toastError = (msg: string) => useToast.getState().show('error', msg)
@@ -73,7 +66,7 @@ export function DesktopControlSection() {
       const r = await window.api?.desktop?.setSettings(p)
       if (!r) throw new Error('Desktop control unavailable')
       if (!r.ok) toastReason(r.reason)
-      else setSettings(r.settings)
+      else { setSettings(r.settings); setRestartNeeded(r.restartNeeded === true) }
     } catch (e) {
       toastError(e instanceof Error ? e.message : String(e))
     }
@@ -128,6 +121,11 @@ export function DesktopControlSection() {
                 {status?.installed && status.tag && <span className={PILL} data-testid="desktop-control-installed">Installed {status.tag}</span>}
                 {status?.pinnedTag && <span className={PILL} data-testid="desktop-control-tag">Pinned release {status.pinnedTag}</span>}
               </div>
+              {status && status.ready === false && (status.readiness?.problems?.length ?? 0) > 0 && (
+                <ul className="pb-2.5 list-disc pl-5 text-fg-dim" data-testid="desktop-control-problems">
+                  {status.readiness!.problems.map((p) => <li key={p.code} data-testid={`desktop-control-problem-${p.code}`}>{refusalText(p.code)}</li>)}
+                </ul>
+              )}
               <Row label="Install" hint="Download the pinned release, or stop the task that is running.">
                 <button type="button" disabled={busy} onClick={() => void call('install')} data-testid="desktop-control-install" className={BTN}>Install</button>
                 <button type="button" disabled={busy} onClick={() => void call('stopTask')} data-testid="desktop-control-stop" className={BTN}>Stop</button>
@@ -142,7 +140,6 @@ export function DesktopControlSection() {
                 <input
                   type="text"
                   aria-label="Provider (model)"
-                  disabled={darwin}
                   defaultValue={settings?.provider ?? ''}
                   key={settings?.provider ?? ''}
                   onBlur={(e) => { if (e.target.value !== (settings?.provider ?? '')) void patch({ provider: e.target.value }) }}
@@ -150,10 +147,11 @@ export function DesktopControlSection() {
                   placeholder="ollama:qwen3-vl:4b-instruct"
                   className="w-56 bg-bg border border-line rounded px-2 py-1 font-mono text-fg disabled:opacity-40"
                 />
+                {restartNeeded && <span className="ml-2 text-fg-dim" data-testid="desktop-control-restart-needed">{refusalText('restart-needed')}</span>}
               </Row>
               {settings && !isLocalProvider(settings.provider ?? '') && (
                 <Row label="Hosted provider" hint="Allow a hosted provider to receive screen images">
-                  <Toggle disabled={darwin} checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" ariaLabel="Allow hosted provider" />
+                  <Toggle checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" ariaLabel="Allow hosted provider" />
                 </Row>
               )}
               {darwin && <p className="py-2.5 text-fg-dim" data-testid="desktop-control-darwin">Set in the Freefall app</p>}

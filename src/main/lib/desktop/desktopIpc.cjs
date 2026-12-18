@@ -46,10 +46,10 @@ function depsOf(deps) {
 function safe(fn) {
   return async (_event, payload) => {
     try {
-      return await fn(payload);
+      return contract.withMessage(await fn(payload));
     } catch (e) {
       console.warn(`[desktopIpc] ${e && e.message}`);
-      return { ok: false, reason: 'internal-error' };
+      return contract.withMessage({ ok: false, reason: 'internal-error' });
     }
   };
 }

@@ -210,6 +210,7 @@ function macHarness(o = {}) {
     clearPrefsWrittenAt: o.clearPrefsWrittenAt || (() => {}),
     sleep: async (ms) => { t += ms; },
     now: () => t,
+    ...(o.readTail ? { readTail: o.readTail } : {}),
   });
   return { rt, calls, spawns };
 }
@@ -231,7 +232,7 @@ test('darwin start opens the app and succeeds on the third poll', async () => {
 
 test('darwin start gives up after 15 s', async () => {
   const h = macHarness({ answer: off });
-  expect(await h.rt.start()).toEqual({ ok: false, reason: MACOS_REASON });
+  expect(await h.rt.start()).toEqual({ ok: false, reason: 'control-socket-closed' });
   expect(MACOS_REASON).toBe('macos-use-freefall-app');
 });
 
@@ -264,7 +265,7 @@ test('darwin runTask: missing task_id, refused detail, offline', async () => {
   expect(r.reason).toBe('freefall-refused');
   expect(r.detail).toHaveLength(200);
   const dead = macHarness({ answer: (op) => { if (op === 'run_task') off(); return []; } });
-  expect(await dead.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: MACOS_REASON });
+  expect(await dead.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'control-socket-closed' });
 });
 
 test('darwin busy, freed slot, status, stopTask', async () => {
@@ -374,7 +375,7 @@ test('darwin status: socket down + onboarding-incomplete → ready false, reason
   const rd = { problems: [{ code: 'onboarding-incomplete', fix: 'x' }] };
   const h = macHarness({ answer: off, readiness: async () => rd });
   const s = await h.rt.status();
-  expect(s).toMatchObject({ ready: false, reason: MACOS_REASON, readiness: rd });
+  expect(s).toMatchObject({ ready: false, reason: 'app-not-running', readiness: rd });
   expect(s.readiness.problems.length).toBeGreaterThan(0);
 });
 
@@ -426,4 +427,41 @@ test('darwin: write while running -> restart-needed; relaunch after the write ->
   launchedAt = 2000;
   expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
   expect(written).toBe(null);
+});
+
+const RD_OK = { provider: 'Local', running: true, launchedAt: 0, problems: [] };
+test('darwin unreachable app: cause picked in order, never macos-use-freefall-app', async () => {
+  const cases = [
+    [{ ...RD_OK, running: false, problems: [{ code: 'app-not-running' }] }, 'app-not-running'],
+    [{ ...RD_OK, problems: [{ code: 'onboarding-incomplete' }] }, 'onboarding-incomplete'],
+    [RD_OK, 'control-socket-closed'],
+  ];
+  for (const [rd, want] of cases) {
+    // runTask: guard reads readiness too, so the provider must stay valid
+    const dead = macHarness({ answer: (op) => { if (op === 'run_task') off(); return []; }, readiness: async () => rd });
+    expect((await dead.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe(want);
+    const st = await macHarness({ answer: off, readiness: async () => rd }).rt.status();
+    expect(st.reason).toBe(want);
+    expect(await macHarness({ answer: off, readiness: async () => rd }).rt.start()).toEqual({ ok: false, reason: want });
+  }
+});
+
+test('darwin: mode unavailable on this client -> mode-unavailable-for-provider', async () => {
+  const h = macHarness({ answer: (op) => { if (op === 'run_task') throw new Error('freefall-refused: mode unavailable on this client'); return []; } });
+  expect(await h.rt.runTask({ text: 'a', mode: 'drive' })).toEqual({ ok: false, reason: 'mode-unavailable-for-provider' });
+});
+
+test('darwin status: stopped task cause from brain.log tail', async () => {
+  const tasks = [{ task_id: 1, state: 'x', outcome: 'stopped' }, { task_id: 2, state: 'x', outcome: 'done' }];
+  const mk = (readTail) => macHarness({ answer: () => tasks, readTail }).rt.status();
+  const seen = [];
+  const s1 = await mk(async (p, n) => { seen.push([p, n]); return 'blah\nAccessibility is off\n'; });
+  expect(seen[0][0]).toMatch(/Library\/Logs\/Freefall\/brain\.log$/);
+  expect(seen[0][1]).toBe(64 * 1024);
+  expect(s1.tasks[0].cause).toBe('accessibility-off');
+  expect(s1.tasks[1].cause).toBeUndefined();
+  expect((await mk(async () => 'no frames captured')).tasks[0].cause).toBe('accessibility-off');
+  expect((await mk(async () => 'all good')).tasks[0].cause).toBeUndefined();
+  const missing = await mk(async () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; });
+  expect(missing.tasks[0].cause).toBeUndefined();
 });

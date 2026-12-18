@@ -19,7 +19,9 @@
  * Only /install downloads. deps (tests): { runtime, install, readSettings, audit, now, readPin }.
  */
 
-const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { readBody, sendJson: rawSendJson } = require('../feedback-remote/localAdminHttp.cjs');
+/** Every admin reply carrying a reason also carries its plain sentence. */
+const sendJson = (res, code, body) => rawSendJson(res, code, require('./desktopContract.cjs').withMessage(body));
 const desktopSettings = require('./desktopSettings.cjs');
 
 const BODY_MAX = 64 * 1024;

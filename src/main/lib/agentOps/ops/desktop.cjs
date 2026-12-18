@@ -20,7 +20,7 @@ module.exports = [
     name: 'desktop.status', kind: 'get',
     summary: 'Desktop control state: owner switch, installed, running task (as GET /admin/desktop/status).',
     args: z.object({}).strict(),
-    run: async (/** @type {any} */ _a, /** @type {any} */ ctx) => routes().desktopStatus(depsFor(ctx)),
+    run: async (/** @type {any} */ _a, /** @type {any} */ ctx) => require('../../desktop/desktopContract.cjs').withMessage(await routes().desktopStatus(depsFor(ctx))),
   }),
   defineOp({
     name: 'desktop.run_task', kind: 'set',
@@ -30,8 +30,13 @@ module.exports = [
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const origin = `op:${String((ctx && ctx.originClaudeSessionId) || 'unknown')}`.slice(0, 100);
       const { status, out } = await routes().runDesktopTask(depsFor(ctx), async () => a, origin);
-      if (status !== 200) throw new Error(`${out.reason}${out.detail ? `: ${out.detail}` : ''}`);
-      return out;
+      const c = require('../../desktop/desktopContract.cjs');
+      if (status !== 200) {
+        const err = new Error(c.refusalText(out.reason, out.detail));
+        /** @type {any} */ (err).code = out.reason;
+        throw err;
+      }
+      return c.withMessage(out);
     },
   }),
 ];

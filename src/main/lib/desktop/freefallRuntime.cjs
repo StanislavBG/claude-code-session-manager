@@ -64,6 +64,20 @@ function vendorKeys(provider) {
   return Object.prototype.hasOwnProperty.call(VENDOR_KEYS, v) ? VENDOR_KEYS[v] : [];
 }
 
+const LOG_TAIL_BYTES = 64 * 1024;
+
+/** Last `bytes` of a file as utf8 text; throws when unreadable. */
+async function defaultReadTail(file, bytes) {
+  const fh = await require('node:fs/promises').open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    return buf.toString('utf8');
+  } finally { await fh.close(); }
+}
+
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
@@ -74,6 +88,8 @@ function createFreefallRuntime(opts = {}) {
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const isPortFree = opts.isPortFree || defaultIsPortFree;
   const macReadiness = opts.macReadiness || (() => readMacReadiness({ platform, execFile: opts.execFile }));
+  const readTail = opts.readTail || defaultReadTail;
+  const brainLogPath = opts.brainLogPath || path.join(require('node:os').homedir(), 'Library', 'Logs', 'Freefall', 'brain.log');
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
 
   let brain = null; // { child, provider, exited }
@@ -178,6 +194,24 @@ function createFreefallRuntime(opts = {}) {
     return null;
   }
 
+  /** The real reason Freefall.app cannot be reached, in order: not running, onboarding, socket closed. */
+  async function macCause() {
+    let rd = null;
+    try { rd = await macReadiness(); } catch { rd = null; }
+    if (!rd || !rd.running) return 'app-not-running';
+    if (Array.isArray(rd.problems) && rd.problems.some((p) => p && p.code === 'onboarding-incomplete')) return 'onboarding-incomplete';
+    return 'control-socket-closed';
+  }
+
+  /** Cause of a stopped task from the tail of Freefall's brain.log, or null; never throws. */
+  async function stoppedCause() {
+    try {
+      const t = String(await readTail(brainLogPath, LOG_TAIL_BYTES));
+      if (/Accessibility is off|no frames captured/.test(t)) return 'accessibility-off';
+    } catch { /* unreadable: no cause */ }
+    return null;
+  }
+
   async function macRunTask(v) {
     const refused = await macProviderGuard();
     if (refused) return refused;
@@ -194,7 +228,9 @@ function createFreefallRuntime(opts = {}) {
       return { ok: true, outcome: 'started', taskId: value.task_id };
     } catch (e) {
       const reason = e && e.reason;
-      if (reason === 'brain-not-running') return { ok: false, reason: MACOS_REASON };
+      if (reason === 'brain-not-running') return { ok: false, reason: await macCause() };
+      const msg = String((e && e.message) || '');
+      if (/mode unavailable on this client/i.test(msg)) return { ok: false, reason: 'mode-unavailable-for-provider' };
       return { ok: false, reason: 'freefall-refused', detail: String((e && e.message) || reason || 'error').slice(0, 200) };
     }
   }
@@ -214,7 +250,7 @@ function createFreefallRuntime(opts = {}) {
       for (;;) {
         await sleep(MAC_POLL_MS);
         if (await macTasks()) return { ok: true };
-        if (now() >= deadline) return { ok: false, reason: MACOS_REASON };
+        if (now() >= deadline) return { ok: false, reason: await macCause() };
       }
     }
     if (brain && !brain.exited) {
@@ -301,7 +337,7 @@ function createFreefallRuntime(opts = {}) {
     const v = validate(input);
     if (v.error) return { ok: false, reason: v.error };
     if (platform === 'darwin') {
-      try { return await macRunTask(v); } catch { return { ok: false, reason: MACOS_REASON }; }
+      try { return await macRunTask(v); } catch { return { ok: false, reason: await macCause().catch(() => 'app-not-running') }; }
     }
     if (v.mode === 'drive') return { ok: false, reason: 'drive-unsupported-headless' };
     if (task) return { ok: false, reason: 'busy' };
@@ -369,14 +405,23 @@ function createFreefallRuntime(opts = {}) {
     if (platform === 'darwin') {
       const [tasks, readiness] = await Promise.all([macTasks(), Promise.resolve().then(macReadiness).catch(() => null)]);
       const rdOk = !!readiness && Array.isArray(readiness.problems) && readiness.problems.length === 0;
-      if (!tasks) return { ...base, tasks: [], reason: MACOS_REASON, readiness, ready: false };
+      if (!tasks) {
+        const has = (c) => !!readiness && Array.isArray(readiness.problems) && readiness.problems.some((p) => p && p.code === c);
+        const reason = !readiness || !readiness.running ? 'app-not-running' : has('onboarding-incomplete') ? 'onboarding-incomplete' : 'control-socket-closed';
+        return { ...base, tasks: [], reason, readiness, ready: false };
+      }
+      const mapped = tasks.map((t) => ({ task_id: t && t.task_id, state: t && t.state, outcome: t && t.outcome !== undefined ? t.outcome : null }));
+      if (mapped.some((t) => t.outcome === 'stopped')) {
+        const cause = await stoppedCause();
+        if (cause) for (const t of mapped) if (t.outcome === 'stopped') t.cause = cause;
+      }
       return {
         ...base,
         readiness,
         ready: rdOk,
         brainRunning: true,
         taskRunning: macBusy(tasks),
-        tasks: tasks.map((t) => ({ task_id: t && t.task_id, state: t && t.state, outcome: t && t.outcome !== undefined ? t.outcome : null })),
+        tasks: mapped,
         modes: MODES.slice(),
       };
     }

@@ -1,4 +1,5 @@
 'use strict';
+const { refusalText } = require('../desktopContract.cjs');
 
 import { test, expect } from 'vitest';
 const { schemas } = require('../../../ipcSchemas.cjs');
@@ -42,7 +43,7 @@ test('valid run-task runs and appends an ipc audit line', async () => {
 
 test('run-task while off is refused and audited', async () => {
   const { call, audits } = setup({ enabled: false });
-  expect(await call('desktop:run-task', { text: 'x', mode: 'dry-run' })).toEqual({ ok: false, reason: 'desktop-control-off' });
+  expect(await call('desktop:run-task', { text: 'x', mode: 'dry-run' })).toEqual({ ok: false, reason: 'desktop-control-off', message: refusalText('desktop-control-off') });
   expect(audits).toHaveLength(1);
   expect(audits[0]).toMatchObject({ outcome: 'refused', origin: 'ipc' });
 });
@@ -55,10 +56,10 @@ test('install is allowed while off', async () => {
 
 test('schema rejection returns invalid-input', async () => {
   const { call, calls, audits } = setup();
-  expect(await call('desktop:run-task', { text: '', mode: 'nope' })).toMatchObject({ ok: false, reason: 'invalid-input' });
+  expect(await call('desktop:run-task', { text: '', mode: 'nope' })).toMatchObject({ ok: false, reason: 'invalid-input', message: refusalText('invalid-input') });
   expect(audits).toHaveLength(1);
-  expect(await call('desktop:set-settings', { bogus: 1 })).toMatchObject({ ok: false, reason: 'invalid-input' });
-  expect(await call('desktop:set-settings', { provider: 'x'.repeat(101) })).toMatchObject({ ok: false, reason: 'invalid-input' });
+  expect(await call('desktop:set-settings', { bogus: 1 })).toMatchObject({ ok: false, reason: 'invalid-input', message: refusalText('invalid-input') });
+  expect(await call('desktop:set-settings', { provider: 'x'.repeat(101) })).toMatchObject({ ok: false, reason: 'invalid-input', message: refusalText('invalid-input') });
   expect(calls.writes).toEqual([]);
   expect(await call('desktop:set-settings', { defaultMode: 'drive' })).toEqual({ ok: true, settings: { defaultMode: 'drive' } });
 });
@@ -66,9 +67,9 @@ test('schema rejection returns invalid-input', async () => {
 test('runtime throw returns ok:false instead of rejecting', async () => {
   const boom = async () => { throw new Error('boom'); };
   const { call } = setup({ runtime: { runTask: boom, status: boom, stopTask: boom } });
-  expect(await call('desktop:run-task', { text: 'x', mode: 'background' })).toEqual({ ok: false, reason: 'internal-error' });
-  expect(await call('desktop:status')).toEqual({ ok: false, reason: 'internal-error' });
-  expect(await call('desktop:stop-task')).toEqual({ ok: false, reason: 'internal-error' });
+  expect(await call('desktop:run-task', { text: 'x', mode: 'background' })).toEqual({ ok: false, reason: 'internal-error', message: refusalText('internal-error') });
+  expect(await call('desktop:status')).toEqual({ ok: false, reason: 'internal-error', message: refusalText('internal-error') });
+  expect(await call('desktop:stop-task')).toEqual({ ok: false, reason: 'internal-error', message: refusalText('internal-error') });
 });
 
 test('status awaits runtime.status', async () => {

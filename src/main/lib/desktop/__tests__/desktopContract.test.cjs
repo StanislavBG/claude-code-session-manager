@@ -1,3 +1,4 @@
+const { refusalText } = require('../desktopContract.cjs');
 /**
  * desktopContract.test.cjs — IPC and admin run-task share one schema, issue text, audit shape and not-installed rule.
  */
@@ -51,8 +52,8 @@ test('both paths reject the same invalid body with the same issueText and audit 
 test('not installed: both paths answer not-installed without downloading or running', async () => {
   const h = both({ isInstalled: () => ({ installed: false }), platform: 'linux' });
   const ok = { text: 'x', mode: 'guide' };
-  expect(await h.viaIpc(ok)).toEqual({ ok: false, reason: 'not-installed' });
-  expect(await h.viaHttp(ok)).toEqual({ ok: false, reason: 'not-installed' });
+  expect(await h.viaIpc(ok)).toEqual({ ok: false, reason: 'not-installed', message: refusalText('not-installed') });
+  expect(await h.viaHttp(ok)).toEqual({ ok: false, reason: 'not-installed', message: refusalText('not-installed') });
   expect(h.install).not.toHaveBeenCalled();
   expect(h.rt.runTask).not.toHaveBeenCalled();
   expect(h.audits.map((l) => l.outcome)).toEqual(['not-installed', 'not-installed']);

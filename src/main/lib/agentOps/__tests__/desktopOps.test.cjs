@@ -1,4 +1,5 @@
 'use strict';
+const { refusalText } = require('../../desktop/desktopContract.cjs');
 // desktop.status / desktop.run_task ops over the same functions as /admin/desktop/*.
 import { test, expect } from 'vitest';
 const { EventEmitter } = require('events');
@@ -76,18 +77,20 @@ test('owner switch off -> error, audited, no run', async () => {
   const { call, audits, runs } = setup({ enabled: false });
   const r = await call('set', 'desktop.run_task', ARGS);
   expect(r.status).toBe(500);
-  expect(JSON.stringify(r.body)).toMatch(/desktop-control-off/);
+  expect(r.body).toMatchObject({ error: 'op_failed', reason: refusalText('desktop-control-off'), code: 'desktop-control-off' });
   expect(runs).toHaveLength(0);
   expect(audits).toHaveLength(1);
   expect(audits[0].outcome).toBe('refused');
+  expect(JSON.stringify(audits)).not.toContain('message');
 });
 
 test('not installed -> not-installed result, audited, no run', async () => {
   const { call, audits, runs } = setup({ installed: false });
   const r = await call('set', 'desktop.run_task', ARGS);
-  expect(r.body.result).toEqual({ ok: false, reason: 'not-installed' });
+  expect(r.body.result).toEqual({ ok: false, reason: 'not-installed', message: refusalText('not-installed') });
   expect(runs).toHaveLength(0);
   expect(audits[0].outcome).toBe('not-installed');
+  expect(audits[0]).not.toHaveProperty('message');
 });
 
 test('schema reject -> 400 invalid_args, not audited, no run', async () => {

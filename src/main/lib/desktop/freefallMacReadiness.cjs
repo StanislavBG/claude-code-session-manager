@@ -16,15 +16,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const DOMAIN = 'ai.freefall.app';
-const FIX = {
-  'app-not-running': 'Open Freefall.app from your Applications folder.',
-  'onboarding-incomplete': 'Open Freefall.app and finish its setup steps.',
-  'accessibility-off': 'Turn on Freefall in System Settings > Privacy & Security > Accessibility.',
-  'screen-recording-off': 'Turn on Freefall in System Settings > Privacy & Security > Screen Recording.',
-  'demo-provider': 'Pick a real model provider in Freefall.app settings instead of Demo.',
-  'readiness-stale': 'Open the Freefall.app window once so it re-checks its permissions.',
-  'readiness-unreadable': 'Open Freefall.app so it writes its readiness file, then check again.',
-};
+const REFUSALS = require('./desktopRefusals.json');
+const FIX = Object.fromEntries(['app-not-running', 'onboarding-incomplete', 'accessibility-off', 'screen-recording-off', 'demo-provider', 'readiness-stale', 'readiness-unreadable'].map((c) => [c, REFUSALS[c]]));
 
 function defaultExecFile(cmd, args) {
   return new Promise((resolve, reject) => {

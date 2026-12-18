@@ -196,7 +196,7 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
         result = await op.run(args, { originClaudeSessionId: originClaudeSessionId || null, cwd, epicId, deps, listOps: () => listOps(reg) });
       } catch (e) {
         if (quoteKey) usedQuotes.delete(quoteKey);
-        sendJson(res, 500, { ok: false, error: 'op_failed', op: name, reason: e instanceof Error ? e.message : String(e) });
+        sendJson(res, 500, { ok: false, error: 'op_failed', op: name, reason: e instanceof Error ? e.message : String(e), ...(e && typeof (/** @type {any} */ (e)).code === 'string' ? { code: /** @type {any} */ (e).code } : {}) });
         return;
       }
       if (kind === 'set') {

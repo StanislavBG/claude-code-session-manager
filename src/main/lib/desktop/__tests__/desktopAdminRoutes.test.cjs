@@ -1,3 +1,4 @@
+const { refusalText } = require('../desktopContract.cjs');
 /**
  * desktopAdminRoutes.test.cjs — /admin/desktop/* routes + desktopSettings against a temp HOME.
  * Run: timeout 120 npx vitest run src/main/lib/desktop/__tests__/desktopAdminRoutes.test.cjs
@@ -89,7 +90,7 @@ test('registers six routes; status awaits runtime.status', async () => {
 
 test('off gate: start + run-task 409; install, stop, stop-task allowed while off', async () => {
   const h = harness();
-  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 409, body: { ok: false, reason: 'desktop-control-off' } });
+  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 409, body: { ok: false, reason: 'desktop-control-off', message: refusalText('desktop-control-off') } });
   expect((await h.call('POST', '/admin/desktop/run-task', { text: 'hi', mode: 'guide' })).status).toBe(409);
   expect(h.rt.start).not.toHaveBeenCalled();
   expect(h.rt.runTask).not.toHaveBeenCalled();
@@ -113,27 +114,27 @@ test('run-task happy path and drive passed unchanged', async () => {
   const r = await h.call('POST', '/admin/desktop/run-task', { text: 'open files', mode: 'guide', app: 'Files' });
   expect(r).toEqual({ status: 200, body: { ok: true, outcome: 'done', output: 'x' } });
   expect(h.rt.runTask).toHaveBeenCalledWith({ text: 'open files', mode: 'guide', app: 'Files' });
-  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'drive-unsupported-headless' });
+  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'drive-unsupported-headless', message: refusalText('drive-unsupported-headless') });
   const d = await h.call('POST', '/admin/desktop/run-task', { text: 'go', mode: 'drive' });
   expect(h.rt.runTask).toHaveBeenLastCalledWith({ text: 'go', mode: 'drive' });
-  expect(d).toEqual({ status: 200, body: { ok: false, reason: 'drive-unsupported-headless' } });
+  expect(d).toEqual({ status: 200, body: { ok: false, reason: 'drive-unsupported-headless', message: refusalText('drive-unsupported-headless') } });
 });
 
 test('not-installed and busy answer 200 unchanged', async () => {
   enable(true);
-  const h = harness(fakeRuntime(), vi.fn(async () => ({ ok: false, reason: 'download-failed' })));
-  expect(await h.call('POST', '/admin/desktop/install')).toEqual({ status: 200, body: { ok: false, reason: 'download-failed' } });
-  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'not-installed' });
-  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'not-installed' } });
-  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'busy' });
-  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'busy' } });
+  const h = harness(fakeRuntime(), vi.fn(async () => ({ ok: false, reason: 'download-failed', message: refusalText('download-failed') })));
+  expect(await h.call('POST', '/admin/desktop/install')).toEqual({ status: 200, body: { ok: false, reason: 'download-failed', message: refusalText('download-failed') } });
+  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'not-installed', message: refusalText('not-installed') });
+  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'not-installed', message: refusalText('not-installed') } });
+  h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'busy', message: refusalText('busy') });
+  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'busy', message: refusalText('busy') } });
 });
 
 test('a throw answers 500 internal', async () => {
   enable(true);
   const h = harness(fakeRuntime({ start: vi.fn(async () => { throw new Error('boom'); }), runTask: vi.fn(async () => { throw new Error('boom'); }) }));
-  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 500, body: { ok: false, reason: 'internal' } });
-  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'guide' })).toEqual({ status: 500, body: { ok: false, reason: 'internal' } });
+  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 500, body: { ok: false, reason: 'internal', message: refusalText('internal') } });
+  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'guide' })).toEqual({ status: 500, body: { ok: false, reason: 'internal', message: refusalText('internal') } });
 });
 
 test('bad body answers 400 invalid-input with zod detail', async () => {
@@ -195,12 +196,12 @@ test('real runtime: uninstalled start + run-task answer not-installed with zero 
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   enable(true);
   const h = realHarness();
-  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'not-installed' } });
-  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 200, body: { ok: false, reason: 'not-installed' } });
+  expect(await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'dry-run' })).toEqual({ status: 200, body: { ok: false, reason: 'not-installed', message: refusalText('not-installed') } });
+  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 200, body: { ok: false, reason: 'not-installed', message: refusalText('not-installed') } });
   expect(h.fetchImpl).not.toHaveBeenCalled();
   expect(fs.existsSync(ffDir())).toBe(false);
   const i = await h.call('POST', '/admin/desktop/install');
-  expect(i.body).toEqual({ ok: false, reason: 'download-failed' });
+  expect(i.body).toEqual({ ok: false, reason: 'download-failed', message: refusalText('download-failed') });
   expect(h.fetchImpl).toHaveBeenCalledTimes(1);
 });
 

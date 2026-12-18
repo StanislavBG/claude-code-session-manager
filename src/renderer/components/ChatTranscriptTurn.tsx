@@ -25,6 +25,8 @@ import { formatAgo } from '../lib/formatTime'
 import { copyText as writeClipboard } from '../lib/clipboard'
 import { MarkdownPreview } from './tabs/editor/MarkdownPreview'
 import { InlineConsentTerminal } from './InlineConsentTerminal'
+import { NeedsYouCard, NeedsYouAction } from './chat/NeedsYouCard'
+import { LiveStep } from './chat/LiveStep'
 import { QuestionCard } from './QuestionCard'
 import type { QuestionCardState } from '../lib/questionCardState'
 import { type Attribution } from '../lib/chatAttribution'
@@ -411,6 +413,19 @@ export const AMBER_TINT = 'border-[#8e641a]/40 bg-[#8e641a]/10'
 // consent-denial (chatRunner.cjs:415-423) — matching our own emitted wording,
 // not the CLI's, so it stays correct even if the CLI's phrasing changes.
 const CONSENT_NOTICE_MARKER = 'needs interactive consent for an MCP server'
+
+/** The server/tool named in a consent notice ("(e.g. Claude Design)"), else a generic phrase. */
+export function consentTargetName(text: string): string {
+  const m = /\(e\.g\.\s*([^)]+)\)/.exec(text)
+  return m ? m[1].trim() : 'an MCP server'
+}
+
+/** LiveStep label for the latest tool of a streaming turn. */
+export function liveStepLabel(tool: ToolUseTrace | undefined): string {
+  if (!tool) return 'Working…'
+  if (/\b(npm\s+(run\s+)?test|vitest)\b/.test(tool.detail ?? '')) return 'Running tests'
+  return `Running ${tool.label}`
+}
 
 // "good"-tone pairing already used by Badge.tsx's `good` variant — reused
 // here (rather than a new arbitrary green) for added diff lines, mirroring
@@ -1268,6 +1283,7 @@ function TurnComponent({
   level = 'standard',
   onShowRaw,
   briefText,
+  onStop,
 }: {
   turn: ChatTurn
   cwd: string
@@ -1352,6 +1368,8 @@ function TurnComponent({
   onShowRaw?: () => void
   /** At level 'brief' an assistant turn shows this text instead of its body. */
   briefText?: string
+  /** Stop action for the streaming turn's LiveStep; Stop is hidden when absent. */
+  onStop?: () => void
 }) {
   // File links resolve against linkCwd (the Epic's worktree) first, then cwd.
   const linkRoot = linkCwd || cwd
@@ -1394,6 +1412,19 @@ function TurnComponent({
     setConsentGranted(true)
   }, [])
   const onConsentClose = useCallback(() => setConsentExpanded(false), [])
+  // Consent card: open the Details section once the terminal mounts in it.
+  const consentCardRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!consentExpanded) return
+    const t = consentCardRef.current?.querySelector<HTMLButtonElement>('[data-testid="chat-needs-you-details-toggle"]')
+    if (t && t.getAttribute('aria-expanded') !== 'true') t.click()
+  }, [consentExpanded])
+  // LiveStep fallback start time: when this row first saw the current latest tool id.
+  const latestToolIdForStep = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1].id : undefined
+  const toolSeenRef = useRef<{ id: string | undefined; at: number }>({ id: undefined, at: 0 })
+  if (latestToolIdForStep && toolSeenRef.current.id !== latestToolIdForStep) {
+    toolSeenRef.current = { id: latestToolIdForStep, at: Date.now() }
+  }
   useEffect(() => {
     if (turn.role === 'assistant' && presentation === 'text' && bodyRef.current) {
       linkifyFilePaths(bodyRef.current)
@@ -1546,6 +1577,41 @@ function TurnComponent({
       if (!precedingUserPrompt) return
       useChat.getState().send({ tabId, sessionId, cwd, prompt: precedingUserPrompt })
     }
+    if (isConsentNotice && enableRawSessionActions) {
+      return (
+        <div ref={consentCardRef} data-testid="chat-consent-card">
+          <NeedsYouCard
+            kind="approval"
+            headline={`Claude wants to use ${consentTargetName(turn.text)}`}
+            body={turn.text}
+            actions={consentGranted && !consentExpanded ? (
+              precedingUserPrompt ? (
+                <NeedsYouAction variant="primary" onClick={onRetry} disabled={chatRunning}>Retry →</NeedsYouAction>
+              ) : null
+            ) : (
+              <NeedsYouAction
+                variant="primary"
+                testId="chat-consent-grant"
+                onClick={() => { void onGrantConsent() }}
+                disabled={consentActionDisabled || consentExpanded}
+              >
+                Grant consent
+              </NeedsYouAction>
+            )}
+            details={consentExpanded ? (
+              <InlineConsentTerminal
+                sessionId={sessionId}
+                cwd={cwd}
+                command="/design consent"
+                onGranted={onConsentGranted}
+                onClose={onConsentClose}
+              />
+            ) : undefined}
+            detailsLabel="Consent terminal"
+          />
+        </div>
+      )
+    }
     return (
       <div className={`rounded-[14px] border px-4 py-3 text-sm ${AMBER_TINT} ${AMBER_TEXT}`}>
         <div className={`mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide ${AMBER_TEXT}`}>
@@ -1553,41 +1619,6 @@ function TurnComponent({
           Needs your attention
         </div>
         {turn.text}
-        {isConsentNotice && enableRawSessionActions && (
-          <div className={`mt-2 border-t pt-2 ${AMBER_TINT}`}>
-            {consentExpanded ? (
-              <div className="mt-1">
-                <InlineConsentTerminal
-                  sessionId={sessionId}
-                  cwd={cwd}
-                  command="/design consent"
-                  onGranted={onConsentGranted}
-                  onClose={onConsentClose}
-                />
-              </div>
-            ) : consentGranted ? (
-              precedingUserPrompt ? (
-                <button
-                  onClick={onRetry}
-                  disabled={chatRunning}
-                  title={chatRunning ? 'Wait for the current run to finish before retrying' : 'Resend your original prompt now that consent is granted'}
-                  className={`rounded border px-2 py-1 text-xs font-medium hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent ${AMBER_TEXT} border-current`}
-                >
-                  Retry →
-                </button>
-              ) : null
-            ) : (
-              <button
-                onClick={() => { void onGrantConsent() }}
-                disabled={consentActionDisabled}
-                title={consentActionDisabled ? 'Cancel or wait for the current run before granting consent' : 'Grant MCP consent inline, without leaving chat'}
-                className={`rounded border px-2 py-1 text-xs font-medium hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent ${AMBER_TEXT} border-current`}
-              >
-                Grant consent →
-              </button>
-            )}
-          </div>
-        )}
       </div>
     )
   }
@@ -1653,9 +1684,7 @@ function TurnComponent({
   // streaming (see EpicDetail's live-turn construction), so the row can name
   // what the agent is doing right now, not just that it's doing something.
   const latestToolUse = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1] : undefined
-  const workingLabel = latestToolUse
-    ? `working · ${toolChipLabel(latestToolUse)} · ${turn.toolUses!.length} tools`
-    : 'working…'
+  const stepStartedAt = latestToolUse?.startedAt ?? (latestToolUse ? toolSeenRef.current.at : turn.at)
   // Live bubble: the text grows on every delta, so re-parse at most every
   // LIVE_MARKDOWN_THROTTLE_MS and keep every prefix out of the shared cache.
   const markdownSrc = useThrottledValue(shownText, LIVE_MARKDOWN_THROTTLE_MS, streaming)
@@ -1705,12 +1734,13 @@ function TurnComponent({
         )}
         {toolStripVariant !== 'hidden' && <DiffCards items={turn.toolUses} />}
         {isRunning ? (
-          <div
-            data-testid="turn-working-row"
-            className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-accent"
-          >
-            <span className="h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
-            <span>{workingLabel}</span>
+          <div data-testid="turn-working-row">
+            <LiveStep
+              label={liveStepLabel(latestToolUse)}
+              command={latestToolUse?.detail || undefined}
+              startedAt={stepStartedAt}
+              onStop={onStop}
+            />
           </div>
         ) : presentation === 'placeholder' ? (
           <div className={`border border-line bg-elev px-3 py-2 text-sm italic text-fg-dim ${bubbleCorners}`}>

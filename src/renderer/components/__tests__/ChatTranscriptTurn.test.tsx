@@ -177,7 +177,7 @@ describe('Turn — consent-notice Retry button', () => {
 
     // Expand the widget and simulate InlineConsentTerminal detecting the
     // CLI's success phrasing.
-    const grantButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Grant consent →')!
+    const grantButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Grant consent')!
     await act(async () => {
       grantButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -191,7 +191,7 @@ describe('Turn — consent-notice Retry button', () => {
     const retryButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Retry →')
     expect(retryButton).not.toBeUndefined()
     // The old "Grant consent →" affordance is gone once granted.
-    expect(Array.from(el.querySelectorAll('button')).some((b) => b.textContent === 'Grant consent →')).toBe(false)
+    expect(Array.from(el.querySelectorAll('button')).some((b) => b.textContent === 'Grant consent')).toBe(false)
 
     await act(async () => {
       retryButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -222,7 +222,7 @@ describe('Turn — consent-notice Retry button', () => {
       }),
     )
 
-    const grantButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Grant consent →')!
+    const grantButton = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Grant consent')!
     await act(async () => {
       grantButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -235,8 +235,57 @@ describe('Turn — consent-notice Retry button', () => {
 
     const buttons = Array.from(el.querySelectorAll('button')).map((b) => b.textContent)
     expect(buttons).not.toContain('Retry →')
-    expect(buttons).not.toContain('Grant consent →')
+    expect(buttons).not.toContain('Grant consent')
     expect(el.textContent).toContain(CONSENT_NOTICE_TEXT)
+  })
+})
+
+describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
+  beforeEach(() => { vi.resetModules() })
+  afterEach(() => {
+    if (root && container) { act(() => root!.unmount()); container.remove() }
+    container = null
+    root = null
+    delete (window as unknown as { api?: unknown }).api
+  })
+
+  it('renders an approval card with no terminal until Grant consent, cancelling a live run first', async () => {
+    const { cancel } = installWindowApiMock()
+    const { useChat } = await import('../../state/chat')
+    useChat.setState((s: any) => ({ chats: { ...s.chats, 'tab-1': { ...(s.chats['tab-1'] ?? {}), running: true } } }))
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'n', role: 'notice', text: 'This run needs interactive consent for an MCP server (e.g. Claude Design), which x', at: Date.now() } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+    }))
+    expect(el.querySelector('[data-testid="chat-needs-you-kind"]')!.textContent).toContain('approval')
+    expect(el.querySelector('[data-testid="chat-needs-you-headline"]')!.textContent).toBe('Claude wants to use Claude Design')
+    expect(el.querySelector('[data-testid="fake-consent-granted"]')).toBeNull()
+    expect(el.querySelector('[data-testid="chat-needs-you-details"]')).toBeNull()
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="chat-consent-grant"]')!.click()
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(cancel).toHaveBeenCalledWith('tab-1')
+    expect(el.querySelector('[data-testid="chat-needs-you-details"] [data-testid="fake-consent-granted"]')).not.toBeNull()
+  })
+
+  it('renders LiveStep inside the working row of a streaming turn', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const onStop = vi.fn()
+    const el = mount(createElement(Turn, {
+      turn: { id: 'live', role: 'assistant', text: '', at: Date.now(),
+        toolUses: [{ id: 'tu', kind: 'tool', label: 'Bash', detail: 'npx vitest run src', startedAt: Date.now() - 65_000 }] } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', runActive: true, streaming: true, onStop,
+    }))
+    const row = el.querySelector('[data-testid="turn-working-row"]')!
+    expect(row.querySelector('[data-testid="chat-live-step"]')).not.toBeNull()
+    expect(row.querySelector('[data-testid="chat-live-step-label"]')!.textContent).toBe('Running tests')
+    expect(row.querySelector('[data-testid="chat-live-step-command"]')!.textContent).toBe('npx vitest run src')
+    expect(row.querySelector('[data-testid="chat-live-step-elapsed"]')!.textContent).toBe('1:05')
+    act(() => { row.querySelector<HTMLButtonElement>('[data-testid="chat-live-step-stop"]')!.click() })
+    expect(onStop).toHaveBeenCalled()
   })
 })
 

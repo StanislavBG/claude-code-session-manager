@@ -113,7 +113,7 @@ describe('Turn — single working-row indicator while streaming', () => {
     mount(liveEmpty(), true)
     const rows = host!.querySelectorAll('[data-testid="turn-working-row"]')
     expect(rows.length).toBe(1)
-    expect(rows[0].textContent).toContain('working…')
+    expect(rows[0].textContent).toContain('Working…')
     expect(host!.textContent).not.toContain('running')
   })
 
@@ -127,7 +127,7 @@ describe('Turn — single working-row indicator while streaming', () => {
     )
     const rows = host!.querySelectorAll('[data-testid="turn-working-row"]')
     expect(rows.length).toBe(1)
-    expect(rows[0].textContent).toBe('working · Glob ops/macros/** · 2 tools')
+    expect(rows[0].textContent).toContain('Running Glob'); expect(rows[0].textContent).toContain('ops/macros/**')
   })
 })
 

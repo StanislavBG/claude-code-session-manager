@@ -298,7 +298,7 @@ export function ToolUseTraceStrip({
               inFlight ? 'border-accent/40 bg-accent/10 text-accent' : TOOL_USE_TONE[u.kind]
             }`}
           >
-            <span aria-hidden className="shrink-0">{TOOL_USE_ICON[u.kind]}</span> <span className="min-w-0 truncate">{runLabel(u)}</span>
+            <span aria-hidden className="shrink-0">{TOOL_USE_ICON[u.kind]}</span> <span className="min-w-0 truncate" title={runLabel(u)}>{runLabel(u)}</span>
           </span>
         )
       })}
@@ -350,7 +350,7 @@ export function CollapsibleToolStrip({
               data-testid="tool-strip-chip"
               className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-medium ${TOOL_USE_TONE[u.kind]}`}
             >
-              <span aria-hidden className="shrink-0">{TOOL_USE_ICON[u.kind]}</span> <span className="min-w-0 truncate">{runLabel(u)}</span>
+              <span aria-hidden className="shrink-0">{TOOL_USE_ICON[u.kind]}</span> <span className="min-w-0 truncate" title={runLabel(u)}>{runLabel(u)}</span>
             </span>
           ))}
         </div>

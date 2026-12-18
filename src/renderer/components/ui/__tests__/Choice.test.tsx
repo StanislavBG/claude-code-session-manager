@@ -26,4 +26,13 @@ describe('Choice', () => {
     expect(bs.length).toBe(2)
     bs.forEach((b) => { expect(b.disabled).toBe(true); expect(b.className).toContain('opacity-40'); expect(b.className).toContain('cursor-not-allowed') })
   })
+  it('role=group with aria-label; pills carry aria-pressed', () => {
+    mount({ ariaLabel: 'Pick one' })
+    const g = c.firstElementChild!
+    expect(g.getAttribute('role')).toBe('group')
+    expect(g.getAttribute('aria-label')).toBe('Pick one')
+    const bs = c.querySelectorAll('button')
+    expect(bs[0].getAttribute('aria-pressed')).toBe('true')
+    expect(bs[1].getAttribute('aria-pressed')).toBe('false')
+  })
 })

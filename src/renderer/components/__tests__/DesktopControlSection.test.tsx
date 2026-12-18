@@ -68,8 +68,21 @@ describe('DesktopControlSection', () => {
   it('isLocalProvider', () => {
     expect(isLocalProvider('ollama:qwen3-vl:4b-instruct')).toBe(true)
     expect(isLocalProvider('lmstudio:x')).toBe(true)
+    expect(isLocalProvider('vllm:qwen')).toBe(true)
     expect(isLocalProvider('openai:gpt-5')).toBe(false)
     expect(isLocalProvider('')).toBe(false)
+  })
+  it('consent row not rendered while settings are loading', async () => {
+    mkApi({ getSettings: vi.fn().mockReturnValue(new Promise(() => {})) })
+    await mountOpen()
+    expect(q('desktop-control-consent')).toBeNull()
+  })
+  it('every toggle has an accessible name', async () => {
+    mkApi()
+    await mountOpen()
+    const sw = Array.from(container.querySelectorAll('[role="switch"]'))
+    expect(sw.length).toBeGreaterThanOrEqual(2)
+    sw.forEach((b) => expect(b.getAttribute('aria-label') || '').not.toBe(''))
   })
   it('consent hidden for a local provider', async () => {
     mkApi({ getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'ollama:m' } }) })

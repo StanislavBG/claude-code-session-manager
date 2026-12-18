@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { VoiceRow as Row, VOICE_BTN as BTN } from './layout/VoiceModal'
 import { Toggle } from './ui/Toggle'
 import { Choice } from './ui/Choice'
 import { useToast } from '../state/toast'
@@ -16,9 +17,12 @@ const REASON_TEXT: Record<string, string> = {
   'desktop-control-off': 'Desktop control is turned off.',
 }
 
+/** Mirrors main's LOCAL_PROVIDER_RE (src/main/lib/desktop/freefallRuntime.cjs). */
+const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/
+
 /** True for providers that keep screen images on this computer. */
 export function isLocalProvider(provider: string): boolean {
-  return provider.startsWith('ollama:') || provider.startsWith('lmstudio:')
+  return LOCAL_PROVIDER_RE.test(provider)
 }
 
 /** Plain sentence for a desktop reason code; never returns the raw code. */
@@ -129,11 +133,11 @@ export function DesktopControlSection() {
                 <button type="button" disabled={busy} onClick={() => void call('stopTask')} data-testid="desktop-control-stop" className={BTN}>Stop</button>
               </Row>
               <Row label="Enable desktop control" hint="Off by default. Runs on this computer only; agents in scheduled jobs can never use it.">
-                <Toggle checked={settings?.enabled ?? false} onChange={(v) => void patch({ enabled: v })} testId="desktop-control-enable" />
+                <Toggle checked={settings?.enabled ?? false} onChange={(v) => void patch({ enabled: v })} testId="desktop-control-enable" ariaLabel="Enable desktop control" />
               </Row>
               <Row
                 label="Model"
-                hint={<>Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them. Default: ollama:qwen3-vl:4b-instruct — run <code>ollama pull qwen3-vl:4b-instruct</code> first (needs a recent Ollama). For higher accuracy use qwen3-vl:8b-instruct. Avoid the thinking variant (plain qwen3-vl): far slower without a GPU.</>}
+                hint={<>Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them. Run <code>ollama pull qwen3-vl:4b-instruct</code> first; qwen3-vl:8b-instruct is more accurate; plain qwen3-vl is far slower without a GPU.</>}
               >
                 <input
                   type="text"
@@ -147,9 +151,9 @@ export function DesktopControlSection() {
                   className="w-56 bg-bg border border-line rounded px-2 py-1 font-mono text-fg disabled:opacity-40"
                 />
               </Row>
-              {!isLocalProvider(settings?.provider ?? '') && (
+              {settings && !isLocalProvider(settings.provider ?? '') && (
                 <Row label="Hosted provider" hint="Allow a hosted provider to receive screen images">
-                  <Toggle disabled={darwin} checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" />
+                  <Toggle disabled={darwin} checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" ariaLabel="Allow hosted provider" />
                 </Row>
               )}
               {darwin && <p className="py-2.5 text-fg-dim" data-testid="desktop-control-darwin">Set in the Freefall app</p>}
@@ -170,17 +174,4 @@ export function DesktopControlSection() {
   )
 }
 
-const BTN = 'px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint disabled:opacity-40 disabled:cursor-not-allowed'
 const PILL = 'px-2 py-0.5 rounded-full border border-line bg-bg text-[11px] text-fg-dim'
-
-function Row({ label, hint, children }: { label: string; hint: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5">
-      <div className="min-w-0">
-        <div className="text-[13px] text-fg">{label}</div>
-        <div className="text-[11px] text-fg-dim">{hint}</div>
-      </div>
-      <div className="shrink-0 flex items-center gap-2">{children}</div>
-    </div>
-  )
-}

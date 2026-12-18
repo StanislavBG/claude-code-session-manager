@@ -5,6 +5,8 @@ interface Props {
   disabled?: boolean
   testId?: string
   title?: string
+  /** Accessible name when there is no visible label. */
+  ariaLabel?: string
 }
 
 /**
@@ -12,7 +14,7 @@ interface Props {
  * line colour when off — with a white (bg-bg-hi) thumb inside it. The track never shrinks
  * in a flex row, so the thumb can't spill over the optional label, which sits after it.
  */
-export function Toggle({ checked, onChange, label, disabled, testId, title }: Props) {
+export function Toggle({ checked, onChange, label, disabled, testId, title, ariaLabel }: Props) {
   return (
     <label
       title={title}
@@ -25,6 +27,7 @@ export function Toggle({ checked, onChange, label, disabled, testId, title }: Pr
         role="switch"
         data-testid={testId}
         aria-checked={checked}
+        aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}
         className={`relative inline-flex shrink-0 items-center w-8 h-[18px] rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${

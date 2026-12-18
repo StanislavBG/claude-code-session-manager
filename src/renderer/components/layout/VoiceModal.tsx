@@ -47,7 +47,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
               <HotkeyHint />
             </VoiceRow>
             <VoiceRow label="Hotkey behavior" hint="Tap once to start and again to stop, or hold while you talk.">
-              <HotkeyModeToggle />
+              <HotkeyModeToggle page />
             </VoiceRow>
           </VoiceCard>
           <VoiceCard title="Engine" testId="voice-card-engine">
@@ -87,8 +87,11 @@ function VoiceCard({ title, testId, children }: { title: string; testId: string;
   )
 }
 
+/** Shared small button class for Voice page rows (also used by DesktopControlSection). */
+export const VOICE_BTN = 'px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint disabled:opacity-40 disabled:cursor-not-allowed'
+
 /** One setting per row: label + one-line hint on the left, control on the right. */
-function VoiceRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+export function VoiceRow({ label, hint, children }: { label: string; hint: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 py-2.5" data-testid="voice-row">
       <div className="min-w-0">
@@ -106,7 +109,7 @@ function MicCheckButton({ page }: { page?: boolean }) {
       type="button"
       onClick={() => useVoice.getState().openWizard()}
       className={page
-        ? 'px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint'
+        ? VOICE_BTN
         : 'text-xs text-fg-faint hover:text-fg-dim underline'}
       data-testid="run-mic-check"
     >
@@ -151,7 +154,7 @@ function formatAccelerator(accel: string): string {
     .replace(/Shift/g, isMac ? '⇧' : 'Shift')
 }
 
-function HotkeyModeToggle() {
+export function HotkeyModeToggle({ page = false }: { page?: boolean }) {
   const [cfg, setCfg] = useState<VoiceHotkeyConfig | null>(null)
 
   useEffect(() => {
@@ -174,6 +177,19 @@ function HotkeyModeToggle() {
     } catch (e: unknown) {
       log.warn('voice-hotkey', 'setHotkeyConfig (toggle) failed', { error: e instanceof Error ? e.message : String(e) })
     }
+  }
+
+  if (page) {
+    return (
+      <Choice
+        testId="hotkey-mode-choice"
+        ariaLabel="Hotkey behavior"
+        options={['hold', 'toggle']}
+        labels={{ hold: 'Hold', toggle: 'Toggle' }}
+        value={cfg.mode}
+        onChange={(v) => void onChange(v as 'hold' | 'toggle')}
+      />
+    )
   }
 
   return (
@@ -313,6 +329,7 @@ export function VoiceEngineChoice({ page = false }: { page?: boolean }) {
         >
           <Choice
             testId="voice-engine-choice"
+            ariaLabel="Engine"
             options={['moonshine', 'parakeet']}
             labels={{ moonshine: 'Fast', parakeet: 'Accurate' }}
             value={status.engine}
@@ -329,7 +346,7 @@ export function VoiceEngineChoice({ page = false }: { page?: boolean }) {
               type="button"
               onClick={onInstall}
               disabled={busy}
-              className="px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint disabled:opacity-50"
+              className={VOICE_BTN}
               data-testid="voice-engine-download"
             >
               {busy ? 'Downloading…' : 'Download'}
@@ -342,7 +359,7 @@ export function VoiceEngineChoice({ page = false }: { page?: boolean }) {
 
   return (
     <div className="space-y-2 text-[11px] text-fg-faint" data-testid="voice-engine" role="radiogroup" aria-label="Engine">
-      <div className="text-fg-dim">Engine <span className="text-fg-faint" data-testid="voice-engine-install-state">— Accurate {status.installed ? 'installed' : status.downloading || installing ? 'downloading' : 'not installed'}</span></div>
+      <div className="text-fg-dim">Engine</div>
       <label className="flex items-center gap-1 cursor-pointer hover:text-fg-dim">
         <input type="radio" name="voice-engine" checked={status.engine === 'moonshine'} onChange={() => onSelect('moonshine')} data-testid="voice-engine-moonshine" />
         <span>Fast (Moonshine, English, in the app)</span>
@@ -356,11 +373,11 @@ export function VoiceEngineChoice({ page = false }: { page?: boolean }) {
           <button
             type="button"
             onClick={onInstall}
-            disabled={installing || status.downloading}
+            disabled={busy}
             className="px-2 py-0.5 rounded border border-line hover:text-fg-dim disabled:opacity-50"
             data-testid="voice-engine-download"
           >
-            {installing || status.downloading ? 'Downloading…' : 'Download'}
+            {busy ? 'Downloading…' : 'Download'}
           </button>
           {progress && <span className="font-mono" data-testid="voice-engine-progress">{progress}</span>}
         </div>

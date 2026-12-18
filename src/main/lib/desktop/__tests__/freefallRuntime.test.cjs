@@ -208,6 +208,7 @@ function macHarness(o = {}) {
     macReadiness: o.readiness || (async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] })),
     prefsWrittenAt: o.prefsWrittenAt || (() => null),
     clearPrefsWrittenAt: o.clearPrefsWrittenAt || (() => {}),
+    ...(o.settingsGeneration ? { settingsGeneration: o.settingsGeneration } : {}),
     sleep: async (ms) => { t += ms; },
     now: () => t,
     ...(o.readTail ? { readTail: o.readTail } : {}),
@@ -417,14 +418,16 @@ test('darwin provider guard: Local allowed, hosted with consent allowed, unknown
 test('darwin: write while running -> restart-needed; relaunch after the write -> allowed when Local', async () => {
   let written = 1000;
   let launchedAt = 500;
+  let gen = 0; // readiness is cached 2 s; bump the generation to force a fresh read
   const h = macHarness({
     answer: okAnswer,
+    settingsGeneration: () => gen,
     prefsWrittenAt: () => written,
     clearPrefsWrittenAt: () => { written = null; },
     readiness: async () => ({ provider: 'Local', running: true, launchedAt, problems: [] }),
   });
   expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('restart-needed');
-  launchedAt = 2000;
+  launchedAt = 2000; gen += 1;
   expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
   expect(written).toBe(null);
 });

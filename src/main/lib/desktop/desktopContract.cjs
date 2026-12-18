@@ -88,8 +88,11 @@ const UNKNOWN_TEXT = require('./desktopRefusals.json')._unknown;
 
 /** Plain sentence for a refusal code; an unknown code gets a generic sentence, never the raw code. */
 function refusalText(code, detail) {
-  void detail;
-  return (typeof code === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code)) ? REFUSAL_TEXT[code] : UNKNOWN_TEXT;
+  const known = typeof code === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code);
+  if (!known) return UNKNOWN_TEXT;
+  // provider-not-local names the refused provider (detail: "Freefall.app uses <name>").
+  if (code === 'provider-not-local' && typeof detail === 'string' && detail.trim()) return `${REFUSAL_TEXT[code]} (${detail.trim().slice(0, 100)})`;
+  return REFUSAL_TEXT[code];
 }
 
 /** Copy of a reply with message: refusalText(reason) added when it carries a reason. */

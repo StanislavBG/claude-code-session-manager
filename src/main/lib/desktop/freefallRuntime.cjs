@@ -78,6 +78,8 @@ async function defaultReadTail(file, bytes) {
   } finally { await fh.close(); }
 }
 
+const READINESS_CACHE_MS = 2000;
+
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
@@ -87,7 +89,20 @@ function createFreefallRuntime(opts = {}) {
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const isPortFree = opts.isPortFree || defaultIsPortFree;
-  const macReadiness = opts.macReadiness || (() => readMacReadiness({ platform, execFile: opts.execFile }));
+  const macReadinessRaw = opts.macReadiness || (() => readMacReadiness({ platform, execFile: opts.execFile }));
+  const settingsGeneration = opts.settingsGeneration || desktopSettings.getSettingsGeneration;
+  // readMacReadiness spawns 5 processes; status() and the run_task guard share one result for 2 s.
+  // A settings write (generation bump) invalidates it.
+  let rdCache = null; // { at, gen, promise }
+  function macReadiness() {
+    const t = now(); const gen = settingsGeneration();
+    if (rdCache && rdCache.gen === gen && t - rdCache.at >= 0 && t - rdCache.at < READINESS_CACHE_MS) return rdCache.promise;
+    const promise = Promise.resolve().then(macReadinessRaw);
+    const entry = { at: t, gen, promise };
+    rdCache = entry;
+    promise.catch(() => { if (rdCache === entry) rdCache = null; });
+    return promise;
+  }
   const readTail = opts.readTail || defaultReadTail;
   const brainLogPath = opts.brainLogPath || path.join(require('node:os').homedir(), 'Library', 'Logs', 'Freefall', 'brain.log');
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
@@ -173,8 +188,8 @@ function createFreefallRuntime(opts = {}) {
     return !!tasks && tasks.some((t) => t && (t.outcome === null || t.outcome === undefined));
   }
 
-  const prefsWrittenAt = opts.prefsWrittenAt || desktopSettings.getMacPrefsWrittenAt;
-  const clearPrefsWrittenAt = opts.clearPrefsWrittenAt || desktopSettings.clearMacPrefsWrittenAt;
+  const prefsWrittenAt = opts.prefsWrittenAt || (() => desktopSettings.getMacPrefsWrittenAt(opts.home));
+  const clearPrefsWrittenAt = opts.clearPrefsWrittenAt || (() => desktopSettings.clearMacPrefsWrittenAt(opts.home));
 
   /** Provider guard, in order: unknown/unreadable, Demo, hosted w/o consent, restart pending. */
   async function macProviderGuard() {

@@ -108,3 +108,15 @@ test('ops.list shows the RunTaskSchema fields, closed', () => {
   for (const k of ['text', 'mode', 'app', 'seconds']) expect(js).toContain(`"${k}"`);
   expect(js).toContain('"additionalProperties":false');
 });
+
+test('provider-not-local refusal text names the refused provider (op message carries it)', async () => {
+  expect(refusalText('provider-not-local', 'Freefall.app uses OpenAI')).toMatch(/OpenAI/);
+  const r = await desktopOps.find((o) => o.name === 'desktop.run_task').run(ARGS, {
+    originClaudeSessionId: 'S', deps: { desktopDeps: {
+      runtime: { runTask: async () => ({ ok: false, reason: 'provider-not-local', detail: 'Freefall.app uses OpenAI' }) },
+      readSettings: () => ({ enabled: true }), audit: () => {}, now: () => 'T',
+      isInstalled: () => ({ installed: true }), platform: 'linux', readPin: () => ({ tag: 'v1' }),
+    } },
+  });
+  expect(r.message).toMatch(/OpenAI/);
+});

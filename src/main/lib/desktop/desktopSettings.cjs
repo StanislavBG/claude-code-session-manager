@@ -6,7 +6,9 @@
  * Storage: ~/.claude/session-manager/desktop.json (machine-global, outside the
  * operations root, like voice.json). Re-read on every call — never cached — so
  * a flip on disk takes effect on the next request. A missing or malformed
- * file reads as DEFAULTS (desktop control off).
+ * file reads as DEFAULTS (desktop control off). The file also holds
+ * macPrefsWrittenAt (ms of the last Freefall prefs write made while Freefall.app
+ * ran), kept out of the settings object so it survives an SM restart.
  *
  * Audit: appendDesktopAudit(entry) appends one JSON line to
  * ~/.claude/session-manager/desktop-audit.jsonl, rolling at 1 MB to
@@ -32,30 +34,47 @@ const SettingsSchema = z.object({
   hostedConsent: z.boolean(),
 }).strict();
 const PatchSchema = SettingsSchema.partial().strict();
+const FileSchema = SettingsSchema.extend({ macPrefsWrittenAt: z.number().finite().nullable().optional() }).strict();
 
 function dirOf(home) { return path.join(home || os.homedir(), '.claude', 'session-manager'); }
 function settingsPath(home) { return path.join(dirOf(home), 'desktop.json'); }
 function auditPath(home) { return path.join(dirOf(home), 'desktop-audit.jsonl'); }
 
 /** -> the stored settings, or DEFAULTS when missing/malformed. */
-function readDesktopSettings(home) {
+function readFile(home) {
   const raw = readJsonOrSync(settingsPath(home), null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULTS };
-  const r = SettingsSchema.safeParse({ ...DEFAULTS, ...raw });
+  const r = FileSchema.safeParse({ ...DEFAULTS, ...raw });
   return r.success ? r.data : { ...DEFAULTS };
+}
+
+function writeFile(data, home) {
+  fs.mkdirSync(dirOf(home), { recursive: true });
+  writeJsonAtomicSync(settingsPath(home), data);
+}
+
+let settingsGeneration = 0; // bumped on every write; readers holding a cache compare it
+function getSettingsGeneration() { return settingsGeneration; }
+
+/** -> the stored settings, or DEFAULTS when missing/malformed. */
+function readDesktopSettings(home) {
+  const { macPrefsWrittenAt: _w, ...s } = readFile(home);
+  void _w;
+  return s;
 }
 
 /** Merge `patch` over the current settings and write atomically. -> {ok, settings} | {ok:false, reason, detail}. */
 function writeDesktopSettings(patch, home) {
   const p = PatchSchema.safeParse(patch);
   if (!p.success) return { ok: false, reason: 'invalid-input', detail: p.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ') };
+  const cur = readFile(home);
   const next = SettingsSchema.parse({ ...readDesktopSettings(home), ...p.data });
   try {
-    fs.mkdirSync(dirOf(home), { recursive: true });
-    writeJsonAtomicSync(settingsPath(home), next);
+    writeFile(cur.macPrefsWrittenAt != null ? { ...next, macPrefsWrittenAt: cur.macPrefsWrittenAt } : next, home);
   } catch (e) {
     return { ok: false, reason: 'write-failed', detail: e && e.message };
   }
+  settingsGeneration += 1;
   return { ok: true, settings: next };
 }
 
@@ -67,9 +86,20 @@ const MAC_DOMAIN = 'ai.freefall.app';
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
-let macPrefsWrittenAt = null; // ms of the last prefs write made while Freefall.app was running
-function getMacPrefsWrittenAt() { return macPrefsWrittenAt; }
-function clearMacPrefsWrittenAt() { macPrefsWrittenAt = null; }
+/** ms of the last prefs write made while Freefall.app was running (persisted in desktop.json), or null. */
+function getMacPrefsWrittenAt(home) {
+  const w = readFile(home).macPrefsWrittenAt;
+  return typeof w === 'number' ? w : null;
+}
+function setMacPrefsWrittenAt(ms, home) {
+  const cur = readFile(home);
+  const { macPrefsWrittenAt: _w, ...rest } = cur;
+  void _w;
+  try { writeFile(ms === null ? rest : { ...rest, macPrefsWrittenAt: ms }, home); } catch { /* best effort */ }
+}
+function clearMacPrefsWrittenAt(home) {
+  if (getMacPrefsWrittenAt(home) !== null) setMacPrefsWrittenAt(null, home);
+}
 
 /** SM provider -> { provider, model } | { skip: reason } | { error: reason }. */
 function macPrefsFor(settings) {
@@ -111,15 +141,23 @@ async function applyDesktopSettings(patch, opts = {}) {
   const execFile = opts.execFile || defaultExecFile;
   const now = opts.now || (() => Date.now());
   const readiness = opts.macReadiness || (() => require('./freefallMacReadiness.cjs').readMacReadiness({ platform, execFile }));
-  let running = false;
-  try { running = !!(await readiness()).running; } catch { running = false; }
+  let rd = null;
+  try { rd = await readiness(); } catch { rd = null; }
+  const running = !!(rd && rd.running);
+  const curModel = rd && typeof rd.model === 'string' && rd.model ? rd.model : null;
+  if (rd && rd.provider === m.provider && curModel === (m.model || null)) {
+    return { ok: true, settings: w.settings, restartNeeded: false, macPrefs: { written: false, unchanged: true } };
+  }
   try {
     await execFile('defaults', ['write', MAC_DOMAIN, 'provider', '-string', m.provider]);
     if (m.model) await execFile('defaults', ['write', MAC_DOMAIN, 'model', '-string', m.model]);
   } catch (e) {
     return { ok: false, reason: 'prefs-write-failed', detail: String((e && e.message) || e).slice(0, 200) };
   }
-  if (running) macPrefsWrittenAt = now();
+  // A hosted provider with no model: drop any stale model (absent key -> defaults errors; harmless).
+  if (!m.model) { try { await execFile('defaults', ['delete', MAC_DOMAIN, 'model']); } catch { /* no model key */ } }
+  settingsGeneration += 1;
+  if (running) setMacPrefsWrittenAt(now(), opts.home);
   return { ok: true, settings: w.settings, restartNeeded: running, macPrefs: { written: true } };
 }
 
@@ -136,6 +174,6 @@ function appendDesktopAudit(entry, home) {
 
 module.exports = {
   readDesktopSettings, writeDesktopSettings, appendDesktopAudit, applyDesktopSettings, macPrefsFor,
-  getMacPrefsWrittenAt, clearMacPrefsWrittenAt, MAC_PROVIDERS, LOCAL_MAC_PROVIDERS,
+  getMacPrefsWrittenAt, setMacPrefsWrittenAt, clearMacPrefsWrittenAt, getSettingsGeneration, MAC_PROVIDERS, LOCAL_MAC_PROVIDERS,
   settingsPath, auditPath, SettingsSchema, DEFAULTS, MODES, AUDIT_ROLL_BYTES,
 };

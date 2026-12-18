@@ -108,6 +108,30 @@ function keyMatches(input, key) {
   return false;
 }
 
+/**
+ * Accelerator → the keyDown/keyUp Input pair this module's own keyMatches and
+ * modsMatch accept. Single source of key shape for tests/e2e (no drift).
+ * Throws when parseAccelerator rejects the string.
+ */
+function inputsForAccelerator(accel) {
+  const parsed = parseAccelerator(accel);
+  if (!parsed) throw new Error(`voiceHotkey.parseAccelerator rejected ${JSON.stringify(accel)}`);
+  const k = parsed.key;
+  const kl = k.toLowerCase();
+  let key = k;
+  let code = k;
+  if (kl === 'space') { key = ' '; code = 'Space'; }
+  else if (/^[a-z]$/.test(kl)) { key = kl; code = `Key${kl.toUpperCase()}`; }
+  else if (/^[0-9]$/.test(kl)) { key = kl; code = `Digit${kl}`; }
+  else if (/^f([1-9]|1[0-9]|2[0-4])$/.test(kl)) { key = kl.toUpperCase(); code = kl.toUpperCase(); }
+  const base = {
+    key, code,
+    control: parsed.mods.ctrl, shift: parsed.mods.shift, alt: parsed.mods.alt, meta: parsed.mods.meta,
+    isAutoRepeat: false,
+  };
+  return { down: { type: 'keyDown', ...base }, up: { type: 'keyUp', ...base } };
+}
+
 /** True if `input.key` is one of the chord's modifier keys (for hold-end). */
 function isChordMemberRelease(input, parsed) {
   const k = String(input.key || '').toLowerCase();
@@ -442,6 +466,9 @@ module.exports = {
   disposeOnQuit,
   // exported for tests
   parseAccelerator,
+  keyMatches,
+  modsMatch,
+  inputsForAccelerator,
   registerGlobalIfWanted,
   wantsVoiceToggle,
   toggleFromCommand,

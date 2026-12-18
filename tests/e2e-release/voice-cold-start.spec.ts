@@ -18,25 +18,9 @@ type InputLike = {
   control: boolean; shift: boolean; alt: boolean; meta: boolean; isAutoRepeat: boolean
 }
 
-type Parsed = { mods: { ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }; key: string } | null
-const { parseAccelerator } = createRequire(import.meta.url)('../../src/main/voiceHotkey.cjs') as {
-  parseAccelerator: (accel: string) => Parsed
-}
-
-/** Electron accelerator → Input, built from the main process's own parser. */
-function toInput(accel: string, type: InputLike['type']): InputLike {
-  const parsed = parseAccelerator(accel)
-  if (!parsed) throw new Error(`voiceHotkey.parseAccelerator rejected ${JSON.stringify(accel)}`)
-  const k = parsed.key
-  const isSpace = k.toLowerCase() === 'space'
-  const isLetter = /^[A-Z]$/.test(k)
-  return {
-    type,
-    key: isSpace ? ' ' : isLetter ? k.toLowerCase() : k,
-    code: isSpace ? 'Space' : isLetter ? `Key${k}` : k,
-    control: parsed.mods.ctrl, shift: parsed.mods.shift, alt: parsed.mods.alt, meta: parsed.mods.meta,
-    isAutoRepeat: false,
-  }
+/** Accelerator → Input pair, built by the main process's own helper (no key mapping here). */
+const { inputsForAccelerator } = createRequire(import.meta.url)('../../src/main/voiceHotkey.cjs') as {
+  inputsForAccelerator: (accel: string) => { down: InputLike; up: InputLike }
 }
 
 let sandbox: E2ESandbox | undefined
@@ -63,12 +47,12 @@ test('window push-to-talk hotkey records from a cold (idle) model', async () => 
     const fire = (input: InputLike) =>
       app.evaluate((_e, i) => (globalThis as any).__smVoiceHotkeyE2E?.fireInput(i) ?? null, input)
 
-    expect(await fire(toInput(accel, 'keyDown'))).toBe(true)
+    expect(await fire(inputsForAccelerator(accel).down)).toBe(true)
     await expect
       .poll(() => win.evaluate(() => (window as any).__voice.getState().isRecording), { timeout: 150_000 })
       .toBe(true)
     await expect(win.locator('[data-testid="recording-status"]')).toBeVisible()
-    await fire(toInput(accel, 'keyUp'))
+    await fire(inputsForAccelerator(accel).up)
   } finally {
     await app.close()
   }

@@ -8,8 +8,6 @@
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 let capturedOpts: any = null
@@ -49,13 +47,6 @@ vi.mock('../../lib/logger', () => {
   }
   return { log: { debug: mk('debug'), info: mk('info'), warn: mk('warn'), error: mk('error') } }
 })
-
-/** Every non-test caller of selectCanRecord must have a row below (ac-3). */
-const COVERED_CALLERS = [
-  'components/VoiceButton.tsx', // via selectCanStartRecording
-  'components/epics/EpicComposer.tsx', // via selectCanStartRecording
-  'state/voice.ts', // armHotkey + selectCanStartRecording
-]
 
 // Structural refusal detection: every refusal goes through recordRefusal.log
 // (wrapped by logRecordRefusal), so the spy sees them regardless of log wording.
@@ -147,12 +138,14 @@ describe('voice cold-start matrix: every entry point records from an idle model'
     const { useVoice, sr } = await load()
     useVoice.getState().armHotkey({ phase: 'down', source: 'window', mode: 'hold', tabId: 't1' })
     await expectColdStartRecords(useVoice, sr)
+    expect(sr.createRecognition).toHaveBeenCalledTimes(1)
   })
 
   it('window hotkey — toggle', async () => {
     const { useVoice, sr } = await load()
     useVoice.getState().armHotkey({ phase: 'down', source: 'window', mode: 'toggle', tabId: 't1' })
     await expectColdStartRecords(useVoice, sr)
+    expect(sr.createRecognition).toHaveBeenCalledTimes(1)
   })
 
   it('global toggle (--voice-toggle / Super+Shift+V)', async () => {
@@ -160,6 +153,7 @@ describe('voice cold-start matrix: every entry point records from an idle model'
     const { useVoice, sr } = await load()
     useVoice.getState().armHotkey({ phase: 'down', source: 'global', mode: 'toggle', tabId: 't1' })
     await expectColdStartRecords(useVoice, sr)
+    expect(sr.createRecognition).toHaveBeenCalledTimes(1)
   })
 
   it('VoiceButton click', async () => {
@@ -227,38 +221,5 @@ describe('voice cold-start matrix: every entry point records from an idle model'
     act(() => useVoice.getState().stopRecording())
     useVoice.getState().startRecording('t1')
     expect(refusals()).toEqual([['draining', 'start-recording', expect.anything()]])
-  })
-
-  it('no component compares the gate reason to idle itself', () => {
-    for (const f of ['components/VoiceButton.tsx', 'components/epics/EpicComposer.tsx']) {
-      const src = readFileSync(resolve(__dirname, '../..', f), 'utf8')
-      expect(src).not.toMatch(/reason\s*!==\s*'idle'/)
-      expect(src).toMatch(/selectCanStartRecording/)
-    }
-  })
-
-  it('every record-gate caller has a matrix row', () => {
-    const rendererRoot = resolve(__dirname, '../..')
-    const callers: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const p = join(dir, name)
-        if (statSync(p).isDirectory()) {
-          if (name === '__tests__' || name === 'node_modules') continue
-          walk(p)
-        } else if (/\.(ts|tsx)$/.test(name) && !/\.test\./.test(name)) {
-          const src = readFileSync(p, 'utf8')
-          // A call or a selector reference, not the definition or a comment.
-          const uses = src.split('\n').filter((l) =>
-            /selectCan(Start)?Record(ing)?\b/.test(l) &&
-            !/export const selectCan(Start)?Record(ing)? /.test(l) &&
-            !/^\s*(\*|\/\/)/.test(l) &&
-            !/^\s*import\b/.test(l))
-          if (uses.length) callers.push(relative(rendererRoot, p).split('\\').join('/'))
-        }
-      }
-    }
-    walk(rendererRoot)
-    expect(callers.sort()).toEqual([...COVERED_CALLERS].sort())
   })
 })

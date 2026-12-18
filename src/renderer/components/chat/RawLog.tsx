@@ -1,18 +1,39 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { TranscriptEventRef } from '../../../preload/api'
-import type { ChatTurn } from '../../state/chat'
+import type { ChatTurn, ToolUseTrace } from '../../state/chat'
 
 /** Raw level: every turn/event in order, unfiltered; ref'd turns load their full JSONL line. */
 export type RawTone = 'passed' | 'failed' | 'neutral'
 export type RawEvent = { at: number; text: string; tone: RawTone }
-export type RawLogRow = { kind: 'turn'; turn: ChatTurn } | ({ kind: 'event' } & RawEvent)
+export type RawLogRow =
+  | { kind: 'turn'; turn: ChatTurn }
+  | ({ kind: 'event' } & RawEvent)
+  | { kind: 'tool'; trace: ToolUseTrace; at: number }
 
 const rowAt = (r: RawLogRow) => (r.kind === 'turn' ? r.turn.at : r.at)
 
-/** Merge turns and events by time; stable (ties keep turns-then-events input order). */
+/** tool_use id carried by an event turn's signal / raw projection, if any. */
+function eventToolUseId(t: ChatTurn): string | undefined {
+  if (t.role !== 'event' || t.kind !== 'tool_use') return undefined
+  const o = t as unknown as { signal?: Record<string, unknown>; raw?: Record<string, unknown> }
+  for (const src of [o.signal, o.raw]) {
+    if (!src) continue
+    for (const k of ['toolUseId', 'tool_use_id', 'id']) if (typeof src[k] === 'string') return src[k] as string
+  }
+  return undefined
+}
+
+/** Merge turns and events by time; stable (ties keep turns-then-events input order).
+ *  An assistant turn's toolUses follow it as tool rows unless an event turn already logs that call. */
 export function rawRowsFrom(turns: ChatTurn[], events: RawEvent[]): RawLogRow[] {
+  const logged = new Set(turns.map(eventToolUseId).filter((x): x is string => !!x))
   const rows: RawLogRow[] = [
-    ...turns.map((turn): RawLogRow => ({ kind: 'turn', turn })),
+    ...turns.flatMap((turn): RawLogRow[] => [
+      { kind: 'turn', turn },
+      ...(turn.role === 'assistant' ? (turn.toolUses ?? []) : [])
+        .filter((trace) => !logged.has(trace.id))
+        .map((trace): RawLogRow => ({ kind: 'tool', trace, at: turn.at })),
+    ]),
     ...events.map((e): RawLogRow => ({ kind: 'event', ...e })),
   ]
   return rows.map((r, i) => [r, i] as const)
@@ -24,6 +45,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const hms = (at: number) => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` }
 
 function glyphFor(row: RawLogRow): { g: string; label: string; accent?: boolean } {
+  if (row.kind === 'tool') return { g: '●', label: 'tool use', accent: true }
   if (row.kind === 'event') {
     if (row.tone === 'passed') return { g: '✓', label: 'passed' }
     if (row.tone === 'failed') return { g: '!', label: 'failed' }
@@ -83,7 +105,7 @@ type Ctx = { loader: RefLoader; observe: (el: Element, ref: TranscriptEventRef) 
 
 const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) {
   const el = useRef<HTMLDivElement>(null)
-  const ref = row.kind === 'turn' ? row.turn.ref ?? null : null
+  const ref = row.kind === 'turn' ? row.turn.ref ?? null : row.kind === 'tool' ? row.trace.ref ?? null : null
   const key = ref ? refKey(ref) : null
   const [loaded, setLoaded] = useState<LoadState | undefined>(() => (key ? ctx.loader.cache.get(key) : undefined))
   useEffect(() => {
@@ -96,7 +118,10 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const { g, label, accent } = glyphFor(row)
-  const text = row.kind === 'turn' ? row.turn.text : row.text
+  const text = row.kind === 'turn' ? row.turn.text
+    : row.kind === 'tool' ? `${row.trace.label}(${row.trace.detail ?? ''})` : row.text
+  const thinking = row.kind === 'turn' && row.turn.role === 'event' && row.turn.kind === 'content_thinking'
+  const toolResult = row.kind === 'tool' ? row.trace.result : undefined
   return (
     <div
       ref={el}
@@ -104,14 +129,20 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
       className="flex items-start gap-2 py-0.5"
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 24px' }}
     >
-      <span className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(row.kind === 'turn' ? row.turn.at : row.at)}</span>
+      <span className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(rowAt(row))}</span>
       <span data-testid="chat-raw-glyph" aria-label={label} className={`w-[14px] shrink-0 text-center ${accent ? 'text-accent' : 'text-fg-faint'}`}>{g}</span>
       <div className="min-w-0 flex-1">
         {loaded?.text !== undefined ? (
+          <>
+          {row.kind === 'tool' && <span data-testid="chat-raw-text" className="whitespace-pre-wrap break-words">{text}</span>}
           <pre data-testid="chat-raw-output" className="whitespace-pre-wrap break-all rounded-[6px] bg-elev px-3 py-2 font-mono text-[12px]">{loaded.text}</pre>
+          </>
         ) : (
           <>
-            <span data-testid="chat-raw-text" className="whitespace-pre-wrap break-words">{text}</span>
+            <span data-testid="chat-raw-text" className={`whitespace-pre-wrap break-words${thinking ? ' italic text-fg-dim' : ''}`}>{text}</span>
+            {toolResult !== undefined && (
+              <pre data-testid="chat-raw-tool-result" className="mt-1 whitespace-pre-wrap break-all rounded-[6px] bg-elev px-3 py-2 font-mono text-[12px]">{toolResult}</pre>
+            )}
             {loaded?.error !== undefined && (
               <span data-testid="chat-raw-error" className="ml-1 text-fg-faint">{`(full line unavailable: ${loaded.error})`}</span>
             )}
@@ -122,7 +153,7 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
   )
 })
 
-export function RawLog({ rows }: { rows: RawLogRow[] }) {
+export function RawLog({ rows, renderAfter }: { rows: RawLogRow[]; renderAfter?: (row: RawLogRow) => ReactNode }) {
   const ctx = useMemo<Ctx>(() => {
     const loader = new RefLoader()
     if (typeof IntersectionObserver === 'undefined') {
@@ -153,7 +184,10 @@ export function RawLog({ rows }: { rows: RawLogRow[] }) {
   return (
     <div data-testid="chat-raw-log" className="flex flex-col text-[13px]">
       {rows.map((row, i) => (
-        <RawRow key={row.kind === 'turn' ? `t:${row.turn.id}` : `e:${i}`} row={row} ctx={ctx} />
+        <Fragment key={row.kind === 'turn' ? `t:${row.turn.id}` : row.kind === 'tool' ? `x:${row.trace.id}:${i}` : `e:${i}`}>
+          <RawRow row={row} ctx={ctx} />
+          {renderAfter?.(row) ?? null}
+        </Fragment>
       ))}
     </div>
   )

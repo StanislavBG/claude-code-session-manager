@@ -69,7 +69,7 @@ describe('RawLog', () => {
       [turn({ id: 'a', at: 1 }), turn({ id: 'b', at: 3 })],
       [{ at: 2, text: 'x', tone: 'neutral' }, { at: 3, text: 'y', tone: 'passed' }],
     )
-    expect(rows.map((r) => (r.kind === 'turn' ? r.turn.id : r.text))).toEqual(['a', 'x', 'b', 'y'])
+    expect(rows.map((r) => (r.kind === 'turn' ? r.turn.id : r.kind === 'event' ? r.text : r.trace.id))).toEqual(['a', 'x', 'b', 'y'])
   })
 
   it('reads each ref once when visible and shows the full line', async () => {
@@ -137,5 +137,58 @@ describe('RawLog', () => {
     expect(all('chat-raw-row')).toHaveLength(2000)
     expect(observers).toHaveLength(1)
     expect(readRef.mock.calls.length).toBeLessThan(20)
+  })
+
+  describe('tool rows + renderAfter (PRD 5885)', () => {
+    const tr = (id: string, p: Record<string, unknown> = {}) => ({ id, kind: 'tool' as const, label: 'Bash', detail: 'ls', ...p })
+    it('inserts toolUses after their assistant turn, in order', () => {
+      const rows = rawRowsFrom([
+        turn({ id: 'a', at: 10, toolUses: [tr('t1'), tr('t2', { startedAt: 99999 })] }),
+        turn({ id: 'b', at: 20, toolUses: [] }),
+        turn({ id: 'c', at: 30 }),
+      ], [])
+      expect(rows.map((r) => r.kind === 'tool' ? r.trace.id : r.kind === 'turn' ? r.turn.id : '')).toEqual(['a', 't1', 't2', 'b', 'c'])
+    })
+    it('dedups a trace already logged as an event tool_use turn', () => {
+      noIO()
+      const rows = rawRowsFrom([
+        turn({ id: 'a', at: 10, toolUses: [tr('t1')] }),
+        turn({ id: 'ev', role: 'event', kind: 'tool_use', at: 11, signal: { id: 't1' } as never }),
+      ], [])
+      render(createElement(RawLog, { rows }))
+      expect(all('chat-raw-glyph').filter((g) => g.textContent === '●')).toHaveLength(1)
+    })
+    it('tool row shows name(detail) + result, full text via ref', async () => {
+      noIO()
+      render(createElement(RawLog, { rows: rawRowsFrom([turn({ id: 'a', toolUses: [tr('t1', { result: 'out!' })] })], []) }))
+      expect(all('chat-raw-text').map((x) => x.textContent)).toContain('Bash(ls)')
+      expect(all('chat-raw-tool-result')[0].textContent).toBe('out!')
+      render(createElement(RawLog, { rows: rawRowsFrom([turn({ id: 'b', toolUses: [tr('t2', { result: 'x', ref: ref(7) })] })], []) }))
+      await flush()
+      expect(readRef).toHaveBeenCalled()
+      expect(all('chat-raw-output').map((x) => x.textContent)).toContain('{"line":7}')
+      expect(all('chat-raw-text').map((x) => x.textContent)).toContain('Bash(ls)')
+    })
+    it('renderAfter places content directly under each row kind', () => {
+      noIO()
+      const rows: RawLogRow[] = [
+        { kind: 'turn', turn: turn({ id: 'a' }) },
+        { kind: 'event', at: 2000, text: 'e', tone: 'neutral' },
+        { kind: 'tool', trace: tr('t1'), at: 3000 },
+      ]
+      render(createElement(RawLog, { rows, renderAfter: (r: RawLogRow) => createElement('div', { 'data-testid': 'after', 'data-k': r.kind }) }))
+      for (const r of all('chat-raw-row')) {
+        expect((r.nextElementSibling as HTMLElement).getAttribute('data-testid')).toBe('after')
+      }
+      expect(all('after').map((x) => x.getAttribute('data-k'))).toEqual(['turn', 'event', 'tool'])
+      render(createElement(RawLog, { rows, renderAfter: () => null }))
+      expect(all('after')).toHaveLength(0)
+    })
+    it('thinking rows are italic', () => {
+      noIO()
+      render(createElement(RawLog, { rows: [{ kind: 'turn', turn: turn({ id: 'a', role: 'event', kind: 'content_thinking' }) }] }))
+      expect(all('chat-raw-text')[0].className).toContain('italic')
+      expect(all('chat-raw-text')[0].className).toContain('text-fg-dim')
+    })
   })
 })

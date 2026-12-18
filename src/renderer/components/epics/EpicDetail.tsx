@@ -1286,9 +1286,12 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
 
             {isRaw && (
               <>
-                <RawLog rows={rawRows} />
-                {timeline.map((item) => item.kind === 'turn' && item.questionCardState === 'open' ? (
-                  <div key={`raw-q-${item.turn.id}`} id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
+                <RawLog rows={rawRows} renderAfter={(row) => {
+                  if (row.kind !== 'turn') return null
+                  const item = timeline.find((t) => t.kind === 'turn' && t.turn.id === row.turn.id && t.questionCardState === 'open')
+                  if (!item || item.kind !== 'turn') return null
+                  return (
+                  <div id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
                     <Turn
                       turn={item.turn}
                       cwd={cwd}
@@ -1305,7 +1308,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                       level={verbosity}
                     />
                   </div>
-                ) : null)}
+                  )
+                }} />
               </>
             )}
             {isSummary && summaryCard && (() => {

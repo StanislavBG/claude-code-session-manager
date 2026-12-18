@@ -1757,6 +1757,22 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="epic-composer"], textarea')).not.toBeNull()
     })
 
+    it('at raw the open question wrapper is the next sibling of its raw row', async () => {
+      const later = [
+        { id: 'u0', role: 'user', text: 'do it', at: now - 30_000 },
+        { id: 'q1', role: 'question', text: 'Which option?', at: now - 20_000 },
+        { id: 'e9', role: 'event', kind: 'mode', text: 'later', at: now - 10_000 },
+      ]
+      const { el } = await setup('raw', later)
+      const wrap = el.querySelector('#epic-detail-turn-q1') as HTMLElement
+      expect(wrap).not.toBeNull()
+      expect(wrap.className).toContain('min-w-0')
+      const prev = wrap.previousElementSibling as HTMLElement
+      expect(prev.getAttribute('data-testid')).toBe('chat-raw-row')
+      expect(prev.textContent).toContain('Which option?')
+      expect(wrap.nextElementSibling?.getAttribute('data-testid')).toBe('chat-raw-row')
+    })
+
     it('at raw an answered question renders the raw row only', async () => {
       const { el } = await setup('raw', [...turns, { id: 'u2', role: 'user', text: 'B', at: now - 5_000 }])
       expect(el.querySelector('[data-testid="question-answer-input"]')).toBeNull()

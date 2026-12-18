@@ -51,3 +51,36 @@ test('agentOps (real ledger) accepts a short whole human message', async () => {
   await routes['/admin/ops/set'](req, res);
   expect(res.status).toBe(200);
 });
+
+test('queued then delivered = exactly one entry (count helper)', () => {
+  vi.useFakeTimers();
+  const text = 'please queue up this long request text';
+  ledger.recordHumanPrompt('c1', text, Date.now(), undefined, { queued: true });
+  vi.advanceTimersByTime(5000);
+  ledger.recordHumanPrompt('c1', text, Date.now(), 'agent turn');
+  expect(ledger.__entryCountForTest('c1')).toBe(1);
+});
+
+test('a queued flag expires after 10 minutes: a later fresh send is a new entry at the current time', () => {
+  vi.useFakeTimers();
+  const text = 'please queue up this long request text';
+  const t0 = Date.now();
+  ledger.recordHumanPrompt('e1', text, t0, undefined, { queued: true });
+  vi.advanceTimersByTime(10 * 60 * 1000 + 1);
+  const t1 = Date.now();
+  ledger.recordHumanPrompt('e1', text, t1);
+  expect(ledger.__entryCountForTest('e1')).toBe(2);
+  expect(ledger.findHumanPromptContaining('e1', 'queue up this long request', t1).at).toBe(t1);
+});
+
+test('a removed queued prompt no longer absorbs a later fresh send', () => {
+  vi.useFakeTimers();
+  const text = 'please queue up this long request text';
+  ledger.recordHumanPrompt('r1', text, Date.now(), undefined, { queued: true });
+  vi.advanceTimersByTime(5000);
+  ledger.removeQueuedPrompt('r1', text);
+  const t1 = Date.now();
+  ledger.recordHumanPrompt('r1', text, t1);
+  expect(ledger.__entryCountForTest('r1')).toBe(2);
+  expect(ledger.findHumanPromptContaining('r1', 'queue up this long request', t1).at).toBe(t1);
+});

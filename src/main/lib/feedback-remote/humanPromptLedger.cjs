@@ -36,6 +36,8 @@ const MAX_TEXT_CHARS = 20000;
 /** Opt-in short whole-message floor (agentOps only): >= 8 chars, >= 2 words. */
 const MIN_SHORT_WHOLE_CHARS = 8;
 const DEDUPE_MS = 1000;
+/** A queued flag absorbs a later delivery only within this window. */
+const QUEUED_TTL_MS = 10 * 60 * 1000;
 
 /** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
 /** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
@@ -70,8 +72,10 @@ function pushPrompt(list, text, now, replyTo, queued = false) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
   const norm = normalize(stored);
   // A delivery of a prompt recorded at enqueue time (queued, not yet delivered)
-  // is the same prompt whatever the delay: clear the flag, don't re-record.
+  // is the same prompt (up to QUEUED_TTL_MS): clear the flag, don't re-record.
+  // An older flag is stale (never delivered) and must not absorb a fresh send.
   if (!queued) {
+    for (const e of list) if (e.queued && now - e.at > QUEUED_TTL_MS) delete e.queued;
     const pending = list.find((e) => e.queued && e.norm === norm);
     if (pending) {
       delete pending.queued;
@@ -270,6 +274,31 @@ function findConsentReply(claudeSessionId, quote, now = Date.now()) {
   }
 }
 
+/**
+ * The renderer removed a queued (undelivered) prompt: clear its queued flag so
+ * a later fresh send of the same text records a new entry. The entry itself
+ * stays — the human did type it. Never throws.
+ * @param {unknown} claudeSessionId @param {unknown} text
+ */
+function removeQueuedPrompt(claudeSessionId, text) {
+  try {
+    if (typeof claudeSessionId !== 'string' || typeof text !== 'string') return;
+    const rec = ledger.get(claudeSessionId);
+    if (!rec) return;
+    const norm = normalize(text.slice(0, MAX_TEXT_CHARS));
+    const e = rec.prompts.find((p) => p.queued && p.norm === norm);
+    if (e) delete e.queued;
+  } catch {
+    /* never throws */
+  }
+}
+
+/** @param {string} claudeSessionId -> number of prompt entries (tests only). */
+function __entryCountForTest(claudeSessionId) {
+  const rec = ledger.get(claudeSessionId);
+  return rec ? rec.prompts.length : 0;
+}
+
 function _resetForTests() {
   ledger.clear();
 }
@@ -285,5 +314,7 @@ module.exports = {
   MIN_QUOTE_CHARS,
   MIN_SHORT_WHOLE_CHARS,
   MAX_TEXT_CHARS,
+  removeQueuedPrompt,
+  __entryCountForTest,
   _resetForTests,
 };

@@ -44,7 +44,10 @@ function auditPath(home) { return path.join(dirOf(home), 'desktop-audit.jsonl');
 function readFile(home) {
   const raw = readJsonOrSync(settingsPath(home), null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULTS };
-  const r = FileSchema.safeParse({ ...DEFAULTS, ...raw });
+  const merged = { ...DEFAULTS, ...raw };
+  // A malformed macPrefsWrittenAt alone must not discard the settings: treat it as absent.
+  if (!FileSchema.shape.macPrefsWrittenAt.safeParse(merged.macPrefsWrittenAt).success) delete merged.macPrefsWrittenAt;
+  const r = FileSchema.safeParse(merged);
   return r.success ? r.data : { ...DEFAULTS };
 }
 

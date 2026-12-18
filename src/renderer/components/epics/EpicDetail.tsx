@@ -37,7 +37,7 @@ import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
 import { StatusPill, chatToneFor, type ChatLiveState, type ChatTone } from '../chat/StatusPill'
 import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
 import { RawLog, rawRowsFrom, type RawEvent, type RawTone } from '../chat/RawLog'
-import { hasOpenQuestion } from '../../lib/needsHuman'
+import { hasOpenQuestion, hasOpenFeedQuestion } from '../../lib/needsHuman'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { RunLogViewer } from '../tabs/plans/RunLogViewer'
 import { formatAgo, formatDuration, formatTimingLabel } from '../../lib/formatTime'
@@ -183,9 +183,9 @@ function EpicTitle({ epicId, title, goal }: { epicId: string; title: string; goa
 
   if (!editing) {
     return (
-      <div className="group flex items-start gap-1.5">
+      <div className="group flex min-w-0 flex-1 items-start gap-1.5">
         <h1
-          className="m-0 max-h-[2.6em] overflow-y-auto overscroll-contain font-serif text-2xl font-semibold leading-tight text-fg"
+          className="m-0 min-w-0 flex-1 max-h-[2.6em] overflow-y-auto overscroll-contain font-serif text-2xl font-semibold leading-tight text-fg"
           title={title}
           data-testid="epic-detail-title"
         >
@@ -601,13 +601,13 @@ function FinishedRunCard({ prd }: { prd: EpicPrd }) {
 }
 
 /** Header meta-line state phrase per chat tone (design: chat-redesign 02). */
-export function headerStatePhrase(tone: ChatTone, openQuestions: number, finishedWhen: string | null): string {
+export function headerStatePhrase(tone: ChatTone, openQuestions: number, finishedWhen: string | null, startedAt: number | null = null, now: number = Date.now()): string {
   switch (tone) {
     case 'needs': {
       const n = Math.max(1, openQuestions)
       return `${n} question${n === 1 ? '' : 's'} waiting`
     }
-    case 'working': return 'running'
+    case 'working': return startedAt === null ? 'running' : `started ${Math.max(0, Math.floor((now - startedAt) / 60000))}m ago`
     case 'waiting': return 'waiting'
     case 'done': return finishedWhen ? `finished ${finishedWhen}` : 'finished'
     case 'problem': return 'a check failed'
@@ -944,7 +944,20 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   )
   const status = epicDisplayStatus(epicId, snapshots)
   // Same live inputs as lib/chatStatus.ts.
-  const liveChatState: ChatLiveState = chat?.running ? 'running' : hasOpenQuestion(chat?.ticketHistory) ? 'needs-input' : 'idle'
+  const liveChatState: ChatLiveState = chat?.running
+    ? 'running'
+    : hasOpenQuestion(chat?.ticketHistory) || hasOpenFeedQuestion(turns)
+      ? 'needs-input'
+      : 'idle'
+  // One start time for the header phrase and the in-flight Turn's age.
+  const liveStartedAt: number | null = useMemo(() => {
+    const ticketStart = chat?.activeTicket?.startedAt
+    if (typeof ticketStart === 'number') return ticketStart
+    const toolStarts = (chat?.liveToolUses ?? [])
+      .map((u) => u.startedAt)
+      .filter((n): n is number => typeof n === 'number')
+    return toolStarts.length ? Math.min(...toolStarts) : null
+  }, [chat?.activeTicket?.startedAt, chat?.liveToolUses])
   const chatTone = chatToneFor(status, liveChatState)
   const attachedPrds = epicPrds(epicId, snapshots)
   const isSummary = verbosity === 'summary'
@@ -987,11 +1000,15 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   // 'event'/'question'/'error'/'notice' roles (transcript-feed ingestion),
   // which would inflate a reader-facing "N turns" count.
   const conversationTurnCount = turns.filter((t) => t.role === 'user' || t.role === 'assistant').length
-  const openQuestionCount = timeline.filter((item) => item.kind === 'turn' && item.questionCardState === 'open').length
+  const openQuestionCount = Math.max(
+    timeline.filter((item) => item.kind === 'turn' && item.questionCardState === 'open').length,
+    (chat?.ticketHistory ?? []).filter((t) => t.status === 'needs-input').length,
+  )
   const statePhrase = headerStatePhrase(
     chatTone,
     openQuestionCount,
     conversationTurnCount > 0 ? formatWhen(lastActivityAt(promptSession, sessionEvents, turns)) : null,
+    liveStartedAt,
   )
   const metaTitle = [
     `opened ${formatWhen(promptSession.createdAt)}`,
@@ -1093,8 +1110,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" data-testid="epic-detail">
       <header className="shrink-0 border-b border-line px-7 pt-5">
-        <div className="flex items-start gap-3.5">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-start gap-x-3.5 gap-y-2" data-testid="epic-detail-header-row">
+          <div className="min-w-[60%] flex-1">
             <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
               <StatusPill tone={chatTone} />
               <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line" title={metaTitle}>
@@ -1104,7 +1121,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 <span data-testid="epic-detail-state-phrase">{`${promptSession.tag ? '· ' : ''}${statePhrase} · ${conversationTurnCount} turn${conversationTurnCount === 1 ? '' : 's'}`}</span>
               </span>
             </div>
-            <div className="flex items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
+            <div className="flex min-w-0 items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
               <EpicTitle epicId={epicId} title={title} goal={goal} />
             </div>
             {/* Read-only by design: this paragraph is the session's first
@@ -1524,7 +1541,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                     role: 'assistant',
                     text: chat?.stream ?? '',
                     toolUses: chat?.liveToolUses,
-                    at: Date.now(),
+                    at: liveStartedAt ?? Date.now(),
                   }}
                   cwd={cwd}
                   linkCwd={linkCwd}

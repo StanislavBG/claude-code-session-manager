@@ -471,6 +471,7 @@ describe('EpicDetail (PRD 827)', () => {
     expect(headerStatePhrase('needs', 1, null)).toBe('1 question waiting')
     expect(headerStatePhrase('needs', 3, null)).toBe('3 questions waiting')
     expect(headerStatePhrase('working', 0, 'now')).toBe('running')
+    expect(headerStatePhrase('working', 0, null, 1_000, 1_000 + 180_000)).toBe('started 3m ago')
     expect(headerStatePhrase('waiting', 0, 'now')).toBe('waiting')
     expect(headerStatePhrase('done', 0, '2m ago')).toBe('finished 2m ago')
     expect(headerStatePhrase('done', 0, null)).toBe('finished')
@@ -1468,6 +1469,47 @@ describe('EpicDetail (PRD 827)', () => {
       el = mount(createElement(EpicDetail, { promptSession: done }))
       expect(el.querySelector('[data-testid="chat-status-pill-done"]')).not.toBeNull()
       expect(el.querySelector('[data-testid="epic-resume"]')).not.toBeNull()
+    })
+
+    it('reads needs from an open feed question with empty ticketHistory', async () => {
+      installWindowApiMock()
+      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      useChat.setState({
+        chats: { [session.id]: { turns: [{ id: 'q1', role: 'question', text: 'which one?', at: 1 }], running: false, stream: '', queuedPosition: 0, liveToolUses: [], ticketHistory: [] } as any },
+      })
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(el.querySelector('[data-testid="chat-status-pill-needs"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-detail-state-phrase"]')!.textContent).toContain('1 question waiting')
+    })
+
+    describe('working phrase', () => {
+      const NOW = Date.parse('2026-12-18T12:00:00Z')
+      beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW) })
+      afterEach(() => { vi.useRealTimers() })
+      const runWith = async (extra: Record<string, unknown>) => {
+        installWindowApiMock()
+        const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+        const session = usePromptSessions.getState().approveProposed(proposed.id)!
+        useChat.setState({
+          chats: { [session.id]: { turns: [], running: true, stream: '', queuedPosition: 0, liveToolUses: [], ticketHistory: [], ...extra } as any },
+        })
+        const el = mount(createElement(EpicDetail, { promptSession: session }))
+        return el.querySelector('[data-testid="epic-detail-state-phrase"]')!.textContent
+      }
+      it('uses the active ticket start', async () => {
+        expect(await runWith({ activeTicket: { id: 't', status: 'running', text: 'x', prompt: 'x', at: NOW - 600_000, startedAt: NOW - 180_000 } })).toContain('started 3m ago')
+      })
+      it('falls back to the earliest tool start', async () => {
+        expect(await runWith({ liveToolUses: [
+          { id: 'a', kind: 'bash', label: 'a', startedAt: NOW - 300_000 },
+          { id: 'b', kind: 'bash', label: 'b', startedAt: NOW - 60_000 },
+        ] })).toContain('started 5m ago')
+      })
+      it('reads running with no start time', async () => {
+        const text = await runWith({})
+        expect(text).toContain('running')
+        expect(text).not.toContain('started')
+      })
     })
 
     it('renders DetailMenu, no verbosity dial, no hidden-events divider', async () => {

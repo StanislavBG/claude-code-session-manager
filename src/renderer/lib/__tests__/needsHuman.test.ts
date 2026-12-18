@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { epicHasOpenQuestion, parkedJobLine } from '../needsHuman'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { epicHasOpenQuestion, hasOpenFeedQuestion, parkedJobLine } from '../needsHuman'
 
 const BASE = 'PRD 3589-x is parked and the scheduler is fixing it — nothing is needed from you.'
 
@@ -45,5 +47,46 @@ describe('parkedJobLine', () => {
     ['Run ended with No Verdict line', 'It ended without a verdict.'],
   ])('maps %s to a cause sentence', (error, cause) => {
     expect(line(error)).toBe(`${BASE} ${cause}`)
+  })
+})
+
+const q = (id: string) => ({ id, role: 'question', text: 'which?', at: 1 }) as any
+const u = (id: string, text = 'answer') => ({ id, role: 'user', text, at: 2 }) as any
+
+describe('hasOpenFeedQuestion', () => {
+  it('is true for an unanswered question turn', () => {
+    expect(hasOpenFeedQuestion([u('u0', 'go'), q('q1')])).toBe(true)
+  })
+  it('is false once a human replied after the question', () => {
+    expect(hasOpenFeedQuestion([q('q1'), u('u1')])).toBe(false)
+  })
+  it('is true for the newest question when an older one was superseded', () => {
+    expect(hasOpenFeedQuestion([q('q1'), q('q2')])).toBe(true)
+  })
+  it('is false with no turns or no question', () => {
+    expect(hasOpenFeedQuestion([])).toBe(false)
+    expect(hasOpenFeedQuestion(null)).toBe(false)
+    expect(hasOpenFeedQuestion([u('u1')])).toBe(false)
+  })
+})
+
+describe('other needs-you consumers stay on ticket history', () => {
+  it('epicHasOpenQuestion ignores an open feed question', () => {
+    const chats = { e1: { ticketHistory: [], turns: [q('q1')] } as any }
+    expect(epicHasOpenQuestion('e1', chats)).toBe(false)
+  })
+  it('only EpicDetail imports hasOpenFeedQuestion', () => {
+    const root = join(__dirname, '..', '..')
+    const hits: string[] = []
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name)
+        if (statSync(p).isDirectory()) { if (name !== '__tests__' && name !== 'node_modules') walk(p); continue }
+        if (!/\.tsx?$/.test(name) || p.endsWith(join('lib', 'needsHuman.ts'))) continue
+        if (readFileSync(p, 'utf8').includes('hasOpenFeedQuestion')) hits.push(p.slice(root.length + 1))
+      }
+    }
+    walk(root)
+    expect(hits).toEqual([join('components', 'epics', 'EpicDetail.tsx')])
   })
 })

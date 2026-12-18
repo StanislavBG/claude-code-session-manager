@@ -7,10 +7,23 @@
  *
  * Pure: no window access, no React.
  */
+import type { ChatTurn } from '../state/chat'
+import { questionCardStates } from './questionCardState'
 
 /** True only when a ticket history holds a ticket with status 'needs-input'. */
 export function hasOpenQuestion(ticketHistory: ReadonlyArray<{ status: string }> | undefined | null): boolean {
   return (ticketHistory ?? []).some((t) => t.status === 'needs-input')
+}
+
+/**
+ * True when the chat feed holds a question turn whose card is still open
+ * (lib/questionCardState.ts). Only EpicDetail's header reads this; other
+ * needs-you surfaces stay on ticket history.
+ */
+export function hasOpenFeedQuestion(turns: ChatTurn[] | undefined | null): boolean {
+  if (!turns?.some((t) => t.role === 'question')) return false
+  for (const state of questionCardStates(turns).values()) if (state === 'open') return true
+  return false
 }
 
 /** True only when this Epic's chat has a ticket with status 'needs-input'. */

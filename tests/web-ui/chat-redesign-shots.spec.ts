@@ -100,6 +100,26 @@ for (const level of LEVELS) {
   })
 }
 
+test('header at 880x900: title keeps the row, actions wrap under it', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open({ width: 880, height: 900 }, 'light', errors)
+  const m = await page.locator('[data-testid="epic-detail"] > header').first().evaluate((hd) => {
+    const h1 = hd.querySelector('h1') as HTMLElement
+    return {
+      header: hd.getBoundingClientRect().width,
+      h1: h1.getBoundingClientRect().width,
+      wordBreak: getComputedStyle(h1).wordBreak,
+      sw: h1.scrollWidth,
+      cw: h1.clientWidth,
+    }
+  })
+  expect(m.h1, `h1 ${m.h1} vs header ${m.header}`).toBeGreaterThanOrEqual(0.6 * m.header)
+  expect(m.wordBreak).not.toBe('break-all')
+  expect(m.sw).toBeLessThanOrEqual(m.cw)
+  await ctx.close()
+  expect(errors).toEqual([])
+})
+
 const MANDATORY: { name: string; hash: string; testid: string }[] = [
   { name: 'open-question', hash: '#open-question', testid: 'chat-needs-you-card' },
   { name: 'streaming-turn', hash: '#streaming', testid: 'chat-live-step' },

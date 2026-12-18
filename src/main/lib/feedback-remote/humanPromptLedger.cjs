@@ -33,6 +33,9 @@ const MAX_PER_SESSION = 10;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 200;
 const MAX_TEXT_CHARS = 20000;
+/** Opt-in short whole-message floor (agentOps only): >= 8 chars, >= 2 words. */
+const MIN_SHORT_WHOLE_CHARS = 8;
+const DEDUPE_MS = 1000;
 
 /** @typedef {{ text: string, norm: string, at: number, replyTo?: string }} PromptEntry */
 /** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
@@ -65,8 +68,15 @@ function touchSession(id, now) {
 /** @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] */
 function pushPrompt(list, text, now, replyTo) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
+  const norm = normalize(stored);
+  // Identical text within DEDUPE_MS (queued-at-enqueue record + delivery) is one prompt.
+  const last = list[list.length - 1];
+  if (last && last.norm === norm && Math.abs(now - last.at) <= DEDUPE_MS) {
+    if (!last.replyTo && typeof replyTo === 'string' && replyTo.trim()) last.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
+    return;
+  }
   /** @type {PromptEntry} */
-  const entry = { text: stored, norm: normalize(stored), at: now };
+  const entry = { text: stored, norm, at: now };
   // replyTo is AGENT text (the turn the human replied to): kept only to locate
   // what a consent reply refers to; never searched as the human's words.
   if (typeof replyTo === 'string' && replyTo.trim()) entry.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
@@ -178,13 +188,18 @@ function findAffirmedQuestion(claudeSessionId, quote, now = Date.now()) {
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
+ * @param {{ allowShortWhole?: boolean }} [opts] allowShortWhole (agentOps only):
+ *   a quote under MIN_QUOTE_CHARS matches only an exact WHOLE prompt of
+ *   >= MIN_SHORT_WHOLE_CHARS chars and >= 2 words.
  * @returns {{ text: string, at: number } | null}
  */
-function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
+function findHumanPromptContaining(claudeSessionId, quote, now = Date.now(), opts = {}) {
   try {
     if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
     const q = normalize(quote);
-    if (q.length < MIN_QUOTE_CHARS) return null;
+    const short = q.length < MIN_QUOTE_CHARS;
+    if (short && !(opts && opts.allowShortWhole === true
+      && q.length >= MIN_SHORT_WHOLE_CHARS && q.split(' ').length >= 2)) return null;
     const rec = ledger.get(claudeSessionId);
     if (!rec) return null;
     const live = rec.prompts.filter((e) => now - e.at <= TTL_MS);
@@ -192,7 +207,9 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
     rec.questions = rec.questions.filter((e) => now - e.at <= TTL_MS);
     if (live.length === 0 && rec.questions.length === 0) ledger.delete(claudeSessionId);
     for (let i = live.length - 1; i >= 0; i--) {
-      if (live[i].norm.includes(q)) return { text: live[i].text, at: live[i].at };
+      const n = live[i].norm;
+      const hit = short ? (n === q || n.replace(/[.!?\s]+$/, '') === q) : n.includes(q);
+      if (hit) return { text: live[i].text, at: live[i].at };
     }
     return null;
   } catch {
@@ -253,6 +270,7 @@ module.exports = {
   findConsentReply,
   normalize,
   MIN_QUOTE_CHARS,
+  MIN_SHORT_WHOLE_CHARS,
   MAX_TEXT_CHARS,
   _resetForTests,
 };

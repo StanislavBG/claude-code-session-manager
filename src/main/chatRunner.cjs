@@ -1749,6 +1749,12 @@ function registerChatHandlers() {
   // Classification for a queued PromptTicket reaching the front of its
   // per-tab queue (PRD 749) — a direct bounded call, never a scheduler job
   // (see classifyPromptTicket.cjs's docblock for why that would be circular).
+  // A human prompt queued behind a running turn is recorded at ENQUEUE time so
+  // a quote of it verifies before delivery (delivery re-records; ledger dedupes).
+  ipcMain.handle('chat:note-queued-human-prompt', validated(schemas.chatNoteQueuedHumanPrompt, async ({ sessionId, prompt }) => {
+    noteChatRunOrigin({ sessionId, prompt, origin: 'human' });
+  }));
+
   ipcMain.handle('chat:classify-ticket', validated(schemas.chatClassifyTicket, async ({ text, cwd }) => {
     return classifyPromptTicket(text, { cwd });
   }));

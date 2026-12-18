@@ -98,6 +98,8 @@ function listOps(reg) {
   return [...(reg || registry()).values()].map(describe);
 }
 
+const HUMAN_REQUEST_UNVERIFIED_REASON = 'humanRequestQuote must be an exact whole message (at least 8 characters and 2 words) or at least 20 characters of one the human typed (or a question the human affirmed) in this session; an app restart clears that record, so ask the human to type the request again';
+
 const bodySchema = z.object({
   op: z.string().min(1).max(200),
   args: z.any().optional(),
@@ -125,7 +127,7 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
   const resolveContext = deps.resolveProjectContext
     || ((/** @type {any} */ o) => require('../projectRootResolve.cjs').resolveProjectContext(o));
   const findPrompt = deps.findHumanPromptContaining
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => ledger().findHumanPromptContaining(s, q, n));
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n, /** @type {any} */ o) => ledger().findHumanPromptContaining(s, q, n, o));
   const findAffirmed = deps.findAffirmedQuestion
     || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => ledger().findAffirmedQuestion(s, q, n));
   const audit = deps.appendAuditEvent
@@ -172,10 +174,10 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
           const t = now();
           let found = null;
           if (humanRequestQuote) {
-            try { found = findPrompt(originClaudeSessionId, humanRequestQuote, t) || findAffirmed(originClaudeSessionId, humanRequestQuote, t); } catch { found = null; }
+            try { found = findPrompt(originClaudeSessionId, humanRequestQuote, t, { allowShortWhole: true }) || findAffirmed(originClaudeSessionId, humanRequestQuote, t); } catch { found = null; }
           }
           if (!found) {
-            sendJson(res, 403, { ok: false, error: 'human_request_unverified', reason: 'humanRequestQuote is not something the human typed or affirmed in this session' });
+            sendJson(res, 403, { ok: false, error: 'human_request_unverified', reason: HUMAN_REQUEST_UNVERIFIED_REASON });
             return;
           }
           for (const [k, at] of usedQuotes) if (t - at > QUOTE_TTL_MS) usedQuotes.delete(k);
@@ -206,4 +208,4 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
   }
 }
 
-module.exports = { defineOp, listOps, registerAgentOpsRoutes, buildRegistry };
+module.exports = { HUMAN_REQUEST_UNVERIFIED_REASON, defineOp, listOps, registerAgentOpsRoutes, buildRegistry };

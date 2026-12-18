@@ -32,6 +32,7 @@ const sharedWindowApi = vi.hoisted(() => {
   const api = {
     chat: {
       run: vi.fn().mockResolvedValue(undefined),
+      noteQueuedHumanPrompt: vi.fn().mockResolvedValue(undefined),
       cancel: vi.fn(),
       onQueued: vi.fn(),
       onRunStarted: vi.fn(),
@@ -140,6 +141,7 @@ function installWindowApiMock(opts: {
   // and must keep pointing at the same handlers for the rest of the suite).
   chat.run.mockClear().mockResolvedValue(undefined)
   chat.cancel.mockClear()
+  chat.noteQueuedHumanPrompt.mockClear()
   chat.onQueued.mockClear()
   chat.onRunStarted.mockClear()
   chat.onOutput.mockClear()
@@ -1630,6 +1632,18 @@ describe('chat.ts prompt origin threading', () => {
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
     expect(run).toHaveBeenNthCalledWith(1, expect.objectContaining({ origin: 'human' }))
     expect(run).toHaveBeenNthCalledWith(2, expect.objectContaining({ prompt: 'second', origin: 'external' }))
+  })
+
+  it('records a human prompt queued behind a busy turn at enqueue time; never an external one', async () => {
+    const { run, api } = installWindowApiMock({ transcriptExists: true }) as any
+    useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    expect(api.chat.noteQueuedHumanPrompt).not.toHaveBeenCalled()
+    useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: ' and setup all ' })
+    expect(api.chat.noteQueuedHumanPrompt).toHaveBeenCalledWith({ sessionId: 's', prompt: 'and setup all' })
+    useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: 'ext', external: true })
+    useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: 'qr', origin: 'question-reply', questionReply: { questions: ['q'], answers: [{ kind: 'answer', text: 'qr' }] } })
+    expect(api.chat.noteQueuedHumanPrompt).toHaveBeenCalledTimes(1)
   })
 
   it("passes an explicit 'inbound-proposal' origin", async () => {

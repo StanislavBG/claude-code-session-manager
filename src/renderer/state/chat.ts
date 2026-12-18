@@ -402,6 +402,11 @@ export const useChat = create<ChatState>((set, get) => ({
           [tabId]: { ...cur, queue: [...cur.queue, ticket] },
         },
       })
+      // Record a HUMAN prompt in the ledger now, not at delivery, so a quote
+      // of it verifies while it waits. External/question-reply never recorded.
+      if (resolvedOrigin === 'human') {
+        void Promise.resolve(window.api?.chat?.noteQueuedHumanPrompt?.({ sessionId, prompt: trimmed })).catch(() => {})
+      }
       return { disposition: 'queued' }
     }
     // A fresh send resumes the tab's session regardless of any outstanding

@@ -1499,6 +1499,14 @@ const remoteChatSend = z.object({
 
 // Renderer's report of what it did with a `chat:external-send` (mirrors
 // ChatExternalSendResult in preload/api.d.ts).
+const chatNoteQueuedHumanPrompt = z.object({
+  sessionId: z.string().min(1).max(128),
+  prompt: z.string().min(1).refine(
+    (s) => Buffer.byteLength(s, 'utf8') <= CHAT_PROMPT_MAX_BYTES,
+    `prompt must be ≤ ${CHAT_PROMPT_MAX_BYTES} bytes`,
+  ),
+}).strict();
+
 const chatExternalSendResult = z.object({
   requestId: z.string().min(1).max(64),
   disposition: z.enum(['sent', 'queued', 'refused']),
@@ -2076,6 +2084,7 @@ module.exports = {
     chatExternalSend,
     remoteChatSend,
     chatExternalSendResult,
+    chatNoteQueuedHumanPrompt,
     chatExternalNewSessionResult,
     remoteSessionCreate,
     remoteProjectSessions,

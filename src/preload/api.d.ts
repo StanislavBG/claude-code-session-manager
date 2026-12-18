@@ -3960,6 +3960,8 @@ export interface SessionManagerAPI {
   chat: {
     /** Spawn a headless `claude -p` run for a tab. Results arrive via the on* listeners. */
     run: (payload: ChatRunPayload) => Promise<{ ok: boolean }>;
+    /** Record a human-origin prompt queued behind a running turn (ledger, enqueue time). */
+    noteQueuedHumanPrompt: (payload: { sessionId: string; prompt: string }) => Promise<void>;
     /** Cancel the in-flight run for a tab (SIGTERM→SIGKILL). Resolves once the
      *  run has fully settled (terminal event fired). No-op when idle. */
     cancel: (tabId: string) => Promise<void>;

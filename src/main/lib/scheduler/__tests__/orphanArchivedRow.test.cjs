@@ -182,4 +182,45 @@ describe('5838 orphan-row drop hardening', () => {
     expect(jobs.map((j) => j.cwd)).toEqual([other]);
     queueOps.bindQueueAccess(null);
   });
+
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  test.skipIf(isRoot)('5841 ac-2: a REAL unreadable prds/ keeps the row and writes no drop entry', async () => {
+    const queueHistory = require('../queueHistory.cjs');
+    const slug = `enum-eacces-${process.pid}`;
+    archived('ep6', slug);
+    const prdsDir = path.join(epicDir('ep6'), 'prds');
+    live('ep6', `other-${process.pid}`);
+    fs.chmodSync(prdsDir, 0o000);
+    try {
+      const state = { jobs: [row(slug, 'needs_review', 'ep6')] };
+      await scheduler.reconcile(state);
+      expect(state.jobs.find((j) => j.slug === slug)?.status).toBe('needs_review');
+      const hist = await queueHistory.readHistory({ limit: 500 });
+      expect(hist.filter((e) => e.slug === slug && e.kind === 'orphan-row-drop')).toHaveLength(0);
+    } finally {
+      fs.chmodSync(prdsDir, 0o755);
+    }
+  });
+
+  test('5841 ac-1: listPrdFiles returns [] for ENOENT and throws for ENOTDIR', async () => {
+    const prdParser = require('../../../scheduler/prdParser.cjs');
+    expect(await prdParser.listPrdFiles(path.join(tmpHome, 'nope', 'prds'))).toEqual([]);
+    const file = path.join(tmpHome, 'afile');
+    fs.writeFileSync(file, 'x');
+    await expect(prdParser.listPrdFiles(path.join(file, 'prds'))).rejects.toMatchObject({ code: 'ENOTDIR' });
+  });
+
+  test('5841 ac-3: a re-queued slug dropped again gets a second history entry', async () => {
+    const queueHistory = require('../queueHistory.cjs');
+    const slug = `redrop-${process.pid}`;
+    archived('ep7', slug);
+    await scheduler.reconcile({ jobs: [row(slug, 'needs_review', 'ep7')] });
+    await new Promise((r) => setTimeout(r, 5));
+    await scheduler.reconcile({ jobs: [row(slug, 'needs_review', 'ep7')] });
+    const hist = await queueHistory.readHistory({ limit: 500 });
+    const hits = hist.filter((e) => e.slug === slug && e.kind === 'orphan-row-drop');
+    expect(hits).toHaveLength(2);
+    expect(new Set(hits.map((h) => h.runId)).size).toBe(2);
+    for (const h of hits) expect(h.runId).toMatch(new RegExp(`^orphan-drop:${slug}:needs_review:\\d+$`));
+  });
 });

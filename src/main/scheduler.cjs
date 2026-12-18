@@ -2502,11 +2502,12 @@ async function reconcilePass(state) {
           if (job.status === 'needs_review' || job.status === 'investigating' || job.status === 'failed') {
             // Durable record of the drop (kind != 'terminal', so
             // historyTerminalBySlug ignores it).
+            const dropMs = Date.now();
             try {
               await queueHistory.appendHistory([{
                 kind: 'orphan-row-drop', slug: job.slug, cwd: job.cwd ?? null, epicId: job.epicId ?? null,
-                runId: `orphan-drop:${job.slug}:${job.status}`, priorStatus: job.status,
-                reason: 'prd-archived', at: new Date().toISOString(),
+                runId: `orphan-drop:${job.slug}:${job.status}:${dropMs}`, priorStatus: job.status,
+                reason: 'prd-archived', at: new Date(dropMs).toISOString(),
               }]);
             } catch (e) {
               console.warn('[scheduler] reconcile: orphan-row-drop history write failed', job.slug, e?.message);

@@ -217,8 +217,12 @@ async function listPrdFiles(prdsDir) {
   let entries;
   try {
     entries = await fsp.readdir(prdsDir);
-  } catch {
-    entries = [];
+  } catch (e) {
+    // Only a missing dir is an empty listing. Any other failure (EACCES, EIO,
+    // ENOTDIR) is thrown so reconcile can skip orphan drops for that project
+    // instead of mistaking an unreadable dir for an empty one (5841).
+    if (e && e.code === 'ENOENT') entries = [];
+    else throw e;
   }
   const files = entries
     .filter((f) => f.endsWith('.md') && !f.startsWith('.'))

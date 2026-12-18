@@ -36,9 +36,10 @@ test('Chat pane feed: every element stays inside the pane — two viewports, lig
         const page = await ctx.newPage()
         page.on('pageerror', (e) => pageErrors.push(`${label}: ${e.message}`))
         await page.route('http://fx.test/**', (r) =>
-          r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
+          r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
         )
         await page.goto('http://fx.test/')
+        expect(await page.evaluate(() => document.characterSet), `${label}: charset`).toBe('UTF-8')
         await page.addScriptTag({ content: bundle })
         await expect(page.getByTestId('epic-queue-panel')).toBeVisible()
         await expect(page.getByTestId('epic-queue-panel-item')).toHaveCount(1)

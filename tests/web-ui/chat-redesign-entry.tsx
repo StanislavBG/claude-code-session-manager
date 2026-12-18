@@ -77,13 +77,19 @@ const turns: ChatTurn[] = [
 const ticket = (id: string, status: PromptTicket['status'], text: string): PromptTicket =>
   ({ id, tabId: EPIC, sessionId: SID, cwd: CWD, text, status, createdAt: at(10) })
 
+// Scene seeds by location.hash: '#open-question' = q1 still open (no later user turn, idle);
+// '#streaming' = a running turn with no text yet and one live tool, so LiveStep renders.
+const scene = location.hash.slice(1)
+const sceneTurns = scene === 'open-question' ? turns.slice(0, turns.findIndex((t) => t.id === 'q1') + 1) : turns
 const chat = {
-  turns, running: true, queuedPosition: 0, started: true,
+  turns: sceneTurns, running: true, queuedPosition: 0, started: true,
   stream: 'Writing the nested-spawn fix…', liveToolUses: [tool('l1', 'Edit', 'src/main/lib/toolRisk.cjs')], lastEventKind: 'tool',
   queue: [ticket('t-q1', 'queued', 'Also add a doc note in tool-risk.md')],
   activeTicket: ticket('t-a', 'running', 'Implement the fix'),
   ticketHistory: [],
 } as unknown as TabChat
+if (scene === 'open-question') Object.assign(chat, { running: false, stream: '', liveToolUses: [], activeTicket: null, queue: [], lastEventKind: undefined })
+if (scene === 'streaming') Object.assign(chat, { running: true, stream: '', liveToolUses: [tool('l1', 'Bash', 'npx vitest run src/main/lib/__tests__/toolRisk.nested.test.ts')] })
 
 const ev = (id: string, min: number, caused: string | null, extra: Partial<PromptSessionEvent>): PromptSessionEvent =>
   ({ id, promptSessionId: EPIC, causedByEventId: caused, at: iso(min), kind: 'response', ...extra }) as PromptSessionEvent

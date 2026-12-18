@@ -37,14 +37,14 @@ test.afterAll(async () => {
   await browser?.close()
 })
 
-async function open(vp: { width: number; height: number }, scheme: 'light' | 'dark', errors: string[]) {
+async function open(vp: { width: number; height: number }, scheme: 'light' | 'dark', errors: string[], hash = '') {
   const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, timezoneId: 'America/Los_Angeles', locale: 'en-US' })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => errors.push(`${vp.width}x${vp.height}/${scheme}: ${e.message}`))
   await page.route('http://fx.test/**', (r) =>
     r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html class="${scheme}"><head><meta charset="utf-8"><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
   )
-  await page.goto('http://fx.test/')
+  await page.goto(`http://fx.test/${hash}`)
   await page.addScriptTag({ content: bundle })
   await expect(page.getByTestId('epic-detail-body')).toBeVisible()
   return { ctx, page }
@@ -100,14 +100,31 @@ for (const level of LEVELS) {
   })
 }
 
+const MANDATORY: { name: string; hash: string; testid: string }[] = [
+  { name: 'open-question', hash: '#open-question', testid: 'chat-needs-you-card' },
+  { name: 'streaming-turn', hash: '#streaming', testid: 'chat-live-step' },
+]
+
+for (const scene of MANDATORY) {
+  test(`scene ${scene.name}: 1440x1000 light + dark`, async () => {
+    const errors: string[] = []
+    for (const scheme of SCHEMES) {
+      const { ctx, page } = await open(WIDE, scheme, errors, scene.hash)
+      expect(await page.getByTestId(scene.testid).count(), `${scene.name}: ${scene.testid} present`).toBeGreaterThan(0)
+      await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
+      await shoot(page, scheme, `scene-${scene.name}-${WIDE.width}-${scheme}`)
+      await ctx.close()
+    }
+    expect(errors).toEqual([])
+  })
+}
+
 const SCENES: { name: string; testid: string; act?: (p: Page) => Promise<void> }[] = [
   { name: 'side-panel-activity', testid: 'epic-activity-open', act: async (p) => {
     await p.getByTestId('epic-activity-open').first().click()
     await expect(p.getByTestId('side-panel').first()).toBeVisible()
   } },
-  { name: 'streaming-turn', testid: 'chat-live-step' },
   { name: 'queued-ticket', testid: 'epic-queue-panel-item' },
-  { name: 'open-question', testid: 'chat-needs-you-card' },
 ]
 
 test('optional scenes: 1440x1000 light + dark (skip with a note when absent)', async () => {

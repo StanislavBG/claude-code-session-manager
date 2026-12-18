@@ -3,7 +3,8 @@
 <p class="lede">Session Manager has more than one screen, and each one earns its place. This
 chapter is a short walk through the rest of the cockpit — where to check on everything at once,
 what your agents remember, how to watch your usage and spending, and how to publish a page for the
-world to see.</p>
+world to see. It ends with <a href="#calm-chat">The calm chat</a>, a tour of how a session's
+chat shows its work.</p>
 
 <h2>Home and Project Home</h2>
 
@@ -252,6 +253,46 @@ project. Press <strong>Pair a service…</strong>, pick its project and tools, r
 gives you, and confirm the matching code. A service on the same machine can instead be paired by an agent with
 <code>service pair-local</code>, and shows as <em>paired locally</em>. You can revoke it at any time. Work a service opens arrives as a proposed Session that waits for you, unless you set its <strong>May start work it opens</strong> control to <strong>All projects</strong> or <strong>Selected projects</strong> (it starts <strong>Off</strong>). Work it may start begins on its own, and the Session row says <em>Auto-started by service</em> with the service's name. <strong>Create projects</strong> is off unless you tick it; when you do, the dialog asks which folder new
 projects go in.</p>
+
+<section id="calm-chat">
+<h2>The calm chat</h2>
+
+<p>A session's chat is calm by default. It shows what Claude said and what it made, and it folds
+the busy parts away until you ask for them.</p>
+
+<h3>The Detail menu</h3>
+
+<p>The <strong>Detail</strong> menu at the top of the chat sets how much you see. There are five
+levels:</p>
+
+<ul>
+  <li><strong>Summary</strong> shows only a short card of what the session did.</li>
+  <li><strong>Brief</strong> shows Claude's replies and folds everything else.</li>
+  <li><strong>Standard</strong> adds the folded lines for updates and tools.</li>
+  <li><strong>Detail</strong> opens those lines so you see each step.</li>
+  <li><strong>Raw</strong> shows everything Claude produced, word for word.</li>
+</ul>
+
+<p>Raw is the whole record. The other four levels only summarise or fold it; nothing is lost. Press
+the keys 1–5 to switch levels. Your choice is remembered per project.</p>
+
+<h3>Needs you, updates and tools</h3>
+
+<p>When Claude stops to ask you something, a <strong>Needs you</strong> card sits at the bottom of
+the chat. Answer it there to let the work go on.</p>
+
+<p>Small progress notes fold into one line, such as <strong>3 updates</strong>. Tool calls fold the
+same way, such as <strong>Used 4 tools</strong>, with the tool names beside it. Click a line to open
+it.</p>
+
+<p>Each message has a <strong>⋯</strong> menu. <strong>Copy</strong> copies the message, and
+<strong>Show raw</strong> shows exactly what Claude wrote.</p>
+
+<h3>The side panel</h3>
+
+<p>The side panel holds what the work produced: recordings, screenshots and documents, one tab
+each. Its last tab, <strong>Activity</strong>, lists the steps the session took.</p>
+</section>
 
 <div class="manual-takeaways">
   <h2>What you learned</h2>

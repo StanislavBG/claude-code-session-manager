@@ -1,6 +1,7 @@
 /**
  * Compact read-only panel making an Epic's chat.ts prompt queue visible:
- * the active ticket (if any), each queued ticket in FIFO order, and a short
+ * a classifying active ticket (a running one is hidden), each queued ticket in
+ * FIFO order as a right-aligned dashed bubble, and a short
  * tail of recent terminal ticketHistory entries. Pure presentation over
  * TabChat, plus a remove (×) button on each queued (not active) ticket.
  */
@@ -37,44 +38,37 @@ interface Props {
   chat: TabChat | undefined
 }
 
+const BUBBLE_CLASS =
+  'ml-auto flex w-fit min-w-0 max-w-[520px] items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2'
+const BUBBLE_LABEL_CLASS = 'text-[11px] font-medium text-fg-faint'
+
 export function EpicQueuePanel({ chat }: Props) {
-  const activeTicket = chat?.activeTicket
+  // Classification round-trip: chat.ts keeps activeTicket.status 'queued' while
+  // classifyPromptTicket is in flight. A running ticket is hidden — status lives in the header.
+  const classifying = chat?.activeTicket?.status === 'queued' ? chat.activeTicket : null
   const queue = chat?.queue ?? []
   const history = chat?.ticketHistory ?? []
 
-  if (!activeTicket && queue.length === 0 && history.length === 0) return null
+  if (!classifying && queue.length === 0 && history.length === 0) return null
 
-  // Classification round-trip: chat.ts:476 keeps activeTicket.status 'queued'
-  // while classifyPromptTicket is in flight, before dequeueNext dispatches it.
-  const activeLabel = activeTicket?.status === 'queued' ? 'classifying' : 'running'
   const recentHistory = [...history].reverse().slice(0, HISTORY_TAIL)
 
   return (
-    <div
-      className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg border border-line bg-bg-hi/40 px-3 py-2.5 text-xs"
-      data-testid="epic-queue-panel"
-    >
-      {activeTicket && (
-        <div className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-active">
-          <span className="shrink-0 rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-accent">
-            {activeLabel}
-          </span>
-          <span className="min-w-0 truncate text-fg-dim">{truncate(activeTicket.text, PREVIEW_MAX)}</span>
-        </div>
-      )}
-
-      {queue.length > 0 && (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 text-xs" data-testid="epic-queue-panel">
+      {(classifying || queue.length > 0) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-          {queue.map((ticket) => (
-            <div
-              key={ticket.id}
-              className="flex min-w-0 items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2"
-              data-testid="epic-queue-panel-item"
-            >
+          {classifying && (
+            <div className={BUBBLE_CLASS} data-testid="epic-queue-panel-active">
               <div className="min-w-0 flex-1">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide text-fg-faint">
-                  Queued · sends when this step ends
-                </div>
+                <div className={BUBBLE_LABEL_CLASS}>Sending…</div>
+                <span className="mt-0.5 block min-w-0 truncate text-fg-dim">{truncate(classifying.text, PREVIEW_MAX)}</span>
+              </div>
+            </div>
+          )}
+          {queue.map((ticket) => (
+            <div key={ticket.id} className={BUBBLE_CLASS} data-testid="epic-queue-panel-item">
+              <div className="min-w-0 flex-1">
+                <div className={BUBBLE_LABEL_CLASS}>Queued · sends when this step ends</div>
                 <span className="mt-0.5 block min-w-0 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
               </div>
               <button
@@ -93,7 +87,7 @@ export function EpicQueuePanel({ chat }: Props) {
       )}
 
       {recentHistory.length > 0 && (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-line pt-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
           {recentHistory.map((ticket) => (
             <div key={ticket.id} className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-history-item">
               <PrdStatusPill status={ticketDisplayStatus(ticket)} />

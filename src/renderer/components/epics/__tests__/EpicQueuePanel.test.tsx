@@ -63,20 +63,41 @@ describe('EpicQueuePanel', () => {
     expect(el.querySelector('[data-testid="epic-queue-panel"]')).toBeNull()
   })
 
-  it('renders the active ticket with a running label', () => {
+  it('hides a running active ticket; running-only renders null', () => {
     const chat = baseChat({ activeTicket: makeTicket({ id: 'active-1', text: 'active work', status: 'running' }) })
     const el = mount(<EpicQueuePanel chat={chat} />)
-    const active = el.querySelector('[data-testid="epic-queue-panel-active"]')
-    expect(active).not.toBeNull()
-    expect(active!.textContent).toContain('running')
-    expect(active!.textContent).toContain('active work')
+    expect(el.querySelector('[data-testid="epic-queue-panel"]')).toBeNull()
+    expect(el.textContent).not.toContain('active work')
   })
 
-  it('renders the active ticket as classifying while its status is still queued', () => {
+  it('renders a classifying active ticket as a Sending… bubble', () => {
     const chat = baseChat({ activeTicket: makeTicket({ id: 'active-1', text: 'active work', status: 'queued' }) })
     const el = mount(<EpicQueuePanel chat={chat} />)
-    const active = el.querySelector('[data-testid="epic-queue-panel-active"]')
-    expect(active!.textContent).toContain('classifying')
+    const active = el.querySelector('[data-testid="epic-queue-panel-active"]')!
+    expect(active.textContent).toContain('Sending…')
+    expect(active.textContent).toContain('active work')
+    expect(active.className).toContain('border-dashed')
+  })
+
+  it('queued bubble is right-aligned, width-capped, sentence-case label', () => {
+    const chat = baseChat({
+      activeTicket: makeTicket({ id: 'a-1', status: 'running', text: 'running work' }),
+      queue: [makeTicket({ id: 'q-1', text: 'next up' })],
+    })
+    const el = mount(<EpicQueuePanel chat={chat} />)
+    expect(el.textContent).not.toContain('running work')
+    const item = el.querySelector('[data-testid="epic-queue-panel-item"]')!
+    for (const c of ['ml-auto', 'min-w-0', 'max-w-[520px]', 'border-dashed']) expect(item.className).toContain(c)
+    expect(item.innerHTML).not.toContain('uppercase')
+    expect(item.textContent).toContain('Queued · sends when this step ends')
+    expect(item.querySelector('span.truncate')!.textContent).toBe('next up')
+  })
+
+  it('history-only renders history rows and no queue items', () => {
+    const chat = baseChat({ ticketHistory: [makeTicket({ id: 'h-1', status: 'done' })] })
+    const el = mount(<EpicQueuePanel chat={chat} />)
+    expect(el.querySelectorAll('[data-testid="epic-queue-panel-history-item"]')).toHaveLength(1)
+    expect(el.querySelector('[data-testid="epic-queue-panel-item"]')).toBeNull()
   })
 
   it('renders queued tickets in FIFO order as dashed cards', () => {

@@ -27,8 +27,14 @@ describe('feed column sizing', () => {
     expect(grids).toHaveLength(2)
     for (const g of grids) expect(g.className).toContain('grid-cols-[minmax(0,1fr)]')
     const spans = Array.from(panel.querySelectorAll('span.truncate'))
-    expect(spans).toHaveLength(3)
+    expect(spans).toHaveLength(2)
     for (const s of spans) expect(s.className).toContain('min-w-0')
+    const bubble = panel.querySelector('[data-testid=epic-queue-panel-item]')!
+    expect(bubble.className).toContain('min-w-0')
+    expect(bubble.className).toContain('max-w-[520px]')
+    const text = bubble.querySelector('span.truncate')!
+    expect(text.textContent!.length).toBeLessThan(320)
+    expect(text.textContent).toContain('…')
     act(() => root.unmount())
     el.remove()
   })

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { MessageMenu } from '../MessageMenu'
+import { Z } from '../../../lib/zLayers'
 
 let host: HTMLDivElement
 let root: Root
@@ -25,7 +26,7 @@ describe('MessageMenu', () => {
     expect(menu()).toBeNull()
     click(btn)
     expect(menu()!.className).toContain('w-[240px]')
-    expect(menu()!.className).toContain('z-50')
+    expect(menu()!.className).toContain(Z.dialog)
     expect(q('chat-message-menu-copy')!.textContent).toBe('Copy')
     expect(q('chat-message-menu-raw')!.textContent).toBe('Show raw')
   })

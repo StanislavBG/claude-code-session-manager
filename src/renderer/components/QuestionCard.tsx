@@ -3,6 +3,7 @@ import { useQuestionDrafts, questionCardKey, type QuestionDraft } from '../state
 import { normalizeQuestions } from '../lib/stopSignal'
 import { composeQuestionReply, type QuestionResolution } from '../lib/questionReply'
 import type { QuestionCardState } from '../lib/questionCardState'
+import { NeedsYouCard, NeedsYouAction, DecidedNotice } from './chat/NeedsYouCard'
 
 /**
  * QuestionCard — the body of a needs-input question turn. Each question gets
@@ -135,13 +136,12 @@ export function QuestionCard({
         </ol>
         <div className={`mt-2 border-t pt-2 text-xs ${tintClass}`}>
           {cardState === 'answered' ? (
-            <span data-testid="question-card-answered" className={`rounded border border-current px-2 py-0.5 font-semibold ${textClass}`}>
-              Answered
-            </span>
+            <DecidedNotice tone="done" text={<span data-testid="question-card-answered" className={textClass}>Answered</span>} />
           ) : cardState === 'superseded' ? (
-            <span data-testid="question-card-superseded" className={`rounded border border-current px-2 py-0.5 font-semibold ${textClass}`}>
-              Superseded by a newer question
-            </span>
+            <DecidedNotice
+              tone="neutral"
+              text={<span data-testid="question-card-superseded" className={textClass}>Superseded by a newer question</span>}
+            />
           ) : submitted === 'queued' ? (
             <span data-testid="question-card-queued">Reply queued — it sends when the current run finishes.</span>
           ) : (
@@ -154,7 +154,10 @@ export function QuestionCard({
 
   const everyResolved = allResolved(questions.length, resolved)
 
-  return (
+  // tintClass/textClass are deliberately ignored while open — the NeedsYouCard shell owns the look.
+  const openButtonClass = 'rounded-lg border border-current px-3 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent text-fg'
+
+  const body = (
     <div data-testid="question-card" data-card-state={cardState}>
       <ol className="space-y-3">
         {questions.map((q, i) => {
@@ -173,7 +176,7 @@ export function QuestionCard({
                     type="button"
                     data-testid="question-edit"
                     onClick={() => useQuestionDrafts.getState().reopen(key, i)}
-                    className={buttonClass}
+                    className={openButtonClass}
                   >
                     Edit
                   </button>
@@ -201,7 +204,7 @@ export function QuestionCard({
                       data-testid="question-answer-submit"
                       onClick={() => commitAnswer(i)}
                       disabled={!text.trim()}
-                      className={buttonClass}
+                      className={openButtonClass}
                     >
                       Answer
                     </button>
@@ -210,7 +213,7 @@ export function QuestionCard({
                       data-testid="question-delegate"
                       onClick={() => delegate(i)}
                       title="Let the agent decide — any text typed above is sent as a note"
-                      className={buttonClass}
+                      className={openButtonClass}
                     >
                       You decide
                     </button>
@@ -221,16 +224,26 @@ export function QuestionCard({
           )
         })}
       </ol>
-      <div className={`mt-2 flex flex-wrap items-center gap-2 border-t pt-2 text-xs ${tintClass}`}>
+      <div className="mt-2 border-t border-line pt-2 text-xs">
         <span data-testid="question-progress">
           {resolvedCount} of {questions.length} answered · your reply sends when every question has an answer or “You decide”.
         </span>
-        {everyResolved ? (
-          <button type="button" data-testid="question-send" onClick={trySend} className={buttonClass}>
-            Send answers
-          </button>
-        ) : null}
       </div>
     </div>
+  )
+
+  return (
+    <NeedsYouCard
+      kind="question"
+      headline={<span className="whitespace-pre-wrap">{questions[0]}</span>}
+      body={body}
+      actions={
+        everyResolved ? (
+          <NeedsYouAction variant="primary" testId="question-send" onClick={trySend}>
+            Send answers
+          </NeedsYouAction>
+        ) : null
+      }
+    />
   )
 }

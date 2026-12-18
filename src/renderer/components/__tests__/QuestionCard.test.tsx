@@ -223,8 +223,16 @@ describe('QuestionCard', () => {
     expect(container!.querySelector(`[data-testid="${testid}"]`)!.textContent).toBe(label)
     expect(all('textarea')).toHaveLength(0)
     expect(all('button')).toHaveLength(0)
+    expect(container!.querySelector('[data-testid="chat-decided-notice"]')!.getAttribute('data-tone')).toBe(state === 'answered' ? 'done' : 'neutral')
+    expect(container!.querySelector('[data-testid="chat-needs-you-card"]')).toBeNull()
     expect(container!.textContent).toContain('Use **bold**?')
     expect(container!.querySelector('strong')).toBeNull()
+  })
+
+  it('CORE: an open question renders inside the NeedsYouCard shell', () => {
+    render()
+    expect(container!.querySelector('[data-testid="chat-needs-you-card"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="chat-needs-you-kind"]')!.textContent).toContain('question')
   })
 
   it('EDGE: typed text is restored after unmount and remount', () => {

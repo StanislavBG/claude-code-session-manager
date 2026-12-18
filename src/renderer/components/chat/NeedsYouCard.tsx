@@ -26,7 +26,7 @@ export function NeedsYouCard({ kind, headline, body, meta, actions, details, det
       <div data-testid="chat-needs-you-headline" className="font-serif text-[19px] leading-snug text-fg mt-1.5">
         {headline}
       </div>
-      {body != null && <p className="text-sm text-fg-dim mt-1.5">{body}</p>}
+      {body != null && <div className="text-sm text-fg-dim mt-1.5">{body}</div>}
       <div className="flex items-center gap-2 mt-3.5">
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
         {hasDetails && (
@@ -57,11 +57,12 @@ const VARIANT: Record<NeedsYouActionVariant, string> = {
 }
 
 export function NeedsYouAction({
-  variant, onClick, children, disabled,
-}: { variant: NeedsYouActionVariant; onClick: () => void; children?: ReactNode; disabled?: boolean }) {
+  variant, onClick, children, disabled, testId,
+}: { variant: NeedsYouActionVariant; onClick: () => void; children?: ReactNode; disabled?: boolean; testId?: string }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       data-variant={variant}
       disabled={disabled}
       onClick={onClick}

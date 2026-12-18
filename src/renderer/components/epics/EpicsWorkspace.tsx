@@ -20,7 +20,6 @@ import { EpicQueueControls } from './EpicQueueControls'
 import { EpicDetail } from './EpicDetail'
 import { EpicComposer, canCompose } from './EpicComposer'
 import { EpicApprovalBar } from './EpicApprovalBar'
-import { ChatStatusPill } from './ChatStatusPill'
 import { NewEpicCard } from './NewEpicCard'
 import { usePendingRestore } from '../../state/pendingRestore'
 import { useLayout } from '../../state/layout'
@@ -323,15 +322,12 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
             <EpicApprovalBar epic={selectedEpic} />
           ) : (
             selectedMode === 'chat' && canCompose(selectedEpic) && (
-              <>
-              <ChatStatusPill epicId={selectedEpic.id} />
               <EpicComposer
                 epic={selectedEpic}
                 snapshots={snapshots}
                 quote={quote}
                 onClearQuote={() => setQuote(undefined)}
               />
-              </>
             )
           )}
         </div>

@@ -151,7 +151,9 @@ describe('Epic worktree isolation UI (PRD 1035)', () => {
     const { el } = await mountActiveEpicWithWorktree(undefined)
     const metaLine = el.querySelector('[data-testid="epic-detail-meta-line"]')
     expect(metaLine).not.toBeNull()
-    expect(metaLine!.textContent).toContain('No agent')
+    // agent/branch moved to chat-side-panel-activity; the meta line is kind · state · turns
+    expect(metaLine!.textContent).toMatch(/· \w[\w ]* · \d+ turns/)
+    expect(metaLine!.textContent).not.toContain('No agent')
     expect(metaLine!.textContent).not.toContain('sm-epic/')
     expect(el.querySelector('[data-testid="epic-merge-to-main"]')).toBeNull()
     expect(el.textContent).not.toContain('Merge to main')
@@ -166,7 +168,9 @@ describe('Epic worktree isolation UI (PRD 1035)', () => {
       status: 'active',
     })
     const metaLine = el.querySelector('[data-testid="epic-detail-meta-line"]')
-    expect(metaLine!.textContent).toContain('sm-epic/epic-x')
+    // moved to chat-side-panel-activity
+    expect(metaLine!.textContent).not.toContain('sm-epic/epic-x')
+    expect(metaLine!.textContent).toMatch(/\d+ turns/)
     expect(el.querySelector('[data-testid="epic-merge-to-main"]')).toBeNull()
     expect(el.querySelector('[data-testid="epic-worktree-conflict-banner"]')).toBeNull()
   })

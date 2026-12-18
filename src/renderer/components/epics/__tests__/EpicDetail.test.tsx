@@ -150,7 +150,7 @@ describe('EpicDetail (PRD 827)', () => {
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
     expect(el.querySelector('[data-testid="epic-detail"]')).not.toBeNull()
-    expect(el.querySelector('[role="status"]')?.textContent).toContain('active')
+    expect(el.querySelector('[data-testid="chat-status-pill-waiting"]')).not.toBeNull()
     expect(el.textContent).toContain('FEATURE')
     expect(el.querySelector('h1')?.textContent).toBe('Ship it')
     expect(el.textContent).toContain('Get it out the door.')
@@ -279,40 +279,26 @@ describe('EpicDetail (PRD 827)', () => {
     expect(el.querySelector('[data-testid="epic-detail-goal-more"]')).toBeNull()
   })
 
-  it('renders the Agent chip with the persona name and a condensed model family when the persona has an explicit override', async () => {
-    installWindowApiMock({
-      runtimeInfo: { modelAlias: 'claude-sonnet-4-5', modelSource: 'persona', resolvedModelId: 'claude-sonnet-4-5', resolvedFrom: 'transcript' },
-    })
-
-    const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature', undefined, 'architect')
-    const session = usePromptSessions.getState().approveProposed(proposed.id)!
-
-    const el = mount(createElement(EpicDetail, { promptSession: session }))
+  it('renders the Agent chip', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv1', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    const chip = el.querySelector('[data-testid="epic-agent-tag"]')
-    expect(chip).not.toBeNull()
-    expect(chip?.textContent).toBe('architect · sonnet')
-    // The tag's title carries the full verbose, evidence-backed line (not the
-    // condensed text shown in the button itself) — hovering surfaces it,
-    // matching formatEffectiveRuntimeLine's own text.
-    expect(chip?.getAttribute('title')).toContain('Sonnet 4.5')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-tag']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('renders the Agent chip labeled "inherited" (not an explicit choice) when the persona model is inherit/unset', async () => {
-    installWindowApiMock({
-      runtimeInfo: { modelAlias: null, modelSource: 'inherit', resolvedModelId: null, resolvedFrom: null },
-    })
-
-    const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature', undefined, 'dev-lead')
-    const session = usePromptSessions.getState().approveProposed(proposed.id)!
-
-    const el = mount(createElement(EpicDetail, { promptSession: session }))
+  it('renders no inherited Agent chip in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv2', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    const chip = el.querySelector('[data-testid="epic-agent-tag"]')
-    expect(chip).not.toBeNull()
-    expect(chip?.textContent).toBe('dev-lead · inherited')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-tag']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
   it('renders no Agent chip at all when the Epic has no agentType', async () => {
@@ -327,39 +313,26 @@ describe('EpicDetail (PRD 827)', () => {
     expect(el.querySelector('[data-testid="epic-agent-tag"]')).toBeNull()
   })
 
-  it('renders the Epic cwd\'s branch in the compact meta line when useBranch resolves one', async () => {
-    installWindowApiMock({ branch: 'epic/contextual-chat' })
-
-    // Unique cwd: useBranch.ts caches git-branch lookups per cwd for 30s —
-    // a cwd shared with another test's differently-stubbed branch would read
-    // that test's cached value instead of this test's mock.
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-branch-a', 'Ship it', 'feature')
-
-    const el = mount(createElement(EpicDetail, { promptSession: session }))
+  it('renders no branch in the header meta line', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv3', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    const metaLine = el.querySelector('[data-testid="epic-detail-meta-line"]')
-    expect(metaLine).not.toBeNull()
-    expect(metaLine?.textContent).toContain('epic/contextual-chat')
-    expect(metaLine?.textContent).toContain('No agent')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-tag']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('shows a "No agent" chip plus the runtime line (overrides included) when there is no agent', async () => {
-    installWindowApiMock({ branch: null, runtimeInfo: { modelAlias: null, modelSource: 'inherit', resolvedModelId: null, resolvedFrom: null } })
-
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-branch-null', 'Ship it', 'feature')
-    const withOverride = { ...session, agentType: undefined, model: 'claude-opus-4-5', effort: 'high' } as typeof session
-
-    const el = mount(createElement(EpicDetail, { promptSession: withOverride }))
+  it('renders no No-agent chip or runtime line in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv4', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    expect(el.querySelector('[data-testid="epic-agent-tag"]')).toBeNull()
-    expect(el.querySelector('[data-testid="epic-no-agent-chip"]')?.textContent).toBe('No agent')
-    const runtime = el.querySelector('[data-testid="epic-runtime-line"]')
-    expect(runtime).not.toBeNull()
-    expect(runtime?.textContent).toContain('opus')
-    expect(runtime?.textContent).toContain('effort high')
-    expect(el.querySelector('[data-testid="epic-develop-loop-off-chip"]')).toBeNull()
+    const header = el.querySelector('header')!
+    for (const id of ['epic-no-agent-chip', 'epic-runtime-line']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
   it('PRD 3017: a codex Epic shows the agent-CLI chip (with its model) and hides the Claude runtime line and persona model/effort', async () => {
@@ -382,77 +355,53 @@ describe('EpicDetail (PRD 827)', () => {
     const el2 = mount(createElement(EpicDetail, { promptSession: codexAgent }))
     await flushAsync(2)
     expect(el2.querySelector('[data-testid="epic-agent-cli-chip"]')?.textContent).toBe('Codex')
-    expect(el2.querySelector('[data-testid="epic-agent-tag"]')?.textContent).toBe('architect')
+    // moved to chat-side-panel-activity
+    expect(el2.querySelector('[data-testid="epic-agent-tag"]')).toBeNull()
     expect(el2.querySelector('[data-testid="epic-runtime-line"]')).toBeNull()
   })
 
-  it('PRD 3017: a Claude Epic shows no agent-CLI chip', async () => {
-    installWindowApiMock({ branch: null, runtimeInfo: { modelAlias: null, modelSource: 'inherit', resolvedModelId: null, resolvedFrom: null } })
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-cli-claude', 'Ship it', 'feature')
-    const el = mount(createElement(EpicDetail, { promptSession: { ...session, agentCli: 'claude' } as typeof session }))
+  it('PRD 3017: a Claude Epic shows no agent-CLI chip and no runtime line in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv5', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-    expect(el.querySelector('[data-testid="epic-agent-cli-chip"]')).toBeNull()
-    expect(el.querySelector('[data-testid="epic-runtime-line"]')).not.toBeNull()
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-cli-chip', 'epic-runtime-line']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('shows a "Develop loop off" chip only when developLoop === false', async () => {
-    installWindowApiMock({ branch: null })
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-loop-off', 'Ship it', 'feature')
-
-    const off = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false } }))
+  it('renders no Develop loop off chip in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv6', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-    expect(off.querySelector('[data-testid="epic-develop-loop-off-chip"]')?.textContent).toBe('Develop loop off')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-develop-loop-off-chip']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('CORE: the compact meta line joins agent · model · effort · branch into one mono string, with the agent segment staying clickable', async () => {
-    installWindowApiMock({
-      branch: 'sm-epic/introduce-second-action',
-      runtimeInfo: {
-        modelAlias: 'opus',
-        modelSource: 'persona',
-        resolvedModelId: 'claude-opus-5',
-        resolvedFrom: 'transcript',
-        personaEffort: 'medium',
-        personaEffortSource: 'persona',
-      },
-    })
-
-    const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj-branch-b', 'Ship it', 'feature', undefined, 'architect')
-    const session = usePromptSessions.getState().approveProposed(proposed.id)!
-
-    const el = mount(createElement(EpicDetail, { promptSession: session }))
+  it('CORE: the meta line no longer carries agent/model/effort/branch', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv7', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    const metaLine = el.querySelector('[data-testid="epic-detail-meta-line"]') as HTMLElement
-    expect(metaLine).not.toBeNull()
-    expect(metaLine.className).toContain('font-mono')
-    expect(metaLine.className).toContain('truncate')
-    expect(metaLine.textContent).toBe('architect · opus · effort medium · sm-epic/introduce-second-action')
-
-    const agentBtn = metaLine.querySelector('[data-testid="epic-agent-tag"]') as HTMLButtonElement
-    expect(agentBtn).not.toBeNull()
-    expect(agentBtn.tagName).toBe('BUTTON')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-tag', 'epic-runtime-line']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('suffixes the branch segment with the worktree status when it is not the normal active/isolated state', async () => {
-    installWindowApiMock()
-
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
-    usePromptSessions.setState({
-      sessions: {
-        ...usePromptSessions.getState().sessions,
-        [session.id]: {
-          ...session,
-          worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'needs_merge_resolution' },
-        },
-      },
-    })
-    const withWorktree = usePromptSessions.getState().sessions[session.id]
-
-    const el = mount(createElement(EpicDetail, { promptSession: withWorktree }))
+  it('renders no worktree branch suffix in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv8', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-
-    expect(el.querySelector('[data-testid="epic-detail-meta-line"]')?.textContent).toContain('sm-epic/foo (merge conflict)')
+    const header = el.querySelector('header')!
+    for (const id of ['epic-agent-tag']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
   it('CORE: the turns-ago caption counts only user+assistant turns, not transcript-feed event turns', async () => {
@@ -486,43 +435,15 @@ describe('EpicDetail (PRD 827)', () => {
     expect(turnsAgo.getAttribute('title')).toContain(`session ${session.claudeSessionId}`)
   })
 
-  it('shows the context readout after the branch only when usage carries lastContext, toned once large', async () => {
-    installWindowApiMock({ branch: 'epic/ctx' })
-    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-ctx', 'Ship it', 'feature')
-    const { AMBER_TEXT } = await import('../../ChatTranscriptTurn')
-    const chat = { turns: [{ id: 't1', role: 'user', text: 'hi', at: Date.now() }], running: false, stream: '', queuedPosition: 0 } as any
-    useChat.setState({ chats: { [session.id]: chat } })
-
-    // Absent without usage.
-    let el = mount(createElement(EpicDetail, { promptSession: session }))
+  it('renders no context readout in the header', async () => {
+    // moved to chat-side-panel-activity
+    installWindowApiMock({ branch: 'sm-epic/x', runtimeInfo: { modelAlias: 'opus', modelSource: 'persona', resolvedModelId: 'claude-opus-5', resolvedFrom: 'transcript' } })
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj-mv9', 'Ship it', 'feature', undefined, 'architect')
+    const el = mount(createElement(EpicDetail, { promptSession: { ...session, developLoop: false, worktree: { dir: '/tmp/wt', branch: 'sm-epic/foo', baseCwd: '/tmp/proj', status: 'active' } } as typeof session }))
     await flushAsync(2)
-    expect(el.querySelector('[data-testid="epic-detail-context"]')).toBeNull()
-    act(() => root?.unmount())
-    container?.remove()
-
-    // Present, small: neutral, after the branch text.
-    useEpicUsage.setState({ usage: { [session.id]: { inputTokens: 10, outputTokens: 5, lastContext: 120_000, calls: 2 } } })
-    el = mount(createElement(EpicDetail, { promptSession: session }))
-    await flushAsync(2)
-    let ctx = el.querySelector('[data-testid="epic-detail-context"]') as HTMLElement
-    expect(ctx).not.toBeNull()
-    expect(ctx.textContent).toContain('context 120K')
-    const meta = el.querySelector('[data-testid="epic-detail-meta-line"]')!.textContent!
-    expect(meta.indexOf('epic/ctx')).toBeLessThan(meta.indexOf('context 120K'))
-    expect(ctx.className).not.toContain(AMBER_TEXT)
-    act(() => root?.unmount())
-    container?.remove()
-
-    // Large: attention tone + New Session hint.
-    useEpicUsage.setState({ usage: { [session.id]: { inputTokens: 10, outputTokens: 5, lastContext: 412_000, calls: 9 } } })
-    el = mount(createElement(EpicDetail, { promptSession: session }))
-    await flushAsync(2)
-    ctx = el.querySelector('[data-testid="epic-detail-context"]') as HTMLElement
-    expect(ctx.textContent).toContain('context 412K')
-    expect(ctx.className).toContain(AMBER_TEXT)
-    expect(ctx.getAttribute('title')).toMatch(/every turn re-reads/i)
-    expect(ctx.getAttribute('title')).toMatch(/New Session/)
-    expect(ctx.getAttribute('title')).not.toMatch(/fresh session/i)
+    const header = el.querySelector('header')!
+    for (const id of ['epic-detail-context']) expect(header.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    expect(header.textContent).not.toContain('sm-epic/')
   })
 
   it('renders "Resume" instead of "Mark completed" for a completed Epic', async () => {
@@ -1485,81 +1406,53 @@ describe('EpicDetail (PRD 827)', () => {
     })
   })
 
-  describe('Detail dial + hidden-events divider (PRD 1468)', () => {
-    it('CORE: the active verbosity segment is filled accent, inactive segments are dim text', async () => {
+  describe('chat header (chat-header-rework)', () => {
+    it('StatusPill reads needs for an open question and done for a completed Epic', async () => {
       installWindowApiMock()
-
-      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
-      const el = mount(createElement(EpicDetail, { promptSession: session }))
-
-      // Default verbosity is 'standard' (CHAT_VERBOSITY_DEFAULT).
-      const active = el.querySelector('[data-testid="epic-verbosity-standard"]') as HTMLButtonElement
-      expect(active.className).toContain('bg-accent')
-      expect(active.className).toContain('text-white')
-
-      const inactive = el.querySelector('[data-testid="epic-verbosity-raw"]') as HTMLButtonElement
-      expect(inactive.className).not.toContain('bg-accent')
-      expect(inactive.className).toContain('text-fg-dim')
-
-      expect(el.querySelector('[data-testid="epic-verbosity-hidden-count"]')).toBeNull()
-    })
-
-    it('reads "conversation" with no count when nothing is hidden', async () => {
-      installWindowApiMock()
-
       const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
       useChat.setState({
-        chats: {
-          [session.id]: {
-            turns: [{ id: 't-user', role: 'user', text: 'do the thing', at: 1000 }],
-            running: false,
-            stream: '',
-            queuedPosition: 0,
-          } as any,
-        },
+        chats: { [session.id]: { turns: [], running: false, stream: '', queuedPosition: 0, ticketHistory: [{ id: 'q1', status: 'needs-input', text: 'which one?', prompt: 'which one?', at: 1 }] } as any },
       })
+      let el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(el.querySelector('[data-testid="chat-status-pill-needs"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-detail-meta-line"]')!.textContent).toMatch(/· needs you · 0 turns/)
+      act(() => root?.unmount())
+      container?.remove()
 
-      const el = mount(createElement(EpicDetail, { promptSession: session }))
-
-      const divider = el.querySelector('[data-testid="epic-hidden-events-divider"]') as HTMLElement
-      expect(divider).not.toBeNull()
-      expect(divider.textContent).toContain('conversation')
-      expect(divider.textContent).not.toContain('hidden')
+      useChat.setState({ chats: {} })
+      const done = { ...session, status: 'completed' } as typeof session
+      usePromptSessions.setState({ sessions: { ...usePromptSessions.getState().sessions, [session.id]: done } })
+      el = mount(createElement(EpicDetail, { promptSession: done }))
+      expect(el.querySelector('[data-testid="chat-status-pill-done"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-resume"]')).not.toBeNull()
     })
 
-    it('CORE: shows the hidden-events divider text and reveals the hidden level on click', async () => {
+    it('renders DetailMenu, no verbosity dial, no hidden-events divider', async () => {
       installWindowApiMock()
-
       const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
-      useChat.setState({
-        chats: {
-          [session.id]: {
-            turns: [
-              { id: 't-user', role: 'user', text: 'do the thing', at: 1000 },
-              // 'tool_use' is a DETAIL-level event — hidden at the default
-              // 'standard' verbosity (chatVerbosity.ts's DETAIL_EVENT_KINDS).
-              { id: 't-tool', role: 'event', kind: 'tool_use', text: 'Bash', at: 1500 },
-              { id: 't-assistant', role: 'assistant', text: 'done', at: 2000 },
-            ],
-            running: false,
-            stream: '',
-            queuedPosition: 0,
-          } as any,
-        },
-      })
-
       const el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(el.querySelector('header [data-testid="chat-detail-menu"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-verbosity-dial"]')).toBeNull()
+      expect(el.querySelector('[data-testid="epic-hidden-events-divider"]')).toBeNull()
+    })
 
-      const divider = el.querySelector('[data-testid="epic-hidden-events-divider"]') as HTMLButtonElement
-      expect(divider).not.toBeNull()
-      expect(divider.textContent).toContain('conversation · 1 low-level events hidden')
+    it('renders Activity only when onOpenActivity is provided, before Mark completed', async () => {
+      installWindowApiMock()
+      const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      const session = usePromptSessions.getState().approveProposed(proposed.id)!
+      let el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(el.querySelector('[data-testid="epic-activity-open"]')).toBeNull()
+      act(() => root?.unmount())
+      container?.remove()
 
-      act(() => divider.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-
-      // Revealed to 'detail' — the dial's active segment moves, and the
-      // divider reports nothing left hidden.
-      expect((el.querySelector('[data-testid="epic-verbosity-detail"]') as HTMLElement).className).toContain('bg-accent')
-      expect((el.querySelector('[data-testid="epic-hidden-events-divider"]') as HTMLElement).textContent).toBe('conversation')
+      const onOpenActivity = vi.fn()
+      el = mount(createElement(EpicDetail, { promptSession: session, onOpenActivity }))
+      const btn = el.querySelector('[data-testid="epic-activity-open"]') as HTMLButtonElement
+      expect(btn).not.toBeNull()
+      const mark = el.querySelector('[data-testid="epic-mark-completed"]')!
+      expect(btn.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      act(() => btn.click())
+      expect(onOpenActivity).toHaveBeenCalled()
     })
   })
 

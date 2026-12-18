@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChat, attachTranscriptFeed, detachTranscriptFeed, type ChatTurn } from '../../state/chat'
 import { buildEpicTimeline } from '../../lib/epicTimeline'
 import { bareSlug } from '../../lib/depSlugResolve'
@@ -10,9 +10,8 @@ import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
 import { EpicChangesView } from './EpicChangesView'
 import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
-import { EpicStatusChip, EpicKindTag, EpicAgentCliChip, EpicStartedByTag, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
+import { EpicKindTag, EpicAgentCliChip, EpicStartedByTag, InboundProposalCard } from './epic-primitives'
 import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrigin'
-import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
 import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT } from '../ChatTranscriptTurn'
@@ -23,29 +22,27 @@ import { ArtifactReadyCard } from './ArtifactReadyCard'
 import { CrossProjectReplyCard, CrossProjectReplyReceipt } from './CrossProjectReplyCard'
 import { OwnerCommentCard } from './OwnerCommentCard'
 import { useMacros } from '../../lib/useMacros'
-import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
-import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
-import { formatEffectiveRuntimeLine, formatCompactRuntime } from './EffectiveRuntimeLine'
+import { openPrdSlug } from '../../lib/epicNav'
+import { StatusPill, chatToneFor, CHAT_TONE_LABEL, type ChatLiveState } from '../chat/StatusPill'
+import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
+import { hasOpenQuestion } from '../../lib/needsHuman'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { RunLogViewer } from '../tabs/plans/RunLogViewer'
 import { formatAgo, formatDuration, formatTimingLabel } from '../../lib/formatTime'
 import { renderChatMarkdown } from '../../lib/renderChatMarkdown'
 import { toast } from '../../state/toast'
 import { useScheduledPrds } from '../../lib/useScheduledPrds'
-import { useBranch } from '../../lib/useBranch'
 import type { ScheduleJob } from '../../../preload/api'
 import { parseTranscriptTurns, selectNewTurns } from '../../lib/terminalHandoffTranscript'
 import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
 import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
 import {
   ASSISTANT_CLAMP_CHARS,
-  CHAT_VERBOSITY_DISPLAY_ORDER,
   CHAT_VERBOSITY_META,
   levelNumber,
   showsToolStrip,
   showsInjectedPreamble,
   openingPromptClamp,
-  type ChatVerbosity,
 } from '../../lib/chatVerbosity'
 
 /**
@@ -574,77 +571,14 @@ function lastActivityAt(session: PromptSession, events: PromptSessionEvent[], tu
 
 interface Props {
   promptSession: PromptSession
+  /** Supplied by the side-panel host; the Activity button renders only when set. */
+  onOpenActivity?: () => void
   /** Wired from EpicsWorkspace (the shared parent of this component and the
    *  sibling EpicComposer) — forwarded to every Turn rendered in the
    *  Discussion timeline so its hover "Quote" button can seed the composer's
    *  reply-context strip. Omitted entirely for callers with no composer to
    *  seed. */
   onQuote?: (text: string) => void
-}
-
-/**
- * Three-position density dial for the Discussion feed. Writes a PER-EPIC
- * override (state/chatPrefs.ts) — picking the level that already equals the
- * global default clears the override rather than pinning a copy, so the Epic
- * keeps following the default afterwards.
- */
-function VerbosityDial({
-  value,
-  onChange,
-}: {
-  value: ChatVerbosity
-  onChange: (level: ChatVerbosity) => void
-}) {
-  return (
-    <div className="flex items-center gap-2" data-testid="epic-verbosity-dial">
-      <span className="font-mono text-[10.5px] text-fg-faint" data-testid="epic-verbosity-dial-label">
-        Detail
-      </span>
-      <div className="flex overflow-hidden rounded-md border border-line">
-        {CHAT_VERBOSITY_DISPLAY_ORDER.map((level) => (
-          <button
-            key={level}
-            type="button"
-            onClick={() => onChange(level)}
-            title={`Level ${levelNumber(level)} · ${CHAT_VERBOSITY_META[level].label} — ${CHAT_VERBOSITY_META[level].hint}`}
-            aria-pressed={value === level}
-            aria-label={`Verbosity level ${levelNumber(level)}, ${CHAT_VERBOSITY_META[level].label}`}
-            data-testid={`epic-verbosity-${level}`}
-            className={`px-2 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-wide ${
-              value === level ? 'bg-accent text-white' : 'text-fg-dim hover:bg-hi'
-            }`}
-          >
-            {CHAT_VERBOSITY_META[level].label}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-/**
- * Centred hairline divider at the top of the Discussion conversation (after
- * the opening-prompt turn/launch-briefing card) — the honest "some of this
- * feed is filtered" signal, replacing the dial's old inline "N hidden"
- * counter. Clicking performs the same reveal as the footer's
- * epic-verbosity-reveal button (jump to the quietest level that shows
- * everything currently hidden) — a no-op when nothing is hidden.
- */
-function HiddenEventsDivider({ hiddenCount, onReveal }: { hiddenCount: number; onReveal: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onReveal}
-      data-testid="epic-hidden-events-divider"
-      className="flex w-full items-center gap-3 text-left"
-    >
-      <span className="h-px flex-1 bg-rule" aria-hidden="true" />
-      <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">
-        {hiddenCount > 0 ? `conversation · ${hiddenCount} low-level events hidden` : 'conversation'}
-      </span>
-      <span className="h-px flex-1 bg-rule" aria-hidden="true" />
-    </button>
-  )
 }
 
 /**
@@ -662,7 +596,7 @@ function DetailTabs({
   onChange: (v: ViewKey) => void
 }) {
   return (
-    <div className="flex items-center gap-4" role="tablist">
+    <div className="flex items-center gap-[22px]" role="tablist">
       {options.map(({ key, label }) => (
         <button
           key={key}
@@ -679,7 +613,7 @@ function DetailTabs({
   )
 }
 
-export function EpicDetail({ promptSession, onQuote }: Props) {
+export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
   const epicId = promptSession.id
   const { cwd, claudeSessionId: sessionId } = promptSession
   const isCompleted = promptSession.status === 'completed'
@@ -760,21 +694,6 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
     return () => detachTranscriptFeed(epicId)
   }, [epicId])
 
-  // Resolves the Agent+model readout for the header chip: read-only, mirrors
-  // EpicTerminalPane's resolveEpicModel but for DISPLAY only (never affects
-  // which model actually launches). Alias, evidence-backed concrete model,
-  // effort level and each field's provenance all come from one resolver
-  // (agents:resolve-model-info + the settings scope chain), rendered by the
-  // same EffectiveRuntimeLine New Session mounts — never a second divergent
-  // formatter. `null` while loading or on IPC failure; the chip simply shows
-  // no model detail in that case rather than a fabricated one.
-  const agentType = promptSession.agentType
-  const developLoopOff = promptSession.developLoop === false
-  // A non-Claude Epic (Codex, Gemini CLI, …) runs no Claude model/effort, so
-  // the Claude runtime readout is hidden for it; the CLI chip names the runner.
-  const nonClaudeCli = agentCliLabel(promptSession.agentCli) !== null
-  const runtimeInfo = useEffectiveModelInfo(cwd, agentType ?? null, { model: promptSession.model, effort: promptSession.effort })
-
   // Tab state resets to Discussion on every Epic change.
   useEffect(() => {
     setView('discussion')
@@ -788,6 +707,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
   const hydrateChatPrefs = useChatPrefs((s) => s.hydrate)
   const setProjectVerbosity = useChatPrefs((s) => s.setProjectVerbosity)
   useEffect(() => { void hydrateChatPrefs(cwd) }, [hydrateChatPrefs, cwd])
+  useDetailLevelKeys((level) => setProjectVerbosity(cwd, level))
   const verbosity = resolveProjectVerbosity(globalVerbosity, perProjectVerbosity, cwd)
 
   const turns = chat?.turns ?? EMPTY_TURNS
@@ -855,10 +775,12 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
     [sessionEvents],
   )
   const status = epicDisplayStatus(epicId, snapshots)
+  // Same live inputs as lib/chatStatus.ts.
+  const liveChatState: ChatLiveState = chat?.running ? 'running' : hasOpenQuestion(chat?.ticketHistory) ? 'needs-input' : 'idle'
+  const chatTone = chatToneFor(status, liveChatState)
   const attachedPrds = epicPrds(epicId, snapshots)
   const stats = epicStats(epicId, snapshots)
 
-  const branch = useBranch(cwd)
   // Job row is the source of truth for Runs (not the PRD join) so a job
   // whose PRD file was later archived still lists.
   const epicRuns = useMemo(() => scheduleJobs.filter((j) => j.sourcePromptId === epicId), [scheduleJobs, epicId])
@@ -874,18 +796,6 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
   const runsCount = epicRuns.length + finishedRuns.length
 
   const { title, goal } = splitTitleAndGoal(promptSession.goalText)
-
-  // Compact header meta line: worktree branch, suffixed with its status only
-  // when that status isn't the normal isolated/active one. Hidden on a
-  // completed Epic — same guard the old `!isCompleted && <EpicWorktreeChip
-  // .../>` applied and EpicQueue.tsx's row still applies (`status !==
-  // 'completed'`): a merged/disabled worktree's branch/dir is already torn
-  // down, so surfacing it indefinitely here would just be stale.
-  const worktreeBranch = !isCompleted ? promptSession.worktree?.branch ?? branch : null
-  const worktreeStatus = promptSession.worktree?.status
-  const branchText = worktreeBranch
-    ? `${worktreeBranch}${worktreeStatus && worktreeStatus !== 'active' ? ` (${WORKTREE_TONE[worktreeStatus].label})` : ''}`
-    : null
 
   // Title-row turn count: user+assistant turns only — `turns` also carries
   // 'event'/'question'/'error'/'notice' roles (transcript-feed ingestion),
@@ -991,64 +901,22 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" data-testid="epic-detail">
-      <header className="shrink-0 border-b border-line px-5 pt-4">
+      <header className="shrink-0 border-b border-line px-7 pt-5">
         <div className="flex items-start gap-3.5">
           <div className="min-w-0">
-            <div className="mb-1.5 flex items-center gap-2 min-w-0" data-testid="epic-detail-tags">
-              <EpicStatusChip status={status} />
-              <EpicKindTag kind={promptSession.tag} />
-              <EpicAgentCliChip cli={promptSession.agentCli} model={promptSession.agentCliModel} />
-              <EpicStartedByTag epic={promptSession} />
-              <span
-                className="font-mono text-[11px] text-fg-dim truncate"
-                data-testid="epic-detail-meta-line"
-              >
-                {agentType && (
-                  <button
-                    type="button"
-                    onClick={() => openAgentLibrary(agentType)}
-                    title={`Agent: ${agentType}${runtimeInfo && !nonClaudeCli ? ` — ${formatEffectiveRuntimeLine(runtimeInfo).text}` : ''} — click to open in Agent Library`}
-                    data-testid="epic-agent-tag"
-                    className="hover:text-fg"
-                  >
-                    {runtimeInfo && !nonClaudeCli ? formatCompactRuntime(runtimeInfo) : agentType}
-                  </button>
-                )}
-                {!agentType && (
-                  <span data-testid="epic-no-agent-chip" className="rounded border border-line px-1.5 py-px text-fg-faint">
-                    No agent
-                  </span>
-                )}
-                {!agentType && runtimeInfo && !nonClaudeCli && (
-                  <span data-testid="epic-runtime-line" title={formatEffectiveRuntimeLine(runtimeInfo).text}>
-                    {` · ${formatCompactRuntime(runtimeInfo)}`}
-                  </span>
-                )}
-                {developLoopOff && (
-                  <span data-testid="epic-develop-loop-off-chip" className="ml-1.5 rounded border border-line px-1.5 py-px text-fg-faint">
-                    Develop loop off
-                  </span>
-                )}
-                {branchText && ` · ${branchText}`}
-                {stats?.context && (
-                  <span
-                    data-testid="epic-detail-context"
-                    className={stats.contextLarge ? AMBER_TEXT : undefined}
-                    title={
-                      stats.contextLarge
-                        ? `Context ${stats.context} tokens — every turn re-reads this much; start new work as a New Session`
-                        : `Context ${stats.context} tokens — re-read by every turn`
-                    }
-                  >
-                    {` · context ${stats.context}`}
-                  </span>
-                )}
+            <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
+              <StatusPill tone={chatTone} />
+              <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line">
+                <EpicKindTag kind={promptSession.tag} />
+                <EpicAgentCliChip cli={promptSession.agentCli} model={promptSession.agentCliModel} />
+                <EpicStartedByTag epic={promptSession} />
+                <span data-testid="epic-detail-state-phrase">{`· ${CHAT_TONE_LABEL[chatTone].toLowerCase()} · ${conversationTurnCount} turns`}</span>
               </span>
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
               <EpicTitle epicId={epicId} title={title} goal={goal} />
               <span
-                className="font-mono text-[11px] text-fg-faint whitespace-nowrap"
+                className="font-sans text-[11px] font-normal text-fg-faint whitespace-nowrap"
                 data-testid="epic-detail-turns-ago"
                 title={turnsAgoTitle}
               >
@@ -1078,7 +946,17 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
               </div>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {onOpenActivity && (
+              <button
+                type="button"
+                onClick={onOpenActivity}
+                data-testid="epic-activity-open"
+                className="rounded-md px-3 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi"
+              >
+                Activity
+              </button>
+            )}
             {!isCompleted && (
               <div
                 className="inline-flex items-center gap-0.5 rounded-md border border-line bg-bg-hi p-0.5"
@@ -1141,6 +1019,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
                 </button>
               </>
             )}
+            <DetailMenu value={verbosity} onChange={(level) => setProjectVerbosity(cwd, level)} />
           </div>
         </div>
 
@@ -1171,11 +1050,6 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
         {mode === 'chat' && (
           <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
             <DetailTabs options={views} active={view} onChange={setView} />
-            {view === 'discussion' && (
-              <div className="ml-auto">
-                <VerbosityDial value={verbosity} onChange={(level) => setProjectVerbosity(cwd, level)} />
-              </div>
-            )}
           </div>
         )}
       </header>
@@ -1224,7 +1098,7 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
               </div>
             )}
 
-            {timeline.map((item, timelineIdx) => {
+            {timeline.map((item) => {
               const node = (() => {
                 if (item.kind === 'turn') {
                   const t = item.turn
@@ -1312,19 +1186,6 @@ export function EpicDetail({ promptSession, onQuote }: Props) {
                   </div>
                 )
               })()
-              if (timelineIdx === 0) {
-                return (
-                  <Fragment key="timeline-item-0">
-                    {node}
-                    <HiddenEventsDivider
-                      hiddenCount={hiddenCount}
-                      onReveal={() => {
-                        if (revealLevel) setProjectVerbosity(cwd, revealLevel)
-                      }}
-                    />
-                  </Fragment>
-                )
-              }
               return node
             })}
 

@@ -347,9 +347,10 @@ export function CollapsibleToolStrip({
           {runs.map((u) => (
             <span
               key={u.id}
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-medium ${TOOL_USE_TONE[u.kind]}`}
+              data-testid="tool-strip-chip"
+              className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-medium ${TOOL_USE_TONE[u.kind]}`}
             >
-              {TOOL_USE_ICON[u.kind]} {runLabel(u)}
+              <span aria-hidden className="shrink-0">{TOOL_USE_ICON[u.kind]}</span> <span className="min-w-0 truncate">{runLabel(u)}</span>
             </span>
           ))}
         </div>

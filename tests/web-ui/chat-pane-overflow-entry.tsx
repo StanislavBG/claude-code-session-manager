@@ -33,6 +33,12 @@ const turns: ChatTurn[] = [
   { id: 'u1', role: 'user', text: 'so', at: AT },
 ]
 
+// Collapsible tool strip (fb_mxr85eyp follow-up): expanded chips must stay inside the pane too.
+const stripTurn: ChatTurn = {
+  id: 'a2', role: 'assistant', text: 'Done.', at: AT,
+  toolUses: [{ id: 'tu1', kind: 'tool', label: LONG, detail: LONG }, { id: 'tu2', kind: 'mcp', label: 'Read', detail: '' }],
+}
+
 const ticket = (id: string, status: PromptTicket['status']): PromptTicket =>
   ({ id, tabId: 'ep', sessionId: 'cs', cwd: CWD, text: LONG, status, createdAt: AT })
 const chat = { activeTicket: ticket('t-active', 'running'), queue: [ticket('t-q1', 'queued')], ticketHistory: [] } as unknown as TabChat
@@ -44,6 +50,7 @@ createRoot(document.getElementById('root')!).render(
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-5" data-testid="epic-detail-body">
         <div className={EPIC_FEED_COLUMN_CLASS} data-testid="epic-feed-column">
           {turns.map((t) => <Turn key={t.id} turn={t} cwd={CWD} tabId="ep" sessionId="cs" />)}
+          <Turn turn={stripTurn} cwd={CWD} tabId="ep" sessionId="cs" toolStripVariant="collapsible" />
           <EpicQueuePanel chat={chat} />
         </div>
       </div>

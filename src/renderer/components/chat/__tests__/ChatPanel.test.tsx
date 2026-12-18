@@ -32,13 +32,18 @@ const TURNS: ChatTurn[] = [
   } as ChatTurn,
 ]
 
-function render(extra?: ReactNode) {
+function render(extra?: ReactNode, props: Record<string, unknown> = {}) {
   act(() => {
     root.render(
-      createElement(ChatPanelProvider, null, createElement(Grab), createElement(ChatPanelHost, { turns: TURNS, linkRoot: '/proj', about: extra })),
+      createElement(ChatPanelProvider, null, createElement(Grab), createElement(ChatPanelHost, { turns: TURNS, linkRoot: '/proj', about: extra, ...props })),
     )
   })
 }
+const rowEls = () => container.querySelectorAll<HTMLButtonElement>('[data-testid="chat-tool-row"]')
+const LIVE = [
+  { id: 'l1', kind: 'tool', label: 'Edit', detail: 'x.ts', result: 'live one' },
+  { id: 'l2', kind: 'tool', label: 'Write', detail: 'y.ts' },
+] as never[]
 const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
@@ -140,5 +145,47 @@ describe('ChatPanelHost', () => {
     act(() => container.querySelectorAll<HTMLButtonElement>('[data-testid="chat-tool-row"]')[2].click())
     await flush()
     expect(q('chat-activity-no-output')!.textContent).toBe('No output recorded for this step.')
+  })
+
+  it('Activity: shows live tool uses while running', () => {
+    render(undefined, { running: true, liveToolUses: LIVE })
+    act(() => api!.openActivity())
+    expect(rowEls()).toHaveLength(2)
+    expect(q('chat-activity')!.textContent).toContain('Edit')
+    expect(q('chat-activity')!.textContent).not.toContain('Grep')
+  })
+
+  it('Activity: running with zero live tools shows the empty state, not the last turn', () => {
+    render(undefined, { running: true, liveToolUses: [] })
+    act(() => api!.openActivity())
+    expect(rowEls()).toHaveLength(0)
+    expect(q('chat-activity-empty')!.textContent).toBe('No steps recorded for this turn yet.')
+  })
+
+  it('Activity: falls back to the latest assistant turn that has tools', () => {
+    const turns = [...TURNS, { id: 'u2', role: 'user', text: 'hi', at: 3 }, { id: 'a2', role: 'assistant', text: 'plain', at: 4 } as ChatTurn]
+    render(undefined, { turns, running: false, liveToolUses: LIVE })
+    act(() => api!.openActivity())
+    expect(rowEls()).toHaveLength(3)
+    expect(q('chat-activity-empty')).toBeNull()
+  })
+
+  it('Activity: turns=[] shows the empty state', () => {
+    render(undefined, { turns: [] })
+    act(() => api!.openActivity())
+    expect(q('chat-activity-empty')!.textContent).toBe('No steps recorded for this turn yet.')
+  })
+
+  it('Activity: picked row survives live tool uses growing', async () => {
+    render(undefined, { running: true, liveToolUses: LIVE })
+    act(() => api!.openActivity())
+    act(() => rowEls()[0].click())
+    await flush()
+    expect(q('chat-activity-detail')!.textContent).toContain('Edit')
+    render(undefined, { running: true, liveToolUses: [...LIVE, { id: 'l3', kind: 'tool', label: 'Glob', detail: '*' }] })
+    expect(q('chat-activity-detail')!.textContent).toContain('Edit')
+    expect(q('chat-activity-output')!.textContent).toBe('live one')
+    expect(rowEls()).toHaveLength(3)
+    expect(q('chat-activity')!.textContent).toContain('Glob')
   })
 })

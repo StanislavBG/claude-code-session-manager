@@ -9,7 +9,9 @@ import { smfileUrl } from '../../state/editor'
 import { readLinkifiedFileText } from '../../lib/handleChatLinkClick'
 import { renderChatMarkdown } from '../../lib/renderChatMarkdown'
 import { copyText } from '../../lib/clipboard'
-import type { ChatTurn } from '../../state/chat'
+import type { ChatTurn, ToolUseTrace } from '../../state/chat'
+
+const NO_TRACES: ToolUseTrace[] = []
 
 export interface ChatPanelItem {
   id: string
@@ -153,12 +155,15 @@ function DocBody({ path, linkRoot, fallbacks }: { path: string; linkRoot: string
   )
 }
 
-function ActivityBody({ turns, about }: { turns: readonly ChatTurn[]; about?: ReactNode }) {
-  const latest = useMemo(() => {
-    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === 'assistant') return turns[i]
-    return null
-  }, [turns])
-  const traces = useMemo(() => latest?.toolUses ?? [], [latest])
+function ActivityBody({ turns, about, liveToolUses, running }: { turns: readonly ChatTurn[]; about?: ReactNode; liveToolUses?: ToolUseTrace[]; running?: boolean }) {
+  const traces = useMemo(() => {
+    if (running) return liveToolUses ?? NO_TRACES
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i]
+      if (t.role === 'assistant' && t.toolUses && t.toolUses.length > 0) return t.toolUses
+    }
+    return NO_TRACES
+  }, [turns, running, liveToolUses])
   const rows = useMemo(() => toolRowsFromTraces(traces), [traces])
   const [pickedId, setPickedId] = useState<string | null>(null)
   const [full, setFull] = useState<string | null>(null)
@@ -177,7 +182,11 @@ function ActivityBody({ turns, about }: { turns: readonly ChatTurn[]; about?: Re
   return (
     <div data-testid="chat-activity" className="flex flex-col gap-4">
       <p className="m-0 text-[13px] text-fg-dim">Every step of this turn. Pick one to see what it did.</p>
-      <ToolTable rows={rows} showOutputs={false} onPick={setPickedId} />
+      {rows.length === 0 ? (
+        <div data-testid="chat-activity-empty" className="text-[13px] text-fg-dim">No steps recorded for this turn yet.</div>
+      ) : (
+        <ToolTable rows={rows} showOutputs={false} onPick={setPickedId} />
+      )}
       {picked && (
         <div data-testid="chat-activity-detail" className="flex flex-col gap-2 rounded-[10px] bg-elev p-3 text-[13px]">
           <div className="flex items-baseline gap-2">
@@ -209,8 +218,12 @@ export function ChatPanelHost({
   about,
   linkRoot,
   fallbacks = [],
+  liveToolUses,
+  running,
 }: {
   turns: readonly ChatTurn[]
+  liveToolUses?: ToolUseTrace[]
+  running?: boolean
   about?: ReactNode
   linkRoot: string
   fallbacks?: string[]
@@ -223,7 +236,7 @@ export function ChatPanelHost({
   return (
     <SidePanel tabs={tabs} activeId={state.activeId} onSelect={setActive} onClose={api.close}>
       {!item ? (
-        <ActivityBody turns={turns} about={about} />
+        <ActivityBody turns={turns} about={about} liveToolUses={liveToolUses} running={running} />
       ) : item.kind === 'image' ? (
         <ImageBody key={item.id} path={item.path} label={item.label} />
       ) : item.kind === 'video' ? (

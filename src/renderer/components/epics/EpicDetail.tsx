@@ -1618,6 +1618,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           <div className="min-h-0 flex-1 flex">
             <ChatPanelHost
               turns={turns}
+              liveToolUses={chat?.liveToolUses}
+              running={chat?.running}
               linkRoot={linkCwd || cwd}
               fallbacks={linkCwd && linkCwd !== cwd ? [cwd] : []}
               about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextLarge={stats?.contextLarge} />}

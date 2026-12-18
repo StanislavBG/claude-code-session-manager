@@ -5,21 +5,29 @@
 // Every non-test renderer file that calls selectCanRecord / selectCanStartRecording
 // must be listed in INVENTORY (each has a row in voiceColdStartMatrix.test.ts), and no
 // renderer file may compare the gate reason to 'idle' itself.
-// Usage: node scripts/check-record-gate-callers.cjs [repoRoot]. Exit 0 clean, 1 on any finding.
+// Usage: node scripts/check-record-gate-callers.cjs [repoRoot] [--max-files=<n>]. Exit 0 clean, 1 on any finding.
 
 const fs = require('fs')
 const path = require('path')
 
-const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '..'))
+const argv = process.argv.slice(2)
+const posArgs = argv.filter((a) => !a.startsWith('--'))
+const maxArg = argv.find((a) => a.startsWith('--max-files='))
+const ROOT = path.resolve(posArgs[0] || path.join(__dirname, '..'))
 const RENDERER = path.join(ROOT, 'src', 'renderer')
-const MAX_FILES = 5000
+const MAX_FILES = maxArg ? Number(maxArg.slice('--max-files='.length)) : 5000
+if (!Number.isInteger(MAX_FILES) || MAX_FILES < 1) {
+  console.error(`check-record-gate-callers: invalid ${maxArg}`)
+  process.exit(1)
+}
 
 const INVENTORY = ['components/VoiceButton.tsx', 'components/epics/EpicComposer.tsx', 'state/voice.ts']
 
 const GATE_RE = /selectCan(Start)?Record(ing)?\b/
-const DEF_RE = /export const selectCan(Start)?Record(ing)?\b/
+const DEF_RE = /export (const|function) selectCan(Start)?Record(ing)?\b/
 const COMMENT_RE = /^\s*(\*|\/\/)/
 const IMPORT_RE = /^\s*import\b/
+const IMPORT_END_RE = /\bfrom\s*['"]|^\s*import\s*['"]|;\s*$/
 const IDLE_RE = /reason\s*!==\s*'idle'/
 
 function fail(msgs) {
@@ -50,9 +58,16 @@ const callers = []
 for (const f of files) {
   const lines = fs.readFileSync(f, 'utf8').split('\n')
   let isCaller = false
+  let inImport = false
   lines.forEach((l, i) => {
     if (COMMENT_RE.test(l)) return
-    if (GATE_RE.test(l) && !DEF_RE.test(l) && !IMPORT_RE.test(l)) isCaller = true
+    // An import statement (single- or multi-line) runs until its `from '...'` line.
+    if (!inImport && IMPORT_RE.test(l)) inImport = true
+    if (inImport) {
+      if (IMPORT_END_RE.test(l)) inImport = false
+      return
+    }
+    if (GATE_RE.test(l) && !DEF_RE.test(l)) isCaller = true
     if (IDLE_RE.test(l)) errors.push(`${rel(f)}:${i + 1} compares the gate reason to 'idle' itself; use selectCanStartRecording`)
   })
   if (isCaller) callers.push(rel(f))

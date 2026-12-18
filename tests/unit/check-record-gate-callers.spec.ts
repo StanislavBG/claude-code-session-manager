@@ -23,7 +23,8 @@ const clean = () => ({
   'state/voice.ts': 'export const selectCanRecord = () => 1\nexport const x = selectCanRecord()\n',
   'lib/voiceCopy.ts': '// mentions selectCanRecord in a comment\n',
 })
-const run = (root: string) => spawnSync(process.execPath, [SCRIPT, root], { encoding: 'utf8' })
+const run = (root: string, ...args: string[]) =>
+  spawnSync(process.execPath, [SCRIPT, root, ...args], { encoding: 'utf8' })
 
 afterEach(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
@@ -55,5 +56,25 @@ describe('check-record-gate-callers', () => {
     const r = run(tmp)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('src/renderer')
+  })
+  it('ignores a multi-line import continuation line', () => {
+    const body = "import {\n  selectCanRecord,\n  other,\n} from '../state/voice'\nexport {}\n"
+    const r = run(tree({ ...clean(), 'components/Imp.tsx': body }))
+    expect(r.status, r.stderr).toBe(0)
+  })
+  it('treats export function selectCanRecord as a definition', () => {
+    const body = 'export function selectCanRecord() { return 1 }\n'
+    const r = run(tree({ ...clean(), 'state/def.ts': body }))
+    expect(r.status, r.stderr).toBe(0)
+  })
+  it('fails when the tree has zero callers', () => {
+    const r = run(tree({ 'a.ts': 'export {}\n' }))
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('vacuous')
+  })
+  it('fails when --max-files is exceeded', () => {
+    const r = run(tree({ 'a.ts': 'export {}\n', 'b.ts': 'export {}\n' }), '--max-files=1')
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('more than 1 files')
   })
 })

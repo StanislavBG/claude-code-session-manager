@@ -26,6 +26,8 @@ let _resetForTests: typeof import('../../../state/promptSessions')._resetForTest
 let useChat: typeof import('../../../state/chat').useChat
 let useScheduleState: typeof import('../../../state/scheduleState').useScheduleState
 let EpicDetail: typeof import('../EpicDetail').EpicDetail
+let headerStatePhrase: typeof import('../EpicDetail').headerStatePhrase
+let epicKindLabel: typeof import('../epic-primitives').epicKindLabel
 let useEpicUsage: typeof import('../../../state/epicUsage').useEpicUsage
 
 function installWindowApiMock(opts: {
@@ -141,7 +143,8 @@ describe('EpicDetail (PRD 827)', () => {
     ;({ usePromptSessions, _resetForTests } = await import('../../../state/promptSessions'))
     ;({ useChat } = await import('../../../state/chat'))
     ;({ useScheduleState } = await import('../../../state/scheduleState'))
-    ;({ EpicDetail } = await import('../EpicDetail'))
+    ;({ EpicDetail, headerStatePhrase } = await import('../EpicDetail'))
+    ;({ epicKindLabel } = await import('../epic-primitives'))
     ;({ useEpicUsage } = await import('../../../state/epicUsage'))
     // The dynamic imports of large state modules can exceed vitest's 10 s
     // default hook timeout under full-suite load.
@@ -172,7 +175,7 @@ describe('EpicDetail (PRD 827)', () => {
 
     expect(el.querySelector('[data-testid="epic-detail"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="chat-status-pill-waiting"]')).not.toBeNull()
-    expect(el.textContent).toContain('FEATURE')
+    expect(el.textContent).toContain('Feature')
     expect(el.querySelector('h1')?.textContent).toBe('Ship it')
     expect(el.textContent).toContain('Get it out the door.')
     expect(el.querySelector('[data-testid="epic-mark-completed"]')).not.toBeNull()
@@ -425,7 +428,7 @@ describe('EpicDetail (PRD 827)', () => {
     expect(header.textContent).not.toContain('sm-epic/')
   })
 
-  it('CORE: the turns-ago caption counts only user+assistant turns, not transcript-feed event turns', async () => {
+  it('CORE: one header meta line — plain kind · phrase · user+assistant turn count, with the session tooltip', async () => {
     installWindowApiMock()
 
     const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
@@ -447,13 +450,31 @@ describe('EpicDetail (PRD 827)', () => {
 
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
-    const turnsAgo = el.querySelector('[data-testid="epic-detail-turns-ago"]') as HTMLElement
-    expect(turnsAgo).not.toBeNull()
-    expect(turnsAgo.textContent).toMatch(/^2 turns · /)
-    expect(turnsAgo.textContent).not.toMatch(/^3 turns/)
-    expect(turnsAgo.getAttribute('title')).toContain('opened')
-    expect(turnsAgo.getAttribute('title')).toContain('tool calls')
-    expect(turnsAgo.getAttribute('title')).toContain(`session ${session.claudeSessionId}`)
+    expect(el.querySelector('[data-testid="epic-detail-turns-ago"]')).toBeNull()
+    expect(el.querySelector('[data-testid="epic-verbosity-reveal"]')).toBeNull()
+    expect(el.textContent).not.toContain('events hidden')
+    const metas = el.querySelectorAll('[data-testid="epic-detail-meta-line"]')
+    expect(metas).toHaveLength(1)
+    const meta = metas[0] as HTMLElement
+    const kind = el.querySelector('[data-testid="epic-detail-kind"]')!
+    expect(kind.textContent).toBe(epicKindLabel('feature'))
+    expect(kind.className).not.toContain('font-mono')
+    expect(meta.textContent).toMatch(/ · 2 turns$/)
+    expect(meta.textContent).not.toMatch(/3 turns/)
+    expect(meta.getAttribute('title')).toContain('opened')
+    expect(meta.getAttribute('title')).toContain('tool calls')
+    expect(meta.getAttribute('title')).toContain(`session ${session.claudeSessionId}`)
+  })
+
+  it('headerStatePhrase gives the design phrase per tone', () => {
+    expect(headerStatePhrase('needs', 0, null)).toBe('1 question waiting')
+    expect(headerStatePhrase('needs', 1, null)).toBe('1 question waiting')
+    expect(headerStatePhrase('needs', 3, null)).toBe('3 questions waiting')
+    expect(headerStatePhrase('working', 0, 'now')).toBe('running')
+    expect(headerStatePhrase('waiting', 0, 'now')).toBe('waiting')
+    expect(headerStatePhrase('done', 0, '2m ago')).toBe('finished 2m ago')
+    expect(headerStatePhrase('done', 0, null)).toBe('finished')
+    expect(headerStatePhrase('problem', 0, null)).toBe('a check failed')
   })
 
   it('renders no context readout in the header', async () => {
@@ -1437,7 +1458,7 @@ describe('EpicDetail (PRD 827)', () => {
       })
       let el = mount(createElement(EpicDetail, { promptSession: session }))
       expect(el.querySelector('[data-testid="chat-status-pill-needs"]')).not.toBeNull()
-      expect(el.querySelector('[data-testid="epic-detail-meta-line"]')!.textContent).toMatch(/· needs you · 0 turns/)
+      expect(el.querySelector('[data-testid="epic-detail-meta-line"]')!.textContent).toMatch(/· 1 question waiting · 0 turns$/)
       act(() => root?.unmount())
       container?.remove()
 

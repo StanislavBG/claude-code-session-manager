@@ -11,7 +11,7 @@ import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
 import { EpicChangesView } from './EpicChangesView'
 import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
-import { EpicKindTag, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
+import { epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
 import { formatEffectiveRuntimeLine, formatCompactRuntime } from './EffectiveRuntimeLine'
@@ -34,7 +34,7 @@ import { CrossProjectReplyCard, CrossProjectReplyReceipt } from './CrossProjectR
 import { OwnerCommentCard } from './OwnerCommentCard'
 import { useMacros } from '../../lib/useMacros'
 import { openPrdSlug, openAgentLibrary } from '../../lib/epicNav'
-import { StatusPill, chatToneFor, CHAT_TONE_LABEL, type ChatLiveState } from '../chat/StatusPill'
+import { StatusPill, chatToneFor, type ChatLiveState, type ChatTone } from '../chat/StatusPill'
 import { DetailMenu, useDetailLevelKeys } from '../chat/DetailMenu'
 import { RawLog, rawRowsFrom, type RawEvent, type RawTone } from '../chat/RawLog'
 import { hasOpenQuestion } from '../../lib/needsHuman'
@@ -50,8 +50,6 @@ import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
 import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
 import {
   ASSISTANT_CLAMP_CHARS,
-  CHAT_VERBOSITY_META,
-  levelNumber,
   showsToolStrip,
   showsInjectedPreamble,
   openingPromptClamp,
@@ -602,6 +600,20 @@ function FinishedRunCard({ prd }: { prd: EpicPrd }) {
   )
 }
 
+/** Header meta-line state phrase per chat tone (design: chat-redesign 02). */
+export function headerStatePhrase(tone: ChatTone, openQuestions: number, finishedWhen: string | null): string {
+  switch (tone) {
+    case 'needs': {
+      const n = Math.max(1, openQuestions)
+      return `${n} question${n === 1 ? '' : 's'} waiting`
+    }
+    case 'working': return 'running'
+    case 'waiting': return 'waiting'
+    case 'done': return finishedWhen ? `finished ${finishedWhen}` : 'finished'
+    case 'problem': return 'a check failed'
+  }
+}
+
 /** Latest activity timestamp across the Epic's audit events + chat turns,
  *  falling back to the Epic's own createdAt when neither has fired yet. */
 function lastActivityAt(session: PromptSession, events: PromptSessionEvent[], turns: { at: number }[]): number {
@@ -849,7 +861,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   // Verbosity dial (lib/chatVerbosity.ts) is a pure DISPLAY filter applied
   // after dedup; the whole derivation lives in buildEpicTimeline, memoized on
   // turns/events/verbosity only so live-stream deltas never recompute it.
-  const { visibleTurns, hiddenCount, revealLevel, latestValidationBySlug, latestOutcomeBySlug, timeline, lastAssistantIndex } = useMemo(
+  const { visibleTurns, latestValidationBySlug, latestOutcomeBySlug, timeline, lastAssistantIndex } = useMemo(
     () => buildEpicTimeline(turns, sessionEvents, verbosity),
     [turns, sessionEvents, verbosity],
   )
@@ -975,8 +987,13 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   // 'event'/'question'/'error'/'notice' roles (transcript-feed ingestion),
   // which would inflate a reader-facing "N turns" count.
   const conversationTurnCount = turns.filter((t) => t.role === 'user' || t.role === 'assistant').length
-  const turnsAgoText = `${conversationTurnCount} turns · ${formatWhen(lastActivityAt(promptSession, sessionEvents, turns))}`
-  const turnsAgoTitle = [
+  const openQuestionCount = timeline.filter((item) => item.kind === 'turn' && item.questionCardState === 'open').length
+  const statePhrase = headerStatePhrase(
+    chatTone,
+    openQuestionCount,
+    conversationTurnCount > 0 ? formatWhen(lastActivityAt(promptSession, sessionEvents, turns)) : null,
+  )
+  const metaTitle = [
     `opened ${formatWhen(promptSession.createdAt)}`,
     `${stats?.toolCalls ?? 0} tool calls`,
     stats?.tokens ? `${stats.tokens} tokens` : null,
@@ -1080,22 +1097,15 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           <div className="min-w-0">
             <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
               <StatusPill tone={chatTone} />
-              <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line">
-                <EpicKindTag kind={promptSession.tag} />
+              <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line" title={metaTitle}>
+                {promptSession.tag && <span data-testid="epic-detail-kind">{epicKindLabel(promptSession.tag)}</span>}
                 <EpicAgentCliChip cli={promptSession.agentCli} model={promptSession.agentCliModel} />
                 <EpicStartedByTag epic={promptSession} />
-                <span data-testid="epic-detail-state-phrase">{`· ${CHAT_TONE_LABEL[chatTone].toLowerCase()} · ${conversationTurnCount} turns`}</span>
+                <span data-testid="epic-detail-state-phrase">{`${promptSession.tag ? '· ' : ''}${statePhrase} · ${conversationTurnCount} turn${conversationTurnCount === 1 ? '' : 's'}`}</span>
               </span>
             </div>
             <div className="flex items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
               <EpicTitle epicId={epicId} title={title} goal={goal} />
-              <span
-                className="font-sans text-[11px] font-normal text-fg-faint whitespace-nowrap"
-                data-testid="epic-detail-turns-ago"
-                title={turnsAgoTitle}
-              >
-                {turnsAgoText}
-              </span>
             </div>
             {/* Read-only by design: this paragraph is the session's first
                 prompt, already sent — see EpicTitle's header comment. */}
@@ -1491,21 +1501,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
               })()
               return node
             })}
-
-            {/* Honest footer for what the dial is holding back — a filtered
-                feed must never read as a complete one. Clicking steps to the
-                lowest level that reveals everything currently hidden. */}
-            {!isSummary && hiddenCount > 0 && revealLevel && (
-              <button
-                type="button"
-                onClick={() => setProjectVerbosity(cwd, revealLevel)}
-                data-testid="epic-verbosity-reveal"
-                className="mx-auto rounded-full border border-dashed border-rule px-3 py-1 font-mono text-[10.5px] text-fg-faint hover:border-line hover:text-fg-dim"
-              >
-                {hiddenCount} event{hiddenCount === 1 ? '' : 's'} hidden at level {levelNumber(verbosity)} —
-                show all at level {levelNumber(revealLevel)} ({CHAT_VERBOSITY_META[revealLevel].label})
-              </button>
-            )}
 
             {/* In-flight turn: chat.stream/liveToolUses accumulate on
                 chat:run:output/tool-use deltas but never land in `turns`

@@ -520,6 +520,11 @@ describe('brief level (PRD 5872)', () => {
   const at = Date.parse('2026-12-01T10:00:00Z')
   const turn = { id: 'a', role: 'assistant' as const, text: 'First thing. Second thing. Third thing.', at }
 
+  it('briefTextFor: fallback strips markdown', async () => {
+    const { briefTextFor } = await import('../ChatTranscriptTurn')
+    expect(briefTextFor({ text: '## Plan\n\n**Fixed** the `bug`. Then [docs](x). More.', at }, [])).toBe('Plan Fixed the bug. Then docs.')
+  })
+
   it('briefTextFor: exact result match wins', async () => {
     const { briefTextFor } = await import('../ChatTranscriptTurn')
     expect(briefTextFor(turn, [

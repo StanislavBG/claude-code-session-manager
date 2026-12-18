@@ -18,7 +18,7 @@ export interface SessionSummaryCardProps {
 export function SessionSummaryCard({ meta, headline, body, chips, needsYou, onReadConversation, onJumpToNeedsYou }: SessionSummaryCardProps) {
   return (
     <div data-testid="chat-session-summary" className="bg-white border border-border rounded-[14px] p-6 flex flex-col gap-[14px]">
-      <div data-testid="chat-summary-meta" className="text-xs text-fg-dim">{meta}</div>
+      <div data-testid="chat-summary-meta" className="text-xs text-fg-dim">Session summary · {meta}</div>
       <div data-testid="chat-summary-headline" className="font-serif text-[24px] leading-snug text-fg">{headline}</div>
       <p data-testid="chat-summary-body" className="text-sm text-fg-dim">{body}</p>
       {chips.length > 0 && (
@@ -41,12 +41,29 @@ export function SessionSummaryCard({ meta, headline, body, chips, needsYou, onRe
           <>
             <span className="text-fg-dim flex-1">Nothing needs you right now.</span>
             <button type="button" data-testid="chat-summary-read" onClick={onReadConversation}
-              className="text-sm text-fg underline-offset-2 hover:underline">Read the conversation</button>
+              className="border border-line rounded-[8px] px-[14px] py-2 text-sm text-fg hover:bg-bg-hi">Read the conversation</button>
           </>
         )}
       </div>
     </div>
   )
+}
+
+/** Plain text from reply markdown: drops heading hashes, emphasis, inline-code
+ *  backticks, link syntax (keeps the label), list markers and code fences
+ *  (keeps inner text), then collapses whitespace. */
+export function stripMarkdown(text: string): string {
+  let t = text ?? ''
+  t = t.replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
+  t = t.replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+  t = t.replace(/^[ \t]*>[ \t]?/gm, '')
+  t = t.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, '')
+  t = t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  t = t.replace(/`+/g, '')
+  t = t.replace(/\*+/g, '')
+  t = t.replace(/(^|[^\p{L}\p{N}_])_+(?=\S)/gu, '$1')
+  t = t.replace(/(\S)_+(?=$|[^\p{L}\p{N}_])/gu, '$1')
+  return t.replace(/\s+/g, ' ').trim()
 }
 
 /** Split text into a first-sentence headline (≤140 chars) and the remaining body. */

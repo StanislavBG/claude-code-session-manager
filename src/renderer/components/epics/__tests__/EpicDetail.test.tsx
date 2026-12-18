@@ -1808,7 +1808,7 @@ describe('EpicDetail (PRD 827)', () => {
         { ts: '2026-12-01T12:10:00Z', result: 'y', summary: 'Docs updated. Everything is green.' },
       ], ['7-a', '8-b'])
       expect(el.querySelector('[data-testid="chat-session-summary"]')).not.toBeNull()
-      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('4 turns · 2h 10m')
+      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('Session summary · 4 turns · 2h 10m')
       expect(el.querySelector('[data-testid="chat-summary-headline"]')!.textContent).toBe('Docs updated.')
       expect(el.querySelector('[data-testid="chat-summary-body"]')!.textContent).toBe('Everything is green.')
       const chips = Array.from(el.querySelectorAll('[data-testid="chat-summary-chip"]')).map((c) => c.textContent)
@@ -1820,9 +1820,23 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="chat-turn-assistant"]')).toBeNull()
     })
 
+    it('summary: markdown reply gives a clean headline; tools counted only on tool turns', async () => {
+      const turns = [
+        ...base,
+        { id: 'u3', role: 'user', text: 'thanks', at: T0 + 131 * 60_000 },
+        { id: 'a3', role: 'assistant', text: '## **Shipped** the `fix`. See [docs](http://x).', at: T0 + 132 * 60_000 },
+      ]
+      const { el } = await setup('summary', turns)
+      expect(el.querySelector('[data-testid="chat-summary-headline"]')!.textContent).toBe('Shipped the fix.')
+      expect(el.querySelector('[data-testid="chat-summary-body"]')!.textContent).toBe('See docs.')
+      const tools = el.querySelector('[data-testid="epic-summary-tools"]')!
+      expect(tools.textContent).toContain('Used 3 tools')
+      expect(tools.textContent).toContain('across 2 turns')
+    })
+
     it('summary: falls back to the last assistant reply and formats minutes', async () => {
       const { el } = await setup('summary', base.slice(0, 2))
-      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('2 turns · 1m')
+      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('Session summary · 2 turns · 1m')
       expect(el.querySelector('[data-testid="chat-summary-headline"]')!.textContent).toBe('Fixed src/a.ts and src/b.ts.')
     })
 

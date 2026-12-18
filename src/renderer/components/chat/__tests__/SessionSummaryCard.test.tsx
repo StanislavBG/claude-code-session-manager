@@ -3,7 +3,7 @@ import { createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { SessionSummaryCard, splitHeadline, useReplySummaries, type ReplySummaries } from '../SessionSummaryCard'
+import { SessionSummaryCard, splitHeadline, stripMarkdown, useReplySummaries, type ReplySummaries } from '../SessionSummaryCard'
 import { useToast } from '../../../state/toast'
 
 let host: HTMLDivElement
@@ -19,6 +19,9 @@ describe('SessionSummaryCard', () => {
     render(createElement(SessionSummaryCard, { meta: 'm', headline: 'H', body: 'B', chips: [{ label: 'Diff', onClick: chip }], onReadConversation: onRead }))
     expect(q('chat-summary-headline')!.className).toContain('text-[24px]')
     expect(q('chat-session-summary')!.textContent).toContain('Nothing needs you right now.')
+    expect(q('chat-summary-meta')!.textContent).toBe('Session summary · m')
+    expect(q('chat-summary-meta')!.textContent!.split('Session summary · ').length).toBe(2)
+    expect(q('chat-summary-read')!.className).toContain('border border-line rounded-[8px] px-[14px] py-2')
     act(() => q('chat-summary-read')!.click()); expect(onRead).toHaveBeenCalled()
     act(() => q('chat-summary-chip')!.click()); expect(chip).toHaveBeenCalled()
   })
@@ -28,6 +31,17 @@ describe('SessionSummaryCard', () => {
     expect(q('chat-summary-read')).toBeNull()
     expect(q('chat-summary-needs-you')!.textContent).toBe('Pick a db')
     act(() => q('chat-summary-show-me')!.click()); expect(jump).toHaveBeenCalled()
+  })
+})
+
+describe('stripMarkdown', () => {
+  it('strips markdown to plain text', () => {
+    expect(stripMarkdown('')).toBe('')
+    expect(stripMarkdown('**')).toBe('')
+    expect(stripMarkdown('```ts\nconst a = 1\n```')).toBe('const a = 1')
+    expect(stripMarkdown('[a](b)')).toBe('a')
+    expect(stripMarkdown('call snake_case_identifier now')).toBe('call snake_case_identifier now')
+    expect(stripMarkdown('## Done\n\n- **Fixed** `foo` and _bar_')).toBe('Done Fixed foo and bar')
   })
 })
 

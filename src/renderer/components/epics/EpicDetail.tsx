@@ -21,7 +21,7 @@ import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrig
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
 import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT, briefTextFor } from '../ChatTranscriptTurn'
-import { SessionSummaryCard, splitHeadline, useReplySummaries, type SummaryChip } from '../chat/SessionSummaryCard'
+import { SessionSummaryCard, splitHeadline, stripMarkdown, useReplySummaries, type SummaryChip } from '../chat/SessionSummaryCard'
 import { extractFilePaths } from '../../lib/chatFileLinks'
 import { openLinkifiedFilePath } from '../../lib/handleChatLinkClick'
 import { splitStopSignal } from '../../lib/stopSignal'
@@ -954,7 +954,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
     const assistants = turns.filter((t) => t.role === 'assistant')
     const span = convo.length > 1 ? convo[convo.length - 1].at - convo[0].at : 0
     const lastReply = assistants.length ? (splitStopSignal(assistants[assistants.length - 1].text)?.body ?? assistants[assistants.length - 1].text) : ''
-    const { headline, body } = splitHeadline(replySummaries.latest ?? lastReply)
+    const { headline, body } = splitHeadline(stripMarkdown(replySummaries.latest ?? lastReply))
     const toolCount = assistants.reduce((n, t) => n + (t.toolUses?.length ?? 0), 0)
     return {
       meta: `${convo.length} turn${convo.length === 1 ? '' : 's'} · ${formatSummaryDuration(span)}`,
@@ -962,7 +962,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
       body,
       files: summaryFilePaths(turns),
       toolCount,
-      toolTurns: assistants.length,
+      toolTurns: assistants.filter((t) => (t.toolUses?.length ?? 0) > 0).length,
     }
   }, [isSummary, turns, replySummaries.latest])
   const stats = epicStats(epicId, snapshots)

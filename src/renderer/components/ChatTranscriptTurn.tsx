@@ -31,7 +31,7 @@ import { QuestionCard } from './QuestionCard'
 import type { QuestionCardState } from '../lib/questionCardState'
 import { type Attribution } from '../lib/chatAttribution'
 import type { TranscriptEventRef } from '../../preload/api'
-import type { ReplyExchange } from './chat/SessionSummaryCard'
+import { stripMarkdown, type ReplyExchange } from './chat/SessionSummaryCard'
 
 const BRIEF_WINDOW_MS = 10 * 60 * 1000
 
@@ -60,7 +60,7 @@ export function briefTextFor(turn: Pick<ChatTurn, 'text' | 'at'>, exchanges: rea
     if (dt < bestDt) { bestDt = dt; best = x }
   }
   if (best) return best.summary
-  return firstSentences(body)
+  return firstSentences(stripMarkdown(body))
 }
 
 /**

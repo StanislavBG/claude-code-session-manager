@@ -92,6 +92,10 @@ test('developLoop true / absent / no Epic: no develop-loop-off settings', async 
   for (const [n, epic] of [['a', { developLoop: true }], ['b', {}], ['c', null]]) {
     const argv = await runTurn(`sess-loopon-${n}`, epic);
     // The only --settings allowed is the tool-risk guard file (chatRunner-tool-risk-guard.test.cjs).
+    expect(argv.filter((a) => a === '--settings')).toHaveLength(1);
+    const value = argv[argv.indexOf('--settings') + 1];
+    expect(path.isAbsolute(value)).toBe(true);
+    expect(path.basename(value)).toMatch(/^tool-risk-[0-9a-f]{12}\.json$/);
     expect(argv.join(' ')).not.toContain('enabledPlugins');
   }
 });

@@ -128,15 +128,29 @@ describe('mergeGuardIntoInlineSettingsArgs', () => {
   const fsx = require('node:fs');
   const osx = require('node:os');
   const px = require('node:path');
-  it('merges guard hooks into inline JSON settings; null without one', () => {
+  const guardFile = () => {
     const f = px.join(fsx.mkdtempSync(px.join(osx.tmpdir(), 'sm-merge-')), 'g.json');
     fsx.writeFileSync(f, JSON.stringify(build({ homeDir: '/h' })));
-    expect(merge(['-p'], f)).toBeNull();
-    expect(merge(['--settings', '/some/file.json'], f)).toBeNull();
-    const out = merge(['--settings', JSON.stringify({ a: 1 })], f);
-    const s = JSON.parse(out[1]);
+    return f;
+  };
+  it('no --settings → null', () => {
+    expect(merge(['-p'], guardFile())).toBeNull();
+  });
+  it('non-JSON --settings value → null', () => {
+    expect(merge(['--settings', '/some/file.json'], guardFile())).toBeNull();
+  });
+  it('unreadable guard file → null', () => {
+    expect(merge(['--settings', '{}'], guardFile() + '.missing')).toBeNull();
+  });
+  it('valid → one --settings holding the original keys and both PreToolUse lists', () => {
+    const f = guardFile();
+    const guardPre = JSON.parse(fsx.readFileSync(f, 'utf8')).hooks.PreToolUse;
+    const ownPre = [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'own' }] }];
+    const out = merge(['-p', '--settings', JSON.stringify({ a: 1, b: 'x', hooks: { PreToolUse: ownPre } })], f);
+    expect(out.filter((x) => x === '--settings')).toHaveLength(1);
+    const s = JSON.parse(out[out.indexOf('--settings') + 1]);
     expect(s.a).toBe(1);
-    expect(s.hooks.PreToolUse).toHaveLength(1);
-    expect(merge(['--settings', '{}'], f + '.missing')).toBeNull();
+    expect(s.b).toBe('x');
+    expect(s.hooks.PreToolUse).toEqual([...ownPre, ...guardPre]);
   });
 });

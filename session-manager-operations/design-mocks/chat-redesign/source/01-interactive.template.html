@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Interactive chat prototype</title>
+<script src="db0ad131-c494-4e6d-aa94-b58beb046d9d"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+</style>
+<style>
+body{margin:0}
+a{color:#A1441F}a:hover{color:#7A2F12}
+code{font:500 12.5px/1.4 'JetBrains Mono',monospace;color:#5E3A2A;background:#F4EEE4;border-radius:4px;padding:1px 5px}
+.m{font-family:'JetBrains Mono',monospace}
+button{cursor:pointer}
+button:focus-visible{outline:2px solid #2B2420;outline-offset:2px}
+.q{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;border-radius:6px;padding:5px 8px;font:500 13px Inter,sans-serif;color:#5E544B}
+.q:hover{background:#F4EEE4}
+.lvi{display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;width:100%;text-align:left;padding:9px 12px;border:none;border-radius:8px;background:transparent;font:400 13px Inter,sans-serif;color:#5E544B}
+.lvi.on,.lvi:hover{background:#F4EEE4}
+.tab{font:500 13px Inter,sans-serif;padding:7px 12px;border:none;border-radius:8px;background:transparent;color:#5E544B}
+.tab.on{background:#2B2420;color:#FBF7F0}
+.step{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;width:100%;text-align:left;padding:8px 10px;border:none;border-radius:8px;background:transparent;font:400 14px Inter,sans-serif;color:#2B2420}
+.step.on{background:#F4EEE4}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px}
+.pill.needs{background:#B04A22;color:#fff}.pill.done{background:#E7ECD8;color:#3F5524}.pill.working{background:#EFE6D8;color:#2B2420}
+.mi{display:block;width:100%;text-align:left;padding:8px 12px;border:none;border-radius:6px;background:transparent;font:400 14px Inter,sans-serif;color:#2B2420}
+.mi:hover{background:#F4EEE4}
+</style>
+</helmet>
+<div style="width:1440px;height:1000px;box-sizing:border-box;background:#FBF7F0;font-family:Inter,sans-serif;color:#2B2420;display:flex;flex-direction:column;overflow:hidden">
+<div style="padding:20px 28px 0;border-bottom:1px solid #E6DCCB;display:flex;flex-direction:column;gap:14px;flex-shrink:0">
+<div style="display:flex;align-items:flex-start;gap:16px">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:10px"><span class="pill {{ pillCls }}"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>{{ pillText }}</span><span style="font-size:13px;color:#6F655B">{{ metaText }}</span></div>
+<h1 style="margin:0;font:600 22px/1.3 'Source Serif 4',serif">Cancel during the guard wait must not spawn the CLI (5833)</h1>
+</div>
+<div style="display:flex;gap:8px;align-items:center;flex-shrink:0;padding-top:2px;position:relative">
+<button class="q" sc-camel-on-click="{{ openActivity }}">Activity</button>
+<button sc-camel-on-click="{{ toggleMenu }}" aria-haspopup="menu" aria-expanded="{{ menuExpanded }}" style="display:inline-flex;align-items:center;gap:6px;font:500 13px Inter,sans-serif;padding:7px 10px;border-radius:8px;border:1px solid #E0D4C2;background:#fff;color:#5E544B">Detail <strong style="font-weight:600;color:#2B2420">{{ levelName }}</strong><svg width="12" height="12" sc-camel-view-box="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<div role="menu" aria-label="Detail level" style="position:absolute;top:44px;right:0;z-index:5;width:340px;background:#fff;border:1px solid #E6DCCB;border-radius:12px;padding:6px;box-shadow:0 8px 24px rgba(43,36,32,.12)">
+<sc-for list="{{ levels }}" as="l" hint-placeholder-count="5">
+<button role="menuitemradio" aria-checked="{{ l.checked }}" class="lvi {{ l.cls }}" sc-camel-on-click="{{ l.pick }}"><span style="color:#2B2420;font-weight:600">{{ l.tick }}</span><span style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif;color:#2B2420">{{ l.name }}</span><span>{{ l.desc }}</span></span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+<div style="display:flex;gap:22px;font-size:14px">
+<span style="font-weight:600;border-bottom:2px solid #2B2420;padding-bottom:10px">Discussion</span><span style="color:#6F655B;padding-bottom:10px">PRDs</span><span style="color:#6F655B;padding-bottom:10px">Runs</span><span style="color:#6F655B;padding-bottom:10px">Changes</span>
+</div>
+</div>
+<div style="flex:1;min-height:0;display:flex">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:24px 28px">
+<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:22px">
+<sc-if value="{{ showThread }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:6px">
+<button sc-camel-on-click="{{ toggleUpd }}" aria-expanded="{{ updExpanded }}" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:none;background:#F4EEE4;border-radius:10px;padding:10px 14px;font:400 14px Inter,sans-serif;color:#2B2420"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#B04A22"></span><span style="font-weight:500">2 updates</span><span style="color:#5E544B;flex:1">A check found that cancel still starts the CLI</span><span style="color:#6F655B">{{ updChev }}</span></button>
+<sc-if value="{{ updOpen }}" hint-placeholder-val="{{ false }}">
+<div style="padding:4px 14px 2px;display:flex;flex-direction:column;gap:6px;font-size:14px;color:#3E352E">
+<div style="display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px"><span style="color:#6F655B;font-size:12.5px">08:10</span><span>PRD 5829 finished</span></div>
+<div style="display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px"><span style="color:#6F655B;font-size:12.5px">08:11</span><span>Check failed: cancelling during the guard wait still starts the CLI</span></div>
+</div>
+</sc-if>
+</div>
+<div style="align-self:flex-end;max-width:520px;display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+<button sc-camel-on-click="{{ openImage }}" aria-label="Open the attached screenshot" style="padding:0;border:1px solid #E0D4C2;border-radius:10px;overflow:hidden;background:#fff;cursor:zoom-in"><img src="3b544cbd-1e45-42cb-92b5-de2e7506ec4c" alt="Screenshot of the chat at Summary level" style="display:block;width:220px;height:132px;object-fit:cover;object-position:top"></button>
+<div style="background:#EFE6D8;border-radius:14px 14px 4px 14px;padding:10px 14px;font-size:15px;line-height:1.55"><span style="display:block;font-size:12px;color:#6F655B;margin-bottom:2px">You</span>Cancel still starts the CLI (screenshot attached). Fix it inline and show me proof it works.</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="width:22px;height:22px;border-radius:6px;background:#B04A22;color:#fff;font:600 12px/22px Inter,sans-serif;text-align:center">C</span><span style="font:600 14px Inter,sans-serif">Claude</span><span style="font-size:13px;color:#6F655B">08:14</span></div>
+<div style="padding-left:30px;display:flex;flex-direction:column;gap:12px;font-size:15px;line-height:1.65">
+<sc-if value="{{ showThinking }}" hint-placeholder-val="{{ false }}">
+<div style="font-size:14px;line-height:1.6;color:#5E544B;font-style:italic;border-left:2px solid #E0D4C2;padding-left:12px">The await sits before the cancelled check. Move the check after the risk lookup resolves, then prove it with a recorded test run.</div>
+</sc-if>
+<sc-if value="{{ showFull }}" hint-placeholder-val="{{ true }}">
+<p style="margin:0">Fixed. The guard now checks for a cancel after the risk lookup, so cancelling during the wait never starts the CLI. I added a test for exactly that case and recorded the run: 14 of 14 pass.</p>
+</sc-if>
+<sc-if value="{{ showBrief }}" hint-placeholder-val="{{ false }}">
+<p style="margin:0">Fixed and proven: 14 of 14 tests pass. One approval is waiting on you.</p>
+</sc-if>
+<div style="border-radius:10px;overflow:hidden;border:1px solid #E6DCCB;background:#fff">
+<video src="22d2a725-972e-4f73-87d7-8b4323696f26" poster="b6bd5cb5-cb0e-4e7e-96fd-c11dc47997b7" controls="" preload="metadata" style="display:block;width:100%;aspect-ratio:16 / 9;background:#1E1A17"></video>
+<div style="display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px"><span style="font:500 13px Inter,sans-serif">Proof: chat tests · 8 s</span><button class="q" sc-camel-on-click="{{ openVideo }}" style="margin-left:auto">Open in panel</button></div>
+</div>
+<button sc-camel-on-click="{{ openDoc }}" style="display:flex;align-items:center;gap:14px;text-align:left;width:100%;padding:10px 12px;border:1px solid #E6DCCB;border-radius:10px;background:#fff">
+<span aria-hidden="true" style="width:40px;height:48px;border-radius:5px;background:#fff;border:1px solid #E0D4C2;display:flex;flex-direction:column;gap:4px;padding:9px 7px;box-sizing:border-box;flex-shrink:0"><span style="height:3px;background:#B04A22;border-radius:2px"></span><span style="height:3px;background:#D9CDBB;border-radius:2px"></span><span style="height:3px;background:#D9CDBB;border-radius:2px;width:70%"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px"><span style="font:600 14px Inter,sans-serif;color:#2B2420">PRD 5833 · Skip the spawn after a cancel</span><span style="font-size:13px;color:#6F655B">Document · 48 lines</span></span>
+<span style="font:500 13px Inter,sans-serif;color:#2B2420;border:1px solid #D9CDBB;border-radius:8px;padding:6px 10px">Open</span>
+</button>
+</div>
+<div style="padding-left:30px;display:flex;flex-direction:column;gap:6px;position:relative">
+<div style="display:flex;align-items:center;gap:4px">
+<button class="q" sc-camel-on-click="{{ toggleTools }}" aria-expanded="{{ toolsExpanded }}" style="padding-left:0">{{ toolsChev }} Used 8 tools<span style="font-weight:400;color:#6F655B">· Read, Edit, Bash, Write, screen recorder</span></button>
+<button sc-camel-on-click="{{ toggleMore }}" aria-label="More actions" aria-haspopup="menu" class="q" style="padding:5px 7px"><svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"></circle><circle cx="8" cy="8" r="1.3" fill="currentColor"></circle><circle cx="12.5" cy="8" r="1.3" fill="currentColor"></circle></svg></button>
+</div>
+<sc-if value="{{ moreOpen }}" hint-placeholder-val="{{ false }}">
+<div role="menu" aria-label="Message actions" style="position:absolute;left:330px;top:34px;z-index:4;width:240px;background:#fff;border:1px solid #E6DCCB;border-radius:10px;padding:5px;box-shadow:0 8px 24px rgba(43,36,32,.12)">
+<button role="menuitem" class="mi" sc-camel-on-click="{{ closeMore }}">Copy</button>
+<button role="menuitem" class="mi" sc-camel-on-click="{{ showRaw }}">Show raw</button>
+<button role="menuitem" class="mi" sc-camel-on-click="{{ restore }}">Restore files to before this reply</button>
+</div>
+</sc-if>
+<sc-if value="{{ toolsOpen }}" hint-placeholder-val="{{ false }}">
+<div style="background:#F4EEE4;border-radius:10px;overflow:hidden">
+<sc-for list="{{ calls }}" as="c" hint-placeholder-count="8">
+<div style="display:grid;grid-template-columns:130px minmax(0,1fr) auto;column-gap:12px;row-gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid #EFE7DA">
+<span style="font:500 13px Inter,sans-serif">{{ c.name }}</span><span class="m" style="font-size:12px;color:#5E544B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.arg }}</span><span style="font-size:12.5px;color:#6F655B;white-space:nowrap">{{ c.res }}</span>
+<sc-if value="{{ showOutputs }}" hint-placeholder-val="{{ false }}"><div class="m" style="grid-column:2 / 4;font-size:11.5px;line-height:1.5;color:#4A413A;background:#fff;border-radius:6px;padding:6px 10px;white-space:pre-wrap">{{ c.out }}</div></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ restored }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:10px;background:#F4EEE4;border-radius:10px;padding:9px 14px;font-size:14px"><span>Files restored to 08:13. Claude will see this on its next turn.</span><button class="q" sc-camel-on-click="{{ undoRestore }}" style="margin-left:auto">Undo</button></div>
+</sc-if>
+</div>
+</div>
+<sc-if value="{{ pending }}" hint-placeholder-val="{{ true }}">
+<div style="background:#fff;border:1.5px solid #B04A22;border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 12px rgba(176,74,34,.08)">
+<div style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#B04A22"></span><span style="font:600 13px Inter,sans-serif;color:#A1441F">Needs you</span><span style="font-size:13px;color:#6F655B">· approval</span></div>
+<div style="font:600 19px/1.35 'Source Serif 4',serif">Claude wants to archive PRD 2073</div>
+<div style="font-size:15px;line-height:1.6;color:#3E352E">The push was done from here, so the stopped ship job isn’t needed any more.</div>
+<sc-if value="{{ callOpen }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div class="m" style="font-size:12px;line-height:1.6;background:#F4EEE4;border-radius:8px;padding:10px 12px;white-space:pre-wrap">session-manager-scheduler › scheduler_archive_prd
+{ "prd": "2073-fix-ship-ci-blog-script-tests",
+  "reason": "push done from the Epic" }</div>
+<label style="display:flex;align-items:center;gap:8px;font-size:14px;color:#3E352E"><input type="checkbox" sc-camel-on-change="{{ toggleAlways }}" style="width:16px;height:16px;accent-color:#B04A22">Always allow this in this project</label>
+</div>
+</sc-if>
+<div style="display:flex;gap:8px;align-items:center">
+<button sc-camel-on-click="{{ allow }}" style="font:600 13px Inter,sans-serif;padding:9px 16px;border-radius:8px;border:none;background:#B04A22;color:#fff">Allow</button>
+<button sc-camel-on-click="{{ deny }}" style="font:500 13px Inter,sans-serif;padding:9px 16px;border-radius:8px;border:1px solid #D9CDBB;background:#fff;color:#2B2420">Deny</button>
+<button class="q" sc-camel-on-click="{{ toggleCall }}" aria-expanded="{{ callExpanded }}" style="margin-left:auto">{{ callChev }} Show exact call</button>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ decided }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:10px;background:#F4EEE4;border-radius:10px;padding:10px 14px;font-size:14px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:{{ decidedDot }}"></span><span>{{ decidedText }}</span><button class="q" sc-camel-on-click="{{ undoAppr }}" style="margin-left:auto">Undo</button></div>
+</sc-if>
+</sc-if>
+<sc-if value="{{ showSummary }}" hint-placeholder-val="{{ false }}">
+<div style="background:#fff;border:1px solid #E6DCCB;border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px">
+<span style="font-size:13px;color:#6F655B">Session summary · 4 turns · 12m</span>
+<div style="font:600 24px/1.3 'Source Serif 4',serif">Cancel fixed and proven.</div>
+<p style="margin:0;font-size:15px;line-height:1.65;color:#3E352E">The guard now checks for a cancel after its wait. A recorded test run shows 14 of 14 passing.</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap">
+<button sc-camel-on-click="{{ openVideo }}" style="display:flex;align-items:center;gap:10px;padding:6px 12px 6px 6px;border:1px solid #E6DCCB;border-radius:10px;background:#fff"><img src="b6bd5cb5-cb0e-4e7e-96fd-c11dc47997b7" alt="" style="width:64px;height:36px;object-fit:cover;border-radius:6px"><span style="font:500 13px Inter,sans-serif;color:#2B2420">Play proof · 8 s</span></button>
+<button sc-camel-on-click="{{ openDoc }}" style="padding:8px 12px;border:1px solid #E6DCCB;border-radius:10px;background:#fff;font:500 13px Inter,sans-serif;color:#2B2420">PRD 5833</button>
+</div>
+<sc-if value="{{ pending }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;align-items:center;gap:10px;border-top:1px solid #EFE7DA;padding-top:14px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#B04A22"></span><span style="font-size:14px">One approval is waiting on you.</span><button sc-camel-on-click="{{ toStandard }}" style="margin-left:auto;font:600 13px Inter,sans-serif;padding:8px 14px;border-radius:8px;border:none;background:#B04A22;color:#fff">Review</button></div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</div>
+<div style="padding:14px 28px 18px;border-top:1px solid #E6DCCB;background:#FBF7F0;flex-shrink:0">
+<div style="max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:center">
+<label style="flex:1;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #D9CDBB;border-radius:10px;padding:0 12px;height:44px"><span style="position:absolute;width:1px;height:1px;overflow:hidden">Message</span><input placeholder="Message Claude…" style="border:none;outline:none;flex:1;font:400 14px Inter,sans-serif;background:transparent;color:#2B2420"><button aria-label="Attach a file or screenshot" style="border:none;background:none;color:#6F655B;font:400 20px/1 Inter,sans-serif;padding:4px">+</button></label>
+<button style="height:44px;padding:0 18px;border-radius:10px;border:none;background:#2B2420;color:#FBF7F0;font:600 14px Inter,sans-serif">Send</button>
+</div>
+</div>
+</div>
+<sc-if value="{{ panelOpen }}" hint-placeholder-val="{{ false }}">
+<div style="width:560px;flex-shrink:0;border-left:1px solid #E6DCCB;background:#fff;display:flex;flex-direction:column;min-height:0">
+<div style="display:flex;align-items:center;gap:4px;padding:10px 12px;border-bottom:1px solid #E6DCCB">
+<button class="tab {{ tVideo }}" sc-camel-on-click="{{ openVideo }}">Recording</button>
+<button class="tab {{ tImage }}" sc-camel-on-click="{{ openImage }}">Screenshot</button>
+<button class="tab {{ tDoc }}" sc-camel-on-click="{{ openDoc }}">PRD 5833</button>
+<button class="tab {{ tAct }}" sc-camel-on-click="{{ openActivity }}">Activity</button>
+<button sc-camel-on-click="{{ closePanel }}" aria-label="Close panel" class="q" style="margin-left:auto;font-size:20px;line-height:1;padding:4px 9px">×</button>
+</div>
+<div style="flex:1;min-height:0;overflow-y:auto;padding:20px">
+<sc-if value="{{ isVideo }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:12px">
+<video ref="{{ vidRef }}" src="22d2a725-972e-4f73-87d7-8b4323696f26" poster="b6bd5cb5-cb0e-4e7e-96fd-c11dc47997b7" controls="" preload="metadata" style="display:block;width:100%;aspect-ratio:16 / 9;border-radius:8px;background:#1E1A17"></video>
+<div style="font:600 18px/1.3 'Source Serif 4',serif">Proof: chat tests</div>
+<div style="font-size:14px;line-height:1.55;color:#5E544B">Recorded at 08:14 while running <code>npm test -- test/chat</code>. Jump to:</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<button class="step" sc-camel-on-click="{{ seek0 }}"><span style="color:#6F655B;font-size:13px">0:00</span><span>Command starts</span></button>
+<button class="step" sc-camel-on-click="{{ seek3 }}"><span style="color:#6F655B;font-size:13px">0:03</span><span>The new cancel test passes</span></button>
+<button class="step" sc-camel-on-click="{{ seek6 }}"><span style="color:#6F655B;font-size:13px">0:06</span><span>14 passed, 14 total</span></button>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ isImage }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:center;gap:8px"><span style="font:600 15px Inter,sans-serif">Screenshot</span><span style="font-size:13px;color:#6F655B">from you · 1247 × 1047</span><button class="q" sc-camel-on-click="{{ toggleZoom }}" style="margin-left:auto">{{ zoomLabel }}</button></div>
+<div style="border:1px solid #E6DCCB;border-radius:8px;overflow:auto;max-height:740px;background:#F4EEE4">
+<sc-if value="{{ zoomFit }}" hint-placeholder-val="{{ true }}"><img src="3b544cbd-1e45-42cb-92b5-de2e7506ec4c" alt="Screenshot of the chat at Summary level" style="display:block;width:100%"></sc-if>
+<sc-if value="{{ zoomFull }}" hint-placeholder-val="{{ false }}"><img src="3b544cbd-1e45-42cb-92b5-de2e7506ec4c" alt="Screenshot of the chat at Summary level" style="display:block;width:1247px;max-width:none"></sc-if>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ isDoc }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:14px;font-size:15px;line-height:1.6">
+<span style="font-size:13px;color:#6F655B">PRD 5833 · critical</span>
+<div style="font:600 22px/1.25 'Source Serif 4',serif">Skip the spawn when a turn is cancelled during the guard wait</div>
+<p style="margin:0">5829 added a wait before the CLI starts. A cancel during that wait still started the CLI, which then couldn’t be cancelled.</p>
+<div style="display:flex;flex-direction:column;gap:6px"><strong>Done when</strong>
+<div>☑ A cancel during the wait sends the usual “cancelled” event, with no spawn</div>
+<div>☑ The turn always finishes, even on an error</div>
+<div>☑ A test cancels while the guard is still resolving</div></div>
+<div style="font-size:14px;color:#5E544B">Files: <code>src/chat/turn.ts</code> <code>test/chat/turn.test.ts</code></div>
+</div>
+</sc-if>
+<sc-if value="{{ isAct }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:2px">
+<div style="font-size:13px;color:#6F655B;margin-bottom:8px">Every step of this turn. Pick one to see what it did.</div>
+<sc-for list="{{ steps }}" as="s" hint-placeholder-count="8">
+<button class="step {{ s.cls }}" sc-camel-on-click="{{ s.pick }}"><span style="color:#6F655B;font-size:13px">{{ s.t }}</span><span><span style="font-weight:500">{{ s.name }}</span> <span style="color:#5E544B">{{ s.arg }}</span></span></button>
+</sc-for>
+<div style="margin-top:12px;border:1px solid #E6DCCB;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="font:600 14px Inter,sans-serif">{{ sel.name }} <span style="font-weight:400;color:#6F655B">· {{ sel.res }}</span></div>
+<div class="m" style="font-size:12px;line-height:1.55;color:#4A413A;white-space:pre-wrap">{{ sel.out }}</div>
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1000}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { lv: 2, menu: false, tools: false, upd: false, more: false, restored: false, appr: null, always: false, call: false, panel: null, zoom: false, step: 4 };
+    this.vid = null;
+  }
+  renderVals() {
+    const s = this.state;
+    const L = [
+      ['Summary', 'One card for the whole session'],
+      ['Brief', 'Each reply in a sentence or two'],
+      ['Standard', 'Claude’s words in full; the rest folded'],
+      ['Detail', 'Tools, updates and thinking start open'],
+      ['Raw', 'Everything, including tool output']
+    ];
+    const levels = L.map((l, i) => ({ name: l[0], desc: l[1], cls: s.lv === i ? 'on' : '', checked: s.lv === i ? 'true' : 'false', tick: s.lv === i ? '✓' : '', pick: () => this.setState({ lv: i, menu: false }) }));
+    const calls = [
+      { name: 'Read', arg: 'src/chat/turn.ts  L120–188', res: '69 lines', t: '08:12', out: '121  async function executeRun(turn) {\n122    const risk = await resolveToolRisk(turn.project);\n125    const proc = spawnCli(turn.args);' },
+      { name: 'Read', arg: 'test/chat/turn.test.ts', res: '88 lines', t: '08:12', out: 'describe(\'executeRun\', () => { … 6 tests })' },
+      { name: 'Edit', arg: 'src/chat/turn.ts', res: '+9 −2', t: '08:13', out: '+   if (turn.cancelled) return emitCancelled(turn);\n    const proc = spawnCli(turn.args);' },
+      { name: 'Edit', arg: 'test/chat/turn.test.ts', res: '+24', t: '08:13', out: '+ it(\'cancels while the guard is still resolving\', …)' },
+      { name: 'Bash', arg: 'npm test -- test/chat', res: '14 passed', t: '08:13', out: 'Tests:  14 passed, 14 total\nTime:   1.84 s' },
+      { name: 'Screen recorder', arg: 'npm test -- test/chat', res: '8 s video', t: '08:14', out: 'Saved proof.mp4 (1280×720, 8 s)' },
+      { name: 'Write', arg: 'prds/5833-chat-guard-cancel-before-spawn.md', res: '+48', t: '08:14', out: 'Wrote 48 lines' },
+      { name: 'Bash', arg: 'git commit -m "fix(chat): skip spawn after cancel"', res: 'a41c2e9', t: '08:14', out: '[sm-epic/cancel-before-spawn a41c2e9] 2 files changed' }
+    ];
+    const steps = calls.map((c, i) => Object.assign({}, c, { cls: s.step === i ? 'on' : '', pick: () => this.setState({ step: i }) }));
+    const play = () => { try { if (this.vid) { const r = this.vid.play(); if (r && r.catch) r.catch(() => {}); } } catch (e) {} };
+    const open = (p) => () => { this.setState({ panel: p, more: false, menu: false }); if (p === 'video') setTimeout(play, 120); };
+    const seek = (t) => () => { try { if (this.vid) { this.vid.currentTime = t; play(); } } catch (e) {} };
+    const toolsOpen = s.lv >= 3 || s.tools;
+    const updOpen = s.lv >= 3 || s.upd;
+    const down = '▾', right = '▸';
+    let decidedText = '', decidedDot = '#3F5524';
+    if (s.appr === 'allow') decidedText = s.always ? 'You allowed archiving PRD 2073, and always in this project.' : 'You allowed archiving PRD 2073. Claude archived it.';
+    if (s.appr === 'deny') { decidedText = 'You denied archiving PRD 2073. Claude will ask what to do instead.'; decidedDot = '#8A7F74'; }
+    return {
+      levels, calls, steps, sel: calls[s.step] || calls[0],
+      levelName: L[s.lv][0], menuOpen: s.menu, menuExpanded: s.menu ? 'true' : 'false',
+      toggleMenu: () => this.setState({ menu: !s.menu, more: false }),
+      pillCls: s.appr ? 'done' : 'needs', pillText: s.appr ? 'Done' : 'Needs you', metaText: s.appr ? 'Bug · finished 08:16' : 'Bug · 1 approval waiting',
+      showThread: s.lv >= 1, showSummary: s.lv === 0, showBrief: s.lv === 1, showFull: s.lv >= 2,
+      showThinking: s.lv >= 3, showOutputs: s.lv === 4,
+      toolsOpen, toolsExpanded: toolsOpen ? 'true' : 'false', toolsChev: toolsOpen ? down : right, toggleTools: () => this.setState({ tools: !s.tools }),
+      updOpen, updExpanded: updOpen ? 'true' : 'false', updChev: updOpen ? down : right, toggleUpd: () => this.setState({ upd: !s.upd }),
+      moreOpen: s.more, toggleMore: () => this.setState({ more: !s.more, menu: false }), closeMore: () => this.setState({ more: false }),
+      showRaw: () => this.setState({ more: false, lv: 4 }),
+      restored: s.restored, restore: () => this.setState({ restored: true, more: false }), undoRestore: () => this.setState({ restored: false }),
+      pending: !s.appr, decided: !!s.appr, decidedText, decidedDot,
+      callOpen: s.call, callExpanded: s.call ? 'true' : 'false', callChev: s.call ? down : right, toggleCall: () => this.setState({ call: !s.call }),
+      toggleAlways: () => this.setState({ always: !s.always }),
+      allow: () => this.setState({ appr: 'allow' }), deny: () => this.setState({ appr: 'deny' }), undoAppr: () => this.setState({ appr: null, always: false }),
+      toStandard: () => this.setState({ lv: 2 }),
+      panelOpen: !!s.panel, isVideo: s.panel === 'video', isImage: s.panel === 'image', isDoc: s.panel === 'doc', isAct: s.panel === 'activity',
+      tVideo: s.panel === 'video' ? 'on' : '', tImage: s.panel === 'image' ? 'on' : '', tDoc: s.panel === 'doc' ? 'on' : '', tAct: s.panel === 'activity' ? 'on' : '',
+      openVideo: open('video'), openImage: open('image'), openDoc: open('doc'), openActivity: open('activity'),
+      closePanel: () => this.setState({ panel: null }),
+      vidRef: (el) => { this.vid = el; },
+      seek0: seek(0), seek3: seek(3.2), seek6: seek(6.2),
+      zoomFit: !s.zoom, zoomFull: s.zoom, zoomLabel: s.zoom ? 'Fit to panel' : 'Actual size', toggleZoom: () => this.setState({ zoom: !s.zoom })
+    };
+  }
+}
+</script>
+</body></html>

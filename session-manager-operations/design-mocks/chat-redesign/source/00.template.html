@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Chat redesign overview</title>
+<script src="aa4ed87d-220e-4cfb-a471-ee3d161fb37f"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* cyrillic-ext */
+/* cyrillic */
+/* greek-ext */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek-ext */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek-ext */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+/* cyrillic-ext */
+/* cyrillic */
+/* greek */
+/* vietnamese */
+/* latin-ext */
+/* latin */
+</style>
+<style>
+body{margin:0}
+a{color:#A1441F}a:hover{color:#7A2F12}
+code{font:500 12.5px/1.4 'JetBrains Mono',monospace;color:#5E3A2A;background:#F4EEE4;border-radius:4px;padding:1px 5px}
+.m{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="width:1280px;height:1080px;box-sizing:border-box;padding:56px 64px;background:#FBF7F0;font-family:Inter,sans-serif;color:#2B2420;display:flex;flex-direction:column;gap:32px">
+<div style="display:flex;flex-direction:column;gap:12px;max-width:860px">
+<span style="font-size:13px;color:#6F655B">Session Manager · Chat</span>
+<h1 style="margin:0;font:600 44px/1.1 'Source Serif 4',serif">Calm by default. Detail when you ask.</h1>
+<p style="margin:0;font-size:17px;line-height:1.55;color:#5E544B">A new user sees Claude’s words, anything that needs them, and what came out of the work. Everything else is folded into one quiet line that opens on click. The detail level only decides which folds start open.</p>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+<div style="background:#FFFFFF;border:1px solid #E6DCCB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;align-items:center;gap:10px"><span style="width:24px;height:24px;border-radius:50%;background:#EFE6D8;font:600 12px/24px Inter,sans-serif;text-align:center;color:#2B2420">1</span><span style="font:600 17px 'Source Serif 4',serif">Always shown</span></div><div style="font-size:14px;line-height:1.5;color:#5E544B">What a new user needs to follow along.</div><ul style="margin:0;padding:0;list-style:none;font-size:14px;line-height:1.45;color:#2B2420"><li style="padding:7px 0;border-top:1px solid #EFE7DA">Claude’s words</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">A Needs you card, when something is waiting on you</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Pictures, recordings and documents Claude made</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">The session’s status, in one word</li></ul></div>
+<div style="background:#FFFFFF;border:1px solid #E6DCCB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;align-items:center;gap:10px"><span style="width:24px;height:24px;border-radius:50%;background:#EFE6D8;font:600 12px/24px Inter,sans-serif;text-align:center;color:#2B2420">2</span><span style="font:600 17px 'Source Serif 4',serif">One click away</span></div><div style="font-size:14px;line-height:1.5;color:#5E544B">Folded into a single quiet line.</div><ul style="margin:0;padding:0;list-style:none;font-size:14px;line-height:1.45;color:#2B2420"><li style="padding:7px 0;border-top:1px solid #EFE7DA">Which tools Claude used, and each call</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Updates from the scheduler and validators</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">The exact call behind an approval</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Copy, show raw, restore — under ⋯</li></ul></div>
+<div style="background:#FFFFFF;border:1px solid #E6DCCB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;align-items:center;gap:10px"><span style="width:24px;height:24px;border-radius:50%;background:#EFE6D8;font:600 12px/24px Inter,sans-serif;text-align:center;color:#2B2420">3</span><span style="font:600 17px 'Source Serif 4',serif">Starts open at Detail and Raw</span></div><div style="font-size:14px;line-height:1.5;color:#5E544B">For people who want to watch the machinery.</div><ul style="margin:0;padding:0;list-style:none;font-size:14px;line-height:1.45;color:#2B2420"><li style="padding:7px 0;border-top:1px solid #EFE7DA">Tool output</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Claude’s thinking</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Prompts the scheduler sent Claude</li><li style="padding:7px 0;border-top:1px solid #EFE7DA">Raw: the terminal, line for line</li></ul></div>
+</div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:start">
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="font:600 17px 'Source Serif 4',serif">The parts every screen uses</div>
+<div style="display:flex;flex-direction:column;gap:14px"><div style="display:flex;gap:8px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px;background:#B04A22;color:#FFFFFF"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:#FFFFFF;flex-shrink:0"></span>Needs you</span><span style="display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px;background:#EFE6D8;color:#2B2420"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:#2B2420;flex-shrink:0"></span>Working</span><span style="display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px;background:#FFFFFF;color:#5E544B;border:1px solid #D9CDBB"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:#8A7F74;flex-shrink:0"></span>Waiting</span><span style="display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px;background:#E7ECD8;color:#3F5524"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:#3F5524;flex-shrink:0"></span>Done</span><span style="display:inline-flex;align-items:center;gap:6px;font:600 12px/1 Inter,sans-serif;border-radius:999px;padding:6px 10px;background:#F6E1D7;color:#7A2F12"><span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:#B04A22;flex-shrink:0"></span>Problem</span></div><button style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:none;background:#F4EEE4;border-radius:10px;padding:10px 14px;font:400 14px Inter,sans-serif;color:#2B2420"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#3F5524;flex-shrink:0"></span><span style="font-weight:500">6 updates</span><span style="color:#5E544B;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Fix finished · all 3 checks passed</span><span style="color:#6F655B;display:flex"><svg width="12" height="12" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></span></button><div><button style="display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;padding:4px 6px 4px 0;font:500 13px Inter,sans-serif;color:#5E544B"><svg width="12" height="12" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>Used 9 tools<span style="font-weight:400;color:#6F655B">· Read, Grep, Bash, Write, scheduler</span></button></div><div style="display:flex;gap:8px;align-items:center"><button style="font:600 13px Inter,sans-serif;padding:9px 14px;border-radius:8px;border:none;background:#B04A22;color:#fff">Primary action</button><button style="display:inline-flex;align-items:center;gap:4px;font:500 13px Inter,sans-serif;padding:9px 14px;border-radius:8px;border:1px solid #D9CDBB;background:#fff;color:#2B2420">Secondary</button><button style="display:inline-flex;align-items:center;gap:4px;font:500 13px Inter,sans-serif;padding:9px 14px;border-radius:8px;border:none;background:transparent;color:#5E544B"><svg width="12" height="12" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>Details</button><button aria-label="More actions" style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border:none;border-radius:6px;background:transparent;color:#6F655B"><svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"></circle><circle cx="8" cy="8" r="1.3" fill="currentColor"></circle><circle cx="12.5" cy="8" r="1.3" fill="currentColor"></circle></svg></button></div></div>
+<div style="font-size:14px;line-height:1.55;color:#5E544B;margin-top:6px">One loud thing per screen: the Needs you card. Colour means something — clay for you, green for done — and is never decoration.</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="font:600 17px 'Source Serif 4',serif">One quiet control for detail</div>
+<div style="display:flex;flex-direction:column;gap:10px;align-items:flex-start"><button aria-haspopup="menu" style="display:inline-flex;align-items:center;gap:6px;font:500 13px Inter,sans-serif;padding:7px 10px;border-radius:8px;border:1px solid #E0D4C2;background:#fff;color:#5E544B">Detail <strong style="font-weight:600;color:#2B2420">Standard</strong><svg width="12" height="12" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></button><div role="menu" aria-label="Detail level" style="width:360px;background:#fff;border:1px solid #E6DCCB;border-radius:12px;padding:6px;box-shadow:0 8px 24px rgba(43,36,32,.10);display:flex;flex-direction:column"><div role="menuitemradio" aria-checked="false" style="display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:9px 12px;border-radius:8px;"><span style="width:14px"></span><div style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif">Summary</span><span style="font-size:13px;color:#5E544B">One card for the whole session</span></div></div><div role="menuitemradio" aria-checked="false" style="display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:9px 12px;border-radius:8px;"><span style="width:14px"></span><div style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif">Brief</span><span style="font-size:13px;color:#5E544B">Each reply in a sentence or two</span></div></div><div role="menuitemradio" aria-checked="true" style="display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:9px 12px;border-radius:8px;background:#F4EEE4;"><svg width="14" height="14" sc-camel-view-box="0 0 14 14" aria-hidden="true"><path d="M3 7.5l2.5 2.5L11 4.5" fill="none" stroke="#2B2420" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif">Standard<span style="font-size:12px;color:#6F655B;margin-left:6px">default</span></span><span style="font-size:13px;color:#5E544B">Claude’s words in full; the rest folded</span></div></div><div role="menuitemradio" aria-checked="false" style="display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:9px 12px;border-radius:8px;"><span style="width:14px"></span><div style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif">Detail</span><span style="font-size:13px;color:#5E544B">Tools, updates and thinking start open</span></div></div><div role="menuitemradio" aria-checked="false" style="display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:9px 12px;border-radius:8px;"><span style="width:14px"></span><div style="display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif">Raw</span><span style="font-size:13px;color:#5E544B">The terminal, line for line</span></div></div><div style="border-top:1px solid #EFE7DA;margin:4px 6px 0;padding:8px 6px 4px;font-size:12.5px;color:#6F655B">Remembered per project · keys 1–5</div></div></div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1280,&quot;height&quot;:1080}}">
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body></html>

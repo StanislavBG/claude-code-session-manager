@@ -108,3 +108,5 @@ Kit folder: **`src/renderer/components/chat/`** (new) holds C1, C3–C13 + RawLo
 - `proposed` Epics keep `EpicApprovalBar`; "Needs you" stays reserved for an open question (AGENTS.md law).
 - The phone PWA (`web/remote-app`) keeps its own compact chat; the browser build of the renderer
   (`src/renderer/web`) inherits this kit automatically.
+- The header keeps the Chat/Terminal toggle and App preview in its right slot (law: Chat and Terminal are two
+  views of one Epic session). Added after validation round 1, 2026-12-18.

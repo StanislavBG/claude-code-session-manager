@@ -933,14 +933,6 @@ export const ERD_ENTITIES: ErdEntity[] = [
         note: 'epicsPrefs.ts — pinned-to-top Epic ids, keyed by epicId (moved off the global epics-prefs.json)',
       },
       {
-        name: 'chatVerbosityPerEpic',
-        type: 'Record<string, ChatVerbosity>',
-        optional: true,
-        key: 'fk',
-        ref: 'epic.id',
-        note: 'chatPrefs.ts — per-Epic verbosity overrides, keyed by epicId (moved off the global chat-prefs.json)',
-      },
-      {
         name: 'editorSession',
         type: '{ openFiles: string[]; activeFilePath: string | null; viewModeByPath: Record<string, string> }',
         optional: true,

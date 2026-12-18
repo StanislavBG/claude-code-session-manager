@@ -33,10 +33,6 @@ export interface UiPrefs {
    *  ~/.claude/session-manager/epics-prefs.json, which mixed every project's
    *  pins into one file). */
   epicPins?: Record<string, boolean>
-  /** chatPrefs.ts — per-Epic chat verbosity overrides for this project (PRD
-   *  1399: same reasoning as epicPins, moved off the global
-   *  ~/.claude/session-manager/chat-prefs.json). */
-  chatVerbosityPerEpic?: Record<string, string>
   /** chatPrefs.ts — this project's chat Detail level override (the Detail menu
    *  is remembered per project); absent = follow the global default. */
   chatVerbosity?: string

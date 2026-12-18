@@ -25,15 +25,14 @@ Path helper: `uiPrefsPath(cwd)` in `src/renderer/lib/uiPrefs.ts` —
   hiddenCompletedSlugs?: string[],                 // SchedulePanel.tsx — "Clear completed" hides, renderer-side only
   queueFilterStatus?: string,                      // SchedulePanel.tsx — the queue's status filter chip
   epicPins?: Record<string, boolean>,              // epicsPrefs.ts — pinned-to-top Epic ids, keyed by epicId
-  chatVerbosityPerEpic?: Record<string, string>,   // chatPrefs.ts — per-Epic chat verbosity overrides, keyed by epicId
 }
 ```
 
-`epicPins`/`chatVerbosityPerEpic` are seeded once, on first read, from the legacy global
-`~/.claude/session-manager/epics-prefs.json`/`chat-prefs.json` files' `pins`/`perEpic` maps —
+`epicPins` is seeded once, on first read, from the legacy global
+`~/.claude/session-manager/epics-prefs.json` file's `pins` map —
 narrowed to only the Epic ids that belong to this cwd (cross-referenced against
 `prompt-sessions/active-index.json` + archived `prompt-sessions/<id>.json` files). The legacy
-global files are left untouched; group/sort/compact and the global verbosity default stay in
+global files are left untouched; group/sort/compact and the global chat verbosity default stay in
 them permanently as personal display defaults, not project data (PRD 1399).
 
 All fields are optional — a missing field falls back to its component's own default. New fields

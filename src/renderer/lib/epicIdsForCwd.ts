@@ -3,9 +3,9 @@ import { promptSessionActiveIndexPath } from '../state/promptSessions'
 /**
  * Every Epic id known for one project — active-index.json's `sessions` map
  * plus every archived `<id>.json` file sitting beside it in prompt-sessions/.
- * Used only by the one-shot legacy-global-file -> per-project ui-prefs
- * migrations (epicsPrefs.ts pins, chatPrefs.ts perEpic) to decide which
- * epicId-keyed entries actually belong to the active cwd.
+ * Used only by epicsPrefs.ts's one-shot legacy-global-file -> per-project
+ * ui-prefs migration of Epic pins, to decide which epicId-keyed pins
+ * actually belong to the active cwd.
  */
 export async function knownEpicIdsForCwd(cwd: string): Promise<Set<string>> {
   const ids = new Set<string>()

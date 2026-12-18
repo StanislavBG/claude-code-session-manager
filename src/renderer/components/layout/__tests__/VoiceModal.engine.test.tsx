@@ -81,3 +81,49 @@ describe('VoiceModal engine choice', () => {
     expect(q('voice-engine-progress')).toBeNull()
   })
 })
+
+describe('page mode', () => {
+  async function renderPage() {
+    await act(async () => { root.render(createElement(VoiceEngineChoice, { page: true })) })
+    await act(async () => { await Promise.resolve() })
+  }
+
+  it('renders a Fast/Accurate Choice with no radio inputs', async () => {
+    setup({ engine: 'moonshine', installed: true })
+    await renderPage()
+    const choice = q('voice-engine-choice')
+    expect(choice).not.toBeNull()
+    expect(q('voice-engine')!.querySelectorAll('input[type=radio]').length).toBe(0)
+    const texts = Array.from(choice!.querySelectorAll('button')).map((b) => b.textContent)
+    expect(texts).toContain('Fast')
+    expect(texts).toContain('Accurate')
+  })
+
+  it('clicking Accurate calls setEngine(parakeet)', async () => {
+    setup({ engine: 'moonshine', installed: true })
+    await renderPage()
+    const accurate = Array.from(q('voice-engine-choice')!.querySelectorAll('button')).find((b) => b.textContent === 'Accurate')!
+    await act(async () => { accurate.click() })
+    expect(voice.setEngine).toHaveBeenCalledWith('parakeet')
+  })
+
+  it('shows Not installed + Download when not installed', async () => {
+    setup({ engine: 'moonshine', installed: false })
+    await renderPage()
+    expect(q('voice-engine-install-state')!.textContent).toBe('Not installed')
+    expect(q('voice-engine-download')).not.toBeNull()
+  })
+
+  it('shows Installed and no Download when installed', async () => {
+    setup({ engine: 'parakeet', installed: true })
+    await renderPage()
+    expect(q('voice-engine-install-state')!.textContent).toBe('Installed')
+    expect(q('voice-engine-download')).toBeNull()
+  })
+
+  it('renders at least two voice rows', async () => {
+    setup({ engine: 'moonshine', installed: false })
+    await renderPage()
+    expect(q('voice-engine')!.querySelectorAll('[data-testid="voice-row"]').length).toBeGreaterThanOrEqual(2)
+  })
+})

@@ -6,6 +6,7 @@ import { MicLevelMeter } from '../MicLevelMeter'
 import { SubmitCountdown } from '../SubmitCountdown'
 import { useVoice } from '../../state/voice'
 import { DesktopControlSection } from '../DesktopControlSection'
+import { Choice } from '../ui/Choice'
 import { log } from '../../lib/logger'
 import { toast } from '../../state/toast'
 import { refreshEngineStatus } from '../../lib/speechRecognition'
@@ -50,7 +51,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             </VoiceRow>
           </VoiceCard>
           <VoiceCard title="Engine" testId="voice-card-engine">
-            <VoiceEngineChoice />
+            <VoiceEngineChoice page />
           </VoiceCard>
           <DesktopControlSection />
         </div>
@@ -249,7 +250,7 @@ function MicActivityPanel() {
   )
 }
 
-export function VoiceEngineChoice() {
+export function VoiceEngineChoice({ page = false }: { page?: boolean }) {
   const [status, setStatus] = useState<VoiceEngineStatus | null>(null)
   const [installing, setInstalling] = useState(false)
   const [progress, setProgress] = useState<string>('')
@@ -299,6 +300,44 @@ export function VoiceEngineChoice() {
       setInstalling(false)
       setProgress('')
     }
+  }
+
+  const busy = installing || status.downloading
+
+  if (page) {
+    return (
+      <div className="divide-y divide-line" data-testid="voice-engine">
+        <VoiceRow
+          label="Engine"
+          hint="Fast (Moonshine, English, in the app) or Accurate (Parakeet v3, 25 languages, about 886 MB download incl. runtime, runs on this computer)."
+        >
+          <Choice
+            testId="voice-engine-choice"
+            options={['moonshine', 'parakeet']}
+            labels={{ moonshine: 'Fast', parakeet: 'Accurate' }}
+            value={status.engine}
+            onChange={(v) => onSelect(v as VoiceEngine)}
+          />
+        </VoiceRow>
+        <VoiceRow label="Accurate engine" hint="Downloaded once, then runs offline.">
+          <span className="text-xs text-fg-dim" data-testid="voice-engine-install-state">
+            {status.installed ? 'Installed' : busy ? 'Downloading' : 'Not installed'}
+          </span>
+          {!status.installed && progress && <span className="font-mono text-xs text-fg-dim" data-testid="voice-engine-progress">{progress}</span>}
+          {!status.installed && (
+            <button
+              type="button"
+              onClick={onInstall}
+              disabled={busy}
+              className="px-2.5 py-1 rounded border border-line bg-bg text-xs text-fg-dim hover:text-fg hover:border-fg-faint disabled:opacity-50"
+              data-testid="voice-engine-download"
+            >
+              {busy ? 'Downloading…' : 'Download'}
+            </button>
+          )}
+        </VoiceRow>
+      </div>
+    )
   }
 
   return (

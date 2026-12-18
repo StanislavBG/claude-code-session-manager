@@ -37,7 +37,7 @@ const MAX_TEXT_CHARS = 20000;
 const MIN_SHORT_WHOLE_CHARS = 8;
 const DEDUPE_MS = 1000;
 
-/** @typedef {{ text: string, norm: string, at: number, replyTo?: string }} PromptEntry */
+/** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
 /** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
 /** @type {Map<string, { prompts: PromptEntry[], questions: QuestionEntry[] }>} */
 const ledger = new Map();
@@ -65,10 +65,20 @@ function touchSession(id, now) {
   return rec;
 }
 
-/** @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] */
-function pushPrompt(list, text, now, replyTo) {
+/** @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] @param {boolean} [queued] */
+function pushPrompt(list, text, now, replyTo, queued = false) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
   const norm = normalize(stored);
+  // A delivery of a prompt recorded at enqueue time (queued, not yet delivered)
+  // is the same prompt whatever the delay: clear the flag, don't re-record.
+  if (!queued) {
+    const pending = list.find((e) => e.queued && e.norm === norm);
+    if (pending) {
+      delete pending.queued;
+      if (!pending.replyTo && typeof replyTo === 'string' && replyTo.trim()) pending.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
+      return;
+    }
+  }
   // Identical text within DEDUPE_MS (queued-at-enqueue record + delivery) is one prompt.
   const last = list[list.length - 1];
   if (last && last.norm === norm && Math.abs(now - last.at) <= DEDUPE_MS) {
@@ -80,6 +90,7 @@ function pushPrompt(list, text, now, replyTo) {
   // replyTo is AGENT text (the turn the human replied to): kept only to locate
   // what a consent reply refers to; never searched as the human's words.
   if (typeof replyTo === 'string' && replyTo.trim()) entry.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
+  if (queued) entry.queued = true;
   list.push(entry);
   while (list.length > MAX_PER_SESSION) list.shift();
 }
@@ -89,12 +100,14 @@ function pushPrompt(list, text, now, replyTo) {
  * @param {unknown} text
  * @param {number} [now]
  * @param {unknown} [replyTo] final assistant text of the turn right before this prompt
+ * @param {{ queued?: boolean }} [opts] queued: recorded at enqueue time; the
+ *   next non-queued record of the same text (its delivery) is deduped into it.
  */
-function recordHumanPrompt(claudeSessionId, text, now = Date.now(), replyTo = undefined) {
+function recordHumanPrompt(claudeSessionId, text, now = Date.now(), replyTo = undefined, opts = {}) {
   try {
     if (typeof claudeSessionId !== 'string' || !claudeSessionId) return;
     if (typeof text !== 'string' || !text.trim()) return;
-    pushPrompt(touchSession(claudeSessionId, now).prompts, text, now, replyTo);
+    pushPrompt(touchSession(claudeSessionId, now).prompts, text, now, replyTo, !!(opts && opts.queued));
   } catch {
     /* never throws */
   }

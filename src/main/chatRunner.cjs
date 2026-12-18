@@ -1716,9 +1716,9 @@ function noteTurnResult({ sessionId, silent, subtype, text }) {
  * explicitly declared origin === 'human'. Absent/other origins are not-human
  * (fail-closed). Never throws.
  * Origin 'question-reply' records only the structured questionReply.
- * @param {{ sessionId: string, prompt: string, origin?: string, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string }> } }} args
+ * @param {{ sessionId: string, prompt: string, origin?: string, queued?: boolean, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string }> } }} args
  */
-function noteChatRunOrigin({ sessionId, prompt, origin, questionReply }) {
+function noteChatRunOrigin({ sessionId, prompt, origin, questionReply, queued = false }) {
   try {
     const ledger = require('./lib/feedback-remote/humanPromptLedger.cjs');
     // A question-card reply's composed prompt embeds AGENT-written question
@@ -1727,7 +1727,7 @@ function noteChatRunOrigin({ sessionId, prompt, origin, questionReply }) {
     if (origin !== 'human') return;
     // replyTo = the last FINISHED turn's text: a prompt queued behind a running
     // turn replies to what the human last saw, not to the turn still running.
-    ledger.recordHumanPrompt(sessionId, prompt, undefined, lastTurnText.get(sessionId));
+    ledger.recordHumanPrompt(sessionId, prompt, undefined, lastTurnText.get(sessionId), { queued });
   } catch {
     /* never throws */
   }
@@ -1750,9 +1750,9 @@ function registerChatHandlers() {
   // per-tab queue (PRD 749) — a direct bounded call, never a scheduler job
   // (see classifyPromptTicket.cjs's docblock for why that would be circular).
   // A human prompt queued behind a running turn is recorded at ENQUEUE time so
-  // a quote of it verifies before delivery (delivery re-records; ledger dedupes).
+  // a quote of it verifies before delivery (flagged queued; its delivery is deduped into it at any delay).
   ipcMain.handle('chat:note-queued-human-prompt', validated(schemas.chatNoteQueuedHumanPrompt, async ({ sessionId, prompt }) => {
-    noteChatRunOrigin({ sessionId, prompt, origin: 'human' });
+    noteChatRunOrigin({ sessionId, prompt, origin: 'human', queued: true });
   }));
 
   ipcMain.handle('chat:classify-ticket', validated(schemas.chatClassifyTicket, async ({ text, cwd }) => {

@@ -627,3 +627,18 @@ describe('consent-reply path', () => {
     expect(res.body.error).toBe('request_older_than_switch');
   });
 });
+
+describe('short whole human message (fb_mxtcnf36_lld8msfx)', () => {
+  test('the real route refuses it (no allowShortWhole outside agentOps)', async () => {
+    const short = 'script may run task'; // 19 chars, names the switch, 4 words
+    expect(short.length).toBeLessThan(humanPromptLedger.MIN_QUOTE_CHARS);
+    expect(quoteNamesTaskSwitch(short)).toBe(true);
+    seed(short, clock - 1000);
+    // agentOps' opt-in would accept this exact whole message.
+    expect(humanPromptLedger.findHumanPromptContaining(SID, short, clock, { allowShortWhole: true })).not.toBeNull();
+    const res = await call({ enabled: true, humanRequestQuote: short, originClaudeSessionId: SID, cwd: own });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.body.ok).toBe(false);
+    expectNoWrite();
+  });
+});

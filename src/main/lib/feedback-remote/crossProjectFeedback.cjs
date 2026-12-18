@@ -1597,6 +1597,7 @@ module.exports = {
   MAX_BODY_CHARS,
   MAX_REFERENCES,
   MAX_MACRO_AUTO_STARTS,
+  verifyAutoStart,
   verifyMacroAutoStart,
   verifyServiceAutoStart,
   TRUSTED_SERVICE,

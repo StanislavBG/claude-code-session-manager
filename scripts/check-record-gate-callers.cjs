@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+'use strict'
+
+// Record-gate caller inventory (restored from voiceColdStartMatrix.test.ts as a lint).
+// Every non-test renderer file that calls selectCanRecord / selectCanStartRecording
+// must be listed in INVENTORY (each has a row in voiceColdStartMatrix.test.ts), and no
+// renderer file may compare the gate reason to 'idle' itself.
+// Usage: node scripts/check-record-gate-callers.cjs [repoRoot]. Exit 0 clean, 1 on any finding.
+
+const fs = require('fs')
+const path = require('path')
+
+const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '..'))
+const RENDERER = path.join(ROOT, 'src', 'renderer')
+const MAX_FILES = 5000
+
+const INVENTORY = ['components/VoiceButton.tsx', 'components/epics/EpicComposer.tsx', 'state/voice.ts']
+
+const GATE_RE = /selectCan(Start)?Record(ing)?\b/
+const DEF_RE = /export const selectCan(Start)?Record(ing)?\b/
+const COMMENT_RE = /^\s*(\*|\/\/)/
+const IMPORT_RE = /^\s*import\b/
+const IDLE_RE = /reason\s*!==\s*'idle'/
+
+function fail(msgs) {
+  for (const m of msgs) console.error(`check-record-gate-callers: ${m}`)
+  process.exit(1)
+}
+
+if (!fs.existsSync(RENDERER) || !fs.statSync(RENDERER).isDirectory()) fail([`missing renderer dir ${RENDERER}`])
+
+const files = []
+function walk(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (e.name === '__tests__' || e.name === 'node_modules') continue
+      walk(full)
+    } else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\./.test(e.name)) {
+      files.push(full)
+      if (files.length > MAX_FILES) fail([`more than ${MAX_FILES} files under ${RENDERER}; raise MAX_FILES deliberately`])
+    }
+  }
+}
+walk(RENDERER)
+
+const rel = (p) => path.relative(RENDERER, p).split(path.sep).join('/')
+const errors = []
+const callers = []
+for (const f of files) {
+  const lines = fs.readFileSync(f, 'utf8').split('\n')
+  let isCaller = false
+  lines.forEach((l, i) => {
+    if (COMMENT_RE.test(l)) return
+    if (GATE_RE.test(l) && !DEF_RE.test(l) && !IMPORT_RE.test(l)) isCaller = true
+    if (IDLE_RE.test(l)) errors.push(`${rel(f)}:${i + 1} compares the gate reason to 'idle' itself; use selectCanStartRecording`)
+  })
+  if (isCaller) callers.push(rel(f))
+}
+
+if (callers.length === 0) errors.push(`no record-gate callers found under ${RENDERER} (vacuous scan)`)
+for (const c of callers) if (!INVENTORY.includes(c)) errors.push(`${c} calls the record gate but is not in INVENTORY; add a voiceColdStartMatrix row and list it`)
+for (const c of INVENTORY) if (!callers.includes(c)) errors.push(`stale INVENTORY entry ${c}: file missing or no longer calls the record gate`)
+
+if (errors.length) fail(errors)
+console.log(`check-record-gate-callers: ok (${callers.length} callers, ${files.length} files)`)

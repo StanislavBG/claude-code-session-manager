@@ -112,6 +112,53 @@ export function attachToolResult(
   return next
 }
 
+/** Renderer mirror of main's classifyToolUse + describeToolUseInput (the
+ *  chat:run:tool-use broadcast's helpers — CJS can't be imported here). */
+function traceFromToolUseBlock(b: Record<string, unknown>, startedAt: number | undefined): ToolUseTrace | null {
+  if (typeof b.id !== 'string' || typeof b.name !== 'string') return null
+  const name = b.name
+  const input = b.input && typeof b.input === 'object' ? (b.input as Record<string, unknown>) : undefined
+  const s = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const cap = (v: unknown) => {
+    const t = s(v)
+    return t !== undefined && t.length > 4096 ? `${t.slice(0, 4096)}…` : t
+  }
+  let kind: ToolUseTrace['kind'] = 'tool'
+  let label = name
+  let diff: ToolUseTrace['diff']
+  if (name === 'Skill') {
+    kind = 'skill'
+    label = s(input?.skill) ?? 'skill'
+  } else if (name.startsWith('mcp__')) {
+    kind = 'mcp'
+    label = name.replace(/^mcp__/, '')
+  } else if (input && typeof input.file_path === 'string') {
+    if (name === 'Edit') diff = { filePath: input.file_path, oldText: cap(input.old_string), newText: cap(input.new_string) }
+    else if (name === 'Write') diff = { filePath: input.file_path, newText: cap(input.content) }
+  }
+  const detail = s(input?.command) ?? s(input?.description) ?? s(input?.pattern) ?? s(input?.file_path) ?? ''
+  return { id: b.id, kind, label, ...(diff ? { diff } : {}), detail, ...(startedAt !== undefined ? { startedAt } : {}) }
+}
+
+/** Index of the nearest assistant turn — the owner of a replayed tool line. */
+function ownerTurnIndex(turns: ChatTurn[]): number {
+  for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === 'assistant') return i
+  return -1
+}
+
+/** Union two trace lists by id (first wins; a missing startedAt is filled). */
+function unionTraces(a: ToolUseTrace[] | undefined, b: ToolUseTrace[]): ToolUseTrace[] {
+  if (!a?.length) return b
+  if (!b.length) return a
+  const out = a.slice()
+  for (const t of b) {
+    const i = out.findIndex((x) => x.id === t.id)
+    if (i === -1) out.push(t)
+    else if (out[i].startedAt === undefined && t.startedAt !== undefined) out[i] = { ...out[i], startedAt: t.startedAt }
+  }
+  return out
+}
+
 export interface ChatTurn {
   id: string
   role: ChatTurnRole
@@ -604,7 +651,7 @@ function pushTurn(
               ? {
                   ...t,
                   outcome: turn.outcome ?? t.outcome,
-                  toolUses: t.toolUses?.length ? t.toolUses : c.liveToolUses,
+                  toolUses: unionTraces(t.toolUses, c.liveToolUses),
                 }
               : t,
           )
@@ -1397,10 +1444,29 @@ function applyTranscriptEvent(tabId: string, c: TabChat, ev: TranscriptEvent): T
   }
   // Bounded structured summary for the typed renderers — computed HERE, while
   // ev.data/ev.raw are still in hand from IPC (the store never keeps them).
-  if (ev.kind === 'tool_result' && c.liveToolUses.length) {
+  if (ev.kind === 'tool_use') {
     try {
-      const nextTraces = attachToolResult(c.liveToolUses, raw, ev.ref)
+      c = applyToolUseLine(c, raw)
+    } catch {
+      // A malformed tool_use must never drop the event.
+    }
+  }
+  if (ev.kind === 'tool_result') {
+    try {
+      const nextTraces = c.liveToolUses.length ? attachToolResult(c.liveToolUses, raw, ev.ref) : c.liveToolUses
       if (nextTraces !== c.liveToolUses) c = { ...c, liveToolUses: nextTraces }
+      else {
+        const oi = ownerTurnIndex(c.turns)
+        const owned = oi === -1 ? undefined : c.turns[oi].toolUses
+        if (owned?.length) {
+          const next = attachToolResult(owned, raw, ev.ref)
+          if (next !== owned) {
+            const turns = c.turns.slice()
+            turns[oi] = { ...turns[oi], toolUses: next }
+            c = { ...c, turns }
+          }
+        }
+      }
     } catch {
       // A malformed result must never drop the event.
     }
@@ -1420,6 +1486,49 @@ function applyTranscriptEvent(tabId: string, c: TabChat, ev: TranscriptEvent): T
       { id: turnId(), role: 'event', text: ev.previewText ?? '', at, kind: ev.kind, ref: ev.ref, signal, attribution },
     ]),
   }
+}
+
+/**
+ * Create (or backfill startedAt on) a trace per tool_use block of a JSONL
+ * tool_use line, so a replayed run has traces. Dedup scope = liveToolUses +
+ * the owner turn's toolUses, by id. startedAt comes only from raw.timestamp.
+ */
+function applyToolUseLine(c: TabChat, raw: Record<string, unknown>): TabChat {
+  const content = (raw.message as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return c
+  const parsed = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
+  const startedAt = Number.isFinite(parsed) ? parsed : undefined
+  for (const block of content) {
+    if (!block || typeof block !== 'object' || (block as { type?: unknown }).type !== 'tool_use') continue
+    const trace = traceFromToolUseBlock(block as Record<string, unknown>, startedAt)
+    if (!trace) continue
+    const li = c.liveToolUses.findIndex((t) => t.id === trace.id)
+    if (li !== -1) {
+      if (c.liveToolUses[li].startedAt === undefined && startedAt !== undefined) {
+        const live = c.liveToolUses.slice()
+        live[li] = { ...live[li], startedAt }
+        c = { ...c, liveToolUses: live }
+      }
+      continue
+    }
+    const oi = ownerTurnIndex(c.turns)
+    if (oi === -1) {
+      if (c.running) c = { ...c, liveToolUses: [...c.liveToolUses, trace] }
+      continue
+    }
+    const owned = c.turns[oi].toolUses ?? []
+    const ti = owned.findIndex((t) => t.id === trace.id)
+    let nextOwned: ToolUseTrace[]
+    if (ti === -1) nextOwned = [...owned, trace]
+    else if (owned[ti].startedAt === undefined && startedAt !== undefined) {
+      nextOwned = owned.slice()
+      nextOwned[ti] = { ...owned[ti], startedAt }
+    } else continue
+    const turns = c.turns.slice()
+    turns[oi] = { ...turns[oi], toolUses: nextOwned }
+    c = { ...c, turns }
+  }
+  return c
 }
 
 /**

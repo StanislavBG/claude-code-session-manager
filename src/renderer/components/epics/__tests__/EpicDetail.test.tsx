@@ -106,11 +106,32 @@ function installWindowApiMock(opts: {
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 
-function mount(el: React.ReactElement) {
+// Scheduler/validator updates fold into an `N updates` line (PRD 5870);
+// these card-level tests auto-open each fold and row once so the inner cards
+// they assert on render. Pass { expandUpdates: false } to see the folded view.
+function autoExpandUpdates(host: HTMLElement): () => void {
+  const seen = new WeakSet<Element>()
+  const sweep = () => {
+    for (;;) {
+      const t = Array.from(host.querySelectorAll('[data-testid="chat-fold-updates"], [data-testid="epic-update-row"]'))
+        .find((x) => !seen.has(x))
+      if (!t) return
+      seen.add(t)
+      if (t.getAttribute('aria-expanded') === 'false') act(() => (t as HTMLButtonElement).click())
+    }
+  }
+  const obs = new MutationObserver(sweep)
+  obs.observe(host, { childList: true, subtree: true })
+  sweep()
+  return () => obs.disconnect()
+}
+
+function mount(el: React.ReactElement, opts: { expandUpdates?: boolean } = {}) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   act(() => root!.render(el))
+  if (opts.expandUpdates !== false) autoExpandUpdates(container)
   return container
 }
 
@@ -1616,6 +1637,49 @@ describe('EpicDetail (PRD 827)', () => {
       const el = mount(createElement(EpicDetail, { promptSession: session }))
       expect(el.querySelector('[data-testid="question-answer-input"]')).not.toBeNull()
       expect(el.querySelector('[data-testid="question-card-answered"]')).toBeNull()
+    })
+  })
+
+  describe('updates fold (PRD 5870)', () => {
+    async function mountThree(level: 'standard' | 'detail') {
+      installWindowApiMock()
+      const { useChatPrefs } = await import('../../../state/chatPrefs')
+      useChatPrefs.setState({ verbosity: level, perProject: {} })
+      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      let prev = usePromptSessions.getState().events[session.id][0].id
+      for (const [kind, extra] of [
+        ['prd_created', { prdSlug: '7-a' }],
+        ['response', { text: 'PRD 7-a finished', outcome: 'completed' }],
+        ['response', { text: 'Validator verified 7-a', validation: 'verified' }],
+      ] as const) {
+        usePromptSessions.getState().appendPromptSessionEvent(session.id, { kind, causedByEventId: prev, ...extra } as never)
+        const evs = usePromptSessions.getState().events[session.id]
+        prev = evs[evs.length - 1].id
+      }
+      return mount(createElement(EpicDetail, { promptSession: session }), { expandUpdates: false })
+    }
+
+    it('3 events fold into one closed "3 updates" line at standard; a row click reveals its card', async () => {
+      const el = await mountThree('standard')
+      const folds = el.querySelectorAll('[data-testid="chat-fold-updates"]')
+      expect(folds).toHaveLength(1)
+      expect(folds[0].textContent).toContain('3 updates')
+      expect(folds[0].textContent).toContain('Validator verified 7-a')
+      expect(folds[0].getAttribute('aria-expanded')).toBe('false')
+      expect(el.querySelector('[data-testid="epic-prd-event"]')).toBeNull()
+      act(() => (folds[0] as HTMLButtonElement).click())
+      const rows = el.querySelectorAll('[data-testid="epic-update-row"]')
+      expect(rows).toHaveLength(3)
+      expect(el.querySelector('[data-testid="epic-prd-event"]')).toBeNull()
+      act(() => (rows[0] as HTMLButtonElement).click())
+      expect(el.querySelector('[data-testid="epic-prd-event"]')).not.toBeNull()
+    })
+
+    it('the fold starts open at detail', async () => {
+      const el = await mountThree('detail')
+      const fold = el.querySelector('[data-testid="chat-fold-updates"]')!
+      expect(fold.getAttribute('aria-expanded')).toBe('true')
+      expect(el.querySelectorAll('[data-testid="chat-fold-timeline-row"]')).toHaveLength(3)
     })
   })
 })

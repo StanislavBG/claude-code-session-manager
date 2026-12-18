@@ -67,11 +67,32 @@ function installWindowApiMock() {
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 
-function mount(el: React.ReactElement) {
+// Scheduler/validator updates fold into an `N updates` line (PRD 5870);
+// these card-level tests auto-open each fold and row once so the inner cards
+// they assert on render. Pass { expandUpdates: false } to see the folded view.
+function autoExpandUpdates(host: HTMLElement): () => void {
+  const seen = new WeakSet<Element>()
+  const sweep = () => {
+    for (;;) {
+      const t = Array.from(host.querySelectorAll('[data-testid="chat-fold-updates"], [data-testid="epic-update-row"]'))
+        .find((x) => !seen.has(x))
+      if (!t) return
+      seen.add(t)
+      if (t.getAttribute('aria-expanded') === 'false') act(() => (t as HTMLButtonElement).click())
+    }
+  }
+  const obs = new MutationObserver(sweep)
+  obs.observe(host, { childList: true, subtree: true })
+  sweep()
+  return () => obs.disconnect()
+}
+
+function mount(el: React.ReactElement, opts: { expandUpdates?: boolean } = {}) {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   act(() => root!.render(el))
+  if (opts.expandUpdates !== false) autoExpandUpdates(container)
   return container
 }
 

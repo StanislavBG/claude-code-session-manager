@@ -160,3 +160,72 @@ function attachToolRuns(feed: ChatTurn[]): Map<ChatTurn, { count: number; names:
   }
   return out
 }
+
+export type UpdateTone = 'needs' | 'done' | 'neutral'
+export type UpdateEventItem = Extract<TimelineItem, { kind: 'event' }>
+export interface UpdatesGroup {
+  kind: 'updates'
+  /** Stable key: the first item's event id. */
+  key: string
+  at: number
+  items: UpdateEventItem[]
+  tone: UpdateTone
+  summary: string
+}
+export type GroupedTimelineItem = TimelineItem | UpdatesGroup
+
+/** Tone of one scheduler/validator update. */
+export function updateTone(e: PromptSessionEvent): UpdateTone {
+  if (e.outcome === 'failed' || e.outcome === 'needs_review' || e.validation === 'refuted') return 'needs'
+  if (e.outcome === 'completed' || e.validation === 'verified') return 'done'
+  return 'neutral'
+}
+
+/** One-line text of an update row. */
+export function updateText(e: PromptSessionEvent): string {
+  if (e.kind === 'prd_created') return `dispatched to PRD #${e.prdSlug ?? ''}`
+  const line = (e.text ?? '').split('\n').map((l) => l.trim()).find((l) => l.length > 0)
+  return line ?? (e.prdSlug ? `PRD ${e.prdSlug}` : 'update')
+}
+
+/** Notices that keep their own card at every level and split a run. */
+function isGroupable(e: TimelineEvent): boolean {
+  if (e.kind === 'prd_created') return true
+  if (e.kind !== 'response') return false
+  if (e.notice === 'job-not-queued' || e.notice === 'owner-comment') return false
+  if (e.notice === 'cross-project-reply' && (e.reply?.outcome === 'blocked' || e.reply?.outcome === 'question')) return false
+  if ((e as { proposal?: unknown }).proposal) return false
+  return true
+}
+
+/**
+ * Collapse each run of consecutive groupable events (response + prd_created)
+ * into one `updates` group. Turns, `closed` events and never-grouped notices
+ * end a run and pass through unchanged. Pure, O(n); apply after the memoised
+ * buildEpicTimeline.
+ */
+export function groupUpdateRuns(items: TimelineItem[]): GroupedTimelineItem[] {
+  const out: GroupedTimelineItem[] = []
+  let run: UpdateEventItem[] = []
+  const flush = () => {
+    if (run.length === 0) return
+    const tones = run.map((i) => updateTone(i.event))
+    const last = tones[tones.length - 1]
+    out.push({
+      kind: 'updates',
+      key: run[0].event.id,
+      at: run[0].at,
+      items: run,
+      tone: tones.includes('needs') ? 'needs' : last === 'done' ? 'done' : 'neutral',
+      summary: updateText(run[run.length - 1].event),
+    })
+    run = []
+  }
+  for (const it of items) {
+    if (it.kind === 'event' && isGroupable(it.event)) { run.push(it); continue }
+    flush()
+    out.push(it)
+  }
+  flush()
+  return out
+}

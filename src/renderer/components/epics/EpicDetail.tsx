@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChat, attachTranscriptFeed, detachTranscriptFeed, type ChatTurn } from '../../state/chat'
-import { buildEpicTimeline } from '../../lib/epicTimeline'
+import { buildEpicTimeline, groupUpdateRuns, updateTone, updateText, type TimelineEvent } from '../../lib/epicTimeline'
+import { FoldLine, FoldTimeline } from '../chat/FoldLine'
 import { bareSlug } from '../../lib/depSlugResolve'
 import { usePromptSessions, type PromptSession, type PromptSessionEvent } from '../../state/promptSessions'
 import { useScheduleState } from '../../state/scheduleState'
@@ -43,6 +44,7 @@ import {
   showsToolStrip,
   showsInjectedPreamble,
   openingPromptClamp,
+  foldsStartOpen,
 } from '../../lib/chatVerbosity'
 
 /**
@@ -244,6 +246,12 @@ function openProjectHome(): void {
  * transcript store for the full text of the assistant turn closest in time
  * to this event, rather than clipping it with no way to see the rest.
  */
+const UPDATE_TIME_FMT = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Los_Angeles' })
+/** hh:mm in America/Los_Angeles for an updates-fold row. */
+function formatUpdateTime(at: number): string {
+  return Number.isFinite(at) ? UPDATE_TIME_FMT.format(at) : ''
+}
+
 function ResponseEvent({
   event,
   cwd,
@@ -724,6 +732,12 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
     () => buildEpicTimeline(turns, sessionEvents, verbosity),
     [turns, sessionEvents, verbosity],
   )
+  // Runs of scheduler/validator updates fold into one `N updates` line —
+  // applied after the memoised derivation so its memo contract is unchanged.
+  const groupedTimeline = useMemo(() => groupUpdateRuns(timeline), [timeline])
+  const [updateFoldOpen, setUpdateFoldOpen] = useState<Record<string, boolean>>({})
+  const [revealedUpdates, setRevealedUpdates] = useState<Record<string, boolean>>({})
+  const updatesStartOpen = foldsStartOpen(verbosity)
   const clampBodyChars = ASSISTANT_CLAMP_CHARS[verbosity]
   // The Epic's first user turn is its opening prompt (see
   // OPENING_PROMPT_CLAMP_CHARS) — a thin expandable line, not a wall of text.
@@ -1098,9 +1112,86 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
               </div>
             )}
 
-            {timeline.map((item) => {
+            {groupedTimeline.map((item) => {
+              const renderEvent = (e: TimelineEvent) => {
+
+                if (e.kind === 'prd_created') {
+                  const prdJob = scheduleJobs.find((j) => j.slug === e.prdSlug) ?? null
+                  const bare = e.prdSlug ? bareSlug(e.prdSlug) : undefined
+                  const validation = bare ? latestValidationBySlug.get(bare) : undefined
+                  const outcome = bare ? latestOutcomeBySlug.get(bare) : undefined
+                  // A finished PRD's queue row is gone; its finish event's outcome is what
+                  // remains. A validate PRD never gets a verdict of its own, so its outcome
+                  // stands as-is; any other PRD folds in its verdict.
+                  const prdStatus: PrdDisplayStatus = prdJob
+                    ? prdStatusFor(prdJob, validation)
+                    : outcome
+                      ? (bare!.startsWith('validate-') ? outcome : resolveValidatedStatus(outcome, validation))
+                      : validation === 'verified' || validation === 'refuted'
+                        ? validation
+                        : prdStatusFor(null, validation)
+                  const tone = STATUS_TONE[prdStatus]
+                  const prdStatusLabel = `PRD "${e.prdSlug}" — ${tone.label} — open in Scheduler`
+                  return (
+                    <div key={e.id} data-testid="epic-prd-event" className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => openPrdSlug(e.prdSlug!)}
+                        title={prdStatusLabel}
+                        aria-label={prdStatusLabel}
+                        className={`rounded-full px-2.5 py-1 font-mono text-[11px] hover:brightness-95 ${tone.bg} ${tone.text}${tone.border ? ' ring-1 ring-inset ring-line' : ' border border-transparent'}`}
+                      >
+                        → dispatched to PRD #{e.prdSlug}
+                      </button>
+                    </div>
+                  )
+                }
+                if (e.kind === 'response') {
+                  return <ResponseEvent key={e.id} event={e} cwd={cwd} epicId={epicId} />
+                }
+                return (
+                  <div key={e.id} data-testid="epic-closed-event">
+                    <EventDivider label="epic" value="closed" />
+                  </div>
+                )
+              }
+              if (item.kind === 'updates') {
+                const open = updateFoldOpen[item.key] ?? updatesStartOpen
+                return (
+                  <div key={`updates-${item.key}`} data-testid="epic-updates-group" className="min-w-0">
+                    <FoldLine
+                      variant="updates"
+                      count={item.items.length}
+                      summary={item.summary}
+                      tone={item.tone}
+                      open={open}
+                      onToggle={() => setUpdateFoldOpen((m) => ({ ...m, [item.key]: !open }))}
+                    >
+                      {item.items.map((u) => {
+                        const ev = u.event
+                        const shown = revealedUpdates[ev.id] === true
+                        return (
+                          <div key={ev.id}>
+                            <button
+                              type="button"
+                              data-testid="epic-update-row"
+                              aria-expanded={shown}
+                              onClick={() => setRevealedUpdates((m) => ({ ...m, [ev.id]: !shown }))}
+                              className="block w-full border-0 bg-transparent p-0 text-left"
+                            >
+                              <FoldTimeline rows={[{ time: formatUpdateTime(u.at), tone: updateTone(ev), text: updateText(ev) }]} />
+                            </button>
+                            {shown && renderEvent(ev)}
+                          </div>
+                        )
+                      })}
+                    </FoldLine>
+                  </div>
+                )
+              }
+              if (item.kind === 'event') return renderEvent(item.event)
               const node = (() => {
-                if (item.kind === 'turn') {
+                {
                   const t = item.turn
                   const { index: i, precedingUserPrompt } = item
                   // The Epic's very first turn IS its opening prompt — when
@@ -1146,46 +1237,6 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
                     </div>
                   )
                 }
-                const e = item.event
-                if (e.kind === 'prd_created') {
-                  const prdJob = scheduleJobs.find((j) => j.slug === e.prdSlug) ?? null
-                  const bare = e.prdSlug ? bareSlug(e.prdSlug) : undefined
-                  const validation = bare ? latestValidationBySlug.get(bare) : undefined
-                  const outcome = bare ? latestOutcomeBySlug.get(bare) : undefined
-                  // A finished PRD's queue row is gone; its finish event's outcome is what
-                  // remains. A validate PRD never gets a verdict of its own, so its outcome
-                  // stands as-is; any other PRD folds in its verdict.
-                  const prdStatus: PrdDisplayStatus = prdJob
-                    ? prdStatusFor(prdJob, validation)
-                    : outcome
-                      ? (bare!.startsWith('validate-') ? outcome : resolveValidatedStatus(outcome, validation))
-                      : validation === 'verified' || validation === 'refuted'
-                        ? validation
-                        : prdStatusFor(null, validation)
-                  const tone = STATUS_TONE[prdStatus]
-                  const prdStatusLabel = `PRD "${e.prdSlug}" — ${tone.label} — open in Scheduler`
-                  return (
-                    <div key={e.id} data-testid="epic-prd-event" className="flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => openPrdSlug(e.prdSlug!)}
-                        title={prdStatusLabel}
-                        aria-label={prdStatusLabel}
-                        className={`rounded-full px-2.5 py-1 font-mono text-[11px] hover:brightness-95 ${tone.bg} ${tone.text}${tone.border ? ' ring-1 ring-inset ring-line' : ' border border-transparent'}`}
-                      >
-                        → dispatched to PRD #{e.prdSlug}
-                      </button>
-                    </div>
-                  )
-                }
-                if (e.kind === 'response') {
-                  return <ResponseEvent key={e.id} event={e} cwd={cwd} epicId={epicId} />
-                }
-                return (
-                  <div key={e.id} data-testid="epic-closed-event">
-                    <EventDivider label="epic" value="closed" />
-                  </div>
-                )
               })()
               return node
             })}

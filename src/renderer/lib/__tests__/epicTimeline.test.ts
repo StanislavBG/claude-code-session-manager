@@ -5,7 +5,7 @@ import type { PromptSessionEvent } from '../../state/promptSessions'
 import { visibleFeedTurns, nearestPrecedingUserPrompt } from '../../components/ChatTranscriptTurn'
 import { filterTurnsByVerbosity, type ChatVerbosity } from '../chatVerbosity'
 import { splitStopSignal } from '../stopSignal'
-import { buildEpicTimeline } from '../epicTimeline'
+import { buildEpicTimeline, groupUpdateRuns, updateTone } from '../epicTimeline'
 import { questionCardStates } from '../questionCardState'
 import { bareSlug } from '../depSlugResolve'
 
@@ -232,5 +232,57 @@ describe('buildEpicTimeline tool-run attachment', () => {
     expect(ids('brief')).not.toContain('e1')
     expect(ids('detail')).toEqual(expect.arrayContaining(['e1', 'e2', 'e3']))
     expect(buildEpicTimeline(turns, [], 'detail').timeline.find((x) => x.kind === 'turn' && x.turn.id === 'a1')).toMatchObject({ toolTurns: { count: 3 } })
+  })
+})
+
+describe('groupUpdateRuns (PRD 5870)', () => {
+  let n = 0
+  const ev = (p: Partial<PromptSessionEvent>) => {
+    const e = { id: `e${++n}`, promptSessionId: 's', causedByEventId: null, at: new Date(n * 1000).toISOString(), kind: 'response', ...p } as PromptSessionEvent
+    return { kind: 'event' as const, at: n * 1000, event: e as never }
+  }
+  const turn = { kind: 'turn' as const, at: 0, turn: { id: 't', role: 'user', text: 'hi', at: 0 } as ChatTurn, index: 0, precedingUserPrompt: undefined }
+
+  it('groups consecutive response + prd_created runs; turns pass through', () => {
+    const out = groupUpdateRuns([turn, ev({ kind: 'prd_created', prdSlug: '1-a' }), ev({ text: 'first\nsecond' }), turn])
+    expect(out.map((i) => i.kind)).toEqual(['turn', 'updates', 'turn'])
+    const g = out[1] as Extract<typeof out[number], { kind: 'updates' }>
+    expect(g.items).toHaveLength(2)
+    expect(g.summary).toBe('first')
+  })
+
+  it('item tones', () => {
+    expect(updateTone(ev({ outcome: 'failed' }).event)).toBe('needs')
+    expect(updateTone(ev({ outcome: 'needs_review' }).event)).toBe('needs')
+    expect(updateTone(ev({ outcome: 'completed', validation: 'refuted' }).event)).toBe('needs')
+    expect(updateTone(ev({ outcome: 'completed' }).event)).toBe('done')
+    expect(updateTone(ev({ validation: 'verified' }).event)).toBe('done')
+    expect(updateTone(ev({}).event)).toBe('neutral')
+  })
+
+  it('group tone: needs if any, else last done, else neutral', () => {
+    const tone = (items: ReturnType<typeof ev>[]) => (groupUpdateRuns(items)[0] as { tone: string }).tone
+    expect(tone([ev({ outcome: 'failed' }), ev({ outcome: 'completed' })])).toBe('needs')
+    expect(tone([ev({}), ev({ outcome: 'completed' })])).toBe('done')
+    expect(tone([ev({ outcome: 'completed' }), ev({})])).toBe('neutral')
+  })
+
+  it('closed ends a run and stays unfolded', () => {
+    const out = groupUpdateRuns([ev({}), ev({ kind: 'closed' }), ev({})])
+    expect(out.map((i) => i.kind)).toEqual(['updates', 'event', 'updates'])
+  })
+
+  it('never-grouped notices split the run', () => {
+    for (const p of [
+      { notice: 'job-not-queued' }, { notice: 'owner-comment' },
+      { notice: 'cross-project-reply', reply: { fromCwd: '', fromEpicId: '', outcome: 'blocked', referencePaths: [] } },
+      { notice: 'cross-project-reply', reply: { fromCwd: '', fromEpicId: '', outcome: 'question', referencePaths: [] } },
+      { proposal: { ask: 'x' } },
+    ]) {
+      const out = groupUpdateRuns([ev({}), ev(p as never), ev({})])
+      expect(out.map((i) => i.kind)).toEqual(['updates', 'event', 'updates'])
+    }
+    const done = groupUpdateRuns([ev({}), ev({ notice: 'cross-project-reply', reply: { fromCwd: '', fromEpicId: '', outcome: 'done', referencePaths: [] } }), ev({})])
+    expect(done.map((i) => i.kind)).toEqual(['updates'])
   })
 })

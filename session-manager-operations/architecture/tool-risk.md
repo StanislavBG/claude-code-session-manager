@@ -84,7 +84,7 @@ The scheduler passes the cleared list to the job as the env var `SM_SCHEDULER_JO
 It also sets `SM_PROJECT_ROOT` to the main checkout, and the hook reads the Project layer only from there. The
 hook loads through `--settings`, because a job worktree never sees the untracked `.claude/settings.json`. When
 the job sandbox already passes an inline `--settings`, the hook is merged into it, since the CLI keeps only the
-last `--settings` (`mergeRiskGuardIntoSandboxArgs`).
+last `--settings` (`mergeGuardIntoInlineSettingsArgs` in `src/main/lib/epic/guardSpawnSettings.cjs`).
 
 For a Bash line, a clearance must cover the rule that matched. Every blocking simple command in a compound line
 needs its own clearance, so clearing `git status` never clears `npm publish` in the same line.
@@ -113,8 +113,8 @@ JSON (keys sorted at every depth) of its `tool_input` (`argsDigest` in `toolRisk
    item. Clearance works as for blocking marks.
 
 A blocking mark in the same compound line wins: the line is refused for it first and no request is recorded.
-In an opted-in interactive Terminal session a `confirm` call gets the CLI's approval prompt (`ask`); a Chat turn
-is denied.
+In an opted-in interactive session, Chat turn or Terminal tab, a `confirm` call is denied: both carry
+`SM_CHAT_SESSION_ID`. Only a session without it gets the CLI's approval prompt (`ask`).
 
 ## Interactive sessions: opt-in
 
@@ -124,7 +124,28 @@ Interactive sessions are not guarded by default. On the Project face of Settings
 
 - **A Chat turn is refused (deny).** A Chat turn is a `-p` run with `SM_CHAT_SESSION_ID` set. It has no
   approval surface, and the CLI turns `ask` into a generic auto-deny.
-- **A Terminal session is asked (`ask`).** It gets the CLI's normal approval prompt.
+- **A Terminal tab is refused (deny) too.** `pty.cjs` sets `SM_CHAT_SESSION_ID` on every Terminal tab, so an
+  opted-in hook denies there rather than asks. Only a session the app did not start (no `SM_CHAT_SESSION_ID`)
+  gets `ask`.
+
+## Who is covered
+
+Every Claude chat turn loads the guard via `--settings` (`withChatToolRiskGuard` in `chatRunner.cjs`), whether
+the owner typed it or a macro started it — proven by `src/main/__tests__/chatRunner-tool-risk-guard.test.cjs`.
+A subagent gets its parent's verdict in every run kind: the hook fires on its PreToolUse with the parent's env,
+and `agent_id`/`agent_type` never change the decision — proven by the `coverage:` tests in
+`scripts/hooks/__tests__/guard-tool-risk.test.cjs`.
+
+| Run kind | Default (`interactive:false`) | `interactive: true` |
+| --- | --- | --- |
+| Scheduler job + its subagents | deny unless `riskTools` clears | same |
+| Task + its subagents | deny (no clearance) | same |
+| Chat turn (owner or macro) + its subagents | allow — unguarded | deny |
+| Terminal tab | allow — unguarded | deny |
+
+With `interactive:false` (the default), chats, macro-started runs and their subagents are unguarded.
+`interactive: true` binds them, and it also denies marked tools in the owner's own Chat turns, because the guard
+cannot tell a macro chat from an owner chat.
 
 ## Tasks get no clearance
 
@@ -140,8 +161,9 @@ run a risky tool headless, queue a PRD that names it.
   ([scheduler-operations.md §11](scheduler-operations.md#11-job-sandbox)).
 - **Bash rewrites of a marks file are not caught.** Only the `Write`, `Edit`, `MultiEdit` and `NotebookEdit`
   tools are refused on `tool-risk.json`. A Bash command such as `echo … > ~/.claude/tool-risk.json` is not.
-- **The interactive hook lives in the main checkout's `.claude/settings.json`.** A session whose cwd is an Epic
-  worktree does not load it, because worktrees carry only tracked files.
+- **An Epic-worktree Terminal never loads the interactive hook.** Terminal tabs load it only from the main
+  checkout's `.claude/settings.json`; an Epic worktree carries only tracked files. (Chat turns are not affected:
+  they load it via `--settings`.)
 
 ## Why a hook and not native permission rules (CLI probe, 2026-11-22)
 

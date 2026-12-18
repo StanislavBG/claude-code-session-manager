@@ -239,6 +239,68 @@ test('interactive opt-in: a Terminal session gets ask with the same reason', () 
   expect(decisionOf(decide(bash('ls'), { SM_PROJECT_ROOT: f.projectRoot }, { homeDir: f.homeDir }))).toBe('allow');
 });
 
+// ── who is covered ──────────────────────────────────────────────────────────
+
+const subagent = (p) => ({ ...p, agent_id: 'sub-1', agent_type: 'general-purpose' });
+const GMAIL_TOOL = 'mcp__gmail-sg__search_emails';
+const gmailMarks = (interactive) => ({ version: 1, ...(interactive ? { interactive: true } : {}), marks: { 'mcp__gmail-sg__*': 'public' } });
+
+test('coverage: interactive:false — a chat turn and its subagent are both allowed (unguarded)', () => {
+  const f = fixture({ project: gmailMarks(false) });
+  const env = { SM_PROJECT_ROOT: f.projectRoot, SM_CHAT_SESSION_ID: 'chat-1' };
+  expect(decisionOf(decide(mcp(GMAIL_TOOL), env, { homeDir: f.homeDir }))).toBe('allow');
+  expect(decisionOf(decide(subagent(mcp(GMAIL_TOOL)), env, { homeDir: f.homeDir }))).toBe('allow');
+});
+
+test('coverage: interactive:true — a chat turn and its subagent are both denied, naming the rule', () => {
+  const f = fixture({ project: gmailMarks(true) });
+  const env = { SM_PROJECT_ROOT: f.projectRoot, SM_CHAT_SESSION_ID: 'chat-1' };
+  for (const p of [mcp(GMAIL_TOOL), subagent(mcp(GMAIL_TOOL))]) {
+    const r = decide(p, env, { homeDir: f.homeDir });
+    expect(decisionOf(r)).toBe('deny');
+    expect(reasonOf(r)).toContain('mcp__gmail-sg__*');
+  }
+});
+
+test('coverage: a subagent in a job or a Task is denied', () => {
+  const f = fixture({ project: gmailMarks(false) });
+  for (const env of [headlessEnv(f), { SM_TOOL_RISK_HEADLESS: '1', SM_PROJECT_ROOT: f.projectRoot }]) {
+    expect(decisionOf(decide(subagent(mcp(GMAIL_TOOL)), env, { homeDir: f.homeDir }))).toBe('deny');
+  }
+});
+
+test('coverage: agent_id/agent_type never change the decision (no subagent branch)', () => {
+  const cases = [
+    [gmailMarks(false), (f) => ({ SM_PROJECT_ROOT: f.projectRoot, SM_CHAT_SESSION_ID: 'c' })],
+    [gmailMarks(true), (f) => ({ SM_PROJECT_ROOT: f.projectRoot, SM_CHAT_SESSION_ID: 'c' })],
+    [gmailMarks(true), (f) => ({ SM_PROJECT_ROOT: f.projectRoot })],
+    [gmailMarks(false), (f) => headlessEnv(f)],
+    [gmailMarks(false), (f) => ({ SM_TOOL_RISK_HEADLESS: '1', SM_PROJECT_ROOT: f.projectRoot })],
+  ];
+  for (const [project, mkEnv] of cases) {
+    const f = fixture({ project });
+    const env = mkEnv(f);
+    for (const p of [mcp(GMAIL_TOOL), bash('ls')]) {
+      expect(decide(subagent(p), env, { homeDir: f.homeDir })).toEqual(decide(p, env, { homeDir: f.homeDir }));
+    }
+  }
+});
+
+test('coverage: end-to-end — the real hook denies a subagent call in an opted-in chat turn', () => {
+  const f = fixture({ project: gmailMarks(true) });
+  const { SM_SCHEDULER_JOB_SLUG: _a, SM_SCHEDULER_JOB_RISK_TOOLS: _b, SM_TOOL_RISK_HEADLESS: _c, ...cleanEnv } = process.env;
+  const result = spawnSync(process.execPath, [HOOK_PATH], {
+    input: JSON.stringify(subagent(mcp(GMAIL_TOOL))),
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: { ...cleanEnv, HOME: f.homeDir, SM_CHAT_SESSION_ID: 'chat-1', SM_PROJECT_ROOT: f.projectRoot },
+  });
+  expect(result.status).toBe(0);
+  const parsed = JSON.parse(result.stdout);
+  expect(parsed.hookSpecificOutput.permissionDecision).toBe('deny');
+  expect(parsed.hookSpecificOutput.permissionDecisionReason).toContain('mcp__gmail-sg__*');
+});
+
 // ── parsing / fail-open ─────────────────────────────────────────────────────
 
 test('parsePayload fails open on malformed JSON', () => {

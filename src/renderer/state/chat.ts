@@ -45,6 +45,71 @@ export interface ToolUseTrace {
   /** The tool_use input's command/description/pattern/file_path, whichever applies —
    *  empty string when the tool took none of those. Drives toolChipLabel(). */
   detail?: string
+  /** JSONL ref of the matching tool_result line — set when the result lands. */
+  ref?: TranscriptEventRef
+  /** Bounded preview of the tool_result body (max TOOL_RESULT_PREVIEW_MAX chars). */
+  result?: string
+  /** Epoch ms when the trace was created (tool-use broadcast). */
+  startedAt?: number
+}
+
+/** Max chars kept in ToolUseTrace.result — the full body stays on disk via `ref`. */
+export const TOOL_RESULT_PREVIEW_MAX = 2000
+
+/** tool_use_id(s) + body text of a tool_result JSONL line's raw projection. */
+function toolResultParts(raw: Record<string, unknown>): { ids: string[]; body: string } {
+  const ids: string[] = []
+  let body = ''
+  const msg = raw.message as { content?: unknown } | undefined
+  if (msg && Array.isArray(msg.content)) {
+    for (const block of msg.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as Record<string, unknown>
+      if (b.type !== 'tool_result') continue
+      if (typeof b.tool_use_id === 'string') ids.push(b.tool_use_id)
+      if (typeof b.content === 'string') body = body ? body + '\n' + b.content : b.content
+      else if (Array.isArray(b.content)) {
+        for (const inner of b.content) {
+          const t = (inner as { text?: unknown } | null)?.text
+          if (typeof t === 'string') body = body ? body + '\n' + t : t
+        }
+      }
+    }
+  }
+  if (!body) {
+    const tur = raw.toolUseResult
+    if (typeof tur === 'string') body = tur
+    else if (tur && typeof tur === 'object') {
+      const o = tur as Record<string, unknown>
+      const v = [o.stdout, o.stderr, o.content].find((x) => typeof x === 'string' && x)
+      body = typeof v === 'string' ? v : ''
+    }
+  }
+  return { ids, body }
+}
+
+/**
+ * Fill ref/result on the run's matching live trace: by tool_use id when the
+ * line carries one, else the oldest trace without a result. Returns the same
+ * array when nothing matches (no store churn).
+ */
+export function attachToolResult(
+  traces: ToolUseTrace[],
+  raw: Record<string, unknown>,
+  ref: TranscriptEventRef | null | undefined,
+): ToolUseTrace[] {
+  const { ids, body } = toolResultParts(raw)
+  const idx = ids.length
+    ? traces.findIndex((t) => ids.includes(t.id))
+    : traces.findIndex((t) => t.result === undefined)
+  if (idx === -1) return traces
+  const next = traces.slice()
+  next[idx] = {
+    ...next[idx],
+    result: body.length > TOOL_RESULT_PREVIEW_MAX ? body.slice(0, TOOL_RESULT_PREVIEW_MAX) : body,
+    ...(ref ? { ref } : {}),
+  }
+  return next
 }
 
 export interface ChatTurn {
@@ -1332,6 +1397,14 @@ function applyTranscriptEvent(tabId: string, c: TabChat, ev: TranscriptEvent): T
   }
   // Bounded structured summary for the typed renderers — computed HERE, while
   // ev.data/ev.raw are still in hand from IPC (the store never keeps them).
+  if (ev.kind === 'tool_result' && c.liveToolUses.length) {
+    try {
+      const nextTraces = attachToolResult(c.liveToolUses, raw, ev.ref)
+      if (nextTraces !== c.liveToolUses) c = { ...c, liveToolUses: nextTraces }
+    } catch {
+      // A malformed result must never drop the event.
+    }
+  }
   let signal: ChatSignal | undefined
   try {
     signal = summarizeSignal(ev.kind, ev.data, ev.raw)
@@ -1462,7 +1535,7 @@ if (typeof window !== 'undefined' && window.api?.chat) {
     patch(tabId, (c) => ({ ...c, stream: c.stream + delta, lastEventKind: 'text' }))
   })
   window.api.chat.onToolUse(({ tabId, id, kind, label, diff, detail }) => {
-    patch(tabId, (c) => ({ ...c, liveToolUses: [...c.liveToolUses, { id, kind, label, diff, detail }], lastEventKind: 'tool' }))
+    patch(tabId, (c) => ({ ...c, liveToolUses: [...c.liveToolUses, { id, kind, label, diff, detail, startedAt: Date.now() }], lastEventKind: 'tool' }))
   })
   window.api.chat.onComplete(({ tabId, finalMessage }) => {
     capturePromptSessionTurn(tabId, 'assistant', finalMessage)

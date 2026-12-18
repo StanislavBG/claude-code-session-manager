@@ -80,4 +80,14 @@ describe('toolRowsFromTraces', () => {
       { id: 't2', name: 'mcp__foo__bar', arg: 'mcp__foo__bar' },
     ])
   })
+  it('maps result, output and ref', () => {
+    const ref = { filePath: '/f.jsonl', byteOffset: 1, byteLength: 2 }
+    const long = 'y'.repeat(120)
+    const rows = toolRowsFromTraces([
+      { id: 't1', kind: 'tool', label: 'Bash', result: '\n' + long + '\nsecond', ref },
+    ])
+    expect(rows[0].result).toBe('y'.repeat(80))
+    expect(rows[0].output).toBe('\n' + long + '\nsecond')
+    expect(rows[0].ref).toEqual(ref)
+  })
 })

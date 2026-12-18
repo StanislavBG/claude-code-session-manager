@@ -1,4 +1,5 @@
 import type { ToolUseTrace } from '../../state/chat'
+import type { TranscriptEventRef } from '../../../preload/api'
 import { toolChipLabel } from '../ChatTranscriptTurn'
 
 export interface ToolTableRow {
@@ -7,11 +8,25 @@ export interface ToolTableRow {
   arg: string
   result?: string
   output?: string
+  ref?: TranscriptEventRef
+}
+
+function resultGlance(s: string): string {
+  const line = s.split('\n').find((l) => l.trim()) ?? ''
+  return line.length > 80 ? line.slice(0, 80) : line
 }
 
 /** Maps chat tool traces to ToolTable rows; `arg` reuses the chip label helper. */
 export function toolRowsFromTraces(traces: ToolUseTrace[]): ToolTableRow[] {
-  return traces.map((t) => ({ id: t.id, name: t.label, arg: toolChipLabel(t) }))
+  return traces.map((t) => {
+    const row: ToolTableRow = { id: t.id, name: t.label, arg: toolChipLabel(t) }
+    if (t.result !== undefined) {
+      row.result = resultGlance(t.result)
+      row.output = t.result
+    }
+    if (t.ref) row.ref = t.ref
+    return row
+  })
 }
 
 const ROW_CLASS =

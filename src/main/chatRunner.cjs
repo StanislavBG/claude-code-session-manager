@@ -43,7 +43,7 @@ const { ipcMain } = require('electron');
 const { resolveClaudeBin, claudeSpawnTarget } = require('./lib/claude/claudeBin.cjs');
 const { cleanChildEnv, pathWithUserBins, assertNoCredentials } = require('./lib/process/cleanEnv.cjs');
 const { recordExchange, formatAskedResult } = require('./exchanges.cjs');
-const { classifyToolUse, humanMessageSummary } = require('./lib/toolUseClassify.cjs');
+const { classifyToolUse, describeToolUseInput, humanMessageSummary } = require('./lib/toolUseClassify.cjs');
 const { extractJson } = require('./lib/util/extractJson.cjs');
 const { classifyPromptTicket } = require('./lib/classifyPromptTicket.cjs');
 const sessionSlots = require('./lib/scheduler/sessionSlots.cjs');
@@ -252,18 +252,6 @@ function renderToolUseDescriptor({ label, detail }) {
     ? `${detail.slice(0, TOOL_USE_DETAIL_MAX_LEN)}…`
     : detail;
   return `${label}(${truncated})`;
-}
-
-// Pulls a short descriptive string out of a tool_use block's input, reusing
-// fields already present on the already-parsed block — not a new parser.
-function describeToolUseInput(block) {
-  const input = block?.input;
-  if (!input || typeof input !== 'object') return '';
-  if (typeof input.command === 'string') return input.command;
-  if (typeof input.description === 'string') return input.description;
-  if (typeof input.pattern === 'string') return input.pattern;
-  if (typeof input.file_path === 'string') return input.file_path;
-  return '';
 }
 
 // Instruction prepended to every prompt. Tells the agent how to signal that

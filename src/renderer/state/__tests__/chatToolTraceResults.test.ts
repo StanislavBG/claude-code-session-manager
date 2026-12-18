@@ -104,12 +104,12 @@ describe('replayed tool_use lines create traces (PRD 5895)', () => {
     })
   })
 
-  it('no owner and not running: skipped', async () => {
+  it('no owner and not running: parked in liveToolUses', async () => {
     installApi()
     const { useChat, ingestTranscriptEvents } = await import('../chat')
     ingestTranscriptEvents('t0', [useLine('tu0', '2026-12-18T10:00:00.000Z')])
     const c = useChat.getState().get('t0')
-    expect(c.liveToolUses).toHaveLength(0)
+    expect(c.liveToolUses.map((t) => t.id)).toEqual(['tu0'])
     expect(c.turns.every((t) => !t.toolUses?.length)).toBe(true)
   })
 
@@ -138,5 +138,60 @@ describe('replayed tool_use lines create traces (PRD 5895)', () => {
     const live = useChat.getState().get('t3').liveToolUses
     expect(live).toHaveLength(1)
     expect(live[0].startedAt).toBeUndefined()
+  })
+})
+
+// ─── PRD 5903: owner bounded to the current exchange ───────────────────────
+const userLine = (text: string): TranscriptEvent => ({
+  kind: 'user',
+  data: text,
+  raw: { timestamp: '2026-12-18T09:58:00.000Z' },
+  previewText: text,
+  ref: { filePath: '/tmp/r.jsonl', byteOffset: off++, byteLength: 5 },
+})
+
+describe('trace owner stops at the exchange boundary (PRD 5903)', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.unstubAllGlobals()
+  })
+
+  it('live run after a prior exchange: line + broadcast give one trace on the new turn; old turn unchanged', async () => {
+    const h = installApi()
+    const { useChat, ingestTranscriptEvents } = await import('../chat')
+    ingestTranscriptEvents('x1', [userLine('first q'), assistantLine('first answer'), useLine('old1', '2026-12-18T09:59:30.000Z')])
+    const before = useChat.getState().get('x1').turns.find((t) => t.text === 'first answer')!
+    expect(before.toolUses!.map((t) => t.id)).toEqual(['old1'])
+    ingestTranscriptEvents('x1', [userLine('second q')])
+    h.started({ tabId: 'x1' })
+    ingestTranscriptEvents('x1', [useLine('new1', '2026-12-18T10:00:00.000Z')])
+    h.tool({ tabId: 'x1', id: 'new1', kind: 'tool', label: 'Bash', detail: 'ls -la' })
+    const mid = useChat.getState().get('x1')
+    expect(mid.turns.find((t) => t.text === 'first answer')!.toolUses!.map((t) => t.id)).toEqual(['old1'])
+    h.complete({ tabId: 'x1', sessionId: 's', finalMessage: 'second answer' })
+    const c = useChat.getState().get('x1')
+    const all = c.turns.flatMap((t) => t.toolUses ?? []).filter((t) => t.id === 'new1')
+    expect(all).toHaveLength(1)
+    expect(c.turns.find((t) => t.text === 'second answer')!.toolUses!.map((t) => t.id)).toEqual(['new1'])
+    expect(c.turns.find((t) => t.text === 'first answer')!.toolUses!.map((t) => t.id)).toEqual(['old1'])
+  })
+
+  it('a result for a previous-exchange trace after a new user turn attaches nowhere', async () => {
+    installApi()
+    const { useChat, ingestTranscriptEvents } = await import('../chat')
+    ingestTranscriptEvents('x2', [userLine('q1'), assistantLine('a1'), useLine('old2', '2026-12-18T09:59:30.000Z'), userLine('q2')])
+    expect(() => ingestTranscriptEvents('x2', [resLine('old2', 'late')])).not.toThrow()
+    const c = useChat.getState().get('x2')
+    expect(c.turns.flatMap((t) => t.toolUses ?? []).every((t) => t.result === undefined)).toBe(true)
+  })
+
+  it('replay [user, tool_use, assistant text] not running: the assistant turn owns the trace', async () => {
+    installApi()
+    const { useChat, ingestTranscriptEvents } = await import('../chat')
+    ingestTranscriptEvents('x3', [userLine('q'), useLine('r1', '2026-12-18T10:00:00.000Z'), assistantLine('answer')])
+    const c = useChat.getState().get('x3')
+    expect(c.running).toBe(false)
+    expect(c.liveToolUses).toHaveLength(0)
+    expect(c.turns.find((t) => t.text === 'answer')!.toolUses!.map((t) => t.id)).toEqual(['r1'])
   })
 })

@@ -112,9 +112,10 @@ export function attachToolResult(
   return next
 }
 
-/** Renderer mirror of main's classifyToolUse + describeToolUseInput (the
- *  chat:run:tool-use broadcast's helpers — CJS can't be imported here). */
-function traceFromToolUseBlock(b: Record<string, unknown>, startedAt: number | undefined): ToolUseTrace | null {
+/** Renderer mirror of main's classifyToolUse + describeToolUseInput
+ *  (src/main/lib/toolUseClassify.cjs — CJS can't be imported here); pinned by
+ *  __tests__/toolTraceParity.test.ts. Exported for that test. */
+export function traceFromToolUseBlock(b: Record<string, unknown>, startedAt: number | undefined): ToolUseTrace | null {
   if (typeof b.id !== 'string' || typeof b.name !== 'string') return null
   const name = b.name
   const input = b.input && typeof b.input === 'object' ? (b.input as Record<string, unknown>) : undefined
@@ -140,9 +141,14 @@ function traceFromToolUseBlock(b: Record<string, unknown>, startedAt: number | u
   return { id: b.id, kind, label, ...(diff ? { diff } : {}), detail, ...(startedAt !== undefined ? { startedAt } : {}) }
 }
 
-/** Index of the nearest assistant turn — the owner of a replayed tool line. */
+/** Index of the current exchange's assistant turn — the owner of a replayed
+ *  tool line. Stops at the first user turn walking back, so a trace never
+ *  attaches to a previous exchange; -1 = no owner yet (use liveToolUses). */
 function ownerTurnIndex(turns: ChatTurn[]): number {
-  for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === 'assistant') return i
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].role === 'user') return -1
+    if (turns[i].role === 'assistant') return i
+  }
   return -1
 }
 
@@ -1427,6 +1433,12 @@ function applyTranscriptEvent(tabId: string, c: TabChat, ev: TranscriptEvent): T
       return { ...c, stream, turns: capTurns(upgraded) }
     }
     const assistantTurn: ChatTurn = { id: turnId(), role, text: textData, at, kind: ev.kind, ref: ev.ref, attribution }
+    if (role === 'assistant' && !c.running && c.liveToolUses.length && ownerTurnIndex(c.turns) === -1) {
+      // Replay: the exchange's first assistant turn adopts traces parked
+      // in liveToolUses (a live run lands them via pushTurn instead).
+      assistantTurn.toolUses = unionTraces(assistantTurn.toolUses, c.liveToolUses)
+      c = { ...c, liveToolUses: [] }
+    }
     if (qs && qText) {
       // No assistant twin (e.g. a live needs-input with an empty answerBody
       // pushed only its question card) — adopt a ref-less live card from the
@@ -1513,7 +1525,7 @@ function applyToolUseLine(c: TabChat, raw: Record<string, unknown>): TabChat {
     }
     const oi = ownerTurnIndex(c.turns)
     if (oi === -1) {
-      if (c.running) c = { ...c, liveToolUses: [...c.liveToolUses, trace] }
+      c = { ...c, liveToolUses: [...c.liveToolUses, trace] }
       continue
     }
     const owned = c.turns[oi].toolUses ?? []
@@ -1644,7 +1656,8 @@ if (typeof window !== 'undefined' && window.api?.chat) {
     patch(tabId, (c) => ({ ...c, stream: c.stream + delta, lastEventKind: 'text' }))
   })
   window.api.chat.onToolUse(({ tabId, id, kind, label, diff, detail }) => {
-    patch(tabId, (c) => ({ ...c, liveToolUses: [...c.liveToolUses, { id, kind, label, diff, detail, startedAt: Date.now() }], lastEventKind: 'tool' }))
+    // The JSONL line may have created this trace first — never add a twin.
+    patch(tabId, (c) => ({ ...c, liveToolUses: unionTraces(c.liveToolUses, [{ id, kind, label, diff, detail, startedAt: Date.now() }]), lastEventKind: 'tool' }))
   })
   window.api.chat.onComplete(({ tabId, finalMessage }) => {
     capturePromptSessionTurn(tabId, 'assistant', finalMessage)

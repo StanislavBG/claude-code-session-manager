@@ -53,7 +53,23 @@ function classifyToolUse(block) {
   return diff ? { kind: 'tool', label: block.name, diff } : { kind: 'tool', label: block.name };
 }
 
-module.exports = { classifyToolUse, extractDiff, MAX_DIFF_STR };
+// Pulls a short descriptive string out of a tool_use block's input, reusing
+// fields already present on the already-parsed block — not a new parser.
+/**
+ * @param {{name?: string, input?: Record<string, unknown>}} block
+ * @returns {string}
+ */
+function describeToolUseInput(block) {
+  const input = block?.input;
+  if (!input || typeof input !== 'object') return '';
+  if (typeof input.command === 'string') return input.command;
+  if (typeof input.description === 'string') return input.description;
+  if (typeof input.pattern === 'string') return input.pattern;
+  if (typeof input.file_path === 'string') return input.file_path;
+  return '';
+}
+
+module.exports = { classifyToolUse, describeToolUseInput, extractDiff, MAX_DIFF_STR };
 
 // ─── Epic event log summaries (job.tool_use / human.message) ────────────────
 // Events carry summaries only — never a tool's full input or output.

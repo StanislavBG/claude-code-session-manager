@@ -42,7 +42,8 @@ export function VoiceButton() {
       s.resetAndRetryModel()
       return
     }
-    if (!canRecord) return logRejectedThrottled(reason)
+    // 'idle' = lazy model not loaded yet; startRecording loads it, then records.
+    if (!canRecord && reason !== 'idle') return logRejectedThrottled(reason)
     const tabId = useSessions.getState().activeTabId
     if (tabId) s.startRecording(tabId)
   }

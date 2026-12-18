@@ -1007,6 +1007,9 @@ export const useVoice = create<VoiceState>((set, get) => {
    * Complexity: O(1).
    */
   armHotkey: ({ phase, source, mode, tabId }) => {
+    // Lazy model (bdf5a27b9): an idle model is not a refusal. A press starts the
+    // load, then takes the 'loading' arm path and auto-promotes when ready.
+    if (phase === 'down' && selectCanRecord(get()).reason === 'idle') get().initModel()
     const s = get()
     const { canRecord, reason } = selectCanRecord(s)
 

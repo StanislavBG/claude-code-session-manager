@@ -20,7 +20,8 @@ import { ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen } from
 import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrigin'
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
-import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT, briefTextFor } from '../ChatTranscriptTurn'
+import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT, briefTextFor, liveStepLabel } from '../ChatTranscriptTurn'
+import { LiveStep } from '../chat/LiveStep'
 import { SessionSummaryCard, splitHeadline, stripMarkdown, useReplySummaries, type SummaryChip } from '../chat/SessionSummaryCard'
 import { extractFilePaths } from '../../lib/chatFileLinks'
 import { openLinkifiedFilePath } from '../../lib/handleChatLinkClick'
@@ -1369,6 +1370,15 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                       </FoldLine>
                     </div>
                   )}
+                  {running && (
+                    <div data-testid="epic-summary-working" className="min-w-0">
+                      <LiveStep
+                        label={liveStepLabel(chat?.liveToolUses?.[chat.liveToolUses.length - 1])}
+                        startedAt={liveStartedAt ?? Date.now()}
+                        onStop={() => window.api.chat.cancel(epicId)}
+                      />
+                    </div>
+                  )}
                   {openQuestions.map((item) => item.kind === 'turn' ? (
                     <div key={`summary-q-${item.turn.id}`} id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
                       <Turn
@@ -1530,7 +1540,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 pushTurn's single atomic set() flips running:false and
                 appends it — no separate teardown step, so no flicker of
                 both being on screen together. */}
-            {running && !(chat && chat.queuedPosition > 0) && (
+            {running && !isSummary && !(chat && chat.queuedPosition > 0) && (
               <div key={`epic-live-turn-${epicId}`} data-testid="epic-live-turn">
                 <Turn
                   turn={{
@@ -1575,7 +1585,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
               onOpenPrd={openPrdSlug}
             />
 
-            <EpicQueuePanel chat={chat} />
+            {!isSummary && <EpicQueuePanel chat={chat} />}
           </div>
           </div>
         )}

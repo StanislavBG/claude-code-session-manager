@@ -53,17 +53,28 @@ export function SessionSummaryCard({ meta, headline, body, chips, needsYou, onRe
  *  backticks, link syntax (keeps the label), list markers and code fences
  *  (keeps inner text), then collapses whitespace. */
 export function stripMarkdown(text: string): string {
-  let t = text ?? ''
-  t = t.replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
-  t = t.replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
-  t = t.replace(/^[ \t]*>[ \t]?/gm, '')
-  t = t.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, '')
-  t = t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  t = t.replace(/`+/g, '')
-  t = t.replace(/\*+/g, '')
-  t = t.replace(/(^|[^\p{L}\p{N}_])_+(?=\S)/gu, '$1')
-  t = t.replace(/(\S)_+(?=$|[^\p{L}\p{N}_])/gu, '$1')
-  return t.replace(/\s+/g, ' ').trim()
+  const lines = (text ?? '').replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '').split('\n').filter((l) => l.trim())
+  const HEADING = /^[ \t]{0,3}#{1,6}[ \t]+/
+  // A leading heading is a title, not prose: drop it when later text exists.
+  if (lines.length > 1 && HEADING.test(lines[0])) lines.shift()
+  const parts = lines.map((line) => {
+    let t = line.replace(HEADING, '')
+    t = t.replace(/^[ \t]*>[ \t]?/, '')
+    t = t.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/, '')
+    t = t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    t = t.replace(/`+/g, '')
+    t = t.replace(/\*+/g, '')
+    t = t.replace(/(^|[^\p{L}\p{N}_])_+(?=\S)/gu, '$1')
+    t = t.replace(/(\S)_+(?=$|[^\p{L}\p{N}_])/gu, '$1')
+    return t.replace(/\s+/g, ' ').trim()
+  }).filter(Boolean)
+  // Blocks join as sentences: a space after . ! ? :, else '. ' (never doubled).
+  let out = ''
+  for (const part of parts) {
+    if (!out) out = part
+    else out += (/[.!?:]$/.test(out) ? ' ' : '. ') + part
+  }
+  return out
 }
 
 /** Split text into a first-sentence headline (≤140 chars) and the remaining body. */

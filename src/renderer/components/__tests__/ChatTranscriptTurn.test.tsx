@@ -557,7 +557,7 @@ describe('brief level (PRD 5872)', () => {
 
   it('briefTextFor: fallback strips markdown', async () => {
     const { briefTextFor } = await import('../ChatTranscriptTurn')
-    expect(briefTextFor({ text: '## Plan\n\n**Fixed** the `bug`. Then [docs](x). More.', at }, [])).toBe('Plan Fixed the bug. Then docs.')
+    expect(briefTextFor({ text: '## Plan\n\n**Fixed** the `bug`. Then [docs](x). More.', at }, [])).toBe('Fixed the bug. Then docs.')
   })
 
   it('briefTextFor: exact result match wins', async () => {

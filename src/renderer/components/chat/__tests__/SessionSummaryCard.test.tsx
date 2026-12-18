@@ -41,7 +41,11 @@ describe('stripMarkdown', () => {
     expect(stripMarkdown('```ts\nconst a = 1\n```')).toBe('const a = 1')
     expect(stripMarkdown('[a](b)')).toBe('a')
     expect(stripMarkdown('call snake_case_identifier now')).toBe('call snake_case_identifier now')
-    expect(stripMarkdown('## Done\n\n- **Fixed** `foo` and _bar_')).toBe('Done Fixed foo and bar')
+    expect(stripMarkdown('## Done\n\n- **Fixed** `foo` and _bar_')).toBe('Fixed foo and bar')
+    expect(stripMarkdown('## A\nB. C')).toBe('B. C')
+    expect(stripMarkdown('A\nB')).toBe('A. B')
+    expect(stripMarkdown('A.\nB')).toBe('A. B')
+    expect(stripMarkdown('## Only')).toBe('Only')
   })
 })
 

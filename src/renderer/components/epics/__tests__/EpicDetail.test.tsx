@@ -1919,6 +1919,24 @@ describe('EpicDetail (PRD 827)', () => {
       expect(useChatPrefs.getState().perProject['/tmp/proj']).toBeUndefined()
     })
 
+    it('summary: no live turn or queue panel; one working row while running (PRD 5902)', async () => {
+      const { el, useChatPrefs } = await setup('summary', base)
+      const id = Object.keys(useChat.getState().chats)[0]
+      const ticket = { id: 'tk1', text: 'queued follow-up', status: 'queued', createdAt: Date.now() }
+      act(() => {
+        useChat.setState({ chats: { [id]: { turns: base, running: true, stream: 'partial', liveToolUses: [{ id: 't', kind: 'tool', label: 'Bash' }], queuedPosition: 0, queue: [ticket] } as any } })
+      })
+      expect(el.querySelector('[data-testid="epic-queue-panel"]')).toBeNull()
+      expect(el.querySelector('[data-testid="epic-live-turn"]')).toBeNull()
+      const working = el.querySelector('[data-testid="epic-summary-working"]')!
+      expect(working).not.toBeNull()
+      expect(working.querySelector('[data-testid="chat-live-step-label"]')!.textContent).toBe('Running Bash')
+      expect(working.querySelector('[data-testid="chat-live-step-stop"]')).not.toBeNull()
+      act(() => { useChatPrefs.setState({ verbosity: 'standard', perProject: {} }) })
+      expect(el.querySelector('[data-testid="epic-queue-panel"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-summary-working"]')).toBeNull()
+    })
+
     it('brief: assistant shows its recorded summary, user turn one line', async () => {
       const { el } = await setup('brief', base, [
         { ts: '2026-12-01T10:05:00Z', result: 'Fixed src/a.ts and src/b.ts. Also README. More text here.', summary: 'Fixed two files.' },

@@ -147,6 +147,25 @@ With `interactive:false` (the default), chats, macro-started runs and their suba
 `interactive: true` binds them, and it also denies marked tools in the owner's own Chat turns, because the guard
 cannot tell a macro chat from an owner chat.
 
+## Who is covered
+
+A subagent (`Agent`/`Task` tool) runs inside its parent's CLI process: it loads the same hooks and inherits the
+same env, so it always gets its parent's verdict. Marks follow the **run kind**, not who or what started it.
+
+| Run | Marks enforced? |
+| --- | --- |
+| Scheduler job (PRD), and its subagents | Yes — refused unless the PRD clears the rule |
+| Task run, and its subagents | Yes — always refused (no clearance) |
+| Chat turn — typed, phone, macro-started or script-started — and its subagents | **No**, unless the Project file has `interactive: true` |
+| Terminal session, and its subagents | **No**, unless `interactive: true` (then `ask`) |
+
+A macro press is a Chat Epic, not a job: a headless one-shot macro run is **not** covered by default. A project
+that needs its marks to bind every unattended run must turn on `interactive: true` — which also binds the
+owner's own Chat and Terminal sessions in that project. **Today even that does not reach an Epic chat**: a
+chat turn runs in the Epic's worktree and `chatRunner.cjs` passes no tool-risk `--settings`, so the hook never
+loads there (see [Limits](#limits)). Policy recorded live on 2026-12-18 against Self's real file: macro-chat
+parent and subagent `allow`; job subagent `deny`; with `interactive: true`, chat subagent `deny`.
+
 ## Tasks get no clearance
 
 A Task run (`src/main/lib/tasks/taskRun.cjs`) loads the same hook through `--settings`, with

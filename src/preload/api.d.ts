@@ -2527,8 +2527,29 @@ export type DesktopStatusResult =
       reason?: string;
       /** Tag pinned in freefall.lock.json, known before install. */
       pinnedTag?: string;
+      /** macOS only: Freefall.app's real readiness (null when unreadable). */
+      readiness?: FreefallMacReadiness | null;
+      /** macOS only: control socket answers AND readiness has no problems. */
+      ready?: boolean;
     }
   | DesktopFailure;
+
+export type FreefallReadinessCode =
+  | 'app-not-running' | 'onboarding-incomplete' | 'accessibility-off' | 'screen-recording-off'
+  | 'demo-provider' | 'readiness-stale' | 'readiness-unreadable';
+
+export interface FreefallMacReadiness {
+  ready: boolean;
+  running: boolean;
+  onboarded: boolean | null;
+  accessibility: boolean | null;
+  screenRecording: boolean | null;
+  provider: string | null;
+  providerLocal: boolean;
+  model: string | null;
+  launchedAt: number | null;
+  problems: { code: FreefallReadinessCode; fix: string }[];
+}
 
 export interface DesktopRunTaskPayload {
   text: string;

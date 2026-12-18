@@ -203,6 +203,7 @@ function macHarness(o = {}) {
     connectProbe: async () => false,
     isPortFree: async () => true,
     controlCall,
+    macReadiness: o.readiness || (async () => ({ problems: [] })),
     sleep: async (ms) => { t += ms; },
     now: () => t,
   });
@@ -352,4 +353,23 @@ test('darwin: reachable control socket skips the install pre-check', async () =>
   const down = harness({ platform: 'darwin', install, notInstalled: true, controlCall: vi.fn(async () => { throw new Error('down'); }) });
   expect(await down.rt.start()).toEqual({ ok: false, reason: 'not-installed' });
   expect(install).toHaveBeenCalledTimes(0);
+});
+
+test('darwin status: socket up + ready readiness → ready true', async () => {
+  const h = macHarness({ answer: () => [] });
+  expect(await h.rt.status()).toMatchObject({ ready: true, readiness: { problems: [] } });
+});
+
+test('darwin status: socket up but problems → ready false', async () => {
+  const rd = { problems: [{ code: 'accessibility-off', fix: 'x' }] };
+  const h = macHarness({ answer: () => [], readiness: async () => rd });
+  expect(await h.rt.status()).toMatchObject({ ready: false, readiness: rd });
+});
+
+test('darwin status: socket down + onboarding-incomplete → ready false, reason kept', async () => {
+  const rd = { problems: [{ code: 'onboarding-incomplete', fix: 'x' }] };
+  const h = macHarness({ answer: off, readiness: async () => rd });
+  const s = await h.rt.status();
+  expect(s).toMatchObject({ ready: false, reason: MACOS_REASON, readiness: rd });
+  expect(s.readiness.problems.length).toBeGreaterThan(0);
 });

@@ -16,6 +16,7 @@ const path = require('node:path');
 const { cleanChildEnv } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const freefallControlSocket = require('./freefallControlSocket.cjs');
+const { readMacReadiness } = require('./freefallMacReadiness.cjs');
 
 const HOST = '127.0.0.1';
 const PORT = 8765;
@@ -70,6 +71,7 @@ function createFreefallRuntime(opts = {}) {
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const isPortFree = opts.isPortFree || defaultIsPortFree;
+  const macReadiness = opts.macReadiness || (() => readMacReadiness({ platform, execFile: opts.execFile }));
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
 
   let brain = null; // { child, provider, exited }
@@ -340,10 +342,13 @@ function createFreefallRuntime(opts = {}) {
       modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive'),
     };
     if (platform === 'darwin') {
-      const tasks = await macTasks();
-      if (!tasks) return { ...base, tasks: [], reason: MACOS_REASON };
+      const [tasks, readiness] = await Promise.all([macTasks(), Promise.resolve().then(macReadiness).catch(() => null)]);
+      const rdOk = !!readiness && Array.isArray(readiness.problems) && readiness.problems.length === 0;
+      if (!tasks) return { ...base, tasks: [], reason: MACOS_REASON, readiness, ready: false };
       return {
         ...base,
+        readiness,
+        ready: rdOk,
         brainRunning: true,
         taskRunning: macBusy(tasks),
         tasks: tasks.map((t) => ({ task_id: t && t.task_id, state: t && t.state, outcome: t && t.outcome !== undefined ? t.outcome : null })),

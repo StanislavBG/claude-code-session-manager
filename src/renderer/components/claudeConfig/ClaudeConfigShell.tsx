@@ -18,6 +18,7 @@ import {
   useConfigSearch,
   type ConfigTabSpec,
 } from './configShared'
+import type { ConfigSearchTab } from '../../lib/configSearch'
 
 /** Rail width in px — the `w-[264px]` class below (Tailwind needs the literal; keep in step). */
 export const RAIL_W_PX = 264
@@ -26,7 +27,8 @@ export const RAIL_PAD_X_PX = 20
 /** Scope-path limit: the rail's inner width over the 12px mono advance (0.6em = 7.2px). */
 export const RAIL_PATH_MAX_CHARS = Math.floor((RAIL_W_PX - 2 * RAIL_PAD_X_PX) / 7.2)
 
-export interface ClaudeConfigShellProps<K extends string> {
+/** `S` is the search item tab union (ConfigSearchTab for config pages, the tab keys for App Settings). */
+export interface ClaudeConfigShellProps<K extends string, S extends string = ConfigSearchTab> {
   testId: string
   eyebrow: string
   title: string
@@ -34,7 +36,7 @@ export interface ClaudeConfigShellProps<K extends string> {
   tabs: ReadonlyArray<ConfigTabSpec<K>>
   activeKey: K
   onSelect: (k: K) => void
-  search: ReturnType<typeof useConfigSearch<any>>
+  search: ReturnType<typeof useConfigSearch<S>>
   learn?: LearningContent | null
   /** Search field aria-label + placeholder. */
   searchLabel?: string
@@ -44,7 +46,7 @@ export interface ClaudeConfigShellProps<K extends string> {
   drawer?: ReactNode
 }
 
-export function ClaudeConfigShell<K extends string>({
+export function ClaudeConfigShell<K extends string, S extends string = ConfigSearchTab>({
   testId,
   eyebrow,
   title,
@@ -58,7 +60,7 @@ export function ClaudeConfigShell<K extends string>({
   drawer,
   searchLabel = 'Search all config',
   railLabel = 'Config',
-}: ClaudeConfigShellProps<K>) {
+}: ClaudeConfigShellProps<K, S>) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [learnOpen, setLearnOpen] = useState(false)
   const [focused, setFocused] = useState(false)

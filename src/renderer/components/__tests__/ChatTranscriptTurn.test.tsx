@@ -516,3 +516,122 @@ describe('brief level (PRD 5872)', () => {
   })
 })
 
+
+describe('ChatTranscriptTurn artifact cards', () => {
+  const at = '2026-12-01T10:00:00Z'
+  const existing = new Set([
+    '/tmp/proj/shot.png', '/tmp/proj/clip.mp4', '/tmp/proj/notes.md', '/tmp/proj/code.ts', '/tmp/proj/at12.png',
+    '/tmp/proj/a.png', '/tmp/proj/b.png', '/tmp/proj/c.png', '/tmp/proj/d.png', '/tmp/proj/e.png', '/tmp/proj/f.png',
+  ])
+  let openItem: (i: unknown) => void
+
+  beforeEach(() => {
+    vi.resetModules()
+    const { api } = installWindowApiMock()
+    ;(api as any).files = {
+      read: vi.fn(async (p: string) =>
+        existing.has(p) ? (p.endsWith('.md') || p.endsWith('.ts') ? { ok: true, text: '# x' } : { ok: false, binary: true }) : { ok: false, error: 'ENOENT' }),
+    }
+    openItem = vi.fn() as unknown as (i: unknown) => void
+  })
+  afterEach(() => {
+    if (root && container) {
+      act(() => root!.unmount())
+      container.remove()
+    }
+    container = null
+    root = null
+    delete (window.api as any).__remote
+  })
+
+  async function render(text: string, opts: { provider?: boolean; role?: string; origin?: string } = {}) {
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const panelMod = await import('../chat/ChatPanel')
+    const real = panelMod.ChatPanelProvider
+    let api: any = null
+    function Spy() {
+      api = panelMod.useChatPanel()
+      return null
+    }
+    const turn = createElement(Turn, {
+      turn: { id: 't', role: opts.role ?? 'assistant', text, at, origin: opts.origin } as any,
+      cwd: '/tmp/proj', tabId: 'tab', sessionId: 's',
+    })
+    const el = mount(opts.provider === false ? turn : createElement(real, null, createElement(Spy), turn))
+    if (api) { const orig = api.openItem; api.openItem = (i: any) => { openItem(i); orig(i) } }
+    for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    return el
+  }
+  const q = (el: Element, id: string) => el.querySelectorAll(`[data-testid="${id}"]`)
+
+  it('image and video mentions render media ArtifactCards that open in the panel', async () => {
+    const el = await render('Made shot.png and clip.mp4 for you.')
+    expect(q(el, 'chat-artifact-media').length).toBe(2)
+    expect(el.querySelector('video')).not.toBeNull()
+    expect(el.textContent).toContain('shot.png')
+    act(() => (q(el, 'chat-artifact-open-in-panel')[0] as HTMLElement).click())
+    expect(openItem).toHaveBeenCalledWith(expect.objectContaining({ kind: 'image', path: '/tmp/proj/shot.png' }))
+  })
+
+  it('.md renders a doc card titled with the basename', async () => {
+    const el = await render('See notes.md please.')
+    const doc = q(el, 'chat-artifact-doc')[0]
+    expect(doc.textContent).toContain('notes.md')
+    expect(doc.textContent).toContain('Document')
+    act(() => (doc.querySelector('[data-testid="chat-artifact-open"]') as HTMLElement).click())
+    expect(openItem).toHaveBeenCalledWith(expect.objectContaining({ kind: 'doc', path: '/tmp/proj/notes.md' }))
+  })
+
+  it('other file types and unresolved mentions keep FileCallout', async () => {
+    const el = await render('Edited code.ts and missing.png today.')
+    expect(q(el, 'chat-artifact-media').length).toBe(0)
+    expect(el.textContent).toContain('code.ts')
+    expect(el.textContent).toContain('missing.png')
+    expect(el.querySelectorAll('button[title="Open in Editor"]').length).toBe(2)
+  })
+
+  it(':12-suffixed mention resolves with the suffix stripped', async () => {
+    const el = await render('Look at at12.png:12 now.')
+    expect(q(el, 'chat-artifact-media').length).toBe(1)
+    expect(el.querySelector('img')!.getAttribute('alt')).toBe('at12.png')
+  })
+
+  it('no ChatPanelProvider keeps FileCallout', async () => {
+    const el = await render('Made shot.png and notes.md.', { provider: false })
+    expect(q(el, 'chat-artifact-media').length + q(el, 'chat-artifact-doc').length).toBe(0)
+    expect(el.querySelectorAll('button[title="Open in Editor"]').length).toBe(2)
+  })
+
+  it('web remote keeps FileCallout', async () => {
+    ;(window.api as any).__remote = true
+    const el = await render('Made shot.png.')
+    expect(q(el, 'chat-artifact-media').length).toBe(0)
+    expect(el.querySelectorAll('button[title="Open in Editor"]').length).toBe(1)
+  })
+
+  it('caps media cards at 4 with +N more opening the first hidden one', async () => {
+    const el = await render('a.png b.png c.png d.png e.png f.png')
+    expect(q(el, 'chat-artifact-media').length).toBe(4)
+    const more = q(el, 'chat-artifact-more')[0] as HTMLElement
+    expect(more.textContent).toBe('+2 more')
+    act(() => more.click())
+    expect(openItem).toHaveBeenCalledWith(expect.objectContaining({ path: '/tmp/proj/e.png' }))
+  })
+
+  it('user attachment renders a 220x132 thumbnail opening in the panel', async () => {
+    const el = await render('look\n\nAttached: /tmp/proj/shot.png', { role: 'user' })
+    const thumb = q(el, 'chat-turn-attachment-thumb')[0] as HTMLElement
+    expect(thumb.className).toContain('w-[220px]')
+    expect(thumb.className).toContain('h-[132px]')
+    act(() => thumb.click())
+    expect(openItem).toHaveBeenCalledWith(expect.objectContaining({ kind: 'image', path: '/tmp/proj/shot.png' }))
+  })
+
+  it('sender labels follow origin', async () => {
+    for (const [origin, label] of [[undefined, 'You'], ['human', 'You'], ['external', 'Another project'], ['inbound-proposal', 'Proposal']] as const) {
+      const el = await render('hi', { role: 'user', origin })
+      expect(q(el, 'chat-turn-sender')[0].textContent).toBe(label)
+      act(() => root!.unmount()); container!.remove(); root = null; container = null
+    }
+  })
+})

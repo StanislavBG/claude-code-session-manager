@@ -104,7 +104,7 @@ export function linkifyFilePaths(root: HTMLElement): void {
 const MAX_EXTRACTED_FILE_PATHS = 3
 
 /** Extracts unique bare file-path mentions from raw (pre-render) chat text. */
-export function extractFilePaths(text: string): string[] {
+export function extractFilePaths(text: string, max = MAX_EXTRACTED_FILE_PATHS): string[] {
   FILE_LINK_RE.lastIndex = 0
   const seen = new Set<string>()
   const paths: string[] = []
@@ -114,7 +114,7 @@ export function extractFilePaths(text: string): string[] {
     if (!seen.has(p)) {
       seen.add(p)
       paths.push(p)
-      if (paths.length >= MAX_EXTRACTED_FILE_PATHS) break
+      if (paths.length >= max) break
     }
   }
   return paths

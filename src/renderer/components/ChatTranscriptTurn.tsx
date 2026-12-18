@@ -1,5 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { linkifyFilePaths, extractFilePaths } from '../lib/chatFileLinks'
+import { linkifyFilePaths, extractFilePaths, resolveFileLinkTarget } from '../lib/chatFileLinks'
+import { ArtifactCard, mediaTypeForPath } from './chat/ArtifactCard'
+import { useChatPanel, type ChatPanelApi } from './chat/ChatPanel'
+import { isWebRemote } from '../state/epicTerminal'
+import { smfileUrl } from '../state/editor'
 import { linkifyCodeUrls } from '../lib/chatCodeUrlLinks'
 import { useChat, type ChatTurn, type ToolUseTrace } from '../state/chat'
 import { fullSignalText, fullSignalNames, isToolFamilyKind } from '../lib/chatSignals'
@@ -1073,6 +1077,176 @@ export function nearestPrecedingUserPrompt(turns: ChatTurn[], index: number): st
   return undefined
 }
 
+const MAX_MEDIA_CARDS = 4
+type MentionKind = 'image' | 'video' | 'doc'
+interface ResolvedMention { raw: string; absPath: string; kind: MentionKind }
+
+const fileBasename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p
+
+function mentionKind(path: string): MentionKind | null {
+  const media = mediaTypeForPath(path)
+  if (media) return media
+  return /\.md$/i.test(path.replace(/(?::\d+)+$/, '')) ? 'doc' : null
+}
+
+/** Same resolver FileCallout's links use (resolveFileLinkTarget over the link
+ *  root, then fallbacks) — but a binary hit (image/video) counts as existing. */
+async function resolveExistingFile(raw: string, roots: string[]): Promise<string | null> {
+  for (const root of roots) {
+    const { absPath } = resolveFileLinkTarget(raw, root)
+    if (!absPath.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(absPath)) continue
+    try {
+      const res = (await window.api.files.read(absPath)) as { ok: boolean; binary?: boolean }
+      if (res.ok || res.binary) return absPath
+    } catch { /* try next root */ }
+  }
+  return null
+}
+
+function openInPanel(panel: ChatPanelApi, m: { absPath: string; kind: MentionKind }) {
+  panel.openItem({ id: m.absPath, label: fileBasename(m.absPath), kind: m.kind, path: m.absPath })
+}
+
+/** File mentions: images/videos/.md that resolve become ArtifactCards opening in
+ *  the chat side panel; everything else (and every surface without a panel, and
+ *  the web remote) keeps FileCallout. */
+function FileMentions({
+  paths,
+  cwd,
+  fallbackCwds,
+  inlinePreview,
+}: {
+  paths: string[]
+  cwd: string
+  fallbackCwds: string[]
+  inlinePreview: boolean
+}) {
+  const panel = useChatPanel()
+  const enabled = !!panel && !isWebRemote()
+  const [resolved, setResolved] = useState<Record<string, ResolvedMention>>({})
+  const key = paths.join('\n')
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    const roots = [cwd, ...fallbackCwds]
+    void (async () => {
+      const next: Record<string, ResolvedMention> = {}
+      for (const raw of paths) {
+        const kind = mentionKind(raw)
+        if (!kind) continue
+        const absPath = await resolveExistingFile(raw, roots)
+        if (absPath) next[raw] = { raw, absPath, kind }
+      }
+      if (!cancelled) setResolved(next)
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, key, cwd, fallbackCwds])
+  const media = enabled ? paths.map((p) => resolved[p]).filter((m): m is ResolvedMention => !!m && m.kind !== 'doc') : []
+  const shownMedia = new Set(media.slice(0, MAX_MEDIA_CARDS).map((m) => m.raw))
+  const hidden = media.slice(MAX_MEDIA_CARDS)
+  return (
+    <>
+      {paths.map((path, i) => {
+        const m = enabled ? resolved[path] : undefined
+        if (!m || !panel) {
+          if (i >= 3) return null
+          return <FileCallout key={path} path={path} cwd={cwd} fallbackCwds={fallbackCwds} inlinePreview={inlinePreview} />
+        }
+        if (m.kind === 'doc') {
+          return (
+            <div key={path} className="mt-1.5">
+              <ArtifactCard kind="doc" title={fileBasename(m.absPath)} sub="Document" onOpen={() => openInPanel(panel, m)} />
+            </div>
+          )
+        }
+        if (!shownMedia.has(path)) return null
+        return (
+          <div key={path} className="mt-1.5">
+            <ArtifactCard
+              kind="media"
+              path={m.absPath}
+              mediaType={m.kind}
+              caption={fileBasename(m.absPath)}
+              onOpenInPanel={() => openInPanel(panel, m)}
+            />
+          </div>
+        )
+      })}
+      {panel && hidden.length > 0 && (
+        <button
+          type="button"
+          data-testid="chat-artifact-more"
+          onClick={() => openInPanel(panel, hidden[0])}
+          className="mt-1.5 rounded border border-line px-2 py-0.5 text-[11px] text-fg-dim hover:bg-hi hover:text-fg"
+        >
+          +{hidden.length} more
+        </button>
+      )}
+    </>
+  )
+}
+
+const ATTACHED_LINE_RE = /^Attached: (.+)$/gm
+
+/** Image paths from the `Attached: <path>` lines the composers write
+ *  (EpicComposer, after resolveAttachmentPaths). */
+export function attachedImagePaths(text: string): string[] {
+  const out: string[] = []
+  for (const m of (text ?? '').matchAll(ATTACHED_LINE_RE)) {
+    const p = m[1].trim()
+    if (mediaTypeForPath(p) === 'image' && !out.includes(p)) out.push(p)
+  }
+  return out
+}
+
+export function senderLabel(origin: ChatTurn['origin']): string {
+  if (origin === 'external') return 'Another project'
+  if (origin === 'inbound-proposal') return 'Proposal'
+  return 'You'
+}
+
+function UserAttachmentThumbs({ text }: { text: string }) {
+  const panel = useChatPanel()
+  if (!panel || isWebRemote()) return null
+  const paths = attachedImagePaths(text)
+  if (paths.length === 0) return null
+  const shown = paths.slice(0, MAX_MEDIA_CARDS)
+  const hidden = paths.slice(MAX_MEDIA_CARDS)
+  return (
+    <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5" data-testid="chat-turn-attachments">
+      {shown.map((p) => (
+        <button
+          key={p}
+          type="button"
+          data-testid="chat-turn-attachment-thumb"
+          title={fileBasename(p)}
+          onClick={() => openInPanel(panel, { absPath: p, kind: 'image' })}
+          className="h-[132px] w-[220px] overflow-hidden rounded-lg border border-line bg-elev"
+        >
+          <img src={smfileUrl(p)} alt={fileBasename(p)} className="h-full w-full object-cover" />
+        </button>
+      ))}
+      {hidden.length > 0 && (
+        <button
+          type="button"
+          data-testid="chat-artifact-more"
+          onClick={() => openInPanel(panel, { absPath: hidden[0], kind: 'image' })}
+          className="self-end rounded border border-line px-2 py-0.5 text-[11px] text-fg-dim hover:bg-hi hover:text-fg"
+        >
+          +{hidden.length} more
+        </button>
+      )}
+    </div>
+  )
+}
+
+function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
+  const panel = useChatPanel()
+  if (!panel) return null
+  return <div data-testid="chat-turn-sender" className="text-[10.5px] font-semibold text-fg-faint">{senderLabel(origin)}</div>
+}
+
 function TurnComponent({
   turn,
   cwd,
@@ -1281,6 +1455,8 @@ function TurnComponent({
             {split!.preamble}
           </div>
         )}
+        <UserAttachmentThumbs text={turn.text} />
+        <SenderLabel origin={turn.origin} />
         <div
           title={`you · ${formatAgo(turn.at, Date.now())}`}
           className="max-w-[80%] break-words rounded-2xl bg-fg px-3 py-2 text-sm text-bg whitespace-pre-wrap"
@@ -1462,7 +1638,12 @@ function TurnComponent({
     : clampTurnText(bodyText, bodyExpanded ? null : clampBodyChars)
   const shownText = clamped.body
   const urls = extractUrls(shownText)
-  const filePaths = extractFilePaths(shownText)
+  // Up to 3 plain callouts, plus extra media mentions so the 4-card cap / +N more can apply.
+  const filePaths = (() => {
+    const all = extractFilePaths(shownText, 50)
+    const first = all.slice(0, 3)
+    return [...first, ...all.slice(3).filter((p) => mediaTypeForPath(p))]
+  })()
   const isPlan = hasMarkdownList(shownText)
   const isRunning = presentation === 'working'
   // The single in-flight progress row (data-testid="turn-working-row" below)
@@ -1558,9 +1739,7 @@ function TurnComponent({
             {urls.map((url) => (
               <UrlCallout key={url} url={url} />
             ))}
-            {filePaths.map((path) => (
-              <FileCallout key={path} path={path} cwd={linkRoot} fallbackCwds={linkFallbacks} inlinePreview={inlineFilePreview} />
-            ))}
+            <FileMentions paths={filePaths} cwd={linkRoot} fallbackCwds={linkFallbacks} inlinePreview={inlineFilePreview} />
           </>
         )}
         {(foldTools || presentation === 'text') && (

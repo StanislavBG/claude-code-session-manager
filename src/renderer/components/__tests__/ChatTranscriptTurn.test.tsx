@@ -466,3 +466,53 @@ describe('Turn — chat turn visuals restyle (PRD chat-turn-visuals)', () => {
     expect(openFile).toHaveBeenCalledWith('/tmp/wt/src/only-in-worktree.ts', expect.anything())
   })
 })
+
+describe('brief level (PRD 5872)', () => {
+  const at = Date.parse('2026-12-01T10:00:00Z')
+  const turn = { id: 'a', role: 'assistant' as const, text: 'First thing. Second thing. Third thing.', at }
+
+  it('briefTextFor: exact result match wins', async () => {
+    const { briefTextFor } = await import('../ChatTranscriptTurn')
+    expect(briefTextFor(turn, [
+      { ts: '2026-12-01T10:01:00Z', result: 'other', summary: 'Near.' },
+      { ts: '2026-12-01T09:00:00Z', result: '  First thing. Second thing. Third thing. ', summary: 'Exact.' },
+    ])).toBe('Exact.')
+  })
+
+  it('briefTextFor: nearest exchange at or after the turn within 10 minutes', async () => {
+    const { briefTextFor } = await import('../ChatTranscriptTurn')
+    expect(briefTextFor(turn, [
+      { ts: '2026-12-01T10:08:00Z', result: 'x', summary: 'Later.' },
+      { ts: '2026-12-01T10:02:00Z', result: 'y', summary: 'Nearest.' },
+      { ts: '2026-12-01T09:59:00Z', result: 'z', summary: 'Before.' },
+    ])).toBe('Nearest.')
+  })
+
+  it('briefTextFor: no exchange (terminal turn) falls back to the first two sentences', async () => {
+    const { briefTextFor } = await import('../ChatTranscriptTurn')
+    expect(briefTextFor(turn, [])).toBe('First thing. Second thing.')
+    expect(briefTextFor(turn, [{ ts: '2026-12-01T10:11:00Z', result: 'x', summary: 'Too late.' }])).toBe('First thing. Second thing.')
+  })
+
+  it('renders briefText instead of the body with a closed tools fold; user turn is one truncated line', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement('div', null,
+      createElement(Turn, {
+        turn: { ...turn, toolUses: [{ id: 't', label: 'Read', input: {} }] } as any,
+        cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 's', level: 'brief', toolStripVariant: 'collapsible', briefText: 'Short summary.',
+      }),
+      createElement(Turn, {
+        turn: { id: 'u', role: 'user', text: 'line one\nline two', at } as any,
+        cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 's', level: 'brief',
+      }),
+    ))
+    expect(el.querySelector('[data-testid="chat-turn-brief"]')!.textContent).toBe('Short summary.')
+    expect(el.textContent).not.toContain('Third thing')
+    expect(el.querySelector('[data-testid="chat-fold-tools"]')!.getAttribute('aria-expanded')).toBe('false')
+    const user = el.querySelector('[data-testid="chat-turn-user-brief"] > div')!
+    expect(user.textContent).toBe('line one line two')
+    expect(user.className).toContain('truncate')
+  })
+})
+

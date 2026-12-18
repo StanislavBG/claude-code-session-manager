@@ -25,6 +25,37 @@ import { QuestionCard } from './QuestionCard'
 import type { QuestionCardState } from '../lib/questionCardState'
 import { type Attribution } from '../lib/chatAttribution'
 import type { TranscriptEventRef } from '../../preload/api'
+import type { ReplyExchange } from './chat/SessionSummaryCard'
+
+const BRIEF_WINDOW_MS = 10 * 60 * 1000
+
+/** First two sentences of `text` (whitespace-collapsed). */
+export function firstSentences(text: string, n = 2): string {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim()
+  let count = 0
+  for (let i = 0; i < t.length; i++) {
+    if ('.!?'.includes(t[i]) && (i + 1 === t.length || t[i + 1] === ' ') && ++count === n) return t.slice(0, i + 1)
+  }
+  return t
+}
+
+/** The Brief-level text for an assistant turn: the recorded summary of the
+ *  exchange whose result matches the turn body, else the nearest exchange at
+ *  or after the turn within 10 minutes, else the turn's first two sentences. */
+export function briefTextFor(turn: Pick<ChatTurn, 'text' | 'at'>, exchanges: readonly ReplyExchange[]): string {
+  const body = (splitStopSignal(turn.text)?.body ?? turn.text ?? '').trim()
+  const exact = exchanges.find((x) => x.result.trim() === body && body !== '')
+  if (exact) return exact.summary
+  let best: ReplyExchange | null = null
+  let bestDt = Infinity
+  for (const x of exchanges) {
+    const dt = Date.parse(x.ts) - turn.at
+    if (!Number.isFinite(dt) || dt < 0 || dt > BRIEF_WINDOW_MS) continue
+    if (dt < bestDt) { bestDt = dt; best = x }
+  }
+  if (best) return best.summary
+  return firstSentences(body)
+}
 
 /**
  * Turn rendering — extracted from TerminalChat.tsx (PRD 319+) so it can be
@@ -1062,6 +1093,7 @@ function TurnComponent({
   questionCardState = 'open',
   level = 'standard',
   onShowRaw,
+  briefText,
 }: {
   turn: ChatTurn
   cwd: string
@@ -1144,6 +1176,8 @@ function TurnComponent({
   /** Optional "Show raw" action for the assistant reply's ⋯ menu; the item
    *  is omitted when absent. */
   onShowRaw?: () => void
+  /** At level 'brief' an assistant turn shows this text instead of its body. */
+  briefText?: string
 }) {
   // File links resolve against linkCwd (the Epic's worktree) first, then cwd.
   const linkRoot = linkCwd || cwd
@@ -1202,6 +1236,18 @@ function TurnComponent({
     const split = injectedPreamble === 'hidden' ? splitInjectedPreamble(turn.text) : null
     const hasPreamble = !!split?.preamble
     const shownText = hasPreamble && !preambleOpen ? split!.body : turn.text
+    if (level === 'brief') {
+      return (
+        <div className="grid justify-items-end" data-testid="chat-turn-user-brief">
+          <div
+            title={split?.body ?? turn.text ?? ''}
+            className="max-w-[80%] truncate whitespace-nowrap rounded-2xl bg-fg px-3 py-2 text-sm text-bg"
+          >
+            {(split?.body ?? turn.text ?? '').replace(/\s+/g, ' ').trim()}
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="group grid justify-items-end gap-1">
         <div className="flex items-center gap-2">
@@ -1410,7 +1456,10 @@ function TurnComponent({
   // Clamped bodies extract their callouts from the SHOWN text only — a URL or
   // file path that lives in the withheld tail would otherwise render a callout
   // for something not on screen.
-  const clamped = clampTurnText(bodyText, bodyExpanded ? null : clampBodyChars)
+  const atBrief = level === 'brief' && briefText !== undefined && presentation === 'text'
+  const clamped = atBrief
+    ? { body: briefText!, truncated: false, hiddenChars: 0 }
+    : clampTurnText(bodyText, bodyExpanded ? null : clampBodyChars)
   const shownText = clamped.body
   const urls = extractUrls(shownText)
   const filePaths = extractFilePaths(shownText)
@@ -1486,6 +1535,8 @@ function TurnComponent({
           <div className={`border border-line bg-elev px-3 py-2 text-sm italic text-fg-dim ${bubbleCorners}`}>
             (no textual reply — see tool activity above)
           </div>
+        ) : atBrief ? (
+          <p data-testid="chat-turn-brief" className="m-0 text-[15px] leading-[1.65] text-fg">{briefText}</p>
         ) : (
           <>
             <div

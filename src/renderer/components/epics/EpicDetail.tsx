@@ -15,7 +15,12 @@ import { EpicKindTag, EpicAgentCliChip, EpicStartedByTag, InboundProposalCard } 
 import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrigin'
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
-import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT } from '../ChatTranscriptTurn'
+import { Turn, EventDivider, AMBER_TINT, AMBER_TEXT, briefTextFor } from '../ChatTranscriptTurn'
+import { SessionSummaryCard, splitHeadline, useReplySummaries, type SummaryChip } from '../chat/SessionSummaryCard'
+import { extractFilePaths } from '../../lib/chatFileLinks'
+import { openLinkifiedFilePath } from '../../lib/handleChatLinkClick'
+import { splitStopSignal } from '../../lib/stopSignal'
+import { scrollWithin } from '../../lib/scrollWithin'
 import { EpicIntakeCard } from './EpicIntakeCard'
 import { BackgroundBuildStatus } from './BackgroundBuildStatus'
 import { BuildResultCard } from './BuildResultCard'
@@ -98,6 +103,31 @@ async function captureTerminalHandoffTurns(cwd: string, epicId: string, sessionI
  */
 
 const EMPTY_EVENTS: PromptSessionEvent[] = []
+
+/** `35m` / `2h 10m` from a millisecond span. */
+export function formatSummaryDuration(ms: number): string {
+  const total = Math.max(0, Math.round((Number.isFinite(ms) ? ms : 0) / 60000))
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  return h > 0 ? `${h}h ${m}m` : `${m}m`
+}
+
+const HAS_EXTENSION = /\.[A-Za-z0-9]+$/
+
+/** Up to 4 unique file paths with an extension mentioned across the last 3 assistant turns. */
+export function summaryFilePaths(turns: readonly ChatTurn[]): string[] {
+  const out: string[] = []
+  const lastThree = turns.filter((t) => t.role === 'assistant').slice(-3)
+  for (const t of lastThree) {
+    for (const p of extractFilePaths(splitStopSignal(t.text)?.body ?? t.text)) {
+      const base = p.split('/').pop() ?? p
+      if (!HAS_EXTENSION.test(base) || out.includes(p)) continue
+      out.push(p)
+      if (out.length >= 4) return out
+    }
+  }
+  return out
+}
 const EMPTY_JOBS: ScheduleJob[] = []
 const EMPTY_TURNS: ChatTurn[] = []
 
@@ -718,6 +748,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
   useEffect(() => { void hydrateChatPrefs(cwd) }, [hydrateChatPrefs, cwd])
   useDetailLevelKeys((level) => setProjectVerbosity(cwd, level))
   const verbosity = resolveProjectVerbosity(globalVerbosity, perProjectVerbosity, cwd)
+  const replySummaries = useReplySummaries(cwd, promptSession.claudeSessionId)
 
   const turns = chat?.turns ?? EMPTY_TURNS
   const running = chat?.running ?? false
@@ -815,6 +846,24 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
   const liveChatState: ChatLiveState = chat?.running ? 'running' : hasOpenQuestion(chat?.ticketHistory) ? 'needs-input' : 'idle'
   const chatTone = chatToneFor(status, liveChatState)
   const attachedPrds = epicPrds(epicId, snapshots)
+  const isSummary = verbosity === 'summary'
+  const summaryCard = useMemo(() => {
+    if (!isSummary) return null
+    const convo = turns.filter((t) => t.role === 'user' || t.role === 'assistant')
+    const assistants = turns.filter((t) => t.role === 'assistant')
+    const span = convo.length > 1 ? convo[convo.length - 1].at - convo[0].at : 0
+    const lastReply = assistants.length ? (splitStopSignal(assistants[assistants.length - 1].text)?.body ?? assistants[assistants.length - 1].text) : ''
+    const { headline, body } = splitHeadline(replySummaries.latest ?? lastReply)
+    const toolCount = assistants.reduce((n, t) => n + (t.toolUses?.length ?? 0), 0)
+    return {
+      meta: `${convo.length} turn${convo.length === 1 ? '' : 's'} · ${formatSummaryDuration(span)}`,
+      headline,
+      body,
+      files: summaryFilePaths(turns),
+      toolCount,
+      toolTurns: assistants.length,
+    }
+  }, [isSummary, turns, replySummaries.latest])
   const stats = epicStats(epicId, snapshots)
 
   // Job row is the source of truth for Runs (not the PRD join) so a job
@@ -1158,7 +1207,70 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
                 ) : null)}
               </>
             )}
-            {!isRaw && groupedTimeline.map((item) => {
+            {isSummary && summaryCard && (() => {
+              const openQuestions = timeline.filter((item) => item.kind === 'turn' && item.questionCardState === 'open')
+              const firstQ = openQuestions[0]
+              const chips: SummaryChip[] = [
+                ...summaryCard.files.map((p) => ({ label: p.split('/').pop() ?? p, onClick: () => { void openLinkifiedFilePath(p, linkCwd || cwd, linkCwd && linkCwd !== cwd ? [cwd] : []) } })),
+                ...attachedPrds.slice(0, 4).map((p) => ({ label: p.slug, onClick: () => openPrdSlug(p.slug) })),
+              ]
+              const needsYou = firstQ && firstQ.kind === 'turn'
+                ? (firstQ.turn.text.split('\n').find((l) => l.trim())?.trim() || 'Claude has a question for you.')
+                : undefined
+              const jump = () => {
+                const container = scrollRef.current
+                if (!container || !firstQ || firstQ.kind !== 'turn') return
+                const target = container.querySelector<HTMLElement>(`[id="epic-detail-turn-${firstQ.turn.id}"]`)
+                if (target) scrollWithin(container, target, { behavior: 'smooth' })
+              }
+              return (
+                <>
+                  <SessionSummaryCard
+                    meta={summaryCard.meta}
+                    headline={summaryCard.headline}
+                    body={summaryCard.body}
+                    chips={chips}
+                    needsYou={needsYou}
+                    onJumpToNeedsYou={jump}
+                    onReadConversation={() => setProjectVerbosity(cwd, 'standard')}
+                  />
+                  {summaryCard.toolCount > 0 && (
+                    <div data-testid="epic-summary-tools" className="min-w-0">
+                      <FoldLine
+                        variant="tools"
+                        count={summaryCard.toolCount}
+                        summary=""
+                        trailing={<span className="text-fg-dim">· across {summaryCard.toolTurns} turn{summaryCard.toolTurns === 1 ? '' : 's'}</span>}
+                        open={false}
+                        onToggle={() => setProjectVerbosity(cwd, 'detail')}
+                      >
+                        {null}
+                      </FoldLine>
+                    </div>
+                  )}
+                  {openQuestions.map((item) => item.kind === 'turn' ? (
+                    <div key={`summary-q-${item.turn.id}`} id={`epic-detail-turn-${item.turn.id}`} className="min-w-0">
+                      <Turn
+                        turn={item.turn}
+                        cwd={cwd}
+                        linkCwd={linkCwd}
+                        tabId={epicId}
+                        sessionId={sessionId}
+                        consentActionDisabled={running}
+                        enableRawSessionActions={false}
+                        needsDecisionStyle
+                        precedingUserPrompt={item.precedingUserPrompt}
+                        questionCardState="open"
+                        onQuote={onQuote}
+                        onShowRaw={onShowRaw}
+                        level={verbosity}
+                      />
+                    </div>
+                  ) : null)}
+                </>
+              )
+            })()}
+            {!isRaw && !isSummary && groupedTimeline.map((item) => {
               const renderEvent = (e: TimelineEvent) => {
 
                 if (e.kind === 'prd_created') {
@@ -1280,6 +1392,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
                         onQuote={onQuote}
                         onShowRaw={onShowRaw}
                         level={verbosity}
+                        briefText={verbosity === 'brief' && t.role === 'assistant' ? briefTextFor(t, replySummaries.rows) : undefined}
                       />
                     </div>
                   )
@@ -1291,7 +1404,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
             {/* Honest footer for what the dial is holding back — a filtered
                 feed must never read as a complete one. Clicking steps to the
                 lowest level that reveals everything currently hidden. */}
-            {hiddenCount > 0 && revealLevel && (
+            {!isSummary && hiddenCount > 0 && revealLevel && (
               <button
                 type="button"
                 onClick={() => setProjectVerbosity(cwd, revealLevel)}

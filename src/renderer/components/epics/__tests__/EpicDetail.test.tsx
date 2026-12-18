@@ -1739,4 +1739,83 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="chat-raw-log"]')).not.toBeNull()
     })
   })
+
+  describe('brief + summary levels (PRD 5872)', () => {
+    async function setup(level: 'brief' | 'summary', turns: unknown[], exchanges: unknown[] = [], prds: string[] = []) {
+      const { listPrds } = installWindowApiMock()
+      // hydrate() also lists exchanges (turning them into turns); only the summary hook asks for 500.
+      ;(window as any).api.exchanges = { list: vi.fn(async (p: { limit?: number }) => (p.limit === 500 ? exchanges : [])) }
+      const { useChatPrefs } = await import('../../../state/chatPrefs')
+      useChatPrefs.setState({ verbosity: level, perProject: {} })
+      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      ;(await import('../../../lib/useScheduledPrds')).__resetScheduledPrdsForTests()
+      listPrds.mockResolvedValue(prds.map((slug) => ({ slug, title: slug, sourcePromptId: session.id, cwd: '/tmp/proj', mtimeMs: 0 })))
+      useChat.setState({ chats: { [session.id]: { turns, running: false, stream: '', queuedPosition: 0 } as any } })
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
+      return { el, useChatPrefs }
+    }
+    const T0 = Date.parse('2026-12-01T10:00:00Z')
+    const base = [
+      { id: 'u1', role: 'user', text: 'fix it', at: T0 },
+      { id: 'a1', role: 'assistant', text: 'Fixed src/a.ts and src/b.ts. Also README. More text here.', at: T0 + 60_000, toolUses: [{ id: 'x', label: 'Read', input: {} }, { id: 'y', label: 'Edit', input: {} }] },
+      { id: 'u2', role: 'user', text: 'and docs', at: T0 + 30 * 60_000 },
+      { id: 'a2', role: 'assistant', text: 'Updated docs/guide.md and Makefile. Done.', at: T0 + 130 * 60_000, toolUses: [{ id: 'z', label: 'Write', input: {} }] },
+    ]
+
+    it('summary: meta, headline from latest summary, file + PRD chips, tools line', async () => {
+      const { el } = await setup('summary', base, [
+        { ts: '2026-12-01T10:01:00Z', result: 'x', summary: 'Older one.' },
+        { ts: '2026-12-01T12:10:00Z', result: 'y', summary: 'Docs updated. Everything is green.' },
+      ], ['7-a', '8-b'])
+      expect(el.querySelector('[data-testid="chat-session-summary"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('4 turns · 2h 10m')
+      expect(el.querySelector('[data-testid="chat-summary-headline"]')!.textContent).toBe('Docs updated.')
+      expect(el.querySelector('[data-testid="chat-summary-body"]')!.textContent).toBe('Everything is green.')
+      const chips = Array.from(el.querySelectorAll('[data-testid="chat-summary-chip"]')).map((c) => c.textContent)
+      expect(chips).toEqual(['a.ts', 'b.ts', 'guide.md', '7-a', '8-b'])
+      const tools = el.querySelector('[data-testid="epic-summary-tools"]')!
+      expect(tools.textContent).toContain('Used 3 tools')
+      expect(tools.textContent).toContain('across 2 turns')
+      expect(tools.querySelector('[aria-expanded="false"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="chat-turn-assistant"]')).toBeNull()
+    })
+
+    it('summary: falls back to the last assistant reply and formats minutes', async () => {
+      const { el } = await setup('summary', base.slice(0, 2))
+      expect(el.querySelector('[data-testid="chat-summary-meta"]')!.textContent).toBe('2 turns · 1m')
+      expect(el.querySelector('[data-testid="chat-summary-headline"]')!.textContent).toBe('Fixed src/a.ts and src/b.ts.')
+    })
+
+    it('summary: Read the conversation switches to standard when nothing needs you', async () => {
+      const { el, useChatPrefs } = await setup('summary', base)
+      act(() => (el.querySelector('[data-testid="chat-summary-read"]') as HTMLButtonElement).click())
+      expect(useChatPrefs.getState().perProject['/tmp/proj']).toBe('standard')
+    })
+
+    it('summary with an open question: card stays visible and Show me scrolls within the feed', async () => {
+      const { el, useChatPrefs } = await setup('summary', [...base, { id: 'q1', role: 'question', text: 'Which option?', at: T0 + 131 * 60_000 }])
+      expect(el.querySelector('[data-testid="chat-summary-needs-you"]')!.textContent).toBe('Which option?')
+      expect(el.querySelector('[data-testid="question-answer-input"]')).not.toBeNull()
+      const body = el.querySelector('[data-testid="epic-detail-body"]') as HTMLElement
+      const scrollBy = vi.fn()
+      ;(body as any).scrollBy = scrollBy
+      const target = el.querySelector('[id="epic-detail-turn-q1"]') as HTMLElement
+      target.getBoundingClientRect = () => ({ top: 500, bottom: 560, left: 0, right: 0, width: 0, height: 60, x: 0, y: 500, toJSON() {} }) as DOMRect
+      ;(Element.prototype as any).scrollIntoView = vi.fn()
+      act(() => (el.querySelector('[data-testid="chat-summary-show-me"]') as HTMLButtonElement).click())
+      expect(scrollBy).toHaveBeenCalled()
+      expect((Element.prototype as any).scrollIntoView).not.toHaveBeenCalled()
+      expect(useChatPrefs.getState().perProject['/tmp/proj']).toBeUndefined()
+    })
+
+    it('brief: assistant shows its recorded summary, user turn one line', async () => {
+      const { el } = await setup('brief', base, [
+        { ts: '2026-12-01T10:05:00Z', result: 'Fixed src/a.ts and src/b.ts. Also README. More text here.', summary: 'Fixed two files.' },
+      ])
+      const briefs = Array.from(el.querySelectorAll('[data-testid="chat-turn-brief"]')).map((b) => b.textContent)
+      expect(briefs).toEqual(['Fixed two files.', 'Updated docs/guide.md and Makefile. Done.'])
+      expect(el.querySelectorAll('[data-testid="chat-turn-user-brief"]').length).toBeGreaterThan(0)
+    })
+  })
 })

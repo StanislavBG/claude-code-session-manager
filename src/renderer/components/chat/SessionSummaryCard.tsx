@@ -79,15 +79,16 @@ export function splitHeadline(text: string): { headline: string; body: string } 
   return { headline, body }
 }
 
-export interface ReplySummaries { byTs: Map<string, string>; latest: string | null }
+export interface ReplyExchange { ts: string; result: string; summary: string }
+export interface ReplySummaries { byTs: Map<string, string>; latest: string | null; rows: ReplyExchange[] }
 
 /** Reads the per-reply Haiku summaries already recorded in the exchanges log. */
 export function useReplySummaries(cwd: string, sessionId: string): ReplySummaries {
   const show = useToast((s) => s.show)
-  const [state, setState] = useState<ReplySummaries>(() => ({ byTs: new Map(), latest: null }))
+  const [state, setState] = useState<ReplySummaries>(() => ({ byTs: new Map(), latest: null, rows: [] }))
   useEffect(() => {
     let alive = true
-    setState({ byTs: new Map(), latest: null })
+    setState({ byTs: new Map(), latest: null, rows: [] })
     const api = typeof window !== 'undefined' ? window.api?.exchanges : undefined
     if (!api?.list || isWebRemote() || !cwd || !sessionId) return
     api.list({ cwd, sessionId, limit: 500 }).then((rows) => {
@@ -95,13 +96,15 @@ export function useReplySummaries(cwd: string, sessionId: string): ReplySummarie
       const byTs = new Map<string, string>()
       let latest: string | null = null
       let latestT = -Infinity
+      const kept: ReplyExchange[] = []
       for (const r of rows ?? []) {
         if (!r.summary || !r.summary.trim()) continue
+        kept.push({ ts: r.ts, result: r.result ?? '', summary: r.summary })
         byTs.set(r.ts, r.summary)
         const t = Date.parse(r.ts)
         if (Number.isFinite(t) ? t > latestT : latest === null) { latestT = Number.isFinite(t) ? t : latestT; latest = r.summary }
       }
-      setState({ byTs, latest })
+      setState({ byTs, latest, rows: kept })
     }, (err: unknown) => {
       if (!alive) return
       show('error', `Could not load reply summaries: ${err instanceof Error ? err.message : String(err)}`)

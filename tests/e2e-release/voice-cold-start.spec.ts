@@ -9,6 +9,7 @@
  * (globalThis.__smVoiceHotkeyE2E, exposed by src/main/voiceHotkey.cjs when SM_E2E=1).
  * Fresh start = the lazy model is 'idle'; the press must load it and record.
  */
+import { createRequire } from 'node:module'
 import { test, expect } from '@playwright/test'
 import { launchApp, disposeSandbox, FAKE_AUDIO_ARGS, type E2ESandbox } from '../e2e/_helpers/launchApp'
 
@@ -17,22 +18,25 @@ type InputLike = {
   control: boolean; shift: boolean; alt: boolean; meta: boolean; isAutoRepeat: boolean
 }
 
-/** Electron accelerator → keyDown Input (modifier flags + main key). */
+type Parsed = { mods: { ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }; key: string } | null
+const { parseAccelerator } = createRequire(import.meta.url)('../../src/main/voiceHotkey.cjs') as {
+  parseAccelerator: (accel: string) => Parsed
+}
+
+/** Electron accelerator → Input, built from the main process's own parser. */
 function toInput(accel: string, type: InputLike['type']): InputLike {
-  const mac = process.platform === 'darwin'
-  const input: InputLike = { type, key: '', code: '', control: false, shift: false, alt: false, meta: false, isAutoRepeat: false }
-  for (const raw of accel.split('+')) {
-    const t = raw.trim().toLowerCase()
-    if (t === 'commandorcontrol' || t === 'cmdorctrl') { if (mac) input.meta = true; else input.control = true }
-    else if (t === 'ctrl' || t === 'control') input.control = true
-    else if (t === 'shift') input.shift = true
-    else if (t === 'alt' || t === 'option') input.alt = true
-    else if (t === 'super' || t === 'meta' || t === 'cmd' || t === 'command') input.meta = true
-    else if (t === 'space') { input.key = ' '; input.code = 'Space' }
-    else if (raw.trim().length === 1) { input.key = raw.trim().toLowerCase(); input.code = `Key${raw.trim().toUpperCase()}` }
-    else { input.key = raw.trim(); input.code = raw.trim() }
+  const parsed = parseAccelerator(accel)
+  if (!parsed) throw new Error(`voiceHotkey.parseAccelerator rejected ${JSON.stringify(accel)}`)
+  const k = parsed.key
+  const isSpace = k.toLowerCase() === 'space'
+  const isLetter = /^[A-Z]$/.test(k)
+  return {
+    type,
+    key: isSpace ? ' ' : isLetter ? k.toLowerCase() : k,
+    code: isSpace ? 'Space' : isLetter ? `Key${k}` : k,
+    control: parsed.mods.ctrl, shift: parsed.mods.shift, alt: parsed.mods.alt, meta: parsed.mods.meta,
+    isAutoRepeat: false,
   }
-  return input
 }
 
 let sandbox: E2ESandbox | undefined

@@ -212,6 +212,23 @@ describe('voice cold-start matrix: every entry point records from an idle model'
     expect(refusals()).toEqual([['permission-denied', 'hotkey', expect.anything()]])
   })
 
+  it('armed-promote with no tab is refused through logRecordRefusal', async () => {
+    const { useVoice } = await load()
+    useVoice.getState().armHotkey({ phase: 'down', source: 'window', mode: 'toggle', tabId: undefined as any })
+    await vi.waitFor(() => expect(useVoice.getState().modelStatus).toBe('ready'))
+    expect(useVoice.getState().isRecording).toBe(false)
+    expect(refusals()).toEqual([['no-active-tab', 'hotkey', expect.anything()]])
+  })
+
+  it('startRecording while a prior handle drains is refused through logRecordRefusal', async () => {
+    const { useVoice, sr } = await load()
+    useVoice.getState().armHotkey({ phase: 'down', source: 'window', mode: 'toggle', tabId: 't1' })
+    await expectColdStartRecords(useVoice, sr)
+    act(() => useVoice.getState().stopRecording())
+    useVoice.getState().startRecording('t1')
+    expect(refusals()).toEqual([['draining', 'start-recording', expect.anything()]])
+  })
+
   it('no component compares the gate reason to idle itself', () => {
     for (const f of ['components/VoiceButton.tsx', 'components/epics/EpicComposer.tsx']) {
       const src = readFileSync(resolve(__dirname, '../..', f), 'utf8')

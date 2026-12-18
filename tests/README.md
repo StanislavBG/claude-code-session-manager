@@ -150,7 +150,7 @@ Raising the ceiling requires deleting or merging an existing spec first.
 
 Run by the architect at release, from the main checkout, only when no scheduler jobs are live — never in a job or a PRD gate:
 
-- `tests/e2e/voice-cold-start.spec.ts` — fresh launch, window push-to-talk hotkey with an idle (never-loaded) model must start recording (Chromium fake-audio flags). `xvfb-run -a npx playwright test tests/e2e/voice-cold-start.spec.ts`.
+- Release-only specs live in `tests/e2e-release/` (outside the default `testMatch`, so `npm run test:e2e` and the e2e budget skip them). `npm run test:e2e:release` (`playwright.release.config.ts`) is an **architect release-time check**: run it from the MAIN checkout, only when no scheduler jobs are live (a second Electron's boot reconciliation SIGTERMs them); never in a job or PRD gate. Today: `voice-cold-start.spec.ts` — fresh launch, the window push-to-talk accelerator pressed through the main process's own key handler (`globalThis.__smVoiceHotkeyE2E`, SM_E2E=1 only; Playwright keys never fire `before-input-event`) must start recording from an idle model (`FAKE_AUDIO_ARGS`).
 
 ## Scratch
 

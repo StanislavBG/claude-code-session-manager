@@ -60,6 +60,7 @@
     "preview:app-settings": "node scripts/app-settings-shots.mjs",
     "preview:video-studio": "node scripts/video-studio-shots.mjs",
     "test:e2e": "xvfb-run -a playwright test",
+    "test:e2e:release": "xvfb-run -a playwright test --config playwright.release.config.ts",
     "smoke:darwin": "playwright test tests/smoke/darwin-boot.spec.ts",
     "smoke:packaged": "playwright test tests/smoke/packaged-boot.spec.ts",
     "refresh:vad-assets": "node scripts/refresh-vad-assets.mjs",

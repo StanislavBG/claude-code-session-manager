@@ -651,7 +651,7 @@ export const useVoice = create<VoiceState>((set, get) => {
     // detachVadDucking is also nulled there. activeHandle stays non-null
     // until the handle is destroyed; if we see one here, a stop is in flight.
     if (activeHandle) {
-      log.warn('voice', 'startRecording: prior handle still draining, ignoring')
+      logRecordRefusal('draining', 'start-recording', { tabId })
       return
     }
     // Snapshot the hotkey press that started this recording; a later
@@ -1073,7 +1073,7 @@ export const useVoice = create<VoiceState>((set, get) => {
             const ctx = armedContext
             clearArmedContext()
             if (!ctx.tabId && ctx.source !== 'global') {
-              log.warn('voice-hotkey', 'armed-promote-no-tab', { source: ctx.source })
+              logRecordRefusal('no-active-tab', 'hotkey', { source: ctx.source, phase: 'armed-promote' })
               set({ hotkeyState: 'idle' })
               return
             }
@@ -1172,10 +1172,6 @@ export const selectLiveTranscript = (s: VoiceState) => ({
 })
 
 /**
- * Pure predicate. F1 hotkey imports this directly. View-layer copy lives in
- * voiceCopy.ts; never put strings in here.
- */
-/**
  * The one record gate every UI entry point uses. 'idle' (lazy model, never
  * loaded — bdf5a27b9) is NOT a refusal: the press loads the model, then records.
  */
@@ -1187,8 +1183,8 @@ export const selectCanStartRecording = (
 }
 
 /** Why a record press was refused (gate reason or a press-path failure). */
-export type RecordRefusalReason = GateReason | 'no-active-tab' | 'did-not-engage'
-export type RecordRefusalSource = 'hotkey' | 'voice-button' | 'epic-composer'
+export type RecordRefusalReason = GateReason | 'no-active-tab' | 'did-not-engage' | 'draining'
+export type RecordRefusalSource = 'hotkey' | 'voice-button' | 'epic-composer' | 'start-recording'
 
 let lastButtonRefusal = 0
 /**
@@ -1216,6 +1212,10 @@ export function logRecordRefusal(
   recordRefusal.log(reason, source, meta)
 }
 
+/**
+ * Pure predicate. F1 hotkey imports this directly. View-layer copy lives in
+ * voiceCopy.ts; never put strings in here.
+ */
 export const selectCanRecord = (
   s: VoiceState,
 ): { canRecord: boolean; reason: GateReason } => {

@@ -180,6 +180,24 @@ function attachBeforeInput() {
   beforeInputHandler = handler;
 }
 
+/**
+ * Run an Electron Input-like object through the live window key handler — the
+ * same matcher before-input-event uses. Playwright's synthetic keys never fire
+ * before-input-event, so the release e2e presses the hotkey through this.
+ * Returns true when the handler consumed the input (preventDefault).
+ */
+function fireWindowInputForTest(input) {
+  if (!beforeInputHandler) return false;
+  let consumed = false;
+  beforeInputHandler({ preventDefault: () => { consumed = true; } }, input);
+  return consumed;
+}
+
+// E2E-only: exposed on the main-process global so Playwright's app.evaluate can reach it.
+if (process.env.SM_E2E === '1') {
+  globalThis.__smVoiceHotkeyE2E = { fireInput: fireWindowInputForTest };
+}
+
 function emitHotkey(phase, source) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   sendIfAlive(mainWindow, 'voice:hotkey', { phase, source });
@@ -429,4 +447,6 @@ module.exports = {
   toggleFromCommand,
   __setWindowForTest: (win) => { mainWindow = win; },
   __setConfigForTest: (cfg) => { currentConfig = cfg; },
+  __attachBeforeInputForTest: () => attachBeforeInput(),
+  fireWindowInputForTest,
 };

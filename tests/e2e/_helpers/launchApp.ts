@@ -93,6 +93,9 @@ function prepareBootLog(root: string): string {
   return log
 }
 
+/** Chromium fake mic + auto-granted media prompt — stands in for a real microphone in e2e. */
+export const FAKE_AUDIO_ARGS = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+
 export type LaunchOptions = {
   env?: Record<string, string>
   /** Wait for the main shell heading before returning. Default true. */

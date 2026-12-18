@@ -77,4 +77,15 @@ describe('check-record-gate-callers', () => {
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('more than 1 files')
   })
+  it('does not treat a dynamic import as an import statement', () => {
+    const body = "import('./x').then((m) => m)\nconst a = selectCanRecord()\n"
+    const r = run(tree({ ...clean(), 'components/Dyn.tsx': body }))
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('components/Dyn.tsx')
+  })
+  it.each(['0', 'abc'])('fails on --max-files=%s', (v) => {
+    const r = run(tree(clean()), `--max-files=${v}`)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('invalid')
+  })
 })

@@ -26,7 +26,7 @@ const INVENTORY = ['components/VoiceButton.tsx', 'components/epics/EpicComposer.
 const GATE_RE = /selectCan(Start)?Record(ing)?\b/
 const DEF_RE = /export (const|function) selectCan(Start)?Record(ing)?\b/
 const COMMENT_RE = /^\s*(\*|\/\/)/
-const IMPORT_RE = /^\s*import\b/
+const IMPORT_RE = /^\s*import\b(?!\s*\()/ // a dynamic import('...') is an expression, not a statement
 const IMPORT_END_RE = /\bfrom\s*['"]|^\s*import\s*['"]|;\s*$/
 const IDLE_RE = /reason\s*!==\s*'idle'/
 

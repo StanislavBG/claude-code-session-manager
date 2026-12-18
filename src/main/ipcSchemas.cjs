@@ -2085,6 +2085,7 @@ module.exports = {
     remoteChatSend,
     chatExternalSendResult,
     chatNoteQueuedHumanPrompt,
+    chatNoteQueuedHumanPromptRemoved: chatNoteQueuedHumanPrompt,
     chatExternalNewSessionResult,
     remoteSessionCreate,
     remoteProjectSessions,

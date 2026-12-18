@@ -61,16 +61,13 @@ test('queued then delivered = exactly one entry (count helper)', () => {
   expect(ledger.__entryCountForTest('c1')).toBe(1);
 });
 
-test('a queued flag expires after 10 minutes: a later fresh send is a new entry at the current time', () => {
+test('a queued mark outlives 30 min: delivery still dedupes into one entry', () => {
   vi.useFakeTimers();
   const text = 'please queue up this long request text';
-  const t0 = Date.now();
-  ledger.recordHumanPrompt('e1', text, t0, undefined, { queued: true });
-  vi.advanceTimersByTime(10 * 60 * 1000 + 1);
-  const t1 = Date.now();
-  ledger.recordHumanPrompt('e1', text, t1);
-  expect(ledger.__entryCountForTest('e1')).toBe(2);
-  expect(ledger.findHumanPromptContaining('e1', 'queue up this long request', t1).at).toBe(t1);
+  ledger.recordHumanPrompt('e1', text, Date.now(), undefined, { queued: true });
+  vi.advanceTimersByTime(30 * 60 * 1000);
+  ledger.recordHumanPrompt('e1', text, Date.now(), 'agent turn');
+  expect(ledger.__entryCountForTest('e1')).toBe(1);
 });
 
 test('a removed queued prompt no longer absorbs a later fresh send', () => {

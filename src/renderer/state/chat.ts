@@ -247,6 +247,8 @@ interface ChatState {
   }) => ChatSendResult
   /** Reset a tab's chat thread: clears turns and run state (paired with sessions.newSession). */
   resetThread: (tabId: string) => void
+  /** Remove one still-queued ticket (never delivered); main forgets its queued mark. */
+  removeQueued: (tabId: string, ticketId: string) => void
   /**
    * Push an ephemeral, in-session-only notice turn (e.g. a slash-nav shortcut
    * acknowledgment). Does NOT touch running/stream/liveToolUses and is never
@@ -418,7 +420,15 @@ export const useChat = create<ChatState>((set, get) => ({
     dispatchSend({ tabId, sessionId, cwd, text: trimmed, tag, chainRootId, origin: resolvedOrigin, questionReply })
     return { disposition: 'sent' }
   },
+  removeQueued: (tabId, ticketId) => {
+    const cur = get().chats[tabId]
+    const gone = cur?.queue.filter((t) => t.id === ticketId) ?? []
+    if (gone.length === 0) return
+    patch(tabId, (c) => ({ ...c, queue: c.queue.filter((t) => t.id !== ticketId) }))
+    noteQueuedRemoved(gone)
+  },
   resetThread: (tabId) => {
+    noteQueuedRemoved(get().chats[tabId]?.queue ?? [])
     // A reset pairs with a NEW session (sessions.newSession) — its transcript
     // starts over at byte 0, so the feed's replay-dedup state must reset too
     // or the fresh file's offsets would collide with the old seen-set.
@@ -441,6 +451,7 @@ export const useChat = create<ChatState>((set, get) => ({
   },
   dropTab: (tabId) => {
     if (!(tabId in get().chats) && !(tabId in get().hydratedTabs)) return
+    noteQueuedRemoved(get().chats[tabId]?.queue ?? [])
     feedIngest.delete(tabId)
     feedBacked.delete(tabId)
     const chats = { ...get().chats }
@@ -466,6 +477,16 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 }))
+
+/** Human-queued tickets dropped undelivered: tell main to forget their queued mark. */
+function noteQueuedRemoved(tickets: PromptTicket[]): void {
+  for (const t of tickets) {
+    if (t.origin !== 'human') continue
+    void Promise.resolve(
+      window.api?.chat?.noteQueuedHumanPromptRemoved?.({ sessionId: t.sessionId, prompt: t.text }),
+    ).catch(() => {})
+  }
+}
 
 // ─── internal mutators driven by IPC events ────────────────────────────────
 

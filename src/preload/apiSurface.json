@@ -2460,6 +2460,13 @@
  },
  {
   "ns": "chat",
+  "method": "noteQueuedHumanPromptRemoved",
+  "channel": "chat:note-queued-human-prompt-removed",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "chat",
   "method": "cancel",
   "channel": "chat:cancel",
   "kind": "invoke",

@@ -36,8 +36,6 @@ const MAX_TEXT_CHARS = 20000;
 /** Opt-in short whole-message floor (agentOps only): >= 8 chars, >= 2 words. */
 const MIN_SHORT_WHOLE_CHARS = 8;
 const DEDUPE_MS = 1000;
-/** A queued flag absorbs a later delivery only within this window. */
-const QUEUED_TTL_MS = 10 * 60 * 1000;
 
 /** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
 /** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
@@ -72,10 +70,9 @@ function pushPrompt(list, text, now, replyTo, queued = false) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
   const norm = normalize(stored);
   // A delivery of a prompt recorded at enqueue time (queued, not yet delivered)
-  // is the same prompt (up to QUEUED_TTL_MS): clear the flag, don't re-record.
-  // An older flag is stale (never delivered) and must not absorb a fresh send.
+  // is the same prompt at any delay: clear the flag, don't re-record. The flag
+  // lasts until delivery or removeQueuedPrompt, capped by the entry's TTL_MS.
   if (!queued) {
-    for (const e of list) if (e.queued && now - e.at > QUEUED_TTL_MS) delete e.queued;
     const pending = list.find((e) => e.queued && e.norm === norm);
     if (pending) {
       delete pending.queued;

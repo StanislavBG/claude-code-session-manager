@@ -628,6 +628,7 @@ contextBridge.exposeInMainWorld('api', {
     run: (payload) => ipcRenderer.invoke('chat:run', payload),
     /** Record a human prompt queued behind a running turn into the human-prompt ledger. */
     noteQueuedHumanPrompt: (payload) => ipcRenderer.invoke('chat:note-queued-human-prompt', payload),
+    noteQueuedHumanPromptRemoved: (payload) => ipcRenderer.invoke('chat:note-queued-human-prompt-removed', payload),
     /** Cancel an in-flight run for the given tabId. Resolves once the run has
      *  fully settled (terminal event fired). No-op if none running. */
     cancel: (tabId) => ipcRenderer.invoke('chat:cancel', { tabId }),

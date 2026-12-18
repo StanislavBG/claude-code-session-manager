@@ -33,6 +33,7 @@ const sharedWindowApi = vi.hoisted(() => {
     chat: {
       run: vi.fn().mockResolvedValue(undefined),
       noteQueuedHumanPrompt: vi.fn().mockResolvedValue(undefined),
+      noteQueuedHumanPromptRemoved: vi.fn().mockResolvedValue(undefined),
       cancel: vi.fn(),
       onQueued: vi.fn(),
       onRunStarted: vi.fn(),
@@ -142,6 +143,7 @@ function installWindowApiMock(opts: {
   chat.run.mockClear().mockResolvedValue(undefined)
   chat.cancel.mockClear()
   chat.noteQueuedHumanPrompt.mockClear()
+  chat.noteQueuedHumanPromptRemoved?.mockClear()
   chat.onQueued.mockClear()
   chat.onRunStarted.mockClear()
   chat.onOutput.mockClear()
@@ -1644,6 +1646,32 @@ describe('chat.ts prompt origin threading', () => {
     useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: 'ext', external: true })
     useChat.getState().send({ tabId: 'oq', sessionId: 's', cwd: '/proj', prompt: 'qr', origin: 'question-reply', questionReply: { questions: ['q'], answers: [{ kind: 'answer', text: 'qr' }] } })
     expect(api.chat.noteQueuedHumanPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells main to forget a removed human-queued prompt; never on delivery', async () => {
+    const { run, api, getCompleteHandler } = installWindowApiMock({ transcriptExists: true }) as any
+    useChat.getState().send({ tabId: 'rq', sessionId: 's', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    useChat.getState().send({ tabId: 'rq', sessionId: 's', cwd: '/proj', prompt: 'drop me please' })
+    useChat.getState().send({ tabId: 'rq', sessionId: 's', cwd: '/proj', prompt: 'deliver me', tag: 'discussion' as any })
+    const dropId = useChat.getState().chats.rq.queue[0].id
+    useChat.getState().removeQueued('rq', dropId)
+    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledWith({ sessionId: 's', prompt: 'drop me please' })
+    expect(useChat.getState().chats.rq.queue.map((t: any) => t.text)).toEqual(['deliver me'])
+    getCompleteHandler()!({ tabId: 'rq', sessionId: 's', finalMessage: 'done' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledTimes(1)
+  })
+
+  it('reset/drop of a tab with human-queued prompts tells main to forget them', async () => {
+    const { run, api } = installWindowApiMock({ transcriptExists: true }) as any
+    useChat.getState().send({ tabId: 'cq', sessionId: 's', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    useChat.getState().send({ tabId: 'cq', sessionId: 's', cwd: '/proj', prompt: 'queued one' })
+    useChat.getState().send({ tabId: 'cq', sessionId: 's', cwd: '/proj', prompt: 'ext one', external: true })
+    useChat.getState().resetThread('cq')
+    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledTimes(1)
+    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledWith({ sessionId: 's', prompt: 'queued one' })
   })
 
   it("passes an explicit 'inbound-proposal' origin", async () => {

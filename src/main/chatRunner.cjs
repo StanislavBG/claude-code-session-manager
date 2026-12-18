@@ -1755,6 +1755,11 @@ function registerChatHandlers() {
     noteChatRunOrigin({ sessionId, prompt, origin: 'human', queued: true });
   }));
 
+  // The human removed a queued prompt before delivery: forget its queued mark.
+  ipcMain.handle('chat:note-queued-human-prompt-removed', validated(schemas.chatNoteQueuedHumanPromptRemoved, async ({ sessionId, prompt }) => {
+    require('./lib/feedback-remote/humanPromptLedger.cjs').removeQueuedPrompt(sessionId, prompt);
+  }));
+
   ipcMain.handle('chat:classify-ticket', validated(schemas.chatClassifyTicket, async ({ text, cwd }) => {
     return classifyPromptTicket(text, { cwd });
   }));

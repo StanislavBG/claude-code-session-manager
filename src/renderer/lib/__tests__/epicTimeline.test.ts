@@ -260,11 +260,15 @@ describe('groupUpdateRuns (PRD 5870)', () => {
     expect(updateTone(ev({}).event)).toBe('neutral')
   })
 
-  it('group tone: needs if any, else last done, else neutral', () => {
+  it('group tone follows how the run ended', () => {
     const tone = (items: ReturnType<typeof ev>[]) => (groupUpdateRuns(items)[0] as { tone: string }).tone
-    expect(tone([ev({ outcome: 'failed' }), ev({ outcome: 'completed' })])).toBe('needs')
+    expect(tone([ev({ outcome: 'failed' }), ev({ outcome: 'completed' })])).toBe('done')
+    expect(tone([ev({ outcome: 'completed' }), ev({ outcome: 'failed' })])).toBe('needs')
+    expect(tone([ev({ outcome: 'failed' }), ev({})])).toBe('needs')
+    expect(tone([ev({ outcome: 'failed' }), ev({ outcome: 'completed' }), ev({})])).toBe('done')
+    expect(tone([ev({ outcome: 'completed' }), ev({})])).toBe('done')
     expect(tone([ev({}), ev({ outcome: 'completed' })])).toBe('done')
-    expect(tone([ev({ outcome: 'completed' }), ev({})])).toBe('neutral')
+    expect(tone([ev({}), ev({})])).toBe('neutral')
   })
 
   it('closed ends a run and stays unfolded', () => {

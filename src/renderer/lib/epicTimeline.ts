@@ -210,13 +210,13 @@ export function groupUpdateRuns(items: TimelineItem[]): GroupedTimelineItem[] {
   const flush = () => {
     if (run.length === 0) return
     const tones = run.map((i) => updateTone(i.event))
-    const last = tones[tones.length - 1]
+    const last = [...tones].reverse().find((t) => t !== 'neutral') ?? 'neutral'
     out.push({
       kind: 'updates',
       key: run[0].event.id,
       at: run[0].at,
       items: run,
-      tone: tones.includes('needs') ? 'needs' : last === 'done' ? 'done' : 'neutral',
+      tone: last,
       summary: updateText(run[run.length - 1].event),
     })
     run = []

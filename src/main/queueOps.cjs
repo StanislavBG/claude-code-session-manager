@@ -447,17 +447,34 @@ function resolveArchiveScopeCwd(cwd) {
   return { ok: true, cwd: real };
 }
 
+/** Project cwd owning an archived PRD path (segments before the ops root), or null. */
+function projectCwdOfArchivedFile(file) {
+  if (!file || typeof file !== 'string' || !path.isAbsolute(file)) return null;
+  const segs = file.split(path.sep);
+  const i = segs.lastIndexOf(OPS_ROOT_DIR);
+  return i > 0 ? segs.slice(0, i).join(path.sep) : null;
+}
+
 /**
- * Remove queue rows for slugs whose PRD is already archived: every
- * non-running, non-terminal row (terminal rows leave via the history path).
+ * Remove queue rows whose PRD is already archived: every non-running,
+ * non-terminal row (terminal rows leave via the history path). Matches on
+ * (cwd, slug): `cwd` when given, else each hit's own project resolved from
+ * its archived file — a same slug in another project is never touched.
+ * @param {Array<{slug: string, archivedTo?: string}>} hits
+ * @param {string|null|undefined} cwd
  */
-async function dropOrphanRows(slugs, cwd) {
+async function dropOrphanRows(hits, cwd) {
   if (!queueAccess) return;
-  const set = new Set(slugs);
+  const keys = new Set();
+  for (const h of hits) {
+    const c = cwd || projectCwdOfArchivedFile(h.archivedTo);
+    if (c) keys.add(`${c}::${h.slug}`);
+  }
+  if (keys.size === 0) return;
   const keep = new Set(['running', 'completed', 'failed', 'skipped']);
   try {
     await queueAccess.mutate((s) => {
-      s.jobs = s.jobs.filter((j) => !(j && set.has(j.slug) && (!cwd || j.cwd === cwd) && !keep.has(j.status)));
+      s.jobs = s.jobs.filter((j) => !(j && keys.has(`${j.cwd}::${j.slug}`) && !keep.has(j.status)));
     });
     if (typeof queueAccess.broadcast === 'function') {
       await Promise.resolve(queueAccess.broadcast({ flush: true })).catch(() => {});
@@ -479,8 +496,9 @@ async function archiveAll(slugs, cwd, { retire }) {
   }
   const archived = results.filter((r) => r.ok && !r.alreadyArchived).length;
   const archivedSlugs = results.filter((r) => r.ok && !r.alreadyArchived).map((r) => r.slug);
-  const already = results.filter((r) => r.ok && r.alreadyArchived).map((r) => r.slug);
-  if (retire && already.length > 0) await dropOrphanRows(already, cwd);
+  const alreadyHits = results.filter((r) => r.ok && r.alreadyArchived);
+  const already = alreadyHits.map((r) => r.slug);
+  if (retire && alreadyHits.length > 0) await dropOrphanRows(alreadyHits, cwd);
   if (retire && archivedSlugs.length > 0) {
     await retireCompletedSlugsFn(archivedSlugs).catch((e) => {
       logs.writeLine({ level: 'warn', scope: 'queueOps', message: 'archiveMany: retireCompletedSlugs failed', meta: { error: e?.message } });
@@ -970,6 +988,7 @@ function registerQueueOpsHandlers({ retireCompletedSlugs } = {}) {
 }
 
 module.exports = {
+  dropOrphanRows,
   registerQueueOpsHandlers,
   // Exposed for tests / future direct calls.
   lintAll,

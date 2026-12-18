@@ -2106,7 +2106,19 @@ const parsePrd = prdParser.parsePrd;
 async function listPrdFiles(skipCwds) {
   ensureDirs();
   const dirs = prdPaths.candidatePrdsDirs();
-  const perDir = await Promise.all(dirs.map((dir) => prdParser.listPrdFiles(dir)));
+  // A project whose PRD dir failed to enumerate this pass is recorded so
+  // reconcile never drops its rows on a merely-not-visible PRD (5838 ac-2).
+  const failedCwds = new Set();
+  const perDir = await Promise.all(dirs.map(async (dir) => {
+    try {
+      return await prdParser.listPrdFiles(dir);
+    } catch (e) {
+      const c = deriveProjectCwdFromPrdPath(path.join(dir, 'x.md'));
+      failedCwds.add(c ?? '*');
+      console.warn('[scheduler] failed to enumerate PRDs in', dir, e?.message);
+      return [];
+    }
+  }));
   // Forget cached folders this pass no longer scans (e.g. a removed Epic's prds/).
   prdParser.retainPrdDirs(dirs);
   let files = perDir.flat();
@@ -2116,7 +2128,7 @@ async function listPrdFiles(skipCwds) {
     const prefixes = [...skipCwds].map((c) => c + path.sep);
     files = files.filter((f) => !prefixes.some((p) => f.startsWith(p)));
   }
-  return { files: files.sort(), dirCount: dirs.length };
+  return { files: files.sort(), dirCount: dirs.length, failedCwds };
 }
 
 /** Set of cwds whose shard is quarantined in this merged read. */
@@ -2384,7 +2396,7 @@ async function reconcilePass(state) {
   }
 
   phaseStartMs = Date.now();
-  const { files, dirCount } = await listPrdFiles(skipCwds);
+  const { files, dirCount, failedCwds } = await listPrdFiles(skipCwds);
   phaseMs.prdDirResolve = Date.now() - phaseStartMs;
 
   phaseStartMs = Date.now();
@@ -2419,6 +2431,7 @@ async function reconcilePass(state) {
       if (p.cwd) onDiskByCwd.set(`${p.slug}::${p.cwd}`, p);
     } catch (e) {
       console.warn('[scheduler] failed to parse', f, e?.message);
+      failedCwds.add(deriveProjectCwdFromPrdPath(f) ?? '*');
     }
   }
   // resolvePrdForJob(slug, cwd) — cwd-scoped PRD lookup for an EXISTING
@@ -2481,8 +2494,24 @@ async function reconcilePass(state) {
         // going merely-not-visible must survive too — quarantine is meant to
         // be loud and reversible, never a silent drop (see this function's
         // header comment on the 2026-08-01 outage a silent skip caused).
-        if (job.status !== 'running' && (await prdPaths.archivedTwinExists(job))) {
+        // Never when this row's project failed to enumerate this pass: its
+        // live PRD may simply be invisible (5838 ac-2).
+        const enumFailed = failedCwds.has('*') || (job.cwd && failedCwds.has(job.cwd));
+        if (job.status !== 'running' && !enumFailed && (await prdPaths.archivedTwinExists(job))) {
           console.log(`[scheduler] reconcile: retiring ${job.status} job ${job.slug} — PRD already archived (work landed elsewhere)`);
+          if (job.status === 'needs_review' || job.status === 'investigating' || job.status === 'failed') {
+            // Durable record of the drop (kind != 'terminal', so
+            // historyTerminalBySlug ignores it).
+            try {
+              await queueHistory.appendHistory([{
+                kind: 'orphan-row-drop', slug: job.slug, cwd: job.cwd ?? null, epicId: job.epicId ?? null,
+                runId: `orphan-drop:${job.slug}:${job.status}`, priorStatus: job.status,
+                reason: 'prd-archived', at: new Date().toISOString(),
+              }]);
+            } catch (e) {
+              console.warn('[scheduler] reconcile: orphan-row-drop history write failed', job.slug, e?.message);
+            }
+          }
           continue;
         }
         seen.add(job.slug);

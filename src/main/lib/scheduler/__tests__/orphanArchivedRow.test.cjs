@@ -6,7 +6,7 @@
  * archived-twin check looked only at prds-archived/<slug>.md. Reconcile now
  * drops any non-running such row; the archive route answers alreadyArchived.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -132,4 +132,54 @@ test('archive-prd on an already-archived slug answers alreadyArchived and drops 
     await admin.stop();
     await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
   }
+});
+
+describe('5838 orphan-row drop hardening', () => {
+  test('ac-1: a dropped needs_review/investigating row appends one history entry', async () => {
+    const queueHistory = require('../queueHistory.cjs');
+    const slugs = ['needs_review', 'investigating'].map((s) => [`hist-${s}-${process.pid}`, s]);
+    for (const [slug] of slugs) archived('ep3', slug);
+    const state = { jobs: slugs.map(([slug, st]) => row(slug, st, 'ep3')) };
+    await scheduler.reconcile(state);
+    const hist = await queueHistory.readHistory({ limit: 500 });
+    for (const [slug, st] of slugs) {
+      expect(state.jobs.find((j) => j.slug === slug)).toBeUndefined();
+      const hits = hist.filter((e) => e.slug === slug && e.kind === 'orphan-row-drop');
+      expect(hits).toHaveLength(1);
+      expect(hits[0]).toMatchObject({ slug, cwd, priorStatus: st, reason: 'prd-archived' });
+    }
+    // terminal lookup must not read the drop record as a job outcome
+    const term = await queueHistory.historyTerminalBySlug();
+    expect(term.has(slugs[0][0])).toBe(false);
+  });
+
+  test('ac-2: enumeration throwing for the project keeps the row', async () => {
+    const prdParser = require('../../../scheduler/prdParser.cjs');
+    const slug = `enum-fail-${process.pid}`;
+    archived('ep4', slug);
+    const real = prdParser.listPrdFiles;
+    const spy = vi.spyOn(prdParser, 'listPrdFiles').mockImplementation(async (dir) => {
+      if (dir.startsWith(cwd + path.sep)) throw new Error('EIO');
+      return real(dir);
+    });
+    try {
+      const state = { jobs: [row(slug, 'needs_review', 'ep4')] };
+      await scheduler.reconcile(state);
+      expect(state.jobs.find((j) => j.slug === slug)?.status).toBe('needs_review');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('ac-3: dropOrphanRows with no cwd drops only the archived project row', async () => {
+    const queueOps = require('../../../queueOps.cjs');
+    const other = path.join(tmpHome, 'other');
+    const slug = `same-slug-${process.pid}`;
+    const archivedTo = path.join(epicDir('ep5'), 'prds-archived', '2026-12-17T17-14-49-702Z', `${slug}.md`);
+    let jobs = [row(slug, 'needs_review', 'ep5'), { slug, title: slug, cwd: other, status: 'needs_review', epicId: 'ep5' }];
+    queueOps.bindQueueAccess({ readQueue: async () => ({ jobs }), mutate: async (fn) => { const s = { jobs }; fn(s); jobs = s.jobs; } });
+    await queueOps.dropOrphanRows([{ slug, archivedTo }], undefined);
+    expect(jobs.map((j) => j.cwd)).toEqual([other]);
+    queueOps.bindQueueAccess(null);
+  });
 });

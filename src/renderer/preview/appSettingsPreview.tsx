@@ -40,6 +40,11 @@ const overrides: Record<string, Record<string, unknown>> = {
     status: ok({ state: 'idle', current: '0.148.0', latest: '0.148.0', progress: null, error: null, busyReason: null, lastCheckedAt: Date.parse('2026-12-17T08:00:00.000Z'), enabled: true }),
     onStatus: unsub,
   },
+  opsRetention: {
+    get: ok({ runLogs: { maxAgeDays: 30, keepPerSlug: 20 }, runsArchiveDays: 90, auditLogMonths: 12, reservedMarkersKeep: 5000 }),
+    set: ok({ runLogs: { maxAgeDays: 30, keepPerSlug: 20 }, runsArchiveDays: 90, auditLogMonths: 12, reservedMarkersKeep: 5000 }),
+    preview: ok({ runLogs: { files: 214, bytes: 48_234_496 }, runsArchive: { entries: 37, bytes: 12_582_912 }, tmp: { files: 9, bytes: 1_048_576 } }),
+  },
   app: { homeDir: ok(HOME) },
   loginItem: { status: ok({ openAtLogin: false, supported: true }) },
   config: { readJson: ok(null), readText: ok(''), onChanged: unsub },

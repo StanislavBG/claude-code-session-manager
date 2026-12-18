@@ -54,7 +54,7 @@ describe('DesktopControlSection', () => {
     expect(q('desktop-control-status')!.textContent).toContain('Not installed')
     expect(q('desktop-control-status')!.textContent).toContain('not supported')
     expect(container.textContent).toContain('Off by default. Runs on this computer only; agents in scheduled jobs can never use it.')
-    expect(container.textContent).toContain('Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them.')
+    expect(container.textContent).toContain('Local models (ollama:, lmstudio:, vllm:) keep screen images on this computer; any other provider receives them.')
     expect(container.textContent).toContain('ollama pull qwen3-vl:4b-instruct')
     expect(container.textContent).toContain('qwen3-vl:8b-instruct')
     expect(container.textContent).toContain('far slower without a GPU')

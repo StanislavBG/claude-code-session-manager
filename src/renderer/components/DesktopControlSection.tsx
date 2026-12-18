@@ -137,7 +137,7 @@ export function DesktopControlSection() {
               </Row>
               <Row
                 label="Model"
-                hint={<>Local models (ollama:, lmstudio:) keep screen images on this computer; any other provider receives them. Run <code>ollama pull qwen3-vl:4b-instruct</code> first; qwen3-vl:8b-instruct is more accurate; plain qwen3-vl is far slower without a GPU.</>}
+                hint={<>Local models (ollama:, lmstudio:, vllm:) keep screen images on this computer; any other provider receives them. Run <code>ollama pull qwen3-vl:4b-instruct</code> first; qwen3-vl:8b-instruct is more accurate; plain qwen3-vl is far slower without a GPU.</>}
               >
                 <input
                   type="text"

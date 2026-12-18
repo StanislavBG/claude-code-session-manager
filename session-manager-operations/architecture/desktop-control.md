@@ -40,9 +40,35 @@ strict live dependency), and a bad download can never execute.
 - A task is **started, not awaited**: the `desktop.run_task` op returns once the app accepts it; read
   completion from the `desktop.status` op.
 - In-task risk confirmations are answered **in the app by the owner**, not denied.
-- SM's provider and `hostedConsent` settings do not apply — the app owns provider and consent.
+- **SM writes its model choice into Freefall** (`desktopSettings.cjs`): saving settings on darwin runs
+  `defaults write` (execFile argv, no shell) for `provider` and `model`. If the app is running the
+  reply carries `restartNeeded` and the UI says `restart-needed` ("Quit and reopen Freefall to
+  apply."); a failed write is `prefs-write-failed`.
+- **Provider guard**: the app's provider is read back; a hosted one is refused with
+  `provider-not-local` unless `hostedConsent` is on — the screen never goes to a hosted provider
+  without consent. Also `demo-provider`, `provider-unknown`, `provider-unsupported-on-mac`,
+  `mode-unavailable-for-provider` (Demo allows only dry-run and guide).
 - With the app closed, SM opens it and waits up to 15 s; only if no app session appears does
   run-task answer `macos-use-freefall-app`. Not installed answers `not-installed`.
+
+### macOS readiness
+
+`freefallMacReadiness.cjs` reads Freefall's `~/Library/Application Support/Freefall/readiness.json`
+and reports each problem with its fix (sentences in `desktopRefusals.json`, shared with the renderer):
+
+| problem | fix |
+| --- | --- |
+| `app-not-running` | open Freefall.app from Applications |
+| `onboarding-incomplete` | finish Freefall.app's setup steps |
+| `control-socket-closed` | quit and reopen Freefall |
+| `accessibility-off` | turn Freefall on in Privacy & Security > Accessibility |
+| `screen-recording-off` | turn Freefall on in Privacy & Security > Screen Recording |
+| `readiness-stale` | open the Freefall window once so it re-checks permissions |
+| `readiness-unreadable` | open Freefall.app so it writes its readiness file |
+| `demo-provider` | pick a real provider instead of Demo |
+
+Every refusal code maps to one plain sentence in `desktopRefusals.json`. Plan to drop the separate
+Freefall.app: [desktop-control-macos.md](desktop-control-macos.md).
 
 ## Agent ops, the stop tool, and refusals
 

@@ -24,6 +24,7 @@ Classes: **LAW-RATIONALE** (the why behind a root `CLAUDE.md` law) · **REFERENC
 | [customer-feedback.md](customer-feedback.md) | Feedback button customer feedback: three stores, bilko.run wire contract, lifecycle | REFERENCE |
 | [site-feedback.md](site-feedback.md) | website feedback widget: identity, Envelope v1, Bilko host contract v1, desktop stores, MCP, threat model | REFERENCE |
 | [voice-engines.md](voice-engines.md) | Moonshine vs Parakeet, early transcription, silence gate, noise tags, stop words, FreeFall credit | REFERENCE |
+| [desktop-control-macos.md](desktop-control-macos.md) | macOS desktop control: embed Freefall's brain + helper in SM vs hide Freefall.app; TCC, signing, LSUIElement, PRD outline | REFERENCE |
 | [tool-risk.md](tool-risk.md) | tool risk marks: files, lookup order, refusal text, `riskTools`, why a hook beats native rules | REFERENCE |
 | [managed-agents-alignment.md](managed-agents-alignment.md) | Managed Agents laws (local-only): snapshots, capabilities, environments, credentials, event log, legality, confirm, webhooks, outcomes, memory, mitigations, purge | LAW-RATIONALE |
 | [model-mitigations.md](model-mitigations.md) | registry of model-behavior workarounds: behavior, model, date, location + needle (lint:docs-checked) | REFERENCE |

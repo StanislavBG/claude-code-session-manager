@@ -55,11 +55,31 @@ so they are always answered no.</p>
 
 <p>On a Mac, Session Manager hands each task to Freefall.app and does not wait for it: the task is
 started, and you read when it finished from the <code>desktop.status</code> op. The app asks you its
-"are you sure?" questions and you answer them there. Session Manager's model provider and hosted
-consent settings do not apply on a Mac, because the app owns them. If the app is closed, Session
+"are you sure?" questions and you answer them there. When you save a model in Session Manager, it
+writes that choice into Freefall's settings; if Freefall is open, quit and reopen it to apply.
+Session Manager also checks the provider Freefall uses: if it is hosted and you have not allowed a
+hosted provider, the task is refused with <code>provider-not-local</code>, so your screen never goes
+to a hosted model without your consent. If the app is closed, Session
 Manager opens it and waits up to 15 seconds; only if it still has no session is the task refused
 with <code>macos-use-freefall-app</code>. If FreeFall is not installed, the answer is
 <code>not-installed</code> — press Install first; Session Manager never downloads on its own.</p>
+
+<h3>Mac readiness</h3>
+
+<p>The Desktop control panel shows whether the Mac is ready, and for each problem, its fix:</p>
+
+<ul>
+  <li><strong>Freefall not open</strong> — open Freefall.app from your Applications folder.</li>
+  <li><strong>Setup not finished</strong> — open Freefall.app and finish its setup steps.</li>
+  <li><strong>Not answering</strong> — quit and reopen Freefall.</li>
+  <li><strong>Accessibility off</strong> — turn on Freefall in System Settings &gt; Privacy &amp; Security &gt; Accessibility.</li>
+  <li><strong>Screen Recording off</strong> — turn on Freefall in System Settings &gt; Privacy &amp; Security &gt; Screen Recording.</li>
+  <li><strong>Old check</strong> — open the Freefall window once so it re-checks its permissions.</li>
+  <li><strong>No readiness file</strong> — open Freefall.app so it writes one, then check again.</li>
+  <li><strong>Demo provider</strong> — pick a real model provider instead of Demo.</li>
+</ul>
+
+<p>Every refusal is one plain sentence that says what to do next.</p>
 
 <h2>Drive apps by voice</h2>
 

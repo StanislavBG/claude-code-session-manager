@@ -1,0 +1,130 @@
+import { test, expect, chromium, type Browser, type Page } from '@playwright/test'
+import { build } from 'esbuild'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ensureWebCss } from './webCss.ts'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+// Real Chromium (never Electron). Mounts the real EpicDetail + EpicComposer with sample data shaped like
+// design-mocks/chat-redesign/renders (02–10) so validators compare these PNGs to the design renders.
+// PNGs go to test-results/chat-redesign/. Optional scenes skip (with a logged note) until their testid lands.
+const root = path.resolve(__dirname, '../..')
+const OUT = path.join(root, 'test-results/chat-redesign')
+const LEVELS = ['summary', 'brief', 'standard', 'detail', 'raw'] as const
+const VIEWPORTS = [{ width: 880, height: 900 }, { width: 1440, height: 1000 }]
+const SCHEMES = ['light', 'dark'] as const
+const WIDE = { width: 1440, height: 1000 }
+
+let bundle = ''
+let css = ''
+let browser: Browser
+
+test.beforeAll(async () => {
+  css = ensureWebCss(root)
+  bundle = (await build({
+    entryPoints: [path.join(__dirname, 'chat-redesign-entry.tsx')],
+    bundle: true, write: false, format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' }, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: '"0.0.0"' },
+  })).outputFiles[0].text
+  fs.rmSync(OUT, { recursive: true, force: true })
+  fs.mkdirSync(OUT, { recursive: true })
+  browser = await chromium.launch()
+})
+
+test.afterAll(async () => {
+  await browser?.close()
+})
+
+async function open(vp: { width: number; height: number }, scheme: 'light' | 'dark', errors: string[]) {
+  const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, timezoneId: 'America/Los_Angeles', locale: 'en-US' })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => errors.push(`${vp.width}x${vp.height}/${scheme}: ${e.message}`))
+  await page.route('http://fx.test/**', (r) =>
+    r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html class="${scheme}"><head><meta charset="utf-8"><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
+  )
+  await page.goto('http://fx.test/')
+  await page.addScriptTag({ content: bundle })
+  await expect(page.getByTestId('epic-detail-body')).toBeVisible()
+  return { ctx, page }
+}
+
+async function selectLevel(page: Page, level: string) {
+  const menu = page.getByTestId('chat-detail-menu')
+  if (await menu.count()) {
+    await menu.first().click()
+    await page.getByTestId(`chat-detail-${level}`).click()
+    await menu.first().click()
+    await expect(page.getByTestId(`chat-detail-${level}`)).toHaveAttribute('aria-checked', 'true')
+    await menu.first().click() // close again before the shot
+  } else {
+    await page.getByTestId(`epic-verbosity-${level}`).click()
+    await expect(page.getByTestId(`epic-verbosity-${level}`)).toHaveAttribute('aria-pressed', 'true')
+  }
+}
+
+async function shoot(page: Page, scheme: string, name: string) {
+  await page.waitForTimeout(250)
+  const res = await page.getByTestId('epic-detail-body').evaluate((sc) => {
+    const cs = getComputedStyle(sc)
+    const r = sc.getBoundingClientRect()
+    const contentRight = r.left + sc.clientLeft + sc.clientWidth - parseFloat(cs.paddingRight)
+    const bad: string[] = []
+    for (const el of Array.from(sc.querySelectorAll('[data-testid]'))) {
+      const right = el.getBoundingClientRect().right
+      if (right > contentRight + 0.5) bad.push(`${el.getAttribute('data-testid')} right=${right.toFixed(1)} > ${contentRight.toFixed(1)}`)
+    }
+    return { sw: sc.scrollWidth, cw: sc.clientWidth, bad }
+  })
+  expect(res.bad, `${name}: elements past the feed column`).toEqual([])
+  expect(res.sw, `${name}: scrollWidth ${res.sw} > clientWidth ${res.cw}`).toBeLessThanOrEqual(res.cw)
+  if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
+  const file = path.join(OUT, `${name}.png`)
+  await page.screenshot({ path: file })
+  expect(fs.statSync(file).size, `${name}.png non-empty`).toBeGreaterThan(5_000)
+}
+
+for (const level of LEVELS) {
+  test(`level ${level}: two viewports, light + dark`, async () => {
+    const errors: string[] = []
+    for (const vp of VIEWPORTS) {
+      for (const scheme of SCHEMES) {
+        const { ctx, page } = await open(vp, scheme, errors)
+        await selectLevel(page, level)
+        await shoot(page, scheme, `level-${level}-${vp.width}-${scheme}`)
+        await ctx.close()
+      }
+    }
+    expect(errors).toEqual([])
+  })
+}
+
+const SCENES: { name: string; testid: string; act?: (p: Page) => Promise<void> }[] = [
+  { name: 'side-panel-activity', testid: 'epic-activity-open', act: async (p) => {
+    await p.getByTestId('epic-activity-open').first().click()
+    await expect(p.getByTestId('side-panel').first()).toBeVisible()
+  } },
+  { name: 'streaming-turn', testid: 'chat-live-step' },
+  { name: 'queued-ticket', testid: 'epic-queue-panel-item' },
+  { name: 'open-question', testid: 'chat-needs-you-card' },
+]
+
+test('optional scenes: 1440x1000 light + dark (skip with a note when absent)', async () => {
+  const errors: string[] = []
+  for (const scene of SCENES) {
+    for (const scheme of SCHEMES) {
+      const { ctx, page } = await open(WIDE, scheme, errors)
+      if ((await page.getByTestId(scene.testid).count()) === 0) {
+        console.log(`[chat-redesign] skip scene ${scene.name}: testid ${scene.testid} not present yet`)
+        await ctx.close()
+        break
+      }
+      if (scene.act) await scene.act(page)
+      else await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
+      await shoot(page, scheme, `scene-${scene.name}-${WIDE.width}-${scheme}`)
+      await ctx.close()
+    }
+  }
+  expect(errors).toEqual([])
+})

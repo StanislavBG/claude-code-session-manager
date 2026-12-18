@@ -198,3 +198,39 @@ describe('buildEpicTimeline', () => {
     })
   })
 })
+
+describe('buildEpicTimeline tool-run attachment', () => {
+  const ev = (id: string, kind: string, label?: string, i = 0): ChatTurn => ({
+    id, role: 'event', kind, text: '', at: T0 + i * 1000,
+    ...(label ? { signal: { tool: { kind: 'tool', label } } } : {}),
+  } as ChatTurn)
+  const turns: ChatTurn[] = [
+    { id: 'u', role: 'user', text: 'go', at: T0 },
+    { id: 'a1', role: 'assistant', text: 'reply one', at: T0 + 1000 },
+    ev('e1', 'tool_use', 'Read', 2),
+    ev('e2', 'tool_result', undefined, 3),
+    ev('e3', 'content_thinking', undefined, 4),
+    ev('e4', 'tool_use', 'Bash', 5),
+    ev('e5', 'tool_use', 'Read', 6),
+    { id: 'u2', role: 'user', text: 'next', at: T0 + 7000 },
+    { id: 'a2', role: 'assistant', text: 'reply two', at: T0 + 8000 },
+  ]
+  const turnItem = (tl: ReturnType<typeof buildEpicTimeline>, id: string) =>
+    tl.timeline.find((x) => x.kind === 'turn' && x.turn.id === id) as Extract<ReturnType<typeof buildEpicTimeline>['timeline'][number], { kind: 'turn' }>
+
+  it('attaches the following tool run to the preceding assistant item', () => {
+    const tl = buildEpicTimeline(turns, [], 'standard')
+    const a1 = turnItem(tl, 'a1')
+    expect(a1.toolTurns).toEqual({ count: 3, names: ['Read', 'Bash'] })
+    expect(a1.thinkingCount).toBe(1)
+    expect(turnItem(tl, 'a2').toolTurns).toBeUndefined()
+  })
+
+  it('loose event turns render only at detail and raw', () => {
+    const ids = (l: ChatVerbosity) => buildEpicTimeline(turns, [], l).visibleTurns.map((t) => t.id)
+    expect(ids('standard')).not.toContain('e1')
+    expect(ids('brief')).not.toContain('e1')
+    expect(ids('detail')).toEqual(expect.arrayContaining(['e1', 'e2', 'e3']))
+    expect(buildEpicTimeline(turns, [], 'detail').timeline.find((x) => x.kind === 'turn' && x.turn.id === 'a1')).toMatchObject({ toolTurns: { count: 3 } })
+  })
+})

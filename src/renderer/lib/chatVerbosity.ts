@@ -190,7 +190,7 @@ export const ASSISTANT_CLAMP_CHARS: Record<ChatVerbosity, number | null> = {
  * 'standard' means "what changed, not how" for the EVENT-turn tool cards
  * (DETAIL_EVENT_KINDS above), but the collapsed chip is a one-line receipt
  * that an assistant turn did work, not the work itself — so it stays visible
- * down to 'standard'. Only 'brief'/'summary' (conversation-only) hide it.
+ * (folded) down to 'brief'. Only 'summary' hides it.
  *
  * Does NOT apply to the in-flight bubble: while a run is streaming, its strip
  * ("working · N tools") is the only progress signal there is, so EpicDetail
@@ -198,7 +198,18 @@ export const ASSISTANT_CLAMP_CHARS: Record<ChatVerbosity, number | null> = {
  * the dial governs the record of what happened, never live interaction.
  */
 export function showsToolStrip(level: ChatVerbosity): boolean {
-  return verbosityRank(level) >= verbosityRank('standard')
+  return verbosityRank(level) >= verbosityRank('brief')
+}
+
+/** A reply's `Used N tools` fold starts open only at detail and raw; at
+ *  brief/standard it is folded (not hidden) — one click away. */
+export function foldsStartOpen(level: ChatVerbosity): boolean {
+  return level === 'detail' || level === 'raw'
+}
+
+/** Thinking blocks render only at detail and raw. */
+export function showsThinking(level: ChatVerbosity): boolean {
+  return level === 'detail' || level === 'raw'
 }
 
 /** chatRunner's injected prompt preamble (lib/promptPreamble.ts) renders

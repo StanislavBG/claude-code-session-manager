@@ -2,6 +2,7 @@ import type { ChatTurn } from '../state/chat'
 import type { PromptSessionEvent } from '../state/promptSessions'
 import { visibleFeedTurns } from '../components/ChatTranscriptTurn'
 import { splitStopSignal } from './stopSignal'
+import { isToolFamilyKind } from './chatSignals'
 import { filterTurnsByVerbosity, type ChatVerbosity } from './chatVerbosity'
 import { questionCardStates, type QuestionCardState } from './questionCardState'
 import { bareSlug } from './depSlugResolve'
@@ -21,6 +22,11 @@ export type TimelineItem =
       precedingUserPrompt: string | undefined
       /** Set on role 'question' turns only — whether the card is still the live ask. */
       questionCardState?: QuestionCardState
+      /** Assistant turns only: the run of tool_use/tool_result event turns
+       *  that follows this reply, folded onto it (count + tool names). */
+      toolTurns?: { count: number; names: string[] }
+      /** Assistant turns only: thinking event turns in that same run. */
+      thinkingCount?: number
     }
   | { kind: 'event'; at: number; event: TimelineEvent }
 
@@ -51,7 +57,9 @@ export function buildEpicTimeline(
   sessionEvents: PromptSessionEvent[],
   verbosity: ChatVerbosity,
 ): EpicTimeline {
-  const { visible: visibleTurns, hiddenCount, revealLevel } = filterTurnsByVerbosity(visibleFeedTurns(turns), verbosity)
+  const feed = visibleFeedTurns(turns)
+  const { visible: visibleTurns, hiddenCount, revealLevel } = filterTurnsByVerbosity(feed, verbosity)
+  const attached = attachToolRuns(feed)
 
   // One forward pass: index, preceding-user-prompt (nearest non-event turn's
   // text when it is a user turn), and the last assistant index.
@@ -70,6 +78,12 @@ export function buildEpicTimeline(
       index: i,
       precedingUserPrompt: prevNonEvent?.role === 'user' ? prevNonEvent.text : undefined,
       questionCardState: t.role === 'question' ? cardStates.get(t.id) : undefined,
+    }
+    const att = t.role === 'assistant' ? attached.get(t) : undefined
+    if (att) {
+      const item = turnItems[i] as Extract<TimelineItem, { kind: 'turn' }>
+      if (att.count > 0) item.toolTurns = { count: att.count, names: att.names }
+      if (att.thinking > 0) item.thinkingCount = att.thinking
     }
     if (t.role === 'assistant') lastAssistantIndex = i
     if (t.role !== 'event') prevNonEvent = t
@@ -110,4 +124,39 @@ export function buildEpicTimeline(
 
   const timeline = [...turnItems, ...eventItems].sort((a, b) => a.at - b.at)
   return { visibleTurns, hiddenCount, revealLevel, latestValidationBySlug, latestOutcomeBySlug, timeline, lastAssistantIndex }
+}
+
+function toolNameOf(t: ChatTurn): string {
+  return t.signal?.tool?.label || t.kind || 'tool'
+}
+
+/**
+ * For each assistant turn, the run of tool_use/tool_result/thinking event
+ * turns that directly follows it (until the next non-event turn or a
+ * different event kind). tool_use names are listed once each, in order;
+ * tool_result turns are not counted separately (they answer a tool_use).
+ * Computed over the full deduped feed so it is level-independent.
+ */
+function attachToolRuns(feed: ChatTurn[]): Map<ChatTurn, { count: number; names: string[]; thinking: number }> {
+  const out = new Map<ChatTurn, { count: number; names: string[]; thinking: number }>()
+  let owner: { count: number; names: string[]; thinking: number } | null = null
+  for (const t of feed) {
+    if (t.role === 'assistant') {
+      owner = { count: 0, names: [], thinking: 0 }
+      out.set(t, owner)
+      continue
+    }
+    if (t.role !== 'event') { owner = null; continue }
+    if (!owner) continue
+    if (isToolFamilyKind(t.kind)) {
+      owner.count++
+      const n = toolNameOf(t)
+      if (!owner.names.includes(n)) owner.names.push(n)
+    } else if (t.kind === 'content_thinking') {
+      owner.thinking++
+    } else if (t.kind !== 'tool_result') {
+      owner = null
+    }
+  }
+  return out
 }

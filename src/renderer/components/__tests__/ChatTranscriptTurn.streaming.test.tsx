@@ -148,10 +148,10 @@ describe('Turn — collapsible tool strip suppressed while running', () => {
     expect(host!.querySelectorAll('[data-testid="tool-strip-toggle"]').length).toBe(0)
   })
 
-  it('finished turn: tool-strip-toggle shown, no working row', () => {
+  it('finished turn: tools fold shown, no working row', () => {
     const turn: ChatTurn = { id: 'e-done', role: 'assistant', text: 'all done', at: 1, toolUses }
     mount(turn, false, { runActive: false, toolStripVariant: 'collapsible' })
-    expect(host!.querySelectorAll('[data-testid="tool-strip-toggle"]').length).toBe(1)
+    expect(host!.querySelectorAll('[data-testid="chat-fold-tools"]').length).toBe(1)
     expect(host!.querySelectorAll('[data-testid="turn-working-row"]').length).toBe(0)
   })
 })

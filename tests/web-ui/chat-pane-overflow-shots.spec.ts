@@ -42,9 +42,9 @@ test('Chat pane feed: every element stays inside the pane — two viewports, lig
         await page.addScriptTag({ content: bundle })
         await expect(page.getByTestId('epic-queue-panel')).toBeVisible()
         await expect(page.getByTestId('epic-queue-panel-item')).toHaveCount(1)
-        await page.getByTestId('tool-strip-toggle').click()
-        await expect(page.getByTestId('tool-strip-chips')).toBeVisible()
-        expect(await page.getByTestId('tool-strip-chip').count(), `${label}: tool-strip-chip present`).toBeGreaterThan(0)
+        await page.getByTestId('chat-fold-tools').click()
+        await expect(page.getByTestId('chat-fold-tools-body')).toBeVisible()
+        expect(await page.getByTestId('chat-tool-row').count(), `${label}: chat-tool-row present`).toBeGreaterThan(0)
         await page.waitForTimeout(300)
         if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
 

@@ -1141,6 +1141,7 @@ export function EpicDetail({ promptSession, onQuote, onOpenActivity }: Props) {
                         precedingUserPrompt={precedingUserPrompt}
                         questionCardState={item.questionCardState}
                         onQuote={onQuote}
+                        level={verbosity}
                       />
                     </div>
                   )

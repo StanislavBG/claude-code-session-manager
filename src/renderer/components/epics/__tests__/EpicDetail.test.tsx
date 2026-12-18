@@ -949,7 +949,8 @@ describe('EpicDetail (PRD 827)', () => {
     // (chat-turn-visuals restyle) — it's no longer in the visible text.
     const userBubble = Array.from(el.querySelectorAll('div')).find((d) => d.textContent === 'Hello')!
     expect(userBubble.getAttribute('title')).toContain('you · just now')
-    expect(el.textContent).toContain('claude · just now')
+    expect(el.querySelector('[data-testid="chat-turn-avatar"]')).not.toBeNull()
+    expect(el.textContent).toContain('Claudejust now')
   })
 
   it('resets the view tab back to Discussion when the Epic changes', async () => {
@@ -995,7 +996,7 @@ describe('EpicDetail (PRD 827)', () => {
     const live = el.querySelector('[data-testid="epic-live-turn"]')
     expect(live).not.toBeNull()
     expect(live!.textContent).toContain('Working on it')
-    expect(live!.querySelector('[data-testid="tool-strip-toggle"]')?.textContent).toContain('Bash · 1 tool')
+    expect(live!.querySelector('[data-testid="chat-fold-tools"]')?.textContent).toContain('Used 1 tool· Bash')
   })
 
   it('replaces the live bubble with the finished turn on chat:run:complete, with no duplicated text', async () => {

@@ -194,12 +194,12 @@ describe('Turn — clampBodyChars', () => {
       toolUses: [{ id: 'tu-1', kind: 'tool' as const, label: 'Read' }],
     }
     const shown = mount(createElement(Turn, { turn, ...base, toolStripVariant: 'collapsible' } as any))
-    expect(shown.querySelector('[data-testid="tool-strip-toggle"]')).toBeTruthy()
+    expect(shown.querySelector('[data-testid="chat-fold-tools"]')).toBeTruthy()
     act(() => root!.unmount())
     container!.remove()
 
     const hidden = mount(createElement(Turn, { turn, ...base, toolStripVariant: 'hidden' } as any))
-    expect(hidden.querySelector('[data-testid="tool-strip-toggle"]')).toBeFalsy()
+    expect(hidden.querySelector('[data-testid="chat-fold-tools"]')).toBeFalsy()
     expect(hidden.textContent).toContain('done')
   })
 })

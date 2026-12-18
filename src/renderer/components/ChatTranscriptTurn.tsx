@@ -11,7 +11,10 @@ import { renderChatMarkdown } from '../lib/renderChatMarkdown'
 import { useThrottledValue } from '../lib/useThrottledValue'
 import { handleChatLinkClick, openLinkifiedFilePath, readLinkifiedFileText } from '../lib/handleChatLinkClick'
 import { assistantTurnPresentation } from '../lib/assistantTurnPresentation'
-import { clampTurnText } from '../lib/chatVerbosity'
+import { clampTurnText, foldsStartOpen, showsThinking, type ChatVerbosity } from '../lib/chatVerbosity'
+import { FoldLine } from './chat/FoldLine'
+import { ToolTable, toolRowsFromTraces } from './chat/ToolTable'
+import { MessageMenu } from './chat/MessageMenu'
 import { splitInjectedPreamble, describeInjectedBlocks } from '../lib/promptPreamble'
 import { splitStopSignal } from '../lib/stopSignal'
 import { formatAgo } from '../lib/formatTime'
@@ -1057,6 +1060,8 @@ function TurnComponent({
   injectedPreamble = 'shown',
   onQuote,
   questionCardState = 'open',
+  level = 'standard',
+  onShowRaw,
 }: {
   turn: ChatTurn
   cwd: string
@@ -1132,6 +1137,13 @@ function TurnComponent({
   /** Whether this question turn is still the live ask (lib/questionCardState.ts).
    *  Only read by the 'question' branch; default 'open'. */
   questionCardState?: QuestionCardState
+  /** The feed's verbosity level — decides whether a reply's `Used N tools`
+   *  fold (toolStripVariant 'collapsible') starts open and whether thinking
+   *  shows. Default 'standard'. */
+  level?: ChatVerbosity
+  /** Optional "Show raw" action for the assistant reply's ⋯ menu; the item
+   *  is omitted when absent. */
+  onShowRaw?: () => void
 }) {
   // File links resolve against linkCwd (the Epic's worktree) first, then cwd.
   const linkRoot = linkCwd || cwd
@@ -1164,6 +1176,10 @@ function TurnComponent({
   // Same reset discipline for the user bubble's injected-preamble disclosure.
   const [preambleOpen, setPreambleOpen] = useState(false)
   useEffect(() => { setPreambleOpen(false) }, [injectedPreamble])
+  // The reply's `Used N tools` fold: open at detail/raw, folded below;
+  // re-seeded when the dial moves, toggled per turn otherwise.
+  const [toolsOpen, setToolsOpen] = useState(() => foldsStartOpen(level))
+  useEffect(() => { setToolsOpen(foldsStartOpen(level)) }, [level])
   const onConsentGranted = useCallback(() => {
     toast.info('Consent granted — you can retry the run now.')
     setConsentExpanded(false)
@@ -1354,6 +1370,7 @@ function TurnComponent({
     )
   }
   if (turn.role === 'event') {
+    if (turn.kind === 'content_thinking' && !showsThinking(level)) return null
     return (
       <div data-testid="chat-turn-event">
         <TurnFrame
@@ -1424,32 +1441,36 @@ function TurnComponent({
   const isIncomplete = !!(turn.attribution?.isApiErrorMessage || turn.attribution?.interruptedByShutdown)
   const bubbleCorners = 'rounded-tl-sm rounded-tr-lg rounded-br-lg rounded-bl-lg'
   const bodyTone = isIncomplete ? ERROR_TEXT : 'text-fg'
+  const foldTools = toolStripVariant === 'collapsible' && !isRunning && !!turn.toolUses?.length
+  const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
-    <div className="group flex max-w-[90%] items-start gap-2">
-      <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md bg-accent text-xs font-semibold text-white">
-        C
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="mb-1.5 flex items-center gap-2 font-mono text-[10.5px] text-fg-faint">
-          <span>claude · {formatAgo(turn.at, Date.now())}</span>
-          <AttributionChips attribution={turn.attribution} />
-          {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
-          {onQuote && presentation === 'text' && (
-            <button
-              type="button"
-              onClick={() => onQuote(bodyText)}
-              data-testid="chat-turn-quote"
-              title="Quote this message in your reply"
-              aria-label="Quote this message"
-              className="opacity-0 hover:text-accent group-hover:opacity-100"
-            >
-              Quote
-            </button>
-          )}
+    <div className="group max-w-[90%]" data-testid="chat-turn-assistant">
+      <div className="mb-1.5 flex items-center gap-2">
+        <div
+          data-testid="chat-turn-avatar"
+          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-accent text-[12px] font-semibold text-white"
+        >
+          C
         </div>
-        {toolStripVariant === 'hidden' ? null : toolStripVariant === 'collapsible' ? (
-          isRunning ? null : <CollapsibleToolStrip items={turn.toolUses} />
-        ) : (
+        <span className="text-[14px] font-bold text-fg">Claude</span>
+        <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
+        <AttributionChips attribution={turn.attribution} />
+        {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
+        {onQuote && presentation === 'text' && (
+          <button
+            type="button"
+            onClick={() => onQuote(bodyText)}
+            data-testid="chat-turn-quote"
+            title="Quote this message in your reply"
+            aria-label="Quote this message"
+            className="font-mono text-[10.5px] text-fg-faint opacity-0 hover:text-accent group-hover:opacity-100"
+          >
+            Quote
+          </button>
+        )}
+      </div>
+      <div className="min-w-0 pl-[30px]">
+        {toolStripVariant === 'inline' && (
           <ToolUseTraceStrip items={turn.toolUses} running={presentation === 'working'} />
         )}
         {toolStripVariant !== 'hidden' && <DiffCards items={turn.toolUses} />}
@@ -1469,7 +1490,7 @@ function TurnComponent({
           <>
             <div
               ref={bodyRef}
-              className={`prose-chat text-sm leading-relaxed ${bodyTone} ${isPlan ? 'prose-chat--plan' : ''}`}
+              className={`prose-chat text-[15px] leading-[1.65] ${bodyTone} ${isPlan ? 'prose-chat--plan' : ''}`}
               onClick={(e) => { void handleChatLinkClick(e, linkRoot, linkFallbacks) }}
               dangerouslySetInnerHTML={{ __html: shownHtml }}
             />
@@ -1491,7 +1512,32 @@ function TurnComponent({
             ))}
           </>
         )}
-        {presentation === 'text' && <TurnRawFooter turnRef={turn.ref} copyText={turn.text} testId="chat-turn-assistant-footer" />}
+        {(foldTools || presentation === 'text') && (
+          <div className="mt-2 flex items-start gap-2">
+            {foldTools && (
+              <div className="min-w-0 flex-1">
+                <FoldLine
+                  variant="tools"
+                  count={turn.toolUses!.length}
+                  summary=""
+                  names={toolNames}
+                  open={toolsOpen}
+                  onToggle={() => setToolsOpen((o) => !o)}
+                >
+                  <div className="mt-1.5">
+                    <ToolTable
+                      rows={toolRowsFromTraces(turn.toolUses!)}
+                      showOutputs={level === 'raw' || level === 'detail'}
+                    />
+                  </div>
+                </FoldLine>
+              </div>
+            )}
+            {presentation === 'text' && (
+              <MessageMenu onCopy={() => { void writeClipboard(turn.text) }} onShowRaw={onShowRaw} />
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

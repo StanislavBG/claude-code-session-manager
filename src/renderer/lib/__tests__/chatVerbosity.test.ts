@@ -8,6 +8,8 @@ import {
   CHAT_VERBOSITY_META,
   isChatVerbosity,
   showsToolStrip,
+  foldsStartOpen,
+  showsThinking,
   showsInjectedPreamble,
   ASSISTANT_CLAMP_CHARS,
   OPENING_PROMPT_CLAMP_CHARS,
@@ -174,7 +176,7 @@ describe('per-level affordances', () => {
     expect(showsToolStrip('raw')).toBe(true)
     expect(showsToolStrip('detail')).toBe(true)
     expect(showsToolStrip('standard')).toBe(true)
-    expect(showsToolStrip('brief')).toBe(false)
+    expect(showsToolStrip('brief')).toBe(true)
     expect(showsToolStrip('summary')).toBe(false)
   })
 
@@ -268,5 +270,18 @@ describe('openingPromptClamp', () => {
     expect(clamped.hiddenChars).toBeGreaterThan(20000)
     // Nothing is dropped from the store — expanding restores it in full.
     expect(clampTurnText(huge, null).body).toBe(huge)
+  })
+})
+
+describe('foldsStartOpen / showsThinking', () => {
+  it('true only at detail and raw', () => {
+    for (const l of ['summary', 'brief', 'standard'] as const) {
+      expect(foldsStartOpen(l)).toBe(false)
+      expect(showsThinking(l)).toBe(false)
+    }
+    for (const l of ['detail', 'raw'] as const) {
+      expect(foldsStartOpen(l)).toBe(true)
+      expect(showsThinking(l)).toBe(true)
+    }
   })
 })

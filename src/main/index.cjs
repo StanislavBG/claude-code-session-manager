@@ -1473,33 +1473,8 @@ app.whenReady().then(async () => {
       logs.writeLine({ scope: 'telemetry', level: 'warn', message: 'bootSequence failed', meta: { error: e?.message } });
     });
 
-  // Inject Content-Security-Policy for all renderer responses.
-  // frame-src / frame-ancestors locked to 'none' — the app is a top-level
-  // Electron BrowserWindow; iframes/embedding have no legitimate use.
-  const CSP = [
-    "default-src 'self'",
-    "script-src 'self' 'wasm-unsafe-eval'",
-    // Google Fonts: stylesheet served from fonts.googleapis.com, font files
-    // from fonts.gstatic.com. Required for the Almanac UI (Newsreader serif,
-    // Geist sans, IBM Plex Mono). The alternative — bundling via @fontsource
-    // — adds ~3 packages and ~2MB to the renderer build; the network fetch
-    // happens once per cold launch and is cached by Electron's HTTP cache.
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "img-src 'self' data: blob: smfile:",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    // schemastore.org is used by Monaco for JSON schema validation
-    // (settings.json — see App.tsx::installMonacoSchemas).
-    // The json.schemastore.org URL redirects to www.schemastore.org, so both
-    // hosts must be in the allowlist or CSP blocks the redirect.
-    "connect-src 'self' https://api.anthropic.com https://registry.npmjs.org https://json.schemastore.org https://www.schemastore.org",
-    "media-src 'self' blob:",
-    "worker-src 'self' blob:",
-    // smfile: powers the Editor's sandboxed HTML preview iframe. The iframe is
-    // sandboxed WITHOUT allow-same-origin, so its document has an opaque origin
-    // and cannot reach the host even though it may run its own scripts.
-    "frame-src smfile:",
-    "frame-ancestors 'none'",
-  ].join('; ') + ';';
+  // Inject Content-Security-Policy for all renderer responses (lib/rendererCsp.cjs).
+  const CSP = require('./lib/rendererCsp.cjs').RENDERER_CSP;
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     // smfile:// serves the Editor's HTML-preview documents. They must NOT
     // inherit the app CSP — `frame-ancestors 'none'` would forbid framing them,

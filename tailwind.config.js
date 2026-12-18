@@ -19,6 +19,11 @@ export default {
           elev: '#efe6d3',
           hi: '#fbf6ec',
         },
+        // Top-level aliases of bg.elev / bg.hi: ~288 renderer uses write
+        // `bg-elev` / `bg-hi`, which the nested token alone never generates
+        // (it yields `bg-bg-elev`), so those surfaces rendered transparent.
+        elev: '#efe6d3',
+        hi: '#fbf6ec',
         line: '#e0d3b8',
         // Guild Hall (guild-hall-modern mock): white card surface + warm grey border.
         surface: '#ffffff',

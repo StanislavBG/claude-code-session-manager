@@ -2,10 +2,10 @@
  * Compact read-only panel making an Epic's chat.ts prompt queue visible:
  * the active ticket (if any), each queued ticket in FIFO order, and a short
  * tail of recent terminal ticketHistory entries. Pure presentation over
- * TabChat — no cancel/remove/reorder (out of scope, see PRD).
+ * TabChat, plus a remove (×) button on each queued (not active) ticket.
  */
 import { PrdStatusPill, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
-import type { PromptTicket, TabChat } from '../../state/chat'
+import { useChat, type PromptTicket, type TabChat } from '../../state/chat'
 
 const HISTORY_TAIL = 5
 const PREVIEW_MAX = 80
@@ -68,7 +68,17 @@ export function EpicQueuePanel({ chat }: Props) {
           {queue.map((ticket, i) => (
             <div key={ticket.id} className="flex min-w-0 items-center gap-2" data-testid="epic-queue-panel-item">
               <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">#{i + 1}</span>
-              <span className="min-w-0 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+              <span className="min-w-0 flex-1 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+              <button
+                type="button"
+                aria-label="Remove queued prompt"
+                title="Remove queued prompt"
+                data-testid={`epic-queue-remove-${ticket.id}`}
+                onClick={() => useChat.getState().removeQueued(ticket.tabId, ticket.id)}
+                className="shrink-0 rounded px-1 leading-none text-fg-faint hover:bg-bg-hi hover:text-fg"
+              >
+                ×
+              </button>
             </div>
           ))}
         </div>

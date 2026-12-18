@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { useChat } from '../../../state/chat'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { EpicQueuePanel } from '../EpicQueuePanel'
@@ -134,5 +135,26 @@ describe('EpicQueuePanel', () => {
     const item = el.querySelector('[data-testid="epic-queue-panel-item"]')!
     expect(item.textContent!.length).toBeLessThan(150)
     expect(item.textContent).toContain('…')
+  })
+
+  it('remove button on each queued ticket calls removeQueued; active ticket has none', () => {
+    const spy = vi.fn()
+    const orig = useChat.getState().removeQueued
+    useChat.setState({ removeQueued: spy })
+    try {
+      const chat = baseChat({
+        activeTicket: makeTicket({ id: 'a-1', status: 'running' }),
+        queue: [makeTicket({ id: 'q-1' }), makeTicket({ id: 'q-2' })],
+      })
+      const el = mount(<EpicQueuePanel chat={chat} />)
+      expect(el.querySelector('[data-testid="epic-queue-remove-a-1"]')).toBeNull()
+      const btn = el.querySelector('[data-testid="epic-queue-remove-q-2"]') as HTMLButtonElement
+      expect(btn.getAttribute('aria-label')).toBe('Remove queued prompt')
+      expect(el.querySelector('[data-testid="epic-queue-remove-q-1"]')).not.toBeNull()
+      act(() => btn.click())
+      expect(spy).toHaveBeenCalledWith('epic-1', 'q-2')
+    } finally {
+      useChat.setState({ removeQueued: orig })
+    }
   })
 })

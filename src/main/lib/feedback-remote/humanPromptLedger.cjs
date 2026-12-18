@@ -283,8 +283,7 @@ function removeQueuedPrompt(claudeSessionId, text) {
     const rec = ledger.get(claudeSessionId);
     if (!rec) return;
     const norm = normalize(text.slice(0, MAX_TEXT_CHARS));
-    const e = rec.prompts.find((p) => p.queued && p.norm === norm);
-    if (e) delete e.queued;
+    for (const e of rec.prompts) if (e.queued && e.norm === norm) delete e.queued;
   } catch {
     /* never throws */
   }

@@ -707,6 +707,9 @@ function dequeueNext(tabId: string): void {
 
   classifyPromptTicket(next.text, next.cwd).then((verdict) => {
     if (verdict === 'develop') {
+      // Routed to a PRD, never delivered to the agent: clear its ledger queued
+      // mark so a later identical fresh send records a new entry.
+      noteQueuedRemoved([next])
       dispatchToPrd(tabId, next)
       return
     }

@@ -894,6 +894,8 @@ describe('chat.ts prompt queue', () => {
     expect(after.turns.some((t) => t.role === 'notice' && t.text.includes('7-build-a-whole-feature.md'))).toBe(true)
     const dispatchedTicket = after.ticketHistory?.find((t) => t.status === 'dispatched-to-prd')
     expect(dispatchedTicket?.prdSlugs).toEqual(['7-build-a-whole-feature'])
+    // The human-queued ticket's ledger mark is cleared (never delivered).
+    expect(window.api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledWith({ sessionId: 's1', prompt: 'build a whole feature' })
   })
 
   it('marks a dequeued ticket "failed" with a notice when createPrd rejects', async () => {

@@ -40,3 +40,15 @@ test('a queued human prompt (recorded at enqueue) is found before delivery; deli
   // Only one entry for the duplicate: it survives 9 more pushes (cap 10).
   expect(ledger.findHumanPromptContaining('s1', 'queue up this long request', 1700)).not.toBeNull();
 });
+
+test('removeQueuedPrompt clears the queued mark on every same-text entry of the session', () => {
+  const text = 'please queue up this long request text';
+  ledger.recordHumanPrompt('s1', text, 1000, undefined, { queued: true });
+  ledger.recordHumanPrompt('s1', text, 5000, undefined, { queued: true });
+  expect(ledger.__entryCountForTest('s1')).toBe(2);
+  ledger.removeQueuedPrompt('s1', text);
+  // No queued mark left: a fresh delivery records a NEW entry (none is consumed).
+  ledger.recordHumanPrompt('s1', text, 60000);
+  expect(ledger.__entryCountForTest('s1')).toBe(3);
+  expect(ledger.findHumanPromptContaining('s1', 'queue up this long request', 60000)).not.toBeNull();
+});

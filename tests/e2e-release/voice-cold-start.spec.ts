@@ -42,7 +42,7 @@ test('window push-to-talk hotkey records from a cold (idle) model', async () => 
 
     const accel = await win.evaluate(async () => {
       const cfg = await (window as any).api?.voice?.getHotkeyConfig?.()
-      return (cfg && typeof cfg.accelerator === 'string' && cfg.accelerator) || 'F1'
+      return (cfg && typeof cfg.accelerator === 'string' && cfg.accelerator) || 'Ctrl+Shift+Space' // voiceSettings.cjs default (a bare F1 is not a valid chord)
     })
     const fire = (input: InputLike) =>
       app.evaluate((_e, i) => (globalThis as any).__smVoiceHotkeyE2E?.fireInput(i) ?? null, input)

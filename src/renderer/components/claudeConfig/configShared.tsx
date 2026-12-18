@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import type { AlmanacIconName } from '../layout/AlmanacIcon'
-import { searchConfig, type ConfigSearchGroup, type ConfigSearchItem } from '../../lib/configSearch'
+import { searchConfig, CONFIG_SEARCH_TAB_ORDER, type ConfigSearchGroup, type ConfigSearchItem, type ConfigSearchTab } from '../../lib/configSearch'
 import { toast } from '../../state/toast'
 import type { McpCheckResult } from '../../../preload/api'
 
@@ -91,22 +91,22 @@ export function chipClass(active: boolean, warn: boolean): string {
 
 // ───────────────────────────────────────────── search results
 
-export interface ConfigSearchResultsProps {
-  groups: ConfigSearchGroup[]
+export interface ConfigSearchResultsProps<T extends string = string> {
+  groups: ConfigSearchGroup<T>[]
   /** Items are still loading. */
   loading: boolean
   /** Index into the flattened rows (group order, then row order). */
   activeIndex: number
   /** The rail's tabs, for each group's label. */
   tabs: ReadonlyArray<ConfigTabSpec>
-  onChoose: (item: ConfigSearchItem) => void
+  onChoose: (item: ConfigSearchItem<T>) => void
   onHover: (index: number) => void
 }
 
 /** "Search all config" results: one section per tab (label + total), its best rows below. */
-export function ConfigSearchResults({ groups, loading, activeIndex, tabs, onChoose, onHover }: ConfigSearchResultsProps) {
+export function ConfigSearchResults<T extends string>({ groups, loading, activeIndex, tabs, onChoose, onHover }: ConfigSearchResultsProps<T>) {
   if (loading) return <div className="px-3.5 py-3 text-[12.5px] text-fg-dim">Loading…</div>
-  if (groups.length === 0) return <div className="px-3.5 py-3 text-[12.5px] text-fg-dim">No matches</div>
+  if (groups.length === 0) return <div data-testid="config-search-empty" className="px-3.5 py-3 text-[12.5px] text-fg-dim">No matches</div>
   let index = 0
   return (
     <div role="listbox" aria-label="Config search results" className="py-1.5">
@@ -143,27 +143,30 @@ export function ConfigSearchResults({ groups, loading, activeIndex, tabs, onChoo
   )
 }
 
-export interface UseConfigSearchInput {
+export interface UseConfigSearchInput<T extends string = ConfigSearchTab> {
   /** Reads every searchable item; called on the field's first focus per `loadKey`. */
-  load: () => Promise<ConfigSearchItem[]>
+  load: () => Promise<ConfigSearchItem<T>[]>
   /** Identity of what `load` reads (e.g. the cwd); a change drops loaded items. */
   loadKey: string
-  onChoose: (item: ConfigSearchItem) => void
+  onChoose: (item: ConfigSearchItem<T>) => void
+  /** Result group order; defaults to CONFIG_SEARCH_TAB_ORDER (Home/Project config). */
+  tabOrder?: readonly T[]
 }
 
 /**
  * The state behind "Search all config": lazy-loaded items, the query, grouped results and
  * the active row, plus the rail props and ConfigSearchResults props that wire them.
  */
-export function useConfigSearch({ load, loadKey, onChoose }: UseConfigSearchInput) {
+export function useConfigSearch<T extends string = ConfigSearchTab>({ load, loadKey, onChoose, tabOrder }: UseConfigSearchInput<T>) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
-  const [loaded, setLoaded] = useState<{ key: string; items: ConfigSearchItem[] } | null>(null)
+  const [loaded, setLoaded] = useState<{ key: string; items: ConfigSearchItem<T>[] } | null>(null)
   const requested = useRef<string | null>(null)
 
   const items = loaded && loaded.key === loadKey ? loaded.items : null
-  const groups = useMemo(() => (items ? searchConfig(items, query) : []), [items, query])
+  const order = tabOrder ?? (CONFIG_SEARCH_TAB_ORDER as unknown as readonly T[])
+  const groups = useMemo(() => (items ? searchConfig(items, query, 5, order) : []), [items, query, order])
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
 
   const onSearchFocus = useCallback(() => {
@@ -184,7 +187,7 @@ export function useConfigSearch({ load, loadKey, onChoose }: UseConfigSearchInpu
   }, [])
 
   const choose = useCallback(
-    (item: ConfigSearchItem) => {
+    (item: ConfigSearchItem<T>) => {
       onChoose(item)
       setQuery('')
       setActiveIndex(0)

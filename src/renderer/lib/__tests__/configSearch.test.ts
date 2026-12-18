@@ -196,3 +196,23 @@ describe('loadConfigSearchItems', () => {
     expect(searchConfig(items, 'dev').map((g) => g.tab)).toContain('agents')
   })
 })
+
+describe('searchConfig with a custom tab order (App Settings)', () => {
+  type K = 'voice' | 'appearance' | 'telemetry'
+  const order: readonly K[] = ['voice', 'appearance', 'telemetry']
+  const items: Array<import('../configSearch').ConfigSearchItem<K>> = [
+    { tab: 'telemetry', id: 'telemetry:page', title: 'Telemetry', keywords: ['mode'] },
+    { tab: 'appearance', id: 'appearance:density', title: 'Density mode', keywords: ['compact'] },
+    { tab: 'voice', id: 'voice:ptt', title: 'Push-to-talk', detail: 'mode' },
+    { tab: 'voice', id: 'voice:mode', title: 'Mode' },
+  ]
+  it('groups in the given order and ranks within a group', () => {
+    const groups = searchConfig(items, 'mode', 5, order)
+    expect(groups.map((g) => g.tab)).toEqual(['voice', 'appearance', 'telemetry'])
+    expect(groups[0].items.map((i) => i.id)).toEqual(['voice:mode', 'voice:ptt'])
+    expect(groups[0].total).toBe(2)
+  })
+  it('drops tabs not in the order', () => {
+    expect(searchConfig(items, 'mode', 5, ['telemetry'] as const).map((g) => g.tab)).toEqual(['telemetry'])
+  })
+})

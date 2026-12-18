@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
-import { ViewTabs } from '../ui/ViewTabs'
+import { useCallback, useEffect, useState } from 'react'
+import { ClaudeConfigShell } from '../claudeConfig/ClaudeConfigShell'
+import { useConfigSearch, type ConfigTabSpec } from '../claudeConfig/configShared'
+import type { ConfigSearchItem } from '../../lib/configSearch'
+import { LEARNING_CONTENT } from '../learningContent'
 import { SourceChip } from '../ui/SourceChip'
 import { Toggle } from '../ui/Toggle'
 import { Choice } from '../ui/Choice'
@@ -18,16 +21,46 @@ import { UI_SETTINGS_PREFS_FILE } from '../../lib/uiSettingsPrefs'
 import { usePanelTabHint } from '../../state/layout'
 import { toast } from '../../state/toast'
 
-const TABS = [
-  { key: 'voice', label: 'Voice' },
-  { key: 'appearance', label: 'Appearance' },
-  { key: 'telemetry', label: 'Telemetry' },
-  { key: 'remote', label: 'Web remote' },
-  { key: 'updates', label: 'Updates & retention' },
-  { key: 'startup', label: 'Startup' },
-  { key: 'storage', label: 'Storage map' },
-] as const
-type TabKey = (typeof TABS)[number]['key']
+const TAB_KEYS = ['voice', 'appearance', 'telemetry', 'remote', 'updates', 'startup', 'storage'] as const
+type TabKey = (typeof TAB_KEYS)[number]
+
+const TABS: ReadonlyArray<ConfigTabSpec<TabKey>> = [
+  { key: 'voice', label: 'Voice', icon: 'mic' },
+  { key: 'appearance', label: 'Appearance', icon: 'eye' },
+  { key: 'telemetry', label: 'Telemetry', icon: 'usage' },
+  { key: 'remote', label: 'Web remote', icon: 'wifi' },
+  { key: 'updates', label: 'Updates & retention', icon: 'reload' },
+  { key: 'startup', label: 'Startup', icon: 'play' },
+  { key: 'storage', label: 'Storage map', icon: 'folder' },
+]
+
+type Item = ConfigSearchItem<TabKey>
+const item = (tab: TabKey, slug: string, title: string, keywords: string[] = []): Item => ({
+  tab,
+  id: `${tab}:${slug}`,
+  title,
+  detail: TABS.find((t) => t.key === tab)?.label,
+  keywords,
+})
+
+/** Static search index: each page plus its main sections. */
+const APP_SETTINGS_SEARCH_ITEMS: Item[] = [
+  ...TABS.map((t) => item(t.key, 'page', t.label, ['page'])),
+  item('voice', 'microphone', 'Microphone', ['mic', 'input device', 'voice']),
+  item('voice', 'push-to-talk', 'Push-to-talk', ['hotkey', 'ptt', 'shortcut']),
+  item('voice', 'desktop-control', 'Desktop control', ['desktop.json', 'computer']),
+  item('voice', 'tts', 'Text-to-speech', ['speak', 'tts']),
+  item('appearance', 'terminal', 'Terminal appearance', ['font', 'theme']),
+  item('appearance', 'density', 'Density', ['compact', 'roomy', 'spacing']),
+  item('telemetry', 'telemetry', 'Telemetry', ['anonymous', 'usage', 'otel']),
+  item('remote', 'relay', 'Relay', ['bilko.run', 'phone', 'web remote']),
+  item('updates', 'updates', 'Updates', ['version', 'updater']),
+  item('updates', 'retention', 'Ops retention', ['retention', 'cleanup', 'prune']),
+  item('startup', 'open-home', 'Open to Home on launch', ['launch', 'startup']),
+  item('startup', 'login', 'Start at login', ['login', 'autostart', 'boot']),
+  item('storage', 'storage', 'Storage map', ['paths', 'data', 'erd']),
+]
+const loadAppSettingsSearch = async () => APP_SETTINGS_SEARCH_ITEMS
 
 const DENSITY_LABELS = { compact: 'Compact', roomy: 'Roomy' }
 const SM_DIR = '.claude/session-manager'
@@ -112,11 +145,28 @@ export function AppSettings() {
   usePanelTabHint('app-settings', (t) => {
     if (TABS.some((x) => x.key === t)) setTab(t as TabKey)
   })
+  const choose = useCallback((it: Item) => setTab(it.tab), [])
+  const search = useConfigSearch<TabKey>({
+    load: loadAppSettingsSearch,
+    loadKey: 'app-settings',
+    onChoose: choose,
+    tabOrder: TAB_KEYS,
+  })
   return (
-    <div className="flex flex-col h-full min-h-0" data-testid="app-settings">
-      <div className="flex items-center px-4 pt-3">
-        <ViewTabs options={TABS} active={tab} onChange={setTab} />
-      </div>
+    <ClaudeConfigShell
+      testId="app-settings"
+      eyebrow="Session Manager"
+      title="App Settings"
+      scopePath="~/.claude/session-manager"
+      tabs={TABS}
+      activeKey={tab}
+      onSelect={setTab}
+      search={search}
+      searchLabel="Search settings"
+      railLabel="Settings"
+      learn={LEARNING_CONTENT['app-settings']}
+    >
+    <div className="flex flex-col h-full min-h-0">
       <Chips files={CHIPS[tab]} />
       <div className="flex-1 min-h-0 overflow-auto" data-testid={`app-settings-${tab}`}>
         {tab === 'voice' && <VoiceModal open={true} onClose={() => {}} variant="page" />}
@@ -133,5 +183,6 @@ export function AppSettings() {
         {tab === 'storage' && <DataModel />}
       </div>
     </div>
+    </ClaudeConfigShell>
   )
 }

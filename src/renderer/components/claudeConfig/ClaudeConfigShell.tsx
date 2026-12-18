@@ -34,8 +34,12 @@ export interface ClaudeConfigShellProps<K extends string> {
   tabs: ReadonlyArray<ConfigTabSpec<K>>
   activeKey: K
   onSelect: (k: K) => void
-  search: ReturnType<typeof useConfigSearch>
+  search: ReturnType<typeof useConfigSearch<any>>
   learn?: LearningContent | null
+  /** Search field aria-label + placeholder. */
+  searchLabel?: string
+  /** CollapsibleColumn label for the rail. */
+  railLabel?: string
   children: ReactNode
   drawer?: ReactNode
 }
@@ -52,6 +56,8 @@ export function ClaudeConfigShell<K extends string>({
   learn,
   children,
   drawer,
+  searchLabel = 'Search all config',
+  railLabel = 'Config',
 }: ClaudeConfigShellProps<K>) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [learnOpen, setLearnOpen] = useState(false)
@@ -115,7 +121,7 @@ export function ClaudeConfigShell<K extends string>({
 
   return (
     <div data-testid={testId} className="h-full w-full flex bg-bg text-fg">
-      <CollapsibleColumn id="config-rail" label="Config" widthClass="w-[264px]" testId="config-rail-column" surfaceClass="bg-fg text-bg-hi">
+      <CollapsibleColumn id="config-rail" label={railLabel} widthClass="w-[264px]" testId="config-rail-column" surfaceClass="bg-fg text-bg-hi">
       <div className="relative min-w-0 flex-1 h-full">
         <nav
           data-testid="config-rail"
@@ -139,8 +145,8 @@ export function ClaudeConfigShell<K extends string>({
               <input
                 ref={searchInputRef}
                 type="search"
-                aria-label="Search all config"
-                placeholder="Search all config"
+                aria-label={searchLabel}
+                placeholder={searchLabel}
                 value={searchQuery}
                 onChange={(e) => onSearch(e.target.value)}
                 onFocus={() => { setFocused(true); onSearchFocus() }}
@@ -194,7 +200,7 @@ export function ClaudeConfigShell<K extends string>({
             </div>
           </div>
 
-          <div className="shrink-0 px-5 pt-2 pb-6">
+          {learn && <div className="shrink-0 px-5 pt-2 pb-6">
             <button
               type="button"
               onClick={() => setLearnOpen((v) => !v)}
@@ -202,7 +208,7 @@ export function ClaudeConfigShell<K extends string>({
             >
               LEARN
             </button>
-          </div>
+          </div>}
         </nav>
         {showPanel && (
           <div

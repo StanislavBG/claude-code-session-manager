@@ -33,7 +33,7 @@ afterEach(() => {
   useUiChromePrefs.setState({ collapsedColumns: [] })
 })
 
-function render(onSelect = vi.fn(), activeKey = 'settings', query = '') {
+function render(onSelect = vi.fn(), activeKey = 'settings', query = '', learnOpt: { learn: LearningContent | null | undefined } = { learn: LEARN }) {
   const search = {
     bandProps: {
       searchQuery: query,
@@ -55,7 +55,7 @@ function render(onSelect = vi.fn(), activeKey = 'settings', query = '') {
         activeKey={activeKey}
         onSelect={onSelect}
         search={search}
-        learn={LEARN}
+        learn={learnOpt.learn}
       >
         <div>body</div>
       </ClaudeConfigShell>,
@@ -132,6 +132,11 @@ describe('ClaudeConfigShell', () => {
     const scroller = container.querySelector('[role="tablist"]')!.parentElement!
     expect(scroller.className).toMatch(/overflow-y-auto/)
     expect(scroller.contains(panel)).toBe(false)
+  })
+
+  it.each([null, undefined])('renders no LEARN button when learn is %s', (learn) => {
+    render(vi.fn(), 'settings', '', { learn })
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'LEARN')).toBe(false)
   })
 
   it('LEARN toggles the learn panel', () => {

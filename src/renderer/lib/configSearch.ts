@@ -16,8 +16,8 @@ import { basename } from './basename'
 
 export type ConfigSearchTab = 'memory' | 'claude-md' | 'settings' | 'mcp' | 'skills' | 'plugins' | 'agents'
 
-export interface ConfigSearchItem {
-  tab: ConfigSearchTab
+export interface ConfigSearchItem<T extends string = ConfigSearchTab> {
+  tab: T
   /** Unique across one load: `<tab>:<stable key>`. */
   id: string
   title: string
@@ -25,10 +25,10 @@ export interface ConfigSearchItem {
   keywords?: string[]
 }
 
-export interface ConfigSearchGroup {
-  tab: ConfigSearchTab
+export interface ConfigSearchGroup<T extends string = ConfigSearchTab> {
+  tab: T
   /** The best `limitPerTab` matches, best first. */
-  items: ConfigSearchItem[]
+  items: ConfigSearchItem<T>[]
   /** Every match in this tab, before the limit. */
   total: number
 }
@@ -50,7 +50,7 @@ const RANK_TITLE = 2
 const RANK_OTHER = 3
 
 /** Rank of an item for `terms`, or null when some term matches none of title/detail/keywords. */
-function rankOf(item: ConfigSearchItem, query: string, terms: string[]): number | null {
+function rankOf(item: ConfigSearchItem<string>, query: string, terms: string[]): number | null {
   const title = item.title.toLowerCase()
   const rest = [item.detail ?? '', ...(item.keywords ?? [])].join('\n').toLowerCase()
   if (!terms.every((t) => title.includes(t) || rest.includes(t))) return null
@@ -64,13 +64,18 @@ function rankOf(item: ConfigSearchItem, query: string, terms: string[]): number 
  * Case-insensitive search: every whitespace-separated term must match the title, detail or
  * a keyword. Ranked exact title > title prefix > title substring > detail/keyword match (ties
  * keep input order), grouped per tab in CONFIG_SEARCH_TAB_ORDER; tabs with no match are
- * omitted. A blank query returns [].
+ * omitted. A blank query returns []. `order` sets the group order for another tab set (App Settings).
  */
-export function searchConfig(items: ConfigSearchItem[], query: string, limitPerTab = 5): ConfigSearchGroup[] {
+export function searchConfig<T extends string = ConfigSearchTab>(
+  items: ConfigSearchItem<T>[],
+  query: string,
+  limitPerTab = 5,
+  order: readonly T[] = CONFIG_SEARCH_TAB_ORDER as unknown as readonly T[],
+): ConfigSearchGroup<T>[] {
   const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
   if (!q) return []
   const terms = q.split(' ')
-  const byTab = new Map<ConfigSearchTab, { item: ConfigSearchItem; rank: number; idx: number }[]>()
+  const byTab = new Map<T, { item: ConfigSearchItem<T>; rank: number; idx: number }[]>()
   items.forEach((item, idx) => {
     const rank = rankOf(item, q, terms)
     if (rank === null) return
@@ -78,8 +83,8 @@ export function searchConfig(items: ConfigSearchItem[], query: string, limitPerT
     list.push({ item, rank, idx })
     byTab.set(item.tab, list)
   })
-  const groups: ConfigSearchGroup[] = []
-  for (const tab of CONFIG_SEARCH_TAB_ORDER) {
+  const groups: ConfigSearchGroup<T>[] = []
+  for (const tab of order) {
     const hits = byTab.get(tab)
     if (!hits?.length) continue
     hits.sort((a, b) => a.rank - b.rank || a.idx - b.idx)

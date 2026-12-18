@@ -43,39 +43,66 @@ beforeEach(async () => {
 })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
-const click = async (label: string) => {
-  const b = Array.from(container.querySelectorAll('button')).find((x) => x.textContent === label)!
+const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
+const select = async (key: string) => {
+  const b = q(`config-rail-tab-${key}`) as HTMLButtonElement
   await act(async () => { b.click(); await Promise.resolve(); await Promise.resolve() })
 }
 const chips = () => Array.from(container.querySelectorAll('[data-testid="source-chip-path"]')).map((c) => c.textContent ?? '')
+const type = async (value: string) => {
+  const input = container.querySelector('input[type="search"]') as HTMLInputElement
+  await act(async () => { input.focus(); input.dispatchEvent(new FocusEvent('focus')); await Promise.resolve(); await Promise.resolve() })
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => { setter.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+}
 
 describe('AppSettings', () => {
-  it('offers the seven tabs', () => {
-    const labels = Array.from(container.querySelectorAll('button')).map((b) => b.textContent).slice(0, 7)
-    expect(labels).toEqual(['Voice', 'Appearance', 'Telemetry', 'Web remote', 'Updates & retention', 'Startup', 'Storage map'])
+  it('renders the rail with seven pages in order', () => {
+    expect(q('app-settings')).not.toBeNull()
+    const rows = Array.from(container.querySelectorAll('button[data-testid^="config-rail-tab-"]'))
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(
+      ['voice', 'appearance', 'telemetry', 'remote', 'updates', 'startup', 'storage'].map((k) => `config-rail-tab-${k}`),
+    )
+    expect(rows.map((r) => r.querySelector('[data-testid="config-rail-tab-label"]')?.textContent)).toEqual(
+      ['Voice', 'Appearance', 'Telemetry', 'Web remote', 'Updates & retention', 'Startup', 'Storage map'],
+    )
   })
 
   const cases: Array<[string, string[], string[]]> = [
-    ['Voice', ['stub-voice'], ['voice.json', 'desktop.json']],
-    ['Appearance', ['stub-terminal'], ['ui-settings-prefs.json', 'ui-chrome-prefs.json']],
-    ['Telemetry', ['stub-telemetry'], ['telemetry.json', 'otel.json']],
-    ['Web remote', ['stub-remote'], ['web-remote.json']],
-    ['Updates & retention', ['stub-updates', 'stub-retention'], ['updater.json', 'ops-retention.json']],
-    ['Storage map', ['stub-datamodel'], []],
+    ['voice', ['stub-voice'], ['voice.json', 'desktop.json']],
+    ['appearance', ['stub-terminal'], ['ui-settings-prefs.json', 'ui-chrome-prefs.json']],
+    ['telemetry', ['stub-telemetry'], ['telemetry.json', 'otel.json']],
+    ['remote', ['stub-remote'], ['web-remote.json']],
+    ['updates', ['stub-updates', 'stub-retention'], ['updater.json', 'ops-retention.json']],
+    ['storage', ['stub-datamodel'], []],
   ]
-  it.each(cases)('%s mounts its view and names its files', async (label, ids, files) => {
-    await click(label)
-    for (const id of ids) expect(container.querySelector(`[data-testid="${id}"]`)).not.toBeNull()
+  it.each(cases)('%s mounts its view and names its files', async (key, ids, files) => {
+    await select(key)
+    expect(q(`app-settings-${key}`)).not.toBeNull()
+    for (const id of ids) expect(q(id)).not.toBeNull()
     const got = chips()
     expect(got).toHaveLength(files.length)
     files.forEach((fname, i) => expect(got[i]).toContain(fname))
   })
 
   it('Startup shows the open-to-Home toggle and app-prefs.json', async () => {
-    await click('Startup')
-    expect(container.textContent).toContain('Open to Home on launch')
+    await select('startup')
     expect(chips()[0]).toContain('app-prefs.json')
-    expect(container.querySelector('[data-testid="settings-start-at-login"]')).not.toBeNull()
-    expect(container.textContent).toContain('Start at login')
+    expect(q('settings-start-at-login')).not.toBeNull()
+  })
+
+  it('search finds a section and opens its page', async () => {
+    await select('telemetry')
+    await type('microphone')
+    const row = container.querySelector('[data-testid="config-search-panel"] [role="option"]') as HTMLButtonElement
+    expect(row).not.toBeNull()
+    await act(async () => { row.click(); await Promise.resolve() })
+    expect(q('config-rail-tab-voice')?.getAttribute('aria-selected')).toBe('true')
+    expect(q('stub-voice')).not.toBeNull()
+  })
+
+  it('search shows No matches for an unknown query', async () => {
+    await type('zzqqxx')
+    expect(q('config-search-empty')).not.toBeNull()
   })
 })

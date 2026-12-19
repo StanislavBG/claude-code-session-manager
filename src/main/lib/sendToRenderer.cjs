@@ -51,4 +51,4 @@ function setRemoteFanout(fn) {
   _remoteFanout = typeof fn === 'function' ? fn : null;
 }
 
-module.exports = { sendIfAlive, setRemoteFanout };
+module.exports = { sendIfAlive, sendToWindow, setRemoteFanout };

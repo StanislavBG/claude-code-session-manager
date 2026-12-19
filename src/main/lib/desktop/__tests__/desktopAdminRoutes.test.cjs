@@ -250,7 +250,7 @@ function fakeWin() {
     isDestroyed() { return this.destroyed; },
     once(ev, fn) { ls[ev] = fn; }, removeListener(ev) { delete ls[ev]; },
     close() { this.destroyed = true; if (ls.closed) ls.closed(); },
-    webContents: { send: (ch, p) => sent.push([ch, p]) },
+    webContents: { isDestroyed: () => false, send: (ch, p) => sent.push([ch, p]) },
   };
 }
 const brokerWith = (wins) => createConfirmBroker({ BrowserWindow: { getAllWindows: () => wins } });

@@ -23,6 +23,7 @@ const { readBody, sendJson: rawSendJson } = require('../feedback-remote/localAdm
 /** Every admin reply carrying a reason also carries its plain sentence. */
 const sendJson = (res, code, body) => rawSendJson(res, code, require('./desktopContract.cjs').withMessage(body));
 const desktopSettings = require('./desktopSettings.cjs');
+const { sendToWindow } = require('../sendToRenderer.cjs');
 
 const BODY_MAX = 64 * 1024;
 const OFF = { ok: false, reason: 'desktop-control-off' };
@@ -101,7 +102,7 @@ function createConfirmBroker(deps = {}) {
     pending.delete(id);
     clearTimeout(e.timer);
     for (const off of e.offs) { try { off(); } catch { /* window gone */ } }
-    if (!answered) for (const w of live()) { try { w.webContents.send('desktop:confirm-cancel', { confirmId: id }); } catch { /* window gone */ } }
+    if (!answered) for (const w of live()) sendToWindow(w, 'desktop:confirm-cancel', { confirmId: id });
     e.resolve(value);
     return true;
   }
@@ -121,7 +122,8 @@ function createConfirmBroker(deps = {}) {
             if (!e.wins.some((x) => { try { return !x.isDestroyed(); } catch { return false; } })) end(confirmId, false, false);
           };
           try { w.once('closed', onClosed); e.offs.push(() => w.removeListener('closed', onClosed)); } catch { /* no events */ }
-          try { w.webContents.send('desktop:confirm-request', { confirmId, summary, countdownS }); } catch { /* window gone */ }
+          // Per-window only: a phone client cannot answer a desktop confirm.
+          sendToWindow(w, 'desktop:confirm-request', { confirmId, summary, countdownS });
         }
       });
     },

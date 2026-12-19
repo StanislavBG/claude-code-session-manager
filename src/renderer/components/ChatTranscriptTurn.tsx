@@ -1271,12 +1271,12 @@ function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
 
 /** The one Claude turn header (accent C avatar, bold Claude, age, chips) —
  *  shared by assistant replies and question turns. Extras go in children. */
-/** Live header phrase: '• working · <N>m' (<1m, Nh); bare '• working' when the start is unknown. */
+/** Live header phrase: 'working · <N>m' (<1m, Nh); bare 'working' when the start is unknown. */
 export function formatWorkingPhrase(startedAt: number | undefined, now: number): string {
-  if (typeof startedAt !== 'number') return '• working'
+  if (typeof startedAt !== 'number') return 'working'
   const mins = Math.max(0, Math.floor((now - startedAt) / 60000))
   const age = mins < 1 ? '<1m' : mins >= 60 ? `${Math.floor(mins / 60)}h` : `${mins}m`
-  return `• working · ${age}`
+  return `working · ${age}`
 }
 
 function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number }) {
@@ -1292,7 +1292,7 @@ function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }:
       {working ? (
         <span data-testid="chat-turn-working" className="text-[12px] text-fg-dim">
           <span data-testid="chat-turn-working-dot" aria-hidden="true" className="mr-1.5 inline-block h-[6px] w-[6px] rounded-full bg-fg align-middle" />
-          {formatWorkingPhrase(workingStartedAt, Date.now()).slice(2)}
+          {formatWorkingPhrase(workingStartedAt, Date.now())}
         </span>
       ) : (
         <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>

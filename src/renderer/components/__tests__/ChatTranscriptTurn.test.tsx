@@ -878,3 +878,13 @@ describe('Turn — settled question has no needs frame (PRD 5889)', () => {
     expect(el.querySelector('[data-testid="question-progress"]')).toBeNull()
   })
 })
+
+describe('formatWorkingPhrase — unprefixed', () => {
+  it('returns bare/aged phrases without a bullet prefix', async () => {
+    const { formatWorkingPhrase } = await import('../ChatTranscriptTurn')
+    expect(formatWorkingPhrase(undefined, 0)).toBe('working')
+    expect(formatWorkingPhrase(0, 30_000)).toBe('working · <1m')
+    expect(formatWorkingPhrase(0, 3 * 60_000)).toBe('working · 3m')
+    expect(formatWorkingPhrase(0, 2 * 3_600_000)).toBe('working · 2h')
+  })
+})

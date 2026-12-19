@@ -30,7 +30,7 @@ function plural(n: number, one: string, many: string): string {
 export function FoldLine({
   variant, count, summary, tone = 'neutral', names, open, onToggle, children, trailing,
 }: FoldLineProps) {
-  const chevron = open ? '▾' : '▸'
+  const chevron = open ? '⌄' : '›'
   const testid = `chat-fold-${variant}`
   let button: ReactNode
   if (variant === 'updates') {
@@ -64,7 +64,7 @@ export function FoldLine({
         title={summary || undefined}
         className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-medium text-fg"
       >
-        <span aria-hidden>{chevron}</span>
+        <span aria-hidden className="text-fg-faint">{chevron}</span>
         <span>{label}</span>
         {nameText && <span className="text-fg-dim">· {nameText}</span>}
         {trailing}

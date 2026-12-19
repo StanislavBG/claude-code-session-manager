@@ -18,18 +18,19 @@ describe('FoldLine', () => {
     const b = q('chat-fold-updates')!
     expect(b.textContent).toContain('3 updates')
     expect(b.textContent).toContain('tests pass')
-    expect(b.textContent).toContain('▸')
+    expect(b.textContent).toContain('›')
+    expect(b.textContent).not.toMatch(/[▸▾]/)
     expect(q('chat-fold-dot')!.className).toContain('bg-sage')
     render(createElement(FoldLine, { variant: 'updates', count: 1, summary: '', tone: 'needs', open: true, onToggle: () => {} }))
     expect(q('chat-fold-updates')!.textContent).toContain('1 update')
     expect(q('chat-fold-updates')!.textContent).not.toContain('1 updates')
-    expect(q('chat-fold-updates')!.textContent).toContain('▾')
+    expect(q('chat-fold-updates')!.textContent).toContain('⌄')
     expect(q('chat-fold-dot')!.className).toContain('bg-accent')
   })
 
   it('tools label with names; singular', () => {
     render(createElement(FoldLine, { variant: 'tools', count: 3, summary: '', names: ['Read', 'Grep', 'Bash'], open: false, onToggle: () => {} }))
-    expect(q('chat-fold-tools')!.textContent).toBe('▸Used 3 tools· Read, Grep, Bash')
+    expect(q('chat-fold-tools')!.textContent).toBe('›Used 3 tools· Read, Grep, Bash')
     render(createElement(FoldLine, { variant: 'tools', count: 1, summary: '', names: ['Read'], open: false, onToggle: () => {} }))
     expect(q('chat-fold-tools')!.textContent).toContain('Used 1 tool·')
   })

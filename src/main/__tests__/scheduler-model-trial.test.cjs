@@ -39,7 +39,7 @@ test('no config: unchanged', () => {
 test('exact log line', () => {
   expect(formatModelTrialLog({ arm: 'control', model: 'opus', goalType: 'doc' })).toBe('[scheduler] model-trial: arm=control model=opus goal=doc');
 });
-test('trial arm model reaches the spawn argv', async () => {
+test('resolveJobTrialForSpawn trial model yields the trial model in buildClaudeSpawnArgs (executeJob wiring: see the executeJob test)', async () => {
   const deps = mkDeps({ ledger: { slug: '1-a', arm: 'trial', model: 'haiku', goal: 'wire' } });
   const r = await resolveJobTrialForSpawn({ ...spawnIn, prdPath: null, deps });
   const argBase = { sessionId: 's', resume: false, systemPrompt: 'You are dev-lead.', toolScope: null };

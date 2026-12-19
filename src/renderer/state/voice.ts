@@ -1125,6 +1125,15 @@ export const useVoice = create<VoiceState>((set, get) => {
     // because main only emits `down` for fresh keydowns in toggle mode.
     if (mode !== 'hold' || source === 'global') return
 
+    // A down that landed during the ensure-mic check ended did-not-engage
+    // (hotkeyState 'idle'), so the branches below never fire. Cancel that
+    // press's queued start here — only for the pressing tab.
+    if (pendingMicStart && pendingMicStart.tabId === (tabId ?? '')) {
+      pendingMicStart = null
+      log.info('voice-hotkey', 'up.cancel-pending-mic-start', { tabId })
+      if (s.statusPill !== 'idle') set({ statusPill: 'idle' })
+    }
+
     if (s.hotkeyState === 'armed') {
       // Released before model ready → cancel silently (PRD state machine).
       // Drop the auto-promote subscriber so a late ready-flip doesn't

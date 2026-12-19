@@ -117,4 +117,76 @@ describe('voice.ts startRecording — voice:ensure-mic gate', () => {
       expect(ensureMic).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('hotkey down/up handlers during the check', () => {
+    function deferred() {
+      let resolve!: (v: { status: string }) => void
+      const promise = new Promise<{ status: string }>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+    const press = (u: any, phase: 'down' | 'up', mode: 'hold' | 'toggle' = 'hold', tabId = 't1') =>
+      u.getState().armHotkey({ phase, source: 'app', mode, tabId })
+
+    it('hold: down, up, resolve granted -> no recording, pill idle', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      press(useVoice, 'down')
+      await flush()
+      press(useVoice, 'up')
+      d.resolve({ status: 'granted' })
+      await flush(); await flush()
+      expect(createRecognition).not.toHaveBeenCalled()
+      expect(useVoice.getState().isRecording).toBe(false)
+      expect(useVoice.getState().statusPill).toBe('idle')
+    })
+
+    it('hold: down, resolve while held -> recording starts', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      press(useVoice, 'down')
+      await flush()
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+    })
+
+    it('hold: down, up, down, resolve -> exactly one recording', async () => {
+      const d = deferred()
+      const ensureMic = vi.fn(() => d.promise)
+      install(ensureMic)
+      const { useVoice } = await load()
+      press(useVoice, 'down')
+      await flush()
+      press(useVoice, 'up')
+      press(useVoice, 'down')
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+      await flush(); await flush()
+      expect(createRecognition).toHaveBeenCalledTimes(1)
+      expect(ensureMic).toHaveBeenCalledTimes(1)
+    })
+
+    it('hold: key-up for another tab does not cancel the pending start', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      press(useVoice, 'down', 'hold', 't1')
+      await flush()
+      press(useVoice, 'up', 'hold', 't2')
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+    })
+
+    it('toggle: down then resolve -> recording starts (unchanged)', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      press(useVoice, 'down', 'toggle')
+      await flush()
+      press(useVoice, 'up', 'toggle')
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+    })
+  })
 })

@@ -19,7 +19,7 @@ export function SessionSummaryCard({ meta, headline, body, chips, needsYou, onRe
   return (
     <div data-testid="chat-session-summary" className="bg-white border border-border rounded-[14px] p-6 flex flex-col gap-[14px]">
       <div data-testid="chat-summary-meta" className="text-xs text-fg-dim">Session summary · {meta}</div>
-      <div data-testid="chat-summary-headline" className="font-serif text-[24px] leading-snug text-fg">{headline}</div>
+      <div data-testid="chat-summary-headline" className="font-serif text-[24px] leading-snug text-fg line-clamp-2" title={typeof headline === 'string' ? headline : undefined}>{headline}</div>
       <p data-testid="chat-summary-body" className="text-sm text-fg-dim">{body}</p>
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -77,7 +77,7 @@ export function stripMarkdown(text: string): string {
   return out
 }
 
-/** Split text into a first-sentence headline (≤140 chars) and the remaining body. */
+/** Split text into the whole first sentence (headline; the card clamps it to 2 lines) and the remaining body. */
 export function splitHeadline(text: string): { headline: string; body: string } {
   const t = (text ?? '').trim()
   if (!t) return { headline: '', body: '' }
@@ -95,16 +95,7 @@ export function splitHeadline(text: string): { headline: string; body: string } 
     end = i + 1
     break
   }
-  let headline = t.slice(0, end).trim()
-  let body = t.slice(end).trim()
-  if (headline.length > 140) {
-    let cut = headline.lastIndexOf(' ', 139)
-    if (cut <= 0) cut = 139
-    const rest = headline.slice(cut).trim()
-    headline = headline.slice(0, cut).trimEnd() + '…'
-    body = [rest, body].filter(Boolean).join(' ')
-  }
-  return { headline, body }
+  return { headline: t.slice(0, end).trim(), body: t.slice(end).trim() }
 }
 
 export interface ReplyExchange { ts: string; result: string; summary: string }

@@ -47,4 +47,10 @@ describe('LiveStep', () => {
     expect(el.querySelector('[data-testid="chat-live-step-label"]')!.textContent).toBe('Working…')
     expect(el.querySelector('[data-testid="chat-live-step-command"]')).toBeNull()
   })
+
+  it('renders no elapsed timer when startedAt is absent', () => {
+    const el = mount(createElement(LiveStep, { label: 'Working…' }))
+    expect(el.querySelector('[data-testid="chat-live-step"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="chat-live-step-elapsed"]')).toBeNull()
+  })
 })

@@ -255,3 +255,40 @@ test('spacing + alignment: user card gap, open question indent, menu under open 
   await q.ctx.close()
   expect(errors).toEqual([])
 })
+
+test('header at 1440x1000: same row + h1 geometry at every level', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open(WIDE, 'light', errors)
+  const seen: { h1Top: number; h1H: number; actTop: number }[] = []
+  for (const level of LEVELS) {
+    await selectLevel(page, level)
+    seen.push(await page.locator('[data-testid="epic-detail"] > header').first().evaluate((hd) => {
+      const h1 = (hd.querySelector('h1') as HTMLElement).getBoundingClientRect()
+      const act = (hd.querySelector('[data-testid="epic-detail-actions"]') as HTMLElement).getBoundingClientRect()
+      return { h1Top: h1.top, h1H: h1.height, actTop: act.top }
+    }))
+  }
+  for (const [i, s] of seen.entries()) {
+    expect(Math.abs(s.actTop - s.h1Top), `${LEVELS[i]}: actions share the h1 row`).toBeLessThanOrEqual(1)
+    expect(s.h1Top, `${LEVELS[i]}: h1 top`).toBe(seen[0].h1Top)
+    expect(s.h1H, `${LEVELS[i]}: h1 height`).toBe(seen[0].h1H)
+  }
+  await ctx.close()
+  expect(errors).toEqual([])
+})
+
+test('streaming header reads working · 3m with a tools fold under the live step', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open(WIDE, 'light', errors, '#streaming')
+  const live = page.getByTestId('epic-live-turn')
+  await expect(live.getByTestId('chat-turn-header')).toContainText('working · 3m')
+  const pos = await live.evaluate((el) => {
+    const step = el.querySelector('[data-testid="chat-live-step"]') as HTMLElement
+    const fold = el.querySelector('[data-testid="chat-fold-tools"]') as HTMLElement | null
+    return { stepBottom: step.getBoundingClientRect().bottom, foldTop: fold ? fold.getBoundingClientRect().top : null }
+  })
+  expect(pos.foldTop, 'tools fold present').not.toBeNull()
+  expect(pos.foldTop!).toBeGreaterThanOrEqual(pos.stepBottom)
+  await ctx.close()
+  expect(errors).toEqual([])
+})

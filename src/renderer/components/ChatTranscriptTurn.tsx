@@ -1267,7 +1267,15 @@ function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
 
 /** The one Claude turn header (accent C avatar, bold Claude, age, chips) —
  *  shared by assistant replies and question turns. Extras go in children. */
-function ClaudeTurnHeader({ turn, children }: { turn: ChatTurn; children?: ReactNode }) {
+/** Live header phrase: '● working · <N>m' (<1m, Nh); bare '● working' when the start is unknown. */
+export function formatWorkingPhrase(startedAt: number | undefined, now: number): string {
+  if (typeof startedAt !== 'number') return '● working'
+  const mins = Math.max(0, Math.floor((now - startedAt) / 60000))
+  const age = mins < 1 ? '<1m' : mins >= 60 ? `${Math.floor(mins / 60)}h` : `${mins}m`
+  return `● working · ${age}`
+}
+
+function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number }) {
   return (
     <div className="mb-1.5 flex items-center gap-2" data-testid="chat-turn-header">
       <div
@@ -1277,7 +1285,11 @@ function ClaudeTurnHeader({ turn, children }: { turn: ChatTurn; children?: React
         C
       </div>
       <span className="text-[14px] font-bold text-fg">Claude</span>
-      <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
+      {working ? (
+        <span data-testid="chat-turn-working" className="text-[12px] text-accent">{formatWorkingPhrase(workingStartedAt, Date.now())}</span>
+      ) : (
+        <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
+      )}
       <AttributionChips attribution={turn.attribution} />
       {children}
     </div>
@@ -1305,7 +1317,10 @@ function TurnComponent({
   onShowRaw,
   briefText,
   onStop,
+  liveStartedAt,
 }: {
+  /** In-flight turn only: when the run started (undefined = unknown). Drives the '● working · Nm' header. */
+  liveStartedAt?: number
   turn: ChatTurn
   cwd: string
   /** Primary root for resolving relative file links in this turn (clicks,
@@ -1723,11 +1738,12 @@ function TurnComponent({
   const isIncomplete = !!(turn.attribution?.isApiErrorMessage || turn.attribution?.interruptedByShutdown)
   const bubbleCorners = 'rounded-tl-sm rounded-tr-lg rounded-br-lg rounded-bl-lg'
   const bodyTone = isIncomplete ? ERROR_TEXT : 'text-fg'
-  const foldTools = toolStripVariant === 'collapsible' && !isRunning && !!turn.toolUses?.length
+  // The live turn folds its tool uses too ('Used N tools' under the LiveStep).
+  const foldTools = toolStripVariant === 'collapsible' && !!turn.toolUses?.length
   const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
     <div className="group max-w-[90%]" data-testid="chat-turn-assistant">
-      <ClaudeTurnHeader turn={turn}>
+      <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
         {onQuote && presentation === 'text' && (
           <button

@@ -88,3 +88,15 @@ describe('useDetailLevelKeys', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 })
+
+describe('DetailMenu trigger width', () => {
+  it('keeps one fixed min width at every level so the header row never reflows', () => {
+    const classes = (['summary', 'brief', 'standard', 'detail', 'raw'] as ChatVerbosity[]).map((value) => {
+      render(createElement(DetailMenu, { value, onChange: () => {} }))
+      return q('chat-detail-menu')!.className
+    })
+    expect(classes[0]).toMatch(/\bmin-w-\[\d+px\]/)
+    expect(classes[0]).toContain('whitespace-nowrap')
+    expect(new Set(classes).size).toBe(1)
+  })
+})

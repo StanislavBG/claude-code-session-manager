@@ -42,7 +42,8 @@ export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-dim hover:bg-bg-elev"
+        // Fixed min width: the level label's width must not reflow the header row.
+        className="inline-flex min-w-[124px] items-center justify-between gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs text-fg-dim hover:bg-bg-elev"
       >
         Detail <span className="font-semibold text-fg">{CHAT_VERBOSITY_META[value].label}</span> ▾
       </button>

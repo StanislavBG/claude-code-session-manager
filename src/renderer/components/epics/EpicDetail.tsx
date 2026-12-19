@@ -976,8 +976,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
     return rows
   }, [chat?.stream, chat?.liveToolUses, liveStartedAt])
   const rawLogRows = useMemo(
-    () => (isRaw && running && liveRawRows.length ? [...rawRows, ...liveRawRows] : rawRows),
-    [isRaw, running, rawRows, liveRawRows],
+    () => (isRaw && liveRawRows.length ? [...rawRows, ...liveRawRows] : rawRows),
+    [isRaw, rawRows, liveRawRows],
   )
   const chatTone = chatToneFor(status, liveChatState)
   const attachedPrds = epicPrds(epicId, snapshots)
@@ -1131,17 +1131,18 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" data-testid="epic-detail">
       <header className="shrink-0 border-b border-line px-7 pt-5">
+        {/* Tags sit above the row so the title h1 and the actions share one row at every level. */}
+        <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
+          <StatusPill tone={chatTone} />
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line" title={metaTitle}>
+            {promptSession.tag && <span data-testid="epic-detail-kind">{epicKindLabel(promptSession.tag)}</span>}
+            <EpicAgentCliChip cli={promptSession.agentCli} model={promptSession.agentCliModel} />
+            <EpicStartedByTag epic={promptSession} />
+            <span data-testid="epic-detail-state-phrase">{`${promptSession.tag ? '· ' : ''}${statePhrase} · ${conversationTurnCount} turn${conversationTurnCount === 1 ? '' : 's'}`}</span>
+          </span>
+        </div>
         <div className="flex flex-wrap items-start gap-x-3.5 gap-y-2" data-testid="epic-detail-header-row">
-          <div className="min-w-[60%] flex-1">
-            <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
-              <StatusPill tone={chatTone} />
-              <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line" title={metaTitle}>
-                {promptSession.tag && <span data-testid="epic-detail-kind">{epicKindLabel(promptSession.tag)}</span>}
-                <EpicAgentCliChip cli={promptSession.agentCli} model={promptSession.agentCliModel} />
-                <EpicStartedByTag epic={promptSession} />
-                <span data-testid="epic-detail-state-phrase">{`${promptSession.tag ? '· ' : ''}${statePhrase} · ${conversationTurnCount} turn${conversationTurnCount === 1 ? '' : 's'}`}</span>
-              </span>
-            </div>
+          <div className="min-w-[min(60%,520px)] flex-1">
             <div className="flex min-w-0 items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
               <EpicTitle epicId={epicId} title={title} goal={goal} />
             </div>
@@ -1168,7 +1169,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
               </div>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="epic-detail-actions">
             {onOpenActivity && (
               <button
                 type="button"
@@ -1394,7 +1395,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                     <div data-testid="epic-summary-working" className="min-w-0">
                       <LiveStep
                         label={liveStepLabel(chat?.liveToolUses?.[chat.liveToolUses.length - 1])}
-                        startedAt={liveStartedAt ?? Date.now()}
+                        startedAt={liveStartedAt ?? undefined}
                         onStop={() => window.api.chat.cancel(epicId)}
                       />
                     </div>
@@ -1570,6 +1571,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                     toolUses: chat?.liveToolUses,
                     at: liveStartedAt ?? Date.now(),
                   }}
+                  liveStartedAt={liveStartedAt ?? undefined}
                   cwd={cwd}
                   linkCwd={linkCwd}
                   tabId={epicId}

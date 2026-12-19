@@ -8,9 +8,10 @@ export function formatElapsed(ms: number): string {
 /** The live turn's single in-flight step row: pulsing dot, label, command, elapsed timer, optional Stop. */
 export function LiveStep({
   label, command, startedAt, onStop,
-}: { label: string; command?: string; startedAt: number; onStop?: () => void }) {
+}: { label: string; command?: string; startedAt?: number; onStop?: () => void }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (typeof startedAt !== 'number') return
     setNow(Date.now())
     const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
@@ -22,9 +23,11 @@ export function LiveStep({
       {command && (
         <span data-testid="chat-live-step-command" className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[12px] text-fg-dim">{command}</span>
       )}
-      <span data-testid="chat-live-step-elapsed" className="ml-auto shrink-0 whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-dim">
-        {formatElapsed(now - startedAt)}
-      </span>
+      {typeof startedAt === 'number' && (
+        <span data-testid="chat-live-step-elapsed" className="ml-auto shrink-0 whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-dim">
+          {formatElapsed(now - startedAt)}
+        </span>
+      )}
       {onStop && (
         <button
           type="button"

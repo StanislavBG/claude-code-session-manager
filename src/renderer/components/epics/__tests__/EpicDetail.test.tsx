@@ -1959,4 +1959,52 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelectorAll('[data-testid="chat-turn-user-brief"]').length).toBeGreaterThan(0)
     })
   })
+
+  describe('live header + raw orphans (PRD 5911)', () => {
+    async function setup(level: 'standard' | 'raw' | 'summary', chat: Record<string, unknown>) {
+      installWindowApiMock()
+      const { useChatPrefs } = await import('../../../state/chatPrefs')
+      useChatPrefs.setState({ verbosity: level, perProject: {} })
+      const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      useChat.setState({ chats: { [session.id]: { turns: [{ id: 'u', role: 'user', text: 'go', at: Date.now() }], running: true, stream: '', queuedPosition: 0, started: true, liveToolUses: [], queue: [], ...chat } as any } })
+      return mount(createElement(EpicDetail, { promptSession: session }))
+    }
+    const header = (el: HTMLElement) => el.querySelector('[data-testid="epic-live-turn"] [data-testid="chat-turn-header"]')!.textContent!
+    const tool = (startedAt?: number) => ({ id: 'tu-1', kind: 'tool', label: 'Bash', ...(startedAt ? { startedAt } : {}) })
+
+    it('reads ● working · 3m with a known start, and folds the live tools under the LiveStep', async () => {
+      const el = await setup('standard', { liveToolUses: [tool(Date.now() - 3 * 60_000 - 5_000)] })
+      expect(header(el)).toContain('● working · 3m')
+      expect(header(el)).not.toContain('ago')
+      const live = el.querySelector('[data-testid="epic-live-turn"]')!
+      const step = live.querySelector('[data-testid="chat-live-step"]')!
+      const fold = live.querySelector('[data-testid="chat-fold-tools"]')!
+      expect(fold.textContent).toContain('Used 1 tool')
+      expect(step.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('reads <1m under a minute and Nh past an hour', async () => {
+      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 20_000)] }))).toContain('● working · <1m')
+      act(() => root?.unmount()); container?.remove()
+      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 125 * 60_000)] }))).toContain('● working · 2h')
+    })
+
+    it('reads bare ● working when the start is unknown', async () => {
+      const el = await setup('standard', { liveToolUses: [tool()] })
+      expect(header(el)).toContain('● working')
+      expect(header(el)).not.toContain('·')
+    })
+
+    it('summary working row shows no elapsed timer without a start', async () => {
+      const el = await setup('summary', { liveToolUses: [tool()] })
+      expect(el.querySelector('[data-testid="epic-summary-working"] [data-testid="chat-live-step"]')).not.toBeNull()
+      expect(el.querySelector('[data-testid="epic-summary-working"] [data-testid="chat-live-step-elapsed"]')).toBeNull()
+    })
+
+    it('at raw shows a not-running chat\'s orphan liveToolUses as a raw tool row', async () => {
+      const el = await setup('raw', { running: false, liveToolUses: [tool(Date.now() - 1000)] })
+      const rows = [...el.querySelectorAll('[data-testid="chat-raw-row"]')].map((r) => r.textContent)
+      expect(rows.some((t) => t!.includes('Bash'))).toBe(true)
+    })
+  })
 })

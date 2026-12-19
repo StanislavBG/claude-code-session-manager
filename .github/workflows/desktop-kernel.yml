@@ -1,0 +1,178 @@
+name: Desktop kernel
+# Builds SM's renamed Freefall kernel (brain runtime + OS client) for one upstream
+# tag and publishes sm-desktop-<os>-<arch> archives + SHA256SUMS to SM's GitHub
+# Release. Manual only (workflow_dispatch): the architect dispatches it from the
+# host after merge; no scheduler job can run it.
+# Design: session-manager-operations/architecture/desktop-control-embedded.md
+# (Per piece: CI build and delivery; Failure path).
+# Inputs reach run: steps only through env: (never ${{ }} inside a script).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream Freefall tag (e.g. v0.3.0)'
+        required: true
+      release_tag:
+        description: 'SM release tag to upload into (e.g. desktop-kernel-v0.3.0)'
+        required: true
+concurrency:
+  group: desktop-kernel
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TAG: ${{ inputs.tag }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad tag: $TAG"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo "bad release_tag: $RELEASE_TAG"; exit 1; }
+
+  build:
+    needs: validate
+    name: build-${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: x64, runner: ubuntu-24.04, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt }
+          - { os: win32, arch: x64, runner: windows-latest, client: sm-desktop-windows.exe, crate: freefall-windows, lock: brain-lock-windows.txt }
+          - { os: darwin, arch: arm64, runner: macos-latest, client: sm-desktop-mac, swiftArch: arm64, lock: brain-lock.txt }
+          - { os: darwin, arch: x64, runner: macos-latest, client: sm-desktop-mac, swiftArch: x86_64, lock: brain-lock.txt }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag }}
+      KOS: ${{ matrix.os }}
+      KARCH: ${{ matrix.arch }}
+      CLIENT: ${{ matrix.client }}
+      CRATE: ${{ matrix.crate }}
+      SWIFT_ARCH: ${{ matrix.swiftArch }}
+      LOCK: ${{ matrix.lock }}
+    steps:
+      - name: Checkout SM
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: sm
+          persist-credentials: false
+      - name: Checkout upstream Freefall at tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: walidboulanouar/freefall
+          ref: ${{ inputs.tag }}
+          path: upstream
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply rename patches
+        run: |
+          set -euo pipefail
+          # Any non-zero exit fails the job: 1 stale hunk, 2 no patches for the tag, 3 source not at the tag.
+          node sm/scripts/desktop-kernel/apply-patches.cjs --out "$GITHUB_WORKSPACE/src" "$GITHUB_WORKSPACE/upstream" "$TAG"
+      - name: Read RUST_TOOLCHAIN from upstream ci.yml
+        run: |
+          set -euo pipefail
+          tc="$(sed -n -E 's/^[[:space:]]*RUST_TOOLCHAIN:[[:space:]]*"?([0-9A-Za-z._-]+)"?[[:space:]]*$/\1/p' upstream/.github/workflows/ci.yml | head -1)"
+          if [ -z "$tc" ]; then echo "RUST_TOOLCHAIN not found in upstream .github/workflows/ci.yml"; exit 1; fi
+          echo "RUST_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
+      - name: Build client (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE"
+          mkdir -p stage/bin && cp "src/clients/target/release/$CLIENT" stage/bin/
+      - name: Build client (Windows)
+        if: matrix.os == 'win32'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
+          rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE" --target x86_64-pc-windows-msvc
+          mkdir -p stage/bin && cp "src/clients/target/x86_64-pc-windows-msvc/release/$CLIENT" stage/bin/
+      - name: Build client (macOS)
+        if: matrix.os == 'darwin'
+        run: |
+          set -euo pipefail
+          swift build -c release --package-path src/app --product "$CLIENT" --arch "$SWIFT_ARCH"
+          bin="$(swift build -c release --package-path src/app --arch "$SWIFT_ARCH" --show-bin-path)"
+          mkdir -p stage/bin && cp "$bin/$CLIENT" stage/bin/
+      - name: Install brain runtime (hash-locked)
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
+          mkdir -p stage/brain/site-packages
+          "$PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps \
+            --target stage/brain/site-packages -r "src/scripts/$LOCK"
+          "$PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
+            --target stage/brain/site-packages ./src
+      - name: Add protocol and notices
+        run: |
+          set -euo pipefail
+          mkdir -p stage/protocol stage/THIRD_PARTY_NOTICES
+          cp src/protocol/freefall-protocol.v1.json stage/protocol/
+          cp src/LICENSE stage/THIRD_PARTY_NOTICES/freefall-LICENSE
+      - name: Verify archive contents
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in "bin/$CLIENT" brain/site-packages/freefall protocol/freefall-protocol.v1.json THIRD_PARTY_NOTICES/freefall-LICENSE; do
+            if [ ! -e "stage/$f" ]; then echo "missing: $f"; missing=1; fi
+          done
+          [ "$missing" = 0 ] || exit 1
+      - name: Pack archive
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tar -czf "out/sm-desktop-$KOS-$KARCH.tar.gz" -C stage .
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sm-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: out/sm-desktop-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    # needs the whole matrix: one failed arch means nothing is uploaded.
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: sm-desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum sm-desktop-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create prerelease if missing and upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$REPO" --prerelease --title "$RELEASE_TAG" \
+              --notes "SM desktop kernel built from upstream Freefall $TAG"
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$REPO" --clobber dist/sm-desktop-*.tar.gz dist/SHA256SUMS

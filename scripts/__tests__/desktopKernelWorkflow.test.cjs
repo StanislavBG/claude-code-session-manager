@@ -1,0 +1,95 @@
+/**
+ * desktopKernelWorkflow.test.cjs — .github/workflows/desktop-kernel.yml shape
+ * (PRD 5936 ac-1..ac-5). Parses the YAML with js-yaml; no network.
+ *
+ * Run: timeout 300 npx vitest run scripts/__tests__/desktopKernelWorkflow
+ */
+
+'use strict';
+
+import { test, expect, describe } from 'vitest';
+const fs = require('node:fs');
+const path = require('node:path');
+const yaml = require('js-yaml');
+
+const FILE = path.join(__dirname, '..', '..', '.github', 'workflows', 'desktop-kernel.yml');
+const raw = fs.readFileSync(FILE, 'utf8');
+const wf = yaml.load(raw);
+const jobs = wf.jobs;
+const build = jobs.build;
+const publish = jobs.publish;
+const allSteps = Object.values(jobs).flatMap((j) => j.steps || []);
+const runOf = (job) => (job.steps || []).filter((s) => s.run).map((s) => s.run).join('\n');
+
+describe('desktop-kernel workflow', () => {
+  test('ac-1: dispatch inputs validated by regex first, reach run: only via env', () => {
+    const on = wf.on || wf[true];
+    expect(Object.keys(on)).toEqual(['workflow_dispatch']);
+    expect(Object.keys(on.workflow_dispatch.inputs).sort()).toEqual(['release_tag', 'tag']);
+    const first = jobs.validate.steps[0];
+    expect(first.run).toMatch(/\[\[ "\$TAG" =~ \^/);
+    expect(first.run).toMatch(/\[\[ "\$RELEASE_TAG" =~ \^/);
+    expect(jobs.validate.env.TAG).toContain('inputs.tag');
+    expect(build.needs).toBe('validate');
+    for (const s of allSteps) if (s.run) expect(s.run).not.toMatch(/\$\{\{/);
+  });
+
+  test('ac-1: matrix covers the five targets and apply-patches runs first', () => {
+    const t = build.strategy.matrix.include.map((m) => `${m.os}-${m.arch}`).sort();
+    expect(t).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64']);
+    const firstRun = build.steps.find((s) => s.run);
+    expect(firstRun.run).toContain('scripts/desktop-kernel/apply-patches.cjs');
+    expect(firstRun.run).toContain('set -euo pipefail');
+    expect(build.defaults.run.shell).toBe('bash');
+  });
+
+  test('ac-2: archive contents, hash-locked brain, verify step', () => {
+    const r = runOf(build);
+    expect(r).toMatch(/pip install[^\n]*--require-hashes[\s\S]*-r "src\/scripts\/\$LOCK"/);
+    const locks = build.strategy.matrix.include.map((m) => m.lock);
+    expect(new Set(locks)).toEqual(new Set(['brain-lock.txt', 'brain-lock-windows.txt']));
+    const verify = build.steps.find((s) => /verify/i.test(s.name));
+    for (const f of ['bin/$CLIENT', 'brain/', 'protocol/freefall-protocol.v1.json', 'THIRD_PARTY_NOTICES/freefall-LICENSE']) {
+      expect(verify.run).toContain(f);
+    }
+    expect(verify.run).toMatch(/exit 1/);
+    const pack = build.steps.findIndex((s) => /pack/i.test(s.name));
+    expect(build.steps.indexOf(verify)).toBeLessThan(pack);
+    const clients = build.strategy.matrix.include.map((m) => m.client);
+    for (const c of clients) expect(c).toMatch(/^sm-desktop-/);
+  });
+
+  test('ac-3: RUST_TOOLCHAIN read from upstream ci.yml, never hard-coded', () => {
+    const step = build.steps.find((s) => s.run && s.run.includes('RUST_TOOLCHAIN not found'));
+    expect(step.run).toContain('.github/workflows/ci.yml');
+    expect(step.run).toMatch(/exit 1/);
+    expect(raw).not.toMatch(/\b1\.\d{2,}\.\d+\b/);
+    expect(raw).not.toMatch(/toolchain install "?(stable|nightly|\d)/);
+  });
+
+  test('ac-4: only the three pinned actions; permissions contents:write only', () => {
+    const allowed = new Set([
+      'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+      'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+      'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
+    ]);
+    const uses = allSteps.filter((s) => s.uses).map((s) => s.uses);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) expect(allowed.has(u)).toBe(true);
+    for (const j of Object.values(jobs)) expect(j.uses).toBeUndefined();
+    expect(wf.permissions).toEqual({ contents: 'write' });
+    for (const j of Object.values(jobs)) if (j.permissions) expect(j.permissions).toEqual({ contents: 'write' });
+  });
+
+  test('ac-5: fail-fast off, build-<os>-<arch> names, publish gated on all', () => {
+    expect(build.strategy['fail-fast']).toBe(false);
+    expect(build.name).toBe('build-${{ matrix.os }}-${{ matrix.arch }}');
+    expect([].concat(publish.needs)).toContain('build');
+    expect(publish.if).toBeUndefined();
+    const r = runOf(publish);
+    expect(r).toMatch(/gh release view "\$RELEASE_TAG"[\s\S]*gh release create "\$RELEASE_TAG"[^\n]*--prerelease/);
+    expect(r).toMatch(/gh release upload[^\n]*--clobber/);
+    expect(r).toMatch(/sha256sum[^\n]*> SHA256SUMS/);
+    expect(r).toContain('SHA256SUMS');
+  });
+});

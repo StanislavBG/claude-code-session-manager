@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { OPS_ROOT_DIR } = require('../src/main/lib/opsOwnership.cjs');
 
 function readArms(home) {
   /** slug -> Set(arm) recorded at first line only; mixed if a later line disagrees */
@@ -47,7 +48,7 @@ function readFirstVerdicts(projects) {
   let dirs = [];
   try { dirs = fs.readdirSync(projects); } catch { return out; }
   for (const d of dirs) {
-    const pr = path.join(projects, d, 'session-manager-operations', 'plan-records');
+    const pr = path.join(projects, d, OPS_ROOT_DIR, 'plan-records');
     let epics = [];
     try { epics = fs.readdirSync(pr); } catch { continue; }
     for (const e of epics) {

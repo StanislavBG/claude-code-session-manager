@@ -34,7 +34,7 @@ Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe
 | win32-x64 | built-from-source | Rust `freefall-windows` + embeddable Python (upstream `build-msi.ps1` recipe, minus the MSI) |
 | win32-arm64 | unsupported | upstream builds and tests only x64; the Windows backends are unverified on ARM. User sees: "Desktop control is not available on Windows on ARM." |
 | darwin-arm64 | built-from-source | Swift `freefall-client` + brain, signed with SM's identity; TCC behaviour per [TCC under npx](#tcc-under-npx) |
-| darwin-x64 | built-from-source | same Swift package, x86_64 slice (`swift build --arch x86_64`); macOS 14+ only. Older macOS: "Desktop control needs macOS 14 or later." |
+| darwin-x64 | **dropped** | no cryptography 51 wheel for Intel Macs; re-add the workflow row once upstream ships one. |
 
 ## Per piece: CI build and delivery
 
@@ -43,7 +43,7 @@ Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe
 | brain runtime (per OS/arch) | python-build-standalone (Linux/mac) or python.org embeddable (Windows) + `pip install --require-hashes` from the upstream locks | same OS as target | 40–60 MB compressed (estimate, to measure in PRD 1) | GitHub Release asset on **SM's** repo, SHA-256 pinned in SM's lock |
 | Rust client linux-x64 / arm64 | Rust `1.98.1` (upstream `RUST_TOOLCHAIN`), `libpipewire-0.3-dev` | `ubuntu-latest` / `ubuntu-24.04-arm` | ~10 MB | GitHub Release asset, SHA-256 pinned |
 | Rust client win32-x64 | Rust `1.98.1`, msvc target | `windows-latest` | ~8 MB | GitHub Release asset, SHA-256 pinned |
-| Swift client darwin-arm64 / x64 | Swift via Command Line Tools (`app/Package.swift`) | `macos-latest` | ~5 MB per arch | inside the electron-builder `.app` (`extraResources`) for DMG/zip users; GitHub Release asset for npx users |
+| Swift client darwin-arm64 | Swift via Command Line Tools (`app/Package.swift`) | `macos-latest` | ~5 MB | inside the electron-builder `.app` (`extraResources`) for DMG/zip users; GitHub Release asset for npx users |
 | protocol json | none | any | <100 KB | inside the npm tarball (pinned with the lock) |
 
 Why not the npm tarball for binaries: one tarball serves every OS, so carrying ~60 MB × 6 arches
@@ -127,8 +127,8 @@ re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays bes
    format, required root entries: client, `sm-desktop-brain` launcher, bundled `python/`,
    `brain/site-packages/freefall`, protocol, notice) lives only in
    [`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs); the workflow, pin,
-   installer and runtime all read it. The four python-build-standalone interpreter hashes
-   (linux x64/arm64, darwin x64/arm64, all 3.13.18) come from release `20261124` `SHA256SUMS`;
+   installer and runtime all read it. The three python-build-standalone interpreter hashes
+   (linux x64/arm64, darwin arm64, all 3.13.18; no darwin x64: no cryptography 51 wheel for Intel Macs) come from release `20261124` `SHA256SUMS`;
    the workflow refuses any non-hex `pySha256`. Upstream's own AppImage pins 3.12.16
    (`build-appimage.sh:28`).
 2. **Runtime per OS** — `freefallRuntime.cjs` spawns `sm-desktop-*` from SM dirs on linux/win32/darwin;

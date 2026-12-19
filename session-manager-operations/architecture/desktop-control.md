@@ -30,7 +30,7 @@ are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win3
 | win32-x64 | `sm-desktop-windows-x64.zip` |
 
 `.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,
-win32 x64, darwin arm64/x64) from the upstream tag and uploads every `sm-desktop-*` asset plus
+win32 x64, darwin arm64; darwin x64 dropped: no cryptography 51 wheel for Intel Macs) from the upstream tag and uploads every `sm-desktop-*` asset plus
 `SHA256SUMS` to SM's release, in the layout defined by
 [`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs) (win32 = `.zip`).
 

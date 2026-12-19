@@ -35,9 +35,9 @@ describe('desktop-kernel workflow', () => {
     for (const s of allSteps) if (s.run) expect(s.run).not.toMatch(/\$\{\{/);
   });
 
-  test('ac-1: matrix covers the five targets and apply-patches runs first', () => {
+  test('ac-1: matrix covers the four targets and apply-patches runs first', () => {
     const t = build.strategy.matrix.include.map((m) => `${m.os}-${m.arch}`).sort();
-    expect(t).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64']);
+    expect(t).toEqual(['darwin-arm64', 'linux-arm64', 'linux-x64', 'win32-x64']);
     const firstRun = build.steps.find((s) => s.run);
     expect(firstRun.run).toContain('scripts/desktop-kernel/apply-patches.cjs');
     expect(firstRun.run).toContain('set -euo pipefail');

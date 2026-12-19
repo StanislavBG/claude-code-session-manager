@@ -27,8 +27,8 @@ const OS_PARTS = Object.freeze({
   win32: { name: 'windows', format: /** @type {'zip'} */ ('zip'), client: 'sm-desktop-windows.exe', brain: 'sm-desktop-brain.cmd', python: 'python/python.exe' },
 });
 
-/** Every os-arch the workflow builds. */
-const LAYOUT_KEYS = Object.freeze(['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-arm64', 'darwin-x64']);
+/** Every os-arch the workflow builds. darwin-x64 dropped: no cryptography 51 wheel for Intel Macs. */
+const LAYOUT_KEYS = Object.freeze(['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-arm64']);
 
 /**
  * @param {string} key '<platform>-<arch>'

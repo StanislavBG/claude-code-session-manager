@@ -47,7 +47,7 @@ hand-made PDF).
 
 ```bash
 npm run manual:check     # validate sources, write nothing
-npm run manual:build     # emit ../Bilko/data/manual/releases/<version>/
+npm run manual:build     # emit <main checkout>/../Bilko/data/manual/releases/<version>/
 ```
 
 The build refuses to emit when a chapter file is missing, a slug is malformed or duplicated, an
@@ -65,6 +65,14 @@ version can't ship silently.
    Render serves from the repo, so an unpushed bundle is an unpublished manual.
 5. Verify at `/manual`: every chapter renders signed-out with no lock or price, and both
    downloads (offline HTML, PDF) work without a purchase.
+
+- **Steps 3–5 are architect-inline, in the main checkout.** Building into Bilko, committing and
+  pushing Bilko, and verifying `/manual` cannot run in a scheduled job: the job sandbox refuses
+  writes to `~/Projects/Bilko`. (`build.mjs` finds Bilko beside the main checkout even from a
+  worktree, and fails naming `--out` when it is missing.)
+- **A job PRD for a manual release does only the sources** — version bump, release note,
+  chapters (steps 1–2). Its gate is `node web/manual/build.mjs --out "$(mktemp -d)"`, which
+  builds the full bundle into a throwaway folder without touching Bilko.
 
 ## Pricing: free (since 2.0.1, 2026-09-25)
 

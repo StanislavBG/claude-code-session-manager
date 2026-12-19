@@ -12,8 +12,14 @@
  *
  * Usage:
  *   node web/manual/build.mjs                 # build into the default Bilko checkout
+ *                                             #   (beside the MAIN checkout, even from a git
+ *                                             #   worktree; fails naming --out if it is missing)
  *   node web/manual/build.mjs --out <dir>     # build somewhere else (CI, dry run)
  *   node web/manual/build.mjs --check         # verify sources only, write nothing
+ *
+ * Scheduled jobs cannot write the Bilko repo: a job builds with
+ * `--out "$(mktemp -d)"`, and shipping the bundle into Bilko is architect-inline
+ * work in the main checkout (session-manager-operations/manual/README.md#release-checklist).
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, cpSync, statSync } from 'node:fs';
@@ -21,20 +27,32 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { askBilkoNoteHtml } from './askBilkoNote.mjs';
+import { defaultBilkoDir } from './bilkoPath.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SOURCE = join(REPO, 'session-manager-operations', 'manual');
-const DEFAULT_BILKO = resolve(REPO, '..', 'Bilko');
+const DEFAULT_BILKO = defaultBilkoDir(REPO);
 
 const argv = process.argv.slice(2);
 const checkOnly = argv.includes('--check');
 const outFlag = argv.indexOf('--out');
-const outRoot = outFlag >= 0 ? resolve(argv[outFlag + 1]) : join(DEFAULT_BILKO, 'data', 'manual', 'releases');
+const outRoot = outFlag >= 0 ? resolve(argv[outFlag + 1] ?? '') : join(DEFAULT_BILKO, 'data', 'manual', 'releases');
 
 function fail(msg) {
   console.error(`✗ ${msg}`);
   process.exitCode = 1;
   throw new Error(msg);
+}
+
+if (outFlag >= 0 && (!argv[outFlag + 1] || argv[outFlag + 1].startsWith('--'))) {
+  fail('--out needs a directory, e.g. --out "$(mktemp -d)"');
+}
+
+if (outFlag < 0 && !checkOnly) {
+  const bilkoManual = join(DEFAULT_BILKO, 'data', 'manual');
+  if (!existsSync(bilkoManual)) {
+    fail(`Bilko checkout not found at ${bilkoManual} — pass --out <dir> (jobs cannot write the Bilko repo; shipping is architect-inline, see session-manager-operations/manual/README.md#release-checklist)`);
+  }
 }
 
 // ── Read + validate the source manifest ──────────────────────────────────────

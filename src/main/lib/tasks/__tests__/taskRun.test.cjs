@@ -328,6 +328,16 @@ describe('withToolRiskGuard', () => {
       expect(warned()).not.toContain('no PreToolUse hooks');
       expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
     });
+    test('trailing bare --settings: no-inline-settings warn, args unchanged, env still headless', () => {
+      const gp = path.join(gdir, 'g.json');
+      fs.writeFileSync(gp, JSON.stringify({ hooks: { PreToolUse: [guardHook] } }));
+      const args = ['-p', '--model', 'm', '--settings'];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
+      expect(r.args).toEqual(args);
+      expect(warned()).toContain('NOT added (--settings has no value)');
+      expect(warned()).toContain('SM_TOOL_RISK_HEADLESS stays set');
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
+    });
     test('non-JSON inline --settings: args unchanged, one --settings', () => {
       const gp = path.join(gdir, 'g.json');
       fs.writeFileSync(gp, JSON.stringify({ hooks: { PreToolUse: [guardHook] } }));

@@ -127,8 +127,10 @@ re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays bes
    format, required root entries: client, `sm-desktop-brain` launcher, bundled `python/`,
    `brain/site-packages/freefall`, protocol, notice) lives only in
    [`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs); the workflow, pin,
-   installer and runtime all read it. Interpreters without an upstream pin (linux x64/arm64,
-   darwin x64) carry an `UNPINNED_*` SHA the workflow refuses to run with.
+   installer and runtime all read it. The four python-build-standalone interpreter hashes
+   (linux x64/arm64, darwin x64/arm64, all 3.13.18) come from release `20261124` `SHA256SUMS`;
+   the workflow refuses any non-hex `pySha256`. Upstream's own AppImage pins 3.12.16
+   (`build-appimage.sh:28`).
 2. **Runtime per OS** — `freefallRuntime.cjs` spawns `sm-desktop-*` from SM dirs on linux/win32/darwin;
    drops `mac-embedded-kernel-pending` once green. linux/win32 — **done 2026-12-18 (5935-5939)**; darwin open.
 3. **Readiness from the embedded kernel** — permission checks from the helper, no Freefall

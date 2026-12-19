@@ -46,12 +46,12 @@ jobs:
         include:
           # asset/brain/python + every verify entry = src/main/lib/desktop/smArchiveLayout.cjs (the archive contract).
           # Interpreter pins: mac arm64 = upstream scripts/dmg_brain.py; win32 = upstream clients/windows/packaging/build-msi.ps1.
-          # UNPINNED_* = no upstream pin yet; the interpreter step refuses to run until a real SHA-256 replaces it.
-          - { os: linux, arch: x64, runner: ubuntu-24.04, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_LINUX_X64_SHA256 }
-          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-arm64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_LINUX_ARM64_SHA256 }
+          # Interpreter SHA-256s: python-build-standalone 20261124 SHA256SUMS (3.13.18); the interpreter step refuses any non-hex pySha256.
+          - { os: linux, arch: x64, runner: ubuntu-24.04, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: b56ceb4fc1d8f0c49b7bd4dc91cd176bad7b86a88b9fc509bae6b10b3ee36692 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-arm64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: 300d388cef58ff23f101e1a41512dc51db9adae136b138c61af9ae1b1d9703a7 }
           - { os: win32, arch: x64, runner: windows-latest, client: sm-desktop-windows.exe, crate: freefall-windows, lock: brain-lock-windows.txt, asset: sm-desktop-windows-x64.zip, brain: sm-desktop-brain.cmd, python: python/python.exe, pyUrl: 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip', pySha256: 9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38 }
           - { os: darwin, arch: arm64, runner: macos-latest, client: sm-desktop-mac, swiftArch: arm64, lock: brain-lock.txt, asset: sm-desktop-darwin-arm64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz', pySha256: 296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967 }
-          - { os: darwin, arch: x64, runner: macos-latest, client: sm-desktop-mac, swiftArch: x86_64, lock: brain-lock.txt, asset: sm-desktop-darwin-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-apple-darwin-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_DARWIN_X64_SHA256 }
+          - { os: darwin, arch: x64, runner: macos-latest, client: sm-desktop-mac, swiftArch: x86_64, lock: brain-lock.txt, asset: sm-desktop-darwin-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-apple-darwin-install_only_stripped.tar.gz', pySha256: bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a }
     defaults:
       run:
         shell: bash
@@ -120,7 +120,6 @@ jobs:
         run: |
           set -euo pipefail
           # python-build-standalone (Linux, mac) or the python.org embeddable zip (Windows), pinned by URL + SHA-256.
-          case "$PY_SHA256" in UNPINNED_*) echo "interpreter not pinned for $KOS-$KARCH ($PY_SHA256): set pySha256 in the matrix"; exit 1;; esac
           [[ "$PY_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "bad pySha256: $PY_SHA256"; exit 1; }
           mkdir -p dl stage
           curl -fsSL --retry 3 -o dl/python-archive "$PY_URL"

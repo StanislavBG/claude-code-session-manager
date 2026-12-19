@@ -111,16 +111,17 @@ describe('desktop-kernel workflow', () => {
       expect(leg.asset).toBe(l.asset);
       expect(tokens.map((t) => vars[t] ?? t)).toEqual(l.entries);
       expect(leg.pyUrl).toMatch(/^https:\/\//);
-      expect(String(leg.pySha256)).toMatch(/^([0-9a-f]{64}|UNPINNED_[A-Z0-9_]+)$/);
+      expect(String(leg.pySha256)).toMatch(/^[0-9a-f]{64}$/);
     }
     const upload = build.steps.find((s) => s.uses && s.uses.startsWith('actions/upload-artifact'));
     expect(upload.with.path).toBe('out/${{ matrix.asset }}');
   });
 
-  test('5947 ac-2/ac-3: interpreter download is SHA-256-checked; UNPINNED refuses; launcher + SUMS', () => {
+  test('5947 ac-2/ac-3: interpreter download is SHA-256-checked; unpinned refuses; launcher + SUMS', () => {
     const fetch = build.steps.find((s) => /interpreter/i.test(s.name));
     expect(fetch.run).toContain('"$PY_URL"');
-    expect(fetch.run).toMatch(/UNPINNED_\*\)[^\n]*exit 1/);
+    expect(fetch.run).toContain('[[ "$PY_SHA256" =~ ^[0-9a-f]{64}$ ]] || {');
+    expect(fetch.run).toMatch(/bad pySha256[^\n]*exit 1/);
     expect(fetch.run).toMatch(/if \[ "\$got" != "\$PY_SHA256" \]; then[^\n]*exit 1/);
     const idx = (re) => build.steps.findIndex((s) => re.test(s.name));
     expect(idx(/interpreter/i)).toBeLessThan(idx(/brain runtime/i));

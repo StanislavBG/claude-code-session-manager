@@ -122,13 +122,13 @@ re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays bes
 ### PRD outline (in order)
 
 1. **Build pipeline** — kernel-build workflow (brain runtime + Rust/Swift clients per arch), rename
-   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure.
+   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure. — **done 2026-12-18 (5935-5939)**
 2. **Runtime per OS** — `freefallRuntime.cjs` spawns `sm-desktop-*` from SM dirs on linux/win32/darwin;
-   drops `mac-embedded-kernel-pending` once green.
+   drops `mac-embedded-kernel-pending` once green. linux/win32 — **done 2026-12-18 (5935-5939)**; darwin open.
 3. **Readiness from the embedded kernel** — permission checks from the helper, no Freefall
    `readiness.json`.
 4. **Settings applied on macOS** — SM settings passed to the helper/brain via env and flags; no
    `defaults write`.
 5. **Remove the Freefall.app bridge and DMG pin** — control socket, prefs, `darwin-arm64` DMG lock entry.
 6. **Docs** — [desktop-control.md](desktop-control.md) and the manual chapter, including
-   `desktop.remove`.
+   `desktop.remove`. — **done 2026-12-18 (5935-5939)** (linux/win32 part).

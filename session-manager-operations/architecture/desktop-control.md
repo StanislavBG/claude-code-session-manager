@@ -16,6 +16,30 @@ its source would mean building three platforms ourselves and merging a moving tr
 reviewed file: a release bumps the tag and hashes (periodic cherry-pick of upstream releases, not a
 strict live dependency), and a bad download can never execute.
 
+### Kernel source switch (`kernelSource`)
+
+`freefall.lock.json` (schema `PinSchema` in `freefallPin.cjs`) has an optional `kernelSource`:
+`upstream` (default) or `sm`. With `sm`, `smRepo` (`owner/name`), `smReleaseTag` and `smAssets`
+are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win32-x64`). Each entry's
+`name` must equal `smAssetName(key)`, and the download URL is
+`https://github.com/<smRepo>/releases/download/<smReleaseTag>/<name>`. The SM asset names are:
+
+| key | asset |
+| --- | --- |
+| linux-x64 | `sm-desktop-linux-x64.tar.gz` |
+| win32-x64 | `sm-desktop-windows-x64.zip` |
+
+`.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,
+win32 x64, darwin arm64/x64) from the upstream tag and uploads `sm-desktop-*.tar.gz` plus
+`SHA256SUMS` to SM's release. Note: the workflow packs win32 as `.tar.gz` while the pin expects
+`sm-desktop-windows-x64.zip`.
+
+The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a user's own
+`FREEFALL_*` vars are never forwarded): `FREEFALL_APP_ID` (`run.bilko.session-manager.desktop`),
+`FREEFALL_CONFIG` (`~/.claude/session-manager/desktop`), `FREEFALL_DATA_DIR`, `FREEFALL_INSTALL_DIR`,
+`FREEFALL_MODELS_DIR`, `FREEFALL_MCP_TOKEN`, `FREEFALL_KEYCHAIN_SERVICE`, `FREEFALL_PYTHON`,
+`FREEFALL_CLIENT`, plus `FREEFALL_OWNER_TOKEN` and, for the client, `FREEFALL_OWNER_BRAIN`.
+
 ## Process model
 
 `freefallRuntime.cjs` is the single owner of FreeFall processes in the main process.
@@ -25,50 +49,19 @@ strict live dependency), and a bad download can never execute.
   (`port-in-use` if none is free). It then runs **one headless task** through the per-OS client
   (`client --brain … --mode … --text … --seconds … --yes`). One task at a time (`busy` otherwise).
   No spawn uses `shell: true`.
-- macOS: it talks to Freefall.app over its control socket (`~/.freefall/control-8765.sock`,
-  `freefallControlSocket.cjs`, one newline-JSON request per call). The darwin bridge reuses an app
-  that is already running; if the socket is absent it opens Freefall.app at most once per run, waits
-  up to 15 s for the socket, and only then answers `macos-use-freefall-app`. It sends only `text` and
-  `mode` — the app owns everything else.
+- macOS: **pending**. The Freefall.app bridge is retired while the embedded kernel is rebuilt;
+  install, start and run-task answer `mac-embedded-kernel-pending` ("Desktop control on Mac is being
+  rebuilt to run inside Session Manager; it is not available on Mac yet.").
 - `start` and `run-task` **never download**: with nothing installed they answer `not-installed`
   until the owner presses Install (on macOS too — no app opened).
 - The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
   (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) the agent ops (`agentOps/ops/desktop.cjs`) and the `desktop_stop` MCP tool.
 
-### Mac differences
+### macOS (pending)
 
-- A task is **started, not awaited**: the `desktop.run_task` op returns once the app accepts it; read
-  completion from the `desktop.status` op.
-- In-task risk confirmations are answered **in the app by the owner**, not denied.
-- **SM writes its model choice into Freefall** (`desktopSettings.cjs`): saving settings on darwin runs
-  `defaults write` (execFile argv, no shell) for `provider` and `model`. If the app is running the
-  reply carries `restartNeeded` and the UI says `restart-needed` ("Quit and reopen Freefall to
-  apply."); a failed write is `prefs-write-failed`.
-- **Provider guard**: the app's provider is read back; a hosted one is refused with
-  `provider-not-local` unless `hostedConsent` is on — the screen never goes to a hosted provider
-  without consent. Also `demo-provider`, `provider-unknown`, `provider-unsupported-on-mac`,
-  `mode-unavailable-for-provider` (Demo allows only dry-run and guide).
-- With the app closed, SM opens it and waits up to 15 s; only if no app session appears does
-  run-task answer `macos-use-freefall-app`. Not installed answers `not-installed`.
-
-### macOS readiness
-
-`freefallMacReadiness.cjs` reads Freefall's `~/Library/Application Support/Freefall/readiness.json`
-and reports each problem with its fix (sentences in `desktopRefusals.json`, shared with the renderer):
-
-| problem | fix |
-| --- | --- |
-| `app-not-running` | open Freefall.app from Applications |
-| `onboarding-incomplete` | finish Freefall.app's setup steps |
-| `control-socket-closed` | quit and reopen Freefall |
-| `accessibility-off` | turn Freefall on in Privacy & Security > Accessibility |
-| `screen-recording-off` | turn Freefall on in Privacy & Security > Screen Recording |
-| `readiness-stale` | open the Freefall window once so it re-checks permissions |
-| `readiness-unreadable` | open Freefall.app so it writes its readiness file |
-| `demo-provider` | pick a real provider instead of Demo |
-
-Every refusal code maps to one plain sentence in `desktopRefusals.json`. Plan to drop the separate
-Freefall.app: [desktop-control-macos.md](desktop-control-macos.md).
+Every darwin path refuses with `mac-embedded-kernel-pending`; nothing opens or talks to an app. The
+plan: [desktop-control-embedded.md](desktop-control-embedded.md) (older notes:
+[desktop-control-macos.md](desktop-control-macos.md)).
 
 ## Agent ops, the stop tool, and refusals
 
@@ -89,7 +82,7 @@ Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`
 needs an `app`), `busy`, `drive-unsupported-headless`, `hosted-provider-needs-consent`,
 `not-installed`, `checksum-mismatch`, `port-in-use`, `spawn-failed`, `brain-not-ready`,
-`macos-use-freefall-app`, `freefall-refused`.
+`mac-embedded-kernel-pending`, `unsupported-windows-arm`, `unsupported-linux-arm`.
 
 ## Voice
 
@@ -128,24 +121,34 @@ Every run, done or refused, appends one JSON line through `appendDesktopAudit` t
 `~/.claude/session-manager/desktop-audit.jsonl`. At 1 MB it rolls to `desktop-audit.1.jsonl`. It
 never throws.
 
+## Remove
+
+`desktop.remove` (set op), `desktop:remove` (IPC) and the **Remove desktop control** button in
+Settings all call `removeDesktopControl` (`desktopCleanup.cjs`); allowed while off, never throws,
+returns `{ ok, removed, failed }`. It stops every kernel process, then deletes (`targetsFor`):
+
+| OS | paths |
+| --- | --- |
+| all | `~/.claude/session-manager/freefall`, `~/.claude/session-manager/desktop`, `~/.freefall`, `~/.config/freefall` |
+| darwin (Remove leftovers of the old Freefall.app) | also quits Freefall.app, deletes `~/Library/Application Support/Freefall`, `~/Library/Logs/Freefall`, `~/Library/Caches/ai.freefall.app`, and runs `defaults delete`, `tccutil reset All`, `security delete-generic-password -s` for `ai.freefall.app` |
+
+`desktop.json` is kept with the owner's settings and `enabled:false` (and no `macPrefsWrittenAt`).
+
 ## Quit cleanup
 
 On app quit, `stopDesktopOnQuit` calls `stopAllSync`, which kills every FreeFall process tree
 synchronously. Quit always proceeds, even if that fails.
 
-## macOS trust
-
-The macOS app is verified by **SHA-256 against the pin**, not by Apple notarization. The hash proves
-the file is the one we pinned; it says nothing Apple has checked.
-
 ## Support
 
-| OS / arch | modes | notes |
+| OS / arch | modes | notes / refusal |
 | --- | --- | --- |
 | linux-x64 | dry-run, guide, background | headless client; `drive` refused |
 | win32-x64 | dry-run, guide, background | same as Linux |
-| darwin-arm64 | all four (dry-run, guide, background, drive) | through Freefall.app, granted Screen Recording, Accessibility and Microphone, with drive consent given in the app. With the app closed SM opens it and waits up to 15 s, then answers `macos-use-freefall-app`; uninstalled answers `not-installed` |
-| anything else | unsupported | |
+| linux-arm64 | unsupported | `unsupported-linux-arm`: "Desktop control is not available on Linux ARM yet." |
+| win32-arm64 | unsupported | `unsupported-windows-arm`: "Desktop control is not available on Windows on ARM." |
+| darwin (any) | pending | `mac-embedded-kernel-pending`: "Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet." |
+| anything else | unsupported | `unsupported-platform`: "This computer's system is not supported by desktop control." |
 
 - In-task risk confirmations are **denied** by the headless Linux/Windows client (no one to ask).
 - Linux needs the PipeWire library for screen capture.

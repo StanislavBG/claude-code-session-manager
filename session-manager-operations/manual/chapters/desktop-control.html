@@ -45,41 +45,28 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
   <tbody>
     <tr><td>Linux (x64)</td><td>dry-run, guide, background</td><td>Needs the PipeWire library. On Wayland you get a screen-share prompt for each task.</td></tr>
     <tr><td>Windows (x64)</td><td>dry-run, guide, background</td><td></td></tr>
-    <tr><td>Mac (Apple silicon)</td><td>all four, including drive</td><td>Runs through Freefall.app. Keep it open and grant Screen Recording, Accessibility and Microphone. Give drive consent in the app.</td></tr>
-    <tr><td>Anything else</td><td colspan="2">Not supported.</td></tr>
+    <tr><td>Linux ARM</td><td colspan="2">Desktop control is not available on Linux ARM yet.</td></tr>
+    <tr><td>Windows on ARM</td><td colspan="2">Desktop control is not available on Windows on ARM.</td></tr>
+    <tr><td>Mac</td><td colspan="2">Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet.</td></tr>
+    <tr><td>Anything else</td><td colspan="2">This computer's system is not supported by desktop control.</td></tr>
   </tbody>
 </table>
 
 <p>On Linux and Windows nobody is there to answer FreeFall's "are you sure?" questions mid-task,
-so they are always answered no.</p>
-
-<p>On a Mac, Session Manager hands each task to Freefall.app and does not wait for it: the task is
-started, and you read when it finished from the <code>desktop.status</code> op. The app asks you its
-"are you sure?" questions and you answer them there. When you save a model in Session Manager, it
-writes that choice into Freefall's settings; if Freefall is open, quit and reopen it to apply.
-Session Manager also checks the provider Freefall uses: if it is hosted and you have not allowed a
-hosted provider, the task is refused with <code>provider-not-local</code>, so your screen never goes
-to a hosted model without your consent. If the app is closed, Session
-Manager opens it and waits up to 15 seconds; only if it still has no session is the task refused
-with <code>macos-use-freefall-app</code>. If FreeFall is not installed, the answer is
+so they are always answered no. If FreeFall is not installed, the answer is
 <code>not-installed</code> — press Install first; Session Manager never downloads on its own.</p>
 
-<h3>Mac readiness</h3>
-
-<p>The Desktop control panel shows whether the Mac is ready, and for each problem, its fix:</p>
-
-<ul>
-  <li><strong>Freefall not open</strong> — open Freefall.app from your Applications folder.</li>
-  <li><strong>Setup not finished</strong> — open Freefall.app and finish its setup steps.</li>
-  <li><strong>Not answering</strong> — quit and reopen Freefall.</li>
-  <li><strong>Accessibility off</strong> — turn on Freefall in System Settings &gt; Privacy &amp; Security &gt; Accessibility.</li>
-  <li><strong>Screen Recording off</strong> — turn on Freefall in System Settings &gt; Privacy &amp; Security &gt; Screen Recording.</li>
-  <li><strong>Old check</strong> — open the Freefall window once so it re-checks its permissions.</li>
-  <li><strong>No readiness file</strong> — open Freefall.app so it writes one, then check again.</li>
-  <li><strong>Demo provider</strong> — pick a real model provider instead of Demo.</li>
-</ul>
-
 <p>Every refusal is one plain sentence that says what to do next.</p>
+
+<h2>Remove desktop control</h2>
+
+<p>Press <strong>Remove desktop control</strong> in Settings (or have an agent use the
+<code>desktop.remove</code> op) and confirm. Session Manager stops desktop control and deletes
+everything FreeFall left on this computer: <code>~/.claude/session-manager/freefall</code>,
+<code>~/.claude/session-manager/desktop</code>, <code>~/.freefall</code> and
+<code>~/.config/freefall</code>.</p>
+<p>On a Mac, Remove also quits an old Freefall.app and removes its leftovers: its Application Support, Logs and Caches folders, its settings, permissions and Keychain entry.</p>
+<p>Your desktop control settings are kept, switched off. A toast lists what was removed.</p>
 
 <h2>Drive apps by voice</h2>
 

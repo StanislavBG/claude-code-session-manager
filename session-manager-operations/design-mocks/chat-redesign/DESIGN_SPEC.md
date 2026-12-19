@@ -110,3 +110,10 @@ Kit folder: **`src/renderer/components/chat/`** (new) holds C1, C3–C13 + RawLo
   (`src/renderer/web`) inherits this kit automatically.
 - The header keeps the Chat/Terminal toggle and App preview in its right slot (law: Chat and Terminal are two
   views of one Epic session). Added after validation round 1, 2026-12-18.
+- The header right slot also keeps `Activity` (opens the side panel's Activity tab) and `Mark completed` (the
+  Epic lifecycle action); neither has another home. Added after validation round 4, 2026-12-18.
+- Raw shows assistant text verbatim, markdown marks included (Raw = everything from Claude, unedited); render 10's
+  plain sentences are the mock's simplification.
+- At wide windows the feed keeps a centred ~760px reading column while the header spans the pane; long lines
+  hurt reading more than the misalignment costs.
+- A summary headline longer than two lines is clamped, full text in its tooltip; the reply itself is one click away.

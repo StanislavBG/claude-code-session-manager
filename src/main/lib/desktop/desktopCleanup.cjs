@@ -25,6 +25,7 @@ const QUIT_STEP_MS = 250;
 function targetsFor(platform, home) {
   const t = [
     path.join(home, '.claude', 'session-manager', 'freefall'),
+    path.join(home, '.claude', 'session-manager', 'desktop'),
     path.join(home, '.freefall'),
     path.join(home, '.config', 'freefall'),
   ];

@@ -11,7 +11,35 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const childProcess = require('node:child_process');
-const { readPin, assetFor } = require('./freefallPin.cjs');
+const { readPin, assetFor, kernelSourceOf } = require('./freefallPin.cjs');
+
+/** Install dir for the pin's active kernelSource. */
+function installDir(home, pin) {
+  return kernelSourceOf(pin) === 'sm'
+    ? path.join(home, '.claude/session-manager/desktop', pin.smReleaseTag)
+    : path.join(home, '.claude/session-manager/freefall', pin.tag);
+}
+
+/** Active tag: smReleaseTag under sm, else the upstream tag. */
+function activeTag(pin) {
+  return kernelSourceOf(pin) === 'sm' ? pin.smReleaseTag : pin.tag;
+}
+
+/** Refusal for a platform with no asset. */
+function noAssetReason(pin, platform, arch) {
+  if (kernelSourceOf(pin) === 'sm' && arch === 'arm64') {
+    if (platform === 'win32') return 'unsupported-windows-arm';
+    if (platform === 'linux') return 'unsupported-linux-arm';
+  }
+  return 'unsupported-platform';
+}
+
+/** Binaries an sm asset must contain at its root. */
+function smBinaries(platform) {
+  return platform === 'win32'
+    ? { brain: 'sm-desktop-brain.exe', client: 'sm-desktop-windows.exe' }
+    : { brain: 'sm-desktop-brain', client: 'sm-desktop-linux' };
+}
 
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 const inflight = new Map();
@@ -25,13 +53,15 @@ function run(spawnImpl, cmd, args) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnImpl(cmd, args, { stdio: 'ignore', windowsHide: true });
+      child = spawnImpl(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     } catch (e) {
       resolve({ code: -1, error: e.message });
       return;
     }
     let done = false;
-    const finish = (r) => { if (!done) { done = true; resolve(r); } };
+    let out = '';
+    if (child.stdout) child.stdout.on('data', (d) => { if (out.length < 4_000_000) out += String(d); });
+    const finish = (r) => { if (!done) { done = true; resolve({ ...r, stdout: out }); } };
     child.on('error', (e) => finish({ code: -1, error: e.message }));
     child.on('close', (code) => finish({ code }));
   });
@@ -49,7 +79,11 @@ async function download(asset, partPath, fetchImpl, fsImpl) {
   let fd = null;
   try {
     const res = await fetchImpl(asset.url, { signal: ac.signal, redirect: 'follow' });
-    if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : '?'}`);
+    if (!res || !res.ok) {
+      const err = new Error(`HTTP ${res ? res.status : '?'}`);
+      /** @type {any} */ (err).status = res ? res.status : null;
+      throw err;
+    }
     const hash = crypto.createHash('sha256');
     fd = fsImpl.openSync(partPath, 'w');
     const write = (chunk) => {
@@ -68,13 +102,49 @@ async function download(asset, partPath, fetchImpl, fsImpl) {
   } catch (e) {
     if (fd !== null) { try { fsImpl.closeSync(fd); } catch { /* ignore */ } }
     try { fsImpl.rmSync(partPath, { force: true }); } catch { /* ignore */ }
-    return { ok: false, error: e && e.message };
+    return { ok: false, error: e && e.message, status: e && e.status };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function extract({ platform, artifact, dir, spawnImpl, fsImpl }) {
+/** True when a tar member name would land outside dir. */
+function escapes(dir, name) {
+  const n = name.replace(/\\/g, '/');
+  if (!n || n.startsWith('/') || /^[A-Za-z]:/.test(n)) return true;
+  const rel = path.relative(dir, path.resolve(dir, n));
+  return rel.startsWith('..') || path.isAbsolute(rel);
+}
+
+/** Every path under dir; throws on a symlink or a path that resolves outside dir. */
+function walkNoLinks(fsImpl, dir, sub = '') {
+  for (const n of fsImpl.readdirSync(path.join(dir, sub))) {
+    const rel = path.join(sub, n);
+    const st = fsImpl.lstatSync(path.join(dir, rel));
+    if (st.isSymbolicLink()) throw new Error(`symlink in archive: ${rel}`);
+    if (st.isDirectory()) walkNoLinks(fsImpl, dir, rel);
+  }
+}
+
+/** sm asset: list (reject escaping names), tar -xf, reject symlinks, require both binaries. */
+async function extractSm({ platform, artifact, dir, spawnImpl, fsImpl }) {
+  const list = await run(spawnImpl, 'tar', ['-tf', artifact]);
+  if (list.code !== 0) return { ok: false, error: `tar list exit ${list.code}` };
+  for (const name of String(list.stdout || '').split(/\r?\n/).filter(Boolean)) {
+    if (escapes(dir, name)) return { ok: false, error: `entry escapes install dir: ${name}` };
+  }
+  const x = await run(spawnImpl, 'tar', ['-xf', artifact, '-C', dir]);
+  if (x.code !== 0) return { ok: false, error: `tar exit ${x.code}` };
+  try { walkNoLinks(fsImpl, dir); } catch (e) { return { ok: false, error: e.message }; }
+  const bins = smBinaries(platform);
+  for (const b of [bins.brain, bins.client]) {
+    if (!fsImpl.existsSync(path.join(dir, b))) return { ok: false, error: `missing ${b}` };
+  }
+  return { ok: true, entry: dir };
+}
+
+async function extract({ platform, artifact, dir, spawnImpl, fsImpl, source }) {
+  if (source === 'sm') return extractSm({ platform, artifact, dir, spawnImpl, fsImpl });
   if (platform === 'linux') {
     fsImpl.chmodSync(artifact, 0o755);
     return { ok: true, entry: artifact };
@@ -104,16 +174,17 @@ async function extract({ platform, artifact, dir, spawnImpl, fsImpl }) {
 async function install(o) {
   const { platform, pin, home, fetchImpl, spawnImpl, fsImpl } = o;
   const asset = assetFor(pin, platform, o.arch);
-  if (!asset) return fail('unsupported-platform', `${platform}-${o.arch}`);
-  const tag = pin.tag;
-  const dir = path.join(home, '.claude/session-manager/freefall', tag);
+  if (!asset) return fail(noAssetReason(pin, platform, o.arch), `${platform}-${o.arch}`);
+  const source = kernelSourceOf(pin);
+  const tag = activeTag(pin);
+  const dir = installDir(home, pin);
   const marker = path.join(dir, '.verified');
   const artifact = path.join(dir, asset.name);
-  const entryFor = () => entryOf(platform, dir, asset.name);
+  const entryFor = () => entryOf(platform, dir, asset.name, source);
 
   try {
     if (fsImpl.existsSync(marker) && fsImpl.readFileSync(marker, 'utf8').trim() === asset.sha256) {
-      return { ok: true, tag, dir, entry: entryFor() };
+      return { ok: true, tag, dir, entry: entryFor(), ...(source === 'sm' ? { kernelSource: 'sm' } : {}) };
     }
   } catch { /* fall through to reinstall */ }
 
@@ -126,7 +197,7 @@ async function install(o) {
   }
 
   const dl = await download(asset, partPath, fetchImpl, fsImpl);
-  if (!dl.ok) return fail('download-failed', dl.error);
+  if (!dl.ok) return fail(source === 'sm' && dl.status === 404 ? 'artifact-missing' : 'download-failed', dl.error);
   if (dl.sha256 !== asset.sha256) {
     try { fsImpl.rmSync(partPath, { force: true }); } catch { /* ignore */ }
     return fail('checksum-mismatch', `${asset.name} got ${dl.sha256}`);
@@ -140,7 +211,7 @@ async function install(o) {
 
   let ex;
   try {
-    ex = await extract({ platform, artifact, dir, spawnImpl, fsImpl });
+    ex = await extract({ platform, artifact, dir, spawnImpl, fsImpl, source });
   } catch (e) {
     ex = { ok: false, error: e.message };
   }
@@ -154,7 +225,7 @@ async function install(o) {
     clearDir(fsImpl, dir);
     return fail('extract-failed', e.message);
   }
-  return { ok: true, tag, dir, entry: ex.entry };
+  return { ok: true, tag, dir, entry: ex.entry, ...(source === 'sm' ? { kernelSource: 'sm' } : {}) };
 }
 
 /**
@@ -173,7 +244,7 @@ async function ensureInstalled(opts = {}) {
       fsImpl: opts.fsImpl || nodeFs,
       pin: opts.pin || readPin(),
     };
-    const key = `${o.home}\0${o.pin.tag}\0${o.platform}-${o.arch}`;
+    const key = `${o.home}\0${kernelSourceOf(o.pin)}\0${activeTag(o.pin)}\0${o.platform}-${o.arch}`;
     if (inflight.has(key)) return await inflight.get(key);
     const p = install(o).catch((e) => fail('extract-failed', e && e.message));
     inflight.set(key, p);
@@ -183,7 +254,8 @@ async function ensureInstalled(opts = {}) {
   }
 }
 
-function entryOf(platform, dir, assetName) {
+function entryOf(platform, dir, assetName, source) {
+  if (source === 'sm') return dir;
   return platform === 'win32' ? dir : platform === 'darwin' ? path.join(dir, 'Freefall.app') : path.join(dir, assetName);
 }
 
@@ -201,16 +273,17 @@ function isInstalled(opts = {}) {
     const home = opts.home || os.homedir();
     const fsImpl = opts.fsImpl || nodeFs;
     const pin = opts.pin || readPin();
-    tag = pin.tag;
+    tag = activeTag(pin);
+    const source = kernelSourceOf(pin);
     const asset = assetFor(pin, platform, arch);
     if (!asset) return { installed: false, tag };
-    const dir = path.join(home, '.claude/session-manager/freefall', tag);
+    const dir = installDir(home, pin);
     const marker = path.join(dir, '.verified');
     if (fsImpl.readFileSync(marker, 'utf8').trim() !== asset.sha256) return { installed: false, tag };
-    return { installed: true, tag, dir, entry: entryOf(platform, dir, asset.name) };
+    return { installed: true, tag, dir, entry: entryOf(platform, dir, asset.name, source), ...(source === 'sm' ? { kernelSource: 'sm' } : {}) };
   } catch {
     return { installed: false, tag };
   }
 }
 
-module.exports = { ensureInstalled, isInstalled, DOWNLOAD_TIMEOUT_MS };
+module.exports = { ensureInstalled, isInstalled, smBinaries, DOWNLOAD_TIMEOUT_MS };

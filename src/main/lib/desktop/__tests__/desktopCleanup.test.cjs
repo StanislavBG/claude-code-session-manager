@@ -25,9 +25,9 @@ function fakes(throwFor) {
   };
 }
 
-const common = (h) => [path.join(h, '.claude/session-manager/freefall'), path.join(h, '.freefall'), path.join(h, '.config/freefall')];
+const common = (h) => [path.join(h, '.claude/session-manager/freefall'), path.join(h, '.claude/session-manager/desktop'), path.join(h, '.freefall'), path.join(h, '.config/freefall')];
 
-test('linux: stopAll then rm of the three common targets, force:true, no execFile', async () => {
+test('linux: stopAll then rm of the common common targets, force:true, no execFile', async () => {
   const home = mkHome();
   const f = fakes();
   const r = await removeDesktopControl({ platform: 'linux', home, ...f.opts });
@@ -35,7 +35,7 @@ test('linux: stopAll then rm of the three common targets, force:true, no execFil
   expect(f.log).toEqual([['stopAll'], ...common(home).map((p) => ['rm', p, { recursive: true, force: true }])]);
 });
 
-test('win32: same three targets', async () => {
+test('win32: same common targets', async () => {
   const home = mkHome();
   const f = fakes();
   await removeDesktopControl({ platform: 'win32', home, ...f.opts });
@@ -85,7 +85,7 @@ test('rm failure lands in failed[], others still attempted, desktop.json set ena
   const r = await removeDesktopControl({ platform: 'linux', home, ...f.opts });
   expect(r.ok).toBe(false);
   expect(r.failed).toEqual([{ path: bad, error: 'EBUSY' }]);
-  expect(f.log.filter((l) => l[0] === 'rm').length).toBe(3);
+  expect(f.log.filter((l) => l[0] === 'rm').length).toBe(4);
   expect(ds.readDesktopSettings(home)).toMatchObject({ enabled: false, provider: 'ollama:m' });
   expect(ds.getMacPrefsWrittenAt(home)).toBe(null);
 });

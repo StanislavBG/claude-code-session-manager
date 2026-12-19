@@ -41,6 +41,33 @@ const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/;
 const MAC_POLL_MS = 500;
 const MAC_READY_MS = 15000;
 const APP_RE = /^[\w .+-]{1,80}$/;
+const SM_APP_ID = 'run.bilko.session-manager.desktop';
+const SM_BINS = {
+  win32: { brain: 'sm-desktop-brain.exe', client: 'sm-desktop-windows.exe', python: path.join('python', 'python.exe') },
+  linux: { brain: 'sm-desktop-brain', client: 'sm-desktop-linux', python: path.join('python', 'bin', 'python3') },
+};
+const smBins = (platform) => SM_BINS[platform === 'win32' ? 'win32' : 'linux'];
+
+/**
+ * The doc-listed FREEFALL_* vars (desktop-control-embedded.md § Rename list), set to SM dirs.
+ * @param {{platform:string, home:string, dir:string, token:string}} o
+ */
+function smKernelEnv({ platform, home, dir, token }) {
+  const root = path.join(home, '.claude', 'session-manager', 'desktop');
+  const b = smBins(platform);
+  return {
+    FREEFALL_APP_ID: SM_APP_ID,
+    FREEFALL_CONFIG: root,
+    FREEFALL_DATA_DIR: path.join(root, 'data'),
+    FREEFALL_INSTALL_DIR: dir,
+    FREEFALL_MODELS_DIR: path.join(root, 'models'),
+    FREEFALL_MCP_TOKEN: token,
+    FREEFALL_KEYCHAIN_SERVICE: SM_APP_ID,
+    FREEFALL_PYTHON: path.join(dir, b.python),
+    FREEFALL_CLIENT: path.join(dir, b.client),
+  };
+}
+
 const PY_MAIN = 'from freefall.cli import main; import sys; sys.exit(main())';
 
 function capTail(s) {
@@ -118,8 +145,13 @@ function createFreefallRuntime(opts = {}) {
   }
 
   /** role 'brain' gets only its vendor key; 'client' gets no key plus the brain URL. */
-  function childEnv(role, token, port, provider) {
+  function childEnv(role, token, port, provider, inst) {
     const env = cleanChildEnv();
+    if (inst && inst.kernelSource === 'sm') {
+      // Never forward a user's own FREEFALL_*; set SM's values instead.
+      for (const k of Object.keys(env)) if (k.startsWith('FREEFALL_')) delete env[k];
+      Object.assign(env, smKernelEnv({ platform, home: opts.home || require('node:os').homedir(), dir: inst.dir, token }));
+    }
     env.FREEFALL_OWNER_TOKEN = token;
     env.APPIMAGE_EXTRACT_AND_RUN = '1';
     if (role === 'client') env.FREEFALL_OWNER_BRAIN = brainUrl(port);
@@ -163,6 +195,9 @@ function createFreefallRuntime(opts = {}) {
 
   async function brainCommand(inst, provider, port) {
     const flags = ['--port', String(port), '--only-named-hosted', '--decider', 'local', '--provider', provider];
+    if (inst.kernelSource === 'sm') {
+      return { cmd: path.join(inst.dir, smBins(platform).brain), args: ['serve', '--host', HOST, ...flags] };
+    }
     if (platform === 'win32') {
       const py = await findFile(inst.dir, 'python.exe');
       if (!py) return null;
@@ -282,9 +317,9 @@ function createFreefallRuntime(opts = {}) {
     if (!c) return { ok: false, reason: 'not-installed' };
     const token = crypto.randomBytes(32).toString('hex');
     let child;
-    try { child = spawnImpl(c.cmd, c.args, spawnOpts(childEnv('brain', token, port, provider))); } catch { return { ok: false, reason: 'spawn-failed' }; }
+    try { child = spawnImpl(c.cmd, c.args, spawnOpts(childEnv('brain', token, port, provider, inst))); } catch { return { ok: false, reason: 'spawn-failed' }; }
     if (!child) return { ok: false, reason: 'spawn-failed' };
-    const b = { child, provider, port, token, exited: false, spawnError: false };
+    const b = { child, provider, port, token, inst, exited: false, spawnError: false };
     brain = b;
     child.on('exit', () => { b.exited = true; if (brain === b) brain = null; });
     child.on('error', () => { b.exited = true; b.spawnError = true; if (brain === b) brain = null; });
@@ -371,7 +406,10 @@ function createFreefallRuntime(opts = {}) {
       const st = await start();
       if (!st.ok) return { ok: false, reason: st.reason };
       let cmd; let pre;
-      if (platform === 'win32') {
+      if (inst.kernelSource === 'sm') {
+        cmd = path.join(inst.dir, smBins(platform).client);
+        pre = [];
+      } else if (platform === 'win32') {
         cmd = await findFile(inst.dir, 'freefall-windows.exe');
         if (!cmd) return { ok: false, reason: 'not-installed' };
         pre = [];
@@ -386,7 +424,7 @@ function createFreefallRuntime(opts = {}) {
       if (v.app) args.push('--private', v.app);
       args.push('--seconds', String(v.seconds), '--yes');
       let child;
-      try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, ''))); } catch { return { ok: false, reason: 'spawn-failed' }; }
+      try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, '', inst))); } catch { return { ok: false, reason: 'spawn-failed' }; }
       slot.child = child;
       return await new Promise((resolve) => {
         let out = ''; let err = ''; let timedOut = false; let done = false;
@@ -456,4 +494,4 @@ function createFreefallRuntime(opts = {}) {
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };
+module.exports = { smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

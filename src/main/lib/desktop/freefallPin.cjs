@@ -11,6 +11,20 @@ const { z } = require('zod');
 
 const DEFAULT_LOCK_PATH = path.join(__dirname, 'freefall.lock.json');
 
+/** Platform-arch keys SM builds its own kernel for. */
+const SM_SUPPORTED = ['linux-x64', 'win32-x64'];
+
+/** sm-desktop-<os>-<arch>.tar.gz (linux) / .zip (win32). @param {string} key */
+function smAssetName(key) {
+  const [platform, arch] = key.split('-');
+  return platform === 'win32' ? `sm-desktop-windows-${arch}.zip` : `sm-desktop-${platform}-${arch}.tar.gz`;
+}
+
+/** 'upstream' | 'sm' (default upstream). */
+function kernelSourceOf(pin) {
+  return pin && pin.kernelSource === 'sm' ? 'sm' : 'upstream';
+}
+
 const AssetSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9._-]+$/).refine((n) => n !== '.' && n !== '..', 'invalid asset name'),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -23,7 +37,20 @@ const PinSchema = z.object({
   publishedAt: z.string().min(1),
   mcpTools: z.array(z.string().min(1)),
   assets: z.record(z.string(), AssetSchema),
-}).strict();
+  kernelSource: z.enum(['upstream', 'sm']).optional(),
+  smRepo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/).optional(),
+  smReleaseTag: z.string().regex(/^[A-Za-z0-9._-]+$/).refine((n) => n !== '.' && n !== '..', 'invalid tag').optional(),
+  smAssets: z.record(z.string(), AssetSchema).optional(),
+}).strict().superRefine((p, ctx) => {
+  if ((p.kernelSource || 'upstream') !== 'sm') return;
+  if (!p.smRepo) ctx.addIssue({ code: 'custom', path: ['smRepo'], message: 'required when kernelSource is sm' });
+  if (!p.smReleaseTag) ctx.addIssue({ code: 'custom', path: ['smReleaseTag'], message: 'required when kernelSource is sm' });
+  for (const key of SM_SUPPORTED) {
+    const a = p.smAssets && p.smAssets[key];
+    if (!a) ctx.addIssue({ code: 'custom', path: ['smAssets', key], message: 'required when kernelSource is sm' });
+    else if (a.name !== smAssetName(key)) ctx.addIssue({ code: 'custom', path: ['smAssets', key, 'name'], message: `must be ${smAssetName(key)}` });
+  }
+});
 
 function issuesText(error) {
   return error.issues.map((i) => {
@@ -60,7 +87,8 @@ function readPin(lockPath = DEFAULT_LOCK_PATH) {
 /** @returns {{name:string, sha256:string, url:string} | null} */
 function assetFor(pin, platform, arch) {
   if (typeof platform !== 'string' || typeof arch !== 'string') return null;
-  const assets = pin && pin.assets;
+  const sm = kernelSourceOf(pin) === 'sm';
+  const assets = pin && (sm ? pin.smAssets : pin.assets);
   if (!assets || typeof assets !== 'object') return null;
   const key = `${platform}-${arch}`;
   if (!Object.prototype.hasOwnProperty.call(assets, key)) return null;
@@ -69,8 +97,10 @@ function assetFor(pin, platform, arch) {
   return {
     name: a.name,
     sha256: a.sha256,
-    url: `https://github.com/${pin.repo}/releases/download/${pin.tag}/${a.name}`,
+    url: sm
+      ? `https://github.com/${pin.smRepo}/releases/download/${pin.smReleaseTag}/${a.name}`
+      : `https://github.com/${pin.repo}/releases/download/${pin.tag}/${a.name}`,
   };
 }
 
-module.exports = { readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };
+module.exports = { kernelSourceOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };

@@ -267,3 +267,36 @@ test('buildJobPromptCacheAfterProbe: probe error or throw resolves with []', asy
     expect(r.promptCache.excludeDynamicArgs).toEqual([]);
   }
 });
+
+test('executeJob: the spawned child receives the prompt cache built after the CLI probe', async () => {
+  const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
+  // A fresh, late (async) probe: a cache built before it resolves has no exclude flag.
+  caps._resetForTest();
+  caps._setExecFileForTest(helpStub('--permission-prompts\n--exclude-dynamic-system-prompt-sections\n', { async: true }));
+  const mainCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-spawnargs-main-'));
+  fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
+  const runDir = fs.mkdtempSync(path.join(tmpHome, '.claude', 'sm-spawnargs-run-'));
+  const prevBin = process.env.SM_CLAUDE_BIN;
+  try {
+    const slug = `6052-cache-${process.pid}-${Math.floor(Math.random() * 1e6)}`;
+    const prdsDir = path.join(mainCwd, 'session-manager-operations', 'scheduler', 'prds');
+    fs.mkdirSync(prdsDir, { recursive: true });
+    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), 'Capture argv.', 'utf8');
+    process.env.SM_CLAUDE_BIN = claudeStub.writeClaudeStub({ body: `
+      require('fs').writeFileSync(require('path').join(process.cwd(), 'argv.marker'), JSON.stringify(process.argv.slice(2)), 'utf8');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }) + '\\n');
+      process.exit(0);
+    ` });
+    const result = await sched.executeJob({ slug, cwd: mainCwd }, runDir, mainCwd, () => Promise.resolve());
+    expect(result.exitCode).toBe(0);
+    const argv = JSON.parse(fs.readFileSync(path.join(mainCwd, 'argv.marker'), 'utf8'));
+    expect(argv).toContain('--exclude-dynamic-system-prompt-sections');
+    expect(argv.indexOf('--exclude-dynamic-system-prompt-sections')).toBeLessThan(argv.indexOf('--output-format'));
+  } finally {
+    caps._setExecFileForTest(null);
+    caps._resetForTest();
+    if (prevBin === undefined) delete process.env.SM_CLAUDE_BIN; else process.env.SM_CLAUDE_BIN = prevBin;
+    fs.rmSync(mainCwd, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});

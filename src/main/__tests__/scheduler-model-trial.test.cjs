@@ -88,3 +88,45 @@ test('no config, no ledger: spawn argv unchanged', async () => {
     }
   }
 });
+
+test('executeJob passes the trial arm model and effort into the spawned child argv', async () => {
+  const os = require('node:os');
+  const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
+  const modelTrialArm = require('../lib/scheduler/modelTrialArm.cjs');
+  const { executeJob } = require('../scheduler.cjs');
+  // HOME stays the per-run sandbox HOME (config.cjs pins its write roots at load). The trial
+  // config is stubbed, not written to <HOME>/.claude/session-manager/model-trial.json, because
+  // that HOME is shared by every test file in the run: a real file would put any concurrent
+  // dev-lead 'wire:' job on the trial arm.
+  // share 1 → every eligible dev-lead PRD lands in the trial arm.
+  const cfgSpy = vi.spyOn(modelTrialArm, 'readTrialConfig').mockReturnValue({ enabled: true, model: 'haiku', effort: 'high', goalTypes: ['wire'], share: 1 });
+  const saved = { SM_CLAUDE_BIN: process.env.SM_CLAUDE_BIN };
+  const tmpHome = os.homedir();
+  const mainCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-model-trial-main-'));
+  let runDir;
+  try {
+    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
+    runDir = fs.mkdtempSync(path.join(tmpHome, '.claude', 'sm-model-trial-run-'));
+    const slug = `6052-trial-${process.pid}-${Math.floor(Math.random() * 1e6)}`;
+    const prdsDir = path.join(mainCwd, 'session-manager-operations', 'scheduler', 'prds');
+    fs.mkdirSync(prdsDir, { recursive: true });
+    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), `---\nslug: ${slug}\n---\n# Goal\n\nwire: do x\n`, 'utf8');
+    process.env.SM_CLAUDE_BIN = claudeStub.writeClaudeStub({ body: `
+      require('fs').writeFileSync(require('path').join(process.cwd(), 'argv.marker'), JSON.stringify(process.argv.slice(2)), 'utf8');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }) + '\\n');
+      process.exit(0);
+    ` });
+    const result = await executeJob({ slug, cwd: mainCwd }, runDir, mainCwd, () => Promise.resolve());
+    expect(result.exitCode).toBe(0);
+    expect(cfgSpy).toHaveBeenCalled();
+    const argv = JSON.parse(fs.readFileSync(path.join(mainCwd, 'argv.marker'), 'utf8'));
+    // Seeded dev-lead persona is model: sonnet, no effort — so these come only from the trial arm.
+    expect(argv[argv.indexOf('--model') + 1]).toBe('haiku');
+    expect(argv[argv.indexOf('--effort') + 1]).toBe('high');
+  } finally {
+    cfgSpy.mockRestore();
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(mainCwd, { recursive: true, force: true });
+    if (runDir) fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react'
 
+/** Thin fold chevrons shared by every chat disclosure. */
+export const CHEVRON_CLOSED = '›'
+export const CHEVRON_OPEN = '⌄'
+
 export type FoldVariant = 'updates' | 'tools' | 'followups'
 export type FoldTone = 'needs' | 'done' | 'neutral' | 'working'
 
@@ -30,7 +34,7 @@ function plural(n: number, one: string, many: string): string {
 export function FoldLine({
   variant, count, summary, tone = 'neutral', names, open, onToggle, children, trailing,
 }: FoldLineProps) {
-  const chevron = open ? '⌄' : '›'
+  const chevron = open ? CHEVRON_OPEN : CHEVRON_CLOSED
   const testid = `chat-fold-${variant}`
   let button: ReactNode
   if (variant === 'updates') {

@@ -29,10 +29,11 @@ describe('NeedsYouCard', () => {
   it('hides details by default and reveals on toggle', () => {
     render(createElement(NeedsYouCard, { kind: 'consent', headline: 'h', actions: null, details: 'secret stuff', detailsLabel: 'Why' }))
     const t = q('chat-needs-you-details-toggle')!
-    expect(t.textContent).toContain('▸ Why')
+    expect(t.textContent).toContain('› Why')
     expect(q('chat-needs-you-details')).toBeNull()
     act(() => t.click())
     expect(q('chat-needs-you-details')!.textContent).toBe('secret stuff')
+    expect(t.textContent).toContain('⌄ Why')
   })
 
   it('defaults details label', () => {

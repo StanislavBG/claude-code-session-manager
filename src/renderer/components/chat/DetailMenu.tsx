@@ -6,9 +6,10 @@ import {
   type ChatVerbosity,
 } from '../../lib/chatVerbosity'
 import { Z } from '../../lib/zLayers'
+import { CHEVRON_OPEN } from './FoldLine'
 
 /**
- * DetailMenu — the chat's single "Detail <level> ▾" control. Replaces the
+ * DetailMenu — the chat's single "Detail <level> ⌄" control (FoldLine's thin open chevron, text-fg-faint). Replaces the
  * 5-button verbosity strip. Keys 1–5 (useDetailLevelKeys) pick the same levels.
  */
 export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange: (level: ChatVerbosity) => void }) {
@@ -45,7 +46,7 @@ export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange
         // Fixed min width: the level label's width must not reflow the header row.
         className="inline-flex min-w-[124px] items-center justify-start gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg-hi px-3 py-1 text-xs text-fg hover:bg-bg-elev"
       >
-        Detail <span className="font-semibold text-fg">{CHAT_VERBOSITY_META[value].label}</span> ▾
+        Detail <span className="font-semibold text-fg">{CHAT_VERBOSITY_META[value].label}</span>{' '}<span data-testid="chat-detail-menu-chevron" className="text-fg-faint">{CHEVRON_OPEN}</span>
       </button>
       {open && (
         <div

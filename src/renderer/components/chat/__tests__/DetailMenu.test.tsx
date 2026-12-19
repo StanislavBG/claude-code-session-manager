@@ -19,7 +19,9 @@ describe('DetailMenu', () => {
     render(createElement(DetailMenu, { value: 'detail', onChange: () => {} }))
     const btn = q('chat-detail-menu')!
     expect(btn.textContent).toContain('Detail')
-    expect(btn.textContent).toContain('▾')
+    expect(btn.textContent).toContain('⌄')
+    expect(btn.textContent).not.toContain('\u25BE')
+    expect(q('chat-detail-menu-chevron')!.className).toContain('text-fg-faint')
     expect(btn.getAttribute('aria-haspopup')).toBe('menu')
     expect(btn.getAttribute('aria-expanded')).toBe('false')
     expect(host.querySelector('[role="menu"]')).toBeNull()

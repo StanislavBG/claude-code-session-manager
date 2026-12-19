@@ -19,7 +19,7 @@ describe('FoldLine', () => {
     expect(b.textContent).toContain('3 updates')
     expect(b.textContent).toContain('tests pass')
     expect(b.textContent).toContain('›')
-    expect(b.textContent).not.toMatch(/[▸▾]/)
+    expect(b.textContent).not.toMatch(/[\u25B8\u25BE]/)
     expect(q('chat-fold-dot')!.className).toContain('bg-sage')
     render(createElement(FoldLine, { variant: 'updates', count: 1, summary: '', tone: 'needs', open: true, onToggle: () => {} }))
     expect(q('chat-fold-updates')!.textContent).toContain('1 update')

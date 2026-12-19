@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { CHEVRON_CLOSED, CHEVRON_OPEN } from './FoldLine'
 
 /** Shared shell for anything waiting on the human (questions, consent). Presentational only. */
 export interface NeedsYouCardProps {
@@ -49,7 +50,7 @@ export function NeedsYouCard({ kind, headline, body, meta, actions, details, det
             onClick={toggle}
             className="ml-auto text-xs text-fg-dim hover:text-fg"
           >
-            {open ? '▾' : '▸'} {detailsLabel ?? 'Details'}
+            {open ? CHEVRON_OPEN : CHEVRON_CLOSED} {detailsLabel ?? 'Details'}
           </button>
         )}
       </div>

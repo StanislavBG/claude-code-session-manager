@@ -89,3 +89,17 @@ for (const bad of [['--min', 'abc'], ['--min', '-1'], ['--min', '1.5'], ['--min'
     expect(r.code).toBe(1); expect(r.out).toContain('min=15'); expect(r.out).toContain('NOT READY');
   });
 }
+
+const runEnv = (args, smHome) => {
+  try { return { code: 0, out: execFileSync('node', [SCRIPT, ...args], { encoding: 'utf8', env: { ...process.env, SM_SCHEDULER_HOME: smHome } }) }; }
+  catch (e) { return { code: e.status, out: String(e.stdout) }; }
+};
+test('no --home: reads SM_SCHEDULER_HOME via schedulerHome()', () => {
+  const f = fixture(); const r = runEnv(['--projects', f.projects], f.home);
+  expect(r.code).toBe(0); expect(r.out).toContain('trial=15 control=15');
+});
+test('no --home: nonexistent SM_SCHEDULER_HOME never crashes', () => {
+  const missing = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mtrm-')), 'missing');
+  const r = runEnv(['--projects', path.join(missing, 'p')], missing);
+  expect(r.code).toBe(1); expect(r.out).toContain('trial=0 control=0');
+});

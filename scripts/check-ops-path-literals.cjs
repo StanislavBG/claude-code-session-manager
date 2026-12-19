@@ -32,7 +32,6 @@ const ALLOWLIST = new Map([
   ['src/main/lib/cwdClassify.cjs', 'pure cwd classifier: matches the dirname as a path segment, has no project root to resolve'],
   ['scripts/ops-sweep.cjs', "portable across target projects: builds the ops root of an arbitrary targetCwd, cannot import that project's resolver"],
   ['scripts/audit-ops-hygiene.cjs', 'standalone CLI audit script run against a project cwd; not part of the app runtime'],
-  ['scripts/model-trial-ready.cjs', 'standalone read-only CLI: scans <projects>/*/ ops roots of arbitrary project dirs (tmpdir fixtures in tests), cannot use opsPath() which refuses ephemeral roots'],
   ['scripts/check-doc-hierarchy.cjs', 'standalone lint that walks the repo tree for ops docs; no runtime resolver needed'],
   ['scripts/hooks/lib/guard-inline-implementation-policy.cjs', 'required by guard-inline-implementation.cjs, installed to ~/.claude/session-manager/hooks via shim; runs outside the repo and cannot require opsOwnership'],
   ['src/main/lib/demo-video-kit/character.cjs', 'demo-video kit file seeded standalone into ~/.claude/session-manager/demo-video-kit/; cannot require opsOwnership.cjs, and only reads <ops>/project-pages/videos/_character/'],
@@ -77,7 +76,6 @@ const LIVE_ROOT_ALLOWLIST = new Map([
   ['src/main/lib/updaterSettings.cjs', 'updater.json (auto-update toggle) under ~/.claude/session-manager; not a scheduler root'],
   ['src/main/lib/updaterSettings.cjs', 'updater.json (auto-update toggle) under ~/.claude/session-manager; not a scheduler root'],
   ['src/main/lib/desktop/desktopSettings.cjs', 'desktop.json + desktop-audit.jsonl (desktop control) under ~/.claude/session-manager; not a scheduler root'],
-  ['scripts/model-trial-ready.cjs', 'standalone read-only CLI: --home / SM_SCHEDULER_HOME override with a ~/.claude/session-manager fallback; reads run records, writes nothing; not yet routed through schedulerPaths.schedulerHome()'],
   // Tests that deliberately assert the default (unredirected) location.
   ['src/main/__tests__/heapSnapshot.test.cjs', 'asserts the default snapshot dir'],
   ['src/main/lib/demo-video-kit/__tests__/captureSignIn.test.cjs', 'asserts the default recording-profile dir'],

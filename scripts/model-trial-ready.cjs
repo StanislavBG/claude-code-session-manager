@@ -93,7 +93,7 @@ function evaluate({ home, projects, min = 15 }) {
 
 function main(argv) {
   const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
-  const home = arg('--home') || process.env.SM_SCHEDULER_HOME || path.join(os.homedir(), '.claude', 'session-manager');
+  const home = arg('--home') || require('../src/main/lib/scheduler/schedulerPaths.cjs').schedulerHome();
   const projects = arg('--projects') || path.join(os.homedir(), 'Projects');
   const rawMin = arg('--min');
   const min = typeof rawMin === 'string' && /^\d+$/.test(rawMin) ? Number(rawMin) : 15;

@@ -54,11 +54,13 @@ function atTagProblem(src, tag) {
 }
 
 /** Export `tag` from `src` into a fresh temp dir, made a git repo. */
-function exportTag(src, tag, prefix = 'sm-desktop-kernel-') {
+// tar runs with cwd=dir and a relative archive name: Git-for-Windows GNU tar
+// reads `C:\...` as a remote host, so no absolute path may reach it.
+function exportTag(src, tag, prefix = 'sm-desktop-kernel-', exec = execFileSync) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), prefix));
   const tar = path.join(dir, '.export.tar');
   git(src, ['archive', '--format=tar', '-o', tar, tag]);
-  execFileSync('tar', ['-xf', tar, '-C', dir]);
+  exec('tar', ['-xf', '.export.tar'], { cwd: dir });
   fs.rmSync(tar);
   execFileSync('git', ['init', '-q', dir]);
   return dir;

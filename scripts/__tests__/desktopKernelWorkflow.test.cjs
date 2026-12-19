@@ -176,4 +176,27 @@ describe('desktop-kernel workflow', () => {
     expect(run.indexOf(guard)).toBeLessThan(srcAt);
     expect(run.indexOf('-r "$SETUPTOOLS_REQ"')).toBeLessThan(srcAt);
   });
+
+  test('PRD 6021: win32 setuptools awk extraction is CRLF-safe', () => {
+    const run = build.steps.find((s) => /Install brain runtime/.test(s.name || '')).run;
+    const awkLine = run.split('\n').find((l) => /awk '/.test(l) && l.includes('> "$SETUPTOOLS_REQ"'));
+    expect(awkLine).toBeTruthy();
+    expect(run).toMatch(/SETUPTOOLS_REQ=[^\n]*\n[^\n]*awk[^\n]*setuptools==[^\n]*"\$LOCK_FILTERED" > "\$SETUPTOOLS_REQ"/);
+    const prog = awkLine.match(/awk '([^']*)'/)[1];
+    const at = (s) => prog.indexOf(s);
+    const sub = at('sub(/\\r$/,"")');
+    expect(sub).toBeGreaterThan(at('/^setuptools==/'));
+    expect(sub).toBeLessThan(at('print'));
+    expect(sub).toBeLessThan(at('$0 !~ /\\\\$/'));
+
+    const { spawnSync } = require('node:child_process');
+    if (spawnSync('awk', ['BEGIN{}']).status !== 0) return; // awk not on PATH
+    const input = 'setuptools==70.0.0 \\\r\n    --hash=sha256:aa \\\r\n    --hash=sha256:bb\r\nnext==1\r\n';
+    const r = spawnSync('awk', [prog], { input, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('setuptools==70.0.0');
+    expect(r.stdout).toContain('--hash=sha256:aa');
+    expect(r.stdout).toContain('--hash=sha256:bb');
+    expect(r.stdout).not.toContain('next==1');
+  });
 });

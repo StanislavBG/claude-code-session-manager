@@ -156,7 +156,7 @@ jobs:
           if [ "$KOS" = win32 ]; then
             # Host pip must not see win_amd64 wheels via PYTHONPATH: install the hash-locked setuptools host-side.
             SETUPTOOLS_REQ="$RUNNER_TEMP/setuptools-req.txt"
-            awk '/^setuptools==/{p=1} p{print; if ($0 !~ /\\$/) exit}' "$LOCK_FILTERED" > "$SETUPTOOLS_REQ"
+            awk '/^setuptools==/{p=1} p{sub(/\r$/,""); print; if ($0 !~ /\\$/) exit}' "$LOCK_FILTERED" > "$SETUPTOOLS_REQ"
             grep -q -- '--hash=sha256:' "$SETUPTOOLS_REQ" || { echo 'setuptools missing from lock'; exit 1; }
             "$PIP_PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r "$SETUPTOOLS_REQ"
             "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \

@@ -548,6 +548,31 @@ blindly `git add -A`-ing both together. (Incident, 2026-08-02: a perf-fix sessio
 `package.json` version bump neither of which it made, per that session's now-retired
 resume note.)
 
+## 10a. Startup prompt and prompt cache
+
+Unattended runs (scheduler jobs and Tasks) trim their startup prompt. The helpers live in
+`src/main/lib/claude/headlessPromptCache.cjs`. Jobs wire them in `buildJobPromptCache` /
+`applyPromptCacheEnv` (`scheduler.cjs`); Tasks in `buildTaskArgs` / `buildTaskEnv` (`lib/tasks/taskRun.cjs`).
+
+- **Small skill listing.** `skillListingBudgetFraction: 0.003` is merged into the run's `--settings`.
+- **Plugins off for decided loadouts.** When the persona's loadout is decided (not `unbound`/`undecided`),
+  every enabled plugin except the session-manager dev plugin is set to `false`.
+- **Agent denies.** Each persona in `~/.claude/agents` and `<cwd>/.claude/agents` gets
+  `--disallowedTools=Agent(<name>)`, unless the persona grants `Agent`/`Task`/`*` or names it as `Agent(<name>)`.
+- **Static system prompt.** `--exclude-dynamic-system-prompt-sections` is added only when
+  `claudeCliCaps.cjs` probed the installed CLI and its `--help` lists the flag (Tasks: not with a custom system prompt).
+- **5-minute cache TTL.** `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` is set, unless the launch env already sets it.
+
+Why (measured 2026-12-18):
+- Each job runs in its own worktree cwd, so jobs never share a cached conversation prefix; every job pays a fresh write.
+- Job first-call cache writes were 41.5% of all cache writes over 7 days, so a smaller prefix pays off directly.
+- A `Skill(x)` deny does not shrink the skill listing (only the budget does); an `Agent(x)` deny does shrink the agent listing.
+- 99% of job inter-call gaps are under 5 minutes, so the 1-hour TTL's higher write price buys nothing.
+
+Interactive chat keeps the 1-hour TTL and the full listings. A human often idles more than 5 minutes
+between turns, so a 5-minute cache would expire and re-write the whole prefix. Do not re-add full
+listings or the 1-hour TTL to jobs or Tasks.
+
 ## 11. Job sandbox
 
 Every headless PRD job is confined by

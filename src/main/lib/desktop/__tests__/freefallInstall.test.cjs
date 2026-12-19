@@ -196,4 +196,43 @@ describe('walkSafeLinks', () => {
     const f = { ...fs, readdirSync: fs.readdirSync, lstatSync: fs.lstatSync, readlinkSync: () => { throw new Error('EIO'); } };
     expect(() => walkSafeLinks(f, d)).toThrow('unsafe symlink in archive: python/bin/python3');
   });
+  test('chained links lexically in-tree but escaping on disk rejected', () => {
+    const d = tree();
+    fs.mkdirSync(path.join(home, 'etc'));
+    fs.symlinkSync('../share', path.join(d, 'python/sh'));
+    fs.symlinkSync('sh/../../etc', path.join(d, 'python/q'));
+    expect(() => walkSafeLinks(fs, d)).toThrow('unsafe symlink in archive: python/q');
+  });
+  test('dangling in-tree link rejected', () => {
+    const d = tree();
+    fs.symlinkSync('missing', path.join(d, 'python/bin/gone'));
+    expect(() => walkSafeLinks(fs, d)).toThrow('unsafe symlink in archive: python/bin/gone');
+  });
+  test('real nested in-tree chain accepted', () => {
+    const d = tree();
+    fs.symlinkSync('../share', path.join(d, 'python/sh'));
+    fs.symlinkSync('../sh/a/y', path.join(d, 'python/bin/via'));
+    fs.symlinkSync('via', path.join(d, 'python/bin/via2'));
+    expect(() => walkSafeLinks(fs, d)).not.toThrow();
+  });
+});
+
+test('sm install end to end: real tar with an escaping chained link -> extract-failed', async () => {
+  const { spawn, execFileSync } = require('node:child_process');
+  const { layoutFor } = require('../smArchiveLayout.cjs');
+  const src = path.join(home, 'src');
+  fs.mkdirSync(path.join(src, 'python/bin'), { recursive: true });
+  fs.mkdirSync(path.join(src, 'share'));
+  fs.symlinkSync('../share', path.join(src, 'python/sh'));
+  fs.symlinkSync('sh/../../etc', path.join(src, 'python/q'));
+  const tarPath = path.join(home, 'a.tar');
+  execFileSync('tar', ['-cf', tarPath, '-C', src, 'python', 'share']);
+  const body = fs.readFileSync(tarPath);
+  const sha = crypto.createHash('sha256').update(body).digest('hex');
+  const name = layoutFor('linux-x64').asset;
+  const pin = { ...PIN, kernelSource: 'sm', smRepo: 'acme/sm', smReleaseTag: 'sm1', smAssets: { 'linux-x64': { name, sha256: sha } } };
+  const r = await ensureInstalled({ pin, home, platform: 'linux', arch: 'x64', fetchImpl: okFetch(body), spawnImpl: spawn });
+  expect(r).toEqual({ ok: false, reason: 'extract-failed' });
+  expect(console.warn).toHaveBeenCalledWith('[freefallInstall] extract-failed: unsafe symlink in archive: python/q');
+  expect(fs.existsSync(path.join(home, '.claude/session-manager/desktop/sm1/.verified'))).toBe(false);
 });

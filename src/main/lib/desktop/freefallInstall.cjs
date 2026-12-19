@@ -120,8 +120,11 @@ function escapes(dir, name) {
  * Walk every path under dir with lstat only (links are never followed or descended).
  * A symlink is accepted only when its target is relative and resolves inside dir;
  * an absolute, escaping or unreadable link throws `unsafe symlink in archive: <rel>`.
+ * The lexical check is then backed by fs.realpathSync: the on-disk resolution (through
+ * any chain of links) must exist and stay inside realpath(dir), so chained or dangling
+ * links are rejected too.
  */
-function walkSafeLinks(fsImpl, dir, sub = '') {
+function walkSafeLinks(fsImpl, dir, sub = '', realRoot = fsImpl.realpathSync(dir)) {
   for (const n of fsImpl.readdirSync(path.join(dir, sub))) {
     const rel = path.join(sub, n);
     const st = fsImpl.lstatSync(path.join(dir, rel));
@@ -132,9 +135,15 @@ function walkSafeLinks(fsImpl, dir, sub = '') {
         || escapes(dir, path.join(path.dirname(rel), target))) {
         throw new Error(`unsafe symlink in archive: ${rel}`);
       }
+      let real;
+      try { real = String(fsImpl.realpathSync(path.join(dir, rel))); } catch { real = null; }
+      const r = real === null ? null : path.relative(realRoot, real);
+      if (r === null || r.startsWith('..') || path.isAbsolute(r)) {
+        throw new Error(`unsafe symlink in archive: ${rel}`);
+      }
       continue;
     }
-    if (st.isDirectory()) walkSafeLinks(fsImpl, dir, rel);
+    if (st.isDirectory()) walkSafeLinks(fsImpl, dir, rel, realRoot);
   }
 }
 

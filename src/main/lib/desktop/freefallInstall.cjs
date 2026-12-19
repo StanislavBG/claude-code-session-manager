@@ -116,13 +116,25 @@ function escapes(dir, name) {
   return rel.startsWith('..') || path.isAbsolute(rel);
 }
 
-/** Every path under dir; throws on a symlink or a path that resolves outside dir. */
-function walkNoLinks(fsImpl, dir, sub = '') {
+/**
+ * Walk every path under dir with lstat only (links are never followed or descended).
+ * A symlink is accepted only when its target is relative and resolves inside dir;
+ * an absolute, escaping or unreadable link throws `unsafe symlink in archive: <rel>`.
+ */
+function walkSafeLinks(fsImpl, dir, sub = '') {
   for (const n of fsImpl.readdirSync(path.join(dir, sub))) {
     const rel = path.join(sub, n);
     const st = fsImpl.lstatSync(path.join(dir, rel));
-    if (st.isSymbolicLink()) throw new Error(`symlink in archive: ${rel}`);
-    if (st.isDirectory()) walkNoLinks(fsImpl, dir, rel);
+    if (st.isSymbolicLink()) {
+      let target;
+      try { target = String(fsImpl.readlinkSync(path.join(dir, rel))); } catch { target = null; }
+      if (!target || path.isAbsolute(target) || /^[A-Za-z]:/.test(target)
+        || escapes(dir, path.join(path.dirname(rel), target))) {
+        throw new Error(`unsafe symlink in archive: ${rel}`);
+      }
+      continue;
+    }
+    if (st.isDirectory()) walkSafeLinks(fsImpl, dir, rel);
   }
 }
 
@@ -135,7 +147,7 @@ async function extractSm({ platform, arch, artifact, dir, spawnImpl, fsImpl }) {
   }
   const x = await run(spawnImpl, 'tar', ['-xf', artifact, '-C', dir]);
   if (x.code !== 0) return { ok: false, error: `tar exit ${x.code}` };
-  try { walkNoLinks(fsImpl, dir); } catch (e) { return { ok: false, error: e.message }; }
+  try { walkSafeLinks(fsImpl, dir); } catch (e) { return { ok: false, error: e.message }; }
   const layout = layoutFor(`${platform}-${arch}`);
   if (!layout) return { ok: false, error: `no archive layout for ${platform}-${arch}` };
   for (const e of layout.entries) {
@@ -287,4 +299,4 @@ function isInstalled(opts = {}) {
   }
 }
 
-module.exports = { ensureInstalled, isInstalled, smBinaries, DOWNLOAD_TIMEOUT_MS };
+module.exports = { ensureInstalled, isInstalled, smBinaries, DOWNLOAD_TIMEOUT_MS, walkSafeLinks };

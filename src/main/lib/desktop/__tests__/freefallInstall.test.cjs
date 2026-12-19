@@ -5,13 +5,13 @@
  */
 'use strict';
 
-import { test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { ensureInstalled, isInstalled } = require('../freefallInstall.cjs');
+const { ensureInstalled, isInstalled, walkSafeLinks } = require('../freefallInstall.cjs');
 
 const BODY = Buffer.from('fake-artifact-bytes');
 const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
@@ -152,4 +152,48 @@ test('darwin: isInstalled is false even with a pre-seeded .verified marker', () 
   fs.mkdirSync(dirOf(), { recursive: true });
   fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
   expect(isInstalled({ pin: PIN, home, platform: 'darwin', arch: 'arm64' })).toEqual({ installed: false, tag: null });
+});
+
+describe('walkSafeLinks', () => {
+  const tree = () => {
+    const d = path.join(home, 'x');
+    fs.mkdirSync(path.join(d, 'python/bin'), { recursive: true });
+    fs.mkdirSync(path.join(d, 'share/a'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'python/bin/python3.13'), '');
+    fs.writeFileSync(path.join(d, 'share/a/y'), '');
+    return d;
+  };
+  test('in-tree relative file link accepted', () => {
+    const d = tree();
+    fs.symlinkSync('python3.13', path.join(d, 'python/bin/python3'));
+    expect(() => walkSafeLinks(fs, d)).not.toThrow();
+  });
+  test('in-tree link via ../ accepted', () => {
+    const d = tree();
+    fs.symlinkSync('../../share/a/y', path.join(d, 'python/bin/t'));
+    expect(() => walkSafeLinks(fs, d)).not.toThrow();
+  });
+  test('absolute-target link rejected', () => {
+    const d = tree();
+    fs.symlinkSync(path.join(d, 'share/a/y'), path.join(d, 'python/bin/abs'));
+    expect(() => walkSafeLinks(fs, d)).toThrow('unsafe symlink in archive: python/bin/abs');
+  });
+  test('../../ escaping link rejected', () => {
+    const d = tree();
+    fs.symlinkSync('../../../etc', path.join(d, 'python/bin/esc'));
+    expect(() => walkSafeLinks(fs, d)).toThrow('unsafe symlink in archive: python/bin/esc');
+  });
+  test('link to dir accepted and not descended', () => {
+    const d = tree();
+    fs.symlinkSync('../share', path.join(d, 'python/sh'));
+    const spy = { ...fs, readdirSync: vi.fn((p) => fs.readdirSync(p)), lstatSync: fs.lstatSync, readlinkSync: fs.readlinkSync };
+    expect(() => walkSafeLinks(spy, d)).not.toThrow();
+    expect(spy.readdirSync.mock.calls.map((c) => c[0])).not.toContain(path.join(d, 'python/sh'));
+  });
+  test('unreadable link rejected', () => {
+    const d = tree();
+    fs.symlinkSync('python3.13', path.join(d, 'python/bin/python3'));
+    const f = { ...fs, readdirSync: fs.readdirSync, lstatSync: fs.lstatSync, readlinkSync: () => { throw new Error('EIO'); } };
+    expect(() => walkSafeLinks(f, d)).toThrow('unsafe symlink in archive: python/bin/python3');
+  });
 });

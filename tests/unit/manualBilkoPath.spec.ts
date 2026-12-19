@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // @ts-expect-error — plain .mjs module with no type declarations
-import { defaultBilkoDir } from '../web/manual/bilkoPath.mjs'
+import { defaultBilkoDir } from '../../web/manual/bilkoPath.mjs'
 
 const GIT_OPTS = { timeout: 15000, stdio: 'ignore' as const }
 
@@ -62,5 +62,16 @@ describe('defaultBilkoDir', () => {
     execFileSync('git', ['clone', '-q', '--bare', main, bare], GIT_OPTS)
     git(bare, 'worktree', 'add', '-q', '-b', 'sm-job/y', bareWt)
     expect(defaultBilkoDir(bareWt)).toBe(join(tmp, 'bare-wt', 'Bilko'))
+  })
+})
+
+describe('build.mjs fail()', () => {
+  it('prints exactly one stderr line and exits 1 on a bare --out', () => {
+    const script = join(__dirname, '..', '..', 'web', 'manual', 'build.mjs')
+    const r = spawnSync(process.execPath, [script, '--out'], { encoding: 'utf8', timeout: 15000 })
+    expect(r.status).toBe(1)
+    const lines = r.stderr.split('\n').filter((l) => l.length > 0)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^✗ --out needs a directory/)
   })
 })

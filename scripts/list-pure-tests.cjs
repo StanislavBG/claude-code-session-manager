@@ -19,7 +19,6 @@ const ROOT = path.join(__dirname, '..');
 
 const INCLUDE_GLOBS = [
   'tests/unit/**/*.spec.ts',
-  'tests/*.test.ts',
   'src/renderer/**/*.test.ts',
   'src/renderer/**/*.test.tsx',
   'src/renderer/**/*.spec.ts',

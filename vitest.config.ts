@@ -26,7 +26,6 @@ const REAL_BROWSER_TESTS: string[] = listRealBrowserTests()
 
 const ALL_INCLUDE = [
   'tests/unit/**/*.spec.ts',
-  'tests/*.test.ts',
   'src/renderer/**/*.test.ts',
   'src/renderer/**/*.test.tsx',
   'src/renderer/**/*.spec.ts',

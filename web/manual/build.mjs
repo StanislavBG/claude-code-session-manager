@@ -40,8 +40,7 @@ const outRoot = outFlag >= 0 ? resolve(argv[outFlag + 1] ?? '') : join(DEFAULT_B
 
 function fail(msg) {
   console.error(`✗ ${msg}`);
-  process.exitCode = 1;
-  throw new Error(msg);
+  process.exit(1);
 }
 
 if (outFlag >= 0 && (!argv[outFlag + 1] || argv[outFlag + 1].startsWith('--'))) {

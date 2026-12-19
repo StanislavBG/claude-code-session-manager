@@ -74,7 +74,6 @@ const LIVE_ROOT_ALLOWLIST = new Map([
   ['src/main/lib/telemetry/telemetryBoot.cjs', 'one-shot removal of the retired backlog\'s telemetry-watermarks.json under ~/.claude/session-manager; not a scheduler root'],
   ['src/main/lib/telemetry/telemetryClient.cjs', 'telemetry spool under ~/.claude/session-manager, plus its ~/.config/session-manager migration-source literal; not a scheduler root'],
   ['src/main/lib/updaterSettings.cjs', 'updater.json (auto-update toggle) under ~/.claude/session-manager; not a scheduler root'],
-  ['src/main/lib/updaterSettings.cjs', 'updater.json (auto-update toggle) under ~/.claude/session-manager; not a scheduler root'],
   ['src/main/lib/desktop/desktopSettings.cjs', 'desktop.json + desktop-audit.jsonl (desktop control) under ~/.claude/session-manager; not a scheduler root'],
   // Tests that deliberately assert the default (unredirected) location.
   ['src/main/__tests__/heapSnapshot.test.cjs', 'asserts the default snapshot dir'],

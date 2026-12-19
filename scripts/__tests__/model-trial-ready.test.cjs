@@ -103,3 +103,8 @@ test('no --home: nonexistent SM_SCHEDULER_HOME never crashes', () => {
   const r = runEnv(['--projects', path.join(missing, 'p')], missing);
   expect(r.code).toBe(1); expect(r.out).toContain('trial=0 control=0');
 });
+test('--home beats SM_SCHEDULER_HOME', () => {
+  const a = fixture({ trial: 15, control: 15 }); const b = fixture({ trial: 3, control: 2 });
+  const r = runEnv(['--home', b.home, '--projects', b.projects], a.home);
+  expect(r.out).toContain('trial=3 control=2'); expect(r.code).toBe(1);
+});

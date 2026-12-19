@@ -628,6 +628,15 @@ export const useVoice = create<VoiceState>((set, get) => {
     // missing bridge (non-Electron host) skips the check.
     const ensureMic = window.api?.voice?.ensureMic
     if (!micCheckPassed && typeof ensureMic === 'function') {
+      const prev = pendingMicStart
+      if (micCheckInFlight && prev) {
+        // Same tab + same sink = repeat press: ignore. Otherwise cancel the
+        // first start explicitly before the new one takes the single slot.
+        if (prev.tabId === tabId && prev.opts?.sink === opts?.sink) return
+        pendingMicStart = null
+        log.info('voice', 'mic.check.pending-replaced', { fromTabId: prev.tabId, toTabId: tabId })
+        if (get().statusPill !== 'idle') set({ statusPill: 'idle' })
+      }
       pendingMicStart = { tabId, opts }
       if (micCheckInFlight) return
       micCheckInFlight = true

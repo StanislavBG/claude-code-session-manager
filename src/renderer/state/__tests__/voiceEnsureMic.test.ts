@@ -118,6 +118,51 @@ describe('voice.ts startRecording — voice:ensure-mic gate', () => {
     })
   })
 
+  describe('a second start during the check', () => {
+    function deferred() {
+      let resolve!: (v: { status: string }) => void
+      const promise = new Promise<{ status: string }>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+
+    it('button A (sink) then hotkey B then resolve -> only B records, A pill idle, A sink unused', async () => {
+      const d = deferred()
+      const ensureMic = vi.fn(() => d.promise)
+      install(ensureMic)
+      const { useVoice } = await load()
+      const { log } = await import('../../lib/logger')
+      const infoSpy = vi.spyOn(log, 'info')
+      const sinkA = vi.fn()
+      useVoice.getState().startRecording('tA', { sink: sinkA })
+      useVoice.setState({ statusPill: 'listening' } as any)
+      await flush()
+      useVoice.getState().startRecording('tB')
+      expect(useVoice.getState().statusPill).toBe('idle')
+      expect(infoSpy).toHaveBeenCalledWith('voice', 'mic.check.pending-replaced', { fromTabId: 'tA', toTabId: 'tB' })
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+      await flush(); await flush()
+      expect(createRecognition).toHaveBeenCalledTimes(1)
+      expect(ensureMic).toHaveBeenCalledTimes(1)
+      expect(sinkA).not.toHaveBeenCalled()
+    })
+
+    it('start A then start A -> one recording', async () => {
+      const d = deferred()
+      const ensureMic = vi.fn(() => d.promise)
+      install(ensureMic)
+      const { useVoice } = await load()
+      useVoice.getState().startRecording('tA')
+      await flush()
+      useVoice.getState().startRecording('tA')
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+      await flush(); await flush()
+      expect(createRecognition).toHaveBeenCalledTimes(1)
+      expect(ensureMic).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('hotkey down/up handlers during the check', () => {
     function deferred() {
       let resolve!: (v: { status: string }) => void

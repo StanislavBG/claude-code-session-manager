@@ -113,7 +113,7 @@ function createConfirmBroker(deps = {}) {
       return new Promise((resolve) => {
         const e = { resolve, timer: null, wins, offs: [] };
         pending.set(confirmId, e);
-        e.timer = setTimeout(() => end(confirmId, false, false), Math.max(1, Number(countdownS) || 1) * 1000);
+        e.timer = setTimeout(() => end(confirmId, false, false), require('./freefallRuntime.cjs').clampCountdown(countdownS) * 1000);
         for (const w of wins) {
           const onClosed = () => {
             if (pending.get(confirmId) !== e) return;

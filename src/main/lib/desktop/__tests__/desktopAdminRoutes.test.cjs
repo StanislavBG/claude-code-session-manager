@@ -285,6 +285,33 @@ test('confirm broker: countdown timeout -> false, cancel sent, entry deleted', a
   } finally { vi.useRealTimers(); }
 });
 
+test.each([
+  ['NaN', NaN, 60], ['undefined', undefined, 60], ['0', 0, 1], ['999', 999, 120],
+])('confirm broker: countdownS %s ends at the clamped 1..120 s (non-finite -> 60)', async (_n, countdownS, endS) => {
+  vi.useFakeTimers();
+  try {
+    const a = fakeWin(); const br = brokerWith([a]);
+    let settled = false;
+    const p = br.request({ ...REQ, countdownS });
+    p.then(() => { settled = true; });
+    if (endS > 1) {
+      vi.advanceTimersByTime((endS - 1) * 1000);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      expect(br.pending.size).toBe(1);
+      vi.advanceTimersByTime(1000);
+    } else {
+      vi.advanceTimersByTime(999);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      vi.advanceTimersByTime(1);
+    }
+    expect(await p).toBe(false);
+    expect(br.pending.size).toBe(0);
+    expect(a.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c1' }]);
+  } finally { vi.useRealTimers(); }
+});
+
 test('confirm broker: stop (abandonAll) ends with a cancel; window close ends only on the last live window', async () => {
   const a = fakeWin(); const b = fakeWin(); const br = brokerWith([a, b]);
   const p1 = br.request(REQ);

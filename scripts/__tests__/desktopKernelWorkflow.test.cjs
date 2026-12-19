@@ -141,4 +141,39 @@ describe('desktop-kernel workflow', () => {
     expect(step.run).toContain('${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}');
     expect(step.run.replace(/\$\{TARGET_ARGS\[@\]\+"\$\{TARGET_ARGS\[@\]\}"\}/g, '')).not.toContain('"${TARGET_ARGS[@]}"');
   });
+
+  test('PRD 6006: setuptools build backend importable for the ./src install on every leg', () => {
+    const run = build.steps.find((s) => /Install brain runtime/.test(s.name || '')).run;
+    const lines = run.split('\n');
+    // Join backslash-continued lines into logical commands.
+    const cmds = [];
+    for (let i = 0, cur = ''; i < lines.length; i++) {
+      cur += (cur ? ' ' : '') + lines[i].trim();
+      if (!/\\$/.test(lines[i].trimEnd())) { cmds.push(cur); cur = ''; }
+    }
+    const srcCmds = cmds.filter((c) => /pip install/.test(c) && /\.\/src\s*$/.test(c));
+    expect(srcCmds).toHaveLength(2);
+    const posix = srcCmds.find((c) => c.includes('PYTHONPATH='));
+    expect(posix).toContain('PYTHONPATH="$PWD/stage/brain/site-packages" "$PIP_PY" -m pip install');
+    for (const c of srcCmds) {
+      expect(c).toContain('--no-build-isolation');
+      expect(c).toContain('--no-deps');
+    }
+    // PYTHONPATH appears only on the ./src call.
+    expect(cmds.filter((c) => c.includes('PYTHONPATH='))).toEqual([posix]);
+    // win32: host-side setuptools from the hash-locked filtered lock.
+    const host = cmds.find((c) => /pip install/.test(c) && c.includes('"$SETUPTOOLS_REQ"'));
+    expect(host).toContain('--require-hashes');
+    expect(host).toContain('--only-binary=:all:');
+    expect(host).toContain('--no-deps');
+    expect(host).not.toContain('--target');
+    expect(run).toMatch(/SETUPTOOLS_REQ=[^\n]*\n[^\n]*awk[^\n]*setuptools==[^\n]*"\$LOCK_FILTERED" > "\$SETUPTOOLS_REQ"/);
+    expect(run).toContain("grep -q -- '--hash=sha256:' \"$SETUPTOOLS_REQ\"");
+    // Guard precedes the ./src install.
+    const guard = "[ -d stage/brain/site-packages/setuptools ] || { echo 'setuptools missing from lock'; exit 1; }";
+    expect(run).toContain(guard);
+    const srcAt = run.indexOf('site-packages ./src');
+    expect(run.indexOf(guard)).toBeLessThan(srcAt);
+    expect(run.indexOf('-r "$SETUPTOOLS_REQ"')).toBeLessThan(srcAt);
+  });
 });

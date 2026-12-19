@@ -152,8 +152,20 @@ jobs:
           # bash 3.2 (macOS) + set -u aborts on "${EMPTY[@]}": expand only when set.
           "$PIP_PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps \
             ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --target stage/brain/site-packages -r "$LOCK_FILTERED"
-          "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
-            --target stage/brain/site-packages ./src
+          # ./src builds with setuptools.build_meta and --no-build-isolation: the backend must be importable by $PIP_PY.
+          [ -d stage/brain/site-packages/setuptools ] || { echo 'setuptools missing from lock'; exit 1; }
+          if [ "$KOS" = win32 ]; then
+            # Host pip must not see win_amd64 wheels via PYTHONPATH: install the hash-locked setuptools host-side.
+            SETUPTOOLS_REQ="$RUNNER_TEMP/setuptools-req.txt"
+            awk '/^setuptools==/{p=1} p{print; if ($0 !~ /\\$/) exit}' "$LOCK_FILTERED" > "$SETUPTOOLS_REQ"
+            grep -q -- '--hash=sha256:' "$SETUPTOOLS_REQ" || { echo 'setuptools missing from lock'; exit 1; }
+            "$PIP_PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r "$SETUPTOOLS_REQ"
+            "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
+              --target stage/brain/site-packages ./src
+          else
+            PYTHONPATH="$PWD/stage/brain/site-packages" "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
+              --target stage/brain/site-packages ./src
+          fi
       - name: Write sm-desktop-brain launcher
         run: |
           set -euo pipefail

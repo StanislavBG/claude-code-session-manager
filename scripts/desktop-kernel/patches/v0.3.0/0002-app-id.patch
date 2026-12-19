@@ -1,0 +1,65 @@
+diff --git a/app/Resources/Freefall-Info.plist b/app/Resources/Freefall-Info.plist
+index 0a09be6..0ae902c 100644
+--- a/app/Resources/Freefall-Info.plist
++++ b/app/Resources/Freefall-Info.plist
+@@ -11,7 +11,7 @@
+ 	<key>CFBundleIconFile</key>
+ 	<string>AppIcon</string>
+ 	<key>CFBundleIdentifier</key>
+-	<string>ai.freefall.app</string>
++	<string>run.bilko.session-manager.desktop</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	<key>CFBundleName</key>
+diff --git a/app/Sources/FreefallClient/KeychainWrite.swift b/app/Sources/FreefallClient/KeychainWrite.swift
+index e97c25d..29d75d7 100644
+--- a/app/Sources/FreefallClient/KeychainWrite.swift
++++ b/app/Sources/FreefallClient/KeychainWrite.swift
+@@ -14,7 +14,7 @@ public enum KeychainWrite {
+ /// into the UI, only "Saved in Keychain", and never written to files.
+ /// `FREEFALL_KEYCHAIN_SERVICE` points tests at a throwaway service.
+ public enum KeychainStore {
+-    public static var service = ProcessInfo.processInfo.environment["FREEFALL_KEYCHAIN_SERVICE"] ?? "ai.freefall.app"
++    public static var service = ProcessInfo.processInfo.environment["FREEFALL_KEYCHAIN_SERVICE"] ?? "run.bilko.session-manager.desktop"
+ 
+     @discardableResult
+     public static func save(_ value: String, account: String) -> Bool {
+diff --git a/clients/linux/src/monitor.rs b/clients/linux/src/monitor.rs
+index b40338e..6d90b5e 100644
+--- a/clients/linux/src/monitor.rs
++++ b/clients/linux/src/monitor.rs
+@@ -82,7 +82,7 @@ pub fn bound_trigger(shortcuts: &[(String, String)]) -> Result<String, String> {
+ /// host app with "An app id is required". The portal accepts an id only when
+ /// a `.desktop` file of that basename is installed, so FREEFALL_APP_ID names
+ /// another one (for example the id a package manager gave the AppImage).
+-pub const DEFAULT_APP_ID: &str = "ai.freefall.app";
++pub const DEFAULT_APP_ID: &str = "run.bilko.session-manager.desktop";
+ 
+ pub fn app_id(env: Option<String>) -> String {
+     env.map(|s| s.trim().to_string())
+@@ -192,10 +192,10 @@ mod tests {
+         // public #906: GNOME refuses BindShortcuts with "An app id is required".
+         let bind = "An app id is required".to_string();
+         assert_eq!(bind_error(bind.clone(), DEFAULT_APP_ID, &Ok(())), bind);
+-        let e = bind_error(bind, "ai.freefall.app", &Err("App info not found".into()));
++        let e = bind_error(bind, "run.bilko.session-manager.desktop", &Err("App info not found".into()));
+         assert!(e.starts_with("An app id is required; registering"), "{e}");
+         assert!(
+-            e.contains("ai.freefall.app.desktop") && e.contains("FREEFALL_APP_ID"),
++            e.contains("run.bilko.session-manager.desktop.desktop") && e.contains("FREEFALL_APP_ID"),
+             "{e}"
+         );
+     }
+diff --git a/src/freefall/cli.py b/src/freefall/cli.py
+index 590291d..f9aa1de 100644
+--- a/src/freefall/cli.py
++++ b/src/freefall/cli.py
+@@ -389,7 +389,7 @@ KEY_ENV_FOR = {
+ # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
+ # login Keychain (service ai.freefall.app, account = env var name) and reach
+ # only the brain the app starts, as that process's environment.
+-APP_ID = "ai.freefall.app"
++APP_ID = "run.bilko.session-manager.desktop"
+ APP_PROVIDERS = {
+     "openrouter": "openrouter",
+     "openai": "openai",

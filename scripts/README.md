@@ -9,6 +9,8 @@ scripts/lib was moved into src/main/lib (2026-09); nothing under src/ may requir
 | script | invoked by | shipped on npm |
 | --- | --- | --- |
 | audit-ops-hygiene.cjs | manual | yes |
+| desktop-kernel/apply-patches.cjs | kernel-build CI workflow and `freefall:bump` (read its exit codes: 0 ok, 1 stale hunk, 2 no-patches, 3 not at tag); applies `desktop-kernel/patches/<tag>/` to an export of upstream Freefall, never the checkout | no |
+| desktop-kernel/make-patches.cjs | manual, per new Freefall tag — regenerates `patches/<tag>/*.patch` from `rename-rules.cjs`; then update `patches/<tag>/ALLOWLIST.txt` until `desktopKernelPatches.test.cjs` passes | no |
 | identity-guard.sh | `npm run identity:scan` (CI `ci` job) and the git hooks from install-git-hooks.sh; rule in `session-manager-operations/architecture/identity-boundary.md` | no |
 | install-git-hooks.sh | `npm run hooks:install`, manual, once per clone and after any guard change | no |
 | bench/main-bench.cjs | `npm run bench` (main-process micro-benches, plain Node); renderer half is `npm run bench:renderer` (`tests/bench/`, `vitest.bench.config.ts`, not in `test:unit`) | no |

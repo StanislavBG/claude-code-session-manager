@@ -1,0 +1,44 @@
+diff --git a/app/Sources/FreefallClient/BrainProcess.swift b/app/Sources/FreefallClient/BrainProcess.swift
+index 7279e4b..fbf3f77 100644
+--- a/app/Sources/FreefallClient/BrainProcess.swift
++++ b/app/Sources/FreefallClient/BrainProcess.swift
+@@ -53,8 +53,7 @@ public final class BrainProcess {
+ 
+     /// ~/Library/Application Support/Freefall/brain.json, written by `make app`.
+     public static var installURL: URL {
+-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+-            .appendingPathComponent("Freefall/brain.json")
++        SMPaths.logsDir.appendingPathComponent("brain.json")
+     }
+ 
+     public static func readInstall() -> BrainLaunch.Install? {
+diff --git a/app/Sources/FreefallCore/InputReadiness.swift b/app/Sources/FreefallCore/InputReadiness.swift
+index 88e2259..d2967e5 100644
+--- a/app/Sources/FreefallCore/InputReadiness.swift
++++ b/app/Sources/FreefallCore/InputReadiness.swift
+@@ -175,7 +175,9 @@ public enum InputReadiness {
+     }
+ 
+     public static func statusURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+-        home.appendingPathComponent("Library/Application Support/Freefall/readiness.json")
++        home == FileManager.default.homeDirectoryForCurrentUser
++            ? SMPaths.logsDir.appendingPathComponent("readiness.json")
++            : home.appendingPathComponent("Library/Application Support/Freefall/readiness.json")
+     }
+ 
+     /// Writes the status, readable by this user only. Never throws: a status
+diff --git a/src/freefall/app_status.py b/src/freefall/app_status.py
+index 7aa688c..ebf450e 100644
+--- a/src/freefall/app_status.py
++++ b/src/freefall/app_status.py
+@@ -23,7 +23,9 @@ SETTINGS = "System Settings > Privacy & Security"
+ 
+ 
+ def status_path(home: Path | None = None) -> Path:
+-    return (home or Path.home()) / STATUS_FILE
++    if home is None:
++        return __import__("freefall.sm_paths").sm_paths.logs_dir() / "readiness.json"
++    return home / STATUS_FILE
+ 
+ 
+ def installed_app(home: Path | None = None) -> Path | None:

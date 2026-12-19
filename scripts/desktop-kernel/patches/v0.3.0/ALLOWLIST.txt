@@ -1,0 +1,28 @@
+# Upstream names that stay after patches/v0.3.0 apply, with the reason.
+# Format: <path> | <upstream name> | <reason>
+# One entry covers every hit of that name in that file. The coverage test
+# (scripts/__tests__/desktopKernelPatches.test.cjs) fails on any hit not listed
+# here and on any entry that no longer matches a hit (stale entry).
+src/freefall/cli.py | ai.freefall.app | comment only (line 390); the APP_ID constant is patched
+app/Sources/FreefallClient/KeychainWrite.swift | ai.freefall.app | doc comment only; the service default is patched
+src/freefall/config.py | .config/freefall | module docstring only; CONFIG_PATHS is patched
+clients/core/src/consent.rs | ".freefall" | #[cfg(test)] fixture under a temp HOME; default_path() is patched
+clients/core/src/consent.rs | .freefall/ | doc comments only; default_path() and FILE are patched
+clients/core/src/consent.rs | client-consent | doc comments only; FILE is patched to consent.json
+src/freefall/server/__init__.py | .freefall/ | module docstring only; socket_path() is patched
+src/freefall/app_notes.py | .freefall/ | module docstring only; the path comes from config.data_dir (patched)
+app/Sources/FreefallCore/Companion.swift | .freefall/ | doc comment only; Memory.defaultDirectory is patched
+app/Sources/FreefallCore/Memory.swift | .freefall/ | doc comment only; defaultDirectory is patched
+src/freefall/app_status.py | Application Support/Freefall | docstring + STATUS_FILE, used only when a caller passes an explicit home (tests); the default path is patched to desktop/logs
+app/Sources/FreefallCore/InputReadiness.swift | Application Support/Freefall | kept for an explicit non-default home (tests); the default home is patched to desktop/logs
+app/Sources/FreefallCore/UpdateInstall.swift | Application Support/Freefall | doc comment of the DMG self-updater, which SM does not ship (assets dropped)
+app/Sources/FreefallClient/BrainProcess.swift | Application Support/Freefall | doc comment only; installURL is patched
+clients/core/src/runner.rs | "freefall-linux | #[cfg(test)] client-name fixtures only
+clients/core/src/runner.rs | "freefall-windows | #[cfg(test)] client-name fixtures only
+clients/core/src/session.rs | "freefall-windows | doc comment example only
+clients/linux/Cargo.toml | "freefall-linux | cargo [package] name; the Makefile and CI select it with -p, the shipped [[bin]] is patched to sm-desktop-linux
+clients/windows/Cargo.toml | "freefall-windows | cargo [package] name; the Makefile and CI select it with -p, the shipped [[bin]] is patched to sm-desktop-windows
+clients/windows/src/brain.rs | "freefall-windows | #[cfg(test)] layout fixtures; bundled_python() only reads the parent dirs, not the exe name
+clients/protocol/src/lib.rs | "freefall-linux | doc comment only; platform_of() is patched
+clients/protocol/src/lib.rs | "freefall-windows | doc comment + a negative test ("freefall-windows-evil" must map to None)
+app/Package.swift | "freefall-client" | SwiftPM target and source-folder name; the shipped product is patched to sm-desktop-mac

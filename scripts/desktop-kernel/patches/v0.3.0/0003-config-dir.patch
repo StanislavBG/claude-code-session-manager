@@ -1,0 +1,106 @@
+diff --git a/app/Sources/FreefallApp/AppState.swift b/app/Sources/FreefallApp/AppState.swift
+index 2a64d71..184f630 100644
+--- a/app/Sources/FreefallApp/AppState.swift
++++ b/app/Sources/FreefallApp/AppState.swift
+@@ -602,7 +602,7 @@ final class AppState: ObservableObject {
+     }
+ 
+     var brainConfigText: String? {
+-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
++        let config = SMPaths.configFile
+         return try? String(contentsOf: config, encoding: .utf8)
+     }
+ 
+diff --git a/app/Sources/FreefallCore/CompanionNotice.swift b/app/Sources/FreefallCore/CompanionNotice.swift
+index 9efb62a..665a6c0 100644
+--- a/app/Sources/FreefallCore/CompanionNotice.swift
++++ b/app/Sources/FreefallCore/CompanionNotice.swift
+@@ -151,7 +151,7 @@ public struct CompanionNotice: Equatable, Sendable {
+         }
+         return CompanionNotice(
+             short: "The brain keeps voice local: Live is off",
+-            full: "To use Live, start the brain with a cloud --stt, or set stt in ~/.config/freefall/config.toml. "
++            full: "To use Live, start the brain with a cloud --stt, or set stt in the Session Manager desktop config.toml. "
+                 + "If you just changed Settings > Voice, try again in a moment.")
+     }
+ }
+diff --git a/app/Sources/FreefallCore/SMPaths.swift b/app/Sources/FreefallCore/SMPaths.swift
+new file mode 100644
+index 0000000..1806c45
+--- /dev/null
++++ b/app/Sources/FreefallCore/SMPaths.swift
+@@ -0,0 +1,15 @@
++import Foundation
++
++/// Session Manager desktop paths (SM rename patch, not upstream).
++/// SM's runtime sets SM_DESKTOP_HOME; the fallback keeps out of ~/.freefall.
++public enum SMPaths {
++    public static var root: URL {
++        if let env = ProcessInfo.processInfo.environment["SM_DESKTOP_HOME"], !env.isEmpty {
++            return URL(fileURLWithPath: (env as NSString).expandingTildeInPath)
++        }
++        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/session-manager/desktop")
++    }
++    public static var configFile: URL { root.appendingPathComponent("config.toml") }
++    public static var dataDir: URL { root.appendingPathComponent("data") }
++    public static var logsDir: URL { root.appendingPathComponent("logs") }
++}
+diff --git a/src/freefall/config.py b/src/freefall/config.py
+index 3527796..896b399 100644
+--- a/src/freefall/config.py
++++ b/src/freefall/config.py
+@@ -71,7 +71,7 @@ FREEFALL_ENVS = {
+ MAX_CONFIG_BYTES = 1024 * 1024
+ CWD_CONFIG = Path("freefall.toml")
+ CONFIG_PATHS = [
+-    Path.home() / ".config" / "freefall" / "config.toml",
++    __import__("freefall.sm_paths").sm_paths.config_file(),
+     CWD_CONFIG,
+ ]
+ # A config file in the working directory can ride along with a cloned repo.
+diff --git a/src/freefall/providers/_http.py b/src/freefall/providers/_http.py
+index 323e82e..92a1cc4 100644
+--- a/src/freefall/providers/_http.py
++++ b/src/freefall/providers/_http.py
+@@ -120,7 +120,7 @@ def model_not_found_hint(model_spec: str) -> str:
+     vendor = model_spec.partition(":")[0]
+     return (
+         f' Freefall asked this server for the model "{model_spec}", from the `provider` setting.'
+-        " Pick a model the server has: in the app, Settings > Models; in ~/.config/freefall/config.toml,"
++        " Pick a model the server has: in the app, Settings > Models; in the Session Manager desktop config.toml,"
+         f' provider = "{vendor}:<model name>".'
+     )
+ 
+diff --git a/src/freefall/sm_paths.py b/src/freefall/sm_paths.py
+new file mode 100644
+index 0000000..2b1df74
+--- /dev/null
++++ b/src/freefall/sm_paths.py
+@@ -0,0 +1,27 @@
++"""Session Manager desktop paths (SM rename patch, not upstream).
++
++SM's runtime sets SM_DESKTOP_HOME; without it the kernel still keeps out of
++upstream's own dot-folders.
++"""
++
++import os
++from pathlib import Path
++
++
++def root() -> Path:
++    env = os.environ.get("SM_DESKTOP_HOME")
++    if env:
++        return Path(env).expanduser()
++    return Path.home() / ".config" / "session-manager" / "desktop"
++
++
++def config_file() -> Path:
++    return root() / "config.toml"
++
++
++def data_dir() -> Path:
++    return root() / "data"
++
++
++def logs_dir() -> Path:
++    return root() / "logs"

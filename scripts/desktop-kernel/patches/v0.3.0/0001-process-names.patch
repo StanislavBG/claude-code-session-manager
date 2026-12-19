@@ -1,0 +1,168 @@
+diff --git a/app/Package.swift b/app/Package.swift
+index 28e6c9a..12c505a 100644
+--- a/app/Package.swift
++++ b/app/Package.swift
+@@ -43,7 +43,7 @@ let package = Package(
+         .library(name: "FreefallCore", targets: ["FreefallCore"]),
+         .library(name: "FreefallClient", targets: ["FreefallClient"]),
+         .executable(name: "FreefallApp", targets: ["FreefallApp"]),
+-        .executable(name: "freefall-client", targets: ["freefall-client"]),
++        .executable(name: "sm-desktop-mac", targets: ["freefall-client"]),
+         .executable(name: "FixtureApp", targets: ["FixtureApp"]),
+     ],
+     targets: [
+diff --git a/app/Sources/freefall-client/Probe.swift b/app/Sources/freefall-client/Probe.swift
+index 666a9a0..cf005e5 100644
+--- a/app/Sources/freefall-client/Probe.swift
++++ b/app/Sources/freefall-client/Probe.swift
+@@ -150,6 +150,6 @@ enum Probe {
+ }
+ 
+ func fail(_ msg: String) -> Never {
+-    FileHandle.standardError.write(Data(("freefall-client: " + msg + "\n").utf8))
++    FileHandle.standardError.write(Data(("sm-desktop-mac: " + msg + "\n").utf8))
+     exit(1)
+ }
+diff --git a/clients/linux/Cargo.toml b/clients/linux/Cargo.toml
+index 9869650..1b271a1 100644
+--- a/clients/linux/Cargo.toml
++++ b/clients/linux/Cargo.toml
+@@ -8,7 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [[bin]]
+-name = "freefall-linux"
++name = "sm-desktop-linux"
+ path = "src/main.rs"
+ 
+ [features]
+diff --git a/clients/linux/packaging/AppRun b/clients/linux/packaging/AppRun
+index 182e016..14c0326 100755
+--- a/clients/linux/packaging/AppRun
++++ b/clients/linux/packaging/AppRun
+@@ -11,11 +11,11 @@
+ set -eu
+ HERE="$(dirname "$(readlink -f "$0")")"
+ PY="$HERE/python/bin/python3"
+-CLIENT="$HERE/usr/bin/freefall-linux"
++CLIENT="$HERE/usr/bin/sm-desktop-linux"
+ export PYTHONNOUSERSITE=1
+ 
+ brain() {
+-  exec "$PY" -I -c 'import sys; from freefall.cli import main; sys.argv[0] = "freefall-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"
++  exec "$PY" -I -c 'import sys; from freefall.cli import main; sys.argv[0] = "sm-desktop-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"
+ }
+ 
+ listening() {
+diff --git a/clients/linux/src/lib.rs b/clients/linux/src/lib.rs
+index 90ce513..d293b1e 100644
+--- a/clients/linux/src/lib.rs
++++ b/clients/linux/src/lib.rs
+@@ -59,7 +59,7 @@ use freefall_client_core::session::UserMonitor;
+ use crate::monitor::ChannelMonitor;
+ 
+ pub const CLIENT_NAME: &str = concat!(
+-    "freefall-linux/",
++    "sm-desktop-linux/",
+     env!("CARGO_PKG_VERSION_MAJOR"),
+     ".",
+     env!("CARGO_PKG_VERSION_MINOR")
+@@ -417,7 +417,7 @@ mod tests {
+ 
+     #[test]
+     fn client_name_reports_the_package_release() {
+-        let release = CLIENT_NAME.strip_prefix("freefall-linux/").unwrap();
++        let release = CLIENT_NAME.strip_prefix("sm-desktop-linux/").unwrap();
+         assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
+     }
+ 
+diff --git a/clients/linux/src/windows.rs b/clients/linux/src/windows.rs
+index f3570f6..4d1a12b 100644
+--- a/clients/linux/src/windows.rs
++++ b/clients/linux/src/windows.rs
+@@ -314,7 +314,7 @@ mod tests {
+         let (client_end, mut brain) = mem_pair();
+         let created = r#"{"type":"session.created","id":"e","session":"s_1","ts":1.0,"data":{"session":"s_1","brain":"freefall/0.2"}}"#;
+         brain.send_text(created.into()).unwrap();
+-        let mut cfg = ClientConfig::new("freefall-linux");
++        let mut cfg = ClientConfig::new("sm-desktop-linux");
+         cfg.scope = CaptureScope::Private {
+             display: 1,
+             binding: target,
+diff --git a/clients/protocol/src/lib.rs b/clients/protocol/src/lib.rs
+index 6a1fe26..cf02815 100644
+--- a/clients/protocol/src/lib.rs
++++ b/clients/protocol/src/lib.rs
+@@ -148,8 +148,8 @@ pub const PLATFORMS: [&str; 3] = ["macos", "windows", "linux"];
+ pub fn platform_of(client_name: &str) -> Option<&'static str> {
+     let base = client_name.split('/').next().unwrap_or_default();
+     match base {
+-        "freefall-windows" => Some("windows"),
+-        "freefall-linux" => Some("linux"),
++        "sm-desktop-windows" => Some("windows"),
++        "sm-desktop-linux" => Some("linux"),
+         _ => None,
+     }
+ }
+@@ -503,8 +503,8 @@ mod tests {
+ 
+     #[test]
+     fn platform_comes_from_the_client_binary() {
+-        assert_eq!(platform_of("freefall-windows/0.1"), Some("windows"));
+-        assert_eq!(platform_of("freefall-linux/0.1"), Some("linux"));
++        assert_eq!(platform_of("sm-desktop-windows/0.1"), Some("windows"));
++        assert_eq!(platform_of("sm-desktop-linux/0.1"), Some("linux"));
+         assert_eq!(platform_of("freefall-test/0.1"), None);
+         assert_eq!(platform_of("freefall-windows-evil/0.1"), None);
+         assert!(PLATFORMS.contains(&"windows"));
+diff --git a/clients/windows/Cargo.toml b/clients/windows/Cargo.toml
+index b5a75c6..de62407 100644
+--- a/clients/windows/Cargo.toml
++++ b/clients/windows/Cargo.toml
+@@ -8,7 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [[bin]]
+-name = "freefall-windows"
++name = "sm-desktop-windows"
+ path = "src/main.rs"
+ 
+ # Win32 test target for the end-to-end test on windows-latest: a window with
+diff --git a/clients/windows/src/brain.rs b/clients/windows/src/brain.rs
+index 3f21844..7b14735 100644
+--- a/clients/windows/src/brain.rs
++++ b/clients/windows/src/brain.rs
+@@ -257,9 +257,9 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
+ 
+ /// The hint added to "cannot reach the brain" when this client did not
+ /// start one (no bundled brain next to it, or a brain that stopped).
+-pub const START_HINT: &str = "Start the brain first: run freefall-brain.cmd in another terminal and leave it open, \
++pub const START_HINT: &str = "Start the brain first: run sm-desktop-brain.cmd in another terminal and leave it open, \
+      or start Freefall from the Start menu. If you pass --brain with another port, give the brain the same port \
+-     (freefall-brain.cmd --port N).";
++     (sm-desktop-brain.cmd --port N).";
+ 
+ #[cfg(test)]
+ mod tests {
+diff --git a/clients/windows/src/lib.rs b/clients/windows/src/lib.rs
+index 2734695..1e4fb8d 100644
+--- a/clients/windows/src/lib.rs
++++ b/clients/windows/src/lib.rs
+@@ -36,7 +36,7 @@ use freefall_client_core::fakes;
+ use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+ 
+ pub const CLIENT_NAME: &str = concat!(
+-    "freefall-windows/",
++    "sm-desktop-windows/",
+     env!("CARGO_PKG_VERSION_MAJOR"),
+     ".",
+     env!("CARGO_PKG_VERSION_MINOR")
+@@ -165,7 +165,7 @@ mod tests {
+ 
+     #[test]
+     fn client_name_reports_the_package_release() {
+-        let release = CLIENT_NAME.strip_prefix("freefall-windows/").unwrap();
++        let release = CLIENT_NAME.strip_prefix("sm-desktop-windows/").unwrap();
+         assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
+     }
+ 

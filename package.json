@@ -9,6 +9,7 @@
   },
   "files": [
     "bin/",
+    "THIRD_PARTY_NOTICES/",
     ".claude-plugin/",
     "plugins/",
     "scripts/mint-epic.cjs",

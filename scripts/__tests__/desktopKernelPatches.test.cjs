@@ -1,0 +1,196 @@
+/**
+ * desktopKernelPatches.test.cjs — scripts/desktop-kernel/apply-patches.cjs.
+ * Fixture repos cover exit codes 0/1/2/3 (no network); a coverage test runs
+ * patches/v0.3.0 against the real upstream clone when it is present.
+ *
+ * Run: timeout 300 npx vitest run scripts/__tests__/desktopKernelPatches
+ */
+
+'use strict';
+
+import { test, expect, describe, beforeAll, afterAll } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const SCRIPT = path.join(REPO_ROOT, 'scripts/desktop-kernel/apply-patches.cjs');
+const RULES = require('../desktop-kernel/rename-rules.cjs');
+const K = require('../desktop-kernel/kernel-src.cjs');
+
+function git(cwd, ...args) {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+}
+
+function runScript(args, env = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+  return { code: r.status, out: r.stdout + r.stderr };
+}
+
+let tmp;
+let src;
+let patchesRoot;
+
+const GOOD = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-freefall
++sm-desktop
+ three
+`;
+const STALE = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-not-there
++sm-desktop
+ three
+`;
+
+beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-patches-'));
+  src = path.join(tmp, 'upstream');
+  fs.mkdirSync(src);
+  execFileSync('git', ['init', '-q', src]);
+  fs.writeFileSync(path.join(src, 'a.txt'), 'one\nfreefall\nthree\n');
+  git(src, 'add', 'a.txt');
+  git(src, 'commit', '-q', '-m', 'v1');
+  git(src, 'tag', 'v1.0.0');
+  patchesRoot = path.join(tmp, 'patches');
+  fs.mkdirSync(path.join(patchesRoot, 'v1.0.0'), { recursive: true });
+  fs.writeFileSync(path.join(patchesRoot, 'v1.0.0', '0001-good.patch'), GOOD);
+  fs.mkdirSync(path.join(patchesRoot, 'v-stale'), { recursive: true });
+  fs.writeFileSync(path.join(patchesRoot, 'v-stale', '0001-good.patch'), GOOD);
+  fs.writeFileSync(path.join(patchesRoot, 'v-stale', '0002-stale.patch'), STALE);
+});
+
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+describe('apply-patches exit codes (fixture repo)', () => {
+  test('0: patches apply into a copy; the given checkout is untouched', () => {
+    const out = path.join(tmp, 'out0');
+    const r = runScript(['--patches-root', patchesRoot, '--out', out, src, 'v1.0.0']);
+    expect(r.code, r.out).toBe(0);
+    expect(fs.readFileSync(path.join(out, 'a.txt'), 'utf8')).toContain('sm-desktop');
+    expect(fs.readFileSync(path.join(src, 'a.txt'), 'utf8')).toContain('freefall');
+    expect(git(src, 'status', '--porcelain')).toBe('');
+  });
+
+  test('0 with --check: reports, keeps nothing', () => {
+    const r = runScript(['--check', '--patches-root', patchesRoot, src, 'v1.0.0']);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('CHECK v1.0.0: 1 patches apply');
+    expect(r.out).not.toContain('APPLIED');
+    expect(fs.readFileSync(path.join(src, 'a.txt'), 'utf8')).toContain('freefall');
+  });
+
+  test('1: stale hunk names the patch and hunk', () => {
+    git(src, 'tag', 'v-stale');
+    const r = runScript(['--check', '--patches-root', patchesRoot, src, 'v-stale']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/STALE 0002-stale\.patch a\.txt hunk #1/);
+  });
+
+  test('2: no-patches <tag>', () => {
+    git(src, 'tag', 'v9.9.9');
+    const r = runScript(['--check', '--patches-root', patchesRoot, src, 'v9.9.9']);
+    expect(r.code, r.out).toBe(2);
+    expect(r.out).toContain('no-patches v9.9.9');
+  });
+
+  test('3: not a git checkout', () => {
+    const plain = path.join(tmp, 'plain');
+    fs.mkdirSync(plain, { recursive: true });
+    const r = runScript(['--check', '--patches-root', patchesRoot, plain, 'v1.0.0']);
+    expect(r.code, r.out).toBe(3);
+  });
+
+  test('3: checkout not at <tag>', () => {
+    fs.writeFileSync(path.join(src, 'b.txt'), 'x\n');
+    git(src, 'add', 'b.txt');
+    git(src, 'commit', '-q', '-m', 'later');
+    try {
+      const r = runScript(['--check', '--patches-root', patchesRoot, src, 'v1.0.0']);
+      expect(r.code, r.out).toBe(3);
+      expect(r.out).toContain('not-at-tag v1.0.0');
+    } finally {
+      git(src, 'checkout', '-q', 'v1.0.0');
+    }
+  });
+
+  test('--skip-if-missing prints SKIP and exits 0 on an unreadable source', () => {
+    const r = runScript(['--check', '--skip-if-missing', path.join(tmp, 'nope'), 'v1.0.0']);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/^SKIP /m);
+  });
+
+  test('source defaults to $FREEFALL_SRC', () => {
+    const r = runScript(['--check', '--patches-root', patchesRoot, 'v1.0.0'], { FREEFALL_SRC: src });
+    expect(r.code, r.out).toBe(0);
+  });
+});
+
+describe('repo patch set', () => {
+  test('patches/v0.3.0 has one patch per Rename-list row', () => {
+    const files = K.listPatches('v0.3.0').map((p) => path.basename(p));
+    expect(files).toEqual(Object.keys(RULES.PATCHES));
+    for (const p of K.listPatches('v0.3.0')) expect(fs.readFileSync(p, 'utf8')).toMatch(/^diff --git /m);
+    const all = K.listPatches('v0.3.0').map((p) => fs.readFileSync(p, 'utf8')).join('\n');
+    for (const want of ['sm-desktop-brain', 'sm-desktop-linux', 'sm-desktop-windows', 'sm-desktop-mac', RULES.APP_ID, 'consent.json', 'logs_dir', 'data_dir']) {
+      expect(all).toContain(want);
+    }
+  });
+
+  test('THIRD_PARTY_NOTICES/freefall-LICENSE is the MIT notice', () => {
+    const text = fs.readFileSync(path.join(REPO_ROOT, 'THIRD_PARTY_NOTICES/freefall-LICENSE'), 'utf8');
+    expect(text).toContain('MIT');
+    expect(text).toContain('Freefall contributors');
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    expect(pkg.files).toContain('THIRD_PARTY_NOTICES/');
+  });
+});
+
+// The vitest sandbox rewrites HOME; the clone lives under the real user home.
+const CLONE = process.env.FREEFALL_SRC || path.join(os.userInfo().homedir, 'Projects', 'freefall');
+const cloneReady = K.readable(CLONE) && K.atTagProblem(CLONE, 'v0.3.0') === null;
+
+describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
+  test('every remaining upstream name is allowlisted with a reason', () => {
+    const out = path.join(tmp, 'real');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+
+    const allow = fs
+      .readFileSync(path.join(K.PATCHES_ROOT, 'v0.3.0', 'ALLOWLIST.txt'), 'utf8')
+      .split('\n')
+      .filter((l) => l.trim() && !l.startsWith('#'))
+      .map((l) => l.split(' | ').map((s) => s.trim()));
+    for (const e of allow) expect(e.length === 3 && e[2].length > 0, e.join(' | ')).toBe(true);
+    const allowed = new Set(allow.map(([f, n]) => `${f} :: ${n}`));
+
+    const hits = new Set();
+    const walk = (rel) => {
+      const abs = path.join(out, rel);
+      if (!fs.existsSync(abs)) return;
+      if (fs.statSync(abs).isDirectory()) {
+        for (const c of fs.readdirSync(abs)) walk(path.join(rel, c));
+        return;
+      }
+      const text = fs.readFileSync(abs, 'utf8');
+      for (const n of RULES.UPSTREAM_NAMES) if (text.includes(n)) hits.add(`${rel} :: ${n}`);
+    };
+    RULES.COVERAGE_PATHS.forEach(walk);
+
+    const unlisted = [...hits].filter((h) => !allowed.has(h));
+    const stale = [...allowed].filter((a) => !hits.has(a));
+    expect(unlisted, 'upstream names left without an ALLOWLIST entry').toEqual([]);
+    expect(stale, 'ALLOWLIST entries that match nothing').toEqual([]);
+  });
+});

@@ -1,0 +1,33 @@
+diff --git a/clients/core/src/consent.rs b/clients/core/src/consent.rs
+index 9b56a23..4f987c4 100644
+--- a/clients/core/src/consent.rs
++++ b/clients/core/src/consent.rs
+@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
+ use serde::{Deserialize, Serialize};
+ 
+ /// The file the accepted recipients live in, under `~/.freefall`.
+-pub const FILE: &str = "client-consent.json";
++pub const FILE: &str = "consent.json";
+ 
+ /// Shows the question and reads the answer; None when no one can answer.
+ pub type Ask = Box<dyn FnMut(&str) -> Option<String>>;
+@@ -147,6 +147,10 @@ fn output_sharing(sharing: &Option<String>, output: &mut dyn FnMut(String)) {
+ /// Windows (a HOME set by Git Bash or MSYS may point elsewhere), HOME first
+ /// everywhere else.
+ pub fn default_path() -> Option<PathBuf> {
++    // SM rename patch: consent lives in SM's desktop data dir.
++    if let Some(root) = std::env::var_os("SM_DESKTOP_HOME").filter(|h| !h.is_empty()) {
++        return Some(Path::new(&root).join("data").join(FILE));
++    }
+     let order = if cfg!(windows) {
+         ["USERPROFILE", "HOME"]
+     } else {
+@@ -155,7 +159,7 @@ pub fn default_path() -> Option<PathBuf> {
+     let home = order
+         .iter()
+         .find_map(|name| std::env::var_os(name).filter(|h| !h.is_empty()))?;
+-    Some(Path::new(&home).join(".freefall").join(FILE))
++    Some(Path::new(&home).join(".config").join("session-manager").join("desktop").join("data").join(FILE))
+ }
+ 
+ fn create_private_dir(dir: &Path) -> std::io::Result<()> {

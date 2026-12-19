@@ -1,0 +1,89 @@
+diff --git a/app/Sources/FreefallCore/Memory.swift b/app/Sources/FreefallCore/Memory.swift
+index 99f64e1..2e59d17 100644
+--- a/app/Sources/FreefallCore/Memory.swift
++++ b/app/Sources/FreefallCore/Memory.swift
+@@ -34,7 +34,7 @@ public final class MemoryStore {
+     public private(set) var contents = Contents()
+ 
+     public static var defaultDirectory: URL {
+-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".freefall")
++        SMPaths.dataDir
+     }
+ 
+     public init(directory: URL = MemoryStore.defaultDirectory) {
+diff --git a/src/freefall/audio/local_speech.py b/src/freefall/audio/local_speech.py
+index 633490f..495a6bd 100644
+--- a/src/freefall/audio/local_speech.py
++++ b/src/freefall/audio/local_speech.py
+@@ -179,8 +179,8 @@ def models_root() -> Path:
+     if root:
+         return Path(root).expanduser()
+     if sys.platform == "darwin":
+-        return Path.home() / "Library/Application Support/Freefall/models"
+-    return Path.home() / ".freefall/models"
++        return __import__("freefall.sm_paths").sm_paths.data_dir() / "models"
++    return __import__("freefall.sm_paths").sm_paths.data_dir() / "models"
+ 
+ 
+ def model_dir(spec: str) -> Path:
+diff --git a/src/freefall/config.py b/src/freefall/config.py
+index 896b399..a3ee818 100644
+--- a/src/freefall/config.py
++++ b/src/freefall/config.py
+@@ -288,7 +288,7 @@ class Config:
+     # storage
+     runs_dir: str = "runs"
+     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
+-    data_dir: str = str(Path.home() / ".freefall")
++    data_dir: str = str(__import__("freefall.sm_paths").sm_paths.data_dir())
+     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
+     # model only for the app they are written for. False: never sent. A
+     # client can turn them off per session (session.create `app_notes: false`).
+diff --git a/src/freefall/providers/chatgpt.py b/src/freefall/providers/chatgpt.py
+index a3544af..ec3ac7e 100644
+--- a/src/freefall/providers/chatgpt.py
++++ b/src/freefall/providers/chatgpt.py
+@@ -953,7 +953,7 @@ class ChatGPTProvider:
+ 
+ 
+ def create(model: str, config: Any) -> ChatGPTProvider:
+-    data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freefall").expanduser()
++    data_dir = Path(getattr(config, "data_dir", "") or __import__("freefall.sm_paths").sm_paths.data_dir()).expanduser()
+     return ChatGPTProvider(
+         model,
+         codex_bin=find_codex(config),
+diff --git a/src/freefall/safety/acting.py b/src/freefall/safety/acting.py
+index 1668e5f..42500c9 100644
+--- a/src/freefall/safety/acting.py
++++ b/src/freefall/safety/acting.py
+@@ -58,7 +58,7 @@ class LockUnavailable(AgentActing):
+ 
+ def lock_path() -> Path:
+     """Fixed per user: a run cannot pick another lock with --data-dir."""
+-    return Path.home() / ".freefall" / FILE_NAME
++    return __import__("freefall.sm_paths").sm_paths.data_dir() / FILE_NAME
+ 
+ 
+ def _try_lock(fd: int) -> bool:
+diff --git a/src/freefall/server/__init__.py b/src/freefall/server/__init__.py
+index 9de8cc4..5b5dd16 100644
+--- a/src/freefall/server/__init__.py
++++ b/src/freefall/server/__init__.py
+@@ -28,7 +28,7 @@ from .session import Session
+ 
+ 
+ def socket_path(port):
+-    directory = Path.home() / ".freefall"
++    directory = __import__("freefall.sm_paths").sm_paths.data_dir()
+     if sys.platform == "win32":
+         directory.mkdir(parents=True, exist_ok=True)
+         return directory / f"control-{port}.json"
+@@ -40,7 +40,7 @@ def socket_path(port):
+         directory.chmod(0o700)
+         info = directory.stat()
+     if info.st_uid != os.getuid() or info.st_mode & 0o077:
+-        raise PermissionError("~/.freefall must be private (0700)")
++        raise PermissionError("the SM desktop data dir must be private (0700)")
+     return directory / f"control-{port}.sock"
+ 
+ 

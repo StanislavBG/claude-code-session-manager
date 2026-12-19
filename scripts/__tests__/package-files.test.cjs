@@ -48,6 +48,8 @@ const REQUIRED_PATHS = [
   'scripts/hooks/lib/guard-self-schedule-policy.cjs',
   'scripts/hooks/lib/guard-prd-writes-policy.cjs',
   'scripts/hooks/lib/guard-inline-implementation-policy.cjs',
+  // MIT notice for the embedded Freefall kernel (desktop-control-embedded.md, License).
+  'THIRD_PARTY_NOTICES/freefall-LICENSE',
 ];
 
 // Every PreToolUse guard script (GUARD_NAMES in guardShims.cjs) that the shims

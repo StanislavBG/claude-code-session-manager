@@ -13,6 +13,7 @@ import { log } from '../lib/logger'
 import { matchVoiceCommand, matchDesktopCommand } from '../lib/voiceCommands'
 import { isStopUtterance } from '../lib/transcriptSanitize'
 import { toast } from './toast'
+import { routeDesktopTask } from '../lib/desktopRoute'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
 
@@ -391,38 +392,6 @@ let currentSink: ((text: string) => void) | null = null
 // recording and snapshotted (then cleared) by startRecording.
 let pressSource: 'window' | 'global' | null = null
 let pressUnfocused = false
-
-/**
- * Hand a voice task to desktop control. One getSettings call; enabled →
- * fire-and-forget runTask with result toasts, nothing written to the PTY;
- * disabled → `fallthrough` (normal PTY path). Rejections toast the error.
- */
-function routeToDesktop(task: string, fallthrough: () => void): void {
-  const desktop = window.api?.desktop
-  if (!desktop) {
-    fallthrough()
-    return
-  }
-  const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
-  desktop
-    .getSettings()
-    .then((r) => {
-      if (!r.ok || !r.settings.enabled) {
-        fallthrough()
-        return
-      }
-      log.info('voice', 'desktop-task', { task })
-      desktop
-        .runTask({ text: task, mode: r.settings.defaultMode })
-        .then((res) => {
-          if (res.ok) toast.info(res.outcome ? String(res.outcome) : 'Desktop task done')
-          else if (res.reason === 'busy') toast.error('A desktop task is already running')
-          else toast.error(`Desktop task failed: ${res.reason ?? 'unknown'}`)
-        })
-        .catch((e: unknown) => toast.error(`Desktop task failed: ${errMsg(e)}`))
-    })
-    .catch((e: unknown) => toast.error(`Desktop control unavailable: ${errMsg(e)}`))
-}
 
 /**
  * F3: read-only getter for <MicLevelMeter />. Returns the active recognition
@@ -827,7 +796,7 @@ export const useVoice = create<VoiceState>((set, get) => {
           const desktopTask = matchDesktopCommand(trimmed)?.task ?? (unfocusedGlobal ? trimmed : null)
           if (desktopTask !== null) {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
-            routeToDesktop(desktopTask, () => deliverToTab(trimmed))
+            void routeDesktopTask(desktopTask, { onDisabled: 'fallthrough' }).then((r) => { if (r === 'pass') deliverToTab(trimmed) })
             return
           }
           deliverToTab(trimmed)

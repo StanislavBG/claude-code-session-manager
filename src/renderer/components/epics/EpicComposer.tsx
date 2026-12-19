@@ -7,6 +7,8 @@ import { AttachButton, AttachTray, attachPastedFiles, resolveAttachmentPaths, us
 import { useVoice, selectCanStartRecording, logRecordRefusal } from '../../state/voice'
 import { copyFor } from '../../lib/voiceCopy'
 import { takePendingEpicDraft } from '../../lib/epicDraftText'
+import { matchDesktopCommand } from '../../lib/voiceCommands'
+import { routeDesktopTask } from '../../lib/desktopRoute'
 
 /** Height of every control in the composer's single row — the textarea's
  *  collapsed height, the tools column, Cancel and Send. One constant so they
@@ -102,11 +104,38 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
     el.style.height = `${Math.min(160, Math.max(CONTROL_H, el.scrollHeight + chrome))}px`
   }, [text])
 
+  // Desktop-control hint: one read on mount; no API -> no hint.
+  const [desktopOn, setDesktopOn] = useState(false)
+  useEffect(() => {
+    const desktop = window.api?.desktop
+    if (!desktop) return
+    let cancelled = false
+    desktop.getSettings()
+      .then((r) => { if (!cancelled) setDesktopOn(Boolean(r.ok && r.settings.enabled)) })
+      .catch(() => { /* no hint */ })
+    return () => { cancelled = true }
+  }, [])
+
   const canSend = Boolean(text.trim() || att.items.length)
 
   const submit = async () => {
     if (!canSend || sending) return
     const trimmed = text.trim()
+    // A typed 'computer, …' is the human's own go-ahead for desktop control;
+    // a refusal keeps the draft and never reaches the agent.
+    const desktopMatch = matchDesktopCommand(trimmed)
+    if (desktopMatch) {
+      setSending(true)
+      try {
+        const r = await routeDesktopTask(desktopMatch.task, {
+          onDisabled: 'refuse',
+          onRan: () => { setText(''); att.clear(); onClearQuote?.(); onSent?.() },
+        })
+        if (r === 'handled') return
+      } finally {
+        setSending(false)
+      }
+    }
     const attachmentsSnapshot = att.items
     setText('')
     att.clear()
@@ -231,6 +260,11 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
           {running ? 'Queue' : 'Send'}
         </button>
       </div>
+      {desktopOn && (
+        <p data-testid="epic-composer-desktop-hint" className="mt-1.5 text-[11.5px] text-fg-faint">
+          Start with "computer," to drive this computer
+        </p>
+      )}
       {running && (
         <p data-testid="epic-composer-hint" className="mt-1.5 text-[11.5px] text-fg-faint">
           Claude is working. Queued messages are read when this step ends.

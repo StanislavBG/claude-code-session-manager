@@ -350,3 +350,94 @@ describe('EpicComposer', () => {
     expect(cancelSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('EpicComposer typed "computer, …"', () => {
+  const api = (globalThis as any).window.api
+  let runTask: ReturnType<typeof vi.fn>
+  let getSettings: ReturnType<typeof vi.fn>
+  let send: ReturnType<typeof vi.fn>
+
+  beforeEach(async () => {
+    runTask = vi.fn(async () => ({ ok: true, outcome: 'done' }))
+    getSettings = vi.fn(async () => ({ ok: true, settings: { enabled: true, defaultMode: 'local' } }))
+    api.desktop = { getSettings, runTask }
+    send = vi.fn()
+    useChat.setState({ send } as any)
+    const { toast } = await import('../../../state/toast')
+    ;(toast.error as any).mockClear()
+  })
+  afterEach(() => { delete api.desktop })
+
+  async function type(value: string) {
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    await act(async () => { await flushAsync(2) })
+    const ta = el.querySelector('[data-testid="epic-composer-textarea"]') as HTMLTextAreaElement
+    act(() => setNativeValue(ta, value))
+    ;(el.querySelector('[data-testid="epic-composer-send"]') as HTMLButtonElement)
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await act(async () => { await flushAsync(4) })
+    return { el, ta }
+  }
+  const toastError = async () => (await import('../../../state/toast')).toast.error as any
+
+  it('match + desktop on: runs the task, never sends, clears the draft, shows the hint', async () => {
+    const { el, ta } = await type('computer, open gedit')
+    expect(runTask).toHaveBeenCalledWith({ text: 'open gedit', mode: 'local' })
+    expect(send).not.toHaveBeenCalled()
+    expect(ta.value).toBe('')
+    expect(el.querySelector('[data-testid="epic-composer-desktop-hint"]')?.textContent).toBe('Start with "computer," to drive this computer')
+  })
+
+  it('"Computer: open gedit" matches', async () => {
+    await type('Computer: open gedit')
+    expect(runTask).toHaveBeenCalledWith({ text: 'open gedit', mode: 'local' })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('match + desktop off: toast, not sent, draft kept, no hint', async () => {
+    getSettings.mockResolvedValue({ ok: true, settings: { enabled: false, defaultMode: 'local' } })
+    const { el, ta } = await type('computer, open gedit')
+    expect(runTask).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(ta.value).toBe('computer, open gedit')
+    expect(await toastError()).toHaveBeenCalledWith('Desktop control is off. Turn it on in Settings to use "computer, ...".')
+    expect(el.querySelector('[data-testid="epic-composer-desktop-hint"]')).toBeNull()
+  })
+
+  it('runTask refusal shows res.message (else reason), keeps the draft', async () => {
+    runTask.mockResolvedValue({ ok: false, reason: 'busy', message: 'A task is already running.' })
+    const { ta } = await type('computer, open gedit')
+    expect(await toastError()).toHaveBeenCalledWith('A task is already running.')
+    expect(send).not.toHaveBeenCalled()
+    expect(ta.value).toBe('computer, open gedit')
+    runTask.mockResolvedValue({ ok: false, reason: 'no-brain' })
+    act(() => root?.unmount()); container?.remove()
+    await type('computer, open gedit')
+    expect(await toastError()).toHaveBeenCalledWith('no-brain')
+  })
+
+  it('getSettings rejects: toast.error, not sent, draft kept', async () => {
+    getSettings.mockRejectedValue(new Error('ipc down'))
+    const { ta } = await type('computer, open gedit')
+    expect(await toastError()).toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(ta.value).toBe('computer, open gedit')
+  })
+
+  it('desktop API missing: toast.error, not sent, no hint', async () => {
+    delete api.desktop
+    const { el } = await type('computer, open gedit')
+    expect(await toastError()).toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(el.querySelector('[data-testid="epic-composer-desktop-hint"]')).toBeNull()
+  })
+
+  it('non-match and bare "computer," go to the agent', async () => {
+    await type('hello computer, open gedit')
+    expect(send).toHaveBeenCalledTimes(1)
+    act(() => root?.unmount()); container?.remove()
+    await type('computer,')
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(runTask).not.toHaveBeenCalled()
+  })
+})

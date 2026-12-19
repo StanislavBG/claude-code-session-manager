@@ -989,7 +989,7 @@ describe('EpicDetail (PRD 827)', () => {
 
     // The user bubble's "you · <age>" caption moved to its title attribute
     // (chat-turn-visuals restyle) — it's no longer in the visible text.
-    const userBubble = Array.from(el.querySelectorAll('div')).find((d) => d.textContent === 'Hello')!
+    const userBubble = el.querySelector('[data-testid="chat-turn-user-card"]')!
     expect(userBubble.getAttribute('title')).toContain('you · just now')
     expect(el.querySelector('[data-testid="chat-turn-avatar"]')).not.toBeNull()
     expect(el.textContent).toContain('Claudejust now')

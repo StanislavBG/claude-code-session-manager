@@ -573,10 +573,14 @@ export function TurnRawFooter({
   turnRef,
   copyText,
   testId,
+  controlsOutOfFlow = false,
 }: {
   turnRef?: TranscriptEventRef | null
   copyText?: string
   testId?: string
+  /** User turns: the collapsed Raw/Copy row takes no layout height; once the
+   *  raw panel opens, everything renders in flow. */
+  controlsOutOfFlow?: boolean
 }) {
   const [rawOpen, setRawOpen] = useState(false)
   const [rawText, setRawText] = useState<string | null>(null)
@@ -619,7 +623,7 @@ export function TurnRawFooter({
   return (
     <div>
       <div
-        className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-fg-faint"
+        className={`${controlsOutOfFlow && !rawOpen ? 'absolute bottom-0 right-0 translate-y-full ' : ''}mt-1 flex items-center gap-1.5 font-mono text-[10px] text-fg-faint`}
         data-testid={testId ?? 'turn-raw-footer'}
       >
         {turnRef && (
@@ -1451,18 +1455,19 @@ function TurnComponent({
     if (level === 'brief') {
       return (
         <div className="grid justify-items-end gap-1" data-testid="chat-turn-user-brief">
-          <SenderLabel origin={turn.origin} />
           <div
+            data-testid="chat-turn-user-card"
             title={split?.body ?? turn.text ?? ''}
-            className="truncate whitespace-nowrap max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
+            className="max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
           >
-            {(split?.body ?? turn.text ?? '').replace(/\s+/g, ' ').trim()}
+            <SenderLabel origin={turn.origin} />
+            <div className="truncate whitespace-nowrap">{(split?.body ?? turn.text ?? '').replace(/\s+/g, ' ').trim()}</div>
           </div>
         </div>
       )
     }
     return (
-      <div className="group grid justify-items-end gap-1">
+      <div className="group relative grid justify-items-end gap-1">
         <div className="flex items-center gap-2">
           {hasPreamble && (
             <button
@@ -1495,12 +1500,13 @@ function TurnComponent({
           </div>
         )}
         <UserAttachmentThumbs text={turn.text} />
-        <SenderLabel origin={turn.origin} />
         <div
+          data-testid="chat-turn-user-card"
           title={`you · ${formatAgo(turn.at, Date.now())}`}
-          className="break-words whitespace-pre-wrap max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
+          className="max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
         >
-          {shownText}
+          <SenderLabel origin={turn.origin} />
+          <div className="break-words whitespace-pre-wrap">{shownText}</div>
         </div>
         {onQuote && (
           <button
@@ -1511,13 +1517,13 @@ function TurnComponent({
             data-testid="chat-turn-quote"
             title="Quote this message in your reply"
             aria-label="Quote this message"
-            className="font-mono text-[10.5px] text-fg-faint opacity-0 hover:text-accent group-hover:opacity-100"
+            className="absolute right-[120px] top-full mt-1 font-mono text-[10.5px] text-fg-faint opacity-0 hover:text-accent group-hover:opacity-100"
           >
             Quote
           </button>
         )}
         <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100" data-testid="chat-turn-user-footer">
-          <TurnRawFooter turnRef={turn.ref} copyText={turn.text} />
+          <TurnRawFooter turnRef={turn.ref} copyText={turn.text} controlsOutOfFlow />
         </div>
       </div>
     )
@@ -1558,6 +1564,8 @@ function TurnComponent({
           ) : (
             <ToolUseTraceStrip items={turn.toolUses} />
           )}
+        </div>
+        <div className="min-w-0" data-testid="chat-turn-question-open">
           <QuestionCard
             turn={turn}
             tabId={tabId}
@@ -1779,7 +1787,7 @@ function TurnComponent({
           </>
         )}
         {(foldTools || presentation === 'text') && (
-          <div className="mt-2 flex items-start gap-2">
+          <div className={`mt-2 flex gap-2 ${foldTools && toolsOpen ? 'flex-col items-start' : 'items-start'}`}>
             {foldTools && (
               <div className="min-w-0">
                 <FoldLine
@@ -1793,7 +1801,7 @@ function TurnComponent({
                   <div className="mt-1.5">
                     <ToolTable
                       rows={toolRowsFromTraces(turn.toolUses!)}
-                      showOutputs={level === 'raw' || level === 'detail'}
+                      showOutputs={level === 'raw'}
                     />
                   </div>
                 </FoldLine>

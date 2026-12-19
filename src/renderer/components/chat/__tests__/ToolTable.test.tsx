@@ -37,7 +37,7 @@ describe('ToolTable', () => {
     expect(els[0].textContent).toContain('Read')
     expect(els[0].textContent).toContain('chat.ts')
     expect(els[0].textContent).toContain('120 lines')
-    expect(els[0].className).toContain('grid-cols-[130px_1fr_auto]')
+    expect(els[0].className).toContain('grid-cols-[130px_minmax(0,1fr)_auto]')
   })
 
   it('truncates a long arg and keeps the full text in title', () => {
@@ -70,15 +70,24 @@ describe('ToolTable', () => {
 })
 
 describe('toolRowsFromTraces', () => {
-  it('maps traces to rows using toolChipLabel for arg', () => {
+  it('maps traces to rows with the full detail arg, never the label', () => {
     const traces: ToolUseTrace[] = [
       { id: 't1', kind: 'tool', label: 'Read', detail: '/x/y/chat.ts' },
       { id: 't2', kind: 'mcp', label: 'mcp__foo__bar' },
+      { id: 't3', kind: 'tool', label: 'Edit', diff: { filePath: '/a/b.ts' } },
     ]
     expect(toolRowsFromTraces(traces)).toEqual([
-      { id: 't1', name: 'Read', arg: 'Read chat.ts' },
-      { id: 't2', name: 'mcp__foo__bar', arg: 'mcp__foo__bar' },
+      { id: 't1', name: 'Read', arg: '/x/y/chat.ts' },
+      { id: 't2', name: 'mcp__foo__bar', arg: '' },
+      { id: 't3', name: 'Edit', arg: '/a/b.ts' },
     ])
+  })
+  it('renders the full arg with a title, and an empty arg cell has no title', () => {
+    render({ showOutputs: false, rows: [{ id: 'a', name: 'Bash', arg: LONG }, { id: 'b', name: 'X', arg: '' }] })
+    const args = host.querySelectorAll('[data-testid="chat-tool-row-arg"]')
+    expect(args[0].getAttribute('title')).toBe(LONG)
+    expect(args[0].textContent).toBe(LONG)
+    expect(args[1].hasAttribute('title')).toBe(false)
   })
   it('maps result, output and ref', () => {
     const ref = { filePath: '/f.jsonl', byteOffset: 1, byteLength: 2 }

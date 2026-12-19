@@ -216,3 +216,42 @@ test('streaming LiveStep: elapsed reads 3:xx, one line, command truncates', asyn
   }
   expect(errors).toEqual([])
 })
+
+test('spacing + alignment: user card gap, open question indent, menu under open table', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open(WIDE, 'light', errors)
+  await selectLevel(page, 'standard')
+  const gap = await page.locator('[data-testid="chat-turn-user-card"]').filter({ hasText: 'Resolve its own from its persona.' }).first().evaluate((card) => {
+    let row: Element | null = card
+    while (row && !(row.nextElementSibling && row.nextElementSibling.matches('[data-testid^=chat-turn-]'))) {
+      if (row.parentElement && Array.from(row.parentElement.children).some((c) => c !== row && c.querySelector?.('[data-testid^=chat-turn-assistant]'))) break
+      row = row.parentElement
+    }
+    const next = row?.nextElementSibling?.matches('[data-testid^=chat-turn-]')
+      ? row.nextElementSibling
+      : row?.nextElementSibling?.querySelector('[data-testid^=chat-turn-]') ?? null
+    return next ? next.getBoundingClientRect().top - card.getBoundingClientRect().bottom : null
+  })
+  expect(gap, 'u2 card -> a2 turn gap').not.toBeNull()
+  expect(gap!).toBeLessThanOrEqual(36)
+
+  await selectLevel(page, 'detail')
+  const a2 = page.getByTestId('chat-turn-assistant').filter({ hasText: 'Root cause' }).last()
+  const m = await a2.evaluate((t) => {
+    const menu = t.querySelector('[data-testid="chat-message-menu"]')!.getBoundingClientRect()
+    const table = t.querySelector('[data-testid="chat-tool-table"]')!.getBoundingClientRect()
+    return { menuLeft: menu.left, menuTop: menu.top, tableLeft: table.left, tableBottom: table.bottom }
+  })
+  expect(Math.abs(m.menuLeft - m.tableLeft)).toBeLessThanOrEqual(16)
+  expect(m.menuTop).toBeGreaterThanOrEqual(m.tableBottom)
+  await ctx.close()
+
+  const q = await open(WIDE, 'light', errors, '#open-question')
+  const qm = await q.page.getByTestId('chat-turn-question').last().evaluate((t) => ({
+    header: t.querySelector('[data-testid="chat-turn-header"]')!.getBoundingClientRect().left,
+    card: t.querySelector('[data-testid="chat-needs-you-card"]')!.getBoundingClientRect().left,
+  }))
+  expect(Math.abs(qm.card - qm.header)).toBeLessThanOrEqual(2)
+  await q.ctx.close()
+  expect(errors).toEqual([])
+})

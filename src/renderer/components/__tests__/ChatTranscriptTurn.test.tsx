@@ -507,8 +507,9 @@ describe('Turn — chat turn visuals restyle (PRD chat-turn-visuals)', () => {
     )
 
     expect(el.textContent).not.toContain('you ·')
-    const bubble = Array.from(el.querySelectorAll('div')).find((d) => d.textContent === 'Hi, please help.')!
-    expect(bubble).not.toBeUndefined()
+    const bubble = el.querySelector('[data-testid="chat-turn-user-card"]')!
+    expect(bubble).not.toBeNull()
+    expect(bubble.textContent).toContain('Hi, please help.')
     expect(bubble.className).toContain('bg-elev')
     expect(bubble.className).not.toContain('bg-fg')
     expect(bubble.className).toContain('rounded-[14px_14px_4px_14px]')
@@ -599,9 +600,9 @@ describe('brief level (PRD 5872)', () => {
     expect(el.querySelector('[data-testid="chat-turn-brief"]')!.textContent).toBe('Short summary.')
     expect(el.textContent).not.toContain('Third thing')
     expect(el.querySelector('[data-testid="chat-fold-tools"]')!.getAttribute('aria-expanded')).toBe('false')
-    const user = el.querySelector('[data-testid="chat-turn-user-brief"] > div')!
-    expect(user.textContent).toBe('line one line two')
-    expect(user.className).toContain('truncate')
+    const user = el.querySelector('[data-testid="chat-turn-user-brief"] [data-testid="chat-turn-user-card"]')!
+    expect(user.lastElementChild!.textContent).toBe('line one line two')
+    expect(user.lastElementChild!.className).toContain('truncate')
     expect(user.className).toContain('bg-elev')
     expect(el.querySelector('[data-testid="chat-turn-user-brief"] [data-testid="chat-turn-sender"]')).not.toBeNull()
   })

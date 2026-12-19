@@ -81,7 +81,28 @@ describe('Turn — assistant folds and message menu', () => {
     const { Turn } = await import('../ChatTranscriptTurn')
     const el = mount(createElement(Turn, { turn, ...base, level: 'detail' } as any))
     expect(el.querySelector('[data-testid="chat-fold-tools"]')!.getAttribute('aria-expanded')).toBe('true')
-    expect(el.querySelectorAll('[data-testid="chat-tool-row-output"]').length).toBe(2)
+    expect(el.querySelectorAll('[data-testid="chat-tool-row"]').length).toBe(2)
+    expect(el.querySelectorAll('[data-testid="chat-tool-row-output"]').length).toBe(0)
+  })
+
+  for (const level of ['standard', 'brief'] as const) {
+    it(`user sender label renders inside the card (${level})`, async () => {
+      const { Turn } = await import('../ChatTranscriptTurn')
+      const user = { id: 'u', role: 'user', at: Date.now(), text: 'Hello there' }
+      const el = mount(createElement(Turn, { ...base, turn: user, level } as any))
+      const card = el.querySelector('[data-testid="chat-turn-user-card"]')!
+      expect(card).toBeTruthy()
+      expect(card.firstElementChild!.getAttribute('data-testid')).toBe('chat-turn-sender')
+    })
+  }
+
+  it('open question card has no left indent', async () => {
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const q = { id: 'q', role: 'question', at: Date.now(), text: 'Which?', questions: ['Which?'] }
+    const el = mount(createElement(Turn, { ...base, turn: q, questionCardState: 'open' } as any))
+    const wrap = el.querySelector('[data-testid="chat-turn-question-open"]')!
+    expect(wrap).toBeTruthy()
+    expect(wrap.className).not.toContain('pl-[30px]')
   })
 
   it('MessageMenu Copy copies the reply; Show raw omitted without the prop', async () => {

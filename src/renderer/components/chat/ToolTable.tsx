@@ -1,6 +1,5 @@
 import type { ToolUseTrace } from '../../state/chat'
 import type { TranscriptEventRef } from '../../../preload/api'
-import { toolChipLabel } from '../ChatTranscriptTurn'
 
 export interface ToolTableRow {
   id: string
@@ -16,10 +15,10 @@ function resultGlance(s: string): string {
   return line.length > 80 ? line.slice(0, 80) : line
 }
 
-/** Maps chat tool traces to ToolTable rows; `arg` reuses the chip label helper. */
+/** Maps chat tool traces to ToolTable rows; `arg` is the full call argument, never the label. */
 export function toolRowsFromTraces(traces: ToolUseTrace[]): ToolTableRow[] {
   return traces.map((t) => {
-    const row: ToolTableRow = { id: t.id, name: t.label, arg: toolChipLabel(t) }
+    const row: ToolTableRow = { id: t.id, name: t.label, arg: t.detail ?? t.diff?.filePath ?? '' }
     if (t.result !== undefined) {
       row.result = resultGlance(t.result)
       row.output = t.result
@@ -30,7 +29,7 @@ export function toolRowsFromTraces(traces: ToolUseTrace[]): ToolTableRow[] {
 }
 
 const ROW_CLASS =
-  'grid w-full grid-cols-[130px_1fr_auto] items-center gap-3 px-3 py-[7px] text-left'
+  'grid w-full grid-cols-[130px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-[7px] text-left text-[13px]'
 
 /** Opened 'Used N tools' table: one row per call, optional output sub-row. Presentational. */
 export function ToolTable({
@@ -43,15 +42,21 @@ export function ToolTable({
   onPick?: (id: string) => void
 }) {
   return (
-    <div className="overflow-hidden rounded-[10px] bg-elev">
+    <div data-testid="chat-tool-table" className="overflow-hidden rounded-[10px] bg-elev">
       {rows.map((row) => {
         const cells = (
           <>
-            <span className="truncate font-medium">{row.name}</span>
-            <span className="min-w-0 truncate font-mono text-[12px]" title={row.arg}>
+            <span className="truncate font-semibold">{row.name}</span>
+            <span
+              data-testid="chat-tool-row-arg"
+              className="min-w-0 truncate whitespace-nowrap font-mono text-[12px]"
+              title={row.arg || undefined}
+            >
               {row.arg}
             </span>
-            <span className="text-right text-fg-dim">{row.result ?? ''}</span>
+            <span data-testid="chat-tool-row-result" className="max-w-[240px] truncate whitespace-nowrap text-right text-[12px] text-fg-dim">
+              {row.result ?? ''}
+            </span>
           </>
         )
         return (

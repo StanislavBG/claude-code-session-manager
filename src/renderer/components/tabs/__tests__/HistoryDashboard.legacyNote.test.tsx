@@ -66,6 +66,7 @@ function installWindowApiMock(legacyDates: string[] | undefined) {
     history: {
       dashboard: vi.fn().mockResolvedValue(buildRaw(legacyDates)),
       loopEfficiency: vi.fn().mockResolvedValue({ fromMs: 0, toMs: 0, rows: [], totals: { runs: 0, wastedRuns: 0, verified: 0, refuted: 0, executorUsd: 0, wastedRunRate: 0 }, weeklyUtilizationPct: null, verifiedPerUsagePct: null }),
+      tokenAttribution: vi.fn().mockResolvedValue({ ok: true, result: { totals: { calls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, costUsd: 0 }, costShareByType: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, costShareByKind: { job: 0, epic: 0, main: 0, task: 0, subagent: 0 }, startupWriteShare: 0, coldTurns: { count: 0, costShare: 0, gapBuckets: { lt5m: 0, lt1h: 0, gte1h: 0 } }, gapBucketsByKind: { job: { lt5m: 0, lt1h: 0, gte1h: 0 }, epic: { lt5m: 0, lt1h: 0, gte1h: 0 }, main: { lt5m: 0, lt1h: 0, gte1h: 0 }, task: { lt5m: 0, lt1h: 0, gte1h: 0 }, subagent: { lt5m: 0, lt1h: 0, gte1h: 0 } }, findings: [] } }),
       validationQuality: vi.fn().mockResolvedValue({ ok: true, projects: [] }),
       onUpdated: vi.fn(() => () => {}),
     },

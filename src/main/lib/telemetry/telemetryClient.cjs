@@ -51,6 +51,9 @@ const BACKOFF_BASE_MS = 60 * 1000;
 const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
 const ERR_DEDUP_WINDOW_MS = 60 * 1000;
 const ERR_DEDUP_MAX_PER_WINDOW = 3;
+// Lifetime cap per signature per process: the 3/min window alone let a 5-min timer
+// loop (scheduler.readQueue, 0.142-0.144) send 1,774 copies from one Mac.
+const ERR_SESSION_MAX_PER_SIG = 10;
 const VALID_REASONS = new Set(['boot', 'daily', 'version-change', 'quit', 'manual']);
 const ALLOWED_LEVELS = new Set(['info', 'warn', 'error']);
 
@@ -291,12 +294,14 @@ function errorSignature(name, stack) {
 function errorDedupAllows(sig) {
   const now = Date.now();
   const entry = S.errSeen.get(sig);
+  if (entry && entry.total >= ERR_SESSION_MAX_PER_SIG) return false;
   if (entry && (now - entry.windowStart) < ERR_DEDUP_WINDOW_MS) {
     if (entry.count >= ERR_DEDUP_MAX_PER_WINDOW) return false;
     entry.count += 1;
+    entry.total += 1;
     return true;
   }
-  S.errSeen.set(sig, { count: 1, windowStart: now });
+  S.errSeen.set(sig, { count: 1, windowStart: now, total: (entry ? entry.total : 0) + 1 });
   return true;
 }
 

@@ -730,6 +730,23 @@ test('error de-duplication allows at most 3 identical signatures per 60s window'
   vi.useRealTimers();
 });
 
+test('error de-duplication caps one signature at 10 copies per process across windows', async () => {
+  const home = await mkHome();
+  vi.useFakeTimers();
+  const client = freshClient(home);
+  const errArgs = { name: 'LoopError', msg: 'x', stack: 'LoopError: x\n    at tick (b.js:1:1)' };
+  let accepted = 0;
+  for (let w = 0; w < 10; w++) {
+    for (let i = 0; i < 3; i++) if ((await client.reportError(errArgs)).accepted) accepted += 1;
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  }
+  expect(accepted).toBe(10);
+  const other = await client.reportError({ name: 'OtherError', msg: 'y', stack: 'OtherError: y\n    at g (c.js:1:1)' });
+  expect(other.accepted).toBe(true);
+  client.shutdown();
+  vi.useRealTimers();
+});
+
 // ─── queue cap + counters ────────────────────────────────────────────────
 
 test('queue file is capped at 5000 records with oldest-first eviction; status() reports evictedCount', async () => {

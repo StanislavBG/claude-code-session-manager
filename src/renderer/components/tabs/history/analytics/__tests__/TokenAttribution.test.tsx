@@ -81,3 +81,43 @@ describe('TokenAttribution', () => {
     expect(q('token-attribution-empty')!.textContent).toBe('No usage in the last 7 days')
   })
 })
+
+// The ok variant cannot detect a missing `alive` guard under React 18 (no unmounted-setState
+// warning); the {ok:false} and reject variants catch it via the toast spy.
+describe('TokenAttribution unmount before resolve', () => {
+  const variants: Array<[string, (res: (v: unknown) => void, rej: (e: unknown) => void) => void]> = [
+    ['resolve ok', (res) => res({ ok: true, result: result() })],
+    ['resolve {ok:false}', (res) => res({ ok: false, error: 'late' })],
+    ['reject', (_res, rej) => rej(new Error('late'))],
+  ]
+  for (const [name, settle] of variants) {
+    it(`${name}: no state update, toast, or warning`, async () => {
+      const show = vi.fn()
+      useToast.setState({ show } as any)
+      ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      let res!: (v: unknown) => void
+      let rej!: (e: unknown) => void
+      const p = new Promise((a, b) => { res = a; rej = b })
+      const off = vi.fn()
+      ;(globalThis as any).window.api = {
+        history: { tokenAttribution: vi.fn(() => p), onUpdated: vi.fn(() => off) },
+      }
+      container = document.createElement('div')
+      document.body.appendChild(container)
+      root = createRoot(container)
+      act(() => root.render(createElement(TokenAttribution)))
+      act(() => root.unmount())
+      await act(async () => {
+        settle(res, rej)
+        await p.catch(() => {})
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(show).not.toHaveBeenCalled()
+      expect(err).not.toHaveBeenCalled()
+      expect(off).toHaveBeenCalledTimes(1)
+      err.mockRestore()
+    })
+  }
+})

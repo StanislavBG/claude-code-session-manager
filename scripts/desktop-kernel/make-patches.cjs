@@ -37,7 +37,8 @@ function main(argv) {
       }
       g(['add', '-A']);
       const diff = g(['diff', '--cached', '--no-color', '--no-ext-diff']);
-      fs.writeFileSync(path.join(outDir, name), diff);
+      const head = spec.header ? spec.header.map((l) => `# ${l}`).join('\n') + '\n\n' : '';
+      fs.writeFileSync(path.join(outDir, name), head + diff);
       g(['commit', '-q', '-m', name]);
       console.log(`wrote ${path.relative(process.cwd(), path.join(outDir, name))}`);
     }

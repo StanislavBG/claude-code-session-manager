@@ -11,6 +11,14 @@
  * one desktop root, $SM_DESKTOP_HOME (set by SM's runtime), falling back to
  * ~/.config/session-manager/desktop. config = <root>/config.toml,
  * data = <root>/data, consent = <root>/data/consent.json, logs = <root>/logs.
+ *
+ * Cherry-picked fixes (upstream fixes SM carries before upstream ships them;
+ * each entry has `cherryPick` + `header`). Drop one at the tag named here: once
+ * upstream ships it, the next bump's apply-patches run shows a STALE hunk for
+ * it, which means delete the entry, not refresh it.
+ *   - 0006-pipewire-framerate-cosmic.patch — issue walidboulanouar/freefall#1977,
+ *     PR #1999 (igorgomes3, oliverhees). Dropped at: the first tag that merges
+ *     PR #1999 (not in v0.3.0).
  */
 
 const APP_ID = 'run.bilko.session-manager.desktop';
@@ -152,6 +160,26 @@ const PATCHES = {
         file: 'app/Sources/FreefallClient/BrainProcess.swift',
         from: 'FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]\n            .appendingPathComponent("Freefall/brain.json")',
         to: 'SMPaths.logsDir.appendingPathComponent("brain.json")',
+      },
+    ],
+  },
+  '0006-pipewire-framerate-cosmic.patch': {
+    rows: ['cherry-pick: pw.rs VideoFramerate range max 30/1 -> 360/1 (COSMIC portal offers fixed 60/1)'],
+    cherryPick: { issue: 'walidboulanouar/freefall#1977', pr: 'walidboulanouar/freefall#1999', dropAt: 'first tag that merges PR #1999' },
+    header: [
+      'SM cherry-pick (not a rename): widen the PipeWire VideoFramerate range max',
+      'from 30/1 to 360/1 in format_pod so capture negotiates on Pop!_OS COSMIC,',
+      'whose portal offers a fixed 60/1 ("no more output formats" otherwise).',
+      'Upstream: issue walidboulanouar/freefall#1977 (reporter-confirmed fix),',
+      'PR walidboulanouar/freefall#1999 by igorgomes3 and oliverhees (open at v0.3.0).',
+      'Only the framerate range is taken; the PR\'s portal.rs and frame-layout',
+      'validation changes are not. Drop this patch at the first tag that ships it.',
+    ],
+    edits: [
+      {
+        file: 'clients/linux/src/pw.rs',
+        from: '            spa::utils::Fraction { num: 0, denom: 1 },\n            spa::utils::Fraction { num: 30, denom: 1 }\n',
+        to: '            spa::utils::Fraction { num: 0, denom: 1 },\n            spa::utils::Fraction { num: 360, denom: 1 }\n',
       },
     ],
   },

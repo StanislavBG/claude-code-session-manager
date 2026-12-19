@@ -193,4 +193,14 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(unlisted, 'upstream names left without an ALLOWLIST entry').toEqual([]);
     expect(stale, 'ALLOWLIST entries that match nothing').toEqual([]);
   });
+
+  test('cherry-pick 0006-pipewire-framerate-cosmic widens the framerate max to 360/1', () => {
+    const out = path.join(tmp, 'real-pw');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const pw = fs.readFileSync(path.join(out, 'clients/linux/src/pw.rs'), 'utf8');
+    expect(pw).toContain('num: 360');
+    expect(pw).toContain('Fraction { num: 5, denom: 1 }');
+    expect(pw).not.toContain('Fraction { num: 30, denom: 1 }');
+  });
 });

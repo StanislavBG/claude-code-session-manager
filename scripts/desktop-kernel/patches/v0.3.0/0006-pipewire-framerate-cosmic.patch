@@ -1,0 +1,21 @@
+# SM cherry-pick (not a rename): widen the PipeWire VideoFramerate range max
+# from 30/1 to 360/1 in format_pod so capture negotiates on Pop!_OS COSMIC,
+# whose portal offers a fixed 60/1 ("no more output formats" otherwise).
+# Upstream: issue walidboulanouar/freefall#1977 (reporter-confirmed fix),
+# PR walidboulanouar/freefall#1999 by igorgomes3 and oliverhees (open at v0.3.0).
+# Only the framerate range is taken; the PR's portal.rs and frame-layout
+# validation changes are not. Drop this patch at the first tag that ships it.
+
+diff --git a/clients/linux/src/pw.rs b/clients/linux/src/pw.rs
+index 487db7d..fab5dea 100644
+--- a/clients/linux/src/pw.rs
++++ b/clients/linux/src/pw.rs
+@@ -166,7 +166,7 @@ fn format_pod(linear: bool) -> Result<Vec<u8>, String> {
+             Fraction,
+             spa::utils::Fraction { num: 5, denom: 1 },
+             spa::utils::Fraction { num: 0, denom: 1 },
+-            spa::utils::Fraction { num: 30, denom: 1 }
++            spa::utils::Fraction { num: 360, denom: 1 }
+         ),
+     ];
+     if linear {

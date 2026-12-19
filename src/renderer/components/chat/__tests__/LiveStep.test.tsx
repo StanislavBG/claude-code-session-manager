@@ -22,6 +22,11 @@ afterEach(() => {
 })
 
 describe('LiveStep', () => {
+  it.each([[undefined], [Date.now() - 5000]])('Stop stays right-aligned (startedAt=%s)', (startedAt) => {
+    const el = mount(createElement(LiveStep, { label: 'Working', startedAt, onStop: () => {} }))
+    expect(el.querySelector('[data-testid="chat-live-step-stop"]')!.className).toContain('ml-auto')
+  })
+
   it('ticks the elapsed m:ss timer every second', () => {
     vi.useFakeTimers()
     vi.setSystemTime(100_000)

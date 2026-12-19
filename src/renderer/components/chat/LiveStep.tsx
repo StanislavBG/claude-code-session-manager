@@ -33,7 +33,7 @@ export function LiveStep({
           type="button"
           data-testid="chat-live-step-stop"
           onClick={onStop}
-          className="shrink-0 whitespace-nowrap rounded-md border border-line bg-white px-2.5 py-1 text-xs text-fg"
+          className="ml-auto shrink-0 whitespace-nowrap rounded-md border border-line bg-white px-2.5 py-1 text-xs text-fg"
         >
           Stop
         </button>

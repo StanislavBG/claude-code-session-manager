@@ -84,7 +84,7 @@ const ticket = (id: string, status: PromptTicket['status'], text: string): Promp
   ({ id, tabId: EPIC, sessionId: SID, cwd: CWD, text, status, createdAt: at(10) })
 
 // Scene seeds by location.hash: '#open-question' = q1 still open (no later user turn, idle);
-// '#streaming' = a running turn with no text yet and one live tool, so LiveStep renders.
+// '#streaming' = a running turn with streamed text and one live tool, so LiveStep renders below the text.
 const scene = location.hash.slice(1)
 const sceneTurns = scene === 'open-question' ? turns.slice(0, turns.findIndex((t) => t.id === 'q1') + 1) : turns
 const chat = {
@@ -95,7 +95,7 @@ const chat = {
   ticketHistory: [],
 } as unknown as TabChat
 if (scene === 'open-question') Object.assign(chat, { running: false, stream: '', liveToolUses: [], activeTicket: null, queue: [], lastEventKind: undefined })
-if (scene === 'streaming') Object.assign(chat, { running: true, stream: '', liveToolUses: [{
+if (scene === 'streaming') Object.assign(chat, { running: true, stream: 'Running the toolRisk suites to confirm the nested-spawn fix…', liveToolUses: [{
   ...tool('l1', 'Bash', 'npx vitest run src/main/lib/__tests__/toolRisk.nested.test.ts src/main/lib/__tests__/toolRisk.test.ts --reporter=verbose --no-coverage --pool=forks'),
   startedAt: Date.now() - 180_000, // computed at load so the elapsed timer reads 3:xx
 }] })

@@ -303,6 +303,51 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     for (const c of ['opacity-0', 'group-hover:opacity-100', 'focus-within:opacity-100']) expect(f.classList.contains(c)).toBe(true)
   })
 
+  it('streamed-text running turn keeps the working header and LiveStep below the text', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'live', role: 'assistant', text: 'Writing the fix now', at: Date.now(),
+        toolUses: [{ id: 'tu', kind: 'tool', label: 'Edit', detail: 'a.ts' }] } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', runActive: true, streaming: true,
+      toolStripVariant: 'collapsible', liveStartedAt: Date.now() - 3 * 60_000,
+    }))
+    const working = el.querySelector('[data-testid="chat-turn-header"] [data-testid="chat-turn-working"]')!
+    expect(working.textContent).toBe('● working · 3m')
+    expect(working.className).toContain('text-fg-dim')
+    expect(working.className).not.toContain('text-accent')
+    expect(working.querySelector('[data-testid="chat-turn-working-dot"]')!.className).toContain('text-fg')
+    const step = el.querySelector('[data-testid="chat-live-step"]')!
+    expect(step).not.toBeNull()
+    expect(el.textContent).toContain('Writing the fix now')
+    const body = el.querySelector('.prose-chat')!
+    expect(body.compareDocumentPosition(step) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const fold = el.querySelector('[data-testid="chat-fold-tools"]')
+    if (fold) expect(step.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('user Quote sits in the Raw/Copy row; opening raw adds in-flow content', async () => {
+    const api = installWindowApiMock() as any
+    ;(window as any).api.transcripts = { ...((window as any).api.transcripts ?? {}), readRef: vi.fn(async () => ({ ok: true, text: '{"raw":1}' })) }
+    void api
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'u', role: 'user', text: 'hello', at: Date.now(), ref: { file: 'x', line: 1 } } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', onQuote: () => {},
+    }))
+    const quote = el.querySelector('[data-testid="chat-turn-quote"]')!
+    expect(quote.className).not.toMatch(/right-\[|absolute/)
+    expect(quote.parentElement!.getAttribute('data-testid')).toBe('turn-raw-footer')
+    const row = el.querySelector('[data-testid="turn-raw-footer"]')!
+    expect(row.className).toContain('absolute') // hidden controls take no layout space
+    await act(async () => { el.querySelector<HTMLButtonElement>('[data-testid="turn-raw-footer-show-raw"]')!.click() })
+    await act(async () => { await Promise.resolve() })
+    const pre = el.querySelector('[data-testid="chat-turn-user-footer"] pre')!
+    expect(pre).not.toBeNull()
+    for (let n: Element | null = pre; n && n !== el; n = n.parentElement) expect(n.className).not.toMatch(/\babsolute\b/)
+    expect(el.querySelector('[data-testid="turn-raw-footer"]')!.className).not.toContain('absolute')
+  })
+
   it('renders LiveStep inside the working row of a streaming turn', async () => {
     installWindowApiMock()
     const { Turn } = await import('../ChatTranscriptTurn')
@@ -780,7 +825,8 @@ describe('Turn — settled question has no needs frame (PRD 5889)', () => {
     }
     const q = el.querySelector('[data-testid="chat-turn-question"]')!
     expect(q.textContent).not.toContain('NEEDS YOUR DECISION')
-    expect(q.querySelector('[data-testid="chat-turn-avatar"]')!.className).toContain('bg-accent')
+    // Open question renders its card standalone — no Claude header above it (render 03).
+    expect(q.querySelector('[data-testid="chat-turn-header"]')).toBeNull()
   })
 
   it.each(['answered', 'superseded'] as const)('%s: shared header reads Claude', async (state) => {

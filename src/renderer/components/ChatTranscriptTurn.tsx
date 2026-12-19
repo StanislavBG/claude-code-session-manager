@@ -574,7 +574,10 @@ export function TurnRawFooter({
   copyText,
   testId,
   controlsOutOfFlow = false,
+  leading,
 }: {
+  /** Extra controls rendered first in the same Raw/Copy row (user turn: Quote). */
+  leading?: ReactNode
   turnRef?: TranscriptEventRef | null
   copyText?: string
   testId?: string
@@ -626,6 +629,7 @@ export function TurnRawFooter({
         className={`${controlsOutOfFlow && !rawOpen ? 'absolute bottom-0 right-0 translate-y-full ' : ''}mt-1 flex items-center gap-1.5 font-mono text-[10px] text-fg-faint`}
         data-testid={testId ?? 'turn-raw-footer'}
       >
+        {leading}
         {turnRef && (
           <button
             type="button"
@@ -1286,7 +1290,10 @@ function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }:
       </div>
       <span className="text-[14px] font-bold text-fg">Claude</span>
       {working ? (
-        <span data-testid="chat-turn-working" className="text-[12px] text-accent">{formatWorkingPhrase(workingStartedAt, Date.now())}</span>
+        <span data-testid="chat-turn-working" className="text-[12px] text-fg-dim">
+          <span data-testid="chat-turn-working-dot" className="text-fg">{formatWorkingPhrase(workingStartedAt, Date.now()).slice(0, 1)}</span>
+          {formatWorkingPhrase(workingStartedAt, Date.now()).slice(1)}
+        </span>
       ) : (
         <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
       )}
@@ -1523,22 +1530,21 @@ function TurnComponent({
           <SenderLabel origin={turn.origin} />
           <div className="break-words whitespace-pre-wrap">{shownText}</div>
         </div>
-        {onQuote && (
-          <button
-            type="button"
-            // Quote the HUMAN's words, never the injected boilerplate — the
-            // raw footer below still exposes the byte-exact sent prompt.
-            onClick={() => onQuote(split?.body ?? turn.text)}
-            data-testid="chat-turn-quote"
-            title="Quote this message in your reply"
-            aria-label="Quote this message"
-            className="absolute right-[120px] top-full mt-1 font-mono text-[10.5px] text-fg-faint opacity-0 hover:text-accent group-hover:opacity-100"
-          >
-            Quote
-          </button>
-        )}
         <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100" data-testid="chat-turn-user-footer">
-          <TurnRawFooter turnRef={turn.ref} copyText={turn.text} controlsOutOfFlow />
+          <TurnRawFooter turnRef={turn.ref} copyText={turn.text} controlsOutOfFlow leading={onQuote && (
+            <button
+              type="button"
+              // Quote the HUMAN's words, never the injected boilerplate — the
+              // raw footer still exposes the byte-exact sent prompt.
+              onClick={() => onQuote(split?.body ?? turn.text)}
+              data-testid="chat-turn-quote"
+              title="Quote this message in your reply"
+              aria-label="Quote this message"
+              className="font-mono text-[10.5px] text-fg-faint hover:text-accent"
+            >
+              Quote
+            </button>
+          )} />
         </div>
       </div>
     )
@@ -1572,8 +1578,7 @@ function TurnComponent({
     }
     return (
       <div className="max-w-[90%]" data-testid="chat-turn-question">
-        <ClaudeTurnHeader turn={turn} />
-        <div className="min-w-0 pl-[30px]">
+        <div className="min-w-0">
           {toolStripVariant === 'hidden' ? null : toolStripVariant === 'collapsible' ? (
             <CollapsibleToolStrip items={turn.toolUses} />
           ) : (
@@ -1714,7 +1719,8 @@ function TurnComponent({
     return [...first, ...all.slice(3).filter((p) => mediaTypeForPath(p))]
   })()
   const isPlan = isPlanChecklist(shownText)
-  const isRunning = presentation === 'working'
+  // In flight: no text yet ('working'), or the live bubble whose text is streaming.
+  const isRunning = presentation === 'working' || (streaming && runActive && presentation === 'text')
   // The single in-flight progress row (data-testid="turn-working-row" below)
   // replaces what used to be three competing signals — the header 'running'
   // dot, this strip's own 'working · N tools' text, and the plain 'working…'
@@ -1723,6 +1729,16 @@ function TurnComponent({
   // what the agent is doing right now, not just that it's doing something.
   const latestToolUse = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1] : undefined
   const stepStartedAt = latestToolUse?.startedAt ?? (latestToolUse ? toolSeenRef.current.at : turn.at)
+  const liveStep = isRunning ? (
+    <div data-testid="turn-working-row" className={presentation === 'text' ? 'mt-2' : undefined}>
+      <LiveStep
+        label={liveStepLabel(latestToolUse)}
+        command={latestToolUse?.detail || undefined}
+        startedAt={stepStartedAt}
+        onStop={onStop}
+      />
+    </div>
+  ) : null
   // Live bubble: the text grows on every delta, so re-parse at most every
   // LIVE_MARKDOWN_THROTTLE_MS and keep every prefix out of the shared cache.
   const markdownSrc = useThrottledValue(shownText, LIVE_MARKDOWN_THROTTLE_MS, streaming)
@@ -1745,7 +1761,7 @@ function TurnComponent({
     <div className="group max-w-[90%]" data-testid="chat-turn-assistant">
       <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
-        {onQuote && presentation === 'text' && (
+        {onQuote && presentation === 'text' && !isRunning && (
           <button
             type="button"
             onClick={() => onQuote(bodyText)}
@@ -1763,16 +1779,7 @@ function TurnComponent({
           <ToolUseTraceStrip items={turn.toolUses} running={presentation === 'working'} />
         )}
         {toolStripVariant !== 'hidden' && <DiffCards items={turn.toolUses} />}
-        {isRunning ? (
-          <div data-testid="turn-working-row">
-            <LiveStep
-              label={liveStepLabel(latestToolUse)}
-              command={latestToolUse?.detail || undefined}
-              startedAt={stepStartedAt}
-              onStop={onStop}
-            />
-          </div>
-        ) : presentation === 'placeholder' ? (
+        {presentation === 'working' ? liveStep : presentation === 'placeholder' ? (
           <div className={`border border-line bg-elev px-3 py-2 text-sm italic text-fg-dim ${bubbleCorners}`}>
             (no textual reply — see tool activity above)
           </div>
@@ -1800,6 +1807,7 @@ function TurnComponent({
               <UrlCallout key={url} url={url} />
             ))}
             <FileMentions paths={filePaths} cwd={linkRoot} fallbackCwds={linkFallbacks} inlinePreview={inlineFilePreview} />
+            {liveStep}
           </>
         )}
         {(foldTools || presentation === 'text') && (
@@ -1823,7 +1831,7 @@ function TurnComponent({
                 </FoldLine>
               </div>
             )}
-            {presentation === 'text' && (
+            {presentation === 'text' && !isRunning && (
               <MessageMenu onCopy={() => { void writeClipboard(turn.text) }} onShowRaw={onShowRaw} />
             )}
           </div>

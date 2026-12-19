@@ -247,11 +247,14 @@ test('spacing + alignment: user card gap, open question indent, menu under open 
   await ctx.close()
 
   const q = await open(WIDE, 'light', errors, '#open-question')
+  // Open question: standalone NeedsYouCard (render 03), no Claude header above it.
   const qm = await q.page.getByTestId('chat-turn-question').last().evaluate((t) => ({
-    header: t.querySelector('[data-testid="chat-turn-header"]')!.getBoundingClientRect().left,
+    hasHeader: !!t.querySelector('[data-testid="chat-turn-header"]'),
+    turn: t.getBoundingClientRect().left,
     card: t.querySelector('[data-testid="chat-needs-you-card"]')!.getBoundingClientRect().left,
   }))
-  expect(Math.abs(qm.card - qm.header)).toBeLessThanOrEqual(2)
+  expect(qm.hasHeader).toBe(false)
+  expect(Math.abs(qm.card - qm.turn)).toBeLessThanOrEqual(2)
   await q.ctx.close()
   expect(errors).toEqual([])
 })
@@ -282,6 +285,8 @@ test('streaming header reads working · 3m with a tools fold under the live step
   const { ctx, page } = await open(WIDE, 'light', errors, '#streaming')
   const live = page.getByTestId('epic-live-turn')
   await expect(live.getByTestId('chat-turn-header')).toContainText('working · 3m')
+  await expect(live.getByTestId('chat-live-step')).toBeVisible()
+  await expect(live).toContainText('Running the toolRisk suites')
   const pos = await live.evaluate((el) => {
     const step = el.querySelector('[data-testid="chat-live-step"]') as HTMLElement
     const fold = el.querySelector('[data-testid="chat-fold-tools"]') as HTMLElement | null

@@ -127,31 +127,45 @@ async function writeToolRiskGuardSettingsFile({ homeDir = os.homedir(), deps = {
 /**
  * The CLI keeps only the LAST --settings value. When args already carry one
  * inline JSON --settings, fold the guard file's PreToolUse hooks into that
- * JSON instead of adding a second --settings. Returns null when there is
- * nothing to merge into (or the guard file cannot be read).
+ * JSON instead of adding a second --settings. `args` is null when nothing was
+ * merged; `reason` then names why:
+ *   'no-inline-settings' | 'inline-not-object' | 'guard-unreadable' |
+ *   'guard-not-object' | 'guard-no-pretooluse'
  * @param {string[]} args
  * @param {string} guardSettingsPath
- * @returns {string[]|null}
+ * @returns {{ args: string[]|null, reason: null|'no-inline-settings'|'inline-not-object'|'guard-unreadable'|'guard-not-object'|'guard-no-pretooluse' }}
  */
-function mergeGuardIntoInlineSettingsArgs(args, guardSettingsPath) {
-  const i = args.indexOf('--settings');
-  if (i === -1 || typeof args[i + 1] !== 'string') return null;
+function explainGuardMerge(args, guardSettingsPath) {
+  const i = Array.isArray(args) ? args.indexOf('--settings') : -1;
+  if (i === -1 || typeof args[i + 1] !== 'string') return { args: null, reason: 'no-inline-settings' };
   let inline;
-  try { inline = JSON.parse(args[i + 1]); } catch { return null; }
-  if (!inline || typeof inline !== 'object' || Array.isArray(inline)) return null;
-  let guard = null;
-  try { guard = JSON.parse(fs.readFileSync(guardSettingsPath, 'utf8')); } catch { guard = null; }
-  const guardHooks = guard && guard.hooks && Array.isArray(guard.hooks.PreToolUse) ? guard.hooks.PreToolUse : null;
-  if (!guardHooks) return null;
+  try { inline = JSON.parse(args[i + 1]); } catch { return { args: null, reason: 'inline-not-object' }; }
+  if (!inline || typeof inline !== 'object' || Array.isArray(inline)) return { args: null, reason: 'inline-not-object' };
+  let guard;
+  try { guard = JSON.parse(fs.readFileSync(guardSettingsPath, 'utf8')); } catch { return { args: null, reason: 'guard-unreadable' }; }
+  if (!guard || typeof guard !== 'object' || Array.isArray(guard)) return { args: null, reason: 'guard-not-object' };
+  const guardHooks = guard.hooks && Array.isArray(guard.hooks.PreToolUse) ? guard.hooks.PreToolUse : null;
+  if (!guardHooks) return { args: null, reason: 'guard-no-pretooluse' };
   const hooks = inline.hooks && typeof inline.hooks === 'object' ? inline.hooks : {};
   const pre = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
   const merged = { ...inline, hooks: { ...hooks, PreToolUse: [...pre, ...guardHooks] } };
   const out = args.slice();
   out[i + 1] = JSON.stringify(merged);
-  return out;
+  return { args: out, reason: null };
+}
+
+/**
+ * Thin wrapper over explainGuardMerge: the merged args, or null.
+ * @param {string[]} args
+ * @param {string} guardSettingsPath
+ * @returns {string[]|null}
+ */
+function mergeGuardIntoInlineSettingsArgs(args, guardSettingsPath) {
+  return explainGuardMerge(args, guardSettingsPath).args;
 }
 
 module.exports = {
+  explainGuardMerge,
   mergeGuardIntoInlineSettingsArgs,
   buildGuardSpawnSettings,
   writeGuardSpawnSettingsFile,

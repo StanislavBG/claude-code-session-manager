@@ -28,7 +28,7 @@ const { resolveClaudeBin, claudeSpawnTarget } = require('../claude/claudeBin.cjs
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('../claude/claudeCliCaps.cjs');
 const { detectRateLimitInText } = require('../claude/rateLimitDetect.cjs');
 const { feedChildStdin } = require('../process/childStdin.cjs');
-const { mergeGuardIntoInlineSettingsArgs } = require('../epic/guardSpawnSettings.cjs');
+const { explainGuardMerge } = require('../epic/guardSpawnSettings.cjs');
 const { withProcRole, stripCredentials, assertNoCredentials } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const memoryScope = require('../process/memoryScope.cjs');
@@ -177,11 +177,11 @@ function buildTaskEnv(runtime, baseEnv) {
  * Load guard-tool-risk into a Task run, keeping ONE --settings (same merge rule
  * as scheduler jobs). When args already carry an inline --settings, the guard
  * file's PreToolUse hooks are APPENDED to the inline PreToolUse list via
- * mergeGuardIntoInlineSettingsArgs (guardSpawnSettings.cjs) — inline hooks are
+ * explainGuardMerge (guardSpawnSettings.cjs) — inline hooks are
  * kept first, never shallow-replaced. If that merge returns null, this spawn's
  * own guard hooks were NOT added: args stay unchanged and a console.warn names
- * the reason (inline --settings value is not a JSON object, guard file
- * unreadable, or guard has no PreToolUse hooks). With no --settings, the guard
+ * the reason (explainGuardMerge's reason: inline value not a JSON object, guard
+ * file unreadable or not an object, or no PreToolUse hooks). With no --settings, the guard
  * JSON is spliced inline right after '-p' (ahead of every variadic flag), or
  * '--settings', <path> when the guard file cannot be read (the CLI loads that
  * path itself, so it counts as landed).
@@ -199,21 +199,17 @@ function withToolRiskGuard({ args, env, settingsPath, deps = {} }) {
   let a = Array.isArray(args) ? args.slice() : [];
   /** @type {unknown} */
   if (a.includes('--settings')) {
-    const merged = mergeGuardIntoInlineSettingsArgs(a, settingsPath);
+    const { args: merged, reason } = explainGuardMerge(a, settingsPath);
     if (merged) a = merged;
     else {
-      let reason;
-      const v = a[a.indexOf('--settings') + 1];
-      let inl = null;
-      try { inl = JSON.parse(String(v)); } catch { inl = null; }
-      if (!inl || typeof inl !== 'object' || Array.isArray(inl)) reason = 'inline --settings value is not a JSON object';
-      else {
-        let g = null;
-        try { g = JSON.parse(read(settingsPath, 'utf8')); } catch { g = null; }
-        if (!g || typeof g !== 'object') reason = `guard file ${settingsPath} is unreadable`;
-        else reason = `guard file ${settingsPath} has no PreToolUse hooks`;
-      }
-      console.warn(`[taskRun] this spawn's own tool-risk guard hooks were NOT added (${reason}); args unchanged. SM_TOOL_RISK_HEADLESS stays set so any other loaded guard still enforces.`);
+      const why = {
+        'no-inline-settings': '--settings has no value',
+        'inline-not-object': 'inline --settings value is not a JSON object',
+        'guard-unreadable': `guard file ${settingsPath} is unreadable`,
+        'guard-not-object': `guard file ${settingsPath} is not a JSON object`,
+        'guard-no-pretooluse': `guard file ${settingsPath} has no PreToolUse hooks`,
+      }[String(reason)] || String(reason);
+      console.warn(`[taskRun] this spawn's own tool-risk guard hooks were NOT added (${why}); args unchanged. SM_TOOL_RISK_HEADLESS stays set so any other loaded guard still enforces.`);
     }
   } else {
     let guard = null;

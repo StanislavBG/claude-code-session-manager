@@ -318,6 +318,16 @@ describe('withToolRiskGuard', () => {
       expect(warned()).toContain('SM_TOOL_RISK_HEADLESS stays set');
       expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
     });
+    test('array guard JSON: guard-not-object warn, env still headless', () => {
+      const gp = path.join(gdir, 'g.json');
+      fs.writeFileSync(gp, JSON.stringify([{ hooks: { PreToolUse: [guardHook] } }]));
+      const args = ['-p', '--settings', JSON.stringify({ hooks: { PreToolUse: [inlineHook] } })];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
+      expect(r.args).toEqual(args);
+      expect(warned()).toContain('NOT added (guard file ' + gp + ' is not a JSON object)');
+      expect(warned()).not.toContain('no PreToolUse hooks');
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
+    });
     test('non-JSON inline --settings: args unchanged, one --settings', () => {
       const gp = path.join(gdir, 'g.json');
       fs.writeFileSync(gp, JSON.stringify({ hooks: { PreToolUse: [guardHook] } }));

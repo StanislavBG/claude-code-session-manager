@@ -154,3 +154,33 @@ describe('mergeGuardIntoInlineSettingsArgs', () => {
     expect(s.hooks.PreToolUse).toEqual([...ownPre, ...guardPre]);
   });
 });
+
+describe('explainGuardMerge', () => {
+  const { explainGuardMerge: explain, mergeGuardIntoInlineSettingsArgs: merge, buildToolRiskGuardSettings: build } = require('../guardSpawnSettings.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-explain-'));
+  const write = (name, v) => { const f = path.join(dir, name); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v)); return f; };
+  const good = write('good.json', build({ homeDir: '/h' }));
+  const cases = [
+    ['no-inline-settings', ['-p'], good],
+    ['no-inline-settings', ['-p', '--settings'], good],
+    ['inline-not-object', ['--settings', '/x.json'], good],
+    ['inline-not-object', ['--settings', '[1]'], good],
+    ['guard-unreadable', ['--settings', '{}'], good + '.missing'],
+    ['guard-unreadable', ['--settings', '{}'], write('bad.json', '{nope')],
+    ['guard-not-object', ['--settings', '{}'], write('arr.json', [1, 2])],
+    ['guard-not-object', ['--settings', '{}'], write('num.json', 5)],
+    ['guard-no-pretooluse', ['--settings', '{}'], write('nohooks.json', { hooks: {} })],
+  ];
+  it.each(cases)('%s', (reason, args, p) => {
+    const r = explain(args, p);
+    expect(r).toEqual({ args: null, reason });
+    expect(merge(args, p)).toBe(r.args);
+  });
+  it('success → reason null, args equal the wrapper', () => {
+    const args = ['--settings', '{"a":1}'];
+    const r = explain(args, good);
+    expect(r.reason).toBeNull();
+    expect(Array.isArray(r.args)).toBe(true);
+    expect(merge(args, good)).toEqual(r.args);
+  });
+});

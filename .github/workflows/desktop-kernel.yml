@@ -146,8 +146,12 @@ jobs:
             PIP_PY="stage/$PYBIN"
             TARGET_ARGS=()
           fi
+          # Upstream lists Mac-only pyobjc-* with no platform marker: drop them off darwin.
+          LOCK_FILTERED="$RUNNER_TEMP/brain-lock.filtered.txt"
+          node sm/scripts/desktop-kernel/filter-lock.cjs "src/scripts/$LOCK" "$LOCK_FILTERED" "$KOS"
+          # bash 3.2 (macOS) + set -u aborts on "${EMPTY[@]}": expand only when set.
           "$PIP_PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps \
-            "${TARGET_ARGS[@]}" --target stage/brain/site-packages -r "src/scripts/$LOCK"
+            ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --target stage/brain/site-packages -r "$LOCK_FILTERED"
           "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
             --target stage/brain/site-packages ./src
       - name: Write sm-desktop-brain launcher

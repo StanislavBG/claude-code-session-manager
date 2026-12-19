@@ -46,7 +46,7 @@ describe('desktop-kernel workflow', () => {
 
   test('ac-2: archive contents, hash-locked brain, verify step', () => {
     const r = runOf(build);
-    expect(r).toMatch(/pip install[^\n]*--require-hashes[\s\S]*-r "src\/scripts\/\$LOCK"/);
+    expect(r).toMatch(/pip install[^\n]*--require-hashes[\s\S]*-r "\$LOCK_FILTERED"/);
     const locks = build.strategy.matrix.include.map((m) => m.lock);
     expect(new Set(locks)).toEqual(new Set(['brain-lock.txt', 'brain-lock-windows.txt']));
     const verify = build.steps.find((s) => /verify/i.test(s.name));
@@ -131,5 +131,14 @@ describe('desktop-kernel workflow', () => {
     expect(launcher).toContain('PYTHONPATH="$here/brain/site-packages"');
     expect(launcher).toContain('PYTHONPATH=%~dp0brain\\site-packages');
     expect(runOf(publish)).toContain('sha256sum sm-desktop-* > SHA256SUMS');
+  });
+
+  test('PRD 5964: brain install filters the lock and expands TARGET_ARGS safely', () => {
+    const step = build.steps.find((s) => /Install brain runtime/.test(s.name || ''));
+    expect(step.run).toContain('node sm/scripts/desktop-kernel/filter-lock.cjs "src/scripts/$LOCK" "$LOCK_FILTERED" "$KOS"');
+    expect(step.run).toContain('LOCK_FILTERED="$RUNNER_TEMP/');
+    expect(step.run).toContain('-r "$LOCK_FILTERED"');
+    expect(step.run).toContain('${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}');
+    expect(step.run.replace(/\$\{TARGET_ARGS\[@\]\+"\$\{TARGET_ARGS\[@\]\}"\}/g, '')).not.toContain('"${TARGET_ARGS[@]}"');
   });
 });

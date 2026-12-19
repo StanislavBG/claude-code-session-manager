@@ -58,8 +58,11 @@ The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a 
   `/admin/desktop/run-task` never does, so it answers `drive-needs-owner`; jobs and Tasks never can.
 - **Owner presence** = `powerMonitor.getSystemIdleState(60) === 'active'` (`desktopAdminRoutes.cjs`;
   any error = absent). Drive starts, and each confirm is asked, only while present; otherwise
-  `drive-needs-owner` / deny. Caveat (5959 run report): not yet measured on the owner's live Linux
-  session; if Wayland reports `unknown`, drive is refused there.
+  `drive-needs-owner` / deny. Caveat (measured 2026-12-19, Pop!_OS COSMIC Wayland, nobody at the
+  keyboard): it always reports `'active'`, idle time 0 (no logind/ScreenSaver/Mutter idle source), so
+  the check always passes there; supervision rests on a human start (IPC press/voice or a
+  human-quoted op) plus an explicit Approve per risky step (silence = deny). A session that reports
+  `unknown` or throws counts as absent and drive is refused (`ownerPresentFrom`).
 - Drive needs a pinned SM kernel release built with 0008 **and** `smSupervisedDrive: true` in
   `freefall.lock.json`; an SM pin without the flag answers `kernel-needs-update`.
 - macOS: **pending**. The Freefall.app bridge is retired while the embedded kernel is rebuilt;

@@ -220,3 +220,9 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(session).toContain('ConfirmPolicy::Stdio =>');
   });
 });
+
+test('run() moves the patched copy with moveTree (cross-device safe)', () => {
+  const src = fs.readFileSync(SCRIPT, 'utf8');
+  expect(src).toMatch(/moveTree\(copy, o\.out\)/);
+  expect(src).not.toMatch(/fs\.renameSync\(copy, o\.out\)/);
+});

@@ -106,7 +106,7 @@ function run(argv, out = console) {
       out.log(`CHECK ${o.tag}: ${patches.length} patches apply`);
     } else if (o.out) {
       fs.rmSync(path.join(copy, '.git'), { recursive: true, force: true });
-      fs.renameSync(copy, o.out);
+      moveTree(copy, o.out);
       keep = true;
       out.log(`APPLIED ${o.tag} -> ${o.out}`);
     } else {
@@ -119,6 +119,29 @@ function run(argv, out = console) {
   }
 }
 
-module.exports = { run, staleHunk, parseArgs };
+/**
+ * Move a directory tree. rename() cannot cross drives/devices (EXDEV, e.g.
+ * Windows %TEMP% on C: -> checkout on D:), so on EXDEV only: replace any
+ * existing dest with a recursive copy, then remove src. A failed copy removes
+ * the partial dest and rethrows the original error.
+ */
+function moveTree(src, dest, fsImpl = fs) {
+  try {
+    fsImpl.renameSync(src, dest);
+    return;
+  } catch (e) {
+    if (!e || e.code !== 'EXDEV') throw e;
+  }
+  fsImpl.rmSync(dest, { recursive: true, force: true });
+  try {
+    fsImpl.cpSync(src, dest, { recursive: true });
+  } catch (e) {
+    try { fsImpl.rmSync(dest, { recursive: true, force: true }); } catch { /* keep original error */ }
+    throw e;
+  }
+  fsImpl.rmSync(src, { recursive: true, force: true });
+}
+
+module.exports = { run, staleHunk, parseArgs, moveTree };
 
 if (require.main === module) process.exit(run(process.argv.slice(2)));

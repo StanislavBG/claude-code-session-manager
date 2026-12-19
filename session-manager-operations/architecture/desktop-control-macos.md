@@ -14,6 +14,8 @@ tag (local clone `~/Projects/freefall`).
 Labels: **Verified** = backed by an Apple doc URL or upstream `file:line`. **Unverified-needs-Mac-test**
 = reasoned, but must be proven on a real Mac before code depends on it.
 
+Voice-driving desktop control on a Mac also needs the global talk key and the Microphone grant: see [Mac setup in voice-engines.md](voice-engines.md#mac-setup).
+
 ## Upstream pieces needed headless
 
 | piece | where (v0.3.0) | role |

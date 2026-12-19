@@ -245,6 +245,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     getHotkeyConfig: () => ipcRenderer.invoke('voice:get-hotkey-config'),
     setHotkeyConfig: (cfg) => ipcRenderer.invoke('voice:set-hotkey', cfg),
+    ensureMic: () => ipcRenderer.invoke('voice:ensure-mic'),
     setRecording: (recording) => ipcRenderer.send('voice:set-recording', !!recording),
     // F5 device picker prefs (~/.claude/session-manager/voice.json `device` key).
     getDevicePref: () => ipcRenderer.invoke('voice:get-device-pref'),

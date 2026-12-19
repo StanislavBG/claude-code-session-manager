@@ -56,6 +56,17 @@ because the earlier `36f28a2de19134f6ff12d6fe9da639041b92ae7f` (still pinned by 
   "never mind" or "nevermind", it runs the cancel voice command (`voiceCommands.ts`) instead of
   being typed. "stop the timer" is ordinary text.
 
+## Mac setup
+
+On macOS, a talk key that works while another app has focus needs four things:
+
+1. Open **Settings > Voice**.
+2. Turn **global** on.
+3. Set the mode to **toggle**. A global key has no key-up, so hold mode cannot be global. Saving global with hold is refused with "Global key works in toggle mode - switch the mode to toggle".
+4. Do not use **Ctrl+Space** or **Ctrl+Option+Space**, in any spelling. macOS uses them to switch the input source, so saving them is refused (`voiceSettings.validateConfig`). `CmdOrCtrl+Space` or the default `Cmd+Option+V` is fine.
+
+Grant the microphone in **System Settings > Privacy & Security > Microphone**. Before every recording, the renderer calls `voice:ensure-mic`. Main asks macOS when access has not been granted yet. When access is denied or restricted, the app shows a toast that names that settings path and does not record.
+
 ## Credit
 
 The silence gate, early-transcription rules, noise-tag list, stop words and the Parakeet

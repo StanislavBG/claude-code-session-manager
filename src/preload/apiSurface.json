@@ -822,6 +822,13 @@
  },
  {
   "ns": "voice",
+  "method": "ensureMic",
+  "channel": "voice:ensure-mic",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
+  "ns": "voice",
   "method": "setRecording",
   "channel": "voice:set-recording",
   "kind": "send",

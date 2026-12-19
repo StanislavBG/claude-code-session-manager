@@ -390,6 +390,11 @@ let currentSink: ((text: string) => void) | null = null
 
 // Hotkey press context, written by armHotkey just before it starts a
 // recording and snapshotted (then cleared) by startRecording.
+export const MIC_BLOCKED_MSG = 'Microphone blocked: System Settings > Privacy & Security > Microphone'
+// voice:ensure-mic gate state: in flight (drop repeat presses) / passed for
+// the synchronous re-entry into startRecording only.
+let micCheckInFlight = false
+let micCheckPassed = false
 let pressSource: 'window' | 'global' | null = null
 let pressUnfocused = false
 
@@ -615,6 +620,27 @@ export const useVoice = create<VoiceState>((set, get) => {
 
   startRecording: (tabId: string, opts?: { sink?: (text: string) => void }) => {
     if (get().isRecording) return
+    // macOS mic consent: main checks/asks the OS before every start. A
+    // missing bridge (non-Electron host) skips the check.
+    const ensureMic = window.api?.voice?.ensureMic
+    if (!micCheckPassed && typeof ensureMic === 'function') {
+      if (micCheckInFlight) return
+      micCheckInFlight = true
+      Promise.resolve()
+        .then(() => ensureMic())
+        .then((r) => r?.status === 'granted', () => false)
+        .then((granted) => {
+          micCheckInFlight = false
+          if (!granted) {
+            log.warn('voice', 'mic.denied', { tabId })
+            toast.error(MIC_BLOCKED_MSG)
+            return
+          }
+          micCheckPassed = true
+          try { get().startRecording(tabId, opts) } finally { micCheckPassed = false }
+        })
+      return
+    }
     // Defuse fast double-click during async stop-drain: stopRecording sets
     // isRecording=false synchronously but the prior handle drains async, and
     // detachVadDucking is also nulled there. activeHandle stays non-null

@@ -17,7 +17,7 @@
  * one-time warn — see globalShortcutPlan in lib/process/ozonePlatform.cjs.
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, systemPreferences } = require('electron');
 const voiceSettings = require('./voiceSettings.cjs');
 const voiceWizard = require('./voiceWizard.cjs');
 const { voiceHotkeyLog } = require('./lib/voice-hotkey-log.cjs');
@@ -380,6 +380,26 @@ async function init(win) {
   applyConfig(currentConfig);
 }
 
+/**
+ * Make sure the OS lets us record. Non-darwin: always 'granted' (Chromium's
+ * permission handler gates there). darwin: ask when not yet granted;
+ * 'restricted', a false answer or a rejected ask all read as 'denied'.
+ * @returns {Promise<{status: 'granted'|'denied'}>}
+ */
+async function ensureMic({ platform = process.platform, prefs = systemPreferences } = {}) {
+  if (platform !== 'darwin') return { status: 'granted' };
+  try {
+    const cur = prefs && typeof prefs.getMediaAccessStatus === 'function' ? prefs.getMediaAccessStatus('microphone') : null;
+    if (cur === 'granted') return { status: 'granted' };
+    if (cur === 'restricted') return { status: 'denied' };
+    if (!prefs || typeof prefs.askForMediaAccess !== 'function') return { status: 'denied' };
+    const ok = await prefs.askForMediaAccess('microphone');
+    return { status: ok === true ? 'granted' : 'denied' };
+  } catch {
+    return { status: 'denied' };
+  }
+}
+
 /** The speech-engine handlers registerHotkeyHandlers built (the voice.* agent ops call the same ones). @type {any} */
 let voiceEngine = null;
 function getVoiceEngine() {
@@ -388,17 +408,18 @@ function getVoiceEngine() {
 }
 
 function registerHotkeyHandlers() {
+  ipcMain.handle('voice:ensure-mic', () => ensureMic());
+
   ipcMain.handle('voice:get-hotkey-config', async () => {
     if (!currentConfig) currentConfig = await voiceSettings.load();
     return currentConfig;
   });
 
   ipcMain.handle('voice:set-hotkey', validated(schemas.voiceSetHotkey, async (cfg) => {
-    // voiceSettings.isValidConfig adds one cross-field check zod can't express
-    // tersely (global=true + mode=hold is rejected, see PRD F1 v2). Keep it.
-    if (!voiceSettings.isValidConfig(cfg)) {
-      throw new Error('Invalid voice hotkey config');
-    }
+    // voiceSettings.validateConfig adds cross-field checks zod can't express
+    // tersely (global+hold, macOS Ctrl+Space input-source clash).
+    const verdict = voiceSettings.validateConfig(cfg, { platform: process.platform });
+    if (!verdict.ok) throw new Error(verdict.reason);
     await voiceSettings.save(cfg);
     currentConfig = await voiceSettings.load();
     applyConfig(currentConfig);
@@ -462,6 +483,7 @@ function disposeOnQuit() {
 module.exports = {
   init,
   registerHotkeyHandlers,
+  ensureMic,
   getVoiceEngine,
   disposeOnQuit,
   // exported for tests

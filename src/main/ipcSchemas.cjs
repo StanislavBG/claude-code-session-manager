@@ -1669,6 +1669,8 @@ const voiceSetTurnDetector = z.object({
 }).passthrough();
 
 const voiceSetRecording = z.boolean();
+// voice:ensure-mic takes no payload; its result shape (mirrors VoiceEnsureMicResult in api.d.ts).
+const voiceEnsureMicResult = z.object({ status: z.enum(['granted', 'denied']) });
 // Shape only; length limits are the handler's ok:false reasons (voiceEngineIpc.cjs).
 const voiceTranscribe = z.instanceof(Float32Array);
 const voiceSetEngine = z.object({ engine: z.enum(['moonshine', 'parakeet']) });
@@ -2008,6 +2010,7 @@ module.exports = {
     voiceSetDevicePref,
     voiceSetTurnDetector,
     voiceSetRecording,
+    voiceEnsureMicResult,
     voiceTranscribe,
     voiceSetEngine,
     appTestFireHook,

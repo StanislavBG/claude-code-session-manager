@@ -695,6 +695,10 @@ export interface VoiceHotkeyEvent {
   source: 'window' | 'global';
 }
 
+export interface VoiceEnsureMicResult {
+  status: 'granted' | 'denied';
+}
+
 export interface VoiceSetHotkeyResult {
   ok: boolean;
   config: VoiceHotkeyConfig;
@@ -3493,6 +3497,8 @@ export interface SessionManagerAPI {
     onHotkeyConfigChanged: (handler: (cfg: VoiceHotkeyConfig) => void) => () => void;
     getHotkeyConfig: () => Promise<VoiceHotkeyConfig>;
     setHotkeyConfig: (cfg: VoiceHotkeyConfig) => Promise<VoiceSetHotkeyResult>;
+    /** macOS: ask for microphone access when not yet granted. Other OSes: always granted. */
+    ensureMic: () => Promise<VoiceEnsureMicResult>;
     setRecording: (recording: boolean) => void;
     /** F5: read persisted audio-input device preference. */
     getDevicePref: () => Promise<VoiceDevicePref>;

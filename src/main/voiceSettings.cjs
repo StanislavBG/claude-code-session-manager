@@ -35,10 +35,10 @@ const WIZARD_SCHEMA = 1;
 // back to defaults (mode='off', enabled=false) on next load.
 const TURN_DETECTOR_SCHEMA = 1;
 
-function defaultsForPlatform() {
+function defaultsForPlatform(platform = process.platform) {
   // Cmd+Option+V is unbound by default on macOS (PRD F1 v2). Linux/Windows
   // share Ctrl+Shift+Space — also unbound on default GNOME 45 / KDE 6 / Win.
-  if (process.platform === 'darwin') {
+  if (platform === 'darwin') {
     return { accelerator: 'Cmd+Option+V', mode: 'hold', global: false, schemaVersion: SCHEMA_VERSION };
   }
   return { accelerator: 'Ctrl+Shift+Space', mode: 'hold', global: false, schemaVersion: SCHEMA_VERSION };
@@ -60,16 +60,43 @@ function storePath() {
 // digit, F1-F24, or one of a small whitelist.
 const ACCELERATOR_RE = /^(CommandOrControl|CmdOrCtrl|Cmd|Command|Ctrl|Control|Alt|Option|Shift|Super|Meta)(\+(CommandOrControl|CmdOrCtrl|Cmd|Command|Ctrl|Control|Alt|Option|Shift|Super|Meta))*\+([A-Z]|[0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Backspace|Delete|Escape|Esc)$/;
 
-function isValidConfig(cfg) {
-  if (!cfg || typeof cfg !== 'object') return false;
-  if (typeof cfg.accelerator !== 'string' || cfg.accelerator.length === 0) return false;
-  if (!ACCELERATOR_RE.test(cfg.accelerator)) return false;
-  if (cfg.mode !== 'hold' && cfg.mode !== 'toggle') return false;
-  if (typeof cfg.global !== 'boolean') return false;
+const HOLD_GLOBAL_REASON = 'Global key works in toggle mode - switch the mode to toggle';
+const MAC_CTRL_SPACE_REASON = 'Ctrl+Space and Ctrl+Option+Space switch the macOS input source - pick another key';
+
+// Canonical modifier set of an accelerator (Ctrl=Control, Alt=Option,
+// order-insensitive) plus its key, lower-cased.
+function chordOf(accel) {
+  const parts = String(accel).split('+').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const key = parts.pop();
+  const ALIAS = { control: 'ctrl', ctrl: 'ctrl', alt: 'alt', option: 'alt', cmd: 'cmd', command: 'cmd',
+    cmdorctrl: 'cmdorctrl', commandorcontrol: 'cmdorctrl', shift: 'shift', super: 'super', meta: 'super' };
+  const mods = [...new Set(parts.map((m) => ALIAS[m] || m))].sort();
+  return { mods: mods.join('+'), key };
+}
+
+// macOS binds Ctrl+Space / Ctrl+Option+Space to "select input source".
+function isMacInputSourceChord(accel) {
+  const { mods, key } = chordOf(accel);
+  return key === 'space' && (mods === 'ctrl' || mods === 'alt+ctrl');
+}
+
+/** @returns {{ok: boolean, reason: string|null}} */
+function validateConfig(cfg, { platform = process.platform } = {}) {
+  const bad = (reason) => ({ ok: false, reason });
+  if (!cfg || typeof cfg !== 'object') return bad('Invalid voice hotkey config');
+  if (typeof cfg.accelerator !== 'string' || cfg.accelerator.length === 0) return bad('Invalid voice hotkey config');
+  if (!ACCELERATOR_RE.test(cfg.accelerator)) return bad('Invalid voice hotkey config');
+  if (cfg.mode !== 'hold' && cfg.mode !== 'toggle') return bad('Invalid voice hotkey config');
+  if (typeof cfg.global !== 'boolean') return bad('Invalid voice hotkey config');
   // PRD §"Hold-mode-global removed": globalShortcut has no keyup so hold
   // can't be implemented faithfully. Reject the combo at write time.
-  if (cfg.global === true && cfg.mode === 'hold') return false;
-  return true;
+  if (cfg.global === true && cfg.mode === 'hold') return bad(HOLD_GLOBAL_REASON);
+  if (platform === 'darwin' && isMacInputSourceChord(cfg.accelerator)) return bad(MAC_CTRL_SPACE_REASON);
+  return { ok: true, reason: null };
+}
+
+function isValidConfig(cfg, opts) {
+  return validateConfig(cfg, opts).ok;
 }
 
 function normalize(cfg) {
@@ -355,6 +382,10 @@ module.exports = {
   storePath,
   defaultsForPlatform,
   isValidConfig,
+  validateConfig,
+  isMacInputSourceChord,
+  HOLD_GLOBAL_REASON,
+  MAC_CTRL_SPACE_REASON,
   SCHEMA_VERSION,
   // F5
   loadDevice,

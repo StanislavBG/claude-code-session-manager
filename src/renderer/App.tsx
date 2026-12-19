@@ -7,6 +7,7 @@ import { BroadcastBar } from './components/BroadcastBar'
 import { WatchersPopover } from './components/WatchersPopover'
 import { Workbench } from './components/workbench/Workbench'
 import { RecordingStatus } from './components/RecordingStatus'
+import { DesktopConfirmDialog } from './components/DesktopConfirmDialog'
 import { TelemetryNoticeBanner } from './components/TelemetryNotice'
 import { ConsultationNotice } from './components/ConsultationNotice'
 import { MicWizard } from './components/MicWizard'
@@ -723,6 +724,7 @@ export function App() {
           outer container shifts the rest of the app down by the banner's
           28px height so TabBar stays visible. */}
       <RecordingStatus />
+      <DesktopConfirmDialog />
       <TelemetryNoticeBanner />
       <PrereqChecklist />
       <TabBar />

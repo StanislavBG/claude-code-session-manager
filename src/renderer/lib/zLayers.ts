@@ -70,6 +70,10 @@ export const Z = {
    *  surface above, or an error raised from a dialog is invisible. */
   toast: 'z-[900]',
 
+  /** Desktop-control risk confirmation (FreeFall drive). Above toasts so an
+   *  error toast never hides the decision; below the recording banner. */
+  desktopConfirm: 'z-[950]',
+
   /** The recording banner — privacy invariant (CLAUDE.md). Nothing may ever
    *  paint over it, so it is the last rung and must stay the highest value in
    *  this table. */
@@ -88,5 +92,6 @@ export const Z_VALUE: Record<ZLayer, number> = {
   contextMenu: 600,
   contextMenuDialog: 700,
   toast: 900,
+  desktopConfirm: 950,
   recording: 1000,
 }

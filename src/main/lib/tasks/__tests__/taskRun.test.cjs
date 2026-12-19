@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { test, expect, describe, afterEach, beforeEach } from 'vitest';
+import { test, expect, describe, afterEach, beforeEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -281,8 +281,10 @@ describe('withToolRiskGuard', () => {
     let gdir;
     const inlineHook = { matcher: 'Bash', hooks: [{ type: 'command', command: 'inline-hook' }] };
     const guardHook = { matcher: 'Write', hooks: [{ type: 'command', command: 'guard-hook' }] };
-    beforeEach(() => { gdir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskrun-guard-')); });
-    afterEach(() => { fs.rmSync(gdir, { recursive: true, force: true }); });
+    let warn;
+    beforeEach(() => { gdir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskrun-guard-')); warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+    afterEach(() => { warn.mockRestore(); fs.rmSync(gdir, { recursive: true, force: true }); });
+    const warned = () => warn.mock.calls.map((c) => String(c[0])).join('\n');
     const count = (a) => a.filter((x) => x === '--settings').length;
 
     test('appends guard PreToolUse after inline hooks; one --settings', () => {
@@ -302,6 +304,19 @@ describe('withToolRiskGuard', () => {
       expect(r.args).toEqual(args);
       expect(count(r.args)).toBe(1);
       expect(JSON.parse(r.args[2]).hooks.PreToolUse).toEqual([inlineHook]);
+      expect(warned()).toMatch(/own tool-risk guard hooks were NOT added \(guard file .*missing\.json is unreadable\)/);
+      expect(warned()).toContain('SM_TOOL_RISK_HEADLESS stays set');
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
+    });
+    test('guard without hooks.PreToolUse: args unchanged, warn, env still headless', () => {
+      const gp = path.join(gdir, 'g.json');
+      fs.writeFileSync(gp, JSON.stringify({ hooks: {} }));
+      const args = ['-p', '--settings', JSON.stringify({ hooks: { PreToolUse: [inlineHook] } })];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
+      expect(r.args).toEqual(args);
+      expect(warned()).toContain('NOT added (guard file ' + gp + ' has no PreToolUse hooks)');
+      expect(warned()).toContain('SM_TOOL_RISK_HEADLESS stays set');
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
     });
     test('non-JSON inline --settings: args unchanged, one --settings', () => {
       const gp = path.join(gdir, 'g.json');
@@ -310,6 +325,9 @@ describe('withToolRiskGuard', () => {
       const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
       expect(r.args).toEqual(args);
       expect(count(r.args)).toBe(1);
+      expect(warned()).toContain('NOT added (inline --settings value is not a JSON object)');
+      expect(warned()).toContain('SM_TOOL_RISK_HEADLESS stays set');
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
     });
   });
   test('null path: unchanged', () => {

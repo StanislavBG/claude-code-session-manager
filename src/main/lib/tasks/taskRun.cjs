@@ -178,12 +178,17 @@ function buildTaskEnv(runtime, baseEnv) {
  * as scheduler jobs). When args already carry an inline --settings, the guard
  * file's PreToolUse hooks are APPENDED to the inline PreToolUse list via
  * mergeGuardIntoInlineSettingsArgs (guardSpawnSettings.cjs) — inline hooks are
- * kept first, never shallow-replaced. If that merge returns null (inline value
- * is not a JSON object, or the guard file is unreadable / has no hooks) args
- * stay unchanged and a console.warn names the reason. With no --settings, the
- * guard JSON is spliced inline right after '-p' (ahead of every variadic flag),
- * or '--settings', <path> when the guard file cannot be read.
- * SM_TOOL_RISK_HEADLESS='1' (no clearance — a Task has no PRD riskTools).
+ * kept first, never shallow-replaced. If that merge returns null, this spawn's
+ * own guard hooks were NOT added: args stay unchanged and a console.warn names
+ * the reason (inline --settings value is not a JSON object, guard file
+ * unreadable, or guard has no PreToolUse hooks). With no --settings, the guard
+ * JSON is spliced inline right after '-p' (ahead of every variadic flag), or
+ * '--settings', <path> when the guard file cannot be read (the CLI loads that
+ * path itself, so it counts as landed).
+ * SM_TOOL_RISK_HEADLESS='1' is set on EVERY path (no clearance — a Task has no
+ * PRD riskTools), even when the merge failed: any guard-tool-risk hook loaded
+ * from another source (project/user guard shims, path-form --settings) then
+ * still enforces headless denial; dropping it would turn such a hook inert.
  * A null path returns the inputs unchanged. Never mutates args/env.
  *
  * @param {{ args: string[], env: Record<string, string|undefined>, settingsPath: string|null, deps?: { readFileSync?: (p: string, enc: 'utf8') => string } }} o
@@ -196,7 +201,20 @@ function withToolRiskGuard({ args, env, settingsPath, deps = {} }) {
   if (a.includes('--settings')) {
     const merged = mergeGuardIntoInlineSettingsArgs(a, settingsPath);
     if (merged) a = merged;
-    else console.warn(`[taskRun] tool-risk guard not merged: inline --settings is not a JSON object or guard file ${settingsPath} is unreadable / has no PreToolUse hooks; args unchanged`);
+    else {
+      let reason;
+      const v = a[a.indexOf('--settings') + 1];
+      let inl = null;
+      try { inl = JSON.parse(String(v)); } catch { inl = null; }
+      if (!inl || typeof inl !== 'object' || Array.isArray(inl)) reason = 'inline --settings value is not a JSON object';
+      else {
+        let g = null;
+        try { g = JSON.parse(read(settingsPath, 'utf8')); } catch { g = null; }
+        if (!g || typeof g !== 'object') reason = `guard file ${settingsPath} is unreadable`;
+        else reason = `guard file ${settingsPath} has no PreToolUse hooks`;
+      }
+      console.warn(`[taskRun] this spawn's own tool-risk guard hooks were NOT added (${reason}); args unchanged. SM_TOOL_RISK_HEADLESS stays set so any other loaded guard still enforces.`);
+    }
   } else {
     let guard = null;
     try { guard = JSON.parse(read(settingsPath, 'utf8')); } catch { guard = null; }

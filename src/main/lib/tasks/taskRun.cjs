@@ -35,6 +35,7 @@ const { writeToolRiskGuardSettingsFile } = require('../epic/guardSpawnSettings.c
 const { buildJobSandboxSettings } = require('../claude/jobSandboxPolicy.cjs');
 const { personaToolScopeArgs } = require('../claude/personaToolScope.cjs');
 const artifactStore = require('../epic/artifactStore.cjs');
+const headlessPromptCache = require('../claude/headlessPromptCache.cjs');
 
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const STDERR_TAIL_BYTES = 16 * 1024;
@@ -77,10 +78,14 @@ function nonEmptyString(v) {
  * not starting with a letter.
  *
  * @param {{ model: string, effort: string, runtime?: Record<string, any>, projectCwd?: string,
- *   declaredMcpServers?: readonly string[], knownMcpServers?: Record<string, object> }} o
+ *   declaredMcpServers?: readonly string[], knownMcpServers?: Record<string, object>,
+ *   promptCache?: { settingsFragment?: Record<string, unknown>, agentDeny?: string[], excludeDynamicArgs?: string[] } | null }} o
+ * promptCache (headlessPromptCache.cjs): settingsFragment merged into the one
+ * --settings, agentDeny as '--disallowedTools=Agent(x)' elements, and
+ * excludeDynamicArgs only when runtime.systemPrompt is unset.
  * @returns {string[]}
  */
-function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers = [], knownMcpServers = {}, skillDeny = [] } = /** @type {any} */ ({})) {
+function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers = [], knownMcpServers = {}, skillDeny = [], promptCache = null } = /** @type {any} */ ({})) {
   if (!nonEmptyString(model)) throw new Error('buildTaskArgs: model is required');
   if (!nonEmptyString(effort)) throw new Error('buildTaskArgs: effort is required');
   const rt = runtime && typeof runtime === 'object' ? runtime : {};
@@ -132,14 +137,22 @@ function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers 
   if (rt.outputFormat === 'stream-json') args.push('--output-format', 'stream-json', '--verbose');
   else args.push('--output-format', 'json');
 
-  for (const a of args) {
+  let out = args;
+  if (promptCache && typeof promptCache === 'object') {
+    const pc = promptCache;
+    if (pc.settingsFragment && typeof pc.settingsFragment === 'object') out = headlessPromptCache.mergeInlineSettings(out, pc.settingsFragment);
+    if (Array.isArray(pc.agentDeny)) out = [...out, ...pc.agentDeny.filter((a) => typeof a === 'string' && a.startsWith('--disallowedTools=Agent('))];
+    if (typeof rt.systemPrompt !== 'string' && Array.isArray(pc.excludeDynamicArgs)) out = [...out, ...pc.excludeDynamicArgs.filter((a) => typeof a === 'string')];
+  }
+
+  for (const a of out) {
     if (Buffer.byteLength(a, 'utf8') > MAX_ARG_BYTES) {
       const err = /** @type {Error & { code?: string }} */ (new Error(`buildTaskArgs: an argv element exceeds ${MAX_ARG_BYTES} bytes`));
       err.code = 'argv_too_large';
       throw err;
     }
   }
-  return args;
+  return out;
 }
 
 /**
@@ -151,22 +164,38 @@ function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers 
 function buildTaskEnv(runtime, baseEnv) {
   const env = withProcRole({ ...stripCredentials(baseEnv), SM_KG_INTERNAL: '1' }, PROC_ROLE);
   if (runtime && runtime.disableAutoMemory === true) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+  // 5-minute prompt-cache TTL (headlessPromptCache.cjs) unless the caller's env sets it.
+  for (const [k, v] of Object.entries(headlessPromptCache.HEADLESS_PROMPT_CACHE_ENV)) {
+    if (baseEnv && Object.prototype.hasOwnProperty.call(baseEnv, k) && baseEnv[k] !== undefined) env[k] = baseEnv[k];
+    else env[k] = v;
+  }
   return env;
 }
 
 /**
- * Load guard-tool-risk into a Task run: '--settings', <path> right after '-p'
- * (ahead of every variadic flag) and SM_TOOL_RISK_HEADLESS='1' (no clearance —
- * a Task has no PRD riskTools). A null path returns the inputs unchanged.
- * Pure: never mutates args/env.
+ * Load guard-tool-risk into a Task run, keeping ONE --settings: the guard file's
+ * JSON is folded into an existing inline --settings (mergeInlineSettings), or
+ * spliced as inline JSON right after '-p' (ahead of every variadic flag). An
+ * unreadable guard file falls back to '--settings', <path> after '-p' when no
+ * --settings exists yet. SM_TOOL_RISK_HEADLESS='1' (no clearance — a Task has
+ * no PRD riskTools). A null path returns the inputs unchanged. Never mutates args/env.
  *
- * @param {{ args: string[], env: Record<string, string|undefined>, settingsPath: string|null }} o
+ * @param {{ args: string[], env: Record<string, string|undefined>, settingsPath: string|null, deps?: { readFileSync?: (p: string, enc: 'utf8') => string } }} o
  */
-function withToolRiskGuard({ args, env, settingsPath }) {
+function withToolRiskGuard({ args, env, settingsPath, deps = {} }) {
   if (typeof settingsPath !== 'string' || !settingsPath) return { args, env };
-  const a = Array.isArray(args) ? args.slice() : [];
+  const read = deps.readFileSync || ((p, enc) => nodeFs.readFileSync(p, enc));
+  let a = Array.isArray(args) ? args.slice() : [];
+  /** @type {unknown} */
+  let guard = null;
+  try { guard = JSON.parse(read(settingsPath, 'utf8')); } catch { guard = null; }
   const at = a[0] === '-p' ? 1 : 0;
-  a.splice(at, 0, '--settings', settingsPath);
+  const isObj = !!guard && typeof guard === 'object' && !Array.isArray(guard);
+  if (a.includes('--settings')) {
+    if (isObj) a = headlessPromptCache.mergeInlineSettings(a, /** @type {Record<string, unknown>} */ (guard), deps.readFileSync ? { readFileSync: deps.readFileSync } : {});
+  } else {
+    a.splice(at, 0, '--settings', isObj ? JSON.stringify(guard) : settingsPath);
+  }
   return { args: a, env: { ...(env || {}), SM_TOOL_RISK_HEADLESS: '1' } };
 }
 

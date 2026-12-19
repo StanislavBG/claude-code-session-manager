@@ -81,6 +81,7 @@ function setup(over = {}) {
     usageHold: () => null,
     noteHeld: (a) => { calls.notes.push(a); },
     appendAuditEvent: (kind, fields) => { calls.audits.push({ kind, ...fields }); },
+    cliCaps: { ensureCliCapsProbed: async () => {}, excludeDynamicSectionsArgs: () => [] },
     ...over,
   };
   const handlers = new Map();
@@ -1006,5 +1007,44 @@ describe('POST /admin/tasks ledger: session-manager (RULE-17)', () => {
     const res = await s.call(base({ ledger: 'self' }));
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('invalid_request');
+  });
+});
+
+describe('Task route prompt cache', () => {
+  let home;
+  beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'task-pc-')); });
+  afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
+
+  test('decided-loadout persona: agentDeny + settingsFragment (plugins off) reach buildArgs', async () => {
+    fs.mkdirSync(path.join(home, '.claude', 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'p@m': true } }));
+    for (const n of ['alpha', 'beta']) fs.writeFileSync(path.join(home, '.claude', 'agents', `${n}.md`), '---\n---\n');
+    const s = setup({
+      promptCacheHome: home,
+      cliCaps: { ensureCliCapsProbed: async () => {}, excludeDynamicSectionsArgs: () => ['--exclude-dynamic-system-prompt-sections'] },
+      resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'claude-haiku-4-5', personaEffort: 'low', loadout: 'decided', tools: ['Read', 'Agent(beta)'] }),
+    });
+    const res = await s.call(base({ runtime: { tools: ['Agent'] } }));
+    expect(res.status).toBe(200);
+    const pc = s.calls.args[0].promptCache;
+    expect(pc.agentDeny).toEqual(['--disallowedTools=Agent(alpha)']);
+    expect(pc.settingsFragment.skillListingBudgetFraction).toBe(0.003);
+    expect(pc.settingsFragment.enabledPlugins).toEqual({ 'p@m': false });
+    expect(pc.excludeDynamicArgs).toEqual(['--exclude-dynamic-system-prompt-sections']);
+  });
+
+  test('unreadable settings.json: empty parts, no throw, the Task still starts', async () => {
+    const s = setup({
+      promptCacheHome: path.join(home, 'missing'),
+      cliCaps: { ensureCliCapsProbed: async () => { throw new Error('probe'); }, excludeDynamicSectionsArgs: () => { throw new Error('x'); } },
+      resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'claude-haiku-4-5', personaEffort: 'low', loadout: 'decided', tools: ['Read'] }),
+    });
+    const res = await s.call(base());
+    expect(res.status).toBe(200);
+    expect(s.calls.runs).toHaveLength(1);
+    const pc = s.calls.args[0].promptCache;
+    expect(pc.agentDeny).toEqual([]);
+    expect(pc.excludeDynamicArgs).toEqual([]);
+    expect(pc.settingsFragment.enabledPlugins).toBeUndefined();
   });
 });

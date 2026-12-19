@@ -427,15 +427,56 @@ async function defaultResolveInfo({ cwd, agent }) {
     declaredMcpServers = parseCapabilityList(p && p.fm ? p.fm.mcpServers : undefined);
   } catch { /* unreadable frontmatter → no declared servers (strict mode loads none) */ }
   let skillDeny = [];
+  /** @type {string|null} */
+  let loadout = null;
+  /** @type {string[]|null} */
+  let tools = null;
   try {
     const { readPersona } = require('../claude/agentModelResolve.cjs');
     const { loadoutState } = require('../persona-macro/personaLoadout.cjs');
-    const { resolveSkillDeny } = require('../claude/personaToolScope.cjs');
     const p = readPersona(agent, { cwd });
     const fm = p && p.fm ? p.fm : null;
-    skillDeny = (await resolveSkillDeny({ packs: parseCapabilityList(fm ? fm.packs : undefined), loadout: fm ? loadoutState(fm) : null, cwd })).args;
+    try { loadout = fm ? loadoutState(fm) : null; } catch { loadout = null; }
+    if (fm && fm.tools !== undefined && fm.tools !== null) tools = parseCapabilityList(fm.tools);
+    const { resolveSkillDeny } = require('../claude/personaToolScope.cjs');
+    skillDeny = (await resolveSkillDeny({ packs: parseCapabilityList(fm ? fm.packs : undefined), loadout, cwd })).args;
   } catch { /* no skill deny on failure */ }
-  return { personaFound: true, resolvedModelId: model || null, personaEffort: effort || null, declaredMcpServers, skillDeny };
+  return { personaFound: true, resolvedModelId: model || null, personaEffort: effort || null, declaredMcpServers, skillDeny, loadout, tools };
+}
+
+/**
+ * A Task's prompt-cache inputs (headlessPromptCache.cjs) from the persona's
+ * loadout + tools only (runtime.tools is never consulted). Never throws: a
+ * read failure yields empty parts.
+ * @param {{ info: any, cwd: string, home: string, excludeDynamicArgs?: string[], deps?: { readFileSync?: Function, readdirSync?: Function } }} o
+ */
+function buildTaskPromptCache({ info, cwd, home, excludeDynamicArgs = [], deps = {} }) {
+  const hpc = require('../claude/headlessPromptCache.cjs');
+  const read = deps.readFileSync || fs.readFileSync;
+  const readdir = deps.readdirSync || fs.readdirSync;
+  const i = info && typeof info === 'object' ? info : {};
+  let enabledPlugins = {};
+  try { enabledPlugins = JSON.parse(String(read(path.join(home, '.claude', 'settings.json'), 'utf8')))?.enabledPlugins || {}; } catch { enabledPlugins = {}; }
+  let plugins = {};
+  try {
+    const { ENABLED_KEY } = require('../../seedDevPlugin.cjs');
+    plugins = hpc.pluginsOffForLoadout({ enabledPlugins, keepKeys: [ENABLED_KEY], loadout: i.loadout });
+  } catch { plugins = {}; }
+  const names = new Set();
+  for (const dir of [path.join(home, '.claude', 'agents'), ...(cwd ? [path.join(cwd, '.claude', 'agents')] : [])]) {
+    try {
+      for (const f of readdir(dir)) {
+        const n = typeof f === 'string' ? f : f && f.name;
+        if (typeof n === 'string' && n.endsWith('.md')) names.add(n.slice(0, -3));
+      }
+    } catch { /* unreadable dir: no names */ }
+  }
+  let agentDeny = [];
+  try { agentDeny = hpc.agentDenyArgs({ personaNames: [...names], personaTools: i.tools }); } catch { agentDeny = []; }
+  /** @type {Record<string, unknown>} */
+  const settingsFragment = { skillListingBudgetFraction: hpc.HEADLESS_SKILL_LISTING_BUDGET_FRACTION };
+  if (Object.keys(plugins).length) settingsFragment.enabledPlugins = plugins;
+  return { settingsFragment, agentDeny, excludeDynamicArgs: Array.isArray(excludeDynamicArgs) ? excludeDynamicArgs : [] };
 }
 
 /** A real `--model` value: a non-empty string that is not the 'inherit' sentinel. */
@@ -697,6 +738,15 @@ function registerAdminRoute(adminHttp, deps = {}) {
     delete argsRuntime.cwd;
     if (runtime.skipPermissions === true) argsRuntime.dangerouslySkipPermissions = true;
 
+    const caps = () => deps.cliCaps || require('../claude/claudeCliCaps.cjs');
+    try { await caps().ensureCliCapsProbed(); } catch { /* probe is best effort */ }
+    let excludeDynamicArgs = [];
+    try { excludeDynamicArgs = caps().excludeDynamicSectionsArgs() || []; } catch { excludeDynamicArgs = []; }
+    const promptCache = buildTaskPromptCache({
+      info, cwd, home: deps.promptCacheHome || require('node:os').homedir(), excludeDynamicArgs,
+      deps: { ...(deps.readFileSync ? { readFileSync: deps.readFileSync } : {}), ...(deps.readdirSync ? { readdirSync: deps.readdirSync } : {}) },
+    });
+
     let args;
     try {
       const declaredMcpServers = Array.isArray(info.declaredMcpServers) ? info.declaredMcpServers : [];
@@ -718,7 +768,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         poolNames = resolveProjectMcpPool({ cwd, ...(deps.mcpHome ? { home: deps.mcpHome } : {}) }).names || [];
       } catch { /* no pool on failure */ }
       const declared = [...new Set([...declaredMcpServers, ...poolNames.filter((n) => Object.prototype.hasOwnProperty.call(mcp.known, n))])];
-      args = buildArgs({ model, effort, runtime: argsRuntime, projectCwd: cwd, declaredMcpServers: declared, knownMcpServers: mcp.known, skillDeny: Array.isArray(info.skillDeny) ? info.skillDeny : [] });
+      args = buildArgs({ model, effort, runtime: argsRuntime, projectCwd: cwd, declaredMcpServers: declared, knownMcpServers: mcp.known, skillDeny: Array.isArray(info.skillDeny) ? info.skillDeny : [], promptCache });
     } catch (e) {
       reply(400, { ok: false, error: (e && /** @type {any} */ (e).code) || 'invalid_request', details: e instanceof Error ? e.message : String(e) });
       return;
@@ -1103,7 +1153,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   });
 }
 
-module.exports = {
+module.exports = { buildTaskPromptCache,
   registerAdminRoute, liveTaskIdsFor, MAX_BODY_BYTES, MAX_IMPORT_BODY_BYTES, TASK_FIELDS, IMPORT_STATUSES,
   TASK_BODY_KEYS, TASK_RUNTIME_KEYS, TASK_GET_KEYS,
 };

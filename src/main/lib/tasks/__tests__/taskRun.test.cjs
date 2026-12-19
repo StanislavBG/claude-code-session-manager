@@ -59,7 +59,7 @@ describe('buildTaskArgs', () => {
     expect(Array.isArray(settings.permissions.deny)).toBe(true);
     expect(settings.sandbox).toBeUndefined();
     const env = buildTaskEnv({ disableAutoMemory: true }, { A: '1' });
-    expect(env).toEqual({ A: '1', SM_KG_INTERNAL: '1', SM_PROC_ROLE: 'aux', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+    expect(env).toEqual({ A: '1', SM_KG_INTERNAL: '1', SM_PROC_ROLE: 'aux', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' });
   });
 
   test('disallowedTools: each rule one --disallowedTools=<rule> element, after --tools, before --output-format', () => {
@@ -187,7 +187,7 @@ describe('buildTaskArgs', () => {
 
   test('env: no auto-memory flag unless === true; no caller env leaks in', () => {
     expect(buildTaskEnv({ disableAutoMemory: 'yes', FOO: 'x' }, { B: '2' }))
-      .toEqual({ B: '2', SM_KG_INTERNAL: '1', SM_PROC_ROLE: 'aux' });
+      .toEqual({ B: '2', SM_KG_INTERNAL: '1', SM_PROC_ROLE: 'aux', CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' });
   });
 
   test('first resumable call: persistSession drops --no-session-persistence', () => {
@@ -233,12 +233,43 @@ describe('buildTaskArgs', () => {
   });
 });
 
+describe('buildTaskArgs promptCache', () => {
+  const pc = { settingsFragment: { skillListingBudgetFraction: 0.003 }, agentDeny: ['--disallowedTools=Agent(a)', '--disallowedTools=Agent(b)'], excludeDynamicArgs: ['--exclude-dynamic-system-prompt-sections'] };
+  test('absent: argv unchanged', () => {
+    expect(buildTaskArgs({ model: 'm', effort: 'e', promptCache: null })).toEqual(buildTaskArgs({ model: 'm', effort: 'e' }));
+  });
+  test('present: one --settings, single Agent deny elements, exclude flag', () => {
+    const a = buildTaskArgs({ model: 'm', effort: 'e', promptCache: pc });
+    expect(a.filter((x) => x === '--settings')).toHaveLength(1);
+    expect(JSON.parse(a[a.indexOf('--settings') + 1])).toEqual({ skillListingBudgetFraction: 0.003 });
+    expect(a).toContain('--disallowedTools=Agent(a)');
+    expect(a).toContain('--disallowedTools=Agent(b)');
+    expect(a).toContain('--exclude-dynamic-system-prompt-sections');
+  });
+  test('with dangerouslySkipPermissions: merged into the sandbox policy --settings', () => {
+    const a = buildTaskArgs({ model: 'm', effort: 'e', runtime: { dangerouslySkipPermissions: true }, promptCache: pc });
+    expect(a.filter((x) => x === '--settings')).toHaveLength(1);
+    const s = JSON.parse(a[a.indexOf('--settings') + 1]);
+    expect(s.skillListingBudgetFraction).toBe(0.003);
+    expect(Array.isArray(s.permissions.deny)).toBe(true);
+  });
+  test('custom systemPrompt: no exclude flag', () => {
+    const a = buildTaskArgs({ model: 'm', effort: 'e', runtime: { systemPrompt: 'S' }, promptCache: pc });
+    expect(a).not.toContain('--exclude-dynamic-system-prompt-sections');
+    expect(a).toContain('--disallowedTools=Agent(a)');
+  });
+  test('TTL env default and override', () => {
+    expect(buildTaskEnv({}, {}).CLAUDE_CODE_PROMPT_CACHE_TTL).toBe('5m');
+    expect(buildTaskEnv({}, { CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' }).CLAUDE_CODE_PROMPT_CACHE_TTL).toBe('1h');
+  });
+});
+
 describe('withToolRiskGuard', () => {
   test('adds --settings <path> after -p and SM_TOOL_RISK_HEADLESS=1; never mutates inputs', () => {
     const args = buildTaskArgs({ model: 'm', effort: 'e', runtime: { allowedTools: ['Read'], mcpConfig: ['/a.json'] } });
     const env = buildTaskEnv({}, { A: '1' });
     const before = args.slice();
-    const r = withToolRiskGuard({ args, env, settingsPath: '/h/.claude/session-manager/spawn-settings/tool-risk-x.json' });
+    const r = withToolRiskGuard({ args, env, settingsPath: '/h/.claude/session-manager/spawn-settings/tool-risk-x.json', deps: { readFileSync: () => { throw new Error('ENOENT'); } } });
     expect(r.args.slice(0, 3)).toEqual(['-p', '--settings', '/h/.claude/session-manager/spawn-settings/tool-risk-x.json']);
     expect(r.args.slice(3)).toEqual(before.slice(1));
     expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
@@ -318,7 +349,7 @@ if (mode === 'longline') {
   process.exit(0);
 }
 if (mode === 'argv') {
-  process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ argv: process.argv.slice(2), headless: process.env.SM_TOOL_RISK_HEADLESS || null }), ...env }));
+  process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ argv: process.argv.slice(2), headless: process.env.SM_TOOL_RISK_HEADLESS || null, ttl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL || null }), ...env }));
   process.exit(0);
 }
 `,
@@ -341,12 +372,39 @@ if (mode === 'argv') {
     const seen = JSON.parse(r.envelope.result);
     const i = seen.argv.indexOf('--settings');
     expect(i).toBeGreaterThan(-1);
-    const file = seen.argv[i + 1];
-    expect(file.startsWith(path.join(dir, '.claude', 'session-manager', 'spawn-settings'))).toBe(true);
-    const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(seen.argv.filter((a) => a === '--settings')).toHaveLength(1);
+    const settings = JSON.parse(seen.argv[i + 1]);
     expect(settings.hooks.PreToolUse[0].matcher).toBe('Bash|Write|Edit|NotebookEdit|WebFetch|WebSearch|mcp__.*');
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toContain('guard-tool-risk.cjs');
     expect(seen.headless).toBe('1');
+  });
+
+  const pc = { settingsFragment: { skillListingBudgetFraction: 0.003, enabledPlugins: { 'x@y': false } }, agentDeny: ['--disallowedTools=Agent(foo)'], excludeDynamicArgs: ['--exclude-dynamic-system-prompt-sections'] };
+  for (const skip of [false, true]) {
+    for (const withPc of [false, true]) {
+      test(`exactly one --settings reaches spawn (skip=${skip}, promptCache=${withPc})`, async () => {
+        const args = buildTaskArgs({ model: 'm', effort: 'e', projectCwd: dir, runtime: skip ? { dangerouslySkipPermissions: true } : {}, ...(withPc ? { promptCache: pc } : {}) });
+        const r = await runTask({ deps, args, env: envFor('argv'), prompt: 'x', cwd: dir, timeoutMs: 30_000 });
+        expect(r.status).toBe('ok');
+        const seen = JSON.parse(r.envelope.result);
+        expect(seen.argv.filter((a) => a === '--settings')).toHaveLength(1);
+        const s = JSON.parse(seen.argv[seen.argv.indexOf('--settings') + 1]);
+        expect(s.hooks.PreToolUse[0].hooks[0].command).toContain('guard-tool-risk.cjs');
+        if (skip) expect(Array.isArray(s.permissions.deny)).toBe(true);
+        if (withPc) {
+          expect(s.skillListingBudgetFraction).toBe(0.003);
+          expect(s.enabledPlugins).toEqual({ 'x@y': false });
+          expect(seen.argv).toContain('--disallowedTools=Agent(foo)');
+        }
+        expect(seen.ttl).toBe('5m');
+      });
+    }
+  }
+
+  test('TTL env override reaches spawn', async () => {
+    const env = buildTaskEnv({}, { PATH: process.env.PATH, HOME: process.env.HOME, TASK_STUB_MODE: 'argv', CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' });
+    const r = await runTask({ deps, args: buildTaskArgs({ model: 'm', effort: 'e' }), env, prompt: 'x', cwd: dir, timeoutMs: 30_000 });
+    expect(JSON.parse(r.envelope.result).ttl).toBe('1h');
   });
 
   test('settings file unavailable: Task still runs, without --settings or the headless marker', async () => {

@@ -104,8 +104,9 @@ const ev = (id: string, min: number, caused: string | null, extra: Partial<Promp
   ({ id, promptSessionId: EPIC, causedByEventId: caused, at: iso(min), kind: 'response', ...extra }) as PromptSessionEvent
 const events: PromptSessionEvent[] = [
   ev('e0', 0, null, { kind: 'prompt', text: TITLE }),
-  ev('e1', 11, 'e0', { prdSlug: '5901-nested-spawn-risk', text: 'Gate failed: toolRisk.nested.test.ts — 1 failing check', outcome: 'failed' }),
-  ev('e2', 14, 'e1', { prdSlug: '5901-nested-spawn-risk', text: 'Gate passed: all checks green', outcome: 'completed' }),
+  // Open question: updates land before q1 (at(5)) so 'N updates' renders above it (render 03).
+  ev('e1', scene === 'open-question' ? 3 : 11, 'e0', { prdSlug: '5901-nested-spawn-risk', text: 'Gate failed: toolRisk.nested.test.ts — 1 failing check', outcome: 'failed' }),
+  ev('e2', scene === 'open-question' ? 4 : 14, 'e1', { prdSlug: '5901-nested-spawn-risk', text: 'Gate passed: all checks green', outcome: 'completed' }),
 ]
 
 const epic = {

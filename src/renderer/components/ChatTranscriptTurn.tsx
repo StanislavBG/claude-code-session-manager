@@ -1271,12 +1271,12 @@ function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
 
 /** The one Claude turn header (accent C avatar, bold Claude, age, chips) —
  *  shared by assistant replies and question turns. Extras go in children. */
-/** Live header phrase: '● working · <N>m' (<1m, Nh); bare '● working' when the start is unknown. */
+/** Live header phrase: '• working · <N>m' (<1m, Nh); bare '• working' when the start is unknown. */
 export function formatWorkingPhrase(startedAt: number | undefined, now: number): string {
-  if (typeof startedAt !== 'number') return '● working'
+  if (typeof startedAt !== 'number') return '• working'
   const mins = Math.max(0, Math.floor((now - startedAt) / 60000))
   const age = mins < 1 ? '<1m' : mins >= 60 ? `${Math.floor(mins / 60)}h` : `${mins}m`
-  return `● working · ${age}`
+  return `• working · ${age}`
 }
 
 function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number }) {
@@ -1291,7 +1291,7 @@ function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }:
       <span className="text-[14px] font-bold text-fg">Claude</span>
       {working ? (
         <span data-testid="chat-turn-working" className="text-[12px] text-fg-dim">
-          <span data-testid="chat-turn-working-dot" className="text-fg">{formatWorkingPhrase(workingStartedAt, Date.now()).slice(0, 1)}</span>
+          <span data-testid="chat-turn-working-dot" className="text-[10px] text-fg">{formatWorkingPhrase(workingStartedAt, Date.now()).slice(0, 1)}</span>
           {formatWorkingPhrase(workingStartedAt, Date.now()).slice(1)}
         </span>
       ) : (
@@ -1326,7 +1326,7 @@ function TurnComponent({
   onStop,
   liveStartedAt,
 }: {
-  /** In-flight turn only: when the run started (undefined = unknown). Drives the '● working · Nm' header. */
+  /** In-flight turn only: when the run started (undefined = unknown). Drives the '• working · Nm' header. */
   liveStartedAt?: number
   turn: ChatTurn
   cwd: string
@@ -1577,7 +1577,7 @@ function TurnComponent({
       )
     }
     return (
-      <div className="max-w-[90%]" data-testid="chat-turn-question">
+      <div className="w-full" data-testid="chat-turn-question">
         <div className="min-w-0">
           {toolStripVariant === 'hidden' ? null : toolStripVariant === 'collapsible' ? (
             <CollapsibleToolStrip items={turn.toolUses} />
@@ -1728,7 +1728,7 @@ function TurnComponent({
   // streaming (see EpicDetail's live-turn construction), so the row can name
   // what the agent is doing right now, not just that it's doing something.
   const latestToolUse = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1] : undefined
-  const stepStartedAt = latestToolUse?.startedAt ?? (latestToolUse ? toolSeenRef.current.at : turn.at)
+  const stepStartedAt = latestToolUse?.startedAt ?? (latestToolUse ? toolSeenRef.current.at : liveStartedAt)
   const liveStep = isRunning ? (
     <div data-testid="turn-working-row" className={presentation === 'text' ? 'mt-2' : undefined}>
       <LiveStep

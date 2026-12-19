@@ -313,7 +313,7 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
       toolStripVariant: 'collapsible', liveStartedAt: Date.now() - 3 * 60_000,
     }))
     const working = el.querySelector('[data-testid="chat-turn-header"] [data-testid="chat-turn-working"]')!
-    expect(working.textContent).toBe('● working · 3m')
+    expect(working.textContent).toBe('• working · 3m')
     expect(working.className).toContain('text-fg-dim')
     expect(working.className).not.toContain('text-accent')
     expect(working.querySelector('[data-testid="chat-turn-working-dot"]')!.className).toContain('text-fg')
@@ -323,7 +323,20 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     const body = el.querySelector('.prose-chat')!
     expect(body.compareDocumentPosition(step) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const fold = el.querySelector('[data-testid="chat-fold-tools"]')
-    if (fold) expect(step.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fold).not.toBeNull()
+    expect(step.compareDocumentPosition(fold!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('LiveStep renders no timer when neither tool start nor run start is known', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'live', role: 'assistant', text: '', at: Date.now() - 60_000 } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', runActive: true, streaming: true,
+      toolStripVariant: 'collapsible',
+    }))
+    expect(el.querySelector('[data-testid="chat-live-step"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="chat-live-step-elapsed"]')).toBeNull()
   })
 
   it('user Quote sits in the Raw/Copy row; opening raw adds in-flow content', async () => {

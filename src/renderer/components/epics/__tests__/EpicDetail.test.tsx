@@ -1972,9 +1972,9 @@ describe('EpicDetail (PRD 827)', () => {
     const header = (el: HTMLElement) => el.querySelector('[data-testid="epic-live-turn"] [data-testid="chat-turn-header"]')!.textContent!
     const tool = (startedAt?: number) => ({ id: 'tu-1', kind: 'tool', label: 'Bash', ...(startedAt ? { startedAt } : {}) })
 
-    it('reads ● working · 3m with a known start, and folds the live tools under the LiveStep', async () => {
+    it('reads • working · 3m with a known start, and folds the live tools under the LiveStep', async () => {
       const el = await setup('standard', { liveToolUses: [tool(Date.now() - 3 * 60_000 - 5_000)] })
-      expect(header(el)).toContain('● working · 3m')
+      expect(header(el)).toContain('• working · 3m')
       expect(header(el)).not.toContain('ago')
       const live = el.querySelector('[data-testid="epic-live-turn"]')!
       const step = live.querySelector('[data-testid="chat-live-step"]')!
@@ -1984,14 +1984,14 @@ describe('EpicDetail (PRD 827)', () => {
     })
 
     it('reads <1m under a minute and Nh past an hour', async () => {
-      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 20_000)] }))).toContain('● working · <1m')
+      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 20_000)] }))).toContain('• working · <1m')
       act(() => root?.unmount()); container?.remove()
-      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 125 * 60_000)] }))).toContain('● working · 2h')
+      expect(header(await setup('standard', { liveToolUses: [tool(Date.now() - 125 * 60_000)] }))).toContain('• working · 2h')
     })
 
-    it('reads bare ● working when the start is unknown', async () => {
+    it('reads bare • working when the start is unknown', async () => {
       const el = await setup('standard', { liveToolUses: [tool()] })
-      expect(header(el)).toContain('● working')
+      expect(header(el)).toContain('• working')
       expect(header(el)).not.toContain('·')
     })
 

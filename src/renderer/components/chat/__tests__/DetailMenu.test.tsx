@@ -100,4 +100,12 @@ describe('DetailMenu trigger width', () => {
     for (const c of ['border', 'border-line', 'rounded-full', 'bg-bg-hi', 'px-3']) expect(classes[0].split(' ')).toContain(c)
     expect(new Set(classes).size).toBe(1)
   })
+
+  it('label, level and chevron hug each other (no justify-between, gap <= 8px)', () => {
+    render(createElement(DetailMenu, { value: 'standard', onChange: () => {} }))
+    const cls = q('chat-detail-menu')!.className.split(' ')
+    expect(cls).not.toContain('justify-between')
+    const gap = cls.find((c) => /^gap-/.test(c))
+    expect(['gap-0.5', 'gap-1', 'gap-1.5', 'gap-2']).toContain(gap)
+  })
 })

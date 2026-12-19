@@ -24,7 +24,25 @@ afterEach(() => {
 describe('LiveStep', () => {
   it.each([[undefined], [Date.now() - 5000]])('Stop stays right-aligned (startedAt=%s)', (startedAt) => {
     const el = mount(createElement(LiveStep, { label: 'Working', startedAt, onStop: () => {} }))
-    expect(el.querySelector('[data-testid="chat-live-step-stop"]')!.className).toContain('ml-auto')
+    const trail = el.querySelector('[data-testid="chat-live-step-trail"]')!
+    expect(trail.className).toContain('ml-auto')
+    expect(trail.contains(el.querySelector('[data-testid="chat-live-step-stop"]'))).toBe(true)
+    const elapsed = el.querySelector('[data-testid="chat-live-step-elapsed"]')
+    if (typeof startedAt === 'number') {
+      expect(trail.contains(elapsed)).toBe(true)
+      expect(elapsed!.nextElementSibling?.getAttribute('data-testid')).toBe('chat-live-step-stop')
+    } else expect(elapsed).toBeNull()
+    expect(el.querySelectorAll('.ml-auto').length).toBe(1)
+  })
+
+  it('dot is fg and label is regular weight (render 05)', () => {
+    const el = mount(createElement(LiveStep, { label: 'Working' }))
+    const dot = el.querySelector('[data-testid="chat-live-step"] > span[aria-hidden="true"]')!
+    expect(dot.className).toContain('bg-fg')
+    expect(dot.className).not.toContain('bg-accent')
+    const label = el.querySelector('[data-testid="chat-live-step-label"]')!
+    expect(label.className).toContain('font-normal')
+    expect(label.className).not.toContain('font-semibold')
   })
 
   it('ticks the elapsed m:ss timer every second', () => {

@@ -6609,6 +6609,22 @@ function resolveJobTrialModel({ job, goalText, personaModel, personaEffort, effo
  * ledger read and the ledger append. No trial config → no PRD read and no
  * findPrdDirForJob, but the ledger is still read so a pinned arm survives
  * resumes. findPrdDirForJob is skipped when prdPath is set.
+ * @param {{
+ *   job: { slug: string, agentType?: string } & Record<string, unknown>,
+ *   prdPath?: string|null,
+ *   spawnModel: string,
+ *   personaEffort: string|undefined,
+ *   effortSource?: string,
+ *   deps: {
+ *     readTrialConfig: () => object|null,
+ *     findPrdDirForJob: (job: object) => Promise<string|null>,
+ *     readFile: (file: string) => Promise<string>,
+ *     readLedgerEntry: (slug: string) => { slug?: string, arm?: string, model?: string, goal?: string }|null,
+ *     appendLedger: (line: string) => void,
+ *     log: (...args: unknown[]) => void,
+ *   },
+ * }} opts
+ * @returns {Promise<{ model: string, effort: string|undefined, arm: 'trial'|'control'|null, logLine: string|null }>}
  */
 async function resolveJobTrialForSpawn({ job, prdPath, spawnModel, personaEffort, effortSource, deps }) {
   const config = deps.readTrialConfig();

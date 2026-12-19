@@ -66,6 +66,11 @@ exchanges.recordExchange = (...args: unknown[]) => {
   return Promise.resolve()
 }
 
+// The tool-risk guard settings file is written async to disk before each Claude spawn;
+// stub it to null (the production failure path) so spawns stay deterministic here.
+const guardSpawnSettings = require('../../src/main/lib/epic/guardSpawnSettings.cjs') as { writeToolRiskGuardSettingsFile: () => Promise<string | null> }
+guardSpawnSettings.writeToolRiskGuardSettingsFile = () => Promise.resolve(null)
+
 const agentModelResolve = require('../../src/main/lib/claude/agentModelResolve.cjs') as {
   resolveEpicModel: (opts: { cwd: string; claudeSessionId: string; fallbackModel?: string; deps?: unknown }) => string
 }

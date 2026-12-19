@@ -1,5 +1,7 @@
 # Desktop control on macOS: running Freefall's kernel from Session Manager
 
+> **Superseded recommendation.** [desktop-control-embedded.md](desktop-control-embedded.md) replaces the Recommendation and PRD outline below; the TCC and signing facts here still stand.
+
 Design + decision for feedback item `fb_mxtcnf36_lld8msfx`: users should see **Session Manager**,
 not a separately branded Freefall app. Today (see [desktop-control.md](desktop-control.md)) SM drives
 Freefall.app over its control socket. Two options:

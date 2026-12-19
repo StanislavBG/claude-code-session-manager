@@ -333,21 +333,54 @@ function checkPreviousRun(deps = {}) {
   });
 }
 
+// Single app-quitting flag: set once before-quit/will-quit fires. Read by the
+// crash report meta and by rendererRecovery (a clean-exit during quit is a
+// normal teardown; one while running is a dead renderer that must reload).
+let appQuitting = false;
+function isAppQuitting() { return appQuitting; }
+
+/** Does the BrowserWindow owning `wc` exist and is it not destroyed? */
+function windowAliveFor(wc, fromWebContents) {
+  try {
+    const from = fromWebContents || require('electron').BrowserWindow.fromWebContents;
+    const win = wc ? from(wc) : null;
+    return !!win && !win.isDestroyed();
+  } catch { return false; }
+}
+
+/** render-process-gone telemetry meta. Booleans/integers only — nothing identifying. */
+function buildRenderGoneMeta(details, { lastTotalMb, quitting, windowAlive, uptimeSec }) {
+  return {
+    type: 'render',
+    exitCode: details?.exitCode,
+    lastTotalMb,
+    quitting: !!quitting,
+    windowAlive: !!windowAlive,
+    uptimeSec: Math.floor(Number(uptimeSec) || 0),
+  };
+}
+
 function registerCrashHooks() {
+  app.on('before-quit', () => { appQuitting = true; });
+  app.on('will-quit', () => { appQuitting = true; });
+
   // Renderer death — reason is the prize: 'oom' | 'crashed' | 'killed' |
   // 'launch-failed' | 'integrity-failure'. This fires even when the kernel
   // OOM-kills only the renderer (main process survives to log it).
-  app.on('render-process-gone', (_e, _wc, details) => {
+  app.on('render-process-gone', (_e, wc, details) => {
+    const meta = buildRenderGoneMeta(details, {
+      lastTotalMb: lastSample?.totalMb,
+      quitting: appQuitting,
+      windowAlive: windowAliveFor(wc),
+      uptimeSec: process.uptime(),
+    });
     logs?.writeLine({
       scope: 'crash-diag',
       level: 'error',
       message: 'render-process-gone',
-      meta: { reason: details?.reason, exitCode: details?.exitCode, lastTotalMb: lastSample?.totalMb },
+      meta: { reason: details?.reason, ...meta },
     });
-    reportCrash({
-      reason: details?.reason || 'unknown',
-      meta: { type: 'render', exitCode: details?.exitCode, lastTotalMb: lastSample?.totalMb },
-    });
+    reportCrash({ reason: details?.reason || 'unknown', meta });
   });
 
   // GPU / Utility / Pepper / network-service child death.
@@ -410,4 +443,4 @@ function markCleanShutdown() {
   persistSentinel(true);
 }
 
-module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun };
+module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, buildRenderGoneMeta };

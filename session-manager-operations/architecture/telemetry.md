@@ -296,7 +296,9 @@ are distinguishable in aggregate without parsing context. `classifyUncleanShutdo
 `compositor-disconnect`, `signal:<NAME>`, `main-hang`, `memory-pressure`, `os-restart`, `unknown`;
 `os-restart` fires when machine uptime (`os.uptime()`, as `bootUptimeSec`) is shorter than the last
 sample's age — the machine rebooted under the app, not an app crash. Context keeps `likelyCause`
-and adds `bootUptimeSec`.
+and adds `bootUptimeSec`. `crash.<reason>` from render-process-gone also carries `quitting` (before-quit/will-quit
+fired), `windowAlive` and integer `uptimeSec` — booleans/integer only — so a quit-time `clean-exit` splits from a
+renderer that died mid-run (which `rendererRecovery.cjs` now reloads, cap-counted).
 
 ## The five usage counters (`telemetryCounters.cjs`)
 

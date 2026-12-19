@@ -87,3 +87,17 @@ test('non-linux skips systemctl; success scope result is not an oom line', () =>
   expect(run({ open: false, platform: 'darwin', scope: 'oom-kill' }).calls).toHaveLength(0);
   expect(run({ open: false, scope: 'success' }).lines).toHaveLength(0);
 });
+
+const { buildRenderGoneMeta, windowAliveFor } = require('../crashDiagnostics.cjs');
+
+test('render-gone meta carries quitting, windowAlive, integer uptimeSec only', () => {
+  const meta = buildRenderGoneMeta({ reason: 'clean-exit', exitCode: 1 }, { lastTotalMb: 635, quitting: false, windowAlive: true, uptimeSec: 123.9 });
+  expect(meta).toEqual({ type: 'render', exitCode: 1, lastTotalMb: 635, quitting: false, windowAlive: true, uptimeSec: 123 });
+});
+
+test('windowAliveFor: live, destroyed, missing window', () => {
+  const wc = {};
+  expect(windowAliveFor(wc, () => ({ isDestroyed: () => false }))).toBe(true);
+  expect(windowAliveFor(wc, () => ({ isDestroyed: () => true }))).toBe(false);
+  expect(windowAliveFor(wc, () => null)).toBe(false);
+});

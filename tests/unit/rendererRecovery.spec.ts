@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 const requireCjs = createRequire(import.meta.url)
 const rr = requireCjs('../../src/main/lib/rendererRecovery.cjs')
 
-function harness() {
+function harness(state: { quitting?: boolean; windowAlive?: boolean } = {}) {
   let t = 0
   const policy = rr.createReloadPolicy({ now: () => t })
   const wc: any = new EventEmitter()
@@ -19,6 +19,8 @@ function harness() {
     policy,
     setTimer: (fn: () => void, ms: number) => { delays.push(ms); const h = { fn, cancelled: false }; timers.push(h); return h },
     clearTimer: (h: any) => { h.cancelled = true },
+    isQuitting: () => !!state.quitting,
+    isWindowAlive: () => state.windowAlive !== false,
   })
   const fire = () => timers.filter((x) => !x.cancelled).forEach((x) => { x.cancelled = true; x.fn() })
   return { wc, policy, lines, timers, delays, fire, advance: (ms: number) => { t += ms } }
@@ -36,10 +38,29 @@ describe('rendererRecovery', () => {
     expect(h.wc.reload).toHaveBeenCalledTimes(4)
   })
 
-  it('ignores clean-exit', () => {
+  it('clean-exit while running with a live window reloads once', () => {
     const h = harness()
     h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    expect(h.wc.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('clean-exit during quit does not reload', () => {
+    const h = harness({ quitting: true })
+    h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
     expect(h.wc.reload).not.toHaveBeenCalled()
+  })
+
+  it('clean-exit with a destroyed window does not reload', () => {
+    const h = harness({ windowAlive: false })
+    h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    expect(h.wc.reload).not.toHaveBeenCalled()
+  })
+
+  it('clean-exit reloads obey the cap', () => {
+    const h = harness()
+    for (let i = 0; i < 5; i++) h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    expect(h.wc.reload).toHaveBeenCalledTimes(rr.MAX_RELOADS)
+    expect(h.lines.filter((l) => l.level === 'error')).toHaveLength(1)
   })
 
   it('unresponsive force-crashes after grace; responsive cancels; fallback reloads', () => {

@@ -31,8 +31,11 @@ function createReloadPolicy({ now = Date.now, max = MAX_RELOADS, windowMs = WIND
       return stamps.filter((s) => t - s < windowMs).length < max;
     },
     /** Should a render-process-gone reason trigger recovery? */
-    shouldRecoverFromGone(reason) {
-      return reason !== 'clean-exit';
+    // clean-exit is a normal teardown only when the app is quitting or the
+    // window is gone; while running with a live window it is a dead renderer.
+    shouldRecoverFromGone(reason, { quitting = false, windowAlive = true } = {}) {
+      if (reason !== 'clean-exit') return true;
+      return !quitting && windowAlive;
     },
     /** Should a did-fail-load trigger a retry? Main frame only, not ERR_ABORTED. */
     shouldRetryLoad(errorCode, isMainFrame) {
@@ -46,6 +49,9 @@ function attachRendererRecovery(wc, {
   policy = createReloadPolicy(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  // Lazy: the single quitting flag + window lookup live in crashDiagnostics.
+  isQuitting = () => require('../crashDiagnostics.cjs').isAppQuitting(),
+  isWindowAlive = () => require('../crashDiagnostics.cjs').windowAliveFor(wc),
 } = {}) {
   let unresponsiveTimer = null;
   let loadRetryTimer = null;
@@ -95,7 +101,8 @@ function attachRendererRecovery(wc, {
 
   wc.on('render-process-gone', (_e, details) => {
     const reason = details?.reason;
-    if (!policy.shouldRecoverFromGone(reason)) return;
+    const state = { quitting: !!isQuitting(), windowAlive: !!isWindowAlive() };
+    if (!policy.shouldRecoverFromGone(reason, state)) return;
     reload(`render-process-gone:${reason}`);
   });
 

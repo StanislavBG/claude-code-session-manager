@@ -15,6 +15,7 @@
   "include": [
     "src/main/lib/desktop/smArchiveLayout.cjs",
     "src/main/lib/claude/sandboxPlaceholders.cjs",
+    "src/main/lib/claude/headlessPromptCache.cjs",
     "src/main/lib/promptSessionSchema.cjs",
     "src/main/lib/persona-macro/agentPersonaSchema.cjs",
     "src/main/lib/persona-macro/personaFrontmatterSchema.cjs",

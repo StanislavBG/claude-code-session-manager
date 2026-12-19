@@ -75,3 +75,13 @@ test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without prob
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
 });
+
+test('RunTaskSchema: strict, no supervised, 900 for drive only', () => {
+  const { RunTaskSchema, DRIVE_MAX_SECONDS } = require('../desktopContract.cjs');
+  expect(DRIVE_MAX_SECONDS).toBe(require('../freefallRuntime.cjs').DRIVE_MAX_SECONDS);
+  expect(RunTaskSchema.safeParse({ text: 'x', mode: 'drive', seconds: 900 }).success).toBe(true);
+  expect(RunTaskSchema.safeParse({ text: 'x', mode: 'drive', seconds: 901 }).success).toBe(false);
+  expect(RunTaskSchema.safeParse({ text: 'x', mode: 'guide', seconds: 300 }).success).toBe(true);
+  expect(RunTaskSchema.safeParse({ text: 'x', mode: 'guide', seconds: 301 }).success).toBe(false);
+  expect(RunTaskSchema.safeParse({ text: 'x', mode: 'drive', supervised: true }).success).toBe(false);
+});

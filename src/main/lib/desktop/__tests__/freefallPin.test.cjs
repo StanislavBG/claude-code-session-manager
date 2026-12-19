@@ -105,3 +105,15 @@ describe('validatePin', () => {
     expect(r.error).toMatch(/publishedAt/);
   });
 });
+
+test('smSupervisedDrive: optional boolean, true only with an sm kernel', () => {
+  const { smSupervisedDriveOf } = require('../freefallPin.cjs');
+  expect(smSupervisedDriveOf({ kernelSource: 'sm', smSupervisedDrive: true })).toBe(true);
+  expect(smSupervisedDriveOf({ kernelSource: 'sm' })).toBe(false);
+  expect(smSupervisedDriveOf({ smSupervisedDrive: true })).toBe(false);
+  expect(smSupervisedDriveOf(null)).toBe(false);
+  const { readPin, validatePin } = require('../freefallPin.cjs');
+  const base = readPin();
+  expect(validatePin({ ...base, smSupervisedDrive: true }).ok).toBe(true);
+  expect(validatePin({ ...base, smSupervisedDrive: 'yes' }).ok).toBe(false);
+});

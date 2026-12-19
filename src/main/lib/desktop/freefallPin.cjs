@@ -41,6 +41,8 @@ const PinSchema = z.object({
   smRepo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/).optional(),
   smReleaseTag: z.string().regex(/^[A-Za-z0-9._-]+$/).refine((n) => n !== '.' && n !== '..', 'invalid tag').optional(),
   smAssets: z.record(z.string(), AssetSchema).optional(),
+  // true only for an smReleaseTag built with patch 0008 (client --supervised drive).
+  smSupervisedDrive: z.boolean().optional(),
 }).strict().superRefine((p, ctx) => {
   if ((p.kernelSource || 'upstream') !== 'sm') return;
   if (!p.smRepo) ctx.addIssue({ code: 'custom', path: ['smRepo'], message: 'required when kernelSource is sm' });
@@ -84,6 +86,11 @@ function readPin(lockPath = DEFAULT_LOCK_PATH) {
   return r.data;
 }
 
+/** Whether the pin's SM kernel supports supervised drive (patch 0008). */
+function smSupervisedDriveOf(pin) {
+  return !!pin && kernelSourceOf(pin) === 'sm' && pin.smSupervisedDrive === true;
+}
+
 /** @returns {{name:string, sha256:string, url:string} | null} */
 function assetFor(pin, platform, arch) {
   if (typeof platform !== 'string' || typeof arch !== 'string') return null;
@@ -103,4 +110,4 @@ function assetFor(pin, platform, arch) {
   };
 }
 
-module.exports = { kernelSourceOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };
+module.exports = { kernelSourceOf, smSupervisedDriveOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };

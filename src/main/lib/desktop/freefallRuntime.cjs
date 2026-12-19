@@ -19,7 +19,16 @@ const freefallControlSocket = require('./freefallControlSocket.cjs');
 const { readMacReadiness } = require('./freefallMacReadiness.cjs');
 const desktopSettings = require('./desktopSettings.cjs');
 const { binsFor } = require('./smArchiveLayout.cjs');
-const { withMessage } = require('./desktopContract.cjs');
+const { withMessage, TASK_MAX_SECONDS, DRIVE_MAX_SECONDS } = require('./desktopContract.cjs');
+const freefallPin = require('./freefallPin.cjs');
+
+/** Wire prefix of a confirm request from the --supervised client (patch 0008). */
+const CONFIRM_PREFIX = 'SM-CONFIRM ';
+/** Countdown clamp (s); non-finite or missing -> default. */
+function clampCountdown(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 60;
+  return Math.min(120, Math.max(1, Math.round(v)));
+}
 
 // The pipewire line that means the capture format is unsupported (non-global, so exec is stateless).
 const NO_OUTPUT_FORMATS_LINE = /^.*no more output formats.*$/m;
@@ -118,6 +127,19 @@ const READINESS_CACHE_MS = 2000;
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
+  const arch = opts.arch || process.arch;
+  const ownerPresent = typeof opts.ownerPresent === 'function' ? opts.ownerPresent : () => false;
+  const onConfirm = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
+  const readPinImpl = opts.readPin || (() => freefallPin.readPin());
+  function pinNow() { try { return readPinImpl(); } catch { return null; } }
+  function isOwnerPresent() { try { return ownerPresent() === true; } catch { return false; } }
+  /** Drive gate reason for the current pin/host, or null when the kernel can drive. */
+  function driveKernelRefusal() {
+    const pin = pinNow();
+    if (platform !== 'linux' || arch !== 'x64' || freefallPin.kernelSourceOf(pin) !== 'sm') return 'drive-unsupported-headless';
+    if (!freefallPin.smSupervisedDriveOf(pin)) return 'kernel-needs-update';
+    return null;
+  }
   const isInstalledImpl = opts.isInstalled || (() => ({ installed: false, tag: null }));
   const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = opts.now || (() => Date.now());
@@ -172,8 +194,8 @@ function createFreefallRuntime(opts = {}) {
     return env;
   }
 
-  function spawnOpts(env) {
-    return { ...detachedSpawnOpts({ platform }), env, stdio: ['ignore', 'pipe', 'pipe'] };
+  function spawnOpts(env, stdinPipe = false) {
+    return { ...detachedSpawnOpts({ platform }), env, stdio: [stdinPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'] };
   }
 
   async function pickPort() {
@@ -368,6 +390,7 @@ function createFreefallRuntime(opts = {}) {
     if (!task) return { ok: true, stopped: false };
     if (task.child && task.child.pid) kill(task.child.pid, 'SIGTERM');
     task.stopped = true;
+    if (typeof task.denyAll === 'function') task.denyAll();
     return { ok: true, stopped: true };
   }
 
@@ -392,7 +415,8 @@ function createFreefallRuntime(opts = {}) {
     if (app !== undefined && app !== null && app !== '' && (typeof app !== 'string' || !APP_RE.test(app))) return { error: 'invalid-app' };
     const hasApp = typeof app === 'string' && app !== '';
     if (mode === 'background' && !hasApp) return { error: 'app-required' };
-    if (!Number.isInteger(seconds) || seconds < 5 || seconds > 300) return { error: 'invalid-seconds' };
+    const max = mode === 'drive' ? DRIVE_MAX_SECONDS : TASK_MAX_SECONDS;
+    if (!Number.isInteger(seconds) || seconds < 5 || seconds > max) return { error: 'invalid-seconds' };
     return { text, mode, app: hasApp ? app : null, seconds };
   }
 
@@ -403,7 +427,13 @@ function createFreefallRuntime(opts = {}) {
     if (platform === 'darwin') {
       try { return await macRunTask(v); } catch { return { ok: false, reason: await macCause().catch(() => 'app-not-running') }; }
     }
-    if (v.mode === 'drive') return { ok: false, reason: 'drive-unsupported-headless' };
+    const drive = v.mode === 'drive';
+    if (drive) {
+      const kr = driveKernelRefusal();
+      if (kr) return { ok: false, reason: kr };
+      // `supervised` is not a schema field: only trusted callers set it after parsing.
+      if (!input || input.supervised !== true || !isOwnerPresent()) return { ok: false, reason: 'drive-needs-owner' };
+    }
     if (task) return { ok: false, reason: 'busy' };
     const { provider, hostedConsent } = readSettings();
     const yes = LOCAL_PROVIDER_RE.test(provider) || hostedConsent === true;
@@ -433,17 +463,71 @@ function createFreefallRuntime(opts = {}) {
       const url = brainUrl(b.port);
       const args = [...pre, '--brain', url, '--mode', v.mode, '--text', v.text];
       if (v.app) args.push('--private', v.app);
-      args.push('--seconds', String(v.seconds), '--yes');
+      args.push('--seconds', String(v.seconds));
+      if (drive) args.push('--supervised');
+      args.push('--yes');
       let child;
-      try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, '', inst))); } catch { return { ok: false, reason: 'spawn-failed' }; }
+      try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, '', inst), drive)); } catch { return { ok: false, reason: 'spawn-failed' }; }
       slot.child = child;
+      if (drive && child.stdin) child.stdin.on('error', () => {});
       return await new Promise((resolve) => {
         let out = ''; let err = ''; let timedOut = false; let done = false;
-        if (child.stdout) child.stdout.on('data', (d) => { out = capTail(out + d); });
+        /** confirmId -> { timer } */
+        const pending = new Map();
+        const answer = (id, approved) => {
+          const p = pending.get(id);
+          if (p) { clearTimeout(p.timer); pending.delete(id); }
+          const s = child.stdin;
+          if (done || !s || s.destroyed || s.writableFinished || s.writableEnded) return;
+          try { s.write(JSON.stringify({ confirm_id: id, approved: approved === true }) + '\n'); } catch { /* child gone */ }
+        };
+        slot.denyAll = () => { for (const id of [...pending.keys()]) answer(id, false); };
+        const handleConfirm = (raw) => {
+          let msg = null;
+          try { msg = JSON.parse(raw); } catch { msg = null; }
+          let id = msg && typeof msg === 'object' && typeof msg.confirm_id === 'string' ? msg.confirm_id : null;
+          if (!id) {
+            const m = /"confirm_id"\s*:\s*"([^"\\]{1,200})"/.exec(raw);
+            if (m) answer(m[1], false);
+            return;
+          }
+          if (msg.summary !== undefined && typeof msg.summary !== 'string') return answer(id, false);
+          if (pending.has(id)) return;
+          const countdownS = clampCountdown(msg.countdown_s);
+          if (!onConfirm || !isOwnerPresent()) return answer(id, false);
+          const timer = setTimeout(() => answer(id, false), countdownS * 1000);
+          pending.set(id, { timer });
+          let pr;
+          try { pr = Promise.resolve(onConfirm({ confirmId: id, summary: String(msg.summary || '').slice(0, 500), countdownS })); } catch { return answer(id, false); }
+          pr.then((ok) => { if (pending.has(id)) answer(id, ok === true && isOwnerPresent()); }, () => { if (pending.has(id)) answer(id, false); });
+        };
+        let lineBuf = '';
+        const onOut = (d) => {
+          if (!drive) { out = capTail(out + d); return; }
+          lineBuf += String(d);
+          let i;
+          while ((i = lineBuf.indexOf('\n')) >= 0) {
+            const line = lineBuf.slice(0, i + 1); lineBuf = lineBuf.slice(i + 1);
+            const t = line.replace(/\r?\n$/, '');
+            if (t.startsWith(CONFIRM_PREFIX)) handleConfirm(t.slice(CONFIRM_PREFIX.length));
+            else out = capTail(out + line);
+          }
+          if (lineBuf.length > OUTPUT_CAP && !lineBuf.startsWith(CONFIRM_PREFIX.slice(0, lineBuf.length))) { out = capTail(out + lineBuf); lineBuf = ''; }
+        };
+        const flushOut = () => {
+          if (!drive || !lineBuf) return;
+          if (!lineBuf.startsWith(CONFIRM_PREFIX)) out = capTail(out + lineBuf);
+          lineBuf = '';
+        };
+        if (child.stdout) child.stdout.on('data', onOut);
         if (child.stderr) child.stderr.on('data', (d) => { err = capTail(err + d); });
         const timer = setTimeout(() => { timedOut = true; if (child.pid) kill(child.pid, 'SIGKILL'); }, (v.seconds + 10) * 1000);
         const finish = (code, spawnErr) => {
-          if (done) return; done = true; clearTimeout(timer);
+          if (done) return;
+          flushOut();
+          for (const p of pending.values()) clearTimeout(p.timer);
+          pending.clear();
+          done = true; clearTimeout(timer);
           if (timedOut) return resolve({ ok: false, outcome: 'timeout', output: capTail(out) });
           if (spawnErr) return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) });
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
@@ -477,7 +561,7 @@ function createFreefallRuntime(opts = {}) {
       taskRunning: !!task,
       platform,
       port: null,
-      modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive'),
+      modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive' || driveKernelRefusal() === null),
     };
     if (platform === 'darwin') {
       const [tasks, readiness] = await Promise.all([macTasks(), Promise.resolve().then(macReadiness).catch(() => null)]);
@@ -512,4 +596,4 @@ function createFreefallRuntime(opts = {}) {
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };
+module.exports = { DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

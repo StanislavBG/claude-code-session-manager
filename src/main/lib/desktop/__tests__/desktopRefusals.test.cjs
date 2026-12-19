@@ -31,3 +31,10 @@ test('unknown code gets a generic sentence, never the raw code', () => {
   expect(t.length).toBeGreaterThan(10);
   expect(refusalText(undefined)).toBe(t);
 });
+
+test('drive refusals + invalid-seconds names both limits', () => {
+  expect(refusalText('drive-needs-owner')).toMatch(/approve/);
+  expect(refusalText('kernel-needs-update')).toMatch(/newer/);
+  expect(refusalText('invalid-seconds')).toMatch(/300/);
+  expect(refusalText('invalid-seconds')).toMatch(/900/);
+});

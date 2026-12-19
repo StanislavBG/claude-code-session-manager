@@ -16,6 +16,10 @@ function fakeChild() {
   c.pid = nextPid++;
   c.stdout = new EventEmitter();
   c.stderr = new EventEmitter();
+  c.stdin = new EventEmitter();
+  c.stdin.writes = [];
+  c.stdin.destroyed = false;
+  c.stdin.write = (d) => { c.stdin.writes.push(String(d)); return true; };
   return c;
 }
 
@@ -52,6 +56,10 @@ function harness(o = {}) {
     execFile: (f, a, op, cb) => { kills.push({ pid: Number(a[1]), sig: 'taskkill' }); cb(null); },
     sleep: async () => { t += 250; },
     now: () => t,
+    ...(o.readPin ? { readPin: o.readPin } : {}),
+    ...(o.arch ? { arch: o.arch } : {}),
+    ...(o.ownerPresent ? { ownerPresent: o.ownerPresent } : {}),
+    ...(o.onConfirm ? { onConfirm: o.onConfirm } : {}),
   });
   return { rt, spawns, kills, settings, st, setListening: (v) => { listening = v; } };
 }
@@ -152,7 +160,7 @@ test('ac-4 validation + non-zero exit', async () => {
   const h = clientHarness({ clientBehavior: 'fail' });
   for (const bad of [{ text: '', mode: 'guide' }, { text: 'x'.repeat(501), mode: 'guide' }, { text: 'a', mode: 'fly' },
     { text: 'a', mode: 'background' }, { text: 'a', mode: 'guide', app: 'a;rm' }, { text: 'a', mode: 'guide', seconds: 4 },
-    { text: 'a', mode: 'guide', seconds: 301 }]) {
+    { text: 'a', mode: 'guide', seconds: 301 }, { text: 'a', mode: 'drive', seconds: 901 }]) {
     expect((await h.rt.runTask(bad)).ok).toBe(false);
   }
   expect(h.spawns).toHaveLength(0);
@@ -162,6 +170,7 @@ test('ac-4 validation + non-zero exit', async () => {
 
 test('ac-5 refusals, consent, busy, timeout', async () => {
   const h = clientHarness();
+  // Non-sm install (the tracked lock is upstream): still refused.
   expect((await h.rt.runTask({ text: 'a', mode: 'drive' })).reason).toBe('drive-unsupported-headless');
   const ni = harness({ notInstalled: true });
   expect((await ni.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('not-installed');
@@ -309,4 +318,166 @@ test('client capture-format failure maps to capture-format-unsupported; other er
   const other = await run('error: something else', 1);
   expect(other).toMatchObject({ ok: false, outcome: 'error', output: 'boom' });
   expect(other.reason).toBeUndefined();
+});
+
+
+// ---- supervised drive (patch 0008) ----
+const { DRIVE_MAX_SECONDS } = require('../freefallRuntime.cjs');
+const FIXTURE = 'SM-CONFIRM {"confirm_id":"c1","summary":"press #2 (button \\"Delete\\")","countdown_s":60}';
+const SM_PIN = (extra = {}) => ({ kernelSource: 'sm', smSupervisedDrive: true, ...extra });
+
+function driveHarness(o = {}) {
+  let client = null;
+  const h = harness({
+    listening: true, arch: 'x64', readPin: () => SM_PIN(o.pin || {}), ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm,
+    platform: o.platform, ...(o.noConfirm ? {} : {}),
+    onClient: (c) => { client = c; if (o.onClient) o.onClient(c); },
+  });
+  return { ...h, client: () => client };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const DRIVE = { text: 'a', mode: 'drive', supervised: true };
+
+test('drive gate refusals in order', async () => {
+  const mk = (o) => harness({ listening: true, ...o });
+  expect((await mk({ arch: 'arm64', readPin: () => SM_PIN() }).rt.runTask(DRIVE)).reason).toBe('drive-unsupported-headless');
+  expect((await mk({ platform: 'win32', arch: 'x64', readPin: () => SM_PIN() }).rt.runTask(DRIVE)).reason).toBe('drive-unsupported-headless');
+  expect((await mk({ arch: 'x64', readPin: () => ({ kernelSource: 'upstream' }) }).rt.runTask(DRIVE)).reason).toBe('drive-unsupported-headless');
+  expect((await mk({ arch: 'x64', readPin: () => { throw new Error('x'); } }).rt.runTask(DRIVE)).reason).toBe('drive-unsupported-headless');
+  expect((await mk({ arch: 'x64', readPin: () => ({ kernelSource: 'sm' }) }).rt.runTask(DRIVE)).reason).toBe('kernel-needs-update');
+  expect((await mk({ arch: 'x64', readPin: () => SM_PIN(), ownerPresent: () => true }).rt.runTask({ text: 'a', mode: 'drive' })).reason).toBe('drive-needs-owner');
+  expect((await mk({ arch: 'x64', readPin: () => SM_PIN() }).rt.runTask(DRIVE)).reason).toBe('drive-needs-owner');
+  const thr = mk({ arch: 'x64', readPin: () => SM_PIN(), ownerPresent: () => { throw new Error('x'); } });
+  expect((await thr.rt.runTask(DRIVE)).reason).toBe('drive-needs-owner');
+  expect(thr.spawns).toHaveLength(0);
+});
+
+test('drive spawn args + stdin pipe; other modes unchanged; 900/300 limits', async () => {
+  const h = driveHarness({ onClient: (c) => setTimeout(() => c.emit('exit', 0), 0) });
+  expect((await h.rt.runTask({ ...DRIVE, seconds: DRIVE_MAX_SECONDS })).ok).toBe(true);
+  const c = h.spawns.at(-1);
+  expect(c.args.slice(-4)).toEqual(['--seconds', '900', '--supervised', '--yes']);
+  expect(c.args).toContain('drive');
+  expect(c.opts.stdio).toEqual(['pipe', 'pipe', 'pipe']);
+  expect(c.child.stdin.listenerCount('error')).toBe(1);
+  expect(DRIVE_MAX_SECONDS).toBe(900);
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide', seconds: 301 })).reason).toBe('invalid-seconds');
+  expect((await h.rt.runTask({ ...DRIVE, seconds: 901 })).reason).toBe('invalid-seconds');
+  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
+  const g = h.spawns.at(-1);
+  expect(g.opts.stdio).toEqual(['ignore', 'pipe', 'pipe']);
+  expect(g.args).not.toContain('--supervised');
+  expect(g.args.at(-1)).toBe('--yes');
+});
+
+async function runConfirm(o, emit) {
+  const h = driveHarness(o);
+  const p = h.rt.runTask(DRIVE);
+  while (!h.client()) await tick();
+  const c = h.client();
+  await emit(c);
+  return { h, c, p };
+}
+
+test('approve: onConfirm gets clamped args, answer written, line stripped from output', async () => {
+  const onConfirm = vi.fn(async () => true);
+  const { c, p } = await runConfirm({ onConfirm }, async (c) => {
+    c.stdout.emit('data', 'before\n' + FIXTURE.slice(0, 20)); c.stdout.emit('data', FIXTURE.slice(20) + '\nafter\n');
+    await tick(); await tick();
+    c.emit('exit', 0);
+  });
+  expect(onConfirm).toHaveBeenCalledWith({ confirmId: 'c1', summary: 'press #2 (button "Delete")', countdownS: 60 });
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"c1","approved":true}\n']);
+  const r = await p;
+  expect(r.output).toBe('before\nafter\n');
+});
+
+test('deny paths: false, throw, reject, no onConfirm, owner absent, malformed', async () => {
+  const cases = [
+    { onConfirm: async () => false },
+    { onConfirm: async () => 'yes' },
+    { onConfirm: () => { throw new Error('x'); } },
+    { onConfirm: async () => { throw new Error('x'); } },
+    {},
+    { onConfirm: async () => true, ownerPresent: (() => { let n = 0; return () => n++ === 0; })() },
+  ];
+  for (const o of cases) {
+    const { c, p } = await runConfirm(o, async (c) => { c.stdout.emit('data', FIXTURE + '\n'); await tick(); await tick(); c.emit('exit', 0); });
+    expect(c.stdin.writes).toEqual(['{"confirm_id":"c1","approved":false}\n']);
+    await p;
+  }
+  const onConfirm = vi.fn(async () => true);
+  const { c, p } = await runConfirm({ onConfirm }, async (c) => {
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"c9","summary":broken\nSM-CONFIRM garbage\n');
+    await tick(); c.emit('exit', 0);
+  });
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"c9","approved":false}\n']);
+  expect((await p).output).toBe('');
+});
+
+test('countdown clamp + timeout answers false', async () => {
+  vi.useFakeTimers();
+  const seen = [];
+  const { c, p } = await (async () => {
+    const h = driveHarness({ onConfirm: (a) => { seen.push(a.countdownS); return new Promise(() => {}); } });
+    const p = h.rt.runTask(DRIVE);
+    while (!h.client()) await vi.advanceTimersByTimeAsync(1);
+    const c = h.client();
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"a","summary":"s","countdown_s":999}\n');
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"b","summary":"s","countdown_s":0}\n');
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"d","summary":"s"}\n');
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"e","summary":"s","countdown_s":"x"}\n');
+    return { c, p };
+  })();
+  expect(seen).toEqual([120, 1, 60, 60]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"b","approved":false}\n']);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(c.stdin.writes).toHaveLength(3);
+  c.emit('exit', 0);
+  await p;
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(c.stdin.writes).toHaveLength(3);
+});
+
+test('stopTask during pending confirm SIGTERMs and answers false; late answer after exit throws nothing', async () => {
+  let release;
+  const h = driveHarness({ onConfirm: () => new Promise((r) => { release = r; }) });
+  const p = h.rt.runTask(DRIVE);
+  while (!h.client()) await tick();
+  const c = h.client();
+  c.stdout.emit('data', FIXTURE + '\n');
+  await tick();
+  expect(h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+  expect(h.kills).toContainEqual({ pid: c.pid, sig: 'SIGTERM' });
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"c1","approved":false}\n']);
+  c.emit('exit', null);
+  expect((await p).outcome).toBe('stopped');
+  release(true); await tick();
+  expect(c.stdin.writes).toHaveLength(1);
+});
+
+test('EPIPE after exit: stdin destroyed skips writes, error listener swallows', async () => {
+  let release;
+  const h = driveHarness({ onConfirm: () => new Promise((r) => { release = r; }) });
+  const p = h.rt.runTask(DRIVE);
+  while (!h.client()) await tick();
+  const c = h.client();
+  c.stdout.emit('data', FIXTURE + '\n');
+  await tick();
+  c.stdin.destroyed = true;
+  expect(() => c.stdin.emit('error', Object.assign(new Error('EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+  release(true); await tick();
+  expect(c.stdin.writes).toEqual([]);
+  c.emit('exit', 0);
+  await p;
+});
+
+test('status().modes includes drive only on linux-x64 sm kernel with smSupervisedDrive', async () => {
+  const m = async (o) => (await harness(o).rt.status()).modes;
+  expect(await m({ arch: 'x64', readPin: () => SM_PIN() })).toEqual(['dry-run', 'guide', 'background', 'drive']);
+  expect(await m({ arch: 'arm64', readPin: () => SM_PIN() })).not.toContain('drive');
+  expect(await m({ arch: 'x64', readPin: () => ({ kernelSource: 'sm' }) })).not.toContain('drive');
+  expect(await m({ platform: 'win32', arch: 'x64', readPin: () => SM_PIN() })).not.toContain('drive');
 });

@@ -9,12 +9,20 @@
 const { z } = require('zod');
 const { MODES } = require('./desktopSettings.cjs');
 
+/** Longest time limit for a non-drive task, and for a supervised drive task. */
+const TASK_MAX_SECONDS = 300;
+const DRIVE_MAX_SECONDS = 900;
+
 const RunTaskSchema = z.object({
   text: z.string().min(1).max(500),
   mode: z.enum(MODES),
   app: z.string().max(80).nullable().optional(),
-  seconds: z.number().int().min(5).max(300).optional(),
-}).strict();
+  seconds: z.number().int().min(5).max(DRIVE_MAX_SECONDS).optional(),
+}).strict().superRefine((v, ctx) => {
+  if (v.mode !== 'drive' && typeof v.seconds === 'number' && v.seconds > TASK_MAX_SECONDS) {
+    ctx.addIssue({ code: 'custom', path: ['seconds'], message: `must be at most ${TASK_MAX_SECONDS} unless mode is drive` });
+  }
+});
 
 /** Zod error -> "path: message; ..." */
 function issueText(err) {
@@ -94,4 +102,4 @@ function withMessage(r) {
   return { ...r, message: refusalText(r.reason, r.detail) };
 }
 
-module.exports = { REFUSAL_TEXT, refusalText, withMessage, pinnedTagOf, RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };
+module.exports = { TASK_MAX_SECONDS, DRIVE_MAX_SECONDS, REFUSAL_TEXT, refusalText, withMessage, pinnedTagOf, RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck, defaultIsInstalled, NOT_INSTALLED };

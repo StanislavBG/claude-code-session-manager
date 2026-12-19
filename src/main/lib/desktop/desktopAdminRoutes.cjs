@@ -52,6 +52,7 @@ function buildDesktopRuntime(o = {}) {
       spawnImpl: o.spawnImpl || require('node:child_process').spawn,
       ownerPresent: o.ownerPresent || (() => ownerPresentFrom(require('electron').powerMonitor)),
       onConfirm: o.onConfirm || ((r) => getConfirmBroker().request(r)),
+      onConfirmAbandon: o.onConfirmAbandon || ((id) => getConfirmBroker().abandon(id)),
       settings: o.settings || (() => desktopSettings.readDesktopSettings()),
       connectProbe: (host, port) => new Promise((resolve) => {
         const s = net.connect({ host, port });
@@ -86,7 +87,7 @@ function ownerPresentFrom(powerMonitor) {
 /**
  * Confirm broker: asks every live renderer window ('desktop:confirm-request'), resolves from the
  * first matching answer. The entry ends on answer, on its countdown (the runtime abandons it then),
- * on abandonAll (task stop) or when a window it was sent to closes; an end without an owner answer
+ * on abandon/abandonAll (child exit, task stop) or when the last live window it was sent to closes; an end without an owner answer
  * sends 'desktop:confirm-cancel'. deps (tests): { BrowserWindow }.
  */
 function createConfirmBroker(deps = {}) {
@@ -114,7 +115,11 @@ function createConfirmBroker(deps = {}) {
         pending.set(confirmId, e);
         e.timer = setTimeout(() => end(confirmId, false, false), Math.max(1, Number(countdownS) || 1) * 1000);
         for (const w of wins) {
-          const onClosed = () => end(confirmId, false, false);
+          const onClosed = () => {
+            if (pending.get(confirmId) !== e) return;
+            e.wins = e.wins.filter((x) => x !== w);
+            if (!e.wins.some((x) => { try { return !x.isDestroyed(); } catch { return false; } })) end(confirmId, false, false);
+          };
           try { w.once('closed', onClosed); e.offs.push(() => w.removeListener('closed', onClosed)); } catch { /* no events */ }
           try { w.webContents.send('desktop:confirm-request', { confirmId, summary, countdownS }); } catch { /* window gone */ }
         }
@@ -122,6 +127,8 @@ function createConfirmBroker(deps = {}) {
     },
     /** @returns {boolean} true when it settled a pending entry; unknown or repeated ids -> false. */
     answer({ confirmId, approved }) { return end(confirmId, approved === true, true); },
+    /** Runtime gave up on a confirm (child exit / stop): end with false + cancel. Unknown id -> false. */
+    abandon(id) { return end(id, false, false); },
     abandonAll() { for (const id of [...pending.keys()]) end(id, false, false); },
   };
 }

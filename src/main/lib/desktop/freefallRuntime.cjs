@@ -130,6 +130,7 @@ function createFreefallRuntime(opts = {}) {
   const arch = opts.arch || process.arch;
   const ownerPresent = typeof opts.ownerPresent === 'function' ? opts.ownerPresent : () => false;
   const onConfirm = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
+  const onConfirmAbandon = typeof opts.onConfirmAbandon === 'function' ? opts.onConfirmAbandon : null;
   const readPinImpl = opts.readPin || (() => freefallPin.readPin());
   function pinNow() { try { return readPinImpl(); } catch { return null; } }
   function isOwnerPresent() { try { return ownerPresent() === true; } catch { return false; } }
@@ -481,7 +482,18 @@ function createFreefallRuntime(opts = {}) {
           if (done || !s || s.destroyed || s.writableFinished || s.writableEnded) return;
           try { s.write(JSON.stringify({ confirm_id: id, approved: approved === true }) + '\n'); } catch { /* child gone */ }
         };
-        slot.denyAll = () => { for (const id of [...pending.keys()]) answer(id, false); };
+        /** Take every pending id out, clear its timer, tell the broker once. Returns the ids. */
+        const abandonPending = () => {
+          const ids = [...pending.keys()];
+          for (const id of ids) {
+            const p = pending.get(id);
+            if (p) clearTimeout(p.timer);
+            pending.delete(id);
+            if (onConfirmAbandon) { try { onConfirmAbandon(id); } catch { /* broker gone */ } }
+          }
+          return ids;
+        };
+        slot.denyAll = () => { for (const id of abandonPending()) answer(id, false); };
         const handleConfirm = (raw) => {
           let msg = null;
           try { msg = JSON.parse(raw); } catch { msg = null; }
@@ -525,7 +537,7 @@ function createFreefallRuntime(opts = {}) {
         const finish = (code, spawnErr) => {
           if (done) return;
           flushOut();
-          for (const p of pending.values()) clearTimeout(p.timer);
+          abandonPending();
           pending.clear();
           done = true; clearTimeout(timer);
           if (timedOut) return resolve({ ok: false, outcome: 'timeout', output: capTail(out) });

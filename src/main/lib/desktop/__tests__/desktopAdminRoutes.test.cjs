@@ -225,8 +225,9 @@ test('a body can never set supervised: it answers invalid-input and never reache
   enable(true);
   const h = harness();
   const r = await h.call('POST', '/admin/desktop/run-task', { text: 'go', mode: 'drive', supervised: true });
-  if (r.status === 200) expect(h.rt.runTask).toHaveBeenLastCalledWith({ text: 'go', mode: 'drive', supervised: false });
-  else { expect(r.status).toBe(400); expect(r.body.reason).toBe('invalid-input'); expect(h.rt.runTask).not.toHaveBeenCalled(); }
+  expect(r.status).toBe(400);
+  expect(r.body.reason).toBe('invalid-input');
+  expect(h.rt.runTask).not.toHaveBeenCalled();
 });
 
 const { ownerPresentFrom, createConfirmBroker } = require('../desktopAdminRoutes.cjs');
@@ -284,15 +285,44 @@ test('confirm broker: countdown timeout -> false, cancel sent, entry deleted', a
   } finally { vi.useRealTimers(); }
 });
 
-test('confirm broker: stop (abandonAll) and window close end the entry with a cancel', async () => {
+test('confirm broker: stop (abandonAll) ends with a cancel; window close ends only on the last live window', async () => {
   const a = fakeWin(); const b = fakeWin(); const br = brokerWith([a, b]);
   const p1 = br.request(REQ);
   br.abandonAll();
   expect(await p1).toBe(false);
   expect(a.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c1' }]);
   const p2 = br.request({ ...REQ, confirmId: 'c2' });
+  let settled = false; p2.then(() => { settled = true; });
   a.close();
+  await Promise.resolve();
+  expect(settled).toBe(false);
+  expect(br.pending.has('c2')).toBe(true);
+  expect(br.pending.get('c2').wins).toEqual([b]);
+  b.close();
   expect(await p2).toBe(false);
   expect(br.pending.size).toBe(0);
-  expect(b.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c2' }]);
+});
+
+test('confirm broker: one of two windows closing keeps the entry answerable', async () => {
+  const a = fakeWin(); const b = fakeWin(); const br = brokerWith([a, b]);
+  const p = br.request(REQ);
+  b.close();
+  expect(br.pending.has('c1')).toBe(true);
+  expect(a.sent.some(([ch]) => ch === 'desktop:confirm-cancel')).toBe(false);
+  expect(br.answer({ confirmId: 'c1', approved: true })).toBe(true);
+  expect(await p).toBe(true);
+});
+
+test('confirm broker: abandon ends with false + cancel; unknown id is a no-op', async () => {
+  const a = fakeWin(); const br = brokerWith([a]);
+  expect(br.abandon('nope')).toBe(false);
+  expect(a.sent).toEqual([]);
+  const p = br.request(REQ);
+  expect(br.abandon('c1')).toBe(true);
+  expect(await p).toBe(false);
+  expect(a.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c1' }]);
+  const n = a.sent.length;
+  expect(br.abandon('c1')).toBe(false);
+  expect(a.sent).toHaveLength(n);
+  expect(br.pending.size).toBe(0);
 });

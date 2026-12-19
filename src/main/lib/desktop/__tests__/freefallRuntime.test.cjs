@@ -60,6 +60,7 @@ function harness(o = {}) {
     ...(o.arch ? { arch: o.arch } : {}),
     ...(o.ownerPresent ? { ownerPresent: o.ownerPresent } : {}),
     ...(o.onConfirm ? { onConfirm: o.onConfirm } : {}),
+    ...(o.onConfirmAbandon ? { onConfirmAbandon: o.onConfirmAbandon } : {}),
   });
   return { rt, spawns, kills, settings, st, setListening: (v) => { listening = v; } };
 }
@@ -329,7 +330,7 @@ const SM_PIN = (extra = {}) => ({ kernelSource: 'sm', smSupervisedDrive: true, .
 function driveHarness(o = {}) {
   let client = null;
   const h = harness({
-    listening: true, arch: 'x64', readPin: () => SM_PIN(o.pin || {}), ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm,
+    listening: true, arch: 'x64', readPin: () => SM_PIN(o.pin || {}), ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm, onConfirmAbandon: o.onConfirmAbandon,
     platform: o.platform, ...(o.noConfirm ? {} : {}),
     onClient: (c) => { client = c; if (o.onClient) o.onClient(c); },
   });
@@ -480,4 +481,50 @@ test('status().modes includes drive only on linux-x64 sm kernel with smSupervise
   expect(await m({ arch: 'arm64', readPin: () => SM_PIN() })).not.toContain('drive');
   expect(await m({ arch: 'x64', readPin: () => ({ kernelSource: 'sm' }) })).not.toContain('drive');
   expect(await m({ platform: 'win32', arch: 'x64', readPin: () => SM_PIN() })).not.toContain('drive');
+});
+
+test('onConfirmAbandon: plain exit with a pending confirm calls it once per id; a throw is swallowed', async () => {
+  const ab = vi.fn(() => { throw new Error('x'); });
+  const { c, p } = await runConfirm({ onConfirm: () => new Promise(() => {}), onConfirmAbandon: ab }, async (c) => {
+    c.stdout.emit('data', FIXTURE + '\nSM-CONFIRM {"confirm_id":"c2","summary":"s"}\n');
+    await tick();
+    c.emit('exit', 0);
+  });
+  expect((await p).ok).toBe(true);
+  expect(ab.mock.calls).toEqual([['c1'], ['c2']]);
+  expect(c.stdin.writes).toEqual([]);
+});
+
+test('onConfirmAbandon: stopTask then exit calls it exactly once per id', async () => {
+  const ab = vi.fn();
+  const h = driveHarness({ onConfirm: () => new Promise(() => {}), onConfirmAbandon: ab });
+  const p = h.rt.runTask(DRIVE);
+  while (!h.client()) await tick();
+  const c = h.client();
+  c.stdout.emit('data', FIXTURE + '\n');
+  await tick();
+  h.rt.stopTask();
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"c1","approved":false}\n']);
+  c.emit('exit', null);
+  await p;
+  expect(ab.mock.calls).toEqual([['c1']]);
+});
+
+test('onConfirmAbandon: owner answer and timer expiry never call it', async () => {
+  const ab = vi.fn();
+  const { p } = await runConfirm({ onConfirm: async () => true, onConfirmAbandon: ab }, async (c) => {
+    c.stdout.emit('data', FIXTURE + '\n'); await tick(); await tick(); c.emit('exit', 0);
+  });
+  await p;
+  vi.useFakeTimers();
+  const h = driveHarness({ onConfirm: () => new Promise(() => {}), onConfirmAbandon: ab });
+  const p2 = h.rt.runTask(DRIVE);
+  while (!h.client()) await vi.advanceTimersByTimeAsync(1);
+  const c = h.client();
+  c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"t","summary":"s","countdown_s":1}\n');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(c.stdin.writes).toEqual(['{"confirm_id":"t","approved":false}\n']);
+  c.emit('exit', 0);
+  await p2;
+  expect(ab).not.toHaveBeenCalled();
 });

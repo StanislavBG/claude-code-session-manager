@@ -339,11 +339,35 @@ function checkPreviousRun(deps = {}) {
 let appQuitting = false;
 function isAppQuitting() { return appQuitting; }
 
-/** Does the BrowserWindow owning `wc` exist and is it not destroyed? */
+// webContents whose owning window has started closing (or that were destroyed).
+// One owner for the "closing" state: on macOS closing the window does not quit
+// the app, and a closing window still reports !isDestroyed(), so a renderer's
+// clean exit during the close must not be mistaken for a dead renderer.
+const closingContents = new WeakSet();
+const watchedContents = new WeakSet();
+
+const resolveFrom = (fromWebContents) => fromWebContents || require('electron').BrowserWindow.fromWebContents;
+
+/** Record the owning window's 'close' and wc 'destroyed'. Idempotent per wc. */
+function watchWindowClosing(wc, fromWebContents) {
+  if (!wc || watchedContents.has(wc)) return;
+  watchedContents.add(wc);
+  const mark = () => closingContents.add(wc);
+  try { wc.once('destroyed', mark); } catch { /* fake/partial wc */ }
+  try {
+    const win = resolveFrom(fromWebContents)(wc);
+    if (win && typeof win.once === 'function') win.once('close', mark);
+  } catch { /* no window yet */ }
+}
+
+/** Has the window owning `wc` started closing (or wc been destroyed)? */
+function isWindowClosing(wc) { return !!wc && closingContents.has(wc); }
+
+/** Does the BrowserWindow owning `wc` exist, not destroyed, and not closing? */
 function windowAliveFor(wc, fromWebContents) {
   try {
-    const from = fromWebContents || require('electron').BrowserWindow.fromWebContents;
-    const win = wc ? from(wc) : null;
+    if (isWindowClosing(wc)) return false;
+    const win = wc ? resolveFrom(fromWebContents)(wc) : null;
     return !!win && !win.isDestroyed();
   } catch { return false; }
 }
@@ -443,4 +467,4 @@ function markCleanShutdown() {
   persistSentinel(true);
 }
 
-module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, buildRenderGoneMeta };
+module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, watchWindowClosing, isWindowClosing, buildRenderGoneMeta };

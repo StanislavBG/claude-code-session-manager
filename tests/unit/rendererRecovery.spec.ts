@@ -56,6 +56,54 @@ describe('rendererRecovery', () => {
     expect(h.wc.reload).not.toHaveBeenCalled()
   })
 
+  describe('real closing tracker (fake window + webContents)', () => {
+    function real() {
+      const wc: any = new EventEmitter()
+      wc.isDestroyed = () => false
+      wc.reload = vi.fn()
+      const win: any = new EventEmitter()
+      win.isDestroyed = () => false
+      const lines: any[] = []
+      rr.attachRendererRecovery(wc, {
+        logs: { writeLine: (l: any) => lines.push(l) },
+        policy: rr.createReloadPolicy({ now: () => 0 }),
+        isQuitting: () => false,
+        fromWebContents: (w: any) => (w === wc ? win : null),
+      })
+      return { wc, win, lines }
+    }
+    it('close then clean-exit does not reload, logs teardown', () => {
+      const h = real()
+      h.win.emit('close')
+      h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+      expect(h.wc.reload).not.toHaveBeenCalled()
+      expect(h.lines.some((l) => l.message.includes('normal teardown'))).toBe(true)
+    })
+    it('destroyed then clean-exit does not reload', () => {
+      const h = real()
+      h.wc.emit('destroyed')
+      h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+      expect(h.wc.reload).not.toHaveBeenCalled()
+    })
+    it('open window then clean-exit reloads once', () => {
+      const h = real()
+      h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+      expect(h.wc.reload).toHaveBeenCalledTimes(1)
+    })
+    it('close then crashed does not reload', () => {
+      const h = real()
+      h.win.emit('close')
+      h.wc.emit('render-process-gone', {}, { reason: 'crashed' })
+      expect(h.wc.reload).not.toHaveBeenCalled()
+    })
+    it('a new window/webContents starts not closing', () => {
+      const a = real(); a.win.emit('close')
+      const b = real()
+      b.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })
+      expect(b.wc.reload).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('clean-exit reloads obey the cap', () => {
     const h = harness()
     for (let i = 0; i < 5; i++) h.wc.emit('render-process-gone', {}, { reason: 'clean-exit' })

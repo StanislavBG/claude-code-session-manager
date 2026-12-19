@@ -33,7 +33,9 @@ function createReloadPolicy({ now = Date.now, max = MAX_RELOADS, windowMs = WIND
     /** Should a render-process-gone reason trigger recovery? */
     // clean-exit is a normal teardown only when the app is quitting or the
     // window is gone; while running with a live window it is a dead renderer.
-    shouldRecoverFromGone(reason, { quitting = false, windowAlive = true } = {}) {
+    // A window that has started closing is never recovered, whatever the reason.
+    shouldRecoverFromGone(reason, { quitting = false, windowAlive = true, closing = false } = {}) {
+      if (closing) return false;
       if (reason !== 'clean-exit') return true;
       return !quitting && windowAlive;
     },
@@ -51,8 +53,12 @@ function attachRendererRecovery(wc, {
   clearTimer = clearTimeout,
   // Lazy: the single quitting flag + window lookup live in crashDiagnostics.
   isQuitting = () => require('../crashDiagnostics.cjs').isAppQuitting(),
-  isWindowAlive = () => require('../crashDiagnostics.cjs').windowAliveFor(wc),
+  fromWebContents,
+  isWindowAlive = () => require('../crashDiagnostics.cjs').windowAliveFor(wc, fromWebContents),
+  isClosing = () => require('../crashDiagnostics.cjs').isWindowClosing(wc),
+  watchClosing = () => require('../crashDiagnostics.cjs').watchWindowClosing(wc, fromWebContents),
 } = {}) {
+  watchClosing();
   let unresponsiveTimer = null;
   let loadRetryTimer = null;
   let capLogged = false;
@@ -101,8 +107,11 @@ function attachRendererRecovery(wc, {
 
   wc.on('render-process-gone', (_e, details) => {
     const reason = details?.reason;
-    const state = { quitting: !!isQuitting(), windowAlive: !!isWindowAlive() };
-    if (!policy.shouldRecoverFromGone(reason, state)) return;
+    const state = { quitting: !!isQuitting(), windowAlive: !!isWindowAlive(), closing: !!isClosing() };
+    if (!policy.shouldRecoverFromGone(reason, state)) {
+      if (reason === 'clean-exit' || state.closing) log('info', 'renderer gone during normal teardown — not reloading', { reason, ...state });
+      return;
+    }
     reload(`render-process-gone:${reason}`);
   });
 

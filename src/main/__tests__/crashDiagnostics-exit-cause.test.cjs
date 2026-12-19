@@ -88,7 +88,7 @@ test('non-linux skips systemctl; success scope result is not an oom line', () =>
   expect(run({ open: false, scope: 'success' }).lines).toHaveLength(0);
 });
 
-const { buildRenderGoneMeta, windowAliveFor } = require('../crashDiagnostics.cjs');
+const { buildRenderGoneMeta, windowAliveFor, watchWindowClosing } = require('../crashDiagnostics.cjs');
 
 test('render-gone meta carries quitting, windowAlive, integer uptimeSec only', () => {
   const meta = buildRenderGoneMeta({ reason: 'clean-exit', exitCode: 1 }, { lastTotalMb: 635, quitting: false, windowAlive: true, uptimeSec: 123.9 });
@@ -100,4 +100,15 @@ test('windowAliveFor: live, destroyed, missing window', () => {
   expect(windowAliveFor(wc, () => ({ isDestroyed: () => false }))).toBe(true);
   expect(windowAliveFor(wc, () => ({ isDestroyed: () => true }))).toBe(false);
   expect(windowAliveFor(wc, () => null)).toBe(false);
+});
+
+test('windowAliveFor: false once the owning window emits close', () => {
+  const { EventEmitter } = require('node:events');
+  const wc = new EventEmitter();
+  const win = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  const from = () => win;
+  watchWindowClosing(wc, from);
+  expect(windowAliveFor(wc, from)).toBe(true);
+  win.emit('close');
+  expect(windowAliveFor(wc, from)).toBe(false);
 });

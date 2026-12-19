@@ -1,8 +1,8 @@
 'use strict';
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 const fs = require('node:fs');
 const path = require('node:path');
-const { resolveJobTrialModel, formatModelTrialLog } = require('../scheduler.cjs');
+const { resolveJobTrialModel, resolveJobTrialForSpawn, buildClaudeSpawnArgs, formatModelTrialLog } = require('../scheduler.cjs');
 const { pickTrialArm } = require('../lib/scheduler/modelTrialArm.cjs');
 
 const cfg = (share) => ({ enabled: true, model: 'sonnet', effort: 'high', goalTypes: ['wire'], share });
@@ -42,9 +42,50 @@ test('exact log line', () => {
 test('source order: resolve between personaResolution and buildClaudeSpawnArgs', () => {
   const src = fs.readFileSync(path.join(__dirname, '../scheduler.cjs'), 'utf8');
   const a = src.indexOf('const personaResolution = await resolveJobAgentSnapshot(');
-  const b = src.indexOf('const trialResolution = resolveJobTrialModel(');
+  const b = src.indexOf('const trialResolution = await resolveJobTrialForSpawn(');
   const c = src.indexOf('const jobArgs = buildClaudeSpawnArgs(');
   expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a); expect(c).toBeGreaterThan(b);
   const call = src.slice(c, c + 300);
   expect(call).toContain('model: trialResolution.model'); expect(call).toContain('effort: trialResolution.effort');
+});
+
+const mkDeps = ({ config = null, ledger = null } = {}) => ({
+  readTrialConfig: vi.fn(() => config),
+  findPrdDirForJob: vi.fn(async () => '/prds'),
+  readFile: vi.fn(async () => '---\nslug: 1-a\n---\n# Goal\n\nwire: do x\n'),
+  readLedgerEntry: vi.fn(() => ledger),
+  appendLedger: vi.fn(),
+  log: vi.fn(),
+});
+const spawnIn = { job: { slug: '1-a', agentType: 'dev-lead', goal: 'wire: do x' }, spawnModel: 'opus', personaEffort: 'low', effortSource: 'persona' };
+
+test('no config, no ledger: no PRD read, ledger read, unchanged, nothing appended', async () => {
+  const deps = mkDeps();
+  const r = await resolveJobTrialForSpawn({ ...spawnIn, prdPath: null, deps });
+  expect(r).toEqual({ model: 'opus', effort: 'low', arm: null, logLine: null });
+  expect(deps.readFile).not.toHaveBeenCalled(); expect(deps.findPrdDirForJob).not.toHaveBeenCalled();
+  expect(deps.readLedgerEntry).toHaveBeenCalledWith('1-a'); expect(deps.appendLedger).not.toHaveBeenCalled();
+});
+test('no config, ledger entry: pinned trial wins via ledgerEntry.goal', async () => {
+  const ledger = { slug: '1-a', arm: 'trial', model: 'haiku', goal: 'wire' };
+  const deps = mkDeps({ ledger });
+  const r = await resolveJobTrialForSpawn({ ...spawnIn, prdPath: null, deps });
+  expect(r).toEqual(resolveJobTrialModel({ job: spawnIn.job, goalText: '', personaModel: 'opus', personaEffort: 'low', effortSource: 'persona', config: null, ledgerEntry: ledger }));
+  expect(r.model).toBe('haiku'); expect(r.logLine).toContain('goal=wire');
+  expect(deps.readFile).not.toHaveBeenCalled(); expect(deps.findPrdDirForJob).not.toHaveBeenCalled(); expect(deps.appendLedger).not.toHaveBeenCalled();
+});
+test('prdPath set: findPrdDirForJob not called; new arm appended', async () => {
+  const deps = mkDeps({ config: cfg(1) });
+  const r = await resolveJobTrialForSpawn({ ...spawnIn, prdPath: '/x/1-a.md', deps });
+  expect(deps.findPrdDirForJob).not.toHaveBeenCalled(); expect(deps.readFile).toHaveBeenCalledWith('/x/1-a.md');
+  expect(r.arm).toBe('trial'); expect(deps.appendLedger).toHaveBeenCalledTimes(1);
+});
+test('no config, no ledger: spawn argv unchanged', async () => {
+  const argBase = { sessionId: 's', resume: false, systemPrompt: 'You are dev-lead.', toolScope: null };
+  for (const prdPath of [null, '/x/1-a.md']) {
+    for (const effortSource of ['persona', 'prd']) {
+      const r = await resolveJobTrialForSpawn({ ...spawnIn, effortSource, prdPath, deps: mkDeps() });
+      expect(buildClaudeSpawnArgs({ ...argBase, model: r.model, effort: r.effort })).toEqual(buildClaudeSpawnArgs({ ...argBase, model: 'opus', effort: 'low' }));
+    }
+  }
 });

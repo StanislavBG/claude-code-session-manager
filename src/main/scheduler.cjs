@@ -6604,6 +6604,35 @@ function resolveJobTrialModel({ job, goalText, personaModel, personaEffort, effo
   return { model: personaModel, effort: personaEffort, arm: 'control', logLine: formatModelTrialLog({ arm: 'control', model: personaModel, goalType }) };
 }
 
+/**
+ * Resolve a job's trial arm for spawn (PRD 5993). Owns the PRD goal read, the
+ * ledger read and the ledger append. No trial config → no PRD read and no
+ * findPrdDirForJob, but the ledger is still read so a pinned arm survives
+ * resumes. findPrdDirForJob is skipped when prdPath is set.
+ */
+async function resolveJobTrialForSpawn({ job, prdPath, spawnModel, personaEffort, effortSource, deps }) {
+  const config = deps.readTrialConfig();
+  let goalText = '';
+  if (config) {
+    try {
+      let goalFile = prdPath;
+      if (!goalFile) {
+        const goalDir = await deps.findPrdDirForJob(job);
+        goalFile = goalDir ? path.join(goalDir, `${job.slug}.md`) : prdPaths.prdPathForJob(job);
+      }
+      goalText = prdGoalSection(parsePrdFile(await deps.readFile(goalFile)).body);
+    } catch { goalText = ''; }
+  }
+  const ledgerEntry = deps.readLedgerEntry(job.slug);
+  const res = resolveJobTrialModel({ job, goalText, personaModel: spawnModel, personaEffort, effortSource, config, ledgerEntry });
+  if (res.arm && !ledgerEntry) {
+    try {
+      deps.appendLedger(`${JSON.stringify({ slug: job.slug, arm: res.arm, model: res.model, goal: modelTrialArm.goalTypeOf(goalText), at: new Date().toISOString() })}\n`);
+    } catch (e) { deps.log('[scheduler] model-trial ledger append failed', job.slug, e); }
+  }
+  return res;
+}
+
 function modelTrialLedgerPath() { return path.join(schedulerPaths.schedulerHome(), 'model-trial-runs.jsonl'); }
 
 /** First ledger line for slug, or null (missing/malformed file → null). */
@@ -7323,25 +7352,20 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     job.model = spawnModel;
   }
   // Model trial (PRD 5993): opt-in, machine-local arm split for eligible
-  // dev-lead PRDs; goal re-read from the PRD file so resumes keep the arm.
-  let trialGoalText = '';
-  try {
-    const goalDir = await prdPaths.findPrdDirForJob(job);
-    const goalFile = prdPath || (goalDir ? path.join(goalDir, `${job.slug}.md`) : prdPaths.prdPathForJob(job));
-    trialGoalText = prdGoalSection(parsePrdFile(await fsp.readFile(goalFile, 'utf8')).body);
-  } catch { trialGoalText = ''; }
-  const trialLedgerEntry = readModelTrialLedgerEntry(job.slug);
-  const trialResolution = resolveJobTrialModel({
-    job, goalText: trialGoalText, personaModel: spawnModel, personaEffort,
-    effortSource: effortResolution.source, config: modelTrialArm.readTrialConfig(), ledgerEntry: trialLedgerEntry,
+  // dev-lead PRDs; a ledger entry pins the arm across resumes.
+  const trialResolution = await resolveJobTrialForSpawn({
+    job, prdPath, spawnModel, personaEffort, effortSource: effortResolution.source,
+    deps: {
+      readTrialConfig: modelTrialArm.readTrialConfig,
+      findPrdDirForJob: prdPaths.findPrdDirForJob,
+      readFile: (f) => fsp.readFile(f, 'utf8'),
+      readLedgerEntry: readModelTrialLedgerEntry,
+      appendLedger: (line) => fs.appendFileSync(modelTrialLedgerPath(), line),
+      log: (...a) => console.error(...a),
+    },
   });
   if (trialResolution.arm) job.model = trialResolution.model;
   if (trialResolution.logLine) safeLog(`${trialResolution.logLine}\n`);
-  if (trialResolution.arm && !trialLedgerEntry) {
-    try {
-      fs.appendFileSync(modelTrialLedgerPath(), `${JSON.stringify({ slug: job.slug, arm: trialResolution.arm, model: trialResolution.model, goal: modelTrialArm.goalTypeOf(trialGoalText), at: new Date().toISOString() })}\n`);
-    } catch (e) { console.error('[scheduler] model-trial ledger append failed', job.slug, e); }
-  }
   /** @type {object|null} */
   let planReviewJsonSchema = null;
   if (isPlanReviewer) {
@@ -17060,6 +17084,7 @@ async function readQueueHealth(cwd) {
 
 module.exports = {
   resolveJobTrialModel,
+  resolveJobTrialForSpawn,
   formatModelTrialLog,
   buildJobPromptCache,
   buildJobPromptCacheAfterProbe,

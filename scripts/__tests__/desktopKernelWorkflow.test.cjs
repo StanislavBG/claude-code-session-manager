@@ -199,4 +199,11 @@ describe('desktop-kernel workflow', () => {
     expect(r.stdout).toContain('--hash=sha256:bb');
     expect(r.stdout).not.toContain('next==1');
   });
+  test('PRD 6029: win32 interpreter zip unpacks with host python zipfile, no unzip', () => {
+    expect(raw).not.toMatch(/\bunzip\b/);
+    const run = build.steps.find((s) => /interpreter/i.test(s.name || '')).run;
+    const win = run.slice(run.indexOf('if [ "$KOS" = win32 ]; then'), run.indexOf('else'));
+    expect(win).toContain('if command -v python3 >/dev/null 2>&1; then HOST_PY=python3; else HOST_PY=python; fi');
+    expect(win).toContain('"$HOST_PY" -m zipfile -e dl/python-archive stage/python');
+  });
 });

@@ -125,7 +125,9 @@ jobs:
           if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum dl/python-archive | cut -d' ' -f1)"; else got="$(shasum -a 256 dl/python-archive | cut -d' ' -f1)"; fi
           if [ "$got" != "$PY_SHA256" ]; then echo "interpreter SHA-256 $got, expected $PY_SHA256"; exit 1; fi
           if [ "$KOS" = win32 ]; then
-            mkdir -p stage/python && unzip -q dl/python-archive -d stage/python
+            # Git Bash on windows-latest has no zip extractor: use the host python's stdlib zipfile.
+            if command -v python3 >/dev/null 2>&1; then HOST_PY=python3; else HOST_PY=python; fi
+            mkdir -p stage/python && "$HOST_PY" -m zipfile -e dl/python-archive stage/python
             # The embeddable python ignores PYTHONPATH (._pth file): list the brain site-packages there.
             pth="$(ls stage/python/python3*._pth | head -1)"
             printf '%s\n' '../brain/site-packages' >> "$pth"

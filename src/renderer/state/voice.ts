@@ -395,6 +395,10 @@ export const MIC_BLOCKED_MSG = 'Microphone blocked: System Settings > Privacy & 
 // the synchronous re-entry into startRecording only.
 let micCheckInFlight = false
 let micCheckPassed = false
+// The press waiting on an in-flight ensure-mic check. stopRecording (hold-mode
+// key-up included) clears it, so a release during the check (e.g. while the
+// macOS consent dialog is open) cancels the start; a re-press re-arms it.
+let pendingMicStart: { tabId: string; opts?: { sink?: (text: string) => void } } | null = null
 let pressSource: 'window' | 'global' | null = null
 let pressUnfocused = false
 
@@ -624,6 +628,7 @@ export const useVoice = create<VoiceState>((set, get) => {
     // missing bridge (non-Electron host) skips the check.
     const ensureMic = window.api?.voice?.ensureMic
     if (!micCheckPassed && typeof ensureMic === 'function') {
+      pendingMicStart = { tabId, opts }
       if (micCheckInFlight) return
       micCheckInFlight = true
       Promise.resolve()
@@ -631,13 +636,19 @@ export const useVoice = create<VoiceState>((set, get) => {
         .then((r) => r?.status === 'granted', () => false)
         .then((granted) => {
           micCheckInFlight = false
+          const pending = pendingMicStart
+          pendingMicStart = null
+          if (!pending) {
+            log.info('voice', 'mic.check.cancelled', { tabId })
+            return
+          }
           if (!granted) {
             log.warn('voice', 'mic.denied', { tabId })
             toast.error(MIC_BLOCKED_MSG)
             return
           }
           micCheckPassed = true
-          try { get().startRecording(tabId, opts) } finally { micCheckPassed = false }
+          try { get().startRecording(pending.tabId, pending.opts) } finally { micCheckPassed = false }
         })
       return
     }
@@ -822,7 +833,7 @@ export const useVoice = create<VoiceState>((set, get) => {
           const desktopTask = matchDesktopCommand(trimmed)?.task ?? (unfocusedGlobal ? trimmed : null)
           if (desktopTask !== null) {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
-            void routeDesktopTask(desktopTask, { onDisabled: 'fallthrough' }).then((r) => { if (r === 'pass') deliverToTab(trimmed) })
+            void routeDesktopTask(desktopTask, { onDisabled: 'fallthrough', tag: 'voice' }).then((r) => { if (r === 'pass') deliverToTab(trimmed) })
             return
           }
           deliverToTab(trimmed)
@@ -895,6 +906,7 @@ export const useVoice = create<VoiceState>((set, get) => {
   },
 
   stopRecording: () => {
+    pendingMicStart = null
     const handle = activeHandle
     if (!handle) return
     cancelIdleAutoStop()

@@ -129,6 +129,7 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
       try {
         const r = await routeDesktopTask(desktopMatch.task, {
           onDisabled: 'refuse',
+          tag: 'desktop',
           onRan: () => { setText(''); att.clear(); onClearQuote?.(); onSent?.() },
         })
         if (r === 'handled') return

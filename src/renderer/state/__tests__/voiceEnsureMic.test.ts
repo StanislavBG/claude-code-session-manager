@@ -70,4 +70,51 @@ describe('voice.ts startRecording — voice:ensure-mic gate', () => {
     expect(createRecognition).not.toHaveBeenCalled()
     expect(useVoice.getState().isRecording).toBe(false)
   })
+
+  describe('release during the check cancels the pending start', () => {
+    function deferred() {
+      let resolve!: (v: { status: string }) => void
+      const promise = new Promise<{ status: string }>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+
+    it('press, release, then resolve granted -> no recording', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      useVoice.getState().startRecording('t1')
+      await flush()
+      useVoice.getState().stopRecording()
+      d.resolve({ status: 'granted' })
+      await flush(); await flush()
+      expect(createRecognition).not.toHaveBeenCalled()
+      expect(useVoice.getState().isRecording).toBe(false)
+    })
+
+    it('press, resolve while still held -> recording starts', async () => {
+      const d = deferred()
+      install(vi.fn(() => d.promise))
+      const { useVoice } = await load()
+      useVoice.getState().startRecording('t1')
+      await flush()
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+    })
+
+    it('press, release, press again, then resolve -> exactly one recording', async () => {
+      const d = deferred()
+      const ensureMic = vi.fn(() => d.promise)
+      install(ensureMic)
+      const { useVoice } = await load()
+      useVoice.getState().startRecording('t1')
+      await flush()
+      useVoice.getState().stopRecording()
+      useVoice.getState().startRecording('t1')
+      d.resolve({ status: 'granted' })
+      await vi.waitFor(() => expect(createRecognition).toHaveBeenCalledTimes(1))
+      await flush(); await flush()
+      expect(createRecognition).toHaveBeenCalledTimes(1)
+      expect(ensureMic).toHaveBeenCalledTimes(1)
+    })
+  })
 })

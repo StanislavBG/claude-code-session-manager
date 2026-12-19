@@ -10,6 +10,8 @@ export interface RouteDesktopOpts {
   onDisabled: 'fallthrough' | 'refuse'
   /** Called once runTask resolved ok (refuse mode callers clear their draft). */
   onRan?: () => void
+  /** Log tag of the caller: 'voice' for the voice route, 'desktop' for typed composer tasks. */
+  tag: 'voice' | 'desktop'
 }
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -39,7 +41,7 @@ export async function routeDesktopTask(task: string, opts: RouteDesktopOpts): Pr
     toast.error(DESKTOP_OFF_MESSAGE)
     return 'handled'
   }
-  log.info('voice', 'desktop-task', { task })
+  log.info(opts.tag, 'desktop-task', { task })
   try {
     const res = await desktop.runTask({ text: task, mode: r.settings.defaultMode })
     if (res.ok) {

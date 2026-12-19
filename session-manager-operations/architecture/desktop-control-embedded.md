@@ -109,6 +109,7 @@ Today `npm run freefall:bump` checks the upstream release's tools, protocol and 
   across re-signed updates (TN3127, linked with its label in
   [desktop-control-macos.md](desktop-control-macos.md#signing-and-notarization-of-a-bundled-helper));
   whether that holds for SM's helper spawned by SM's `.app`: Unverified-needs-Mac-test.
+- The `desktopCleanup` quit-wait polls `pgrep -x Freefall`; that macOS process name: Unverified-needs-Mac-test.
 
 ## Recommendation
 

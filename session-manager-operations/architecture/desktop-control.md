@@ -30,12 +30,12 @@ are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win3
 | win32-x64 | `sm-desktop-windows-x64.zip` |
 
 `.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,
-win32 x64, darwin arm64/x64) from the upstream tag and uploads `sm-desktop-*.tar.gz` plus
-`SHA256SUMS` to SM's release. Note: the workflow packs win32 as `.tar.gz` while the pin expects
-`sm-desktop-windows-x64.zip`.
+win32 x64, darwin arm64/x64) from the upstream tag and uploads every `sm-desktop-*` asset plus
+`SHA256SUMS` to SM's release, in the layout defined by
+[`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs) (win32 = `.zip`).
 
 The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a user's own
-`FREEFALL_*` vars are never forwarded): `FREEFALL_APP_ID` (`run.bilko.session-manager.desktop`),
+`FREEFALL_*` vars are never forwarded): `SM_DESKTOP_HOME` (`~/.claude/session-manager/desktop`, read by the consent-file patch), `FREEFALL_APP_ID` (`run.bilko.session-manager.desktop`),
 `FREEFALL_CONFIG` (`~/.claude/session-manager/desktop`), `FREEFALL_DATA_DIR`, `FREEFALL_INSTALL_DIR`,
 `FREEFALL_MODELS_DIR`, `FREEFALL_MCP_TOKEN`, `FREEFALL_KEYCHAIN_SERVICE`, `FREEFALL_PYTHON`,
 `FREEFALL_CLIENT`, plus `FREEFALL_OWNER_TOKEN` and, for the client, `FREEFALL_OWNER_BRAIN`.

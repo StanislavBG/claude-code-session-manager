@@ -11,6 +11,7 @@ import { test, expect, describe } from 'vitest';
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
+const { layoutFor, LAYOUT_KEYS } = require('../../src/main/lib/desktop/smArchiveLayout.cjs');
 
 const FILE = path.join(__dirname, '..', '..', '.github', 'workflows', 'desktop-kernel.yml');
 const raw = fs.readFileSync(FILE, 'utf8');
@@ -49,7 +50,7 @@ describe('desktop-kernel workflow', () => {
     const locks = build.strategy.matrix.include.map((m) => m.lock);
     expect(new Set(locks)).toEqual(new Set(['brain-lock.txt', 'brain-lock-windows.txt']));
     const verify = build.steps.find((s) => /verify/i.test(s.name));
-    for (const f of ['bin/$CLIENT', 'brain/', 'protocol/freefall-protocol.v1.json', 'THIRD_PARTY_NOTICES/freefall-LICENSE']) {
+    for (const f of ['$CLIENT', 'brain/', 'protocol/freefall-protocol.v1.json', 'THIRD_PARTY_NOTICES/freefall-LICENSE']) {
       expect(verify.run).toContain(f);
     }
     expect(verify.run).toMatch(/exit 1/);
@@ -91,5 +92,43 @@ describe('desktop-kernel workflow', () => {
     expect(r).toMatch(/gh release upload[^\n]*--clobber/);
     expect(r).toMatch(/sha256sum[^\n]*> SHA256SUMS/);
     expect(r).toContain('SHA256SUMS');
+  });
+
+  test('5947 ac-3: every leg packs the contract asset with the contract entries', () => {
+    const legs = build.strategy.matrix.include;
+    expect(legs.map((m) => `${m.os}-${m.arch}`).sort()).toEqual([...LAYOUT_KEYS].sort());
+    const verify = build.steps.find((s) => /verify/i.test(s.name));
+    const m = verify.run.match(/entries=\(([^)]*)\)/);
+    expect(m).not.toBeNull();
+    const tokens = m[1].trim().split(/\s+/).map((t) => t.replace(/^"|"$/g, ''));
+    const pack = build.steps.find((s) => /pack/i.test(s.name));
+    expect(pack.run).toContain('out/$ASSET');
+    expect(pack.run).toMatch(/7z a -tzip[^\n]*\$ASSET/);
+    expect(build.env.ASSET).toBe('${{ matrix.asset }}');
+    for (const leg of legs) {
+      const l = layoutFor(`${leg.os}-${leg.arch}`);
+      const vars = { $CLIENT: leg.client, $BRAIN: leg.brain, $PYBIN: leg.python };
+      expect(leg.asset).toBe(l.asset);
+      expect(tokens.map((t) => vars[t] ?? t)).toEqual(l.entries);
+      expect(leg.pyUrl).toMatch(/^https:\/\//);
+      expect(String(leg.pySha256)).toMatch(/^([0-9a-f]{64}|UNPINNED_[A-Z0-9_]+)$/);
+    }
+    const upload = build.steps.find((s) => s.uses && s.uses.startsWith('actions/upload-artifact'));
+    expect(upload.with.path).toBe('out/${{ matrix.asset }}');
+  });
+
+  test('5947 ac-2/ac-3: interpreter download is SHA-256-checked; UNPINNED refuses; launcher + SUMS', () => {
+    const fetch = build.steps.find((s) => /interpreter/i.test(s.name));
+    expect(fetch.run).toContain('"$PY_URL"');
+    expect(fetch.run).toMatch(/UNPINNED_\*\)[^\n]*exit 1/);
+    expect(fetch.run).toMatch(/if \[ "\$got" != "\$PY_SHA256" \]; then[^\n]*exit 1/);
+    const idx = (re) => build.steps.findIndex((s) => re.test(s.name));
+    expect(idx(/interpreter/i)).toBeLessThan(idx(/brain runtime/i));
+    const brain = build.steps.find((s) => /brain runtime/i.test(s.name)).run;
+    expect(brain).toContain('PIP_PY="stage/$PYBIN"');
+    const launcher = build.steps.find((s) => /launcher/i.test(s.name)).run;
+    expect(launcher).toContain('PYTHONPATH="$here/brain/site-packages"');
+    expect(launcher).toContain('PYTHONPATH=%~dp0brain\\site-packages');
+    expect(runOf(publish)).toContain('sha256sum sm-desktop-* > SHA256SUMS');
   });
 });

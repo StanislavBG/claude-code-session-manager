@@ -8,16 +8,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { z } = require('zod');
+const { assetName } = require('./smArchiveLayout.cjs');
 
 const DEFAULT_LOCK_PATH = path.join(__dirname, 'freefall.lock.json');
 
 /** Platform-arch keys SM builds its own kernel for. */
 const SM_SUPPORTED = ['linux-x64', 'win32-x64'];
 
-/** sm-desktop-<os>-<arch>.tar.gz (linux) / .zip (win32). @param {string} key */
+/** Asset name from the archive contract (smArchiveLayout.cjs). @param {string} key */
 function smAssetName(key) {
-  const [platform, arch] = key.split('-');
-  return platform === 'win32' ? `sm-desktop-windows-${arch}.zip` : `sm-desktop-${platform}-${arch}.tar.gz`;
+  return assetName(key);
 }
 
 /** 'upstream' | 'sm' (default upstream). */

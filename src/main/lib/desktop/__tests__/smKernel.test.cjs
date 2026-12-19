@@ -31,7 +31,9 @@ const SM = {
     'win32-x64': { name: 'sm-desktop-windows-x64.zip', sha256: SHA },
   },
 };
-const BINS = { linux: ['sm-desktop-brain', 'sm-desktop-linux'], win32: ['sm-desktop-brain.exe', 'sm-desktop-windows.exe'] };
+const { layoutFor } = require('../smArchiveLayout.cjs');
+const ENTRIES = { linux: layoutFor('linux-x64').entries, win32: layoutFor('win32-x64').entries };
+const BINS = { linux: ['sm-desktop-brain', 'sm-desktop-linux'], win32: ['sm-desktop-brain.cmd', 'sm-desktop-windows.exe'] };
 
 let home;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'smk-')); vi.spyOn(console, 'warn').mockImplementation(() => {}); });
@@ -48,7 +50,7 @@ function fakeTar({ list = ['sm-desktop-brain'], files = null, link = null, tCode
     setImmediate(() => {
       if (args[0] === '-tf') { c.stdout.emit('data', list.join('\n')); c.emit('close', tCode); return; }
       const dir = args[args.indexOf('-C') + 1];
-      for (const f of files || BINS[platform]) fs.writeFileSync(path.join(dir, f), 'bin');
+      for (const f of files || ENTRIES[platform]) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'bin'); }
       if (link) fs.symlinkSync('/etc/passwd', path.join(dir, link));
       c.emit('close', xCode);
     });
@@ -127,8 +129,9 @@ for (const platform of ['linux', 'win32']) {
     symlink: { link: 'ln' },
     'tar list exit': { tCode: 2 },
     'tar extract exit': { xCode: 2 },
-    'missing brain': { files: [BINS[platform][1]] },
-    'missing client': { files: [BINS[platform][0]] },
+    'missing brain': { files: ENTRIES[platform].filter((e) => e !== BINS[platform][0]) },
+    'missing client': { files: ENTRIES[platform].filter((e) => e !== BINS[platform][1]) },
+    'missing python': { files: ENTRIES[platform].slice(0, 2) },
   };
   for (const [name, cfg] of Object.entries(failCases)) {
     test(`ac-3 ${platform} ${name} → extract-failed, dir cleared`, async () => {
@@ -150,7 +153,7 @@ test('ac-6 cleanup targets include the SM desktop dir', () => {
   for (const p of ['linux', 'win32', 'darwin']) expect(targetsFor(p, '/h')).toContain(path.join('/h', '.claude', 'session-manager', 'desktop'));
 });
 
-const ENV_KEYS = ['FREEFALL_APP_ID', 'FREEFALL_CONFIG', 'FREEFALL_DATA_DIR', 'FREEFALL_INSTALL_DIR', 'FREEFALL_MODELS_DIR', 'FREEFALL_MCP_TOKEN', 'FREEFALL_KEYCHAIN_SERVICE', 'FREEFALL_PYTHON', 'FREEFALL_CLIENT'];
+const ENV_KEYS = ['SM_DESKTOP_HOME', 'FREEFALL_APP_ID', 'FREEFALL_CONFIG', 'FREEFALL_DATA_DIR', 'FREEFALL_INSTALL_DIR', 'FREEFALL_MODELS_DIR', 'FREEFALL_MCP_TOKEN', 'FREEFALL_KEYCHAIN_SERVICE', 'FREEFALL_PYTHON', 'FREEFALL_CLIENT'];
 
 for (const platform of ['linux', 'win32']) {
   for (const source of ['sm', 'upstream']) {
@@ -183,18 +186,24 @@ for (const platform of ['linux', 'win32']) {
         expect(r.ok).toBe(true);
         const [brain, client] = spawns;
         if (source === 'sm') {
-          const ext = platform === 'win32' ? '.exe' : '';
-          expect(brain.cmd).toBe(path.join(dir, `sm-desktop-brain${ext}`));
-          expect(brain.args.slice(0, 3)).toEqual(['serve', '--host', '127.0.0.1']);
+          if (platform === 'win32') {
+            expect(brain.cmd).toBe(path.join(dir, 'python', 'python.exe'));
+            expect(brain.args.slice(2, 5)).toEqual(['serve', '--host', '127.0.0.1']);
+          } else {
+            expect(brain.cmd).toBe(path.join(dir, 'sm-desktop-brain'));
+            expect(brain.args.slice(0, 3)).toEqual(['serve', '--host', '127.0.0.1']);
+          }
+          expect(brain.opts.env.PYTHONPATH).toBe(path.join(dir, 'brain', 'site-packages'));
           expect(client.cmd).toBe(path.join(dir, platform === 'win32' ? 'sm-desktop-windows.exe' : 'sm-desktop-linux'));
           expect(client.args[0]).toBe('--brain');
           for (const s of [brain, client]) {
             const keys = Object.keys(s.opts.env).filter((k) => k.startsWith('FREEFALL_')).sort();
-            const want = [...ENV_KEYS, 'FREEFALL_OWNER_TOKEN', ...(s === client ? ['FREEFALL_OWNER_BRAIN'] : [])].sort();
+            const want = [...ENV_KEYS.filter((k) => k.startsWith('FREEFALL_')), 'FREEFALL_OWNER_TOKEN', ...(s === client ? ['FREEFALL_OWNER_BRAIN'] : [])].sort();
             expect(keys).toEqual(want);
             expect(s.opts.env.FREEFALL_DATA_DIR).toBe(path.join('/h', '.claude', 'session-manager', 'desktop', 'data'));
             expect(s.opts.env.FREEFALL_INSTALL_DIR).toBe(dir);
             expect(s.opts.env.FREEFALL_STRAY).toBeUndefined();
+            expect(s.opts.env.SM_DESKTOP_HOME).toBe(path.join('/h', '.claude', 'session-manager', 'desktop'));
           }
           expect(Object.keys(smKernelEnv({ platform, home: '/h', dir, token: 't' })).sort()).toEqual([...ENV_KEYS].sort());
         } else {

@@ -12,6 +12,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const childProcess = require('node:child_process');
 const { readPin, assetFor, kernelSourceOf } = require('./freefallPin.cjs');
+const { layoutFor, binsFor } = require('./smArchiveLayout.cjs');
 
 /** Install dir for the pin's active kernelSource. */
 function installDir(home, pin) {
@@ -34,11 +35,10 @@ function noAssetReason(pin, platform, arch) {
   return 'unsupported-platform';
 }
 
-/** Binaries an sm asset must contain at its root. */
+/** Root binaries of an sm asset, from the archive contract. */
 function smBinaries(platform) {
-  return platform === 'win32'
-    ? { brain: 'sm-desktop-brain.exe', client: 'sm-desktop-windows.exe' }
-    : { brain: 'sm-desktop-brain', client: 'sm-desktop-linux' };
+  const b = binsFor(platform);
+  return { brain: b.brain, client: b.client };
 }
 
 const DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -126,8 +126,8 @@ function walkNoLinks(fsImpl, dir, sub = '') {
   }
 }
 
-/** sm asset: list (reject escaping names), tar -xf, reject symlinks, require both binaries. */
-async function extractSm({ platform, artifact, dir, spawnImpl, fsImpl }) {
+/** sm asset: list (reject escaping names), tar -xf (bsdtar reads the win32 zip), reject symlinks, require every contract entry. */
+async function extractSm({ platform, arch, artifact, dir, spawnImpl, fsImpl }) {
   const list = await run(spawnImpl, 'tar', ['-tf', artifact]);
   if (list.code !== 0) return { ok: false, error: `tar list exit ${list.code}` };
   for (const name of String(list.stdout || '').split(/\r?\n/).filter(Boolean)) {
@@ -136,15 +136,16 @@ async function extractSm({ platform, artifact, dir, spawnImpl, fsImpl }) {
   const x = await run(spawnImpl, 'tar', ['-xf', artifact, '-C', dir]);
   if (x.code !== 0) return { ok: false, error: `tar exit ${x.code}` };
   try { walkNoLinks(fsImpl, dir); } catch (e) { return { ok: false, error: e.message }; }
-  const bins = smBinaries(platform);
-  for (const b of [bins.brain, bins.client]) {
-    if (!fsImpl.existsSync(path.join(dir, b))) return { ok: false, error: `missing ${b}` };
+  const layout = layoutFor(`${platform}-${arch}`);
+  if (!layout) return { ok: false, error: `no archive layout for ${platform}-${arch}` };
+  for (const e of layout.entries) {
+    if (!fsImpl.existsSync(path.join(dir, ...e.split('/')))) return { ok: false, error: `missing ${e}` };
   }
   return { ok: true, entry: dir };
 }
 
-async function extract({ platform, artifact, dir, spawnImpl, fsImpl, source }) {
-  if (source === 'sm') return extractSm({ platform, artifact, dir, spawnImpl, fsImpl });
+async function extract({ platform, arch, artifact, dir, spawnImpl, fsImpl, source }) {
+  if (source === 'sm') return extractSm({ platform, arch, artifact, dir, spawnImpl, fsImpl });
   if (platform === 'linux') {
     fsImpl.chmodSync(artifact, 0o755);
     return { ok: true, entry: artifact };
@@ -211,7 +212,7 @@ async function install(o) {
 
   let ex;
   try {
-    ex = await extract({ platform, artifact, dir, spawnImpl, fsImpl, source });
+    ex = await extract({ platform, arch: o.arch, artifact, dir, spawnImpl, fsImpl, source });
   } catch (e) {
     ex = { ok: false, error: e.message };
   }

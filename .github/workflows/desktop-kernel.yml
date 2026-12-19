@@ -44,11 +44,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, arch: x64, runner: ubuntu-24.04, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt }
-          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt }
-          - { os: win32, arch: x64, runner: windows-latest, client: sm-desktop-windows.exe, crate: freefall-windows, lock: brain-lock-windows.txt }
-          - { os: darwin, arch: arm64, runner: macos-latest, client: sm-desktop-mac, swiftArch: arm64, lock: brain-lock.txt }
-          - { os: darwin, arch: x64, runner: macos-latest, client: sm-desktop-mac, swiftArch: x86_64, lock: brain-lock.txt }
+          # asset/brain/python + every verify entry = src/main/lib/desktop/smArchiveLayout.cjs (the archive contract).
+          # Interpreter pins: mac arm64 = upstream scripts/dmg_brain.py; win32 = upstream clients/windows/packaging/build-msi.ps1.
+          # UNPINNED_* = no upstream pin yet; the interpreter step refuses to run until a real SHA-256 replaces it.
+          - { os: linux, arch: x64, runner: ubuntu-24.04, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_LINUX_X64_SHA256 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, client: sm-desktop-linux, crate: freefall-linux, lock: brain-lock.txt, asset: sm-desktop-linux-arm64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_LINUX_ARM64_SHA256 }
+          - { os: win32, arch: x64, runner: windows-latest, client: sm-desktop-windows.exe, crate: freefall-windows, lock: brain-lock-windows.txt, asset: sm-desktop-windows-x64.zip, brain: sm-desktop-brain.cmd, python: python/python.exe, pyUrl: 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip', pySha256: 9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38 }
+          - { os: darwin, arch: arm64, runner: macos-latest, client: sm-desktop-mac, swiftArch: arm64, lock: brain-lock.txt, asset: sm-desktop-darwin-arm64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz', pySha256: 296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967 }
+          - { os: darwin, arch: x64, runner: macos-latest, client: sm-desktop-mac, swiftArch: x86_64, lock: brain-lock.txt, asset: sm-desktop-darwin-x64.tar.gz, brain: sm-desktop-brain, python: python/bin/python3, pyUrl: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-apple-darwin-install_only_stripped.tar.gz', pySha256: UNPINNED_PBS_DARWIN_X64_SHA256 }
     defaults:
       run:
         shell: bash
@@ -60,6 +63,11 @@ jobs:
       CRATE: ${{ matrix.crate }}
       SWIFT_ARCH: ${{ matrix.swiftArch }}
       LOCK: ${{ matrix.lock }}
+      ASSET: ${{ matrix.asset }}
+      BRAIN: ${{ matrix.brain }}
+      PYBIN: ${{ matrix.python }}
+      PY_URL: ${{ matrix.pyUrl }}
+      PY_SHA256: ${{ matrix.pySha256 }}
     steps:
       - name: Checkout SM
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -92,7 +100,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE"
-          mkdir -p stage/bin && cp "src/clients/target/release/$CLIENT" stage/bin/
+          mkdir -p stage && cp "src/clients/target/release/$CLIENT" stage/
       - name: Build client (Windows)
         if: matrix.os == 'win32'
         run: |
@@ -100,23 +108,64 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
           rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE" --target x86_64-pc-windows-msvc
-          mkdir -p stage/bin && cp "src/clients/target/x86_64-pc-windows-msvc/release/$CLIENT" stage/bin/
+          mkdir -p stage && cp "src/clients/target/x86_64-pc-windows-msvc/release/$CLIENT" stage/
       - name: Build client (macOS)
         if: matrix.os == 'darwin'
         run: |
           set -euo pipefail
           swift build -c release --package-path src/app --product "$CLIENT" --arch "$SWIFT_ARCH"
           bin="$(swift build -c release --package-path src/app --arch "$SWIFT_ARCH" --show-bin-path)"
-          mkdir -p stage/bin && cp "$bin/$CLIENT" stage/bin/
+          mkdir -p stage && cp "$bin/$CLIENT" stage/
+      - name: Fetch bundled interpreter (SHA-256 checked)
+        run: |
+          set -euo pipefail
+          # python-build-standalone (Linux, mac) or the python.org embeddable zip (Windows), pinned by URL + SHA-256.
+          case "$PY_SHA256" in UNPINNED_*) echo "interpreter not pinned for $KOS-$KARCH ($PY_SHA256): set pySha256 in the matrix"; exit 1;; esac
+          [[ "$PY_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "bad pySha256: $PY_SHA256"; exit 1; }
+          mkdir -p dl stage
+          curl -fsSL --retry 3 -o dl/python-archive "$PY_URL"
+          if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum dl/python-archive | cut -d' ' -f1)"; else got="$(shasum -a 256 dl/python-archive | cut -d' ' -f1)"; fi
+          if [ "$got" != "$PY_SHA256" ]; then echo "interpreter SHA-256 $got, expected $PY_SHA256"; exit 1; fi
+          if [ "$KOS" = win32 ]; then
+            mkdir -p stage/python && unzip -q dl/python-archive -d stage/python
+            # The embeddable python ignores PYTHONPATH (._pth file): list the brain site-packages there.
+            pth="$(ls stage/python/python3*._pth | head -1)"
+            printf '%s\n' '../brain/site-packages' >> "$pth"
+          else
+            tar -xzf dl/python-archive -C stage   # install_only archives unpack to python/
+          fi
+          [ -e "stage/$PYBIN" ] || { echo "interpreter missing $PYBIN"; exit 1; }
       - name: Install brain runtime (hash-locked)
         run: |
           set -euo pipefail
-          if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
           mkdir -p stage/brain/site-packages
-          "$PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps \
-            --target stage/brain/site-packages -r "src/scripts/$LOCK"
-          "$PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
+          if [ "$KOS" = win32 ]; then
+            # The embeddable zip ships no pip: a host pip installs for the bundled interpreter's exact tag.
+            if command -v python3 >/dev/null 2>&1; then PIP_PY=python3; else PIP_PY=python; fi
+            TARGET_ARGS=(--python-version 3.13 --platform win_amd64 --implementation cp)
+          else
+            PIP_PY="stage/$PYBIN"
+            TARGET_ARGS=()
+          fi
+          "$PIP_PY" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps \
+            "${TARGET_ARGS[@]}" --target stage/brain/site-packages -r "src/scripts/$LOCK"
+          "$PIP_PY" -m pip install --disable-pip-version-check --no-deps --no-build-isolation \
             --target stage/brain/site-packages ./src
+      - name: Write sm-desktop-brain launcher
+        run: |
+          set -euo pipefail
+          # Runs the bundled python with PYTHONPATH=brain/site-packages.
+          if [ "$KOS" = win32 ]; then
+            printf '%s\r\n' '@echo off' 'setlocal' 'set "PYTHONPATH=%~dp0brain\site-packages"' \
+              '"%~dp0python\python.exe" -c "from freefall.cli import main; import sys; sys.exit(main())" %*' > "stage/$BRAIN"
+          else
+            cat > "stage/$BRAIN" <<'SH'
+          #!/bin/sh
+          here="$(cd "$(dirname "$0")" && pwd)"
+          PYTHONPATH="$here/brain/site-packages" exec "$here/python/bin/python3" -c 'from freefall.cli import main; import sys; sys.exit(main())' "$@"
+          SH
+            chmod 755 "stage/$BRAIN"
+          fi
       - name: Add protocol and notices
         run: |
           set -euo pipefail
@@ -126,8 +175,10 @@ jobs:
       - name: Verify archive contents
         run: |
           set -euo pipefail
+          # Must equal smArchiveLayout.cjs entries for this leg.
+          entries=("$CLIENT" "$BRAIN" "$PYBIN" brain/site-packages/freefall protocol/freefall-protocol.v1.json THIRD_PARTY_NOTICES/freefall-LICENSE)
           missing=0
-          for f in "bin/$CLIENT" brain/site-packages/freefall protocol/freefall-protocol.v1.json THIRD_PARTY_NOTICES/freefall-LICENSE; do
+          for f in "${entries[@]}"; do
             if [ ! -e "stage/$f" ]; then echo "missing: $f"; missing=1; fi
           done
           [ "$missing" = 0 ] || exit 1
@@ -135,12 +186,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          tar -czf "out/sm-desktop-$KOS-$KARCH.tar.gz" -C stage .
+          if [ "$KOS" = win32 ]; then
+            (cd stage && 7z a -tzip -r "../out/$ASSET" . >/dev/null)
+          else
+            tar -czf "out/$ASSET" -C stage .
+          fi
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sm-desktop-${{ matrix.os }}-${{ matrix.arch }}
-          path: out/sm-desktop-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          name: ${{ matrix.asset }}
+          path: out/${{ matrix.asset }}
           if-no-files-found: error
 
   publish:
@@ -165,7 +220,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum sm-desktop-*.tar.gz > SHA256SUMS
+          sha256sum sm-desktop-* > SHA256SUMS
           cat SHA256SUMS
       - name: Create prerelease if missing and upload
         shell: bash
@@ -175,4 +230,4 @@ jobs:
             gh release create "$RELEASE_TAG" --repo "$REPO" --prerelease --title "$RELEASE_TAG" \
               --notes "SM desktop kernel built from upstream Freefall $TAG"
           fi
-          gh release upload "$RELEASE_TAG" --repo "$REPO" --clobber dist/sm-desktop-*.tar.gz dist/SHA256SUMS
+          gh release upload "$RELEASE_TAG" --repo "$REPO" --clobber dist/sm-desktop-* dist/SHA256SUMS

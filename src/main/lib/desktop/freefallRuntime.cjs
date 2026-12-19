@@ -18,6 +18,7 @@ const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const freefallControlSocket = require('./freefallControlSocket.cjs');
 const { readMacReadiness } = require('./freefallMacReadiness.cjs');
 const desktopSettings = require('./desktopSettings.cjs');
+const { binsFor } = require('./smArchiveLayout.cjs');
 const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
 
 const HOST = '127.0.0.1';
@@ -42,9 +43,10 @@ const MAC_POLL_MS = 500;
 const MAC_READY_MS = 15000;
 const APP_RE = /^[\w .+-]{1,80}$/;
 const SM_APP_ID = 'run.bilko.session-manager.desktop';
+/** Root names from the archive contract; python as a native path. */
 const SM_BINS = {
-  win32: { brain: 'sm-desktop-brain.exe', client: 'sm-desktop-windows.exe', python: path.join('python', 'python.exe') },
-  linux: { brain: 'sm-desktop-brain', client: 'sm-desktop-linux', python: path.join('python', 'bin', 'python3') },
+  win32: { ...binsFor('win32'), python: path.join(...binsFor('win32').python.split('/')) },
+  linux: { ...binsFor('linux'), python: path.join(...binsFor('linux').python.split('/')) },
 };
 const smBins = (platform) => SM_BINS[platform === 'win32' ? 'win32' : 'linux'];
 
@@ -56,6 +58,8 @@ function smKernelEnv({ platform, home, dir, token }) {
   const root = path.join(home, '.claude', 'session-manager', 'desktop');
   const b = smBins(platform);
   return {
+    // Read by the 0005-consent-file patch (brain + client).
+    SM_DESKTOP_HOME: root,
     FREEFALL_APP_ID: SM_APP_ID,
     FREEFALL_CONFIG: root,
     FREEFALL_DATA_DIR: path.join(root, 'data'),
@@ -151,6 +155,7 @@ function createFreefallRuntime(opts = {}) {
       // Never forward a user's own FREEFALL_*; set SM's values instead.
       for (const k of Object.keys(env)) if (k.startsWith('FREEFALL_')) delete env[k];
       Object.assign(env, smKernelEnv({ platform, home: opts.home || require('node:os').homedir(), dir: inst.dir, token }));
+      if (role === 'brain') env.PYTHONPATH = path.join(inst.dir, 'brain', 'site-packages');
     }
     env.FREEFALL_OWNER_TOKEN = token;
     env.APPIMAGE_EXTRACT_AND_RUN = '1';
@@ -196,6 +201,8 @@ function createFreefallRuntime(opts = {}) {
   async function brainCommand(inst, provider, port) {
     const flags = ['--port', String(port), '--only-named-hosted', '--decider', 'local', '--provider', provider];
     if (inst.kernelSource === 'sm') {
+      // Node cannot spawn the win32 .cmd launcher without a shell: run the bundled python the way the launcher does.
+      if (platform === 'win32') return { cmd: path.join(inst.dir, smBins(platform).python), args: ['-c', PY_MAIN, 'serve', '--host', HOST, ...flags] };
       return { cmd: path.join(inst.dir, smBins(platform).brain), args: ['serve', '--host', HOST, ...flags] };
     }
     if (platform === 'win32') {

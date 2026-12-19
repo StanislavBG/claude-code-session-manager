@@ -162,3 +162,15 @@ test('--check -> WOULD DISPATCH, gh never called', async () => {
   expect(gh.calls).toHaveLength(0);
   unchanged();
 });
+
+test('5947 ac-5: SHA256SUMS built from smArchiveLayout asset names -> PINNED', async () => {
+  const { LAYOUT_KEYS, assetName } = require('../../src/main/lib/desktop/smArchiveLayout.cjs');
+  const { SM_SUPPORTED } = require('../../src/main/lib/desktop/freefallPin.cjs');
+  for (const k of SM_SUPPORTED) expect(LAYOUT_KEYS).toContain(k);
+  const sums = LAYOUT_KEYS.map((k, i) => `${String(i + 1).repeat(64)}  ${assetName(k)}`).join('\n') + '\n';
+  const r = await run({ ghRunner: fakeGh({ 'release download': async () => ok(sums) }) });
+  expect(r.line).toBe(`freefall-bump: PINNED ${base.tag} -> ${TAG}`);
+  const p = readPin(lockPath);
+  for (const k of SM_SUPPORTED) expect(p.smAssets[k].name).toBe(assetName(k));
+});
+

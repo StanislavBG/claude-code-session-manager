@@ -122,7 +122,13 @@ re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays bes
 ### PRD outline (in order)
 
 1. **Build pipeline** — kernel-build workflow (brain runtime + Rust/Swift clients per arch), rename
-   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure. — **done 2026-12-18 (5935-5939)**
+   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure. — **built, not yet run** (5935-5939, layout fixed by 5947);
+   done after the architect's first real `desktop-kernel.yml` run. Archive contract (asset names,
+   format, required root entries: client, `sm-desktop-brain` launcher, bundled `python/`,
+   `brain/site-packages/freefall`, protocol, notice) lives only in
+   [`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs); the workflow, pin,
+   installer and runtime all read it. Interpreters without an upstream pin (linux x64/arm64,
+   darwin x64) carry an `UNPINNED_*` SHA the workflow refuses to run with.
 2. **Runtime per OS** — `freefallRuntime.cjs` spawns `sm-desktop-*` from SM dirs on linux/win32/darwin;
    drops `mac-embedded-kernel-pending` once green. linux/win32 — **done 2026-12-18 (5935-5939)**; darwin open.
 3. **Readiness from the embedded kernel** — permission checks from the helper, no Freefall

@@ -6556,6 +6556,67 @@ function jobRiskToolsClearance(prdRiskTools, personaTools) {
   return out;
 }
 
+const modelTrialArm = require('./lib/scheduler/modelTrialArm.cjs');
+
+/** Exact per-job trial log line (PRD 5993). */
+function formatModelTrialLog({ arm, model, goalType }) {
+  return `[scheduler] model-trial: arm=${arm} model=${model} goal=${goalType}`;
+}
+
+/** Text under a PRD body's '# Goal' heading, up to the next top-level heading; '' when absent. */
+function prdGoalSection(body) {
+  if (typeof body !== 'string') return '';
+  const lines = body.split('\n');
+  const start = lines.findIndex((l) => /^#\s+Goal\s*$/.test(l.trim()));
+  if (start < 0) return '';
+  const out = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^#\s/.test(lines[i])) break;
+    out.push(lines[i]);
+  }
+  return out.join('\n').trim();
+}
+
+/**
+ * Pure: resolve this job's model trial arm (PRD 5993). A ledger entry for the
+ * slug pins the arm + model across resumes and config changes; a PRD-level
+ * effort is never overridden by config.effort.
+ * @returns {{ model: string, effort: string|undefined, arm: 'trial'|'control'|null, logLine: string|null }}
+ */
+function resolveJobTrialModel({ job, goalText, personaModel, personaEffort, effortSource, config, ledgerEntry }) {
+  const agentType = (job && job.agentType) || DEFAULT_PRD_AGENT_TYPE;
+  const goalType = modelTrialArm.goalTypeOf(goalText);
+  const keepPrdEffort = effortSource === 'prd';
+  if (ledgerEntry && (ledgerEntry.arm === 'trial' || ledgerEntry.arm === 'control')) {
+    const goal = goalType || ledgerEntry.goal || 'unknown';
+    if (ledgerEntry.arm === 'trial' && typeof ledgerEntry.model === 'string' && ledgerEntry.model) {
+      const effort = !keepPrdEffort && config && config.effort ? config.effort : personaEffort;
+      return { model: ledgerEntry.model, effort, arm: 'trial', logLine: formatModelTrialLog({ arm: 'trial', model: ledgerEntry.model, goalType: goal }) };
+    }
+    return { model: personaModel, effort: personaEffort, arm: 'control', logLine: formatModelTrialLog({ arm: 'control', model: personaModel, goalType: goal }) };
+  }
+  const picked = goalType ? modelTrialArm.pickTrialArm({ slug: String(job && job.slug), goalType, agentType, config }) : null;
+  if (!picked) return { model: personaModel, effort: personaEffort, arm: null, logLine: null };
+  if (picked.arm === 'trial') {
+    const effort = !keepPrdEffort && picked.effort ? picked.effort : personaEffort;
+    return { model: picked.model, effort, arm: 'trial', logLine: formatModelTrialLog({ arm: 'trial', model: picked.model, goalType }) };
+  }
+  return { model: personaModel, effort: personaEffort, arm: 'control', logLine: formatModelTrialLog({ arm: 'control', model: personaModel, goalType }) };
+}
+
+function modelTrialLedgerPath() { return path.join(schedulerPaths.schedulerHome(), 'model-trial-runs.jsonl'); }
+
+/** First ledger line for slug, or null (missing/malformed file → null). */
+function readModelTrialLedgerEntry(slug) {
+  let raw = '';
+  try { raw = fs.readFileSync(modelTrialLedgerPath(), 'utf8'); } catch { return null; }
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try { const e = JSON.parse(line); if (e && e.slug === slug) return e; } catch { /* skip */ }
+  }
+  return null;
+}
+
 function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, toolScope, mcpServerNames = [], pluginDirArgs = [], jsonSchema = null, sandboxArgs = null, riskGuardSettingsPath = null, skillDeny = [], knownServers, promptCache = null }) {
   let permissionArgs = Array.isArray(sandboxArgs) && sandboxArgs.length ? sandboxArgs : ['--dangerously-skip-permissions'];
   let riskArgs = [];
@@ -7261,6 +7322,26 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     spawnModel = planReviewHold.reviewerModelFor(personaResolution.model, plannerModel);
     job.model = spawnModel;
   }
+  // Model trial (PRD 5993): opt-in, machine-local arm split for eligible
+  // dev-lead PRDs; goal re-read from the PRD file so resumes keep the arm.
+  let trialGoalText = '';
+  try {
+    const goalDir = await prdPaths.findPrdDirForJob(job);
+    const goalFile = prdPath || (goalDir ? path.join(goalDir, `${job.slug}.md`) : prdPaths.prdPathForJob(job));
+    trialGoalText = prdGoalSection(parsePrdFile(await fsp.readFile(goalFile, 'utf8')).body);
+  } catch { trialGoalText = ''; }
+  const trialLedgerEntry = readModelTrialLedgerEntry(job.slug);
+  const trialResolution = resolveJobTrialModel({
+    job, goalText: trialGoalText, personaModel: spawnModel, personaEffort,
+    effortSource: effortResolution.source, config: modelTrialArm.readTrialConfig(), ledgerEntry: trialLedgerEntry,
+  });
+  if (trialResolution.arm) job.model = trialResolution.model;
+  if (trialResolution.logLine) safeLog(`${trialResolution.logLine}\n`);
+  if (trialResolution.arm && !trialLedgerEntry) {
+    try {
+      fs.appendFileSync(modelTrialLedgerPath(), `${JSON.stringify({ slug: job.slug, arm: trialResolution.arm, model: trialResolution.model, goal: modelTrialArm.goalTypeOf(trialGoalText), at: new Date().toISOString() })}\n`);
+    } catch (e) { console.error('[scheduler] model-trial ledger append failed', job.slug, e); }
+  }
   /** @type {object|null} */
   let planReviewJsonSchema = null;
   if (isPlanReviewer) {
@@ -7659,8 +7740,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       `tmp=${sandboxTmpDir ?? 'none'}\n`);
     const jobArgs = buildClaudeSpawnArgs({
       sandboxArgs: sandboxPolicy.argv,
-      model: spawnModel,
-      effort: personaEffort,
+      model: trialResolution.model,
+      effort: trialResolution.effort,
       sessionId,
       resume: !!resumeTarget,
       systemPrompt: jobSystemPrompt,
@@ -16978,6 +17059,8 @@ async function readQueueHealth(cwd) {
 }
 
 module.exports = {
+  resolveJobTrialModel,
+  formatModelTrialLog,
   buildJobPromptCache,
   buildJobPromptCacheAfterProbe,
   applyPromptCacheEnv,

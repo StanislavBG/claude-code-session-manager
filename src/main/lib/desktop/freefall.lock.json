@@ -15,8 +15,31 @@
     "freefall_set_mode"
   ],
   "assets": {
-    "linux-x64": { "name": "Freefall-linux-x86_64.AppImage", "sha256": "40750bd353c954faa61611cdf4afc6e819dec972d1028a6199eb9b20e6834327" },
-    "darwin-arm64": { "name": "Freefall-macOS.dmg", "sha256": "2a86c581c55e96d7a2e3fcbcff136808734fe26e5398c5364826ddaafe6a7a97" },
-    "win32-x64": { "name": "Freefall-windows-x64.msi", "sha256": "3d8e58fe9de50db96f83176f8855cac56ed002b3a0c885660820832f03c96da9" }
+    "linux-x64": {
+      "name": "Freefall-linux-x86_64.AppImage",
+      "sha256": "40750bd353c954faa61611cdf4afc6e819dec972d1028a6199eb9b20e6834327"
+    },
+    "darwin-arm64": {
+      "name": "Freefall-macOS.dmg",
+      "sha256": "2a86c581c55e96d7a2e3fcbcff136808734fe26e5398c5364826ddaafe6a7a97"
+    },
+    "win32-x64": {
+      "name": "Freefall-windows-x64.msi",
+      "sha256": "3d8e58fe9de50db96f83176f8855cac56ed002b3a0c885660820832f03c96da9"
+    }
+  },
+  "kernelSource": "sm",
+  "smRepo": "StanislavBG/claude-code-session-manager",
+  "smReleaseTag": "desktop-kernel-v0.3.0-sd1",
+  "smSupervisedDrive": true,
+  "smAssets": {
+    "linux-x64": {
+      "name": "sm-desktop-linux-x64.tar.gz",
+      "sha256": "de58b1e56e61d915035dec1a95704d836f82150c6c09011d9e60113bcf387970"
+    },
+    "win32-x64": {
+      "name": "sm-desktop-windows-x64.zip",
+      "sha256": "3d4fe7a7ae595afec101e0c06ec7e3e643cc92155de729f592f34e10e71726d0"
+    }
   }
 }

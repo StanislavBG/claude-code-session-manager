@@ -10,6 +10,7 @@ const { createFreefallRuntime, MACOS_REASON } = require('../freefallRuntime.cjs'
 
 const INST = { ok: true, tag: 'vTEST-fixture', dir: '/fx/ff', entry: '/fx/ff/FreeFall.AppImage' };
 let nextPid = 100;
+const UPSTREAM_PIN = () => ({ kernelSource: 'upstream' });
 
 function fakeChild() {
   const c = new EventEmitter();
@@ -170,9 +171,11 @@ test('ac-4 validation + non-zero exit', async () => {
 });
 
 test('ac-5 refusals, consent, busy, timeout', async () => {
-  const h = clientHarness();
-  // Non-sm install (the tracked lock is upstream): still refused.
+  // Upstream fixture pin: drive still refused.
+  const h = clientHarness({ readPin: UPSTREAM_PIN });
   expect((await h.rt.runTask({ text: 'a', mode: 'drive' })).reason).toBe('drive-unsupported-headless');
+  // Shipped lock is the sm kernel with 0008: drive passes the kernel gate on linux-x64 (owner check next).
+  expect((await clientHarness().rt.runTask({ text: 'a', mode: 'drive' })).reason).toBe('drive-needs-owner');
   const ni = harness({ notInstalled: true });
   expect((await ni.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('not-installed');
   expect(ni.spawns).toHaveLength(0);
@@ -227,10 +230,12 @@ function macHarness(o = {}) {
 }
 
 test('ac-6 status, stop, stopAllSync', async () => {
-  const h = harness();
+  const h = harness({ readPin: UPSTREAM_PIN });
   const s0 = h.rt.status();
   expect(s0).toBeInstanceOf(Promise);
   expect(await s0).toEqual({ installed: true, tag: 'vTEST-fixture', brainRunning: false, taskRunning: false, platform: 'linux', port: null, modes: ['dry-run', 'guide', 'background'] });
+  // Shipped lock (sm kernel, smSupervisedDrive) offers drive on linux-x64.
+  expect((await harness().rt.status()).modes).toEqual(['dry-run', 'guide', 'background', 'drive']);
   await h.rt.start();
   expect(await h.rt.status()).toMatchObject({ brainRunning: true, port: 8765 });
   h.rt.stopAllSync();

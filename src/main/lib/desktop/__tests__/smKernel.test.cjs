@@ -74,7 +74,10 @@ test('ac-1 schema: upstream default unchanged; sm requires repo, tag, every asse
   expect(validatePin({ ...SM, smAssets: { ...SM.smAssets, 'linux-x64': { name: 'x.tar.gz', sha256: FAKE } } }).error).toMatch(/sm-desktop-linux-x64\.tar\.gz/);
   expect(validatePin({ ...SM, extra: 1 }).ok).toBe(false);
   expect(validatePin({ ...SM, kernelSource: 'other' }).ok).toBe(false);
-  expect(readPin().kernelSource === undefined || readPin().kernelSource === 'upstream').toBe(true);
+  const shipped = readPin();
+  expect(shipped.kernelSource).toBe('sm');
+  expect(shipped.smReleaseTag).toBe('desktop-kernel-v0.3.0-sd1');
+  expect(shipped.smSupervisedDrive).toBe(true);
 });
 
 test('ac-1 assetFor: sm urls on SM release; upstream unchanged', () => {

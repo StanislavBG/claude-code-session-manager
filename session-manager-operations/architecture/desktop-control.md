@@ -29,6 +29,11 @@ are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win3
 | linux-x64 | `sm-desktop-linux-x64.tar.gz` |
 | win32-x64 | `sm-desktop-windows-x64.zip` |
 
+**Shipped pin:** the tracked lock is `kernelSource: sm`, the SM kernel release `desktop-kernel-v0.3.0-sd1`
+(GitHub run 50520498271, 2026-12-19), the first release carrying patch 0008 (client `--supervised`), so
+`smSupervisedDrive: true` and linux-x64 offers drive. The upstream fields stay in the lock. An existing
+upstream install is not replaced on its own: press Install again to fetch the SM kernel.
+
 `.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,
 win32 x64, darwin arm64; darwin x64 dropped: no cryptography 51 wheel for Intel Macs) from the upstream tag and uploads every `sm-desktop-*` asset plus
 `SHA256SUMS` to SM's release, in the layout defined by

@@ -14,7 +14,12 @@ const { bump, main } = require('../freefall-bump.cjs');
 const { readPin } = require('../../src/main/lib/desktop/freefallPin.cjs');
 
 const SHIPPED = path.resolve(__dirname, '../../src/main/lib/desktop/freefall.lock.json');
-const pin = readPin(SHIPPED);
+// The shipped lock is the SM kernel; these cases cover the upstream bump path on an upstream fixture
+// built from the shipped upstream fields (sm fields stripped).
+const UPSTREAM_FIXTURE = (() => {
+  const { kernelSource, smRepo, smReleaseTag, smAssets, smSupervisedDrive, ...up } = JSON.parse(fs.readFileSync(SHIPPED, 'utf8'));
+  return JSON.stringify(up, null, 2) + '\n';
+})();
 
 let dir;
 let lockPath;
@@ -22,9 +27,10 @@ let before;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ffbump-'));
   lockPath = path.join(dir, 'freefall.lock.json');
-  fs.copyFileSync(SHIPPED, lockPath);
+  fs.writeFileSync(lockPath, UPSTREAM_FIXTURE);
   before = fs.readFileSync(lockPath);
 });
+const pin = JSON.parse(UPSTREAM_FIXTURE);
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const h = (c) => c.repeat(64);

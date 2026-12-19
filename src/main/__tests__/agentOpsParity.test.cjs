@@ -230,6 +230,7 @@ const CHANNEL_TO_TOOL = {
 const HUMAN_ONLY = {
   'desktop:confirm-answer': 'approving a supervised drive action is the owner at the keyboard',
   'history:scan-projects': 'all-projects scan stays a window action (cost)',
+  'history:token-attribution': '7-day transcript scan (~1.4 GB) stays a window action (cost)',
   'needsYou:answer': 'answering an open question is the human decision itself',
   'epic:purge': 'only a human purges an Epic',
   'promptSessions:create-epic': 'SINGLE-CREATOR LAW: only a human pressing New Epic mints an Epic',

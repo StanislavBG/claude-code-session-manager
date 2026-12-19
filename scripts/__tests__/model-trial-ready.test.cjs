@@ -45,3 +45,47 @@ test('mixed slug counted in neither', () => {
   const f = fixture({ extraLines: [{ slug: '100-t', arm: 'control' }] });
   const r = run(f.home, f.projects); expect(r.out).toContain('trial=14 control=15'); expect(r.out).toContain('mixed=100-t'); expect(r.code).toBe(1);
 });
+
+function logFixture(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mtrl-'));
+  const home = path.join(root, 'home'); const projects = path.join(root, 'projects');
+  const rec = path.join(projects, 'p', 'session-manager-operations', 'plan-records', 'e1');
+  fs.mkdirSync(rec, { recursive: true });
+  const verdicts = [];
+  for (const [rel, body] of Object.entries(files)) {
+    const fp = path.join(home, 'scheduled-plans', 'runs', rel);
+    fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, body);
+    verdicts.push({ prd: path.basename(rel).replace(/(\.investigation)?\.log$/, ''), verdict: 'VERIFIED' });
+  }
+  fs.writeFileSync(path.join(rec, 'a.verdicts.json'), JSON.stringify({ at: '2026-12-01T00:00:00Z', verdicts }));
+  return { home, projects };
+}
+const runArgs = (args) => {
+  try { return { code: 0, out: execFileSync('node', [SCRIPT, ...args], { encoding: 'utf8' }) }; }
+  catch (e) { return { code: e.status, out: String(e.stdout) }; }
+};
+const REAL = (arm) => `[scheduler] model-trial: arm=${arm} model=claude-x goal=g1\n`;
+
+test('fallback: real line in nested runs/<runId>/<slug>.log counts', () => {
+  const f = logFixture({ 'r1/01-a.log': 'x\n' + REAL('trial'), 'r2/02-b.log': '  ' + REAL('control') });
+  const r = runArgs(['--home', f.home, '--projects', f.projects, '--min', '1']);
+  expect(r.out).toContain('trial=1 control=1'); expect(r.code).toBe(0);
+});
+test('fallback: quoted line does not count', () => {
+  const f = logFixture({ 'r1/01-a.log': `{"tool_result":"${REAL('trial').trim()}"}\nsee ${REAL('control')}` });
+  expect(runArgs(['--home', f.home, '--projects', f.projects, '--min', '1']).out).toContain('trial=0 control=0');
+});
+test('fallback: top-level log and .investigation.log are skipped', () => {
+  const f = logFixture({ 'r1/01-a.investigation.log': REAL('trial'), '03-c.log': REAL('control') });
+  expect(runArgs(['--home', f.home, '--projects', f.projects, '--min', '1']).out).toContain('trial=0 control=0');
+});
+test('--min 0 exits 0 on empty data', () => {
+  const r = runArgs(['--home', '/nonexistent/h', '--projects', '/nonexistent/p', '--min', '0']);
+  expect(r.code).toBe(0); expect(r.out).toContain('min=0');
+});
+for (const bad of [['--min', 'abc'], ['--min', '-1'], ['--min', '1.5'], ['--min']]) {
+  test(`invalid ${bad.join(' ')} means min=15`, () => {
+    const r = runArgs(['--home', '/nonexistent/h', '--projects', '/nonexistent/p', ...bad]);
+    expect(r.code).toBe(1); expect(r.out).toContain('min=15'); expect(r.out).toContain('NOT READY');
+  });
+}

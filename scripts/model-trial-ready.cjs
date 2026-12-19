@@ -3,7 +3,8 @@
 /**
  * model-trial-ready.cjs — exits 0 once each model-trial arm has >= 15 first-pass
  * validator verdicts (PRD 5993). Reads <home>/model-trial-runs.jsonl (fallback:
- * scheduled-plans/runs/*.log "[scheduler] model-trial:" lines) and
+ * scheduled-plans/runs/<runId>/<slug>.log, counting only whole lines shaped
+ * "[scheduler] model-trial: arm=<trial|control> model=<m> goal=<g>"; *.investigation.log skipped) and
  * <projects>/*\/session-manager-operations/plan-records/*\/*.verdicts.json.
  * Usage: node scripts/model-trial-ready.cjs [--home DIR] [--projects DIR] [--min N]
  */
@@ -30,13 +31,21 @@ function readArms(home) {
     }
   } else {
     const runs = path.join(home, 'scheduled-plans', 'runs');
-    let files = [];
-    try { files = fs.readdirSync(runs).filter((f) => f.endsWith('.log')); } catch { files = []; }
-    for (const f of files) {
-      let txt = '';
-      try { txt = fs.readFileSync(path.join(runs, f), 'utf8'); } catch { continue; }
-      const m = txt.match(/\[scheduler\] model-trial: arm=(trial|control)/);
-      if (m) add(f.replace(/(-\d{6,}.*)?\.log$/, ''), m[1]);
+    const LINE = /^\[scheduler\] model-trial: arm=(trial|control) model=\S+ goal=\S+$/;
+    let runIds = [];
+    try { runIds = fs.readdirSync(runs, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { runIds = []; }
+    for (const id of runIds) {
+      let files = [];
+      try { files = fs.readdirSync(path.join(runs, id)).filter((f) => f.endsWith('.log') && !f.endsWith('.investigation.log')); } catch { continue; }
+      for (const f of files) {
+        let txt = '';
+        try { txt = fs.readFileSync(path.join(runs, id, f), 'utf8'); } catch { continue; }
+        const slug = f.slice(0, -'.log'.length);
+        for (const line of txt.split('\n')) {
+          const m = line.trim().match(LINE);
+          if (m) add(slug, m[1]);
+        }
+      }
     }
   }
   return { first, mixed };
@@ -86,7 +95,8 @@ function main(argv) {
   const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
   const home = arg('--home') || process.env.SM_SCHEDULER_HOME || path.join(os.homedir(), '.claude', 'session-manager');
   const projects = arg('--projects') || path.join(os.homedir(), 'Projects');
-  const min = Number(arg('--min')) || 15;
+  const rawMin = arg('--min');
+  const min = typeof rawMin === 'string' && /^\d+$/.test(rawMin) ? Number(rawMin) : 15;
   const r = evaluate({ home, projects, min });
   process.stdout.write(`model-trial: trial=${r.counts.trial} control=${r.counts.control} min=${min}${r.mixed.length ? ` mixed=${r.mixed.join(',')}` : ''} ${r.ready ? 'READY' : 'NOT READY'}\n`);
   return r.ready ? 0 : 1;

@@ -443,7 +443,14 @@ function createFreefallRuntime(opts = {}) {
           if (timedOut) return resolve({ ok: false, outcome: 'timeout', output: capTail(out) });
           if (spawnErr) return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) });
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
-          if (code !== 0) return resolve({ ok: false, outcome: 'error', output: capTail(err) });
+          if (code !== 0) {
+            const text = /no more output formats/.test(out) ? out : /no more output formats/.test(err) ? err : '';
+            if (text) {
+              const line = text.split(/\r?\n/).find((l) => /no more output formats/.test(l)) || '';
+              return resolve(require('./desktopContract.cjs').withMessage({ ok: false, outcome: 'error', reason: 'capture-format-unsupported', detail: line.trim().slice(0, 200) }));
+            }
+            return resolve({ ok: false, outcome: 'error', output: capTail(err) });
+          }
           resolve({ ok: true, outcome: 'done', output: capTail(out) });
         };
         child.on('exit', (code) => finish(code));

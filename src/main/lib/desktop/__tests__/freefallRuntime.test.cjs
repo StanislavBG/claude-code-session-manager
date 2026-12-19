@@ -296,3 +296,17 @@ test('darwin: start/runTask/status answer mac-embedded-kernel-pending; never ope
   expect(h.calls).toHaveLength(0);
   expect(readiness).not.toHaveBeenCalled();
 });
+
+test('client capture-format failure maps to capture-format-unsupported; other errors stay unmapped', async () => {
+  const LINE = 'error: pipewire: the capture stream failed (no more output formats)...';
+  const run = async (stdout, code) => {
+    const h = harness({ listening: true, onClient: (c) => setTimeout(() => { if (stdout) c.stdout.emit('data', stdout); c.stderr.emit('data', 'boom'); c.emit('exit', code); }, 0) });
+    return h.rt.runTask({ text: 'a', mode: 'guide' });
+  };
+  const r = await run(LINE + '\nmore', 1);
+  expect(r).toMatchObject({ ok: false, reason: 'capture-format-unsupported', detail: LINE });
+  expect(r.message).toMatch(/^Screen capture failed/);
+  const other = await run('error: something else', 1);
+  expect(other).toMatchObject({ ok: false, outcome: 'error', output: 'boom' });
+  expect(other.reason).toBeUndefined();
+});

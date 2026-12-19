@@ -219,3 +219,61 @@ test('formatPromptCacheLog including zeros', () => {
   expect(sched.formatPromptCacheLog({ pluginsOff: 0, agentsDenied: 0 })).toBe('[scheduler] prompt-cache: plugins-off=0 agents-denied=0');
   expect(sched.formatPromptCacheLog({ pluginsOff: 2, agentsDenied: 3 })).toBe('[scheduler] prompt-cache: plugins-off=2 agents-denied=3');
 });
+
+// ---------- probe ordering (PRD 5987) ----------
+const caps = require('../lib/claude/claudeCliCaps.cjs');
+const SNAPSHOT = [
+  '-p', '--model', 'opus', '--append-system-prompt', 'You are dev-lead.', '--strict-mcp-config',
+  '--settings', '{"sandbox":{"enabled":true}}', '--permission-prompts', 'none',
+  '--disallowedTools', 'ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree',
+  '--disallowedTools=Skill(x:y)', '--output-format', 'stream-json', '--verbose', '--session-id', 'sess-1',
+];
+const helpStub = (text, { async = false } = {}) => (file, args, opts, cb) => {
+  if (async) setImmediate(() => cb(null, text)); else cb(null, text);
+};
+
+afterAll(() => {
+  caps._setExecFileForTest(null);
+  caps._resetForTest();
+});
+
+test('buildClaudeSpawnArgs literal argv snapshot (no promptCache)', async () => {
+  await caps.ensureCliCapsProbed();
+  caps._resetForTest();
+  caps._setExecFileForTest(helpStub('Usage: claude\n  --permission-prompts <mode>\n'));
+  await caps.ensureCliCapsProbed();
+  const args = sched.buildClaudeSpawnArgs({
+    ...BASE,
+    sandboxArgs: ['--settings', '{"sandbox":{"enabled":true}}'],
+    skillDeny: ['--disallowedTools=Skill(x:y)'],
+  });
+  expect(args).toEqual(SNAPSHOT);
+});
+
+test('source guard: executeJob builds the prompt cache only after the probe', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scheduler.cjs'), 'utf8');
+  const hits = src.split('\n').filter((l) => /(^|[^A-Za-z_])buildJobPromptCache\(/.test(l));
+  expect(hits.map((l) => l.trim())).toEqual([
+    'function buildJobPromptCache({ personaResolution, cwd, home, deps = {} } = {}) {',
+    'return buildJobPromptCache(opts);',
+  ]);
+  expect(src).toContain('await buildJobPromptCacheAfterProbe({ personaResolution, cwd, home: os.homedir() })');
+});
+
+test('buildJobPromptCacheAfterProbe awaits a late probe', async () => {
+  caps._resetForTest();
+  caps._setExecFileForTest(helpStub('--permission-prompts\n--exclude-dynamic-system-prompt-sections\n', { async: true }));
+  const p = sched.buildJobPromptCacheAfterProbe({ cwd: tmpHome, home: tmpHome });
+  expect(caps.excludeDynamicSectionsArgs()).toEqual([]);
+  const r = await p;
+  expect(r.promptCache.excludeDynamicArgs).toContain('--exclude-dynamic-system-prompt-sections');
+});
+
+test('buildJobPromptCacheAfterProbe: probe error or throw resolves with []', async () => {
+  for (const stub of [(f, a, o, cb) => cb(new Error('ENOENT')), () => { throw new Error('boom'); }]) {
+    caps._resetForTest();
+    caps._setExecFileForTest(stub);
+    const r = await sched.buildJobPromptCacheAfterProbe({ cwd: tmpHome, home: tmpHome });
+    expect(r.promptCache.excludeDynamicArgs).toEqual([]);
+  }
+});

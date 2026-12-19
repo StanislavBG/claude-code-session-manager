@@ -6638,6 +6638,12 @@ function buildJobPromptCache({ personaResolution, cwd, home, deps = {} } = {}) {
   };
 }
 
+/** Awaits the CLI caps probe first so excludeDynamicArgs reflects the real CLI (ensureCliCapsProbed never rejects). */
+async function buildJobPromptCacheAfterProbe(opts) {
+  await ensureCliCapsProbed();
+  return buildJobPromptCache(opts);
+}
+
 /** Pure: add the 5-minute prompt-cache TTL unless launchEnv sets the key. */
 function applyPromptCacheEnv(childEnv, launchEnv) {
   for (const [k, v] of Object.entries(headlessPromptCache.HEADLESS_PROMPT_CACHE_ENV)) {
@@ -7289,7 +7295,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // packs (snapshot-pinned when pinned) do not carry.
   const skillDeny = await resolveSkillDeny({ packs: personaResolution.packs || [], loadout: personaResolution.loadout, cwd });
   safeLog(`[scheduler] skills=${skillDeny.denied} denied for ${job.slug}\n`);
-  const jobPromptCache = buildJobPromptCache({ personaResolution, cwd, home: os.homedir() });
+  const jobPromptCache = await buildJobPromptCacheAfterProbe({ personaResolution, cwd, home: os.homedir() });
   safeLog(`${formatPromptCacheLog(jobPromptCache)}\n`);
   // Declared capabilities, fail-closed: an MCP server (declared or tool-named)
   // missing from the resolved known map, or an unknown persona-declared pack,
@@ -16973,6 +16979,7 @@ async function readQueueHealth(cwd) {
 
 module.exports = {
   buildJobPromptCache,
+  buildJobPromptCacheAfterProbe,
   applyPromptCacheEnv,
   formatPromptCacheLog,
   readQueueHealth,

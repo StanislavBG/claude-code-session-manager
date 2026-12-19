@@ -48,6 +48,37 @@ changed.</p>
 <p>Every Session and every work order spends real usage against your Claude Code plan. The
 <a href="#cockpit-tour">usage meters and cost history around the cockpit</a> show you where that's
 going, so a plan running hotter than expected gets noticed in an afternoon, not a month.</p>
+<p>Most usage goes to two things: fresh context the model hasn't seen yet, and the answers it
+writes. Re-reading what it already saw is cheap. Each turn, Claude Code resends your conversation,
+but the part it sent recently comes from a cache at a fraction of the price. Usage climbs when
+that cache has to be rebuilt from scratch.</p>
+<p>The <strong>Where your tokens go</strong> panel on the History page shows the last 7 days of
+usage, split by run kind and by token type. Under the bars it may show a few findings:</p>
+<ul>
+<li><strong>Startup writes.</strong> A large share goes to priming new sessions. Trim what every
+session loads at the start: MCP servers, CLAUDE.md files, and tools.</li>
+<li><strong>Cold resumes.</strong> A large share goes to turns that rebuild an expired cache
+mid-session. Come back to idle sessions sooner, or start a fresh one instead.</li>
+<li><strong>Output heavy.</strong> A large share goes to the model's own answers. Ask for shorter
+answers, or use lower effort where long output isn't needed.</li>
+<li><strong>Job cache length.</strong> Scheduled jobs are still writing 1-hour cache entries,
+which cost more than 5-minute ones. It shows up only while jobs still write 1-hour entries, so it
+fades on its own once they stop.</li>
+</ul>
+<p>The habits that matter:</p>
+<ul>
+<li>Pick the model and effort at the start of a Session, not halfway through.</li>
+<li>Switching models mid-session throws away the cache, so the next turn rebuilds the whole
+conversation at full price.</li>
+<li>Coming back after more than an hour rebuilds the cache too, so start a fresh Session for a new
+task.</li>
+<li>Use <code>/rewind</code> instead of <code>/compact</code> to abandon a path, because rewinding
+keeps the cached start of the conversation and compacting rewrites it.</li>
+<li>Re-reading the same files is cheap, so plugins that block repeat reads aren't worth it.</li>
+</ul>
+<p>Session Manager already trims scheduled work for you. Each job starts with a smaller skill and
+agent listing and uses the 5-minute cache, since its turns come quickly. Your interactive Sessions
+keep the 1-hour cache, so a short break doesn't cost you a rebuild.</p>
 
 <h2>Habits that keep you safe</h2>
 

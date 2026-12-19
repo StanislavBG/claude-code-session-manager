@@ -117,3 +117,5 @@ Kit folder: **`src/renderer/components/chat/`** (new) holds C1, C3–C13 + RawLo
 - At wide windows the feed keeps a centred ~760px reading column while the header spans the pane; long lines
   hurt reading more than the misalignment costs.
 - A summary headline longer than two lines is clamped, full text in its tooltip; the reply itself is one click away.
+- The composer's Send/Queue button stays pale while the box is empty (disabled), dark once there is something to
+  send; the mock shows it always dark. A pale disabled button tells the user nothing will be sent.

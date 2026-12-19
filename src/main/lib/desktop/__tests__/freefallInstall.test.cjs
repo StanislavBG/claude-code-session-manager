@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { ensureInstalled, isInstalled, walkSafeLinks } = require('../freefallInstall.cjs');
+const { ensureInstalled, isInstalled, walkSafeLinks, escapes, outside } = require('../freefallInstall.cjs');
 
 const BODY = Buffer.from('fake-artifact-bytes');
 const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
@@ -235,4 +235,26 @@ test('sm install end to end: real tar with an escaping chained link -> extract-f
   expect(r).toEqual({ ok: false, reason: 'extract-failed' });
   expect(console.warn).toHaveBeenCalledWith('[freefallInstall] extract-failed: unsafe symlink in archive: python/q');
   expect(fs.existsSync(path.join(home, '.claude/session-manager/desktop/sm1/.verified'))).toBe(false);
+});
+
+test('outside(): only real .. segments or absolute rels leave the base', () => {
+  for (const r of ['..', '../x', `..${path.sep}x`, '/abs']) expect(outside(r)).toBe(true);
+  for (const r of ['..foo', 'a/..b', '..foo/x', '']) expect(outside(r)).toBe(false);
+});
+
+test('escapes(): archive entry ..foo/x accepted, ../x and ..\\x rejected', () => {
+  const d = path.join(os.tmpdir(), 'ff-esc');
+  expect(escapes(d, '..foo/x')).toBe(false);
+  expect(escapes(d, '../x')).toBe(true);
+  expect(escapes(d, '..\\x')).toBe(true);
+});
+
+test('walkSafeLinks: link to in-tree ..foo dir accepted, ../x escaping link rejected', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-dd-'));
+  fs.mkdirSync(path.join(d, '..foo'));
+  fs.symlinkSync('..foo', path.join(d, 'ok'));
+  expect(() => walkSafeLinks(fs, d)).not.toThrow();
+  fs.symlinkSync('../x', path.join(d, 'bad'));
+  expect(() => walkSafeLinks(fs, d)).toThrow('unsafe symlink in archive: bad');
+  fs.rmSync(d, { recursive: true, force: true });
 });

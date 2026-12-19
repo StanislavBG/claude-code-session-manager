@@ -108,12 +108,17 @@ async function download(asset, partPath, fetchImpl, fsImpl) {
   }
 }
 
+/** True when a path.relative() result leaves its base: '..', '../x' (either separator) or absolute. '..foo' stays inside. */
+function outside(rel) {
+  return rel === '..' || rel.startsWith('..' + path.sep) || rel.startsWith('../') || path.isAbsolute(rel);
+}
+
 /** True when a tar member name would land outside dir. */
 function escapes(dir, name) {
   const n = name.replace(/\\/g, '/');
   if (!n || n.startsWith('/') || /^[A-Za-z]:/.test(n)) return true;
   const rel = path.relative(dir, path.resolve(dir, n));
-  return rel.startsWith('..') || path.isAbsolute(rel);
+  return outside(rel);
 }
 
 /**
@@ -138,7 +143,7 @@ function walkSafeLinks(fsImpl, dir, sub = '', realRoot = fsImpl.realpathSync(dir
       let real;
       try { real = String(fsImpl.realpathSync(path.join(dir, rel))); } catch { real = null; }
       const r = real === null ? null : path.relative(realRoot, real);
-      if (r === null || r.startsWith('..') || path.isAbsolute(r)) {
+      if (r === null || outside(r)) {
         throw new Error(`unsafe symlink in archive: ${rel}`);
       }
       continue;
@@ -308,4 +313,4 @@ function isInstalled(opts = {}) {
   }
 }
 
-module.exports = { ensureInstalled, isInstalled, smBinaries, DOWNLOAD_TIMEOUT_MS, walkSafeLinks };
+module.exports = { ensureInstalled, isInstalled, smBinaries, DOWNLOAD_TIMEOUT_MS, walkSafeLinks, escapes, outside };

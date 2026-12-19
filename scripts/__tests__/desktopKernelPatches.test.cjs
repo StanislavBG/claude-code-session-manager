@@ -221,8 +221,25 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
   });
 });
 
-test('run() moves the patched copy with moveTree (cross-device safe)', () => {
-  const src = fs.readFileSync(SCRIPT, 'utf8');
-  expect(src).toMatch(/moveTree\(copy, o\.out\)/);
-  expect(src).not.toMatch(/fs\.renameSync\(copy, o\.out\)/);
+test('run() --out moves the patched copy into place and leaves no temp copy', () => {
+  const dest = path.join(tmp, 'moved-out');
+  const logs = [];
+  const code = require('../desktop-kernel/apply-patches.cjs').run(
+    ['--patches-root', patchesRoot, '--out', dest, src, 'v1.0.0'],
+    { log: (m) => logs.push(m), error: (m) => logs.push(m) },
+  );
+  expect(code).toBe(0);
+  expect(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8')).toContain('sm-desktop');
+  expect(fs.existsSync(path.join(dest, '.git'))).toBe(false);
+});
+
+test('moveTree falls back to copy+remove on EXDEV (cross-device safe)', () => {
+  const { moveTree } = require('../desktop-kernel/apply-patches.cjs');
+  const a = fs.mkdtempSync(path.join(tmp, 'mt-src-'));
+  fs.writeFileSync(path.join(a, 'f.txt'), 'hi');
+  const b = path.join(tmp, 'mt-dest');
+  const exdev = { ...fs, renameSync: () => { const e = new Error('xdev'); e.code = 'EXDEV'; throw e; } };
+  moveTree(a, b, exdev);
+  expect(fs.readFileSync(path.join(b, 'f.txt'), 'utf8')).toBe('hi');
+  expect(fs.existsSync(a)).toBe(false);
 });

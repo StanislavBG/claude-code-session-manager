@@ -82,7 +82,8 @@ sale. Through 2.0.0 it was sold as the `session_manager` one-time purchase
 in-flight payment still resolves, and past buyers keep their entitlement rows. It must never gate
 a chapter or a download. Server contract lives in `~/Projects/Bilko/server/routes/manual.ts`; the
 product constants are in `~/Projects/Bilko/shared/manual-catalog.ts`. See
-[`RELEASE-2.0.1.md`](RELEASE-2.0.1.md).
+[`RELEASE-2.0.1.md`](RELEASE-2.0.1.md). 2.14.0 notes:
+[`RELEASE-2.14.0.md`](RELEASE-2.14.0.md).
 
 ## Figures
 

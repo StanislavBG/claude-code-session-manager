@@ -39,14 +39,13 @@ test('no config: unchanged', () => {
 test('exact log line', () => {
   expect(formatModelTrialLog({ arm: 'control', model: 'opus', goalType: 'doc' })).toBe('[scheduler] model-trial: arm=control model=opus goal=doc');
 });
-test('source order: resolve between personaResolution and buildClaudeSpawnArgs', () => {
-  const src = fs.readFileSync(path.join(__dirname, '../scheduler.cjs'), 'utf8');
-  const a = src.indexOf('const personaResolution = await resolveJobAgentSnapshot(');
-  const b = src.indexOf('const trialResolution = await resolveJobTrialForSpawn(');
-  const c = src.indexOf('const jobArgs = buildClaudeSpawnArgs(');
-  expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a); expect(c).toBeGreaterThan(b);
-  const call = src.slice(c, c + 300);
-  expect(call).toContain('model: trialResolution.model'); expect(call).toContain('effort: trialResolution.effort');
+test('trial arm model reaches the spawn argv', async () => {
+  const deps = mkDeps({ ledger: { slug: '1-a', arm: 'trial', model: 'haiku', goal: 'wire' } });
+  const r = await resolveJobTrialForSpawn({ ...spawnIn, prdPath: null, deps });
+  const argBase = { sessionId: 's', resume: false, systemPrompt: 'You are dev-lead.', toolScope: null };
+  const args = buildClaudeSpawnArgs({ ...argBase, model: r.model, effort: r.effort });
+  expect(args).toEqual(buildClaudeSpawnArgs({ ...argBase, model: 'haiku', effort: r.effort }));
+  expect(args).not.toEqual(buildClaudeSpawnArgs({ ...argBase, model: 'opus', effort: r.effort }));
 });
 
 const mkDeps = ({ config = null, ledger = null } = {}) => ({

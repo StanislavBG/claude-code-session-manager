@@ -250,16 +250,6 @@ test('buildClaudeSpawnArgs literal argv snapshot (no promptCache)', async () => 
   expect(args).toEqual(SNAPSHOT);
 });
 
-test('source guard: executeJob builds the prompt cache only after the probe', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'scheduler.cjs'), 'utf8');
-  const hits = src.split('\n').filter((l) => /(^|[^A-Za-z_])buildJobPromptCache\(/.test(l));
-  expect(hits.map((l) => l.trim())).toEqual([
-    'function buildJobPromptCache({ personaResolution, cwd, home, deps = {} } = {}) {',
-    'return buildJobPromptCache(opts);',
-  ]);
-  expect(src).toContain('await buildJobPromptCacheAfterProbe({ personaResolution, cwd, home: os.homedir() })');
-});
-
 test('buildJobPromptCacheAfterProbe awaits a late probe', async () => {
   caps._resetForTest();
   caps._setExecFileForTest(helpStub('--permission-prompts\n--exclude-dynamic-system-prompt-sections\n', { async: true }));

@@ -17,7 +17,7 @@ const SHIPPED = path.resolve(__dirname, '../../src/main/lib/desktop/freefall.loc
 // The shipped lock is the SM kernel; these cases cover the upstream bump path on an upstream fixture
 // built from the shipped upstream fields (sm fields stripped).
 const UPSTREAM_FIXTURE = (() => {
-  const { kernelSource, smRepo, smReleaseTag, smAssets, smSupervisedDrive, ...up } = JSON.parse(fs.readFileSync(SHIPPED, 'utf8'));
+  const { kernelSource, smRepo, smReleaseTag, smAssets, smSupervisedDrive, ...up } = require(SHIPPED);
   return JSON.stringify(up, null, 2) + '\n';
 })();
 

@@ -28,8 +28,8 @@ const CONCURRENCY = 4;
 
 /** @type {Map<string, { mtimeMs: number, size: number, rows: Row[] }>} */
 const memo = new Map();
-/** @type {Promise<ReturnType<typeof computeTokenAttribution>> | null} */
-let inFlight = null;
+/** @type {Map<string, Promise<ReturnType<typeof computeTokenAttribution>>>} */
+const inFlight = new Map();
 let parseCount = 0;
 
 /** @param {unknown} v */
@@ -92,6 +92,7 @@ async function statFile(p) {
 async function listFolder(folderPath, folder, cutoff) {
   /** @type {FileInfo[]} */
   const out = [];
+  /** @type {import('fs').Dirent[]} */
   let entries;
   try { entries = await fsp.readdir(folderPath, { withFileTypes: true }); } catch { return out; }
   /** @param {string} p @param {boolean} subagent */
@@ -173,13 +174,27 @@ async function scan({ projectsDir, nowMs, taskIds } = {}) {
 }
 
 /**
- * Concurrent calls share one in-flight promise.
+ * In-flight key: projects dir + cutoff day (taskIds deliberately excluded).
+ * @param {{ projectsDir?: string, nowMs?: number }} [opts]
+ * @returns {string}
+ */
+function inFlightKey(opts = {}) {
+  const dir = opts.projectsDir || path.join(os.homedir(), '.claude', 'projects');
+  const now = typeof opts.nowMs === 'number' ? opts.nowMs : Date.now();
+  return `${dir}|${Math.floor((now - WEEK_MS) / 86400000)}`;
+}
+
+/**
+ * Concurrent calls with the same projectsDir + cutoff day share one in-flight promise.
  * @param {{ projectsDir?: string, nowMs?: number, taskIds?: Set<string> }} [opts]
  */
 function gatherTokenAttribution(opts) {
-  if (inFlight) return inFlight;
-  inFlight = scan(opts).finally(() => { inFlight = null; });
-  return inFlight;
+  const key = inFlightKey(opts);
+  const hit = inFlight.get(key);
+  if (hit) return hit;
+  const p = scan(opts).finally(() => { if (inFlight.get(key) === p) inFlight.delete(key); });
+  inFlight.set(key, p);
+  return p;
 }
 
 function registerTokenAttributionHandlers() {
@@ -195,7 +210,7 @@ function registerTokenAttributionHandlers() {
 
 const __testing = {
   parseCount: () => parseCount,
-  reset: () => { memo.clear(); parseCount = 0; inFlight = null; },
+  reset: () => { memo.clear(); parseCount = 0; inFlight.clear(); },
 };
 
 module.exports = { gatherTokenAttribution, registerTokenAttributionHandlers, __testing };

@@ -14,6 +14,7 @@
   },
   "include": [
     "src/main/lib/desktop/smArchiveLayout.cjs",
+    "src/main/lib/usage/tokenAttribution.cjs",
     "src/main/lib/claude/sandboxPlaceholders.cjs",
     "src/main/lib/claude/headlessPromptCache.cjs",
     "src/main/lib/promptSessionSchema.cjs",

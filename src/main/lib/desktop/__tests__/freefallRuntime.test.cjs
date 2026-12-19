@@ -215,74 +215,6 @@ function macHarness(o = {}) {
   });
   return { rt, calls, spawns };
 }
-const off = () => { const e = new Error('brain-not-running'); e.reason = 'brain-not-running'; throw e; };
-
-test('darwin start reuses a running app (never re-opens)', async () => {
-  const h = macHarness({ answer: () => [] });
-  expect(await h.rt.start()).toEqual({ ok: true });
-  expect(h.spawns).toHaveLength(0);
-});
-
-test('darwin start opens the app and succeeds on the third poll', async () => {
-  let n = 0;
-  const h = macHarness({ answer: (op) => { if (op === 'tasks' && ++n < 4) off(); return []; } });
-  expect(await h.rt.start()).toEqual({ ok: true });
-  expect(h.spawns).toEqual([{ cmd: 'open', args: ['-a', '/fx/ff/Freefall.app'] }]);
-  expect(n).toBe(4);
-});
-
-test('darwin start gives up after 15 s', async () => {
-  const h = macHarness({ answer: off });
-  expect(await h.rt.start()).toEqual({ ok: false, reason: 'control-socket-closed' });
-  expect(MACOS_REASON).toBe('macos-use-freefall-app');
-});
-
-test('darwin runTask sends only text+mode, accepts drive', async () => {
-  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 't1' } : []) });
-  const r = await h.rt.runTask({ text: 'open notes', mode: 'drive', app: 'Notes', seconds: 30 });
-  expect(r).toEqual({ ok: true, outcome: 'started', taskId: 't1' });
-  const req = h.calls.find((c) => c.op === 'run_task');
-  expect(req.args).toEqual({ text: 'open notes', mode: 'drive' });
-  expect('provider' in req.args).toBe(false);
-});
-
-test('darwin runTask: one tasks call when running, one open when closed', async () => {
-  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 't1' } : []) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
-  expect(h.calls.map((c) => c.op)).toEqual(['tasks', 'run_task']);
-  expect(h.spawns).toHaveLength(0);
-  let n = 0;
-  const c = macHarness({ answer: (op) => { if (op === 'tasks' && ++n < 3) off(); return op === 'run_task' ? { task_id: 't2' } : []; } });
-  expect(await c.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: true, outcome: 'started', taskId: 't2' });
-  expect(c.spawns).toEqual([{ cmd: 'open', args: ['-a', '/fx/ff/Freefall.app'] }]);
-  expect(c.calls.filter((x) => x.op === 'run_task')).toHaveLength(1);
-});
-
-test('darwin runTask: missing task_id, refused detail, offline', async () => {
-  const bad = macHarness({ answer: (op) => (op === 'run_task' ? {} : []) });
-  expect(await bad.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'bad-response' });
-  const ref = macHarness({ answer: (op) => { if (op === 'run_task') throw new Error('x'.repeat(300)); return []; } });
-  const r = await ref.rt.runTask({ text: 'a', mode: 'guide' });
-  expect(r.reason).toBe('freefall-refused');
-  expect(r.detail).toHaveLength(200);
-  const dead = macHarness({ answer: (op) => { if (op === 'run_task') off(); return []; } });
-  expect(await dead.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'control-socket-closed' });
-});
-
-test('darwin busy, freed slot, status, stopTask', async () => {
-  let tasks = [{ task_id: 'a', state: 'running', outcome: null }];
-  const h = macHarness({ answer: (op) => (op === 'run_task' ? { task_id: 'b' } : op === 'stop' ? true : tasks) });
-  expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'busy' });
-  const s = await h.rt.status();
-  expect(s).toMatchObject({ taskRunning: true, brainRunning: true, modes: ['dry-run', 'guide', 'background', 'drive'], tasks });
-  tasks = [{ task_id: 'a', state: 'done', outcome: 'success' }];
-  expect((await h.rt.status()).taskRunning).toBe(false);
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).taskId).toBe('b');
-  expect(await h.rt.stopTask()).toEqual({ ok: true, stopped: true });
-  expect(h.calls.at(-1).op).toBe('stop');
-  const d = macHarness({ answer: off });
-  expect(await d.rt.status()).toMatchObject({ modes: [], tasks: [], taskRunning: false });
-});
 
 test('ac-6 status, stop, stopAllSync', async () => {
   const h = harness();
@@ -350,121 +282,17 @@ test('status() never calls install; start/runTask refuse not-installed without i
   expect(install).toHaveBeenCalledTimes(0);
 });
 
-test('darwin: reachable control socket skips the install pre-check', async () => {
-  const install = vi.fn(async () => INST);
-  const controlCall = vi.fn(async (op) => (op === 'tasks' ? [] : { task_id: 't1' }));
-  const h = harness({ platform: 'darwin', install, notInstalled: true, controlCall });
-  expect(await h.rt.start()).toEqual({ ok: true });
-  expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: true, outcome: 'started', taskId: 't1' });
-  const down = harness({ platform: 'darwin', install, notInstalled: true, controlCall: vi.fn(async () => { throw new Error('down'); }) });
-  expect(await down.rt.start()).toEqual({ ok: false, reason: 'not-installed' });
-  expect(install).toHaveBeenCalledTimes(0);
-});
 
-test('darwin status: socket up + ready readiness → ready true', async () => {
-  const h = macHarness({ answer: () => [] });
-  expect(await h.rt.status()).toMatchObject({ ready: true, readiness: { problems: [] } });
-});
 
-test('darwin status: socket up but problems → ready false', async () => {
-  const rd = { problems: [{ code: 'accessibility-off', fix: 'x' }] };
-  const h = macHarness({ answer: () => [], readiness: async () => rd });
-  expect(await h.rt.status()).toMatchObject({ ready: false, readiness: rd });
-});
-
-test('darwin status: socket down + onboarding-incomplete → ready false, reason kept', async () => {
-  const rd = { problems: [{ code: 'onboarding-incomplete', fix: 'x' }] };
-  const h = macHarness({ answer: off, readiness: async () => rd });
-  const s = await h.rt.status();
-  expect(s).toMatchObject({ ready: false, reason: 'app-not-running', readiness: rd });
-  expect(s.readiness.problems.length).toBeGreaterThan(0);
-});
-
-const okAnswer = (op) => (op === 'run_task' ? { task_id: 't1' } : []);
-const rdOf = (x) => async () => ({ running: true, launchedAt: 0, problems: [], ...x });
-
-test('darwin provider guard: refusal order unknown -> Demo -> not-local -> restart-needed', async () => {
-  const W = () => 100;
-  // unreadable provider wins over everything
-  let h = macHarness({ answer: okAnswer, hostedConsent: true, prefsWrittenAt: W, readiness: rdOf({ provider: null }) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
-  h = macHarness({ answer: okAnswer, readiness: async () => { throw new Error('x'); } });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
-  // Demo refused even with consent, before restart check
-  h = macHarness({ answer: okAnswer, hostedConsent: true, prefsWrittenAt: W, readiness: rdOf({ provider: 'Demo' }) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('demo-provider');
-  // hosted without consent, before restart check, names the provider
-  h = macHarness({ answer: okAnswer, prefsWrittenAt: W, readiness: rdOf({ provider: 'OpenAI' }) });
-  const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
-  expect(r).toMatchObject({ ok: false, reason: 'provider-not-local', provider: 'OpenAI' });
-  expect(r.detail).toContain('OpenAI');
-  // restart pending last
-  h = macHarness({ answer: okAnswer, prefsWrittenAt: W, readiness: rdOf({ provider: 'Local', launchedAt: 50 }) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('restart-needed');
+test('darwin: start/runTask/status answer mac-embedded-kernel-pending; never open, socket or readiness', async () => {
+  const readiness = vi.fn(async () => ({ running: true, problems: [] }));
+  const h = macHarness({ answer: () => [], readiness });
+  expect(await h.rt.start()).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  expect(await h.rt.runTask({ text: 'hi', mode: 'drive' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  const st = await h.rt.status();
+  expect(st).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending', platform: 'darwin' });
+  expect(await h.rt.stopTask()).toEqual({ ok: true, stopped: false });
+  expect(h.spawns).toHaveLength(0);
   expect(h.calls).toHaveLength(0);
-});
-
-test('darwin provider guard: Local allowed, hosted with consent allowed, unknown name refused', async () => {
-  let h = macHarness({ answer: okAnswer, readiness: rdOf({ provider: 'Local' }) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
-  h = macHarness({ answer: okAnswer, hostedConsent: true, readiness: rdOf({ provider: 'Anthropic' }) });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
-  for (const name of ['local', 'Ollama', 'SomethingNew']) {
-    h = macHarness({ answer: okAnswer, hostedConsent: true, readiness: rdOf({ provider: name }) });
-    expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('provider-unknown');
-  }
-});
-
-test('darwin: write while running -> restart-needed; relaunch after the write -> allowed when Local', async () => {
-  let written = 1000;
-  let launchedAt = 500;
-  let gen = 0; // readiness is cached 2 s; bump the generation to force a fresh read
-  const h = macHarness({
-    answer: okAnswer,
-    settingsGeneration: () => gen,
-    prefsWrittenAt: () => written,
-    clearPrefsWrittenAt: () => { written = null; },
-    readiness: async () => ({ provider: 'Local', running: true, launchedAt, problems: [] }),
-  });
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('restart-needed');
-  launchedAt = 2000; gen += 1;
-  expect((await h.rt.runTask({ text: 'a', mode: 'guide' })).ok).toBe(true);
-  expect(written).toBe(null);
-});
-
-const RD_OK = { provider: 'Local', running: true, launchedAt: 0, problems: [] };
-test('darwin unreachable app: cause picked in order, never macos-use-freefall-app', async () => {
-  const cases = [
-    [{ ...RD_OK, running: false, problems: [{ code: 'app-not-running' }] }, 'app-not-running'],
-    [{ ...RD_OK, problems: [{ code: 'onboarding-incomplete' }] }, 'onboarding-incomplete'],
-    [RD_OK, 'control-socket-closed'],
-  ];
-  for (const [rd, want] of cases) {
-    // runTask: guard reads readiness too, so the provider must stay valid
-    const dead = macHarness({ answer: (op) => { if (op === 'run_task') off(); return []; }, readiness: async () => rd });
-    expect((await dead.rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe(want);
-    const st = await macHarness({ answer: off, readiness: async () => rd }).rt.status();
-    expect(st.reason).toBe(want);
-    expect(await macHarness({ answer: off, readiness: async () => rd }).rt.start()).toEqual({ ok: false, reason: want });
-  }
-});
-
-test('darwin: mode unavailable on this client -> mode-unavailable-for-provider', async () => {
-  const h = macHarness({ answer: (op) => { if (op === 'run_task') throw new Error('freefall-refused: mode unavailable on this client'); return []; } });
-  expect(await h.rt.runTask({ text: 'a', mode: 'drive' })).toEqual({ ok: false, reason: 'mode-unavailable-for-provider' });
-});
-
-test('darwin status: stopped task cause from brain.log tail', async () => {
-  const tasks = [{ task_id: 1, state: 'x', outcome: 'stopped' }, { task_id: 2, state: 'x', outcome: 'done' }];
-  const mk = (readTail) => macHarness({ answer: () => tasks, readTail }).rt.status();
-  const seen = [];
-  const s1 = await mk(async (p, n) => { seen.push([p, n]); return 'blah\nAccessibility is off\n'; });
-  expect(seen[0][0]).toMatch(/Library\/Logs\/Freefall\/brain\.log$/);
-  expect(seen[0][1]).toBe(64 * 1024);
-  expect(s1.tasks[0].cause).toBe('accessibility-off');
-  expect(s1.tasks[1].cause).toBeUndefined();
-  expect((await mk(async () => 'no frames captured')).tasks[0].cause).toBe('accessibility-off');
-  expect((await mk(async () => 'all good')).tasks[0].cause).toBeUndefined();
-  const missing = await mk(async () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; });
-  expect(missing.tasks[0].cause).toBeUndefined();
+  expect(readiness).not.toHaveBeenCalled();
 });

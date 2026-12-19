@@ -11,11 +11,11 @@ const contract = require('../desktopContract.cjs');
 const { registerDesktopIpc } = require('../desktopIpc.cjs');
 const { registerAdminRoute } = require('../desktopAdminRoutes.cjs');
 
-function both({ isInstalled, platform, socketUp } = {}) {
+function both({ isInstalled, platform } = {}) {
   const audits = [];
   const rt = { status: async () => ({}), runTask: vi.fn(async () => ({ ok: true, outcome: 'done' })), stopTask: async () => ({}), start: async () => ({}), stop: async () => ({}) };
   const install = vi.fn(async () => ({ ok: true }));
-  const common = { runtime: rt, install, readSettings: () => ({ enabled: true }), audit: (l) => audits.push(l), now: () => 'T', isInstalled, platform, socketUp };
+  const common = { runtime: rt, install, readSettings: () => ({ enabled: true }), audit: (l) => audits.push(l), now: () => 'T', isInstalled, platform };
   const ipc = {};
   registerDesktopIpc({ handle: (c, f) => { ipc[c] = f; } }, { schemas, ...common });
   const routes = new Map();
@@ -59,10 +59,19 @@ test('not installed: both paths answer not-installed without downloading or runn
   expect(h.audits.map((l) => l.outcome)).toEqual(['not-installed', 'not-installed']);
 });
 
-test('notInstalledCheck: darwin socket carve-out', async () => {
-  const no = () => ({ installed: false });
-  expect(await contract.notInstalledCheck({ isInstalled: no, platform: 'darwin', socketUp: async () => true })).toBeNull();
-  expect(await contract.notInstalledCheck({ isInstalled: no, platform: 'darwin', socketUp: async () => { throw new Error('x'); } })).toEqual({ ok: false, reason: 'not-installed' });
-  expect(await contract.notInstalledCheck({ isInstalled: no, platform: 'linux', socketUp: async () => true })).toEqual({ ok: false, reason: 'not-installed' });
-  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: true }), platform: 'linux' })).toBeNull();
+test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without probing the socket', async () => {
+  const sock = require('../freefallControlSocket.cjs');
+  const spy = vi.spyOn(sock, 'call');
+  const yes = () => ({ installed: true });
+  expect(await contract.notInstalledCheck({ isInstalled: yes, platform: 'darwin' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), platform: 'linux' })).toEqual({ ok: false, reason: 'not-installed' });
+  expect(await contract.notInstalledCheck({ isInstalled: yes, platform: 'linux' })).toBeNull();
+  const h = both({ isInstalled: yes, platform: 'darwin' });
+  const ok = { text: 'x', mode: 'guide' };
+  const want = { ok: false, reason: 'mac-embedded-kernel-pending', message: contract.refusalText('mac-embedded-kernel-pending') };
+  expect(await h.viaIpc(ok)).toEqual(want);
+  expect(await h.viaHttp(ok)).toEqual(want);
+  expect(h.rt.runTask).not.toHaveBeenCalled();
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });

@@ -132,6 +132,12 @@ function defaultExecFile(cmd, args) {
  */
 async function applyDesktopSettings(patch, opts = {}) {
   const platform = opts.platform || process.platform;
+  if (platform === 'darwin') {
+    // Mac: the Freefall.app prefs bridge is retired until the embedded kernel ships.
+    const w0 = writeDesktopSettings(patch, opts.home);
+    if (!w0.ok) return w0;
+    return { ok: true, settings: w0.settings, restartNeeded: false };
+  }
   if (platform === 'darwin' && patch && typeof patch.provider === 'string') {
     const pre = macPrefsFor({ provider: patch.provider, hostedConsent: true });
     if (pre.error) return { ok: false, reason: pre.error };

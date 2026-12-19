@@ -251,6 +251,7 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function startInner() {
+    if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
     const { provider } = readSettings();
     if (platform === 'darwin') {
       if (await macTasks()) return { ok: true };
@@ -314,6 +315,7 @@ function createFreefallRuntime(opts = {}) {
   }
 
   function stopTask() {
+    if (platform === 'darwin') return { ok: true, stopped: false };
     if (platform === 'darwin') {
       return controlCall('stop', {}).then(() => ({ ok: true, stopped: true }), () => ({ ok: true, stopped: false }));
     }
@@ -351,6 +353,7 @@ function createFreefallRuntime(opts = {}) {
   async function runTask(input) {
     const v = validate(input);
     if (v.error) return { ok: false, reason: v.error };
+    if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
     if (platform === 'darwin') {
       try { return await macRunTask(v); } catch { return { ok: false, reason: await macCause().catch(() => 'app-not-running') }; }
     }
@@ -407,6 +410,9 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function status() {
+    if (platform === 'darwin') {
+      return { installed: false, tag: null, brainRunning: false, taskRunning: false, platform, port: null, modes: [], tasks: [], ready: false, reason: 'mac-embedded-kernel-pending' };
+    }
     const inst = await checkInstalled();
     const base = {
       installed: inst.installed,

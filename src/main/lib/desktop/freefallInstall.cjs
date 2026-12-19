@@ -161,6 +161,8 @@ async function install(o) {
  * @returns {Promise<{ok:true, tag:string, dir:string, entry:string} | {ok:false, reason:string}>}
  */
 async function ensureInstalled(opts = {}) {
+  // Mac: the Freefall.app bridge is retired until the embedded kernel ships.
+  if ((opts.platform || process.platform) === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
   try {
     const o = {
       platform: opts.platform || process.platform,
@@ -194,6 +196,7 @@ function isInstalled(opts = {}) {
   let tag = null;
   try {
     const platform = opts.platform || process.platform;
+    if (platform === 'darwin') return { installed: false, tag: null };
     const arch = opts.arch || process.arch;
     const home = opts.home || os.homedir();
     const fsImpl = opts.fsImpl || nodeFs;

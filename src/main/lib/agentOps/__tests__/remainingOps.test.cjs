@@ -127,16 +127,13 @@ test('persona ops emit agents:changed through the shared notify body', async () 
   expect(sent).toEqual([['agents:changed', {}]]);
 });
 
-test('desktop.set_settings runs the shared applyDesktopSettings with the exact defaults argv', async () => {
+test('desktop.set_settings on darwin only writes desktop.json: zero execFile calls, no restart', async () => {
   const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'opsapply-'));
   const execCalls = [];
-  const { call } = setup({}, { desktopApplyOpts: { home, platform: 'darwin', execFile: async (c, a) => { execCalls.push([c, ...a]); return ''; }, macReadiness: async () => ({ running: false }) } });
+  const { call } = setup({}, { desktopApplyOpts: { home, platform: 'darwin', execFile: async (c, a) => { execCalls.push([c, ...a]); return ''; }, macReadiness: async () => ({ running: true }) } });
   const res = await call('desktop.set_settings', { provider: 'ollama:llava:7b' });
   expect(res.status).toBe(200);
   expect(res.body.result).toMatchObject({ ok: true, restartNeeded: false, settings: { provider: 'ollama:llava:7b' } });
-  expect(execCalls).toEqual([
-    ['defaults', 'write', 'ai.freefall.app', 'provider', '-string', 'Local'],
-    ['defaults', 'write', 'ai.freefall.app', 'model', '-string', 'llava:7b'],
-  ]);
+  expect(execCalls).toEqual([]);
 });

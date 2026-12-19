@@ -44,24 +44,17 @@ const NOT_INSTALLED = { ok: false, reason: 'not-installed' };
 
 /**
  * Not-installed pre-check; never downloads. Returns NOT_INSTALLED or null (go on).
- * darwin carve-out: a running Freefall.app answering its control socket counts as
- * installed even without our marker (the user may have installed it themselves).
- * o: { isInstalled, platform?, socketUp? }
+ * darwin: Mac desktop control is pending the embedded kernel; never probes anything.
+ * o: { isInstalled, platform? }
  */
-async function notInstalledCheck({ isInstalled, platform = process.platform, socketUp } = {}) {
+async function notInstalledCheck({ isInstalled, platform = process.platform } = {}) {
+  if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
   let installed = false;
   try {
     const r = await isInstalled();
     installed = !!(r && r.installed === true);
   } catch { installed = false; }
   if (installed) return null;
-  if (platform === 'darwin') {
-    const up = socketUp || (async () => {
-      await require('./freefallControlSocket.cjs').call('tasks', {});
-      return true;
-    });
-    try { if (await up()) return null; } catch { /* socket down */ }
-  }
   return NOT_INSTALLED;
 }
 

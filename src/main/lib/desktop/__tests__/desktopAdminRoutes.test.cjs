@@ -205,12 +205,13 @@ test('real runtime: uninstalled start + run-task answer not-installed with zero 
   expect(h.fetchImpl).toHaveBeenCalledTimes(1);
 });
 
-test('real runtime darwin: reachable control socket skips the not-installed pre-check', async () => {
+test('real runtime darwin: start + run-task answer mac-embedded-kernel-pending; socket never called', async () => {
   enable(true);
   const controlCall = vi.fn(async (op) => (op === 'tasks' ? [] : { task_id: 7 }));
   const h = realHarness({ platform: 'darwin', controlCall });
-  expect(await h.call('POST', '/admin/desktop/start')).toEqual({ status: 200, body: { ok: true } });
-  expect((await h.call('POST', '/admin/desktop/run-task', { text: 'a', mode: 'guide' })).body).toEqual({ ok: true, outcome: 'started', taskId: 7 });
+  expect((await h.call('POST', '/admin/desktop/start')).body).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  expect((await h.call('GET', '/admin/desktop/status')).body).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending' });
+  expect(controlCall).not.toHaveBeenCalled();
   expect(h.fetchImpl).not.toHaveBeenCalled();
 });
 

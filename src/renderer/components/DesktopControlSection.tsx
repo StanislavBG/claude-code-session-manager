@@ -115,19 +115,19 @@ export function DesktopControlSection() {
             <>
               <div className="flex flex-wrap items-center gap-2 py-2.5">
                 <span data-testid="desktop-control-status" className="text-fg-dim">
-                  {!status ? 'Loading…' : !status.installed ? 'Not installed' : status.taskRunning ? 'Running a task' : 'Installed · Idle'}
-                  {status?.reason ? ` — ${reasonText(status.reason)}` : ''}
+                  {darwin ? reasonText('mac-embedded-kernel-pending') : !status ? 'Loading…' : !status.installed ? 'Not installed' : status.taskRunning ? 'Running a task' : 'Installed · Idle'}
+                  {!darwin && status?.reason ? ` — ${reasonText(status.reason)}` : ''}
                 </span>
                 {status?.installed && status.tag && <span className={PILL} data-testid="desktop-control-installed">Installed {status.tag}</span>}
                 {status?.pinnedTag && <span className={PILL} data-testid="desktop-control-tag">Pinned release {status.pinnedTag}</span>}
               </div>
-              {status && status.ready === false && (status.readiness?.problems?.length ?? 0) > 0 && (
+              {!darwin && status && status.ready === false && (status.readiness?.problems?.length ?? 0) > 0 && (
                 <ul className="pb-2.5 list-disc pl-5 text-fg-dim" data-testid="desktop-control-problems">
                   {status.readiness!.problems.map((p) => <li key={p.code} data-testid={`desktop-control-problem-${p.code}`}>{refusalText(p.code)}</li>)}
                 </ul>
               )}
               <Row label="Install" hint="Download the pinned release, or stop the task that is running.">
-                <button type="button" disabled={busy} onClick={() => void call('install')} data-testid="desktop-control-install" className={BTN}>Install</button>
+                {!darwin && <button type="button" disabled={busy} onClick={() => void call('install')} data-testid="desktop-control-install" className={BTN}>Install</button>}
                 <button type="button" disabled={busy} onClick={() => void call('stopTask')} data-testid="desktop-control-stop" className={BTN}>Stop</button>
               </Row>
               <Row label="Enable desktop control" hint="Off by default. Runs on this computer only; agents in scheduled jobs can never use it.">
@@ -147,14 +147,13 @@ export function DesktopControlSection() {
                   placeholder="ollama:qwen3-vl:4b-instruct"
                   className="w-56 bg-bg border border-line rounded px-2 py-1 font-mono text-fg disabled:opacity-40"
                 />
-                {restartNeeded && <span className="ml-2 text-fg-dim" data-testid="desktop-control-restart-needed">{refusalText('restart-needed')}</span>}
+                {!darwin && restartNeeded && <span className="ml-2 text-fg-dim" data-testid="desktop-control-restart-needed">{refusalText('restart-needed')}</span>}
               </Row>
               {settings && !isLocalProvider(settings.provider ?? '') && (
                 <Row label="Hosted provider" hint="Allow a hosted provider to receive screen images">
                   <Toggle checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" ariaLabel="Allow hosted provider" />
                 </Row>
               )}
-              {darwin && <p className="py-2.5 text-fg-dim" data-testid="desktop-control-darwin">Set in the Freefall app</p>}
               <Row label="Default mode" hint="How a new desktop task starts.">
                 {modes.length === 0 ? (
                   <button type="button" disabled aria-disabled="true" data-testid="desktop-control-mode" className="px-2.5 py-1 rounded text-xs border bg-bg-hi text-fg-dim border-line opacity-40 cursor-not-allowed">

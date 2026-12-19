@@ -95,7 +95,6 @@ function depsOf(deps) {
     now: deps.now || (() => new Date().toISOString()),
     isInstalled: contract.defaultIsInstalled(deps),
     platform: deps.platform,
-    socketUp: deps.socketUp,
     readPin: deps.readPin || (() => require('./freefallPin.cjs').readPin()),
   };
 }

@@ -17,7 +17,7 @@
  * a throw -> {ok:false, reason:'internal-error'}.
  *
  * deps: { schemas } plus optional test overrides { runtime, install, readSettings, writeSettings, audit, now,
- *   isInstalled, platform, socketUp, readPin }. run-task answers not-installed (desktopContract) without downloading.
+ *   isInstalled, platform, readPin }. run-task answers not-installed (desktopContract) without downloading.
  */
 
 const desktopSettings = require('./desktopSettings.cjs');
@@ -37,7 +37,6 @@ function depsOf(deps) {
     now: deps.now || (() => new Date().toISOString()),
     isInstalled: contract.defaultIsInstalled(deps),
     platform: deps.platform,
-    socketUp: deps.socketUp,
     readPin: deps.readPin,
   };
 }

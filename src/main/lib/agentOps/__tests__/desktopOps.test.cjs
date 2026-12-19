@@ -1,7 +1,7 @@
 'use strict';
 const { refusalText } = require('../../desktop/desktopContract.cjs');
 // desktop.status / desktop.run_task ops over the same functions as /admin/desktop/*.
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 const { EventEmitter } = require('events');
 const { registerAgentOpsRoutes, listOps } = require('../agentOps.cjs');
 const desktopOps = require('../ops/desktop.cjs');
@@ -21,7 +21,7 @@ function mkRes() {
 
 const ARGS = { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 };
 
-function setup({ enabled = true, installed = true } = {}) {
+function setup({ enabled = true, installed = true, platform = 'linux' } = {}) {
   const routes = {};
   const audits = [];
   const runs = [];
@@ -31,7 +31,7 @@ function setup({ enabled = true, installed = true } = {}) {
     audit: (l) => audits.push(l),
     now: () => 'T',
     isInstalled: () => ({ installed }),
-    platform: 'linux',
+    platform,
     readPin: () => ({ tag: 'v1' }),
   };
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
@@ -119,4 +119,15 @@ test('provider-not-local refusal text names the refused provider (op message car
     } },
   });
   expect(r.message).toMatch(/OpenAI/);
+});
+
+test('darwin: run_task answers mac-embedded-kernel-pending, never touches the control socket', async () => {
+  const sock = require('../../desktop/freefallControlSocket.cjs');
+  const spy = vi.spyOn(sock, 'call');
+  const { call, runs } = setup({ installed: true, platform: 'darwin' });
+  const r = await call('set', 'desktop.run_task', ARGS);
+  expect(r.body.result).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  expect(runs).toHaveLength(0);
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });

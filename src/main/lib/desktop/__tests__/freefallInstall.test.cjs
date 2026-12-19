@@ -66,19 +66,6 @@ test('win32 happy path: msiexec /a admin extract, no shell', async () => {
   expect(c.opts.shell).toBeFalsy();
 });
 
-test('darwin happy path: attach, copy, detach, then xattr', async () => {
-  const spawnImpl = fakeSpawn();
-  const r = await ensureInstalled(opts({ platform: 'darwin', arch: 'arm64', spawnImpl }));
-  const app = path.join(dirOf(), 'Freefall.app');
-  expect(r).toMatchObject({ ok: true, entry: app });
-  const seq = spawnImpl.calls.map((c) => `${c.cmd} ${c.args[0]}`);
-  expect(seq).toEqual(['hdiutil attach', 'cp -R', 'hdiutil detach', 'xattr -dr']);
-  const attach = spawnImpl.calls[0].args;
-  expect(attach).toEqual(expect.arrayContaining(['-nobrowse', '-readonly', '-mountpoint']));
-  expect(spawnImpl.calls[3].args).toEqual(['-dr', 'com.apple.quarantine', app]);
-  for (const c of spawnImpl.calls) expect(c.opts.shell).toBeFalsy();
-});
-
 test('checksum mismatch deletes download, extracts nothing', async () => {
   const spawnImpl = fakeSpawn();
   const r = await ensureInstalled(opts({ platform: 'win32', spawnImpl, fetchImpl: okFetch(Buffer.from('evil')) }));
@@ -148,5 +135,21 @@ test('isInstalled: marker-only, read-only, never throws', async () => {
   expect(isInstalled({ ...base, fsImpl: { readFileSync: () => { throw new Error('EACCES'); } } })).toEqual({ installed: false, tag: 'v9.9.9' });
   fs.mkdirSync(path.join(home, '.claude/session-manager/freefall/v9.9.9'), { recursive: true });
   fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
-  expect(isInstalled({ ...base, platform: 'darwin', arch: 'arm64' }).entry).toBe(path.join(dirOf(), 'Freefall.app'));
+  expect(isInstalled({ ...base, platform: 'darwin', arch: 'arm64' })).toEqual({ installed: false, tag: null });
+});
+
+test('darwin: ensureInstalled never downloads, mounts or copies; mac-embedded-kernel-pending', async () => {
+  const fetchImpl = okFetch();
+  const spawnImpl = fakeSpawn();
+  const r = await ensureInstalled(opts({ platform: 'darwin', arch: 'arm64', fetchImpl, spawnImpl }));
+  expect(r).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(spawnImpl).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(home, '.claude'))).toBe(false);
+});
+
+test('darwin: isInstalled is false even with a pre-seeded .verified marker', () => {
+  fs.mkdirSync(dirOf(), { recursive: true });
+  fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
+  expect(isInstalled({ pin: PIN, home, platform: 'darwin', arch: 'arm64' })).toEqual({ installed: false, tag: null });
 });

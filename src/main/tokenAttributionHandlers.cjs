@@ -124,10 +124,34 @@ function kindOf(f, taskIds) {
 }
 
 /**
+ * Memo-key prefix for a scanned dir: normalized, ending in exactly one separator.
+ * @param {string} dir
+ * @returns {string}
+ */
+function dirPrefix(dir) {
+  return path.join(path.resolve(dir), path.sep);
+}
+
+/**
+ * Delete memo entries under `prefix` whose path is not in `live`.
+ * @param {string} prefix
+ * @param {Set<string>} [live]
+ * @returns {void}
+ */
+function evictUnder(prefix, live) {
+  for (const k of memo.keys()) {
+    if (k.startsWith(prefix) && !(live && live.has(k))) memo.delete(k);
+  }
+}
+
+/**
+ * Eviction is scoped to the scanned projectsDir, so scans of different dirs keep
+ * each other's memo. Scanned dirs are assumed disjoint (nested dirs out of scope).
  * @param {{ projectsDir?: string, nowMs?: number, taskIds?: Set<string> }} [opts]
  */
 async function scan({ projectsDir, nowMs, taskIds } = {}) {
-  const dir = projectsDir || path.join(os.homedir(), '.claude', 'projects');
+  const dir = path.resolve(projectsDir || path.join(os.homedir(), '.claude', 'projects'));
+  const prefix = dirPrefix(dir);
   const now = typeof nowMs === 'number' ? nowMs : Date.now();
   const cutoff = now - WEEK_MS;
   let ids = taskIds;
@@ -138,7 +162,7 @@ async function scan({ projectsDir, nowMs, taskIds } = {}) {
 
   let folders;
   try { folders = await fsp.readdir(dir, { withFileTypes: true }); } catch { folders = null; }
-  if (!folders) { memo.clear(); return computeTokenAttribution([]); }
+  if (!folders) { evictUnder(prefix); return computeTokenAttribution([]); }
 
   /** @type {import('fs').Dirent[]} */
   const dirs = folders.filter((e) => e.isDirectory());
@@ -148,7 +172,7 @@ async function scan({ projectsDir, nowMs, taskIds } = {}) {
   const files = lists.flat();
 
   const live = new Set(files.map((f) => f.path));
-  for (const k of memo.keys()) if (!live.has(k)) memo.delete(k);
+  evictUnder(prefix, live);
 
   const perFile = await mapWithConcurrency(files, CONCURRENCY, /** @param {FileInfo} f */ async (f) => {
     const hit = memo.get(f.path);
@@ -210,6 +234,7 @@ function registerTokenAttributionHandlers() {
 
 const __testing = {
   parseCount: () => parseCount,
+  memoKeys: () => [...memo.keys()],
   reset: () => { memo.clear(); parseCount = 0; inFlight.clear(); },
 };
 

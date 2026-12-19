@@ -122,3 +122,70 @@ test('missing projectsDir returns the empty result', async () => {
   const r = await gatherTokenAttribution({ projectsDir: path.join(root, 'nope'), nowMs: NOW, taskIds: new Set() });
   expect(r).toEqual(computeTokenAttribution([]));
 });
+
+function mkB() {
+  const b = fs.mkdtempSync(path.join(os.tmpdir(), 'tab-'));
+  const p = path.join(b, '-b', 'x.jsonl');
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, line('x', 1000) + '\n');
+  return b;
+}
+
+test('memo scope: A, B, A re-parses nothing in A; deleted A file still evicted', async () => {
+  const keep = write('-a/s1.jsonl', [line('a', 1000)]);
+  const gone = write('-a/s2.jsonl', [line('a2', 1000)]);
+  const b = mkB();
+  try {
+    await run();
+    await run({ projectsDir: b, nowMs: NOW + 1 });
+    const n = __testing.parseCount();
+    await run({ nowMs: NOW + 2 });
+    expect(__testing.parseCount()).toBe(n);
+    fs.rmSync(gone);
+    await run({ nowMs: NOW + 3 });
+    const keys = __testing.memoKeys();
+    expect(keys).toContain(keep);
+    expect(keys).not.toContain(gone);
+    expect(keys.some((k) => k.startsWith(path.join(b, path.sep)))).toBe(true);
+  } finally { fs.rmSync(b, { recursive: true, force: true }); }
+});
+
+test('memo scope: nonexistent dir keeps A; missing A clears only A', async () => {
+  write('-a/s1.jsonl', [line('a', 1000)]);
+  const b = mkB();
+  try {
+    await run();
+    await run({ projectsDir: path.join(os.tmpdir(), 'ta-nope-' + process.pid), nowMs: NOW + 1 });
+    const n = __testing.parseCount();
+    await run({ nowMs: NOW + 2 });
+    expect(__testing.parseCount()).toBe(n);
+    await run({ projectsDir: b, nowMs: NOW + 3 });
+    fs.rmSync(root, { recursive: true, force: true });
+    await run({ nowMs: NOW + 4 });
+    const keys = __testing.memoKeys();
+    expect(keys.some((k) => k.startsWith(path.join(root, path.sep)))).toBe(false);
+    expect(keys.filter((k) => k.startsWith(path.join(b, path.sep))).length).toBe(1);
+  } finally { fs.rmSync(b, { recursive: true, force: true }); }
+});
+
+test('memo scope: concurrent A and B, then A re-parses nothing', async () => {
+  write('-a/s1.jsonl', [line('a', 1000)]);
+  const b = mkB();
+  try {
+    await Promise.all([run(), run({ projectsDir: b })]);
+    const n = __testing.parseCount();
+    await run({ nowMs: NOW + 1 });
+    expect(__testing.parseCount()).toBe(n);
+  } finally { fs.rmSync(b, { recursive: true, force: true }); }
+});
+
+test('memo scope: trailing-slash projectsDir still evicts', async () => {
+  write('-a/s1.jsonl', [line('a', 1000)]);
+  const gone = write('-a/s2.jsonl', [line('a2', 1000)]);
+  await run({ projectsDir: root + path.sep });
+  expect(__testing.memoKeys()).toContain(gone);
+  fs.rmSync(gone);
+  await run({ projectsDir: root + path.sep, nowMs: NOW + 1 });
+  expect(__testing.memoKeys()).not.toContain(gone);
+  expect(__testing.memoKeys().length).toBe(1);
+});

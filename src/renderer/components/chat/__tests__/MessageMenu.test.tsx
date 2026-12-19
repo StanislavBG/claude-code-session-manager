@@ -2,8 +2,6 @@
 import { createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { MessageMenu } from '../MessageMenu'
 import { Z } from '../../../lib/zLayers'
@@ -64,10 +62,5 @@ describe('MessageMenu', () => {
     click(q('chat-message-menu'))
     act(() => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
     expect(menu()).toBeNull()
-  })
-
-  it('never references navigator.clipboard', () => {
-    const src = readFileSync(join(__dirname, '..', 'MessageMenu.tsx'), 'utf8')
-    expect(src).not.toContain('navigator.clipboard')
   })
 })

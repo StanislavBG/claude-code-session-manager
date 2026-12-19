@@ -129,3 +129,93 @@ test('buildClaudeSpawnArgs appends skill deny args for a persona without the car
   expect(sched.buildClaudeSpawnArgs({ ...BASE, skillDeny: withPack.args })).not.toContain(deny);
   expect(sched.buildClaudeSpawnArgs({ ...BASE }).some((a) => a.includes('Skill('))).toBe(false);
 });
+
+// ---------- prompt cache (PRD 5969) ----------
+const PC = { settingsFragment: { skillListingBudgetFraction: 0.003, enabledPlugins: { 'x@y': false } }, agentDeny: ['--disallowedTools=Agent(foo)'], excludeDynamicArgs: ['--exclude-dynamic-system-prompt-sections'] };
+const countSettings = (a) => a.filter((x) => x === '--settings').length;
+
+test('promptCache absent: argv unchanged', () => {
+  expect(sched.buildClaudeSpawnArgs({ ...BASE })).toEqual(sched.buildClaudeSpawnArgs({ ...BASE, promptCache: null }));
+});
+
+test('promptCache neither case: one --settings, agent-deny + exclude flag present', () => {
+  const a = sched.buildClaudeSpawnArgs({ ...BASE, promptCache: PC });
+  expect(countSettings(a)).toBe(1);
+  expect(JSON.parse(a[a.indexOf('--settings') + 1]).skillListingBudgetFraction).toBe(0.003);
+  expect(a).toContain('--disallowedTools=Agent(foo)');
+  expect(a[a.indexOf('--append-system-prompt') + 2]).toBe('--exclude-dynamic-system-prompt-sections');
+});
+
+test('promptCache sandbox case: fragment merged into the inline --settings', () => {
+  const sandboxArgs = ['--settings', JSON.stringify({ sandbox: { enabled: true } })];
+  const a = sched.buildClaudeSpawnArgs({ ...BASE, sandboxArgs, promptCache: PC });
+  expect(countSettings(a)).toBe(1);
+  const s = JSON.parse(a[a.indexOf('--settings') + 1]);
+  expect(s.sandbox.enabled).toBe(true);
+  expect(s.enabledPlugins['x@y']).toBe(false);
+});
+
+test('promptCache risk-file case: guard file inlined plus fragment', () => {
+  const f = path.join(tmpHome, 'risk-guard.json');
+  fs.writeFileSync(f, JSON.stringify({ hooks: { PreToolUse: [] } }));
+  const a = sched.buildClaudeSpawnArgs({ ...BASE, riskGuardSettingsPath: f, promptCache: PC });
+  expect(countSettings(a)).toBe(1);
+  expect(a).not.toContain(f);
+  const s = JSON.parse(a[a.indexOf('--settings') + 1]);
+  expect(s.hooks).toEqual({ PreToolUse: [] });
+  expect(s.skillListingBudgetFraction).toBe(0.003);
+});
+
+function pcDeps({ settings, agents = {}, throwDir = false } = {}) {
+  return {
+    readFileSync: () => { if (settings === undefined) throw new Error('ENOENT'); return settings; },
+    readdirSync: (d) => { if (throwDir) throw new Error('EACCES'); return agents[d] || []; },
+    excludeDynamicSectionsArgs: () => ['--x'],
+  };
+}
+
+test('buildJobPromptCache: happy path', () => {
+  const { ENABLED_KEY } = require('../seedDevPlugin.cjs');
+  const home = '/h'; const cwd = '/c';
+  const r = sched.buildJobPromptCache({
+    personaResolution: { loadout: 'dev', tools: ['Read'] }, cwd, home,
+    deps: pcDeps({ settings: JSON.stringify({ enabledPlugins: { 'a@b': true, [ENABLED_KEY]: true } }), agents: { '/h/.claude/agents': ['p1.md', 'x.txt'], '/c/.claude/agents': ['p1.md', 'p2.md'] } }),
+  });
+  expect(r.promptCache.settingsFragment.enabledPlugins).toEqual({ 'a@b': false });
+  expect(r.promptCache.agentDeny).toEqual(['--disallowedTools=Agent(p1)', '--disallowedTools=Agent(p2)']);
+  expect(r.promptCache.excludeDynamicArgs).toEqual(['--x']);
+  expect(r.pluginsOff).toBe(1);
+  expect(r.agentsDenied).toBe(2);
+});
+
+test('buildJobPromptCache failure cases never throw', () => {
+  const ag = { '/h/.claude/agents': ['p1.md'] };
+  const base = { cwd: '/c', home: '/h' };
+  for (const settings of [undefined, '{nope']) {
+    const r = sched.buildJobPromptCache({ ...base, personaResolution: { loadout: 'dev', tools: ['Read'] }, deps: pcDeps({ settings, agents: ag }) });
+    expect(r.pluginsOff).toBe(0);
+    expect(r.agentsDenied).toBe(1);
+    expect(r.promptCache.settingsFragment.skillListingBudgetFraction).toBe(0.003);
+  }
+  const s = JSON.stringify({ enabledPlugins: { 'a@b': true } });
+  expect(sched.buildJobPromptCache({ ...base, personaResolution: { loadout: 'dev', tools: ['Read'] }, deps: pcDeps({ settings: s, throwDir: true }) }).promptCache.agentDeny).toEqual([]);
+  for (const loadout of ['unbound', 'undecided', undefined]) {
+    expect(sched.buildJobPromptCache({ ...base, personaResolution: { loadout, tools: ['Read'] }, deps: pcDeps({ settings: s, agents: ag }) }).pluginsOff).toBe(0);
+  }
+  for (const tools of [undefined, ['Agent'], ['Task'], ['*']]) {
+    const r = sched.buildJobPromptCache({ ...base, personaResolution: { loadout: 'dev', tools }, deps: pcDeps({ settings: s, agents: ag }) });
+    expect(r.promptCache.agentDeny).toEqual([]);
+    expect(r.pluginsOff).toBe(1);
+  }
+  expect(() => sched.buildJobPromptCache({})).not.toThrow();
+});
+
+test('applyPromptCacheEnv: key set, launchEnv wins', () => {
+  expect(sched.applyPromptCacheEnv({}, null).CLAUDE_CODE_PROMPT_CACHE_TTL).toBe('5m');
+  expect(sched.applyPromptCacheEnv({}, { CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' }).CLAUDE_CODE_PROMPT_CACHE_TTL).toBe('1h');
+});
+
+test('formatPromptCacheLog including zeros', () => {
+  expect(sched.formatPromptCacheLog({ pluginsOff: 0, agentsDenied: 0 })).toBe('[scheduler] prompt-cache: plugins-off=0 agents-denied=0');
+  expect(sched.formatPromptCacheLog({ pluginsOff: 2, agentsDenied: 3 })).toBe('[scheduler] prompt-cache: plugins-off=2 agents-denied=3');
+});

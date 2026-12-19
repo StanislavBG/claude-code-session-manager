@@ -63,7 +63,8 @@ const { ensureTimeoutShim, withTimeoutShimOnPath } = require('./lib/process/time
 const supervisor = require('./supervisor.cjs');
 const { processGroupRssMb } = require('./lib/process/procGroupRss.cjs');
 const { resolveClaudeBin, claudeSpawnTarget, probeClaudeVersion } = require('./lib/claude/claudeBin.cjs');
-const { headlessPermissionArgs, ensureCliCapsProbed } = require('./lib/claude/claudeCliCaps.cjs');
+const { headlessPermissionArgs, ensureCliCapsProbed, excludeDynamicSectionsArgs } = require('./lib/claude/claudeCliCaps.cjs');
+const headlessPromptCache = require('./lib/claude/headlessPromptCache.cjs');
 // Fire-and-forget priming — by the time the first job dispatches, the cached
 // probe result is almost always already warm for buildClaudeSpawnArgs's sync
 // callers; async spawn sites still `await ensureCliCapsProbed()` themselves
@@ -6555,7 +6556,7 @@ function jobRiskToolsClearance(prdRiskTools, personaTools) {
   return out;
 }
 
-function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, toolScope, mcpServerNames = [], pluginDirArgs = [], jsonSchema = null, sandboxArgs = null, riskGuardSettingsPath = null, skillDeny = [], knownServers }) {
+function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, toolScope, mcpServerNames = [], pluginDirArgs = [], jsonSchema = null, sandboxArgs = null, riskGuardSettingsPath = null, skillDeny = [], knownServers, promptCache = null }) {
   let permissionArgs = Array.isArray(sandboxArgs) && sandboxArgs.length ? sandboxArgs : ['--dangerously-skip-permissions'];
   let riskArgs = [];
   if (typeof riskGuardSettingsPath === 'string' && riskGuardSettingsPath) {
@@ -6563,11 +6564,24 @@ function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, 
     if (merged) permissionArgs = merged;
     else riskArgs = ['--settings', riskGuardSettingsPath];
   }
+  const pc = promptCache && typeof promptCache === 'object' ? promptCache : null;
+  if (pc && pc.settingsFragment && typeof pc.settingsFragment === 'object' && Object.keys(pc.settingsFragment).length) {
+    if (riskArgs.length && !permissionArgs.includes('--settings')) {
+      // Separate guard file: inline its contents plus the fragment as ONE --settings.
+      const merged = headlessPromptCache.mergeInlineSettings(riskArgs, pc.settingsFragment);
+      riskArgs = merged;
+    } else {
+      permissionArgs = headlessPromptCache.mergeInlineSettings(permissionArgs, pc.settingsFragment);
+    }
+  }
+  const excludeDynamic = pc && Array.isArray(pc.excludeDynamicArgs) ? pc.excludeDynamicArgs : [];
+  const agentDeny = pc && Array.isArray(pc.agentDeny) ? pc.agentDeny : [];
   return [
     '-p',
     '--model', model,
     ...effortArgs(effort),
     ...(systemPrompt ? ['--append-system-prompt', systemPrompt] : []),
+    ...excludeDynamic,
     // Always strict: the persona's resolved servers plus the project pool (dispatch already
     // parked any job whose set names an unknown server — capability_unknown).
     ...personaToolScopeArgs(toolScope, { mcpServers: knownServers, declaredServers: mcpServerNames }).args,
@@ -6578,10 +6592,64 @@ function buildClaudeSpawnArgs({ model, effort, sessionId, resume, systemPrompt, 
     ...headlessPermissionArgs(),
     '--disallowedTools', HEADLESS_DISALLOWED_TOOLS.join(','),
     ...(Array.isArray(skillDeny) ? skillDeny : []),
+    ...agentDeny,
     '--output-format', 'stream-json',
     '--verbose',
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
+}
+
+/**
+ * A job's prompt-cache inputs (headlessPromptCache.cjs). Never throws.
+ * @param {{ personaResolution?: any, cwd?: string, home?: string, deps?: { readFileSync?: Function, readdirSync?: Function, excludeDynamicSectionsArgs?: () => string[] } }} opts
+ */
+function buildJobPromptCache({ personaResolution, cwd, home, deps = {} } = {}) {
+  const read = deps.readFileSync || fs.readFileSync;
+  const readdir = deps.readdirSync || fs.readdirSync;
+  const pr = personaResolution && typeof personaResolution === 'object' ? personaResolution : {};
+  const h = typeof home === 'string' && home ? home : os.homedir();
+  let enabledPlugins = {};
+  try { enabledPlugins = JSON.parse(String(read(path.join(h, '.claude', 'settings.json'), 'utf8')))?.enabledPlugins || {}; } catch { enabledPlugins = {}; }
+  let plugins = {};
+  try {
+    const { ENABLED_KEY } = require('./seedDevPlugin.cjs');
+    plugins = headlessPromptCache.pluginsOffForLoadout({ enabledPlugins, keepKeys: [ENABLED_KEY], loadout: pr.loadout });
+  } catch { plugins = {}; }
+  const names = new Set();
+  for (const dir of [path.join(h, '.claude', 'agents'), ...(cwd ? [path.join(cwd, '.claude', 'agents')] : [])]) {
+    try {
+      for (const f of readdir(dir)) {
+        const n = typeof f === 'string' ? f : f && f.name;
+        if (typeof n === 'string' && n.endsWith('.md')) names.add(n.slice(0, -3));
+      }
+    } catch { /* unreadable dir: no names */ }
+  }
+  let agentDeny = [];
+  try { agentDeny = headlessPromptCache.agentDenyArgs({ personaNames: [...names], personaTools: pr.tools }); } catch { agentDeny = []; }
+  let excludeDynamicArgs = [];
+  try { excludeDynamicArgs = (deps.excludeDynamicSectionsArgs || excludeDynamicSectionsArgs)() || []; } catch { excludeDynamicArgs = []; }
+  /** @type {Record<string, unknown>} */
+  const settingsFragment = { skillListingBudgetFraction: headlessPromptCache.HEADLESS_SKILL_LISTING_BUDGET_FRACTION };
+  if (Object.keys(plugins).length) settingsFragment.enabledPlugins = plugins;
+  return {
+    promptCache: { settingsFragment, agentDeny, excludeDynamicArgs },
+    pluginsOff: Object.keys(plugins).length,
+    agentsDenied: agentDeny.length,
+  };
+}
+
+/** Pure: add the 5-minute prompt-cache TTL unless launchEnv sets the key. */
+function applyPromptCacheEnv(childEnv, launchEnv) {
+  for (const [k, v] of Object.entries(headlessPromptCache.HEADLESS_PROMPT_CACHE_ENV)) {
+    if (launchEnv && typeof launchEnv === 'object' && Object.prototype.hasOwnProperty.call(launchEnv, k)) childEnv[k] = launchEnv[k];
+    else childEnv[k] = v;
+  }
+  return childEnv;
+}
+
+/** Pure: stable marker line parsed by measurement PRD 5972. */
+function formatPromptCacheLog({ pluginsOff, agentsDenied }) {
+  return `[scheduler] prompt-cache: plugins-off=${Number(pluginsOff) || 0} agents-denied=${Number(agentsDenied) || 0}`;
 }
 
 // ---------- job sandbox dependencies ----------
@@ -7221,6 +7289,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // packs (snapshot-pinned when pinned) do not carry.
   const skillDeny = await resolveSkillDeny({ packs: personaResolution.packs || [], loadout: personaResolution.loadout, cwd });
   safeLog(`[scheduler] skills=${skillDeny.denied} denied for ${job.slug}\n`);
+  const jobPromptCache = buildJobPromptCache({ personaResolution, cwd, home: os.homedir() });
+  safeLog(`${formatPromptCacheLog(jobPromptCache)}\n`);
   // Declared capabilities, fail-closed: an MCP server (declared or tool-named)
   // missing from the resolved known map, or an unknown persona-declared pack,
   // parks the job needs_review 'capability_unknown: <name>'; a credential-bearing
@@ -7340,6 +7410,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     // it starts has nothing to report back to — same stall as a tool that
     // waits for one.
     childEnv.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+    applyPromptCacheEnv(childEnv, launchEnv);
     // This run's artifact staging folder; harvestJobArtifacts ingests it
     // into the Artifacts store before the worktree is removed.
     try {
@@ -7594,6 +7665,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       riskGuardSettingsPath,
       skillDeny: skillDeny.args,
       knownServers: mcpResolution.known,
+      promptCache: jobPromptCache.promptCache,
     });
     const jobSpawn = claudeSpawnTarget('job', job.slug, claudeBin, jobArgs);
 
@@ -16900,6 +16972,9 @@ async function readQueueHealth(cwd) {
 }
 
 module.exports = {
+  buildJobPromptCache,
+  applyPromptCacheEnv,
+  formatPromptCacheLog,
   readQueueHealth,
   readScheduleState,
   readScheduleHealth,

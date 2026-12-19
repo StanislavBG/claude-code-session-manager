@@ -97,6 +97,7 @@ describe('DetailMenu trigger width', () => {
     })
     expect(classes[0]).toMatch(/\bmin-w-\[\d+px\]/)
     expect(classes[0]).toContain('whitespace-nowrap')
+    for (const c of ['border', 'border-line', 'rounded-full', 'bg-bg-hi', 'px-3']) expect(classes[0].split(' ')).toContain(c)
     expect(new Set(classes).size).toBe(1)
   })
 })

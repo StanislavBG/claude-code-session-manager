@@ -19,7 +19,7 @@ export function SessionSummaryCard({ meta, headline, body, chips, needsYou, onRe
   return (
     <div data-testid="chat-session-summary" className="bg-white border border-border rounded-[14px] p-6 flex flex-col gap-[14px]">
       <div data-testid="chat-summary-meta" className="text-xs text-fg-dim">Session summary · {meta}</div>
-      <div data-testid="chat-summary-headline" className="font-serif text-[24px] leading-snug text-fg line-clamp-2" title={typeof headline === 'string' ? headline : undefined}>{headline}</div>
+      <div data-testid="chat-summary-headline" className="font-serif text-[24px] font-semibold leading-snug text-fg line-clamp-2" title={typeof headline === 'string' ? headline : undefined}>{headline}</div>
       <p data-testid="chat-summary-body" className="text-sm text-fg-dim">{body}</p>
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-2">

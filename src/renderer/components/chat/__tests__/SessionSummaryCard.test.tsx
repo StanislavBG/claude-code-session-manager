@@ -19,6 +19,7 @@ describe('SessionSummaryCard', () => {
     render(createElement(SessionSummaryCard, { meta: 'm', headline: 'H', body: 'B', chips: [{ label: 'Diff', onClick: chip }], onReadConversation: onRead }))
     expect(q('chat-summary-headline')!.className).toContain('text-[24px]')
     expect(q('chat-summary-headline')!.className).toContain('line-clamp-2')
+    expect(q('chat-summary-headline')!.className).toContain('font-semibold')
     expect(q('chat-summary-headline')!.getAttribute('title')).toBe('H')
     expect(q('chat-session-summary')!.textContent).toContain('Nothing needs you right now.')
     expect(q('chat-summary-meta')!.textContent).toBe('Session summary · m')

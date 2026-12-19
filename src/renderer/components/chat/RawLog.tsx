@@ -51,10 +51,12 @@ export function senderFor(origin: ChatPromptOrigin | undefined): string {
 const pad = (n: number) => String(n).padStart(2, '0')
 const hms = (at: number) => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` }
 
-export const ACCENT_GLYPH_CLASS = 'w-[14px] shrink-0 text-center text-[8px] leading-[20px] text-accent'
+const SMALL_GLYPH_CLASS = 'w-[14px] shrink-0 text-center text-[8px] leading-[20px]'
+export const ACCENT_GLYPH_CLASS = `${SMALL_GLYPH_CLASS} text-accent`
+export const FG_GLYPH_CLASS = `${SMALL_GLYPH_CLASS} text-fg`
 export const PLAIN_GLYPH_CLASS = 'w-[14px] shrink-0 text-center text-fg-faint'
 
-function glyphFor(row: RawLogRow): { g: string; label: string; accent?: boolean } {
+function glyphFor(row: RawLogRow): { g: string; label: string; accent?: boolean; fg?: boolean } {
   if (row.kind === 'tool') return { g: '●', label: 'tool use', accent: true }
   if (row.kind === 'event') {
     if (row.tone === 'passed') return { g: '✓', label: 'passed' }
@@ -66,7 +68,7 @@ function glyphFor(row: RawLogRow): { g: string; label: string; accent?: boolean 
   if (t.role === 'user') return { g: '›', label: 'user' }
   if (t.role === 'event' && t.kind === 'content_thinking') return { g: '∴', label: 'thinking' }
   if (t.role === 'event' && (t.kind === 'tool_use' || t.kind === 'tool_result')) return { g: '●', label: t.kind === 'tool_use' ? 'tool use' : 'tool result', accent: true }
-  if (t.role === 'assistant') return { g: '•', label: 'assistant' }
+  if (t.role === 'assistant') return { g: '●', label: 'assistant', fg: true }
   return { g: '◦', label: t.kind ?? t.role }
 }
 
@@ -127,7 +129,7 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
     return () => { unsub(); unobs() }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { g, label, accent } = glyphFor(row)
+  const { g, label, accent, fg } = glyphFor(row)
   const text = row.kind === 'turn' ? row.turn.text
     : row.kind === 'tool' ? `${row.trace.label}(${row.trace.detail ?? ''})` : row.text
   const isTool = row.kind === 'tool'
@@ -144,7 +146,7 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 24px' }}
     >
       <span className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(rowAt(row))}</span>
-      <span data-testid="chat-raw-glyph" aria-label={label} className={accent ? ACCENT_GLYPH_CLASS : PLAIN_GLYPH_CLASS}>{g}</span>
+      <span data-testid="chat-raw-glyph" aria-label={label} className={accent ? ACCENT_GLYPH_CLASS : fg ? FG_GLYPH_CLASS : PLAIN_GLYPH_CLASS}>{g}</span>
       <div className="min-w-0 flex-1">
         {loaded?.text !== undefined ? (
           <>

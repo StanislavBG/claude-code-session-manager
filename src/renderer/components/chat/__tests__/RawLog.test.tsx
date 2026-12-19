@@ -59,7 +59,7 @@ describe('RawLog', () => {
     render(createElement(RawLog, { rows }))
     expect(all('chat-raw-row')).toHaveLength(10)
     const g = all('chat-raw-glyph')
-    expect(g.map((x) => x.textContent)).toEqual(['!', '›', '∴', '●', '●', '•', '◦', '✓', '!', '◦'])
+    expect(g.map((x) => x.textContent)).toEqual(['!', '›', '∴', '●', '●', '●', '◦', '✓', '!', '◦'])
     expect(g.every((x) => x.getAttribute('aria-label'))).toBe(true)
     expect(g[3].className).toContain('text-accent')
     expect(all('chat-raw-row')[0].textContent).toMatch(/\d\d:\d\d:\d\d/)
@@ -238,7 +238,10 @@ describe('RawLog glyph + prefix (PRD 5913)', () => {
     ]
     render(createElement(RawLog, { rows: rawRowsFrom(turns, []) }))
     const glyphs = all('chat-raw-glyph')
-    const accent = glyphs.filter((g) => g.textContent === '●')
+    const accent = glyphs.filter((g) => g.textContent === '●' && g.getAttribute('aria-label') !== 'assistant')
+    const asst = glyphs.find((g) => g.getAttribute('aria-label') === 'assistant')
+    expect(asst).toBeTruthy()
+    if (asst) { expect(asst.textContent).toBe('●'); expect(asst.className).toContain('text-[8px] leading-[20px] text-fg'); expect(asst.className).not.toContain('text-accent') }
     expect(accent.length).toBe(4)
     for (const g of accent) expect(g.className).toBe(accent[0].className)
     expect(accent[0].className).toContain('text-[8px] leading-[20px] text-accent')

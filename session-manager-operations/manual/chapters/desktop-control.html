@@ -43,8 +43,8 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
 <table>
   <thead><tr><th>Computer</th><th>Modes</th><th>Notes</th></tr></thead>
   <tbody>
-    <tr><td>Linux (x64)</td><td>dry-run, guide, background</td><td>Needs the PipeWire library. On Wayland you get a screen-share prompt for each task.</td></tr>
-    <tr><td>Windows (x64)</td><td>dry-run, guide, background</td><td></td></tr>
+    <tr><td>Linux (x64)</td><td>dry-run, guide, background, drive</td><td>Drive needs a Session Manager kernel that supports supervised drive. Needs the PipeWire library. On Wayland you get a screen-share prompt for each task.</td></tr>
+    <tr><td>Windows (x64)</td><td>dry-run, guide, background</td><td>Drive is not available.</td></tr>
     <tr><td>Linux ARM</td><td colspan="2">Desktop control is not available on Linux ARM yet.</td></tr>
     <tr><td>Windows on ARM</td><td colspan="2">Desktop control is not available on Windows on ARM.</td></tr>
     <tr><td>Mac</td><td colspan="2">Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet.</td></tr>
@@ -52,11 +52,26 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
   </tbody>
 </table>
 
-<p>On Linux and Windows nobody is there to answer FreeFall's "are you sure?" questions mid-task,
-so they are always answered no. If FreeFall is not installed, the answer is
+<p>In dry-run, guide and background mode nobody is asked FreeFall's "are you sure?" questions
+mid-task, so they are always answered no. If FreeFall is not installed, the answer is
 <code>not-installed</code> — press Install first; Session Manager never downloads on its own.</p>
 
 <p>Every refusal is one plain sentence that says what to do next.</p>
+
+<h2>Supervised drive (Linux)</h2>
+
+<p>In <strong>drive</strong> mode the agent moves your mouse and keyboard, so you must be at the
+computer. Start it yourself: by voice ("computer, ..." with the mode set to drive), or ask an agent
+in a chat to run <code>desktop.run_task</code> in drive mode with your words as its quote. Drive can
+run up to 900 seconds. Scheduled jobs, Tasks and the web route can never start it; if you have been
+away from the keyboard for a minute, it is refused.</p>
+
+<p>Before each risky step, Session Manager shows a dialog with what the agent wants to do and a
+countdown (60 seconds unless FreeFall asks for another, at most 120). Press <strong>Approve</strong>
+to let it go ahead or <strong>Deny</strong> to block it. If you do nothing, the step is denied.</p>
+
+<p>To stop a drive, even while a dialog is open, have the agent call <code>desktop_stop</code>, or
+press <kbd>Esc</kbd> twice (<kbd>Super+Esc</kbd> on Wayland); a waiting step is then denied.</p>
 
 <h2>Remove desktop control</h2>
 

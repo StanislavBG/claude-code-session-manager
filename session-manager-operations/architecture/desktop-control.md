@@ -49,6 +49,19 @@ The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a 
   (`port-in-use` if none is free). It then runs **one headless task** through the per-OS client
   (`client --brain … --mode … --text … --seconds … --yes`). One task at a time (`busy` otherwise).
   No spawn uses `shell: true`.
+- **Supervised drive** (linux-x64, SM kernel): `drive` adds `--supervised` to the client, a flag
+  from SM patch 0008 (`0008-supervised-drive.patch`, an entry in `scripts/desktop-kernel/rename-rules.cjs`).
+  On each risky step the client prints one stdout line `SM-CONFIRM {"confirm_id","summary","countdown_s"}`;
+  SM writes one stdin answer line `{"confirm_id":"…","approved":true|false}`. No answer, EOF or a bad
+  line is a deny. Who may start drive: renderer IPC / voice (a human pressed or spoke), or the
+  `desktop.run_task` op (Epic + human quote) — both set `supervised` after parsing. The HTTP route
+  `/admin/desktop/run-task` never does, so it answers `drive-needs-owner`; jobs and Tasks never can.
+- **Owner presence** = `powerMonitor.getSystemIdleState(60) === 'active'` (`desktopAdminRoutes.cjs`;
+  any error = absent). Drive starts, and each confirm is asked, only while present; otherwise
+  `drive-needs-owner` / deny. Caveat (5959 run report): not yet measured on the owner's live Linux
+  session; if Wayland reports `unknown`, drive is refused there.
+- Drive needs a pinned SM kernel release built with 0008 **and** `smSupervisedDrive: true` in
+  `freefall.lock.json`; an SM pin without the flag answers `kernel-needs-update`.
 - macOS: **pending**. The Freefall.app bridge is retired while the embedded kernel is rebuilt;
   install, start and run-task answer `mac-embedded-kernel-pending` ("Desktop control on Mac is being
   rebuilt to run inside Session Manager; it is not available on Mac yet.").
@@ -68,7 +81,7 @@ plan: [desktop-control-embedded.md](desktop-control-embedded.md) (older notes:
 | surface | does |
 | --- | --- |
 | `desktop.status` op (`sm_get`) | enabled flag, install and process state; never downloads |
-| `desktop.run_task` op (`sm_set`) | one task: `text`, `mode` (`dry-run`/`guide`/`background`/`drive`), optional `app`, `seconds` 5-300 |
+| `desktop.run_task` op (`sm_set`) | one task: `text`, `mode` (`dry-run`/`guide`/`background`/`drive`), optional `app`, `seconds` 5-300 (5-900 for `drive`) |
 | `desktop_stop` MCP tool | stops the running task |
 
 **Where they run:** `desktop.run_task` is a set op with `humanQuote` on: it needs the caller's
@@ -80,7 +93,7 @@ stop a task at once.
 
 Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`, `invalid-input`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`
-needs an `app`), `busy`, `drive-unsupported-headless`, `hosted-provider-needs-consent`,
+needs an `app`), `busy`, `drive-unsupported-headless`, `drive-needs-owner`, `kernel-needs-update`, `hosted-provider-needs-consent`,
 `not-installed`, `checksum-mismatch`, `port-in-use`, `spawn-failed`, `brain-not-ready`,
 `mac-embedded-kernel-pending`, `unsupported-windows-arm`, `unsupported-linux-arm`.
 
@@ -143,14 +156,14 @@ synchronously. Quit always proceeds, even if that fails.
 
 | OS / arch | modes | notes / refusal |
 | --- | --- | --- |
-| linux-x64 | dry-run, guide, background | headless client; `drive` refused |
-| win32-x64 | dry-run, guide, background | same as Linux |
+| linux-x64 | dry-run, guide, background, drive | `drive` supervised only, on the SM kernel (`kernelSource: sm`) with pin flag `smSupervisedDrive`; else `drive-unsupported-headless` / `kernel-needs-update` |
+| win32-x64 | dry-run, guide, background | `drive` refused (`drive-unsupported-headless`) |
 | linux-arm64 | unsupported | `unsupported-linux-arm`: "Desktop control is not available on Linux ARM yet." |
 | win32-arm64 | unsupported | `unsupported-windows-arm`: "Desktop control is not available on Windows on ARM." |
 | darwin (any) | pending | `mac-embedded-kernel-pending`: "Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet." |
 | anything else | unsupported | `unsupported-platform`: "This computer's system is not supported by desktop control." |
 
-- In-task risk confirmations are **denied** by the headless Linux/Windows client (no one to ask).
+- In-task risk confirmations: in supervised drive the owner gets an approve/deny dialog (countdown clamped 1-120 s, 60 by default; no answer = deny). Every other mode still **denies** them (no one to ask).
 - Linux needs the PipeWire library for screen capture.
 - On Wayland, the desktop shows a screen-share prompt for every task.
 - Voice: `computer, ...` finals (and unfocused-global-press finals) route to desktop control — see [Voice](#voice); the STT engine is in [code-map.md](code-map.md).

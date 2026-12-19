@@ -7,14 +7,17 @@
  * OP CONTRACT (domain PRDs read this):
  *   Add a file src/main/lib/agentOps/ops/<domain>.cjs exporting an ARRAY of
  *   defineOp({...}) results. ops/index.cjs auto-discovers it — edit nothing else.
- *   defineOp({ name, kind, summary, args, humanQuote?, run })
+ *   defineOp({ name, kind, summary, args, humanQuote?, succeeded?, run })
  *     name       'domain.action' — /^[a-z][a-z_]*(\.[a-z_]+)+$/, unique (duplicate throws).
  *     kind       'get' (read, POST /admin/ops/get) | 'set' (change, POST /admin/ops/set).
  *     summary    one line for ops.list.
  *     args       zod schema; validated before run (400 invalid_args on failure).
  *     humanQuote sets default TRUE: the caller must pass humanRequestQuote that the
  *                human typed (or affirmed) in originClaudeSessionId; single-use per
- *                (session, op, sha256(humanRequestQuote)), reserved before run, freed only if run throws. Opt out ONLY with humanQuote:false.
+ *                (session, op, sha256(humanRequestQuote)), reserved before run, used up only when succeeded(result) is true;
+ *                a throw or a refused result (ok:false) frees it for a retry. Opt out ONLY with humanQuote:false.
+ *     succeeded  optional (result) => boolean; default: success unless result is an object with ok === false.
+ *                A refused set returns 200 unchanged, with no agent_op audit row.
  *     sensitive  get only, default false: can return file/transcript/MCP command text, so it
  *                refuses (403 caller_not_interactive) any caller without an interactive Epic.
  *     run(args, ctx) -> result (may be async). ctx = { originClaudeSessionId,
@@ -26,7 +29,7 @@
  *   400 invalid_request | 404 unknown_op | 400 wrong_kind | 400 invalid_args |
  *   403 caller_not_interactive (set or sensitive get, no Epic) | 403 human_request_unverified |
  *   409 request_already_used | 500 op_failed | 200 { ok, op, result }.
- *   One agent_op audit row per successful set.
+ *   One agent_op audit row per successful set (succeeded(result) true).
  * No Electron requires here.
  */
 
@@ -38,16 +41,20 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const QUOTE_TTL_MS = 24 * 60 * 60 * 1000;
 const NAME_RE = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
 
-/** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, sensitive: boolean, run: Function }} AgentOp */
+/** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, sensitive: boolean, run: Function, succeeded: Function }} AgentOp */
 
-/** @param {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote?: boolean, sensitive?: boolean, run: Function }} spec @returns {AgentOp} */
+/** Default success test: anything but an object whose ok is false. @param {any} r */
+function defaultSucceeded(r) { return !(r && typeof r === 'object' && r.ok === false); }
+
+/** @param {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote?: boolean, sensitive?: boolean, succeeded?: Function, run: Function }} spec @returns {AgentOp} */
 function defineOp(spec) {
   if (!spec || typeof spec.name !== 'string' || !NAME_RE.test(spec.name)) throw new Error(`agentOps: bad op name ${spec && spec.name}`);
   if (spec.kind !== 'get' && spec.kind !== 'set') throw new Error(`agentOps: ${spec.name} kind must be get|set`);
   if (typeof spec.run !== 'function') throw new Error(`agentOps: ${spec.name} needs run()`);
   if (!spec.args || typeof spec.args.safeParse !== 'function') throw new Error(`agentOps: ${spec.name} args must be a zod schema`);
+  if (spec.succeeded !== undefined && typeof spec.succeeded !== 'function') throw new Error(`agentOps: ${spec.name} succeeded must be a function`);
   const humanQuote = spec.kind === 'set' ? spec.humanQuote !== false : spec.humanQuote === true;
-  return { name: spec.name, kind: spec.kind, summary: String(spec.summary || ''), args: spec.args, humanQuote, sensitive: spec.sensitive === true, run: spec.run };
+  return { name: spec.name, kind: spec.kind, summary: String(spec.summary || ''), args: spec.args, humanQuote, sensitive: spec.sensitive === true, run: spec.run, succeeded: spec.succeeded || defaultSucceeded };
 }
 
 /** @param {AgentOp[]} ops @returns {Map<string, AgentOp>} */
@@ -81,7 +88,7 @@ function describe(op) {
 const listOpsOp = defineOp({
   name: 'ops.list',
   kind: 'get',
-  summary: 'List every agent op with its kind, summary, humanQuote flag and JSON-schema args.',
+  summary: 'List every agent op with its kind, summary, humanQuote flag and JSON-schema args. A humanQuote is used up only by a successful set; a thrown or refused (ok:false) result leaves it reusable.',
   args: z.object({}).strict(),
   run: (/** @type {any} */ _a, /** @type {any} */ ctx) => ctx.listOps(),
 });
@@ -200,6 +207,13 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
         return;
       }
       if (kind === 'set') {
+        let ok = false;
+        try { ok = !!op.succeeded(result); } catch { ok = false; }
+        if (!ok) {
+          if (quoteKey) usedQuotes.delete(quoteKey);
+          sendJson(res, 200, { ok: true, op: name, result: result === undefined ? null : result });
+          return;
+        }
         if (quoteKey) usedQuotes.set(quoteKey, now());
         try { audit('agent_op', { op: name, cwd, epicId, claudeSessionId: originClaudeSessionId }); } catch { /* best-effort */ }
       }

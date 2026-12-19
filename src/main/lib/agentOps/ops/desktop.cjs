@@ -25,6 +25,8 @@ module.exports = [
   defineOp({
     name: 'desktop.run_task', kind: 'set',
     summary: 'Run one plain-words desktop task through FreeFall {text, mode, app?, seconds?} (as POST /admin/desktop/run-task).',
+    // Only a started task uses the quote up; not-installed / busy / provider-not-local leave it reusable.
+    succeeded: (/** @type {any} */ r) => !!(r && r.ok === true),
     // Schema rejects stop at the op layer (400 invalid_args, no audit line).
     args: require('../../desktop/desktopContract.cjs').RunTaskSchema,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {

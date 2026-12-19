@@ -313,10 +313,13 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
       toolStripVariant: 'collapsible', liveStartedAt: Date.now() - 3 * 60_000,
     }))
     const working = el.querySelector('[data-testid="chat-turn-header"] [data-testid="chat-turn-working"]')!
-    expect(working.textContent).toBe('• working · 3m')
+    expect(working.textContent).toBe('working · 3m')
     expect(working.className).toContain('text-fg-dim')
     expect(working.className).not.toContain('text-accent')
-    expect(working.querySelector('[data-testid="chat-turn-working-dot"]')!.className).toContain('text-fg')
+    const dot = working.querySelector('[data-testid="chat-turn-working-dot"]')!
+    for (const c of ['inline-block', 'h-[6px]', 'w-[6px]', 'rounded-full', 'bg-fg']) expect(dot.classList.contains(c)).toBe(true)
+    expect(dot.textContent).toBe('')
+    expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.className).not.toContain('max-w-[90%]')
     const step = el.querySelector('[data-testid="chat-live-step"]')!
     expect(step).not.toBeNull()
     expect(el.textContent).toContain('Writing the fix now')
@@ -337,6 +340,23 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     }))
     expect(el.querySelector('[data-testid="chat-live-step"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="chat-live-step-elapsed"]')).toBeNull()
+  })
+
+  it('LiveStep: latest tool without startedAt and no liveStartedAt renders no timer; with startedAt it does', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const base = { cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', runActive: true, streaming: true, toolStripVariant: 'collapsible' as const }
+    const bare = mount(createElement(Turn, {
+      turn: { id: 'live', role: 'assistant', text: '', at: Date.now(), toolUses: [{ id: 'tu', kind: 'tool', label: 'Bash', detail: 'ls' }] } as any,
+      ...base,
+    }))
+    expect(bare.querySelector('[data-testid="chat-live-step"]')).not.toBeNull()
+    expect(bare.querySelector('[data-testid="chat-live-step-elapsed"]')).toBeNull()
+    const timed = mount(createElement(Turn, {
+      turn: { id: 'live2', role: 'assistant', text: '', at: Date.now(), toolUses: [{ id: 'tu2', kind: 'tool', label: 'Bash', detail: 'ls', startedAt: Date.now() - 65_000 }] } as any,
+      ...base,
+    }))
+    expect(timed.querySelector('[data-testid="chat-live-step-elapsed"]')).not.toBeNull()
   })
 
   it('user Quote sits in the Raw/Copy row; opening raw adds in-flow content', async () => {

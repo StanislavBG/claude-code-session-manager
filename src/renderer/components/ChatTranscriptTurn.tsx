@@ -1291,8 +1291,8 @@ function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }:
       <span className="text-[14px] font-bold text-fg">Claude</span>
       {working ? (
         <span data-testid="chat-turn-working" className="text-[12px] text-fg-dim">
-          <span data-testid="chat-turn-working-dot" className="text-[10px] text-fg">{formatWorkingPhrase(workingStartedAt, Date.now()).slice(0, 1)}</span>
-          {formatWorkingPhrase(workingStartedAt, Date.now()).slice(1)}
+          <span data-testid="chat-turn-working-dot" aria-hidden="true" className="mr-1.5 inline-block h-[6px] w-[6px] rounded-full bg-fg align-middle" />
+          {formatWorkingPhrase(workingStartedAt, Date.now()).slice(2)}
         </span>
       ) : (
         <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
@@ -1452,12 +1452,6 @@ function TurnComponent({
     setConsentGranted(true)
   }, [])
   const onConsentClose = useCallback(() => setConsentExpanded(false), [])
-  // LiveStep fallback start time: when this row first saw the current latest tool id.
-  const latestToolIdForStep = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1].id : undefined
-  const toolSeenRef = useRef<{ id: string | undefined; at: number }>({ id: undefined, at: 0 })
-  if (latestToolIdForStep && toolSeenRef.current.id !== latestToolIdForStep) {
-    toolSeenRef.current = { id: latestToolIdForStep, at: Date.now() }
-  }
   useEffect(() => {
     if (turn.role === 'assistant' && presentation === 'text' && bodyRef.current) {
       linkifyFilePaths(bodyRef.current)
@@ -1728,7 +1722,7 @@ function TurnComponent({
   // streaming (see EpicDetail's live-turn construction), so the row can name
   // what the agent is doing right now, not just that it's doing something.
   const latestToolUse = turn.toolUses?.length ? turn.toolUses[turn.toolUses.length - 1] : undefined
-  const stepStartedAt = latestToolUse?.startedAt ?? (latestToolUse ? toolSeenRef.current.at : liveStartedAt)
+  const stepStartedAt = latestToolUse?.startedAt ?? liveStartedAt
   const liveStep = isRunning ? (
     <div data-testid="turn-working-row" className={presentation === 'text' ? 'mt-2' : undefined}>
       <LiveStep
@@ -1758,7 +1752,7 @@ function TurnComponent({
   const foldTools = toolStripVariant === 'collapsible' && !!turn.toolUses?.length
   const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
-    <div className="group max-w-[90%]" data-testid="chat-turn-assistant">
+    <div className={isRunning ? 'group w-full' : 'group max-w-[90%]'} data-testid="chat-turn-assistant">
       <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
         {onQuote && presentation === 'text' && !isRunning && (

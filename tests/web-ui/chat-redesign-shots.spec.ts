@@ -254,6 +254,13 @@ test('spacing + alignment: user card gap, open question indent, menu under open 
     card: t.querySelector('[data-testid="chat-needs-you-card"]')!.getBoundingClientRect().left,
   }))
   expect(qm.hasHeader).toBe(false)
+  const order = await q.page.evaluate(() => ({
+    updates: document.querySelector('[data-testid="epic-updates-group"]')?.getBoundingClientRect().top ?? null,
+    reply: document.querySelector('[data-testid="chat-turn-assistant"]')?.getBoundingClientRect().top ?? null,
+  }))
+  expect(order.updates, 'updates row present').not.toBeNull()
+  expect(order.reply, 'first assistant turn present').not.toBeNull()
+  expect(order.updates!, 'updates row above Claude reply').toBeLessThan(order.reply!)
   expect(Math.abs(qm.card - qm.turn)).toBeLessThanOrEqual(2)
   await q.ctx.close()
   expect(errors).toEqual([])
@@ -294,6 +301,12 @@ test('streaming header reads working · 3m with a tools fold under the live step
   })
   expect(pos.foldTop, 'tools fold present').not.toBeNull()
   expect(pos.foldTop!).toBeGreaterThanOrEqual(pos.stepBottom)
+  const edges = await page.evaluate(() => {
+    const step = document.querySelector('[data-testid="epic-live-turn"] [data-testid="chat-live-step"]')!.getBoundingClientRect()
+    const col = document.querySelector('[data-testid="epic-live-turn"]')!.parentElement!.getBoundingClientRect()
+    return { step: step.right, col: col.right }
+  })
+  expect(Math.abs(edges.step - edges.col), 'live step spans the feed column').toBeLessThanOrEqual(4)
   await ctx.close()
   expect(errors).toEqual([])
 })

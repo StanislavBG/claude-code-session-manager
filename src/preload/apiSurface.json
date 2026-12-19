@@ -2126,6 +2126,13 @@
   "remote": "deny"
  },
  {
+  "ns": "desktop",
+  "method": "remove",
+  "channel": "desktop:remove",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
   "ns": "promptSessionTranscript",
   "method": "append",
   "channel": "promptSessionTranscript:append",

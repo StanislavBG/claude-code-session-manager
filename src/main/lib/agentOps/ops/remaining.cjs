@@ -32,6 +32,7 @@ function defaultImpl() {
     voiceSetTurnDetector: (/** @type {any} */ s) => require('../../../voiceWizard.cjs').setTurnDetector(s),
     voiceWizardComplete: () => require('../../../voiceWizard.cjs').wizardComplete(),
     desktopInstall: () => require('../../desktop/freefallInstall.cjs').ensureInstalled(),
+    desktopRemove: (/** @type {any} */ o) => require('../../desktop/desktopCleanup.cjs').removeDesktopControl(o || {}),
     desktopSetSettings: (/** @type {any} */ p, /** @type {any} */ o) => require('../../desktop/desktopSettings.cjs').applyDesktopSettings(p, o || {}),
     testFireHook: notWired('testFireHook'),
     docEditInSession: notWired('docEditInSession'),
@@ -196,5 +197,16 @@ module.exports = [
     summary: 'Change desktop-control settings (as desktop:set-settings).',
     args: schemas.desktopSetSettings,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).desktopSetSettings(a, ctx && ctx.deps && ctx.deps.desktopApplyOpts)),
+  }),
+  defineOp({
+    name: 'desktop.remove', kind: 'set',
+    summary: 'Stop desktop control and delete everything FreeFall left on this machine (as desktop:remove). Returns { ok, removed, failed }.',
+    args: none,
+    // A partial removal (failed[] non-empty) is still returned, not thrown.
+    run: async (/** @type {any} */ _a, /** @type {any} */ ctx) => {
+      const r = await impl(ctx).desktopRemove(ctx && ctx.deps && ctx.deps.desktopRemoveOpts);
+      if (r && r.ok === false && r.reason) throw new Error(String(r.reason));
+      return r;
+    },
   }),
 ];

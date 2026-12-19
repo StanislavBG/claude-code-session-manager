@@ -42,7 +42,7 @@ function setup(remainingImpl, extra = {}) {
 const NO_QUOTE = ['persona.dismiss_upgrade', 'telemetry.flush', 'updater.check', 'updater.cancel_deferred', 'plugin.abort'];
 const QUOTE = ['persona.take_bundled', 'feedback.customer_set_status', 'epic.refresh_snapshot', 'updater.install',
   'voice.set_engine', 'voice.install_engine', 'voice.set_tts', 'voice.set_turn_detector', 'voice.wizard_complete',
-  'doc.edit_in_session', 'epic.create_worktree', 'hook.test_fire', 'desktop.install', 'desktop.set_settings'];
+  'doc.edit_in_session', 'epic.create_worktree', 'hook.test_fire', 'desktop.install', 'desktop.set_settings', 'desktop.remove'];
 
 test('every remaining op is registered with its humanQuote', () => {
   const ops = new Map(listOps().map((o) => [o.name, o]));
@@ -71,6 +71,7 @@ const CASES = [
   ['hook.test_fire', { command: 'echo hi' }, 'testFireHook'],
   ['desktop.install', {}, 'desktopInstall'],
   ['desktop.set_settings', { enabled: true }, 'desktopSetSettings'],
+  ['desktop.remove', {}, 'desktopRemove'],
 ];
 const DOC_ARGS = { before: 'b', instruction: 'x', documentText: 'y', tabId: 't', sessionId: 's', cwd: '/p', requestId: 'r' };
 const argsOf = (op, a) => (op === 'doc.edit_in_session' ? DOC_ARGS : a);
@@ -136,4 +137,25 @@ test('desktop.set_settings on darwin only writes desktop.json: zero execFile cal
   expect(res.status).toBe(200);
   expect(res.body.result).toMatchObject({ ok: true, restartNeeded: false, settings: { provider: 'ollama:llava:7b' } });
   expect(execCalls).toEqual([]);
+});
+
+test('desktop.set_settings {enabled:false} calls stopAll once; enabled:true and defaultMode do not', async () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'opsstop-'));
+  let n = 0;
+  const { call } = setup({}, { desktopApplyOpts: { home, platform: 'linux', stopAll: async () => { n += 1; throw new Error('x'); } } });
+  expect((await call('desktop.set_settings', { enabled: false })).status).toBe(200);
+  expect(n).toBe(1);
+  await call('desktop.set_settings', { enabled: true });
+  await call('desktop.set_settings', { defaultMode: 'guide' });
+  expect(n).toBe(1);
+});
+
+test('desktop.remove runs the cleanup with injected opts', async () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'opsrm-'));
+  const { call } = setup({}, { desktopRemoveOpts: { home, platform: 'linux', stopAll: async () => {}, rm: async () => {}, execFile: async () => '' } });
+  const res = await call('desktop.remove', {});
+  expect(res.status).toBe(200);
+  expect(res.body.result).toEqual({ ok: true, removed: [], failed: [] });
 });

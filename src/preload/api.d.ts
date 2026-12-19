@@ -2578,7 +2578,13 @@ export interface DesktopApi {
   /** 'desktop-control-off' while disabled; every call is audited (origin 'ipc'). */
   runTask: (payload: DesktopRunTaskPayload) => Promise<{ ok: boolean; reason?: string; outcome?: string; [k: string]: unknown }>;
   stopTask: () => Promise<{ ok: boolean; [k: string]: unknown }>;
+  /** Stop everything and delete every FreeFall leftover; desktop.json keeps settings with enabled:false. */
+  remove: () => Promise<DesktopRemoveResult>;
 }
+
+export type DesktopRemoveResult =
+  | { ok: boolean; removed: string[]; failed: { path: string; error: string }[]; reason?: string; message?: string }
+  | DesktopFailure;
 
 // ────────────────────────────────────────────── Project Pages: markdown link network
 // Mirrors the JSDoc typedefs of the same names in src/main/lib/mdNetworkScan.cjs.

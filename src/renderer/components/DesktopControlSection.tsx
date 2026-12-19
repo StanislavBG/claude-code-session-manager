@@ -86,6 +86,25 @@ export function DesktopControlSection() {
     }
   }
 
+  const remove = async () => {
+    if (!window.confirm('Remove desktop control? This stops FreeFall and deletes every file, setting and permission it left on this computer.')) return
+    setBusy(true)
+    try {
+      const r = await window.api?.desktop?.remove()
+      if (!r) throw new Error('Desktop control unavailable')
+      if ('removed' in r && Array.isArray(r.removed)) {
+        const list = r.removed.length ? `Removed: ${r.removed.join(', ')}` : 'Nothing to remove'
+        if (r.failed.length) toastError(`${list}. Could not remove: ${r.failed.map((f) => f.path).join(', ')}`)
+        else useToast.getState().show('info', list)
+      } else if (!r.ok) toastReason(String(r.reason ?? ''))
+      await load()
+    } catch (e) {
+      toastError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const darwin = status?.platform === 'darwin'
   const modes: DesktopMode[] = status?.modes ?? []
 
@@ -154,6 +173,9 @@ export function DesktopControlSection() {
                   <Toggle checked={settings?.hostedConsent ?? false} onChange={(v) => void patch({ hostedConsent: v })} testId="desktop-control-consent" ariaLabel="Allow hosted provider" />
                 </Row>
               )}
+              <Row label="Remove" hint="Stop desktop control and delete everything FreeFall left on this computer.">
+                <button type="button" disabled={busy} onClick={() => void remove()} data-testid="desktop-control-remove" className={BTN}>Remove desktop control</button>
+              </Row>
               <Row label="Default mode" hint="How a new desktop task starts.">
                 {modes.length === 0 ? (
                   <button type="button" disabled aria-disabled="true" data-testid="desktop-control-mode" className="px-2.5 py-1 rounded text-xs border bg-bg-hi text-fg-dim border-line opacity-40 cursor-not-allowed">

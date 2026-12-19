@@ -251,6 +251,7 @@ test('every desktop.* row is invoke and desktop-only (deny)', () => {
     ['install', 'desktop:install', 'invoke', 'deny'],
     ['runTask', 'desktop:run-task', 'invoke', 'deny'],
     ['stopTask', 'desktop:stop-task', 'invoke', 'deny'],
+    ['remove', 'desktop:remove', 'invoke', 'deny'],
   ]);
 });
 

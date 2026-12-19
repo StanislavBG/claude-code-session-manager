@@ -131,6 +131,16 @@ function defaultExecFile(cmd, args) {
  * (execFile argv, never a shell). -> { ok, settings, restartNeeded, macPrefs? } | { ok:false, reason }.
  */
 async function applyDesktopSettings(patch, opts = {}) {
+  const r = await applyDesktopSettingsInner(patch, opts);
+  // Turning desktop control off stops every kernel process, on every platform.
+  if (patch && patch.enabled === false && r && r.ok && r.settings && r.settings.enabled === false) {
+    const stopAll = opts.stopAll || (() => require('./desktopAdminRoutes.cjs').getDesktopRuntime().stopAll());
+    try { await stopAll(); } catch { /* still ok */ }
+  }
+  return r;
+}
+
+async function applyDesktopSettingsInner(patch, opts) {
   const platform = opts.platform || process.platform;
   if (platform === 'darwin') {
     // Mac: the Freefall.app prefs bridge is retired until the embedded kernel ships.

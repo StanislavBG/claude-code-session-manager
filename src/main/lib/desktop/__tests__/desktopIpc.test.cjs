@@ -29,9 +29,9 @@ function setup({ enabled = true, runtime = {}, readPin = () => ({ tag: 'v9.9.9' 
   return { handlers, audits, calls, call };
 }
 
-test('registers all six channels', () => {
+test('registers all seven channels', () => {
   const { handlers } = setup();
-  expect(Object.keys(handlers).sort()).toEqual(['desktop:get-settings', 'desktop:install', 'desktop:run-task', 'desktop:set-settings', 'desktop:status', 'desktop:stop-task']);
+  expect(Object.keys(handlers).sort()).toEqual(['desktop:get-settings', 'desktop:install', 'desktop:remove', 'desktop:run-task', 'desktop:set-settings', 'desktop:status', 'desktop:stop-task']);
 });
 
 test('valid run-task runs and appends an ipc audit line', async () => {

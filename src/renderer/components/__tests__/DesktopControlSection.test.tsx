@@ -18,6 +18,7 @@ function mkApi(over: Record<string, unknown> = {}, statusOver: Record<string, un
     install: vi.fn().mockResolvedValue({ ok: true }),
     runTask: vi.fn(),
     stopTask: vi.fn().mockResolvedValue({ ok: true }),
+    remove: vi.fn().mockResolvedValue({ ok: true, removed: ['/h/.freefall'], failed: [] }),
     ...over,
   }
   ;(window as unknown as { api: unknown }).api = { desktop: api }
@@ -158,5 +159,28 @@ describe('DesktopControlSection', () => {
   it('unknown codes never leak', () => {
     expect(reasonText('macos-use-freefall-app')).not.toContain('macos-use')
     expect(reasonText('zz-code')).not.toContain('zz-code')
+  })
+  it('Remove asks to confirm, calls remove, toasts what was removed', async () => {
+    const api = mkApi()
+    await mountOpen()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    act(() => q('desktop-control-remove')!.click())
+    await flush()
+    expect(api.remove).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    act(() => q('desktop-control-remove')!.click())
+    await flush()
+    expect(api.remove).toHaveBeenCalledTimes(1)
+    expect(show).toHaveBeenCalledWith('info', 'Removed: /h/.freefall')
+    confirm.mockRestore()
+  })
+  it('Remove lists failures as an error toast', async () => {
+    mkApi({ remove: vi.fn().mockResolvedValue({ ok: false, removed: [], failed: [{ path: '/h/.freefall', error: 'EBUSY' }] }) })
+    await mountOpen()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    act(() => q('desktop-control-remove')!.click())
+    await flush()
+    expect(show).toHaveBeenCalledWith('error', 'Nothing to remove. Could not remove: /h/.freefall')
+    confirm.mockRestore()
   })
 })

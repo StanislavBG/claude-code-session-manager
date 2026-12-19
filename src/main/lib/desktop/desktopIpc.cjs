@@ -12,6 +12,7 @@
  *   desktop:run-task      {text, mode, app?, seconds?} -> runtime.runTask(); 'desktop-control-off' while off.
  *                         Every call (done or refused) appends one audit line, origin 'ipc'.
  *   desktop:stop-task     -> runtime.stopTask()
+ *   desktop:remove        -> desktopCleanup.removeDesktopControl() (allowed while off)
  *
  * Handlers never reject: a schema failure -> {ok:false, reason:'invalid-input'};
  * a throw -> {ok:false, reason:'internal-error'}.
@@ -36,6 +37,7 @@ function depsOf(deps) {
     audit: deps.audit || desktopSettings.appendDesktopAudit,
     now: deps.now || (() => new Date().toISOString()),
     isInstalled: contract.defaultIsInstalled(deps),
+    remove: deps.remove || (() => require('./desktopCleanup.cjs').removeDesktopControl()),
     platform: deps.platform,
     readPin: deps.readPin,
   };
@@ -87,6 +89,7 @@ function registerDesktopIpc(ipcMain, deps = {}) {
       d.audit(line);
     }
   }));
+  ipcMain.handle('desktop:remove', safe(async () => d.remove()));
   ipcMain.handle('desktop:stop-task', safe(async () => d.runtime().stopTask()));
 }
 

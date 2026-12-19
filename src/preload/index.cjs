@@ -523,6 +523,7 @@ contextBridge.exposeInMainWorld('api', {
     install: () => ipcRenderer.invoke('desktop:install'),
     runTask: (payload) => ipcRenderer.invoke('desktop:run-task', payload),
     stopTask: () => ipcRenderer.invoke('desktop:stop-task'),
+    remove: () => ipcRenderer.invoke('desktop:remove'),
   },
   promptSessionTranscript: {
     append: (cwd, epicId, turn) =>

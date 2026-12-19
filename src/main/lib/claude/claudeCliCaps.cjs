@@ -1,8 +1,14 @@
 'use strict';
 
 /**
- * claudeCliCaps.cjs — probes the installed `claude` CLI for
- * `--permission-prompts` support once per process, caches the result.
+ * claudeCliCaps.cjs — probes the installed `claude` CLI once per process
+ * (one `--help` spawn) for `--permission-prompts` and
+ * `--exclude-dynamic-system-prompt-sections` support, caches both results.
+ *
+ * `--exclude-dynamic-system-prompt-sections` moves per-machine sections (cwd,
+ * memory paths, git status) out of the system prompt so unattended runs in
+ * different worktrees share a cached system prompt; older CLIs lack it, so
+ * excludeDynamicSectionsArgs() returns it only when `--help` lists it.
  *
  * Headless spawns (scheduler/supervisor/docEdit/runClaudeP) have no human
  * attached, so a tool that waits on AskUserQuestion or a permission prompt
@@ -28,6 +34,7 @@ const claudeBinLib = require('./claudeBin.cjs');
 
 const PROBE_TIMEOUT_MS = 10_000;
 const FLAG_ARGS = ['--permission-prompts', 'none'];
+const EXCLUDE_DYNAMIC_FLAG = '--exclude-dynamic-system-prompt-sections';
 const DEFAULT_REPROBE_AFTER_ERROR_MS = 60_000;
 
 let _execFile = require('node:child_process').execFile;
@@ -39,7 +46,7 @@ function _setExecFileForTest(fn) {
 
 /** Test hook — forget the cached probe result and any error backoff so the next call re-probes immediately. */
 function _resetForTest() {
-  cachedArgs = null;
+  cachedCaps = null;
   inflight = null;
   lastErrorAt = 0;
   reprobeAfterErrorMs = DEFAULT_REPROBE_AFTER_ERROR_MS;
@@ -50,7 +57,8 @@ function _setReprobeBackoffMsForTest(ms) {
   reprobeAfterErrorMs = typeof ms === 'number' && ms >= 0 ? ms : DEFAULT_REPROBE_AFTER_ERROR_MS;
 }
 
-let cachedArgs = null; // set ONLY by a successful probe — never by an error path
+/** @type {{ permissionArgs: string[], excludeDynamicArgs: string[] } | null} */
+let cachedCaps = null; // set ONLY by a successful probe — never by an error path
 let inflight = null;
 let lastErrorAt = 0;
 let reprobeAfterErrorMs = DEFAULT_REPROBE_AFTER_ERROR_MS;
@@ -63,7 +71,7 @@ let reprobeAfterErrorMs = DEFAULT_REPROBE_AFTER_ERROR_MS;
  * real once `reprobeAfterErrorMs` has elapsed since the last error.
  */
 function ensureCliCapsProbed() {
-  if (cachedArgs) return Promise.resolve(cachedArgs);
+  if (cachedCaps) return Promise.resolve(cachedCaps.permissionArgs.slice());
   if (inflight) return inflight;
   if (lastErrorAt && Date.now() - lastErrorAt < reprobeAfterErrorMs) {
     return Promise.resolve([]);
@@ -84,9 +92,9 @@ function ensureCliCapsProbed() {
   // state. `.finally()` callbacks always run as a microtask, strictly after
   // the synchronous assignment below, so this ordering hazard can't recur.
   const promise = new Promise((resolve) => {
-    const succeed = (args) => {
-      cachedArgs = args;
-      resolve(args);
+    const succeed = (caps) => {
+      cachedCaps = caps;
+      resolve(caps.permissionArgs.slice());
     };
     const fail = () => {
       lastErrorAt = Date.now();
@@ -101,7 +109,11 @@ function ensureCliCapsProbed() {
           fail();
           return;
         }
-        succeed(String(stdout || '').includes('--permission-prompts') ? FLAG_ARGS.slice() : []);
+        const text = String(stdout || '');
+        succeed({
+          permissionArgs: text.includes('--permission-prompts') ? FLAG_ARGS.slice() : [],
+          excludeDynamicArgs: text.includes(EXCLUDE_DYNAMIC_FLAG) ? [EXCLUDE_DYNAMIC_FLAG] : [],
+        });
       });
     } catch (e) {
       console.warn('[claudeCliCaps] claude --help probe threw; headless spawns will omit --permission-prompts:', e?.message || e);
@@ -117,11 +129,17 @@ function ensureCliCapsProbed() {
 
 /** Sync accessor for the cached probe result — [] until ensureCliCapsProbed() has resolved successfully at least once. */
 function headlessPermissionArgs() {
-  return cachedArgs ? cachedArgs.slice() : [];
+  return cachedCaps ? cachedCaps.permissionArgs.slice() : [];
+}
+
+/** Sync accessor — ['--exclude-dynamic-system-prompt-sections'] only after a successful probe whose --help lists it; [] otherwise. */
+function excludeDynamicSectionsArgs() {
+  return cachedCaps ? cachedCaps.excludeDynamicArgs.slice() : [];
 }
 
 module.exports = {
   headlessPermissionArgs,
+  excludeDynamicSectionsArgs,
   ensureCliCapsProbed,
   _setExecFileForTest,
   _resetForTest,

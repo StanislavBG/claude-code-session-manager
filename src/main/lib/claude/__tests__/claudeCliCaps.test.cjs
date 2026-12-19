@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const {
   headlessPermissionArgs,
+  excludeDynamicSectionsArgs,
   ensureCliCapsProbed,
   _setExecFileForTest,
   _resetForTest,
@@ -109,4 +110,53 @@ test('probes via claudeSpawnTarget — the same spawn target real headless spawn
   const target = spy.mock.results[0].value;
   assert.equal(capturedCommand, target.command);
   spy.mockRestore();
+});
+
+const EXD = '--exclude-dynamic-system-prompt-sections';
+
+test('exclude-dynamic: [] before any probe', () => {
+  assert.deepEqual(excludeDynamicSectionsArgs(), []);
+});
+
+test('exclude-dynamic: flag present → flag args, permission args unaffected', async () => {
+  let calls = 0;
+  _setExecFileForTest((_b, _a, _o, cb) => { calls += 1; cb(null, `${EXD}  Move dynamic sections\n`); });
+  assert.deepEqual(await ensureCliCapsProbed(), []);
+  assert.deepEqual(excludeDynamicSectionsArgs(), [EXD]);
+  assert.deepEqual(headlessPermissionArgs(), []);
+  assert.equal(calls, 1);
+});
+
+test('exclude-dynamic: flag absent → []', async () => {
+  _setExecFileForTest((_b, _a, _o, cb) => cb(null, '--permission-prompts <mode>\n'));
+  await ensureCliCapsProbed();
+  assert.deepEqual(excludeDynamicSectionsArgs(), []);
+});
+
+test('exclude-dynamic: probe error → []', async () => {
+  _setExecFileForTest((_b, _a, _o, cb) => cb(new Error('ENOENT')));
+  await ensureCliCapsProbed();
+  assert.deepEqual(excludeDynamicSectionsArgs(), []);
+});
+
+test('both flags present → one probe serves both; fresh copies each call', async () => {
+  let calls = 0;
+  _setExecFileForTest((_b, _a, _o, cb) => { calls += 1; cb(null, `--permission-prompts <mode>\n${EXD}\n`); });
+  const a = await ensureCliCapsProbed();
+  a.push('mutated');
+  const b = await ensureCliCapsProbed();
+  assert.deepEqual(b, ['--permission-prompts', 'none']);
+  assert.notEqual(a, b);
+  const x = excludeDynamicSectionsArgs(); x.push('m');
+  assert.deepEqual(excludeDynamicSectionsArgs(), [EXD]);
+  assert.deepEqual(headlessPermissionArgs(), ['--permission-prompts', 'none']);
+  assert.equal(calls, 1);
+});
+
+test('reset clears the exclude-dynamic result', async () => {
+  _setExecFileForTest((_b, _a, _o, cb) => cb(null, `${EXD}\n`));
+  await ensureCliCapsProbed();
+  assert.deepEqual(excludeDynamicSectionsArgs(), [EXD]);
+  _resetForTest();
+  assert.deepEqual(excludeDynamicSectionsArgs(), []);
 });

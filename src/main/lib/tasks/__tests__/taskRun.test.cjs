@@ -277,6 +277,41 @@ describe('withToolRiskGuard', () => {
     expect(args).toEqual(before);
     expect(env.SM_TOOL_RISK_HEADLESS).toBeUndefined();
   });
+  describe('inline --settings merge (real guard file)', () => {
+    let gdir;
+    const inlineHook = { matcher: 'Bash', hooks: [{ type: 'command', command: 'inline-hook' }] };
+    const guardHook = { matcher: 'Write', hooks: [{ type: 'command', command: 'guard-hook' }] };
+    beforeEach(() => { gdir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskrun-guard-')); });
+    afterEach(() => { fs.rmSync(gdir, { recursive: true, force: true }); });
+    const count = (a) => a.filter((x) => x === '--settings').length;
+
+    test('appends guard PreToolUse after inline hooks; one --settings', () => {
+      const gp = path.join(gdir, 'g.json');
+      fs.writeFileSync(gp, JSON.stringify({ hooks: { PreToolUse: [guardHook] } }));
+      const args = ['-p', '--settings', JSON.stringify({ hooks: { PreToolUse: [inlineHook] }, x: 1 }), '--model', 'm'];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
+      expect(count(r.args)).toBe(1);
+      const s = JSON.parse(r.args[r.args.indexOf('--settings') + 1]);
+      expect(s.hooks.PreToolUse).toEqual([inlineHook, guardHook]);
+      expect(s.x).toBe(1);
+      expect(r.env.SM_TOOL_RISK_HEADLESS).toBe('1');
+    });
+    test('unreadable guard: args unchanged, inline hooks kept', () => {
+      const args = ['-p', '--settings', JSON.stringify({ hooks: { PreToolUse: [inlineHook] } })];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: path.join(gdir, 'missing.json') });
+      expect(r.args).toEqual(args);
+      expect(count(r.args)).toBe(1);
+      expect(JSON.parse(r.args[2]).hooks.PreToolUse).toEqual([inlineHook]);
+    });
+    test('non-JSON inline --settings: args unchanged, one --settings', () => {
+      const gp = path.join(gdir, 'g.json');
+      fs.writeFileSync(gp, JSON.stringify({ hooks: { PreToolUse: [guardHook] } }));
+      const args = ['-p', '--settings', '/some/settings.json', '--model', 'm'];
+      const r = withToolRiskGuard({ args, env: {}, settingsPath: gp });
+      expect(r.args).toEqual(args);
+      expect(count(r.args)).toBe(1);
+    });
+  });
   test('null path: unchanged', () => {
     const args = ['-p', '--model', 'm'];
     const env = { A: '1' };

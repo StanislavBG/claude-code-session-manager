@@ -28,6 +28,7 @@ const { resolveClaudeBin, claudeSpawnTarget } = require('../claude/claudeBin.cjs
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('../claude/claudeCliCaps.cjs');
 const { detectRateLimitInText } = require('../claude/rateLimitDetect.cjs');
 const { feedChildStdin } = require('../process/childStdin.cjs');
+const { mergeGuardIntoInlineSettingsArgs } = require('../epic/guardSpawnSettings.cjs');
 const { withProcRole, stripCredentials, assertNoCredentials } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const memoryScope = require('../process/memoryScope.cjs');
@@ -173,12 +174,17 @@ function buildTaskEnv(runtime, baseEnv) {
 }
 
 /**
- * Load guard-tool-risk into a Task run, keeping ONE --settings: the guard file's
- * JSON is folded into an existing inline --settings (mergeInlineSettings), or
- * spliced as inline JSON right after '-p' (ahead of every variadic flag). An
- * unreadable guard file falls back to '--settings', <path> after '-p' when no
- * --settings exists yet. SM_TOOL_RISK_HEADLESS='1' (no clearance — a Task has
- * no PRD riskTools). A null path returns the inputs unchanged. Never mutates args/env.
+ * Load guard-tool-risk into a Task run, keeping ONE --settings (same merge rule
+ * as scheduler jobs). When args already carry an inline --settings, the guard
+ * file's PreToolUse hooks are APPENDED to the inline PreToolUse list via
+ * mergeGuardIntoInlineSettingsArgs (guardSpawnSettings.cjs) — inline hooks are
+ * kept first, never shallow-replaced. If that merge returns null (inline value
+ * is not a JSON object, or the guard file is unreadable / has no hooks) args
+ * stay unchanged and a console.warn names the reason. With no --settings, the
+ * guard JSON is spliced inline right after '-p' (ahead of every variadic flag),
+ * or '--settings', <path> when the guard file cannot be read.
+ * SM_TOOL_RISK_HEADLESS='1' (no clearance — a Task has no PRD riskTools).
+ * A null path returns the inputs unchanged. Never mutates args/env.
  *
  * @param {{ args: string[], env: Record<string, string|undefined>, settingsPath: string|null, deps?: { readFileSync?: (p: string, enc: 'utf8') => string } }} o
  */
@@ -187,13 +193,15 @@ function withToolRiskGuard({ args, env, settingsPath, deps = {} }) {
   const read = deps.readFileSync || ((p, enc) => nodeFs.readFileSync(p, enc));
   let a = Array.isArray(args) ? args.slice() : [];
   /** @type {unknown} */
-  let guard = null;
-  try { guard = JSON.parse(read(settingsPath, 'utf8')); } catch { guard = null; }
-  const at = a[0] === '-p' ? 1 : 0;
-  const isObj = !!guard && typeof guard === 'object' && !Array.isArray(guard);
   if (a.includes('--settings')) {
-    if (isObj) a = headlessPromptCache.mergeInlineSettings(a, /** @type {Record<string, unknown>} */ (guard), deps.readFileSync ? { readFileSync: deps.readFileSync } : {});
+    const merged = mergeGuardIntoInlineSettingsArgs(a, settingsPath);
+    if (merged) a = merged;
+    else console.warn(`[taskRun] tool-risk guard not merged: inline --settings is not a JSON object or guard file ${settingsPath} is unreadable / has no PreToolUse hooks; args unchanged`);
   } else {
+    let guard = null;
+    try { guard = JSON.parse(read(settingsPath, 'utf8')); } catch { guard = null; }
+    const at = a[0] === '-p' ? 1 : 0;
+    const isObj = !!guard && typeof guard === 'object' && !Array.isArray(guard);
     a.splice(at, 0, '--settings', isObj ? JSON.stringify(guard) : settingsPath);
   }
   return { args: a, env: { ...(env || {}), SM_TOOL_RISK_HEADLESS: '1' } };

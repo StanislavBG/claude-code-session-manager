@@ -71,6 +71,391 @@ public enum SMPaths {
 
 const PY = '__import__("freefall.sm_paths").sm_paths';
 
+/** 0008: the confirm relay to SM (wire protocol shared with SM's runtime). */
+const SM_CONFIRM_RS = String.raw`//! Supervised drive (SM patch, not upstream): the confirm relay to Session
+//! Manager. On confirm.request the client prints one line on stdout,
+//!
+//!     SM-CONFIRM {"confirm_id":"c1","summary":"...","countdown_s":60}
+//!
+//! and waits for SM's answer, one JSON line on stdin:
+//!
+//!     {"confirm_id":"c1","approved":true}
+//!
+//! Lines for another confirm_id are ignored. The deadline passing, EOF or a
+//! malformed line is a deny, and so is Esc twice while waiting.
+
+use std::io::{BufRead, Write};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::Serialize;
+
+pub const PREFIX: &str = "SM-CONFIRM ";
+/// The longest wait between two polls of the user monitor.
+pub const SLICE: Duration = Duration::from_millis(100);
+pub const DEFAULT_COUNTDOWN_S: u64 = 60;
+pub const MAX_COUNTDOWN_S: u64 = 120;
+
+/// The brain's countdown, in whole seconds within 1..=120. A non-finite or
+/// non-positive value uses the default.
+pub fn clamp_countdown(s: f64) -> u64 {
+    if !s.is_finite() || s <= 0.0 {
+        return DEFAULT_COUNTDOWN_S;
+    }
+    (s.round() as u64).clamp(1, MAX_COUNTDOWN_S)
+}
+
+#[derive(Serialize)]
+struct Ask<'a> {
+    confirm_id: &'a str,
+    summary: &'a str,
+    countdown_s: u64,
+}
+
+/// The one stdout line for a confirmation (serde escapes newlines and quotes).
+pub fn line(confirm_id: &str, summary: &str, countdown_s: u64) -> String {
+    let ask = Ask {
+        confirm_id,
+        summary,
+        countdown_s,
+    };
+    format!("{PREFIX}{}", serde_json::to_string(&ask).expect("strings serialise"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    Answer(bool),
+    /// An answer for another confirm_id.
+    Other,
+    Malformed,
+}
+
+pub fn parse(line: &str, confirm_id: &str) -> Reply {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+        return Reply::Malformed;
+    };
+    match v.get("confirm_id").and_then(|id| id.as_str()) {
+        None => Reply::Malformed,
+        Some(id) if id != confirm_id => Reply::Other,
+        Some(_) => match v.get("approved").and_then(|a| a.as_bool()) {
+            Some(approved) => Reply::Answer(approved),
+            None => Reply::Malformed,
+        },
+    }
+}
+
+/// The lines of stdin, from one reader thread started on first use. The
+/// channel disconnects at EOF.
+pub fn stdin_lines() -> &'static Mutex<Receiver<String>> {
+    static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
+    LINES.get_or_init(|| {
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("sm-confirm-stdin".into())
+            .spawn(move || {
+                for line in std::io::stdin().lock().lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("start the stdin reader");
+        Mutex::new(rx)
+    })
+}
+
+/// Drop lines that arrived while no confirmation was waiting (a late answer
+/// to one that timed out).
+pub fn drain(rx: &Receiver<String>) {
+    while rx.try_recv().is_ok() {}
+}
+
+/// Wait up to countdown for the answer to confirm_id, in slices of at most
+/// [SLICE]. stopped() polls the user monitor between slices.
+pub fn wait(
+    rx: &Receiver<String>,
+    confirm_id: &str,
+    countdown: Duration,
+    mut elapsed: impl FnMut() -> Duration,
+    mut stopped: impl FnMut() -> bool,
+) -> bool {
+    loop {
+        if stopped() {
+            return false;
+        }
+        let left = countdown.saturating_sub(elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        match rx.recv_timeout(left.min(SLICE)) {
+            Ok(l) => match parse(&l, confirm_id) {
+                Reply::Answer(approved) => return approved && !stopped(),
+                Reply::Other => {}
+                Reply::Malformed => return false,
+            },
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+/// Print the SM-CONFIRM line and wait on rx for the answer.
+pub fn ask_on(
+    rx: &Receiver<String>,
+    out: &mut impl FnMut(String),
+    confirm_id: &str,
+    summary: &str,
+    countdown_s: f64,
+    elapsed: impl FnMut() -> Duration,
+    stopped: impl FnMut() -> bool,
+) -> bool {
+    drain(rx);
+    let secs = clamp_countdown(countdown_s);
+    out(line(confirm_id, summary, secs));
+    wait(rx, confirm_id, Duration::from_secs(secs), elapsed, stopped)
+}
+
+/// [ask_on] with the real stdin reader and stdout.
+pub fn ask(
+    confirm_id: &str,
+    summary: &str,
+    countdown_s: f64,
+    elapsed: impl FnMut() -> Duration,
+    stopped: impl FnMut() -> bool,
+) -> bool {
+    let rx = stdin_lines().lock().unwrap_or_else(|e| e.into_inner());
+    let mut print = |l: String| {
+        let stdout = std::io::stdout();
+        let mut lock = stdout.lock();
+        println!("{l}");
+        let _ = lock.flush();
+    };
+    ask_on(&rx, &mut print, confirm_id, summary, countdown_s, elapsed, stopped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::Sender;
+
+    const FIXTURE: &str = r#"SM-CONFIRM {"confirm_id":"c1","summary":"press #2 (button \"Delete\")","countdown_s":60}"#;
+
+    /// A clock that advances step per read.
+    fn clock(step: Duration) -> impl FnMut() -> Duration {
+        let mut t = Duration::ZERO;
+        move || {
+            let now = t;
+            t += step;
+            now
+        }
+    }
+
+    fn pair() -> (Sender<String>, Receiver<String>) {
+        channel()
+    }
+
+    fn ask_c1(rx: &Receiver<String>, stopped: impl FnMut() -> bool) -> (bool, Vec<String>) {
+        let mut out = Vec::new();
+        let approved = ask_on(
+            rx,
+            &mut |l| out.push(l),
+            "c1",
+            "press #2 (button \"Delete\")",
+            60.0,
+            clock(Duration::from_secs(20)),
+            stopped,
+        );
+        (approved, out)
+    }
+
+    #[test]
+    fn the_fixture_line_is_what_is_printed() {
+        assert_eq!(line("c1", "press #2 (button \"Delete\")", 60), FIXTURE);
+    }
+
+    /// Send line after the ask began (the ask drains what came before).
+    fn answer_later(tx: Sender<String>, line: &str) -> std::thread::JoinHandle<Sender<String>> {
+        let line = line.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send(line).unwrap();
+            tx
+        })
+    }
+
+    #[test]
+    fn approve_and_deny() {
+        for (answer, want) in [(true, true), (false, false)] {
+            let (tx, rx) = pair();
+            let late = answer_later(tx, &format!(r#"{{"confirm_id":"c1","approved":{answer}}}"#));
+            let mut out = Vec::new();
+            let approved = ask_on(&rx, &mut |l| out.push(l), "c1", "press #2 (button \"Delete\")", 60.0, || Duration::ZERO, || false);
+            late.join().unwrap();
+            assert_eq!(approved, want);
+            assert_eq!(out, [FIXTURE]);
+        }
+    }
+
+    #[test]
+    fn timeout_denies() {
+        let (_tx, rx) = pair();
+        let (approved, out) = ask_c1(&rx, || false);
+        assert!(!approved);
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn eof_and_malformed_deny() {
+        let (tx, rx) = pair();
+        drop(tx);
+        assert!(!ask_c1(&rx, || false).0, "EOF");
+        let (tx, rx) = pair();
+        let feeder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send("yes please".into()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = tx.send(r#"{"confirm_id":"c1","approved":true}"#.into());
+        });
+        let mut out = Vec::new();
+        assert!(!ask_on(&rx, &mut |l| out.push(l), "c1", "x", 60.0, || Duration::ZERO, || false), "malformed");
+        feeder.join().unwrap();
+        assert_eq!(parse(r#"{"confirm_id":"c1"}"#, "c1"), Reply::Malformed);
+        assert_eq!(parse(r#"{"confirm_id":"c1","approved":"true"}"#, "c1"), Reply::Malformed);
+    }
+
+    #[test]
+    fn mismatched_ids_are_ignored_until_the_answer_or_the_deadline() {
+        let (tx, rx) = pair();
+        let feeder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send(r#"{"confirm_id":"c0","approved":true}"#.into()).unwrap();
+            tx.send(r#"{"confirm_id":"c1","approved":true}"#.into()).unwrap();
+            tx
+        });
+        let mut out = Vec::new();
+        assert!(ask_on(&rx, &mut |l| out.push(l), "c1", "x", 60.0, || Duration::ZERO, || false));
+        let tx = feeder.join().unwrap();
+        // Only another id's answer: the deadline passes, deny.
+        tx.send(r#"{"confirm_id":"c9","approved":true}"#.into()).unwrap();
+        assert!(!wait(&rx, "c1", Duration::from_secs(1), clock(Duration::from_millis(400)), || false));
+    }
+
+    #[test]
+    fn a_stale_line_from_a_timed_out_confirm_does_not_answer_the_next() {
+        let (tx, rx) = pair();
+        assert!(!ask_c1(&rx, || false).0, "c1 timed out");
+        // The owner's late answers arrive while nothing waits: one for c1, one malformed.
+        tx.send(r#"{"confirm_id":"c1","approved":true}"#.into()).unwrap();
+        tx.send("garbage".into()).unwrap();
+        let mut out = Vec::new();
+        let approved = ask_on(&rx, &mut |l| out.push(l), "c2", "y", 1.0, clock(Duration::from_millis(300)), || false);
+        assert!(!approved, "the stale lines were drained, c2 timed out");
+        assert!(rx.try_recv().is_err());
+        let feeder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send(r#"{"confirm_id":"c3","approved":true}"#.into()).unwrap();
+            tx
+        });
+        let mut out = Vec::new();
+        assert!(ask_on(&rx, &mut |l| out.push(l), "c3", "z", 60.0, || Duration::ZERO, || false));
+        drop(feeder.join().unwrap());
+    }
+
+    #[test]
+    fn esc_twice_while_waiting_denies() {
+        let (_tx, rx) = pair();
+        let mut polls = 0;
+        let (approved, _) = ask_c1(&rx, || {
+            polls += 1;
+            polls >= 3
+        });
+        assert!(!approved);
+        assert_eq!(polls, 3);
+        // An answer that arrives with the stop is still a deny.
+        let (tx, rx) = pair();
+        tx.send(r#"{"confirm_id":"c1","approved":true}"#.into()).unwrap();
+        let mut polls = 0;
+        assert!(!wait(&rx, "c1", Duration::from_secs(60), || Duration::ZERO, || {
+            polls += 1;
+            polls >= 2
+        }));
+    }
+
+    #[test]
+    fn waits_in_slices_of_at_most_100_ms() {
+        let (_tx, rx) = pair();
+        let mut polls = 0u32;
+        let start = std::time::Instant::now();
+        assert!(!wait(&rx, "c1", Duration::from_millis(450), || start.elapsed(), || {
+            polls += 1;
+            false
+        }));
+        assert!(polls >= 5, "polled {polls} times in 450 ms");
+    }
+
+    #[test]
+    fn countdown_is_clamped() {
+        assert_eq!(clamp_countdown(60.0), 60);
+        assert_eq!(clamp_countdown(0.2), 1);
+        assert_eq!(clamp_countdown(500.0), 120);
+        for bad in [0.0, -5.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(clamp_countdown(bad), 60, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_summary_with_a_newline_and_a_quote_is_one_line_that_round_trips() {
+        let summary = "type \"hi\"\nthen press Enter";
+        let l = line("c7", summary, clamp_countdown(f64::NAN));
+        assert_eq!(l.lines().count(), 1);
+        let json = l.strip_prefix(PREFIX).unwrap();
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(v["confirm_id"], "c7");
+        assert_eq!(v["summary"], summary);
+        assert_eq!(v["countdown_s"], 60);
+    }
+}
+`;
+
+/** 0008: runner tests appended to the upstream test module. */
+const RUNNER_TESTS = String.raw`
+    // SM patch 0008: supervised drive.
+    #[test]
+    fn drive_needs_supervised_and_supervised_never_implies_yes() {
+        let err = parse_args(&s(&["--mode", "drive"])).unwrap_err();
+        assert_eq!(err, "drive mode needs the app's consent flow, which this headless client does not have");
+        let a = parse_args(&s(&["--mode", "drive", "--supervised"])).unwrap();
+        assert_eq!((a.mode, a.supervised, a.yes), (Mode::Drive, true, false));
+        let mut cfg = ClientConfig::new("test");
+        cfg.mode = a.mode;
+        apply_supervision(&mut cfg, &a);
+        assert!(cfg.drive_consent);
+        assert_eq!(cfg.confirm, ConfirmPolicy::Stdio);
+        assert!(USAGE.contains("drive") && USAGE.contains("--supervised"));
+    }
+
+    #[test]
+    fn supervised_leaves_other_modes_as_they_were() {
+        for mode in ["dry-run", "guide"] {
+            let a = parse_args(&s(&["--mode", mode, "--supervised"])).unwrap();
+            assert_eq!(a.mode, Mode::parse(mode).unwrap());
+            let mut cfg = ClientConfig::new("test");
+            cfg.mode = a.mode;
+            apply_supervision(&mut cfg, &a);
+            assert!(!cfg.drive_consent, "{mode}");
+            assert_eq!(cfg.confirm, ConfirmPolicy::Stdio);
+        }
+        assert!(parse_args(&s(&["--mode", "background", "--supervised"])).is_err(), "still needs --private");
+        let a = parse_args(&s(&["--mode", "dry-run"])).unwrap();
+        assert!(!a.supervised);
+        let mut cfg = ClientConfig::new("test");
+        apply_supervision(&mut cfg, &a);
+        assert_eq!((cfg.drive_consent, cfg.confirm), (false, ConfirmPolicy::Deny));
+    }
+`;
+
 /** @type {Record<string, {rows: string[], newFiles?: Record<string,string>, edits: {file:string, from:string, to:string}[]}>} */
 const PATCHES = {
   '0001-process-names.patch': {
@@ -180,6 +565,75 @@ const PATCHES = {
         file: 'clients/linux/src/pw.rs',
         from: '            spa::utils::Fraction { num: 0, denom: 1 },\n            spa::utils::Fraction { num: 30, denom: 1 }\n',
         to: '            spa::utils::Fraction { num: 0, denom: 1 },\n            spa::utils::Fraction { num: 360, denom: 1 }\n',
+      },
+    ],
+  },
+  '0008-supervised-drive.patch': {
+    rows: ['SM feature: --mode drive --supervised runs (drive_consent) and relays confirm.request to SM over stdout/stdin'],
+    header: [
+      'SM feature (not a rename): supervised drive for the headless client.',
+      '--mode drive stays refused unless --supervised is given; with it the client',
+      'sends drive_consent=true and answers each confirm.request by printing one',
+      'SM-CONFIRM {json} line on stdout and reading the owner\'s answer line from',
+      'stdin (clients/core/src/sm_confirm.rs). No answer, EOF or a bad line denies.',
+    ],
+    newFiles: { 'clients/core/src/sm_confirm.rs': SM_CONFIRM_RS },
+    edits: [
+      { file: 'clients/core/src/lib.rs', from: 'pub mod session;\n', to: 'pub mod session;\npub mod sm_confirm;\n' },
+      {
+        file: 'clients/core/src/safety.rs',
+        from: 'pub enum ConfirmPolicy {\n    #[default]\n    Deny,\n    Approve,\n}',
+        to: 'pub enum ConfirmPolicy {\n    #[default]\n    Deny,\n    Approve,\n    /// SM patch: ask Session Manager over stdout/stdin (sm_confirm.rs).\n    Stdio,\n}',
+      },
+      {
+        file: 'clients/core/src/session.rs',
+        from: '                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;\n',
+        to: [
+          '                let approved = match self.cfg.confirm {',
+          '                    ConfirmPolicy::Deny => false,',
+          '                    ConfirmPolicy::Approve => !self.stopped,',
+          '                    // SM patch: the owner answers through Session Manager. Already',
+          '                    // stopped: deny without asking.',
+          '                    ConfirmPolicy::Stdio => {',
+          '                        !self.stopped && {',
+          '                            let asked = Instant::now();',
+          '                            crate::sm_confirm::ask(&r.confirm_id, &r.summary, r.countdown_s, || asked.elapsed(), || {',
+          '                                // Esc twice (KillAll) sets self.stopped; a failed poll ends the wait too.',
+          '                                self.poll_user().is_err() || self.stopped',
+          '                            })',
+          '                        }',
+          '                    }',
+          '                };',
+          '',
+        ].join('\n'),
+      },
+      {
+        file: 'clients/core/src/runner.rs',
+        from: '    pub yes: bool,\n}',
+        to: '    pub yes: bool,\n    /// SM patch: Session Manager supervises the run. Allows `--mode drive`\n    /// and relays each confirmation to SM (sm_confirm.rs). Never implies --yes.\n    pub supervised: bool,\n}',
+      },
+      { file: 'clients/core/src/runner.rs', from: '        yes: false,\n    };', to: '        yes: false,\n        supervised: false,\n    };' },
+      { file: 'clients/core/src/runner.rs', from: '            "--yes" => a.yes = true,\n', to: '            "--yes" => a.yes = true,\n            "--supervised" => a.supervised = true,\n' },
+      {
+        file: 'clients/core/src/runner.rs',
+        from: '    if a.mode == Mode::Drive {\n',
+        to: '    // SM patch: a supervised run has SM\'s consent flow, so drive may run.\n    if a.mode == Mode::Drive && !a.supervised {\n',
+      },
+      {
+        file: 'clients/core/src/runner.rs',
+        from: '[--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";',
+        to: '[--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--supervised]";\n\n/// SM patch: what `--supervised` changes in the session config. Drive gets\n/// its consent, and confirmations go to SM instead of being denied.\npub fn apply_supervision(cfg: &mut ClientConfig, a: &Args) {\n    cfg.drive_consent = a.supervised && a.mode == Mode::Drive;\n    if a.supervised {\n        cfg.confirm = ConfirmPolicy::Stdio;\n    }\n}',
+      },
+      { file: 'clients/core/src/runner.rs', from: '    cfg.mode = a.mode;\n', to: '    cfg.mode = a.mode;\n    apply_supervision(&mut cfg, a);\n' },
+      {
+        file: 'clients/core/src/runner.rs',
+        from: 'use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};\n',
+        to: 'use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};\nuse crate::safety::ConfirmPolicy;\n',
+      },
+      {
+        file: 'clients/core/src/runner.rs',
+        from: '            Some("FixtureApp")\n        );\n    }\n}\n',
+        to: '            Some("FixtureApp")\n        );\n    }\n' + RUNNER_TESTS + '}\n',
       },
     ],
   },

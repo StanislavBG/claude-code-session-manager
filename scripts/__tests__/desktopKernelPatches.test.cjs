@@ -203,4 +203,20 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(pw).toContain('Fraction { num: 5, denom: 1 }');
     expect(pw).not.toContain('Fraction { num: 30, denom: 1 }');
   });
+
+  test('0008-supervised-drive lets --mode drive --supervised run with a stdio confirm relay', () => {
+    const out = path.join(tmp, 'real-drive');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const runner = fs.readFileSync(path.join(out, 'clients/core/src/runner.rs'), 'utf8');
+    expect(runner).toContain('"--supervised" => a.supervised = true');
+    expect(runner).toContain('drive mode needs the app\'s consent flow, which this headless client does not have');
+    expect(runner).toContain('dry-run|background|guide|drive');
+    expect(runner).toContain('ConfirmPolicy::Stdio');
+    const relay = fs.readFileSync(path.join(out, 'clients/core/src/sm_confirm.rs'), 'utf8');
+    expect(relay).toContain('SM-CONFIRM ');
+    expect(relay).toContain('{"confirm_id":"c1","summary":"press #2 (button \\"Delete\\")","countdown_s":60}');
+    const session = fs.readFileSync(path.join(out, 'clients/core/src/session.rs'), 'utf8');
+    expect(session).toContain('ConfirmPolicy::Stdio =>');
+  });
 });

@@ -1254,6 +1254,13 @@
  },
  {
   "ns": "history",
+  "method": "tokenAttribution",
+  "channel": "history:token-attribution",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "history",
   "method": "validationQuality",
   "channel": "history:validation-quality",
   "kind": "invoke",

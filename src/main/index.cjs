@@ -160,6 +160,7 @@ const { registerHistoryAggregatorHandlers, finalizeClosedDays, refreshIntradayTo
 const runLogRetention = require('./lib/scheduler/runLogRetention.cjs');
 const { registerHistoryDashboardHandlers } = require('./historyDashboard.cjs');
 const { registerLoopEfficiencyHandlers } = require('./loopEfficiencyHandlers.cjs');
+const { registerTokenAttributionHandlers } = require('./tokenAttributionHandlers.cjs');
 const { registerValidationQualityHandlers } = require('./validationQualityHandlers.cjs');
 const { tryAcquireLock, releaseLock, DEFAULT_LOCK_PATH } = require('./lib/scheduler/watchdogHelpers.cjs');
 const { createIntradayRefresh } = require('./lib/intradayRefresh.cjs');
@@ -1116,6 +1117,7 @@ queueOps.registerQueueOpsHandlers({ retireCompletedSlugs: scheduler.retireComple
 registerHistoryAggregatorHandlers();
 registerHistoryDashboardHandlers();
 registerLoopEfficiencyHandlers();
+registerTokenAttributionHandlers();
 registerValidationQualityHandlers();
 pluginInstall.registerPluginInstallHandlers();
 memoryTool.registerMemoryHandlers();

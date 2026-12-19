@@ -344,6 +344,7 @@ contextBridge.exposeInMainWorld('api', {
     scanProjects: () => ipcRenderer.invoke('history:scan-projects'),
     dashboard: (req) => ipcRenderer.invoke('history:dashboard', req),
     loopEfficiency: () => ipcRenderer.invoke('history:loop-efficiency'),
+    tokenAttribution: () => ipcRenderer.invoke('history:token-attribution'),
     validationQuality: () => ipcRenderer.invoke('history:validation-quality'),
     // Fired (throttled) after main appends new days to the rollup.
     onUpdated: (handler) => {

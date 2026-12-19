@@ -3679,6 +3679,8 @@ export interface SessionManagerAPI {
     dashboard: (req: HistoryDashboardRequest) => Promise<HistoryDashboardResult>;
     /** This usage week's validated-PRDs-per-usage efficiency, per project (loopEfficiency.cjs). */
     loopEfficiency: () => Promise<LoopEfficiencyResult>;
+    /** Last 7 days of transcript usage, cost-weighted by type and run kind (tokenAttribution.cjs). */
+    tokenAttribution: () => Promise<{ ok: true; result: TokenAttributionResult } | { ok: false; error: string }>;
     /** Validator quality per project: first-pass + refuted rates, fix waves, escapes, weekly top miss (validationQuality.cjs). */
     validationQuality: () => Promise<{ ok: true; projects: ValidationQualityProject[] } | { ok: false; error: string }>;
     /** Fires (throttled to 1/5 s) when main appends days to the rollup. Returns unsubscribe. */
@@ -4412,6 +4414,19 @@ interface ValidationQualityProject {
     unclassified: { count: number; prds: string[]; reasons: string[] };
   };
 }
+type TokenAttributionKind = 'job' | 'epic' | 'main' | 'task' | 'subagent';
+type TokenAttributionType = 'input' | 'cacheWrite' | 'cacheRead' | 'output';
+interface TokenAttributionGapBuckets { lt5m: number; lt1h: number; gte1h: number }
+interface TokenAttributionResult {
+  totals: { calls: number; input: number; cacheWrite: number; cacheRead: number; output: number; costUsd: number };
+  costShareByType: Record<TokenAttributionType, number>;
+  costShareByKind: Record<TokenAttributionKind, number>;
+  startupWriteShare: number;
+  coldTurns: { count: number; costShare: number; gapBuckets: TokenAttributionGapBuckets };
+  gapBucketsByKind: Record<TokenAttributionKind, TokenAttributionGapBuckets>;
+  findings: Array<{ id: string; severity: 'info' | 'warn'; message: string; sharePct: number }>;
+}
+
 interface LoopEfficiencyResult {
   fromMs: number;
   toMs: number;

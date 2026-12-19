@@ -40,7 +40,7 @@ interface Props {
 
 const BUBBLE_CLASS =
   'ml-auto flex w-fit min-w-0 max-w-[520px] items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2'
-const BUBBLE_LABEL_CLASS = 'text-[11px] font-medium text-fg-faint'
+const BUBBLE_LABEL_CLASS = 'text-[12px] font-medium text-fg-faint'
 
 export function EpicQueuePanel({ chat }: Props) {
   // Classification round-trip: chat.ts keeps activeTicket.status 'queued' while
@@ -69,7 +69,7 @@ export function EpicQueuePanel({ chat }: Props) {
             <div key={ticket.id} className={BUBBLE_CLASS} data-testid="epic-queue-panel-item">
               <div className="min-w-0 flex-1">
                 <div className={BUBBLE_LABEL_CLASS}>Queued · sends when this step ends</div>
-                <span className="mt-0.5 block min-w-0 truncate text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
+                <span className="mt-0.5 block min-w-0 truncate text-sm text-fg-dim">{truncate(ticket.text, PREVIEW_MAX)}</span>
               </div>
               <button
                 type="button"

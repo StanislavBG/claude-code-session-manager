@@ -51,6 +51,9 @@ export function senderFor(origin: ChatPromptOrigin | undefined): string {
 const pad = (n: number) => String(n).padStart(2, '0')
 const hms = (at: number) => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` }
 
+export const ACCENT_GLYPH_CLASS = 'w-[14px] shrink-0 text-center text-[8px] leading-[20px] text-accent'
+export const PLAIN_GLYPH_CLASS = 'w-[14px] shrink-0 text-center text-fg-faint'
+
 function glyphFor(row: RawLogRow): { g: string; label: string; accent?: boolean } {
   if (row.kind === 'tool') return { g: '●', label: 'tool use', accent: true }
   if (row.kind === 'event') {
@@ -128,6 +131,8 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
   const text = row.kind === 'turn' ? row.turn.text
     : row.kind === 'tool' ? `${row.trace.label}(${row.trace.detail ?? ''})` : row.text
   const isTool = row.kind === 'tool'
+  const sig = row.kind === 'turn' && row.turn.role === 'event' && row.turn.kind === 'tool_use' ? row.turn.signal : undefined
+  const isToolEvent = row.kind === 'turn' && row.turn.role === 'event' && row.turn.kind === 'tool_use'
   const isUser = row.kind === 'turn' && row.turn.role === 'user'
   const thinking = row.kind === 'turn' && row.turn.role === 'event' && row.turn.kind === 'content_thinking'
   const toolResult = row.kind === 'tool' ? row.trace.result : undefined
@@ -139,7 +144,7 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 24px' }}
     >
       <span className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(rowAt(row))}</span>
-      <span data-testid="chat-raw-glyph" aria-label={label} className={`w-[14px] shrink-0 text-center ${isTool ? 'text-[8px] leading-[20px] ' : ''}${accent ? 'text-accent' : 'text-fg-faint'}`}>{g}</span>
+      <span data-testid="chat-raw-glyph" aria-label={label} className={accent ? ACCENT_GLYPH_CLASS : PLAIN_GLYPH_CLASS}>{g}</span>
       <div className="min-w-0 flex-1">
         {loaded?.text !== undefined ? (
           <>
@@ -148,9 +153,13 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
           </>
         ) : (
           <>
-            {isUser && <span data-testid="chat-raw-sender" className="mr-1 font-semibold">{senderFor(row.turn.origin)}</span>}
+            {isUser && <span data-testid="chat-raw-sender" className="mr-1 font-normal text-fg-dim">{senderFor(row.turn.origin)}</span>}
             {isTool && row.kind === 'tool'
               ? <span data-testid="chat-raw-text" className="whitespace-pre-wrap break-words font-mono text-[12.5px]"><b>{row.trace.label}</b>({row.trace.detail ?? ''})</span>
+              : isToolEvent
+              ? (sig?.tool
+                ? <span data-testid="chat-raw-text" className="whitespace-pre-wrap break-words font-mono text-[12.5px]"><b>{sig.tool.label}</b>({sig.filePath ?? sig.text ?? ''})</span>
+                : <span data-testid="chat-raw-text" className="whitespace-pre-wrap break-words font-mono text-[12.5px]">{text}</span>)
               : <span data-testid="chat-raw-text" className={`whitespace-pre-wrap break-words${thinking ? ' italic text-fg-dim' : ''}`}>{text}</span>}
             {toolResult !== undefined && (
               <pre data-testid="chat-raw-tool-result" className="mt-1 whitespace-pre-wrap break-all rounded-[6px] bg-elev px-3 py-2 font-mono text-[12px]">{toolResult}</pre>

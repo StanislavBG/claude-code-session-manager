@@ -225,3 +225,33 @@ describe('RawLog polish (PRD 5905)', () => {
   })
 })
 
+
+describe('RawLog glyph + prefix (PRD 5913)', () => {
+  it('accent ● rows share one class; unmatched tool_use renders mono Name(arg); prefix dim', () => {
+    noIO()
+    const turns: ChatTurn[] = [
+      turn({ id: 'a', at: 10, toolUses: [{ id: 't1', label: 'Bash', detail: 'ls' } as never] }),
+      turn({ id: 'u', role: 'user', at: 11, text: 'hi' }),
+      turn({ id: 'ev', role: 'event', kind: 'tool_use', at: 12, text: 'preview', signal: { toolUseId: 'zz', tool: { kind: 'tool', label: 'Read' }, filePath: '/x.ts' } as never }),
+      turn({ id: 'res', role: 'event', kind: 'tool_result', at: 13, signal: { toolUseId: 'yy' } as never }),
+      turn({ id: 'ev2', role: 'event', kind: 'tool_use', at: 14, text: 'bare preview' }),
+    ]
+    render(createElement(RawLog, { rows: rawRowsFrom(turns, []) }))
+    const glyphs = all('chat-raw-glyph')
+    const accent = glyphs.filter((g) => g.textContent === '●')
+    expect(accent.length).toBe(4)
+    for (const g of accent) expect(g.className).toBe(accent[0].className)
+    expect(accent[0].className).toContain('text-[8px] leading-[20px] text-accent')
+    expect(accent[0].className).toContain('w-[14px]')
+    const texts = all('chat-raw-text')
+    const named = texts.find((t) => t.textContent === 'Read(/x.ts)')!
+    expect(named.className).toContain('font-mono')
+    expect(named.querySelector('b')?.textContent).toBe('Read')
+    const bare = texts.find((t) => t.textContent === 'bare preview')!
+    expect(bare.className).toContain('font-mono')
+    const sender = all('chat-raw-sender')[0]
+    expect(sender.className).toContain('text-fg-dim')
+    expect(sender.className).toContain('font-normal')
+    expect(sender.className).not.toContain('font-semibold')
+  })
+})

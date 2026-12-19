@@ -182,3 +182,14 @@ describe('EpicQueuePanel', () => {
     }
   })
 })
+
+describe('EpicQueuePanel sizes (PRD 5913)', () => {
+  it('queued text is text-sm and label text-[12px]', () => {
+    const el = mount(<EpicQueuePanel chat={baseChat({ queue: [makeTicket({ id: 'q1' })] })} />)
+    const item = el.querySelector('[data-testid="epic-queue-panel-item"]')!
+    const label = Array.from(item.querySelectorAll('div')).find((d) => d.textContent === 'Queued · sends when this step ends')!
+    expect(label.className.split(' ')).toContain('text-[12px]')
+    const body = item.querySelector('span')!
+    expect(body.className.split(' ')).toEqual(expect.arrayContaining(['text-sm', 'truncate', 'min-w-0']))
+  })
+})

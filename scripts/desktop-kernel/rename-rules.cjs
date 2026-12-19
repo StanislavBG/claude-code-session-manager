@@ -16,7 +16,7 @@
  * each entry has `cherryPick` + `header`). Drop one at the tag named here: once
  * upstream ships it, the next bump's apply-patches run shows a STALE hunk for
  * it, which means delete the entry, not refresh it.
- *   - 0006-pipewire-framerate-cosmic.patch — issue walidboulanouar/freefall#1977,
+ *   - 0007-pipewire-framerate-cosmic.patch — issue walidboulanouar/freefall#1977,
  *     PR #1999 (igorgomes3, oliverhees). Dropped at: the first tag that merges
  *     PR #1999 (not in v0.3.0).
  */
@@ -163,7 +163,7 @@ const PATCHES = {
       },
     ],
   },
-  '0006-pipewire-framerate-cosmic.patch': {
+  '0007-pipewire-framerate-cosmic.patch': {
     rows: ['cherry-pick: pw.rs VideoFramerate range max 30/1 -> 360/1 (COSMIC portal offers fixed 60/1)'],
     cherryPick: { issue: 'walidboulanouar/freefall#1977', pr: 'walidboulanouar/freefall#1999', dropAt: 'first tag that merges PR #1999' },
     header: [

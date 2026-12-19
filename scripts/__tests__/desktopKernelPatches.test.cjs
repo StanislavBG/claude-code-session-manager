@@ -194,7 +194,7 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(stale, 'ALLOWLIST entries that match nothing').toEqual([]);
   });
 
-  test('cherry-pick 0006-pipewire-framerate-cosmic widens the framerate max to 360/1', () => {
+  test('cherry-pick 0007-pipewire-framerate-cosmic widens the framerate max to 360/1', () => {
     const out = path.join(tmp, 'real-pw');
     const r = runScript(['--out', out, CLONE, 'v0.3.0']);
     expect(r.code, r.out).toBe(0);

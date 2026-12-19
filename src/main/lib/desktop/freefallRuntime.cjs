@@ -19,6 +19,10 @@ const freefallControlSocket = require('./freefallControlSocket.cjs');
 const { readMacReadiness } = require('./freefallMacReadiness.cjs');
 const desktopSettings = require('./desktopSettings.cjs');
 const { binsFor } = require('./smArchiveLayout.cjs');
+const { withMessage } = require('./desktopContract.cjs');
+
+// The pipewire line that means the capture format is unsupported (non-global, so exec is stateless).
+const NO_OUTPUT_FORMATS_LINE = /^.*no more output formats.*$/m;
 const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
 
 const HOST = '127.0.0.1';
@@ -444,10 +448,10 @@ function createFreefallRuntime(opts = {}) {
           if (spawnErr) return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) });
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
           if (code !== 0) {
-            const text = /no more output formats/.test(out) ? out : /no more output formats/.test(err) ? err : '';
-            if (text) {
-              const line = text.split(/\r?\n/).find((l) => /no more output formats/.test(l)) || '';
-              return resolve(require('./desktopContract.cjs').withMessage({ ok: false, outcome: 'error', reason: 'capture-format-unsupported', detail: line.trim().slice(0, 200) }));
+            // One match per exit: the matched line feeds reason, message and detail.
+            const fmt = NO_OUTPUT_FORMATS_LINE.exec(out) || NO_OUTPUT_FORMATS_LINE.exec(err);
+            if (fmt) {
+              return resolve(withMessage({ ok: false, outcome: 'error', reason: 'capture-format-unsupported', detail: fmt[0].trim().slice(0, 200) }));
             }
             return resolve({ ok: false, outcome: 'error', output: capTail(err) });
           }

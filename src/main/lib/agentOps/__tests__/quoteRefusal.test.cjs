@@ -57,7 +57,7 @@ test('(a) refused run_task (200 ok:false) keeps the quote; retry runs', async ()
   const r2 = await call('desktop.run_task', ARGS);
   expect(r2.status).toBe(200);
   expect(r2.body.result).toEqual({ ok: true, outcome: 'started' });
-  expect(runs).toEqual([ARGS]);
+  expect(runs).toEqual([{ ...ARGS, supervised: true }]);
   expect(audits.map((a) => a[0])).toEqual(['agent_op']);
 });
 

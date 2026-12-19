@@ -2133,6 +2133,27 @@
   "remote": "deny"
  },
  {
+  "ns": "desktop",
+  "method": "onConfirmRequest",
+  "channel": "desktop:confirm-request",
+  "kind": "on",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "onConfirmCancel",
+  "channel": "desktop:confirm-cancel",
+  "kind": "on",
+  "remote": "deny"
+ },
+ {
+  "ns": "desktop",
+  "method": "answerConfirm",
+  "channel": "desktop:confirm-answer",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
   "ns": "promptSessionTranscript",
   "method": "append",
   "channel": "promptSessionTranscript:append",

@@ -241,7 +241,7 @@ test('2026-11-23 rows: confirmTool and purge are desktop-only (deny); refreshAge
 });
 
 // Desktop control drives the owner's real PC: the phone relay must never reach any of it.
-test('every desktop.* row is invoke and desktop-only (deny)', () => {
+test('every desktop.* row is desktop-only (deny)', () => {
   const table = require('../apiSurface.cjs');
   const rows = table.filter((r) => r.ns === 'desktop').map((r) => [r.method, r.channel, r.kind, r.remote]);
   assert.deepStrictEqual(rows, [
@@ -252,6 +252,9 @@ test('every desktop.* row is invoke and desktop-only (deny)', () => {
     ['runTask', 'desktop:run-task', 'invoke', 'deny'],
     ['stopTask', 'desktop:stop-task', 'invoke', 'deny'],
     ['remove', 'desktop:remove', 'invoke', 'deny'],
+    ['onConfirmRequest', 'desktop:confirm-request', 'on', 'deny'],
+    ['onConfirmCancel', 'desktop:confirm-cancel', 'on', 'deny'],
+    ['answerConfirm', 'desktop:confirm-answer', 'invoke', 'deny'],
   ]);
 });
 

@@ -69,7 +69,7 @@ test('run_task runs and writes one audit line with op origin', async () => {
   const r = await call('set', 'desktop.run_task', ARGS);
   expect(r.status).toBe(200);
   expect(r.body.result).toEqual({ ok: true, outcome: 'started' });
-  expect(runs).toEqual([ARGS]);
+  expect(runs).toEqual([{ ...ARGS, supervised: true }]);
   expect(audits).toEqual([{ ts: 'T', textLength: ARGS.text.length, mode: 'dry-run', app: null, outcome: 'started', origin: 'op:s0' }]);
 });
 

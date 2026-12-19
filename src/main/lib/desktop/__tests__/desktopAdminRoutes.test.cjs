@@ -113,10 +113,10 @@ test('run-task happy path and drive passed unchanged', async () => {
   const h = harness();
   const r = await h.call('POST', '/admin/desktop/run-task', { text: 'open files', mode: 'guide', app: 'Files' });
   expect(r).toEqual({ status: 200, body: { ok: true, outcome: 'done', output: 'x' } });
-  expect(h.rt.runTask).toHaveBeenCalledWith({ text: 'open files', mode: 'guide', app: 'Files' });
+  expect(h.rt.runTask).toHaveBeenCalledWith({ text: 'open files', mode: 'guide', app: 'Files', supervised: false });
   h.rt.runTask.mockResolvedValueOnce({ ok: false, reason: 'drive-unsupported-headless', message: refusalText('drive-unsupported-headless') });
   const d = await h.call('POST', '/admin/desktop/run-task', { text: 'go', mode: 'drive' });
-  expect(h.rt.runTask).toHaveBeenLastCalledWith({ text: 'go', mode: 'drive' });
+  expect(h.rt.runTask).toHaveBeenLastCalledWith({ text: 'go', mode: 'drive', supervised: false });
   expect(d).toEqual({ status: 200, body: { ok: false, reason: 'drive-unsupported-headless', message: refusalText('drive-unsupported-headless') } });
 });
 
@@ -219,4 +219,80 @@ test('status omits pinnedTag when the lock is unreadable', async () => {
   const h = harness(fakeRuntime(), undefined, { readPin: () => { throw new Error('bad'); } });
   const r = await h.call('GET', '/admin/desktop/status');
   expect(r.body.pinnedTag).toBeUndefined();
+});
+
+test('a body can never set supervised: it answers invalid-input and never reaches the runtime', async () => {
+  enable(true);
+  const h = harness();
+  const r = await h.call('POST', '/admin/desktop/run-task', { text: 'go', mode: 'drive', supervised: true });
+  if (r.status === 200) expect(h.rt.runTask).toHaveBeenLastCalledWith({ text: 'go', mode: 'drive', supervised: false });
+  else { expect(r.status).toBe(400); expect(r.body.reason).toBe('invalid-input'); expect(h.rt.runTask).not.toHaveBeenCalled(); }
+});
+
+const { ownerPresentFrom, createConfirmBroker } = require('../desktopAdminRoutes.cjs');
+
+test('ownerPresentFrom: only active counts; idle, locked, unknown, a throw and no monitor are absent', () => {
+  const pm = (v) => ({ getSystemIdleState: (s) => { expect(s).toBe(60); return v; } });
+  expect(ownerPresentFrom(pm('active'))).toBe(true);
+  expect(ownerPresentFrom(pm('idle'))).toBe(false);
+  expect(ownerPresentFrom(pm('locked'))).toBe(false);
+  expect(ownerPresentFrom(pm('unknown'))).toBe(false);
+  expect(ownerPresentFrom({ getSystemIdleState: () => { throw new Error('x'); } })).toBe(false);
+  expect(ownerPresentFrom(undefined)).toBe(false);
+});
+
+function fakeWin() {
+  const sent = []; const ls = {};
+  return {
+    sent, destroyed: false,
+    isDestroyed() { return this.destroyed; },
+    once(ev, fn) { ls[ev] = fn; }, removeListener(ev) { delete ls[ev]; },
+    close() { this.destroyed = true; if (ls.closed) ls.closed(); },
+    webContents: { send: (ch, p) => sent.push([ch, p]) },
+  };
+}
+const brokerWith = (wins) => createConfirmBroker({ BrowserWindow: { getAllWindows: () => wins } });
+const REQ = { confirmId: 'c1', summary: 'click OK', countdownS: 20 };
+
+test('confirm broker: no window -> false at once', async () => {
+  expect(await brokerWith([]).request(REQ)).toBe(false);
+});
+
+test('confirm broker: sends to every window, first answer wins, a second is ignored, entry deleted', async () => {
+  const a = fakeWin(); const b = fakeWin();
+  const br = brokerWith([a, b]);
+  const p = br.request(REQ);
+  expect(a.sent).toEqual([['desktop:confirm-request', REQ]]);
+  expect(b.sent).toEqual([['desktop:confirm-request', REQ]]);
+  expect(br.answer({ confirmId: 'nope', approved: true })).toBe(false);
+  expect(br.answer({ confirmId: 'c1', approved: true })).toBe(true);
+  expect(br.answer({ confirmId: 'c1', approved: false })).toBe(false);
+  expect(await p).toBe(true);
+  expect(br.pending.size).toBe(0);
+  expect(a.sent.some(([ch]) => ch === 'desktop:confirm-cancel')).toBe(false);
+});
+
+test('confirm broker: countdown timeout -> false, cancel sent, entry deleted', async () => {
+  vi.useFakeTimers();
+  try {
+    const a = fakeWin(); const br = brokerWith([a]);
+    const p = br.request({ ...REQ, countdownS: 5 });
+    vi.advanceTimersByTime(5000);
+    expect(await p).toBe(false);
+    expect(br.pending.size).toBe(0);
+    expect(a.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c1' }]);
+  } finally { vi.useRealTimers(); }
+});
+
+test('confirm broker: stop (abandonAll) and window close end the entry with a cancel', async () => {
+  const a = fakeWin(); const b = fakeWin(); const br = brokerWith([a, b]);
+  const p1 = br.request(REQ);
+  br.abandonAll();
+  expect(await p1).toBe(false);
+  expect(a.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c1' }]);
+  const p2 = br.request({ ...REQ, confirmId: 'c2' });
+  a.close();
+  expect(await p2).toBe(false);
+  expect(br.pending.size).toBe(0);
+  expect(b.sent.at(-1)).toEqual(['desktop:confirm-cancel', { confirmId: 'c2' }]);
 });

@@ -228,6 +228,7 @@ const CHANNEL_TO_TOOL = {
 
 /** Human-only: an agent must never drive these. */
 const HUMAN_ONLY = {
+  'desktop:confirm-answer': 'approving a supervised drive action is the owner at the keyboard',
   'history:scan-projects': 'all-projects scan stays a window action (cost)',
   'needsYou:answer': 'answering an open question is the human decision itself',
   'epic:purge': 'only a human purges an Epic',

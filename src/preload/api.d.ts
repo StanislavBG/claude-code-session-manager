@@ -2580,6 +2580,12 @@ export interface DesktopApi {
   stopTask: () => Promise<{ ok: boolean; [k: string]: unknown }>;
   /** Stop everything and delete every FreeFall leftover; desktop.json keeps settings with enabled:false. */
   remove: () => Promise<DesktopRemoveResult>;
+  /** A supervised drive task asks the owner to confirm an action; returns an unsubscribe. */
+  onConfirmRequest(cb: (r: { confirmId: string; summary: string; countdownS: number }) => void): () => void;
+  /** A pending confirm ended without an owner answer (timeout, stop, window close). */
+  onConfirmCancel(cb: (r: { confirmId: string }) => void): () => void;
+  /** The owner's answer; unknown or repeated ids are ignored. */
+  answerConfirm(r: { confirmId: string; approved: boolean }): Promise<{ ok: boolean }>;
 }
 
 export type DesktopRemoveResult =

@@ -50,6 +50,8 @@ function buildDesktopRuntime(o = {}) {
       install: () => ensureInstalled({ ...where, fetchImpl: o.fetchImpl, spawnImpl: o.spawnImpl }),
       isInstalled: () => isInstalled(where),
       spawnImpl: o.spawnImpl || require('node:child_process').spawn,
+      ownerPresent: o.ownerPresent || (() => ownerPresentFrom(require('electron').powerMonitor)),
+      onConfirm: o.onConfirm || ((r) => getConfirmBroker().request(r)),
       settings: o.settings || (() => desktopSettings.readDesktopSettings()),
       connectProbe: (host, port) => new Promise((resolve) => {
         const s = net.connect({ host, port });
@@ -74,6 +76,60 @@ function buildDesktopRuntime(o = {}) {
         return walk(dir, 4);
       },
     });
+}
+
+/** Owner at the keyboard in the last 60 s. idle, locked, unknown (Wayland) or a throw -> false. */
+function ownerPresentFrom(powerMonitor) {
+  try { return !!powerMonitor && powerMonitor.getSystemIdleState(60) === 'active'; } catch { return false; }
+}
+
+/**
+ * Confirm broker: asks every live renderer window ('desktop:confirm-request'), resolves from the
+ * first matching answer. The entry ends on answer, on its countdown (the runtime abandons it then),
+ * on abandonAll (task stop) or when a window it was sent to closes; an end without an owner answer
+ * sends 'desktop:confirm-cancel'. deps (tests): { BrowserWindow }.
+ */
+function createConfirmBroker(deps = {}) {
+  const BW = () => deps.BrowserWindow || require('electron').BrowserWindow;
+  /** @type {Map<string, {resolve: (v: boolean) => void, timer: any, wins: any[], offs: (() => void)[]}>} */
+  const pending = new Map();
+  const live = () => { try { return BW().getAllWindows().filter((w) => w && !w.isDestroyed()); } catch { return []; } };
+  function end(id, value, answered) {
+    const e = pending.get(id);
+    if (!e) return false;
+    pending.delete(id);
+    clearTimeout(e.timer);
+    for (const off of e.offs) { try { off(); } catch { /* window gone */ } }
+    if (!answered) for (const w of live()) { try { w.webContents.send('desktop:confirm-cancel', { confirmId: id }); } catch { /* window gone */ } }
+    e.resolve(value);
+    return true;
+  }
+  return {
+    pending,
+    request({ confirmId, summary, countdownS }) {
+      const wins = live();
+      if (!wins.length || pending.has(confirmId)) return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const e = { resolve, timer: null, wins, offs: [] };
+        pending.set(confirmId, e);
+        e.timer = setTimeout(() => end(confirmId, false, false), Math.max(1, Number(countdownS) || 1) * 1000);
+        for (const w of wins) {
+          const onClosed = () => end(confirmId, false, false);
+          try { w.once('closed', onClosed); e.offs.push(() => w.removeListener('closed', onClosed)); } catch { /* no events */ }
+          try { w.webContents.send('desktop:confirm-request', { confirmId, summary, countdownS }); } catch { /* window gone */ }
+        }
+      });
+    },
+    /** @returns {boolean} true when it settled a pending entry; unknown or repeated ids -> false. */
+    answer({ confirmId, approved }) { return end(confirmId, approved === true, true); },
+    abandonAll() { for (const id of [...pending.keys()]) end(id, false, false); },
+  };
+}
+
+let confirmBroker = null;
+function getConfirmBroker() {
+  if (!confirmBroker) confirmBroker = createConfirmBroker();
+  return confirmBroker;
 }
 
 function getDesktopRuntime() {
@@ -119,10 +175,11 @@ function guarded(fn) {
 /**
  * The ONE run-task path for POST /admin/desktop/run-task and the desktop.run_task op.
  * Checks in order: body, RunTaskSchema, the owner's enabled switch, notInstalledCheck;
- * always appends one audit line (origin as given). getBody() may throw (bad JSON -> 400).
+ * always appends one audit line (origin as given). supervised is merged AFTER parsing (a body
+ * can never set it); only trusted callers (IPC, the quoted op) pass true — the admin route never does. getBody() may throw (bad JSON -> 400).
  * @returns {Promise<{ status: number, out: any }>}
  */
-async function runDesktopTask(d, getBody, origin) {
+async function runDesktopTask(d, getBody, origin, { supervised = false } = {}) {
   let line = buildAuditEntry({ body: null, origin, ts: d.now() });
   let status = 500; let out = { ok: false, reason: 'internal' };
   try {
@@ -137,7 +194,7 @@ async function runDesktopTask(d, getBody, origin) {
     if (!d.readSettings().enabled) { status = 409; out = OFF; return { status, out }; }
     const ni = await notInstalledCheck(d);
     if (ni) { status = 200; out = ni; line.outcome = ni.reason; return { status, out }; }
-    const r = await d.runtime().runTask(p.data);
+    const r = await d.runtime().runTask({ ...p.data, supervised: supervised === true });
     status = 200; out = r;
     line.outcome = outcomeOf(r);
     return { status, out };
@@ -175,7 +232,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   adminHttp.registerRoute('POST', '/admin/desktop/start', guarded(gated(reply(() => d.runtime().start()))));
   adminHttp.registerRoute('POST', '/admin/desktop/stop', guarded(reply(() => d.runtime().stop())));
   adminHttp.registerRoute('POST', '/admin/desktop/run-task', guarded(runTaskHandler(d)));
-  adminHttp.registerRoute('POST', '/admin/desktop/stop-task', guarded(reply(() => d.runtime().stopTask())));
+  adminHttp.registerRoute('POST', '/admin/desktop/stop-task', guarded(reply(() => { getConfirmBroker().abandonAll(); return d.runtime().stopTask(); })));
 }
 
-module.exports = { registerAdminRoute, runDesktopTask, desktopStatus, depsOf, getDesktopRuntime, buildDesktopRuntime, stopAllSync, RunTaskSchema };
+module.exports = { ownerPresentFrom, createConfirmBroker, getConfirmBroker, registerAdminRoute, runDesktopTask, desktopStatus, depsOf, getDesktopRuntime, buildDesktopRuntime, stopAllSync, RunTaskSchema };

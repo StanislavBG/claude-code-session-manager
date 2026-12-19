@@ -524,6 +524,17 @@ contextBridge.exposeInMainWorld('api', {
     runTask: (payload) => ipcRenderer.invoke('desktop:run-task', payload),
     stopTask: () => ipcRenderer.invoke('desktop:stop-task'),
     remove: () => ipcRenderer.invoke('desktop:remove'),
+    onConfirmRequest: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('desktop:confirm-request', listener);
+      return () => ipcRenderer.removeListener('desktop:confirm-request', listener);
+    },
+    onConfirmCancel: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('desktop:confirm-cancel', listener);
+      return () => ipcRenderer.removeListener('desktop:confirm-cancel', listener);
+    },
+    answerConfirm: (payload) => ipcRenderer.invoke('desktop:confirm-answer', payload),
   },
   promptSessionTranscript: {
     append: (cwd, epicId, turn) =>

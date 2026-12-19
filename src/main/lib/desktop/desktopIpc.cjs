@@ -12,6 +12,7 @@
  *   desktop:run-task      {text, mode, app?, seconds?} -> runtime.runTask(); 'desktop-control-off' while off.
  *                         Every call (done or refused) appends one audit line, origin 'ipc'.
  *   desktop:stop-task     -> runtime.stopTask()
+ *   desktop:confirm-answer {confirmId, approved} -> {ok:true}; settles a pending drive confirm (unknown ids ignored)
  *   desktop:remove        -> desktopCleanup.removeDesktopControl() (allowed while off)
  *
  * Handlers never reject: a schema failure -> {ok:false, reason:'invalid-input'};
@@ -25,6 +26,9 @@ const desktopSettings = require('./desktopSettings.cjs');
 const admin = require('./desktopAdminRoutes.cjs');
 const contract = require('./desktopContract.cjs');
 const { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck } = contract;
+
+const { z } = require('zod');
+const ConfirmAnswerSchema = z.object({ confirmId: z.string().max(100), approved: z.boolean() }).strict();
 
 const OFF = { ok: false, reason: 'desktop-control-off' };
 
@@ -40,6 +44,7 @@ function depsOf(deps) {
     remove: deps.remove || (() => require('./desktopCleanup.cjs').removeDesktopControl()),
     platform: deps.platform,
     readPin: deps.readPin,
+    confirm: () => deps.confirmBroker || admin.getConfirmBroker(),
   };
 }
 
@@ -82,7 +87,8 @@ function registerDesktopIpc(ipcMain, deps = {}) {
       if (!d.readSettings().enabled) return OFF;
       const ni = await notInstalledCheck(d);
       if (ni) { line.outcome = ni.reason; return ni; }
-      const r = await d.runtime().runTask(p.data);
+      // A human pressed a key or spoke `computer, ...`: supervised, set only after parsing.
+      const r = await d.runtime().runTask({ ...p.data, supervised: true });
       line.outcome = outcomeOf(r);
       return r;
     } finally {
@@ -90,7 +96,13 @@ function registerDesktopIpc(ipcMain, deps = {}) {
     }
   }));
   ipcMain.handle('desktop:remove', safe(async () => d.remove()));
-  ipcMain.handle('desktop:stop-task', safe(async () => d.runtime().stopTask()));
+  ipcMain.handle('desktop:stop-task', safe(async () => { d.confirm().abandonAll(); return d.runtime().stopTask(); }));
+  ipcMain.handle('desktop:confirm-answer', safe(async (payload) => {
+    const p = parse(ConfirmAnswerSchema, payload);
+    if (p.err) return p.err;
+    d.confirm().answer(p.data); // unknown or repeated ids are ignored
+    return { ok: true };
+  }));
 }
 
 /** App quit: kill FreeFall processes synchronously; never throws. */

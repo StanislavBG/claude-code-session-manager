@@ -5,7 +5,7 @@ import { test, expect } from 'vitest';
 const { schemas } = require('../../../ipcSchemas.cjs');
 const { registerDesktopIpc, stopDesktopOnQuit } = require('../desktopIpc.cjs');
 
-function setup({ enabled = true, runtime = {}, readPin = () => ({ tag: 'v9.9.9' }) } = {}) {
+function setup({ broker = { answered: [], answer(a) { this.answered.push(a); }, abandonAll() {} }, enabled = true, runtime = {}, readPin = () => ({ tag: 'v9.9.9' }) } = {}) {
   const handlers = {};
   const audits = [];
   const calls = { install: 0, writes: [] };
@@ -24,14 +24,15 @@ function setup({ enabled = true, runtime = {}, readPin = () => ({ tag: 'v9.9.9' 
     audit: (l) => audits.push(l),
     now: () => 'T',
     readPin,
+    confirmBroker: broker,
   });
   const call = (ch, payload) => handlers[ch]({}, payload);
-  return { handlers, audits, calls, call };
+  return { handlers, audits, calls, call, broker };
 }
 
-test('registers all seven channels', () => {
+test('registers all eight channels', () => {
   const { handlers } = setup();
-  expect(Object.keys(handlers).sort()).toEqual(['desktop:get-settings', 'desktop:install', 'desktop:remove', 'desktop:run-task', 'desktop:set-settings', 'desktop:status', 'desktop:stop-task']);
+  expect(Object.keys(handlers).sort()).toEqual(['desktop:confirm-answer', 'desktop:get-settings', 'desktop:install', 'desktop:remove', 'desktop:run-task', 'desktop:set-settings', 'desktop:status', 'desktop:stop-task']);
 });
 
 test('valid run-task runs and appends an ipc audit line', async () => {
@@ -98,4 +99,24 @@ test('status answers ok without pinnedTag when readPin throws', async () => {
   const r = await call('desktop:status');
   expect(r.ok).toBe(true);
   expect(r).not.toHaveProperty('pinnedTag');
+});
+
+test('run-task passes supervised:true after parsing; a payload supervised key is invalid-input', async () => {
+  const seen = [];
+  const { call } = setup({ runtime: { runTask: async (i) => { seen.push(i); return { ok: true, outcome: 'done' }; } } });
+  await call('desktop:run-task', { text: 'go', mode: 'drive' });
+  expect(seen).toEqual([{ text: 'go', mode: 'drive', supervised: true }]);
+  const r = await call('desktop:run-task', { text: 'go', mode: 'drive', supervised: false });
+  if (r.ok === false) expect(r.reason).toBe('invalid-input');
+  else expect(seen.at(-1).supervised).toBe(true);
+});
+
+test('confirm-answer is zod-validated and forwarded to the broker', async () => {
+  const { call, broker } = setup();
+  expect(await call('desktop:confirm-answer', { confirmId: 'c1', approved: true })).toEqual({ ok: true });
+  expect(broker.answered).toEqual([{ confirmId: 'c1', approved: true }]);
+  for (const bad of [{ confirmId: 'x'.repeat(101), approved: true }, { confirmId: 'c1', approved: 'yes' }, { confirmId: 1, approved: true }, null]) {
+    expect((await call('desktop:confirm-answer', bad)).reason).toBe('invalid-input');
+  }
+  expect(broker.answered.length).toBe(1);
 });

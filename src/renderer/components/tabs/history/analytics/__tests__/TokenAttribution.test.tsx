@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, afterAll, vi } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { TokenAttribution } from '../panels/TokenAttribution'
 import { useToast } from '../../../../../state/toast'
+
+const hadActEnv = Object.prototype.hasOwnProperty.call(globalThis, 'IS_REACT_ACT_ENVIRONMENT')
+const prevActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT
+afterAll(() => {
+  if (hadActEnv) (globalThis as any).IS_REACT_ACT_ENVIRONMENT = prevActEnv
+  else delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT
+})
 
 let container: HTMLDivElement
 let root: Root

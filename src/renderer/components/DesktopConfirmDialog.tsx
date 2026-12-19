@@ -11,7 +11,7 @@ import { useToast } from '../state/toast'
 interface ConfirmRequest { confirmId: string; summary: string; countdownS: number }
 
 export function clampCountdown(n: unknown): number {
-  const v = typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 1
+  const v = typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 60
   return Math.min(120, Math.max(1, v))
 }
 
@@ -26,6 +26,7 @@ export function DesktopConfirmDialog() {
     if (!api) return
     const offReq = api.onConfirmRequest((r) => {
       if (!r || typeof r.confirmId !== 'string') return
+      if (answered.current.has(r.confirmId)) return
       setQueue((q) => (q.some((x) => x.confirmId === r.confirmId) ? q : [
         ...q,
         { confirmId: r.confirmId, summary: String(r.summary ?? ''), countdownS: clampCountdown(r.countdownS) },

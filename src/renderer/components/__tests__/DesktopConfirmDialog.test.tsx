@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { DesktopConfirmDialog } from '../DesktopConfirmDialog'
+import { DesktopConfirmDialog, clampCountdown } from '../DesktopConfirmDialog'
 import { useToast } from '../../state/toast'
 
 type Req = { confirmId: string; summary: string; countdownS: number }
@@ -148,5 +148,23 @@ describe('DesktopConfirmDialog', () => {
     const el = screen.getByTestId('desktop-confirm-summary')
     expect(el.textContent).toBe('<img src=x onerror=alert(1)><b>hi</b>')
     expect(el.querySelector('img')).toBeNull()
+  })
+
+  it('ignores a re-sent id that was already answered', async () => {
+    render(<DesktopConfirmDialog />)
+    send({ confirmId: 'a' })
+    fireEvent.click(screen.getByTestId('desktop-confirm-approve'))
+    await flush()
+    send({ confirmId: 'a' })
+    await flush()
+    expect(screen.queryByTestId('desktop-confirm-dialog')).toBeNull()
+    expect(answerConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('clampCountdown maps non-finite to 60 and clamps finite to 1..120', () => {
+    for (const v of [NaN, Infinity, -Infinity, undefined, '5']) expect(clampCountdown(v)).toBe(60)
+    expect(clampCountdown(0)).toBe(1)
+    expect(clampCountdown(999)).toBe(120)
+    expect(clampCountdown(30.4)).toBe(30)
   })
 })

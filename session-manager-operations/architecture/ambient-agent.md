@@ -47,7 +47,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | anything else | `{ kind:'agent' }` → step 3 |
 3. **Intent (model judges, `intent.judgeTurn`)**: framed as a voice agent that operates the owner's *whole machine* (Session Manager is one driver). Routing rule: apps, browser, websites, web lookups, files and windows are `desktop` — `drive` to act, `guide` to look up or answer, never `background` (needs an app name); `desktop.text` ≤ 500 chars; ops only for SM's own state. Drivers are passed with titles and action summaries. Input = the turn text, the last 6 turns/replies, the
    ops catalog subset the agent may use (names, summaries, args JSON schema), open sessions
-   (`{epicId, title, project}` ≤ 40) and driver list. Output (zod-validated, else fail-safe `none`):
+   (`{epicId, title, project}` ≤ 40), `PROJECTS` (known project `{name, cwd}` list, ≤ 60 — `new_session.cwd` must be copied from it, else `none` + ask which project) and driver list. Output (zod-validated, else fail-safe `none`):
 
    ```json
    { "say": "string ≤ 400 chars", "action":
@@ -56,11 +56,12 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | { "kind": "focus", "epicId": "…" }
    | { "kind": "dictate", "epicId": "…", "text": "…" }
    | { "kind": "new_session", "cwd": "…", "agentType": "…", "tag": "…", "prompt": "…" }
+   | { "kind": "new_project", "name": "…", "prompt": "…" }
    | { "kind": "desktop", "text": "…", "mode": "guide|background|drive" } }
    ```
 4. **Plan check (plain code)**: an `op` must be on `AMBIENT_OPS` (allow-list, below) and its args must pass the
    op's own zod schema; an unknown op, bad args or unknown `epicId` becomes `none` + a spoken reason.
-   **Confirm gate**: every `set` op, `new_session`, `desktop` with mode `drive|background`, and any dictation
+   **Confirm gate**: every `set` op, `new_session`, `new_project`, `desktop` with mode `drive|background`, and any dictation
    into a session other than the target is spoken back with the suffix ' — say confirm or deny.' ("Set theme to dark — say confirm or deny.") and waits ≤ 30 s for
    `confirm`; `deny` = "Cancelled.", silence = "No answer, so I cancelled. Say it again when ready." `get` ops, `focus` and dictation into the target session run at once.
 5. **Execute** through the driver; result → `say` text. `get` ops and desktop tasks speak a result summary (`resultSay.cjs`, ≤ 300 chars, secrets omitted) instead of "Done.".
@@ -213,7 +214,9 @@ nearest corner with a 24 px offset (`SNAP_OFFSET`) and persists corner + offsets
   mic/hotkey finals to `ambient:turn` before its desktop/terminal routes.
 - **Out:** every `say` is spoken in the widget with `lib/speechSynthesis.ts` `speak` / `stopSpeaking` (Web
   Speech API, OS voices, offline); a new utterance or Stop cancels the current one. The widget mutes its mic
-  while speaking so it never hears itself. Kokoro voices (`voicePreview.cjs`) and speech-to-speech are out of v1.
+  while speaking so it never hears itself. On Linux, main appends the Chromium switch `enable-speech-dispatcher`
+  (`process/speechSwitches.cjs`) so speech-dispatcher voices are visible. With no voice at all, the widget shows a
+  `tts-unavailable` error: "No speech voice on this computer — replies are shown as text only." Kokoro voices (`voicePreview.cjs`) and speech-to-speech are out of v1.
 - **Stop:** spoken stop words, the widget Stop button, and a global hotkey (`CmdOrCtrl+Alt+Escape`, through
   the existing `globalShortcutPlan`) all call `ambientService.stop()`: abort the in-flight intent call,
   `drivers.stopAll()`, cancel speech, deny any pending confirmation — target ≤ 1 s.
@@ -221,9 +224,10 @@ nearest corner with a 24 px offset (`SNAP_OFFSET`) and persists corner + offsets
 ## Settings and storage
 
 `~/.claude/session-manager/ambient.json` (`ambientSettings.cjs`, atomicFs): `{ enabled:false, model:'claude-haiku-5-5',
-voiceName?, stopHotkey, widget }`, `widget` defaulting to
+voiceName?, stopHotkey, projectsDir, widget }`, `widget` defaulting to
 `{ corner:'bottom-right', offsetX:24, offsetY:24, mode:'mini' }` (corner: top-left|top-right|bottom-left|bottom-right;
-offsets int 0–400; mode mini|panel). Global, not per project, so no ops-root namespace. `enabled` defaults to **false**.
+offsets int 0–400; mode mini|panel). `projectsDir` (absolute path or null) is where `new_project` creates folders;
+null = the parent folder shared by most known projects. Global, not per project, so no ops-root namespace. `enabled` defaults to **false**.
 
 ## Refusals (`{ ok:false, reason }`, never a throw)
 
@@ -242,6 +246,11 @@ Reason strings exactly as the code returns them:
 `runOpForAmbient` refusals (`error` field) are listed in its section above. Inside a turn, failures are
 **spoken**, not returned: an unknown or disallowed op, bad target, unconfirmed (30 s silence or deny →
 "Cancelled."), driver failure or model error ("I didn't catch that." / "Sorry, I couldn't reach the model.").
+Named `new_session` / `new_project` refusals (spoken):
+
+- "I don't know a project called <name>." · "There is no agent called <x>." · "There is no tag called <x>." · "I could not check the project list."
+- "I can't use that name: <error>" · "I don't know where to put new projects." · "A folder named <name> already exists, so I did not create it." · "I could not create <name>: <error>" · "I created <name> but the session did not start."
+
 Driver readiness reasons (e.g. `mac-embedded-kernel-pending`) appear in `drivers[].reason`.
 
 ## Delivery plans

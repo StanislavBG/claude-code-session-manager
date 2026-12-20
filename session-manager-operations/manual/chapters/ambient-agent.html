@@ -34,7 +34,11 @@ remembers that corner and opens there next time.</p>
 <h2>Talk to it</h2>
 
 <p>Just say what you want, for example "focus the website session" or "start a new session in
-my blog project to fix the footer". The agent works out what you mean and tells you what it did.</p>
+my blog project to fix the footer". The agent works out what you mean and tells you what it did. When you ask it to look something up, it answers with what it found.</p>
+
+<p>To start a brand-new project, say <strong>"make a new project called recipe box"</strong>. The agent
+asks you to confirm first, then creates the folder and starts a session in it. If that folder already
+exists, it tells you and creates nothing.</p>
 
 <p>Requests wait in line. At most 3 can wait. If you add a fourth, the oldest waiting one is
 dropped and you hear <strong>"Dropped one request."</strong></p>
@@ -70,6 +74,12 @@ opening a session never need a confirm. On the desktop it can open apps and webs
 and look at windows; if the desktop driver is not ready, it tells you why. A
 <strong>"prompt to &lt;session&gt;: …"</strong> dictation sends at once. A dictation the agent
 works out for a session you are not looking at asks you to confirm first.</p>
+
+<h2>Hearing replies</h2>
+
+<p>Replies are spoken with your computer's own voices. On Linux, replies are spoken when
+<strong>speech-dispatcher</strong> is installed. If your computer has no voice, the widget shows
+<strong>"No speech voice on this computer — replies are shown as text only."</strong> and you read the replies instead.</p>
 
 <h2>Stop it</h2>
 

@@ -33,6 +33,13 @@ let originalFetchUsage;
 let spawned = [];
 let seq = 0;
 let auditMark = 0;
+let projectDirs = [];
+/**
+ * Fake wall clock, read once at load and floored to an exact minute. Every Date.now()/new Date()
+ * in the test and the scheduler reads it; it moves only via reading()'s fixed step, never with
+ * host time or load. Anchored near real time because fixture files carry real mtimes.
+ */
+const FIXED_NOW = Math.floor(Date.now() / 60_000) * 60_000;
 
 function makeProject(name) {
   const cwd = path.join(tmpHome, 'Projects', name);
@@ -49,6 +56,7 @@ function makeProject(name) {
 function queueOne() {
   seq += 1;
   const proj = makeProject(`hold-audit-proj-${seq}`);
+  projectDirs.push(path.dirname(path.dirname(path.dirname(path.dirname(proj.queueFile)))), path.join(tmpHome, '.claude', 'projects', `fake-project-slug-hold-audit-proj-${seq}`));
   const slug = `9302-hold-audit-${process.pid}-${seq}`;
   fs.writeFileSync(path.join(proj.prdsDir, `${slug}.md`), PRD_BODY, 'utf8');
   fs.writeFileSync(proj.queueFile, JSON.stringify({
@@ -74,6 +82,8 @@ function weeklyAt(pct, resetMs, sessionPct = 10) {
 }
 
 async function reading(pct, resetMs, sessionPct = 10) {
+  // Step the fake clock a fixed 5 s per reading so time-keyed caches expire deterministically.
+  vi.setSystemTime(Date.now() + 5_000);
   billing.usageCircuit.recordSuccess({});
   billing.fetchUsage = async () => weeklyAt(pct, resetMs, sessionPct);
   await scheduler.refreshNextReset();
@@ -113,6 +123,7 @@ beforeAll(() => {
 });
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: FIXED_NOW });
   spawned = [];
   await scheduler._mutateForTests((s) => { s.config = { ...(s.config || {}), firePolicy: 'when-available', utilizationThreshold: 90 }; });
   // Close any hold a previous test left open, then mark the log.
@@ -123,6 +134,11 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  // Drop this test's projects so later ticks never scan an ever-growing set of held queues.
+  for (const d of projectDirs) fs.rmSync(d, { recursive: true, force: true });
+  projectDirs = [];
+  queueStore.bustCwdCache();
+  vi.useRealTimers();
   billing.fetchUsage = originalFetchUsage;
   vi.restoreAllMocks();
 });

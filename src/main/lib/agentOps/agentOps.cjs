@@ -222,4 +222,70 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
   }
 }
 
-module.exports = { HUMAN_REQUEST_UNVERIFIED_REASON, defineOp, listOps, registerAgentOpsRoutes, buildRegistry };
+/** @type {any} */
+let agentOpsDeps = {};
+/** Wire the index.cjs deps for in-process callers (runOpForAmbient). @param {any} deps */
+function setAgentOpsDeps(deps) { agentOpsDeps = deps || {}; }
+function getAgentOpsDeps() { return agentOpsDeps; }
+
+/**
+ * Run an op in-process for the Ambient Agent. Same registry, args validation,
+ * succeeded() and agent_op audit as POST /admin/ops/*; human evidence = a
+ * claimed recorded turn (turnLedger) instead of Epic + typed quote. Never throws.
+ * @param {string} name @param {any} rawArgs
+ * @param {{ turnId: string, ledger: any, cwd?: string|null, epicId?: string|null, deps?: any, ops?: AgentOp[], appendAuditEvent?: Function }} opts
+ * @returns {Promise<{ ok: true, result: any } | { ok: false, error: string, reason?: string, issues?: any }>}
+ */
+async function runOpForAmbient(name, rawArgs, opts) {
+  try {
+    const o = opts || /** @type {any} */ ({});
+    const { turnId, ledger } = o;
+    const reg = o.ops ? buildRegistry([listOpsOp, ...o.ops]) : registry();
+    const op = typeof name === 'string' ? reg.get(name) : undefined;
+    if (!op) return { ok: false, error: 'unknown_op' };
+    if (!require('../ambient/ambientOps.cjs').isAmbientAllowed(name, op)) return { ok: false, error: 'not_allowed' };
+    const argsParsed = op.args.safeParse(rawArgs === undefined ? {} : rawArgs);
+    if (!argsParsed.success) return { ok: false, error: 'invalid_args', issues: argsParsed.error.issues };
+    if (!ledger || typeof turnId !== 'string') return { ok: false, error: 'turn_unverified' };
+    let claimed = false;
+    if (op.kind === 'set') {
+      let got = false;
+      try { got = ledger.claimTurn(turnId, name) === true; } catch { got = false; }
+      if (!got) {
+        let t = null;
+        try { t = ledger.getTurn(turnId); } catch { t = null; }
+        const used = t && Array.isArray(t.claimedBy) && t.claimedBy.includes(name);
+        return { ok: false, error: used ? 'turn_already_used' : 'turn_unverified' };
+      }
+      claimed = true;
+    } else {
+      let t = null;
+      try { t = ledger.getTurn(turnId); } catch { t = null; }
+      if (!t) return { ok: false, error: 'turn_unverified' };
+    }
+    const release = () => { if (claimed) { try { ledger.releaseTurn(turnId, name); } catch { /* ignore */ } } };
+    const cwd = o.cwd ?? null;
+    const epicId = o.epicId ?? null;
+    const deps = o.deps ?? getAgentOpsDeps();
+    let result;
+    try {
+      result = await op.run(argsParsed.data, { originClaudeSessionId: null, cwd, epicId, deps, origin: `ambient:${turnId}`, listOps: () => listOps(reg) });
+    } catch (e) {
+      release();
+      return { ok: false, error: 'op_failed', reason: e instanceof Error ? e.message : String(e) };
+    }
+    if (op.kind === 'set') {
+      let ok = false;
+      try { ok = !!op.succeeded(result); } catch { ok = false; }
+      if (!ok) { release(); return { ok: true, result: result === undefined ? null : result }; }
+      const audit = o.appendAuditEvent || (deps && deps.appendAuditEvent)
+        || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
+      try { audit('agent_op', { op: name, cwd, epicId, claudeSessionId: null, origin: 'ambient', turnId }); } catch { /* best-effort */ }
+    }
+    return { ok: true, result: result === undefined ? null : result };
+  } catch (e) {
+    return { ok: false, error: 'op_failed', reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+module.exports = { HUMAN_REQUEST_UNVERIFIED_REASON, defineOp, listOps, registerAgentOpsRoutes, buildRegistry, runOpForAmbient, setAgentOpsDeps, getAgentOpsDeps };

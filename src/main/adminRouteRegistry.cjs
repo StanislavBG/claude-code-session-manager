@@ -65,7 +65,7 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
     listJobs: () => scheduler.remote.listJobRows(),
   });
   // POST /admin/ops/get + /admin/ops/set — the one agent-op registry (lib/agentOps); domains add ops, never routes.
-  require('./lib/agentOps/agentOps.cjs').registerAgentOpsRoutes(adminHttp, {
+  const agentOpsDeps = {
     sendToRenderer: deps.sendToRenderer,
     onMacrosChanged: deps.onMacrosChanged,
     onNeedsYouChanged: deps.onNeedsYouChanged,
@@ -73,7 +73,10 @@ function registerAppAdminRoutes(adminHttp, deps = {}) {
     getWindow: deps.getWindow,
     remainingImpl: deps.remainingImpl,
     viewsImpl: deps.viewsImpl,
-  });
+  };
+  const agentOpsMod = require('./lib/agentOps/agentOps.cjs');
+  agentOpsMod.setAgentOpsDeps(agentOpsDeps); // same deps for in-process Ambient runs (runOpForAmbient)
+  agentOpsMod.registerAgentOpsRoutes(adminHttp, agentOpsDeps);
   // Validator quality numbers per project for outside callers (read-only).
   require('./validationQualityHandlers.cjs').registerAdminRoute(adminHttp);
   // Persona roster + per-project effective model/effort for outside apps (read-only).

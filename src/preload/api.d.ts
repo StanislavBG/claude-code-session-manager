@@ -3099,7 +3099,27 @@ export interface AmbientDriverStatus { id: string; ready: boolean; reason?: stri
 /** A recent turn kept by the service. */
 export interface AmbientLastTurn { at: number; source: string; text: string; say: string }
 /** A transcript line attached to a pushed status. */
-export interface AmbientEntry { at: number; who: 'you' | 'agent'; text: string }
+export interface AmbientEntry {
+  at: number;
+  who: 'you' | 'agent';
+  text: string;
+  /** 'error' entries carry `code`; 'you' entries carry `source`. */
+  kind: 'you' | 'agent' | 'system' | 'error';
+  code?: string;
+  source?: 'voice' | 'typed';
+}
+/** What the agent is doing while state is 'acting'. */
+export interface AmbientActivity { summary: string; driver: string; step?: number; steps?: number }
+/** An Epic waiting on the owner. */
+export interface AmbientNeed { epicId: string; title: string; question: string }
+export type AmbientWidgetMode = 'mini' | 'panel';
+/** Persisted widget settings (ambientSettings.cjs widget). */
+export interface AmbientWidgetSettings {
+  corner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  offsetX: number;
+  offsetY: number;
+  mode: AmbientWidgetMode;
+}
 /** Mirrors ambientService.cjs status(); pushed on `ambient:state` with optional `entry`. */
 export interface AmbientStatus {
   enabled: boolean;
@@ -3108,6 +3128,10 @@ export interface AmbientStatus {
   lastTurns: AmbientLastTurn[];
   pending?: AmbientPending;
   entry?: AmbientEntry;
+  activity?: AmbientActivity;
+  speaking?: { text: string };
+  needs: AmbientNeed[];
+  widget?: AmbientWidgetSettings;
 }
 /** @deprecated alias kept for pushes — same shape as AmbientStatus. */
 export type AmbientState = AmbientStatus;
@@ -3117,6 +3141,10 @@ export interface AmbientResult { ok: boolean; reason?: string }
 export interface AmbientTurnPayload { source: string; text: string }
 export interface AmbientAnswerPayload { confirmId: string; approved: boolean }
 export interface AmbientFocusPayload { epicId: string }
+export interface AmbientFitPayload { width: number; height: number }
+export interface AmbientBounds { x: number; y: number; width: number; height: number }
+export type AmbientFitReply = { ok: true; bounds: AmbientBounds } | { ok: false; reason: string };
+export type AmbientSetModeReply = { ok: true; mode: AmbientWidgetMode } | { ok: false; reason: string };
 export interface AmbientSpeakEvent { text: string; [k: string]: unknown }
 export interface AmbientFocusEpicEvent { epicId: string; [k: string]: unknown }
 /** window.api.ambient — desktop-only (apiSurface remote: deny). */
@@ -3127,6 +3155,9 @@ export interface AmbientApi {
   answer: (payload: AmbientAnswerPayload) => Promise<AmbientResult>;
   status: () => Promise<AmbientStatusReply>;
   reportFocus: (payload: AmbientFocusPayload) => Promise<AmbientResult>;
+  fit: (payload: AmbientFitPayload) => Promise<AmbientFitReply>;
+  setMode: (payload: { mode: AmbientWidgetMode }) => Promise<AmbientSetModeReply>;
+  speakState: (payload: { speaking: boolean }) => Promise<AmbientResult>;
   onState: (cb: (s: AmbientStatus) => void) => () => void;
   onSpeak: (cb: (e: AmbientSpeakEvent) => void) => () => void;
   onStopSpeaking: (cb: (e?: unknown) => void) => () => void;

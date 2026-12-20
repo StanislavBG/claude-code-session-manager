@@ -33,6 +33,7 @@ const { registerAmbientIpc } = require('../ambientIpc.cjs');
 const { schemas } = require('../../../ipcSchemas.cjs');
 
 let requestCb = null;
+const fakeWin = {};
 const broker = { onRequest: (cb) => { requestCb = cb; return () => { requestCb = null; }; }, onSettle: () => () => {}, answer: vi.fn() };
 
 beforeAll(() => {
@@ -54,6 +55,8 @@ beforeAll(() => {
   });
   registerAmbientIpc({ handle: (c, fn) => { handlers[c] = fn; } }, {
     schemas, runtime, getWindows: () => [], onNeedsInput: () => () => {}, getConfirmBroker: () => broker,
+    getWidgetWindow: () => fakeWin,
+    fitWindow: (_w, size) => ({ x: 10, y: 20, ...size }),
   });
   require('../../../../preload/index.cjs');
 });
@@ -79,4 +82,25 @@ test('every window.api.ambient method round-trips ok:true', async () => {
 test('wrong payloads are rejected (the test can fail)', async () => {
   expect(await handlers['ambient:set-enabled']({}, true)).toEqual({ ok: false, reason: 'invalid-input' });
   expect(await exposed.ambient.reportFocus({ epicId: null })).toEqual({ ok: false, reason: 'invalid-input' });
+});
+
+test('fit / setMode / speakState round-trip ok:true', async () => {
+  const a = exposed.ambient;
+  expect(await a.fit({ width: 320, height: 120 })).toEqual({ ok: true, bounds: { x: 10, y: 20, width: 320, height: 120 } });
+  expect(await a.setMode({ mode: 'panel' })).toEqual({ ok: true, mode: 'panel' });
+  expect((await a.status()).status.widget.mode).toBe('panel');
+  expect(await a.speakState({ speaking: true })).toEqual({ ok: true });
+  expect(await a.speakState({ speaking: false })).toEqual({ ok: true });
+});
+
+test('fit / setMode / speakState reject bad payloads', async () => {
+  const bad = { ok: false, reason: 'invalid-input' };
+  const a = exposed.ambient;
+  expect(await a.fit({ width: 10, height: 120 })).toEqual(bad);
+  expect(await a.fit({ width: 320 })).toEqual(bad);
+  expect(await a.fit({ width: 320, height: 120, x: 1 })).toEqual(bad);
+  expect(await a.setMode({ mode: 'huge' })).toEqual(bad);
+  expect(await a.setMode('panel')).toEqual(bad);
+  expect(await a.speakState({ speaking: 'yes' })).toEqual(bad);
+  expect(await a.speakState(true)).toEqual(bad);
 });

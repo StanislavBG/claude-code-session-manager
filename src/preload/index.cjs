@@ -548,6 +548,9 @@ contextBridge.exposeInMainWorld('api', {
     answer: (payload) => ipcRenderer.invoke('ambient:answer', payload),
     status: () => ipcRenderer.invoke('ambient:status'),
     reportFocus: (payload) => ipcRenderer.invoke('ambient:focus-report', payload),
+    fit: (payload) => ipcRenderer.invoke('ambient:fit', payload),
+    setMode: (payload) => ipcRenderer.invoke('ambient:set-mode', payload),
+    speakState: (payload) => ipcRenderer.invoke('ambient:speak-state', payload),
     onState: (cb) => {
       const listener = (_e, r) => cb(r);
       ipcRenderer.on('ambient:state', listener);

@@ -21,8 +21,8 @@ function mk(over = {}) {
     attachPush: (fn) => { push = fn; },
     ...over,
   };
-  const live = { isDestroyed: () => false, webContents: { send: vi.fn() } };
-  const dead = { isDestroyed: () => true, webContents: { send: vi.fn() } };
+  const live = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn() } };
+  const dead = { isDestroyed: () => true, webContents: { isDestroyed: () => false, send: vi.fn() } };
   registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {} });
   const call = (c, p) => handlers[c]({}, p);
   return { call, service, runtime, live, dead, push: (...a) => push(...a) };

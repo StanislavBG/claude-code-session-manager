@@ -63,7 +63,8 @@ function createAmbientRuntime(mainDeps = {}) {
   /** @type {(channel: string, payload?: any) => void} */
   let push = (channel, payload) => {
     for (const w of safeList(getWindows)) {
-      try { if (w && !w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* window gone */ }
+      // ambient:* is desktop-only (remote 'deny' in apiSurface.json) — sendToWindow, never sendIfAlive.
+      try { require('../sendToRenderer.cjs').sendToWindow(w, channel, payload); } catch { /* window gone */ }
     }
   };
 

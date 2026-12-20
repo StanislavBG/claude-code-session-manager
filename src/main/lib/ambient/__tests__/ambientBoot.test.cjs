@@ -12,7 +12,7 @@ const { schemas } = require('../../../ipcSchemas.cjs');
 function mk(settings = { enabled: false, model: 'sonnet' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-boot-'));
   const sent = [];
-  const win = { isDestroyed: () => false, webContents: { send: (c, p) => sent.push([c, p]) } };
+  const win = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (c, p) => sent.push([c, p]) } };
   const chat = { enqueueExternalPrompt: vi.fn(async () => ({ ok: true, disposition: 'sent' })), startExternalNewSession: vi.fn(async () => ({ ok: true })) };
   const judgeTurn = vi.fn(async () => ({ say: 'ok', action: { kind: 'none' } }));
   let stored = { ...settings };

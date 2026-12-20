@@ -24,7 +24,8 @@ function makePush(getWindows) {
     let wins = [];
     try { wins = getWindows() || []; } catch { wins = []; }
     for (const w of wins) {
-      try { if (w && !w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* window gone */ }
+      // ambient:* is desktop-only (remote 'deny' in apiSurface.json) — sendToWindow, never sendIfAlive.
+      try { require('../sendToRenderer.cjs').sendToWindow(w, channel, payload); } catch { /* window gone */ }
     }
   };
 }

@@ -45,7 +45,8 @@ function defaultDeps() {
     sendToRenderer: (channel, payload) => {
       const { BrowserWindow } = require('electron');
       for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed()) w.webContents.send(channel, payload);
+        // ambient:* is desktop-only (remote 'deny' in apiSurface.json) — sendToWindow, never sendIfAlive.
+        try { require('../sendToRenderer.cjs').sendToWindow(w, channel, payload); } catch { /* window gone */ }
       }
     },
     enqueueExternalPrompt: (...a) => require('../../chatRunner.cjs').enqueueExternalPrompt(...a),

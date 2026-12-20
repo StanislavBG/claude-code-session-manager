@@ -43,7 +43,7 @@ A missing or wrong token answers `401 { "ok": false, "error": "unauthorized" }`.
   "ok": true,
   "contractVersion": 2,
   "appVersion": "0.141.0",
-  "taskBodyKeys": ["cwd", "agent", "missionId", "prompt", "timeoutSec", "slotWaitSec", "priority", "caller", "runtime", "stream"],
+  "taskBodyKeys": ["cwd", "agent", "model", "effort", "missionId", "prompt", "timeoutSec", "slotWaitSec", "priority", "caller", "runtime", "stream", "ledger"],
   "taskRuntimeKeys": ["outputFormat", "settingSources", "mcpConfig", "strictMcpConfig", "allowedTools", "tools", "maxTurns", "systemPrompt", "appendSystemPrompt", "jsonSchema", "disallowedTools", "skipPermissions", "disableAutoMemory", "sessionId", "resume", "persistSession", "cwd"],
   "taskGetKeys": ["cwd", "id", "after"]
 }

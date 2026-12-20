@@ -1048,3 +1048,109 @@ describe('Task route prompt cache', () => {
     expect(pc.settingsFragment.enabledPlugins).toBeUndefined();
   });
 });
+
+describe('POST /admin/tasks without agent (body model + effort)', () => {
+  const NEVER = async () => { throw new Error('must not be called'); };
+  const nb = (over = {}) => ({ cwd: PROJ, missionId: 'm-1', prompt: 'hello', model: 'claude-sonnet-4-5', effort: 'high', ...over });
+
+  test('buildTaskArgs gets exactly that model + effort; pool-only MCP (empty); skillDeny []', async () => {
+    const s = setup({ resolveInfo: NEVER, knownMcpServers: () => ({}) });
+    const res = await s.call(nb({ model: '  claude-sonnet-4-5  ' }));
+    expect(res.status).toBe(200);
+    expect(s.calls.args[0]).toMatchObject({ model: 'claude-sonnet-4-5', effort: 'high', declaredMcpServers: [], skillDeny: [] });
+    expect(s.calls.starts[0].agent).toBe('task');
+    expect(res.body).toMatchObject({ model: 'claude-sonnet-4-5', effort: 'high' });
+  });
+
+  test('declaredMcpServers is the approved project pool', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-nbhome-'));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-nbcwd-'));
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({
+      mcpServers: { A: { command: 'node', args: ['a.js'] } },
+      projects: { [cwd]: { enabledMcpjsonServers: ['B'] } },
+    }));
+    fs.writeFileSync(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { B: { command: 'node', args: ['b.js'] } } }));
+    try {
+      const s = setup({ resolveInfo: NEVER, mcpHome: home });
+      const res = await s.call(nb({ cwd }));
+      expect(res.status).toBe(200);
+      expect(s.calls.args[0].declaredMcpServers).toEqual(['B']);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test('400 invalid_request: missing effort, missing model, neither, agent+model, agent+effort, bad efforts', async () => {
+    const s = setup({ resolveInfo: NEVER });
+    for (const body of [
+      nb({ effort: undefined }),
+      nb({ model: undefined }),
+      { cwd: PROJ, missionId: 'm-1', prompt: 'hello' },
+      nb({ agent: 'dev-lead', effort: undefined }),
+      nb({ agent: 'dev-lead', model: undefined }),
+      nb({ agent: 'dev-lead' }),
+      nb({ effort: 'inherit' }),
+      nb({ effort: 'auto' }),
+      nb({ effort: 'bogus' }),
+      nb({ model: 'x'.repeat(201) }),
+    ]) {
+      const res = await s.call(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error).toBe('invalid_request');
+    }
+    expect(s.calls.starts).toHaveLength(0);
+  });
+
+  test('400 comes before the switch check', async () => {
+    const s = setup({ resolveInfo: NEVER, taskSwitch: { isTaskSwitchOn: () => { throw new Error('switch read'); } } });
+    const res = await s.call(nb({ effort: 'inherit' }));
+    expect(res.status).toBe(400);
+  });
+
+  test("model 'inherit' → 422 model_unresolved, agent 'task'", async () => {
+    const s = setup({ resolveInfo: NEVER });
+    const res = await s.call(nb({ model: 'inherit' }));
+    expect(res.status).toBe(422);
+    expect(res.body).toEqual({ ok: false, error: 'model_unresolved', agent: 'task' });
+    expect(s.calls.runs).toHaveLength(0);
+  });
+
+  test("agent: 'task' still resolves a persona of that name", async () => {
+    const seen = [];
+    const s = setup({ resolveInfo: async (a) => { seen.push(a.agent); return { personaFound: false }; } });
+    const res = await s.call(base({ agent: 'task' }));
+    expect(seen).toEqual(['task']);
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ error: 'unknown_agent', agent: 'task' });
+  });
+
+  test("a usage-held no-agent request notes the hold under name 'task'", async () => {
+    const HOLD = { reason: 'utilization', window: 'five_hour', percent: 95, threshold: 90, resetsAt: '2026-12-20T00:00:00.000Z' };
+    const s = setup({ resolveInfo: NEVER, usageHold: () => HOLD });
+    const res = await s.call(nb());
+    expect(res.status).toBe(429);
+    expect(s.calls.notes).toHaveLength(1);
+    expect(s.calls.notes[0]).toMatchObject({ kind: 'task', name: 'task' });
+  });
+
+  test('full 200 path writes a ledger start line with agent task (real ledger)', async () => {
+    const realLedger = require('../taskLedger.cjs');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-nbledger-'));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-nbledger-home-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    realLedger._resetForTests();
+    try {
+      const s = setup({ resolveInfo: NEVER, knownMcpServers: () => ({}), ledger: realLedger });
+      const res = await s.call(nb({ cwd }));
+      expect(res.status).toBe(200);
+      const { tasks } = await realLedger.listTasks(cwd, {});
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({ taskId: 'task-1', agent: 'task', model: 'claude-sonnet-4-5', effort: 'high' });
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

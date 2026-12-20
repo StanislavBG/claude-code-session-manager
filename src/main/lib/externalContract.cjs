@@ -131,7 +131,7 @@ const CONTRACT = deepFreeze({
   ],
   // Keys POST /admin/tasks accepts at the top level / under runtime, and GET /admin/task query keys
   // (tasks/taskAdminRoutes.cjs TASK_BODY_KEYS / TASK_RUNTIME_KEYS / TASK_GET_KEYS; the schemas are strict, so an unknown key is a 400).
-  taskBodyKeys: ['cwd', 'agent', 'missionId', 'prompt', 'timeoutSec', 'slotWaitSec', 'priority', 'caller', 'runtime', 'stream', 'ledger'],
+  taskBodyKeys: ['cwd', 'agent', 'model', 'effort', 'missionId', 'prompt', 'timeoutSec', 'slotWaitSec', 'priority', 'caller', 'runtime', 'stream', 'ledger'],
   taskRuntimeKeys: [
     'outputFormat', 'settingSources', 'mcpConfig', 'strictMcpConfig', 'allowedTools', 'tools', 'maxTurns', 'systemPrompt',
     'appendSystemPrompt', 'jsonSchema', 'disallowedTools', 'skipPermissions', 'disableAutoMemory', 'sessionId', 'resume', 'persistSession',
@@ -180,6 +180,7 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
   // then 'planReviewStats' on epicRecordFields (planReviewStats.cjs: reviewed vs unreviewed plan comparison).
   // then provider on taskFields (import records may name a non-Anthropic provider).
   // then epicBlockedFields: the pinned keys of an Epic record's `blocked` object, adding `since` (epicBlockedSince.cjs).
+  // then 'model' + 'effort' on taskBodyKeys (POST /admin/tasks without agent → ledger agent 'task').
   1: Object.freeze([
     '5a56abbb70184ff4a34346a5c6da4c5e6edbd756b54573c199b812d3f5a04101',
     '7383ff32c80561b1b2c505a78a1e8313ae2851bdc6e8fce6c6a88e1ab119bf5a',
@@ -208,6 +209,7 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     '5a56892d078a6d0f812ceaaa7b4f9654d5f16ea6d0fcb0a6b3937e6e01e7e169',
     '756e63a4f2171f3df7e77e4cf1c52b6b6770a363eb6b5464d4c4b70ddac8e090',
     '7fea844bf5cdfebbe57ea37c041663f5398cff742065e9e2968ff2fd742607d1',
+    '3cdffb02a53d957402e0d95919c0854f03a45fda7253b1488ae3def22323c313',
   ]),
 });
 

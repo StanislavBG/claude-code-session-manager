@@ -9,11 +9,15 @@
  *       2. the held interactive slot is re-synced from the switch file
  *          (taskSwitch.syncInteractiveReserve; a throw is ignored), then the
  *          human switch 'Scripts may run Tasks' (403 tasks_disabled);
- *       3. persona → model + effort with the SPAWN-time resolvers
+ *       3. with `agent`: persona → model + effort with the SPAWN-time resolvers
  *          (agentModelResolve.cjs / agentEffortResolve.cjs — never
  *          FALLBACK_MODEL, never effectiveModelInfo.cjs): 404 unknown_agent,
  *          422 model_unresolved, 422 effort_unresolved. The persona BODY is
- *          never read into the prompt or argv;
+ *          never read into the prompt or argv. Without `agent` the body's
+ *          `model` + `effort` (a PRD_EFFORT_LEVELS level) are used as given,
+ *          no persona is read, MCP servers come from the project pool only,
+ *          and the run is recorded under agent 'task' (422 model_unresolved
+ *          for a non-concrete model). agent + model/effort, or neither → 400;
  *       4. 409 session_busy when another running Task holds the session;
  *          then buildTaskArgs (400);
  *       5. the usage hold (scheduler.currentScriptJobHold — the 'script'
@@ -178,9 +182,17 @@ const runtimeSchema = z.object({
   cwd: z.string().refine(isAbsoluteDir, { message: 'runtime.cwd must be an absolute existing directory' }).optional(),
 }).strict();
 
-const bodySchema = z.object({
+const { PRD_EFFORT_LEVELS } = require('../prd/prdFrontmatter.cjs');
+
+/** Ledger agent name of a no-persona Task (body `model` + `effort`, no `agent`). */
+const NO_PERSONA_AGENT = 'task';
+
+const bodyObjectSchema = z.object({
   cwd: z.string().min(1),
-  agent: z.string().min(1).max(200),
+  agent: z.string().min(1).max(200).optional(),
+  // No-persona path: both given, `agent` absent. effort is a concrete level (never inherit/auto).
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().refine((v) => PRD_EFFORT_LEVELS.includes(v), { message: `effort must be one of ${PRD_EFFORT_LEVELS.join(', ')}` }).optional(),
   missionId: z.string().min(1).max(200),
   prompt: z.string().min(1),
   timeoutSec: z.number().int().min(1).max(3600).default(600),
@@ -198,6 +210,15 @@ const bodySchema = z.object({
   // RULE-17: 'session-manager' files the Task's ledger rows under SM's own ledger root.
   ledger: z.enum(['session-manager']).optional(),
 }).strict();
+
+const bodySchema = bodyObjectSchema.superRefine((b, ctx) => {
+  const hasModelOrEffort = b.model !== undefined || b.effort !== undefined;
+  if (b.agent !== undefined && hasModelOrEffort) {
+    ctx.addIssue({ code: 'custom', message: 'give either agent, or model + effort — not both' });
+  } else if (b.agent === undefined && (b.model === undefined || b.effort === undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'agent, or both model and effort, is required' });
+  }
+});
 
 /** Past this many unsent bytes in the response buffer, stream-mode output lines are dropped (and counted). */
 const MAX_STREAM_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -279,7 +300,7 @@ const getQuerySchema = z.object({
 }).strict();
 
 /** Keys POST /admin/tasks accepts at the top level and under runtime, and GET /admin/task query keys (advertised on the health route via externalContract.cjs). */
-const TASK_BODY_KEYS = Object.freeze(Object.keys(bodySchema.shape));
+const TASK_BODY_KEYS = Object.freeze(Object.keys(bodyObjectSchema.shape));
 const TASK_RUNTIME_KEYS = Object.freeze(Object.keys(runtimeSchema.shape));
 const TASK_GET_KEYS = Object.freeze(Object.keys(getQuerySchema.shape));
 
@@ -706,19 +727,23 @@ function registerAdminRoute(adminHttp, deps = {}) {
       return;
     }
 
-    const info = await resolveInfo({ cwd, agent: input.agent });
+    // agentName: the persona name, or 'task' on the no-persona path (body model + effort).
+    const agentName = input.agent !== undefined ? input.agent : NO_PERSONA_AGENT;
+    const info = input.agent !== undefined
+      ? await resolveInfo({ cwd, agent: input.agent })
+      : { personaFound: true, resolvedModelId: String(input.model).trim(), personaEffort: input.effort, declaredMcpServers: [], skillDeny: [], loadout: null, tools: null };
     if (!info || !info.personaFound) {
-      reply(404, { ok: false, error: 'unknown_agent', agent: input.agent });
+      reply(404, { ok: false, error: 'unknown_agent', agent: agentName });
       return;
     }
     const model = info.resolvedModelId;
     if (!isConcreteModel(model)) {
-      reply(422, { ok: false, error: 'model_unresolved', agent: input.agent });
+      reply(422, { ok: false, error: 'model_unresolved', agent: agentName });
       return;
     }
     const effort = info.personaEffort;
     if (typeof effort !== 'string' || !effort.trim()) {
-      reply(422, { ok: false, error: 'effort_unresolved', agent: input.agent });
+      reply(422, { ok: false, error: 'effort_unresolved', agent: agentName });
       return;
     }
 
@@ -784,7 +809,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
       return;
     }
     if (heldNow) {
-      noteRefusal(cwd, heldNow, (input.caller && input.caller.pipeline) || input.agent);
+      noteRefusal(cwd, heldNow, (input.caller && input.caller.pipeline) || agentName);
       reply(429, usageHeldBody(heldNow, USAGE_HOLD_HINT));
       return;
     }
@@ -801,7 +826,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
       await ledger().appendTaskStart(ledgerCwd, {
         taskId,
         startedAt,
-        agent: input.agent,
+        agent: agentName,
         missionId: input.missionId,
         model,
         provider: 'anthropic',
@@ -867,7 +892,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         return;
       }
       if (heldLate) {
-        noteRefusal(cwd, heldLate, (input.caller && input.caller.pipeline) || input.agent);
+        noteRefusal(cwd, heldLate, (input.caller && input.caller.pipeline) || agentName);
         try { slots().release(token); } catch { /* */ }
         await end({ status: 'usage_held', slotWaitMs });
         reply(429, { ...usageHeldBody(heldLate, USAGE_HOLD_HINT), taskId, slotWaitMs });

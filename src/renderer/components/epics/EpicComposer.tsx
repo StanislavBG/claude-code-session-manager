@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useChat } from '../../state/chat'
 import type { PromptSession } from '../../state/promptSessions'
@@ -104,17 +104,31 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
     el.style.height = `${Math.min(160, Math.max(CONTROL_H, el.scrollHeight + chrome))}px`
   }, [text])
 
-  // Desktop-control hint: one read on mount; no API -> no hint.
+  // Desktop-control hint: read on mount, window focus and textarea focus so
+  // turning desktop control on shows it without a remount; no API -> no hint.
+  // Only the latest read applies; a failed read keeps the hint as it was.
   const [desktopOn, setDesktopOn] = useState(false)
-  useEffect(() => {
+  const desktopReqRef = useRef(0)
+  const unmountedRef = useRef(false)
+  const refreshDesktop = useCallback(() => {
     const desktop = window.api?.desktop
-    if (!desktop) return
-    let cancelled = false
+    if (!desktop || unmountedRef.current) return
+    const req = ++desktopReqRef.current
     desktop.getSettings()
-      .then((r) => { if (!cancelled) setDesktopOn(Boolean(r.ok && r.settings.enabled)) })
-      .catch(() => { /* no hint */ })
-    return () => { cancelled = true }
+      .then((r) => {
+        if (!unmountedRef.current && req === desktopReqRef.current) setDesktopOn(Boolean(r.ok && r.settings.enabled))
+      })
+      .catch(() => { /* keep the hint as it was */ })
   }, [])
+  useEffect(() => {
+    unmountedRef.current = false
+    refreshDesktop()
+    window.addEventListener('focus', refreshDesktop)
+    return () => {
+      unmountedRef.current = true
+      window.removeEventListener('focus', refreshDesktop)
+    }
+  }, [refreshDesktop])
 
   const canSend = Boolean(text.trim() || att.items.length)
 
@@ -205,6 +219,7 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
+            onFocus={refreshDesktop}
             onPaste={(e) => attachPastedFiles(e, att)}
             rows={1}
             placeholder="Message Claude…"

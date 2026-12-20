@@ -425,6 +425,51 @@ describe('EpicComposer typed "computer, …"', () => {
     expect(lines[0].textContent).toBe(`${d.textContent} · ${w.textContent}`)
   })
 
+  describe('hint refresh', () => {
+    const off = { ok: true, settings: { enabled: false, defaultMode: 'local' } }
+    const on = { ok: true, settings: { enabled: true, defaultMode: 'local' } }
+    const hint = (el: HTMLElement) => el.querySelector('[data-testid="epic-composer-desktop-hint"]')
+    async function mountFlushed() {
+      const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+      await act(async () => { await flushAsync(2) })
+      return el
+    }
+
+    it('textarea focus re-reads the setting and shows the hint', async () => {
+      getSettings.mockResolvedValueOnce(off).mockResolvedValue(on)
+      const el = await mountFlushed()
+      expect(hint(el)).toBeNull()
+      const ta = el.querySelector('[data-testid="epic-composer-textarea"]') as HTMLTextAreaElement
+      await act(async () => { ta.focus(); ta.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); await flushAsync(2) })
+      expect(hint(el)).not.toBeNull()
+    })
+
+    it('window focus re-reads the setting and shows the hint', async () => {
+      getSettings.mockResolvedValueOnce(off).mockResolvedValue(on)
+      const el = await mountFlushed()
+      expect(hint(el)).toBeNull()
+      await act(async () => { window.dispatchEvent(new Event('focus')); await flushAsync(2) })
+      expect(hint(el)).not.toBeNull()
+    })
+
+    it('a rejected refresh leaves the visible hint as it was', async () => {
+      const el = await mountFlushed()
+      expect(hint(el)).not.toBeNull()
+      getSettings.mockRejectedValue(new Error('ipc down'))
+      await act(async () => { window.dispatchEvent(new Event('focus')); await flushAsync(2) })
+      expect(getSettings).toHaveBeenCalledTimes(2)
+      expect(hint(el)).not.toBeNull()
+    })
+
+    it('after unmount a window focus does not re-read', async () => {
+      await mountFlushed()
+      const n = getSettings.mock.calls.length
+      act(() => root?.unmount()); container?.remove()
+      window.dispatchEvent(new Event('focus'))
+      expect(getSettings.mock.calls.length).toBe(n)
+    })
+  })
+
   it('"Computer: open gedit" matches', async () => {
     await type('Computer: open gedit')
     expect(runTask).toHaveBeenCalledWith({ text: 'open gedit', mode: 'local' })

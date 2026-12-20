@@ -279,3 +279,15 @@ test('addExternalConfirm: answer and timeout call onAnswer', async () => {
   await vi.advanceTimersByTimeAsync(5001);
   expect(on2).toHaveBeenCalledWith(false);
 });
+
+test('cancelExternalConfirm: clears pending without calling onAnswer', async () => {
+  const { svc } = mk();
+  svc.setEnabled(true, { silent: true });
+  const onAnswer = vi.fn();
+  svc.addExternalConfirm({ confirmId: 'd1', summary: 's', countdownS: 10, onAnswer });
+  expect(svc.cancelExternalConfirm('nope')).toEqual({ ok: false, reason: 'no-pending' });
+  expect(svc.cancelExternalConfirm('d1')).toEqual({ ok: true });
+  await flush();
+  expect(onAnswer).not.toHaveBeenCalled();
+  expect(svc.answer({ confirmId: 'd1', approved: true })).toEqual({ ok: false, reason: 'no-pending' });
+});

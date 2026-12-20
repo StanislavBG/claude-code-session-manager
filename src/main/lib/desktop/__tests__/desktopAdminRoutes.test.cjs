@@ -354,3 +354,41 @@ test('confirm broker: abandon ends with false + cancel; unknown id is a no-op', 
   expect(a.sent).toHaveLength(n);
   expect(br.pending.size).toBe(0);
 });
+
+test('confirm broker: onRequest listeners get {confirmId, summary, countdownS}; unsubscribe stops them', async () => {
+  const a = fakeWin(); const br = brokerWith([a]);
+  const seen = [];
+  const off = br.onRequest((r) => seen.push(r));
+  const p = br.request(REQ);
+  expect(seen).toEqual([REQ]);
+  expect(a.sent).toEqual([['desktop:confirm-request', REQ]]);
+  br.answer({ confirmId: 'c1', approved: true });
+  expect(await p).toBe(true);
+  off();
+  const p2 = br.request({ ...REQ, confirmId: 'c2' });
+  expect(seen.length).toBe(1);
+  br.abandon('c2');
+  expect(await p2).toBe(false);
+});
+
+test('confirm broker: a throwing onRequest listener never breaks the request', async () => {
+  const a = fakeWin(); const br = brokerWith([a]);
+  const ok = vi.fn();
+  br.onRequest(() => { throw new Error('boom'); });
+  br.onRequest(ok);
+  const p = br.request(REQ);
+  expect(ok).toHaveBeenCalledWith(REQ);
+  expect(a.sent).toEqual([['desktop:confirm-request', REQ]]);
+  expect(br.answer({ confirmId: 'c1', approved: false })).toBe(true);
+  expect(await p).toBe(false);
+});
+
+test('confirm broker: onSettle fires on answer and timeout-style abandon', async () => {
+  const a = fakeWin(); const br = brokerWith([a]);
+  const ev = [];
+  br.onSettle((e) => ev.push(e));
+  br.onSettle(() => { throw new Error('x'); });
+  const p = br.request(REQ); br.answer({ confirmId: 'c1', approved: true }); await p;
+  const p2 = br.request({ ...REQ, confirmId: 'c2' }); br.abandon('c2'); await p2;
+  expect(ev).toEqual([{ confirmId: 'c1', approved: true, answered: true }, { confirmId: 'c2', approved: false, answered: false }]);
+});

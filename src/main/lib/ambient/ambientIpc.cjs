@@ -12,6 +12,7 @@
  *   ambient:status       {}                   service.status
  *   ambient:focus-report {epicId}             service.reportFocus
  *
+ * While on, desktop confirm-broker requests are spoken + answerable here (wireDesktopConfirm).
  * Subscribes to chatRunner.onNeedsInput: while on, says '<title> needs you.'
  * Pushes to every live window: ambient:state, ambient:speak, ambient:stop-speaking.
  * Handlers never throw: bad payload -> {ok:false, reason:'invalid-input'};
@@ -59,11 +60,46 @@ function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, n
   });
 }
 
-function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now }) {
+/**
+ * While Ambient is on, every desktop confirm-broker request becomes a pending
+ * spoken confirmation ('<summary> — confirm?'); the service's answer settles the
+ * broker. A broker settle from elsewhere (main-window dialog, countdown, stop)
+ * clears the widget's pending entry. Returns { enable, disable }.
+ */
+function wireDesktopConfirm({ svc, getBroker }) {
+  let offs = [];
+  function disable() { for (const off of offs) { try { off(); } catch { /* */ } } offs = []; }
+  function enable() {
+    if (offs.length) return;
+    let broker;
+    try { broker = getBroker(); } catch { broker = null; }
+    if (!broker || typeof broker.onRequest !== 'function') return;
+    offs.push(broker.onRequest(({ confirmId, summary, countdownS }) => {
+      svc.addExternalConfirm({
+        confirmId,
+        summary: `${String(summary || '').trim() || 'Desktop action'} — confirm?`,
+        countdownS,
+        onAnswer: (approved) => { try { broker.answer({ confirmId, approved: approved === true }); } catch { /* */ } },
+      });
+    }));
+    if (typeof broker.onSettle === 'function') {
+      offs.push(broker.onSettle(({ confirmId }) => { try { svc.cancelExternalConfirm(confirmId); } catch { /* */ } }));
+    }
+  }
+  return { enable, disable };
+}
+
+function defaultGetBroker() { return require('../desktop/desktopAdminRoutes.cjs').getConfirmBroker(); }
+
+function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now, getConfirmBroker }) {
   if (getWindows) runtime.attachPush(makePush(getWindows));
   const svc = runtime.service;
   const subscribe = onNeedsInput || require('../../chatRunner.cjs').onNeedsInput;
   wireNeedsYou({ svc, onNeedsInput: subscribe, getEpicTitle, now });
+  const desk = wireDesktopConfirm({ svc, getBroker: getConfirmBroker || defaultGetBroker });
+  const syncDesk = (on) => { if (on) desk.enable(); else desk.disable(); };
+  if (typeof runtime.onEnabledChanged === 'function') runtime.onEnabledChanged(syncDesk);
+  try { const st = svc.status(); if (st && st.enabled) desk.enable(); } catch { /* */ }
   const handle = (channel, schema, fn) => {
     ipcMain.handle(channel, async (_e, payload) => {
       try {
@@ -96,4 +132,4 @@ function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInpu
   handle('ambient:focus-report', schemas.ambientFocus, async ({ epicId }) => { svc.reportFocus(epicId); return { ok: true }; });
 }
 
-module.exports = { registerAmbientIpc, makePush, wireNeedsYou };
+module.exports = { registerAmbientIpc, makePush, wireNeedsYou, wireDesktopConfirm };

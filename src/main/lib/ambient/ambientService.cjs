@@ -113,17 +113,18 @@ function createAmbientService(input) {
     denyPending();
     const confirmId = 'c' + (++confirmSeq);
     let timer = null;
+    let quiet = false;
     const p = new Promise((resolve) => {
       const settle = (v) => {
         if (timer !== null) clearT(timer);
         if (pending && pending.confirmId === confirmId) pending = null;
         resolve(v === true);
       };
-      pending = { confirmId, settle };
+      pending = { confirmId, settle, cancel: () => { quiet = true; settle(false); } };
       timer = deps.setTimeout(() => settle(false), ms);
     });
     speakOut(summary);
-    if (onAnswer) p.then((v) => safe(() => onAnswer(v)));
+    if (onAnswer) p.then((v) => { if (!quiet) safe(() => onAnswer(v)); });
     return { confirmId, promise: p };
   }
 
@@ -138,6 +139,14 @@ function createAmbientService(input) {
     const c = askConfirm(String(summary || 'Confirm?'), ms, onAnswer);
     if (confirmId && pending && pending.confirmId === c.confirmId) pending.confirmId = confirmId;
     return { ok: true, confirmId: confirmId || c.confirmId };
+  }
+
+  /** Settled elsewhere (e.g. main-window dialog): drop the pending entry without calling onAnswer. */
+  function cancelExternalConfirm(confirmId) {
+    if (!pending || !confirmId || pending.confirmId !== confirmId) return { ok: false, reason: 'no-pending' };
+    const p = pending; pending = null; p.cancel();
+    emitStatus();
+    return { ok: true };
   }
 
   function say(text) { if (typeof text === 'string' && text) speakOut(text); }
@@ -315,7 +324,7 @@ function createAmbientService(input) {
   /** Test hook: resolves when the queue has drained. */
   async function idle() { while (running) await drainPromise; }
 
-  return { setEnabled, handleTurn, answer, addExternalConfirm, say, reportFocus, stop, status, idle };
+  return { setEnabled, handleTurn, answer, addExternalConfirm, cancelExternalConfirm, say, reportFocus, stop, status, idle };
 }
 
 module.exports = { createAmbientService, defaultDeps, CONFIRM_MS };

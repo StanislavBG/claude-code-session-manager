@@ -127,3 +127,84 @@ test('needs-input is silent while Ambient is off', async () => {
   await t.fire({ sessionId: 's1', cwd: '/p' });
   expect(t.service.say).not.toHaveBeenCalled();
 });
+
+const { createAmbientService } = require('../ambientService.cjs');
+const { createConfirmBroker } = require('../../desktop/desktopAdminRoutes.cjs');
+
+function mkDesk() {
+  const win = { isDestroyed: () => false, once() {}, removeListener() {}, webContents: { isDestroyed: () => false, send: vi.fn() } };
+  const broker = createConfirmBroker({ BrowserWindow: { getAllWindows: () => [win] } });
+  const spoken = [];
+  const service = createAmbientService({
+    ledger: { recordTurn: vi.fn(() => 't' + Math.random()), audit: vi.fn() },
+    registry: { listDrivers: () => [], getDriver: () => null, stopAll: () => {} },
+    judgeTurn: vi.fn(), parseTurn: require('../turnParse.cjs').parseTurn,
+    listSessions: () => [], listOps: () => [], isAmbientAllowed: () => false, readSettings: () => ({}),
+    emit: () => {}, speak: (t) => spoken.push(t), stopSpeaking: () => {},
+    now: () => 0, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t),
+  });
+  const ls = [];
+  const runtime = {
+    service, attachPush: () => {},
+    writeSettings: vi.fn(async () => ({ ok: true })),
+    onEnabledChanged: (fn) => { ls.push(fn); return () => {}; },
+    applyEnabled: (on) => { const st = service.setEnabled(on, { silent: true }); for (const f of ls) f(on); return st; },
+  };
+  const handlers = {};
+  registerAmbientIpc({ handle: (c, fn) => { handlers[c] = fn; } }, { schemas, runtime, onNeedsInput: () => () => {}, getConfirmBroker: () => broker });
+  return { broker, service, spoken, call: (c, p) => handlers[c]({}, p), win };
+}
+const DREQ = { confirmId: 'd1', summary: 'Click Send', countdownS: 20 };
+
+test('desktop confirm: spoken confirm approves the broker request', async () => {
+  const t = mkDesk();
+  await t.call('ambient:set-enabled', { enabled: true });
+  const p = t.broker.request(DREQ);
+  expect(t.spoken).toContain('Click Send — confirm?');
+  t.service.handleTurn({ source: 'voice', text: 'yes' });
+  expect(await p).toBe(true);
+});
+
+test('desktop confirm: spoken deny and widget answer settle the broker', async () => {
+  const t = mkDesk();
+  await t.call('ambient:set-enabled', { enabled: true });
+  const p = t.broker.request(DREQ);
+  t.service.handleTurn({ source: 'voice', text: 'no' });
+  expect(await p).toBe(false);
+  expect(t.broker.pending.size).toBe(0);
+  const p2 = t.broker.request({ ...DREQ, confirmId: 'd2' });
+  expect(await t.call('ambient:answer', { confirmId: 'd2', approved: true })).toEqual({ ok: true });
+  expect(await p2).toBe(true);
+});
+
+test('desktop confirm: answered in the main window clears the widget pending entry', async () => {
+  const t = mkDesk();
+  await t.call('ambient:set-enabled', { enabled: true });
+  const p = t.broker.request(DREQ);
+  expect(t.broker.answer({ confirmId: 'd1', approved: true })).toBe(true);
+  expect(await p).toBe(true);
+  expect(t.service.answer({ confirmId: 'd1', approved: false })).toEqual({ ok: false, reason: 'no-pending' });
+});
+
+test('desktop confirm: silence until countdown is a deny', async () => {
+  vi.useFakeTimers();
+  try {
+    const t = mkDesk();
+    await t.call('ambient:set-enabled', { enabled: true });
+    const p = t.broker.request({ ...DREQ, countdownS: 5 });
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await p).toBe(false);
+    expect(t.service.answer({ confirmId: 'd1', approved: true })).toEqual({ ok: false, reason: 'no-pending' });
+  } finally { vi.useRealTimers(); }
+});
+
+test('desktop confirm: unsubscribed while Ambient is off', async () => {
+  const t = mkDesk();
+  await t.call('ambient:set-enabled', { enabled: true });
+  await t.call('ambient:set-enabled', { enabled: false });
+  t.spoken.length = 0;
+  const p = t.broker.request(DREQ);
+  expect(t.spoken).toEqual([]);
+  t.broker.abandon('d1');
+  expect(await p).toBe(false);
+});

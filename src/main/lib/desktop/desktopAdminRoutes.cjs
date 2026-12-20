@@ -95,6 +95,11 @@ function createConfirmBroker(deps = {}) {
   const BW = () => deps.BrowserWindow || require('electron').BrowserWindow;
   /** @type {Map<string, {resolve: (v: boolean) => void, timer: any, wins: any[], offs: (() => void)[]}>} */
   const pending = new Map();
+  /** @type {Set<(req: {confirmId: string, summary: string, countdownS: number}) => void>} */
+  const reqListeners = new Set();
+  /** @type {Set<(ev: {confirmId: string, approved: boolean, answered: boolean}) => void>} */
+  const settleListeners = new Set();
+  const fire = (set, ev) => { for (const fn of [...set]) { try { fn(ev); } catch { /* listener bug never breaks the broker */ } } };
   const live = () => { try { return BW().getAllWindows().filter((w) => w && !w.isDestroyed()); } catch { return []; } };
   function end(id, value, answered) {
     const e = pending.get(id);
@@ -104,10 +109,15 @@ function createConfirmBroker(deps = {}) {
     for (const off of e.offs) { try { off(); } catch { /* window gone */ } }
     if (!answered) for (const w of live()) sendToWindow(w, 'desktop:confirm-cancel', { confirmId: id });
     e.resolve(value);
+    fire(settleListeners, { confirmId: id, approved: value, answered });
     return true;
   }
   return {
     pending,
+    /** Listen to every new request ({confirmId, summary, countdownS}); returns an unsubscribe. */
+    onRequest(fn) { if (typeof fn === 'function') reqListeners.add(fn); return () => { reqListeners.delete(fn); }; },
+    /** Listen to every settle ({confirmId, approved, answered}); returns an unsubscribe. */
+    onSettle(fn) { if (typeof fn === 'function') settleListeners.add(fn); return () => { settleListeners.delete(fn); }; },
     request({ confirmId, summary, countdownS }) {
       const wins = live();
       if (!wins.length || pending.has(confirmId)) return Promise.resolve(false);
@@ -125,6 +135,7 @@ function createConfirmBroker(deps = {}) {
           // Per-window only: a phone client cannot answer a desktop confirm.
           sendToWindow(w, 'desktop:confirm-request', { confirmId, summary, countdownS });
         }
+        fire(reqListeners, { confirmId, summary, countdownS });
       });
     },
     /** @returns {boolean} true when it settled a pending entry; unknown or repeated ids -> false. */

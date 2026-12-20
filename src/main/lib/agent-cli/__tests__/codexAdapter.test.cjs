@@ -146,3 +146,15 @@ test('malformed lines and unknown events are ignored; push never throws', () => 
   }
   expect(p.nativeSessionId()).toBe(null);
 });
+
+test('ollama:<tag> uses the built-in Ollama provider (--oss) in every argv', () => {
+  const OSS = ['--oss', '-m', 'gpt-oss:20b'];
+  const model = 'ollama:gpt-oss:20b';
+  expect(codex.headlessSpawn({ prompt: 'p', model }).args).toEqual([...FALLBACK, 'exec', ...FLAGS, ...OSS, '-']);
+  expect(codex.headlessSpawn({ prompt: 'p', model, nativeSessionId: THREAD }).args)
+    .toEqual([...FALLBACK, 'exec', 'resume', THREAD, ...FLAGS, ...OSS, '-']);
+  expect(codex.interactiveArgs({ model })).toEqual([...FALLBACK, '--dangerously-bypass-approvals-and-sandbox', ...OSS]);
+  expect(codex.interactiveArgs({ model: 'ollama:' })).not.toContain('-m');
+  expect(codex.headlessSpawn({ prompt: 'p', model: 'ollama:' }).args).not.toContain('--oss');
+  expect(codex.interactiveArgs({ model: 'gpt-5-codex' }).slice(-2)).toEqual(['-m', 'gpt-5-codex']);
+});

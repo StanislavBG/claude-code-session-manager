@@ -12,8 +12,14 @@ const BYPASS = '--dangerously-bypass-approvals-and-sandbox';
 // Must precede the subcommand head (spawn argv, no shell — the quotes are part of the TOML value).
 const FALLBACK = ['-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'];
 
+// `ollama:<tag>` = Codex's built-in Ollama provider (`--oss`); empty tag = CLI default.
 function modelArgs(model) {
-  return typeof model === 'string' && model ? ['-m', model] : [];
+  if (typeof model !== 'string' || !model) return [];
+  if (model.startsWith('ollama:')) {
+    const tag = model.slice('ollama:'.length);
+    return tag ? ['--oss', '-m', tag] : [];
+  }
+  return ['-m', model];
 }
 
 function hasId(id) {

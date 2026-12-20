@@ -27,6 +27,7 @@ import { pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../.
 import { AgentCliPicker, type AgentCliChoice } from './AgentCliPicker'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useAgentCliDetect } from '../../lib/useAgentCliDetect'
+import { useLocalModels } from '../../lib/useLocalModels'
 import { draftFieldsFromEpic, hasDraftContent, isEditableDraft } from '../../lib/epicDraft'
 import { RestoreSessionPanel, restorableSessionLabel, restorableSessionMeta } from './RestoreSessionPanel'
 
@@ -512,6 +513,11 @@ export function NewEpicCard({
     if (nonClaudeCli && restoreSession) setRestoreSession(null)
   }, [nonClaudeCli, restoreSession])
   const trimmedCliModel = agentCliModel.trim()
+  const { result: localModels } = useLocalModels()
+  // Installed Ollama models in each CLI's own model syntax; other CLIs get no suggestions.
+  const localModelPrefix = agentCli === 'opencode' ? 'ollama/' : agentCli === 'codex' ? 'ollama:' : null
+  const localModelOptions = localModelPrefix ? localModels.models.map((m) => `${localModelPrefix}${m.tag}`) : []
+  const openCodeOllamaHint = agentCli === 'opencode' && trimmedCliModel.startsWith('ollama/')
   const cliLabel = agentCliLabel(agentCli)
 
   // The ONE intake builder shared by Start, Save draft and edit-mode Start, so
@@ -1242,8 +1248,32 @@ export function NewEpicCard({
                       value={agentCliModel}
                       onChange={(e) => setCliOverride({ cli: agentCli, model: e.target.value })}
                       placeholder="Blank = the CLI's own default"
+                      list={localModelOptions.length > 0 ? 'new-epic-agent-cli-local-models' : undefined}
                       className="w-full appearance-none rounded-[10px] border border-line bg-bg px-[13px] py-2 font-mono text-[12.5px] text-fg outline-none"
                     />
+                    {localModelOptions.length > 0 && (
+                      <datalist id="new-epic-agent-cli-local-models" data-testid="new-epic-agent-cli-local-models">
+                        {localModelOptions.map((v) => <option key={v} value={v} />)}
+                      </datalist>
+                    )}
+                    {openCodeOllamaHint && (
+                      <span data-testid="new-epic-agent-cli-ollama-hint" className="text-[11.5px] text-fg-dim">
+                        OpenCode needs an Ollama provider in ~/.config/opencode/opencode.json{' '}
+                        <button
+                          type="button"
+                          data-testid="new-epic-agent-cli-ollama-docs"
+                          className="underline hover:text-fg"
+                          onClick={() => {
+                            const url = 'https://opencode.ai/docs/providers/'
+                            window.api.shell.open({ as: 'external', url }).catch(() => {
+                              toast.error(`Couldn't open URL: ${url}`)
+                            })
+                          }}
+                        >
+                          Provider docs
+                        </button>
+                      </span>
+                    )}
                   </label>
                 )}
               </div>

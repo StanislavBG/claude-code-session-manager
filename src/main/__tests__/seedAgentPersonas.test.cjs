@@ -923,3 +923,26 @@ test('markerStatus: core-only marker is done; legacy done:true still done', () =
   fs.writeFileSync(mPath, JSON.stringify({ done: true }));
   expect(markerStatus()).toBe('done');
 });
+
+test('ensureBundledPersona: a refused destination creates no agents dir', () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-outside-'));
+  try {
+    fs.symlinkSync(outside, path.join(tmpHome, '.claude'));
+    const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+    expect(ensureBundledPersona('forma-artist')).toEqual({ installed: false, reason: 'write_failed' });
+    expect(fs.existsSync(path.join(outside, 'agents'))).toBe(false);
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('bundled sm.md frontmatter: name sm, seedVersion 1, Operator title, no Architect', () => {
+  const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
+  const raw = bundledRaw('sm');
+  const { fm } = splitFrontmatter(raw);
+  expect(fm.name).toBe('sm');
+  expect(String(fm.seedVersion)).toBe('1');
+  expect(fm.title).toContain('Operator');
+  const fmText = raw.slice(0, raw.indexOf('\n---\n', 4));
+  expect(fmText).not.toContain('Architect');
+});

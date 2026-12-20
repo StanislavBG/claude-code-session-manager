@@ -138,7 +138,7 @@ function readMarker() {
 /**
  * This seeder's own marker → 'done' | 'pending' | 'failed' | 'exhausted', read by
  * seedStatus.cjs. Owned here because only this file knows its marker format: done means
- * every name in PERSONAS is in `seeded`, whatever `attempts` is. A legacy `{ done: true }`
+ * every CORE_PERSONAS name is in `seeded` (optional personas never block), whatever `attempts` is. A legacy `{ done: true }`
  * marker (no `seeded` array) still reads as done. Parses the raw file itself rather than
  * going through readMarker(), which maps legacy done to LEGACY_DONE_PERSONAS and would
  * report it as not done. Never throws — absent or unparseable reads as 'pending'.
@@ -427,8 +427,8 @@ function ensureBundledPersona(name) {
     }
     let installed = false;
     if (!fs.existsSync(dest)) {
-      fs.mkdirSync(destAgentsDir(), { recursive: true });
       validateWrite(validatePath(dest));
+      fs.mkdirSync(destAgentsDir(), { recursive: true });
       fs.copyFileSync(path.join(bundledSourceDir(), `${name}.md`), dest);
       installed = true;
     }

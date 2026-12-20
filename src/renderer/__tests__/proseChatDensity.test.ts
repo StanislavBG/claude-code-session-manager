@@ -58,3 +58,55 @@ describe('prose-chat density', () => {
     expect(q(host, '.mid').marginBottom).toBe('0.3rem');
   });
 });
+
+// Through the end of the last .prose-chat--plan rule, so the --plan ul/ol/li rules are real.
+const planEnd = css.indexOf('}', css.lastIndexOf('.prose-chat--plan')) + 1;
+const fullBlock = css.slice(start, planEnd);
+
+// jsdom's getComputedStyle cascades by source order only — it ignores specificity.
+// Emulate the browser cascade: split every rule per selector and stable-sort by
+// specificity, so a later source position only wins among equal specificities.
+function specificity(sel: string): number {
+  const s = sel.replace(/::[\w-]+/g, () => ' E ');
+  const ids = (s.match(/#[\w-]+/g) ?? []).length;
+  const cls = (s.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) ?? []).length;
+  const types = (s.replace(/\.[\w-]+|#[\w-]+|\[[^\]]*\]|:[\w-]+/g, ' ').match(/[a-zA-Z][\w-]*/g) ?? []).length;
+  return ids * 10000 + cls * 100 + types;
+}
+function cascadeOrdered(block: string): string {
+  const rules: { sel: string; body: string; spec: number; i: number }[] = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m: RegExpExecArray | null;
+  const clean = block.replace(/\/\*[\s\S]*?\*\//g, '');
+  while ((m = re.exec(clean))) {
+    for (const sel of m[1].split(',').map((x) => x.trim()).filter(Boolean)) {
+      rules.push({ sel, body: m[2], spec: specificity(sel), i: rules.length });
+    }
+  }
+  rules.sort((a, b) => a.spec - b.spec || a.i - b.i);
+  return rules.map((r) => `${r.sel} {${r.body}}`).join('\n');
+}
+
+describe('prose-chat--plan with its own rules loaded', () => {
+  it('first-child ul / last-child ol still reset to 0 under --plan rules', () => {
+    expect(fullBlock).toContain('.prose-chat--plan ul, .prose-chat--plan ol');
+    expect(fullBlock).toContain('.prose-chat--plan li {');
+    expect(specificity('.prose-chat > :first-child')).toBeGreaterThan(specificity('.prose-chat--plan ul'));
+    const style = document.createElement('style');
+    style.textContent = cascadeOrdered(fullBlock);
+    document.head.appendChild(style);
+    const host = document.createElement('div');
+    host.className = 'prose-chat prose-chat--plan';
+    host.id = 'planfull';
+    host.innerHTML = '<ul class="fu"><li>a</li></ul><ul class="mu"><li>b</li></ul><ol class="lo"><li>c</li></ol>';
+    document.body.appendChild(host);
+    try {
+      expect(q('planfull', '.fu').marginTop).toBe('0px');
+      expect(q('planfull', '.lo').marginBottom).toBe('0px');
+      expect(q('planfull', '.mu').marginTop).toBe('0.4rem');
+    } finally {
+      style.remove();
+      host.remove();
+    }
+  });
+});

@@ -197,7 +197,7 @@ export function AmbientPanel(props: AmbientPanelProps) {
             }
             if (e.kind === 'error') {
               return (
-                <div key={i} data-testid="ambient-entry" data-kind="error" style={{ maxWidth: '85%', background: 'var(--clayTint)', borderRadius: 12, padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                <div key={i} data-testid="ambient-entry" data-kind="error" data-code={e.code} style={{ maxWidth: '85%', background: 'var(--clayTint)', borderRadius: 12, padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                   <span style={{ paddingTop: 2 }}><svg data-testid="ambient-entry-error-glyph" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--clayT)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.25l6 10.5H2z" /><path d="M8 6.5v3M8 11.25h.01" /></svg></span>
                   <span style={{ fontSize: 14, lineHeight: 1.45, color: 'var(--ink)' }}>{e.text}</span>
                 </div>

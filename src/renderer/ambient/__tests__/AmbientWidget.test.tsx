@@ -315,20 +315,25 @@ describe('AmbientWidget', () => {
 
   describe('tts-unavailable', () => {
     const TTS = 'No speech voice on this computer — replies are shown as text only.'
-    const ttsEntries = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"]')).filter((e) => e.textContent?.includes(TTS))
+    const ttsEntries = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"]'))
+    const ttsCoded = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"][data-code="tts-unavailable"]'))
     it('voice.ttsError adds exactly one error entry', async () => {
       voice.ttsError = TTS
       await mount(st({ widget: { mode: 'panel' } }))
       act(() => push(ps({ widget: { mode: 'panel' } })))
       act(() => push(ps({ widget: { mode: 'panel' }, state: 'thinking' })))
       act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 100) })
-      expect(ttsEntries().length).toBe(1)
+      expect(ttsCoded().length).toBe(1)
+      expect(ttsCoded()[0].textContent).toContain(TTS)
+      act(() => push(ps({ widget: { mode: 'panel' }, entry: { at: 9, who: 'agent', kind: 'error', code: 'request-failed', text: 'Broke' } })))
+      expect(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"][data-code="request-failed"]').length).toBe(1)
+      expect(ttsCoded().length).toBe(1)
     })
     it('ttsError null adds none', async () => {
       await mount(st({ widget: { mode: 'panel' } }))
       act(() => push(ps({ widget: { mode: 'panel' } })))
       act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 100) })
-      expect(ttsEntries().length).toBe(0)
+      expect(ttsCoded().length).toBe(0)
       expect(container.querySelectorAll('[data-kind="error"]').length).toBe(0)
     })
   })

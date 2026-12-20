@@ -3,7 +3,7 @@
  * sandboxWidenGuard.cjs — pure rule: which changed paths create or edit a job sandbox
  * environment file (`.claude/environments/*` or `.claude/session-manager/environments/*`, any
  * depth). The fix-plan landing guard refuses an auto-fix touching one: widening the sandbox is a
- * security decision for the architect, never an auto-fix.
+ * security decision for the Epic's lead session, never an auto-fix.
  */
 'use strict';
 

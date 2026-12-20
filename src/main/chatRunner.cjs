@@ -42,6 +42,7 @@ const { spawn } = require('node:child_process');
 const { ipcMain } = require('electron');
 const { resolveClaudeBin, claudeSpawnTarget } = require('./lib/claude/claudeBin.cjs');
 const { cleanChildEnv, pathWithUserBins, assertNoCredentials } = require('./lib/process/cleanEnv.cjs');
+const { localLaunch } = require('./lib/claude/localModel.cjs');
 const { recordExchange, formatAskedResult } = require('./exchanges.cjs');
 const { classifyToolUse, describeToolUseInput, humanMessageSummary } = require('./lib/toolUseClassify.cjs');
 const { extractJson } = require('./lib/util/extractJson.cjs');
@@ -882,7 +883,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     const model = isAgentCli ? null : resolveEpicTurnModel({ cwd, claudeSessionId: sessionId });
     // Persona `effort:` (same persona reader, agentEffortResolve.cjs);
     // effortArgs() yields NO tokens for inherit/absent/dangling.
-    const effortFlags = isAgentCli ? [] : effortArgs(resolveEpicEffort({ cwd, claudeSessionId: sessionId }).effort);
+    let effortFlags = isAgentCli ? [] : effortArgs(resolveEpicEffort({ cwd, claudeSessionId: sessionId }).effort);
 
     // Develop-loop-off Epics launch with the dev plugin disabled for this session only.
     // The Epic's selected context packs ride every turn: --plugin-dir per pack + their laws
@@ -945,6 +946,23 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
         return;
       }
     }
+    // Local model (`ollama:<tag>`, localModel.cjs): --model <tag>, no effort flags, and the
+    // local launch env merged AFTER cleanChildEnv (which would strip the placeholder token).
+    const local = agentPlan ? null : localLaunch(model);
+    if (!agentPlan && !local && typeof model === 'string' && model.startsWith('ollama:')) {
+      const message = `Local model id "${model}" is not valid (expected ollama:<tag>); not launching.`;
+      emitTerminal('chat:run:error', { tabId, sessionId, code: 'local_model_invalid', message });
+      if (silent && typeof onSilentError === 'function') {
+        try { onSilentError(message, 'local_model_invalid'); } catch { /* caller bug must not wedge the lane */ }
+      }
+      settle();
+      return;
+    }
+    if (local) {
+      Object.assign(childEnv, local.env);
+      effortFlags = [];
+    }
+    const modelArg = local ? local.modelArg : model;
     const agentEnv = agentPlan
       ? cleanChildEnv({ PATH: pathWithUserBins(), SM_CHAT_SESSION_ID: sessionId, SM_PROJECT_ROOT: cwd, ...artifactsEnv, ...agentPlan.envExtra })
       : null;
@@ -992,7 +1010,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     const buildArgs = (resumeFlag) => {
       const a = [
         '-p',
-        '--model', model,
+        '--model', modelArg,
         ...effortFlags,
         '--dangerously-skip-permissions',
         ...loopOffArgs,
@@ -1367,6 +1385,14 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
             sessionId,
             message: 'run cancelled',
           }, { level: 'info', code: 'cancelled' });
+        } else if (local && code !== 0 && /ECONNREFUSED|connection refused|not found/i.test(stderrText())) {
+          const tag = local.modelArg;
+          emitTerminal('chat:run:error', {
+            tabId,
+            sessionId,
+            code: 'local_model_unreachable',
+            message: `Ollama could not serve local model "${tag}". Start Ollama, or run \`ollama pull ${tag}\` if the model is not installed.`,
+          }, { code: 'local-model-unreachable' });
         } else if (SESSION_IN_USE_RE.test(stderrText()) || NO_CONVERSATION_RE.test(stderrText())) {
           // A session-flag rejection that survived the one-shot swap (or was
           // not eligible for it). The raw stderr dump names neither the flag,

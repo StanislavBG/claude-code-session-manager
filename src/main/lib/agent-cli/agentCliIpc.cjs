@@ -4,6 +4,7 @@
  * agentCliIpc.cjs — the `agentCli:*` IPC handlers the renderer needs for
  * non-Claude agent-CLI sessions:
  *   agentCli:detect            — which CLIs are installed (New Session picker)
+ *   localModels:list           — local Ollama models (ollamaProbe.listLocalModels)
  *   agentCli:terminal-command  — the exact shell line the Epic Terminal pane
  *                                types to launch / resume a non-Claude session
  *
@@ -18,8 +19,10 @@ const registry = require('./agentCliRegistry.cjs');
 const { readNativeSession } = require('./agentCliSessionStore.cjs');
 const { findEpicByClaudeSessionId } = require('../claude/agentModelResolve.cjs');
 const { ensureGeminiSystemDefaults } = require('./geminiContextDefaults.cjs');
+const ollamaProbe = require('../claude/ollamaProbe.cjs');
 
 const detectSchema = z.object({ refresh: z.boolean().optional() }).strict();
+const localModelsSchema = z.object({ refresh: z.boolean().optional() }).strict();
 const terminalCommandSchema = z.object({
   cwd: z.string().min(1).max(4096),
   claudeSessionId: z.string().min(1).max(200),
@@ -39,6 +42,7 @@ function withDefaults(deps) {
     adapterFor: d.adapterFor || registry.adapterFor,
     detectAgentClis: d.detectAgentClis || registry.detectAgentClis,
     ensureGeminiSystemDefaults: d.ensureGeminiSystemDefaults || ensureGeminiSystemDefaults,
+    listLocalModels: d.listLocalModels || ollamaProbe.listLocalModels,
     platform: typeof d.platform === 'string' ? d.platform : process.platform,
   };
 }
@@ -120,6 +124,9 @@ function registerAgentCliHandlers(opts = {}) {
     d.detectAgentClis({ refresh: !!payload.refresh })));
   ipcMain.handle('agentCli:terminal-command', validated(terminalCommandSchema, (payload) =>
     buildTerminalCommand(payload, deps)));
+  // localModels:list — read-only Ollama loopback probe (desktop-only; never rejects past validation).
+  ipcMain.handle('localModels:list', validated(localModelsSchema, (payload) =>
+    d.listLocalModels({ refresh: !!payload.refresh })));
 }
 
 module.exports = { registerAgentCliHandlers, buildTerminalCommand, shellQuote };

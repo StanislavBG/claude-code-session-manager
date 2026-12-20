@@ -154,3 +154,17 @@ test('codex command carries no gemini prefix and never asks for gemini defaults'
   expect(r.command).not.toContain('GEMINI_CLI_SYSTEM_DEFAULTS_PATH');
   expect(calls).toBe(0);
 });
+
+test('localModels:list validates payload and returns the probe result', async () => {
+  const calls = [];
+  const result = { reachable: true, version: '0.9', baseUrl: 'http://127.0.0.1:11434', models: [], contextHint: null };
+  const ipc = fakeIpc();
+  registerAgentCliHandlers({ ipcMain: ipc, deps: deps({ listLocalModels: async (o) => { calls.push(o); return result; } }) });
+  const h = ipc.handlers.get('localModels:list');
+  expect(typeof h).toBe('function');
+  await expect(async () => h({}, { refresh: true, extra: 1 })).rejects.toThrow(/extra/);
+  expect(calls).toEqual([]);
+  expect(await h({}, { refresh: true })).toBe(result);
+  expect(await h({}, {})).toBe(result);
+  expect(calls).toEqual([{ refresh: true }, { refresh: false }]);
+});

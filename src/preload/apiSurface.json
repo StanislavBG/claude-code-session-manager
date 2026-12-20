@@ -425,6 +425,13 @@
   "remote": "deny"
  },
  {
+  "ns": "localModels",
+  "method": "list",
+  "channel": "localModels:list",
+  "kind": "invoke",
+  "remote": "deny"
+ },
+ {
   "ns": "packs",
   "method": "list",
   "channel": "packs:list",

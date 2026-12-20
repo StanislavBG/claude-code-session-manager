@@ -554,6 +554,26 @@ export type AgentCliTerminalCommandResult =
   | { ok: true; command: string }
   | { ok: false; message: string };
 
+/** One `localModels.list` model row (ollamaProbe.listLocalModels). */
+export interface LocalModelInfo {
+  tag: string;
+  /** `ollama:<tag>` — the agentModel id. */
+  id: string;
+  sizeBytes: number | null;
+  tools: boolean | null;
+  contextLength: number | null;
+  loadedContext: number | null;
+}
+
+/** `localModels.list` result; unreachable Ollama → reachable:false, models:[]. */
+export interface LocalModelsResult {
+  reachable: boolean;
+  version: string | null;
+  baseUrl: string;
+  models: LocalModelInfo[];
+  contextHint: string | null;
+}
+
 /** One `packs.list` row — display data only; pack dir and laws text stay in main. */
 export interface PackListRow {
   id: string;
@@ -3387,6 +3407,10 @@ export interface SessionManagerAPI {
     detect: (payload?: { refresh?: boolean }) => Promise<AgentCliDetectRow[]>;
     /** The exact shell line (no trailing CR) the Epic Terminal pane types to launch/resume this Epic's CLI. */
     terminalCommand: (payload: { cwd: string; claudeSessionId: string }) => Promise<AgentCliTerminalCommandResult>;
+  };
+  /** Local Ollama models via loopback probe; cached in main unless `refresh`. Desktop-only (absent on the web remote). */
+  localModels?: {
+    list: (opts?: { refresh?: boolean }) => Promise<LocalModelsResult>;
   };
   /** Shipped context-pack catalog (New Session picker). Never rejects. */
   packs: {

@@ -131,6 +131,9 @@ contextBridge.exposeInMainWorld('api', {
     detect: (payload) => ipcRenderer.invoke('agentCli:detect', payload),
     terminalCommand: (payload) => ipcRenderer.invoke('agentCli:terminal-command', payload),
   },
+  localModels: {
+    list: (opts) => ipcRenderer.invoke('localModels:list', opts || {}),
+  },
   // Context-pack catalog — display data only (remote: read).
   packs: {
     list: () => ipcRenderer.invoke('packs:list'),

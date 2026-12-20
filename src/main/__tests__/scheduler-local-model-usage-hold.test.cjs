@@ -78,6 +78,8 @@ test('usageReleaseDispatch -> pickNextBatch picks the local slug, not sonnet', (
   const out = usageReleaseDispatch({ jobs: rows, hold: util, releasedPlans: new Set(), running: new Set(), modelOf });
   expect(out.localSlugs).toEqual(['x-local']);
   expect(out.logLine).toContain('x-local');
+  expect(out.logLine).not.toContain('[]');
+  expect(out.logLine).not.toContain('released plan(s)');
   const { batch } = pickNextBatch(rows, new Set(), 4, { heldSlugs: out.heldSlugs, now: Date.now() });
   const slugs = batch.map((j) => (typeof j === 'string' ? j : j.slug));
   expect(slugs).toContain('x-local');
@@ -92,4 +94,12 @@ test('manual fire policy: pinned-local row not exempt; only stale-stamp clears',
   ];
   expect(localJobsUnderHold(rows, manual, modelOf)).toEqual([]);
   expect(usageHoldRowUpdates(rows, manual, new Set(), modelOf)).toEqual([{ slug: 'z', heldReason: null }]);
+});
+
+test('usageReleaseDispatch logLine names only released plans when no local slugs', () => {
+  const rows = [{ slug: 'p1', planId: 'plan-a', status: 'pending', cwd: '/p', agentType: 'dev-lead' }];
+  const out = usageReleaseDispatch({ jobs: rows, hold: util, releasedPlans: new Set(['plan-a']), running: new Set(), modelOf: () => null });
+  expect(out.logLine).toContain('plan-a');
+  expect(out.logLine).not.toContain('[]');
+  expect(out.logLine).not.toContain('local-model job(s)');
 });

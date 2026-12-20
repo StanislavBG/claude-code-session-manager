@@ -9430,8 +9430,11 @@ function usageReleaseDispatch({ jobs, hold, releasedPlans, running, modelOf }) {
   if (releasedPendingSlugs.length > 0) {
     for (const j of rows) if (j.status === 'pending' && !have.has(j.slug)) heldSlugs.set(j.slug, usageHoldRowReason(hold));
   }
-  const logLine = releasedPendingSlugs.length > 0
-    ? `[scheduler] ${hold.reason}: dispatching released plan(s) [${[...plans].join(', ')}] / local-model job(s) [${localSlugs.join(', ')}]`
+  const logParts = [];
+  if (plans.size > 0) logParts.push(`released plan(s) [${[...plans].join(', ')}]`);
+  if (localSlugs.length > 0) logParts.push(`local-model job(s) [${localSlugs.join(', ')}]`);
+  const logLine = releasedPendingSlugs.length > 0 && logParts.length > 0
+    ? `[scheduler] ${hold.reason}: dispatching ${logParts.join(' / ')}`
     : null;
   return { releasedPendingSlugs, localSlugs, heldSlugs, logLine };
 }

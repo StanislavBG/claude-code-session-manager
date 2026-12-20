@@ -91,24 +91,6 @@ const NO_CONVERSATION_RE = /No conversation found with session ID/i;
 
 const STOP_SENTINEL = '<<<SM_NEEDS_INPUT>>>';
 
-/**
- * Split the final assistant text at the stop-signal sentinel.
- *
- * Returns `{ answerBody: string, questions: string[] }` when the sentinel is
- * present and a balanced JSON object with a `questions` array can be found
- * anywhere in the text after it (tolerant of leading blank lines, code-fence
- * wrapping, multi-line pretty-printing, and trailing prose after the closing
- * `}`). `answerBody` is everything before the LAST sentinel occurrence, with
- * the trailing sentinel line and JSON line removed and whitespace trimmed —
- * an earlier literal sentinel string embedded in the agent's own answer text
- * is preserved as part of `answerBody` (lastIndexOf semantics).
- * Returns `null` when the sentinel is absent OR when no such JSON object is
- * found after it — both cases are treated as a completed run with no crash.
- *
- * @param {string} finalText
- * @returns {{ answerBody: string, questions: string[] } | null}
- */
-
 /** Escape a string for literal use inside a RegExp. */
 function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -126,6 +108,24 @@ function isLocalModelFailure(stderr, tag) {
   if (!tag) return false;
   return new RegExp(escapeRegExp(tag)).test(stderr) && /not found|may not exist|\b404\b/i.test(stderr);
 }
+
+/**
+ * Split the final assistant text at the stop-signal sentinel.
+ *
+ * Returns `{ answerBody: string, questions: string[] }` when the sentinel is
+ * present and a balanced JSON object with a `questions` array can be found
+ * anywhere in the text after it (tolerant of leading blank lines, code-fence
+ * wrapping, multi-line pretty-printing, and trailing prose after the closing
+ * `}`). `answerBody` is everything before the LAST sentinel occurrence, with
+ * the trailing sentinel line and JSON line removed and whitespace trimmed —
+ * an earlier literal sentinel string embedded in the agent's own answer text
+ * is preserved as part of `answerBody` (lastIndexOf semantics).
+ * Returns `null` when the sentinel is absent OR when no such JSON object is
+ * found after it — both cases are treated as a completed run with no crash.
+ *
+ * @param {string} finalText
+ * @returns {{ answerBody: string, questions: string[] } | null}
+ */
 
 function splitStopSignal(finalText) {
   if (typeof finalText !== 'string') return null;

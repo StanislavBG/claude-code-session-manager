@@ -54,12 +54,13 @@ async function mkProject({ managed = true } = {}) {
   config.addAllowedRoot(cwd);
   tmpDirs.push(cwd);
   if (managed) fs.mkdirSync(path.join(cwd, 'session-manager-operations'), { recursive: true });
-  // Project-overlay fixture for the DEFAULT_FEEDBACK_AGENT ('architect') —
+  // Project-overlay fixture for the DEFAULT_FEEDBACK_AGENT ('sm') —
   // ensureEpic's write-time persona-existence check (epicMint.cjs) now
   // requires a real persona file to mint against; this keeps these tests
   // hermetic instead of depending on the host's ~/.claude/agents/.
   const agentsDir = path.join(cwd, '.claude', 'agents');
   fs.mkdirSync(agentsDir, { recursive: true });
+  fs.writeFileSync(path.join(agentsDir, 'sm.md'), '---\nname: sm\nmodel: sonnet\n---\nFixture persona for tests.\n');
   fs.writeFileSync(path.join(agentsDir, 'architect.md'), '---\nname: architect\nmodel: sonnet\n---\nFixture persona for tests.\n');
   return fs.realpathSync(cwd);
 }
@@ -449,7 +450,23 @@ test('delivers a PROPOSED Epic into the receiving project, never an active one',
     },
   });
   expect(epic.tag).toBe('discussion');
-  expect(epic.agentType).toBe('architect');
+  expect(epic.agentType).toBe('sm');
+});
+
+test('default sm persona missing (seeder disabled/failed): the persona_missing refusal surfaces', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  let mintedAs = null;
+  const r = await openFeedbackSession(payload(to, from), {
+    personaExists: () => false,
+    ensureEpic: async (_cwd, opts) => {
+      mintedAs = opts.agentType;
+      throw new Error("ensureEpic: agentType 'sm' cannot be pinned as an AgentSnapshot (persona_missing): no persona file");
+    },
+  });
+  expect(mintedAs).toBe('sm');
+  expect(r.ok).toBe(false);
+  expect(r.error).toMatch(/persona_missing/);
 });
 
 test("the queue row is the title; the report travels in the opening prompt", async () => {
@@ -617,7 +634,7 @@ test('denies auto-start when only the wider prompt (not the quote) names the tar
   const to = path.join(root, 'Burrow');
   fs.mkdirSync(path.join(to, 'session-manager-operations'), { recursive: true });
   fs.mkdirSync(path.join(to, '.claude', 'agents'), { recursive: true });
-  fs.writeFileSync(path.join(to, '.claude', 'agents', 'architect.md'), '---\nname: architect\nmodel: sonnet\n---\nFixture persona for tests.\n');
+  fs.writeFileSync(path.join(to, '.claude', 'agents', 'sm.md'), '---\nname: sm\nmodel: sonnet\n---\nFixture persona for tests.\n');
   config.addAllowedRoot(to);
   const from = await mkProject();
   humanPromptLedger._resetForTests();
@@ -718,7 +735,7 @@ test('openReplyFallbackSession mints proposed via the cross-project authority an
   expect(opts).toMatchObject({
     status: 'proposed',
     tag: 'discussion',
-    agentType: 'architect',
+    agentType: 'sm',
     mintAuthority: MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK,
     source: { producer: 'cross-project-feedback', fromCwd: from, fromEpicId: 'psess-y', replyOf: { cwd: to, epicId: 'psess-x' } },
   });

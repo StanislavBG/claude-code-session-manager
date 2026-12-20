@@ -128,6 +128,28 @@ test('executeJob: a run that took real turns and failed is NOT a launch failure;
   fs.rmSync(mainCwd, { recursive: true, force: true });
 });
 
+test('executeJob: the sm lead persona may queue', async () => {
+  const { mainCwd, slug, runDir } = mkProject();
+  process.env.SM_CLAUDE_BIN = writeStub({ mode: 'real-failure' });
+  fs.writeFileSync(path.join(tmpHome, '.claude', 'agents', 'sm.md'), '---\nname: sm\nmodel: opus\n---\n');
+  const job = { slug, cwd: mainCwd, agentType: 'sm' };
+  await executeJob(job, runDir, mainCwd, () => Promise.resolve());
+  const env = JSON.parse(fs.readFileSync(path.join(mainCwd, 'env.marker'), 'utf8'));
+  expect(env.SM_SCHEDULER_JOB_MAY_QUEUE).toBe('1');
+  fs.rmSync(mainCwd, { recursive: true, force: true });
+});
+
+test('executeJob: a non-lead persona (dev-lead) may not queue', async () => {
+  const { mainCwd, slug, runDir } = mkProject();
+  process.env.SM_CLAUDE_BIN = writeStub({ mode: 'real-failure' });
+  fs.writeFileSync(path.join(tmpHome, '.claude', 'agents', 'dev-lead.md'), '---\nname: dev-lead\nmodel: opus\n---\n');
+  const job = { slug, cwd: mainCwd, agentType: 'dev-lead' };
+  await executeJob(job, runDir, mainCwd, () => Promise.resolve());
+  const env = JSON.parse(fs.readFileSync(path.join(mainCwd, 'env.marker'), 'utf8'));
+  expect(env.SM_SCHEDULER_JOB_MAY_QUEUE).toBe('0');
+  fs.rmSync(mainCwd, { recursive: true, force: true });
+});
+
 test('applyLaunchFailure: row → pending with the API message, breaker armed, never failed; a repeat escalates the same block', () => {
   const runId = '2026-09-02T17-54-14-770Z';
   const job = { slug: '1201-a', cwd: '/tmp/p', agentType: 'dev-lead', status: 'running', runId, startedAt: '2026-09-02T17:54:14.770Z', statusHistory: [] };

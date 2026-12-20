@@ -35,9 +35,9 @@ async function mkProject(prefix) {
   config.addAllowedRoot(cwd);
   tmpDirs.push(cwd);
   fs.mkdirSync(path.join(cwd, 'session-manager-operations'), { recursive: true });
-  // ensureEpic checks the persona file exists; the fallback mints as 'architect'.
+  // ensureEpic checks the persona file exists; the fallback mints as 'sm'.
   fs.mkdirSync(path.join(cwd, '.claude', 'agents'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.claude', 'agents', 'architect.md'), '---\nname: architect\nmodel: sonnet\n---\nFixture persona.\n');
+  fs.writeFileSync(path.join(cwd, '.claude', 'agents', 'sm.md'), '---\nname: sm\nmodel: sonnet\n---\nFixture persona.\n');
   return fs.realpathSync(cwd);
 }
 
@@ -276,7 +276,7 @@ function expectFallbackEpic(a, b, reason) {
   const f = minted[0];
   expect(f.status).toBe('proposed');
   expect(f.tag).toBe('discussion');
-  expect(f.agentType).toBe('architect');
+  expect(f.agentType).toBe('sm');
   expect(f.source).toMatchObject({
     producer: 'cross-project-feedback',
     fromCwd: b,

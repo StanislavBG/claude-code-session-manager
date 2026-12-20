@@ -1718,7 +1718,7 @@ function headlessQueueRefusal(toolName) {
   // A headless scheduled executor performs its own acceptance criteria and
   // never queues follow-on work. scheduler.cjs stamps SM_SCHEDULER_JOB_SLUG on
   // every job spawn and SM_SCHEDULER_JOB_MAY_QUEUE=1 only for decomposition
-  // personas (architect).
+  // personas (sm; legacy architect).
   if (process.env.SM_SCHEDULER_JOB_SLUG && process.env.SM_SCHEDULER_JOB_MAY_QUEUE !== '1') {
     return errorResult(
       `refused: ${toolName} was called from inside headless scheduled job '${process.env.SM_SCHEDULER_JOB_SLUG}'. `

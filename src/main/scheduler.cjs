@@ -7516,7 +7516,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       PATH: withTimeoutShimOnPath(pathWithUserBins()),
       SM_PROJECT_ROOT: cwd,
       SM_SCHEDULER_JOB_SLUG: job.slug,
-      SM_SCHEDULER_JOB_MAY_QUEUE: job.agentType === 'architect' ? '1' : '0',
+      SM_SCHEDULER_JOB_MAY_QUEUE: (job.agentType === 'sm' || job.agentType === 'architect') ? '1' : '0',
       ...personaToolScopeEnv(personaToolScope, { declaredServers: jobMcpServerNames }),
       SM_SCHEDULER_JOB_RISK_TOOLS: JSON.stringify(jobRiskTools),
       // Names the Epic a tool-risk 'confirm' request belongs to (guard-tool-risk-policy.cjs).

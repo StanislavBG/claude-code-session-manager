@@ -33,7 +33,7 @@
  * ScheduleWakeup and background agents; that is a legitimate, common pattern
  * this guard must never touch.
  *
- * Unlike `SM_SCHEDULER_JOB_MAY_QUEUE` (which exempts an `architect` persona's
+ * Unlike `SM_SCHEDULER_JOB_MAY_QUEUE` (which exempts an `sm` (or legacy `architect`) persona's
  * job so it may still call `scheduler_create_prd`), this guard does NOT carve
  * out any persona. Every headless job — whatever its `agentType` — runs as a
  * single, un-resumable process; scheduling a wakeup or backgrounding a review

@@ -52,11 +52,11 @@ async function mkTemp(prefix) {
 }
 
 /** Same shape as crossProjectFeedback.test.cjs's mkProject: an ops root plus
- *  the architect persona fixture ensureEpic needs to mint against. */
+ *  the sm (default feedback) persona fixture ensureEpic needs to mint against. */
 function addArchitectPersona(cwd) {
   const agentsDir = path.join(cwd, '.claude', 'agents');
   fs.mkdirSync(agentsDir, { recursive: true });
-  fs.writeFileSync(path.join(agentsDir, 'architect.md'), '---\nname: architect\nmodel: sonnet\n---\nFixture persona for tests.\n');
+  fs.writeFileSync(path.join(agentsDir, 'sm.md'), '---\nname: sm\nmodel: sonnet\n---\nFixture persona for tests.\n');
 }
 
 async function mkSmProject() {

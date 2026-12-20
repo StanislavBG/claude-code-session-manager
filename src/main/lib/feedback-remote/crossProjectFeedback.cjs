@@ -101,10 +101,12 @@ const { isEphemeralCwd } = require('../ephemeralCwd.cjs');
 const FEEDBACK_TAGS = Object.freeze(['bug', 'feature', 'discussion']);
 const DEFAULT_FEEDBACK_TAG = 'discussion';
 
-/** Default persona for the receiving session. 'architect' owns scope
+/** Default persona for the receiving session. 'sm' (the lead Actor) owns scope
  *  clarification and decomposition, which is precisely what a receiving human
- *  wants pointed at an incoming report. */
-const DEFAULT_FEEDBACK_AGENT = 'architect';
+ *  wants pointed at an incoming report. A receiving project with no sm persona
+ *  file is covered by epicMint's first-use install (6062); the persona_missing
+ *  refusal remains only when that seeder is disabled or fails. */
+const DEFAULT_FEEDBACK_AGENT = 'sm';
 
 const MAX_TITLE_CHARS = 200;
 const MAX_BODY_CHARS = 20000;

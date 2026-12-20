@@ -1,6 +1,6 @@
 # Page stewards
 
-> A page steward is one subagent per nav page, `.claude/agents/page-<NavKey>.md`, that audits, reviews and
+> A page steward is one subagent per nav page, `session-manager-operations/architecture/page-stewards/page-<NavKey>.md`, that audits, reviews and
 > implements changes to that page. This file is the only copy of the principles; personas point here and
 > never restate them.
 
@@ -155,9 +155,9 @@ Path: `session-manager-operations/reviews/page-audits/<YYYY-MM-DD>-<key>.md`.
 
 ## Naming
 
-- The steward of NavKey `<k>` is `.claude/agents/page-<k>.md`, with `name: page-<k>` and a pinned `model`.
+- The steward of NavKey `<k>` is `session-manager-operations/architecture/page-stewards/page-<k>.md`, with `name: page-<k>` and a pinned `model`.
 - The roster is `NAV_ITEMS` itself; never write a page list or a page count in a doc.
-- A tab of a page has no steward of its own: the page's steward owns every tab. `.claude/agents/page-claude-config.md`
+- A tab of a page has no steward of its own: the page's steward owns every tab. `session-manager-operations/architecture/page-stewards/page-claude-config.md`
   owns all Claude config tabs, and also the Project-face twin (NavKey `memory`) until that key's own steward
   exists. A NavKey kept only as a `NAV_KEY_ALIASES` entry in `src/renderer/lib/navGroups.ts` is not a page.
   A persona for it is an orphan.

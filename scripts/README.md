@@ -15,8 +15,8 @@ scripts/lib was moved into src/main/lib (2026-09); nothing under src/ may requir
 | identity-guard.sh | `npm run identity:scan` (CI `ci` job) and the git hooks from install-git-hooks.sh; rule in `session-manager-operations/architecture/identity-boundary.md` | no |
 | install-git-hooks.sh | `npm run hooks:install`, manual, once per clone and after any guard change | no |
 | bench/main-bench.cjs | `npm run bench` (main-process micro-benches, plain Node); renderer half is `npm run bench:renderer` (`tests/bench/`, `vitest.bench.config.ts`, not in `test:unit`) | no |
-| page-surface.cjs | manual and by the page steward personas `.claude/agents/page-*.md`; derives a page's owned/shared files, window.api methods, main handlers and tests | no |
-| check-page-stewards.cjs | `npm run lint:page-stewards` (in `lint`) — every nav page has a valid `.claude/agents/page-<key>.md` steward persona; ratchets PENDING | no |
+| page-surface.cjs | manual and by the page steward docs `session-manager-operations/architecture/page-stewards/page-*.md`; derives a page's owned/shared files, window.api methods, main handlers and tests | no |
+| check-page-stewards.cjs | `npm run lint:page-stewards` (in `lint`) — every nav page has a valid `session-manager-operations/architecture/page-stewards/page-<key>.md` steward doc; ratchets PENDING | no |
 | check-conditional-hooks.cjs | `npm run lint:hooks` (in `lint`) | no |
 | check-epic-transcripts.cjs | manual read-only diagnostic (`--json`); also surfaced as a non-fatal warning in `npm run health` | no |
 | check-doc-hierarchy.cjs | `npm run lint:docs` (in `lint`) | no |

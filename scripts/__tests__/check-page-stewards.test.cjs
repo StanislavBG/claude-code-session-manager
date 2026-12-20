@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { scan, PENDING } = require('../check-page-stewards.cjs');
+const { scan, PENDING, AGENTS_DIR } = require('../check-page-stewards.cjs');
 
 let root;
 const pages = [{ key: 'alpha', label: 'Alpha', faces: ['home'], entry: 'x' }];
@@ -21,8 +21,8 @@ const persona = (over = {}) => {
   return `---\n${lines.join('\n')}\n---\nSee session-manager-operations/architecture/page-stewards.md and run node scripts/page-surface.cjs alpha\n`;
 };
 const write = (name, text) => {
-  fs.mkdirSync(path.join(root, '.claude/agents'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.claude/agents', name), text);
+  fs.mkdirSync(path.join(root, AGENTS_DIR), { recursive: true });
+  fs.writeFileSync(path.join(root, AGENTS_DIR, name), text);
 };
 const run = () => scan(root, { pages, pending: new Map() });
 

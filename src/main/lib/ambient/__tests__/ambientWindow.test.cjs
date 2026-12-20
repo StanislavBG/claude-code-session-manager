@@ -65,6 +65,21 @@ test('prod loads dist/ambient.html', () => {
   expect(w.loaded.endsWith(path.join('dist', 'ambient.html'))).toBe(true);
 });
 
-test('no process.platform branch', () => {
-  expect(fs.readFileSync(path.join(__dirname, '..', 'ambientWindow.cjs'), 'utf8')).not.toMatch(/process\.platform/);
+test('identical window setup on darwin, win32 and linux', () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  const seen = [];
+  try {
+    for (const platform of ['darwin', 'win32', 'linux']) {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+      const { FakeBW } = fake();
+      const w = openAmbientWindow({ BrowserWindow: FakeBW, env: {}, existsSync: () => true });
+      w.handlers['ready-to-show']();
+      seen.push({ opts: w.opts, calls: w.calls, loaded: w.loaded });
+      closeAmbientWindow();
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', original);
+  }
+  expect(seen[1]).toEqual(seen[0]);
+  expect(seen[2]).toEqual(seen[0]);
 });

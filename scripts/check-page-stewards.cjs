@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict'
 
-// Every nav page has a steward subagent `.claude/agents/page-<key>.md`; the charter is
+// Every nav page has a steward doc `session-manager-operations/architecture/page-stewards/page-<key>.md`
+// (retired as `.claude/agents` project agents on 2026-12-19); the charter is
 // session-manager-operations/architecture/page-stewards.md. Ratchet: PENDING only excuses a
 // MISSING persona (an existing one is always validated and its PENDING entry is a violation),
 // so it may only shrink.
@@ -11,7 +12,7 @@ const fs = require('fs')
 const path = require('path')
 const { listPages } = require('./page-surface.cjs')
 
-const AGENTS_DIR = '.claude/agents'
+const AGENTS_DIR = 'session-manager-operations/architecture/page-stewards'
 const CHARTER = 'session-manager-operations/architecture/page-stewards.md'
 
 // page key -> reason its steward persona may still be absent.
@@ -96,4 +97,4 @@ function main() {
 }
 
 if (require.main === module) main()
-module.exports = { scan, PENDING }
+module.exports = { scan, PENDING, AGENTS_DIR }

@@ -7,7 +7,8 @@
 // file://) and sets window.__AMBIENT_SHOTS__ per fixture so the voice hook never touches the mic.
 // Usage: node scripts/ambient-widget-shots.cjs --out <dir> [--dist <path to dist>] [--strict]
 // Run with --strict in the shots-render job gate; otherwise run by hand (architect at PLAN SETTLED,
-// validator). --strict exits 1 on a missing PNG or a root data-phase != expectedPhase.
+// validator). --strict exits 1 on a missing PNG, a root data-phase != expectedPhase, or a
+// mic-blocked page without 'Can\u2019t hear you'.
 // Exit 1: missing dist/ambient.html, invalid fixture, or strict failure. Exit 2: chromium unavailable.
 
 const fs = require('node:fs')
@@ -24,10 +25,9 @@ const T0 = 1_766_000_000_000
 
 // Real ids from src/main/lib/ambient/builtinDrivers.cjs; activity.driver is the display label.
 const DRIVERS = [{ id: 'sm', ready: true }, { id: 'session', ready: true }, { id: 'desktop', ready: false, reason: 'Desktop control is off.' }]
-const TURNS = [{ at: T0 - 60_000, source: 'voice', text: 'What is running?', say: 'Two sessions are running.' }]
 
-function baseStatus(state) {
-  return { enabled: true, state, drivers: DRIVERS, lastTurns: TURNS, needs: [] }
+function baseStatus(state, lastTurns = []) {
+  return { enabled: true, state, drivers: DRIVERS, lastTurns, needs: [] }
 }
 
 // Board copy (session-manager-operations/design-mocks/ambient-agent/boards/) so shots compare
@@ -37,7 +37,9 @@ const BOARD_COPY = {
   thinking: { you: 'open the burrow session' }, // 10-Thinking-dark
   acting: { summary: 'Opening burrow', you: 'open the burrow session', step: 2, steps: 3 }, // 05-Acting-light
   confirm: { summary: 'Set theme to dark', you: 'turn dark mode on', countdownS: 24 }, // 07-Waiting-for-confirm-light
-  needs: { title: 'burrow', question: 'Should the parser tests cover the legacy format too?' }, // 20-Flow-7-A-session-needs-you
+  speaking: { you: 'what\u2019s running in burrow?', say: 'Two sessions are running in burrow. One of them needs you.' }, // 06-Speaking
+  needs: { title: 'burrow', question: 'Should the parser tests cover the legacy format too?', agent: 'burrow needs you.' }, // 20-Flow-7-A-session-needs-you
+  micBlocked: { error: 'Voice: mic denied', label: 'Can\u2019t hear you' }, // 23-Errors-and-edge-cases (mic blocked)
   error: { you: 'open the burow sesion', error: 'I didn\u2019t catch that.' }, // 23-Errors-and-edge-cases
 }
 
@@ -48,27 +50,33 @@ const STATE_STATUS = {
   listening: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: BOARD_COPY.listening.lastAgent, kind: 'agent' } },
   thinking: { ...baseStatus('thinking'), entry: youEntry(BOARD_COPY.thinking.you) },
   acting: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.acting.you), activity: { summary: BOARD_COPY.acting.summary, driver: 'Session Manager', step: BOARD_COPY.acting.step, steps: BOARD_COPY.acting.steps } },
-  speaking: { ...baseStatus('speaking'), speaking: { text: 'Two sessions are running and one needs you.' } },
+  speaking: { ...baseStatus('speaking', [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.speaking.you, say: BOARD_COPY.speaking.say }]), speaking: { text: BOARD_COPY.speaking.say } },
   confirm: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.confirm.you), pending: { confirmId: 'c-1', summary: BOARD_COPY.confirm.summary, countdownS: BOARD_COPY.confirm.countdownS } },
-  needs: { ...baseStatus('listening'), needs: [{ epicId: 'e-1', title: BOARD_COPY.needs.title, question: BOARD_COPY.needs.question }] },
-  error: { ...baseStatus('listening'), lastTurns: [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.error.you, say: '' }], entry: { at: T0, who: 'agent', text: BOARD_COPY.error.error, kind: 'error', code: 'not-understood' } },
+  needs: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', kind: 'agent', text: BOARD_COPY.needs.agent }, needs: [{ epicId: 'e-1', title: BOARD_COPY.needs.title, question: BOARD_COPY.needs.question }] },
+  error: { ...baseStatus('listening', [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.error.you, say: '' }]), entry: { at: T0, who: 'agent', text: BOARD_COPY.error.error, kind: 'error', code: 'not-understood' } },
+  'mic-blocked': { ...baseStatus('listening'), entry: { at: T0, who: 'agent', kind: 'error', code: 'mic-error', text: BOARD_COPY.micBlocked.error } },
 }
 
 /** Voice values fed through window.__AMBIENT_SHOTS__ per state. */
 const STATE_VOICE = {
   listening: { heard: BOARD_COPY.listening.heard, level: 0.45 },
+  // Shots-mode mic error: the widget treats the mic as blocked (board 23).
+  'mic-blocked': { heard: '', level: 0, error: BOARD_COPY.micBlocked.error },
 }
 
 /** Page colour behind the transparent widget: boards/proto.tokens.css --desk. */
 const DESK = { light: '#E3DDD3', dark: '#141210' }
 const deskCss = (theme) => `html,body{background:${DESK[theme]} !important}`
 
+/** Extra fixtures beyond the 7 phase states; mic-blocked renders the error phase. */
+const EXTRA_STATES = { 'mic-blocked': 'error' }
+
 const STATE_FIXTURES = []
-for (const state of STATES) {
+for (const state of [...STATES, ...Object.keys(EXTRA_STATES)]) {
   for (const theme of THEMES) {
     for (const mode of MODES) {
       STATE_FIXTURES.push({
-        name: `${state}-${theme}-${mode}`, state, theme, mode, expectedPhase: state,
+        name: `${state}-${theme}-${mode}`, state, theme, mode, expectedPhase: EXTRA_STATES[state] || state,
         voice: STATE_VOICE[state] || { heard: '', level: 0 },
         status: { ...STATE_STATUS[state], widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode } },
       })
@@ -221,7 +229,9 @@ async function main() {
           await page.addInitScript({ content: initScript(f.status, f.voice) })
           await page.goto(`${origin}/ambient.html`, { waitUntil: 'load', timeout: WAIT_MS })
           await page.addStyleTag({ content: deskCss(f.theme) })
-          const root = page.locator(`[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`).first()
+          // A mic error holds the panel open (board 23), so mic-blocked mini renders as panel.
+          const sel = f.state === 'mic-blocked' ? '[data-testid="ambient-widget-root"]' : `[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`
+          const root = page.locator(sel).first()
           await root.waitFor({ state: 'visible', timeout: WAIT_MS })
           await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]))
           await page.waitForTimeout(300)
@@ -230,6 +240,14 @@ async function main() {
             const msg = `${f.name}: data-phase ${phase} != expected ${f.expectedPhase}`
             mismatches.push(msg)
             console.warn(`warning: ${msg}`)
+          }
+          if (f.state === 'mic-blocked') {
+            const text = await page.evaluate(() => document.body.innerText || '')
+            if (!text.includes(BOARD_COPY.micBlocked.label)) {
+              const msg = `${f.name}: page text lacks '${BOARD_COPY.micBlocked.label}'`
+              mismatches.push(msg)
+              console.warn(`warning: ${msg}`)
+            }
           }
           const png = path.join(args.out, `${f.name}.png`)
           await root.screenshot({ path: png, timeout: WAIT_MS })

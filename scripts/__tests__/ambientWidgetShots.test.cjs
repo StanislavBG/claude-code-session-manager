@@ -13,8 +13,9 @@ describe('ambient-widget-shots fixtures', () => {
     const names = new Set(STATE_FIXTURES.map((f) => f.name))
     for (const s of STATES) for (const t of ['light', 'dark']) for (const m of ['mini', 'panel']) {
       expect(names.has(`${s}-${t}-${m}`)).toBe(true)
+      expect(names.has(`mic-blocked-${t}-${m}`)).toBe(true)
     }
-    expect(STATE_FIXTURES).toHaveLength(28)
+    expect(STATE_FIXTURES).toHaveLength(32)
     expect(STATE_FIXTURES.find((f) => f.state === 'confirm').status.pending.countdownS).toBe(24)
   })
 
@@ -22,12 +23,12 @@ describe('ambient-widget-shots fixtures', () => {
     for (const f of STATE_FIXTURES) expect(validateStatus(f.status)).toEqual({ ok: true, errors: [] })
   })
 
-  it('uses the service real values and an expectedPhase on all 28', () => {
+  it('uses the service real values and an expectedPhase on all 32', () => {
     for (const f of STATE_FIXTURES) {
-      expect(f.expectedPhase).toBe(f.state)
+      expect(f.expectedPhase).toBe(f.state === 'mic-blocked' ? 'error' : f.state)
       expect(f.status.drivers.map((d) => d.id)).toEqual(['sm', 'session', 'desktop'])
     }
-    expect(STATE_FIXTURES.filter((f) => f.expectedPhase).length).toBe(28)
+    expect(STATE_FIXTURES.filter((f) => f.expectedPhase).length).toBe(32)
     expect(STATE_FIXTURES.find((f) => f.state === 'acting').status.activity.driver).toBe('Session Manager')
   })
 
@@ -74,6 +75,34 @@ describe('ambient-widget-shots fixtures', () => {
     expect(fx('error').status.entry).toMatchObject({ kind: 'error', text: 'I didn\u2019t catch that.' })
     // 10-Thinking-dark: a you entry
     expect(fx('thinking').status.entry).toMatchObject({ kind: 'you', text: 'open the burrow session' })
+  })
+
+  it('seeds no shared turns; each fixture carries only its board turns', () => {
+    for (const f of STATE_FIXTURES) {
+      const j = JSON.stringify(f.status)
+      expect(j).not.toContain('What is running?')
+      expect(j).not.toContain('Two sessions are running.')
+    }
+    expect(fx('listening').status.lastTurns).toEqual([])
+  })
+
+  it('speaking = board 06, needs = board 20 agent line', () => {
+    const say = 'Two sessions are running in burrow. One of them needs you.'
+    expect(fx('speaking').status.lastTurns).toEqual([expect.objectContaining({ source: 'voice', text: 'what\u2019s running in burrow?', say })])
+    expect(fx('speaking').status.speaking.text).toBe(say)
+    expect(fx('needs').status.entry).toMatchObject({ who: 'agent', kind: 'agent', text: 'burrow needs you.' })
+  })
+
+  it('mic-blocked fixtures (board 23)', () => {
+    const mb = STATE_FIXTURES.filter((f) => f.state === 'mic-blocked')
+    expect(mb.map((f) => f.name).sort()).toEqual(['mic-blocked-dark-mini', 'mic-blocked-dark-panel', 'mic-blocked-light-mini', 'mic-blocked-light-panel'])
+    for (const f of mb) {
+      expect(f.expectedPhase).toBe('error')
+      expect(f.status.entry).toMatchObject({ kind: 'error', code: 'mic-error', who: 'agent', text: 'Voice: mic denied' })
+      expect(f.voice.error).toBe('Voice: mic denied')
+      expect(initScript(f.status, f.voice)).toContain('"error":"Voice: mic denied"')
+    }
+    expect(fx('error').status.entry.code).toBe('not-understood')
   })
 
   it('paints the page with the board --desk colour (proto.tokens.css)', () => {

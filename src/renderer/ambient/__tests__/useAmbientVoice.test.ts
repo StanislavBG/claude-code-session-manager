@@ -82,6 +82,17 @@ describe('useAmbientVoice', () => {
     } finally { delete w.__AMBIENT_SHOTS__ }
   })
 
+  it('shots mode returns __AMBIENT_SHOTS__.error as the mic error', () => {
+    const w = window as unknown as { __AMBIENT_SHOTS__?: unknown }
+    w.__AMBIENT_SHOTS__ = { heard: '', level: 0, error: 'Voice: mic denied' }
+    try {
+      act(() => root.unmount()); root = createRoot(container)
+      render(true)
+      expect(handles.length).toBe(0)
+      expect(lastError).toBe('Voice: mic denied')
+    } finally { delete w.__AMBIENT_SHOTS__ }
+  })
+
   it('starts when enabled, destroys when disabled and on unmount', async () => {
     render(false)
     expect(handles.length).toBe(0)

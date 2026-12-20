@@ -1855,6 +1855,9 @@ const ambientSetEnabled = z.object({ enabled: z.boolean() }).strict();
 const ambientTurn = z.object({ source: z.enum(['voice', 'typed']), text: z.string().min(1).max(2000) }).strict();
 const ambientAnswer = z.object({ confirmId: z.string().min(1).max(100), approved: z.boolean() }).strict();
 const ambientFocus = z.object({ epicId: z.string().min(1).max(200) }).strict();
+const ambientFit = z.object({ width: z.number().int().min(160).max(480), height: z.number().int().min(40).max(680) }).strict();
+const ambientSetMode = z.object({ mode: z.enum(['mini', 'panel']) }).strict();
+const ambientSpeakState = z.object({ speaking: z.boolean() }).strict();
 
 /**
  * Wrap an IPC handler with schema validation. Returns a new handler that
@@ -2166,6 +2169,9 @@ module.exports = {
     ambientTurn,
     ambientAnswer,
     ambientFocus,
+    ambientFit,
+    ambientSetMode,
+    ambientSpeakState,
   },
   validated,
 };

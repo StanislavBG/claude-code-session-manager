@@ -547,3 +547,12 @@ test('stop adds a system entry; confirm denied variant', async () => {
   svc.stop();
   expect(entries(deps).at(-1)).toMatchObject({ kind: 'system', text: 'Stopped · confirm denied' });
 });
+
+test('widget in status; refresh pushes status', () => {
+  const t = mk({ readSettings: () => ({ model: 'sonnet', widget: { corner: 'top-left', offsetX: 24, offsetY: 24, mode: 'panel' } }) });
+  expect(t.svc.status().widget).toEqual({ corner: 'top-left', offsetX: 24, offsetY: 24, mode: 'panel' });
+  t.deps.emit.mockClear();
+  t.svc.refresh();
+  expect(t.deps.emit).toHaveBeenCalledTimes(1);
+  expect(t.deps.emit.mock.calls[0][1].widget.mode).toBe('panel');
+});

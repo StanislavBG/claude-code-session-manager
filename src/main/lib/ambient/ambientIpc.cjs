@@ -11,6 +11,9 @@
  *   ambient:answer       {confirmId, approved} service.answer
  *   ambient:status       {}                   service.status
  *   ambient:focus-report {epicId}             service.reportFocus
+ *   ambient:fit          {width, height}      resize the widget, saved corner stays anchored
+ *   ambient:set-mode     {mode}               persist widget.mode, then service.refresh
+ *   ambient:speak-state  {speaking}           service.speakState
  *
  * While on, desktop confirm-broker requests are spoken + answerable here (wireDesktopConfirm).
  * Subscribes to chatRunner.onNeedsInput: while on, adds a needs entry and says '<title> needs you.'
@@ -104,7 +107,9 @@ function wireDesktopConfirm({ svc, getBroker }) {
 
 function defaultGetBroker() { return require('../desktop/desktopAdminRoutes.cjs').getConfirmBroker(); }
 
-function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now, getConfirmBroker }) {
+function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now, getConfirmBroker, getWidgetWindow, fitWindow }) {
+  const widgetWin = getWidgetWindow || (() => require('./ambientWindow.cjs').getAmbientWindow());
+  const fit = fitWindow || ((w, size) => require('./ambientWindow.cjs').fitAmbientWindow(w, size));
   if (getWindows) runtime.attachPush(makePush(getWindows));
   const svc = runtime.service;
   const subscribe = onNeedsInput || require('../../chatRunner.cjs').onNeedsInput;
@@ -139,6 +144,18 @@ function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInpu
   handle('ambient:answer', schemas.ambientAnswer, async (d) => svc.answer(d));
   handle('ambient:status', null, async () => ({ ok: true, status: svc.status() }));
   handle('ambient:focus-report', schemas.ambientFocus, async ({ epicId }) => { svc.reportFocus(epicId); return { ok: true }; });
+  handle('ambient:fit', schemas.ambientFit, async ({ width, height }) => {
+    const w = widgetWin();
+    const bounds = w ? fit(w, { width, height }) : null;
+    return bounds ? { ok: true, bounds } : { ok: false, reason: 'no-window' };
+  });
+  handle('ambient:set-mode', schemas.ambientSetMode, async ({ mode }) => {
+    const r = await runtime.writeSettings({ widget: { mode } });
+    if (!r || !r.ok) return { ok: false, reason: 'settings-write-failed' };
+    if (typeof svc.refresh === 'function') svc.refresh();
+    return { ok: true, mode };
+  });
+  handle('ambient:speak-state', schemas.ambientSpeakState, async ({ speaking }) => { svc.speakState(speaking); return { ok: true }; });
 }
 
 module.exports = { registerAmbientIpc, makePush, wireNeedsYou, wireDesktopConfirm };

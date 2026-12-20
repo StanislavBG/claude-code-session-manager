@@ -9,7 +9,7 @@ let dir; let file;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-')); file = path.join(dir, 'sub', 'ambient.json'); });
 
 test('defaults when missing, off by default', () => {
-  expect(readAmbientSettings({ path: file })).toEqual({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape' });
+  expect(readAmbientSettings({ path: file })).toEqual({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' } });
   expect(DEFAULTS.enabled).toBe(false);
 });
 
@@ -56,4 +56,25 @@ test('write failure returns write-failed, never throws', async () => {
   const blocker = path.join(dir, 'blocker');
   fs.writeFileSync(blocker, 'x');
   expect(await writeAmbientSettings({ enabled: true }, { path: path.join(blocker, 'ambient.json') })).toEqual({ ok: false, reason: 'write-failed' });
+});
+
+test('widget: partial file merges over widget defaults; invalid widget -> defaults', () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ widget: { corner: 'top-left' } }));
+  expect(readAmbientSettings({ path: file }).widget).toEqual({ corner: 'top-left', offsetX: 24, offsetY: 24, mode: 'mini' });
+  for (const bad of [{ corner: 'middle' }, { offsetX: 401 }, { offsetY: -1 }, { mode: 'big' }, { extra: 1 }]) {
+    fs.writeFileSync(file, JSON.stringify({ enabled: true, widget: bad }));
+    expect(readAmbientSettings({ path: file })).toEqual(DEFAULTS);
+  }
+});
+
+test('widget: write merges a partial widget patch, rejects bad values', async () => {
+  expect((await writeAmbientSettings({ widget: { mode: 'panel' } }, { path: file })).settings.widget)
+    .toEqual({ corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'panel' });
+  const r = await writeAmbientSettings({ widget: { corner: 'top-left', offsetX: 0, offsetY: 400 } }, { path: file });
+  expect(r.settings.widget).toEqual({ corner: 'top-left', offsetX: 0, offsetY: 400, mode: 'panel' });
+  for (const bad of [{ widget: { corner: 'x' } }, { widget: { offsetX: 500 } }, { widget: { mode: 'huge' } }, { widget: { z: 1 } }]) {
+    expect(await writeAmbientSettings(bad, { path: file })).toEqual({ ok: false, reason: 'invalid-settings' });
+  }
+  expect(readAmbientSettings({ path: file }).widget.mode).toBe('panel');
 });

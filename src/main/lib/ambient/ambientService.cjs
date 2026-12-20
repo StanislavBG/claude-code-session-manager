@@ -149,6 +149,8 @@ function createAmbientService(input) {
     if (es === 'speaking') st.speaking = { text: speeches[speeches.length - 1].text };
     if (es === 'acting' && activity) st.activity = { ...activity };
     st.needs = needs.map(({ epicId, title, question }) => ({ epicId, title, question }));
+    const ws = safe(() => deps.readSettings());
+    if (ws && ws.widget) st.widget = { ...ws.widget };
     if (c) st.pending = { confirmId: c.confirmId, summary: c.summary, countdownS: Math.max(0, Math.ceil((c.at + c.ms - deps.now()) / 1000)) };
     return st;
   }
@@ -438,7 +440,10 @@ function createAmbientService(input) {
   /** Test hook: resolves when the queue has drained. */
   async function idle() { while (running) await drainPromise; }
 
-  return { setEnabled, handleTurn, speakState, addNeeds, answer, addExternalConfirm, cancelExternalConfirm, say, reportFocus, stop, status, idle };
+  /** Re-push status (e.g. after widget mode/corner persisted). */
+  function refresh() { emitStatus(); }
+
+  return { setEnabled, handleTurn, speakState, refresh, addNeeds, answer, addExternalConfirm, cancelExternalConfirm, say, reportFocus, stop, status, idle };
 }
 
 module.exports = { createAmbientService, defaultDeps, CONFIRM_MS };

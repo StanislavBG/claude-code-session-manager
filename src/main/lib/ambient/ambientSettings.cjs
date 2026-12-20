@@ -11,15 +11,26 @@
 const { z } = require('zod');
 const { readJsonOrSync, writeJsonAtomic } = require('../util/atomicFs.cjs');
 
-const DEFAULTS = Object.freeze({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape' });
+const WIDGET_DEFAULTS = Object.freeze({ corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' });
+const DEFAULTS = Object.freeze({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', widget: WIDGET_DEFAULTS });
+
+const WidgetSchema = z.object({
+  corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']),
+  offsetX: z.number().int().min(0).max(400),
+  offsetY: z.number().int().min(0).max(400),
+  mode: z.enum(['mini', 'panel']),
+}).strict();
 
 const SettingsSchema = z.object({
   enabled: z.boolean(),
   model: z.enum(['claude-haiku-5-5', 'sonnet']),
   voiceName: z.string().max(100).nullable(),
   stopHotkey: z.string().min(1).max(60),
+  widget: WidgetSchema,
 }).strict();
-const PatchSchema = SettingsSchema.partial().strict();
+const PatchSchema = SettingsSchema.extend({ widget: WidgetSchema.partial().strict() }).partial().strict();
+
+function fresh() { return { ...DEFAULTS, widget: { ...WIDGET_DEFAULTS } }; }
 
 function defaultPath() { return require('../scheduler/schedulerPaths.cjs').ambientSettingsPath(); }
 
@@ -27,11 +38,12 @@ function defaultPath() { return require('../scheduler/schedulerPaths.cjs').ambie
 function readAmbientSettings({ path: file } = {}) {
   try {
     const raw = readJsonOrSync(file || defaultPath(), null);
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULTS };
-    const r = SettingsSchema.safeParse({ ...DEFAULTS, ...raw });
-    return r.success ? r.data : { ...DEFAULTS };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fresh();
+    const w = raw.widget && typeof raw.widget === 'object' && !Array.isArray(raw.widget) ? raw.widget : {};
+    const r = SettingsSchema.safeParse({ ...DEFAULTS, ...raw, widget: { ...WIDGET_DEFAULTS, ...w } });
+    return r.success ? r.data : fresh();
   } catch {
-    return { ...DEFAULTS };
+    return fresh();
   }
 }
 
@@ -40,7 +52,8 @@ async function writeAmbientSettings(patch, { path: file } = {}) {
   const p = PatchSchema.safeParse(patch);
   if (!p.success || Object.keys(p.data).length === 0) return { ok: false, reason: 'invalid-settings' };
   const target = file || defaultPath();
-  const settings = { ...readAmbientSettings({ path: target }), ...p.data };
+  const cur = readAmbientSettings({ path: target });
+  const settings = { ...cur, ...p.data, widget: { ...cur.widget, ...(p.data.widget || {}) } };
   try {
     await writeJsonAtomic(target, settings);
   } catch {
@@ -49,4 +62,4 @@ async function writeAmbientSettings(patch, { path: file } = {}) {
   return { ok: true, settings };
 }
 
-module.exports = { readAmbientSettings, writeAmbientSettings, DEFAULTS, defaultPath };
+module.exports = { readAmbientSettings, writeAmbientSettings, DEFAULTS, WIDGET_DEFAULTS, defaultPath };

@@ -12,6 +12,8 @@ function mk(over = {}) {
     answer: vi.fn(() => ({ ok: true })),
     status: vi.fn(() => ({ enabled: false, state: 'off' })),
     reportFocus: vi.fn(),
+    speakState: vi.fn(),
+    refresh: vi.fn(),
   };
   let push = null;
   const runtime = {
@@ -23,9 +25,11 @@ function mk(over = {}) {
   };
   const live = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn() } };
   const dead = { isDestroyed: () => true, webContents: { isDestroyed: () => false, send: vi.fn() } };
-  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {} });
+  const widget = { win: { id: 'w' } };
+  const fitWindow = vi.fn((_w, size) => ({ x: 1, y: 2, ...size }));
+  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {}, getWidgetWindow: () => widget.win, fitWindow });
   const call = (c, p) => handlers[c]({}, p);
-  return { call, service, runtime, live, dead, push: (...a) => push(...a) };
+  return { call, service, runtime, live, dead, widget, fitWindow, push: (...a) => push(...a) };
 }
 
 test('set-enabled persists then applies', async () => {
@@ -268,4 +272,37 @@ test('needs-input: addNeeds gets title and question trimmed to 140', async () =>
   await fire({ sessionId: 's9', cwd: '/p', text: '  ' + 'w'.repeat(200) });
   expect(addNeeds).toHaveBeenCalledWith({ epicId: 's9', title: 'Fix login', question: 'w'.repeat(140) });
   expect(svc.say).toHaveBeenCalledWith('Fix login needs you.');
+});
+
+test('fit, set-mode, speak-state', async () => {
+  const t = mk();
+  expect(await t.call('ambient:fit', { width: 300, height: 400 })).toEqual({ ok: true, bounds: { x: 1, y: 2, width: 300, height: 400 } });
+  expect(t.fitWindow).toHaveBeenCalledWith(t.widget.win, { width: 300, height: 400 });
+  t.widget.win = null;
+  expect(await t.call('ambient:fit', { width: 300, height: 400 })).toEqual({ ok: false, reason: 'no-window' });
+  expect(await t.call('ambient:set-mode', { mode: 'panel' })).toEqual({ ok: true, mode: 'panel' });
+  expect(t.runtime.writeSettings).toHaveBeenCalledWith({ widget: { mode: 'panel' } });
+  expect(t.service.refresh).toHaveBeenCalledTimes(1);
+  expect(await t.call('ambient:speak-state', { speaking: false })).toEqual({ ok: true });
+  expect(t.service.speakState).toHaveBeenCalledWith(false);
+});
+
+test('set-mode write failure does not refresh', async () => {
+  const t = mk({ writeSettings: vi.fn(async () => ({ ok: false })) });
+  expect(await t.call('ambient:set-mode', { mode: 'mini' })).toEqual({ ok: false, reason: 'settings-write-failed' });
+  expect(t.service.refresh).not.toHaveBeenCalled();
+});
+
+test('fit, set-mode, speak-state bad payloads', async () => {
+  const t = mk();
+  const bad = [
+    ['ambient:fit', { width: 159, height: 100 }], ['ambient:fit', { width: 481, height: 100 }],
+    ['ambient:fit', { width: 200, height: 39 }], ['ambient:fit', { width: 200, height: 681 }],
+    ['ambient:fit', { width: 200 }], ['ambient:fit', { width: 200, height: 100, x: 1 }],
+    ['ambient:set-mode', { mode: 'big' }], ['ambient:set-mode', {}],
+    ['ambient:speak-state', { speaking: 'no' }], ['ambient:speak-state', undefined],
+  ];
+  for (const [c, p] of bad) expect(await t.call(c, p)).toEqual({ ok: false, reason: 'invalid-input' });
+  expect(t.fitWindow).not.toHaveBeenCalled();
+  expect(t.service.speakState).not.toHaveBeenCalled();
 });

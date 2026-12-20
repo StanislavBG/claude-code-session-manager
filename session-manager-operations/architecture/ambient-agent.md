@@ -45,7 +45,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | starts with `prompt` + words | `{ kind:'dictate', text }` into the **target session** |
    | starts with `prompt to <name>` + words | `{ kind:'dictate', target:<name>, text }` |
    | anything else | `{ kind:'agent' }` → step 3 |
-3. **Intent (model judges, `intent.judgeTurn`)**: input = the turn text, the last 6 turns/replies, the
+3. **Intent (model judges, `intent.judgeTurn`)**: framed as a voice agent that operates the owner's *whole machine* (Session Manager is one driver). Routing rule: apps, browser, websites, web lookups, files and windows are `desktop` — `drive` to act, `guide` to look up or answer, never `background` (needs an app name); `desktop.text` ≤ 500 chars; ops only for SM's own state. Drivers are passed with titles and action summaries. Input = the turn text, the last 6 turns/replies, the
    ops catalog subset the agent may use (names, summaries, args JSON schema), open sessions
    (`{epicId, title, project}` ≤ 40) and driver list. Output (zod-validated, else fail-safe `none`):
 
@@ -61,9 +61,9 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
 4. **Plan check (plain code)**: an `op` must be on `AMBIENT_OPS` (allow-list, below) and its args must pass the
    op's own zod schema; an unknown op, bad args or unknown `epicId` becomes `none` + a spoken reason.
    **Confirm gate**: every `set` op, `new_session`, `desktop` with mode `drive|background`, and any dictation
-   into a session other than the target is spoken back ("Set theme to dark — confirm?") and waits ≤ 30 s for
-   `confirm`; silence or `deny` = cancelled. `get` ops, `focus` and dictation into the target session run at once.
-5. **Execute** through the driver; result → `say` text.
+   into a session other than the target is spoken back with the suffix ' — say confirm or deny.' ("Set theme to dark — say confirm or deny.") and waits ≤ 30 s for
+   `confirm`; `deny` = "Cancelled.", silence = "No answer, so I cancelled. Say it again when ready." `get` ops, `focus` and dictation into the target session run at once.
+5. **Execute** through the driver; result → `say` text. `get` ops and desktop tasks speak a result summary (`resultSay.cjs`, ≤ 300 chars, secrets omitted) instead of "Done.".
 6. **Reply**: the `say` text is shown in the widget and spoken (TTS); state returns to `listening`.
 
 ## Drivers (pluggable capabilities)

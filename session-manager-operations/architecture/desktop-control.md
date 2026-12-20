@@ -103,7 +103,9 @@ Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`
 needs an `app`), `busy`, `drive-unsupported-headless`, `drive-needs-owner`, `kernel-needs-update`, `hosted-provider-needs-consent`,
 `not-installed`, `checksum-mismatch`, `port-in-use`, `spawn-failed`, `brain-not-ready`,
-`mac-embedded-kernel-pending`, `unsupported-windows-arm`, `unsupported-linux-arm`.
+`mac-embedded-kernel-pending`, `unsupported-windows-arm`, `unsupported-linux-arm`,
+`capture-backend-missing` (the kernel build cannot capture a Wayland screen; it needs the PipeWire-enabled kernel) and
+`kernel-failed` (the kernel stopped with an error; check the log line or reinstall it).
 
 ## Voice
 

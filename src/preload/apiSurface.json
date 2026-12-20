@@ -2160,6 +2160,16 @@
   "kind": "invoke",
   "remote": "deny"
  },
+ { "ns": "ambient", "method": "setEnabled", "channel": "ambient:set-enabled", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "turn", "channel": "ambient:turn", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "stop", "channel": "ambient:stop", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "answer", "channel": "ambient:answer", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "status", "channel": "ambient:status", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "reportFocus", "channel": "ambient:focus-report", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "onState", "channel": "ambient:state", "kind": "on", "remote": "deny" },
+ { "ns": "ambient", "method": "onSpeak", "channel": "ambient:speak", "kind": "on", "remote": "deny" },
+ { "ns": "ambient", "method": "onStopSpeaking", "channel": "ambient:stop-speaking", "kind": "on", "remote": "deny" },
+ { "ns": "ambient", "method": "onFocusEpic", "channel": "ambient:focus-epic", "kind": "on", "remote": "deny" },
  {
   "ns": "promptSessionTranscript",
   "method": "append",

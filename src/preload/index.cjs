@@ -537,6 +537,35 @@ contextBridge.exposeInMainWorld('api', {
     },
     answerConfirm: (payload) => ipcRenderer.invoke('desktop:confirm-answer', payload),
   },
+  // Ambient Agent — desktop-only (apiSurface remote: deny); the phone relay never reaches it.
+  ambient: {
+    setEnabled: (enabled) => ipcRenderer.invoke('ambient:set-enabled', enabled),
+    turn: (payload) => ipcRenderer.invoke('ambient:turn', payload),
+    stop: () => ipcRenderer.invoke('ambient:stop'),
+    answer: (payload) => ipcRenderer.invoke('ambient:answer', payload),
+    status: () => ipcRenderer.invoke('ambient:status'),
+    reportFocus: (payload) => ipcRenderer.invoke('ambient:focus-report', payload),
+    onState: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('ambient:state', listener);
+      return () => ipcRenderer.removeListener('ambient:state', listener);
+    },
+    onSpeak: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('ambient:speak', listener);
+      return () => ipcRenderer.removeListener('ambient:speak', listener);
+    },
+    onStopSpeaking: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('ambient:stop-speaking', listener);
+      return () => ipcRenderer.removeListener('ambient:stop-speaking', listener);
+    },
+    onFocusEpic: (cb) => {
+      const listener = (_e, r) => cb(r);
+      ipcRenderer.on('ambient:focus-epic', listener);
+      return () => ipcRenderer.removeListener('ambient:focus-epic', listener);
+    },
+  },
   promptSessionTranscript: {
     append: (cwd, epicId, turn) =>
       ipcRenderer.invoke('promptSessionTranscript:append', { cwd, epicId, ...turn }),

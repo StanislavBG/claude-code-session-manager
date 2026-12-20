@@ -228,6 +228,12 @@ const CHANNEL_TO_TOOL = {
 
 /** Human-only: an agent must never drive these. */
 const HUMAN_ONLY = {
+  'ambient:set-enabled': 'the owner turns the Ambient Agent on/off at the desktop',
+  'ambient:turn': 'carries the owner\'s dictated or typed ambient turn',
+  'ambient:stop': 'the owner interrupts the Ambient Agent',
+  'ambient:answer': 'answering an ambient confirmation is the human decision itself',
+  'ambient:status': 'desktop-only ambient state read for the owner\'s window',
+  'ambient:focus-report': 'reports the owner\'s focused Epic from the window',
   'desktop:confirm-answer': 'approving a supervised drive action is the owner at the keyboard',
   'history:scan-projects': 'all-projects scan stays a window action (cost)',
   'history:token-attribution': '7-day transcript scan (~1.4 GB) stays a window action (cost)',

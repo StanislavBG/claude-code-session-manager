@@ -3065,6 +3065,41 @@ export interface ChatRunNoticeEvent {
   message: string;
 }
 
+/** Ambient Agent phase. */
+export type AmbientPhase = 'off' | 'listening' | 'thinking' | 'acting' | 'speaking';
+/** A confirmation the Ambient Agent is waiting on. */
+export interface AmbientPending {
+  confirmId: string;
+  prompt?: string;
+  [k: string]: unknown;
+}
+/** Pushed on `ambient:state`; returned by `ambient.status()`. */
+export interface AmbientState {
+  enabled: boolean;
+  state: AmbientPhase;
+  pending?: AmbientPending;
+  entry?: Record<string, unknown>;
+}
+export interface AmbientTurnPayload { source: string; text: string }
+export interface AmbientAnswerPayload { confirmId: string; approved: boolean }
+export interface AmbientFocusPayload { epicId: string | null }
+export interface AmbientSpeakEvent { text: string; [k: string]: unknown }
+export interface AmbientFocusEpicEvent { epicId: string; cwd?: string; [k: string]: unknown }
+export interface AmbientResult { ok: boolean; error?: string; [k: string]: unknown }
+/** window.api.ambient — desktop-only (apiSurface remote: deny). */
+export interface AmbientApi {
+  setEnabled: (enabled: boolean) => Promise<AmbientState>;
+  turn: (payload: AmbientTurnPayload) => Promise<AmbientResult>;
+  stop: () => Promise<AmbientResult>;
+  answer: (payload: AmbientAnswerPayload) => Promise<AmbientResult>;
+  status: () => Promise<AmbientState>;
+  reportFocus: (payload: AmbientFocusPayload) => Promise<AmbientResult>;
+  onState: (cb: (s: AmbientState) => void) => () => void;
+  onSpeak: (cb: (e: AmbientSpeakEvent) => void) => () => void;
+  onStopSpeaking: (cb: (e?: unknown) => void) => () => void;
+  onFocusEpic: (cb: (e: AmbientFocusEpicEvent) => void) => () => void;
+}
+
 /** Pushed by enqueueExternalPrompt (PRD 753) — Web Remote, the admin HTTP
  *  route, or an MCP caller asking to enqueue a prompt into an open tab. */
 export interface ChatExternalSendEvent {
@@ -3889,6 +3924,8 @@ export interface SessionManagerAPI {
     delete: (payload: VoicesVoicePayload) => Promise<VoicesDeleteResult>;
   };
   desktop: DesktopApi;
+  /** Ambient Agent — desktop-only; the phone relay never reaches it. */
+  ambient: AmbientApi;
   promptSessionTranscript: {
     /** Append one full-text turn to an Epic's durable JSONL transcript. Best-effort — resolves `{ok:false}` rather than throwing on failure. */
     append: (

@@ -45,9 +45,10 @@ function mk(over = {}) {
 test('ac-1/2: api shape, status, say, throwing speak', async () => {
   const { svc, spoken, deps } = mk({ speak: vi.fn(() => { throw new Error('x'); }) });
   expect(Object.keys(svc)).toEqual(expect.arrayContaining(['setEnabled', 'handleTurn', 'answer', 'addExternalConfirm', 'say', 'reportFocus', 'stop', 'status']));
-  expect(svc.status()).toEqual({ enabled: false, state: 'off', drivers: [], lastTurns: [] });
+  expect(svc.status()).toEqual({ enabled: false, state: 'off', drivers: [], lastTurns: [], needs: [] });
   svc.setEnabled(true);
   await flush();
+  svc.speakState(false);
   const st = svc.status();
   expect(st.state).toBe('listening');
   expect(st.drivers).toEqual([{ id: 'sm', ready: true }, { id: 'desktop', ready: false, reason: 'off' }]);
@@ -58,6 +59,7 @@ test('ac-1/2: api shape, status, say, throwing speak', async () => {
   const r = svc.handleTurn({ source: 'voice', text: 'what is up' });
   expect(r.ok).toBe(true);
   await svc.idle();
+  svc.speakState(false);
   expect(svc.status().state).toBe('listening');
 });
 
@@ -119,6 +121,7 @@ test('ac-4: agent turn passes model, filtered ops and signal; judge error spoken
   expect(opts.signal).toBeInstanceOf(AbortSignal);
   expect(input.ops.map((o) => o.name)).toEqual(['app.settings_set', 'epic.get']);
   expect(spoken).toEqual(["I'm busy"]);
+  svc.speakState(false);
   expect(svc.status().state).toBe('listening');
   expect(audits.some((a) => a.kind === 'action' && a.turnId === 't1' && a.ok === false)).toBe(true);
 });
@@ -215,6 +218,7 @@ test('ac-5: driver throws or fails -> spoken, back to listening', async () => {
   svc.handleTurn({ source: 'voice', text: 'b' });
   await svc.idle();
   expect(spoken).toEqual(['That did not work.', 'Nope.']);
+  svc.speakState(false);
   expect(svc.status().state).toBe('listening');
 });
 
@@ -325,7 +329,7 @@ test('entry only on line pushes; status() never carries entry', async () => {
   await svc.idle();
   const ps = pushes(deps);
   const withEntry = ps.filter((p) => p.entry);
-  expect(withEntry.map((p) => p.entry)).toEqual([{ at: 1000, who: 'you', text: 'what is up' }, { at: 1000, who: 'agent', text: 'ok' }]);
+  expect(withEntry.map((p) => p.entry)).toEqual([{ at: 1000, who: 'you', kind: 'you', text: 'what is up', source: 'voice' }, { at: 1000, who: 'agent', kind: 'agent', text: 'ok' }]);
   expect(ps.length).toBeGreaterThan(2);
   expect(svc.status().entry).toBeUndefined();
 });
@@ -408,4 +412,138 @@ test('op args plan check: unknown epicId refused', async () => {
   await svc.idle();
   expect(runs).toEqual([]);
   expect(spoken).toEqual(["I don't know that session."]);
+});
+
+// ── design fields (PRD 6155) ──
+const entries = (deps) => pushes(deps).filter((p) => p.entry).map((p) => p.entry);
+
+test('activity while acting: judge say, driver label, progress step/steps; omitted otherwise', async () => {
+  let release; let ctxRef;
+  const judgeTurn = vi.fn(async () => ({ say: 'Opening the Alpha session for you right now, then reading its very long log', action: { kind: 'focus', epicId: 'e1' } }));
+  const { svc, drivers, deps } = mk({ judgeTurn });
+  drivers.session.run.mockImplementationOnce((a, ctx) => { ctxRef = ctx; return new Promise((r) => { release = r; }); });
+  svc.setEnabled(true, { silent: true });
+  expect(svc.status().activity).toBeUndefined();
+  svc.handleTurn({ source: 'typed', text: 'open alpha' });
+  await flush();
+  svc.speakState(false);
+  const st = svc.status();
+  expect(st.state).toBe('acting');
+  expect(st.activity).toEqual({ summary: 'Opening the Alpha session for you right now, then reading its very long log'.slice(0, 60), driver: 'Session Manager' });
+  expect(st.activity.summary).toHaveLength(60);
+  ctxRef.progress({ step: 2, steps: 5 });
+  expect(svc.status().activity).toMatchObject({ step: 2, steps: 5 });
+  expect(pushes(deps).at(-1).activity).toMatchObject({ step: 2, steps: 5 });
+  release({ ok: true, say: 'Done.' });
+  await svc.idle();
+  svc.speakState(false);
+  expect(svc.status().state).toBe('listening');
+  expect(svc.status().activity).toBeUndefined();
+});
+
+test('activity fallback map + desktop app driver label', async () => {
+  const seen = [];
+  const judgeTurn = vi.fn(async () => ({ say: '', action: { kind: 'desktop', text: 'x', mode: 'guide', app: 'Figma' } }));
+  const { svc, drivers } = mk({ judgeTurn });
+  drivers.desktop.run.mockImplementationOnce(async () => { seen.push(svc.status().activity); return { ok: true }; });
+  drivers.session.run.mockImplementationOnce(async () => { seen.push(svc.status().activity); return { ok: true }; });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'guide me' });
+  await svc.idle();
+  svc.speakState(false);
+  svc.reportFocus('e1');
+  svc.handleTurn({ source: 'voice', text: 'prompt hello' });
+  await svc.idle();
+  expect(seen).toEqual([{ summary: 'Controlling the desktop', driver: 'Desktop · Figma' }, { summary: 'Sending prompt', driver: 'Session Manager' }]);
+});
+
+test('speaking lifecycle: stays speaking until speakState(false); fallback; overlap keeps last', async () => {
+  vi.useFakeTimers();
+  const { svc, deps } = mk();
+  svc.setEnabled(true, { silent: true });
+  svc.say('hi');
+  expect(svc.status()).toMatchObject({ state: 'speaking', speaking: { text: 'hi' } });
+  expect(pushes(deps).at(-1).speaking).toEqual({ text: 'hi' });
+  svc.speakState(false);
+  expect(svc.status().state).toBe('listening');
+  expect(svc.status().speaking).toBeUndefined();
+  // fallback max(4 s, 90 ms x len)
+  svc.say('short');
+  await vi.advanceTimersByTimeAsync(3999);
+  expect(svc.status().state).toBe('speaking');
+  await vi.advanceTimersByTimeAsync(2);
+  expect(svc.status().state).toBe('listening');
+  const long = 'x'.repeat(100); // 9 s
+  svc.say(long);
+  await vi.advanceTimersByTimeAsync(2000);
+  svc.say('second');
+  expect(svc.status().speaking).toEqual({ text: 'second' });
+  await vi.advanceTimersByTimeAsync(4000); // 'second' fallback ends, long still live
+  expect(svc.status().state).toBe('speaking');
+  await vi.advanceTimersByTimeAsync(3001);
+  expect(svc.status().state).toBe('listening');
+  svc.say('again');
+  svc.stop();
+  expect(svc.status().state).toBe('listening');
+});
+
+test('needs: add newest first, cap 5, removed by focus report and dictate', async () => {
+  const { svc } = mk();
+  svc.setEnabled(true, { silent: true });
+  for (let i = 1; i <= 6; i++) svc.addNeeds({ epicId: 'n' + i, title: 'T' + i, question: 'q'.repeat(200) });
+  const n = svc.status().needs;
+  expect(n.map((x) => x.epicId)).toEqual(['n6', 'n5', 'n4', 'n3', 'n2']);
+  expect(n[0]).toEqual({ epicId: 'n6', title: 'T6', question: 'q'.repeat(140) });
+  svc.reportFocus('n4');
+  expect(svc.status().needs.map((x) => x.epicId)).toEqual(['n6', 'n5', 'n3', 'n2']);
+  svc.addNeeds({ epicId: 'e2', title: 'Beta', question: 'A or B?' });
+  svc.handleTurn({ source: 'voice', text: 'prompt to beta: A' });
+  await svc.idle();
+  expect(svc.status().needs.map((x) => x.epicId)).toEqual(['n6', 'n5', 'n3', 'n2']);
+});
+
+test('entries: kinds, codes, source; rejections add none', async () => {
+  const judgeTurn = vi.fn()
+    .mockResolvedValueOnce({ say: "I'm busy", action: { kind: 'none' }, error: 'no-slot' })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'focus', epicId: 'nope' } })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'new_session', cwd: '/nope' } })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'op', op: 'epic.purge' } })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'weird' } })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'focus', epicId: 'e1' } });
+  const { svc, deps, drivers } = mk({ judgeTurn });
+  drivers.session.run.mockResolvedValueOnce({ ok: false, say: 'Nope.', reason: 'window-closed' });
+  svc.setEnabled(true, { silent: true });
+  deps.emit.mockClear();
+  for (const t of ['a', 'b', 'c', 'd', 'e', 'f']) { svc.handleTurn({ source: 'typed', text: t }); await svc.idle(); }
+  const es = entries(deps);
+  expect(es.filter((e) => e.kind === 'you').every((e) => e.source === 'typed')).toBe(true);
+  expect(es.filter((e) => e.kind === 'error').map((e) => e.code)).toEqual(['no-slot', 'unknown-session', 'unknown-project', 'op-not-allowed', 'not-understood', 'window-closed']);
+  deps.emit.mockClear();
+  deps.ledger.recordTurn.mockReturnValueOnce(null);
+  expect(svc.handleTurn({ source: 'voice', text: '' })).toEqual({ ok: false, reason: 'invalid-turn' });
+  expect(entries(deps)).toEqual([]);
+  svc.setEnabled(false);
+  deps.emit.mockClear();
+  svc.handleTurn({ source: 'voice', text: 'hi' });
+  expect(entries(deps)).toEqual([]);
+});
+
+test('judge throw yields intent-failed; driver throw yields driver-error', async () => {
+  const judgeTurn = vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce({ say: 'x', action: { kind: 'focus', epicId: 'e1' } });
+  const { svc, deps, drivers } = mk({ judgeTurn });
+  drivers.session.run.mockRejectedValueOnce(new Error('boom'));
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'a' }); await svc.idle();
+  svc.handleTurn({ source: 'voice', text: 'b' }); await svc.idle();
+  expect(entries(deps).filter((e) => e.kind === 'error').map((e) => e.code)).toEqual(['intent-failed', 'driver-error']);
+});
+
+test('stop adds a system entry; confirm denied variant', async () => {
+  const { svc, deps } = mk();
+  svc.setEnabled(true, { silent: true });
+  svc.stop();
+  expect(entries(deps).at(-1)).toMatchObject({ who: 'agent', kind: 'system', text: 'Stopped' });
+  svc.addExternalConfirm({ confirmId: 'a', summary: 'A', countdownS: 60, onAnswer: () => {} });
+  svc.stop();
+  expect(entries(deps).at(-1)).toMatchObject({ kind: 'system', text: 'Stopped · confirm denied' });
 });

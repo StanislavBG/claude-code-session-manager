@@ -29,6 +29,9 @@ const CONFIRM_MS = 30000;
 const MAX_QUEUE = 3;
 const MAX_LAST = 10;
 const STOP_BUDGET_MS = 1200;
+const MAX_NEEDS = 5;
+const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', desktop: 'Controlling the desktop' };
+const speakFallbackMs = (text) => Math.max(4000, 90 * String(text || '').length);
 
 function defaultDeps() {
   const { createTurnLedger } = require('./turnLedger.cjs');
@@ -62,7 +65,13 @@ function createAmbientService(input) {
   const clearT = deps.clearTimeout || ((t) => { try { clearTimeout(t); } catch { /* */ } });
 
   let enabled = false;
-  let state = 'off';
+  let state = 'off'; // base state; status() shows 'speaking' over it while speech is live
+  /** @type {null | {summary: string, driver: string, step?: number, steps?: number}} */
+  let activity = null;
+  /** live utterances: {text, timer} */
+  let speeches = [];
+  /** @type {Array<{epicId: string, title: string, question: string, at: number}>} */
+  let needs = [];
   let lastFocusedEpic = null;
   let drivers = [];
   const lastTurns = [];
@@ -85,17 +94,41 @@ function createAmbientService(input) {
       deps.emit('ambient:status', st);
     });
   }
-  function setState(s) { state = enabled ? s : 'off'; emitStatus(); }
+  function setState(s) {
+    state = enabled ? s : 'off';
+    if (state !== 'acting') activity = null;
+    emitStatus();
+  }
+  function effState() { return enabled && speeches.length ? 'speaking' : state; }
+  function clearSpeeches() { for (const sp of speeches) if (sp.timer != null) clearT(sp.timer); speeches = []; }
+  function endSpeech(sp) {
+    const i = speeches.indexOf(sp);
+    if (i < 0) return;
+    speeches.splice(i, 1);
+    if (!speeches.length) emitStatus();
+  }
+  /** Renderer TTS state: false = playback finished; ends every live utterance. */
+  function speakState(on) {
+    if (on !== false || !speeches.length) return;
+    clearSpeeches();
+    emitStatus();
+  }
+  function sysEntry(text) { emitStatus({ at: deps.now(), who: 'agent', kind: 'system', text }); }
   function pushLast(e) { lastTurns.push(e); while (lastTurns.length > MAX_LAST) lastTurns.shift(); }
 
-  function speakOut(text, entry) {
+  /** @param {{code?: string}} [meta]  code => a kind 'error' transcript entry */
+  function speakOut(text, entry, meta) {
     if (!text) return;
     if (entry) entry.say = text; else pushLast({ at: deps.now(), source: 'agent', text: '', say: text });
-    const prev = state;
-    if (enabled) setState('speaking');
+    if (enabled) {
+      const sp = { text, timer: null };
+      speeches.push(sp);
+      sp.timer = safe(() => deps.setTimeout(() => endSpeech(sp), speakFallbackMs(text)));
+    }
     safe(() => deps.speak(text));
-    if (enabled && state === 'speaking') setState(prev === 'speaking' ? 'listening' : prev);
-    emitStatus({ at: deps.now(), who: 'agent', text });
+    const e = { at: deps.now(), who: 'agent', kind: meta && meta.code ? 'error' : 'agent', text };
+    if (meta && meta.code) e.code = meta.code;
+    emitStatus(e);
   }
 
   function audit(turnId, action, ok, say) {
@@ -110,8 +143,12 @@ function createAmbientService(input) {
   }
 
   function status() {
-    const st = { enabled, state, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
+    const es = effState();
+    const st = { enabled, state: es, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
     const c = confirms[0];
+    if (es === 'speaking') st.speaking = { text: speeches[speeches.length - 1].text };
+    if (es === 'acting' && activity) st.activity = { ...activity };
+    st.needs = needs.map(({ epicId, title, question }) => ({ epicId, title, question }));
     if (c) st.pending = { confirmId: c.confirmId, summary: c.summary, countdownS: Math.max(0, Math.ceil((c.at + c.ms - deps.now()) / 1000)) };
     return st;
   }
@@ -184,14 +221,31 @@ function createAmbientService(input) {
   }
 
   function say(text) { if (typeof text === 'string' && text) speakOut(text); }
-  function reportFocus(epicId) { if (typeof epicId === 'string' && epicId) lastFocusedEpic = epicId; }
+  function reportFocus(epicId) { if (typeof epicId === 'string' && epicId) { lastFocusedEpic = epicId; removeNeeds(epicId); } }
+
+  function addNeeds({ epicId, title, question } = /** @type {any} */ ({})) {
+    if (typeof epicId !== 'string' || !epicId) return { ok: false, reason: 'invalid-input' };
+    needs = needs.filter((n) => n.epicId !== epicId);
+    needs.unshift({ epicId, title: String(title || ''), question: String(question || '').slice(0, 140), at: deps.now() });
+    if (needs.length > MAX_NEEDS) needs.length = MAX_NEEDS;
+    emitStatus();
+    return { ok: true };
+  }
+  function removeNeeds(epicId) {
+    const n = needs.length;
+    needs = needs.filter((x) => x.epicId !== epicId);
+    if (needs.length !== n) emitStatus();
+  }
 
   function stop() {
     gen += 1;
     if (current) safe(() => current.controller.abort());
     queue.length = 0;
+    const hadConfirm = confirms.length > 0;
     denyPending();
     safe(() => deps.stopSpeaking());
+    clearSpeeches();
+    sysEntry(hadConfirm ? 'Stopped · confirm denied' : 'Stopped');
     const stopAll = Promise.resolve(safe(() => deps.registry.stopAll())).catch(() => {});
     if (enabled) setState('listening');
     return Promise.race([stopAll, new Promise((r) => deps.setTimeout(r, STOP_BUDGET_MS))]).then(() => { if (enabled && !running) setState('listening'); });
@@ -211,25 +265,47 @@ function createAmbientService(input) {
   function sessions() { const l = safe(() => deps.listSessions()); return Array.isArray(l) ? l : []; }
 
   /** Run a driver action; never throws. */
+  function activityFor(item, driverId, action, label) {
+    const judged = typeof item.judgeSay === 'string' ? item.judgeSay.trim() : '';
+    const key = driverId === 'desktop' ? 'desktop' : action.name;
+    const summary = (judged || (label.startsWith('op:') ? 'Running ' + label.slice(3) : ACTIVITY_MAP[key] || 'Working')).slice(0, 60);
+    const app = action.args && typeof action.args.app === 'string' && action.args.app ? action.args.app : '';
+    const driver = driverId === 'desktop' ? (app ? 'Desktop · ' + app : 'Desktop') : 'Session Manager';
+    return { summary, driver };
+  }
+
   async function runDriver(item, driverId, action, label, confirmed) {
     const { turnId, entry } = item;
     const d = safe(() => deps.registry.getDriver(driverId));
-    if (!d) { speakOut('That is not available.', entry); audit(turnId, label, false, 'That is not available.'); return; }
+    if (!d) { speakOut('That is not available.', entry, { code: 'driver-unavailable' }); audit(turnId, label, false, 'That is not available.'); return; }
+    if (driverId === 'session' && action.name === 'dictate') removeNeeds(action.args.epicId);
     setState('acting');
+    activity = activityFor(item, driverId, action, label);
+    emitStatus();
     let r;
+    let threw = false;
     try {
       r = await d.run(action, {
         turnId,
         signal: current.controller.signal,
         confirm: async (s) => (confirmed ? true : askConfirm(s).promise),
         say: (t) => speakOut(t),
+        progress: (p) => {
+          if (!activity || !p || typeof p !== 'object') return;
+          if (Number.isFinite(p.step)) activity.step = Number(p.step);
+          if (Number.isFinite(p.steps)) activity.steps = Number(p.steps);
+          emitStatus();
+        },
       });
-    } catch { r = { ok: false, say: 'That did not work.' }; }
+    } catch { threw = true; r = { ok: false, say: 'That did not work.' }; }
     if (current.controller.signal.aborted) return;
     const ok = !!(r && r.ok === true);
     const sayText = (r && typeof r.say === 'string' && r.say) || (ok ? 'Done.' : 'That did not work.');
-    if (ok && driverId === 'session' && action.name === 'focus') lastFocusedEpic = action.args.epicId;
-    speakOut(sayText, entry);
+    if (ok && driverId === 'session' && action.name === 'focus') { lastFocusedEpic = action.args.epicId; removeNeeds(action.args.epicId); }
+    const code = ok ? undefined : threw ? 'driver-error'
+      : (r && typeof r.reason === 'string' && r.reason) || (r && typeof r.error === 'string' && r.error)
+        || (r && r.detail && typeof r.detail.reason === 'string' && r.detail.reason) || 'driver-failed';
+    speakOut(sayText, entry, code ? { code } : undefined);
     audit(turnId, label, ok, sayText);
   }
 
@@ -271,21 +347,22 @@ function createAmbientService(input) {
     if (myGen !== gen || current.controller.signal.aborted) return;
     if (!res || res.error || !res.action) {
       const s = (res && res.say) || "I didn't catch that.";
-      speakOut(s, entry); audit(turnId, 'judge', false, s); return;
+      speakOut(s, entry, { code: (res && typeof res.error === 'string' && res.error) || 'not-understood' }); audit(turnId, 'judge', false, s); return;
     }
     const a = res.action;
+    if (typeof res.say === 'string') item.judgeSay = res.say;
     const live = sessions();
-    const fail = (s) => { speakOut(s, entry); audit(turnId, a.kind, false, s); };
+    const fail = (s, code) => { speakOut(s, entry, { code }); audit(turnId, a.kind, false, s); };
     switch (a.kind) {
       case 'none': speakOut(res.say, entry); audit(turnId, 'none', true, res.say); return;
       case 'focus':
-        if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.");
+        if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.", 'unknown-session');
         return runDriver(item, 'session', { name: 'focus', args: { epicId: a.epicId } }, 'focus', true);
       case 'dictate':
-        if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.");
+        if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.", 'unknown-session');
         return doDictate(item, a.epicId, a.text, a.epicId !== lastFocusedEpic);
       case 'new_session': {
-        if (!live.some((s) => s.cwd === a.cwd)) return fail("I don't know that project.");
+        if (!live.some((s) => s.cwd === a.cwd)) return fail("I don't know that project.", 'unknown-project');
         if (!(await gate(item, res.say))) return;
         const args = { cwd: a.cwd, prompt: a.prompt || parsed.text };
         if (a.agentType) args.agentType = a.agentType;
@@ -294,17 +371,17 @@ function createAmbientService(input) {
       }
       case 'desktop':
         if (a.mode !== 'guide' && !(await gate(item, res.say))) return;
-        return runDriver(item, 'desktop', { name: 'task', args: { text: a.text, mode: a.mode } }, 'desktop', true);
+        return runDriver(item, 'desktop', { name: 'task', args: { text: a.text, mode: a.mode, ...(typeof a.app === 'string' && a.app ? { app: a.app } : {}) } }, 'desktop', true);
       case 'op': {
         const op = ops.find((o) => o.name === a.op);
-        if (!op) return fail('That operation is not allowed by voice.');
+        if (!op) return fail('That operation is not allowed by voice.', 'op-not-allowed');
         const oa = a.args && typeof a.args === 'object' ? a.args : {};
-        if (typeof oa.epicId === 'string' && !live.some((s) => s.epicId === oa.epicId)) return fail("I don't know that session.");
-        if (typeof oa.cwd === 'string' && !live.some((s) => s.cwd === oa.cwd)) return fail("I don't know that session.");
+        if (typeof oa.epicId === 'string' && !live.some((s) => s.epicId === oa.epicId)) return fail("I don't know that session.", 'unknown-session');
+        if (typeof oa.cwd === 'string' && !live.some((s) => s.cwd === oa.cwd)) return fail("I don't know that session.", 'unknown-session');
         if (op.kind === 'set' && !(await gate(item, res.say))) return;
         return runDriver(item, 'sm', { name: 'op', args: { op: a.op, args: a.args } }, 'op:' + a.op, true);
       }
-      default: return fail("I didn't catch that.");
+      default: return fail("I didn't catch that.", 'not-understood');
     }
   }
 
@@ -314,13 +391,13 @@ function createAmbientService(input) {
       if (item.parsed.kind === 'dictate') {
         const p = item.parsed;
         const epicId = p.target ? findTarget(p.target) : lastFocusedEpic;
-        if (!epicId) { speakOut('Which session?', item.entry); audit(item.turnId, 'dictate', false, 'Which session?'); return; }
+        if (!epicId) { speakOut('Which session?', item.entry, { code: 'unknown-session' }); audit(item.turnId, 'dictate', false, 'Which session?'); return; }
         await doDictate(item, epicId, p.text, false);
       } else {
         await processAgent(item);
       }
     } catch {
-      speakOut('That did not work.', item.entry);
+      speakOut('That did not work.', item.entry, { code: 'internal-error' });
     } finally {
       if (enabled && state !== 'off') setState('listening');
     }
@@ -354,14 +431,14 @@ function createAmbientService(input) {
         break;
       default: break;
     }
-    emitStatus({ at: entry.at, who: 'you', text: entry.text });
+    emitStatus({ at: entry.at, who: 'you', kind: 'you', text: entry.text, source: source === 'typed' ? 'typed' : 'voice' });
     return { ok: true, turnId };
   }
 
   /** Test hook: resolves when the queue has drained. */
   async function idle() { while (running) await drainPromise; }
 
-  return { setEnabled, handleTurn, answer, addExternalConfirm, cancelExternalConfirm, say, reportFocus, stop, status, idle };
+  return { setEnabled, handleTurn, speakState, addNeeds, answer, addExternalConfirm, cancelExternalConfirm, say, reportFocus, stop, status, idle };
 }
 
 module.exports = { createAmbientService, defaultDeps, CONFIRM_MS };

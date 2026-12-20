@@ -259,3 +259,13 @@ test('needs-input: stamps older than 60 s are pruned on each event', async () =>
   await t.fire({ sessionId: 's3', cwd: '/p' });
   expect([...t.stamps.keys()]).toEqual(['s3']);
 });
+
+test('needs-input: addNeeds gets title and question trimmed to 140', async () => {
+  let fire;
+  const addNeeds = vi.fn();
+  const svc = { status: () => ({ enabled: true }), say: vi.fn(), addNeeds };
+  wireNeedsYou({ svc, onNeedsInput: (fn) => { fire = fn; return () => {}; }, getEpicTitle: async () => 'Fix login', now: () => 0, stamps: new Map() });
+  await fire({ sessionId: 's9', cwd: '/p', text: '  ' + 'w'.repeat(200) });
+  expect(addNeeds).toHaveBeenCalledWith({ epicId: 's9', title: 'Fix login', question: 'w'.repeat(140) });
+  expect(svc.say).toHaveBeenCalledWith('Fix login needs you.');
+});

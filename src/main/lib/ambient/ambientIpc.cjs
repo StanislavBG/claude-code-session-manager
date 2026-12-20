@@ -13,7 +13,7 @@
  *   ambient:focus-report {epicId}             service.reportFocus
  *
  * While on, desktop confirm-broker requests are spoken + answerable here (wireDesktopConfirm).
- * Subscribes to chatRunner.onNeedsInput: while on, says '<title> needs you.'
+ * Subscribes to chatRunner.onNeedsInput: while on, adds a needs entry and says '<title> needs you.'
  * Pushes to every live window: ambient:state, ambient:speak, ambient:stop-speaking.
  * Handlers never throw: bad payload -> {ok:false, reason:'invalid-input'};
  * a throw -> {ok:false, reason:'internal-error'}.
@@ -45,7 +45,7 @@ async function defaultGetEpicTitle(cwd, sessionId) {
 function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, now = () => Date.now(), stamps = new Map() }) {
   const last = stamps;
   const inFlight = new Set();
-  return onNeedsInput(async ({ sessionId, cwd }) => {
+  return onNeedsInput(async ({ sessionId, cwd, text }) => {
     let marked = false;
     try {
       const st = svc.status();
@@ -59,6 +59,10 @@ function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, n
       marked = true;
       let title = '';
       try { title = String((await getEpicTitle(cwd, sessionId)) || '').trim(); } catch { title = ''; }
+      if (typeof svc.addNeeds === 'function') {
+        const question = String(text || '').trim().slice(0, 140);
+        try { svc.addNeeds({ epicId: sessionId, title: title || 'A session', question }); } catch { /* */ }
+      }
       await svc.say(`${title || 'A session'} needs you.`);
       last.set(sessionId, now());
     } catch (e) {

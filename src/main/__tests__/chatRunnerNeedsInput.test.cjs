@@ -10,7 +10,8 @@ test('fires once with sessionId+cwd on a needs-input turn', () => {
   const off = cr.onNeedsInput(l);
   cr.noteNeedsInput({ sessionId: 's1', cwd: '/p', subtype: 'success', text: ASK });
   expect(l).toHaveBeenCalledTimes(1);
-  expect(l).toHaveBeenCalledWith({ sessionId: 's1', cwd: '/p' });
+  expect(l).toHaveBeenCalledWith({ sessionId: 's1', cwd: '/p', text: 'Which one?' });
+  expect(l.mock.calls[0][0].text).not.toMatch(/SM_NEEDS_INPUT/);
   off();
   cr.noteNeedsInput({ sessionId: 's1', cwd: '/p', subtype: 'success', text: ASK });
   expect(l).toHaveBeenCalledTimes(1);

@@ -1763,7 +1763,7 @@ const needsInputListeners = new Set();
 /**
  * Subscribe to finished human-facing turns that end with the needs-input stop
  * signal. Returns an unsubscribe.
- * @param {(e: { sessionId: string, cwd: string }) => void} listener
+ * @param {(e: { sessionId: string, cwd: string, text: string }) => void} listener  text = the turn with the stop sentinel stripped
  */
 function onNeedsInput(listener) {
   if (typeof listener !== 'function') return () => {};
@@ -1779,9 +1779,12 @@ function onNeedsInput(listener) {
 function noteNeedsInput({ sessionId, cwd, silent, origin, subtype, text }) {
   try {
     if (silent || origin === 'scheduler' || subtype !== 'success') return;
-    if (typeof sessionId !== 'string' || !sessionId || typeof text !== 'string' || !splitStopSignal(text)) return;
+    if (typeof sessionId !== 'string' || !sessionId || typeof text !== 'string') return;
+    const split = splitStopSignal(text);
+    if (!split) return;
+    const body = split.answerBody;
     for (const l of [...needsInputListeners]) {
-      try { l({ sessionId, cwd }); } catch { /* listener errors ignored */ }
+      try { l({ sessionId, cwd, text: body }); } catch { /* listener errors ignored */ }
     }
   } catch { /* never throws */ }
 }

@@ -492,4 +492,59 @@ describe('EpicTerminalPane (PRD 831)', () => {
       expect(write).not.toHaveBeenCalled()
     })
   })
+
+  describe('local ollama: model', () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform')
+    afterEach(() => {
+      if (origPlatform) Object.defineProperty(navigator, 'platform', origPlatform)
+      else delete (navigator as unknown as { platform?: string }).platform
+    })
+
+    function installLocalModel() {
+      const mocks = installWindowApiMock()
+      Object.assign(window.api as unknown as Record<string, unknown>, {
+        agents: {
+          resolveEpicModel: vi.fn().mockResolvedValue('ollama:qwen2.5:3b'),
+          resolveEpicEffort: vi.fn().mockResolvedValue({ effort: 'high' }),
+        },
+      })
+      return mocks
+    }
+
+    function mountPane(Pane: typeof import('../EpicTerminalPane').EpicTerminalPane) {
+      mount(createElement(Pane, { epicId: 'epic-1', cwd: '/proj', sessionId: 'claude-session-abc', onReturnToChat: () => {} }))
+    }
+
+    it('on win32 shows the POSIX-shell error toast and types no launch line', async () => {
+      Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true })
+      const { write } = installLocalModel()
+      const { useToast } = await import('../../../state/toast')
+      const show = vi.spyOn(useToast.getState(), 'show')
+      const { LOCAL_MODEL_WIN32_REFUSAL } = await import('../../../lib/epicLaunchCommand')
+      const { EpicTerminalPane } = await import('../EpicTerminalPane')
+      mountPane(EpicTerminalPane)
+
+      await flushAsync(3)
+      act(() => { vi.advanceTimersByTime(1600) })
+
+      expect(LOCAL_MODEL_WIN32_REFUSAL).toBe('Local models in the Terminal need a POSIX shell — use Chat')
+      expect(show).toHaveBeenCalledWith('error', LOCAL_MODEL_WIN32_REFUSAL)
+      expect(write.mock.calls.some(([p]) => String(p.data).includes('claude '))).toBe(false)
+    })
+
+    it('on linux types the ANTHROPIC_BASE_URL-prefixed launch line', async () => {
+      Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true })
+      const { write } = installLocalModel()
+      const { EpicTerminalPane } = await import('../EpicTerminalPane')
+      mountPane(EpicTerminalPane)
+
+      await flushAsync(3)
+      act(() => { vi.advanceTimersByTime(1600) })
+
+      const typed = write.mock.calls.map(([p]) => String(p.data)).join('')
+      expect(typed.startsWith('ANTHROPIC_BASE_URL=')).toBe(true)
+      expect(typed).toContain("--model 'qwen2.5:3b'")
+      expect(typed).not.toContain('--effort')
+    })
+  })
 })

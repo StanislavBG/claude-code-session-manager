@@ -344,7 +344,9 @@ async function removeWorktreeDir(cwd, dir, { key } = {}) {
     await execGit(['worktree', 'remove', '--force', '--force', dir], { cwd, timeout: 15_000 });
   } catch {
     // Not registered (already removed) or dir already gone — fall through to
-    // a plain rm so a half-created checkout never leaks disk either.
+    // a plain rm so a half-created checkout never leaks disk either. Unlock
+    // first: `worktree prune` skips locked entries, leaving a stale admin entry.
+    try { await execGit(['worktree', 'unlock', dir], { cwd, timeout: 10_000 }); } catch { /* not locked / not registered */ }
   }
   try {
     await fsp.rm(dir, { recursive: true, force: true });
@@ -453,6 +455,8 @@ async function teardownOrphanedCheckout(dir, { key } = {}) {
     } catch {
       // Registration already gone, or the main tree no longer agrees this is
       // one of its worktrees — fall through to the plain rm below either way.
+      // Unlock first: prune skips locked entries.
+      try { await execGit(['worktree', 'unlock', dir], { cwd: mainTree, timeout: 10_000 }); } catch { /* not locked / not registered */ }
     }
     try { await fsp.rm(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
     try { await execGit(['worktree', 'prune'], { cwd: mainTree, timeout: 10_000 }); } catch { /* best-effort */ }
@@ -912,6 +916,23 @@ async function inheritIncludeApproval(cwd, dir) {
 }
 
 /**
+ * Git-lock a live Epic checkout so another agent's plain `git worktree remove`
+ * refuses it; SM's own teardown passes `--force --force`. Best-effort: never
+ * fails the create, and an already-locked worktree counts as success.
+ * @param {string} cwd @param {string} dir @param {string} key
+ */
+async function lockEpicWorktree(cwd, dir, key) {
+  const reason = `Session Manager Epic ${key} is live; Session Manager unlocks it on merge/teardown`;
+  try {
+    await execGit(['worktree', 'lock', '--reason', reason, dir], { cwd, timeout: 10_000 });
+  } catch (e) {
+    const msg = String((e && (e.stderrText || e.message)) || e);
+    if (/already locked/i.test(msg)) return;
+    console.warn(`[gitWorktree] worktree lock failed for ${dir}: ${msg}`);
+  }
+}
+
+/**
  * Create a linked worktree on a fresh branch checked out from the main
  * tree's current HEAD. Returns `{ ok: true, dir, branch, baseCwd,
  * carriedPaths, baseBranch }` on success (`baseBranch` is `cwd`'s branch at
@@ -959,23 +980,6 @@ async function inheritIncludeApproval(cwd, dir) {
  * replay only the job's own commits after a base rewrite. Omitted on an
  * unborn HEAD and on the Epic reuse result.
  */
-/**
- * Git-lock a live Epic checkout so another agent's plain `git worktree remove`
- * refuses it; SM's own teardown passes `--force --force`. Best-effort: never
- * fails the create, and an already-locked worktree counts as success.
- * @param {string} cwd @param {string} dir @param {string} key
- */
-async function lockEpicWorktree(cwd, dir, key) {
-  const reason = `Session Manager Epic ${key} is live; Session Manager unlocks it on merge/teardown`;
-  try {
-    await execGit(['worktree', 'lock', '--reason', reason, dir], { cwd, timeout: 10_000 });
-  } catch (e) {
-    const msg = String((e && (e.stderrText || e.message)) || e);
-    if (/already locked/i.test(msg)) return;
-    console.warn(`[gitWorktree] worktree lock failed for ${dir}: ${msg}`);
-  }
-}
-
 async function createWorktree({ kind, cwd, key, fromRef }) {
   configFor(kind); // throws on an unknown kind before anything else runs
   if (!cwd || typeof cwd !== 'string') return { ok: false, reason: 'no cwd provided' };

@@ -3060,6 +3060,20 @@ test('[epic lock] createWorktree locks an Epic worktree; plain remove refuses it
   expect(branches.trim()).toBe('');
 });
 
+test('[epic lock] a locked Epic worktree whose remove fails leaves no stale entry; recreate succeeds', async () => {
+  const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'stale-lock' });
+  expect(res.ok).toBe(true);
+  expect(porcelainBlockFor(res.dir)).toMatch(/^locked/m);
+  const real = fs.realpathSync(res.dir);
+  fs.rmSync(res.dir, { recursive: true, force: true });
+  await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: res.dir, branch: res.branch });
+  const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repoCwd, encoding: 'utf8' });
+  expect(out.split('\n').some((l) => l === `worktree ${res.dir}` || l === `worktree ${real}`)).toBe(false);
+  const again = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'stale-lock' });
+  expect(again.ok).toBe(true);
+  await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: again.dir, branch: again.branch });
+});
+
 test('[epic lock] the reuse path locks an unlocked live Epic worktree', async () => {
   const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'relock' });
   execFileSync('git', ['worktree', 'unlock', res.dir], { cwd: repoCwd });

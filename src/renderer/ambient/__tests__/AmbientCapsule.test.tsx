@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { derivePhase } from '../phase'
-import { AmbientCapsule, RING_C, type AmbientCapsuleProps } from '../AmbientCapsule'
+import { AmbientCapsule, RING_C, NEEDS_TITLE_MAX, type AmbientCapsuleProps } from '../AmbientCapsule'
 import type { AmbientStatus } from '../../../preload/api'
 
 let container: HTMLDivElement
@@ -85,9 +85,9 @@ describe('AmbientCapsule', () => {
   })
 
   it('needs title over 16 chars is cut in JS so needs you stays visible', () => {
-    const t28 = 'a'.repeat(16)
-    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: t28, question: 'q' }] } })
-    expect(q('ambient-capsule-label')!.textContent).toBe(t28 + ' needs you')
+    const atMax = 'a'.repeat(NEEDS_TITLE_MAX)
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: atMax, question: 'q' }] } })
+    expect(q('ambient-capsule-label')!.textContent).toBe(atMax + ' needs you')
     render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'b'.repeat(40), question: 'q' }] } })
     expect(q('ambient-capsule-label')!.textContent).toBe('b'.repeat(16) + '… needs you')
   })

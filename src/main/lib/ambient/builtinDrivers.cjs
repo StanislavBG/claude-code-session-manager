@@ -107,22 +107,44 @@ const NewSessionSchema = z.object({
   prompt: z.string().min(1).max(2000),
 }).strict();
 
+/**
+ * Resolve a spoken/judged cwd against the known project cwds: exact match after
+ * trimming a trailing slash, else the ONE known cwd whose folder name matches.
+ * @returns {{ ok: true, cwd: string } | { ok: false, say: string }}
+ */
+function resolveProjectCwd(raw, known) {
+  const list = Array.isArray(known) ? known.filter((c) => typeof c === 'string' && c) : [];
+  const s = String(raw == null ? '' : raw).trim();
+  const trimmed = s.length > 1 ? s.replace(/\/+$/, '') : s;
+  const name = path.basename(trimmed) || trimmed || s;
+  const refuse = { ok: false, say: `I don't know a project called ${name}.` };
+  if (!trimmed) return refuse;
+  const norm = (c) => (c.length > 1 ? c.replace(/\/+$/, '') : c);
+  const exact = list.find((c) => norm(c) === trimmed);
+  if (exact) return { ok: true, cwd: exact };
+  const want = name.toLowerCase();
+  const byName = list.filter((c) => path.basename(norm(c)).toLowerCase() === want);
+  if (byName.length === 1) return { ok: true, cwd: byName[0] };
+  return refuse;
+}
+
 function createSessionDriver(deps) {
-  const cannot = { ok: false, say: 'I cannot start a session there.' };
+  const bad = { ok: false, say: 'I could not understand that session request.' };
   async function newSession(args, ctx) {
     const p = NewSessionSchema.safeParse(args);
-    if (!p.success) return cannot;
-    const v = p.data;
+    if (!p.success) return bad;
+    const v = { ...p.data };
     try {
-      const cwds = await deps.knownProjectCwds();
-      if (!Array.isArray(cwds) || !cwds.includes(v.cwd)) return cannot;
+      const r = resolveProjectCwd(v.cwd, await deps.knownProjectCwds());
+      if (!r.ok) return { ok: false, say: r.say };
+      v.cwd = r.cwd;
       if (v.agentType !== undefined) {
         const names = await deps.listAgentTypes();
-        if (!Array.isArray(names) || !names.includes(v.agentType)) return cannot;
+        if (!Array.isArray(names) || !names.includes(v.agentType)) return { ok: false, say: `There is no agent called ${v.agentType}.` };
       }
-      if (v.tag !== undefined && !tagOptions().includes(v.tag)) return cannot;
+      if (v.tag !== undefined && !tagOptions().includes(v.tag)) return { ok: false, say: `There is no tag called ${v.tag}.` };
     } catch {
-      return cannot;
+      return { ok: false, say: 'I could not check the project list.' };
     }
     if (aborted(ctx)) return STOPPED;
     const folder = path.basename(v.cwd) || v.cwd;
@@ -233,4 +255,4 @@ function createBuiltinDrivers(deps) {
   return [createSmDriver(d), createSessionDriver(d), createDesktopDriver(d)];
 }
 
-module.exports = { createBuiltinDrivers, defaultDeps };
+module.exports = { createBuiltinDrivers, defaultDeps, resolveProjectCwd };

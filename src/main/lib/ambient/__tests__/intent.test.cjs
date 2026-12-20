@@ -103,3 +103,18 @@ test('desktop text over 500 is rejected by schema', () => {
   const bad = { say: 'x', action: { kind: 'desktop', mode: 'drive', text: 'a'.repeat(501) } };
   expect(require('../intent.cjs').IntentSchema.safeParse(bad).success).toBe(false);
 });
+
+test('buildPrompt: PROJECTS rendered, capped at 60, empty case asks', () => {
+  const projects = Array.from({ length: 70 }, (_, i) => ({ cwd: `/p/x${i}`, name: `x${i}` }));
+  const p = buildPrompt({ text: 'hi', projects });
+  const line = p.split('\n').find((l) => l.startsWith('PROJECTS: '));
+  const arr = JSON.parse(line.slice('PROJECTS: '.length));
+  expect(arr).toHaveLength(60);
+  expect(arr[0]).toEqual({ cwd: '/p/x0', name: 'x0' });
+  expect(p).toContain('cwd MUST be a cwd copied exactly from PROJECTS');
+  for (const e of [undefined, []]) {
+    const q = buildPrompt({ text: 'hi', projects: e });
+    expect(q).toContain('PROJECTS: []');
+    expect(q).toContain('ask which project');
+  }
+});

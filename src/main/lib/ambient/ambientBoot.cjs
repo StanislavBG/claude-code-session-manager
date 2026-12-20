@@ -58,8 +58,7 @@ function createProjectCwdCache(openProjects) {
 }
 
 /** Sessions from each open project's prompt-sessions active index; warms the cwd cache at creation. */
-function defaultListSessions({ openProjects, readActiveIndex }) {
-  const cache = createProjectCwdCache(openProjects);
+function defaultListSessions({ cache, readActiveIndex }) {
   cache.refresh();
   return () => {
     const out = [];
@@ -105,13 +104,15 @@ function createAmbientRuntime(mainDeps = {}) {
   const readSettings = m.readAmbientSettings || (() => settingsMod.readAmbientSettings());
   const writeSettings = m.writeAmbientSettings || ((p) => settingsMod.writeAmbientSettings(p));
 
+  const cwdCache = createProjectCwdCache(m.openProjects || (() => require('../../agentLibrary.cjs').openProjects()));
   const service = createAmbientService({
     ledger,
     registry,
     judgeTurn: m.judgeTurn || ((...a) => require('./intent.cjs').judgeTurn(...a)),
     parseTurn: (t) => require('./turnParse.cjs').parseTurn(t),
+    knownProjectCwds: m.knownProjectCwds || (() => safeList(() => cwdCache.get())),
     listSessions: m.listSessions || defaultListSessions({
-      openProjects: m.openProjects || (() => require('../../agentLibrary.cjs').openProjects()),
+      cache: cwdCache,
       readActiveIndex: m.readActiveIndex || ((cwd) => require('../epic/epicMint.cjs').readActiveIndex(cwd)),
     }),
     listOps: m.listOps || (() => require('../agentOps/agentOps.cjs').listOps()),

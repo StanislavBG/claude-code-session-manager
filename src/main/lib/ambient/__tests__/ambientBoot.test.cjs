@@ -9,7 +9,7 @@ const { getAmbientService } = require('../ambientService.cjs');
 const { registerAmbientIpc } = require('../ambientIpc.cjs');
 const { schemas } = require('../../../ipcSchemas.cjs');
 
-function mk(settings = { enabled: false, model: 'sonnet' }) {
+function mk(settings = { enabled: false, model: 'sonnet' }, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-boot-'));
   const sent = [];
   const win = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (c, p) => sent.push([c, p]) } };
@@ -27,6 +27,7 @@ function mk(settings = { enabled: false, model: 'sonnet' }) {
     writeAmbientSettings: async (p) => { stored = { ...stored, ...p }; return { ok: true, settings: stored }; },
     listSessions: () => [{ epicId: 'e1', title: 'Alpha', cwd: '/p/a' }],
     listOps: () => [],
+    ...extra,
   });
   const handlers = {};
   registerAmbientIpc({ handle: (c, fn) => { handlers[c] = fn; } }, { schemas, getWindows: () => [win], runtime });
@@ -111,4 +112,15 @@ test('a rejecting openProjects warns once', async () => {
   const hits = warn.mock.calls.filter((c) => String(c[0]).includes('[ambient] session warm-up failed'));
   expect(hits.length).toBe(1);
   warn.mockRestore();
+});
+
+test('knownProjectCwds dep is wired from the project cwd cache into the judge', async () => {
+  const t = mk(undefined, { openProjects: async () => [{ cwd: '/home/u/Projects/session-manager' }] });
+  await t.call('ambient:set-enabled', { enabled: true });
+  await t.call('ambient:turn', { source: 'typed', text: 'warm up please' });
+  await t.runtime.service.idle();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  await t.call('ambient:turn', { source: 'typed', text: 'start a session in session manager' });
+  await t.runtime.service.idle();
+  expect(t.judgeTurn.mock.calls.at(-1)[0].projects).toEqual([{ cwd: '/home/u/Projects/session-manager', name: 'session-manager' }]);
 });

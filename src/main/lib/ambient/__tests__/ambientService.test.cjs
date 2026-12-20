@@ -27,6 +27,7 @@ function mk(over = {}) {
     judgeTurn: vi.fn(async () => ({ say: 'ok', action: { kind: 'none' } })),
     parseTurn,
     listSessions: () => [{ epicId: 'e1', title: 'Alpha', cwd: '/p/a' }, { epicId: 'e2', title: 'Beta', cwd: '/p/b' }],
+    knownProjectCwds: () => ['/p/a', '/p/b', '/p/empty'],
     listOps: () => [{ name: 'app.settings_set', kind: 'set' }, { name: 'epic.get', kind: 'get' }, { name: 'epic.purge', kind: 'set' }],
     isAmbientAllowed,
     readSettings: () => ({ model: 'sonnet' }),
@@ -151,7 +152,7 @@ test('ac-5: unknown epic / unknown project refused', async () => {
   svc.handleTurn({ source: 'voice', text: 'two' });
   await svc.idle();
   expect(runs).toEqual([]);
-  expect(spoken).toEqual(["I don't know that session.", "I don't know that project."]);
+  expect(spoken).toEqual(["I don't know that session.", "I don't know a project called elsewhere."]);
 });
 
 test('ac-5/6: a yes turn runs the confirmed op without waiting for the 30 s timeout', async () => {
@@ -655,4 +656,33 @@ test('judge gets richer driver list; status().drivers unchanged; driver without 
     { id: 'desktop', title: 'd', ready: false, reason: 'off' },
   ]);
   expect(svc.status().drivers).toEqual([{ id: 'sm', ready: true }, { id: 'desktop', ready: false, reason: 'off' }]);
+});
+
+test('new_session: a project with zero sessions is accepted by folder name; unknown name refused; projects reach the judge', async () => {
+  const judgeTurn = vi.fn()
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'new_session', cwd: 'nowhere' } })
+    .mockResolvedValueOnce({ say: 'Start one in empty?', action: { kind: 'new_session', cwd: 'empty', prompt: 'report a bug' } });
+  const { svc, spoken, runs, deps } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'one' });
+  await svc.idle();
+  expect(spoken).toEqual(["I don't know a project called nowhere."]);
+  expect(judgeTurn.mock.calls[0][0].projects).toEqual([{ cwd: '/p/a', name: 'a' }, { cwd: '/p/b', name: 'b' }, { cwd: '/p/empty', name: 'empty' }]);
+  svc.handleTurn({ source: 'voice', text: 'two' });
+  await flush();
+  svc.handleTurn({ source: 'voice', text: 'yes' });
+  await svc.idle();
+  expect(runs.find((r) => r.id === 'session')).toMatchObject({ action: { name: 'new_session', args: { cwd: '/p/empty', prompt: 'report a bug' } } });
+  void deps;
+});
+
+test('knownProjectCwds throwing or non-array yields no projects', async () => {
+  for (const k of [() => { throw new Error('x'); }, () => 'nope']) {
+    const judgeTurn = vi.fn(async () => ({ say: 'ok', action: { kind: 'none' } }));
+    const { svc } = mk({ judgeTurn, knownProjectCwds: k });
+    svc.setEnabled(true, { silent: true });
+    svc.handleTurn({ source: 'voice', text: 'hello there' });
+    await svc.idle();
+    expect(judgeTurn.mock.calls[0][0].projects).toEqual([]);
+  }
 });

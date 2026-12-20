@@ -76,15 +76,16 @@ test('new_session confirms then starts', async () => {
 });
 
 test.each([
-  [{ cwd: '/elsewhere', prompt: 'x' }],
-  [{ cwd: '/home/u/Projects/alpha', agentType: 'nobody', prompt: 'x' }],
-  [{ cwd: '/home/u/Projects/alpha', tag: 'not-a-tag', prompt: 'x' }],
-  [{ cwd: '/home/u/Projects/alpha', prompt: '' }],
-  [{ cwd: '/home/u/Projects/alpha', prompt: 'x'.repeat(2001) }],
-])('new_session invalid %#', async (args) => {
+  [{ cwd: '/elsewhere', prompt: 'x' }, "I don't know a project called elsewhere."],
+  [{ cwd: 'beta', prompt: 'x' }, "I don't know a project called beta."],
+  [{ cwd: '/home/u/Projects/alpha', agentType: 'nobody', prompt: 'x' }, 'There is no agent called nobody.'],
+  [{ cwd: '/home/u/Projects/alpha', tag: 'not-a-tag', prompt: 'x' }, 'There is no tag called not-a-tag.'],
+  [{ cwd: '/home/u/Projects/alpha', prompt: '' }, 'I could not understand that session request.'],
+  [{ cwd: '/home/u/Projects/alpha', prompt: 'x'.repeat(2001) }, 'I could not understand that session request.'],
+])('new_session refusal names its cause %#', async (args, say) => {
   const f = fakes(); const c = ctx();
   const r = await get(f).session.run({ name: 'new_session', args }, c);
-  expect(r).toEqual({ ok: false, say: 'I cannot start a session there.' });
+  expect(r).toEqual({ ok: false, say });
   expect(c.confirm).not.toHaveBeenCalled();
   expect(f.startExternalNewSession).not.toHaveBeenCalled();
 });
@@ -170,4 +171,20 @@ test('desktop task speaks last output line, ANSI stripped', async () => {
   expect((await run('step 1\n\x1b[32mOpened Firefox.\x1b[0m  \n\n')).say).toBe('Opened Firefox.');
   expect((await run('x\n...\n')).say).toBe('Done.');
   expect((await run('')).say).toBe('Done.');
+});
+
+test('new_session resolves a folder name and a trailing slash to the known cwd', async () => {
+  for (const cwd of ['alpha', 'Alpha', '/home/u/Projects/alpha/']) {
+    const f = fakes();
+    const r = await get(f).session.run({ name: 'new_session', args: { cwd, prompt: 'go' } }, ctx());
+    expect(r.ok).toBe(true);
+    expect(f.startExternalNewSession).toHaveBeenCalledWith({ cwd: '/home/u/Projects/alpha', prompt: 'go' });
+  }
+});
+
+test('new_session refuses an ambiguous folder name', async () => {
+  const f = fakes({ knownProjectCwds: vi.fn(async () => ['/a/alpha', '/b/alpha']) });
+  const r = await get(f).session.run({ name: 'new_session', args: { cwd: 'alpha', prompt: 'go' } }, ctx());
+  expect(r).toEqual({ ok: false, say: "I don't know a project called alpha." });
+  expect(f.startExternalNewSession).not.toHaveBeenCalled();
 });

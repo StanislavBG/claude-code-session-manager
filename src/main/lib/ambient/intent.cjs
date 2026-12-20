@@ -15,6 +15,7 @@ const STEP = 'ambient-intent';
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const MAX_HISTORY = 6;
 const MAX_SESSIONS = 40;
+const MAX_PROJECTS = 60;
 
 const BUSY = { say: "I'm busy right now, try again in a moment.", action: { kind: 'none' }, error: 'no-slot' };
 const UNREACHABLE = { say: "Sorry, I couldn't reach the model.", action: { kind: 'none' }, error: 'intent-failed' };
@@ -36,7 +37,14 @@ const ActionSchema = z.discriminatedUnion('kind', [
 ]);
 const IntentSchema = z.object({ say: z.string().min(1).max(400), action: ActionSchema }).strict();
 
-function buildPrompt({ text, history, ops, sessions, drivers } = {}) {
+function buildPrompt({ text, history, ops, sessions, drivers, projects } = {}) {
+  const projs = (Array.isArray(projects) ? projects : [])
+    .filter((p) => p && typeof p.cwd === 'string' && p.cwd)
+    .slice(0, MAX_PROJECTS)
+    .map((p) => ({ cwd: p.cwd, name: String(p.name || '') }));
+  const projNote = projs.length
+    ? 'For new_session, cwd MUST be a cwd copied exactly from PROJECTS (match the spoken project to its name); if none fits, use kind "none" and ask which project.'
+    : 'No projects are known (PROJECTS is empty): for a new-session request use kind "none" and ask which project.';
   const hist = (Array.isArray(history) ? history : []).slice(-MAX_HISTORY);
   const sess = (Array.isArray(sessions) ? sessions : []).slice(0, MAX_SESSIONS);
   const catalog = (Array.isArray(ops) ? ops : []).map((o) => ({ name: o && o.name, kind: o && o.kind, summary: o && o.summary }));
@@ -57,12 +65,14 @@ function buildPrompt({ text, history, ops, sessions, drivers } = {}) {
     '  {"kind":"op","op":<op name from OPS>,"args":{...}}',
     '  {"kind":"focus","epicId":<id from SESSIONS>}',
     '  {"kind":"dictate","epicId":<id from SESSIONS>,"text":string}',
-    '  {"kind":"new_session","cwd":string,"agentType"?:string,"tag"?:string,"prompt"?:string}',
+    '  {"kind":"new_session","cwd":<cwd from PROJECTS>,"agentType"?:string,"tag"?:string,"prompt"?:string}',
     '  {"kind":"desktop","text":string (<=500),"mode":"guide"|"drive"} }',
+    projNote,
     'Never invent an epicId or op name: use only ids from SESSIONS and names from OPS; otherwise use kind "none" and ask in "say".',
     '',
     `OPS: ${JSON.stringify(catalog)}`,
     `SESSIONS: ${JSON.stringify(sess)}`,
+    `PROJECTS: ${JSON.stringify(projs)}`,
     `DRIVERS: ${JSON.stringify(drv)}`,
     `HISTORY: ${JSON.stringify(hist)}`,
     '',

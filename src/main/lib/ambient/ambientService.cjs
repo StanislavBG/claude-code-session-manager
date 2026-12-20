@@ -14,6 +14,7 @@
  * @property {(input: any, opts: any) => Promise<any>} judgeTurn
  * @property {(text: string) => any} parseTurn
  * @property {() => Array<{epicId: string, title: string, cwd: string}>} listSessions  from the active index
+ * @property {() => string[]} [knownProjectCwds]  sync, cached known project cwds
  * @property {() => Array<{name: string, kind: string, summary?: string, sensitive?: boolean}>} listOps
  * @property {(name: string, op: any) => boolean} isAmbientAllowed
  * @property {() => {model?: string}} readSettings
@@ -46,6 +47,7 @@ function defaultDeps() {
     judgeTurn: (...a) => require('./intent.cjs').judgeTurn(...a),
     parseTurn: (t) => require('./turnParse.cjs').parseTurn(t),
     listSessions: () => [],
+    knownProjectCwds: () => [],
     listOps: () => [],
     isAmbientAllowed: (...a) => require('./ambientOps.cjs').isAmbientAllowed(...a),
     readSettings: () => require('./ambientSettings.cjs').readAmbientSettings(),
@@ -286,6 +288,8 @@ function createAmbientService(input) {
     return status();
   }
 
+  function projectCwds() { const l = safe(() => deps.knownProjectCwds()); return Array.isArray(l) ? l.filter((c) => typeof c === 'string' && c) : []; }
+  function projects() { const path = require('path'); return projectCwds().map((cwd) => ({ cwd, name: path.basename(cwd.replace(/\/+$/, '')) || cwd })); }
   function sessions() { const l = safe(() => deps.listSessions()); return Array.isArray(l) ? l : []; }
 
   /** Run a driver action; never throws. */
@@ -374,7 +378,7 @@ function createAmbientService(input) {
     let res;
     try {
       res = await deps.judgeTurn(
-        { text: parsed.text, history: lastTurns.slice(0, -1).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), drivers: judgeDrivers() },
+        { text: parsed.text, history: lastTurns.slice(0, -1).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), projects: projects(), drivers: judgeDrivers() },
         { model: settings.model, signal: current.controller.signal },
       );
     } catch { res = { say: "Sorry, I couldn't reach the model.", action: { kind: 'none' }, error: 'intent-failed' }; }
@@ -396,9 +400,10 @@ function createAmbientService(input) {
         if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.", 'unknown-session');
         return doDictate(item, a.epicId, a.text, a.epicId !== lastFocusedEpic);
       case 'new_session': {
-        if (!live.some((s) => s.cwd === a.cwd)) return fail("I don't know that project.", 'unknown-project');
+        const rc = require('./builtinDrivers.cjs').resolveProjectCwd(a.cwd, projectCwds());
+        if (!rc.ok) return fail(rc.say, 'unknown-project');
         if (!(await gate(item, res.say))) return;
-        const args = { cwd: a.cwd, prompt: a.prompt || parsed.text };
+        const args = { cwd: rc.cwd, prompt: a.prompt || parsed.text };
         if (a.agentType) args.agentType = a.agentType;
         if (a.tag) args.tag = a.tag;
         return runDriver(item, 'session', { name: 'new_session', args }, 'new_session', true);

@@ -14,7 +14,7 @@ function mk(over = {}) {
   const runs = [];
   const spoken = [];
   const driver = (id) => ({
-    id, run: vi.fn(async (action, ctx) => { runs.push({ id, action, turnId: ctx.turnId }); return { ok: true, say: `${id} ok` }; }),
+    id, title: id.toUpperCase(), actions: () => [{ name: `${id}.act`, summary: `${id} action` }], run: vi.fn(async (action, ctx) => { runs.push({ id, action, turnId: ctx.turnId }); return { ok: true, say: `${id} ok` }; }),
   });
   const drivers = { sm: driver('sm'), session: driver('session'), desktop: driver('desktop') };
   const deps = {
@@ -640,4 +640,19 @@ test('external confirm keeps its summary and no no-answer line', async () => {
   await vi.advanceTimersByTimeAsync(5001);
   expect(onAnswer).toHaveBeenCalledWith(false);
   expect(spoken).not.toContain('No answer, so I cancelled. Say it again when ready.');
+});
+
+test('judge gets richer driver list; status().drivers unchanged; driver without actions() ok', async () => {
+  const { svc, deps, drivers } = mk();
+  delete drivers.desktop.actions;
+  svc.setEnabled(true, { silent: true });
+  await flush();
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await svc.idle();
+  const passed = deps.judgeTurn.mock.calls[0][0].drivers;
+  expect(passed).toEqual([
+    { id: 'sm', title: 'x', ready: true, actions: [{ name: 'sm.act', summary: 'sm action' }] },
+    { id: 'desktop', title: 'd', ready: false, reason: 'off' },
+  ]);
+  expect(svc.status().drivers).toEqual([{ id: 'sm', ready: true }, { id: 'desktop', ready: false, reason: 'off' }]);
 });

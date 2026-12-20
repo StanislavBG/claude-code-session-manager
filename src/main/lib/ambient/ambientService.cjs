@@ -74,6 +74,7 @@ function createAmbientService(input) {
   let needs = [];
   let lastFocusedEpic = null;
   let drivers = [];
+  let rawDrivers = [];
   const lastTurns = [];
   /** @type {Array<{turnId: string, parsed: any, entry: any}>} */
   const queue = [];
@@ -137,9 +138,28 @@ function createAmbientService(input) {
 
   function refreshDrivers() {
     safe(() => Promise.resolve(deps.registry.listDrivers()).then((l) => {
-      drivers = (Array.isArray(l) ? l : []).map((d) => (d.reason !== undefined ? { id: d.id, ready: d.ready, reason: d.reason } : { id: d.id, ready: d.ready }));
+      rawDrivers = (Array.isArray(l) ? l : []).filter((d) => d && typeof d === 'object');
+      drivers = rawDrivers.map((d) => (d.reason !== undefined ? { id: d.id, ready: d.ready, reason: d.reason } : { id: d.id, ready: d.ready }));
       emitStatus();
     }));
+  }
+
+  // Richer driver list for the intent judge only; status().drivers keeps its slim shape.
+  function judgeDrivers() {
+    return rawDrivers.map((d) => {
+      const out = { id: d.id };
+      if (typeof d.title === 'string') out.title = d.title;
+      out.ready = d.ready;
+      if (d.reason !== undefined) out.reason = d.reason;
+      const acts = safe(() => {
+        const drv = typeof deps.registry.getDriver === 'function' ? deps.registry.getDriver(d.id) : null;
+        if (!drv || typeof drv.actions !== 'function') return undefined;
+        const a = drv.actions();
+        return Array.isArray(a) ? a.filter((x) => x && typeof x === 'object').map((x) => ({ name: x.name, summary: x.summary })) : undefined;
+      });
+      if (acts) out.actions = acts;
+      return out;
+    });
   }
 
   function status() {
@@ -354,7 +374,7 @@ function createAmbientService(input) {
     let res;
     try {
       res = await deps.judgeTurn(
-        { text: parsed.text, history: lastTurns.slice(0, -1).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), drivers },
+        { text: parsed.text, history: lastTurns.slice(0, -1).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), drivers: judgeDrivers() },
         { model: settings.model, signal: current.controller.signal },
       );
     } catch { res = { say: "Sorry, I couldn't reach the model.", action: { kind: 'none' }, error: 'intent-failed' }; }

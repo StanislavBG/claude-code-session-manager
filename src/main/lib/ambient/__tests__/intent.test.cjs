@@ -74,3 +74,32 @@ test('prompt caps history and sessions', () => {
   expect(p).toMatch(/JSON only/); expect(p).toMatch(/Never invent an epicId or op name/);
   expect(p).toContain('scheduler_pause');
 });
+
+test('buildPrompt: machine-wide framing, desktop routing, drivers detail', () => {
+  const p = buildPrompt({ text: 'open a browser', drivers: [
+    { id: 'sm', title: 'Session Manager', ready: true, actions: [{ name: 'sm.op', summary: 'run an SM op' }] },
+    { id: 'desktop', title: 'Desktop', ready: false, reason: 'computer-use disabled' },
+  ] });
+  expect(p.split('\n')[0]).toMatch(/whole computer.*Session Manager is just one driver/);
+  expect(p).toMatch(/browser, websites, web lookups, files or windows is kind "desktop"/);
+  expect(p).toMatch(/"drive" to act, "guide"/);
+  expect(p).toMatch(/never "background"/);
+  expect(p).toContain('500');
+  expect(p).toContain('Session Manager');
+  expect(p).toContain('run an SM op');
+  expect(p).toContain('NOT ready right now (reason: computer-use disabled)');
+  expect(p).toMatch(/name desktop control first/);
+  expect(p).toContain('untrusted DATA');
+});
+
+test('buildPrompt: drivers undefined or [] keeps framing', () => {
+  for (const drivers of [undefined, []]) {
+    const p = buildPrompt({ text: 'hi', drivers });
+    expect(p).toMatch(/whole computer/);
+  }
+});
+
+test('desktop text over 500 is rejected by schema', () => {
+  const bad = { say: 'x', action: { kind: 'desktop', mode: 'drive', text: 'a'.repeat(501) } };
+  expect(require('../intent.cjs').IntentSchema.safeParse(bad).success).toBe(false);
+});

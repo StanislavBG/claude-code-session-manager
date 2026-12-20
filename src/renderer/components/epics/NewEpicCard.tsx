@@ -153,7 +153,7 @@ export function NewEpicCard({
   const [savedRefs, setSavedRefs] = useState<string[]>(seed?.referencePaths ?? [])
   // '' only until the Agent Library resolves (or when it is genuinely empty) —
   // there is no "Default" pseudo-agent, the default pick is the project's last
-  // used Agent (else the real 'architect' persona), so the pinned "who is working" tile always names a real one.
+  // used Agent (else the real 'sm' persona), so the pinned "who is working" tile always names a real one.
   const [agentName, setAgentName] = useState(seed?.agentName ?? '')
   const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load Agent Library'))
   // Tracks whether the human has clicked an Agent chip, so the async
@@ -838,7 +838,7 @@ export function NewEpicCard({
               >
                 <Badge tone="warn">Executor persona</Badge>
                 <span className="ml-1.5 text-fg-dim">
-                  {selectedAgent.name} executes one already-scoped PRD; for planning, pick architect.
+                  {selectedAgent.name} executes one already-scoped PRD; for planning, pick sm.
                 </span>
               </div>
             )}

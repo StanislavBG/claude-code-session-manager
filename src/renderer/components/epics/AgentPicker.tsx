@@ -42,6 +42,10 @@ export const NO_AGENT = '__none__'
 const NONE_DOT = '#8a7a60'
 const NONE_ROLE = 'Plain Claude — no persona'
 
+/** Develop-loop workers and subagent-only personas: never offered as a session Actor. */
+export const HIDDEN_FROM_PICKER = ['dev-lead', 'validator', 'plan-reviewer', 'competitive-researcher']
+const PINNED = 'sm'
+
 function roleOf(agent: AgentPersona): string | null {
   return agent.title?.split(' — ')[1] || agent.description || null
 }
@@ -64,10 +68,17 @@ export function AgentPicker({
   onChange: (name: string) => void
   allowNone?: boolean
 }) {
-  const noneSelected = allowNone && (value === NO_AGENT || agents.length === 0)
-  const selected = noneSelected ? null : (agents.find((a) => a.name === value) ?? agents[0] ?? null)
-  const architect = agents.find((a) => a.name === 'architect') ?? null
-  const groups = groupAgentsByDepartment(agents.filter((a) => a.name !== 'architect'))
+  const pinned = agents.find((a) => a.name === PINNED) ?? null
+  // architect is superseded by sm; hide it only when sm is installed.
+  const isHidden = (name: string) => HIDDEN_FROM_PICKER.includes(name) || (pinned !== null && name === 'architect')
+  const visible = agents.filter((a) => !isHidden(a.name))
+  const matched = agents.find((a) => a.name === value) ?? null
+  const fallback = visible[0] ?? null
+  const noneSelected = allowNone && (value === NO_AGENT || (!matched && !fallback))
+  const selected = noneSelected ? null : (matched ?? fallback)
+  // A hidden current value still renders as one extra option so UI and state agree.
+  const hiddenCurrent = selected && isHidden(selected.name) ? selected : null
+  const groups = groupAgentsByDepartment(visible.filter((a) => a.name !== PINNED))
   const renderOption = (a: AgentPersona) => {
     const role = roleOf(a)
     return (
@@ -91,7 +102,7 @@ export function AgentPicker({
         {noneSelected ? (
           <>
             <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: NONE_DOT }} />
-            <span className="font-mono text-[13px] font-semibold text-fg">None</span>
+            <span className="font-mono text-[13px] font-semibold text-fg">claude</span>
             <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg-faint">{NONE_ROLE}</span>
           </>
         ) : selected ? (
@@ -110,15 +121,16 @@ export function AgentPicker({
         aria-label="Agent"
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         value={noneSelected ? NO_AGENT : (selected?.name ?? '')}
-        disabled={!allowNone && agents.length === 0}
+        disabled={!allowNone && !selected}
         onChange={(e) => onChange(e.target.value)}
       >
-        {architect && renderOption(architect)}
+        {pinned && renderOption(pinned)}
         {allowNone && (
           <option value={NO_AGENT} data-testid="new-epic-agent-none" data-selected={noneSelected ? 'true' : 'false'}>
-            None — plain Claude, no persona
+            claude — no persona
           </option>
         )}
+        {hiddenCurrent && renderOption(hiddenCurrent)}
         {groups.map(({ department, agents: deptAgents }) => (
           <optgroup key={department} label={department}>
             {deptAgents.map(renderOption)}

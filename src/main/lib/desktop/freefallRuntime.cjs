@@ -617,4 +617,4 @@ function createFreefallRuntime(opts = {}) {
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };
+module.exports = { lastLine, DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

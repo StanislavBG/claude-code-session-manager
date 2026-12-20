@@ -2,7 +2,13 @@
 // Short plain-language summary of an agent-op result for the Ambient Agent to speak.
 
 const MAX = 300;
-const SECRET = /token|secret|key|password|auth/i;
+const SECRET_SEGMENTS = new Set(['token', 'secret', 'password', 'auth', 'apikey', 'key']);
+
+/** True when a camelCase/snake/kebab segment of k is a secret word (apiKey yes, keyboard no). */
+function isSecretKey(k) {
+  const segs = String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[\s_\-.]+/).map((x) => x.toLowerCase()).filter(Boolean);
+  return segs.some((x) => SECRET_SEGMENTS.has(x)) || SECRET_SEGMENTS.has(String(k).toLowerCase().replace(/[_\-.]/g, ''));
+}
 
 function cap(s) {
   const t = String(s).replace(/\s+/g, ' ').trim();
@@ -34,7 +40,7 @@ function summarizeOpResult(opName, result) {
     const parts = [];
     for (const [k, v] of Object.entries(result)) {
       if (parts.length >= 5) break;
-      if (SECRET.test(k)) continue;
+      if (isSecretKey(k)) continue;
       if (Array.isArray(v)) parts.push(`${k}: ${v.length} items`);
       else if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) parts.push(`${k}: ${v}`);
     }

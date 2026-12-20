@@ -27,3 +27,16 @@ test('desktop.status', () => {
   expect(r).not.toContain('not-installed');
   expect(r.endsWith(' A task is running.')).toBe(true);
 });
+
+test('desktop.status enabled but not installed, no reason', () => {
+  const r = s('desktop.status', { enabled: true, installed: false });
+  expect(r).toBe(`Desktop control is not ready: ${refusalText('not-installed').replace(/[.\s]+$/, '')}.`);
+});
+
+test('secret filter matches whole key segments only', () => {
+  const r = s('x', { keys: 3, keyboard: 'us', monkey: 1, author: 'a', apiKey: 'K1', auth_token: 'T1', secret: 'S1' });
+  expect(r).toContain('keys: 3');
+  expect(r).toContain('keyboard: us');
+  expect(r).not.toMatch(/K1|T1|S1/);
+  expect(s('x', { author: 'a', monkey: 1 })).toBe('author: a, monkey: 1');
+});

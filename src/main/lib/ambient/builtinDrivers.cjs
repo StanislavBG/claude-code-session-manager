@@ -240,9 +240,9 @@ function createSessionDriver(deps) {
 /** Last non-empty output line, ANSI-stripped, ≤300 chars; 'Done.' when nothing speakable. */
 function lastLineSay(output) {
   if (typeof output !== 'string') return 'Done.';
-  // eslint-disable-next-line no-control-regex
-  const lines = output.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const last = lines.length ? lines[lines.length - 1] : '';
+  const { stripAnsi } = require('../app-preview/appPreviewScripts.cjs');
+  const { lastLine } = require('../desktop/freefallRuntime.cjs');
+  const last = lastLine(stripAnsi(output));
   if (!/[\p{L}\p{N}]/u.test(last)) return 'Done.';
   return last.length > 300 ? last.slice(0, 299) + '…' : last;
 }

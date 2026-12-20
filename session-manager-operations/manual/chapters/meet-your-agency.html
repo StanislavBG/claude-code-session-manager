@@ -23,29 +23,42 @@ say what you want, and you sign off on what comes back.</aside>
 <table class="manual-table">
   <thead><tr><th>Role</th><th>What they do</th><th>When you meet them</th></tr></thead>
   <tbody>
-    <tr><td>Architect</td><td>Plans the work with you and breaks it into small work orders. Never
-    builds.</td><td>At the start of a Session, while you're still describing what you want.</td></tr>
+    <tr><td>sm</td><td>The operator. Runs the app for you, plans the work with you and breaks it
+    into small work orders.</td><td>When you pick it for a Session, while you describe what you
+    want.</td></tr>
+    <tr><td>claude</td><td>Plain Claude with no persona. Talks and works with no agency
+    rules.</td><td>When you pick it for a Session instead of sm.</td></tr>
     <tr><td>Dev-lead</td><td>Builds one work order at a time, in the background.</td><td>While the
     Scheduler is running your work orders, usually without you watching.</td></tr>
+    <tr><td>Plan-reviewer</td><td>Reads a plan's work orders before any of them run.</td><td>Right
+    after a plan is queued.</td></tr>
     <tr><td>Validator</td><td>Checks a finished plan once and gives a verdict on each work
     order.</td><td>After the last work order in a plan lands.</td></tr>
-    <tr><td>Project Home builder</td><td>Writes a one-page overview of a project.</td><td>Only
-    when you ask for one.</td></tr>
+    <tr><td>Specialists</td><td>Project Home, Demo Video, Competitor matrix, 3D art and MD
+    curator. Each does one kind of job.</td><td>The first time you press their Project Home tool
+    or hot key, or a work order names them.</td></tr>
   </tbody>
 </table>
 
-<p>The architect is the agent you actually talk to. It reads your project, asks a question when
-something's unclear, and turns a big idea into a series of small, well-defined work orders. It
-never writes the code itself — every work order it plans gets handed to a dev-lead instead.
-Because planning is worth taking slowly, the architect thinks with the most capable model
-available to it.</p>
+<p>When you start a Session, the picker offers two Actors. sm is the operator, the agent you
+actually talk to. It reads your project, asks a question when something's unclear, runs the app's
+chores itself, and turns a big idea into a series of small, well-defined work orders. It never
+builds a queued work order itself — each one goes to a dev-lead instead. Pick claude instead when
+you want plain Claude with no agency persona.</p>
+
+<p>Four agents come with Session Manager on install: sm, dev-lead, plan-reviewer and validator.
+The last three are the workers of the develop loop. You never pick them; the Scheduler hires
+them for each work order.</p>
 
 <p>A dev-lead does exactly one work order, start to finish, with no view of the bigger plan.
 It reads the work order, makes the change, runs the checks it was given, and reports back. A
-dev-lead never decides what gets built or in what order — that call was already made by the
-architect before the work order reached it. Since a work order is already small and clearly
+dev-lead never decides what gets built or in what order — sm already made that call before the
+work order reached it. Since a work order is already small and clearly
 scoped, a dev-lead runs on a faster, lighter model built for focused building rather than open
 planning.</p>
+
+<p>The plan-reviewer reads a new plan's work orders before any of them run, and flags one that
+is unclear or too big.</p>
 
 <p>The validator only appears once, at the end of a plan, after every one of its work orders has
 landed. It re-runs each one's own checks, compares the real result against what was promised, and
@@ -53,9 +66,13 @@ gives a pass-or-fail verdict for each work order in the plan. It never edits you
 never adds new work orders of its own — it only reports what it found. Like a dev-lead, it runs on
 a fast model, because checking finished work is also a small, clear job.</p>
 
-<p>A fourth agent, the Project Home builder, writes a single overview page for a project — what it
-is, how it's built, how to run it. It only runs when you ask for one; it never writes a page on
-its own.</p>
+<p>Specialists, like the Project Home builder, Demo Video, Competitor matrix, 3D art and the MD
+curator, are not installed up front. You start one from its own Project Home tool or hot key, or
+a work order names it as its agent, and it installs itself the first time. Until then it isn't in
+the New Session picker.</p>
+
+<p>A Task, a single background run for a project, doesn't need an agent at all. It can run with
+just a model and an effort level, and no persona.</p>
 
 <h2>How a job flows</h2>
 
@@ -63,7 +80,7 @@ its own.</p>
 
 <ol class="manual-flow">
   <li><strong>You describe</strong> what you want, in your own words.</li>
-  <li><strong>Architect plans</strong> the work and breaks it into small work orders.</li>
+  <li><strong>sm plans</strong> the work and breaks it into small work orders.</li>
   <li><strong>Work orders queued</strong> — each one waits its turn, ready to run.</li>
   <li><strong>Dev-leads build</strong> them, one work order at a time, in the background.</li>
   <li><strong>Validator checks</strong> every finished work order against what was promised.</li>
@@ -98,11 +115,11 @@ quietly go wrong — and no natural point to stop and check the result before mo
 <p>None of this runs without you. You still describe the goal, approve the plan before any work
 order runs, and read what comes back. The agency does the typing; you stay the director.</p>
 
-<p>The four roles above are the ones Session Manager ships with, but they aren't the only agents
+<p>The core four are the ones Session Manager ships with, but they aren't the only agents
 you can have. You can write your own, with their own job description and their own rules, and add
 them to your team. <a href="#agents-and-missions">Shaping your team</a> covers how.</p>
 
-<aside class="manual-tip"><strong>Try this:</strong> next time the architect hands you a plan,
+<aside class="manual-tip"><strong>Try this:</strong> next time sm hands you a plan,
 read the list of work orders before you approve it. That's the moment you're actually
 directing.</aside>
 
@@ -110,7 +127,8 @@ directing.</aside>
   <h2>What you learned</h2>
   <ul>
     <li>Session Manager works like a small agency: you're the client and director, not the typist.</li>
-    <li>The architect plans and breaks work into small work orders — it never builds.</li>
+    <li>You pick sm (the operator) or claude (no persona). sm plans and breaks work into small work orders; dev-lead, plan-reviewer and validator do the rest.</li>
+    <li>Specialists install themselves the first time you start one; a Task can run with just a model and effort.</li>
     <li>A dev-lead builds exactly one work order at a time, in the background, with no view of the
     bigger plan.</li>
     <li>The validator checks a finished plan once, gives a pass-or-fail verdict per work order,

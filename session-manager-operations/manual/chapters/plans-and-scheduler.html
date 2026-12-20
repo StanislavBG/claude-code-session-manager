@@ -1,13 +1,13 @@
 <h1>Work that runs while you're away — plans and the Scheduler</h1>
 
-<p class="lede">A big idea doesn't run as one giant task. The architect turns it into small,
+<p class="lede">A big idea doesn't run as one giant task. sm turns it into small,
 written work orders, and the Scheduler runs them in the background, in order, while you do
 something else. This chapter shows you how a work order is written, how the Scheduler decides
 what to run and when, and how you step in.</p>
 
 <h2>A work order is a written contract</h2>
 
-<p>When you ask the architect to build something, it doesn't just start typing. It writes a work
+<p>When you ask sm to build something, it doesn't just start typing. It writes a work
 order first — a short, plain document with four parts, so a dev-lead can pick it up later and know
 exactly what to do.</p>
 
@@ -33,7 +33,7 @@ ticket, because you won't be there to answer questions.</aside>
 
 <h2>From your idea to a queue of work orders</h2>
 
-<p>You bring the architect an idea in your own words — a bug to fix, a feature to add. It asks
+<p>You bring sm an idea in your own words — a bug to fix, a feature to add. It asks
 about anything unclear, then splits the idea into small work orders that can each finish on their
 own. Typing <code>/develop</code> starts this, but saying what you want works just as well.</p>
 
@@ -46,7 +46,7 @@ time.</p>
 other's changes. When one finishes cleanly, its result is folded back into your real project.</p>
 
 <ol class="manual-flow">
-  <li><strong>The architect</strong> writes the work order and adds it to the queue.</li>
+  <li><strong>sm</strong> writes the work order and adds it to the queue.</li>
   <li><strong>The Scheduler waits</strong> for a free slot and for any dependency to finish.</li>
   <li><strong>A dev-lead runs it</strong> in its own copy of the project.</li>
   <li><strong>It reports back</strong>, and its result is folded into your project.</li>
@@ -183,7 +183,7 @@ order finished. They arrive once the hold ends, so a hold never loses them.</p>
   <li><strong>Run now</strong> starts the next ready work order right away.</li>
 </ol>
 
-<p>To drop a work order that hasn't finished, ask the architect to cancel it. A Pending one is
+<p>To drop a work order that hasn't finished, ask sm to cancel it. A Pending one is
 retired; a Running one is stopped. Its row then reads <code>cancelled</code> in grey. A cancel is
 your choice, so it never counts as a failure and never holds up the Session. A finished work order
 can't be cancelled — reset it if it should run again.</p>

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 
 /** chat:external-send with humanRelay 'ambient' is the owner's dictated words → origin 'human'. */
 const h = vi.hoisted(() => {
@@ -14,7 +14,16 @@ const h = vi.hoisted(() => {
   ;(globalThis as any).window = { api, addEventListener: () => {}, removeEventListener: () => {} }
   return state
 })
-import { useChat } from '../chat'
+
+// chat.ts registers onExternalSend once at module load. Under the shared-module
+// 'pure' pool another file (toolTraceParity) could load chat first against its own
+// window.api, leaving h.handler null. Reset + dynamic import binds it to this mock;
+// vi.resetModules also keeps this file out of the pure (isolate:false) pool.
+let useChat: typeof import('../chat').useChat
+beforeAll(async () => {
+  vi.resetModules()
+  ;({ useChat } = await import('../chat'))
+})
 
 describe('onExternalSend humanRelay', () => {
   let send: ReturnType<typeof vi.fn>

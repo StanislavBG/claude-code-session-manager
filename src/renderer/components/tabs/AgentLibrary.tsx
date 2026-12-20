@@ -380,7 +380,7 @@ function AgentLibraryComponent() {
         detail={
           obj ? (
             <>
-              {saved?.upgrade && !isNew && <PersonaUpgradeNotice persona={saved} onDone={() => load(saved.name)} />}
+              {(saved?.upgrade || saved?.retire) && !isNew && <PersonaUpgradeNotice persona={saved} onDone={() => load(saved.name)} />}
               <AgentSheet
               obj={obj}
               set={set}

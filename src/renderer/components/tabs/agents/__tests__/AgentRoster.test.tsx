@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { AgentRoster, sortRoster } from '../AgentRoster'
 import type { AgentPersona } from '../../../../../preload/api'
+import { useToast } from '../../../../state/toast'
 
 const mk = (name: string, loadout?: string): AgentPersona =>
   ({
@@ -17,8 +18,9 @@ let container: HTMLDivElement
 let root: Root
 const onOpen = vi.fn()
 
+const reset = vi.fn()
 async function mount(personas: AgentPersona[]) {
-  ;(window as unknown as { api: unknown }).api = { agents: { armory: vi.fn().mockResolvedValue({ mcpServers: [] }) } }
+  ;(window as unknown as { api: unknown }).api = { agents: { armory: vi.fn().mockResolvedValue({ mcpServers: [] }), resetDefaultConfig: reset } }
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -105,5 +107,48 @@ describe('AgentRoster', () => {
     expect(onOpen).toHaveBeenCalledWith('mid')
     await click(cards[2])
     expect(onOpen).toHaveBeenLastCalledWith('bob')
+  })
+  const rt = (name: string, retire: object, extra: object = {}) => ({ ...mk(name, 'equipped'), retire, ...extra }) as AgentPersona
+  const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
+  it('retire chips per kind; upgrade wins', async () => {
+    await mount([
+      rt('a', { kind: 'retired', replacedBy: 'sm', edited: false }),
+      rt('b', { kind: 'optional', edited: false }),
+      rt('c', { kind: 'retired', replacedBy: 'sm', edited: true }),
+      rt('d', { kind: 'retired', edited: false }, { upgrade: { installedVersion: 1, bundledVersion: 2, edited: false, bundledBody: '' } }),
+    ])
+    expect(q('agent-roster-retire-a')!.textContent).toBe('replaced by sm')
+    expect(q('agent-roster-retire-b')!.textContent).toBe('installs on first use')
+    expect(q('agent-roster-retire-c')!.textContent).toBe('edited — kept')
+    expect(q('agent-roster-retire-d')).toBeNull()
+    expect(q('agent-roster-upgrade-d')).toBeTruthy()
+  })
+  it('Default configuration hidden without eligible personas', async () => {
+    await mount([mk('x', 'bare'), rt('c', { kind: 'retired', edited: true })])
+    expect(q('agent-roster-default-config')).toBeNull()
+  })
+  it('confirm lists remove/keep and calls resetDefaultConfig', async () => {
+    reset.mockReset().mockResolvedValue({ removed: ['a', 'b'], kept: ['c'] })
+    const sp = vi.spyOn(useToast.getState(), 'show')
+    await mount([rt('a', { kind: 'retired', edited: false }), rt('b', { kind: 'optional', edited: false }), rt('c', { kind: 'retired', edited: true })])
+    await click(q('agent-roster-default-config'))
+    expect(q('agent-roster-default-config-remove-list')!.textContent).toBe('a, b')
+    expect(q('agent-roster-default-config-keep-list')!.textContent).toBe('c')
+    await click(q('agent-roster-default-config-confirm-btn'))
+    expect(reset).toHaveBeenCalled()
+    expect(sp).toHaveBeenCalledWith('info', 'Removed 2 agents; kept 1')
+    expect(q('agent-roster-default-config-confirm')).toBeNull()
+    sp.mockRestore()
+  })
+  it('rejected reset toasts the error only and closes', async () => {
+    reset.mockReset().mockRejectedValue(new Error('bad'))
+    const sp = vi.spyOn(useToast.getState(), 'show')
+    await mount([rt('a', { kind: 'retired', edited: false })])
+    await click(q('agent-roster-default-config'))
+    await click(q('agent-roster-default-config-confirm-btn'))
+    expect(sp).toHaveBeenCalledWith('error', 'bad')
+    expect(sp).toHaveBeenCalledTimes(1)
+    expect(q('agent-roster-default-config-confirm')).toBeNull()
+    sp.mockRestore()
   })
 })

@@ -137,6 +137,12 @@ afterEach(() => {
 })
 
 describe('AgentLibrary', () => {
+  it('mounts the retire notice for a retired persona', async () => {
+    installWindowApiMock([{ ...PERSONAS[1], name: 'architect', retire: { kind: 'retired', replacedBy: 'sm', edited: false } } as AgentPersona])
+    const el = await mount()
+    expect(el.querySelector('[data-testid="persona-retire-notice"]')).toBeTruthy()
+  })
+
   it('fetches personas on mount and lists them', async () => {
     const el = await mount()
     expect(el.textContent).toContain('builder')

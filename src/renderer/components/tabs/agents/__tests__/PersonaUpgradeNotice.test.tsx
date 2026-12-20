@@ -15,6 +15,8 @@ let root: Root
 const take = vi.fn()
 const dismiss = vi.fn()
 const onDone = vi.fn()
+const retireFn = vi.fn()
+const dismissRetire = vi.fn()
 
 const mount = async (p: AgentPersona) => {
   await act(async () => { root.render(createElement(PersonaUpgradeNotice, { persona: p, onDone })) })
@@ -28,7 +30,8 @@ beforeEach(() => {
   take.mockReset().mockResolvedValue({ backupPath: '/b/x.md', seedVersion: 8 })
   dismiss.mockReset().mockResolvedValue({ ok: true })
   onDone.mockReset()
-  ;(window as unknown as { api: unknown }).api = { agents: { takeBundledPersona: take, dismissPersonaUpgrade: dismiss } }
+  ;(window as unknown as { api: unknown }).api = { agents: { takeBundledPersona: take, dismissPersonaUpgrade: dismiss, retirePersona: retireFn, dismissPersonaRetire: dismissRetire } }
+  retireFn.mockReset().mockResolvedValue({ backupPath: '/b' }); dismissRetire.mockReset().mockResolvedValue({ ok: true })
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks() })
 
@@ -79,5 +82,37 @@ describe('PersonaUpgradeNotice', () => {
   it('renders nothing when upgrade is null', async () => {
     await mount({ ...base, upgrade: null })
     expect(host.querySelector('[data-testid="persona-upgrade-notice"]')).toBeNull()
+  })
+  const ret = (r: object, up: unknown = null) => ({ ...base, upgrade: up, retire: { kind: 'retired', replacedBy: 'sm', edited: false, ...r } }) as unknown as AgentPersona
+  it('upgrade wins over retire', async () => {
+    await mount(ret({}, base.upgrade))
+    expect(host.querySelector('[data-testid="persona-upgrade-notice"]')).toBeTruthy()
+    expect(host.querySelector('[data-testid="persona-retire-notice"]')).toBeNull()
+  })
+  it('retire notice: Remove calls retirePersona, Keep calls dismissPersonaRetire', async () => {
+    await mount(ret({}))
+    const t = host.querySelector('[data-testid="persona-retire-notice"]')!.textContent
+    expect(t).toContain('replaced by sm'); expect(t).toContain('backup')
+    expect(host.querySelector('[data-testid="persona-retire-remove"]')!.textContent).toBe('Remove (backup kept)')
+    await click('persona-retire-remove')
+    expect(retireFn).toHaveBeenCalledWith({ name: 'architect' })
+    await click('persona-retire-keep')
+    expect(dismissRetire).toHaveBeenCalledWith({ name: 'architect' })
+    expect(onDone).toHaveBeenCalledTimes(2)
+  })
+  it('optional explains first-use reinstall; edited copy has Keep mine but no Remove', async () => {
+    await mount(ret({ kind: 'optional', replacedBy: undefined, edited: true }))
+    expect(host.textContent).toContain('first use')
+    expect(host.querySelector('[data-testid="persona-retire-remove"]')).toBeNull()
+    expect(host.querySelector('[data-testid="persona-retire-keep"]')).toBeTruthy()
+  })
+  it('retire error toasts', async () => {
+    retireFn.mockRejectedValue(new Error('nope'))
+    const { useToast } = await import('../../../../state/toast')
+    const sp = vi.spyOn(useToast.getState(), 'show')
+    await mount(ret({}))
+    await click('persona-retire-remove')
+    expect(sp).toHaveBeenCalledWith('error', 'nope')
+    expect(onDone).not.toHaveBeenCalled()
   })
 })

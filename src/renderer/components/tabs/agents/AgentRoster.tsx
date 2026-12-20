@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { AgentPersona, Armory } from '../../../../preload/api'
 import { COLOR_SWATCH } from './AgentDetail'
+import { useToast } from '../../../state/toast'
 
 /**
  * AgentRoster — Agents tab landing (DESIGN_SPEC.md frame 1a): a grid of character cards, loadout state
@@ -156,6 +157,23 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, v
   }
 
   const undecided = counts.undecided
+  const show = useToast((s) => s.show)
+  const [confirming, setConfirming] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const toRemove = useMemo(() => personas.filter((p) => p.retire && !p.retire.edited).map((p) => p.name), [personas])
+  const toKeep = useMemo(() => personas.filter((p) => p.retire?.edited).map((p) => p.name), [personas])
+  const runReset = async () => {
+    setResetting(true)
+    try {
+      const r = await window.api.agents.resetDefaultConfig()
+      show('info', `Removed ${r.removed.length} agents; kept ${r.kept.length}`)
+    } catch (e) {
+      show('error', (e as Error)?.message || 'failed to reset default configuration')
+    } finally {
+      setResetting(false)
+      setConfirming(false)
+    }
+  }
 
   return (
     <div data-testid="agent-roster" className="flex flex-col gap-4 p-6 h-full min-h-0 overflow-auto">
@@ -182,8 +200,26 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, v
           value={filter} onChange={(e) => onFilterChange(e.target.value)} placeholder="Filter agents, tools, packs" aria-label="Filter agents"
           className="h-9 w-56 px-3 rounded-lg bg-bg-hi border border-line text-sm text-fg placeholder:text-fg-faint"
         />
+        {toRemove.length > 0 && (
+          <button type="button" data-testid="agent-roster-default-config" onClick={() => setConfirming(true)}
+            className="h-9 px-4 rounded-lg border border-line bg-bg-hi text-sm text-fg">Default configuration</button>
+        )}
         <button type="button" onClick={onNew} className="h-9 px-4 rounded-lg bg-accent text-white text-sm font-semibold">+ New</button>
       </div>
+
+      {confirming && (
+        <div data-testid="agent-roster-default-config-confirm" className="rounded border border-line bg-bg-hi p-3 text-xs text-fg flex flex-col gap-2">
+          <div>Restore the default configuration. Removed agents get a backup copy first.</div>
+          <div>Remove: <span data-testid="agent-roster-default-config-remove-list" className="font-mono">{toRemove.join(', ')}</span></div>
+          <div>Keep (edited): <span data-testid="agent-roster-default-config-keep-list" className="font-mono">{toKeep.length ? toKeep.join(', ') : 'none'}</span></div>
+          <div className="flex gap-2">
+            <button type="button" data-testid="agent-roster-default-config-confirm-btn" disabled={resetting} onClick={runReset}
+              className="rounded border border-accent px-2 py-1 text-accent hover:bg-bg-elev disabled:opacity-50">Remove {toRemove.length}</button>
+            <button type="button" data-testid="agent-roster-default-config-cancel" disabled={resetting} onClick={() => setConfirming(false)}
+              className="rounded border border-line px-2 py-1 text-fg hover:bg-bg-elev disabled:opacity-50">Cancel</button>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Loadout state">
         {CHIPS.map((c) => (
@@ -278,6 +314,14 @@ const note = bad.length ? `${bad[0]} is failing — check it in MCP` : null
                       title={`v${p.upgrade.installedVersion} installed, v${p.upgrade.bundledVersion} bundled`}
                       className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-accent text-accent"
                     >newer version available</span>
+                  </div>
+                )}
+                {!p.upgrade && p.retire && (
+                  <div>
+                    <span
+                      data-testid={`agent-roster-retire-${p.name}`}
+                      className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-line text-fg-dim"
+                    >{p.retire.edited ? 'edited — kept' : p.retire.kind === 'retired' ? `replaced by ${p.retire.replacedBy ?? 'sm'}` : 'installs on first use'}</span>
                   </div>
                 )}
                 {state === 'equipped' && (

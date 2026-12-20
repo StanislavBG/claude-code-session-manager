@@ -32,6 +32,10 @@ function clampCountdown(v) {
 
 // The pipewire line that means the capture format is unsupported (non-global, so exec is stateless).
 const NO_OUTPUT_FORMATS_LINE = /^.*no more output formats.*$/m;
+// A kernel built without --features pipewire cannot capture a Wayland screen.
+const NO_PIPEWIRE_LINE = /^.*no PipeWire support.*$/m;
+/** Last non-empty line of s, or ''. */
+const lastLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
 const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
 
 const HOST = '127.0.0.1';
@@ -545,11 +549,16 @@ function createFreefallRuntime(opts = {}) {
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
           if (code !== 0) {
             // One match per exit: the matched line feeds reason, message and detail.
+            const pw = NO_PIPEWIRE_LINE.exec(out) || NO_PIPEWIRE_LINE.exec(err);
+            if (pw) {
+              return resolve(withMessage({ ok: false, outcome: 'error', reason: 'capture-backend-missing', detail: pw[0].trim().slice(0, 200) }));
+            }
             const fmt = NO_OUTPUT_FORMATS_LINE.exec(out) || NO_OUTPUT_FORMATS_LINE.exec(err);
             if (fmt) {
               return resolve(withMessage({ ok: false, outcome: 'error', reason: 'capture-format-unsupported', detail: fmt[0].trim().slice(0, 200) }));
             }
-            return resolve({ ok: false, outcome: 'error', output: capTail(err) });
+            const detail = (lastLine(err) || lastLine(out)).slice(0, 200);
+            return resolve(withMessage({ ok: false, outcome: 'error', reason: 'kernel-failed', detail, output: capTail(err) }));
           }
           resolve({ ok: true, outcome: 'done', output: capTail(out) });
         };

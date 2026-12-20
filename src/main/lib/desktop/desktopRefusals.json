@@ -22,6 +22,8 @@
   "mode-unavailable-for-provider": "The Demo provider only allows dry-run and guide. Pick another mode or a real provider in Freefall.app.",
   "freefall-refused": "Freefall.app refused the task. Check Freefall.app, then try again.",
   "capture-format-unsupported": "Screen capture failed: this desktop offers a screen format the desktop-control kernel does not accept yet (known on Pop!_OS COSMIC). Session Manager's own kernel build fixes it.",
+  "capture-backend-missing": "This desktop kernel build cannot capture a Wayland screen; it needs the PipeWire-enabled kernel.",
+  "kernel-failed": "The desktop control kernel stopped with an error. Check the log line or reinstall it.",
   "port-in-use": "Another program is using the port desktop control needs.",
   "brain-not-ready": "Desktop control is still starting. Try again in a moment.",
   "brain-exited": "Desktop control stopped while starting. Check the model provider and try again.",

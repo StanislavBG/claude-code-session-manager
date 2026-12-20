@@ -222,6 +222,7 @@ async function runDesktopTask(d, getBody, origin, { supervised = false } = {}) {
     const r = await d.runtime().runTask({ ...p.data, supervised: supervised === true });
     status = 200; out = r;
     line.outcome = outcomeOf(r);
+    if (r && typeof r.reason === 'string' && r.reason !== line.outcome) line.reason = String(r.reason).slice(0, 60);
     return { status, out };
   } finally {
     d.audit(line);

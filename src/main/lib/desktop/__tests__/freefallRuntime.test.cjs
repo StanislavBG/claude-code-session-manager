@@ -167,7 +167,7 @@ test('ac-4 validation + non-zero exit', async () => {
   }
   expect(h.spawns).toHaveLength(0);
   const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
-  expect(r).toMatchObject({ ok: false, outcome: 'error', output: 'boom' });
+  expect(r).toMatchObject({ ok: false, outcome: 'error', reason: 'kernel-failed', detail: 'boom', output: 'boom' });
 });
 
 test('ac-5 refusals, consent, busy, timeout', async () => {
@@ -322,8 +322,24 @@ test('client capture-format failure maps to capture-format-unsupported; other er
   expect(r).toMatchObject({ ok: false, reason: 'capture-format-unsupported', detail: LINE });
   expect(r.message).toMatch(/^Screen capture failed/);
   const other = await run('error: something else', 1);
-  expect(other).toMatchObject({ ok: false, outcome: 'error', output: 'boom' });
-  expect(other.reason).toBeUndefined();
+  expect(other).toMatchObject({ ok: false, outcome: 'error', reason: 'kernel-failed', detail: 'boom', output: 'boom' });
+});
+
+test('no PipeWire support line maps to capture-backend-missing, checked before capture-format', async () => {
+  const PW = 'error: this build has no PipeWire support (Wayland capture); rebuild with --features pipewire';
+  const FMT = 'error: pipewire: the capture stream failed (no more output formats)';
+  const run = async (stdout, stderr) => {
+    const h = harness({ listening: true, onClient: (c) => setTimeout(() => { if (stdout) c.stdout.emit('data', stdout); if (stderr) c.stderr.emit('data', stderr); c.emit('exit', 1); }, 0) });
+    return h.rt.runTask({ text: 'a', mode: 'guide' });
+  };
+  for (const r of [await run(PW + '\n', ''), await run('', PW + '\n'), await run(FMT + '\n', PW + '\n')]) {
+    expect(r).toMatchObject({ ok: false, outcome: 'error', reason: 'capture-backend-missing', detail: PW });
+    expect(r.message).toMatch(/PipeWire/);
+  }
+  const g = await run('out line', 'first\nlast err line\n\n');
+  expect(g).toMatchObject({ reason: 'kernel-failed', detail: 'last err line' });
+  expect(g.message).toMatch(/kernel stopped/);
+  expect((await run('only stdout\n', '')).detail).toBe('only stdout');
 });
 
 

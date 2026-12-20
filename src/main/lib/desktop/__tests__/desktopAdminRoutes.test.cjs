@@ -164,6 +164,13 @@ test('every run-task call appends an audit line with origin, never the text', as
   expect(fs.readFileSync(settings.auditPath(home), 'utf8')).not.toMatch(/secret/);
 });
 
+test('audit line carries the runtime reason when it differs from outcome', async () => {
+  const h = harness(fakeRuntime({ runTask: vi.fn(async () => ({ ok: false, outcome: 'error', reason: 'capture-backend-missing' })) }));
+  enable(true);
+  await h.call('POST', '/admin/desktop/run-task', { text: 'hello', mode: 'guide' });
+  expect(auditLines().pop()).toEqual({ ts: 'T', textLength: 5, mode: 'guide', app: null, outcome: 'error', reason: 'capture-backend-missing', origin: 'unknown' });
+});
+
 test('audit rolls at 1 MB and never throws', () => {
   const file = settings.auditPath(home);
   fs.mkdirSync(path.dirname(file), { recursive: true });

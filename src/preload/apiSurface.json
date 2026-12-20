@@ -499,7 +499,8 @@
   "method": "resetDefaultConfig",
   "channel": "agents:reset-default-config",
   "kind": "invoke",
-  "remote": "mutate"
+  "remote": "mutate",
+  "pack": []
  },
  {
   "ns": "agents",

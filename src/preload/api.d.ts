@@ -3478,7 +3478,7 @@ export interface SessionManagerAPI {
     /** Keep mine — hides the retire notice for this persona. */
     dismissPersonaRetire: (p: { name: string }) => Promise<{ ok: true }>;
     /** Retires every unedited retired/optional persona (default-configuration clean-up). */
-    resetDefaultConfig: () => Promise<{ removed: string[]; kept: string[] }>;
+    resetDefaultConfig: () => Promise<{ removed: string[]; kept: Array<{ name: string; reason: 'edited' | 'dismissed' | 'replacement_missing' | 'error' }> }>;
     /** Raw persona `.md` text for the New Epic AIM composer (epicIntake.ts's `agentBody`),
      *  resolved via personaResolve (global persona; a same-name project file is ignored) for `cwd` — unlike
      *  `listPersonas` above, which only reads the global directory. Null when neither

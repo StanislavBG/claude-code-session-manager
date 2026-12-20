@@ -201,3 +201,12 @@ test('appPreview exposes five methods wired to appPreview:* channels; onChanged 
     electron.ipcRenderer.removeListener = origRemove;
   }
 });
+
+test('agents.resetDefaultConfig sends {} which the strict ipc schema accepts', async () => {
+  const { schemas } = require('../../main/ipcSchemas.cjs');
+  await exposedApi.agents.resetDefaultConfig();
+  const call = invokeCalls.find((c) => c.channel === 'agents:reset-default-config');
+  assert.ok(call, 'expected an invoke call on agents:reset-default-config');
+  assert.deepStrictEqual(call.payload, {});
+  assert.strictEqual(schemas.agentsResetDefaultConfig.safeParse(call.payload).success, true);
+});

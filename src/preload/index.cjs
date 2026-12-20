@@ -148,7 +148,7 @@ contextBridge.exposeInMainWorld('api', {
     dismissPersonaUpgrade: (payload) => ipcRenderer.invoke('agents:dismiss-persona-upgrade', payload),
     retirePersona: (payload) => ipcRenderer.invoke('agents:retire-persona', payload),
     dismissPersonaRetire: (payload) => ipcRenderer.invoke('agents:dismiss-persona-retire', payload),
-    resetDefaultConfig: () => ipcRenderer.invoke('agents:reset-default-config'),
+    resetDefaultConfig: () => ipcRenderer.invoke('agents:reset-default-config', {}),
     getPersonaBody: (payload) => ipcRenderer.invoke('agents:get-persona-body', payload),
     resolveModelInfo: (payload) => ipcRenderer.invoke('agents:resolve-model-info', payload),
     resolveEpicModel: (payload) => ipcRenderer.invoke('agents:resolve-epic-model', payload),

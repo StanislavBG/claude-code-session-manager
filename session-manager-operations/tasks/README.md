@@ -2,7 +2,7 @@
 
 Per-project ledger of **Tasks**. A Task is one headless `claude -p` run made for this project
 (by Session Manager under the slot cap, or imported from a direct run). Machine-local runtime
-state: git-ignored except this README.
+state: git-ignored except this README. Request body (`agent`, or `model` + `effort`): [architecture/tasks.md](../architecture/tasks.md).
 
 Session Manager's own internal model calls (`caller.pipeline: 'session-manager'`) are recorded in
 Session Manager's OWN ledger, with the served project's root in `caller.runId` — never in the ledger of

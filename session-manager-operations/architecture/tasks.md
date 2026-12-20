@@ -170,10 +170,24 @@ connection before the reply, the slot wait or the running child is aborted, and 
 The body is JSON, at most **4 MiB**. The schema is strict: an unknown key at any level gives
 `400 invalid_request`.
 
+The body has **either `agent` or `model` + `effort` — never both**. Both, neither, or only one of
+`model`/`effort` gives `400 invalid_request`. With `model` + `effort`, no persona is read, MCP servers come from the
+project pool only, and the run is recorded in the ledger under agent **`task`** — a name shared with any persona
+named `task`, so filtering `GET /admin/tasks?agent=task` returns both.
+
+**Model-shim personas are no longer needed.** A persona file whose body is ignored and exists only to pin
+`model`/`effort` for Tasks can be deleted; send the two fields instead:
+
+```json
+{ "cwd": "/home/me/Projects/Burrow", "model": "claude-opus-4-1", "effort": "high", "missionId": "daily-digest", "prompt": "Summarize yesterday's notes." }
+```
+
 | Field | Type | Default | Limits / meaning |
 | --- | --- | --- | --- |
 | `cwd` | string | — (required) | Any path inside the project. It is resolved to the project root (`resolveProjectRoot`). |
-| `agent` | string | — (required) | 1–200 chars. The persona name. Its `model` and `effort` are used; its **body is never read** into the prompt or argv. |
+| `agent` | string | — (optional) | 1–200 chars. The persona name. Its `model` and `effort` are used; its **body is never read** into the prompt or argv. |
+| `model` | string | — (optional) | 1–200 chars. No-persona path: the model id, used as given. Must be concrete (`inherit` or a non-concrete value → `422 model_unresolved`). |
+| `effort` | `'low'` \| `'medium'` \| `'high'` \| `'xhigh'` \| `'max'` | — (optional) | No-persona path: the effort level, used as given. |
 | `missionId` | string | — (required) | 1–200 chars. The caller's label, stored in the ledger. |
 | `prompt` | string | — (required) | Non-empty. Sent on **stdin**, never in argv, and passed unchanged. |
 | `timeoutSec` | int | `600` | 1–3600. Run wall clock. When it passes, the process tree is SIGKILLed and the status is `timeout`. |
@@ -211,7 +225,9 @@ The body is JSON, at most **4 MiB**. The schema is strict: an unknown key at any
    `sessionId`+`resume`, and `resume`+`persistSession:false`, which also give `400 invalid_request`. Then the
    `mcpConfig` files: `400 mcp_config_missing`.
 2. The switch: `403 tasks_disabled`.
-3. Resolve the persona with the spawn-time resolvers (`agentModelResolve.cjs` / `agentEffortResolve.cjs`).
+3. Without `agent` (the `model` + `effort` path): no persona is read. A non-concrete `model`, `inherit`
+   included, gives `422 model_unresolved`; a blank effort gives `422 effort_unresolved`. Both name agent `task`.
+   With `agent`: resolve the persona with the spawn-time resolvers (`agentModelResolve.cjs` / `agentEffortResolve.cjs`).
    - If the persona is not found: `404 unknown_agent`.
    - The model is the persona's model, or the Settings model if the persona has none or says `inherit`. If
      neither gives a concrete model: `422 model_unresolved`. There is no fallback model.

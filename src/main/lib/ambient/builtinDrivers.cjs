@@ -79,7 +79,7 @@ function createSmDriver(deps) {
     actions: () => [{
       name: 'op',
       summary: 'Run one allow-listed Session Manager agent op.',
-      args: z.object({ op: z.string().min(1), args: z.any().optional(), cwd: z.string().optional(), epicId: z.string().optional() }),
+      args: z.object({ op: z.string().min(1), args: z.any().optional(), cwd: z.string().optional(), epicId: z.string().optional(), kind: z.string().optional() }),
     }],
     status: async () => ({ ready: true }),
     run: async (action, ctx) => {
@@ -94,7 +94,7 @@ function createSmDriver(deps) {
       }
       if (aborted(ctx)) return STOPPED;
       if (!r || r.ok !== true) return { ok: false, say: opErrorSay(r && r.error), detail: r };
-      return { ok: true, say: 'Done.', detail: r.result };
+      return { ok: true, say: a.kind === 'get' ? require('./resultSay.cjs').summarizeOpResult(a.op, r.result) : 'Done.', detail: r.result };
     },
     stop: () => safeStop(() => {}),
   };
@@ -186,6 +186,16 @@ function createSessionDriver(deps) {
   };
 }
 
+/** Last non-empty output line, ANSI-stripped, ≤300 chars; 'Done.' when nothing speakable. */
+function lastLineSay(output) {
+  if (typeof output !== 'string') return 'Done.';
+  // eslint-disable-next-line no-control-regex
+  const lines = output.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const last = lines.length ? lines[lines.length - 1] : '';
+  if (!/[\p{L}\p{N}]/u.test(last)) return 'Done.';
+  return last.length > 300 ? last.slice(0, 299) + '…' : last;
+}
+
 function createDesktopDriver(deps) {
   const contract = () => require('../desktop/desktopContract.cjs');
   return {
@@ -210,7 +220,7 @@ function createDesktopDriver(deps) {
         return { ok: false, say: 'Desktop control could not finish that.' };
       }
       const out = res && res.out;
-      if (out && out.ok === true) return { ok: true, say: 'Done.', detail: out };
+      if (out && out.ok === true) return { ok: true, say: lastLineSay(out.output), detail: out };
       return { ok: false, say: contract().refusalText(out && out.reason, out && out.detail), detail: out };
     },
     stop: () => safeStop(() => deps.desktopStop()),

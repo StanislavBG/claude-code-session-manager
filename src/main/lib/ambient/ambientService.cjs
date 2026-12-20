@@ -393,7 +393,7 @@ function createAmbientService(input) {
         if (typeof oa.epicId === 'string' && !live.some((s) => s.epicId === oa.epicId)) return fail("I don't know that session.", 'unknown-session');
         if (typeof oa.cwd === 'string' && !live.some((s) => s.cwd === oa.cwd)) return fail("I don't know that session.", 'unknown-session');
         if (op.kind === 'set' && !(await gate(item, res.say))) return;
-        return runDriver(item, 'sm', { name: 'op', args: { op: a.op, args: a.args } }, 'op:' + a.op, true);
+        return runDriver(item, 'sm', { name: 'op', args: { op: a.op, args: a.args, kind: op.kind } }, 'op:' + a.op, true);
       }
       default: return fail("I didn't catch that.", 'not-understood');
     }

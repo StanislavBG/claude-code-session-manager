@@ -199,6 +199,7 @@ test('ac-5: dictation into a non-focused session confirms; get op runs directly'
   svc.handleTurn({ source: 'voice', text: 'read it' });
   await flush();
   expect(runs).toHaveLength(1);
+  expect(runs[0].action.args).toMatchObject({ op: 'epic.get', kind: 'get' });
   svc.handleTurn({ source: 'voice', text: 'tell beta hi' });
   await flush();
   expect(runs).toHaveLength(1);

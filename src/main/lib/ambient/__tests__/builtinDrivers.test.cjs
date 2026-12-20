@@ -156,3 +156,18 @@ function describeDesktopDeps() {
     expect(r).toEqual({ ready: true });
   });
 }
+
+test('sm get op speaks result; set op and missing kind say Done.', async () => {
+  const f = fakes({ runOpForAmbient: vi.fn(async () => ({ ok: true, result: { message: 'Two sessions running' } })) });
+  const d = get(f).sm;
+  expect((await d.run({ name: 'op', args: { op: 'x.get', kind: 'get' } }, ctx())).say).toBe('Two sessions running');
+  expect((await d.run({ name: 'op', args: { op: 'x.set', kind: 'set' } }, ctx())).say).toBe('Done.');
+  expect((await d.run({ name: 'op', args: { op: 'x.get' } }, ctx())).say).toBe('Done.');
+});
+
+test('desktop task speaks last output line, ANSI stripped', async () => {
+  const run = (output) => get(fakes({ runDesktopTask: vi.fn(async () => ({ status: 200, out: { ok: true, output } })) })).desktop.run({ name: 'task', args: { text: 'open', mode: 'drive' } }, ctx());
+  expect((await run('step 1\n\x1b[32mOpened Firefox.\x1b[0m  \n\n')).say).toBe('Opened Firefox.');
+  expect((await run('x\n...\n')).say).toBe('Done.');
+  expect((await run('')).say).toBe('Done.');
+});

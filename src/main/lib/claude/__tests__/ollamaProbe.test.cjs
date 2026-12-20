@@ -2,24 +2,25 @@
 
 const { listLocalModels, CONTEXT_HINT, _clearCache } = require('../ollamaProbe.cjs');
 
-const ok = (body) => ({ ok: true, json: async () => body });
+const ok = (body) => ({ ok: true, headers: { get: () => null }, text: async () => JSON.stringify(body) });
 
-function makeFetch({ tags = [], ps = [], show = {}, version = '0.40.23', onCall } = {}) {
+function makeFetch({ tags = [], ps = [], show = {}, version = '0.40.23', onCall, raw = {} } = {}) {
   const calls = [];
   const fn = async (url, init) => {
     calls.push({ url, init });
     if (onCall) await onCall(url, init);
     const p = new URL(url).pathname;
+    if (raw[p]) return raw[p]();
     if (p === '/api/version') return ok({ version });
     if (p === '/api/tags') return ok({ models: tags.map((t) => ({ name: t, size: 100 })) });
     if (p === '/api/ps') return ok({ models: ps });
     if (p === '/api/show') {
       const m = JSON.parse(init.body).model;
       const s = show[m];
-      if (s === 'fail') return { ok: false, json: async () => ({}) };
+      if (s === 'fail') return { ok: false, headers: { get: () => null }, text: async () => '{}' };
       return ok(s || {});
     }
-    return { ok: false };
+    return { ok: false, headers: { get: () => null }, text: async () => '' };
   };
   fn.calls = calls;
   return fn;
@@ -125,6 +126,33 @@ describe('listLocalModels', () => {
     expect(Date.now() - t0).toBeLessThan(180);
     expect(r.reachable).toBe(true);
     expect(r.models.every((m) => m.tools === null)).toBe(true);
+  });
+
+  it('oversized streamed body -> null, cancelled, no throw', async () => {
+    const cancel = vi.fn(async () => {});
+    let n = 0;
+    const chunk = new Uint8Array(512 * 1024);
+    const stream = () => ({
+      ok: true, headers: { get: () => null },
+      body: { getReader: () => ({ read: async () => (n++ < 10 ? { done: false, value: chunk } : { done: true }), cancel }) },
+      text: async () => { throw new Error('should not be called'); },
+    });
+    const r = await listLocalModels({ fetchImpl: makeFetch({ tags: ['a'], raw: { '/api/version': stream } }), env: {} });
+    expect(r.reachable).toBe(true);
+    expect(r.version).toBeNull();
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('oversized Content-Length -> null', async () => {
+    const big = () => ({ ok: true, headers: { get: (k) => (k === 'content-length' ? String(3 * 1024 * 1024) : null) }, text: async () => '{}' });
+    const r = await listLocalModels({ fetchImpl: makeFetch({ raw: { '/api/tags': big } }), env: {} });
+    expect(r.reachable).toBe(false);
+  });
+
+  it('invalid JSON -> null', async () => {
+    const bad = () => ({ ok: true, headers: { get: () => null }, text: async () => '{not json' });
+    const r = await listLocalModels({ fetchImpl: makeFetch({ raw: { '/api/tags': bad } }), env: {} });
+    expect(r.reachable).toBe(false);
   });
 
   it('never contacts a non-loopback base', async () => {

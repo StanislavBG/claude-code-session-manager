@@ -12,6 +12,7 @@ const SHOW_CONCURRENCY = 8;
 const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
 const DEFAULT_DEADLINE_MS = 5000;
 const CACHE_TTL_MS = 30000;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MIN_CONTEXT = 32768;
 const CONTEXT_HINT = 'Set OLLAMA_CONTEXT_LENGTH=32768 (or more) and restart Ollama — Claude Code needs a large context.';
 
@@ -30,7 +31,32 @@ async function getJson(fetchImpl, url, init, ms) {
     const run = (async () => {
       const res = await fetchImpl(url, { ...init, signal: ac.signal });
       if (!res || !res.ok) return null;
-      return await res.json();
+      // Bounded read. Accepted: an oversized/invalid /api/tags reads as unreachable; an
+      // oversized /api/show leaves that model's tools/contextLength null (show bodies are
+      // small — Ollama omits tokenizer arrays unless verbose).
+      const len = Number(res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : NaN);
+      if (Number.isFinite(len) && len > MAX_BODY_BYTES) return null;
+      let text;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_BODY_BYTES) {
+            try { await reader.cancel(); } catch { /* ignore */ }
+            return null;
+          }
+          chunks.push(value);
+        }
+        text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+      } else {
+        text = await res.text();
+        if (typeof text !== 'string' || text.length > MAX_BODY_BYTES) return null;
+      }
+      try { return JSON.parse(text); } catch { return null; }
     })();
     run.catch(() => {});
     return await Promise.race([run, timeout]);

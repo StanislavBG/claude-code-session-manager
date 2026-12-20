@@ -258,3 +258,21 @@ describe('RawLog glyph + prefix (PRD 5913)', () => {
     expect(sender.className).not.toContain('font-semibold')
   })
 })
+
+describe('RawLog per-row time', () => {
+  it('user and assistant rows carry chat-raw-time with HH:MM:SS text and the full zoned tooltip', async () => {
+    noIO()
+    const { formatTurnTimeFull } = await import('../../../lib/formatTime')
+    const at = new Date(2026, 11, 19, 22, 15, 7).getTime()
+    render(createElement(RawLog, { rows: [
+      { kind: 'turn', turn: turn({ id: 'u', role: 'user', at }) },
+      { kind: 'turn', turn: turn({ id: 'a', role: 'assistant', at }) },
+    ] }))
+    const times = all('chat-raw-time')
+    expect(times).toHaveLength(2)
+    for (const t of times) {
+      expect(t.getAttribute('title')).toBe(formatTurnTimeFull(at))
+      expect(t.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+    }
+  })
+})

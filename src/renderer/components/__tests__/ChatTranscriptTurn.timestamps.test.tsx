@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
-import { createElement } from 'react'
+import { createElement, type ComponentProps } from 'react'
+import type { Turn as TurnType } from '../ChatTranscriptTurn'
+
+type TurnProps = ComponentProps<typeof TurnType>
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 
 /**
- *
- * half of the chat verbosity dial (lib/chatVerbosity.ts). The filtering half
- * is covered by lib/__tests__/chatVerbosity.test.ts.
+ * Turn timestamps (6056): user/assistant turns show a short per-turn time
+ * (formatTurnTime) with a full zoned tooltip (formatTurnTimeFull) only at the
+ * 'detail' and 'raw' Detail-dial levels; 'summary'/'brief'/'standard' show no
+ * per-turn time, and event turns never do. Also pins which levels show the
+ * coarse chat-time-marker rows (lib/chatTimeMarkers.ts). Marker placement in
+ * the Epic feed is covered by epics/__tests__/EpicDetail.timeMarkers.test.tsx;
+ * the Raw feed's per-row time by chat/__tests__/RawLog.test.tsx.
  */
 
 function installWindowApiMock() {
@@ -47,7 +54,7 @@ function mount(el: React.ReactElement) {
 }
 
 
-const base = { cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', toolStripVariant: 'collapsible' }
+const base: Omit<TurnProps, 'turn' | 'level'> = { cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1', toolStripVariant: 'collapsible' as const }
 const at = Date.now() - 60_000
 const user = { id: 'u-1', role: 'user' as const, text: 'hello', at }
 const reply = { id: 'a-1', role: 'assistant' as const, text: 'Hi there.', at }
@@ -66,7 +73,7 @@ describe('Turn — per-turn times follow the Detail dial', () => {
       const { Turn } = await import('../ChatTranscriptTurn')
       const { formatTurnTime, formatTurnTimeFull } = await import('../../lib/formatTime')
       for (const t of [user, reply]) {
-        const el = mount(createElement(Turn, { turn: t, ...base, level } as any))
+        const el = mount(createElement(Turn, { turn: t, ...base, level } satisfies TurnProps))
         const time = el.querySelector('[data-testid="chat-turn-time"]')!
         expect(time.textContent).toBe(formatTurnTime(at))
         expect(time.getAttribute('title')).toBe(formatTurnTimeFull(at))
@@ -79,7 +86,7 @@ describe('Turn — per-turn times follow the Detail dial', () => {
     it(`shows no per-turn time at ${level}`, async () => {
       const { Turn } = await import('../ChatTranscriptTurn')
       for (const t of [user, reply]) {
-        const el = mount(createElement(Turn, { turn: t, ...base, level } as any))
+        const el = mount(createElement(Turn, { turn: t, ...base, level } satisfies TurnProps))
         expect(el.querySelector('[data-testid="chat-turn-time"]')).toBeFalsy()
         act(() => root!.unmount()); container!.remove(); root = null; container = null
       }
@@ -88,7 +95,7 @@ describe('Turn — per-turn times follow the Detail dial', () => {
 
   it('event turns are unchanged at detail', async () => {
     const { Turn } = await import('../ChatTranscriptTurn')
-    const el = mount(createElement(Turn, { turn: event, ...base, level: 'detail' } as any))
+    const el = mount(createElement(Turn, { turn: event, ...base, level: 'detail' } satisfies TurnProps))
     expect(el.querySelector('[data-testid="chat-turn-time"]')).toBeFalsy()
   })
 

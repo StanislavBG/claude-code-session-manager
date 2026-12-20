@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { TranscriptEventRef } from '../../../preload/api'
 import type { ChatPromptOrigin, ChatTurn, ToolUseTrace } from '../../state/chat'
+import { formatTurnTimeFull } from '../../lib/formatTime'
 
 /** Raw level: every turn/event in order, unfiltered; ref'd turns load their full JSONL line. */
 export type RawTone = 'passed' | 'failed' | 'neutral'
@@ -145,7 +146,7 @@ const RawRow = memo(function RawRow({ row, ctx }: { row: RawLogRow; ctx: Ctx }) 
       className="flex items-start gap-2 py-0.5"
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 24px' }}
     >
-      <span className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(rowAt(row))}</span>
+      <span data-testid="chat-raw-time" title={formatTurnTimeFull(rowAt(row))} className="w-[80px] shrink-0 font-mono text-[11px] text-fg-faint">{hms(rowAt(row))}</span>
       <span data-testid="chat-raw-glyph" aria-label={label} className={accent ? ACCENT_GLYPH_CLASS : fg ? FG_GLYPH_CLASS : PLAIN_GLYPH_CLASS}>{g}</span>
       <div className="min-w-0 flex-1">
         {loaded?.text !== undefined ? (

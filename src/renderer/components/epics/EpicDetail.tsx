@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useChat, attachTranscriptFeed, detachTranscriptFeed, type ChatTurn } from '../../state/chat'
 import { buildEpicTimeline, groupUpdateRuns, updateTone, updateText, type TimelineEvent } from '../../lib/epicTimeline'
 import { FoldLine, FoldTimeline } from '../chat/FoldLine'
@@ -51,6 +51,24 @@ import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
 import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
 import { chatTimeMarkerIds, showsTimeMarkers as levelShowsTimeMarkers } from '../../lib/chatTimeMarkers'
 import { formatHourMarker, formatTurnTimeFull } from '../../lib/formatTime'
+
+/** Ids of turns that get a coarse time marker at this level, or null when the level shows none. */
+export function timeMarkerIdsFor(level: string, turns: readonly Pick<ChatTurn, 'id' | 'role' | 'at'>[]): Set<string> | null {
+  return levelShowsTimeMarkers(level) ? chatTimeMarkerIds(turns) : null
+}
+
+/** Prefixes a feed node with its coarse time marker when the turn is in `ids`. */
+export function withTimeMarker(node: ReactNode, turn: Pick<ChatTurn, 'id' | 'at'>, ids: Set<string> | null): ReactNode {
+  if (!ids?.has(turn.id)) return node
+  return (
+    <Fragment key={`marker-${turn.id}`}>
+      <div data-testid="chat-time-marker" title={formatTurnTimeFull(turn.at)} className="text-center text-[10px] text-fg-faint">
+        {formatHourMarker(turn.at)}
+      </div>
+      {node}
+    </Fragment>
+  )
+}
 import {
   ASSISTANT_CLAMP_CHARS,
   showsToolStrip,
@@ -893,10 +911,9 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   // applied after the memoised derivation so its memo contract is unchanged.
   const groupedTimeline = useMemo(() => groupUpdateRuns(timeline), [timeline])
   // Coarse time markers (brief/standard only) — computed at render, never stored.
-  const showsTimeMarkers = levelShowsTimeMarkers(verbosity)
   const timeMarkerIds = useMemo(
-    () => (showsTimeMarkers ? chatTimeMarkerIds(visibleTurns) : null),
-    [showsTimeMarkers, visibleTurns],
+    () => timeMarkerIdsFor(verbosity, visibleTurns),
+    [verbosity, visibleTurns],
   )
   // Raw renderAfter: open question cards by turn id, built once per timeline.
   const openQuestions = useMemo(() => {
@@ -1556,18 +1573,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   )
                 }
               })()
-              if (timeMarkerIds?.has(item.turn.id)) {
-                const at = item.turn.at
-                return (
-                  <Fragment key={`marker-${item.turn.id}`}>
-                    <div data-testid="chat-time-marker" title={formatTurnTimeFull(at)} className="text-center text-[10px] text-fg-faint">
-                      {formatHourMarker(at)}
-                    </div>
-                    {node}
-                  </Fragment>
-                )
-              }
-              return node
+              return withTimeMarker(node, item.turn, timeMarkerIds)
             })}
 
             {/* In-flight turn: chat.stream/liveToolUses accumulate on

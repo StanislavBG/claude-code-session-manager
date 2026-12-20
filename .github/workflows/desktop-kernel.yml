@@ -96,9 +96,9 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev
+          sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev clang
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-          rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE"
+          rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE" --features pipewire
           mkdir -p stage && cp "src/clients/target/release/$CLIENT" stage/
       - name: Build client (Windows)
         if: matrix.os == 'win32'

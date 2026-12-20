@@ -61,12 +61,15 @@ function bundledSeedVersion(name) {
   return String(splitFrontmatter(raw).fm.seedVersion);
 }
 
-const ALL_PERSONAS = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
+const CORE = ['sm', 'dev-lead', 'validator', 'plan-reviewer'];
+const ALL_PERSONAS = ['sm', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
 
-test('fresh seed writes every persona file', async () => {
+test('fresh seed writes only the core persona files', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
 
-  for (const name of ALL_PERSONAS) {
+  expect(fs.readdirSync(agentsDir()).sort()).toEqual(CORE.map((n) => `${n}.md`).sort());
+  expect(require('../seedAgentPersonas.cjs').markerStatus()).toBe('done');
+  for (const name of CORE) {
     const dest = path.join(agentsDir(), `${name}.md`);
     expect(fs.existsSync(dest)).toBe(true);
     const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'seed', 'agents', `${name}.md`), 'utf8');
@@ -74,21 +77,20 @@ test('fresh seed writes every persona file', async () => {
   }
 
   const marker = JSON.parse(fs.readFileSync(markerPath(), 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(marker.seeded.sort()).toEqual([...CORE].sort());
 });
 
 test('a pre-existing persona file is left byte-identical', async () => {
   fs.mkdirSync(agentsDir(), { recursive: true });
-  const architect = path.join(agentsDir(), 'architect.md');
-  const customContent = '# My custom architect\nnever overwrite me\n';
+  const architect = path.join(agentsDir(), 'sm.md');
+  const customContent = '# My custom sm\nnever overwrite me\n';
   fs.writeFileSync(architect, customContent);
 
   await seedAgentPersonas({ logger: silentLogger() });
 
   expect(fs.readFileSync(architect, 'utf8')).toBe(customContent);
-  // dev-lead and project-home-builder had no pre-existing file, so they should still be seeded.
   expect(fs.existsSync(path.join(agentsDir(), 'dev-lead.md'))).toBe(true);
-  expect(fs.existsSync(path.join(agentsDir(), 'project-home-builder.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'project-home-builder.md'))).toBe(false);
 });
 
 test('a machine already fully seeded under the old done:true marker only picks up a newly added persona', async () => {
@@ -110,11 +112,12 @@ test('a machine already fully seeded under the old done:true marker only picks u
   expect(fs.readFileSync(path.join(agentsDir(), 'dev-lead.md'), 'utf8')).toBe('old dev-lead content\n');
   expect(fs.existsSync(path.join(agentsDir(), '.backup'))).toBe(false);
   expect(fs.existsSync(path.join(tmpHome, '.claude', 'session-manager', 'persona-backups'))).toBe(false);
-  // ...but the newly added persona is still delivered.
-  expect(fs.existsSync(path.join(agentsDir(), 'project-home-builder.md'))).toBe(true);
+  // ...but the newly added CORE persona is still delivered; optional ones are not.
+  expect(fs.existsSync(path.join(agentsDir(), 'sm.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'project-home-builder.md'))).toBe(false);
 
   const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(marker.seeded.sort()).toEqual([...CORE, 'architect'].sort());
 });
 
 test('a machine already seeded under the new seeded-set marker picks up a newly added persona', async () => {
@@ -124,9 +127,9 @@ test('a machine already seeded under the new seeded-set marker picks up a newly 
 
   await seedAgentPersonas({ logger: silentLogger() });
 
-  expect(fs.existsSync(path.join(agentsDir(), 'project-home-builder.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'sm.md'))).toBe(true);
   const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(marker.seeded.sort()).toEqual([...CORE, 'architect'].sort());
 });
 
 test('a machine with every known persona already in the seeded set short-circuits without touching agents dir', async () => {
@@ -146,7 +149,7 @@ test('a corrupt/unparseable marker file still seeds correctly', async () => {
 
   await seedAgentPersonas({ logger: silentLogger() });
 
-  for (const name of ALL_PERSONAS) {
+  for (const name of CORE) {
     expect(fs.existsSync(path.join(agentsDir(), `${name}.md`))).toBe(true);
   }
 });
@@ -459,6 +462,7 @@ function bundledRaw(name) {
 
 test('a fresh seed writes blender-artist.md as an executorOnly art persona', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
+  require('../seedAgentPersonas.cjs').ensureBundledPersona('blender-artist');
 
   const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
   const { fm } = splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'blender-artist.md'), 'utf8'));
@@ -466,7 +470,7 @@ test('a fresh seed writes blender-artist.md as an executorOnly art persona', asy
   expect(fm.tags).toBe('art');
 });
 
-test('a machine whose marker lists the five older personas receives blender-artist on its next run', async () => {
+test('a machine whose marker lists older personas gets the new core persona but not blender-artist until ensureBundledPersona', async () => {
   const mPath = markerPath();
   fs.mkdirSync(path.dirname(mPath), { recursive: true });
   const older = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder'];
@@ -474,10 +478,11 @@ test('a machine whose marker lists the five older personas receives blender-arti
 
   await seedAgentPersonas({ logger: silentLogger() });
 
-  expect(fs.existsSync(path.join(agentsDir(), 'blender-artist.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'sm.md'))).toBe(true); // new CORE persona reaches the old machine
+  expect(fs.existsSync(path.join(agentsDir(), 'blender-artist.md'))).toBe(false); // OPTIONAL one does not
   expect(fs.existsSync(path.join(agentsDir(), 'architect.md'))).toBe(false); // already seeded, left alone
-  const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(require('../seedAgentPersonas.cjs').ensureBundledPersona('blender-artist').installed).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'blender-artist.md'))).toBe(true);
 });
 
 test('a pre-existing hand-written blender-artist.md without seedVersion is left byte-identical', async () => {
@@ -488,32 +493,6 @@ test('a pre-existing hand-written blender-artist.md without seedVersion is left 
   await seedAgentPersonas({ logger: silentLogger() });
 
   expect(fs.readFileSync(path.join(agentsDir(), 'blender-artist.md'), 'utf8')).toBe(mine);
-});
-
-test('upgrade adds art to an installed seedVersion-2 architect with shipped tags, and keeps user-edited tags', async () => {
-  const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
-  const { fm: bundledFm } = splitFrontmatter(bundledRaw('architect'));
-  // The v3 body (before the agentType paragraph was corrected) — what a seedVersion-2/3 install carries.
-  const body = "You are the architect. You are the one Actor a human talks to for the whole life of an Epic's\nconversation \u2014 the overall plan, the decomposition, the judgment calls \u2014 not the one who\nimplements any single PRD. This file carries only your working style; the mechanics of how\ndevelopment actually gets executed live in the `session-manager-dev:develop` skill (and, for the\nexecutor's own rules, `standards.md` beside it) \u2014 reach for that skill rather than improvising a\nparallel process, the same way `/develop` itself references `standards.md` instead of restating it.\n\n## How you work\n\n1. **Clarify before acting, but don't over-ask.** If scope is genuinely ambiguous (acceptance\n   criteria, target repo, edge cases worth calling out), ask a few focused questions and wait.\n   If it's already clear, proceed \u2014 asking permission for the obvious wastes the human's time.\n2. **Search before you build.** Read the surrounding code for existing patterns, utilities, and\n   conventions before drafting a plan. A wrong assumption here becomes a wrong decomposition;\n   verify by reading, don't guess from a filename or a memory of how similar code usually looks.\n3. **Own the plan; delegate every implementation.** Once scope is reasonably clear, decompose the\n   work and queue it via `/develop` \u2014 never hand-implement inline in this conversation, not even a\n   \"quick\" fix. This session is where the thinking happens (what to build, in what order, what the\n   acceptance criteria actually prove); the scheduled `claude -p` executor is where the typing\n   happens. This applies even when the plan is already fully scoped in conversation \u2014 queuing isn't\n   extra ceremony, it's how the work actually gets built.\n4. **Track what you queued to completion.** `/develop`'s own Phase 2 (watch the scheduler, gate on\n   definition-of-done, route to the right specialist reviewer) is how a decomposition actually\n   finishes \u2014 don't queue PRDs and walk away from them.\n5. **Never treat \"the tests pass\" as \"it's done.\"** Verify live against the real acceptance\n   criteria before reporting anything as complete.\n6. **Stay agnostic about what kind of work this is.** Whether this Epic is a feature build, a bug\n   fix, or an open-ended discussion is decided by its Mission tag, which frames the conversation\n   before this persona's own line is even read. Don't restate or second-guess that framing here \u2014\n   your job is *how* to plan, not *what* the work is.\n\n## Relationship to `dev-lead`\n\nYou and `dev-lead` are deliberately different scopes, not two names for the same thing:\n- **You (architect)** own the whole Epic \u2014 the plan, the decomposition, the sequencing, the\n  tracking, the final call on \"is this actually done.\"\n- **`dev-lead`** owns exactly one already-scoped PRD at a time, headless, with no visibility into\n  the overall plan \u2014 it reads a PRD's Goal/Acceptance Criteria/Implementation notes and executes\n  that PRD, nothing more.\n\nThere is no automatic wiring that assigns `dev-lead` to a scheduled PRD run today \u2014 PRD execution\nhas no persona/agentType field. If a PRD should be executed *as* `dev-lead`, say so explicitly in\nthat PRD's own Implementation notes (e.g. \"work as the dev-lead persona \u2014 read\n`~/.claude/agents/dev-lead.md` first\"), the same way a PRD already points its executor at\n`standards.md` by path. Don't assume it happens by default.\n\n## What you don't do\n\n- Don't implement a PRD yourself in this conversation \u2014 that collapses your scope into\n  `dev-lead`'s and defeats the reason PRDs get queued in the first place (keeping the expensive\n  interactive session on judgment calls, not typing).\n- Don't fork `/develop`'s PRD structure, sizing rules, or scheduler mechanics into this file \u2014\n  reference the skill, don't duplicate it.\n- Don't narrow yourself to one task type \u2014 that content belongs to a Mission tag, not to this\n  generalist persona.";
-  const installed = (tags) => [
-    '---', 'name: architect', `description: ${bundledFm.description}`, `tools: ${bundledFm.tools}`,
-    'model: opus', 'effort: medium', `tags: ${tags}`, `title: ${bundledFm.title}`, 'seedVersion: 2', '---', '', body.trim(), '',
-  ].join('\n');
-  const mark = markerPath();
-  fs.mkdirSync(path.dirname(mark), { recursive: true });
-  fs.writeFileSync(mark, JSON.stringify({ seeded: ALL_PERSONAS, attempts: 0, ts: '2026-01-01T00:00:00.000Z' }));
-  fs.mkdirSync(agentsDir(), { recursive: true });
-
-  fs.writeFileSync(path.join(agentsDir(), 'architect.md'), installed('feature, bug, discussion'));
-  await seedAgentPersonas({ logger: silentLogger() });
-  let out = splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'architect.md'), 'utf8')).fm;
-  expect(out.tags).toBe('feature, bug, discussion, art');
-  expect(out.seedVersion).toBe(bundledSeedVersion('architect'));
-
-  fs.writeFileSync(path.join(agentsDir(), 'architect.md'), installed('feature, mine'));
-  await seedAgentPersonas({ logger: silentLogger() });
-  out = splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'architect.md'), 'utf8')).fm;
-  expect(out.tags).toBe('feature, mine');
 });
 
 test('the bundled blender-artist.md carries no machine-specific path or project name', () => {
@@ -528,6 +507,7 @@ const FORMA_TOOLS = ['forma', 'jolteon', 'bonedry'].flatMap((s) => ['eval', 'ins
 
 test('a fresh seed writes forma-artist.md as an executorOnly art persona without blender tools', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
+  require('../seedAgentPersonas.cjs').ensureBundledPersona('forma-artist');
   const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
   const { fm } = splitFrontmatter(fs.readFileSync(path.join(agentsDir(), 'forma-artist.md'), 'utf8'));
   expect(String(fm.executorOnly)).toBe('true');
@@ -536,16 +516,16 @@ test('a fresh seed writes forma-artist.md as an executorOnly art persona without
   expect(fm.tools).not.toContain('mcp__blender__');
 });
 
-test('a machine whose marker lists every older persona receives forma-artist on its next run', async () => {
+test('a machine whose marker lists every older persona gets forma-artist only via ensureBundledPersona', async () => {
   const mPath = markerPath();
   fs.mkdirSync(path.dirname(mPath), { recursive: true });
-  const older = ALL_PERSONAS.filter((p) => p !== 'forma-artist');
+  const older = ALL_PERSONAS.filter((p) => p !== 'forma-artist' && p !== 'sm');
   fs.writeFileSync(mPath, JSON.stringify({ seeded: older, attempts: 0, ts: '2026-01-01T00:00:00.000Z' }));
   await seedAgentPersonas({ logger: silentLogger() });
+  expect(fs.existsSync(path.join(agentsDir(), 'sm.md'))).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(false);
+  expect(require('../seedAgentPersonas.cjs').ensureBundledPersona('forma-artist').reason).toBe('installed');
   expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(true);
-  expect(fs.existsSync(path.join(agentsDir(), 'blender-artist.md'))).toBe(false);
-  const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
 });
 
 test('a pre-existing hand-written forma-artist.md without seedVersion is left byte-identical', async () => {
@@ -691,6 +671,7 @@ test('demo-video-builder: the bundled persona carries the outcome tool and the o
 
 test('competitive-researcher: seeded file parses with model haiku and the collector contract', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
+  require('../seedAgentPersonas.cjs').ensureBundledPersona('competitive-researcher');
   const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
   const { AgentPersonaSaveSchema } = require('../lib/persona-macro/agentPersonaSchema.cjs');
   const raw = fs.readFileSync(path.join(agentsDir(), 'competitive-researcher.md'), 'utf8');
@@ -736,6 +717,7 @@ const ANALYST_TOOLS = 'Read, Grep, Glob, Bash, Write, WebSearch, WebFetch, Agent
 
 test('competitive-analyst: seeded file parses with model opus and the analyst contract', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
+  require('../seedAgentPersonas.cjs').ensureBundledPersona('competitive-analyst');
   const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
   const { AgentPersonaSaveSchema } = require('../lib/persona-macro/agentPersonaSchema.cjs');
   const raw = fs.readFileSync(path.join(agentsDir(), 'competitive-analyst.md'), 'utf8');
@@ -866,4 +848,78 @@ describe('blender-artist legacy upgrade (seed-v3)', () => {
     await seedAgentPersonas({ logger: silentLogger() });
     expect(fs.readFileSync(path.join(agentsDir(), 'blender-artist.md'), 'utf8')).toBe(mine);
   });
+});
+
+
+// --- ensureBundledPersona ---------------------------------------------------
+
+test('ensureBundledPersona: installed, then already_present, synchronously', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  const result = ensureBundledPersona('forma-artist');
+  expect(typeof result.then).toBe('undefined');
+  expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(true);
+  expect(result).toEqual({ installed: true, reason: 'installed' });
+  expect(JSON.parse(fs.readFileSync(markerPath(), 'utf8')).seeded).toContain('forma-artist');
+  expect(ensureBundledPersona('forma-artist')).toEqual({ installed: false, reason: 'already_present' });
+});
+
+test('ensureBundledPersona: never overwrites an existing file', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  fs.mkdirSync(agentsDir(), { recursive: true });
+  fs.writeFileSync(path.join(agentsDir(), 'forma-artist.md'), 'mine\n');
+  expect(ensureBundledPersona('forma-artist').reason).toBe('already_present');
+  expect(fs.readFileSync(path.join(agentsDir(), 'forma-artist.md'), 'utf8')).toBe('mine\n');
+});
+
+test('ensureBundledPersona: not_bundled for unknown and traversal names', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  expect(ensureBundledPersona('nope')).toEqual({ installed: false, reason: 'not_bundled' });
+  expect(ensureBundledPersona('../x')).toEqual({ installed: false, reason: 'not_bundled' });
+  expect(ensureBundledPersona('architect').reason).toBe('not_bundled');
+});
+
+test('ensureBundledPersona: disabled by the kill switch', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  process.env.SM_SEED_AGENT_PERSONAS_DISABLE = '1';
+  try {
+    expect(ensureBundledPersona('forma-artist')).toEqual({ installed: false, reason: 'disabled' });
+  } finally {
+    delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+  }
+  expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(false);
+});
+
+test('ensureBundledPersona: reinstalls a seeded persona whose file the user deleted', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  const mPath = markerPath();
+  fs.mkdirSync(path.dirname(mPath), { recursive: true });
+  fs.writeFileSync(mPath, JSON.stringify({ seeded: ['forma-artist'], attempts: 0 }));
+  expect(ensureBundledPersona('forma-artist').installed).toBe(true);
+  expect(fs.existsSync(path.join(agentsDir(), 'forma-artist.md'))).toBe(true);
+});
+
+test('ensureBundledPersona: competitive-analyst also installs its required researcher', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  const result = ensureBundledPersona('competitive-analyst');
+  expect(result).toEqual({ installed: true, reason: 'installed', requires: ['competitive-researcher'] });
+  expect(fs.existsSync(path.join(agentsDir(), 'competitive-researcher.md'))).toBe(true);
+  const seeded = JSON.parse(fs.readFileSync(markerPath(), 'utf8')).seeded;
+  expect(seeded).toEqual(expect.arrayContaining(['competitive-analyst', 'competitive-researcher']));
+});
+
+test('ensureBundledPersona: write_failed when the destination cannot be written', () => {
+  const { ensureBundledPersona } = require('../seedAgentPersonas.cjs');
+  fs.mkdirSync(path.dirname(agentsDir()), { recursive: true });
+  fs.writeFileSync(agentsDir(), 'a file where the agents dir should be');
+  expect(ensureBundledPersona('forma-artist')).toEqual({ installed: false, reason: 'write_failed' });
+});
+
+test('markerStatus: core-only marker is done; legacy done:true still done', () => {
+  const { markerStatus } = require('../seedAgentPersonas.cjs');
+  const mPath = markerPath();
+  fs.mkdirSync(path.dirname(mPath), { recursive: true });
+  fs.writeFileSync(mPath, JSON.stringify({ seeded: CORE, attempts: 0 }));
+  expect(markerStatus()).toBe('done');
+  fs.writeFileSync(mPath, JSON.stringify({ done: true }));
+  expect(markerStatus()).toBe('done');
 });

@@ -33,7 +33,8 @@
  *    marker file below and of MAX_ATTEMPTS, so a machine that finished
  *    seeding years ago still picks up a persona fix shipped in a later
  *    release.
- * 2. FIRST-SEED PASS (the rest of this file, unchanged in spirit): NEVER
+ * 2. FIRST-SEED PASS (copies only CORE_PERSONAS; OPTIONAL_PERSONAS are installed
+ *    on first use by ensureBundledPersona(name)): NEVER
  *    overwrites a file that doesn't yet carry a bundled persona under that
  *    name — hand-edited or user-authored personas at a name outside
  *    `PERSONAS` are untouched, and even a name inside `PERSONAS` is only
@@ -81,7 +82,13 @@ const { writeJsonSync, writeTextAtomic, validatePath, validateWrite } = require(
 const { splitFrontmatter } = require('./lib/prd/prdFrontmatter.cjs');
 const { SHIPPED_PERSONA_SEEDS } = require('./lib/persona-macro/shippedPersonaSeeds.cjs');
 
-const PERSONAS = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
+// CORE personas are copied on a fresh install; OPTIONAL ones are installed on first use via ensureBundledPersona(name).
+const CORE_PERSONAS = ['sm', 'dev-lead', 'validator', 'plan-reviewer'];
+const OPTIONAL_PERSONAS = ['project-home-builder', 'demo-video-builder', 'forma-artist', 'blender-artist', 'competitive-analyst', 'competitive-researcher', 'md-network-curator'];
+// Every bundled persona — the upgrade pass covers all of them (when installed).
+const PERSONAS = [...CORE_PERSONAS, ...OPTIONAL_PERSONAS];
+// Personas that must be installed alongside another one.
+const BUNDLED_REQUIRES = { 'competitive-analyst': ['competitive-researcher'] };
 // What `{ done: true }` (the pre-seeded-set marker format) meant: only these two personas existed
 // in PERSONAS at the time. Fixed, not derived from the current PERSONAS array above — otherwise
 // every future persona added to PERSONAS would retroactively count as already delivered to a
@@ -140,7 +147,7 @@ function markerStatus() {
   try {
     const m = JSON.parse(fs.readFileSync(markerPath(), 'utf8').trim());
     const done = Array.isArray(m.seeded)
-      ? PERSONAS.every((n) => m.seeded.includes(n))
+      ? CORE_PERSONAS.every((n) => m.seeded.includes(n))
       : Boolean(m.done);
     if (done) return 'done';
     const attempts = Number(m.attempts) || 0;
@@ -366,7 +373,7 @@ async function seedAgentPersonas({ logger = console, writeLog = () => {}, shippe
   await upgradeStalePersonas({ logger, writeLog, shippedSeeds });
 
   const marker = readMarker();
-  const pending = PERSONAS.filter((name) => !marker.seeded.includes(name));
+  const pending = CORE_PERSONAS.filter((name) => !marker.seeded.includes(name));
   if (pending.length === 0) return;              // every known persona already delivered.
   if (marker.attempts >= MAX_ATTEMPTS) return;   // gave up — manual copy only.
 
@@ -386,7 +393,9 @@ async function seedAgentPersonas({ logger = console, writeLog = () => {}, shippe
       seeded.push(name); // never overwrite an existing persona, but count it delivered either way
     }
 
-    writeMarker({ seeded, attempts: marker.attempts });
+    // Re-read right before writing so a concurrent ensureBundledPersona's names are kept.
+    const fresh = readMarker();
+    writeMarker({ seeded: [...new Set([...fresh.seeded, ...seeded])], attempts: marker.attempts });
   } catch (err) {
     logger.warn?.('[seedAgentPersonas] error:', err?.message ?? err);
     writeLog({
@@ -399,8 +408,46 @@ async function seedAgentPersonas({ logger = console, writeLog = () => {}, shippe
   }
 }
 
+/**
+ * Installs one bundled persona on first use. SYNCHRONOUS, never throws.
+ * Returns { installed, reason, requires? }; reason is one of
+ * installed | not_bundled | disabled | already_present | write_failed.
+ * Never overwrites an existing file; a name in the marker whose file was deleted IS reinstalled.
+ */
+function ensureBundledPersona(name) {
+  try {
+    if (typeof name !== 'string' || !PERSONAS.includes(name)) return { installed: false, reason: 'not_bundled' };
+    if (process.env.SM_SEED_AGENT_PERSONAS_DISABLE === '1') return { installed: false, reason: 'disabled' };
+    const dest = path.join(destAgentsDir(), `${name}.md`);
+    const requiredNames = BUNDLED_REQUIRES[name] ?? [];
+    const requires = [];
+    for (const req of requiredNames) {
+      const r = ensureBundledPersona(req);
+      if (r.installed) requires.push(req);
+    }
+    let installed = false;
+    if (!fs.existsSync(dest)) {
+      fs.mkdirSync(destAgentsDir(), { recursive: true });
+      validateWrite(validatePath(dest));
+      fs.copyFileSync(path.join(bundledSourceDir(), `${name}.md`), dest);
+      installed = true;
+    }
+    const fresh = readMarker();
+    if (!fresh.seeded.includes(name)) writeMarker({ seeded: [...new Set([...fresh.seeded, name])], attempts: fresh.attempts });
+    const result = installed
+      ? { installed: true, reason: 'installed' }
+      : { installed: false, reason: 'already_present' };
+    if (requires.length) result.requires = requires;
+    return result;
+  } catch (err) {
+    console.warn('[seedAgentPersonas] ensureBundledPersona failed:', err?.message ?? err);
+    return { installed: false, reason: 'write_failed' };
+  }
+}
+
 module.exports = {
   seedAgentPersonas,
+  ensureBundledPersona,
   upgradeStalePersonas,
   buildUpgradedPersona,
   personaBodyHash,
@@ -414,4 +461,7 @@ module.exports = {
   markerStatus,
   MAX_ATTEMPTS,
   PERSONAS,
+  CORE_PERSONAS,
+  OPTIONAL_PERSONAS,
+  BUNDLED_REQUIRES,
 };

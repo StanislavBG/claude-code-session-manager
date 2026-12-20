@@ -55,20 +55,22 @@ function silentLogger() {
   return { log: () => {}, warn: () => {} };
 }
 
-const ALL_PERSONAS = ['architect', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
+const ALL_PERSONAS = ['sm', 'dev-lead', 'project-home-builder', 'validator', 'demo-video-builder', 'blender-artist', 'forma-artist', 'competitive-researcher', 'competitive-analyst', 'plan-reviewer', 'md-network-curator'];
+const CORE = ['sm', 'dev-lead', 'validator', 'plan-reviewer'];
 const seedSrc = (name) => path.join(__dirname, '..', '..', 'seed', 'agents', `${name}.md`);
 
-test('a fresh homedir gets all four persona files', async () => {
+test('a fresh homedir gets only the four core persona files', async () => {
   await seedAgentPersonas({ logger: silentLogger() });
 
-  for (const name of ALL_PERSONAS) {
+  expect(fs.readdirSync(agentsDir()).sort()).toEqual(CORE.map((n) => `${n}.md`).sort());
+  for (const name of CORE) {
     const dest = path.join(agentsDir(), `${name}.md`);
     expect(fs.existsSync(dest)).toBe(true);
     expect(fs.readFileSync(dest, 'utf8')).toBe(fs.readFileSync(seedSrc(name), 'utf8'));
   }
 
   const marker = JSON.parse(fs.readFileSync(markerPath(), 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(marker.seeded.sort()).toEqual([...CORE].sort());
 });
 
 test('a homedir whose marker already lists the first three receives validator.md, and the other three files are byte-identical before and after', async () => {
@@ -76,11 +78,11 @@ test('a homedir whose marker already lists the first three receives validator.md
   fs.mkdirSync(path.dirname(mPath), { recursive: true });
   fs.writeFileSync(
     mPath,
-    JSON.stringify({ seeded: ['architect', 'dev-lead', 'project-home-builder'], attempts: 0, ts: '2026-01-01T00:00:00.000Z' })
+    JSON.stringify({ seeded: ['sm', 'dev-lead', 'project-home-builder'], attempts: 0, ts: '2026-01-01T00:00:00.000Z' })
   );
   fs.mkdirSync(agentsDir(), { recursive: true });
   const preExisting = {};
-  for (const name of ['architect', 'dev-lead', 'project-home-builder']) {
+  for (const name of ['sm', 'dev-lead', 'project-home-builder']) {
     const content = `existing ${name} content\n`;
     fs.writeFileSync(path.join(agentsDir(), `${name}.md`), content);
     preExisting[name] = content;
@@ -96,14 +98,14 @@ test('a homedir whose marker already lists the first three receives validator.md
   // (they're hand-written placeholders), so the upgrade pass leaves all
   // three alone no matter what their seedVersion is — a missing stamp is no
   // longer by itself a reason to overwrite a file a person may have written.
-  for (const name of ['architect', 'dev-lead', 'project-home-builder']) {
+  for (const name of ['sm', 'dev-lead', 'project-home-builder']) {
     expect(fs.readFileSync(path.join(agentsDir(), `${name}.md`), 'utf8')).toBe(preExisting[name]);
   }
   expect(fs.existsSync(path.join(agentsDir(), '.backup'))).toBe(false);
   expect(fs.existsSync(path.join(tmpHome, '.claude', 'session-manager', 'persona-backups'))).toBe(false);
 
   const marker = JSON.parse(fs.readFileSync(mPath, 'utf8'));
-  expect(marker.seeded.sort()).toEqual([...ALL_PERSONAS].sort());
+  expect(marker.seeded.sort()).toEqual([...CORE, 'project-home-builder'].sort());
 });
 
 // Validator jobs always run under `--json-schema` (scheduler.cjs passes

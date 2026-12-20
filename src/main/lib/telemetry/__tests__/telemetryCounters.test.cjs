@@ -70,3 +70,9 @@ test('a throwing telemetryClient.track never escapes any counter function', () =
   expect(() => counters.trackEpicCreate({}, deps)).not.toThrow();
   expect(() => counters.trackSchedulerJobFinish({ status: 'failed' }, deps)).not.toThrow();
 });
+
+test('trackEpicCreate keeps the legacy agentType architect as architect, not custom', () => {
+  const { calls, deps } = fakeClient();
+  counters.trackEpicCreate({ tag: 'feature', agentType: 'architect' }, deps);
+  expect(calls[0].props.agentType).toBe('architect');
+});

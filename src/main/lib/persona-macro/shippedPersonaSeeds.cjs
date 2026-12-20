@@ -27,6 +27,23 @@ function deepFreeze(value) {
 }
 
 const SHIPPED_PERSONA_SEEDS = deepFreeze({
+  "sm": [
+    {
+      commit: "seed-v1",
+      bodySha256: "2220598c576485dcedd1cb53ca49259189291ae542eceb7d030ad5d171fe266b",
+      fm: {
+        description: "Session Manager's operator — the one Actor you talk to in a session. Runs the app's operations (scheduler, hot keys, Tasks, feedback, releases) itself and leads development through the /develop skill, which holds the develop loop's rules.",
+        tools: "Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch, Task",
+        model: "opus",
+        effort: "medium",
+        environment: "open-web",
+        tags: "feature, bug, discussion, art",
+        title: "Engineering — Operator",
+        mcpServers: "session-manager-scheduler",
+        packs: "session-manager-dev",
+      },
+    },
+  ],
   "architect": [
     {
       commit: "dba99697",

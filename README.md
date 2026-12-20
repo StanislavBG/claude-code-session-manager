@@ -152,7 +152,7 @@ Rules the server enforces:
 
 - A new PRD must join a session a person approved. The server never creates one.
 - A new PRD must have a `gate` and a `files` list.
-- Only a session a person is in, or a job run as `architect`, can queue PRDs.
+- Only a session a person is in, or a job run as `sm`, can queue PRDs.
 - A job with `SM_SCHEDULER_JOB_MCP_TOOLS` set can call only the tools in that list.
 - A pause set by an agent ends after 30 minutes. A pause set by a person stays until `scheduler_resume`.
 
@@ -200,7 +200,7 @@ claude plugin install session-manager-dev@session-manager
 <!-- list:personas -->
 | Persona | Role |
 | --- | --- |
-| `architect` | Talks with you, plans the work, and splits it into PRDs. |
+| `sm` | Session Manager's operator: runs the app for you and leads development. |
 | `dev-lead` | Runs one PRD, start to finish, with no one watching. |
 | `validator` | Checks a finished plan, one PRD at a time. |
 | `project-home-builder` | Writes one page for Project Home. |

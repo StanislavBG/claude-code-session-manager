@@ -138,6 +138,21 @@ test('changed frontmatter counts as edited', async () => {
   }
 });
 
+test.each([
+  ['effort', /^effort: .*$/m, 'effort: low'],
+  ['mcpServers', /^mcpServers: .*$/m, 'mcpServers: forma'],
+])('changed %s frontmatter counts as edited and is kept', async (_f, re, line) => {
+  const orig = seedFile('forma-artist');
+  expect(orig).toMatch(re);
+  const t = orig.replace(re, line);
+  expect(t).not.toBe(orig);
+  put('forma-artist', t); withSm();
+  expect(mod.personaRetireFor('forma-artist', t).edited).toBe(true);
+  await expect(mod.retirePersona('forma-artist')).rejects.toThrow('edited_kept');
+  expect((await mod.resetToDefaultConfiguration()).kept).toContainEqual({ name: 'forma-artist', reason: 'edited' });
+  expect(has('forma-artist')).toBe(true);
+});
+
 test('sm absent and seeder disabled -> replacement_missing', async () => {
   process.env.SM_SEED_AGENT_PERSONAS_DISABLE = '1';
   try {

@@ -1,4 +1,4 @@
-<!-- PRD_AUTHORING.md v40 -->
+<!-- PRD_AUTHORING.md v41 -->
 # PRD Authoring Guide — Scheduler Safety Rules
 
 Rule: every PRD you queue follows the rules below.
@@ -161,7 +161,7 @@ Rule: jobs under the OS sandbox (dev-lead, validator, any `osSandboxRequired` en
 - AF_UNIX socket bind/connect is refused (`Operation not permitted`).
 - `/tmp` is read-only; only `$TMPDIR` (the job's private dir) is writable.
 - Bash network reaches only the environment allow-list (kind `network-allowlist`), and `gh` has no credentials in a job (kind `credential-denied`). Check public sites and GitHub with `http`/`gh` criteria instead; a host grant is a human edit of the project environment file, never a PRD field.
-- Writes outside the environment's write roots (e.g. a live data store) are refused (`EROFS`) and classified as an environment limit (`outside-write-roots`); `.claude/environments/` is unwritable from jobs, and an auto-fix that changes it is not landed. A live-data operation is architect-inline work, never a PRD that widens the sandbox.
+- Writes outside the environment's write roots (e.g. a live data store) are refused (`EROFS`) and classified as an environment limit (`outside-write-roots`); `.claude/environments/` is unwritable from jobs, and an auto-fix that changes it is not landed. A live-data operation is lead-inline work for the Epic's lead session, never a PRD that widens the sandbox.
 
 Gates must not run tests that open Unix sockets or hardcode `/tmp` — run those outside the job, or mark them skipped in the gate.
 Why: the CLI sandbox protects `.claude/` config dirs even inside the worktree write root; Self PRDs 1326 and 1313 parked on exactly this.

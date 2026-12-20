@@ -16,12 +16,12 @@ const { createPrdBatch } = require('../prdCreate.cjs');
 
 const base = (o) => ({ goal: 'g', implementationNotes: 'n', acceptanceCriteria: ['a'], files: ['.claude/notes/x.md'], ...o });
 
-test('warns, names path, architect and anchor', () => {
+test('warns, names path, lead session and anchor', () => {
   const [w, ...rest] = sandboxWarnings(base({ implementationNotes: 'git mv a b' }));
   expect(rest).toEqual([]);
   expect(w).toContain('.claude/notes/x.md');
   expect(w).toMatch(/refused by the job sandbox/);
-  expect(w).toMatch(/architect edits/);
+  expect(w).toMatch(/Epic's lead session edits/);
   expect(w).not.toMatch(/Write\/Edit tools/);
   expect(w).toContain('PRD_AUTHORING.md#job-sandbox-limits');
 });
@@ -79,7 +79,7 @@ test('agents/commands paths warn with no verb, never recommend Write/Edit', () =
     expect(r).toHaveLength(1);
     expect(r[0]).toContain(f);
     expect(r[0]).toMatch(/sandbox cannot write/);
-    expect(r[0]).toMatch(/architect/);
+    expect(r[0]).toMatch(/Epic's lead session/);
     expect(r[0]).toContain('PRD_AUTHORING.md#job-sandbox-limits');
     expect(r[0]).not.toMatch(/Use the Write\/Edit/);
   }

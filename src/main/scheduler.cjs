@@ -2914,7 +2914,7 @@ async function reconcilePass(state) {
         entry.statusHistory = [{
           from: null,
           to: 'needs_review',
-          reason: `fix plan lists protected path ${joined}; the job sandbox refuses writes there — architect-inline work`,
+          reason: `fix plan lists protected path ${joined}; the job sandbox refuses writes there — lead-inline work (the Epic's lead session edits it)`,
           source: 'reconcile',
           at: bornAt,
         }];
@@ -8262,7 +8262,7 @@ python3 -I -c "import json,sys; L=[o for o in (json.loads(l) for l in open(sys.a
    the scheduler's commit guard and post-run verifier read git state from this path, and a
    non-repo cwd parks even a fully green, committed run in \`needs_review\`.
    List each file under \`# Files\` as \`- <repo-relative path>\` with nothing else on the line; put any note about a file in the Implementation notes, never on its path line.
-   The job sandbox refuses every write under \`.claude/agents\`, \`.claude/commands\`, \`.claude/skills\`, \`.claude/hooks\` and \`.claude/settings*.json\` (Edit and Write too), so the fix plan must NEVER list such a path in \`# Files\`. If the only fix is there, write no fix plan and report that the edit is architect-inline work in the Epic chat (see PRD_AUTHORING.md #job-sandbox-limits).
+   The job sandbox refuses every write under \`.claude/agents\`, \`.claude/commands\`, \`.claude/skills\`, \`.claude/hooks\` and \`.claude/settings*.json\` (Edit and Write too), so the fix plan must NEVER list such a path in \`# Files\`. If the only fix is there, write no fix plan and report that the edit is lead-inline work for the Epic's lead session in the Epic chat (see PRD_AUTHORING.md #job-sandbox-limits).
 6. The PRD body MUST be self-contained — \`claude -p\` runs it on a fresh Sonnet session with NO conversation context. Include:
    - Root-cause analysis (what went wrong and why)
    - Concrete fix steps (specific files / commands / edits)
@@ -8937,7 +8937,7 @@ function autoPromoteTargetForFix(fixSlug, jobs, source) {
   const orig = healTargetForFix(fixSlug, jobs);
   if (!orig) return null;
   if (reviewLadder.isSandboxWidenPark(orig)) {
-    console.log(`[scheduler] ${source}: skip ${orig.slug} via ${fixSlug} — sandbox-widen park, needs architect reset`);
+    console.log(`[scheduler] ${source}: skip ${orig.slug} via ${fixSlug} — sandbox-widen park, needs a reset by the Epic's lead session`);
     return null;
   }
   return orig;
@@ -9068,7 +9068,7 @@ function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now(), opts = 
   const list = Array.isArray(paths) ? paths : [];
   const unavailable = opts && opts.unavailable ? String(opts.unavailable) : null;
   const evidence = unavailable ? `sandbox check unavailable: ${unavailable}` : list.join(', ');
-  const message = unavailable ? `fix plan sandbox check unavailable (${unavailable}) — not landed; needs the architect` : describeSandboxWiden(list);
+  const message = unavailable ? `fix plan sandbox check unavailable (${unavailable}) — not landed; needs the Epic's lead session` : describeSandboxWiden(list);
   const limit = { kind: 'sandbox-widen', evidence };
   if (fixRow.status !== 'needs_review') transitionJob(fixRow, 'needs_review', { reason: message, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
   fixRow.environmentLimit = { ...limit };
@@ -9076,8 +9076,8 @@ function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now(), opts = 
   const orig = healTargetForFix(fixRow.slug, jobs);
   if (!orig) return null;
   const reason = unavailable
-    ? `fix plan ${fixRow.slug} could not be checked for a sandbox environment change (${evidence}) — not landed; needs the architect`
-    : `fix plan ${fixRow.slug} proposed a sandbox environment change (${list.join(', ')}) — not landed; needs the architect`;
+    ? `fix plan ${fixRow.slug} could not be checked for a sandbox environment change (${evidence}) — not landed; needs the Epic's lead session`
+    : `fix plan ${fixRow.slug} proposed a sandbox environment change (${list.join(', ')}) — not landed; needs the Epic's lead session`;
   if (orig.status !== 'needs_review') transitionJob(orig, 'needs_review', { reason, source: 'spawnJob:sandbox-widen-refused', allowAnyFrom: true });
   orig.environmentLimit = { ...limit };
   orig.error = reason;

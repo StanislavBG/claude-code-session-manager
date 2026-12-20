@@ -8,7 +8,7 @@
 'use strict';
 
 const SANDBOX_WIDEN_MESSAGE =
-  'An auto-fix may not create or widen a job sandbox environment; the architect runs the step outside the sandbox or approves the change.';
+  "An auto-fix may not create or widen a job sandbox environment; the Epic's lead session runs the step outside the sandbox or approves the change.";
 
 /** @param {unknown} p @returns {boolean} */
 function isSandboxEnvironmentPath(p) {

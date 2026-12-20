@@ -31,7 +31,7 @@ function sandboxWarnings(input) {
   const protectedPaths = files.filter(isProtectedClaudePath);
   if (protectedPaths.length > 0) {
     return [
-      `files lists ${protectedPaths.map((p) => `\`${p}\``).join(', ')} under .claude/agents, .claude/commands, .claude/skills, .claude/hooks, .claude/environments or .claude/settings*.json — the job sandbox cannot write there (Bash, Edit and Write are all refused), so the job will fail. Remove the path from files; the architect must edit these inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
+      `files lists ${protectedPaths.map((p) => `\`${p}\``).join(', ')} under .claude/agents, .claude/commands, .claude/skills, .claude/hooks, .claude/environments or .claude/settings*.json — the job sandbox cannot write there (Bash, Edit and Write are all refused), so the job will fail. Remove the path from files; the Epic's lead session must edit these inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
     ];
   }
   const bad = files.filter(isClaudePath);
@@ -42,7 +42,7 @@ function sandboxWarnings(input) {
     .join('\n');
   if (!VERB_RE.test(text)) return [];
   return [
-    `files lists ${bad.map((p) => `\`${p}\``).join(', ')} under .claude/ and the PRD mentions git mv / git rm / rm — Bash writes there are refused by the job sandbox, so the job will park. Remove the verb or the path; the architect edits protected .claude/ paths inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
+    `files lists ${bad.map((p) => `\`${p}\``).join(', ')} under .claude/ and the PRD mentions git mv / git rm / rm — Bash writes there are refused by the job sandbox, so the job will park. Remove the verb or the path; the Epic's lead session edits protected .claude/ paths inline. See PRD_AUTHORING.md#job-sandbox-limits.`,
   ];
 }
 

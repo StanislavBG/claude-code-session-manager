@@ -240,7 +240,7 @@ test('prompt forbids listing sandbox-protected .claude paths in # Files', () => 
   assert.match(prompt, /\.claude\/skills/);
   assert.match(prompt, /\.claude\/settings\*\.json/);
   assert.match(prompt, /must NEVER list such a path/);
-  assert.match(prompt, /architect-inline work in the Epic chat/);
+  assert.match(prompt, /lead-inline work for the Epic's lead session in the Epic chat/);
 });
 
 test('prompt tells fix-plan authors to select log events by parsed type, not line prefix', () => {

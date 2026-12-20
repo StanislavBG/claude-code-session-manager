@@ -65,3 +65,27 @@ describe('assertNoCredentials', () => {
     expect(stripCredentials({ PATH: '/bin', FOO_SECRET: 's', NPM_TOKEN: 't' })).toEqual({ PATH: '/bin' });
   });
 });
+
+describe('assertNoCredentials local-model placeholder', () => {
+  const site = { site: 'chat' };
+  it('accepts the placeholder with a loopback base', () => {
+    expect(() => assertNoCredentials({ ANTHROPIC_AUTH_TOKEN: 'sm-local-model', ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' }, site)).not.toThrow();
+    expect(() => assertNoCredentials({ ANTHROPIC_AUTH_TOKEN: 'sm-local-model', ANTHROPIC_BASE_URL: 'http://[::1]:11434', ANTHROPIC_API_KEY: '' }, site)).not.toThrow();
+  });
+  it('refuses the placeholder without a loopback base', () => {
+    for (const base of [undefined, 'not a url', 'https://api.anthropic.com', 'http://127.0.0.1.evil.com']) {
+      const env = { ANTHROPIC_AUTH_TOKEN: 'sm-local-model' };
+      if (base !== undefined) env.ANTHROPIC_BASE_URL = base;
+      expect(() => assertNoCredentials(env, site)).toThrow(/ANTHROPIC_AUTH_TOKEN/);
+    }
+  });
+  it('refuses a real-looking or near-miss token even with a loopback base', () => {
+    for (const tok of ['sk-ant-x', 'SM-LOCAL-MODEL', 'sm-local-model-x', ' sm-local-model']) {
+      expect(() => assertNoCredentials({ ANTHROPIC_AUTH_TOKEN: tok, ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' }, site)).toThrow(/ANTHROPIC_AUTH_TOKEN/);
+    }
+  });
+  it('cleanChildEnv still strips the placeholder', () => {
+    const out = cleanChildEnv({ ANTHROPIC_AUTH_TOKEN: 'sm-local-model', ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' });
+    expect(out.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+  });
+});

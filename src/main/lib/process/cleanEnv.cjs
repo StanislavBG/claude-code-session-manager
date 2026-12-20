@@ -1,5 +1,6 @@
 const os = require('node:os');
 const path = require('node:path');
+const { LOCAL_AUTH_PLACEHOLDER, isLoopbackUrl } = require('../claude/localModel.cjs');
 
 const SECRET_KEY_RE = /^(?:.*_)?(TOKEN|API_?KEY|SECRET|PASSWORD|AUTHORIZATION|COOKIE|REFRESH[_-]?TOKEN|ACCESS[_-]?TOKEN)$/i;
 
@@ -117,7 +118,10 @@ const CREDENTIAL_CHECKED_SITES = Object.freeze(['scheduler-job', 'task', 'chat',
 
 /** Secret-shaped keys (SECRET_KEY_RE) present in env with a non-empty value. */
 function credentialKeys(env) {
-  return Object.keys(env || {}).filter((k) => SECRET_KEY_RE.test(k) && env[k] !== undefined && env[k] !== null && env[k] !== '');
+  return Object.keys(env || {}).filter((k) => SECRET_KEY_RE.test(k) && env[k] !== undefined && env[k] !== null && env[k] !== '')
+    // Local-model launch: the exact non-secret placeholder is allowed only
+    // when the base URL is loopback (exact-value match, never prefix/case-fold).
+    .filter((k) => !(k === 'ANTHROPIC_AUTH_TOKEN' && env[k] === LOCAL_AUTH_PLACEHOLDER && isLoopbackUrl(env.ANTHROPIC_BASE_URL)));
 }
 
 /**

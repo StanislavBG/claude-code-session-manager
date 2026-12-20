@@ -159,6 +159,26 @@ describe('EpicComposer', () => {
   it('shows no hint when idle', () => {
     const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
     expect(el.querySelector('[data-testid="epic-composer-hint"]')).toBeNull()
+    expect(el.querySelector('[data-testid="epic-composer-hints"]')).toBeNull()
+  })
+
+  it('running only: one hints line with just the working span, no separator', () => {
+    useChat.setState({ chats: { 'epic-1': { running: true } as any } })
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    const line = el.querySelector('[data-testid="epic-composer-hints"]') as HTMLElement
+    expect(line.className).toContain('mt-1 ')
+    expect(line.querySelector('[data-testid="epic-composer-hint"]')?.tagName).toBe('SPAN')
+    expect(line.querySelector('[data-testid="epic-composer-desktop-hint"]')).toBeNull()
+    expect(line.textContent).not.toContain(' · ')
+  })
+
+  it('slims the input row to 40px', () => {
+    useChat.setState({ chats: { 'epic-1': { running: true } as any } })
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    expect(el.querySelector('[data-testid="epic-composer-textarea"]')!.className).toContain('min-h-[40px]')
+    expect(el.querySelector('[data-testid="epic-composer-send"]')!.className).toContain('h-[40px]')
+    expect(el.querySelector('[data-testid="epic-composer-cancel"]')!.className).toContain('h-[40px]')
+    expect(el.innerHTML).not.toContain('44px')
   })
 
   it('shows Send (no Cancel) when the Epic is not running', () => {
@@ -386,6 +406,23 @@ describe('EpicComposer typed "computer, …"', () => {
     expect(send).not.toHaveBeenCalled()
     expect(ta.value).toBe('')
     expect(el.querySelector('[data-testid="epic-composer-desktop-hint"]')?.textContent).toBe('Start with "computer," to drive this computer')
+    const line = el.querySelector('[data-testid="epic-composer-hints"]') as HTMLElement
+    expect(line.querySelector('[data-testid="epic-composer-desktop-hint"]')?.tagName).toBe('SPAN')
+    expect(line.querySelector('[data-testid="epic-composer-hint"]')).toBeNull()
+    expect(line.textContent).not.toContain(' · ')
+  })
+
+  it('desktop on + running: both hints share one line joined by " · "', async () => {
+    useChat.setState({ chats: { 'epic-1': { running: true } as any } })
+    const el = mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots() }))
+    await act(async () => { await flushAsync(2) })
+    const lines = el.querySelectorAll('[data-testid="epic-composer-hints"]')
+    expect(lines.length).toBe(1)
+    const d = lines[0].querySelector('[data-testid="epic-composer-desktop-hint"]')!
+    const w = lines[0].querySelector('[data-testid="epic-composer-hint"]')!
+    expect(d.textContent).toBe('Start with "computer," to drive this computer')
+    expect(w.textContent).toBe('Claude is working. Queued messages are read when this step ends.')
+    expect(lines[0].textContent).toBe(`${d.textContent} · ${w.textContent}`)
   })
 
   it('"Computer: open gedit" matches', async () => {

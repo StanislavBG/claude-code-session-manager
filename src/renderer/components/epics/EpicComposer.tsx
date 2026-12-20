@@ -15,7 +15,7 @@ import { routeDesktopTask } from '../../lib/desktopRoute'
  *  can't drift apart. Was 58px alongside a separate dashed attach row above;
  *  the row is gone (see attachments.tsx's AttachButton) and a one-line prompt
  *  no longer reserves two lines, which is where the vertical space came from. */
-const CONTROL_H = 44
+const CONTROL_H = 40
 
 /** An Epic that's already completed/archived shows no composer — its
  *  claudeSessionId is dead. Parent surfaces should gate on this instead of
@@ -209,7 +209,7 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
             rows={1}
             placeholder="Message Claude…"
             title="⌘V to attach a screenshot"
-            className="min-h-[44px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl bg-transparent px-3 py-2.5 pr-[72px] text-[13px] leading-relaxed text-fg placeholder:text-fg-faint focus:outline-none"
+            className="min-h-[40px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl bg-transparent px-3 py-2.5 pr-[72px] text-[13px] leading-relaxed text-fg placeholder:text-fg-faint focus:outline-none"
           />
           <div className="absolute bottom-1.5 right-2 flex items-center gap-1.5">
             <button
@@ -244,7 +244,7 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
             type="button"
             data-testid="epic-composer-cancel"
             onClick={() => window.api.chat.cancel(epic.id)}
-            className="h-[44px] shrink-0 px-2 text-[13px] font-medium text-accent hover:text-accent/80"
+            className="h-[40px] shrink-0 px-2 text-[13px] font-medium text-accent hover:text-accent/80"
           >
             Cancel
           </button>
@@ -254,21 +254,22 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
           data-testid="epic-composer-send"
           onClick={() => void submit()}
           disabled={!canSend || sending}
-          className={`h-[44px] shrink-0 rounded-xl px-5 text-[13px] font-semibold ${
+          className={`h-[40px] shrink-0 rounded-xl px-5 text-[13px] font-semibold ${
             canSend && !sending ? 'bg-fg text-bg hover:bg-fg/90' : 'bg-bg-hi text-fg-faint'
           }`}
         >
           {running ? 'Queue' : 'Send'}
         </button>
       </div>
-      {desktopOn && (
-        <p data-testid="epic-composer-desktop-hint" className="mt-1.5 text-[11.5px] text-fg-faint">
-          Start with "computer," to drive this computer
-        </p>
-      )}
-      {running && (
-        <p data-testid="epic-composer-hint" className="mt-1.5 text-[11.5px] text-fg-faint">
-          Claude is working. Queued messages are read when this step ends.
+      {(desktopOn || running) && (
+        <p data-testid="epic-composer-hints" className="mt-1 text-[11.5px] text-fg-faint">
+          {desktopOn && (
+            <span data-testid="epic-composer-desktop-hint">Start with "computer," to drive this computer</span>
+          )}
+          {desktopOn && running && ' · '}
+          {running && (
+            <span data-testid="epic-composer-hint">Claude is working. Queued messages are read when this step ends.</span>
+          )}
         </p>
       )}
     </div>

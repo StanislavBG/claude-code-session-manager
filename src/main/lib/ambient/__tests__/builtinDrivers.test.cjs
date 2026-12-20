@@ -16,6 +16,7 @@ function fakes(over = {}) {
     runDesktopTask: vi.fn(async () => ({ status: 200, out: { ok: true } })),
     desktopReadiness: vi.fn(async () => ({ reason: null })),
     desktopStop: vi.fn(async () => {}),
+    validateParentDir: (p) => p,
     ...over,
   };
 }
@@ -195,7 +196,7 @@ function describe_newProject() {
   const { createProjectFolder } = require('../../projectFolder.cjs');
   const mkf = (over = {}) => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'amb-np-'));
-    return { parent, f: fakes({ createProjectFolder: vi.fn(createProjectFolder), recordCreatedProject: vi.fn(async () => ({})), newProjectParentDir: vi.fn(async () => parent), ...over }) };
+    return { parent, f: fakes({ createProjectFolder: vi.fn(createProjectFolder), recordCreatedProject: vi.fn(async () => ({})), newProjectParentDir: vi.fn(async () => parent), validateParentDir: (p) => p, ...over }) };
   };
   test('new_project: created verbatim, recorded, started', async () => {
     const { parent, f } = mkf();
@@ -227,6 +228,26 @@ function describe_newProject() {
     expect(r).toMatchObject({ ok: false, say: 'I created kept but the session did not start.' });
     expect(fs.existsSync(path.join(parent, 'kept'))).toBe(true);
     expect(f.startExternalNewSession).toHaveBeenCalledWith({ cwd: path.join(parent, 'kept'), prompt: 'build it' });
+  });
+  test('new_project: relative parentDir refused', async () => {
+    const { f } = mkf();
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'x', parentDir: 'rel/dir' } }, ctx());
+    expect(r).toMatchObject({ ok: false, say: "I don't know where to put new projects." });
+    expect(f.createProjectFolder).not.toHaveBeenCalled();
+    expect(f.startExternalNewSession).not.toHaveBeenCalled();
+  });
+  test('new_project: validator throw refused', async () => {
+    const { f } = mkf({ validateParentDir: () => { throw new Error('outside'); } });
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'x', parentDir: '/etc' } }, ctx());
+    expect(r).toMatchObject({ ok: false, say: "I don't know where to put new projects." });
+    expect(f.createProjectFolder).not.toHaveBeenCalled();
+    expect(f.startExternalNewSession).not.toHaveBeenCalled();
+  });
+  test('new_project: valid explicit parentDir passed unchanged', async () => {
+    const { parent, f } = mkf({ newProjectParentDir: vi.fn(async () => null) });
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'okp', parentDir: parent } }, ctx());
+    expect(r.ok).toBe(true);
+    expect(f.createProjectFolder.mock.calls[0][0].parentDir).toBe(parent);
   });
   test('new_project: no parent dir', async () => {
     const { f } = mkf({ newProjectParentDir: vi.fn(async () => null) });

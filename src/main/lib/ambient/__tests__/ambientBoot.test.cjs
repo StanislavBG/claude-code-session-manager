@@ -139,3 +139,15 @@ test('newProjectParentDir order: setting, shared parent, ~/Projects, null', asyn
   const t = mk({ enabled: false, model: 'sonnet', projectsDir: null }, { openProjects: async () => [], homedir: () => home, validatePath: (p) => p });
   expect(await t.runtime.newProjectParentDir()).toBe(path.join(home, 'Projects'));
 });
+
+test('session driver refuses new_project when injected validatePath throws', async () => {
+  const createProjectFolder = vi.fn(async () => ({ ok: true, path: '/x/y' }));
+  const t = mk({ enabled: false, model: 'sonnet' }, {
+    validatePath: () => { throw new Error('denied'); },
+    driverDeps: { createProjectFolder, newProjectParentDir: async () => '/etc' },
+  });
+  const ctx = { turnId: 't', signal: new AbortController().signal, confirm: async () => true, say: () => {} };
+  const r = await t.runtime.registry.getDriver('session').run({ name: 'new_project', args: { name: 'z', parentDir: '/etc' } }, ctx);
+  expect(r).toMatchObject({ ok: false, say: "I don't know where to put new projects." });
+  expect(createProjectFolder).not.toHaveBeenCalled();
+});

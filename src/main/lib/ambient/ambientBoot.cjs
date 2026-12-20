@@ -124,6 +124,7 @@ function createAmbientRuntime(mainDeps = {}) {
     desktopDeps: m.desktopDeps || {},
     runOpForAmbient: m.runOpForAmbient || ((...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a)),
     newProjectParentDir: () => newProjectParentDir(),
+    validateParentDir: m.validatePath || ((abs) => require('../../config.cjs').validatePath(abs)),
     ...(m.driverDeps || {}),
   };
   const registry = createDriverRegistry();

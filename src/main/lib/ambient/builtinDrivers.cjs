@@ -54,6 +54,7 @@ function defaultDeps(desktopDeps = {}) {
     createProjectFolder: (p) => require('../projectFolder.cjs').createProjectFolder(p),
     recordCreatedProject: (p) => require('../feedback-remote/createdProjects.cjs').getCreatedProjects().record(p),
     newProjectParentDir: async () => null,
+    validateParentDir: (abs) => require('../../config.cjs').validatePath(abs),
     knownProjectCwds: async () => (await require('../../agentLibrary.cjs').openProjects()).map((p) => p.cwd),
     listAgentTypes: async () => {
       const r = await require('../../agentLibrary.cjs').listPersonas();
@@ -170,6 +171,16 @@ function createSessionDriver(deps) {
     let parentDir = typeof args.parentDir === 'string' && args.parentDir ? args.parentDir : null;
     if (!parentDir) { try { parentDir = await deps.newProjectParentDir(); } catch { parentDir = null; } }
     if (!parentDir) return { ok: false, say: "I don't know where to put new projects." };
+    // Defense in depth: never trust the caller to have validated the parent (same rule as projectCreate.cjs).
+    if (typeof parentDir !== 'string' || !path.isAbsolute(parentDir) || parentDir.includes('\0')) {
+      return { ok: false, say: "I don't know where to put new projects." };
+    }
+    try {
+      if (typeof deps.validateParentDir !== 'function') throw new Error('no validator');
+      deps.validateParentDir(parentDir);
+    } catch {
+      return { ok: false, say: "I don't know where to put new projects." };
+    }
     if (aborted(ctx)) return STOPPED;
     const c = await deps.createProjectFolder({ parentDir, name });
     if (!c || c.ok !== true) {

@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,6 +25,20 @@ function purgeRequireCache() {
     try { delete require.cache[require.resolve(m)]; } catch { /* not loaded yet */ }
   }
 }
+
+// Cold-load the heavy dependency graph (config.cjs → electron stub, chokidar,
+// logs, opsOwnership, persona-macro …) ONCE, outside any per-test budget.
+// Without this the first test's beforeEach paid that whole cold require under
+// vitest's default 10 s hookTimeout (only testTimeout is raised in
+// tests/setup/vitestShared.ts), so on a loaded cold full test:unit run
+// 'fresh seed writes only the core persona files' — always first — flaked
+// while every later test (deps already cached) passed. Per-test purges below
+// drop only the two home-baking modules, so their reload stays cheap.
+beforeAll(() => {
+  require('../config.cjs');
+  require('../seedAgentPersonas.cjs');
+  purgeRequireCache();
+}, 120_000);
 
 beforeEach(() => {
   realHome = process.env.HOME;

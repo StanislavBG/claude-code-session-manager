@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { DEFAULT_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
+import { DEFAULT_ACTOR, NO_AGENT, OPERATOR_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
 import { uiPrefsPath } from '../uiPrefs'
 
 function installApi(config: { readJson: any; writeJson: any }) {
@@ -20,20 +20,24 @@ describe('pickDefaultEpicAgent', () => {
   it('exports DEFAULT_ACTOR = sm', () => {
     expect(DEFAULT_ACTOR).toBe('sm')
   })
-  it('falls back to sm when the last agent was deleted or unset', () => {
-    expect(pickDefaultEpicAgent(personas('claude', 'sm'), 'gone')).toBe('sm')
-    expect(pickDefaultEpicAgent(personas('claude', 'sm'), null)).toBe('sm')
+  it('exports OPERATOR_ACTOR = sm and NO_AGENT = __none__', () => {
+    expect(OPERATOR_ACTOR).toBe('sm')
+    expect(NO_AGENT).toBe('__none__')
   })
-  it('lastAgent wins over sm', () => {
+  it('falls back to NO_AGENT (never sm) when the last agent was deleted or unset', () => {
+    expect(pickDefaultEpicAgent(personas('claude', 'sm'), 'gone')).toBe('__none__')
+    expect(pickDefaultEpicAgent(personas('claude', 'sm'), null)).toBe('__none__')
+  })
+  it('lastAgent wins over the default', () => {
     expect(pickDefaultEpicAgent(personas('sm', 'builder'), 'builder')).toBe('builder')
   })
-  it('falls back to the first persona when there is no sm, even with a legacy architect', () => {
-    expect(pickDefaultEpicAgent(personas('claude', 'builder'), 'gone')).toBe('claude')
-    expect(pickDefaultEpicAgent(personas('claude', 'architect'), null)).toBe('claude')
+  it('never falls back to the first persona', () => {
+    expect(pickDefaultEpicAgent(personas('claude', 'builder'), 'gone')).toBe('__none__')
+    expect(pickDefaultEpicAgent(personas('architect', 'claude'), null)).toBe('__none__')
   })
-  it('returns empty string for null or empty agents', () => {
-    expect(pickDefaultEpicAgent(null, 'architect')).toBe('')
-    expect(pickDefaultEpicAgent([], undefined)).toBe('')
+  it('returns NO_AGENT for null or empty agents', () => {
+    expect(pickDefaultEpicAgent(null, 'architect')).toBe('__none__')
+    expect(pickDefaultEpicAgent([], undefined)).toBe('__none__')
   })
 })
 

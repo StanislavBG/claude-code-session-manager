@@ -91,9 +91,9 @@ describe('AgentPicker', () => {
     expect(opts(el)).toEqual(['new-epic-agent-sm', 'new-epic-agent-builder', 'new-epic-agent-designer'])
   })
 
-  it('with allowNone orders sm, claude, then groups; hidden workers absent', () => {
+  it('with allowNone orders claude, sm, then groups; hidden workers absent', () => {
     const el = mount(<AgentPicker agents={AGENTS} value="sm" onChange={() => {}} allowNone />)
-    expect(opts(el)).toEqual(['new-epic-agent-sm', 'new-epic-agent-none', 'new-epic-agent-builder', 'new-epic-agent-designer'])
+    expect(opts(el)).toEqual(['new-epic-agent-none', 'new-epic-agent-sm', 'new-epic-agent-builder', 'new-epic-agent-designer'])
     expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.textContent).toBe('claude — no persona')
   })
 

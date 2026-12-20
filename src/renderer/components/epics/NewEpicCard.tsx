@@ -152,10 +152,9 @@ export function NewEpicCard({
   const [tag, setTag] = useState<EpicTag | null>(seed ? ((seed.tag as EpicTag | null) ?? null) : 'feature')
   // Reference paths already saved on the draft; removable, merged ahead of new attachments.
   const [savedRefs, setSavedRefs] = useState<string[]>(seed?.referencePaths ?? [])
-  // '' only until the Agent Library resolves (or when it is genuinely empty) —
-  // there is no "Default" pseudo-agent, the default pick is the project's last
-  // used Agent (else the real 'sm' persona), so the pinned "who is working" tile always names a real one.
-  const [agentName, setAgentName] = useState(seed?.agentName ?? '')
+  // Default is plain claude (NO_AGENT) unless the project's last-used Agent still exists;
+  // sm is the operator agent, never the default.
+  const [agentName, setAgentName] = useState(seed?.agentName ?? NO_AGENT)
   const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load Agent Library'))
   // Tracks whether the human has clicked an Agent chip, so the async
   // default (set once listPersonas() / the last-agent read resolves) never clobbers
@@ -245,9 +244,7 @@ export function NewEpicCard({
   // Default the Actor once the personas first resolve (never after a human pick).
   useEffect(() => {
     if (!agents) return
-    if (!agentTouchedRef.current && agents.length === 0) setAgentName(NO_AGENT)
-    const preferred = pickDefaultEpicAgent(agents, lastAgentByCwd.current.get(effectiveCwdRef.current ?? '') ?? null)
-    if (!agentTouchedRef.current && preferred) setAgentName(preferred)
+    if (!agentTouchedRef.current) setAgentName(pickDefaultEpicAgent(agents, lastAgentByCwd.current.get(effectiveCwdRef.current ?? '') ?? null))
   }, [agents])
 
   useEffect(() => {
@@ -341,7 +338,7 @@ export function NewEpicCard({
       if (cancelled) return
       lastAgentByCwd.current.set(effectiveCwd, value)
       const list = agentsRef.current
-      if (agentTouchedRef.current || editDraft || justClaudeRef.current || !list || list.length === 0) return
+      if (agentTouchedRef.current || editDraft || justClaudeRef.current || !list) return
       setAgentName(pickDefaultEpicAgent(list, value))
     })
     return () => { cancelled = true }
@@ -481,7 +478,7 @@ export function NewEpicCard({
   const toggleJustClaude = (on: boolean) => {
     if (on) {
       justClaudePrevRef.current = { agentName, tag, touched: agentTouchedRef.current }
-      // Hidden pickers: the async sm default must never re-pick a persona now.
+      // Hidden pickers: the async default must never re-pick a persona now.
       agentTouchedRef.current = true
       setAgentName(NO_AGENT)
       setTag(null)
@@ -674,9 +671,10 @@ export function NewEpicCard({
       cwd: effectiveCwd,
       prompt: openingPrompt,
     })
-    if (selectedAgent && !justClaude) {
-      lastAgentByCwd.current.set(effectiveCwd, selectedAgent.name)
-      rememberEpicAgent(effectiveCwd, selectedAgent.name).catch((e) =>
+    if ((selectedAgent || agentless) && !justClaude) {
+      const remembered = selectedAgent ? selectedAgent.name : NO_AGENT
+      lastAgentByCwd.current.set(effectiveCwd, remembered)
+      rememberEpicAgent(effectiveCwd, remembered).catch((e) =>
         toast.error(e instanceof Error ? e.message : String(e)))
     }
     resetForm()
@@ -844,7 +842,7 @@ export function NewEpicCard({
               >
                 <Badge tone="warn">Executor persona</Badge>
                 <span className="ml-1.5 text-fg-dim">
-                  {selectedAgent.name} executes one already-scoped PRD; for planning, pick sm.
+                  {selectedAgent.name} executes one already-scoped PRD; for planning, pick claude; sm is for app operations.
                 </span>
               </div>
             )}

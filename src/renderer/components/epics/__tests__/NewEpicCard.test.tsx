@@ -342,10 +342,10 @@ describe('NewEpicCard', () => {
 
     expect(el.querySelector('[data-testid="new-epic-agent-default"]')).toBeNull()
     expect(el.textContent).not.toContain('Default')
-    // No 'architect' in this library, so the first persona is pinned instead —
-    // the "who is working" slot always names a real agent.
+    // Default is plain claude (no persona), never the first persona.
     const builder = el.querySelector('[data-testid="new-epic-agent-builder"]') as HTMLElement
-    expect(builder.getAttribute('data-selected')).toBe('true')
+    expect(builder.getAttribute('data-selected')).toBe('false')
+    expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.getAttribute('data-selected')).toBe('true')
     expect(el.querySelector('[data-testid="new-epic-agent-debugger"]')).not.toBeNull()
   })
 
@@ -354,11 +354,13 @@ describe('NewEpicCard', () => {
     listPersonasSpy.mockResolvedValue([
       { ...base, name: 'dev-lead', executorOnly: true },
     ])
+    // dev-lead is hidden from the picker; it is reachable only as the project's remembered agent.
+    ;(window.api.config.readJson as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true, raw: '', data: { lastEpicAgent: 'dev-lead' }, parseError: null, mtimeMs: 0, error: null })
     let el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
     const warn = el.querySelector('[data-testid="new-epic-executor-only-warning"]')
     expect(warn).not.toBeNull()
-    expect(warn!.textContent).toContain('sm')
+    expect(warn!.textContent).toContain('sm is for app operations')
     act(() => root!.unmount())
     container!.remove()
 
@@ -368,10 +370,11 @@ describe('NewEpicCard', () => {
     ])
     el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
+    pickAgent(el, 'sm')
     expect(el.querySelector('[data-testid="new-epic-executor-only-warning"]')).toBeNull()
   })
 
-  it('pre-selects the "sm" persona by default when one exists in the Agent Library', async () => {
+  it('defaults to claude (no persona) even when sm exists, and creates with agentType undefined', async () => {
     listPersonasSpy.mockResolvedValue([
       { name: 'sm', description: 'Owns overall plan and decomposition.', tools: [], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
       { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
@@ -379,9 +382,9 @@ describe('NewEpicCard', () => {
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
 
-    // Pinned as the one "who is working" — position is the signal, no accent ring.
     const smBtn = el.querySelector('[data-testid="new-epic-agent-sm"]') as HTMLElement
-    expect(smBtn.getAttribute('data-selected')).toBe('true')
+    expect(smBtn.getAttribute('data-selected')).toBe('false')
+    expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.getAttribute('data-selected')).toBe('true')
     expect(el.querySelector('[data-testid="new-epic-agent-default"]')).toBeNull()
     // ...and it is not also repeated in the dropdown's option list.
     expect(el.querySelectorAll('[data-testid="new-epic-agent-sm"]').length).toBe(1)
@@ -399,7 +402,7 @@ describe('NewEpicCard', () => {
       'Plan the next phase',
       'feature',
       'NewEpicCard',
-      'sm',
+      undefined,
     ])
   })
 
@@ -410,6 +413,8 @@ describe('NewEpicCard', () => {
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     // Flush both the persona load and the rejected resolveModelInfo round-trip.
+    await act(async () => {})
+    pickAgent(el, 'architect')
     await act(async () => {})
     await act(async () => {})
 
@@ -503,6 +508,7 @@ describe('NewEpicCard', () => {
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
+    pickAgent(el, 'builder')
 
     const goal = el.querySelector('[data-testid="new-epic-goal"]') as HTMLTextAreaElement
     act(() => setNativeValue(goal, 'Cut v1'))
@@ -601,6 +607,7 @@ describe('NewEpicCard', () => {
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
+    pickAgent(el, 'project-home-builder')
 
     const picker = el.querySelector('[data-testid="new-epic-agent-picker"]') as HTMLElement
     const roleSpan = Array.from(picker.querySelectorAll('span')).find((s) => s.textContent?.includes('Generates a project'))
@@ -1082,6 +1089,7 @@ describe('NewEpicCard per-Epic model / effort override', () => {
 
   it('a default (no override) creation carries no model/effort in the IPC payload', async () => {
     const el = await mountWithGoal()
+    pickAgent(el, 'architect')
     await submit(el)
     const payload = createPayload()
     expect('model' in payload).toBe(false)
@@ -1196,20 +1204,20 @@ describe('NewEpicCard None agent / None mission / develop loop', () => {
     expect('developLoop' in (createPromptSessionSpy.mock.calls[0][7] as object)).toBe(false)
   })
 
-  it('just Claude OFF falls back to sm + feature when the personas loaded only while it was on', async () => {
+  it('just Claude OFF falls back to claude + feature when the personas loaded only while it was on', async () => {
     let resolve: (v: AgentPersona[]) => void = () => {}
     listPersonasSpy.mockReturnValue(new Promise<AgentPersona[]>((r) => { resolve = r }))
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
     click(sw(el))
     await act(async () => { resolve([persona('builder', ['build']), persona('sm', ['feature', 'bug', 'discussion'])]) })
-    // The async sm default must not re-pick a persona while the pickers are hidden.
+    // The async default must not re-pick a persona while the pickers are hidden.
     expect(q(el, 'new-epic-agent-picker')).toBeNull()
     click(sw(el))
-    expect((q(el, 'new-epic-agent-select') as HTMLSelectElement).value).toBe('sm')
+    expect((q(el, 'new-epic-agent-select') as HTMLSelectElement).value).toBe('__none__')
     expect(q(el, 'new-epic-kind-feature').getAttribute('aria-pressed')).toBe('true')
     await start(el)
-    expect(createPromptSessionSpy.mock.calls[0][4]).toBe('sm')
+    expect(createPromptSessionSpy.mock.calls[0][4]).toBeUndefined()
     expect(createPromptSessionSpy.mock.calls[0][2]).toBe('feature')
   })
 
@@ -1921,6 +1929,7 @@ describe('NewEpicCard agent CLI choice', () => {
 
   it('codex (loop off) disables loop-requiring missions, snaps a selected one to None, disables delegation and warns', async () => {
     const el = await mountReady()
+    pickAgent(el, 'architect')
     expect(q(el, 'new-epic-kind-feature')!.getAttribute('aria-pressed')).toBe('true')
     await openAdvanced(el)
     click(q(el, 'new-epic-agent-cli-option-codex')!)
@@ -2007,6 +2016,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
     listPersonasSpy.mockResolvedValue(personas)
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} {...props} />)
     await act(async () => {})
+    if (personas.length > 0 && !props.draftEpic) pickAgent(el, personas[0].name)
     await act(async () => {})
     return el
   }
@@ -2235,18 +2245,42 @@ describe('NewEpicCard last-used Agent default', () => {
     expect(sel(el, 'dev-lead')).toBe('true')
   })
 
-  it('(b) a last agent missing from the library falls back to sm', async () => {
+  it('(b) a last agent missing from the library falls back to claude (none), not sm', async () => {
     lib(); prefsWith('ghost')
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
-    expect(sel(el, 'sm')).toBe('true')
+    expect(sel(el, 'none')).toBe('true')
+    expect(sel(el, 'sm')).toBe('false')
   })
 
-  it('(c) no pref -> sm', async () => {
+  it('(c) no pref -> claude (none); create sends agentType undefined', async () => {
     lib()
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
-    expect(sel(el, 'sm')).toBe('true')
+    expect(sel(el, 'none')).toBe('true')
+    expect(sel(el, 'sm')).toBe('false')
+    await start(el)
+    expect(createPromptSessionSpy.mock.calls[0][4]).toBeUndefined()
+  })
+
+  it('pick builder, create, then pick claude, create, reopen -> claude', async () => {
+    lib()
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    await act(async () => {})
+    pickAgent(el, 'builder')
+    await start(el)
+    expect(cfg().writeJson).toHaveBeenLastCalledWith(PREFS, expect.objectContaining({ lastEpicAgent: 'builder' }), 'ui-prefs')
+    expect(sel(el, 'builder')).toBe('true')
+    pickAgent(el, '__none__')
+    await start(el)
+    expect(createPromptSessionSpy.mock.calls[1][4]).toBeUndefined()
+    expect(cfg().writeJson).toHaveBeenLastCalledWith(PREFS, expect.objectContaining({ lastEpicAgent: '__none__' }), 'ui-prefs')
+    act(() => root!.unmount())
+    container!.remove()
+    prefsWith('__none__')
+    const reopened = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    await act(async () => {})
+    expect(sel(reopened, 'none')).toBe('true')
   })
 
   it('(d) a manual pick before readJson resolves is kept', async () => {

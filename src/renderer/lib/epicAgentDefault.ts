@@ -6,21 +6,24 @@ import type { AgentPersona } from '../../preload/api'
 import { readUiPrefs, writeUiPrefsPatch } from './uiPrefs'
 
 /**
- * The default Actor for new sessions and feedback intake. With no `sm` persona
- * (even if a legacy `architect` exists) pickDefaultEpicAgent returns agents[0] —
- * the persona seeder installs `sm` at boot, so that path is a transient edge.
+ * Owner decision: plain claude (no agent, NO_AGENT) is the New Session default;
+ * `sm` is the system/operator agent for Session Manager's own tools (OPERATOR_ACTOR).
  */
+export const OPERATOR_ACTOR = 'sm'
+
+/** Option value for "no persona" (plain Claude); NewEpicCard maps it to agentType absent. */
+export const NO_AGENT = '__none__'
+
+/** Intake Actor; removed once its consumers migrate (sibling PRD 6216). */
 export const DEFAULT_ACTOR = 'sm'
 
-/** lastAgent if it still exists in the library, else DEFAULT_ACTOR (sm), else the first persona, else ''. */
+/** lastAgent if it still exists in the library, else NO_AGENT (plain claude). */
 export function pickDefaultEpicAgent(
   agents: AgentPersona[] | null,
   lastAgent: string | null | undefined,
 ): string {
-  if (!agents || agents.length === 0) return ''
-  if (lastAgent && agents.some((a) => a.name === lastAgent)) return lastAgent
-  if (agents.some((a) => a.name === DEFAULT_ACTOR)) return DEFAULT_ACTOR
-  return agents[0].name
+  if (agents && lastAgent && agents.some((a) => a.name === lastAgent)) return lastAgent
+  return NO_AGENT
 }
 
 export async function readLastEpicAgent(cwd: string): Promise<string | null> {

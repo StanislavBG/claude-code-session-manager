@@ -37,14 +37,14 @@ export function groupAgentsByDepartment(agents: AgentPersona[]): Array<{ departm
   return [...known, ...unknown]
 }
 
-/** Option value for "no persona" (plain Claude); NewEpicCard maps it to agentType absent. */
-export const NO_AGENT = '__none__'
+import { NO_AGENT, OPERATOR_ACTOR } from '../../lib/epicAgentDefault'
+export { NO_AGENT }
 const NONE_DOT = '#8a7a60'
 const NONE_ROLE = 'Plain Claude — no persona'
 
 /** Develop-loop workers and subagent-only personas: never offered as a session Actor. */
 export const HIDDEN_FROM_PICKER = ['dev-lead', 'validator', 'plan-reviewer', 'competitive-researcher']
-const PINNED = 'sm'
+const PINNED = OPERATOR_ACTOR
 
 function roleOf(agent: AgentPersona): string | null {
   return agent.title?.split(' — ')[1] || agent.description || null
@@ -124,12 +124,12 @@ export function AgentPicker({
         disabled={!allowNone && !selected}
         onChange={(e) => onChange(e.target.value)}
       >
-        {pinned && renderOption(pinned)}
         {allowNone && (
           <option value={NO_AGENT} data-testid="new-epic-agent-none" data-selected={noneSelected ? 'true' : 'false'}>
             claude — no persona
           </option>
         )}
+        {pinned && renderOption(pinned)}
         {hiddenCurrent && renderOption(hiddenCurrent)}
         {groups.map(({ department, agents: deptAgents }) => (
           <optgroup key={department} label={department}>

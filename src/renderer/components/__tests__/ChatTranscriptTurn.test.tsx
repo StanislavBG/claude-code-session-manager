@@ -900,3 +900,33 @@ describe('ChatTranscriptTurn density', () => {
     expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.className).toBe('group w-full')
   })
 })
+
+describe('incomplete turn tone', () => {
+  async function renderTurn(attribution?: Record<string, boolean>) {
+    installWindowApiMock()
+    const { Turn, ERROR_TEXT } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'a1', role: 'assistant', text: 'Partial answer', at: Date.now(), attribution } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+    }))
+    return { el, ERROR_TEXT, body: el.querySelector('.prose-chat')! }
+  }
+
+  it('isApiErrorMessage turn body carries ERROR_TEXT', async () => {
+    const { body, ERROR_TEXT } = await renderTurn({ isApiErrorMessage: true })
+    expect(ERROR_TEXT).toBe('text-[#8a2f28]')
+    expect(body.className).toContain(ERROR_TEXT)
+  })
+
+  it('interruptedByShutdown turn body carries ERROR_TEXT', async () => {
+    const { body, ERROR_TEXT } = await renderTurn({ interruptedByShutdown: true })
+    expect(body.className).toContain(ERROR_TEXT)
+  })
+
+  it('normal finished turn body is text-fg in a w-full wrapper', async () => {
+    const { el, body, ERROR_TEXT } = await renderTurn()
+    expect(body.className).toContain('text-fg')
+    expect(body.className).not.toContain(ERROR_TEXT)
+    expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.classList.contains('w-full')).toBe(true)
+  })
+})

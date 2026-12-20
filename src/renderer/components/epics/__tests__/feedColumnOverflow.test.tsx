@@ -13,6 +13,8 @@ const t = (id: string, status: PromptTicket['status']): PromptTicket =>
 describe('feed column sizing', () => {
   it('EPIC_FEED_COLUMN_CLASS uses a shrinkable minmax(0,1fr) track', () => {
     expect(EPIC_FEED_COLUMN_CLASS).toContain('grid-cols-[minmax(0,1fr)]')
+    expect(EPIC_FEED_COLUMN_CLASS).toContain('min-w-0')
+    expect(EPIC_FEED_COLUMN_CLASS).not.toContain('max-w-[900px]')
   })
 
   it('EpicQueuePanel root and inner grids use minmax(0,1fr) and min-w-0 truncation', () => {
@@ -31,7 +33,7 @@ describe('feed column sizing', () => {
     for (const s of spans) expect(s.className).toContain('min-w-0')
     const bubble = panel.querySelector('[data-testid=epic-queue-panel-item]')!
     expect(bubble.className).toContain('min-w-0')
-    expect(bubble.className).toContain('max-w-[520px]')
+    expect(bubble.className).toContain('max-w-[75%]')
     const text = bubble.querySelector('span.truncate')!
     expect(text.textContent!.length).toBeLessThan(320)
     expect(text.textContent).toContain('…')

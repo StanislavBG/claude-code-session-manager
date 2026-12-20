@@ -1295,9 +1295,9 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         </div>
       ) : (
       <div className="flex min-h-0 flex-1 min-w-0">
-      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-5 ${view === 'discussion' && panelOpen && narrow ? 'hidden' : ''}`} data-testid="epic-detail-body">
+      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-3 ${view === 'discussion' && panelOpen && narrow ? 'hidden' : ''}`} data-testid="epic-detail-body">
         {view === 'discussion' && (
-          <div className="mx-auto w-full max-w-[760px]" data-testid="epic-feed-wrap">
+          <div className="mx-auto w-full max-w-[1200px]" data-testid="epic-feed-wrap">
           <div className={EPIC_FEED_COLUMN_CLASS}>
             {attachedPrds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3" data-testid="epic-attached-prds">

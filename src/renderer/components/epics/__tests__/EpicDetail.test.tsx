@@ -591,6 +591,11 @@ describe('EpicDetail (PRD 827)', () => {
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
     const body = el.querySelector('[data-testid="epic-detail-body"]')!
+    expect(body.className).toContain('px-6')
+    expect(body.className).toContain('py-3')
+    const wrap = el.querySelector('[data-testid="epic-feed-wrap"]')!
+    expect(wrap.className).toContain('max-w-[1200px]')
+    expect(wrap.className).not.toContain('max-w-[760px]')
     const rendered = Array.from(body.querySelectorAll('[id^="epic-detail-turn-"], [data-testid="epic-prd-event"]'))
     expect(rendered).toHaveLength(3)
     expect(rendered[0].textContent).toContain('earliest turn')

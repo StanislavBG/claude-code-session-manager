@@ -87,7 +87,7 @@ describe('EpicQueuePanel', () => {
     const el = mount(<EpicQueuePanel chat={chat} />)
     expect(el.textContent).not.toContain('running work')
     const item = el.querySelector('[data-testid="epic-queue-panel-item"]')!
-    for (const c of ['ml-auto', 'min-w-0', 'max-w-[520px]', 'border-dashed']) expect(item.className).toContain(c)
+    for (const c of ['ml-auto', 'min-w-0', 'max-w-[75%]', 'border-dashed']) expect(item.className).toContain(c)
     expect(item.innerHTML).not.toContain('uppercase')
     expect(item.textContent).toContain('Queued · sends when this step ends')
     expect(item.querySelector('span.truncate')!.textContent).toBe('next up')

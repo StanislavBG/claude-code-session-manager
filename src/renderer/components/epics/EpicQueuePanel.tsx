@@ -39,7 +39,7 @@ interface Props {
 }
 
 const BUBBLE_CLASS =
-  'ml-auto flex w-fit min-w-0 max-w-[520px] items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2'
+  'ml-auto flex w-fit min-w-0 max-w-[75%] items-start gap-2 rounded-[12px] border border-dashed border-line px-3 py-2'
 const BUBBLE_LABEL_CLASS = 'text-[12px] font-medium text-fg-faint'
 
 export function EpicQueuePanel({ chat }: Props) {

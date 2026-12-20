@@ -3042,6 +3042,17 @@ const porcelainBlockFor = (dir) => {
 const plainRemoveFails = (args, dir) => {
   try { execFileSync('git', ['worktree', 'remove', ...args, dir], { cwd: repoCwd, stdio: 'pipe' }); return false; } catch { return true; }
 };
+// Rejects only `git worktree remove ...`; every other git call passes through.
+const stubWorktreeRemoveFailure = () => {
+  const gitExecMod = require('../gitExec.cjs');
+  const original = gitExecMod.execGit;
+  return vi.spyOn(gitExecMod, 'execGit').mockImplementation((cwd, args, opts) => (
+    args[0] === 'worktree' && args[1] === 'remove'
+      ? Promise.reject(Object.assign(new Error('simulated'), { stderrText: 'simulated' }))
+      : original(cwd, args, opts)
+  ));
+};
+const unlockCalledFor = (spy, dir) => spy.mock.calls.some(([, args]) => args[0] === 'worktree' && args[1] === 'unlock' && args[2] === dir);
 
 test('[epic lock] createWorktree locks an Epic worktree; plain remove refuses it; cleanupWorktree still removes dir + branch', async () => {
   const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'lock-me' });
@@ -3065,13 +3076,34 @@ test('[epic lock] a locked Epic worktree whose remove fails leaves no stale entr
   expect(res.ok).toBe(true);
   expect(porcelainBlockFor(res.dir)).toMatch(/^locked/m);
   const real = fs.realpathSync(res.dir);
-  fs.rmSync(res.dir, { recursive: true, force: true });
-  await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: res.dir, branch: res.branch });
+  // Folder stays on disk; only the stub makes `worktree remove` fail.
+  const spy = stubWorktreeRemoveFailure();
+  try {
+    await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: res.dir, branch: res.branch });
+    expect(unlockCalledFor(spy, res.dir)).toBe(true);
+  } finally { spy.mockRestore(); }
   const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repoCwd, encoding: 'utf8' });
   expect(out.split('\n').some((l) => l === `worktree ${res.dir}` || l === `worktree ${real}`)).toBe(false);
   const again = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'stale-lock' });
   expect(again.ok).toBe(true);
   await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: again.dir, branch: again.branch });
+});
+
+test('[epic lock] teardownOrphanedCheckout (via the stale sweep) unlocks a locked Epic worktree whose remove fails; no stale entry', async () => {
+  const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'stale-lock-sweep' });
+  expect(res.ok).toBe(true);
+  expect(porcelainBlockFor(res.dir)).toMatch(/^locked/m);
+  const real = fs.realpathSync(res.dir);
+  const spy = stubWorktreeRemoveFailure();
+  try {
+    const holders = new Set([path.resolve(tmpRoot, 'unrelated-live-holder')]);
+    await gitWorktree.sweepStaleWorktreeCheckouts('epic', { staleAgeMs: 0, holders });
+    expect(unlockCalledFor(spy, res.dir)).toBe(true);
+  } finally { spy.mockRestore(); }
+  expect(fs.existsSync(res.dir)).toBe(false);
+  const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repoCwd, encoding: 'utf8' });
+  expect(out.split('\n').some((l) => l === `worktree ${res.dir}` || l === `worktree ${real}`)).toBe(false);
+  try { execFileSync('git', ['branch', '-D', res.branch], { cwd: repoCwd, stdio: 'pipe' }); } catch { /* already gone */ }
 });
 
 test('[epic lock] the reuse path locks an unlocked live Epic worktree', async () => {

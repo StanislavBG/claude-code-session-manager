@@ -16,7 +16,7 @@ function depsFor({ exists = true, tools = null } = {}) {
   return {
     assertAgentTypeWritable: async (cwd, name) => {
       if (!exists) {
-        throw new Error(`agentType '${name}' does not resolve to a readable persona file — checked ${cwd}/.claude/agents/${name}.md and ~/.claude/agents/${name}.md. Available personas: demo-video-builder, dev-lead`);
+        throw new Error(`agentType '${name}' does not resolve to a readable persona file (persona_missing) — checked ${cwd}/.claude/agents/${name}.md and ~/.claude/agents/${name}.md. Available personas: demo-video-builder, dev-lead`);
       }
     },
     resolvePrdPersonaForSpawn: async () => ({ model: 'x', systemPrompt: 's', personaPath: '/p.md', tools, refusal: null }),

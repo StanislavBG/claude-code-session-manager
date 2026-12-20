@@ -18,6 +18,11 @@ function defaultImpl() {
       require('../../../agentsIpc.cjs').takeBundledPersonaAndNotify(name, emit),
     dismissPersonaUpgrade: (/** @type {string} */ name, /** @type {number} */ v, /** @type {any} */ emit) =>
       require('../../../agentsIpc.cjs').dismissPersonaUpgradeAndNotify(name, v, emit),
+    retirePersona: (/** @type {string} */ name, /** @type {any} */ emit) =>
+      require('../../../agentsIpc.cjs').retirePersonaAndNotify(name, emit),
+    dismissPersonaRetire: (/** @type {string} */ name, /** @type {any} */ emit) =>
+      require('../../../agentsIpc.cjs').dismissPersonaRetireAndNotify(name, emit),
+    resetDefaultConfig: (/** @type {any} */ emit) => require('../../../agentsIpc.cjs').resetDefaultConfigAndNotify(emit),
     telemetryFlush: () => require('../../telemetry/telemetryClient.cjs').flush('manual'),
     feedbackSetStatus: (/** @type {string} */ id, /** @type {string} */ status, /** @type {string|undefined} */ note) =>
       require('../../feedback-remote/customerFeedbackInbox.cjs').setStatus(id, status, note),
@@ -77,6 +82,24 @@ module.exports = [
     args: schemas.agentsDismissPersonaUpgrade,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) =>
       okOrThrow(await impl(ctx).dismissPersonaUpgrade(a.name, a.bundledVersion, emitter(ctx))),
+  }),
+  defineOp({
+    name: 'persona.retire', kind: 'set',
+    summary: 'Back up + remove a retired/optional persona (as agents:retire-persona).',
+    args: schemas.agentsRetirePersona,
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).retirePersona(a.name, emitter(ctx))),
+  }),
+  defineOp({
+    name: 'persona.dismiss_retire', kind: 'set', humanQuote: false,
+    summary: 'Keep mine: dismiss the retire notice for one persona (as agents:dismiss-persona-retire).',
+    args: schemas.agentsDismissPersonaRetire,
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).dismissPersonaRetire(a.name, emitter(ctx))),
+  }),
+  defineOp({
+    name: 'persona.reset_default_config', kind: 'set',
+    summary: 'Retire every unedited retired/optional persona (as agents:reset-default-config).',
+    args: schemas.agentsResetDefaultConfig,
+    run: async (/** @type {any} */ _a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).resetDefaultConfig(emitter(ctx))),
   }),
   defineOp({
     name: 'telemetry.flush', kind: 'set', humanQuote: false,

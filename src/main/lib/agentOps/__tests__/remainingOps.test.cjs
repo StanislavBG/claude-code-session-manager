@@ -39,8 +39,8 @@ function setup(remainingImpl, extra = {}) {
   return { call, sent };
 }
 
-const NO_QUOTE = ['persona.dismiss_upgrade', 'telemetry.flush', 'updater.check', 'updater.cancel_deferred', 'plugin.abort'];
-const QUOTE = ['persona.take_bundled', 'feedback.customer_set_status', 'epic.refresh_snapshot', 'updater.install',
+const NO_QUOTE = ['persona.dismiss_upgrade', 'persona.dismiss_retire', 'telemetry.flush', 'updater.check', 'updater.cancel_deferred', 'plugin.abort'];
+const QUOTE = ['persona.take_bundled', 'persona.retire', 'persona.reset_default_config', 'feedback.customer_set_status', 'epic.refresh_snapshot', 'updater.install',
   'voice.set_engine', 'voice.install_engine', 'voice.set_tts', 'voice.set_turn_detector', 'voice.wizard_complete',
   'doc.edit_in_session', 'epic.create_worktree', 'hook.test_fire', 'desktop.install', 'desktop.set_settings', 'desktop.remove'];
 
@@ -55,6 +55,9 @@ test('every remaining op is registered with its humanQuote', () => {
 const CASES = [
   ['persona.take_bundled', { name: 'dev-lead' }, 'takeBundledPersona'],
   ['persona.dismiss_upgrade', { name: 'dev-lead', bundledVersion: 2 }, 'dismissPersonaUpgrade'],
+  ['persona.retire', { name: 'dev-lead' }, 'retirePersona'],
+  ['persona.dismiss_retire', { name: 'dev-lead' }, 'dismissPersonaRetire'],
+  ['persona.reset_default_config', {}, 'resetDefaultConfig'],
   ['telemetry.flush', {}, 'telemetryFlush'],
   ['feedback.customer_set_status', { id: 'f1', status: 'resolved' }, 'feedbackSetStatus'],
   ['epic.refresh_snapshot', { cwd: '/p', epicId: 'ps_abc' }, 'refreshAgentSnapshot'],

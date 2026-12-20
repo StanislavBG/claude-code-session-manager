@@ -655,6 +655,7 @@ export interface AgentPersona {
   seedVersion?: number | null;
   /** Set when a newer bundled version exists that was not applied (edited file or unseen). Null/absent otherwise. */
   upgrade?: { installedVersion: number; bundledVersion: number; edited: boolean; bundledBody: string } | null;
+  retire?: { kind: 'retired' | 'optional'; replacedBy?: string; edited: boolean } | null;
   /** `executorOnly: true` frontmatter — persona only executes a scoped PRD; New Epic warns when it is picked as Actor. */
   executorOnly?: boolean;
   path: string;
@@ -3472,6 +3473,12 @@ export interface SessionManagerAPI {
     takeBundledPersona: (p: { name: string }) => Promise<{ backupPath: string; seedVersion: number }>;
     /** Hides the upgrade notice for this bundled version. */
     dismissPersonaUpgrade: (p: { name: string; bundledVersion: number }) => Promise<{ ok: true }>;
+    /** Backs up + removes a retired/optional persona. */
+    retirePersona: (p: { name: string }) => Promise<{ backupPath: string }>;
+    /** Keep mine — hides the retire notice for this persona. */
+    dismissPersonaRetire: (p: { name: string }) => Promise<{ ok: true }>;
+    /** Retires every unedited retired/optional persona (default-configuration clean-up). */
+    resetDefaultConfig: () => Promise<{ removed: string[]; kept: string[] }>;
     /** Raw persona `.md` text for the New Epic AIM composer (epicIntake.ts's `agentBody`),
      *  resolved via personaResolve (global persona; a same-name project file is ignored) for `cwd` — unlike
      *  `listPersonas` above, which only reads the global directory. Null when neither

@@ -482,6 +482,27 @@
  },
  {
   "ns": "agents",
+  "method": "retirePersona",
+  "channel": "agents:retire-persona",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "agents",
+  "method": "dismissPersonaRetire",
+  "channel": "agents:dismiss-persona-retire",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "agents",
+  "method": "resetDefaultConfig",
+  "channel": "agents:reset-default-config",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "agents",
   "method": "getPersonaBody",
   "channel": "agents:get-persona-body",
   "kind": "invoke",

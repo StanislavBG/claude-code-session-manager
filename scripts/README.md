@@ -9,6 +9,7 @@ scripts/lib was moved into src/main/lib (2026-09); nothing under src/ may requir
 | script | invoked by | shipped on npm |
 | --- | --- | --- |
 | audit-ops-hygiene.cjs | manual | yes |
+| ambient-widget-shots.cjs | manual by the architect at PLAN SETTLED, never a job gate — `node scripts/ambient-widget-shots.cjs --out <dir> [--dist <dist>]` shoots built `dist/ambient.html` per state × theme × mode for comparison with `design-mocks/ambient-agent/renders/` | no |
 | model-trial-ready.cjs | PRD 5994's preflight and manual — exits 0 once both model-trial arms have >= 15 first-pass validator verdicts | no |
 | desktop-kernel/apply-patches.cjs | kernel-build CI workflow and `freefall:bump` (read its exit codes: 0 ok, 1 stale hunk, 2 no-patches, 3 not at tag); applies `desktop-kernel/patches/<tag>/` to an export of upstream Freefall, never the checkout | no |
 | desktop-kernel/make-patches.cjs | manual, per new Freefall tag — regenerates `patches/<tag>/*.patch` from `rename-rules.cjs`; then update `patches/<tag>/ALLOWLIST.txt` until `desktopKernelPatches.test.cjs` passes | no |

@@ -42,3 +42,17 @@ A session needs you (bell, 1.5 px clay border; sub = the session's question) · 
 RecognitionHandle.getAnalyser) · `activity: { summary, driver, step, steps }` · `speaking: { text }` ·
 sessions that need you `{ epicId, title, question }` · `entry.kind: 'error'` + `code` · `entry.source` (typed/voice) ·
 widget settings (corner, offset, mini/expanded) in ambient.json.
+
+## Implemented in
+
+| board group | implemented in |
+| --- | --- |
+| Mini capsule, its confirm/needs/error growth (02–13, flows 14–22) | `src/renderer/ambient/AmbientCapsule.tsx` |
+| Expanded panel: header, conversation, confirm card, footer (02–13, flows 15–21) | `src/renderer/ambient/AmbientPanel.tsx` |
+| Shell: mini/panel switch, fit, countdown, typed turns, Stop, voice wiring (01 prototype) | `src/renderer/ambient/AmbientWidget.tsx` |
+| State precedence off > confirm > needs > error (8 s) > state (01, 23) | `src/renderer/ambient/phase.ts` |
+| Tokens (light/dark), bars/spinner/dots animations, reduced motion, fonts (02–13) | `src/renderer/ambient/ambient.css` |
+| Window: always on top, fit to capsule/panel, drag + corner snap, remembered position | `src/main/lib/ambient/ambientWindow.cjs` |
+
+Compare the build with `renders/`: `node scripts/ambient-widget-shots.cjs --out <dir>` (every state × light/dark ×
+mini/panel; dev only, never in a job gate).

@@ -147,12 +147,31 @@ schema (or a non-empty payload on a no-arg channel) → `invalid-input`; a throw
 | `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok:true, turnId }` \| `{ ok:false, reason:'ambient-off'|'invalid-turn' }` |
 | `ambient:stop` | invoke | `{}` → `{ ok:true }` |
 | `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok:true }` \| `{ ok:false, reason:'no-pending' }` (button equivalent of spoken confirm/deny) |
-| `ambient:status` | invoke | `{}` → `{ ok:true, status }` where `status` = `{ enabled, state, drivers, lastTurns, pending? }` (the widget seeds itself with it on mount) |
+| `ambient:status` | invoke | `{}` → `{ ok:true, status }` where `status` = the service `status()` (below; the widget seeds itself with it on mount) |
 | `ambient:focus-report` | invoke | `{ epicId }` → `{ ok:true }` — the main window reports the Epic you selected (default dictation target) |
-| `ambient:state` | push | the service `status()`: `{ enabled, state, drivers:[{id,ready,reason?}], lastTurns:[{at,source,text,say}] ≤ 10, pending?:{confirmId, summary, countdownS} }`, plus `entry:{at, who:'you'|'agent', text}` only on a transcript-line push |
+| `ambient:state` | push | the service `status()` (below), plus `entry` only on a transcript-line push |
+| `ambient:fit` | invoke | `{ width: int 160–480, height: int 40–680 }` → `{ ok:true, bounds }` \| `{ ok:false, reason:'no-window' }` — resize the widget to the rendered capsule/panel; the saved corner stays anchored |
+| `ambient:set-mode` | invoke | `{ mode:'mini'|'panel' }` → `{ ok:true, mode }` \| `{ ok:false, reason:'settings-write-failed' }` — persists `widget.mode`, then `service.refresh` |
+| `ambient:speak-state` | invoke | `{ speaking: boolean }` → `{ ok:true }` — renderer TTS state; `false` (playback finished) ends every live utterance (`service.speakState`) |
 | `ambient:speak` | push → widget | `{ text }` — the widget speaks it (TTS lives in the renderer) |
 | `ambient:stop-speaking` | push → widget | `{}` — cut speech now (Stop / spoken stop) |
 | `ambient:focus-epic` | push → main window | `{ epicId }` only — select that Epic |
+
+**Status shape** (`ambientService.status()`, pushed as `ambient:state`):
+
+```
+{ enabled, state,                       // state: off|listening|thinking|acting|speaking ('speaking' while speech is live)
+  drivers: [{ id, ready, reason? }],
+  lastTurns: [{ at, source, text, say }] ≤ 10,
+  speaking?: { text },                  // only when state === 'speaking'
+  activity?: { summary, driver, step?, steps? },  // only when state === 'acting'
+  needs: [{ epicId, title, question }], // sessions that need you
+  widget?: { corner, offsetX, offsetY, mode },    // from ambient.json
+  pending?: { confirmId, summary, countdownS } }
+```
+
+`entry` (transcript-line pushes only): `{ at, who:'you'|'agent', kind:'you'|'agent'|'system'|'error', text,
+code?, source? }` — `code` only on `kind:'error'`; `source:'typed'|'voice'` only on `kind:'you'`.
 
 **Desktop confirms.** While Ambient is on, `wireDesktopConfirm` turns each desktop confirm-broker request into a
 pending confirmation (`<summary> — confirm?`, the broker's own countdown). An answer from the widget or by voice
@@ -177,8 +196,13 @@ judged before the warm-up resolves sees the sessions loaded so far (possibly non
 Separate `BrowserWindow` loading the `ambient.html` Vite entry, own preload: 360×420, frameless, shown with `showInactive()` (never steals focus; clicking its text box focuses it), `alwaysOnTop`
 at level `'floating'`, `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })`, `skipTaskbar:true`. Created on enable, destroyed on disable; independent of
 the main window, so minimising the main window changes nothing. No `process.platform` branch (law: no per-OS
-chrome). Shows: status pill (listening / thinking / acting / speaking), the transcript (you / agent), the
-pending confirmation with countdown and Confirm/Deny, a text box (typed turn), and a Stop button.
+chrome). Renders `AmbientWidget.tsx`: the **mini capsule** (`AmbientCapsule.tsx`, default) or the expanded
+**panel** (`AmbientPanel.tsx`), switched by `ambient:set-mode`. The phase comes from one derivation,
+`phase.ts derivePhase` (off > confirm > needs > error > state; an error entry holds for `ERROR_SHOW_MS` = 8000 ms),
+so the capsule grows by itself for a confirm, a session that needs you, or an error, and shrinks back. A
+`ResizeObserver` reports the rendered size through `ambient:fit`. **Position:** placed at `widget.corner` +
+offsets inside the display's work area; after a drag (`move`, debounced `DRAG_DEBOUNCE_MS`) it snaps to the
+nearest corner with a 24 px offset (`SNAP_OFFSET`) and persists corner + offsets to `ambient.json`.
 
 ## Voice in and out
 
@@ -197,7 +221,9 @@ pending confirmation with countdown and Confirm/Deny, a text box (typed turn), a
 ## Settings and storage
 
 `~/.claude/session-manager/ambient.json` (`ambientSettings.cjs`, atomicFs): `{ enabled:false, model:'claude-haiku-5-5',
-voiceName?, stopHotkey }`. Global, not per project, so no ops-root namespace. `enabled` defaults to **false**.
+voiceName?, stopHotkey, widget }`, `widget` defaulting to
+`{ corner:'bottom-right', offsetX:24, offsetY:24, mode:'mini' }` (corner: top-left|top-right|bottom-left|bottom-right;
+offsets int 0–400; mode mini|panel). Global, not per project, so no ops-root namespace. `enabled` defaults to **false**.
 
 ## Refusals (`{ ok:false, reason }`, never a throw)
 

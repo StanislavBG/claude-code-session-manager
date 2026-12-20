@@ -54,6 +54,7 @@ beforeEach(() => {
     setMode: vi.fn().mockResolvedValue({ ok: true }),
     fit: vi.fn().mockResolvedValue({ ok: true }),
     speakState: vi.fn().mockResolvedValue({ ok: true }),
+    openSession: vi.fn().mockResolvedValue({ ok: true }),
   }
   ;(window as unknown as { api: unknown }).api = { ambient: api }
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
@@ -146,7 +147,46 @@ describe('AmbientWidget', () => {
     voice.error = 'Voice: mic denied'
     act(() => root.render(createElement(AmbientWidget)))
     expect(phase()).toBe('error')
-    expect(q('ambient-capsule-sub')!.textContent).toBe('Voice: mic denied')
+    expect(q('ambient-panel')).not.toBeNull()
+    expect(q('ambient-panel')!.textContent).toContain('Voice: mic denied')
+  })
+
+  it('mic-error opens the panel without saving the mode and stays until the mic works', async () => {
+    await mount()
+    voice.error = 'Voice: mic denied'
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(q('ambient-panel')).not.toBeNull()
+    expect(api.setMode).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 1000) })
+    expect(q('ambient-panel')).not.toBeNull()
+    voice.error = null
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(q('ambient-capsule')).not.toBeNull()
+  })
+
+  it('quick (non-mic) errors keep the capsule', async () => {
+    await mount()
+    act(() => push(ps({ entry: { at: 1, who: 'agent', kind: 'error', code: 'request-failed', text: 'Broke' } })))
+    expect(q('ambient-capsule')).not.toBeNull()
+    expect(q('ambient-panel')).toBeNull()
+  })
+
+  it('Open session calls openSession with the epicId; failures add one error entry', async () => {
+    await mount(st({ needs: [{ epicId: 'e-1', title: 'burrow', question: '…' }], widget: { mode: 'panel' } }))
+    const errs = () => q('ambient-panel')!.querySelectorAll('[data-testid=ambient-entry][data-kind=error]').length
+    act(() => q('ambient-panel-needs-open')!.click())
+    await flush()
+    expect(api.openSession).toHaveBeenCalledWith({ epicId: 'e-1' })
+    expect(errs()).toBe(0)
+    api.openSession.mockResolvedValueOnce({ ok: false, reason: 'no-window' })
+    act(() => q('ambient-panel-needs-open')!.click())
+    await flush(); await flush()
+    expect(errs()).toBe(1)
+    expect(q('ambient-panel')!.textContent).toContain('Could not open burrow: no-window')
+    api.openSession.mockRejectedValueOnce(new Error('boom'))
+    act(() => q('ambient-panel-needs-open')!.click())
+    await flush(); await flush()
+    expect(errs()).toBe(2)
   })
 
   it('root is content-sized; fit only on change, rounded', async () => {

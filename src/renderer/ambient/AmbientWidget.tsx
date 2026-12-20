@@ -161,10 +161,12 @@ export function AmbientWidget() {
 
   const a = status?.activity
   const need = needsList[0]
+  // Board 23: a mic-error holds the panel open (saved mode untouched) until the mic works again.
+  const shownMode: AmbientWidgetMode = voice.error ? 'panel' : mode
   return (
-    <div ref={rootRef} data-testid="ambient-widget-root" data-mode={mode} data-phase={phase} className="inline-block w-fit" style={padStyle}>
+    <div ref={rootRef} data-testid="ambient-widget-root" data-mode={shownMode} data-phase={phase} className="inline-block w-fit" style={padStyle}>
       <div ref={contentRef} data-testid="ambient-widget-content" className="w-fit">
-      {mode === 'panel' ? (
+      {shownMode === 'panel' ? (
           <AmbientPanel
             status={phaseStatus}
             entries={entries as AmbientPanelEntry[]}
@@ -173,7 +175,8 @@ export function AmbientWidget() {
             driver={a?.driver}
             step={a?.step ? `Step ${a.step}${a.steps ? ` of ${a.steps}` : ''}` : undefined}
             pending={pending ? { summary: pending.summary, secondsLeft } : null}
-            needs={need ? { title: need.title, question: need.question } : null}
+            needs={need ? { epicId: need.epicId, title: need.title, question: need.question } : null}
+            onError={(msg) => addError(msg, 'open-failed')}
             onSend={send}
             onStop={stop}
             onConfirm={() => answer(true)}

@@ -2173,6 +2173,7 @@
  { "ns": "ambient", "method": "answer", "channel": "ambient:answer", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "status", "channel": "ambient:status", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "reportFocus", "channel": "ambient:focus-report", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "openSession", "channel": "ambient:open-session", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "fit", "channel": "ambient:fit", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "setMode", "channel": "ambient:set-mode", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "speakState", "channel": "ambient:speak-state", "kind": "invoke", "remote": "deny" },

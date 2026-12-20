@@ -3155,6 +3155,8 @@ export interface AmbientApi {
   answer: (payload: AmbientAnswerPayload) => Promise<AmbientResult>;
   status: () => Promise<AmbientStatusReply>;
   reportFocus: (payload: AmbientFocusPayload) => Promise<AmbientResult>;
+  /** Board 20 'Open session': show/focus the main window, push ambient:focus-epic, clear the Epic from needs. */
+  openSession: (payload: { epicId: string }) => Promise<AmbientResult>;
   fit: (payload: AmbientFitPayload) => Promise<AmbientFitReply>;
   setMode: (payload: { mode: AmbientWidgetMode }) => Promise<AmbientSetModeReply>;
   speakState: (payload: { speaking: boolean }) => Promise<AmbientResult>;

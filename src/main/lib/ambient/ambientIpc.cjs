@@ -11,6 +11,7 @@
  *   ambient:answer       {confirmId, approved} service.answer
  *   ambient:status       {}                   service.status
  *   ambient:focus-report {epicId}             service.reportFocus
+ *   ambient:open-session {epicId}             show/focus main window, push ambient:focus-epic to it, service.reportFocus
  *   ambient:fit          {width, height}      resize the widget, saved corner stays anchored
  *   ambient:set-mode     {mode}               persist widget.mode, then service.refresh
  *   ambient:speak-state  {speaking}           service.speakState
@@ -107,7 +108,7 @@ function wireDesktopConfirm({ svc, getBroker }) {
 
 function defaultGetBroker() { return require('../desktop/desktopAdminRoutes.cjs').getConfirmBroker(); }
 
-function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now, getConfirmBroker, getWidgetWindow, fitWindow }) {
+function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now, getConfirmBroker, getWidgetWindow, fitWindow, getMainWindow }) {
   const widgetWin = getWidgetWindow || (() => require('./ambientWindow.cjs').getAmbientWindow());
   const fit = fitWindow || ((w, size) => require('./ambientWindow.cjs').fitAmbientWindow(w, size));
   if (getWindows) runtime.attachPush(makePush(getWindows));
@@ -144,6 +145,17 @@ function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInpu
   handle('ambient:answer', schemas.ambientAnswer, async (d) => svc.answer(d));
   handle('ambient:status', null, async () => ({ ok: true, status: svc.status() }));
   handle('ambient:focus-report', schemas.ambientFocus, async ({ epicId }) => { svc.reportFocus(epicId); return { ok: true }; });
+  handle('ambient:open-session', schemas.ambientOpenSession, async ({ epicId }) => {
+    let w = null;
+    try { w = getMainWindow ? getMainWindow() : null; } catch { w = null; }
+    if (!w || (typeof w.isDestroyed === 'function' && w.isDestroyed())) return { ok: false, reason: 'no-window' };
+    try { if (typeof w.isMinimized === 'function' && w.isMinimized()) w.restore(); else if (typeof w.restore === 'function') w.restore(); } catch { /* */ }
+    try { w.show(); } catch { /* */ }
+    try { w.focus(); } catch { /* */ }
+    try { require('../sendToRenderer.cjs').sendToWindow(w, 'ambient:focus-epic', { epicId }); } catch (e) { console.warn(`[ambientIpc] open-session push: ${e && e.message}`); }
+    svc.reportFocus(epicId);
+    return { ok: true };
+  });
   handle('ambient:fit', schemas.ambientFit, async ({ width, height }) => {
     const w = widgetWin();
     const bounds = w ? fit(w, { width, height }) : null;

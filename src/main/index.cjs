@@ -693,7 +693,7 @@ require('./lib/desktop/desktopIpc.cjs').registerDesktopIpc(ipcMain, { schemas })
 {
   const getWindows = () => BrowserWindow.getAllWindows();
   const ambientRuntime = require('./lib/ambient/ambientBoot.cjs').createAmbientRuntime({ getWindows });
-  require('./lib/ambient/ambientIpc.cjs').registerAmbientIpc(ipcMain, { schemas, getWindows, runtime: ambientRuntime });
+  require('./lib/ambient/ambientIpc.cjs').registerAmbientIpc(ipcMain, { schemas, getWindows, runtime: ambientRuntime, getMainWindow: () => mainWindow });
   const ambientWindow = require('./lib/ambient/ambientWindow.cjs');
   ambientRuntime.onEnabledChanged((on) => {
     if (!on) { ambientWindow.closeAmbientWindow(); return; }

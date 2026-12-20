@@ -26,10 +26,11 @@ function mk(over = {}) {
   const live = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn() } };
   const dead = { isDestroyed: () => true, webContents: { isDestroyed: () => false, send: vi.fn() } };
   const widget = { win: { id: 'w' } };
+  const mainWin = { win: { isDestroyed: () => false, isMinimized: () => true, show: vi.fn(), restore: vi.fn(), focus: vi.fn(), webContents: { isDestroyed: () => false, send: vi.fn() } } };
   const fitWindow = vi.fn((_w, size) => ({ x: 1, y: 2, ...size }));
-  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {}, getWidgetWindow: () => widget.win, fitWindow });
+  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {}, getWidgetWindow: () => widget.win, fitWindow, getMainWindow: () => mainWin.win });
   const call = (c, p) => handlers[c]({}, p);
-  return { call, service, runtime, live, dead, widget, fitWindow, push: (...a) => push(...a) };
+  return { call, mainWin, service, runtime, live, dead, widget, fitWindow, push: (...a) => push(...a) };
 }
 
 test('set-enabled persists then applies', async () => {
@@ -305,4 +306,37 @@ test('fit, set-mode, speak-state bad payloads', async () => {
   for (const [c, p] of bad) expect(await t.call(c, p)).toEqual({ ok: false, reason: 'invalid-input' });
   expect(t.fitWindow).not.toHaveBeenCalled();
   expect(t.service.speakState).not.toHaveBeenCalled();
+});
+
+test('open-session: shows/focuses main window, pushes focus-epic to it only, reports focus', async () => {
+  const t = mk();
+  const w = t.mainWin.win;
+  expect(await t.call('ambient:open-session', { epicId: 'e1' })).toEqual({ ok: true });
+  expect(w.show).toHaveBeenCalled();
+  expect(w.restore).toHaveBeenCalled();
+  expect(w.focus).toHaveBeenCalled();
+  expect(w.webContents.send).toHaveBeenCalledWith('ambient:focus-epic', { epicId: 'e1' });
+  expect(t.live.webContents.send).not.toHaveBeenCalled();
+  expect(t.dead.webContents.send).not.toHaveBeenCalled();
+  expect(t.service.reportFocus).toHaveBeenCalledWith('e1');
+});
+
+test('open-session: bad payload, no window, destroyed window', async () => {
+  const t = mk();
+  for (const p of [{}, { epicId: '' }, { epicId: 1 }, { epicId: 'a', x: 1 }]) {
+    expect(await t.call('ambient:open-session', p)).toEqual({ ok: false, reason: 'invalid-input' });
+  }
+  t.mainWin.win = null;
+  expect(await t.call('ambient:open-session', { epicId: 'e1' })).toEqual({ ok: false, reason: 'no-window' });
+  t.mainWin.win = { isDestroyed: () => true, show: vi.fn(), focus: vi.fn(), restore: vi.fn() };
+  expect(await t.call('ambient:open-session', { epicId: 'e1' })).toEqual({ ok: false, reason: 'no-window' });
+  expect(t.mainWin.win.show).not.toHaveBeenCalled();
+  expect(t.service.reportFocus).not.toHaveBeenCalled();
+});
+
+test('open-session: throwing push still ok; epicId not in needs still ok', async () => {
+  const t = mk();
+  t.mainWin.win.webContents.send = vi.fn(() => { throw new Error('boom'); });
+  expect(await t.call('ambient:open-session', { epicId: 'not-in-needs' })).toEqual({ ok: true });
+  expect(t.service.reportFocus).toHaveBeenCalledWith('not-in-needs');
 });

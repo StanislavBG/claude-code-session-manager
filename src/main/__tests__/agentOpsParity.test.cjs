@@ -234,6 +234,7 @@ const HUMAN_ONLY = {
   'ambient:answer': 'answering an ambient confirmation is the human decision itself',
   'ambient:status': 'desktop-only ambient state read for the owner\'s window',
   'ambient:focus-report': 'reports the owner\'s focused Epic from the window',
+  'ambient:open-session': 'the owner clicks Open session on a needs-you card',
   'ambient:fit': 'window plumbing — the widget sizes its own window to its content, not a human decision',
   'ambient:set-mode': 'window plumbing — the widget toggles its mini/panel layout, not a human decision',
   'ambient:speak-state': 'window plumbing — the widget reports whether its TTS is playing, not a human decision',

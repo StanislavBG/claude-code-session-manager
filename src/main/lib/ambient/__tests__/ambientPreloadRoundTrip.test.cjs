@@ -34,6 +34,7 @@ const { schemas } = require('../../../ipcSchemas.cjs');
 
 let requestCb = null;
 const fakeWin = {};
+const mainWin = { isDestroyed: () => false, isMinimized: () => false, show: vi.fn(), restore: vi.fn(), focus: vi.fn(), webContents: { isDestroyed: () => false, send: vi.fn() } };
 const broker = { onRequest: (cb) => { requestCb = cb; return () => { requestCb = null; }; }, onSettle: () => () => {}, answer: vi.fn() };
 
 beforeAll(() => {
@@ -54,7 +55,7 @@ beforeAll(() => {
     listOps: () => [],
   });
   registerAmbientIpc({ handle: (c, fn) => { handlers[c] = fn; } }, {
-    schemas, runtime, getWindows: () => [], onNeedsInput: () => () => {}, getConfirmBroker: () => broker,
+    schemas, runtime, getWindows: () => [], getMainWindow: () => mainWin, onNeedsInput: () => () => {}, getConfirmBroker: () => broker,
     getWidgetWindow: () => fakeWin,
     fitWindow: (_w, size) => ({ x: 10, y: 20, ...size }),
   });
@@ -103,4 +104,10 @@ test('fit / setMode / speakState reject bad payloads', async () => {
   expect(await a.setMode('panel')).toEqual(bad);
   expect(await a.speakState({ speaking: 'yes' })).toEqual(bad);
   expect(await a.speakState(true)).toEqual(bad);
+});
+
+test('openSession valid and invalid', async () => {
+  expect(await exposed.ambient.openSession({ epicId: 'e9' })).toEqual({ ok: true });
+  expect(mainWin.webContents.send).toHaveBeenCalledWith('ambient:focus-epic', { epicId: 'e9' });
+  expect(await exposed.ambient.openSession({ epicId: '' })).toEqual({ ok: false, reason: 'invalid-input' });
 });

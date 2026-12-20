@@ -315,7 +315,6 @@ describe('AmbientWidget', () => {
 
   describe('tts-unavailable', () => {
     const TTS = 'No speech voice on this computer — replies are shown as text only.'
-    const ttsEntries = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"]'))
     const ttsCoded = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"][data-code="tts-unavailable"]'))
     it('voice.ttsError adds exactly one error entry', async () => {
       voice.ttsError = TTS

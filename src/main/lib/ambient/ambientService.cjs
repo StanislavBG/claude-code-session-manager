@@ -182,6 +182,7 @@ function createAmbientService(input) {
     let timer = null;
     let quiet = false;
     let done = false;
+    const out = { confirmId, promise: /** @type {Promise<boolean>} */ (Promise.resolve(false)), timedOut: false };
     const p = new Promise((resolve) => {
       const settle = (v) => {
         if (done) return;
@@ -191,12 +192,13 @@ function createAmbientService(input) {
         removeConfirm(confirmId);
       };
       confirms.push({ confirmId, summary, at: deps.now(), ms, external: !!opts.external, settle, cancel: () => { quiet = true; settle(false); } });
-      timer = deps.setTimeout(() => settle(false), ms);
+      timer = deps.setTimeout(() => { if (!done) out.timedOut = true; settle(false); }, ms);
     });
     if (confirms.length === 1) showHead();
     else emitStatus();
     if (onAnswer) p.then((v) => { if (!quiet) safe(() => onAnswer(v)); });
-    return { confirmId, promise: p };
+    out.promise = p;
+    return out;
   }
 
   function answer({ confirmId, approved } = /** @type {any} */ ({})) {
@@ -310,10 +312,21 @@ function createAmbientService(input) {
     audit(turnId, label, ok, sayText);
   }
 
+  function confirmQuestion(summary) {
+    const SUFFIX = ' — say confirm or deny.';
+    const t = String(summary || '').trim();
+    if (t.endsWith(SUFFIX)) return t;
+    const base = t.replace(/[.?!]+$/, '').trim();
+    return (base || 'Please confirm') + SUFFIX;
+  }
+
   async function gate(item, summary) {
-    const c = askConfirm(summary);
+    const c = askConfirm(confirmQuestion(summary));
     const yes = await c.promise;
-    if (!yes && !current.controller.signal.aborted) { speakOut('Cancelled.', item.entry); audit(item.turnId, 'confirm', false, 'Cancelled.'); }
+    if (!yes && !current.controller.signal.aborted) {
+      const msg = c.timedOut ? 'No answer, so I cancelled. Say it again when ready.' : 'Cancelled.';
+      speakOut(msg, item.entry); audit(item.turnId, 'confirm', false, msg);
+    }
     return yes && !current.controller.signal.aborted;
   }
 

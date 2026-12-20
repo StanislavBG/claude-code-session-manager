@@ -161,7 +161,7 @@ test('ac-5/6: a yes turn runs the confirmed op without waiting for the 30 s time
   svc.setEnabled(true, { silent: true });
   svc.handleTurn({ source: 'voice', text: 'make it dark' });
   await flush();
-  expect(spoken).toEqual(['Set theme to dark?']);
+  expect(spoken).toEqual(['Set theme to dark — say confirm or deny.']);
   expect(runs).toEqual([]);
   const y = svc.handleTurn({ source: 'voice', text: 'yes' });
   await flush();
@@ -179,7 +179,7 @@ test('ac-5: confirm timeout and deny cancel', async () => {
   svc.handleTurn({ source: 'voice', text: 'open stuff' });
   await flush();
   await vi.advanceTimersByTimeAsync(30001);
-  expect(spoken.at(-1)).toBe('Cancelled.');
+  expect(spoken.at(-1)).toBe('No answer, so I cancelled. Say it again when ready.');
   svc.handleTurn({ source: 'voice', text: 'open stuff' });
   await flush();
   svc.handleTurn({ source: 'voice', text: 'no' });
@@ -250,7 +250,7 @@ test('ac-6: new agent turn denies a pending confirmation', async () => {
   svc.handleTurn({ source: 'voice', text: 'hello' });
   await flush();
   expect(runs).toEqual([]);
-  expect(spoken).toEqual(['Start one?', 'Cancelled.', 'Hi']);
+  expect(spoken).toEqual(['Start one — say confirm or deny.', 'Cancelled.', 'Hi']);
 });
 
 test('ac-6: stop turn bypasses queue, aborts, stops drivers and speech, listening within 1.5 s', async () => {
@@ -316,8 +316,8 @@ test('pending in status and pushes; countdown measured from request time', async
   m.svc.setEnabled(true, { silent: true });
   m.svc.handleTurn({ source: 'voice', text: 'start' });
   await flush();
-  expect(m.svc.status().pending).toMatchObject({ summary: 'Start one?', countdownS: 30 });
-  expect(pushes(m.deps).some((p) => p.pending && p.pending.summary === 'Start one?')).toBe(true);
+  expect(m.svc.status().pending).toMatchObject({ summary: 'Start one — say confirm or deny.', countdownS: 30 });
+  expect(pushes(m.deps).some((p) => p.pending && p.pending.summary === 'Start one — say confirm or deny.')).toBe(true);
   m.svc.stop();
 });
 
@@ -349,8 +349,8 @@ test('FIFO across external and spoken gates', async () => {
   svc.handleTurn({ source: 'voice', text: 'yes' });
   await flush();
   expect(on1).toHaveBeenCalledWith(true);
-  expect(svc.status().pending.summary).toBe('Start one?');
-  expect(spoken.at(-1)).toBe('Start one?');
+  expect(svc.status().pending.summary).toBe('Start one — say confirm or deny.');
+  expect(spoken.at(-1)).toBe('Start one — say confirm or deny.');
   svc.handleTurn({ source: 'voice', text: 'yes' });
   await flush();
   expect(runs.map((r) => r.action.name)).toEqual(['new_session']);
@@ -604,4 +604,39 @@ test('6184 ac-3: stop turn pushes [you, Stopped]', () => {
   const entries = statusPushes(deps).filter((p) => p.entry).map((p) => p.entry);
   expect(entries.map((e) => e.kind)).toEqual(['you', 'system']);
   expect(entries[1].text).toBe('Stopped');
+});
+
+test('gate asks explicitly: statement and empty say become questions', async () => {
+  vi.useFakeTimers();
+  const judgeTurn = vi.fn()
+    .mockResolvedValueOnce({ say: 'Opening a browser.', action: { kind: 'desktop', text: 'open', mode: 'drive' } })
+    .mockResolvedValueOnce({ say: '', action: { kind: 'desktop', text: 'open', mode: 'drive' } })
+    .mockResolvedValueOnce({ say: 'Hi', action: { kind: 'none' } });
+  const { svc, spoken } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await flush();
+  expect(spoken.at(-1)).toBe('Opening a browser — say confirm or deny.');
+  expect(svc.status().pending.summary).toBe('Opening a browser — say confirm or deny.');
+  svc.handleTurn({ source: 'voice', text: 'no' });
+  await flush();
+  expect(spoken.at(-1)).toBe('Cancelled.');
+  svc.handleTurn({ source: 'voice', text: 'open' });
+  await flush();
+  expect(spoken.at(-1)).toBe('Please confirm — say confirm or deny.');
+  svc.handleTurn({ source: 'voice', text: 'hello' });
+  await flush();
+  expect(spoken.slice(-2)).toEqual(['Cancelled.', 'Hi']);
+});
+
+test('external confirm keeps its summary and no no-answer line', async () => {
+  vi.useFakeTimers();
+  const { svc, spoken } = mk({});
+  svc.setEnabled(true, { silent: true });
+  const onAnswer = vi.fn();
+  svc.addExternalConfirm({ confirmId: 'e1', summary: 'Approve PRD — confirm?', countdownS: 5, onAnswer });
+  expect(svc.status().pending.summary).toBe('Approve PRD — confirm?');
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(onAnswer).toHaveBeenCalledWith(false);
+  expect(spoken).not.toContain('No answer, so I cancelled. Say it again when ready.');
 });

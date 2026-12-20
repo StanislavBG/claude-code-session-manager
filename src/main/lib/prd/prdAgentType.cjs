@@ -87,7 +87,7 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
 
   const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
   throw new Error(
-    `agentType '${agentType}' does not resolve to a readable persona file — checked ${projectPath} and `
+    `agentType '${agentType}' does not resolve to a readable persona file (persona_missing) — checked ${projectPath} and `
     + `${globalPath}. Available personas: ${available.length ? available.join(', ') : '(none found)'}`,
   );
 }

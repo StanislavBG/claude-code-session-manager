@@ -53,7 +53,7 @@ test('assertAgentTypeWritable rejects an unknown persona name, naming available 
   try {
     await expect(
       assertAgentTypeWritable(cwd, 'zzz-definitely-not-a-real-persona-12345'),
-    ).rejects.toThrow(/does not resolve to a readable persona file/);
+    ).rejects.toThrow(/does not resolve to a readable persona file \(persona_missing\) — checked/);
     await expect(
       assertAgentTypeWritable(cwd, 'zzz-definitely-not-a-real-persona-12345'),
     ).rejects.toThrow(/Available personas/);

@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
+import { derivePhase } from '../phase'
 import { AmbientCapsule, RING_C, type AmbientCapsuleProps } from '../AmbientCapsule'
 import type { AmbientStatus } from '../../../preload/api'
 
@@ -35,9 +36,10 @@ describe('AmbientCapsule', () => {
   it('listening bars follow level', () => {
     render({ level: 1 })
     const h1 = [...q('ambient-capsule-bars')!.querySelectorAll('i')].map((i) => (i as HTMLElement).style.height)
-    expect(h1).toEqual(['8px', '14px', '18px', '11px', '15px'])
+    expect(h1).toEqual(['12px', '21px', '27px', '17px', '23px'])
     render({ level: 0 })
-    expect((q('ambient-capsule-bars')!.querySelector('i') as HTMLElement).style.height).toBe('3px')
+    const h0 = [...q('ambient-capsule-bars')!.querySelectorAll('i')].map((i) => (i as HTMLElement).style.height)
+    expect(h0).toEqual(['8px', '14px', '18px', '11px', '15px'])
   })
 
   it('thinking / acting / speaking / error / needs text and marks', () => {
@@ -55,10 +57,31 @@ describe('AmbientCapsule', () => {
     expect(q('ambient-capsule')!.style.border).toBe('1.5px solid var(--clay)')
   })
 
+  it('root font is Inter on idle and confirm capsules', () => {
+    render({}); expect(q('ambient-capsule')!.style.fontFamily).toContain('Inter')
+    render({ phase: 'confirm', status: { ...base, pending: { confirmId: 'c', summary: 'x', countdownS: 30 } } })
+    expect(q('ambient-capsule')!.style.fontFamily).toContain('Inter')
+  })
+
+  it('thinking with no you entry shows the board fallback', () => {
+    render({ phase: 'thinking', entries: [{ who: 'agent', text: 'ok' }] })
+    expect(text()).toEqual(['Thinking', 'Working out what you asked'])
+  })
+
+  it('busy turn shows over needs, needs shows once idle', () => {
+    const needs = [{ epicId: 'e', title: 'burrow', question: 'Cover legacy?' }]
+    const st = (state: 'thinking' | 'listening'): AmbientStatus => ({ ...base, state, needs })
+    const ph = (s: AmbientStatus) => derivePhase({ enabled: s.enabled, state: s.state, pending: s.pending, needs: s.needs.length > 0 }, [], 0)
+    render({ status: st('thinking'), phase: ph(st('thinking')) })
+    expect(q('ambient-capsule')!.getAttribute('data-phase')).toBe('thinking'); expect(q('ambient-capsule-mark-thinking')).toBeTruthy()
+    render({ status: st('listening'), phase: ph(st('listening')) })
+    expect(q('ambient-capsule')!.getAttribute('data-phase')).toBe('needs'); expect(text()).toEqual(['burrow needs you', 'Cover legacy?'])
+  })
+
   it('capsule geometry, drag regions, stop/expand callbacks', () => {
     const p = render({})
     const c = q('ambient-capsule')!
-    expect(c.style.width).toBe('340px'); expect(c.style.height).toBe('58px'); expect(c.style.borderRadius).toBe('30px')
+    expect(c.style.width).toBe('340px'); expect(c.style.height).toBe('60px'); expect(c.style.borderRadius).toBe('30px')
     expect(c.getAttribute('data-app-region')).toBe('drag')
     expect(q('ambient-capsule-stop')!.getAttribute('data-app-region')).toBe('no-drag')
     expect(q('ambient-capsule-expand')!.getAttribute('data-app-region')).toBe('no-drag')

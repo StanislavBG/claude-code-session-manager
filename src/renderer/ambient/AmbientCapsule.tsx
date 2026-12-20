@@ -35,6 +35,14 @@ export function ringDash(secondsLeft: number): string {
 }
 
 const BAR_BASE = [8, 14, 18, 11, 15]
+/** Bars rest at the board-03 heights at level 0 and grow up to 1.5× at level 1. */
+export function barHeight(base: number, level: number): number {
+  return Math.round(base * (1 + 0.5 * Math.max(0, Math.min(1, level))))
+}
+/** Root font: the bundled Inter @font-face (ambient.css); mono text uses MONO. */
+export const FONT = "Inter, sans-serif"
+export const MONO = "'JetBrains Mono', ui-monospace, monospace"
+export const THINKING_FALLBACK = 'Working out what you asked'
 const BAR_DELAY = ['0.00s', '0.13s', '0.26s', '0.39s', '0.52s']
 
 function lastText(entries: readonly CapsuleEntry[], test: (e: CapsuleEntry) => boolean): string {
@@ -90,8 +98,10 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
   switch (phase) {
     case 'listening':
       return { label: 'Listening', sub: heard ? '“' + heard + '…”' : (lastText(entries, isAgent) || 'Say “stop” any time') }
-    case 'thinking':
-      return { label: 'Thinking', sub: '“' + lastText(entries, (e) => e.who === 'you') + '”' }
+    case 'thinking': {
+      const you = lastText(entries, (e) => e.who === 'you')
+      return { label: 'Thinking', sub: you ? '“' + you + '”' : THINKING_FALLBACK }
+    }
     case 'acting': {
       const a = status?.activity
       const step = a && a.step ? 'Step ' + a.step + (a.steps ? ' of ' + a.steps : '') : ''
@@ -116,7 +126,7 @@ export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, 
   if (phase === 'confirm') {
     const p = status?.pending
     return (
-      <div data-testid="ambient-capsule" data-phase="confirm" data-app-region="drag" style={{ ...DRAG, width: 340, boxSizing: 'border-box', borderRadius: 22, background: 'var(--surf)', border: '1.5px solid var(--clay)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', flexDirection: 'column', gap: 12, padding: 12 }}>
+      <div data-testid="ambient-capsule" data-phase="confirm" data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, boxSizing: 'border-box', borderRadius: 22, background: 'var(--surf)', border: '1.5px solid var(--clay)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', flexDirection: 'column', gap: 12, padding: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Ring secs={secondsLeft} />
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -136,15 +146,15 @@ export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, 
   const { label, sub } = capsuleText(phase, status, entries, heard)
   const lv = Math.max(0, Math.min(1, level))
   return (
-    <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, width: 340, height: 58, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
+    <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, height: 60, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
       <Mark phase={phase} />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
         <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)' }}>{label}</span>
         <span data-testid="ambient-capsule-sub" style={{ fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
       </div>
       {phase === 'listening' && (
-        <span data-testid="ambient-capsule-bars" className="bars" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, height: 18 }}>
-          {BAR_BASE.map((h, i) => <i key={i} style={{ height: Math.max(3, Math.round(h * (0.25 + 0.75 * lv))), animationDelay: BAR_DELAY[i] }} />)}
+        <span data-testid="ambient-capsule-bars" className="bars" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, height: 28 }}>
+          {BAR_BASE.map((h, i) => <i key={i} style={{ height: barHeight(h, lv), animationDelay: BAR_DELAY[i] }} />)}
         </span>
       )}
       {phase === 'needs' && (

@@ -9,10 +9,12 @@ export type PhaseStatus = Pick<AmbientState, 'enabled' | 'state' | 'pending'> & 
 export interface PhaseEntry { kind?: string; at?: number; [k: string]: unknown }
 
 /** The one phase derivation shared by capsule, panel and shell.
- *  Precedence: off > confirm > needs > error > status.state. */
+ *  Precedence: off > confirm > thinking/acting/speaking > needs > error-or-listening —
+ *  an active turn shows over a waiting session; needs shows once the agent is idle. */
 export function derivePhase(status: PhaseStatus | null | undefined, entries: readonly PhaseEntry[], now: number): AmbientUiPhase {
   if (!status || !status.enabled || status.state === 'off') return 'off'
   if (status.pending) return 'confirm'
+  if (status.state === 'thinking' || status.state === 'acting' || status.state === 'speaking') return status.state
   if (status.needs) return 'needs'
   // The newest entry is the error → no newer turn has started since.
   const last = entries[entries.length - 1]

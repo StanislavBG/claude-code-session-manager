@@ -48,7 +48,7 @@ function writeStub(logFile, fail) {
     process.stdin.on('data', () => {});
     process.stdin.on('end', () => {
       fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: process.argv.slice(2), base: process.env.ANTHROPIC_BASE_URL ?? null, token: process.env.ANTHROPIC_AUTH_TOKEN ?? null }) + '\\n');
-      if (${JSON.stringify(!!fail)}) { process.stderr.write('Error: connect ECONNREFUSED 127.0.0.1:11434\\n'); process.exit(1); }
+      if (${JSON.stringify(!!fail)}) { process.stderr.write(${JSON.stringify(typeof fail === 'string' ? fail : 'Error: connect ECONNREFUSED 127.0.0.1:11434')} + '\\n'); process.exit(1); }
       process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'OK', is_error: false }) + '\\n');
       process.exit(0);
     });
@@ -141,4 +141,29 @@ test('ECONNREFUSED names Ollama, the tag and the fix', async () => {
   expect(m).toContain('Ollama');
   expect(m).toContain('gemma3:4b');
   expect(m).toContain('ollama pull gemma3:4b');
+});
+
+for (const stderr of [
+  'model "gemma3:4b" not found',
+  "model 'gemma3:4b' not found",
+  "There's an issue with the selected model (gemma3:4b). It may not exist",
+]) {
+  test(`model-not-found naming the tag maps to local_model_unreachable: ${stderr}`, async () => {
+    await runTurn({ model: 'ollama:gemma3:4b' }, { fail: stderr });
+    expect(await waitFor(() => !!errOf())).toBe(true);
+    expect(errOf().payload.code).toBe('local_model_unreachable');
+  });
+}
+
+test('ECONNREFUSED maps to local_model_unreachable', async () => {
+  await runTurn({ model: 'ollama:gemma3:4b' }, { fail: true });
+  expect(await waitFor(() => !!errOf())).toBe(true);
+  expect(errOf().payload.code).toBe('local_model_unreachable');
+});
+
+test('unrelated "plugin not found" falls through to the generic error', async () => {
+  await runTurn({ model: 'ollama:gemma3:4b' }, { fail: 'Error: plugin not found' });
+  expect(await waitFor(() => !!errOf())).toBe(true);
+  expect(errOf().payload.code).not.toBe('local_model_unreachable');
+  expect(errOf().payload.message).not.toContain('Ollama');
 });

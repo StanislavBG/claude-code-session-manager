@@ -108,6 +108,25 @@ const STOP_SENTINEL = '<<<SM_NEEDS_INPUT>>>';
  * @param {string} finalText
  * @returns {{ answerBody: string, questions: string[] } | null}
  */
+
+/** Escape a string for literal use inside a RegExp. */
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * True when a failed local-model turn's stderr is Ollama's fault: a refused
+ * connection, or a not-found/404 message that names the model tag. A bare
+ * "not found" (hook, plugin, MCP) never matches.
+ * @param {string} stderr
+ * @param {string} tag
+ */
+function isLocalModelFailure(stderr, tag) {
+  if (/ECONNREFUSED|connection refused/i.test(stderr)) return true;
+  if (!tag) return false;
+  return new RegExp(escapeRegExp(tag)).test(stderr) && /not found|may not exist|\b404\b/i.test(stderr);
+}
+
 function splitStopSignal(finalText) {
   if (typeof finalText !== 'string') return null;
   const idx = finalText.lastIndexOf(STOP_SENTINEL);
@@ -1385,7 +1404,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
             sessionId,
             message: 'run cancelled',
           }, { level: 'info', code: 'cancelled' });
-        } else if (local && code !== 0 && /ECONNREFUSED|connection refused|not found/i.test(stderrText())) {
+        } else if (local && code !== 0 && isLocalModelFailure(stderrText(), local.modelArg)) {
           const tag = local.modelArg;
           emitTerminal('chat:run:error', {
             tabId,

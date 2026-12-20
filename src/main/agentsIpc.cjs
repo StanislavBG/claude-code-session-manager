@@ -67,6 +67,9 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
   ipcMain.handle('agents:take-bundled-persona', validated(schemas.agentsTakeBundledPersona, ({ name }) => takeBundledPersonaAndNotify(name, emitAgents)));
   ipcMain.handle('agents:dismiss-persona-upgrade', validated(schemas.agentsDismissPersonaUpgrade, ({ name, bundledVersion }) =>
     dismissPersonaUpgradeAndNotify(name, bundledVersion, emitAgents)));
+  ipcMain.handle('agents:retire-persona', validated(schemas.agentsRetirePersona, ({ name }) => retirePersonaAndNotify(name, emitAgents)));
+  ipcMain.handle('agents:dismiss-persona-retire', validated(schemas.agentsDismissPersonaRetire, ({ name }) => dismissPersonaRetireAndNotify(name, emitAgents)));
+  ipcMain.handle('agents:reset-default-config', validated(schemas.agentsResetDefaultConfig, () => resetDefaultConfigAndNotify(emitAgents)));
   // New Epic AIM composer (epicIntake.ts's `agentBody`/`agentPath`): the
   // global ~/.claude/agents/<name>.md wins when it exists; <cwd>/.claude/agents/<name>.md
   // is used only when there is no global file (a project-only agent), so an Epic's
@@ -125,4 +128,37 @@ async function dismissPersonaUpgradeAndNotify(name, bundledVersion, emit) {
   return result;
 }
 
-module.exports = { registerAgentsHandlers, savePersonaAndNotify, deletePersonaAndNotify, takeBundledPersonaAndNotify, dismissPersonaUpgradeAndNotify };
+/**
+ * agents:retire-persona body — back up + remove a retired/optional persona, then one `agents:changed`.
+ * @param {string} name @param {(ch: string, p: any) => void} [emit] @returns {Promise<{ backupPath: string }>}
+ */
+async function retirePersonaAndNotify(name, emit) {
+  const { backupPath } = await personaUpgrade.retirePersona(name);
+  if (emit) emit('agents:changed', {});
+  return { backupPath };
+}
+
+/**
+ * agents:dismiss-persona-retire body — Keep mine for a retire, then one `agents:changed`.
+ * @param {string} name @param {(ch: string, p: any) => void} [emit]
+ */
+async function dismissPersonaRetireAndNotify(name, emit) {
+  await personaUpgrade.dismissPersonaRetire(name);
+  if (emit) emit('agents:changed', {});
+  return { ok: true };
+}
+
+/**
+ * agents:reset-default-config body — retire every unedited retired/optional persona, then one `agents:changed`.
+ * @param {(ch: string, p: any) => void} [emit]
+ */
+async function resetDefaultConfigAndNotify(emit) {
+  const result = await personaUpgrade.resetToDefaultConfiguration();
+  if (emit) emit('agents:changed', {});
+  return result;
+}
+
+module.exports = {
+  registerAgentsHandlers, savePersonaAndNotify, deletePersonaAndNotify, takeBundledPersonaAndNotify, dismissPersonaUpgradeAndNotify,
+  retirePersonaAndNotify, dismissPersonaRetireAndNotify, resetDefaultConfigAndNotify,
+};

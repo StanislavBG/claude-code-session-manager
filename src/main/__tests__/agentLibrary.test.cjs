@@ -513,3 +513,21 @@ test('getPersonaBody returns null when bundled install is disabled', async () =>
     expect(fs.existsSync(path.join(home, '.claude', 'agents', 'md-network-curator.md'))).toBe(false);
   });
 });
+
+test('listPersonas adds retire for an unedited architect copy and null for sm', async () => {
+  const { personaBodyHash } = require('../seedAgentPersonas.cjs');
+  const globalDir = await mkTmp('sm-agent-library-retire-');
+  const arch = '---\nname: architect\nseedVersion: 3\n---\n\nArchitect body.\n';
+  await fsp.writeFile(path.join(globalDir, 'architect.md'), arch);
+  await fsp.writeFile(path.join(globalDir, 'sm.md'), '---\nname: sm\nseedVersion: 3\n---\n\nSm body.\n');
+  const shippedSeeds = { architect: [{ seedVersion: 3, bodySha256: personaBodyHash(arch), fm: { name: 'architect', seedVersion: '3' } }] };
+  const rows = await listPersonas({
+    globalDir,
+    loadSessions: async () => ({ tabs: [] }),
+    validatePath: identityValidatePath,
+    upgradeDeps: { shippedSeeds, srcDir: globalDir, dismissals: {} },
+  });
+  const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+  expect(by.architect.retire).toEqual({ kind: 'retired', replacedBy: 'sm', edited: false });
+  expect(by.sm.retire).toBeNull();
+});

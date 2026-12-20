@@ -856,6 +856,10 @@ const agentsTakeBundledPersona = z.object({ name: PersonaNameSchema }).strict();
 const agentsDismissPersonaUpgrade = z.object({ name: PersonaNameSchema, bundledVersion: z.number().int().min(1) }).strict();
 // agents:delete-persona — a kebab-case name only; `.strict()` also bars deletePersona's injectable `globalDir`.
 const agentsDeletePersona = z.object({ name: PersonaNameSchema }).strict();
+const agentsRetirePersona = z.object({ name: PersonaNameSchema }).strict();
+const agentsDismissPersonaRetire = z.object({ name: PersonaNameSchema }).strict();
+// agents:reset-default-config takes no payload; a stray key is refused.
+const agentsResetDefaultConfig = z.object({}).strict();
 // claudeConfig:read / claudeConfig:patch — mirrors ClaudeConfigReadInput /
 // ClaudeConfigPatchInput (src/preload/api.d.ts). fileId comes from the registry in
 // lib/claudeConfig.cjs; `value` absent => delete the key.
@@ -2109,6 +2113,9 @@ module.exports = {
     agentsTakeBundledPersona,
     agentsDismissPersonaUpgrade,
     agentsDeletePersona,
+    agentsRetirePersona,
+    agentsDismissPersonaRetire,
+    agentsResetDefaultConfig,
     claudeConfigRead,
     claudeConfigPatch,
     toolRiskRead,

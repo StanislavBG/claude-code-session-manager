@@ -113,3 +113,17 @@ test('agentsIpc persona upgrade channels call personaUpgrade then broadcast agen
   expect(dismiss).toHaveBeenCalledWith('dev-lead', 3);
   expect(sent).toEqual(['agents:changed', 'agents:changed']);
 });
+
+test('agentsRetirePersona / agentsDismissPersonaRetire accept a bare name; refuse an invalid name and extra key', () => {
+  for (const s of [schemas.agentsRetirePersona, schemas.agentsDismissPersonaRetire]) {
+    expect(parses(s, { name: 'architect' })).toBe(true);
+    expect(parses(s, { name: '../x' })).toBe(false);
+    expect(parses(s, { name: 'Not A Name' })).toBe(false);
+    expect(parses(s, { name: 'architect', destDir: '/tmp' })).toBe(false);
+  }
+});
+
+test('agentsResetDefaultConfig accepts {} and refuses a stray payload', () => {
+  expect(parses(schemas.agentsResetDefaultConfig, {})).toBe(true);
+  expect(parses(schemas.agentsResetDefaultConfig, { destDir: '/tmp' })).toBe(false);
+});

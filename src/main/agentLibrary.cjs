@@ -26,7 +26,7 @@ const { resolvePersona, PERSONA_NAME_RE } = require('./lib/persona-macro/persona
 const { isNonClaudeAgentCli, isAgentCliModel } = require('./lib/agent-cli/agentCliEvents.cjs');
 const { loadoutState, encodeLoadout } = require('./lib/persona-macro/personaLoadout.cjs');
 const { mcpServersFromTools } = require('./lib/claude/agentSnapshot.cjs');
-const { personaUpgradeFor, readDismissals } = require('./lib/persona-macro/personaUpgrade.cjs');
+const { personaUpgradeFor, personaRetireFor, readDismissals } = require('./lib/persona-macro/personaUpgrade.cjs');
 const configMgr = require('./config.cjs');
 const sessionsStore = require('./sessionsStore.cjs');
 
@@ -400,6 +400,7 @@ async function listPersonas({
     } catch {
       upgrade = null;
     }
+    const retire = personaRetireFor(fallbackName, text, { ...(upgradeDeps?.shippedSeeds ? { shippedSeeds: upgradeDeps.shippedSeeds } : {}), dismissals }) ?? null;
     personas.push({
       name: fm.name || fallbackName,
       description: fm.description || null,
@@ -424,6 +425,7 @@ async function listPersonas({
       body: body.trim(),
       shadowedIn,
       upgrade,
+      retire,
     });
   }
 

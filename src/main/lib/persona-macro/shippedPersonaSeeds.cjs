@@ -302,6 +302,19 @@ const SHIPPED_PERSONA_SEEDS = deepFreeze({
         executorOnly: "true",
       },
     },
+    {
+      commit: "seed-v11",
+      bodySha256: "4daca32cd426f1e61d2a96410934079f1e6a0f868d80d7aaeead1aab29e804c3",
+      fm: {
+        description: "Executes exactly one already-scoped PRD at a time, headless, start to finish — reads the PRD's Goal/Acceptance Criteria/Implementation notes and standards.md, implements it, verifies against its own AC, and reports. Has no visibility into the overall plan — that's the job of the Epic's lead session (sm). This is the default persona a scheduled PRD runs as: the scheduler resolves a PRD's `agentType` frontmatter field (default `dev-lead`) to this file and launches the headless executor AS this persona via `--append-system-prompt`.",
+        tools: "Read, Grep, Glob, Bash, Edit, Write",
+        model: "sonnet",
+        effort: "medium",
+        title: "Engineering — Software Engineer",
+        packs: "session-manager-dev",
+        executorOnly: "true",
+      },
+    },
   ],
   "project-home-builder": [
     // Not from src/seed git history: this body was written to ~/.claude/agents by this repo's own

@@ -12,7 +12,9 @@
  *       3. with `agent`: persona → model + effort with the SPAWN-time resolvers
  *          (agentModelResolve.cjs / agentEffortResolve.cjs — never
  *          FALLBACK_MODEL, never effectiveModelInfo.cjs): 404 unknown_agent,
- *          422 model_unresolved, 422 effort_unresolved. The persona BODY is
+ *          422 model_unresolved, 422 effort_unresolved (skipped for a local
+ *          model — isLocalModel, e.g. ollama:<tag> — which runs with effort
+ *          null and is recorded under provider 'ollama'). The persona BODY is
  *          never read into the prompt or argv. Without `agent` the body's
  *          `model` + `effort` (a PRD_EFFORT_LEVELS level) are used as given,
  *          no persona is read, MCP servers come from the project pool only,
@@ -741,8 +743,13 @@ function registerAdminRoute(adminHttp, deps = {}) {
       reply(422, { ok: false, error: 'model_unresolved', agent: agentName });
       return;
     }
-    const effort = info.personaEffort;
-    if (typeof effort !== 'string' || !effort.trim()) {
+    // A local model (ollama:<tag>) runs without --effort (buildTaskArgs omits it), so it needs none.
+    const localModel = require('../claude/localModel.cjs').isLocalModel(model);
+    const rawEffort = info.personaEffort;
+    const hasEffort = typeof rawEffort === 'string' && Boolean(rawEffort.trim());
+    const effort = localModel ? null : rawEffort;
+    const provider = localModel ? 'ollama' : 'anthropic';
+    if (!localModel && !hasEffort) {
       reply(422, { ok: false, error: 'effort_unresolved', agent: agentName });
       return;
     }
@@ -829,7 +836,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         agent: agentName,
         missionId: input.missionId,
         model,
-        provider: 'anthropic',
+        provider,
         effort,
         priority: input.priority,
         timeoutSec: input.timeoutSec,
@@ -854,7 +861,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
         startedAt,
         endedAt: new Date(now()).toISOString(),
         model,
-        provider: 'anthropic',
+        provider,
         sessionId,
         persisted,
         ...row,

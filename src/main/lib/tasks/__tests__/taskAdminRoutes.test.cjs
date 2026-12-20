@@ -191,6 +191,21 @@ describe('POST /admin/tasks', () => {
     expect(s.calls.starts).toHaveLength(0);
   });
 
+  test('local model persona without effort runs with effort null, provider ollama; claude still 422', async () => {
+    s = setup({ resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'ollama:gemma3:4b', personaEffort: null }) });
+    const res = await s.call(base());
+    expect(res.status).toBe(200);
+    expect(s.calls.args[0].effort).toBeNull();
+    expect(s.calls.starts[0].effort).toBeNull();
+    expect(s.calls.starts[0].provider).toBe('ollama');
+    expect(s.calls.runs).toHaveLength(1);
+    s = setup({ resolveInfo: async () => ({ personaFound: true, resolvedModelId: 'claude-x', personaEffort: null }) });
+    const r2 = await s.call(base());
+    expect(r2.status).toBe(422);
+    expect(r2.body.error).toBe('effort_unresolved');
+    expect(s.calls.starts).toHaveLength(0);
+  });
+
   test('409 session_busy for a resume of a session a running Task holds', async () => {
     let release;
     const gate = new Promise((r) => { release = r; });

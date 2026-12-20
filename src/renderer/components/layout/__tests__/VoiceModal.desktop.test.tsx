@@ -40,6 +40,19 @@ describe('VoiceModal desktop section', () => {
   it('page shows cards in order', () => {
     act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'page' })))
     const ids = Array.from(document.querySelectorAll('[data-testid="voice-page-cards"] > section')).map((e) => e.getAttribute('data-testid'))
-    expect(ids).toEqual(['voice-card-microphone', 'voice-card-ptt', 'voice-card-engine', 'desktop-control-section'])
+    expect(ids).toEqual(['voice-card-ambient', 'voice-card-microphone', 'voice-card-ptt', 'voice-card-engine', 'desktop-control-section'])
+  })
+  it('ambient card is first, holds the only toggle', () => {
+    act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'page' })))
+    const first = document.querySelector('[data-testid="voice-page-cards"] > section')!
+    expect(first.getAttribute('data-testid')).toBe('voice-card-ambient')
+    expect(first.querySelector('[data-testid="voice-ambient-toggle"]')).not.toBeNull()
+    expect(first.textContent).toContain('Ctrl+Alt+Esc to stop it.')
+    expect(document.querySelectorAll('[data-testid="voice-ambient-toggle"]').length).toBe(1)
+    expect(document.querySelector('[data-testid="voice-card-microphone"]')!.textContent).not.toContain('Ambient Agent')
+  })
+  it('overlay keeps its toggle', () => {
+    act(() => root.render(createElement(VoiceModal, { open: true, onClose: () => {}, variant: 'overlay' })))
+    expect(document.querySelector('[data-testid="voice-overlay-body"] [data-testid="voice-ambient-toggle"]')).not.toBeNull()
   })
 })

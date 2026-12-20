@@ -24,6 +24,11 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
     <TabModal open={open} onClose={onClose} title="Voice / Microphone" variant={variant}>
       {variant === 'page' ? (
         <div className="p-4 space-y-4" data-testid="voice-page-cards">
+          <VoiceCard title="Ambient Agent" testId="voice-card-ambient">
+            <VoiceRow label="Ambient Agent" hint="A floating widget that listens and runs Session Manager for you. Say “stop” or press Ctrl+Alt+Esc to stop it.">
+              <AmbientToggle />
+            </VoiceRow>
+          </VoiceCard>
           <VoiceCard title="Microphone" testId="voice-card-microphone">
             <div className="space-y-2 pb-2" data-testid="voice-status-strip">
               <MicActivityPanel />
@@ -35,9 +40,6 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             </VoiceRow>
             <VoiceRow label="Input device" hint="Which microphone the app listens to.">
               <MicDevicePicker />
-            </VoiceRow>
-            <VoiceRow label="Ambient Agent" hint="Send what you say to the Ambient Agent instead of the terminal.">
-              <AmbientToggle />
             </VoiceRow>
             <VoiceRow label="Read replies aloud" hint="Speak the agent's answers back to you.">
               <TTSToggle />

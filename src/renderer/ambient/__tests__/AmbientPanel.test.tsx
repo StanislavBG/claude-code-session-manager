@@ -23,10 +23,10 @@ describe('AmbientPanel header', () => {
   const cases: Array<[string, Partial<AmbientPanelProps>, string, string]> = [
     ['listening', {}, 'Listening', 'Say “stop” any time'],
     ['thinking', { status: on('thinking') }, 'Thinking', 'Working out what you asked'],
-    ['acting', { status: on('acting'), activity: 'Opening PR', driver: 'git', step: '2 of 3' }, 'Opening PR', 'git · 2 of 3'],
+    ['acting', { status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', step: 'Step 2 of 3' }, 'Acting', 'Opening burrow'],
     ['speaking', { status: on('speaking') }, 'Speaking', 'while I talk'],
     ['confirm', { status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'Merge', secondsLeft: 15 } }, 'Waiting for you', 'Confirm or deny'],
-    ['needs', { needs: { title: 'burrow', question: 'Legacy too?' } }, 'burrow needs you', 'Answer with “prompt to burrow: …”'],
+    ['needs', { needs: { title: 'burrow', question: 'Legacy too?' } }, 'Listening', 'Say “stop” any time'],
     ['error', { entries: [{ kind: 'error', text: 'boom', at: 900 }] }, 'Didn’t work', 'Say it again, or type it'],
   ]
   for (const [phase, p, label, sub] of cases) {
@@ -40,9 +40,27 @@ describe('AmbientPanel header', () => {
       } else {
         expect(q('ambient-panel-mic')!.textContent).toBe('Mic on'); expect(q('ambient-panel-mic-dot')).not.toBeNull()
       }
-      expect(q('ambient-panel-mark')!.dataset.mark).toBe(phase === 'confirm' ? 'countdown' : phase)
+      expect(q('ambient-panel-mark')!.dataset.mark).toBe(phase === 'confirm' ? 'countdown' : phase === 'needs' ? 'listening' : phase)
     })
   }
+  it('frame is exactly 360x500 with board chrome', () => {
+    render()
+    const st = q('ambient-panel')!.style
+    expect(st.width).toBe('360px'); expect(st.height).toBe('500px'); expect(st.borderRadius).toBe('20px')
+    expect(st.border).toBe('1px solid var(--line)'); expect(st.background).toBe('var(--surf)')
+    expect(st.boxShadow).toBe('0 14px 40px var(--shadow)')
+  })
+  it('menu uses an SVG three-dot icon', () => {
+    render()
+    expect(q('ambient-panel-menu')!.textContent).toBe('')
+    expect(q('ambient-panel-menu')!.querySelectorAll('svg circle').length).toBe(3)
+  })
+  it('confirm ring shows the seconds numeral', () => {
+    render({ status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'Set theme to dark', secondsLeft: 24 } })
+    expect(q('ambient-panel-ring-secs')!.textContent).toBe('24')
+    expect(q('ambient-panel-confirm-secs')!.textContent).toBe('24 s')
+    expect(q('ambient-panel-confirm')!.textContent).toContain('Set theme to dark')
+  })
   it('header is the drag handle; buttons are no-drag', () => {
     render()
     expect(q("ambient-panel-header")!.dataset.drag).toBe("drag")
@@ -105,11 +123,49 @@ describe('AmbientPanel cards', () => {
     expect(q('ambient-panel-confirm-step')).toBeNull()
     expect(q('ambient-panel-confirm-bar')!.style.width).toBe('100%')
   })
+  it('acting card shows summary over driver line with spinner', () => {
+    render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', step: 'Step 2 of 3', entries: [{ kind: 'you', text: 'open the burrow session' }] })
+    const card = q('ambient-panel-activity')!
+    expect(q('ambient-panel-activity-summary')!.textContent).toBe('Opening burrow')
+    expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager · Step 2 of 3')
+    expect(card.querySelector('svg.spin')).not.toBeNull()
+    render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager' })
+    expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager')
+  })
   it('needs card', () => {
-    render({ needs: { title: 'burrow', question: 'Cover legacy too?' } })
+    render({ status: on('listening'), needs: { title: 'burrow', question: 'Cover legacy too?', epicId: 'e1' } })
+    expect(q('ambient-panel-label')!.textContent).toBe('Listening')
+    expect(q('ambient-panel-mic')!.textContent).toBe('Mic on')
+    expect(q('ambient-panel-sub')!.textContent).toBe('Say “stop” any time')
+    expect(q('ambient-panel-needs-bell')!.querySelector('path')!.getAttribute('d')).toBe('M4 11V7.25a4 4 0 018 0V11l1.25 1.25H2.75zM6.5 13.75h3')
     expect(q('ambient-panel-needs-title')!.textContent).toBe('burrow needs you')
-    expect(q('ambient-panel-needs-question')!.textContent).toContain('Cover legacy too?')
-    expect(q('ambient-panel-needs-hint')!.textContent).toBe('Answer with “prompt to burrow: …”')
+    expect(q('ambient-panel-needs-question')!.textContent).toBe('“Cover legacy too?”')
+    expect(q('ambient-panel-needs-open')!.textContent).toBe('Open session')
+    expect(q('ambient-panel-needs-hint')!.textContent).toBe('or say “prompt to burrow: …”')
+  })
+  describe('Open session', () => {
+    const setApi = (openSession: unknown) => { (window as unknown as { api: unknown }).api = { ambient: { openSession } } }
+    afterEach(() => { delete (window as unknown as { api?: unknown }).api })
+    const press = async (onError = vi.fn()) => {
+      render({ status: on('listening'), needs: { title: 'burrow', question: 'Q', epicId: 'e1' }, onError })
+      await act(async () => { q('ambient-panel-needs-open')!.click(); await new Promise((r) => setTimeout(r, 0)) })
+      return onError
+    }
+    it('ok calls openSession and no error', async () => {
+      const fn = vi.fn().mockResolvedValue({ ok: true }); setApi(fn)
+      const onError = await press()
+      expect(fn).toHaveBeenCalledWith({ epicId: 'e1' }); expect(onError).not.toHaveBeenCalled()
+    })
+    it('ok:false calls onError', async () => {
+      setApi(vi.fn().mockResolvedValue({ ok: false, reason: 'gone' }))
+      const onError = await press()
+      expect(onError).toHaveBeenCalledTimes(1); expect(onError.mock.calls[0][0]).toContain('gone')
+    })
+    it('rejection calls onError, no unhandled rejection', async () => {
+      setApi(vi.fn().mockRejectedValue(new Error('boom')))
+      const onError = await press()
+      expect(onError).toHaveBeenCalledTimes(1); expect(onError.mock.calls[0][0]).toContain('boom')
+    })
   })
 })
 
@@ -126,6 +182,13 @@ describe('AmbientPanel footer', () => {
     expect(input.value).toBe('')
     act(() => { q('ambient-panel-stop')!.click() })
     expect(p.onStop).toHaveBeenCalledTimes(1)
+    expect(q('ambient-panel-stop')!.textContent).toBe('Stop')
+  })
+  it('has no send button; placeholder is Type instead…', () => {
+    render()
+    expect(q('ambient-panel-send')).toBeNull()
+    expect(container.querySelector('[aria-label="Send"]')).toBeNull()
+    expect((q('ambient-panel-input') as HTMLInputElement).placeholder).toBe('Type instead…')
   })
   it('never auto-focuses; input is the only text field', () => {
     const focus = vi.spyOn(HTMLElement.prototype, 'focus')

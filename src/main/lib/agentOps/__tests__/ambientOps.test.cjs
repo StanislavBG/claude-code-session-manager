@@ -3,6 +3,7 @@ import { test, expect, afterEach } from 'vitest';
 const { listOps } = require('../agentOps.cjs');
 const ops = require('../ops/ambient.cjs');
 const svcMod = require('../../ambient/ambientService.cjs');
+const bootMod = require('../../ambient/ambientBoot.cjs');
 
 const byName = Object.fromEntries(ops.map((o) => [o.name, o]));
 function fake() {
@@ -15,7 +16,41 @@ function fake() {
     say: (t) => { calls.push(['say', t]); },
   };
 }
-afterEach(() => svcMod.setAmbientService(null));
+afterEach(() => { svcMod.setAmbientService(null); bootMod.setAmbientRuntime(null); });
+
+function fakeRuntime(writeOk = true) {
+  const calls = [];
+  const listeners = [];
+  return {
+    calls,
+    onEnabledChanged: (fn) => listeners.push(fn),
+    writeSettings: async (p) => { calls.push(['write', p]); if (writeOk === 'throw') throw new Error('x'); return { ok: writeOk }; },
+    applyEnabled: (on) => { calls.push(['apply', on]); for (const fn of listeners) fn(on); return { enabled: on }; },
+  };
+}
+
+test('set_enabled: no runtime -> ambient-unavailable', async () => {
+  expect(await byName['ambient.set_enabled'].run({ enabled: true }, { deps: { ambientService: fake() } })).toEqual({ ok: false, reason: 'ambient-unavailable' });
+});
+
+test('set_enabled: write failure -> settings-write-failed, applyEnabled not called', async () => {
+  for (const w of [false, 'throw']) {
+    const r = fakeRuntime(w);
+    expect(await byName['ambient.set_enabled'].run({ enabled: true }, { deps: { ambientRuntime: r } })).toEqual({ ok: false, reason: 'settings-write-failed' });
+    expect(r.calls).toEqual([['write', { enabled: true }]]);
+  }
+});
+
+test('set_enabled true/false persists then applies; listeners fire (singleton fallback)', async () => {
+  const r = fakeRuntime(true);
+  const seen = [];
+  r.onEnabledChanged((on) => seen.push(on));
+  bootMod.setAmbientRuntime(r);
+  expect(await byName['ambient.set_enabled'].run({ enabled: true }, { deps: {} })).toEqual({ ok: true, status: { enabled: true } });
+  expect(await byName['ambient.set_enabled'].run({ enabled: false }, { deps: {} })).toEqual({ ok: true, status: { enabled: false } });
+  expect(r.calls).toEqual([['write', { enabled: true }], ['apply', true], ['write', { enabled: false }], ['apply', false]]);
+  expect(seen).toEqual([true, false]);
+});
 
 test('registry lists the four ops with kinds and humanQuote flags', () => {
   const l = Object.fromEntries(listOps().map((o) => [o.name, o]));
@@ -37,10 +72,9 @@ test('fake service via ctx.deps', async () => {
   const s = fake();
   const ctx = { deps: { ambientService: s } };
   expect(await byName['ambient.status'].run({}, ctx)).toEqual(s.status());
-  expect((await byName['ambient.set_enabled'].run({ enabled: true }, ctx)).ok).toBe(true);
   expect(await byName['ambient.stop'].run({}, ctx)).toEqual({ ok: true });
   expect(await byName['ambient.say'].run({ text: 'hello' }, ctx)).toEqual({ ok: true });
-  expect(s.calls).toEqual([['setEnabled', true], ['stop'], ['say', 'hello']]);
+  expect(s.calls).toEqual([['stop'], ['say', 'hello']]);
 });
 
 test('falls back to the registered singleton', async () => {

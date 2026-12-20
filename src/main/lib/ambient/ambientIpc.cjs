@@ -120,12 +120,8 @@ function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInpu
     });
   };
 
-  handle('ambient:set-enabled', schemas.ambientSetEnabled, async ({ enabled }) => {
-    let w;
-    try { w = await runtime.writeSettings({ enabled }); } catch { w = null; }
-    if (!w || w.ok !== true) return { ok: false, reason: 'settings-write-failed' };
-    return { ok: true, status: runtime.applyEnabled(enabled) };
-  });
+  handle('ambient:set-enabled', schemas.ambientSetEnabled, async ({ enabled }) =>
+    require('./ambientBoot.cjs').persistAndApplyEnabled(runtime, enabled));
   handle('ambient:turn', schemas.ambientTurn, async (d) => svc.handleTurn(d));
   handle('ambient:stop', null, async () => { await svc.stop(); return { ok: true }; });
   handle('ambient:answer', schemas.ambientAnswer, async (d) => svc.answer(d));

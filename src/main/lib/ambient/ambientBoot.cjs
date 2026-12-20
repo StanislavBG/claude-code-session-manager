@@ -21,6 +21,19 @@ const { createAmbientService, setAmbientService } = require('./ambientService.cj
 const settingsMod = require('./ambientSettings.cjs');
 
 /** Known project cwds, refreshed in the background (openProjects is async). */
+/** @type {any} */
+let currentRuntime = null;
+function setAmbientRuntime(r) { currentRuntime = r || null; }
+function getAmbientRuntime() { return currentRuntime; }
+
+/** The one persisted enable path (IPC + agent op): write ambient.json, then applyEnabled. */
+async function persistAndApplyEnabled(runtime, enabled) {
+  let w;
+  try { w = await runtime.writeSettings({ enabled }); } catch { w = null; }
+  if (!w || w.ok !== true) return { ok: false, reason: 'settings-write-failed' };
+  return { ok: true, status: runtime.applyEnabled(enabled) };
+}
+
 function createProjectCwdCache() {
   let cwds = [];
   let inflight = false;
@@ -126,9 +139,11 @@ function createAmbientRuntime(mainDeps = {}) {
 
   function attachPush(fn) { if (typeof fn === 'function') push = fn; }
 
-  return { service, ledger, registry, readSettings, writeSettings, applyEnabled, bootEnable, onEnabledChanged, attachPush };
+  const runtime = { service, ledger, registry, readSettings, writeSettings, applyEnabled, bootEnable, onEnabledChanged, attachPush };
+  setAmbientRuntime(runtime);
+  return runtime;
 }
 
 function safeList(fn) { try { const l = fn(); return Array.isArray(l) ? l : []; } catch { return []; } }
 
-module.exports = { createAmbientRuntime };
+module.exports = { createAmbientRuntime, setAmbientRuntime, getAmbientRuntime, persistAndApplyEnabled };

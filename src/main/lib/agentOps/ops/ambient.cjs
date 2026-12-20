@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Ambient Agent ops — status / set_enabled / stop / say over the main-process
- * ambient service. Test seam: ctx.deps.ambientService, else getAmbientService().
+ * ambient service. Test seam: ctx.deps.ambientService, else getAmbientService();
+ * set_enabled uses ctx.deps.ambientRuntime, else getAmbientRuntime() (persist + applyEnabled).
  * No service => status reports off; every set returns { ok:false, reason:'ambient-unavailable' }.
  */
 const { z } = require('zod');
@@ -10,6 +11,10 @@ const { defineOp } = require('../agentOps.cjs');
 function svcOf(/** @type {any} */ ctx) {
   const d = ctx && ctx.deps && ctx.deps.ambientService;
   return d || require('../../ambient/ambientService.cjs').getAmbientService();
+}
+function runtimeOf(/** @type {any} */ ctx) {
+  const d = ctx && ctx.deps && ctx.deps.ambientRuntime;
+  return d || require('../../ambient/ambientBoot.cjs').getAmbientRuntime();
 }
 const UNAVAILABLE = () => ({ ok: false, reason: 'ambient-unavailable' });
 
@@ -29,10 +34,10 @@ module.exports = [
     name: 'ambient.set_enabled', kind: 'set',
     summary: 'Turn the Ambient Agent on or off {enabled}.',
     args: z.object({ enabled: z.boolean() }).strict(),
-    run: (/** @type {any} */ a, /** @type {any} */ ctx) => {
-      const s = svcOf(ctx);
-      if (!s) return UNAVAILABLE();
-      return { ok: true, status: s.setEnabled(a.enabled) };
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
+      const r = runtimeOf(ctx);
+      if (!r) return UNAVAILABLE();
+      return require('../../ambient/ambientBoot.cjs').persistAndApplyEnabled(r, a.enabled);
     },
   }),
   defineOp({

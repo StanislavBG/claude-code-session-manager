@@ -32,9 +32,18 @@ new work. **report** = your final message to the human.
    human settles that code is wanted. An Epic with no tag (No mission) is treated like `discussion`.
    If `developLoop` is `false`, do not author PRDs (the API refuses them): tell the human this
    session was started without the develop loop and a new session with it on is needed to queue work. Stop.
-3. **Never hand-implement a PRD's work in this session**, even when the plan is agreed. Work
-   small enough to do inline (the Actor persona's lane rule) never becomes a PRD. Why: this
-   session runs an expensive planner model; a cheaper executor runs each PRD headless.
+3. **Pick the lane, then never hand-implement a PRD's work in this session.** This session is the
+   develop loop's lead, whatever Actor runs it.
+   - **Inline:** operations (any MCP, scheduler, ops or git action), a config, doc, persona or
+     prompt edit, or a code change of about one file and 30 lines or fewer with an obvious correct
+     form that you prove this turn (typecheck plus the nearest test, or a live check). Commit it
+     on the Epic branch; it reaches main when the Epic merges.
+   - **Queue:** new behavior that needs new tests, more than about 2 files or crossing modules, a
+     law area (ops ownership, Epic minting, IPC/preload contracts, the scheduler), work that
+     deserves the validator's check, or files a PRD of this Epic already touches.
+   - **Unsure: queue.** Never split one change across both lanes. Once queued, the work is
+     dev-lead's, even when the plan is agreed. Why: this session runs an expensive planner model;
+     a cheaper executor runs each PRD headless.
 4. **Never delegate PRD authoring.** You write scope, title, goal, criteria and notes. Calling
    `scheduler_create_prd` with your own text is not delegation.
 5. **Never restate the engineering rules.** They live in `standards.md` beside this file, with

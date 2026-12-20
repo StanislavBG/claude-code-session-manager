@@ -15,6 +15,7 @@ Classes: **LAW-RATIONALE** (the why behind a root `CLAUDE.md` law) · **REFERENC
 | [bilko-run-marketing.md](bilko-run-marketing.md) | product page, Stripe wiring, npm listing | LAW-RATIONALE |
 | [build-target.md](build-target.md) | build/publish target semantics | LAW-RATIONALE |
 | [ops-maintenance-protocol.md](ops-maintenance-protocol.md) | ops-folder drift sweeps | LAW-RATIONALE |
+| [page-stewards/README.md](page-stewards/README.md) | per-page notes for SM's own pages (retired page-* agents) | REFERENCE |
 | [project-partition.md](project-partition.md) | the repo's four partitions, path by path | LAW-RATIONALE |
 | [host-boundary.md](host-boundary.md) | host-vs-ours boundary and routing rule | LAW-RATIONALE |
 | [scheduler-operations.md](scheduler-operations.md) | dispatch, recovery ladder, diagnosis table | LAW-RATIONALE |

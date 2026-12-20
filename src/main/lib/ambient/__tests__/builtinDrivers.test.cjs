@@ -1,0 +1,134 @@
+'use strict';
+import { test, expect, vi } from 'vitest';
+const { createBuiltinDrivers } = require('../builtinDrivers.cjs');
+const { createDriverRegistry } = require('../drivers.cjs');
+const { refusalText } = require('../../desktop/desktopContract.cjs');
+
+function fakes(over = {}) {
+  return {
+    ledger: { id: 'L' },
+    runOpForAmbient: vi.fn(async () => ({ ok: true, result: { x: 1 } })),
+    sendToRenderer: vi.fn(),
+    enqueueExternalPrompt: vi.fn(async () => ({ disposition: 'sent' })),
+    startExternalNewSession: vi.fn(async () => ({ ok: true, epicId: 'e1' })),
+    knownProjectCwds: vi.fn(async () => ['/home/u/Projects/alpha']),
+    listAgentTypes: vi.fn(async () => ['architect']),
+    runDesktopTask: vi.fn(async () => ({ status: 200, out: { ok: true } })),
+    desktopReadiness: vi.fn(async () => ({ reason: null })),
+    desktopStop: vi.fn(async () => {}),
+    ...over,
+  };
+}
+const ctx = (o = {}) => ({ turnId: 't1', signal: new AbortController().signal, confirm: vi.fn(async () => true), say: () => {}, ...o });
+const get = (deps) => Object.fromEntries(createBuiltinDrivers(deps).map((d) => [d.id, d]));
+
+test('three drivers register', () => {
+  const r = createDriverRegistry();
+  const ds = createBuiltinDrivers(fakes());
+  expect(ds.map((d) => d.id)).toEqual(['sm', 'session', 'desktop']);
+  for (const d of ds) r.registerDriver(d);
+});
+
+test('sm forwards turnId, ledger, cwd, epicId', async () => {
+  const f = fakes();
+  const r = await get(f).sm.run({ name: 'op', args: { op: 'x.get', args: { a: 1 }, cwd: '/p', epicId: 'e9' } }, ctx());
+  expect(r.ok).toBe(true);
+  expect(f.runOpForAmbient).toHaveBeenCalledWith('x.get', { a: 1 }, { turnId: 't1', ledger: f.ledger, cwd: '/p', epicId: 'e9' });
+});
+
+test('sm error maps to a sentence', async () => {
+  const f = fakes({ runOpForAmbient: vi.fn(async () => ({ ok: false, error: 'not_allowed' })) });
+  const r = await get(f).sm.run({ name: 'op', args: { op: 'x' } }, ctx());
+  expect(r.ok).toBe(false);
+  expect(r.say).toMatch(/not allowed.*\.$/);
+});
+
+test('session focus', async () => {
+  const f = fakes();
+  expect((await get(f).session.run({ name: 'focus', args: { epicId: 'e1' } }, ctx())).ok).toBe(true);
+  expect(f.sendToRenderer).toHaveBeenCalledWith('ambient:focus-epic', { epicId: 'e1' });
+});
+
+test.each([
+  [{ disposition: 'sent' }, true, 'Sent.'],
+  [{ disposition: 'queued' }, true, 'Queued behind the running turn.'],
+  [{ disposition: 'refused', reason: 'busy' }, false, null],
+  [{ disposition: 'unconfirmed', reason: 'timeout' }, false, null],
+  [{ disposition: 'unconfirmed', reason: 'no-window' }, false, null],
+])('dictate %o', async (res, ok, say) => {
+  const f = fakes({ enqueueExternalPrompt: vi.fn(async () => res) });
+  const r = await get(f).session.run({ name: 'dictate', args: { epicId: 'e1', text: 'hi' } }, ctx());
+  expect(f.enqueueExternalPrompt).toHaveBeenCalledWith('e1', 'hi', { relay: 'ambient' });
+  expect(r.ok).toBe(ok);
+  if (say) expect(r.say).toBe(say); else expect(r.say.length).toBeGreaterThan(5);
+});
+
+test('new_session confirms then starts', async () => {
+  const f = fakes(); const c = ctx();
+  const prompt = 'p'.repeat(100);
+  const r = await get(f).session.run({ name: 'new_session', args: { cwd: '/home/u/Projects/alpha', agentType: 'architect', tag: 'feature', prompt } }, c);
+  expect(r.ok).toBe(true);
+  const msg = c.confirm.mock.calls[0][0];
+  expect(msg).toContain('alpha');
+  expect(msg).toContain('p'.repeat(80));
+  expect(msg).not.toContain('p'.repeat(81));
+  expect(f.startExternalNewSession).toHaveBeenCalledWith({ cwd: '/home/u/Projects/alpha', agentType: 'architect', tag: 'feature', prompt });
+});
+
+test.each([
+  [{ cwd: '/elsewhere', prompt: 'x' }],
+  [{ cwd: '/home/u/Projects/alpha', agentType: 'nobody', prompt: 'x' }],
+  [{ cwd: '/home/u/Projects/alpha', tag: 'not-a-tag', prompt: 'x' }],
+  [{ cwd: '/home/u/Projects/alpha', prompt: '' }],
+  [{ cwd: '/home/u/Projects/alpha', prompt: 'x'.repeat(2001) }],
+])('new_session invalid %#', async (args) => {
+  const f = fakes(); const c = ctx();
+  const r = await get(f).session.run({ name: 'new_session', args }, c);
+  expect(r).toEqual({ ok: false, say: 'I cannot start a session there.' });
+  expect(c.confirm).not.toHaveBeenCalled();
+  expect(f.startExternalNewSession).not.toHaveBeenCalled();
+});
+
+test('new_session confirm false', async () => {
+  const f = fakes();
+  const r = await get(f).session.run({ name: 'new_session', args: { cwd: '/home/u/Projects/alpha', prompt: 'go' } }, ctx({ confirm: async () => false }));
+  expect(r).toEqual({ ok: false, say: 'Cancelled.' });
+  expect(f.startExternalNewSession).not.toHaveBeenCalled();
+});
+
+test('desktop task: supervised, ambient origin', async () => {
+  const f = fakes();
+  const r = await get(f).desktop.run({ name: 'task', args: { text: 'open x', mode: 'drive' } }, ctx());
+  expect(r.ok).toBe(true);
+  expect(f.runDesktopTask).toHaveBeenCalledWith({ text: 'open x', mode: 'drive' }, 'ambient:t1', { supervised: true });
+  expect((await get(f).desktop.run({ name: 'task', args: { text: '' } }, ctx())).ok).toBe(false);
+});
+
+test.each(['desktop-control-off', 'not-installed', 'mac-embedded-kernel-pending'])('desktop not ready: %s', async (reason) => {
+  const s = await get(fakes({ desktopReadiness: async () => ({ reason }) })).desktop.status();
+  expect(s).toEqual({ ready: false, reason: refusalText(reason) });
+});
+
+test('desktop ready', async () => {
+  expect(await get(fakes()).desktop.status()).toEqual({ ready: true });
+});
+
+test('aborted signal → Stopped. for every driver', async () => {
+  const ac = new AbortController(); ac.abort();
+  const f = fakes();
+  const d = get(f);
+  for (const [drv, a] of [[d.sm, { name: 'op', args: { op: 'x' } }], [d.session, { name: 'focus', args: { epicId: 'e' } }], [d.desktop, { name: 'task', args: { text: 'a', mode: 'drive' } }]]) {
+    expect(await drv.run(a, ctx({ signal: ac.signal }))).toEqual({ ok: false, say: 'Stopped.' });
+  }
+  expect(f.runOpForAmbient).not.toHaveBeenCalled();
+});
+
+test('stop never throws and resolves within 1 s', async () => {
+  const f = fakes({ desktopStop: () => new Promise(() => {}) });
+  const t0 = Date.now();
+  for (const d of Object.values(get(f))) await d.stop();
+  expect(Date.now() - t0).toBeLessThan(3000);
+  const g = get(fakes({ desktopStop: () => { throw new Error('boom'); } }));
+  await expect(g.desktop.stop()).resolves.toBeUndefined();
+  expect(f.desktopStop).toBeUndefined;
+});

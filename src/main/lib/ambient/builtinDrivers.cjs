@@ -1,0 +1,224 @@
+'use strict';
+// Built-in Ambient Agent drivers: sm (one allow-listed agent op), session (focus /
+// dictate / new session after confirm) and desktop (one FreeFall task). Every
+// collaborator comes through deps; defaultDeps() lazily requires the real modules.
+
+const path = require('path');
+const { z } = require('zod');
+
+const STOPPED = Object.freeze({ ok: false, say: 'Stopped.' });
+const STOP_BUDGET_MS = 900;
+
+/** Run fn, swallow any throw, never wait longer than STOP_BUDGET_MS. */
+function safeStop(fn) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, STOP_BUDGET_MS);
+    Promise.resolve().then(fn).catch(() => {}).then(() => { clearTimeout(t); resolve(undefined); });
+  });
+}
+
+const aborted = (ctx) => !!(ctx && ctx.signal && ctx.signal.aborted);
+
+const OP_ERROR_TEXT = {
+  unknown_op: 'I do not know that operation.',
+  not_allowed: 'That operation is not allowed by voice.',
+  invalid_args: 'That operation got arguments it cannot use.',
+  turn_unverified: 'I could not verify your spoken request.',
+  turn_already_used: 'That spoken request was already used.',
+};
+
+function opErrorSay(error) {
+  const known = OP_ERROR_TEXT[error];
+  if (known) return known;
+  const s = String(error || 'unknown error').replace(/[_-]+/g, ' ').slice(0, 120);
+  return `The operation failed: ${s}.`;
+}
+
+function tagOptions() {
+  return require('../promptSessionSchema.cjs').EpicTagSchema.options;
+}
+
+function defaultDeps() {
+  return {
+    runOpForAmbient: (...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a),
+    ledger: null,
+    sendToRenderer: (channel, payload) => {
+      const { BrowserWindow } = require('electron');
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w.isDestroyed()) w.webContents.send(channel, payload);
+      }
+    },
+    enqueueExternalPrompt: (...a) => require('../../chatRunner.cjs').enqueueExternalPrompt(...a),
+    startExternalNewSession: (p) => require('../../chatRunner.cjs').startExternalNewSession(p),
+    knownProjectCwds: async () => (await require('../../agentLibrary.cjs').openProjects()).map((p) => p.cwd),
+    listAgentTypes: async () => {
+      const r = await require('../../agentLibrary.cjs').listPersonas();
+      const list = Array.isArray(r) ? r : (r && Array.isArray(r.personas) ? r.personas : []);
+      return list.map((p) => (typeof p === 'string' ? p : p && p.name)).filter(Boolean);
+    },
+    runDesktopTask: (body, origin, opts) => {
+      const routes = require('../desktop/desktopAdminRoutes.cjs');
+      return routes.runDesktopTask(routes.depsOf({}), () => body, origin, opts);
+    },
+    desktopReadiness: async () => {
+      const routes = require('../desktop/desktopAdminRoutes.cjs');
+      const d = routes.depsOf({});
+      if (!d.readSettings().enabled) return { reason: 'desktop-control-off' };
+      const ni = await require('../desktop/desktopContract.cjs').notInstalledCheck(d);
+      return ni ? { reason: ni.reason } : { reason: null };
+    },
+    desktopStop: () => require('../desktop/desktopAdminRoutes.cjs').getDesktopRuntime().stopTask(),
+  };
+}
+
+function createSmDriver(deps) {
+  return {
+    id: 'sm',
+    title: 'Session Manager',
+    actions: () => [{
+      name: 'op',
+      summary: 'Run one allow-listed Session Manager agent op.',
+      args: z.object({ op: z.string().min(1), args: z.any().optional(), cwd: z.string().optional(), epicId: z.string().optional() }),
+    }],
+    status: async () => ({ ready: true }),
+    run: async (action, ctx) => {
+      if (aborted(ctx)) return STOPPED;
+      if (!action || action.name !== 'op') return { ok: false, say: 'I do not know that action.' };
+      const a = action.args || {};
+      let r;
+      try {
+        r = await deps.runOpForAmbient(a.op, a.args, { turnId: ctx.turnId, ledger: deps.ledger, cwd: a.cwd ?? null, epicId: a.epicId ?? null });
+      } catch (e) {
+        return { ok: false, say: opErrorSay(e && e.message) };
+      }
+      if (aborted(ctx)) return STOPPED;
+      if (!r || r.ok !== true) return { ok: false, say: opErrorSay(r && r.error), detail: r };
+      return { ok: true, say: 'Done.', detail: r.result };
+    },
+    stop: () => safeStop(() => {}),
+  };
+}
+
+const NewSessionSchema = z.object({
+  cwd: z.string().min(1),
+  agentType: z.string().min(1).optional(),
+  tag: z.string().optional(),
+  prompt: z.string().min(1).max(2000),
+}).strict();
+
+function createSessionDriver(deps) {
+  const cannot = { ok: false, say: 'I cannot start a session there.' };
+  async function newSession(args, ctx) {
+    const p = NewSessionSchema.safeParse(args);
+    if (!p.success) return cannot;
+    const v = p.data;
+    try {
+      const cwds = await deps.knownProjectCwds();
+      if (!Array.isArray(cwds) || !cwds.includes(v.cwd)) return cannot;
+      if (v.agentType !== undefined) {
+        const names = await deps.listAgentTypes();
+        if (!Array.isArray(names) || !names.includes(v.agentType)) return cannot;
+      }
+      if (v.tag !== undefined && !tagOptions().includes(v.tag)) return cannot;
+    } catch {
+      return cannot;
+    }
+    if (aborted(ctx)) return STOPPED;
+    const folder = path.basename(v.cwd) || v.cwd;
+    let yes = false;
+    try { yes = (await ctx.confirm(`Start a new session in ${folder}: "${v.prompt.slice(0, 80)}"?`)) === true; } catch { yes = false; }
+    if (!yes) return { ok: false, say: 'Cancelled.' };
+    if (aborted(ctx)) return STOPPED;
+    const payload = { cwd: v.cwd, prompt: v.prompt };
+    if (v.agentType !== undefined) payload.agentType = v.agentType;
+    if (v.tag !== undefined) payload.tag = v.tag;
+    const r = await deps.startExternalNewSession(payload);
+    if (r && r.ok === true) return { ok: true, say: `Started a session in ${folder}.`, detail: r };
+    return { ok: false, say: 'The new session did not start.', detail: r };
+  }
+
+  return {
+    id: 'session',
+    title: 'Sessions',
+    actions: () => [
+      { name: 'focus', summary: 'Show an Epic in the main window.', args: z.object({ epicId: z.string().min(1) }) },
+      { name: 'dictate', summary: 'Send a prompt into an Epic as the human.', args: z.object({ epicId: z.string().min(1), text: z.string().min(1) }) },
+      { name: 'new_session', summary: 'Start a new session after confirmation.', args: NewSessionSchema },
+    ],
+    status: async () => ({ ready: true }),
+    run: async (action, ctx) => {
+      if (aborted(ctx)) return STOPPED;
+      const a = (action && action.args) || {};
+      try {
+        switch (action && action.name) {
+          case 'focus':
+            if (typeof a.epicId !== 'string' || !a.epicId) return { ok: false, say: 'I need a session to focus.' };
+            deps.sendToRenderer('ambient:focus-epic', { epicId: a.epicId });
+            return { ok: true, say: 'Focused.' };
+          case 'dictate': {
+            if (typeof a.epicId !== 'string' || !a.epicId || typeof a.text !== 'string' || !a.text) {
+              return { ok: false, say: 'I need a session and some words to send.' };
+            }
+            const r = await deps.enqueueExternalPrompt(a.epicId, a.text, { relay: 'ambient' });
+            const d = r && r.disposition;
+            if (d === 'sent') return { ok: true, say: 'Sent.' };
+            if (d === 'queued') return { ok: true, say: 'Queued behind the running turn.' };
+            if (d === 'refused') return { ok: false, say: 'The session refused the prompt.', detail: r };
+            if (d === 'unconfirmed') {
+              const say = r.reason === 'no-window'
+                ? 'The app window is not open, so I could not send it.'
+                : 'The app did not confirm the prompt in time.';
+              return { ok: false, say, detail: r };
+            }
+            return { ok: false, say: 'The prompt was not sent.', detail: r };
+          }
+          case 'new_session':
+            return await newSession(a, ctx);
+          default:
+            return { ok: false, say: 'I do not know that action.' };
+        }
+      } catch {
+        return { ok: false, say: 'That did not work.' };
+      }
+    },
+    stop: () => safeStop(() => {}),
+  };
+}
+
+function createDesktopDriver(deps) {
+  const contract = () => require('../desktop/desktopContract.cjs');
+  return {
+    id: 'desktop',
+    title: 'Desktop',
+    actions: () => [{ name: 'task', summary: 'Run one desktop task through FreeFall.', args: contract().RunTaskSchema }],
+    status: async () => {
+      let r;
+      try { r = await deps.desktopReadiness(); } catch { r = { reason: 'status-failed' }; }
+      if (r && r.reason) return { ready: false, reason: contract().refusalText(r.reason) };
+      return { ready: true };
+    },
+    run: async (action, ctx) => {
+      if (aborted(ctx)) return STOPPED;
+      if (!action || action.name !== 'task') return { ok: false, say: 'I do not know that action.' };
+      const p = contract().RunTaskSchema.safeParse(action.args);
+      if (!p.success) return { ok: false, say: 'That desktop task is not valid.' };
+      let res;
+      try {
+        res = await deps.runDesktopTask(p.data, 'ambient:' + ctx.turnId, { supervised: true });
+      } catch {
+        return { ok: false, say: 'Desktop control could not finish that.' };
+      }
+      const out = res && res.out;
+      if (out && out.ok === true) return { ok: true, say: 'Done.', detail: out };
+      return { ok: false, say: contract().refusalText(out && out.reason, out && out.detail), detail: out };
+    },
+    stop: () => safeStop(() => deps.desktopStop()),
+  };
+}
+
+function createBuiltinDrivers(deps) {
+  const d = { ...defaultDeps(), ...(deps || {}) };
+  return [createSmDriver(d), createSessionDriver(d), createDesktopDriver(d)];
+}
+
+module.exports = { createBuiltinDrivers, defaultDeps };

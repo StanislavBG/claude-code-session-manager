@@ -7,6 +7,7 @@
  */
 import { composeEpicIntake, type EpicIntake } from './epicIntake'
 import { resolvePersonaBody } from './launchSession'
+import { DEFAULT_ACTOR } from './epicAgentDefault'
 import type { SiteFeedbackItemDetail, SiteFeedbackMark } from '../../preload/api'
 
 export const SITE_TYPE_TO_EPIC_TAG = { bug: 'bug', feature: 'feature', other: 'discussion' } as const
@@ -109,7 +110,7 @@ export function buildSiteGoal(item: SiteFeedbackItemDetail): string {
 }
 
 export async function buildSiteIntake(item: SiteFeedbackItemDetail, cwd: string): Promise<EpicIntake & { tag: SiteEpicTag }> {
-  const persona = await resolvePersonaBody(cwd, 'architect')
+  const persona = await resolvePersonaBody(cwd, DEFAULT_ACTOR)
   const type = item.report?.type ?? 'other'
   const title = item.report?.title ?? item.meta.hostId
   const tag = siteEpicTag(type)
@@ -117,7 +118,7 @@ export async function buildSiteIntake(item: SiteFeedbackItemDetail, cwd: string)
     title: siteEpicTitle(type, title),
     goal: buildSiteGoal(item),
     tag,
-    agentName: 'architect',
+    agentName: DEFAULT_ACTOR,
     agentDescription: ARCHITECT_DESCRIPTION,
     ...(persona ? { agentBody: persona.text, agentPath: persona.path } : {}),
   })

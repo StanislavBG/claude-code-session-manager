@@ -69,6 +69,7 @@ export const AGENT_PALETTES: Readonly<Record<string, HoodedPalette>> = {
   'bilko-outreach': P('#C2457A', '#8E2E58', '#F3C64B'),
   validator: P('#C99A2E', '#8F6A17', '#4A7BC0'),
   architect: P('#3F8F4A', '#28652F', '#E7D9A8'),
+  sm: P('#3F8F4A', '#28652F', '#E7D9A8'),
   'plan-reviewer': P('#D07A2A', '#9A5518', '#3B3631'),
   'dev-lead': P('#2F8C86', '#1E625E', '#F0E3C0'),
   unknown: P('#8A847A', '#5E5950', '#BDB6AA'),

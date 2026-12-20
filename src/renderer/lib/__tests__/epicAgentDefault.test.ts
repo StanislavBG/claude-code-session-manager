@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
+import { DEFAULT_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
 import { uiPrefsPath } from '../uiPrefs'
 
 function installApi(config: { readJson: any; writeJson: any }) {
@@ -17,12 +17,19 @@ describe('pickDefaultEpicAgent', () => {
   it('chooses the last agent when present', () => {
     expect(pickDefaultEpicAgent(personas('architect', 'claude'), 'claude')).toBe('claude')
   })
-  it('falls back to architect when the last agent was deleted', () => {
-    expect(pickDefaultEpicAgent(personas('claude', 'architect'), 'gone')).toBe('architect')
-    expect(pickDefaultEpicAgent(personas('claude', 'architect'), null)).toBe('architect')
+  it('exports DEFAULT_ACTOR = sm', () => {
+    expect(DEFAULT_ACTOR).toBe('sm')
   })
-  it('falls back to the first persona when there is no architect', () => {
+  it('falls back to sm when the last agent was deleted or unset', () => {
+    expect(pickDefaultEpicAgent(personas('claude', 'sm'), 'gone')).toBe('sm')
+    expect(pickDefaultEpicAgent(personas('claude', 'sm'), null)).toBe('sm')
+  })
+  it('lastAgent wins over sm', () => {
+    expect(pickDefaultEpicAgent(personas('sm', 'builder'), 'builder')).toBe('builder')
+  })
+  it('falls back to the first persona when there is no sm, even with a legacy architect', () => {
     expect(pickDefaultEpicAgent(personas('claude', 'builder'), 'gone')).toBe('claude')
+    expect(pickDefaultEpicAgent(personas('claude', 'architect'), null)).toBe('claude')
   })
   it('returns empty string for null or empty agents', () => {
     expect(pickDefaultEpicAgent(null, 'architect')).toBe('')

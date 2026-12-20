@@ -9,6 +9,7 @@ import { usePromptSessions } from '../../state/promptSessions'
 import { toast } from '../../state/toast'
 import { composeEpicIntake } from '../../lib/epicIntake'
 import { resolvePersonaBody } from '../../lib/launchSession'
+import { DEFAULT_ACTOR } from '../../lib/epicAgentDefault'
 import type { CustomerFeedbackInboxItem, CustomerFeedbackStatus, CustomerFeedbackTag } from '../../../preload/api'
 
 const STATUSES: { value: CustomerFeedbackStatus; label: string }[] = [
@@ -99,7 +100,7 @@ const ARCHITECT_DESCRIPTION =
   "The primary Actor for an Epic's whole interactive conversation — plans, decomposes work into scheduled PRDs via /develop, tracks them to completion, and verifies."
 
 async function buildIntake(it: CustomerFeedbackInboxItem, cwd: string) {
-  const persona = await resolvePersonaBody(cwd, 'architect')
+  const persona = await resolvePersonaBody(cwd, DEFAULT_ACTOR)
   const fence = fenceFor(it.body)
   const paragraphs = [
     `Customer feedback ${it.id} (client ${it.clientVersion ?? 'unknown version'} on ${it.clientPlatform ?? 'unknown platform'}).`,
@@ -123,7 +124,7 @@ async function buildIntake(it: CustomerFeedbackInboxItem, cwd: string) {
     title: `[Customer ${it.tag}] ${it.title}`,
     goal,
     tag: TAG_TO_EPIC_TAG[it.tag],
-    agentName: 'architect',
+    agentName: DEFAULT_ACTOR,
     agentDescription: ARCHITECT_DESCRIPTION,
     ...(persona ? { agentBody: persona.text, agentPath: persona.path } : {}),
   })
@@ -222,7 +223,7 @@ function InboxRow({ it, projectCwd }: { it: CustomerFeedbackInboxItem; projectCw
         goalText,
         TAG_TO_EPIC_TAG[it.tag],
         undefined,
-        'architect',
+        DEFAULT_ACTOR,
         openingPrompt,
         sections,
       )

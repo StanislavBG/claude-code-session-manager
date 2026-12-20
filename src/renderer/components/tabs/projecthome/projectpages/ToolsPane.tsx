@@ -65,7 +65,7 @@ const EMPTY_JOBS: ScheduleJob[] = []
 
 const REVIEW_DESCRIPTION =
   'Maps CLAUDE.md and every doc it leads to, so agents start from one short entry map and find each fact in exactly one place — with nothing stale.'
-const REVIEW_NOTE = 'A review opens an architect session that reports first and changes no files until you approve.'
+const REVIEW_NOTE = 'A review opens an sm session that reports first and changes no files until you approve.'
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 

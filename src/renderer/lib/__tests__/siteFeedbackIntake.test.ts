@@ -73,7 +73,7 @@ describe('buildSiteIntake', () => {
       expect(r.tag).toBe(tag)
       expect(r.goalText.startsWith(`[Site ${type}] “T”\n\n`)).toBe(true)
       expect(r.sections.find((s) => s.part === 'job-type')?.source).toBe(tag)
-      expect(r.sections.find((s) => s.part === 'persona')?.source).toBe('architect')
+      expect(r.sections.find((s) => s.part === 'persona')?.source).toBe('sm')
     }
   })
 

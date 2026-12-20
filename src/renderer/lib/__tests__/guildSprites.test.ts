@@ -13,6 +13,7 @@ describe('guildSprites', () => {
     expect(paletteForAgentType('bilko-outreach')).toEqual({ cloak: '#C2457A', shade: '#8E2E58', trim: '#F3C64B' })
     expect(paletteForAgentType('validator')).toEqual({ cloak: '#C99A2E', shade: '#8F6A17', trim: '#4A7BC0' })
     expect(paletteForAgentType('architect')).toEqual({ cloak: '#3F8F4A', shade: '#28652F', trim: '#E7D9A8' })
+    expect(paletteForAgentType('sm')).toEqual({ cloak: '#3F8F4A', shade: '#28652F', trim: '#E7D9A8' })
     expect(paletteForAgentType('plan-reviewer')).toEqual({ cloak: '#D07A2A', shade: '#9A5518', trim: '#3B3631' })
     expect(paletteForAgentType('dev-lead')).toEqual({ cloak: '#2F8C86', shade: '#1E625E', trim: '#F0E3C0' })
   })

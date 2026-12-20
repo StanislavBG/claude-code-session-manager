@@ -98,7 +98,7 @@ const NET: MdNetwork = {
   scopes: ['src/', 'plugins/'],
   census: census(),
 }
-const NOTE = 'A review opens an architect session that reports first and changes no files until you approve.'
+const NOTE = 'A review opens an sm session that reports first and changes no files until you approve.'
 const INFO = `60 tracked docs · 58 in the network · 2 unlinked · 20 links · 3 findings. ${NOTE}`
 
 function deferred<T>() {

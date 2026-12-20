@@ -319,3 +319,10 @@ function createAmbientService(input) {
 }
 
 module.exports = { createAmbientService, defaultDeps, CONFIRM_MS };
+
+/** Process-wide singleton (set by main at boot; read by agentOps/ops/ambient.cjs). */
+let singleton = null;
+function getAmbientService() { return singleton; }
+function setAmbientService(svc) { singleton = svc || null; }
+module.exports.getAmbientService = getAmbientService;
+module.exports.setAmbientService = setAmbientService;

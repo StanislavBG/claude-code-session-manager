@@ -23,7 +23,7 @@ function mk(over = {}) {
   };
   const live = { isDestroyed: () => false, webContents: { send: vi.fn() } };
   const dead = { isDestroyed: () => true, webContents: { send: vi.fn() } };
-  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime });
+  registerAmbientIpc(ipcMain, { schemas, getWindows: () => [live, dead], runtime, onNeedsInput: () => () => {} });
   const call = (c, p) => handlers[c]({}, p);
   return { call, service, runtime, live, dead, push: (...a) => push(...a) };
 }
@@ -82,4 +82,48 @@ test('push fans out to live windows only', () => {
   t.push('ambient:speak', { text: 'x' });
   expect(t.live.webContents.send).toHaveBeenCalledWith('ambient:speak', { text: 'x' });
   expect(t.dead.webContents.send).not.toHaveBeenCalled();
+});
+
+function mkNeeds({ enabled = true, title = 'Fix login' } = {}) {
+  let fire = null;
+  let clock = 1000;
+  const service = { status: vi.fn(() => ({ enabled, state: enabled ? 'listening' : 'off' })), say: vi.fn() };
+  const runtime = { service, attachPush: () => {} };
+  registerAmbientIpc({ handle: () => {} }, {
+    schemas, runtime,
+    onNeedsInput: (fn) => { fire = fn; return () => {}; },
+    getEpicTitle: vi.fn(async () => title),
+    now: () => clock,
+  });
+  return { service, fire: (e) => fire(e), tick: (ms) => { clock += ms; } };
+}
+
+test('needs-input announces "<title> needs you." while on', async () => {
+  const t = mkNeeds();
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.service.say).toHaveBeenCalledWith('Fix login needs you.');
+});
+
+test('needs-input falls back to "A session"', async () => {
+  const t = mkNeeds({ title: '' });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.service.say).toHaveBeenCalledWith('A session needs you.');
+});
+
+test('needs-input rate limit: one per sessionId per 60 s', async () => {
+  const t = mkNeeds();
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  t.tick(30_000);
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  await t.fire({ sessionId: 's2', cwd: '/p' });
+  expect(t.service.say).toHaveBeenCalledTimes(2);
+  t.tick(31_000);
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.service.say).toHaveBeenCalledTimes(3);
+});
+
+test('needs-input is silent while Ambient is off', async () => {
+  const t = mkNeeds({ enabled: false });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.service.say).not.toHaveBeenCalled();
 });

@@ -1192,6 +1192,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
         // accumulated assistant text (same content, different source).
         const text = typeof event.result === 'string' ? event.result : finalAssistantText;
         noteTurnResult({ sessionId, silent, subtype: event.subtype, text });
+        noteNeedsInput({ sessionId, cwd, silent, origin, subtype: event.subtype, text });
 
         if (event.subtype === 'success') {
           if (silent) {
@@ -1711,6 +1712,35 @@ function noteTurnResult({ sessionId, silent, subtype, text }) {
   }
 }
 
+/** @type {Set<(e: { sessionId: string, cwd: string }) => void>} */
+const needsInputListeners = new Set();
+
+/**
+ * Subscribe to finished human-facing turns that end with the needs-input stop
+ * signal. Returns an unsubscribe.
+ * @param {(e: { sessionId: string, cwd: string }) => void} listener
+ */
+function onNeedsInput(listener) {
+  if (typeof listener !== 'function') return () => {};
+  needsInputListeners.add(listener);
+  return () => { needsInputListeners.delete(listener); };
+}
+
+/**
+ * Fire needs-input listeners once for a finished turn carrying the stop
+ * signal. Silent and scheduler turns never fire. Never throws.
+ * @param {{ sessionId: string, cwd: string, silent?: boolean, origin?: string, subtype?: string, text: unknown }} args
+ */
+function noteNeedsInput({ sessionId, cwd, silent, origin, subtype, text }) {
+  try {
+    if (silent || origin === 'scheduler' || subtype !== 'success') return;
+    if (typeof sessionId !== 'string' || !sessionId || typeof text !== 'string' || !splitStopSignal(text)) return;
+    for (const l of [...needsInputListeners]) {
+      try { l({ sessionId, cwd }); } catch { /* listener errors ignored */ }
+    }
+  } catch { /* never throws */ }
+}
+
 // ─── IPC handler registration ─────────────────────────────────────────────
 
 /**
@@ -1917,6 +1947,8 @@ module.exports = {
   registerChatHandlers,
   noteChatRunOrigin,
   noteTurnResult,
+  noteNeedsInput,
+  onNeedsInput,
   __resetLastTurnForTests: () => lastTurnText.clear(),
   turnInstructionFor,
   gearChatArgs,

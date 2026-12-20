@@ -12,6 +12,7 @@
  *   ambient:status       {}                   service.status
  *   ambient:focus-report {epicId}             service.reportFocus
  *
+ * Subscribes to chatRunner.onNeedsInput: while on, says '<title> needs you.'
  * Pushes to every live window: ambient:state, ambient:speak, ambient:stop-speaking.
  * Handlers never throw: bad payload -> {ok:false, reason:'invalid-input'};
  * a throw -> {ok:false, reason:'internal-error'}.
@@ -27,9 +28,42 @@ function makePush(getWindows) {
   };
 }
 
-function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime }) {
+const ANNOUNCE_WINDOW_MS = 60_000;
+
+async function defaultGetEpicTitle(cwd, sessionId) {
+  const { getEpicRecord } = require('../epic/epicOutsideRead.cjs');
+  const rec = await getEpicRecord(cwd, { id: sessionId });
+  return rec && typeof rec.title === 'string' ? rec.title : '';
+}
+
+/**
+ * While Ambient is on, say '<title> needs you.' when an Epic chat turn ends
+ * asking the human a question. At most one announcement per sessionId per 60 s.
+ */
+function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, now = () => Date.now() }) {
+  const last = new Map();
+  return onNeedsInput(async ({ sessionId, cwd }) => {
+    try {
+      const st = svc.status();
+      if (!st || !st.enabled) return;
+      const t = now();
+      const prev = last.get(sessionId);
+      if (prev !== undefined && t - prev < ANNOUNCE_WINDOW_MS) return;
+      last.set(sessionId, t);
+      let title = '';
+      try { title = String((await getEpicTitle(cwd, sessionId)) || '').trim(); } catch { title = ''; }
+      svc.say(`${title || 'A session'} needs you.`);
+    } catch (e) {
+      console.warn(`[ambientIpc] needs-you: ${e && e.message}`);
+    }
+  });
+}
+
+function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime, onNeedsInput, getEpicTitle, now }) {
   if (getWindows) runtime.attachPush(makePush(getWindows));
   const svc = runtime.service;
+  const subscribe = onNeedsInput || require('../../chatRunner.cjs').onNeedsInput;
+  wireNeedsYou({ svc, onNeedsInput: subscribe, getEpicTitle, now });
   const handle = (channel, schema, fn) => {
     ipcMain.handle(channel, async (_e, payload) => {
       try {
@@ -62,4 +96,4 @@ function registerAmbientIpc(ipcMain, { schemas, getWindows, runtime }) {
   handle('ambient:focus-report', schemas.ambientFocus, async ({ epicId }) => { svc.reportFocus(epicId); return { ok: true }; });
 }
 
-module.exports = { registerAmbientIpc, makePush };
+module.exports = { registerAmbientIpc, makePush, wireNeedsYou };

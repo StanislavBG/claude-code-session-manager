@@ -82,7 +82,10 @@ test('buildPrompt: machine-wide framing, desktop routing, drivers detail', () =>
   ] });
   expect(p.split('\n')[0]).toMatch(/whole computer.*Session Manager is just one driver/);
   expect(p).toMatch(/browser, websites, web lookups, files or windows is kind "desktop"/);
-  expect(p).toMatch(/"drive" to act, "guide"/);
+  expect(p).toMatch(/mode "drive" whenever the task needs the computer to open, launch, click, type, navigate or search/);
+  expect(p).toMatch(/weather check/);
+  expect(p).toMatch(/mode "guide" only to point at or explain what is already on screen/);
+  expect(p).not.toMatch(/guide to look something up/);
   expect(p).toMatch(/never "background"/);
   expect(p).toContain('500');
   expect(p).toContain('Session Manager');

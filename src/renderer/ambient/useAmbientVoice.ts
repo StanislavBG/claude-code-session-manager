@@ -33,7 +33,10 @@ export function analyserLevel(an: AnalyserNode | null): number {
   return Math.max(0, Math.min(1, rms * 4))
 }
 
-export interface AmbientVoice { error: string | null; heard: string; level: number }
+export interface AmbientVoice { error: string | null; heard: string; level: number; ttsError: string | null }
+
+export const TTS_UNAVAILABLE_MSG = 'No speech voice on this computer — replies are shown as text only.'
+const TTS_VOICE_WAIT_MS = 2000
 
 /** Shots mode (scripts/ambient-widget-shots.cjs): a truthy object on window.__AMBIENT_SHOTS__
  *  disables recognition/mic and supplies heard/level (and an optional mic error) directly. */
@@ -48,6 +51,26 @@ export function useAmbientVoice(enabled: boolean): AmbientVoice {
   const [error, setError] = useState<string | null>(null)
   const [heard, setHeard] = useState('')
   const [level, setLevel] = useState(0)
+  const [ttsError, setTtsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (shots || !enabled) { setTtsError(null); return }
+    const synth = (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+    if (!synth) { setTtsError(TTS_UNAVAILABLE_MSG); return }
+    const hasVoices = () => { try { return synth.getVoices().length > 0 } catch { return false } }
+    if (hasVoices()) { setTtsError(null); return }
+    let alive = true
+    const onVoices = () => {
+      if (alive && hasVoices()) { clearTimeout(timer); setTtsError(null) }
+    }
+    const timer = setTimeout(() => { if (alive && !hasVoices()) setTtsError(TTS_UNAVAILABLE_MSG) }, TTS_VOICE_WAIT_MS)
+    synth.addEventListener?.('voiceschanged', onVoices)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      synth.removeEventListener?.('voiceschanged', onVoices)
+    }
+  }, [enabled, shots])
 
   useEffect(() => {
     if (shots) return
@@ -165,7 +188,7 @@ export function useAmbientVoice(enabled: boolean): AmbientVoice {
   if (shots) {
     const lv = typeof shots.level === 'number' && Number.isFinite(shots.level) ? Math.max(0, Math.min(1, shots.level)) : 0
     const err = typeof shots.error === 'string' && shots.error ? shots.error : null
-    return { error: err, heard: typeof shots.heard === 'string' ? shots.heard : '', level: lv }
+    return { error: err, heard: typeof shots.heard === 'string' ? shots.heard : '', level: lv, ttsError: null }
   }
-  return { error, heard, level }
+  return { error, heard, level, ttsError }
 }

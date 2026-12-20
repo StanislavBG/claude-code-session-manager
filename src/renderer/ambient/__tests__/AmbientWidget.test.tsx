@@ -7,7 +7,7 @@ import { act } from 'react-dom/test-utils'
 const stopSpeaking = vi.fn()
 vi.mock('../../lib/speechSynthesis', () => ({ stopSpeaking: () => stopSpeaking() }))
 
-const voice = { error: null as string | null, heard: '', level: 0 }
+const voice = { error: null as string | null, heard: '', level: 0, ttsError: null as string | null }
 const voiceCalls: boolean[] = []
 vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: (on: boolean) => { voiceCalls.push(on); return voice } }))
 
@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   unsub = vi.fn()
   stopSpeaking.mockClear(); voiceCalls.length = 0
-  voice.error = null; voice.heard = ''; voice.level = 0
+  voice.error = null; voice.heard = ''; voice.level = 0; voice.ttsError = null
   roCb = null; roMade = 0; roDisconnects = 0
   ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeRO
   api = {
@@ -311,5 +311,25 @@ describe('AmbientWidget', () => {
     act(() => q('ambient-capsule-stop')!.click())
     expect(api.stop).toHaveBeenCalledTimes(1)
     expect(stopSpeaking).toHaveBeenCalledTimes(1)
+  })
+
+  describe('tts-unavailable', () => {
+    const TTS = 'No speech voice on this computer — replies are shown as text only.'
+    const ttsEntries = () => Array.from(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"]')).filter((e) => e.textContent?.includes(TTS))
+    it('voice.ttsError adds exactly one error entry', async () => {
+      voice.ttsError = TTS
+      await mount(st({ widget: { mode: 'panel' } }))
+      act(() => push(ps({ widget: { mode: 'panel' } })))
+      act(() => push(ps({ widget: { mode: 'panel' }, state: 'thinking' })))
+      act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 100) })
+      expect(ttsEntries().length).toBe(1)
+    })
+    it('ttsError null adds none', async () => {
+      await mount(st({ widget: { mode: 'panel' } }))
+      act(() => push(ps({ widget: { mode: 'panel' } })))
+      act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 100) })
+      expect(ttsEntries().length).toBe(0)
+      expect(container.querySelectorAll('[data-kind="error"]').length).toBe(0)
+    })
   })
 })

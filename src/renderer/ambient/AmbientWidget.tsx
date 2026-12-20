@@ -102,6 +102,8 @@ export function AmbientWidget() {
 
   // Voice failure → Error phase, code mic-error.
   useEffect(() => { if (voice.error) addError(voice.error, 'mic-error') }, [voice.error, addError])
+  // No Web Speech voice → one tts-unavailable entry per occurrence; never removed when voices appear.
+  useEffect(() => { if (voice.ttsError) addError(voice.ttsError, 'tts-unavailable') }, [voice.ttsError, addError])
   // Mic error null → string auto-opens the panel without saving; clearing it restores the saved mode.
   const micBroken = !!voice.error
   const prevBroken = useRef(false)

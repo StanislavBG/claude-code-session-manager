@@ -39,9 +39,10 @@ let root: Root
 let lastError: string | null = null
 let lastHeard = ''
 let lastLevel = 0
+let lastTts: string | null = null
 
 function Harness({ enabled }: { enabled: boolean }) {
-  const v = useAmbientVoice(enabled); lastError = v.error; lastHeard = v.heard; lastLevel = v.level
+  const v = useAmbientVoice(enabled); lastError = v.error; lastHeard = v.heard; lastLevel = v.level; lastTts = v.ttsError
   return null
 }
 const render = (enabled: boolean) => act(() => root.render(createElement(Harness, { enabled })))
@@ -204,5 +205,51 @@ describe('useAmbientVoice', () => {
     act(() => startL.forEach((f) => f()))
     await flush()
     expect(api.speakState).toHaveBeenCalled()
+  })
+
+  describe('ttsError', () => {
+    const MSG = 'No speech voice on this computer — replies are shown as text only.'
+    const w = window as unknown as { speechSynthesis?: unknown }
+    let voices: unknown[] = []
+    let listeners: Set<() => void>
+    const install = () => {
+      listeners = new Set()
+      w.speechSynthesis = {
+        getVoices: () => voices,
+        addEventListener: (_: string, f: () => void) => listeners.add(f),
+        removeEventListener: (_: string, f: () => void) => listeners.delete(f),
+      }
+    }
+    afterEach(() => { delete w.speechSynthesis })
+    it('voices present → null', () => {
+      voices = [{ name: 'a' }]; install(); render(true)
+      act(() => { vi.advanceTimersByTime(3000) })
+      expect(lastTts).toBeNull()
+    })
+    it('empty list filled on voiceschanged → null', () => {
+      voices = []; install(); render(true)
+      voices = [{ name: 'a' }]
+      act(() => { listeners.forEach((f) => f()) })
+      act(() => { vi.advanceTimersByTime(3000) })
+      expect(lastTts).toBeNull()
+    })
+    it('still empty after 2 s → message; cleanup removes listener', () => {
+      voices = []; install(); render(true)
+      act(() => { vi.advanceTimersByTime(1900) })
+      expect(lastTts).toBeNull()
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(lastTts).toBe(MSG)
+      render(false)
+      expect(lastTts).toBeNull()
+      expect(listeners.size).toBe(0)
+    })
+    it('speechSynthesis missing → message', () => {
+      delete w.speechSynthesis; render(true)
+      expect(lastTts).toBe(MSG)
+    })
+    it('enabled false → null', () => {
+      delete w.speechSynthesis; render(false)
+      expect(lastTts).toBeNull()
+    })
   })
 })

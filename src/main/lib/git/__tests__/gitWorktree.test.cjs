@@ -3031,3 +3031,46 @@ test('[runtime-state] (d) ref-landing a README-only branch is not refused as run
   git(['checkout', '-q', baseBranch], repoCwd);
   await gitWorktree.cleanupJobWorktree({ cwd: repoCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
 });
+
+// ── Epic worktree git-lock (incident 2026-12-20: a sibling agent's plain
+// `git worktree remove` deleted a live Epic's checkout) ──
+const porcelainBlockFor = (dir) => {
+  const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repoCwd, encoding: 'utf8' });
+  const real = fs.realpathSync(dir);
+  return out.split('\n\n').find((b) => { const m = b.match(/^worktree (.+)$/m); return m && (m[1] === dir || m[1] === real); }) || '';
+};
+const plainRemoveFails = (args, dir) => {
+  try { execFileSync('git', ['worktree', 'remove', ...args, dir], { cwd: repoCwd, stdio: 'pipe' }); return false; } catch { return true; }
+};
+
+test('[epic lock] createWorktree locks an Epic worktree; plain remove refuses it; cleanupWorktree still removes dir + branch', async () => {
+  const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'lock-me' });
+  expect(res.ok).toBe(true);
+  expect(porcelainBlockFor(res.dir)).toMatch(/^locked/m);
+  expect(plainRemoveFails([], res.dir)).toBe(true);
+  expect(plainRemoveFails(['--force'], res.dir)).toBe(true);
+  expect(fs.existsSync(res.dir)).toBe(true);
+  // reuse path re-locks idempotently (already locked is not an error)
+  const again = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'lock-me' });
+  expect(again.ok).toBe(true);
+  expect(again.reused).toBe(true);
+  await gitWorktree.cleanupWorktree({ kind: 'epic', cwd: repoCwd, dir: res.dir, branch: res.branch });
+  expect(fs.existsSync(res.dir)).toBe(false);
+  const branches = execFileSync('git', ['branch', '--list', res.branch], { cwd: repoCwd, encoding: 'utf8' });
+  expect(branches.trim()).toBe('');
+});
+
+test('[epic lock] the reuse path locks an unlocked live Epic worktree', async () => {
+  const res = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'relock' });
+  execFileSync('git', ['worktree', 'unlock', res.dir], { cwd: repoCwd });
+  expect(porcelainBlockFor(res.dir)).not.toMatch(/^locked/m);
+  const again = await gitWorktree.createWorktree({ kind: 'epic', cwd: repoCwd, key: 'relock' });
+  expect(again.reused).toBe(true);
+  expect(porcelainBlockFor(res.dir)).toMatch(/^locked/m);
+});
+
+test('[epic lock] a job worktree is not locked', async () => {
+  const res = await gitWorktree.createWorktree({ kind: 'job', cwd: repoCwd, key: 'job-nolock' });
+  expect(res.ok).toBe(true);
+  expect(porcelainBlockFor(res.dir)).not.toMatch(/^locked/m);
+});

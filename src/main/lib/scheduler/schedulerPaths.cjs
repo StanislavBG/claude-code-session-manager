@@ -109,6 +109,10 @@ function heartbeatPath() { return assertNotLiveRoot(path.join(schedulerHome(), '
 function sessionSlotsConfigPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'session-slots-config.json'), 'sessionSlotsConfigPath'); }
 /** Machine-level per-project 'Scripts may run Tasks' switches, keyed by abs cwd (tasks/taskSwitch.cjs). */
 function taskSwitchesPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'task-switches.json'), 'taskSwitchesPath'); }
+/** Machine-global Ambient Agent settings (not per-project ops state). */
+function ambientSettingsPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'ambient.json'), 'ambientSettingsPath'); }
+/** Ambient Agent turn audit log (rolled by turnLedger). */
+function ambientAuditPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'ambient-audit.jsonl'), 'ambientAuditPath'); }
 /** Machine-level scheduler chat turns the usage hold kept, delivered later per tab (heldSchedulerTurns.cjs). */
 function heldSchedulerTurnsPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'held-scheduler-turns.json'), 'heldSchedulerTurnsPath'); }
 /** Machine-level per-project 'Scripts may run Demo Video' switches, keyed by abs cwd (project-pages/videoScriptPress.cjs). */
@@ -211,6 +215,8 @@ module.exports = {
   heartbeatPath,
   sessionSlotsConfigPath,
   taskSwitchesPath,
+  ambientSettingsPath,
+  ambientAuditPath,
   heldSchedulerTurnsPath,
   videoScriptSwitchesPath,
   videoScriptRunsPath,

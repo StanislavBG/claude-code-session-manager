@@ -9,14 +9,13 @@
  * Only the Ambient IPC handlers call recordTurn. Ops, HTTP routes and MCP must
  * never record a turn — that would let an agent mint its own human evidence.
  *
- * Audit: one JSON line per event in ~/.claude/session-manager/ambient-audit.jsonl
+ * Audit: one JSON line per event in schedulerPaths.ambientAuditPath()
  * (dir 0700, file 0600). The file keeps spoken text (no audio), each text field
  * truncated to 500 chars; it rolls to ambient-audit.1.jsonl past 1 MB, so about
  * 2 MB across the two files.
  */
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
@@ -26,7 +25,7 @@ const AUDIT_TEXT_MAX = 500;
 const ROLL_BYTES = 1024 * 1024;
 
 function defaultAuditPath() {
-  return path.join(os.homedir(), '.claude', 'session-manager', 'ambient-audit.jsonl');
+  return require('../scheduler/schedulerPaths.cjs').ambientAuditPath();
 }
 
 function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath(), maxTurns = 200, ttlMs = 600000 } = {}) {

@@ -13,8 +13,9 @@ test('defaults when missing, off by default', () => {
   expect(DEFAULTS.enabled).toBe(false);
 });
 
-test('default path is machine-global under home', () => {
-  expect(defaultPath()).toBe(path.join(os.homedir(), '.claude', 'session-manager', 'ambient.json'));
+test('default path is machine-global under the scheduler home', () => {
+  const { schedulerHome } = require('../../scheduler/schedulerPaths.cjs');
+  expect(defaultPath()).toBe(path.join(schedulerHome(), 'ambient.json'));
   expect(defaultPath()).not.toContain('session-manager-operations');
 });
 

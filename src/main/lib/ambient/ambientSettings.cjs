@@ -3,13 +3,11 @@
 /**
  * ambientSettings.cjs — the Ambient Agent's machine-global settings.
  *
- * Storage: ~/.claude/session-manager/ambient.json (os.homedir(); never under a
+ * Storage: schedulerPaths.ambientSettingsPath() (machine-global; never under a
  * project's operations root). Off by default. Re-read on every call. A missing,
  * unreadable or invalid file reads as DEFAULTS. Nothing here throws.
  */
 
-const os = require('node:os');
-const path = require('node:path');
 const { z } = require('zod');
 const { readJsonOrSync, writeJsonAtomic } = require('../util/atomicFs.cjs');
 
@@ -23,7 +21,7 @@ const SettingsSchema = z.object({
 }).strict();
 const PatchSchema = SettingsSchema.partial().strict();
 
-function defaultPath() { return path.join(os.homedir(), '.claude', 'session-manager', 'ambient.json'); }
+function defaultPath() { return require('../scheduler/schedulerPaths.cjs').ambientSettingsPath(); }
 
 /** -> DEFAULTS merged with a valid file; DEFAULTS otherwise. */
 function readAmbientSettings({ path: file } = {}) {

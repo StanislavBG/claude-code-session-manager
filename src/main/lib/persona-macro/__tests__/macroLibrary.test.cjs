@@ -1246,3 +1246,21 @@ test('voiceId: a bad id is refused; a stale stored voiceId on a sessions macro o
   expect(lib.MacroSchema.safeParse({ ...sessions }).success).toBe(true);
   expect(lib.MacroSchema.parse(sessions).voiceId).toBeUndefined();
 });
+
+test('list rewrites stored architect macros to sm once and persists it; sm macros untouched', async () => {
+  const now = '2026-01-01T00:00:00.000Z';
+  const mk = (id, agentName) => ({ id, ...base({ agentName, label: id }), createdAt: now, updatedAt: now });
+  fs.writeFileSync(filePath, JSON.stringify({ version: 1, macros: [mk('a1', 'architect'), mk('a2', 'architect'), mk('s1', 'sm')] }));
+  const listed = await lib.listMacros(opts);
+  expect(listed.filter((m) => ['a1', 'a2', 's1'].includes(m.id)).map((m) => m.agentName)).toEqual(['sm', 'sm', 'sm']);
+  const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const disk = onDisk.macros || onDisk;
+  expect(disk.map((m) => m.agentName)).toEqual(['sm', 'sm', 'sm']);
+  expect(disk.find((m) => m.id === 's1')).toMatchObject(mk('s1', 'sm'));
+  const mtime = fs.statSync(filePath).mtimeMs;
+  const spy = vi.spyOn(fs.promises, 'rename');
+  await new Promise((r) => setTimeout(r, 20));
+  await lib.listMacros(opts);
+  expect(fs.statSync(filePath).mtimeMs).toBe(mtime);
+  expect(spy).not.toHaveBeenCalled();
+});

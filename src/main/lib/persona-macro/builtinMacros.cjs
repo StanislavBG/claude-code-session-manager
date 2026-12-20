@@ -81,7 +81,7 @@ const BUILTIN_MACROS = Object.freeze([
   Object.freeze({
     id: 'builtin-review-md-network',
     label: 'Review MD network',
-    agentName: 'architect',
+    agentName: 'sm',
     tag: 'discussion',
     surface: 'project-home',
     projects: ['*'],
@@ -122,7 +122,7 @@ const BUILTIN_MACROS = Object.freeze([
   Object.freeze({
     id: 'builtin-cpu-audit',
     label: 'CPU audit & fixes',
-    agentName: 'architect',
+    agentName: 'sm',
     tag: 'feature',
     surface: 'project-home',
     projects: ['*'],

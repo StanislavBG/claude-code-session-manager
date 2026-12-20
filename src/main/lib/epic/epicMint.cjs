@@ -389,7 +389,20 @@ function ensureEpic(cwd, { goalText, tag, epicId: explicitEpicId, status = 'prop
     // landing) — refuse it now rather than silently orphaning the Epic.
     if (agentType) {
       const checkPersonaExists = deps.personaExists || personaFileExists;
-      if (!checkPersonaExists(cwd, agentType, deps)) {
+      let personaOk = checkPersonaExists(cwd, agentType, deps);
+      // FIRST-USE INSTALL: an opt-in bundled persona (not seeded on a fresh install) is
+      // installed now, synchronously, then re-checked once. Never throws; only runs when
+      // the persona does not already resolve and the Epic loads a persona (Claude Code).
+      if (!personaOk && !cliFields.agentCli) {
+        try {
+          const ensure = deps.ensureBundledPersona || require('../../seedAgentPersonas.cjs').ensureBundledPersona;
+          ensure(agentType);
+        } catch (err) {
+          console.warn('[epicMint] ensureBundledPersona failed:', err && /** @type {any} */ (err).message);
+        }
+        personaOk = checkPersonaExists(cwd, agentType, deps);
+      }
+      if (!personaOk) {
         const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
         const reason = `agentType '${agentType}' does not resolve to a readable persona file — checked `
           + `${projectPath} and ${globalPath}`;

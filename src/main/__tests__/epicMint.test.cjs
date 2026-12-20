@@ -645,3 +645,68 @@ test.each([['directory'], ['ELOOP symlink']])('personaFileExists is false for an
   expect(personaFileExists(root, 'x', { globalDir, projectDir })).toBe(true);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// ─── FIRST-USE INSTALL of an opt-in bundled persona ─────────────────────────
+
+async function withTempHome(fn) {
+  const home = await mkHome();
+  const prev = process.env.HOME;
+  const prevDisable = process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+  process.env.HOME = home;
+  delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+  try { return await fn(home); } finally {
+    process.env.HOME = prev;
+    if (prevDisable === undefined) delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+    else process.env.SM_SEED_AGENT_PERSONAS_DISABLE = prevDisable;
+  }
+}
+
+test('a mint naming a bundled persona not yet installed installs it via the real ensureBundledPersona and pins it', async () => {
+  const cwd = await mkCwd();
+  await withTempHome(async (home) => {
+    const dest = path.join(home, '.claude', 'agents', 'demo-video-builder.md');
+    expect(fs.existsSync(dest)).toBe(false);
+    // config.cjs fixes its write boundary (~/.claude) at load time, so load a fresh
+    // config + seeder under the temp HOME and hand the REAL ensureBundledPersona in.
+    const cfgPath = require.resolve('../config.cjs');
+    const seedPath = require.resolve('../seedAgentPersonas.cjs');
+    const saved = [require.cache[cfgPath], require.cache[seedPath]];
+    delete require.cache[cfgPath]; delete require.cache[seedPath];
+    let ensureBundledPersona;
+    try {
+      ({ ensureBundledPersona } = require('../seedAgentPersonas.cjs'));
+      require('../config.cjs').addAllowedRoot(home);
+    } finally {
+      require.cache[cfgPath] = saved[0]; require.cache[seedPath] = saved[1];
+    }
+    require('../config.cjs').addAllowedRoot(home);
+    const minted = await mint(cwd, { goalText: 'first-use install', agentType: 'demo-video-builder' }, { ensureBundledPersona });
+    expect(minted.created).toBe(true);
+    expect(fs.existsSync(dest)).toBe(true);
+    const s = readActiveIndex(cwd).sessions[minted.epicId];
+    expect(s.agentType).toBe('demo-video-builder');
+    expect(s.agentSnapshotId).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+test('a throwing ensureBundledPersona falls through to the normal persona-missing refusal', async () => {
+  const cwd = await mkCwd();
+  await withTempHome(async () => {
+    await expect(mint(cwd, { goalText: 'unknown persona', agentType: 'no-such-persona-xyz' }, {
+      ensureBundledPersona: () => { throw new Error('boom'); },
+    })).rejects.toThrow(/does not resolve to a readable persona file/);
+  });
+});
+
+test('a mint whose persona resolves via the project overlay installs nothing globally', async () => {
+  const cwd = await mkCwd();
+  const overlayDir = path.join(cwd, '.claude', 'agents');
+  fs.mkdirSync(overlayDir, { recursive: true });
+  fs.writeFileSync(path.join(overlayDir, 'sm.md'), '---\nname: sm\nmodel: sonnet\n---\nbody\n');
+  require('../config.cjs').addAllowedRoot(cwd);
+  await withTempHome(async (home) => {
+    const minted = await mint(cwd, { goalText: 'overlay sm', agentType: 'sm' });
+    expect(minted.created).toBe(true);
+    expect(fs.existsSync(path.join(home, '.claude', 'agents'))).toBe(false);
+  });
+});

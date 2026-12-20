@@ -500,12 +500,31 @@ function widenProjectHomeScope(macros) {
   return { macros: changed ? next : macros, changed };
 }
 
+/**
+ * Pure. The 'architect' persona was retired in favor of 'sm': any stored macro
+ * with agentName 'architect' comes back with 'sm' (updatedAt untouched, same
+ * reason as widenProjectHomeScope). The rewrite is unconditional — it never
+ * checks that sm.md is installed; a missing persona is installed at press time
+ * by epicMint's first-use ensureBundledPersona (sm is bundled).
+ * Returns `{ macros, changed }`.
+ */
+function rewriteRetiredAgentNames(macros) {
+  let changed = false;
+  const next = macros.map((m) => {
+    if (m.agentName !== 'architect') return m;
+    changed = true;
+    return { ...m, agentName: 'sm' };
+  });
+  return { macros: changed ? next : macros, changed };
+}
+
 /** Apply project-home widening + builtin seeding/upgrades, writing only when something changed. */
 async function applyBuiltins(filePath, macros, opts) {
   const builtins = resolveBuiltins(opts);
-  const widened = widenProjectHomeScope(macros);
+  const renamed = rewriteRetiredAgentNames(macros);
+  const widened = widenProjectHomeScope(renamed.macros);
   const { macros: next, changed: builtinsChanged, retired } = ensureBuiltins(widened.macros, builtins);
-  if (!builtinsChanged && !widened.changed) return { macros, failed: false };
+  if (!builtinsChanged && !widened.changed && !renamed.changed) return { macros, failed: false };
   try {
     await writeStore(filePath, next);
   } catch (err) {
@@ -674,7 +693,8 @@ async function listMacrosRaw(opts) {
   const first = await readStore(filePath);
   if (first.state === 'ok') {
     const { changed } = ensureBuiltins(first.macros, resolveBuiltins(opts));
-    if (!changed && !widenProjectHomeScope(first.macros).changed) return first.macros;
+    if (!changed && !widenProjectHomeScope(first.macros).changed
+      && !rewriteRetiredAgentNames(first.macros).changed) return first.macros;
   }
   // Missing/corrupt/needs-seeding: repair inside the write chain so racing callers don't double-seed.
   return serialize(async () => (await loadStore(filePath, opts)).macros);
@@ -887,4 +907,5 @@ module.exports = {
   defaultFilePath,
   ensureBuiltins,
   widenProjectHomeScope,
+  rewriteRetiredAgentNames,
 };

@@ -346,13 +346,13 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   const sha = (id) => crypto.createHash('sha256').update(JSON.stringify(BUILTIN_MACROS.find((m) => m.id === id))).digest('hex');
   expect(sha('builtin-project-home')).toBe('86684a527edca103fb7ae9612d412b86d5d4f546b122e6cc900fa9e6d2492113');
   expect(sha('builtin-demo-video')).toBe('ef7f5860334089504189f31b5c2ca51065a76d25943a9897c94bdff9de313afd');
-  expect(sha('builtin-review-md-network')).toBe('bd1db93109f81463704d5bae0656a25219a97fda73a22ca264e8a6018422ecbf');
+  expect(sha('builtin-review-md-network')).toBe('f1397877706d2d40ca388e38ab3eb42470fa171e979801db2af654bc6d1ef26d');
 
   const b = BUILTIN_MACROS.find((m) => m.id === 'builtin-review-md-network');
   expect(b).toBeTruthy();
   expect(Object.isFrozen(b)).toBe(true);
   expect(b.label).toBe('Review MD network');
-  expect(b.agentName).toBe('architect');
+  expect(b.agentName).toBe('sm');
   expect(b.tag).toBe('discussion');
   expect(b.surface).toBe('project-home');
   expect(b.projects).toEqual(['*']);
@@ -380,7 +380,7 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   expect(r.prompt).toContain('Mode: Full review.');
 
   const custom = {
-    id: 'review-md-network-d38ffd', label: 'Review MD network', agentName: 'architect', tag: 'discussion',
+    id: 'review-md-network-d38ffd', label: 'Review MD network', agentName: 'sm', tag: 'discussion',
     prompt: 'x', projects: ['*'], surface: 'project-home', createdAt: stamp, updatedAt: stamp,
   };
   const out = ensureBuiltins([custom], [b]);
@@ -421,7 +421,7 @@ test('builtin-competitor-matrix is a v1 project-home background job run by compe
   expect(MacroSchema.safeParse({ ...c, builtin: true, createdAt: stamp, updatedAt: stamp }).success).toBe(true);
 });
 
-test('builtin-cpu-audit is a job-less project-home architect macro with scope + scenario inputs', () => {
+test('builtin-cpu-audit is a job-less project-home sm macro with scope + scenario inputs', () => {
   const crypto = require('node:crypto');
   const { MacroSchema, renderMacroPrompt } = require('../macroLibrary.cjs');
   const b = BUILTIN_MACROS.find((m) => m.id === 'builtin-cpu-audit');
@@ -433,7 +433,7 @@ test('builtin-cpu-audit is a job-less project-home architect macro with scope + 
   expect(Object.isFrozen(b.priorPrompts)).toBe(true);
   const { prompt, ...rest } = b;
   expect(rest).toEqual({
-    id: 'builtin-cpu-audit', label: 'CPU audit & fixes', agentName: 'architect', tag: 'feature',
+    id: 'builtin-cpu-audit', label: 'CPU audit & fixes', agentName: 'sm', tag: 'feature',
     surface: 'project-home', projects: ['*'], builtinVersion: 1, priorPrompts: [],
     supersedes: ['cpu-audit-fixes-8bd5d1'],
     inputs: [

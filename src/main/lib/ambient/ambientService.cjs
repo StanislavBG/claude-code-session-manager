@@ -24,6 +24,7 @@
  * @property {() => number} now
  * @property {(fn: () => void, ms: number) => any} setTimeout
  * @property {(t: any) => void} [clearTimeout]
+ * @property {() => Promise<string|null>} [newProjectParentDir]  where a spoken new_project goes
  */
 
 const CONFIRM_MS = 30000;
@@ -31,7 +32,7 @@ const MAX_QUEUE = 3;
 const MAX_LAST = 10;
 const STOP_BUDGET_MS = 1200;
 const MAX_NEEDS = 5;
-const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', desktop: 'Controlling the desktop' };
+const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', new_project: 'Creating project', desktop: 'Controlling the desktop' };
 const speakFallbackMs = (text) => Math.max(4000, 90 * String(text || '').length);
 
 function defaultDeps() {
@@ -407,6 +408,19 @@ function createAmbientService(input) {
         if (a.agentType) args.agentType = a.agentType;
         if (a.tag) args.tag = a.tag;
         return runDriver(item, 'session', { name: 'new_session', args }, 'new_session', true);
+      }
+      case 'new_project': {
+        const vn = require('../projectFolder.cjs').validateProjectName(a.name);
+        if (!vn.ok) return fail(`I can't use that name: ${vn.error}`, 'invalid-name');
+        let parent = null;
+        try { parent = deps.newProjectParentDir ? await deps.newProjectParentDir() : null; } catch { parent = null; }
+        if (myGen !== gen || current.controller.signal.aborted) return;
+        if (!parent) return fail("I don't know where to put new projects.", 'no-projects-dir');
+        const folder = require('path').join(parent, vn.name);
+        if (!(await gate(item, `Create the new project folder ${folder} and start a session in it?`))) return;
+        const args = { name: vn.name, parentDir: parent };
+        if (a.prompt) args.prompt = a.prompt;
+        return runDriver(item, 'session', { name: 'new_project', args }, 'new_project', true);
       }
       case 'desktop':
         if (a.mode !== 'guide' && !(await gate(item, res.say))) return;

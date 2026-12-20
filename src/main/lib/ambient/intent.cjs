@@ -33,6 +33,7 @@ const ActionSchema = z.discriminatedUnion('kind', [
     kind: z.literal('new_session'), cwd: nonEmpty,
     agentType: z.string().optional(), tag: z.string().optional(), prompt: z.string().optional(),
   }).strict(),
+  z.object({ kind: z.literal('new_project'), name: z.string().trim().min(1).max(100), prompt: z.string().min(1).max(2000).optional() }).strict(),
   z.object({ kind: z.literal('desktop'), text: z.string().min(1).max(500), mode: z.enum(['guide', 'background', 'drive']) }).strict(),
 ]);
 const IntentSchema = z.object({ say: z.string().min(1).max(400), action: ActionSchema }).strict();
@@ -66,7 +67,9 @@ function buildPrompt({ text, history, ops, sessions, drivers, projects } = {}) {
     '  {"kind":"focus","epicId":<id from SESSIONS>}',
     '  {"kind":"dictate","epicId":<id from SESSIONS>,"text":string}',
     '  {"kind":"new_session","cwd":<cwd from PROJECTS>,"agentType"?:string,"tag"?:string,"prompt"?:string}',
+    '  {"kind":"new_project","name":string (the spoken project name, verbatim),"prompt"?:string}',
     '  {"kind":"desktop","text":string (<=500),"mode":"guide"|"drive"} }',
+    'Use new_project when the human asks to create/open a NEW project (a folder that is not in PROJECTS); name is the name as spoken, keep spaces.',
     projNote,
     'Never invent an epicId or op name: use only ids from SESSIONS and names from OPS; otherwise use kind "none" and ask in "say".',
     '',

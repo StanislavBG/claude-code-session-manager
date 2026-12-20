@@ -124,3 +124,18 @@ test('knownProjectCwds dep is wired from the project cwd cache into the judge', 
   await t.runtime.service.idle();
   expect(t.judgeTurn.mock.calls.at(-1)[0].projects).toEqual([{ cwd: '/home/u/Projects/session-manager', name: 'session-manager' }]);
 });
+
+test('newProjectParentDir order: setting, shared parent, ~/Projects, null', async () => {
+  const { resolveNewProjectParentDir } = require('../ambientBoot.cjs');
+  const vp = (p) => { if (p.startsWith('/bad')) throw new Error('outside'); return p; };
+  const dirs = new Set(['/set', '/w', '/h/Projects', '/bad']);
+  const base = { cwds: ['/w/a', '/w/b', '/z/c'], homedir: '/h', validatePath: vp, isDir: (p) => dirs.has(p) };
+  expect(resolveNewProjectParentDir({ ...base, projectsDir: '/set' })).toBe('/set');
+  expect(resolveNewProjectParentDir({ ...base, projectsDir: null })).toBe('/w');
+  expect(resolveNewProjectParentDir({ ...base, projectsDir: '/bad', cwds: [] })).toBe('/h/Projects');
+  expect(resolveNewProjectParentDir({ ...base, projectsDir: null, cwds: [], homedir: '/none' })).toBeNull();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'amb-home-'));
+  fs.mkdirSync(path.join(home, 'Projects'));
+  const t = mk({ enabled: false, model: 'sonnet', projectsDir: null }, { openProjects: async () => [], homedir: () => home, validatePath: (p) => p });
+  expect(await t.runtime.newProjectParentDir()).toBe(path.join(home, 'Projects'));
+});

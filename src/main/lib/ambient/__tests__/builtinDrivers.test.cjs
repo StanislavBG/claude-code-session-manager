@@ -188,3 +188,50 @@ test('new_session refuses an ambiguous folder name', async () => {
   expect(r).toEqual({ ok: false, say: "I don't know a project called alpha." });
   expect(f.startExternalNewSession).not.toHaveBeenCalled();
 });
+
+describe_newProject();
+function describe_newProject() {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const { createProjectFolder } = require('../../projectFolder.cjs');
+  const mkf = (over = {}) => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'amb-np-'));
+    return { parent, f: fakes({ createProjectFolder: vi.fn(createProjectFolder), recordCreatedProject: vi.fn(async () => ({})), newProjectParentDir: vi.fn(async () => parent), ...over }) };
+  };
+  test('new_project: created verbatim, recorded, started', async () => {
+    const { parent, f } = mkf();
+    const r = await get(f).session.run({ name: 'new_project', args: { name: ' ambient conversations ' } }, ctx());
+    const cwd = path.join(parent, 'ambient conversations');
+    expect(fs.statSync(cwd).isDirectory()).toBe(true);
+    expect(f.recordCreatedProject).toHaveBeenCalledWith({ cwd, fromCwd: parent, externalRef: 'ambient:t1', repo: null });
+    expect(f.startExternalNewSession).toHaveBeenCalledWith({ cwd, prompt: 'New project ambient conversations.' });
+    expect(r.ok).toBe(true);
+  });
+  test('new_project: invalid name refused, nothing created', async () => {
+    const { f } = mkf();
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'a/b' } }, ctx());
+    expect(r.ok).toBe(false); expect(r.say).toContain('"/"');
+    expect(f.createProjectFolder).not.toHaveBeenCalled();
+    expect(f.startExternalNewSession).not.toHaveBeenCalled();
+  });
+  test('new_project: existing folder refused', async () => {
+    const { parent, f } = mkf();
+    fs.mkdirSync(path.join(parent, 'dup'));
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'dup' } }, ctx());
+    expect(r).toMatchObject({ ok: false, say: 'A folder named dup already exists, so I did not create it.' });
+    expect(f.recordCreatedProject).not.toHaveBeenCalled();
+    expect(f.startExternalNewSession).not.toHaveBeenCalled();
+  });
+  test('new_project: session start fails keeps folder', async () => {
+    const { parent, f } = mkf({ startExternalNewSession: vi.fn(async () => ({ ok: false })) });
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'kept', prompt: 'build it' } }, ctx());
+    expect(r).toMatchObject({ ok: false, say: 'I created kept but the session did not start.' });
+    expect(fs.existsSync(path.join(parent, 'kept'))).toBe(true);
+    expect(f.startExternalNewSession).toHaveBeenCalledWith({ cwd: path.join(parent, 'kept'), prompt: 'build it' });
+  });
+  test('new_project: no parent dir', async () => {
+    const { f } = mkf({ newProjectParentDir: vi.fn(async () => null) });
+    const r = await get(f).session.run({ name: 'new_project', args: { name: 'x' } }, ctx());
+    expect(r).toEqual({ ok: false, say: "I don't know where to put new projects." });
+    expect(f.createProjectFolder).not.toHaveBeenCalled();
+  });
+}

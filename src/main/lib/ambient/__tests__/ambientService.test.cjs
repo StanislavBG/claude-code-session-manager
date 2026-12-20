@@ -686,3 +686,50 @@ test('knownProjectCwds throwing or non-array yields no projects', async () => {
     expect(judgeTurn.mock.calls[0][0].projects).toEqual([]);
   }
 });
+
+test('new_project: confirm names the folder, then runs the driver', async () => {
+  vi.useFakeTimers();
+  const judgeTurn = vi.fn(async () => ({ say: 'Create it?', action: { kind: 'new_project', name: 'ambient conversations' } }));
+  const { svc, runs, spoken } = mk({ judgeTurn, newProjectParentDir: async () => '/home/u/Projects' });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'new project ambient conversations' });
+  await flush();
+  expect(spoken[0]).toBe('Create the new project folder /home/u/Projects/ambient conversations and start a session in it — say confirm or deny.');
+  svc.handleTurn({ source: 'voice', text: 'confirm' });
+  await flush();
+  expect(runs).toEqual([{ id: 'session', action: { name: 'new_project', args: { name: 'ambient conversations', parentDir: '/home/u/Projects' } }, turnId: 't1' }]);
+});
+
+test('new_project: deny and silence cancel without running', async () => {
+  vi.useFakeTimers();
+  const judgeTurn = vi.fn(async () => ({ say: 'Create it?', action: { kind: 'new_project', name: 'x' } }));
+  const a = mk({ judgeTurn, newProjectParentDir: async () => '/p' });
+  a.svc.setEnabled(true, { silent: true });
+  a.svc.handleTurn({ source: 'voice', text: 'new project x' });
+  await flush();
+  a.svc.handleTurn({ source: 'voice', text: 'deny' });
+  await flush();
+  expect(a.runs).toEqual([]);
+  expect(a.spoken).toContain('Cancelled.');
+  const b = mk({ judgeTurn, newProjectParentDir: async () => '/p' });
+  b.svc.setEnabled(true, { silent: true });
+  b.svc.handleTurn({ source: 'voice', text: 'new project x' });
+  await flush();
+  await vi.advanceTimersByTimeAsync(60000);
+  await flush();
+  expect(b.runs).toEqual([]);
+  expect(b.spoken).toContain('No answer, so I cancelled. Say it again when ready.');
+});
+
+test('new_project: no parent dir and invalid name refuse before confirm', async () => {
+  const judgeTurn = vi.fn()
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'new_project', name: 'ok' } })
+    .mockResolvedValueOnce({ say: 'x', action: { kind: 'new_project', name: 'a/b' } });
+  const { svc, runs, spoken } = mk({ judgeTurn, newProjectParentDir: async () => null });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'one' }); await svc.idle();
+  svc.handleTurn({ source: 'voice', text: 'two' }); await svc.idle();
+  expect(runs).toEqual([]);
+  expect(spoken[0]).toBe("I don't know where to put new projects.");
+  expect(spoken[1]).toContain("I can't use that name");
+});

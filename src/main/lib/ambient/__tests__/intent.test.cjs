@@ -118,3 +118,12 @@ test('buildPrompt: PROJECTS rendered, capped at 60, empty case asks', () => {
     expect(q).toContain('ask which project');
   }
 });
+
+test('new_project schema: name required, prompt optional, prompt documents it', async () => {
+  const { IntentSchema } = require('../intent.cjs');
+  expect(IntentSchema.safeParse({ say: 'ok', action: { kind: 'new_project', name: 'ambient conversations' } }).success).toBe(true);
+  expect(IntentSchema.safeParse({ say: 'ok', action: { kind: 'new_project', name: 'x', prompt: 'go' } }).success).toBe(true);
+  expect(IntentSchema.safeParse({ say: 'ok', action: { kind: 'new_project' } }).success).toBe(false);
+  expect(IntentSchema.safeParse({ say: 'ok', action: { kind: 'new_project', name: '  ' } }).success).toBe(false);
+  expect(buildPrompt({ text: 'x' })).toContain('"kind":"new_project","name"');
+});

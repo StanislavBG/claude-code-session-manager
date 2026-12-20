@@ -51,6 +51,9 @@ function defaultDeps(desktopDeps = {}) {
     },
     enqueueExternalPrompt: (...a) => require('../../chatRunner.cjs').enqueueExternalPrompt(...a),
     startExternalNewSession: (p) => require('../../chatRunner.cjs').startExternalNewSession(p),
+    createProjectFolder: (p) => require('../projectFolder.cjs').createProjectFolder(p),
+    recordCreatedProject: (p) => require('../feedback-remote/createdProjects.cjs').getCreatedProjects().record(p),
+    newProjectParentDir: async () => null,
     knownProjectCwds: async () => (await require('../../agentLibrary.cjs').openProjects()).map((p) => p.cwd),
     listAgentTypes: async () => {
       const r = await require('../../agentLibrary.cjs').listPersonas();
@@ -160,6 +163,29 @@ function createSessionDriver(deps) {
     return { ok: false, say: 'The new session did not start.', detail: r };
   }
 
+  async function newProject(args, ctx) {
+    const v = require('../projectFolder.cjs').validateProjectName(args.name);
+    if (!v.ok) return { ok: false, say: `I can't use that name: ${v.error}` };
+    const name = v.name;
+    let parentDir = typeof args.parentDir === 'string' && args.parentDir ? args.parentDir : null;
+    if (!parentDir) { try { parentDir = await deps.newProjectParentDir(); } catch { parentDir = null; } }
+    if (!parentDir) return { ok: false, say: "I don't know where to put new projects." };
+    if (aborted(ctx)) return STOPPED;
+    const c = await deps.createProjectFolder({ parentDir, name });
+    if (!c || c.ok !== true) {
+      if (c && c.code === 'exists') return { ok: false, say: `A folder named ${name} already exists, so I did not create it.`, detail: c };
+      if (c && c.code === 'invalid-name') return { ok: false, say: `I can't use that name: ${c.error}`, detail: c };
+      return { ok: false, say: `I could not create ${name}: ${(c && c.error) || 'unknown error'}`, detail: c };
+    }
+    const cwd = c.path;
+    try { await deps.recordCreatedProject({ cwd, fromCwd: parentDir, externalRef: 'ambient:' + ctx.turnId, repo: null }); } catch { /* ledger only */ }
+    const prompt = typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt : `New project ${name}.`;
+    let r;
+    try { r = await deps.startExternalNewSession({ cwd, prompt }); } catch { r = null; }
+    if (r && r.ok === true) return { ok: true, say: `Created ${name} and started a session in it.`, detail: r };
+    return { ok: false, say: `I created ${name} but the session did not start.`, detail: r };
+  }
+
   return {
     id: 'session',
     title: 'Sessions',
@@ -167,6 +193,7 @@ function createSessionDriver(deps) {
       { name: 'focus', summary: 'Show an Epic in the main window.', args: z.object({ epicId: z.string().min(1) }) },
       { name: 'dictate', summary: 'Send a prompt into an Epic as the human.', args: z.object({ epicId: z.string().min(1), text: z.string().min(1) }) },
       { name: 'new_session', summary: 'Start a new session after confirmation.', args: NewSessionSchema },
+      { name: 'new_project', summary: 'Create a project folder and start a session in it (confirmed by the caller).', args: z.object({ name: z.string().min(1), parentDir: z.string().optional(), prompt: z.string().optional() }) },
     ],
     status: async () => ({ ready: true }),
     run: async (action, ctx) => {
@@ -197,6 +224,8 @@ function createSessionDriver(deps) {
           }
           case 'new_session':
             return await newSession(a, ctx);
+          case 'new_project':
+            return await newProject(a, ctx);
           default:
             return { ok: false, say: 'I do not know that action.' };
         }

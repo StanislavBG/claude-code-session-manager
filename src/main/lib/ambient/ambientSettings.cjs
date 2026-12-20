@@ -12,7 +12,7 @@ const { z } = require('zod');
 const { readJsonOrSync, writeJsonAtomic } = require('../util/atomicFs.cjs');
 
 const WIDGET_DEFAULTS = Object.freeze({ corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' });
-const DEFAULTS = Object.freeze({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', widget: WIDGET_DEFAULTS });
+const DEFAULTS = Object.freeze({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', projectsDir: null, widget: WIDGET_DEFAULTS });
 
 const WidgetSchema = z.object({
   corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']),
@@ -26,6 +26,7 @@ const SettingsSchema = z.object({
   model: z.enum(['claude-haiku-5-5', 'sonnet']),
   voiceName: z.string().max(100).nullable(),
   stopHotkey: z.string().min(1).max(60),
+  projectsDir: z.string().min(1).max(1000).refine((v) => require('path').isAbsolute(v), 'projectsDir must be absolute').nullable(),
   widget: WidgetSchema,
 }).strict();
 const PatchSchema = SettingsSchema.extend({ widget: WidgetSchema.partial().strict() }).partial().strict();

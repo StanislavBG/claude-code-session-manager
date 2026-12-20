@@ -9,7 +9,7 @@ let dir; let file;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-')); file = path.join(dir, 'sub', 'ambient.json'); });
 
 test('defaults when missing, off by default', () => {
-  expect(readAmbientSettings({ path: file })).toEqual({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' } });
+  expect(readAmbientSettings({ path: file })).toEqual({ enabled: false, model: 'claude-haiku-5-5', voiceName: null, stopHotkey: 'CmdOrCtrl+Alt+Escape', projectsDir: null, widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' } });
   expect(DEFAULTS.enabled).toBe(false);
 });
 
@@ -77,4 +77,11 @@ test('widget: write merges a partial widget patch, rejects bad values', async ()
     expect(await writeAmbientSettings(bad, { path: file })).toEqual({ ok: false, reason: 'invalid-settings' });
   }
   expect(readAmbientSettings({ path: file }).widget.mode).toBe('panel');
+});
+
+test('projectsDir defaults null and is patchable', async () => {
+  expect(readAmbientSettings({ path: file }).projectsDir).toBeNull();
+  expect((await writeAmbientSettings({ projectsDir: '/home/u/Code' }, { path: file })).ok).toBe(true);
+  expect(readAmbientSettings({ path: file }).projectsDir).toBe('/home/u/Code');
+  expect((await writeAmbientSettings({ projectsDir: 'relative' }, { path: file })).ok).toBe(false);
 });

@@ -24,6 +24,9 @@ const { createDriverRegistry } = require('./drivers.cjs');
 const { createBuiltinDrivers } = require('./builtinDrivers.cjs');
 const { createAmbientService, setAmbientService } = require('./ambientService.cjs');
 const settingsMod = require('./ambientSettings.cjs');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
 
 /** @type {any} */
 let currentRuntime = null;
@@ -74,6 +77,30 @@ function defaultListSessions({ cache, readActiveIndex }) {
   };
 }
 
+/**
+ * Where new projects go: settings.projectsDir; else the parent shared by most
+ * known project cwds; else ~/Projects if it exists. Each candidate must pass
+ * validatePath (same rule as projectCreate.cjs) and be a directory. -> string | null.
+ */
+function resolveNewProjectParentDir({ projectsDir, cwds, homedir, validatePath, isDir }) {
+  const ok = (p) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p) || p.includes('\0')) return null;
+    try { validatePath(p); } catch { return null; }
+    try { return isDir(p) ? path.resolve(p) : null; } catch { return null; }
+  };
+  const a = ok(projectsDir);
+  if (a) return a;
+  const counts = new Map();
+  for (const c of Array.isArray(cwds) ? cwds : []) {
+    if (typeof c !== 'string' || !path.isAbsolute(c)) continue;
+    const parent = path.dirname(path.resolve(c));
+    counts.set(parent, (counts.get(parent) || 0) + 1);
+  }
+  const ranked = [...counts.entries()].sort((x, y) => y[1] - x[1]);
+  if (ranked.length) { const b = ok(ranked[0][0]); if (b) return b; }
+  return ok(path.join(homedir, 'Projects'));
+}
+
 function createAmbientRuntime(mainDeps = {}) {
   const m = mainDeps;
   const getWindows = m.getWindows || (() => []);
@@ -96,6 +123,7 @@ function createAmbientRuntime(mainDeps = {}) {
     runDesktopTask: m.runDesktopTask || ((body, origin, opts) => desktopRoutes().runDesktopTask(desktopRoutes().depsOf(m.desktopDeps || {}), () => body, origin, opts)),
     desktopDeps: m.desktopDeps || {},
     runOpForAmbient: m.runOpForAmbient || ((...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a)),
+    newProjectParentDir: () => newProjectParentDir(),
     ...(m.driverDeps || {}),
   };
   const registry = createDriverRegistry();
@@ -104,8 +132,24 @@ function createAmbientRuntime(mainDeps = {}) {
   const readSettings = m.readAmbientSettings || (() => settingsMod.readAmbientSettings());
   const writeSettings = m.writeAmbientSettings || ((p) => settingsMod.writeAmbientSettings(p));
 
-  const cwdCache = createProjectCwdCache(m.openProjects || (() => require('../../agentLibrary.cjs').openProjects()));
+  const openProjectsFn = m.openProjects || (() => require('../../agentLibrary.cjs').openProjects());
+  const cwdCache = createProjectCwdCache(openProjectsFn);
+  /** @returns {Promise<string|null>} */
+  async function newProjectParentDir() {
+    let s = null;
+    try { s = readSettings(); } catch { s = null; }
+    let cwds = [];
+    try { cwds = ((await openProjectsFn()) || []).map((p) => p && p.cwd).filter(Boolean); } catch { cwds = []; }
+    return resolveNewProjectParentDir({
+      projectsDir: s && s.projectsDir,
+      cwds,
+      homedir: (m.homedir || (() => os.homedir()))(),
+      validatePath: m.validatePath || ((abs) => require('../../config.cjs').validatePath(abs)),
+      isDir: m.isDir || ((p) => fs.statSync(p).isDirectory()),
+    });
+  }
   const service = createAmbientService({
+    newProjectParentDir,
     ledger,
     registry,
     judgeTurn: m.judgeTurn || ((...a) => require('./intent.cjs').judgeTurn(...a)),
@@ -147,11 +191,11 @@ function createAmbientRuntime(mainDeps = {}) {
 
   function attachPush(fn) { if (typeof fn === 'function') push = fn; }
 
-  const runtime = { service, ledger, registry, readSettings, writeSettings, applyEnabled, bootEnable, onEnabledChanged, attachPush };
+  const runtime = { newProjectParentDir, service, ledger, registry, readSettings, writeSettings, applyEnabled, bootEnable, onEnabledChanged, attachPush };
   setAmbientRuntime(runtime);
   return runtime;
 }
 
 function safeList(fn) { try { const l = fn(); return Array.isArray(l) ? l : []; } catch { return []; } }
 
-module.exports = { createAmbientRuntime, setAmbientRuntime, getAmbientRuntime, persistAndApplyEnabled };
+module.exports = { resolveNewProjectParentDir, createAmbientRuntime, setAmbientRuntime, getAmbientRuntime, persistAndApplyEnabled };

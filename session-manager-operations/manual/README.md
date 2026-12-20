@@ -66,7 +66,7 @@ version can't ship silently.
 5. Verify at `/manual`: every chapter renders signed-out with no lock or price, and both
    downloads (offline HTML, PDF) work without a purchase.
 
-- **Steps 3–5 are architect-inline, in the main checkout.** Building into Bilko, committing and
+- **Steps 3–5 are done inline by the Epic's lead session (sm), in the main checkout.** Building into Bilko, committing and
   pushing Bilko, and verifying `/manual` cannot run in a scheduled job: the job sandbox refuses
   writes to `~/Projects/Bilko`. (`build.mjs` finds Bilko beside the main checkout even from a
   worktree, and fails naming `--out` when it is missing.)

@@ -7,6 +7,7 @@ import { useModelCatalog } from '../../../lib/useModelCatalog'
 import { modelFamily } from '../../../lib/prettyModel'
 import { modelSupportsEffort } from '../../../lib/effortSupport'
 import { MODELS, EFFORTS } from '../../../lib/agentRuntimeOptions'
+import { useLocalModels } from '../../../lib/useLocalModels'
 import { compactPath } from '../../../lib/compactPath'
 import { Z } from '../../../lib/zLayers'
 import type { AgentCliChoice } from '../../epics/AgentCliPicker'
@@ -215,8 +216,10 @@ const suffixOf = (v: string) => /\[[^\]]*\]$/.exec(v)?.[0] ?? ''
  */
 export function ModelSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { catalog } = useModelCatalog(null)
+  const { result: local } = useLocalModels()
   const aliases = catalog ? ['inherit', ...catalog.aliases] : [...MODELS]
   const allow = catalog?.availableModels ?? null
+  const localIds = local.models.map((m) => m.id)
   const pinned: string[] = []
   if (catalog) {
     const seen = new Set<string>()
@@ -234,7 +237,7 @@ export function ModelSelect({ value, onChange }: { value: string; onChange: (v: 
     return !!allow && !allow.includes(id) && !(fam && allow.includes(fam + suffixOf(id))) && !(fam && allow.includes(fam))
   }
   const stored = value || 'inherit'
-  const known = aliases.includes(stored) || pinned.includes(stored)
+  const known = aliases.includes(stored) || pinned.includes(stored) || localIds.includes(stored)
   const hint = "This persona's default model for its Epics — sets the --model an Epic launches with (Terminal + Chat both honor it). 'inherit' falls back to each view's own default, not this Settings page. Cheap models for read-only personas; opus for judgement calls. Pinned versions fix a concrete id; an alias floats to the latest."
   return (
     <CompactSelect label="model" hint={hint} testId="model-select" value={stored} onChange={onChange}>
@@ -249,6 +252,11 @@ export function ModelSelect({ value, onChange }: { value: string; onChange: (v: 
           {pinned.map((id) => (
             <option key={id} value={id} disabled={blockedId(id)} title={blockedId(id) ? BLOCKED_REASON : undefined}>{id}</option>
           ))}
+        </optgroup>
+      )}
+      {localIds.length > 0 && (
+        <optgroup label="Local (Ollama)">
+          {localIds.map((id) => <option key={id} value={id}>{id}</option>)}
         </optgroup>
       )}
     </CompactSelect>

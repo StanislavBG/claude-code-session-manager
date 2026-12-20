@@ -2,6 +2,8 @@ import { Choice } from '../ui/Choice'
 import { useModelCatalog } from '../../lib/useModelCatalog'
 import { modelFamily } from '../../lib/prettyModel'
 import { MODELS, EFFORTS } from '../../lib/agentRuntimeOptions'
+import { parseLocalModel } from '../../lib/localModel'
+import { useLocalModels, localModelWarning } from '../../lib/useLocalModels'
 
 /** The default option — writes no field on the Epic, so the persona's own value applies. */
 const AGENT_DEFAULT = "agent's setting"
@@ -35,13 +37,18 @@ export function EpicRuntimeOverride({
 }) {
   const { catalog } = useModelCatalog(cwd)
   const aliases = catalog ? catalog.aliases : STATIC_MODELS
+  const { result: local } = useLocalModels()
   const levels = catalog && catalog.effortLevels.length ? catalog.effortLevels : STATIC_EFFORTS
 
   const family = modelFamily(model)
   const suffix = /\[[^\]]*\]$/.exec(model)?.[0] ?? ''
   // A pinned concrete id (claude-opus-5) maps back to its family alias so the alias row shows it selected.
   const alias = family && model.startsWith('claude-') ? family + suffix : model
-  const showVersion = !!catalog && !!family && aliases.includes(alias)
+  const localSel = parseLocalModel(model)
+  const localIds = local.models.map((m) => m.id)
+  if (localSel && !localIds.includes(model)) localIds.push(model)
+  const localWarning = localSel ? localModelWarning(local, localSel.tag) : null
+  const showVersion = !localSel && !!catalog && !!family && aliases.includes(alias)
   const versions = showVersion ? catalog!.models.filter((id) => modelFamily(id) === family).map((id) => id + suffix) : []
 
   const personaLabel = (v: string | null) => (v && v !== 'inherit' ? v : 'none set')
@@ -52,7 +59,10 @@ export function EpicRuntimeOverride({
         <div className="mb-1 font-mono text-[10.5px] uppercase tracking-[0.09em] text-fg-faint" title="Overrides the agent's model for THIS session only.">
           model · agent: {personaLabel(personaModel)}
         </div>
-        <Choice options={[AGENT_DEFAULT, ...aliases]} value={model ? alias : AGENT_DEFAULT} onChange={(v) => onModel(v === AGENT_DEFAULT ? '' : v)} mono />
+        <Choice options={[AGENT_DEFAULT, ...aliases, ...localIds.filter((id) => !aliases.includes(id))]} value={model ? alias : AGENT_DEFAULT} onChange={(v) => onModel(v === AGENT_DEFAULT ? '' : v)} mono />
+        {localWarning && (
+          <div className="mt-1 text-[11px] text-amber-400" data-testid="new-epic-local-model-warning">{localWarning}</div>
+        )}
         {showVersion && (
           <div className="mt-1" data-testid="new-epic-model-version-row">
             <Choice

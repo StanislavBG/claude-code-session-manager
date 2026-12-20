@@ -598,3 +598,28 @@ if (mode === 'argv') {
     expect(r.status).toBe('spawn_failed');
   });
 });
+
+describe('local model (ollama:<tag>)', () => {
+  const { assertNoCredentials } = require('../../process/cleanEnv.cjs');
+  test('buildTaskArgs: --model <tag>, no --effort, effort optional', () => {
+    for (const effort of [undefined, '', 'high']) {
+      const args = buildTaskArgs({ model: 'ollama:gemma3:4b', effort, projectCwd: PROJ, runtime: {} });
+      expect(args.slice(0, 3)).toEqual(['-p', '--model', 'gemma3:4b']);
+      expect(args).not.toContain('--effort');
+    }
+  });
+  test('buildTaskArgs: non-local unchanged and effort still required', () => {
+    expect(buildTaskArgs({ model: 'sonnet', effort: 'low', projectCwd: PROJ, runtime: {} }).slice(0, 5))
+      .toEqual(['-p', '--model', 'sonnet', '--effort', 'low']);
+    expect(() => buildTaskArgs({ model: 'sonnet', effort: '', projectCwd: PROJ, runtime: {} })).toThrow(/effort is required/);
+  });
+  test('buildTaskEnv: local env merged after strip; non-local unchanged', () => {
+    const base = { PATH: '/bin', ANTHROPIC_API_KEY: 'sk-real', ANTHROPIC_AUTH_TOKEN: 'real' };
+    const env = buildTaskEnv({}, base, 'ollama:x');
+    expect(env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:11434');
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe('sm-local-model');
+    expect(() => assertNoCredentials(env, { site: 'task' })).not.toThrow();
+    expect(buildTaskEnv({}, base, 'sonnet')).toEqual(buildTaskEnv({}, base));
+    expect(buildTaskEnv({}, base, 'sonnet').ANTHROPIC_BASE_URL).toBeUndefined();
+  });
+});

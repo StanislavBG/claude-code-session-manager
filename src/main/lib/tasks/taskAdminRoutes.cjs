@@ -574,7 +574,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
   const taskRun = () => require('./taskRun.cjs');
   const runTask = (/** @type {any} */ o) => (deps.runTask || taskRun().runTask)(o);
   const buildArgs = (/** @type {any} */ o) => (deps.buildTaskArgs || taskRun().buildTaskArgs)(o);
-  const buildEnv = (/** @type {any} */ rt, /** @type {any} */ env) => (deps.buildTaskEnv || taskRun().buildTaskEnv)(rt, env);
+  const buildEnv = (/** @type {any} */ rt, /** @type {any} */ env, /** @type {any} */ m) => (deps.buildTaskEnv || taskRun().buildTaskEnv)(rt, env, m);
   const ledger = () => deps.ledger || require('./taskLedger.cjs');
   // The servers a declared `mcpServers:` name may resolve to — the same map a job gets.
   const resolveMcp = (/** @type {string} */ cwd) => {
@@ -798,7 +798,7 @@ function registerAdminRoute(adminHttp, deps = {}) {
       reply(400, { ok: false, error: (e && /** @type {any} */ (e).code) || 'invalid_request', details: e instanceof Error ? e.message : String(e) });
       return;
     }
-    const env = buildEnv(runtime, process.env);
+    const env = buildEnv(runtime, process.env, model);
 
     // Last check before the ledger start line: the usage hold.
     let heldNow;

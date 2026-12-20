@@ -37,6 +37,7 @@ const { buildJobSandboxSettings } = require('../claude/jobSandboxPolicy.cjs');
 const { personaToolScopeArgs } = require('../claude/personaToolScope.cjs');
 const artifactStore = require('../epic/artifactStore.cjs');
 const headlessPromptCache = require('../claude/headlessPromptCache.cjs');
+const { localLaunch } = require('../claude/localModel.cjs');
 
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const STDERR_TAIL_BYTES = 16 * 1024;
@@ -88,11 +89,13 @@ function nonEmptyString(v) {
  */
 function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers = [], knownMcpServers = {}, skillDeny = [], promptCache = null } = /** @type {any} */ ({})) {
   if (!nonEmptyString(model)) throw new Error('buildTaskArgs: model is required');
-  if (!nonEmptyString(effort)) throw new Error('buildTaskArgs: effort is required');
+  const local = localLaunch(model);
+  // A local model (ollama:<tag>) runs with --model <tag> and never --effort.
+  if (!local && !nonEmptyString(effort)) throw new Error('buildTaskArgs: effort is required');
   const rt = runtime && typeof runtime === 'object' ? runtime : {};
   const base = typeof projectCwd === 'string' && projectCwd ? projectCwd : process.cwd();
 
-  const args = ['-p', '--model', model, '--effort', effort];
+  const args = local ? ['-p', '--model', local.modelArg] : ['-p', '--model', model, '--effort', effort];
   if (nonEmptyString(rt.sessionId)) args.push('--session-id', rt.sessionId);
   if (nonEmptyString(rt.resume)) args.push('--resume', rt.resume);
   if (!(rt.persistSession === true || nonEmptyString(rt.resume))) args.push('--no-session-persistence');
@@ -158,12 +161,16 @@ function buildTaskArgs({ model, effort, runtime, projectCwd, declaredMcpServers 
 
 /**
  * baseEnv (secret-shaped keys stripped) + the three Task markers. No other
- * caller env is ever added.
+ * caller env is ever added — except, for a local `model` (ollama:<tag>), the
+ * localLaunch env (base URL + non-secret placeholder token), merged AFTER
+ * stripCredentials so the placeholder survives the strip.
  * @param {Record<string, any>} runtime
  * @param {Record<string, string|undefined>} baseEnv
+ * @param {string} [model]
  */
-function buildTaskEnv(runtime, baseEnv) {
-  const env = withProcRole({ ...stripCredentials(baseEnv), SM_KG_INTERNAL: '1' }, PROC_ROLE);
+function buildTaskEnv(runtime, baseEnv, model) {
+  const local = model ? localLaunch(model, baseEnv || {}) : null;
+  const env = withProcRole({ ...stripCredentials(baseEnv), ...(local ? local.env : {}), SM_KG_INTERNAL: '1' }, PROC_ROLE);
   if (runtime && runtime.disableAutoMemory === true) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
   // 5-minute prompt-cache TTL (headlessPromptCache.cjs) unless the caller's env sets it.
   for (const [k, v] of Object.entries(headlessPromptCache.HEADLESS_PROMPT_CACHE_ENV)) {

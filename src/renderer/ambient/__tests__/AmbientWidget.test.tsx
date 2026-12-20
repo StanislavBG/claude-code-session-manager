@@ -7,6 +7,8 @@ import { act } from 'react-dom/test-utils'
 const stopSpeaking = vi.fn()
 vi.mock('../../lib/speechSynthesis', () => ({ stopSpeaking: () => stopSpeaking() }))
 
+vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: () => ({ error: null }) }))
+
 import { AmbientWidget } from '../AmbientWidget'
 
 type Cb = (s: unknown) => void

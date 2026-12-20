@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AmbientPending, AmbientPhase, AmbientResult, AmbientState } from '../../preload/api'
 import { stopSpeaking } from '../lib/speechSynthesis'
+import { useAmbientVoice } from './useAmbientVoice'
 
 export interface AmbientEntry { who: 'you' | 'agent'; text: string }
 
@@ -37,10 +38,13 @@ export function AmbientWidget() {
   const [now, setNow] = useState<number>(() => Date.now())
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
+  const [enabled, setEnabled] = useState(false)
   const pendingIdRef = useRef<string | null>(null)
+  const voice = useAmbientVoice(enabled)
 
   const apply = useCallback((s: AmbientState) => {
     setPhase(s.enabled ? s.state : 'off')
+    setEnabled(!!s.enabled)
     const e = toEntry(s.entry)
     if (e) setEntries((prev) => [...prev, e].slice(-MAX_ENTRIES))
     if (s.pending) {
@@ -109,6 +113,7 @@ export function AmbientWidget() {
         <button type="button" data-testid="ambient-stop" className="rounded bg-red-600 px-2 py-0.5 text-xs text-white" onClick={stop}>Stop</button>
       </div>
       {error && <div data-testid="ambient-error" className="truncate text-xs text-red-500">{error}</div>}
+      {voice.error && <div data-testid="ambient-voice-error" className="truncate text-xs text-red-500">{voice.error}</div>}
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {entries.map((e, i) => (
           <div key={i} data-testid="ambient-entry" data-who={e.who} className={e.who === 'you' ? 'text-right text-sky-400' : 'text-left'}>

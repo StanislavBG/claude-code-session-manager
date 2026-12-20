@@ -4,6 +4,7 @@ import { Toggle } from './ui/Toggle'
 import { Choice } from './ui/Choice'
 import { useToast } from '../state/toast'
 import { refusalText } from '../lib/desktopRefusals'
+import { routeDesktopTask } from '../lib/desktopRoute'
 import type { DesktopMode, DesktopSettings, DesktopStatusResult } from '../../preload/api'
 
 type Status = Extract<DesktopStatusResult, { ok: true }>
@@ -33,6 +34,8 @@ export function DesktopControlSection() {
   const [unavailable, setUnavailable] = useState(false)
   const [busy, setBusy] = useState(false)
   const [restartNeeded, setRestartNeeded] = useState(false)
+  const [runText, setRunText] = useState('')
+  const [running, setRunning] = useState(false)
   const toasted = useRef(false)
 
   const toastError = (msg: string) => useToast.getState().show('error', msg)
@@ -107,6 +110,19 @@ export function DesktopControlSection() {
 
   const darwin = status?.platform === 'darwin'
   const modes: DesktopMode[] = status?.modes ?? []
+  const runDisabled = !runText.trim() || running || !status || !settings?.enabled || !status.installed || darwin
+  const runReason = !status || darwin ? null : !settings?.enabled ? 'Turn on desktop control first' : !status.installed ? 'Install first' : null
+
+  const runTask = async () => {
+    if (runDisabled) return
+    setRunning(true)
+    try {
+      await routeDesktopTask(runText.trim(), { onDisabled: 'refuse', tag: 'desktop', onRan: () => setRunText('') })
+    } finally {
+      setRunning(false)
+    }
+    await load()
+  }
 
   return (
     <section data-testid="desktop-control-section" className="border border-line rounded-xl bg-bg-hi">
@@ -152,6 +168,22 @@ export function DesktopControlSection() {
               <Row label="Enable desktop control" hint="Off by default. Runs on this computer only; agents in scheduled jobs can never use it.">
                 <Toggle checked={settings?.enabled ?? false} onChange={(v) => void patch({ enabled: v })} testId="desktop-control-enable" ariaLabel="Enable desktop control" />
               </Row>
+              <div data-testid="desktop-control-run-row">
+              <Row label="Run a task" hint={<>Runs in the Default mode. You can also type &quot;computer, …&quot; in any session chat, or say it by voice.</>}>
+                <input
+                  type="text"
+                  aria-label="Desktop task"
+                  value={runText}
+                  onChange={(e) => setRunText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void runTask() } }}
+                  data-testid="desktop-control-run-text"
+                  placeholder="open the calculator"
+                  className="w-56 bg-bg border border-line rounded px-2 py-1 font-mono text-fg disabled:opacity-40"
+                />
+                <button type="button" disabled={runDisabled} onClick={() => void runTask()} data-testid="desktop-control-run" className={BTN}>Run</button>
+              </Row>
+              </div>
+              {runReason && <div className="text-[11px] text-fg-dim" data-testid="desktop-control-run-disabled">{runReason}</div>}
               <Row
                 label="Model"
                 hint={<>Local models (ollama:, lmstudio:, vllm:) keep screen images on this computer; any other provider receives them. Run <code>ollama pull qwen3-vl:4b-instruct</code> first; qwen3-vl:8b-instruct is more accurate; plain qwen3-vl is far slower without a GPU.</>}

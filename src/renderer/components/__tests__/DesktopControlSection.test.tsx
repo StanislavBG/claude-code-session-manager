@@ -183,4 +183,98 @@ describe('DesktopControlSection', () => {
     expect(show).toHaveBeenCalledWith('error', 'Nothing to remove. Could not remove: /h/.freefall')
     confirm.mockRestore()
   })
+
+  describe('Run a task row', () => {
+    const on = { ...settings, enabled: true }
+    const mkRun = (runTask: unknown, sOver: Record<string, unknown> = {}, stOver: Record<string, unknown> = {}) =>
+      mkApi({ getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...on, ...sOver } }), runTask }, { installed: true, ...stOver })
+    const input = () => q('desktop-control-run-text') as HTMLInputElement
+    const btn = () => q('desktop-control-run') as HTMLButtonElement
+    const type = (v: string) => act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(input(), v); input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    it('renders after Enable with hint', async () => {
+      mkRun(vi.fn())
+      await mountOpen()
+      const row = q('desktop-control-run-row')!
+      expect(row.textContent).toContain('Run a task')
+      expect(row.textContent).toContain('Default mode')
+      expect(row.textContent).toContain('computer, …')
+      expect(row.textContent).toContain('by voice')
+      expect(input().placeholder).toBe('open the calculator')
+      expect(btn().textContent).toBe('Run')
+      expect(row.previousElementSibling!.contains(q('desktop-control-enable'))).toBe(true)
+    })
+    it('Run calls runTask and clears the input', async () => {
+      const api = mkRun(vi.fn().mockResolvedValue({ ok: true, outcome: 'done' }))
+      await mountOpen()
+      type('open the calculator')
+      act(() => btn().click())
+      await flush()
+      expect(api.runTask).toHaveBeenCalledWith({ text: 'open the calculator', mode: 'dry-run' })
+      expect(input().value).toBe('')
+    })
+    it('Enter runs the same path', async () => {
+      const api = mkRun(vi.fn().mockResolvedValue({ ok: true, outcome: 'done' }))
+      await mountOpen()
+      type('open the calculator')
+      act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      await flush()
+      expect(api.runTask).toHaveBeenCalledWith({ text: 'open the calculator', mode: 'dry-run' })
+      expect(input().value).toBe('')
+    })
+    it('disabled when blank / enabled:false / installed:false, with reasons', async () => {
+      mkRun(vi.fn())
+      await mountOpen()
+      expect(btn().disabled).toBe(true)
+      type('x')
+      expect(btn().disabled).toBe(false)
+      expect(q('desktop-control-run-disabled')).toBeNull()
+      act(() => root.unmount()); root = createRoot(container)
+      mkRun(vi.fn(), { enabled: false })
+      await mountOpen(); type('x')
+      expect(btn().disabled).toBe(true)
+      expect(q('desktop-control-run-disabled')!.textContent).toBe('Turn on desktop control first')
+      act(() => root.unmount()); root = createRoot(container)
+      mkRun(vi.fn(), {}, { installed: false })
+      await mountOpen(); type('x')
+      expect(btn().disabled).toBe(true)
+      expect(q('desktop-control-run-disabled')!.textContent).toBe('Install first')
+    })
+    it('no reason line on darwin', async () => {
+      mkRun(vi.fn(), {}, { platform: 'darwin' })
+      await mountOpen(); type('x')
+      expect(btn().disabled).toBe(true)
+      expect(q('desktop-control-run-disabled')).toBeNull()
+    })
+    it('failure keeps text and toasts error', async () => {
+      mkRun(vi.fn().mockResolvedValue({ ok: false, reason: 'busy' }))
+      await mountOpen()
+      type('open the calculator')
+      act(() => btn().click())
+      await flush()
+      expect(input().value).toBe('open the calculator')
+      expect(show.mock.calls.some((c) => c[0] === 'error')).toBe(true)
+    })
+    it('disabled while pending, re-enabled after resolve', async () => {
+      let resolve!: (v: unknown) => void
+      mkRun(vi.fn().mockReturnValue(new Promise((r) => { resolve = r })))
+      await mountOpen(); type('x')
+      act(() => btn().click()); await flush()
+      expect(btn().disabled).toBe(true)
+      await act(async () => { resolve({ ok: false, reason: 'busy' }) }); await flush()
+      expect(btn().disabled).toBe(false)
+    })
+    it('re-enabled after reject', async () => {
+      let reject!: (e: unknown) => void
+      mkRun(vi.fn().mockReturnValue(new Promise((_r, j) => { reject = j })))
+      await mountOpen(); type('x')
+      act(() => btn().click()); await flush()
+      expect(btn().disabled).toBe(true)
+      await act(async () => { reject(new Error('boom')) }); await flush()
+      expect(btn().disabled).toBe(false)
+    })
+  })
 })

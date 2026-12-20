@@ -62,7 +62,7 @@ async function mkProject({ managed = true } = {}) {
   config.addAllowedRoot(cwd);
   tmpDirs.push(cwd);
   if (managed) fs.mkdirSync(path.join(cwd, 'session-manager-operations'), { recursive: true });
-  // Project-overlay fixture for the DEFAULT_FEEDBACK_AGENT ('sm') —
+  // Project-overlay fixture for an explicit agentType 'sm' —
   // ensureEpic's write-time persona-existence check (epicMint.cjs) now
   // requires a real persona file to mint against; this keeps these tests
   // hermetic instead of depending on the host's ~/.claude/agents/.

@@ -101,12 +101,10 @@ const { isEphemeralCwd } = require('../ephemeralCwd.cjs');
 const FEEDBACK_TAGS = Object.freeze(['bug', 'feature', 'discussion']);
 const DEFAULT_FEEDBACK_TAG = 'discussion';
 
-/** Default persona for the receiving session. 'sm' (the lead Actor) owns scope
- *  clarification and decomposition, which is precisely what a receiving human
- *  wants pointed at an incoming report. A receiving project with no sm persona
- *  file is covered by epicMint's first-use install (6062); the persona_missing
- *  refusal remains only when that seeder is disabled or fails. */
-const DEFAULT_FEEDBACK_AGENT = 'sm';
+/** Default persona for the receiving session: none — the session opens as
+ *  plain claude (no agent). A sender may still name an agentType explicitly;
+ *  then the mint's persona check (persona_missing) applies. */
+const DEFAULT_FEEDBACK_AGENT = null;
 
 const MAX_TITLE_CHARS = 200;
 const MAX_BODY_CHARS = 20000;
@@ -996,7 +994,7 @@ async function mintFeedbackSessionLocked(v, input, deps, { mint, appendReceipt, 
     minted = await mint(v.toCwd, {
       goalText: v.title,
       tag: v.tag,
-      agentType: v.agentType,
+      ...(v.agentType ? { agentType: v.agentType } : {}),
       status: 'proposed',
       openingPrompt,
       sections,
@@ -1302,7 +1300,7 @@ async function openReplyFallbackSession(input = {}, deps = {}) {
     minted = await mint(toCwd, {
       goalText: title,
       tag: DEFAULT_FEEDBACK_TAG,
-      agentType: DEFAULT_FEEDBACK_AGENT,
+      ...(DEFAULT_FEEDBACK_AGENT ? { agentType: DEFAULT_FEEDBACK_AGENT } : {}),
       status: 'proposed',
       openingPrompt,
       sections,

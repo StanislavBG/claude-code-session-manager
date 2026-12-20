@@ -47,4 +47,19 @@ describe('sm seed → snapshot → chat gear args', () => {
     expect(joined).not.toContain('Skill(session-manager-dev:develop)');
     expect(joined).not.toContain('Skill(session-manager-dev:send-feedback)');
   });
+  it('an agentType-less Epic chat is unrestricted (no strict MCP config, no skill deny)', () => {
+    const { gearChatArgs } = require('../../../chatRunner.cjs');
+    const deps = {
+      knownMcpServers: { 'session-manager-scheduler': { command: 'node', args: [] } },
+      listPacks: () => ({ packs: [{ id: 'session-manager-dev', skills: ['session-manager-dev:develop'] }] }),
+      listUnpackedSkills: () => [],
+      log: () => {},
+    };
+    for (const snapshot of [null, { mcpServers: [], packs: [] }]) {
+      const joined = gearChatArgs({ snapshot, deps }).args.join('\n');
+      expect(joined).not.toContain('--strict-mcp-config');
+      expect(joined).not.toContain('Skill(session-manager-dev:develop)');
+      expect(joined).not.toContain('--disallowedTools');
+    }
+  });
 });

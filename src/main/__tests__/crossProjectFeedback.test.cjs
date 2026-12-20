@@ -54,7 +54,7 @@ async function mkProject({ managed = true } = {}) {
   config.addAllowedRoot(cwd);
   tmpDirs.push(cwd);
   if (managed) fs.mkdirSync(path.join(cwd, 'session-manager-operations'), { recursive: true });
-  // Project-overlay fixture for the DEFAULT_FEEDBACK_AGENT ('sm') —
+  // Project-overlay fixture for an explicit agentType 'sm' —
   // ensureEpic's write-time persona-existence check (epicMint.cjs) now
   // requires a real persona file to mint against; this keeps these tests
   // hermetic instead of depending on the host's ~/.claude/agents/.
@@ -450,14 +450,34 @@ test('delivers a PROPOSED Epic into the receiving project, never an active one',
     },
   });
   expect(epic.tag).toBe('discussion');
+  expect(epic.agentType).toBe(undefined);
+  expect('agentType' in epic).toBe(false);
+});
+
+test('explicit agentType sm mints with the sm persona', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const r = await openFeedbackSession({ ...payload(to, from), agentType: 'sm' });
+  expect(r.ok).toBe(true);
+  const epic = readActiveIndex(to).sessions[r.epicId];
   expect(epic.agentType).toBe('sm');
 });
 
-test('default sm persona missing (seeder disabled/failed): the persona_missing refusal surfaces', async () => {
+test('explicit unknown agentType is refused with persona_missing', async () => {
+  const to = await mkProject();
+  const from = await mkProject();
+  const r = await openFeedbackSession({ ...payload(to, from), agentType: 'does-not-exist' });
+  expect(r.ok).toBe(false);
+  // epicMint's real refusal for an unknown persona names the missing file
+  // (the "persona_missing" token comes from the AgentSnapshot pin path).
+  expect(r.error).toMatch(/persona_missing|does not resolve to a readable persona file/);
+});
+
+test('explicit sm persona missing (seeder disabled/failed): the persona_missing refusal surfaces', async () => {
   const to = await mkProject();
   const from = await mkProject();
   let mintedAs = null;
-  const r = await openFeedbackSession(payload(to, from), {
+  const r = await openFeedbackSession({ ...payload(to, from), agentType: 'sm' }, {
     personaExists: () => false,
     ensureEpic: async (_cwd, opts) => {
       mintedAs = opts.agentType;
@@ -735,10 +755,10 @@ test('openReplyFallbackSession mints proposed via the cross-project authority an
   expect(opts).toMatchObject({
     status: 'proposed',
     tag: 'discussion',
-    agentType: 'sm',
     mintAuthority: MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK,
     source: { producer: 'cross-project-feedback', fromCwd: from, fromEpicId: 'psess-y', replyOf: { cwd: to, epicId: 'psess-x' } },
   });
+  expect(opts).not.toHaveProperty('agentType');
   expect(opts.source).not.toHaveProperty('autoApprove');
   expect(opts.source.proposal).toMatchObject({ motivation: 'M', acceptanceCriteria: ['AC1'] });
   expect(opts.openingPrompt.match(/^Reference: a\.md$/gm)).toHaveLength(1);

@@ -102,4 +102,18 @@ describe('AmbientCapsule', () => {
     act(() => q('ambient-capsule-confirm')!.click()); act(() => q('ambient-capsule-deny')!.click()); act(() => q('ambient-capsule-stop')!.click())
     expect(p.onConfirm).toHaveBeenCalledTimes(1); expect(p.onDeny).toHaveBeenCalledTimes(1); expect(p.onStop).toHaveBeenCalledTimes(1)
   })
+
+  it('label and sub truncate to one line with an ellipsis for long text', () => {
+    const long = 'x'.repeat(200)
+    const check = () => {
+      for (const id of ['ambient-capsule-label', 'ambient-capsule-sub']) {
+        const st = q(id)!.style
+        expect([st.whiteSpace, st.overflow, st.textOverflow]).toEqual(['nowrap', 'hidden', 'ellipsis'])
+      }
+      expect(q('ambient-capsule')!.style.height).toBe('60px')
+    }
+    render({ phase: 'acting', status: { ...base, activity: { summary: long, driver: long, step: 1, steps: 2 } } }); check()
+    render({ phase: 'listening', heard: long }); check()
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: long, question: long }] } }); check()
+  })
 })

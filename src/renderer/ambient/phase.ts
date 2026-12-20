@@ -3,7 +3,7 @@ import type { AmbientState } from '../../preload/api'
 export type AmbientUiPhase = 'off' | 'listening' | 'thinking' | 'acting' | 'speaking' | 'confirm' | 'needs' | 'error'
 
 /** How long an error entry keeps the widget in the 'error' phase. */
-export const ERROR_SHOW_MS = 8000
+export const ERROR_SHOW_MS = 6000
 
 export type PhaseStatus = Pick<AmbientState, 'enabled' | 'state' | 'pending'> & { needs?: boolean }
 export interface PhaseEntry { kind?: string; at?: number; [k: string]: unknown }

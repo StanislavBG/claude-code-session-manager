@@ -24,15 +24,21 @@ thinking variant (plain <code>qwen3-vl</code>): it is far slower without a GPU.<
 
 <h2>Your first dry run</h2>
 
-<p>A <strong>dry run</strong> plans the steps but touches nothing. Always start there. Tasks run
-from an agent in a chat or from your voice; the Settings panel only installs, turns on, picks the
-model and mode, and stops. Scheduled jobs and Tasks are never allowed to run desktop tasks.</p>
+<p>A <strong>dry run</strong> plans the steps but touches nothing. Always start there. Every start
+uses the <strong>Default mode</strong> from Settings, so set it to <strong>dry-run</strong> for a
+first try. Scheduled jobs and Tasks are never allowed to run desktop tasks.</p>
+
+<p>There are three ways to start, and a fourth through an agent:</p>
 
 <ul>
-  <li><strong>From an agent:</strong> ask it, for example, "Use the <code>desktop.run_task</code> op in
+  <li><strong>Run a task</strong> (App Settings &#9656; Voice &#9656; Desktop control): type what you want
+  in the <strong>Run a task</strong> row and press Run.</li>
+  <li><strong>Type it in a chat:</strong> in any session's chat box, type
+  "computer, open the calculator" and press Send. While desktop control is off, Session Manager
+  refuses it with a toast and never sends it to the agent.</li>
+  <li><strong>By voice:</strong> say "computer, ..." (see below).</li>
+  <li><strong>Ask an agent:</strong> for example, "Use the <code>desktop.run_task</code> op in
   dry-run mode to open the calculator." The agent runs the op with your words as its quote and reports the plan.</li>
-  <li><strong>By voice:</strong> say "computer, ..." (see below) — the task runs in the mode set in
-  Settings, so set it to <strong>dry-run</strong> first.</li>
 </ul>
 
 <p>Other modes: <strong>guide</strong> shows you what to do, <strong>background</strong> works in
@@ -61,7 +67,7 @@ mid-task, so they are always answered no. If FreeFall is not installed, the answ
 <h2>Supervised drive (Linux)</h2>
 
 <p>In <strong>drive</strong> mode the agent moves your mouse and keyboard, so you must be at the
-computer. Start it yourself: by voice ("computer, ..." with the mode set to drive), or ask an agent
+computer. Start it yourself: the Run a task row, a typed "computer, ..." in a chat, or by voice, with the Default mode set to drive; or ask an agent
 in a chat to run <code>desktop.run_task</code> in drive mode with your words as its quote. Drive can
 run up to 900 seconds. Scheduled jobs, Tasks and the web route can never start it; if you have been
 away from the keyboard for a minute, it is refused.</p>
@@ -100,7 +106,7 @@ through the desktop portal; the desktop may ask you once to allow the shortcut.<
 the terminal as plain text.</p>
 
 <p>To stop a voice task, press <strong>Stop</strong> in Settings or have the agent call
-<code>desktop_stop</code>. FreeFall's own stop is <kbd>Esc</kbd> twice on Windows, macOS and X11,
+<code>desktop_stop</code>. This also stops a task started from the Run a task row or a chat. FreeFall's own stop is <kbd>Esc</kbd> twice on Windows, macOS and X11,
 or <kbd>Super+Esc</kbd> on Wayland.</p>
 
 <h2>Stopping</h2>

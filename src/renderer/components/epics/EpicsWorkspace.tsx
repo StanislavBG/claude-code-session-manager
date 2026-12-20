@@ -68,6 +68,8 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   // never leaves a stale focus id blocking a toast for the other one.
   useEffect(() => {
     usePromptSessions.getState().setFocusedEpicId(selectedId)
+    // Ambient Agent focus report (PRD 6086): every Epic selection.
+    void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.(() => {})
     return () => usePromptSessions.getState().setFocusedEpicId(null)
   }, [selectedId])
   const [showNewEpic, setShowNewEpic] = useState(false)

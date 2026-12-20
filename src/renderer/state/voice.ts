@@ -16,6 +16,7 @@ import { toast } from './toast'
 import { routeDesktopTask } from '../lib/desktopRoute'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
+import { setPendingPromptSessionId } from '../lib/promptSessionDeepLink'
 
 export type GateReason =
   | 'ready'
@@ -825,6 +826,14 @@ export const useVoice = create<VoiceState>((set, get) => {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             return
           }
+          // Ambient route (PRD 6086): while the Ambient Agent is on, every
+          // main-window final goes to ambient.turn — before sink, desktop and
+          // terminal routes, never arming the submitDelayMs auto-send.
+          if (ambientEnabled) {
+            set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
+            sendAmbientTurn(trimmed)
+            return
+          }
           if (currentSink && isStopUtterance(trimmed)) {
             set({ lastTranscript: '', lastPartial: '', statusPill: 'idle' })
             return
@@ -1252,6 +1261,68 @@ export const selectCanRecord = (
     return { canRecord: false, reason: s.errorKind === 'timeout' ? 'load-timeout' : 'error' }
   }
   return { canRecord: false, reason: 'idle' }
+}
+
+// ── Ambient Agent route (PRD 6086) ────────────────────────────────────────
+// Module-level so onFinal reads it synchronously. Seeded by ambient.status(),
+// updated by onState pushes and the Voice modal toggle. Every access is
+// `window.api?.ambient?.` — the phone web remote and harnesses have no ambient.
+let ambientEnabled = false
+const AMBIENT_DEDUPE_MS = 3000
+let lastAmbientText: string | null = null
+let lastAmbientAt = 0
+
+export function isAmbientEnabled(): boolean { return ambientEnabled }
+export function setAmbientEnabledLocal(next: boolean): void { ambientEnabled = next }
+
+function cleanAmbient(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim()
+}
+
+function sendAmbientTurn(text: string): void {
+  const clean = cleanAmbient(text)
+  const now = Date.now()
+  // The widget mic may hear the same words — drop a repeat inside 3 s.
+  if (lastAmbientText === clean && now - lastAmbientAt < AMBIENT_DEDUPE_MS) {
+    log.debug('voice', 'ambient.turn.dedupe', {})
+    return
+  }
+  lastAmbientText = clean
+  lastAmbientAt = now
+  const turn = window.api?.ambient?.turn
+  if (!turn) { toast.error('Ambient Agent is not available'); return }
+  Promise.resolve()
+    .then(() => turn({ source: 'voice', text }))
+    .then((r) => { if (r && r.ok === false) toast.error(`Ambient Agent: ${r.error ?? 'turn failed'}`) })
+    .catch((e: unknown) => toast.error(`Ambient Agent: ${e instanceof Error ? e.message : String(e)}`))
+}
+
+/** Test seam: reset ambient module state. */
+export function __resetAmbientForTests(): void {
+  ambientEnabled = false
+  lastAmbientText = null
+  lastAmbientAt = 0
+}
+
+if (typeof window !== 'undefined') {
+  const amb = window.api?.ambient
+  Promise.resolve()
+    .then(() => amb?.status?.())
+    .then((s) => { if (s && typeof s.enabled === 'boolean') ambientEnabled = s.enabled })
+    .catch((e: unknown) => {
+      log.warn('voice', 'ambient.status failed', { error: e instanceof Error ? e.message : String(e) })
+    })
+  amb?.onState?.((s) => { if (s && typeof s.enabled === 'boolean') ambientEnabled = s.enabled })
+  // ambient:focus-epic → select the Epic via the same path the Epic list
+  // row's onClick lands in: EpicQueue QueueRow onClick → onSelect =
+  // EpicsWorkspace.handleSelect → setSelectedId. From outside the component
+  // that is reached through setPendingPromptSessionId (the
+  // 'sm:select-prompt-session' deep link EpicsWorkspace listens for).
+  amb?.onFocusEpic?.((e) => {
+    if (!e?.epicId) return
+    setPendingPromptSessionId(e.epicId)
+    window.dispatchEvent?.(new CustomEvent('sm:navigate', { detail: 'terminal' }))
+  })
 }
 
 // Hydrate the persisted TTS toggle at startup (fire-and-forget; default false).

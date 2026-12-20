@@ -4,7 +4,8 @@ import { VoiceButton, TTSToggle } from '../VoiceButton'
 import { MicDevicePicker } from '../MicDevicePicker'
 import { MicLevelMeter } from '../MicLevelMeter'
 import { SubmitCountdown } from '../SubmitCountdown'
-import { useVoice } from '../../state/voice'
+import { useVoice, isAmbientEnabled, setAmbientEnabledLocal } from '../../state/voice'
+import { useToast } from '../../state/toast'
 import { DesktopControlSection } from '../DesktopControlSection'
 import { Choice } from '../ui/Choice'
 import { log } from '../../lib/logger'
@@ -35,6 +36,9 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             <VoiceRow label="Input device" hint="Which microphone the app listens to.">
               <MicDevicePicker />
             </VoiceRow>
+            <VoiceRow label="Ambient Agent" hint="Send what you say to the Ambient Agent instead of the terminal.">
+              <AmbientToggle />
+            </VoiceRow>
             <VoiceRow label="Read replies aloud" hint="Speak the agent's answers back to you.">
               <TTSToggle />
             </VoiceRow>
@@ -63,6 +67,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             <VoiceButton />
             <MicDevicePicker />
             <TTSToggle />
+            <AmbientToggle />
           </div>
           <HotkeyHint />
           <div className="flex items-center gap-4 flex-wrap">
@@ -74,6 +79,48 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
         </div>
       )}
     </TabModal>
+  )
+}
+
+/** Ambient Agent on/off (PRD 6086). Desktop-only: hidden-safe via `?.`. */
+export function AmbientToggle() {
+  const [enabled, setEnabled] = useState<boolean>(isAmbientEnabled())
+  const show = useToast((s) => s.show)
+  useEffect(() => {
+    const amb = window.api?.ambient
+    let cancelled = false
+    void amb?.status?.()
+      .then((s) => { if (!cancelled && s) setEnabled(!!s.enabled) })
+      .catch(() => {})
+    const off = amb?.onState?.((s) => setEnabled(!!s?.enabled))
+    return () => { cancelled = true; off?.() }
+  }, [])
+  const onToggle = async () => {
+    const next = !enabled
+    const fn = window.api?.ambient?.setEnabled
+    if (!fn) { show('error', 'Ambient Agent is not available here'); return }
+    try {
+      const r = (await fn(next)) as { ok?: boolean; error?: string; enabled?: boolean } | undefined
+      if (r && r.ok === false) { show('error', `Ambient Agent: ${r.error ?? 'could not switch'}`); return }
+      const now = typeof r?.enabled === 'boolean' ? r.enabled : next
+      setAmbientEnabledLocal(now)
+      setEnabled(now)
+    } catch (e) {
+      show('error', `Ambient Agent: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return (
+    <label className="flex items-center gap-1 text-[11px] text-fg-dim cursor-pointer select-none">
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={enabled}
+        checked={enabled}
+        onChange={() => void onToggle()}
+        data-testid="voice-ambient-toggle"
+      />
+      <span>Ambient Agent</span>
+    </label>
   )
 }
 

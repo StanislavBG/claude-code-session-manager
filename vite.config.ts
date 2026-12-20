@@ -16,6 +16,10 @@ export default defineConfig({
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,
     rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, 'src/renderer/index.html'),
+        ambient: path.resolve(__dirname, 'src/renderer/ambient.html'),
+      },
       output: {
         // A manualChunks *array* entry (the previous `{ 'monaco-editor': ['monaco-editor'] }`)
         // resolves 'monaco-editor' to its full package entry and force-includes it — and

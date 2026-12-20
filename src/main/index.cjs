@@ -613,6 +613,7 @@ function createWindow() {
   mainWindow.on('closed', () => {
     if (firstPaintTimer) { clearTimeout(firstPaintTimer); firstPaintTimer = null; }
     mainWindow = null;
+    require('./lib/ambient/ambientWindow.cjs').closeAmbientWindow();
   });
 }
 
@@ -693,6 +694,11 @@ require('./lib/desktop/desktopIpc.cjs').registerDesktopIpc(ipcMain, { schemas })
   const getWindows = () => BrowserWindow.getAllWindows();
   const ambientRuntime = require('./lib/ambient/ambientBoot.cjs').createAmbientRuntime({ getWindows });
   require('./lib/ambient/ambientIpc.cjs').registerAmbientIpc(ipcMain, { schemas, getWindows, runtime: ambientRuntime });
+  const ambientWindow = require('./lib/ambient/ambientWindow.cjs');
+  ambientRuntime.onEnabledChanged((on) => {
+    if (!on) { ambientWindow.closeAmbientWindow(); return; }
+    app.whenReady().then(() => { try { ambientWindow.openAmbientWindow({ BrowserWindow }); } catch (e) { console.error('[ambient] window open failed', e); } });
+  });
   ambientRuntime.bootEnable();
 }
 // claudeConfig (lib/claudeConfig.cjs): key-scoped read/patch of Claude's JSON config files.
@@ -1878,6 +1884,7 @@ function runShutdownCleanup() {
 app.on('will-quit', runShutdownCleanup);
 
 app.on('window-all-closed', () => {
+  require('./lib/ambient/ambientWindow.cjs').closeAmbientWindow();
   if (rebooting) return; // new window is about to be created
   ptyManager.killAll();
   configMgr.closeAllWatchers();
@@ -1892,6 +1899,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
+  require('./lib/ambient/ambientWindow.cjs').closeAmbientWindow();
   releaseSchedulerOwnership();
   supervisor.stopSupervisor();
   try { getAppPreviewManager().stopAll(); } catch { /* */ }

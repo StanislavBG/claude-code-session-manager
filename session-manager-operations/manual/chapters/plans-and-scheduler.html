@@ -1,13 +1,13 @@
 <h1>Work that runs while you're away — plans and the Scheduler</h1>
 
-<p class="lede">A big idea doesn't run as one giant task. sm turns it into small,
+<p class="lede">A big idea doesn't run as one giant task. Running /develop turns it into small,
 written work orders, and the Scheduler runs them in the background, in order, while you do
 something else. This chapter shows you how a work order is written, how the Scheduler decides
 what to run and when, and how you step in.</p>
 
 <h2>A work order is a written contract</h2>
 
-<p>When you ask sm to build something, it doesn't just start typing. It writes a work
+<p>When you run /develop in any session, it doesn't just start typing. It writes a work
 order first — a short, plain document with four parts, so a dev-lead can pick it up later and know
 exactly what to do.</p>
 
@@ -33,7 +33,7 @@ ticket, because you won't be there to answer questions.</aside>
 
 <h2>From your idea to a queue of work orders</h2>
 
-<p>You bring sm an idea in your own words — a bug to fix, a feature to add. It asks
+<p>You bring an idea to any session in your own words — a bug to fix, a feature to add. It asks
 about anything unclear, then splits the idea into small work orders that can each finish on their
 own. Typing <code>/develop</code> starts this, but saying what you want works just as well.</p>
 
@@ -46,7 +46,7 @@ time.</p>
 other's changes. When one finishes cleanly, its result is folded back into your real project.</p>
 
 <ol class="manual-flow">
-  <li><strong>sm</strong> writes the work order and adds it to the queue.</li>
+  <li><strong>/develop</strong> writes the work order and adds it to the queue.</li>
   <li><strong>The Scheduler waits</strong> for a free slot and for any dependency to finish.</li>
   <li><strong>A dev-lead runs it</strong> in its own copy of the project.</li>
   <li><strong>It reports back</strong>, and its result is folded into your project.</li>
@@ -122,26 +122,26 @@ and it queues nothing. It reads every work order in the plan, checks each agains
 checklist, and marks each one <code>ok</code>, <code>amend</code>, or <code>block</code>. Each
 finding comes with a concrete suggested edit.</p>
 
-<h3>What the planner does with findings</h3>
+<h3>What the planning session does with findings</h3>
 
-<p>When the review lands, the planner's Session gets one message that starts with <code>PLAN
+<p>When the review lands, the planning Session gets one message that starts with <code>PLAN
 REVIEWED:</code>. It lists each work order's decision, its findings, and the edits the reviewer
-suggests. The planner then applies the edits it agrees with. For any finding it rejects, it gives a
+suggests. The planning session then applies the edits it agrees with. For any finding it rejects, it gives a
 one-line reason, and a rejection with no reason is refused.</p>
 
 <h3>Release</h3>
 
 <ol class="manual-steps">
-  <li><strong>One call releases the plan.</strong> The planner makes a single release call that
+  <li><strong>One call releases the plan.</strong> The planning session makes a single release call that
   records what it accepted and what it rejected, with reasons. Calling it a second time changes
   nothing.</li>
   <li><strong>All ok releases itself.</strong> If every work order is <code>ok</code> and there are
   no plan-level findings, the plan is released automatically and the message says so. If the review
   itself fails, the plan is released too, marked as unreviewed, so a broken reviewer never
-  strands your work. If the review job cannot even be started, the planner's Session gets a
+  strands your work. If the review job cannot even be started, the planning Session gets a
   message that starts with <code>PLAN REVIEW NOT STARTED</code>, and the plan stays held until it
   is released or times out.</li>
-  <li><strong>A block can be re-checked once.</strong> After a <code>block</code>, the planner may
+  <li><strong>A block can be re-checked once.</strong> After a <code>block</code>, the planning session may
   ask for one more review of the revised plan, and no more than one.</li>
   <li><strong>A timeout releases it.</strong> A hold never lasts forever. If nobody releases the
   plan within 4 hours of the hold starting, the Scheduler releases it. Set <code>SM_PLAN_REVIEW_HOLD_MINUTES</code> to
@@ -183,7 +183,7 @@ order finished. They arrive once the hold ends, so a hold never loses them.</p>
   <li><strong>Run now</strong> starts the next ready work order right away.</li>
 </ol>
 
-<p>To drop a work order that hasn't finished, ask sm to cancel it. A Pending one is
+<p>To drop a work order that hasn't finished, ask the session that planned it to cancel it. A Pending one is
 retired; a Running one is stopped. Its row then reads <code>cancelled</code> in grey. A cancel is
 your choice, so it never counts as a failure and never holds up the Session. A finished work order
 can't be cancelled — reset it if it should run again.</p>

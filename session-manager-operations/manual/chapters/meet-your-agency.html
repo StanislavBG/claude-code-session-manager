@@ -23,11 +23,10 @@ say what you want, and you sign off on what comes back.</aside>
 <table class="manual-table">
   <thead><tr><th>Role</th><th>What they do</th><th>When you meet them</th></tr></thead>
   <tbody>
-    <tr><td>sm</td><td>The operator. Runs the app for you, plans the work with you and breaks it
-    into small work orders.</td><td>When you pick it for a Session, while you describe what you
-    want.</td></tr>
-    <tr><td>claude</td><td>Plain Claude with no persona. Talks and works with no agency
-    rules.</td><td>When you pick it for a Session instead of sm.</td></tr>
+    <tr><td>sm</td><td>The operator for Session Manager's own work: the Scheduler, releases and
+    its hot keys.</td><td>When you pick it for a Session about the app itself.</td></tr>
+    <tr><td>claude</td><td>Plain Claude with no agent. The default for new sessions and
+    incoming proposals.</td><td>Every new Session, unless you pick another Agent.</td></tr>
     <tr><td>Dev-lead</td><td>Builds one work order at a time, in the background.</td><td>While the
     Scheduler is running your work orders, usually without you watching.</td></tr>
     <tr><td>Plan-reviewer</td><td>Reads a plan's work orders before any of them run.</td><td>Right
@@ -40,11 +39,12 @@ say what you want, and you sign off on what comes back.</aside>
   </tbody>
 </table>
 
-<p>When you start a Session, the picker offers two Actors. sm is the operator, the agent you
-actually talk to. It reads your project, asks a question when something's unclear, runs the app's
-chores itself, and turns a big idea into a series of small, well-defined work orders. It never
-builds a queued work order itself — each one goes to a dev-lead instead. Pick claude instead when
-you want plain Claude with no agency persona.</p>
+<p>When you start a Session, new sessions start on claude, which is plain
+Claude with no agent. It is the default for new sessions and incoming proposals. claude shows in the
+New Session picker but not in the Agent Library, because it has no agent file. sm is the operator
+for Session Manager's own work: the Scheduler, releases and its hot keys. To plan a big idea, run
+<code>/develop</code> in any session. It turns the idea into small, well-defined work orders, and
+each one goes to a dev-lead.</p>
 
 <p>Four agents come with Session Manager on install: sm, dev-lead, plan-reviewer and validator.
 The last three are the workers of the develop loop. You never pick them; the Scheduler hires
@@ -52,7 +52,7 @@ them for each work order.</p>
 
 <p>A dev-lead does exactly one work order, start to finish, with no view of the bigger plan.
 It reads the work order, makes the change, runs the checks it was given, and reports back. A
-dev-lead never decides what gets built or in what order — sm already made that call before the
+dev-lead never decides what gets built or in what order — the plan already made that call before the
 work order reached it. Since a work order is already small and clearly
 scoped, a dev-lead runs on a faster, lighter model built for focused building rather than open
 planning.</p>
@@ -80,7 +80,7 @@ just a model and an effort level, and no persona.</p>
 
 <ol class="manual-flow">
   <li><strong>You describe</strong> what you want, in your own words.</li>
-  <li><strong>sm plans</strong> the work and breaks it into small work orders.</li>
+  <li><strong>/develop plans</strong> the work and breaks it into small work orders.</li>
   <li><strong>Work orders queued</strong> — each one waits its turn, ready to run.</li>
   <li><strong>Dev-leads build</strong> them, one work order at a time, in the background.</li>
   <li><strong>Validator checks</strong> every finished work order against what was promised.</li>
@@ -119,7 +119,7 @@ order runs, and read what comes back. The agency does the typing; you stay the d
 you can have. You can write your own, with their own job description and their own rules, and add
 them to your team. <a href="#agents-and-missions">Shaping your team</a> covers how.</p>
 
-<aside class="manual-tip"><strong>Try this:</strong> next time sm hands you a plan,
+<aside class="manual-tip"><strong>Try this:</strong> next time /develop hands you a plan,
 read the list of work orders before you approve it. That's the moment you're actually
 directing.</aside>
 
@@ -127,7 +127,7 @@ directing.</aside>
   <h2>What you learned</h2>
   <ul>
     <li>Session Manager works like a small agency: you're the client and director, not the typist.</li>
-    <li>You pick sm (the operator) or claude (no persona). sm plans and breaks work into small work orders; dev-lead, plan-reviewer and validator do the rest.</li>
+    <li>New sessions start on claude (no agent); sm is the operator for Session Manager's own work. Running /develop in any session plans work into small work orders; dev-lead, plan-reviewer and validator do the rest.</li>
     <li>Specialists install themselves the first time you start one; a Task can run with just a model and effort.</li>
     <li>A dev-lead builds exactly one work order at a time, in the background, with no view of the
     bigger plan.</li>

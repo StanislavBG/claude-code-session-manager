@@ -210,6 +210,7 @@ export function AmbientWidget() {
           phase={phase}
           heard={voice.heard}
           level={voice.level}
+          micBlocked={!!voice.error}
           secondsLeft={secondsLeft}
           onStop={stop}
           onExpand={() => setMode('panel')}

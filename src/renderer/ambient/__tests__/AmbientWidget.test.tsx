@@ -148,7 +148,19 @@ describe('AmbientWidget', () => {
     act(() => root.render(createElement(AmbientWidget)))
     expect(phase()).toBe('error')
     expect(q('ambient-panel')).not.toBeNull()
-    expect(q('ambient-panel')!.textContent).toContain('Voice: mic denied')
+    expect(q('ambient-panel')!.textContent).toContain('Microphone is blocked')
+    expect(q('ambient-panel')!.textContent).not.toContain('Voice: mic denied')
+  })
+
+  it('mic blocked: a newer non-mic error keeps the mini on Can’t hear you, panel still shows it', async () => {
+    await mount()
+    voice.error = 'Voice: mic denied'
+    act(() => root.render(createElement(AmbientWidget)))
+    act(() => push(ps({ entry: { at: 5, who: 'agent', kind: 'error', code: 'no-slot', text: 'Busy now' } })))
+    expect(q('ambient-panel')!.textContent).toContain('Busy now')
+    act(() => q('ambient-panel-collapse')!.click())
+    expect(q('ambient-capsule-label')!.textContent).toBe('Can’t hear you')
+    expect(q('ambient-capsule-sub')!.textContent).toBe('Microphone is blocked')
   })
 
   it('mic-error opens the panel without saving the mode and stays until the mic works', async () => {

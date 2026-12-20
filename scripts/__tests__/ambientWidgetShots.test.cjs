@@ -2,7 +2,7 @@
 
 const os = require('node:os')
 const path = require('node:path')
-const { STATE_FIXTURES, validateStatus, initScript, parseArgs, DESK, deskCss, strictPageCheck, LONG_NEEDS_TITLE } = require('../ambient-widget-shots.cjs')
+const { STATE_FIXTURES, validateStatus, initScript, parseArgs, DESK, deskCss, strictPageCheck, needsLabelLinesCheck, LONG_NEEDS_TITLE } = require('../ambient-widget-shots.cjs')
 
 const fx = (state) => STATE_FIXTURES.find((f) => f.state === state)
 
@@ -109,6 +109,13 @@ describe('ambient-widget-shots fixtures', () => {
     }
     expect(STATE_FIXTURES.filter((f) => f.collapseAfterError).map((f) => f.name).sort()).toEqual(['mic-blocked-dark-mini', 'mic-blocked-light-mini'])
     expect(fx('error').status.entry.code).toBe('not-understood')
+  })
+
+  it('needsLabelLinesCheck: at most two lines of the computed line-height', () => {
+    expect(needsLabelLinesCheck({ name: 'n', height: 34, lineHeight: 17 })).toEqual([])
+    expect(needsLabelLinesCheck({ name: 'n', height: 17, lineHeight: 17 })).toEqual([])
+    expect(needsLabelLinesCheck({ name: 'n', height: 51, lineHeight: 17 })).toHaveLength(1)
+    expect(needsLabelLinesCheck({ name: 'n', height: 30, lineHeight: NaN })).toHaveLength(1)
   })
 
   it('strictPageCheck: panel needs exactly one mic card, mini needs no panel', () => {

@@ -110,6 +110,12 @@ function strictPageCheck({ fixture, panelMicBlocked, panelPresent }) {
   return out
 }
 
+/** Pure two-line check for the needs mini label: height must be at most 2 × line-height. Returns mismatch messages. */
+function needsLabelLinesCheck({ name, height, lineHeight }) {
+  if (!(lineHeight > 0) || !(height >= 0)) return [`${name}: needs label line-height unmeasurable (height ${height}, line-height ${lineHeight})`]
+  return height <= 2 * lineHeight + 0.5 ? [] : [`${name}: needs label is ${height}px tall, over 2 lines of ${lineHeight}px`]
+}
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isStr = (v) => typeof v === 'string'
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
@@ -284,6 +290,18 @@ async function main() {
               console.warn(`warning: ${msg}`)
             }
           }
+          if (f.state === 'needs' && f.mode === 'mini') {
+            const m = await page.locator('[data-testid="ambient-capsule-label"]').first().evaluate((el) => {
+              const cs = getComputedStyle(el)
+              let lh = parseFloat(cs.lineHeight)
+              if (!Number.isFinite(lh)) lh = parseFloat(cs.fontSize) * 1.2
+              return { height: el.getBoundingClientRect().height, lineHeight: lh }
+            })
+            for (const msg of needsLabelLinesCheck({ name: f.name, ...m })) {
+              mismatches.push(msg)
+              console.warn(`warning: ${msg}`)
+            }
+          }
           const png = path.join(args.out, `${f.name}.png`)
           await root.screenshot({ path: png, timeout: WAIT_MS })
           if (!fs.existsSync(png)) throw new Error('png not written')
@@ -306,7 +324,7 @@ async function main() {
   return failures.length ? 1 : 0
 }
 
-module.exports = { STATE_FIXTURES, BOARD_COPY, DESK, deskCss, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir, strictPageCheck, LONG_NEEDS_TITLE }
+module.exports = { STATE_FIXTURES, BOARD_COPY, DESK, deskCss, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir, strictPageCheck, needsLabelLinesCheck, LONG_NEEDS_TITLE }
 
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { console.error(`ambient-widget-shots: ${String(e && e.message).split('\n')[0]}`); process.exit(1) })

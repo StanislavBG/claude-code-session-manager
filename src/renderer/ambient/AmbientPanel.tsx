@@ -192,7 +192,6 @@ export function AmbientPanel(props: AmbientPanelProps) {
                   <span style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--clayTint)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--clayT)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2M2.5 2.5l11 11" /></svg></span>
                   <div style={{ font: '600 18px/1.3 Inter,sans-serif', fontWeight: 600, color: 'var(--ink)' }}>Microphone is blocked</div>
                   <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink2)' }}>Ambient can’t hear you until Session Manager is allowed to use the microphone in your system settings. You can still type below.</div>
-                  {e.text && <div data-testid="ambient-panel-mic-blocked-detail" style={{ fontSize: 12, color: 'var(--ink3)' }}>{e.text}</div>}
                 </div>
               )
             }

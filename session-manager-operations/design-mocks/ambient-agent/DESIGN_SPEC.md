@@ -56,3 +56,7 @@ widget settings (corner, offset, mini/expanded) in ambient.json.
 
 Compare the build with `renders/`: `node scripts/ambient-widget-shots.cjs --out <dir>` (every state × light/dark ×
 mini/panel; dev only, never in a job gate).
+
+## Deliberate differences
+
+- Board 23's **'Open microphone settings'** (panel) and **'Settings'** (mini) buttons are not built: there is no cross-platform link to the OS microphone settings, and the app adds no per-OS UI chrome (root `AGENTS.md`). The mini sub reads **'Microphone is blocked'** instead.

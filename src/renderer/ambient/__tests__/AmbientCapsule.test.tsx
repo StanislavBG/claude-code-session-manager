@@ -75,17 +75,21 @@ describe('AmbientCapsule', () => {
     const l = q('ambient-capsule-label')!
     expect(l.textContent).toBe('burrow needs you')
     expect(l.children.length).toBe(0)
-    expect([l.style.whiteSpace, l.style.textOverflow, l.style.overflow, l.style.paddingLeft]).toEqual(['normal', '', '', ''])
+    expect([l.style.whiteSpace, l.style.textOverflow, l.style.overflow, l.style.paddingLeft]).toEqual(['normal', '', 'hidden', ''])
+    expect(l.style.display).toBe('-webkit-box')
+    const ls = l.style as unknown as Record<string, string>
+    expect(ls.webkitBoxOrient ?? ls.WebkitBoxOrient).toBe('vertical')
+    expect(String(ls.webkitLineClamp ?? ls.WebkitLineClamp)).toBe('2')
     expect(q('ambient-capsule-label-title')).toBeNull(); expect(q('ambient-capsule-label-suffix')).toBeNull()
     expect(q('ambient-capsule')!.style.minHeight).toBe('60px'); expect(q('ambient-capsule')!.style.height).toBe('')
   })
 
-  it('needs title over 28 chars is cut in JS so needs you stays visible', () => {
-    const t28 = 'a'.repeat(28)
+  it('needs title over 16 chars is cut in JS so needs you stays visible', () => {
+    const t28 = 'a'.repeat(16)
     render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: t28, question: 'q' }] } })
     expect(q('ambient-capsule-label')!.textContent).toBe(t28 + ' needs you')
-    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'b'.repeat(29), question: 'q' }] } })
-    expect(q('ambient-capsule-label')!.textContent).toBe('b'.repeat(28) + '… needs you')
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'b'.repeat(40), question: 'q' }] } })
+    expect(q('ambient-capsule-label')!.textContent).toBe('b'.repeat(16) + '… needs you')
   })
 
   it('acting sub forms', () => {

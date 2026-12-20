@@ -20,6 +20,8 @@ export interface AmbientCapsuleProps {
   onExpand: () => void
   onConfirm: () => void
   onDeny: () => void
+  /** Mic error (voice.error): the mini error title/sub stay on board 23's mic copy even if a newer error arrives. */
+  micBlocked?: boolean
 }
 
 type AppRegionStyle = CSSProperties & { WebkitAppRegion?: 'drag' | 'no-drag' }
@@ -110,11 +112,11 @@ function lastError(entries: readonly CapsuleEntry[]): CapsuleEntry | undefined {
 
 export const NEEDS_SUFFIX = ' needs you'
 /** Board 20: the needs label wraps to at most two lines, so the title is cut in JS and ' needs you' stays visible. */
-export const NEEDS_TITLE_MAX = 28
+export const NEEDS_TITLE_MAX = 16
 export function cutNeedsTitle(t: string): string { return t.length > NEEDS_TITLE_MAX ? t.slice(0, NEEDS_TITLE_MAX) + '…' : t }
 
 /** Label + sub-line per phase, as boards/proto.dc.js renderVals computes capLabel/capSub. */
-export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null, entries: readonly CapsuleEntry[], heard: string): { label: string; sub: string } {
+export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null, entries: readonly CapsuleEntry[], heard: string, micBlocked = false): { label: string; sub: string } {
   const isAgent = (e: CapsuleEntry) => e.who === 'agent' && e.kind !== 'error'
   switch (phase) {
     case 'listening':
@@ -132,6 +134,7 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
     case 'speaking':
       return { label: 'Speaking', sub: status?.speaking?.text || lastText(entries, isAgent) }
     case 'error': {
+      if (micBlocked) return { label: errorTitle({ code: 'mic-error' }), sub: 'Microphone is blocked' }
       const e = lastError(entries)
       return { label: errorTitle(e), sub: e?.code === 'mic-error' ? 'Microphone is blocked' : String(e?.text ?? '') }
     }
@@ -144,7 +147,7 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
   }
 }
 
-export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, secondsLeft = 30, onStop, onExpand, onConfirm, onDeny }: AmbientCapsuleProps) {
+export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, secondsLeft = 30, onStop, onExpand, onConfirm, onDeny, micBlocked = false }: AmbientCapsuleProps) {
   if (phase === 'off') return null
 
   if (phase === 'confirm') {
@@ -167,13 +170,13 @@ export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, 
     )
   }
 
-  const { label, sub } = capsuleText(phase, status, entries, heard)
+  const { label, sub } = capsuleText(phase, status, entries, heard, micBlocked)
   const lv = Math.max(0, Math.min(1, level))
   return (
     <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, minHeight: 60, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
       <Mark phase={phase} />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', ...(phase === 'needs' ? { whiteSpace: 'normal' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{label}</span>
+        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', ...(phase === 'needs' ? { whiteSpace: 'normal', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{label}</span>
         <span data-testid="ambient-capsule-sub" style={{ fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
       </div>
       {phase === 'listening' && (

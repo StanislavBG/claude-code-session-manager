@@ -221,6 +221,9 @@ describe('AmbientPanel board polish', () => {
     expect(m.textContent).toContain('Microphone is blocked')
     expect(m.textContent).toContain('Ambient can’t hear you until Session Manager is allowed to use the microphone in your system settings. You can still type below.')
     expect(m.querySelector('button')).toBeNull()
+    render({ entries: [{ kind: 'error', code: 'mic-error', text: 'Voice: mic denied', at: 900 }], micBlocked: true })
+    expect(q('ambient-panel')!.textContent).not.toContain('Voice: mic denied')
+    expect(container.querySelectorAll('[data-testid="ambient-entry"][data-kind="error"]').length).toBe(0)
   })
   it('micBlocked: listening/error/needs header reads Can’t hear you, still after ERROR_SHOW_MS', () => {
     const entry = { kind: 'error' as const, code: 'mic-error', text: 'denied', at: 900 }

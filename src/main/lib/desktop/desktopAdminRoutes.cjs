@@ -100,14 +100,15 @@ function createConfirmBroker(deps = {}) {
   /** @type {Set<(ev: {confirmId: string, approved: boolean, answered: boolean}) => void>} */
   const settleListeners = new Set();
   const fire = (set, ev) => { for (const fn of [...set]) { try { fn(ev); } catch { /* listener bug never breaks the broker */ } } };
-  const live = () => { try { return BW().getAllWindows().filter((w) => w && !w.isDestroyed()); } catch { return []; } };
-  function end(id, value, answered) {
+  const live = () => { try { return BW().getAllWindows().filter((w) => { try { return !!w && !w.isDestroyed(); } catch { return false; } }); } catch { return []; } };
+  function end(id, value, answered, cancelAll = !answered) {
     const e = pending.get(id);
     if (!e) return false;
     pending.delete(id);
     clearTimeout(e.timer);
     for (const off of e.offs) { try { off(); } catch { /* window gone */ } }
-    if (!answered) for (const w of live()) sendToWindow(w, 'desktop:confirm-cancel', { confirmId: id });
+    // Not settled by a window's own dialog -> close every dialog now; one bad window never stops the rest.
+    if (cancelAll) for (const w of live()) { try { sendToWindow(w, 'desktop:confirm-cancel', { confirmId: id }); } catch { /* window gone */ } }
     e.resolve(value);
     fire(settleListeners, { confirmId: id, approved: value, answered });
     return true;
@@ -138,8 +139,12 @@ function createConfirmBroker(deps = {}) {
         fire(reqListeners, { confirmId, summary, countdownS });
       });
     },
-    /** @returns {boolean} true when it settled a pending entry; unknown or repeated ids -> false. */
-    answer({ confirmId, approved }) { return end(confirmId, approved === true, true); },
+    /**
+     * source 'window' = the window's own dialog (no cancel broadcast); any other source (ambient
+     * voice/widget) sends 'desktop:confirm-cancel' to every live window so its dialog closes.
+     * @returns {boolean} true when it settled a pending entry; unknown or repeated ids -> false.
+     */
+    answer({ confirmId, approved, source }) { return end(confirmId, approved === true, true, source !== 'window'); },
     /** Runtime gave up on a confirm (child exit / stop): end with false + cancel. Unknown id -> false. */
     abandon(id) { return end(id, false, false); },
     abandonAll() { for (const id of [...pending.keys()]) end(id, false, false); },

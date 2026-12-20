@@ -114,7 +114,7 @@ test('run-task passes supervised:true after parsing; a payload supervised key is
 test('confirm-answer is zod-validated and forwarded to the broker', async () => {
   const { call, broker } = setup();
   expect(await call('desktop:confirm-answer', { confirmId: 'c1', approved: true })).toEqual({ ok: true });
-  expect(broker.answered).toEqual([{ confirmId: 'c1', approved: true }]);
+  expect(broker.answered).toEqual([{ confirmId: 'c1', approved: true, source: 'window' }]);
   for (const bad of [{ confirmId: 'x'.repeat(101), approved: true }, { confirmId: 'c1', approved: 'yes' }, { confirmId: 1, approved: true }, null]) {
     expect((await call('desktop:confirm-answer', bad)).reason).toBe('invalid-input');
   }

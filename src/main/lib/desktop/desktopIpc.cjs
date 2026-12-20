@@ -100,7 +100,7 @@ function registerDesktopIpc(ipcMain, deps = {}) {
   ipcMain.handle('desktop:confirm-answer', safe(async (payload) => {
     const p = parse(ConfirmAnswerSchema, payload);
     if (p.err) return p.err;
-    d.confirm().answer(p.data); // unknown or repeated ids are ignored
+    d.confirm().answer({ ...p.data, source: 'window' }); // unknown or repeated ids are ignored
     return { ok: true };
   }));
 }

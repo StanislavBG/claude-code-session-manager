@@ -267,7 +267,7 @@ test('confirm broker: sends to every window, first answer wins, a second is igno
   expect(a.sent).toEqual([['desktop:confirm-request', REQ]]);
   expect(b.sent).toEqual([['desktop:confirm-request', REQ]]);
   expect(br.answer({ confirmId: 'nope', approved: true })).toBe(false);
-  expect(br.answer({ confirmId: 'c1', approved: true })).toBe(true);
+  expect(br.answer({ confirmId: 'c1', approved: true, source: 'window' })).toBe(true);
   expect(br.answer({ confirmId: 'c1', approved: false })).toBe(false);
   expect(await p).toBe(true);
   expect(br.pending.size).toBe(0);
@@ -337,7 +337,7 @@ test('confirm broker: one of two windows closing keeps the entry answerable', as
   b.close();
   expect(br.pending.has('c1')).toBe(true);
   expect(a.sent.some(([ch]) => ch === 'desktop:confirm-cancel')).toBe(false);
-  expect(br.answer({ confirmId: 'c1', approved: true })).toBe(true);
+  expect(br.answer({ confirmId: 'c1', approved: true, source: 'window' })).toBe(true);
   expect(await p).toBe(true);
 });
 
@@ -391,4 +391,35 @@ test('confirm broker: onSettle fires on answer and timeout-style abandon', async
   const p = br.request(REQ); br.answer({ confirmId: 'c1', approved: true }); await p;
   const p2 = br.request({ ...REQ, confirmId: 'c2' }); br.abandon('c2'); await p2;
   expect(ev).toEqual([{ confirmId: 'c1', approved: true, answered: true }, { confirmId: 'c2', approved: false, answered: false }]);
+});
+
+const cancels = (w) => w.sent.filter(([ch]) => ch === 'desktop:confirm-cancel');
+
+test('confirm broker: window-source answer sends no cancel', async () => {
+  const a = fakeWin(); const b = fakeWin(); const br = brokerWith([a, b]);
+  const p = br.request(REQ);
+  expect(br.answer({ confirmId: 'c1', approved: true, source: 'window' })).toBe(true);
+  expect(await p).toBe(true);
+  expect(cancels(a).length + cancels(b).length).toBe(0);
+});
+
+test('confirm broker: answer without source cancels once per live window, skips destroyed', async () => {
+  const a = fakeWin(); const b = fakeWin(); const c = fakeWin(); const br = brokerWith([a, b, c]);
+  const p = br.request(REQ);
+  c.destroyed = true;
+  expect(br.answer({ confirmId: 'c1', approved: false })).toBe(true);
+  expect(await p).toBe(false);
+  expect(cancels(a)).toEqual([['desktop:confirm-cancel', { confirmId: 'c1' }]]);
+  expect(cancels(b)).toEqual([['desktop:confirm-cancel', { confirmId: 'c1' }]]);
+  expect(cancels(c)).toEqual([]);
+});
+
+test('confirm broker: a throwing window does not stop the broadcast or the resolve', async () => {
+  const bad = fakeWin(); const a = fakeWin(); const br = brokerWith([bad, a]);
+  const p = br.request(REQ);
+  bad.isDestroyed = () => { throw new Error('boom'); };
+  bad.webContents.send = () => { throw new Error('boom'); };
+  expect(br.answer({ confirmId: 'c1', approved: true })).toBe(true);
+  expect(await p).toBe(true);
+  expect(cancels(a)).toEqual([['desktop:confirm-cancel', { confirmId: 'c1' }]]);
 });

@@ -226,12 +226,14 @@ named `task`, so filtering `GET /admin/tasks?agent=task` returns both.
    `mcpConfig` files: `400 mcp_config_missing`.
 2. The switch: `403 tasks_disabled`.
 3. Without `agent` (the `model` + `effort` path): no persona is read. A non-concrete `model`, `inherit`
-   included, gives `422 model_unresolved`; a blank effort gives `422 effort_unresolved`. Both name agent `task`.
+   included, gives `422 model_unresolved`. An absent, blank or non-level effort is `400 invalid_request` (schema
+   refine, before any resolver), so `422 effort_unresolved` never comes from this path. The ledger name `task` is
+   shared with a persona named task.
    With `agent`: resolve the persona with the spawn-time resolvers (`agentModelResolve.cjs` / `agentEffortResolve.cjs`).
    - If the persona is not found: `404 unknown_agent`.
    - The model is the persona's model, or the Settings model if the persona has none or says `inherit`. If
      neither gives a concrete model: `422 model_unresolved`. There is no fallback model.
-   - If no effort resolves: `422 effort_unresolved`.
+   - If no effort resolves: `422 effort_unresolved` (this code exists only on the `agent` path).
 4. Another running Task already holds this session id: `409 session_busy` (`heldBy` = that taskId). Then
    `buildTaskArgs` (`400 argv_too_large`).
 5. The usage hold (`scheduler.currentScriptJobHold`, the script lane: by default every automatic lane pauses only at the saved "pause above", default 90%; the 'Pro-rate across the week' switch, `config.utilizationProRate`, default off, re-enables the paced queue lane, the pro-rated lanes and the script reserve; with it off, pace is information only):

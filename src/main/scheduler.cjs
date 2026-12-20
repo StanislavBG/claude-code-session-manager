@@ -9376,21 +9376,64 @@ function isLocalJob(job, modelOf) {
   try { return isLocalModel(modelOf(job)); } catch { return false; }
 }
 
-/** Per-tick memoised (cwd, agentType) -> persona model lookup (sync readPersonaModel).
- * Never calls resolvePrdPersonaForSpawn. @param {(agentType: string, deps: object) => (string|null)} [read] */
-function makeJobModelLookup(read = agentModelResolve.readPersonaModel) {
+/** Per-tick memoised job -> spawn model lookup (sync). A row pinned to an
+ * AgentSnapshot (job.agentSnapshotId) is judged by the snapshot's model, like
+ * resolveJobAgentSnapshot: missing snapshot -> null (not local); a re-pin
+ * (snapshot name != agentType) -> persona model. Unpinned -> persona model.
+ * Never calls resolvePrdPersonaForSpawn.
+ * @param {(agentType: string, deps: object) => (string|null)} [read]
+ * @param {(cwd: string, id: string) => any} [readSnap] */
+function makeJobModelLookup(read = agentModelResolve.readPersonaModel, readSnap = agentSnapshot.readAgentSnapshotSync) {
   const memo = new Map();
   return (job) => {
-    const agentType = (job && job.agentType) || 'dev-lead';
+    const agentType = (job && job.agentType) || DEFAULT_PRD_AGENT_TYPE;
     const cwd = (job && job.cwd) || '';
-    const key = `${cwd}\u0000${agentType}`;
+    const snapId = job && typeof job.agentSnapshotId === 'string' ? job.agentSnapshotId : '';
+    const key = `${cwd}\u0000${agentType}\u0000${snapId}`;
     if (!memo.has(key)) {
       let m = null;
-      try { m = read(agentType, { cwd }) || null; } catch { m = null; }
+      try {
+        let usePersona = true;
+        if (snapId) {
+          const snap = readSnap(cwd, snapId);
+          if (!snap) usePersona = false;
+          else if (!(snap.name && snap.name !== agentType)) { usePersona = false; m = snap.model || agentModelResolve.FALLBACK_MODEL; }
+        }
+        if (usePersona) m = read(agentType, { cwd }) || null;
+      } catch { m = null; }
       memo.set(key, m);
     }
     return memo.get(key);
   };
+}
+
+/** The tick's usage-hold release computation (pure). Under a utilization hold:
+ * pending, non-running rows of released plans plus local-model rows dispatch;
+ * every other pending row is held. Under any other hold or none: nothing.
+ * @param {{ jobs: any[], hold: any, releasedPlans: Set<string>, running: Set<string>, modelOf: (job: any) => (string|null) }} a
+ * @returns {{ releasedPendingSlugs: string[], localSlugs: string[], heldSlugs: Map<string, string>, logLine: string|null }} */
+function usageReleaseDispatch({ jobs, hold, releasedPlans, running, modelOf }) {
+  const rows = jobs || [];
+  const plans = releasedPlans || new Set();
+  const run = running || new Set();
+  /** @type {string[]} */ const releasedPendingSlugs = [];
+  /** @type {string[]} */ const localSlugs = [];
+  const heldSlugs = new Map();
+  if (hold?.reason !== 'utilization-held') return { releasedPendingSlugs, localSlugs, heldSlugs, logLine: null };
+  if (plans.size > 0) {
+    for (const j of rows) if (j.status === 'pending' && !run.has(j.slug) && plans.has(usageReleasePlanKey(j))) releasedPendingSlugs.push(j.slug);
+  }
+  const have = new Set(releasedPendingSlugs);
+  for (const slug of localJobsUnderHold(rows, hold, modelOf, run)) {
+    if (!have.has(slug)) { releasedPendingSlugs.push(slug); localSlugs.push(slug); have.add(slug); }
+  }
+  if (releasedPendingSlugs.length > 0) {
+    for (const j of rows) if (j.status === 'pending' && !have.has(j.slug)) heldSlugs.set(j.slug, usageHoldRowReason(hold));
+  }
+  const logLine = releasedPendingSlugs.length > 0
+    ? `[scheduler] ${hold.reason}: dispatching released plan(s) [${[...plans].join(', ')}] / local-model job(s) [${localSlugs.join(', ')}]`
+    : null;
+  return { releasedPendingSlugs, localSlugs, heldSlugs, logLine };
 }
 
 /** Pending, non-running slugs whose persona runs on a local model: a utilization
@@ -12070,6 +12113,9 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     let releasedUnderHold = null;
     /** @type {string[]} */
     let releasedPendingSlugs = [];
+    /** @type {Map<string, string>} */
+    let releaseHeldSlugs = new Map();
+    let releaseLogLine = '';
     {
       const hold = currentAutoDispatchHold(state.config);
       const nextHold = hold && hold.reason === 'utilization-held'
@@ -12099,15 +12145,10 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       }
       const releasedPlans = new Set(hold?.reason === 'utilization-held' ? Object.keys(releases) : []);
       const isReleasedRow = (j) => releasedPlans.has(usageReleasePlanKey(j));
-      if (!human && hold?.reason === 'utilization-held' && releasedPlans.size > 0) {
-        releasedPendingSlugs = state.jobs.filter((j) => j.status === 'pending' && !runningSet.has(j.slug) && isReleasedRow(j)).map((j) => j.slug);
-      }
       // Local-model (ollama:) PRD jobs spend no subscription: a utilization hold lets them through.
       const jobModelOf = module.exports.jobModelLookupFactory();
-      if (!human && hold?.reason === 'utilization-held') {
-        const have = new Set(releasedPendingSlugs);
-        for (const slug of localJobsUnderHold(state.jobs, hold, jobModelOf, runningSet)) if (!have.has(slug)) releasedPendingSlugs.push(slug);
-      }
+      const dispatch = human ? null : usageReleaseDispatch({ jobs: state.jobs, hold, releasedPlans, running: runningSet, modelOf: jobModelOf });
+      if (dispatch) { releasedPendingSlugs = dispatch.releasedPendingSlugs; releaseHeldSlugs = dispatch.heldSlugs; releaseLogLine = dispatch.logLine || ""; }
       const rowUpdates = (jobs) => {
         const unreleased = jobs.filter((j) => !isReleasedRow(j));
         const out = usageHoldRowUpdates(unreleased, hold, runningSet, jobModelOf);
@@ -12131,7 +12172,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
           console.log(`[scheduler] ${hold.reason}: ${hold.detail} — human run bypassed the hold`);
         } else if (releasedPendingSlugs.length > 0) {
           releasedUnderHold = hold;
-          console.log(`[scheduler] ${hold.reason}: dispatching released plan(s)/local-model job(s) ${[...releasedPlans].join(', ')}`);
+          console.log(releaseLogLine);
         } else {
           loadGate.endHold();
           return recordTick({ fired: false, reason: hold.reason, deferredCount: pendingCount }, { detail: hold.detail });
@@ -12149,11 +12190,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
       for (const [slug, why] of prHeld) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     }
     if (releasedUnderHold) {
-      const released = new Set(releasedPendingSlugs);
-      for (const j of state.jobs) {
-        if (j.status !== 'pending' || released.has(j.slug) || heldSlugs.has(j.slug)) continue;
-        heldSlugs.set(j.slug, usageHoldRowReason(releasedUnderHold));
-      }
+      for (const [slug, why] of releaseHeldSlugs) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     }
     if (stale()) return STALE_TICK;
     const satisfiedSlugsByCwd = await budget.computeDepHistorySatisfaction(state);
@@ -17191,6 +17228,7 @@ module.exports = {
   usageHoldRowUpdates,
   localJobsUnderHold,
   makeJobModelLookup,
+  usageReleaseDispatch,
   jobModelLookupFactory: () => makeJobModelLookup(),
   isStaleUsageHoldReason,
   finishProtocolFlagsFor,

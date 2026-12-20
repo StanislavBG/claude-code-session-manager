@@ -38,3 +38,58 @@ test('lookup memoises per (cwd, agentType) and defaults to dev-lead', () => {
   modelOf({ cwd: '/p' }); modelOf({ cwd: '/p', agentType: 'dev-lead' }); modelOf({ cwd: '/p' });
   expect(calls).toBe(1);
 });
+
+const { usageReleaseDispatch } = require('../scheduler.cjs');
+const { pickNextBatch } = require('../lib/scheduler/schedulerBatch.cjs');
+
+const snaps = {
+  'snap-local': { name: 'dev-lead', model: 'ollama:gemma3' },
+  'snap-sonnet': { name: 'local-dev', model: 'sonnet' },
+  'snap-repin': { name: 'other', model: 'sonnet' },
+};
+const readSnap = (_cwd, id) => snaps[id] ?? null;
+
+test('pinned local snapshot with sonnet persona -> exempt; reverse -> held', () => {
+  const modelOf = makeJobModelLookup(read, readSnap);
+  const rows = [
+    { slug: 'p-local', status: 'pending', cwd: '/p', agentType: 'dev-lead', agentSnapshotId: 'snap-local' },
+    { slug: 'p-sonnet', status: 'pending', cwd: '/p', agentType: 'local-dev', agentSnapshotId: 'snap-sonnet' },
+  ];
+  expect(localJobsUnderHold(rows, util, modelOf)).toEqual(['p-local']);
+  expect(usageHoldRowUpdates(rows, util, new Set(), modelOf).map((u) => u.slug)).toEqual(['p-sonnet']);
+});
+
+test('re-pin uses persona model; missing snapshot -> held', () => {
+  const modelOf = makeJobModelLookup(read, readSnap);
+  const rows = [
+    { slug: 'r', status: 'pending', cwd: '/p', agentType: 'local-dev', agentSnapshotId: 'snap-repin' },
+    { slug: 'm', status: 'pending', cwd: '/p', agentType: 'local-dev', agentSnapshotId: 'gone' },
+  ];
+  expect(modelOf(rows[0])).toBe('ollama:gemma3');
+  expect(localJobsUnderHold(rows, util, modelOf)).toEqual(['r']);
+});
+
+test('usageReleaseDispatch -> pickNextBatch picks the local slug, not sonnet', () => {
+  const modelOf = makeJobModelLookup(read, readSnap);
+  const rows = [
+    { slug: 'x-local', status: 'pending', cwd: '/p', agentType: 'dev-lead', agentSnapshotId: 'snap-local' },
+    { slug: 'y-sonnet', status: 'pending', cwd: '/p', agentType: 'dev-lead' },
+  ];
+  const out = usageReleaseDispatch({ jobs: rows, hold: util, releasedPlans: new Set(), running: new Set(), modelOf });
+  expect(out.localSlugs).toEqual(['x-local']);
+  expect(out.logLine).toContain('x-local');
+  const { batch } = pickNextBatch(rows, new Set(), 4, { heldSlugs: out.heldSlugs, now: Date.now() });
+  const slugs = batch.map((j) => (typeof j === 'string' ? j : j.slug));
+  expect(slugs).toContain('x-local');
+  expect(slugs).not.toContain('y-sonnet');
+});
+
+test('manual fire policy: pinned-local row not exempt; only stale-stamp clears', () => {
+  const modelOf = makeJobModelLookup(read, readSnap);
+  const rows = [
+    { slug: 'x-local', status: 'pending', cwd: '/p', agentType: 'dev-lead', agentSnapshotId: 'snap-local' },
+    { slug: 'z', status: 'pending', cwd: '/p', agentType: 'dev-lead', heldReason: 'held: usage old' },
+  ];
+  expect(localJobsUnderHold(rows, manual, modelOf)).toEqual([]);
+  expect(usageHoldRowUpdates(rows, manual, new Set(), modelOf)).toEqual([{ slug: 'z', heldReason: null }]);
+});

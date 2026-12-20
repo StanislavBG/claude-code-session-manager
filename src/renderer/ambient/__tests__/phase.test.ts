@@ -27,7 +27,7 @@ describe('derivePhase', () => {
   it('falls through to status.state', () => {
     expect(derivePhase({ enabled: true, state: 'speaking' }, [], 0)).toBe('speaking')
   })
-  it('error expires after 8 s', () => {
+  it('error expires after 6 s', () => {
     expect(ERROR_SHOW_MS).toBe(6000)
     expect(derivePhase(idle, [err(1000)], 1000 + ERROR_SHOW_MS - 1)).toBe('error')
     expect(derivePhase(idle, [err(1000)], 1000 + ERROR_SHOW_MS)).toBe('listening')

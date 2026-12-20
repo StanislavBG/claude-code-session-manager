@@ -3,7 +3,7 @@ import type { AmbientStatus } from '../../preload/api'
 import type { AmbientUiPhase } from './phase'
 
 /** One widget transcript line (the widget keeps the last <= 30 pushed entries). */
-export interface CapsuleEntry { who?: string; kind?: string; text?: string }
+export interface CapsuleEntry { who?: string; kind?: string; text?: string; code?: string }
 
 export interface AmbientCapsuleProps {
   status: AmbientStatus | null
@@ -92,6 +92,24 @@ function Mark({ phase }: { phase: AmbientUiPhase }): ReactNode {
   }
 }
 
+/** Board 23 'In mini' title for an error entry's code. intent-failed covers both an unparsed reply and an unreachable model, so it maps by text. */
+export function errorTitle(e: CapsuleEntry | undefined): string {
+  switch (e?.code) {
+    case 'not-understood': return 'Didn’t catch that'
+    case 'no-slot': return 'Busy'
+    case 'mic-error': return 'Can’t hear you'
+    case 'intent-failed': return String(e.text ?? '').replace(/'/g, '’') === 'I didn’t catch that.' ? 'Didn’t catch that' : 'Couldn’t reach the model'
+    default: return 'Didn’t work'
+  }
+}
+
+function lastError(entries: readonly CapsuleEntry[]): CapsuleEntry | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) if (entries[i].kind === 'error') return entries[i]
+  return undefined
+}
+
+export const NEEDS_SUFFIX = ' needs you'
+
 /** Label + sub-line per phase, as boards/proto.dc.js renderVals computes capLabel/capSub. */
 export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null, entries: readonly CapsuleEntry[], heard: string): { label: string; sub: string } {
   const isAgent = (e: CapsuleEntry) => e.who === 'agent' && e.kind !== 'error'
@@ -104,16 +122,19 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
     }
     case 'acting': {
       const a = status?.activity
-      const step = a && a.step ? 'Step ' + a.step + (a.steps ? ' of ' + a.steps : '') : ''
-      return { label: a?.summary ?? '', sub: (a?.driver ?? '') + (step ? ' · ' + step : '') }
+      const tail = a && a.step ? 'Step ' + a.step + (a.steps ? ' of ' + a.steps : '') : 'Stop cancels'
+      const driver = a?.driver ?? ''
+      return { label: a?.summary ?? '', sub: driver ? driver + ' · ' + tail : tail }
     }
     case 'speaking':
       return { label: 'Speaking', sub: status?.speaking?.text || lastText(entries, isAgent) }
-    case 'error':
-      return { label: 'Didn’t work', sub: lastText(entries, (e) => e.kind === 'error') }
+    case 'error': {
+      const e = lastError(entries)
+      return { label: errorTitle(e), sub: e?.code === 'mic-error' ? 'Microphone is blocked' : String(e?.text ?? '') }
+    }
     case 'needs': {
       const n = status?.needs?.[0]
-      return { label: (n?.title ?? '') + ' needs you', sub: n?.question ?? '' }
+      return { label: (n?.title ?? '') + NEEDS_SUFFIX, sub: n?.question ?? '' }
     }
     default:
       return { label: '', sub: '' }
@@ -149,7 +170,11 @@ export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, 
     <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, height: 60, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
       <Mark phase={phase} />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...(phase === 'needs' ? { display: 'flex' } : {}) }}>
+          {phase === 'needs'
+            ? <><span data-testid="ambient-capsule-label-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto' }}>{label.slice(0, -NEEDS_SUFFIX.length)}</span><span data-testid="ambient-capsule-label-suffix" style={{ flexShrink: 0, whiteSpace: 'nowrap', paddingLeft: '0.28em' }}>{NEEDS_SUFFIX}</span></>
+            : label}
+        </span>
         <span data-testid="ambient-capsule-sub" style={{ fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
       </div>
       {phase === 'listening' && (

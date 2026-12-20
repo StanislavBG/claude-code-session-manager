@@ -50,11 +50,41 @@ describe('AmbientCapsule', () => {
     render({ phase: 'speaking', status: { ...base, speaking: { text: 'Two jobs running.' } } })
     expect(text()).toEqual(['Speaking', 'Two jobs running.']); expect(q('ambient-capsule-mark-speaking')).toBeTruthy()
     render({ phase: 'error', entries: [{ who: 'agent', kind: 'error', text: 'No driver.' }] })
-    expect(text()).toEqual(['Didn’t work', 'No driver.'])
+    expect(text()).toEqual(['Didn’t work', 'No driver.']) // no code
     expect(q('ambient-capsule')!.style.border).toBe('1px solid var(--line)')
     render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'burrow', question: 'Cover legacy?' }] } })
     expect(text()).toEqual(['burrow needs you', 'Cover legacy?'])
     expect(q('ambient-capsule')!.style.border).toBe('1.5px solid var(--clay)')
+  })
+
+  it('error titles map by code (board 23 In mini)', () => {
+    const t = (e: Record<string, string>) => { render({ phase: 'error', entries: [{ who: 'you', text: 'x' }, { who: 'agent', kind: 'error', ...e }] }); return text() }
+    expect(t({ code: 'not-understood', text: 'Say it again?' })).toEqual(['Didn’t catch that', 'Say it again?'])
+    expect(t({ code: 'no-slot', text: 'All slots busy.' })).toEqual(['Busy', 'All slots busy.'])
+    expect(t({ code: 'mic-error', text: 'NotAllowedError' })).toEqual(['Can’t hear you', 'Microphone is blocked'])
+    expect(t({ code: 'intent-failed', text: 'I didn’t catch that.' })).toEqual(['Didn’t catch that', 'I didn’t catch that.'])
+    expect(t({ code: 'intent-failed', text: "I didn't catch that." })[0]).toBe('Didn’t catch that')
+    expect(t({ code: 'intent-failed', text: 'Model unreachable.' })).toEqual(['Couldn’t reach the model', 'Model unreachable.'])
+    expect(t({ code: 'weird', text: 'boom' })).toEqual(['Didn’t work', 'boom'])
+    expect(t({ text: 'boom' })).toEqual(['Didn’t work', 'boom'])
+    expect(t({ code: 'no-slot' })).toEqual(['Busy', ''])
+  })
+
+  it('needs label: ellipsised title span + fixed suffix span', () => {
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'burrow', question: 'q' }] } })
+    const ti = q('ambient-capsule-label-title')!, sf = q('ambient-capsule-label-suffix')!
+    expect(q('ambient-capsule-label')!.textContent).toBe('burrow needs you')
+    expect(ti.textContent).toBe('burrow'); expect(sf.textContent).toBe(' needs you')
+    expect([ti.style.whiteSpace, ti.style.overflow, ti.style.textOverflow, ti.style.minWidth, ti.style.flex]).toEqual(['nowrap', 'hidden', 'ellipsis', '0px', '0 1 auto'])
+    expect([sf.style.flexShrink, sf.style.whiteSpace]).toEqual(['0', 'nowrap'])
+  })
+
+  it('acting sub forms', () => {
+    const sub = (activity: NonNullable<AmbientStatus['activity']>) => { render({ phase: 'acting', status: { ...base, activity } }); return text()[1] }
+    expect(sub({ summary: 's', driver: 'desktop', step: 2, steps: 4 })).toBe('desktop · Step 2 of 4')
+    expect(sub({ summary: 's', driver: 'desktop', step: 2 })).toBe('desktop · Step 2')
+    expect(sub({ summary: 's', driver: 'desktop' })).toBe('desktop · Stop cancels')
+    expect(sub({ summary: 's', driver: '' })).toBe('Stop cancels')
   })
 
   it('root font is Inter on idle and confirm capsules', () => {

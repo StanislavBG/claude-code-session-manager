@@ -16,7 +16,7 @@
  * (matched on the Sessions-list title) shows 'Open session' instead, so a
  * second press never mints a duplicate.
  */
-import { DEFAULT_ACTOR } from '../../../../lib/epicAgentDefault'
+import { OPERATOR_ACTOR } from '../../../../lib/epicAgentDefault'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlmanacIcon } from '../../../layout/AlmanacIcon'
 import { toast } from '../../../../state/toast'
@@ -356,7 +356,7 @@ export const CompetitorMatrixView = memo(function CompetitorMatrixView({
   const launchFeature = (f: MatrixFeature, m: CompetitiveMatrix, approve: boolean) =>
     launchSession({
       cwd: cwd as string,
-      agentName: DEFAULT_ACTOR,
+      agentName: OPERATOR_ACTOR,
       tag: 'feature',
       title: featureSessionTitle(f),
       goal: featureSessionGoal(f, m),

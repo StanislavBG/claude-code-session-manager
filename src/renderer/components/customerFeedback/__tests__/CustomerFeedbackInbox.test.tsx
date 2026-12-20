@@ -154,6 +154,9 @@ describe('CustomerFeedbackInbox', () => {
     const args = createPromptSession.mock.calls[0] as unknown as unknown[]
     expect(args[0]).toBe('/proj')
     expect(args[2]).toBe('bug')
+    expect(args[4]).toBeUndefined()
+    expect(args[5] as string).not.toContain('You are acting as')
+    expect((args[6] as { kind: string }[]).some((s) => s.kind === 'actor')).toBe(false)
     const goalText = args[1] as string
     expect(goalText).toContain('[Customer bug] Crash on save')
     expect(goalText).toContain('fb-1')

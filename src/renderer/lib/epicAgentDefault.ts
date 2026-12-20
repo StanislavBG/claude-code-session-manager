@@ -14,9 +14,6 @@ export const OPERATOR_ACTOR = 'sm'
 /** Option value for "no persona" (plain Claude); NewEpicCard maps it to agentType absent. */
 export const NO_AGENT = '__none__'
 
-/** Intake Actor; removed once its consumers migrate (sibling PRD 6216). */
-export const DEFAULT_ACTOR = 'sm'
-
 /** lastAgent if it still exists in the library, else NO_AGENT (plain claude). */
 export function pickDefaultEpicAgent(
   agents: AgentPersona[] | null,

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { DEFAULT_ACTOR } from '../../../../lib/epicAgentDefault'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -418,7 +417,7 @@ describe('ProjectFeedbackInbox Open as Epic', () => {
     expect(cwd).toBe(CWD)
     expect(String(goalText).startsWith('[Site bug] “Checkout button broken”')).toBe(true)
     expect(tag).toBe('bug')
-    expect(agent).toBe(DEFAULT_ACTOR)
+    expect(agent).toBeUndefined()
     expect(sf.inboxLinkEpic).toHaveBeenCalledWith({ cwd: CWD, hostId: 'FB-NEW01', epicId: 'epic-1' })
     expect(sf.inboxSetStatus).toHaveBeenLastCalledWith({ cwd: CWD, hostId: 'FB-NEW01', status: 'in_progress' })
     expect(sf.inboxLinkEpic.mock.invocationCallOrder[0]).toBeLessThan(sf.inboxSetStatus.mock.invocationCallOrder[0])

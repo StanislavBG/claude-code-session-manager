@@ -19,7 +19,6 @@
  * Failures go to the toast channel; the store also keeps them as the cwd's `error`.
  */
 
-import { DEFAULT_ACTOR } from '../../../lib/epicAgentDefault'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { selectPendingEpic, selectSiteFeedback, useSiteFeedback } from '../../../state/siteFeedback'
 import { toast, useToast } from '../../../state/toast'
@@ -306,7 +305,7 @@ function Detail({ cwd, detail }: { cwd: string; detail: SiteFeedbackItemDetail }
     press(async () => {
       if (linked || mintedEpicId) return
       const { goalText, openingPrompt, sections, tag } = await buildSiteIntake(detail, cwd)
-      const session = await createPromptSession(cwd, goalText, tag, undefined, DEFAULT_ACTOR, openingPrompt, sections)
+      const session = await createPromptSession(cwd, goalText, tag, undefined, undefined, openingPrompt, sections)
       setPendingEpic(cwd, meta.hostId, session.id)
       await linkAndStart(session.id)
     })

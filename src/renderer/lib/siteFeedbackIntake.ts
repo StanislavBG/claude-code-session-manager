@@ -6,8 +6,6 @@
  * local file paths, never bytes.
  */
 import { composeEpicIntake, type EpicIntake } from './epicIntake'
-import { resolvePersonaBody } from './launchSession'
-import { DEFAULT_ACTOR } from './epicAgentDefault'
 import type { SiteFeedbackItemDetail, SiteFeedbackMark } from '../../preload/api'
 
 export const SITE_TYPE_TO_EPIC_TAG = { bug: 'bug', feature: 'feature', other: 'discussion' } as const
@@ -57,8 +55,6 @@ export function siteEpicTitle(type: string, title: string): string {
   return `[Site ${type}] “${cleanSiteTitle(title)}”`
 }
 
-const ARCHITECT_DESCRIPTION =
-  "The primary Actor for an Epic's whole interactive conversation — plans, decomposes work into scheduled PRDs via /develop, tracks them to completion, and verifies."
 
 /** The intake goal text (exported for tests); `item.report` must be non-null for full content. */
 export function buildSiteGoal(item: SiteFeedbackItemDetail): string {
@@ -110,7 +106,6 @@ export function buildSiteGoal(item: SiteFeedbackItemDetail): string {
 }
 
 export async function buildSiteIntake(item: SiteFeedbackItemDetail, cwd: string): Promise<EpicIntake & { tag: SiteEpicTag }> {
-  const persona = await resolvePersonaBody(cwd, DEFAULT_ACTOR)
   const type = item.report?.type ?? 'other'
   const title = item.report?.title ?? item.meta.hostId
   const tag = siteEpicTag(type)
@@ -118,9 +113,6 @@ export async function buildSiteIntake(item: SiteFeedbackItemDetail, cwd: string)
     title: siteEpicTitle(type, title),
     goal: buildSiteGoal(item),
     tag,
-    agentName: DEFAULT_ACTOR,
-    agentDescription: ARCHITECT_DESCRIPTION,
-    ...(persona ? { agentBody: persona.text, agentPath: persona.path } : {}),
   })
   return { ...intake, tag }
 }

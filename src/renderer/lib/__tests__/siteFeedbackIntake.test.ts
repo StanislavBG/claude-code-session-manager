@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('../launchSession', () => ({ resolvePersonaBody: vi.fn(async () => null) }))
 
 import { buildSiteIntake, siteEpicTag } from '../siteFeedbackIntake'
 import type { SiteFeedbackItemDetail, SiteFeedbackReport } from '../../../preload/api'
@@ -73,7 +72,8 @@ describe('buildSiteIntake', () => {
       expect(r.tag).toBe(tag)
       expect(r.goalText.startsWith(`[Site ${type}] “T”\n\n`)).toBe(true)
       expect(r.sections.find((s) => s.part === 'job-type')?.source).toBe(tag)
-      expect(r.sections.find((s) => s.part === 'persona')?.source).toBe('sm')
+      expect(r.sections.some((s) => s.kind === 'actor')).toBe(false)
+      expect(r.openingPrompt).not.toContain('You are acting as')
     }
   })
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { DEFAULT_ACTOR } from '../../../../../lib/epicAgentDefault'
+import { OPERATOR_ACTOR } from '../../../../../lib/epicAgentDefault'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -23,7 +23,7 @@ const CWD = '/p/alpha'
 const MACRO: Macro = {
   id: 'builtin-competitor-matrix',
   label: 'Competitor matrix',
-  agentName: DEFAULT_ACTOR,
+  agentName: OPERATOR_ACTOR,
   tag: 'discussion',
   prompt: 'Research.',
   projects: ['*'],
@@ -316,7 +316,7 @@ describe('CompetitorMatrixView', () => {
     const toasts = () => useToast.getState().toasts.map((t) => ({ kind: t.kind, message: t.message }))
     const expected = (f: MatrixFeature) => ({
       cwd: CWD,
-      agentName: DEFAULT_ACTOR,
+      agentName: 'sm',
       tag: 'feature',
       title: featureSessionTitle(f),
       goal: featureSessionGoal(f, MATRIX),

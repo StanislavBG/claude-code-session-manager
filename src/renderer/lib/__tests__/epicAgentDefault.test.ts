@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { DEFAULT_ACTOR, NO_AGENT, OPERATOR_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
+import { NO_AGENT, OPERATOR_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
 import { uiPrefsPath } from '../uiPrefs'
 
 function installApi(config: { readJson: any; writeJson: any }) {
@@ -17,8 +17,8 @@ describe('pickDefaultEpicAgent', () => {
   it('chooses the last agent when present', () => {
     expect(pickDefaultEpicAgent(personas('architect', 'claude'), 'claude')).toBe('claude')
   })
-  it('exports DEFAULT_ACTOR = sm', () => {
-    expect(DEFAULT_ACTOR).toBe('sm')
+  it('exports OPERATOR_ACTOR = sm', () => {
+    expect(OPERATOR_ACTOR).toBe('sm')
   })
   it('exports OPERATOR_ACTOR = sm and NO_AGENT = __none__', () => {
     expect(OPERATOR_ACTOR).toBe('sm')

@@ -80,6 +80,13 @@ CI (`.github/workflows/ci.yml`), job `ci` (ubuntu, Node 20): `npm ci` → `npm r
 `SM_MOCK_BILLING_KIND=ok`). Job `smoke-darwin` (macOS): `npm ci` → `typecheck` → `lint` → `build` →
 `npm run smoke:darwin`.
 
+## Opt-in perf tests
+
+- Wall-clock speed bounds are skipped unless `SM_PERF_TESTS=1` (they flake under CPU contention).
+- Current one: `src/main/lib/voice/__tests__/parakeetStt.test.cjs` (logMel speed).
+- Run: `SM_PERF_TESTS=1 npx vitest run src/main/lib/voice/__tests__/parakeetStt.test.cjs`
+- Run on a quiet machine (e.g. at release time) — never in a job gate.
+
 ## Test value — good test vs bloat
 
 A test earns its place only if deleting it would let a bug through. That means it has unique

@@ -233,7 +233,6 @@ const HUMAN_ONLY = {
   'ambient:stop': 'the owner interrupts the Ambient Agent',
   'ambient:answer': 'answering an ambient confirmation is the human decision itself',
   'ambient:status': 'desktop-only ambient state read for the owner\'s window',
-  'localModels:list': 'desktop-only local Ollama loopback probe for the owner\'s window',
   'ambient:focus-report': 'reports the owner\'s focused Epic from the window',
   'desktop:confirm-answer': 'approving a supervised drive action is the owner at the keyboard',
   'history:scan-projects': 'all-projects scan stays a window action (cost)',
@@ -263,6 +262,7 @@ const HUMAN_ONLY = {
 
 /** Window-bound: meaningless without the renderer window. */
 const UI_LOCAL = {
+  'localModels:list': 'local Ollama probe for the New Session model picker; agents can query Ollama directly',
   'clipboard:paste-image': 'clipboard', 'clipboard:paste-text': 'clipboard', 'clipboard:write-text': 'clipboard',
   'shell:open': 'shell', 'schedule:open-folder': 'shell (opens a folder in the OS file manager)',
   'pty:alive': 'pty', 'pty:kill': 'pty', 'pty:resize': 'pty', 'pty:spawn': 'pty', 'pty:write': 'pty',

@@ -2,7 +2,7 @@
  * Full AIM opening prompt for an auto-started inbound Epic. The stored opening
  * prompt of a cross-project proposal carries input/goal/reference only (its
  * agentType sets model + effort, nothing else), so an auto-start would never
- * tell the architect to act as one. Composed here through composeEpicIntake.
+ * tell the sm agent to act as one. Composed here through composeEpicIntake.
  * Deliberately does not import launchSession.ts (import cycle via state/chat).
  */
 import type { PromptSession } from '../state/promptSessions'

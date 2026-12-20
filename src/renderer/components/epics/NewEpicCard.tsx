@@ -303,7 +303,7 @@ export function NewEpicCard({
   )
 
   // Missions are conditional on the Actor, so switching agent can invalidate
-  // the currently-picked mission (architect's 'feature' -> builder, which
+  // the currently-picked mission (sm's 'feature' -> builder, which
   // carries only 'build'): snap to that agent's first mission when the current
   // one isn't one of theirs.
   useEffect(() => {
@@ -481,7 +481,7 @@ export function NewEpicCard({
   const toggleJustClaude = (on: boolean) => {
     if (on) {
       justClaudePrevRef.current = { agentName, tag, touched: agentTouchedRef.current }
-      // Hidden pickers: the async architect default must never re-pick a persona now.
+      // Hidden pickers: the async sm default must never re-pick a persona now.
       agentTouchedRef.current = true
       setAgentName(NO_AGENT)
       setTag(null)

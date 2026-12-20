@@ -11,7 +11,7 @@
  *
  * Every feature this project lacks or only partly has gets a 'Start session'
  * button, and the header 'Start all missing (N)' / 'Add all as proposed (N)'.
- * All three press launchSession — the same path as New Session (architect
+ * All three press launchSession — the same path as New Session (sm
  * actor, feature mission). A feature whose Session already exists in this cwd
  * (matched on the Sessions-list title) shows 'Open session' instead, so a
  * second press never mints a duplicate.

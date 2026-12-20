@@ -22,7 +22,7 @@ function macro(over: Partial<Macro> = {}): Macro {
   return {
     id: 'm',
     label: 'M',
-    agentName: 'architect',
+    agentName: 'sm',
     tag: 'discussion',
     prompt: 'Go.',
     projects: ['*'],
@@ -131,7 +131,7 @@ beforeEach(() => {
   save.mockReset()
   save.mockResolvedValue({})
   listPersonas.mockReset()
-  listPersonas.mockResolvedValue([persona('architect', ['discussion', 'feature'])])
+  listPersonas.mockResolvedValue([persona('sm', ['discussion', 'feature'])])
   // Tests that are not about the link map keep the scan pending (no late state updates).
   mdNetwork.mockReset()
   mdNetwork.mockReturnValue(new Promise<MdNetworkResult>(() => {}))
@@ -337,10 +337,10 @@ describe('ToolsPane Review MD network', () => {
     mdNetwork.mockResolvedValue(NET)
     render({ macros: [REVIEW, SWEEP] })
     expect(q('project-home-tool-title')!.textContent).toBe('Review MD network')
-    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · architect')
+    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · sm')
     expect(Array.from((q('project-home-review-scope') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['the whole project'])
     await settle()
-    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · architect · 3 findings')
+    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · sm · 3 findings')
     const scope = q('project-home-review-scope') as HTMLSelectElement
     expect(Array.from(scope.options).map((o) => o.value)).toEqual(['the whole project', 'src/', 'plugins/'])
     expect(scope.value).toBe('the whole project')
@@ -442,7 +442,7 @@ describe('ToolsPane Review MD network link map', () => {
     mdNetwork.mockResolvedValue(NET)
     const onFindingsCount = vi.fn()
     render({ macros: [REVIEW, SWEEP], onFindingsCount })
-    expect(meta(REVIEW.id)).toBe('architect')
+    expect(meta(REVIEW.id)).toBe('sm')
     await settle()
     expect(meta(REVIEW.id)).toBe('3 findings')
     expect(meta('sweep')).toBe('dev-lead')
@@ -455,7 +455,7 @@ describe('ToolsPane Review MD network link map', () => {
     render({ macros: [REVIEW, SWEEP], onFindingsCount })
     await settle()
     expect(meta(REVIEW.id)).toBe('4 findings')
-    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · architect · 4 findings')
+    expect(q('project-home-tool-sub')!.textContent).toBe('built-in macro · sm · 4 findings')
     expect(infoText()).toBe(INFO.replace('3 findings', '4 findings'))
     expect(q('md-fix-list')!.querySelectorAll('[data-testid="md-fix-row"]')).toHaveLength(4)
     expect(onFindingsCount.mock.calls).toEqual([[CWD, 4]])
@@ -527,7 +527,7 @@ describe('ToolsPane Review MD network link map', () => {
     expect(mdNetwork).toHaveBeenCalledTimes(1)
     expect(toasts()).toEqual([])
     expect(onFindingsCount.mock.calls).toEqual([[CWD, null]])
-    expect(meta(REVIEW.id)).toBe('architect')
+    expect(meta(REVIEW.id)).toBe('sm')
   })
 
   it('a rejected scan shows its error and toasts it once', async () => {
@@ -565,7 +565,7 @@ describe('ToolsPane Add a tool', () => {
     await act(async () => { q('macro-save')!.click() })
     expect(save).toHaveBeenCalledTimes(1)
     expect(save.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ label: 'Lint', agentName: 'architect', prompt: 'Run lint', projects: ['*'], surface: 'project-home' }),
+      expect.objectContaining({ label: 'Lint', agentName: 'sm', prompt: 'Run lint', projects: ['*'], surface: 'project-home' }),
     )
     expect(q('macro-editor')).toBeNull()
   })
@@ -857,7 +857,7 @@ describe('ToolsPane Review MD network review runs', () => {
     act(() => seed())
     await settle()
     expect(mdReview.mock.calls[1]).toEqual([{ cwd: CWD, epicIds: ['epic-new', 'epic-old'] }])
-    expect(meta()).toBe(`architect · last run ${localDate(new Date(NEW))} · reported`)
+    expect(meta()).toBe(`sm · last run ${localDate(new Date(NEW))} · reported`)
     act(() => usePromptSessions.setState({ sessions: { ...usePromptSessions.getState().sessions } }))
     await settle()
     expect(mdReview).toHaveBeenCalledTimes(2)

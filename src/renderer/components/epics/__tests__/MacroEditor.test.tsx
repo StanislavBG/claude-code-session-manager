@@ -11,7 +11,7 @@ const agent = (name: string, tags: string[]): AgentPersona => ({
   name, description: null, tools: [], model: null, effort: null, color: null, tags: tags as any,
   projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [],
 })
-const agents = [agent('architect', ['feature', 'bug']), agent('builder', ['build'])]
+const agents = [agent('sm', ['feature', 'bug']), agent('builder', ['build'])]
 const save = vi.fn()
 ;(globalThis as any).window.api = { macros: { save } }
 
@@ -37,7 +37,7 @@ describe('MacroEditor', () => {
     mount()
     act(() => { setValue(q('macro-label') as HTMLInputElement, ' Go '); setValue(q('macro-prompt') as HTMLTextAreaElement, 'Do it') })
     await act(async () => { q('macro-save').click() })
-    expect(save).toHaveBeenCalledWith({ label: 'Go', agentName: 'architect', tag: 'feature', prompt: 'Do it', projects: [CWD], surface: 'sessions', autoStartTargets: [], scriptStart: false })
+    expect(save).toHaveBeenCalledWith({ label: 'Go', agentName: 'sm', tag: 'feature', prompt: 'Do it', projects: [CWD], surface: 'sessions', autoStartTargets: [], scriptStart: false })
     expect(onClose).toHaveBeenCalled()
   })
 
@@ -58,7 +58,7 @@ describe('MacroEditor', () => {
   })
 
   const pressed = () => Array.from(container.querySelectorAll('[data-testid="macro-tag"]')).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-tag'))
-  const mac = (over: Partial<Macro> = {}): Macro => ({ id: 'm', label: 'L', agentName: 'architect', tag: 'bug', prompt: 'p', projects: [CWD], surface: 'sessions', createdAt: '', updatedAt: '', ...over })
+  const mac = (over: Partial<Macro> = {}): Macro => ({ id: 'm', label: 'L', agentName: 'sm', tag: 'bug', prompt: 'p', projects: [CWD], surface: 'sessions', createdAt: '', updatedAt: '', ...over })
   function pickAgent(name: string) {
     const sel = q('new-epic-agent-select') as HTMLSelectElement
     act(() => {
@@ -66,6 +66,15 @@ describe('MacroEditor', () => {
       sel.dispatchEvent(new Event('change', { bubbles: true }))
     })
   }
+
+  it('mounts the agent picker without a no-persona option', () => {
+    mount({ macro: mac() })
+    const sel = q('new-epic-agent-select')
+    expect(sel).not.toBeNull()
+    const ids = Array.from(sel!.querySelectorAll('option')).map((o) => o.getAttribute('data-testid'))
+    expect(ids).toEqual(['new-epic-agent-sm', 'new-epic-agent-builder'])
+    expect(q('new-epic-agent-none')).toBeNull()
+  })
 
   it('keeps the tag on open, then snaps to the first allowed tag when the user changes agent', () => {
     mount({ macro: mac() })
@@ -76,7 +85,7 @@ describe('MacroEditor', () => {
 
   it('keeps the tag when the user changes to an agent that still allows it', () => {
     mount({ macro: mac({ tag: 'bug' }) })
-    pickAgent('architect')
+    pickAgent('sm')
     expect(pressed()).toEqual(['bug'])
   })
 

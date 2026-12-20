@@ -1733,7 +1733,9 @@ if (typeof window !== 'undefined' && window.api?.chat) {
   // Terminal guard in send() (PRD 831) still applies since we pass the same
   // tabId an Epic's Terminal attachment is keyed by. No-ops (with a log line
   // naming both lookups) if neither an open tab nor a known Epic matches.
-  window.api.chat.onExternalSend(({ tabId, prompt, sessionId, cwd, requestId }) => {
+  window.api.chat.onExternalSend(({ tabId, prompt, sessionId, cwd, requestId, humanRelay }) => {
+    // Ambient Agent voice: the owner's own dictated words, sent as a human prompt.
+    const via = humanRelay === 'ambient' ? { origin: 'human' as const } : { external: true }
     const report = (result: ChatExternalSendOutcome): void => {
       if (typeof requestId !== 'string') return
       try {
@@ -1744,7 +1746,7 @@ if (typeof window !== 'undefined' && window.api?.chat) {
     }
     const tab = useSessions.getState().tabs.find((t) => t.id === tabId)
     if (tab) {
-      report(useChat.getState().send({ tabId, sessionId: tab.sessionId, cwd: tab.cwd, prompt, external: true }))
+      report(useChat.getState().send({ tabId, sessionId: tab.sessionId, cwd: tab.cwd, prompt, ...via }))
       return
     }
     const epic = usePromptSessions.getState().sessions[tabId]
@@ -1758,13 +1760,13 @@ if (typeof window !== 'undefined' && window.api?.chat) {
         report({ disposition: 'refused', reason: 'completed' })
         return
       }
-      report(useChat.getState().send({ tabId, sessionId: epic.claudeSessionId, cwd: epic.cwd, prompt, external: true }))
+      report(useChat.getState().send({ tabId, sessionId: epic.claudeSessionId, cwd: epic.cwd, prompt, ...via }))
       return
     }
     // Epic not loaded in this renderer yet (e.g. another project): main already
     // resolved and active-checked it, so trust the payload.
     if (typeof sessionId === 'string' && sessionId && typeof cwd === 'string' && cwd) {
-      report(useChat.getState().send({ tabId, sessionId, cwd, prompt, external: true }))
+      report(useChat.getState().send({ tabId, sessionId, cwd, prompt, ...via }))
       return
     }
     window.api?.logs?.write(

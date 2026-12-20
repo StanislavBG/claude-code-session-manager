@@ -334,7 +334,7 @@ const WARN_CEILING_MS = Math.floor(KILL_CEILING_MS * 0.8);
 // A note only lives as long as its send can still produce a run: the ack window,
 // plus the time a 'queued' send waits for the in-flight turn ahead of it (bounded by
 // the kill ceiling). A send that resolves without a run drops its note at once.
-const EXTERNAL_RELAYS = new Set(['web-remote', 'admin-api']);
+const EXTERNAL_RELAYS = new Set(['web-remote', 'admin-api', 'ambient']);
 const relayPrompts = new Map();
 const EXTERNAL_SEND_ACK_TIMEOUT_MS = 8000;
 const RELAY_RUN_START_WINDOW_MS = KILL_CEILING_MS;
@@ -365,6 +365,13 @@ function dropRelayPrompt(tabId, prompt, entry) {
 function relayNoteCount(tabId, prompt) {
   const now = Date.now();
   return (relayPrompts.get(`${tabId}\n${prompt}`) || []).filter((e) => e.expires >= now).length;
+}
+// An Ambient Agent voice send reaches run() as origin 'human' (the owner's dictated
+// words); consume its note only when the oldest live note for this text is 'ambient'.
+function consumeAmbientRelayPrompt(tabId, prompt) {
+  const now = Date.now();
+  const head = (relayPrompts.get(`${tabId}\n${prompt}`) || []).find((e) => e.expires >= now);
+  return head && head.relay === 'ambient' ? consumeRelayPrompt(tabId, prompt) : undefined;
 }
 function consumeRelayPrompt(tabId, prompt) {
   const key = `${tabId}\n${prompt}`;
@@ -544,6 +551,7 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
 /**
  * Append the message event for a prompt on an Epic chat (sessionId = Epic id):
  * - origin 'human' (a desktop composer submit) → human.message { via: 'desktop' };
+ * - origin 'human' tagged relay 'ambient' (Ambient Agent voice) → human.message { via: 'ambient-voice' };
  * - origin 'external' tagged relay 'web-remote' (the paired phone) → human.message { via: 'web-remote' };
  * - origin 'external' tagged relay 'admin-api' (POST /admin/chat/send-prompt, which
  *   agents also call) → external.message { via: 'admin-api' }.
@@ -558,7 +566,8 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
 function recordHumanMessage({ cwd, sessionId, prompt, origin, bootRecovery, relay }) {
   if (bootRecovery === true) return null;
   let kind; let via;
-  if (origin === 'human' || origin === 'question-reply') { kind = 'human.message'; via = 'desktop'; }
+  if (origin === 'human' && relay === 'ambient') { kind = 'human.message'; via = 'ambient-voice'; }
+  else if (origin === 'human' || origin === 'question-reply') { kind = 'human.message'; via = 'desktop'; }
   else if (origin === 'external' && relay === 'web-remote') { kind = 'human.message'; via = 'web-remote'; }
   else if (origin === 'external' && relay === 'admin-api') { kind = 'external.message'; via = 'admin-api'; }
   else return null;
@@ -620,6 +629,10 @@ function run(opts) {
   // the relay only picks the event-log kind, never the origin. Only an external run
   // takes a note: a same-text desktop prompt must not steal a queued phone send's tag.
   if (!opts.silent && opts.origin === 'external' && opts.relay === undefined) opts = { ...opts, relay: consumeRelayPrompt(opts.tabId, opts.prompt) };
+  if (!opts.silent && opts.origin === 'human' && opts.relay === undefined) {
+    const ambient = consumeAmbientRelayPrompt(opts.tabId, opts.prompt);
+    if (ambient) opts = { ...opts, relay: ambient };
+  }
   // Per-tab exclusivity still holds — two `claude -p --resume` against ONE
   // sessionId must never overlap — but it is now enforced in pump() (which
   // refuses to start a run for a tab that already has one live) rather than by
@@ -1551,6 +1564,7 @@ function enqueueExternalPrompt(tabId, prompt, extra = {}) {
       prompt,
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
+      ...(relay === 'ambient' ? { humanRelay: 'ambient' } : {}),
     });
   });
 }
@@ -1930,6 +1944,7 @@ module.exports = {
   RELAY_RUN_START_WINDOW_MS,
   RELAY_PROMPT_TTL_MS,
   __relayNoteCount: relayNoteCount,
+  recordHumanMessage,
   requestExternalNewSession,
   startExternalNewSession,
   settleExternalNewSession,

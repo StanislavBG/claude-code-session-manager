@@ -3075,6 +3075,8 @@ export interface ChatExternalSendEvent {
   cwd?: string;
   /** Set by main's enqueueExternalPrompt on every push; the renderer must echo it back via `reportExternalSendResult`. */
   requestId?: string;
+  /** 'ambient' when the Ambient Agent relays the owner's dictated words — the renderer sends them as origin 'human'. */
+  humanRelay?: 'ambient';
 }
 
 export type ChatExternalSendDisposition = 'sent' | 'queued' | 'refused';

@@ -3,7 +3,7 @@ import { derivePhase, ERROR_SHOW_MS } from '../phase'
 
 const on = { enabled: true, state: 'thinking' as const }
 const err = (at: number) => ({ kind: 'error', at })
-const pending = { confirmId: 'c1' }
+const pending = { confirmId: 'c1', summary: 'Close the window?', countdownS: 10 }
 
 describe('derivePhase', () => {
   it('off beats everything', () => {

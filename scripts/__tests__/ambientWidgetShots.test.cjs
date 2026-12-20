@@ -1,6 +1,6 @@
 'use strict'
 
-const { STATE_FIXTURES, validateStatus, initScript } = require('../ambient-widget-shots.cjs')
+const { STATE_FIXTURES, validateStatus, initScript, parseArgs } = require('../ambient-widget-shots.cjs')
 
 const STATES = ['listening', 'thinking', 'acting', 'speaking', 'confirm', 'needs', 'error']
 
@@ -16,6 +16,25 @@ describe('ambient-widget-shots fixtures', () => {
 
   it('every fixture passes validateStatus', () => {
     for (const f of STATE_FIXTURES) expect(validateStatus(f.status)).toEqual({ ok: true, errors: [] })
+  })
+
+  it('uses the service real values and an expectedPhase on all 28', () => {
+    for (const f of STATE_FIXTURES) {
+      expect(f.expectedPhase).toBe(f.state)
+      expect(f.status.drivers.map((d) => d.id)).toEqual(['sm', 'session', 'desktop'])
+    }
+    expect(STATE_FIXTURES.filter((f) => f.expectedPhase).length).toBe(28)
+    expect(STATE_FIXTURES.find((f) => f.state === 'acting').status.activity.driver).toBe('Session Manager')
+  })
+
+  it('init script sets window.__AMBIENT_SHOTS__', () => {
+    const f = STATE_FIXTURES.find((x) => x.state === 'listening')
+    expect(initScript(f.status, f.voice)).toContain(`window.__AMBIENT_SHOTS__ = ${JSON.stringify(f.voice)}`)
+  })
+
+  it('parseArgs reads --strict', () => {
+    expect(parseArgs(['--strict']).strict).toBe(true)
+    expect(parseArgs([]).strict).toBe(false)
   })
 
   it('validateStatus rejects wrong types', () => {

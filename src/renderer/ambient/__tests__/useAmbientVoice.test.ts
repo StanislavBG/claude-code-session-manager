@@ -63,6 +63,25 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers() })
 
 describe('useAmbientVoice', () => {
+  it('with __AMBIENT_SHOTS__ unset, starts recognition as before', () => {
+    expect((window as unknown as { __AMBIENT_SHOTS__?: unknown }).__AMBIENT_SHOTS__).toBeUndefined()
+    render(true)
+    expect(handles.length).toBe(1)
+  })
+
+  it('shots mode never starts recognition and returns heard/level from the object', () => {
+    const w = window as unknown as { __AMBIENT_SHOTS__?: unknown }
+    w.__AMBIENT_SHOTS__ = { heard: 'open the epic', level: 0.4 }
+    try {
+      act(() => root.unmount()); root = createRoot(container)
+      render(true)
+      expect(handles.length).toBe(0)
+      expect(lastHeard).toBe('open the epic')
+      expect(lastLevel).toBe(0.4)
+      expect(lastError).toBeNull()
+    } finally { delete w.__AMBIENT_SHOTS__ }
+  })
+
   it('starts when enabled, destroys when disabled and on unmount', async () => {
     render(false)
     expect(handles.length).toBe(0)

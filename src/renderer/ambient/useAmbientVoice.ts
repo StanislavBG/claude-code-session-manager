@@ -35,12 +35,22 @@ export function analyserLevel(an: AnalyserNode | null): number {
 
 export interface AmbientVoice { error: string | null; heard: string; level: number }
 
+/** Shots mode (scripts/ambient-widget-shots.cjs): a truthy object on window.__AMBIENT_SHOTS__
+ *  disables recognition/mic and supplies heard/level directly. */
+interface AmbientShots { heard?: unknown; level?: unknown }
+function readShots(): AmbientShots | null {
+  const v = (globalThis as { __AMBIENT_SHOTS__?: unknown }).__AMBIENT_SHOTS__
+  return v && typeof v === 'object' ? (v as AmbientShots) : null
+}
+
 export function useAmbientVoice(enabled: boolean): AmbientVoice {
+  const [shots] = useState(readShots)
   const [error, setError] = useState<string | null>(null)
   const [heard, setHeard] = useState('')
   const [level, setLevel] = useState(0)
 
   useEffect(() => {
+    if (shots) return
     if (!enabled) { setError(null); setHeard(''); setLevel(0); return }
     const api = window.api.ambient
     let alive = true
@@ -150,7 +160,11 @@ export function useAmbientVoice(enabled: boolean): AmbientVoice {
       handle = null
       h?.destroy()
     }
-  }, [enabled])
+  }, [enabled, shots])
 
+  if (shots) {
+    const lv = typeof shots.level === 'number' && Number.isFinite(shots.level) ? Math.max(0, Math.min(1, shots.level)) : 0
+    return { error: null, heard: typeof shots.heard === 'string' ? shots.heard : '', level: lv }
+  }
   return { error, heard, level }
 }

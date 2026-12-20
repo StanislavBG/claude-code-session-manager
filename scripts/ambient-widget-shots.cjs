@@ -3,11 +3,16 @@
 // Dev-only: screenshot the built Ambient widget (dist/ambient.html) in headless Chromium for every
 // designed state (Off excluded) × light/dark × mini/panel, with a mocked window.api.ambient.
 // Compare the PNGs with session-manager-operations/design-mocks/ambient-agent/renders/.
-// Usage: node scripts/ambient-widget-shots.cjs --out <dir> [--dist <path to dist>]
-// Never run from a job gate — it launches Chromium.
+// Serves dist/ from a loopback http server (Chromium blocks Vite's crossorigin module scripts over
+// file://) and sets window.__AMBIENT_SHOTS__ per fixture so the voice hook never touches the mic.
+// Usage: node scripts/ambient-widget-shots.cjs --out <dir> [--dist <path to dist>] [--strict]
+// Run with --strict in the shots-render job gate; otherwise run by hand (architect at PLAN SETTLED,
+// validator). --strict exits 1 on a missing PNG or a root data-phase != expectedPhase.
+// Exit 1: missing dist/ambient.html, invalid fixture, or strict failure. Exit 2: chromium unavailable.
 
 const fs = require('node:fs')
 const os = require('node:os')
+const http = require('node:http')
 const path = require('node:path')
 
 const SERVICE_STATES = ['off', 'listening', 'thinking', 'acting', 'speaking']
@@ -17,7 +22,8 @@ const MODES = ['mini', 'panel']
 const WAIT_MS = 15_000
 const T0 = 1_766_000_000_000
 
-const DRIVERS = [{ id: 'session-manager', ready: true }, { id: 'desktop', ready: false, reason: 'not paired' }]
+// Real ids from src/main/lib/ambient/builtinDrivers.cjs; activity.driver is the display label.
+const DRIVERS = [{ id: 'sm', ready: true }, { id: 'session', ready: true }, { id: 'desktop', ready: false, reason: 'Desktop control is off.' }]
 const TURNS = [{ at: T0 - 60_000, source: 'voice', text: 'What is running?', say: 'Two sessions are running.' }]
 
 function baseStatus(state) {
@@ -28,11 +34,16 @@ function baseStatus(state) {
 const STATE_STATUS = {
   listening: { ...baseStatus('listening'), entry: { at: T0, who: 'you', text: 'Open the ambient Epic', kind: 'you', source: 'voice' } },
   thinking: baseStatus('thinking'),
-  acting: { ...baseStatus('acting'), activity: { summary: 'Opening the Ambient Agent session', driver: 'session-manager', step: 2, steps: 3 } },
+  acting: { ...baseStatus('acting'), activity: { summary: 'Opening the Ambient Agent session', driver: 'Session Manager', step: 2, steps: 3 } },
   speaking: { ...baseStatus('speaking'), speaking: { text: 'Two sessions are running and one needs you.' } },
   confirm: { ...baseStatus('acting'), pending: { confirmId: 'c-1', summary: 'Cancel the running PRD 6162?', countdownS: 24 } },
   needs: { ...baseStatus('listening'), needs: [{ epicId: 'e-1', title: 'Ambient Agent', question: 'Ship the widget now or after review?' }] },
-  error: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: 'The session-manager driver did not answer.', kind: 'error', code: 'driver-timeout' } },
+  error: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: 'Session Manager did not answer.', kind: 'error', code: 'driver-timeout' } },
+}
+
+/** Voice values fed through window.__AMBIENT_SHOTS__ per state. */
+const STATE_VOICE = {
+  listening: { heard: 'Open the ambient Epic', level: 0.45 },
 }
 
 const STATE_FIXTURES = []
@@ -40,7 +51,8 @@ for (const state of STATES) {
   for (const theme of THEMES) {
     for (const mode of MODES) {
       STATE_FIXTURES.push({
-        name: `${state}-${theme}-${mode}`, state, theme, mode,
+        name: `${state}-${theme}-${mode}`, state, theme, mode, expectedPhase: state,
+        voice: STATE_VOICE[state] || { heard: '', level: 0 },
         status: { ...STATE_STATUS[state], widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode } },
       })
     }
@@ -84,9 +96,10 @@ function validateStatus(s) {
 }
 
 /** Init script run before page scripts: window.api.ambient mock + voice stubs. */
-function initScript(status) {
+function initScript(status, voice = { heard: '', level: 0 }) {
   return `(() => {
   const status = ${JSON.stringify(status)};
+  window.__AMBIENT_SHOTS__ = ${JSON.stringify(voice)};
   const ok = (v) => Promise.resolve(v);
   const noop = () => () => {};
   const ambient = {
@@ -127,61 +140,103 @@ function initScript(status) {
 }
 
 function parseArgs(argv) {
-  const out = { out: path.join(os.tmpdir(), 'ambient-widget-shots'), dist: path.resolve(__dirname, '..', 'dist') }
+  const out = { out: path.join(os.tmpdir(), 'ambient-widget-shots'), dist: path.resolve(__dirname, '..', 'dist'), strict: false }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') out.out = path.resolve(argv[++i])
     else if (argv[i] === '--dist') out.dist = path.resolve(argv[++i])
+    else if (argv[i] === '--strict') out.strict = true
   }
   return out
 }
 
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${what}`)), ms))])
 
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.ico': 'image/x-icon' }
+
+/** Static loopback server over `root`; resolves { server, origin }. */
+function serveDir(root) {
+  const base = path.resolve(root)
+  const server = http.createServer((req, res) => {
+    let rel
+    try { rel = decodeURIComponent(new URL(req.url || '/', 'http://x').pathname) } catch { res.writeHead(400); res.end(); return }
+    const file = path.resolve(base, '.' + rel)
+    if (file !== base && !file.startsWith(base + path.sep)) { res.writeHead(403); res.end(); return }
+    fs.readFile(file, (err, buf) => {
+      if (err) { res.writeHead(404); res.end(); return }
+      res.writeHead(200, { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' })
+      res.end(buf)
+    })
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` }))
+  })
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const html = path.join(args.dist, 'ambient.html')
   if (!fs.existsSync(html)) {
     console.error(`ambient-widget-shots: ${html} missing — run npm run build first`)
-    process.exit(1)
+    return 1
   }
   for (const f of STATE_FIXTURES) {
     const v = validateStatus(f.status)
-    if (!v.ok) { console.error(`ambient-widget-shots: fixture ${f.name} invalid: ${v.errors.join('; ')}`); process.exit(1) }
+    if (!v.ok) { console.error(`ambient-widget-shots: fixture ${f.name} invalid: ${v.errors.join('; ')}`); return 1 }
   }
-  const { chromium } = require('@playwright/test')
   fs.mkdirSync(args.out, { recursive: true })
-  const url = require('node:url').pathToFileURL(html).href
-  const browser = await withTimeout(chromium.launch(), WAIT_MS, 'chromium.launch')
+  const { server, origin } = await serveDir(args.dist)
   const failures = []
+  const mismatches = []
   try {
-    for (const f of STATE_FIXTURES) {
-      const context = await browser.newContext({ viewport: { width: 520, height: 720 }, colorScheme: f.theme })
-      const page = await context.newPage()
-      page.setDefaultTimeout(WAIT_MS)
-      try {
-        await page.addInitScript({ content: initScript(f.status) })
-        await page.goto(url, { waitUntil: 'load', timeout: WAIT_MS })
-        const root = page.locator(`[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`).first()
-        await root.waitFor({ state: 'visible', timeout: WAIT_MS })
-        await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]))
-        await page.waitForTimeout(300)
-        await root.screenshot({ path: path.join(args.out, `${f.name}.png`), timeout: WAIT_MS })
-        console.log(`wrote ${f.name}.png`)
-      } catch (e) {
-        failures.push(`${f.name}: ${e.message.split('\n')[0]}`)
-      } finally {
-        await context.close().catch(() => {})
+    const { chromium } = require('@playwright/test')
+    let browser
+    try { browser = await withTimeout(chromium.launch(), WAIT_MS, 'chromium.launch') } catch (e) {
+      console.error(`ambient-widget-shots: chromium unavailable: ${String(e && e.message).split('\n')[0]}`)
+      return 2
+    }
+    try {
+      for (const f of STATE_FIXTURES) {
+        const context = await browser.newContext({ viewport: { width: 520, height: 720 }, colorScheme: f.theme })
+        const page = await context.newPage()
+        page.setDefaultTimeout(WAIT_MS)
+        try {
+          await page.addInitScript({ content: initScript(f.status, f.voice) })
+          await page.goto(`${origin}/ambient.html`, { waitUntil: 'load', timeout: WAIT_MS })
+          const root = page.locator(`[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`).first()
+          await root.waitFor({ state: 'visible', timeout: WAIT_MS })
+          await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]))
+          await page.waitForTimeout(300)
+          const phase = await root.getAttribute('data-phase')
+          if (phase !== f.expectedPhase) {
+            const msg = `${f.name}: data-phase ${phase} != expected ${f.expectedPhase}`
+            mismatches.push(msg)
+            console.warn(`warning: ${msg}`)
+          }
+          const png = path.join(args.out, `${f.name}.png`)
+          await root.screenshot({ path: png, timeout: WAIT_MS })
+          if (!fs.existsSync(png)) throw new Error('png not written')
+          console.log(`wrote ${f.name}.png`)
+        } catch (e) {
+          failures.push(`${f.name}: ${String(e && e.message).split('\n')[0]}`)
+        } finally {
+          await context.close().catch(() => {})
+        }
       }
+    } finally {
+      await browser.close().catch(() => {})
     }
   } finally {
-    await browser.close().catch(() => {})
+    await new Promise((r) => server.close(() => r()))
   }
   console.log(`out dir: ${args.out}`)
-  if (failures.length) { console.error(failures.join('\n')); process.exit(1) }
+  if (failures.length) console.error(failures.join('\n'))
+  if (args.strict && (failures.length || mismatches.length)) return 1
+  return failures.length ? 1 : 0
 }
 
-module.exports = { STATE_FIXTURES, STATES, THEMES, MODES, validateStatus, initScript, parseArgs }
+module.exports = { STATE_FIXTURES, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir }
 
 if (require.main === module) {
-  main().catch((e) => { console.error(`ambient-widget-shots: ${e.message.split('\n')[0]}`); process.exit(1) })
+  main().then((code) => process.exit(code), (e) => { console.error(`ambient-widget-shots: ${String(e && e.message).split('\n')[0]}`); process.exit(1) })
 }

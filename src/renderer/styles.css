@@ -96,6 +96,17 @@
 .prose-chat ol { list-style-type: decimal; padding-left: 1.4rem; margin: 0.4rem 0; }
 .prose-chat ul { list-style-type: disc; padding-left: 1.4rem; margin: 0.4rem 0; }
 
+/* Chat replies are denser than the Editor preview: these .prose-chat-only rules
+ * come after the shared .markdown-body/.prose-chat lists so they win; the
+ * .markdown-body values above stay untouched. */
+.prose-chat p { margin: 0.3rem 0; }
+.prose-chat li { margin: 0.1rem 0; }
+.prose-chat h1, .prose-chat h2, .prose-chat h3 { margin: 0.6rem 0 0.25rem; }
+.prose-chat pre, .prose-chat table { margin: 0.45rem 0; }
+.prose-chat th, .prose-chat td { padding: 0.25rem 0.5rem; }
+.prose-chat > :first-child { margin-top: 0; }
+.prose-chat > :last-child { margin-bottom: 0; }
+
 /* PlanCard-style treatment for assistant chat turns whose markdown contains a list
  * (TerminalChat.tsx Turn()) — read-only presentational weight, no interactive state. */
 .prose-chat--plan {

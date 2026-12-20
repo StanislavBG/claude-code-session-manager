@@ -1,131 +1,165 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AmbientPending, AmbientPhase, AmbientResult, AmbientStatus } from '../../preload/api'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { AmbientEntry, AmbientResult, AmbientStatus, AmbientWidgetMode } from '../../preload/api'
 import { stopSpeaking } from '../lib/speechSynthesis'
+import { AmbientCapsule } from './AmbientCapsule'
+import { AmbientPanel, type AmbientPanelEntry } from './AmbientPanel'
+import { derivePhase, ERROR_SHOW_MS, type PhaseEntry } from './phase'
 import { useAmbientVoice } from './useAmbientVoice'
 
-export interface AmbientEntry { who: 'you' | 'agent'; text: string }
-
-const PHASE_LABEL: Record<AmbientPhase, string> = {
-  off: 'Off', listening: 'Listening', thinking: 'Thinking', acting: 'Acting', speaking: 'Speaking',
-}
 const MAX_ENTRIES = 30
+/** Local entry: `at` is the local receipt time so the error window runs on this clock. */
+type WEntry = AmbientEntry
 
-function toEntry(raw: AmbientStatus['entry']): AmbientEntry | null {
-  if (!raw) return null
-  const who = raw.who === 'you' || raw.who === 'agent' ? raw.who : null
-  return who && typeof raw.text === 'string' ? { who, text: raw.text } : null
-}
+const swallow = () => {}
 
-function deadlineOf(p: AmbientPending, now: number): number {
-  return now + Math.max(0, Number(p.countdownS) || 0) * 1000
+function toEntry(raw: AmbientStatus['entry'], at: number): WEntry | null {
+  if (!raw || typeof raw.text !== 'string') return null
+  const who = raw.who === 'you' || raw.who === 'agent' ? raw.who : 'agent'
+  const kind = raw.kind === 'you' || raw.kind === 'agent' || raw.kind === 'system' || raw.kind === 'error' ? raw.kind : who
+  return { ...raw, who, kind, at }
 }
 
 export function AmbientWidget() {
-  const [phase, setPhase] = useState<AmbientPhase>('off')
-  const [entries, setEntries] = useState<AmbientEntry[]>([])
-  const [pending, setPending] = useState<AmbientPending | null>(null)
-  const [deadline, setDeadline] = useState<number>(0)
-  const [now, setNow] = useState<number>(() => Date.now())
-  const [error, setError] = useState<string | null>(null)
-  const [text, setText] = useState('')
-  const [enabled, setEnabled] = useState(false)
+  const [status, setStatus] = useState<AmbientStatus | null>(null)
+  const [entries, setEntries] = useState<WEntry[]>([])
+  const [mode, setModeState] = useState<AmbientWidgetMode>('mini')
+  const [deadline, setDeadline] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
   const pendingIdRef = useRef<string | null>(null)
+  const enabled = !!status?.enabled && status.state !== 'off'
   const voice = useAmbientVoice(enabled)
 
+  const addError = useCallback((text: string, code = 'request-failed') => {
+    const at = Date.now()
+    setNow(at)
+    setEntries((prev) => [...prev, { at, who: 'agent' as const, kind: 'error' as const, code, text }].slice(-MAX_ENTRIES))
+  }, [])
+
   const apply = useCallback((s: AmbientStatus) => {
-    setPhase(s.enabled ? s.state : 'off')
-    setEnabled(!!s.enabled)
-    const e = toEntry(s.entry)
-    if (e) setEntries((prev) => [...prev, e].slice(-MAX_ENTRIES))
+    const t = Date.now()
+    setStatus(s)
+    if (s.widget && (s.widget.mode === 'mini' || s.widget.mode === 'panel')) setModeState(s.widget.mode)
+    const e = toEntry(s.entry, t)
+    if (e) { setNow(t); setEntries((prev) => [...prev, e].slice(-MAX_ENTRIES)) }
     if (s.pending) {
       if (pendingIdRef.current !== s.pending.confirmId) {
-        const t = Date.now()
         pendingIdRef.current = s.pending.confirmId
-        setDeadline(deadlineOf(s.pending, t))
+        setDeadline(t + Math.max(0, Number(s.pending.countdownS) || 0) * 1000)
         setNow(t)
       }
-      setPending(s.pending)
-    } else {
-      pendingIdRef.current = null
-      setPending(null)
-    }
+    } else pendingIdRef.current = null
   }, [])
 
   const report = useCallback((r: AmbientResult | undefined) => {
-    if (r && r.ok === false) setError(r.reason || 'Ambient Agent request failed')
-    else setError(null)
-  }, [])
-  const reportErr = useCallback((err: unknown) => {
-    setError(err instanceof Error ? err.message : String(err))
-  }, [])
+    if (r && r.ok === false) addError(r.reason || 'Ambient Agent request failed')
+  }, [addError])
+  const reportErr = useCallback((err: unknown) => addError(err instanceof Error ? err.message : String(err)), [addError])
 
   useEffect(() => {
     const api = window.api.ambient
     let alive = true
     api.status().then((r) => {
       if (!alive) return
-      if (!r || r.ok === false) { setError((r && r.reason) || 'Ambient Agent unavailable'); setPhase('off'); setEnabled(false); return }
+      if (!r || r.ok === false) { addError((r && r.reason) || 'Ambient Agent unavailable'); return }
       apply(r.status)
-    }, (err) => { if (alive) { reportErr(err); setPhase('off') } })
+    }, (err) => { if (alive) reportErr(err) })
     const off = api.onState((s) => { if (alive) apply(s) })
     return () => { alive = false; off() }
-  }, [apply, reportErr])
+  }, [apply, addError, reportErr])
 
+  // Voice failure → Error phase, code mic-error.
+  useEffect(() => { if (voice.error) addError(voice.error, 'mic-error') }, [voice.error, addError])
+
+  // Countdown ticks locally each second.
+  const pending = status?.pending ?? null
   useEffect(() => {
     if (!pending) return
-    const id = setInterval(() => setNow(Date.now()), 250)
+    const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
   }, [pending])
 
+  // Error shrinks back by itself after ERROR_SHOW_MS.
+  const last = entries[entries.length - 1]
+  const lastErrAt = last && last.kind === 'error' ? last.at : null
+  useEffect(() => {
+    if (lastErrAt == null) return
+    const id = setTimeout(() => setNow(Date.now()), Math.max(0, lastErrAt + ERROR_SHOW_MS - Date.now()))
+    return () => clearTimeout(id)
+  }, [lastErrAt])
+
+  // Content-sized window.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const lastFit = useRef<{ width: number; height: number } | null>(null)
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((items) => {
+      const r = items[0]?.contentRect ?? el.getBoundingClientRect()
+      const width = Math.round(r.width), height = Math.round(r.height)
+      const p = lastFit.current
+      if (p && p.width === width && p.height === height) return
+      lastFit.current = { width, height }
+      try { Promise.resolve(window.api.ambient.fit({ width, height })).catch(swallow) } catch { /* never into render */ }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
+
+  const needsList = status?.needs ?? []
+  const phaseStatus = status ? { enabled: status.enabled, state: status.state, pending: status.pending, needs: needsList.length > 0 } : null
+  const phase = derivePhase(phaseStatus, entries as unknown as PhaseEntry[], now)
   const secondsLeft = pending ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0
   const expired = pending !== null && secondsLeft <= 0
 
+  const setMode = (m: AmbientWidgetMode) => {
+    setModeState(m)
+    try { Promise.resolve(window.api.ambient.setMode({ mode: m })).catch(swallow) } catch { /* ignore */ }
+  }
   const answer = (approved: boolean) => {
     if (!pending || expired) return
     window.api.ambient.answer({ confirmId: pending.confirmId, approved }).then(report, reportErr)
   }
-  const send = () => {
-    const t = text.trim()
-    if (!t) return
-    setText('')
-    window.api.ambient.turn({ source: 'typed', text: t }).then(report, reportErr)
-  }
-  const stop = () => {
-    stopSpeaking()
-    window.api.ambient.stop().then(report, reportErr)
-  }
+  const send = (t: string) => { window.api.ambient.turn({ source: 'typed', text: t }).then(report, reportErr) }
+  const stop = () => { stopSpeaking(); window.api.ambient.stop().then(report, reportErr) }
 
+  if (phase === 'off') return <div ref={rootRef} data-testid="ambient-widget-root" data-mode="off" className="inline-block w-fit" />
+
+  const a = status?.activity
+  const need = needsList[0]
   return (
-    <div data-testid="ambient-widget-root" className="flex h-screen w-screen flex-col gap-2 p-3 text-sm">
-      <div className="flex items-center justify-between">
-        <span data-testid="ambient-status" className="rounded-full bg-neutral-700 px-2 py-0.5 text-xs text-white">{PHASE_LABEL[phase]}</span>
-        <button type="button" data-testid="ambient-stop" className="rounded bg-red-600 px-2 py-0.5 text-xs text-white" onClick={stop}>Stop</button>
-      </div>
-      {error && <div data-testid="ambient-error" className="truncate text-xs text-red-500">{error}</div>}
-      {voice.error && <div data-testid="ambient-voice-error" className="truncate text-xs text-red-500">{voice.error}</div>}
-      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-        {entries.map((e, i) => (
-          <div key={i} data-testid="ambient-entry" data-who={e.who} className={e.who === 'you' ? 'text-right text-sky-400' : 'text-left'}>
-            <span className="mr-1 text-xs opacity-60">{e.who}</span>{e.text}
-          </div>
-        ))}
-      </div>
-      {pending && (
-        <div data-testid="ambient-confirm" className="flex items-center gap-2 rounded border border-amber-500 p-2">
-          <span className="flex-1">{pending.summary}</span>
-          <span data-testid="ambient-countdown" className="text-xs tabular-nums">{secondsLeft}s</span>
-          <button type="button" data-testid="ambient-confirm-yes" disabled={expired} className="rounded bg-green-600 px-2 text-white disabled:opacity-40" onClick={() => answer(true)}>Confirm</button>
-          <button type="button" data-testid="ambient-confirm-no" disabled={expired} className="rounded bg-neutral-600 px-2 text-white disabled:opacity-40" onClick={() => answer(false)}>Deny</button>
+    <div ref={rootRef} data-testid="ambient-widget-root" data-mode={mode} className="inline-block w-fit">
+      {mode === 'panel' ? (
+        <div style={{ width: 380, height: 560 }}>
+          <AmbientPanel
+            status={phaseStatus}
+            entries={entries as AmbientPanelEntry[]}
+            now={now}
+            activity={a?.summary}
+            driver={a?.driver}
+            step={a?.step ? `Step ${a.step}${a.steps ? ` of ${a.steps}` : ''}` : undefined}
+            pending={pending ? { summary: pending.summary, secondsLeft } : null}
+            needs={need ? { title: need.title, question: need.question } : null}
+            onSend={send}
+            onStop={stop}
+            onConfirm={() => answer(true)}
+            onDeny={() => answer(false)}
+            onCollapse={() => setMode('mini')}
+          />
         </div>
+      ) : (
+        <AmbientCapsule
+          status={status}
+          entries={entries}
+          phase={phase}
+          heard={voice.heard}
+          level={voice.level}
+          secondsLeft={secondsLeft}
+          onStop={stop}
+          onExpand={() => setMode('panel')}
+          onConfirm={() => answer(true)}
+          onDeny={() => answer(false)}
+        />
       )}
-      <input
-        data-testid="ambient-input"
-        className="rounded border border-neutral-600 bg-transparent px-2 py-1"
-        placeholder="Type to the Ambient Agent…"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); send() } }}
-      />
     </div>
   )
 }

@@ -20,11 +20,28 @@ const MAX_RETRIES = 1
  * `ambient:speak` text is spoken with the VAD ducked so the agent's own voice
  * is not heard back as a turn. Returns the inline error line (or null).
  */
-export function useAmbientVoice(enabled: boolean): { error: string | null } {
+export const LEVEL_SAMPLE_MS = 66
+
+/** RMS of an analyser's time-domain window, scaled into 0..1. */
+export function analyserLevel(an: AnalyserNode | null): number {
+  if (!an) return 0
+  const buf = new Float32Array(an.fftSize || 2048)
+  an.getFloatTimeDomainData(buf)
+  let sum = 0
+  for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
+  const rms = Math.sqrt(sum / (buf.length || 1))
+  return Math.max(0, Math.min(1, rms * 4))
+}
+
+export interface AmbientVoice { error: string | null; heard: string; level: number }
+
+export function useAmbientVoice(enabled: boolean): AmbientVoice {
   const [error, setError] = useState<string | null>(null)
+  const [heard, setHeard] = useState('')
+  const [level, setLevel] = useState(0)
 
   useEffect(() => {
-    if (!enabled) { setError(null); return }
+    if (!enabled) { setError(null); setHeard(''); setLevel(0); return }
     const api = window.api.ambient
     let alive = true
     let handle: RecognitionHandle | null = null
@@ -33,6 +50,17 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
     let speaking = false
     let ignoreUntil = 0
     let restoreTimer: ReturnType<typeof setTimeout> | null = null
+    const reportSpeaking = (v: boolean) => {
+      try { Promise.resolve(api.speakState({ speaking: v })).catch(() => {}) } catch { /* never throw */ }
+    }
+    const levelTimer = setInterval(() => {
+      if (!alive) return
+      let v = 0
+      if (!speaking && Date.now() >= ignoreUntil) {
+        try { v = analyserLevel(handle ? handle.getAnalyser() : null) } catch { v = 0 }
+      }
+      setLevel((p) => (p === v ? p : v))
+    }, LEVEL_SAMPLE_MS)
 
     const fail = (msg: string) => {
       if (!alive || failed) return
@@ -50,8 +78,14 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
 
     const boot = () => {
       const h = createRecognition({
+        partialsEnabled: () => true,
+        onPartial: (text) => {
+          if (!alive || handle !== h || speaking) return
+          setHeard(cleanTranscript(text).trim())
+        },
         onFinal: (text) => {
           if (!alive || handle !== h) return
+          setHeard('')
           if (speaking || Date.now() < ignoreUntil) return
           const t = cleanTranscript(text).trim()
           if (!t) return
@@ -81,11 +115,14 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
 
     const offStart = onSpeakStart(() => {
       speaking = true
+      setHeard(''); setLevel(0)
+      reportSpeaking(true)
       if (restoreTimer) { clearTimeout(restoreTimer); restoreTimer = null }
       handle?.setVadThresholds(VAD_DUCKED_POSITIVE, VAD_DUCKED_NEGATIVE)
     })
     const offEnd = onSpeakEnd(() => {
       speaking = false
+      reportSpeaking(false)
       ignoreUntil = Date.now() + AMBIENT_ECHO_IGNORE_MS
       if (restoreTimer) clearTimeout(restoreTimer)
       restoreTimer = setTimeout(() => {
@@ -104,6 +141,7 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
 
     return () => {
       alive = false
+      clearInterval(levelTimer)
       offStart(); offEnd(); offSpeak(); offStopSpeaking()
       if (restoreTimer) clearTimeout(restoreTimer)
       // An in-flight start() sees handle !== h and destroys on resolve too;
@@ -114,5 +152,5 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
     }
   }, [enabled])
 
-  return { error }
+  return { error, heard, level }
 }

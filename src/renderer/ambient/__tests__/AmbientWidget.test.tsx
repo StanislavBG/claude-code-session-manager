@@ -7,11 +7,19 @@ import { act } from 'react-dom/test-utils'
 const stopSpeaking = vi.fn()
 vi.mock('../../lib/speechSynthesis', () => ({ stopSpeaking: () => stopSpeaking() }))
 
+const voice = { error: null as string | null, heard: '', level: 0 }
 const voiceCalls: boolean[] = []
-vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: (on: boolean) => { voiceCalls.push(on); return { error: null } } }))
-const st = (o: Record<string, unknown>) => ({ ok: true, status: { drivers: [], lastTurns: [], ...o } })
+vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: (on: boolean) => { voiceCalls.push(on); return voice } }))
+
+type RoCb = (items: Array<{ contentRect: { width: number; height: number } }>) => void
+let roCb: RoCb | null = null
+class FakeRO { constructor(cb: RoCb) { roCb = cb } observe() {} disconnect() {} }
 
 import { AmbientWidget } from '../AmbientWidget'
+import { ERROR_SHOW_MS } from '../phase'
+
+const st = (o: Record<string, unknown>) => ({ ok: true, status: { enabled: true, state: 'listening', drivers: [], lastTurns: [], needs: [], ...o } })
+const ps = (o: Record<string, unknown>) => st(o).status
 
 type Cb = (s: unknown) => void
 let push: Cb
@@ -21,28 +29,30 @@ let container: HTMLDivElement
 let root: Root
 const q = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve() }) }
+const phase = () => (q('ambient-capsule') ?? q('ambient-panel'))?.getAttribute('data-phase')
 
-async function mount(status: unknown = st({ enabled: true, state: 'listening' })) {
+async function mount(status: unknown = st({})) {
   api.status.mockResolvedValue(status)
   act(() => root.render(createElement(AmbientWidget)))
   await flush()
-}
-function setInput(el: HTMLInputElement, v: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  setter.call(el, v)
-  el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 beforeEach(() => {
   vi.useFakeTimers()
   unsub = vi.fn()
   stopSpeaking.mockClear(); voiceCalls.length = 0
+  voice.error = null; voice.heard = ''; voice.level = 0
+  roCb = null
+  ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeRO
   api = {
     status: vi.fn(),
     onState: vi.fn((cb: Cb) => { push = cb; return unsub }),
     answer: vi.fn().mockResolvedValue({ ok: true }),
     turn: vi.fn().mockResolvedValue({ ok: true }),
     stop: vi.fn().mockResolvedValue({ ok: true }),
+    setMode: vi.fn().mockResolvedValue({ ok: true }),
+    fit: vi.fn().mockResolvedValue({ ok: true }),
+    speakState: vi.fn().mockResolvedValue({ ok: true }),
   }
   ;(window as unknown as { api: unknown }).api = { ambient: api }
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
@@ -50,79 +60,119 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers() })
 
 describe('AmbientWidget', () => {
-  it('seeds from status once with no push, then applies pushes, unsubscribes on unmount', async () => {
-    await mount(st({ enabled: true, state: 'thinking' }))
-    expect(api.status).toHaveBeenCalledTimes(1)
-    expect(q('ambient-status')!.textContent).toBe('Thinking')
+  it('mini by default, chevrons switch via setMode, widget.mode is honored, unsubscribes', async () => {
+    await mount()
+    expect(q('ambient-capsule')).not.toBeNull()
     expect(voiceCalls[voiceCalls.length - 1]).toBe(true)
-    act(() => push({ enabled: true, state: 'speaking', entry: { at: 1, who: 'agent', text: 'hi' } }))
-    expect(q('ambient-status')!.textContent).toBe('Speaking')
-    const es = container.querySelectorAll('[data-testid="ambient-entry"]')
-    expect(es.length).toBe(1)
-    expect(es[0].getAttribute('data-who')).toBe('agent')
-    act(() => root.unmount())
-    expect(unsub).toHaveBeenCalled()
-    root = createRoot(container)
-  })
-
-  it('keeps only last 30 entries', async () => {
-    await mount()
-    act(() => { for (let i = 0; i < 35; i++) push({ enabled: true, state: 'listening', entry: { at: i, who: i % 2 ? 'you' : 'agent', text: `t${i}` } }) })
-    const es = container.querySelectorAll('[data-testid="ambient-entry"]')
-    expect(es.length).toBe(30)
-    expect(es[0].textContent).toContain('t5')
-  })
-
-  it('shows error + Off for {ok:false} or rejected status', async () => {
-    await mount({ ok: false, reason: 'boom' })
-    expect(q('ambient-error')!.textContent).toBe('boom')
-    expect(q('ambient-status')!.textContent).toBe('Off')
-    expect(voiceCalls.every((v) => v === false)).toBe(true)
+    act(() => q('ambient-capsule-expand')!.click())
+    expect(api.setMode).toHaveBeenCalledWith({ mode: 'panel' })
+    expect(q('ambient-panel')).not.toBeNull()
+    act(() => q('ambient-panel-collapse')!.click())
+    expect(api.setMode).toHaveBeenLastCalledWith({ mode: 'mini' })
+    expect(q('ambient-capsule')).not.toBeNull()
+    act(() => push(ps({ widget: { corner: 'top-right', offsetX: 0, offsetY: 0, mode: 'panel' } })))
+    expect(q('ambient-panel')).not.toBeNull()
     act(() => root.unmount()); root = createRoot(container)
-    api.status.mockRejectedValue(new Error('gone'))
-    act(() => root.render(createElement(AmbientWidget)))
-    await flush()
-    expect(q('ambient-error')!.textContent).toBe('gone')
-    expect(q('ambient-status')!.textContent).toBe('Off')
+    expect(unsub).toHaveBeenCalled()
   })
 
-  it('confirm/deny call answer; countdown disables at 0 and row stays until push', async () => {
+  it('Off renders nothing', async () => {
+    await mount(st({ enabled: false, state: 'off' }))
+    expect(q('ambient-capsule')).toBeNull()
+    expect(q('ambient-panel')).toBeNull()
+    expect(voiceCalls.every((v) => !v)).toBe(true)
+  })
+
+  it('confirm grows the capsule until pending is gone; countdown ticks locally', async () => {
     await mount()
-    act(() => push({ enabled: true, state: 'acting', pending: { confirmId: 'c1', summary: 'Delete it?', countdownS: 3 } }))
-    expect(q('ambient-confirm')!.textContent).toContain('Delete it?')
-    expect(q('ambient-countdown')!.textContent).toBe('3s')
-    act(() => q('ambient-confirm-yes')!.click())
-    expect(api.answer).toHaveBeenCalledWith({ confirmId: 'c1', approved: true })
-    act(() => q('ambient-confirm-no')!.click())
-    expect(api.answer).toHaveBeenCalledWith({ confirmId: 'c1', approved: false })
+    act(() => push(ps({ state: 'acting', pending: { confirmId: 'c1', summary: 'Delete it?', countdownS: 5 } })))
+    expect(phase()).toBe('confirm')
+    expect(q('ambient-capsule-hint')!.textContent).toContain('in 5 s')
     act(() => { vi.advanceTimersByTime(1000) })
-    expect(q('ambient-countdown')!.textContent).toBe('2s')
-    act(() => { vi.advanceTimersByTime(2500) })
-    expect(q('ambient-countdown')!.textContent).toBe('0s')
-    expect((q('ambient-confirm-yes') as HTMLButtonElement).disabled).toBe(true)
-    expect((q('ambient-confirm-no') as HTMLButtonElement).disabled).toBe(true)
-    expect(q('ambient-confirm')).not.toBeNull()
-    act(() => push({ enabled: true, state: 'listening' }))
-    expect(q('ambient-confirm')).toBeNull()
+    expect(q('ambient-capsule-hint')!.textContent).toContain('in 4 s')
+    act(() => q('ambient-capsule-confirm')!.click())
+    expect(api.answer).toHaveBeenCalledWith({ confirmId: 'c1', approved: true })
+    act(() => push(ps({ state: 'acting', pending: { confirmId: 'c1', summary: 'Delete it?', countdownS: 1 } })))
+    expect(q('ambient-capsule-hint')!.textContent).toContain('in 4 s')
+    act(() => push(ps({})))
+    expect(phase()).toBe('listening')
   })
 
-  it('typed send on Enter clears; empty is ignored; {ok:false} reply shows inline', async () => {
+  it('needs grows the capsule until it leaves status.needs', async () => {
     await mount()
-    const input = q('ambient-input') as HTMLInputElement
-    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    expect(api.turn).not.toHaveBeenCalled()
-    api.turn.mockResolvedValue({ ok: false, reason: 'nope' })
-    act(() => setInput(input, 'hello'))
-    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    expect(api.turn).toHaveBeenCalledWith({ source: 'typed', text: 'hello' })
-    expect((q('ambient-input') as HTMLInputElement).value).toBe('')
+    act(() => push(ps({ needs: [{ epicId: 'e', title: 'Burrow', question: 'Ship?' }] })))
+    expect(phase()).toBe('needs')
+    expect(q('ambient-capsule-label')!.textContent).toBe('Burrow needs you')
+    act(() => push(ps({ needs: [] })))
+    expect(phase()).toBe('listening')
+  })
+
+  it('error shows for ERROR_SHOW_MS, or until the next entry', async () => {
+    await mount()
+    act(() => push(ps({ entry: { at: 1, who: 'agent', kind: 'error', code: 'x', text: 'Broke' } })))
+    expect(phase()).toBe('error')
+    expect(q('ambient-capsule-sub')!.textContent).toBe('Broke')
+    act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS - 10) })
+    expect(phase()).toBe('error')
+    act(() => { vi.advanceTimersByTime(20) })
+    expect(phase()).toBe('listening')
+    act(() => push(ps({ entry: { at: 2, who: 'agent', kind: 'error', text: 'Again' } })))
+    expect(phase()).toBe('error')
+    act(() => push(ps({ state: 'thinking', entry: { at: 3, who: 'you', kind: 'you', text: 'next' } })))
+    expect(phase()).toBe('thinking')
+  })
+
+  it('a user-chosen panel is never auto-collapsed', async () => {
+    await mount()
+    act(() => q('ambient-capsule-expand')!.click())
+    act(() => push(ps({ pending: { confirmId: 'c', summary: 's', countdownS: 3 } })))
+    act(() => push(ps({})))
+    act(() => push(ps({ entry: { at: 1, who: 'agent', kind: 'error', text: 'e' } })))
+    act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 100) })
+    expect(q('ambient-panel')).not.toBeNull()
+  })
+
+  it('passes heard and level to the capsule', async () => {
+    voice.heard = 'open the'; voice.level = 1
+    await mount()
+    expect(q('ambient-capsule-sub')!.textContent).toBe('“open the…”')
+    const bars = q('ambient-capsule-bars')!.querySelectorAll('i')
+    expect(parseInt((bars[0] as HTMLElement).style.height)).toBeGreaterThan(3)
+  })
+
+  it('voice error shows as Error phase with mic-error and its message', async () => {
+    await mount()
+    voice.error = 'Voice: mic denied'
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(phase()).toBe('error')
+    expect(q('ambient-capsule-sub')!.textContent).toBe('Voice: mic denied')
+  })
+
+  it('root is content-sized; fit only on change, rounded', async () => {
+    await mount()
+    const r = q('ambient-widget-root')!
+    expect(r.className).toContain('w-fit')
+    expect(r.className).not.toMatch(/h-screen|w-screen/)
+    act(() => roCb!([{ contentRect: { width: 340.4, height: 58.2 } }]))
+    act(() => roCb!([{ contentRect: { width: 340.1, height: 57.9 } }]))
+    expect(api.fit).toHaveBeenCalledTimes(1)
+    expect(api.fit).toHaveBeenCalledWith({ width: 340, height: 58 })
+    act(() => roCb!([{ contentRect: { width: 380, height: 560 } }]))
+    expect(api.fit).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejecting fit/setMode never throws into render', async () => {
+    api.fit.mockRejectedValue(new Error('f')); api.setMode.mockRejectedValue(new Error('m'))
+    await mount()
+    act(() => roCb!([{ contentRect: { width: 1, height: 1 } }]))
+    act(() => q('ambient-capsule-expand')!.click())
     await flush()
-    expect(q('ambient-error')!.textContent).toBe('nope')
+    expect(q('ambient-panel')).not.toBeNull()
   })
 
   it('Stop calls stop() and stopSpeaking()', async () => {
     await mount()
-    act(() => q('ambient-stop')!.click())
+    act(() => q('ambient-capsule-stop')!.click())
     expect(api.stop).toHaveBeenCalledTimes(1)
     expect(stopSpeaking).toHaveBeenCalledTimes(1)
   })

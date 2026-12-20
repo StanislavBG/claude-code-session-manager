@@ -4,13 +4,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 
-interface Opts { onFinal: (t: string) => void; onError: (e: string) => void; onModelStatus?: (s: string, m: string) => void }
-interface FakeHandle { opts: Opts; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setVadThresholds: ReturnType<typeof vi.fn>; resolve: () => void; reject: (e: unknown) => void }
+interface Opts { onPartial?: (t: string) => void; onFinal: (t: string) => void; onError: (e: string) => void; onModelStatus?: (s: string, m: string) => void }
+interface FakeHandle { opts: Opts; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; setVadThresholds: ReturnType<typeof vi.fn>; getAnalyser: ReturnType<typeof vi.fn>; resolve: () => void; reject: (e: unknown) => void }
 const handles: FakeHandle[] = []
+let amp = 0
+const analyser = { fftSize: 4, getFloatTimeDomainData: (b: Float32Array) => b.fill(amp) }
 vi.mock('../../lib/speechRecognition', () => ({
   VAD_DEFAULT_POSITIVE: 0.5, VAD_DEFAULT_NEGATIVE: 0.35, VAD_DUCKED_POSITIVE: 0.85, VAD_DUCKED_NEGATIVE: 0.7,
   createRecognition: (opts: Opts) => {
-    const h = { opts, stop: vi.fn(), destroy: vi.fn(), setVadThresholds: vi.fn() } as unknown as FakeHandle
+    const h = { opts, stop: vi.fn(), destroy: vi.fn(), setVadThresholds: vi.fn(), getAnalyser: vi.fn(() => analyser) } as unknown as FakeHandle
     h.start = vi.fn(() => new Promise<void>((res, rej) => { h.resolve = res; h.reject = rej }))
     handles.push(h)
     return h
@@ -35,9 +37,11 @@ let onStopCb: () => void
 let container: HTMLDivElement
 let root: Root
 let lastError: string | null = null
+let lastHeard = ''
+let lastLevel = 0
 
 function Harness({ enabled }: { enabled: boolean }) {
-  lastError = useAmbientVoice(enabled).error
+  const v = useAmbientVoice(enabled); lastError = v.error; lastHeard = v.heard; lastLevel = v.level
   return null
 }
 const render = (enabled: boolean) => act(() => root.render(createElement(Harness, { enabled })))
@@ -46,9 +50,10 @@ const live = () => handles.filter((h) => h.destroy.mock.calls.length === 0)
 
 beforeEach(() => {
   vi.useFakeTimers()
-  handles.length = 0; startL.clear(); endL.clear(); speak.mockClear(); stopSpeaking.mockClear(); lastError = null
+  handles.length = 0; startL.clear(); endL.clear(); speak.mockClear(); stopSpeaking.mockClear(); lastError = null; amp = 0
   api = {
     turn: vi.fn().mockResolvedValue({ ok: true }),
+    speakState: vi.fn().mockResolvedValue({ ok: true }),
     onSpeak: vi.fn((cb) => { onSpeakCb = cb; return () => {} }),
     onStopSpeaking: vi.fn((cb) => { onStopCb = cb; return () => {} }),
   }
@@ -133,5 +138,41 @@ describe('useAmbientVoice', () => {
     await act(async () => { h.resolve() }); await flush()
     expect(h.destroy).toHaveBeenCalled()
     expect(live().length).toBe(0)
+  })
+
+  it('exposes heard from partials, cleared on final', async () => {
+    render(true)
+    await act(async () => { handles[0].resolve() }); await flush()
+    act(() => handles[0].opts.onPartial!('open the'))
+    expect(lastHeard).toBe('open the')
+    act(() => handles[0].opts.onFinal('open the door'))
+    expect(lastHeard).toBe('')
+  })
+
+  it('samples analyser RMS as level ~15/s, 0 while speaking; reports speakState', async () => {
+    render(true)
+    await act(async () => { handles[0].resolve() }); await flush()
+    amp = 0.1
+    act(() => { vi.advanceTimersByTime(70) })
+    expect(lastLevel).toBeCloseTo(0.4)
+    amp = 1
+    act(() => { vi.advanceTimersByTime(70) })
+    expect(lastLevel).toBe(1)
+    act(() => startL.forEach((f) => f()))
+    expect(api.speakState).toHaveBeenLastCalledWith({ speaking: true })
+    act(() => { vi.advanceTimersByTime(70) })
+    expect(lastLevel).toBe(0)
+    act(() => endL.forEach((f) => f()))
+    expect(api.speakState).toHaveBeenLastCalledWith({ speaking: false })
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(lastLevel).toBe(1)
+  })
+
+  it('a rejecting speakState never throws', async () => {
+    api.speakState.mockRejectedValue(new Error('x'))
+    render(true)
+    act(() => startL.forEach((f) => f()))
+    await flush()
+    expect(api.speakState).toHaveBeenCalled()
   })
 })

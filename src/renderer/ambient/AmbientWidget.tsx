@@ -19,6 +19,30 @@ function toEntry(raw: AmbientStatus['entry'], at: number): WEntry | null {
   return { ...raw, who, kind, at }
 }
 
+/** Transparent gutter around the boards so their drop shadows (panel: 0 14px 40px) aren't clipped by the window. */
+export const SHADOW_PAD = { top: 28, right: 40, bottom: 56, left: 40 } as const
+const PAD_W = SHADOW_PAD.left + SHADOW_PAD.right
+const PAD_H = SHADOW_PAD.top + SHADOW_PAD.bottom
+
+/** status.lastTurns → transcript entries, oldest first. A turn with a spoken reply yields both lines. */
+export function seedEntries(turns: AmbientStatus['lastTurns'] | undefined): WEntry[] {
+  const out: WEntry[] = []
+  for (const t of Array.isArray(turns) ? turns : []) {
+    if (!t) continue
+    const at = Number(t.at) || 0
+    const text = typeof t.text === 'string' ? t.text : ''
+    const say = typeof t.say === 'string' ? t.say : ''
+    if (t.source === 'agent') {
+      const line = say || text
+      if (line) out.push({ at, who: 'agent', kind: 'agent', text: line })
+      continue
+    }
+    if (text) out.push({ at, who: 'you', kind: 'you', text, ...(t.source === 'voice' || t.source === 'typed' ? { source: t.source } : {}) })
+    if (say) out.push({ at, who: 'agent', kind: 'agent', text: say })
+  }
+  return out.slice(-MAX_ENTRIES)
+}
+
 export function AmbientWidget() {
   const [status, setStatus] = useState<AmbientStatus | null>(null)
   const [entries, setEntries] = useState<WEntry[]>([])
@@ -61,6 +85,8 @@ export function AmbientWidget() {
     api.status().then((r) => {
       if (!alive) return
       if (!r || r.ok === false) { addError((r && r.reason) || 'Ambient Agent unavailable'); return }
+      const seed = seedEntries(r.status?.lastTurns)
+      if (seed.length) setEntries((prev) => [...seed, ...prev].slice(-MAX_ENTRIES))
       apply(r.status)
     }, (err) => { if (alive) reportErr(err) })
     const off = api.onState((s) => { if (alive) apply(s) })
@@ -89,13 +115,14 @@ export function AmbientWidget() {
 
   // Content-sized window.
   const rootRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const lastFit = useRef<{ width: number; height: number } | null>(null)
   useLayoutEffect(() => {
-    const el = rootRef.current
+    const el = contentRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver((items) => {
       const r = items[0]?.contentRect ?? el.getBoundingClientRect()
-      const width = Math.round(r.width), height = Math.round(r.height)
+      const width = Math.round(r.width) + PAD_W, height = Math.round(r.height) + PAD_H
       const p = lastFit.current
       if (p && p.width === width && p.height === height) return
       lastFit.current = { width, height }
@@ -103,7 +130,7 @@ export function AmbientWidget() {
     })
     ro.observe(el)
     return () => ro.disconnect()
-  })
+  }, [])
 
   const needsList = status?.needs ?? []
   const phaseStatus = status ? { enabled: status.enabled, state: status.state, pending: status.pending, needs: needsList.length > 0 } : null
@@ -122,14 +149,22 @@ export function AmbientWidget() {
   const send = (t: string) => { window.api.ambient.turn({ source: 'typed', text: t }).then(report, reportErr) }
   const stop = () => { stopSpeaking(); window.api.ambient.stop().then(report, reportErr) }
 
-  if (phase === 'off') return <div ref={rootRef} data-testid="ambient-widget-root" data-mode="off" className="inline-block w-fit" />
+  const padStyle = { padding: `${SHADOW_PAD.top}px ${SHADOW_PAD.right}px ${SHADOW_PAD.bottom}px ${SHADOW_PAD.left}px` }
+  // Same root > content structure in every branch so the observed node survives phase/mode changes.
+  if (phase === 'off') {
+    return (
+      <div ref={rootRef} data-testid="ambient-widget-root" data-mode="off" data-phase={phase} className="inline-block w-fit" style={padStyle}>
+        <div ref={contentRef} data-testid="ambient-widget-content" className="w-fit" />
+      </div>
+    )
+  }
 
   const a = status?.activity
   const need = needsList[0]
   return (
-    <div ref={rootRef} data-testid="ambient-widget-root" data-mode={mode} className="inline-block w-fit">
+    <div ref={rootRef} data-testid="ambient-widget-root" data-mode={mode} data-phase={phase} className="inline-block w-fit" style={padStyle}>
+      <div ref={contentRef} data-testid="ambient-widget-content" className="w-fit">
       {mode === 'panel' ? (
-        <div style={{ width: 380, height: 560 }}>
           <AmbientPanel
             status={phaseStatus}
             entries={entries as AmbientPanelEntry[]}
@@ -145,7 +180,6 @@ export function AmbientWidget() {
             onDeny={() => answer(false)}
             onCollapse={() => setMode('mini')}
           />
-        </div>
       ) : (
         <AmbientCapsule
           status={status}
@@ -160,6 +194,7 @@ export function AmbientWidget() {
           onDeny={() => answer(false)}
         />
       )}
+      </div>
     </div>
   )
 }

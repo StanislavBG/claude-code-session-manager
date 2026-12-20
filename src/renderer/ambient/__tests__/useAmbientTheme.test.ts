@@ -43,6 +43,31 @@ describe('useAmbientTheme', () => {
     await flush()
     expect(seen).toBe('dark')
   })
+  it('subscribes to ambient onState; a push re-reads the theme fresh; unsubscribes on unmount', async () => {
+    let cb: (() => void) | null = null
+    const off = vi.fn()
+    ;(window as unknown as { api: unknown }).api = { ambient: { onState: vi.fn((f: () => void) => { cb = f; return off }) } }
+    prefs = { terminal: { theme: 'light', fontSize: 13 } }
+    act(() => root.render(createElement(Probe)))
+    await flush()
+    expect(seen).toBe('light')
+    expect(cb).not.toBeNull()
+    prefs = { terminal: { theme: 'dark', fontSize: 13 } }
+    act(() => cb!())
+    await flush()
+    expect(seen).toBe('dark')
+    prefs = { terminal: { theme: 'paper', fontSize: 13 } }
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await flush()
+    expect(seen).toBe('light')
+    prefs = { terminal: { theme: 'dark', fontSize: 13 } }
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await flush()
+    expect(seen).toBe('dark')
+    act(() => root.unmount()); root = createRoot(host)
+    expect(off).toHaveBeenCalledTimes(1)
+    delete (window as unknown as { api?: unknown }).api
+  })
   it('falls back to prefers-color-scheme when unset', async () => {
     prefs = {}
     setSystemDark(true)

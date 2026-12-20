@@ -13,7 +13,8 @@ vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: (on: boolean) => { voice
 
 type RoCb = (items: Array<{ contentRect: { width: number; height: number } }>) => void
 let roCb: RoCb | null = null
-class FakeRO { constructor(cb: RoCb) { roCb = cb } observe() {} disconnect() {} }
+let roMade = 0, roDisconnects = 0
+class FakeRO { constructor(cb: RoCb) { roCb = cb; roMade++ } observe() {} disconnect() { roDisconnects++ } }
 
 import { AmbientWidget } from '../AmbientWidget'
 import { ERROR_SHOW_MS } from '../phase'
@@ -42,7 +43,7 @@ beforeEach(() => {
   unsub = vi.fn()
   stopSpeaking.mockClear(); voiceCalls.length = 0
   voice.error = null; voice.heard = ''; voice.level = 0
-  roCb = null
+  roCb = null; roMade = 0; roDisconnects = 0
   ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeRO
   api = {
     status: vi.fn(),
@@ -156,9 +157,54 @@ describe('AmbientWidget', () => {
     act(() => roCb!([{ contentRect: { width: 340.4, height: 58.2 } }]))
     act(() => roCb!([{ contentRect: { width: 340.1, height: 57.9 } }]))
     expect(api.fit).toHaveBeenCalledTimes(1)
-    expect(api.fit).toHaveBeenCalledWith({ width: 340, height: 58 })
-    act(() => roCb!([{ contentRect: { width: 380, height: 560 } }]))
+    expect(api.fit).toHaveBeenCalledWith({ width: 420, height: 142 })
+    act(() => roCb!([{ contentRect: { width: 360, height: 500 } }]))
     expect(api.fit).toHaveBeenCalledTimes(2)
+    expect(api.fit).toHaveBeenLastCalledWith({ width: 440, height: 584 })
+  })
+
+  it('root carries shadow padding; panel has no fixed wrapper; fit is padded in both modes', async () => {
+    await mount()
+    const r = q('ambient-widget-root')!
+    expect([r.style.paddingTop, r.style.paddingRight, r.style.paddingBottom, r.style.paddingLeft]).toEqual(['28px', '40px', '56px', '40px'])
+    act(() => roCb!([{ contentRect: { width: 340, height: 58 } }]))
+    expect(api.fit).toHaveBeenLastCalledWith({ width: 420, height: 142 })
+    act(() => q('ambient-capsule-expand')!.click())
+    expect(q('ambient-widget-content')!.firstElementChild).toBe(q('ambient-panel'))
+    expect(container.innerHTML).not.toContain('380px')
+    act(() => roCb!([{ contentRect: { width: 360, height: 500 } }]))
+    expect(api.fit).toHaveBeenLastCalledWith({ width: 440, height: 584 })
+  })
+
+  it('a single observer across re-renders and phase changes; disconnects on unmount', async () => {
+    await mount()
+    act(() => push(ps({ state: 'thinking' })))
+    act(() => q('ambient-capsule-expand')!.click())
+    act(() => push(ps({ enabled: false, state: 'off' })))
+    act(() => push(ps({})))
+    expect(roMade).toBe(1)
+    expect(roDisconnects).toBe(0)
+    act(() => root.unmount()); root = createRoot(container)
+    expect(roDisconnects).toBe(1)
+  })
+
+  it('seeds entries from status.lastTurns, oldest first', async () => {
+    await mount(st({ lastTurns: [
+      { at: 1, source: 'voice', text: 'open burrow', say: 'Opened Burrow.' },
+      { at: 2, source: 'typed', text: 'status?', say: '' },
+    ] }))
+    act(() => q('ambient-capsule-expand')!.click())
+    const txt = q('ambient-panel')!.textContent!
+    expect(txt.indexOf('open burrow')).toBeGreaterThan(-1)
+    expect(txt.indexOf('open burrow')).toBeLessThan(txt.indexOf('Opened Burrow.'))
+    expect(txt.indexOf('Opened Burrow.')).toBeLessThan(txt.indexOf('status?'))
+  })
+
+  it('root carries data-phase in every branch, including off', async () => {
+    await mount(st({ enabled: false, state: 'off' }))
+    expect(q('ambient-widget-root')!.getAttribute('data-phase')).toBe('off')
+    act(() => push(ps({ state: 'thinking' })))
+    expect(q('ambient-widget-root')!.getAttribute('data-phase')).toBe('thinking')
   })
 
   it('rejecting fit/setMode never throws into render', async () => {

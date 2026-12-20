@@ -24,8 +24,10 @@ async function readTheme(): Promise<AmbientTheme> {
   } catch { return systemTheme() }
 }
 
-/** Follows Session Manager's light/dark setting live. Re-reads on the
- *  cross-window `storage` event and the in-window `sm:terminal:settings` event. */
+/** Follows Session Manager's light/dark setting live. The main window writes the
+ *  terminal theme to disk prefs only (no storage event reaches this window), so it
+ *  re-reads the prefs file fresh on every ambient state push, window focus and
+ *  visibilitychange, plus the `storage` / in-window `sm:terminal:settings` events. */
 export function useAmbientTheme(): AmbientTheme {
   const [theme, setTheme] = useState<AmbientTheme>(systemTheme)
   useEffect(() => {
@@ -35,11 +37,25 @@ export function useAmbientTheme(): AmbientTheme {
       const t = themeFromTerminal((e as CustomEvent<{ theme?: unknown }>).detail?.theme)
       if (t) setTheme(t); else refresh()
     }
+    const onVisible = () => { if (document.visibilityState !== 'hidden') refresh() }
     refresh()
+    let off: (() => void) | null = null
+    try {
+      const sub = window.api?.ambient?.onState
+      if (typeof sub === 'function') {
+        const r = sub(() => refresh())
+        off = typeof r === 'function' ? r : null
+      }
+    } catch { /* no bridge — focus/visibility still re-read */ }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('storage', refresh)
     window.addEventListener('sm:terminal:settings', onLocal)
     return () => {
       alive = false
+      try { off?.() } catch { /* ignore */ }
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('storage', refresh)
       window.removeEventListener('sm:terminal:settings', onLocal)
     }

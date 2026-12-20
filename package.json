@@ -30,6 +30,7 @@
     "src/preload/",
     "src/seed/",
     "dist/index.html",
+    "dist/ambient.html",
     "dist/assets/",
     "dist/vad/",
     "dist-web/",

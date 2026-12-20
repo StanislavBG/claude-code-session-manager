@@ -2,7 +2,7 @@
 
 const os = require('node:os')
 const path = require('node:path')
-const { STATE_FIXTURES, validateStatus, initScript, parseArgs, DESK, deskCss } = require('../ambient-widget-shots.cjs')
+const { STATE_FIXTURES, validateStatus, initScript, parseArgs, DESK, deskCss, strictPageCheck, LONG_NEEDS_TITLE } = require('../ambient-widget-shots.cjs')
 
 const fx = (state) => STATE_FIXTURES.find((f) => f.state === state)
 
@@ -15,7 +15,7 @@ describe('ambient-widget-shots fixtures', () => {
       expect(names.has(`${s}-${t}-${m}`)).toBe(true)
       expect(names.has(`mic-blocked-${t}-${m}`)).toBe(true)
     }
-    expect(STATE_FIXTURES).toHaveLength(32)
+    expect(STATE_FIXTURES).toHaveLength(33)
     expect(STATE_FIXTURES.find((f) => f.state === 'confirm').status.pending.countdownS).toBe(24)
   })
 
@@ -23,12 +23,12 @@ describe('ambient-widget-shots fixtures', () => {
     for (const f of STATE_FIXTURES) expect(validateStatus(f.status)).toEqual({ ok: true, errors: [] })
   })
 
-  it('uses the service real values and an expectedPhase on all 32', () => {
+  it('uses the service real values and an expectedPhase on all 33', () => {
     for (const f of STATE_FIXTURES) {
       expect(f.expectedPhase).toBe(f.state === 'mic-blocked' ? 'error' : f.state)
       expect(f.status.drivers.map((d) => d.id)).toEqual(['sm', 'session', 'desktop'])
     }
-    expect(STATE_FIXTURES.filter((f) => f.expectedPhase).length).toBe(32)
+    expect(STATE_FIXTURES.filter((f) => f.expectedPhase).length).toBe(33)
     expect(STATE_FIXTURES.find((f) => f.state === 'acting').status.activity.driver).toBe('Session Manager')
   })
 
@@ -66,7 +66,11 @@ describe('ambient-widget-shots fixtures', () => {
     expect(fx('listening').status.entry).toMatchObject({ who: 'agent', text: 'Ambient is on.' })
     // 05-Acting-light: 'Opening burrow', you 'open the burrow session', step 2 of 3
     expect(fx('acting').status.activity).toMatchObject({ summary: 'Opening burrow', step: 2, steps: 3 })
-    expect(fx('acting').status.entry).toMatchObject({ kind: 'you', text: 'open the burrow session' })
+    expect(fx('acting').status.entry).toBeUndefined()
+    expect(fx('acting').status.lastTurns).toEqual([
+      { at: 1_766_000_000_000 - 2000, source: 'agent', text: 'Ambient is on.', say: '' },
+      { at: 1_766_000_000_000 - 1000, source: 'voice', text: 'open the burrow session', say: '' },
+    ])
     // 07-Waiting-for-confirm-light: 'Set theme to dark', you 'turn dark mode on', 24 s
     expect(fx('confirm').status.pending).toMatchObject({ summary: 'Set theme to dark', countdownS: 24 })
     expect(fx('confirm').status.entry).toMatchObject({ kind: 'you', text: 'turn dark mode on' })
@@ -98,11 +102,31 @@ describe('ambient-widget-shots fixtures', () => {
     expect(mb.map((f) => f.name).sort()).toEqual(['mic-blocked-dark-mini', 'mic-blocked-dark-panel', 'mic-blocked-light-mini', 'mic-blocked-light-panel'])
     for (const f of mb) {
       expect(f.expectedPhase).toBe('error')
-      expect(f.status.entry).toMatchObject({ kind: 'error', code: 'mic-error', who: 'agent', text: 'Voice: mic denied' })
+      expect(f.status.entry).toBeUndefined()
+      expect(!!f.collapseAfterError).toBe(f.mode === 'mini')
       expect(f.voice.error).toBe('Voice: mic denied')
       expect(initScript(f.status, f.voice)).toContain('"error":"Voice: mic denied"')
     }
+    expect(STATE_FIXTURES.filter((f) => f.collapseAfterError).map((f) => f.name).sort()).toEqual(['mic-blocked-dark-mini', 'mic-blocked-light-mini'])
     expect(fx('error').status.entry.code).toBe('not-understood')
+  })
+
+  it('strictPageCheck: panel needs exactly one mic card, mini needs no panel', () => {
+    const panel = STATE_FIXTURES.find((f) => f.name === 'mic-blocked-light-panel')
+    const mini = STATE_FIXTURES.find((f) => f.name === 'mic-blocked-light-mini')
+    expect(strictPageCheck({ fixture: panel, panelMicBlocked: 1, panelPresent: true })).toEqual([])
+    expect(strictPageCheck({ fixture: panel, panelMicBlocked: 2, panelPresent: true })).toHaveLength(1)
+    expect(strictPageCheck({ fixture: panel, panelMicBlocked: 0, panelPresent: true })).toHaveLength(1)
+    expect(strictPageCheck({ fixture: mini, panelMicBlocked: 0, panelPresent: false })).toEqual([])
+    expect(strictPageCheck({ fixture: mini, panelMicBlocked: 1, panelPresent: true })).toHaveLength(1)
+    expect(strictPageCheck({ fixture: fx('listening'), panelMicBlocked: 0, panelPresent: true })).toEqual([])
+  })
+
+  it('long-title needs mini fixture (40 chars)', () => {
+    const f = STATE_FIXTURES.find((x) => x.name === 'needs-long-title-light-mini')
+    expect(LONG_NEEDS_TITLE).toHaveLength(40)
+    expect(f).toMatchObject({ state: 'needs', mode: 'mini', expectedPhase: 'needs' })
+    expect(f.status.needs[0].title).toBe(LONG_NEEDS_TITLE)
   })
 
   it('paints the page with the board --desk colour (proto.tokens.css)', () => {

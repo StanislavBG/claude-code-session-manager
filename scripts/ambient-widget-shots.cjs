@@ -35,7 +35,7 @@ function baseStatus(state, lastTurns = []) {
 const BOARD_COPY = {
   listening: { heard: 'open the bur', lastAgent: 'Ambient is on.' }, // 03-Listening-light
   thinking: { you: 'open the burrow session' }, // 10-Thinking-dark
-  acting: { summary: 'Opening burrow', you: 'open the burrow session', step: 2, steps: 3 }, // 05-Acting-light
+  acting: { summary: 'Opening burrow', agent: 'Ambient is on.', you: 'open the burrow session', step: 2, steps: 3 }, // 05-Acting-light
   confirm: { summary: 'Set theme to dark', you: 'turn dark mode on', countdownS: 24 }, // 07-Waiting-for-confirm-light
   speaking: { you: 'what\u2019s running in burrow?', say: 'Two sessions are running in burrow. One of them needs you.' }, // 06-Speaking
   needs: { title: 'burrow', question: 'Should the parser tests cover the legacy format too?', agent: 'burrow needs you.' }, // 20-Flow-7-A-session-needs-you
@@ -49,12 +49,14 @@ const youEntry = (text) => ({ at: T0, who: 'you', text, kind: 'you', source: 'vo
 const STATE_STATUS = {
   listening: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: BOARD_COPY.listening.lastAgent, kind: 'agent' } },
   thinking: { ...baseStatus('thinking'), entry: youEntry(BOARD_COPY.thinking.you) },
-  acting: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.acting.you), activity: { summary: BOARD_COPY.acting.summary, driver: 'Session Manager', step: BOARD_COPY.acting.step, steps: BOARD_COPY.acting.steps } },
+  // Board 05 order: agent 'Ambient is on.' then the you line; no status.entry.
+  acting: { ...baseStatus('acting', [{ at: T0 - 2000, source: 'agent', text: BOARD_COPY.acting.agent, say: '' }, { at: T0 - 1000, source: 'voice', text: BOARD_COPY.acting.you, say: '' }]), activity: { summary: BOARD_COPY.acting.summary, driver: 'Session Manager', step: BOARD_COPY.acting.step, steps: BOARD_COPY.acting.steps } },
   speaking: { ...baseStatus('speaking', [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.speaking.you, say: BOARD_COPY.speaking.say }]), speaking: { text: BOARD_COPY.speaking.say } },
   confirm: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.confirm.you), pending: { confirmId: 'c-1', summary: BOARD_COPY.confirm.summary, countdownS: BOARD_COPY.confirm.countdownS } },
   needs: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', kind: 'agent', text: BOARD_COPY.needs.agent }, needs: [{ epicId: 'e-1', title: BOARD_COPY.needs.title, question: BOARD_COPY.needs.question }] },
   error: { ...baseStatus('listening', [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.error.you, say: '' }]), entry: { at: T0, who: 'agent', text: BOARD_COPY.error.error, kind: 'error', code: 'not-understood' } },
-  'mic-blocked': { ...baseStatus('listening'), entry: { at: T0, who: 'agent', kind: 'error', code: 'mic-error', text: BOARD_COPY.micBlocked.error } },
+  // No status.entry: the main service never emits mic-error; the error comes only from voice.error.
+  'mic-blocked': { ...baseStatus('listening') },
 }
 
 /** Voice values fed through window.__AMBIENT_SHOTS__ per state. */
@@ -79,9 +81,33 @@ for (const state of [...STATES, ...Object.keys(EXTRA_STATES)]) {
         name: `${state}-${theme}-${mode}`, state, theme, mode, expectedPhase: EXTRA_STATES[state] || state,
         voice: STATE_VOICE[state] || { heard: '', level: 0 },
         status: { ...STATE_STATUS[state], widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode } },
+        // A mic error opens the panel by itself (board 23); mini shots collapse it first.
+        ...(state === 'mic-blocked' && mode === 'mini' ? { collapseAfterError: true } : {}),
       })
     }
   }
+}
+
+/** 40-char title: the mini capsule shows the two-line wrap and the 28-char cut. */
+const LONG_NEEDS_TITLE = 'parser-legacy-format-migration-followups'
+STATE_FIXTURES.push({
+  name: 'needs-long-title-light-mini', state: 'needs', theme: 'light', mode: 'mini', expectedPhase: 'needs',
+  voice: { heard: '', level: 0 },
+  status: {
+    ...STATE_STATUS.needs,
+    entry: { at: T0, who: 'agent', kind: 'agent', text: `${LONG_NEEDS_TITLE} needs you.` },
+    needs: [{ epicId: 'e-2', title: LONG_NEEDS_TITLE, question: BOARD_COPY.needs.question }],
+    widget: { corner: 'bottom-right', offsetX: 24, offsetY: 24, mode: 'mini' },
+  },
+})
+
+/** Pure strict page check. Returns a list of mismatch messages (empty = pass). */
+function strictPageCheck({ fixture, panelMicBlocked, panelPresent }) {
+  const out = []
+  if (fixture.state !== 'mic-blocked') return out
+  if (fixture.mode === 'panel' && panelMicBlocked !== 1) out.push(`${fixture.name}: expected exactly 1 ambient-panel-mic-blocked, got ${panelMicBlocked}`)
+  if (fixture.mode === 'mini' && panelPresent) out.push(`${fixture.name}: mini mic-blocked page still shows the panel`)
+  return out
 }
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -229,9 +255,12 @@ async function main() {
           await page.addInitScript({ content: initScript(f.status, f.voice) })
           await page.goto(`${origin}/ambient.html`, { waitUntil: 'load', timeout: WAIT_MS })
           await page.addStyleTag({ content: deskCss(f.theme) })
-          // A mic error holds the panel open (board 23), so mic-blocked mini renders as panel.
-          const sel = f.state === 'mic-blocked' ? '[data-testid="ambient-widget-root"]' : `[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`
-          const root = page.locator(sel).first()
+          if (f.collapseAfterError) {
+            // A mic error opens the panel by itself (board 23); collapse it to reach mini.
+            await page.locator('[data-testid="ambient-panel"]').first().waitFor({ state: 'visible', timeout: WAIT_MS })
+            await page.locator('[data-testid="ambient-panel-collapse"]').first().click({ timeout: WAIT_MS })
+          }
+          const root = page.locator(`[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`).first()
           await root.waitFor({ state: 'visible', timeout: WAIT_MS })
           await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]))
           await page.waitForTimeout(300)
@@ -245,6 +274,12 @@ async function main() {
             const text = await page.evaluate(() => document.body.innerText || '')
             if (!text.includes(BOARD_COPY.micBlocked.label)) {
               const msg = `${f.name}: page text lacks '${BOARD_COPY.micBlocked.label}'`
+              mismatches.push(msg)
+              console.warn(`warning: ${msg}`)
+            }
+            const panelMicBlocked = await page.locator('[data-testid="ambient-panel-mic-blocked"]').count()
+            const panelPresent = (await page.locator('[data-testid="ambient-panel"]').count()) > 0
+            for (const msg of strictPageCheck({ fixture: f, panelMicBlocked, panelPresent })) {
               mismatches.push(msg)
               console.warn(`warning: ${msg}`)
             }
@@ -271,7 +306,7 @@ async function main() {
   return failures.length ? 1 : 0
 }
 
-module.exports = { STATE_FIXTURES, BOARD_COPY, DESK, deskCss, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir }
+module.exports = { STATE_FIXTURES, BOARD_COPY, DESK, deskCss, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir, strictPageCheck, LONG_NEEDS_TITLE }
 
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { console.error(`ambient-widget-shots: ${String(e && e.message).split('\n')[0]}`); process.exit(1) })

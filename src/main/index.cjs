@@ -699,6 +699,20 @@ require('./lib/desktop/desktopIpc.cjs').registerDesktopIpc(ipcMain, { schemas })
     if (!on) { ambientWindow.closeAmbientWindow(); return; }
     app.whenReady().then(() => { try { ambientWindow.openAmbientWindow({ BrowserWindow }); } catch (e) { console.error('[ambient] window open failed', e); } });
   });
+  // Stop hotkey (ambient.json stopHotkey) live only while Ambient is on; refusal is spoken once.
+  const ambientHotkey = require('./lib/ambient/ambientHotkey.cjs');
+  let ambientHotkeyWarned = null;
+  ambientRuntime.onEnabledChanged((on) => {
+    app.whenReady().then(() => {
+      let accelerator;
+      try { accelerator = require('./lib/ambient/ambientSettings.cjs').readAmbientSettings().stopHotkey; } catch { /* */ }
+      const r = ambientHotkey.syncStopHotkey({ enabled: on, accelerator, onStop: () => ambientRuntime.service.stop() });
+      if (on && !r.registered && ambientHotkeyWarned !== r.reason) {
+        ambientHotkeyWarned = r.reason;
+        try { ambientRuntime.service.say(ambientHotkey.unavailableMessage(r.reason)); } catch { /* */ }
+      } else if (r.registered) ambientHotkeyWarned = null;
+    });
+  });
   ambientRuntime.bootEnable();
 }
 // claudeConfig (lib/claudeConfig.cjs): key-scoped read/patch of Claude's JSON config files.
@@ -1871,6 +1885,7 @@ function runShutdownCleanup() {
   // FreeFall processes die with the app (sync).
   require('./lib/desktop/desktopIpc.cjs').stopDesktopOnQuit();
   // PRD F1 v2 §IPC plumbing: must unregisterAll on will-quit.
+  try { require('./lib/ambient/ambientHotkey.cjs').syncStopHotkey({ enabled: false }); } catch { /* */ }
   try { globalShortcut.unregisterAll(); } catch { /* */ }
   voiceHotkey.disposeOnQuit();
   if (powerBlockerId !== -1) {

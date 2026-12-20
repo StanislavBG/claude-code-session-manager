@@ -71,6 +71,8 @@ test('every resolver lands under SM_SCHEDULER_HOME', () => {
   expect(sp.sessionSlotsConfigPath()).toBe(path.join(tmpHome, 'session-slots-config.json'));
   expect(sp.adminTokenPath()).toBe(path.join(tmpHome, 'admin-api.json'));
   expect(sp.watchdogLogsDir()).toBe(path.join(tmpHome, 'logs'));
+  expect(sp.ambientSettingsPath()).toBe(path.join(tmpHome, 'ambient.json'));
+  expect(sp.ambientAuditPath()).toBe(path.join(tmpHome, 'ambient-audit.jsonl'));
 });
 
 test('agentCliStateRoot() lands under SM_SCHEDULER_HOME', () => {

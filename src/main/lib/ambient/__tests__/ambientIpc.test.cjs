@@ -208,3 +208,54 @@ test('desktop confirm: unsubscribed while Ambient is off', async () => {
   t.broker.abandon('d1');
   expect(await p).toBe(false);
 });
+
+const { wireNeedsYou } = require('../ambientIpc.cjs');
+
+function mkWire({ getEpicTitle, say = vi.fn() } = {}) {
+  let fire = null;
+  let clock = 1000;
+  const stamps = new Map();
+  const svc = { status: () => ({ enabled: true }), say };
+  wireNeedsYou({ svc, onNeedsInput: (fn) => { fire = fn; return () => {}; }, getEpicTitle, now: () => clock, stamps });
+  return { svc, stamps, fire: (e) => fire(e), tick: (ms) => { clock += ms; } };
+}
+
+test('needs-input: concurrent events for one session -> one say', async () => {
+  let resolve;
+  const gate = new Promise((r) => { resolve = r; });
+  const t = mkWire({ getEpicTitle: vi.fn(() => gate.then(() => 'T')) });
+  const a = t.fire({ sessionId: 's1', cwd: '/p' });
+  const b = t.fire({ sessionId: 's1', cwd: '/p' });
+  resolve();
+  await Promise.all([a, b]);
+  expect(t.svc.say).toHaveBeenCalledTimes(1);
+  expect(t.svc.say).toHaveBeenCalledWith('T needs you.');
+});
+
+test('needs-input: failed lookup still announces once and stamps', async () => {
+  const t = mkWire({ getEpicTitle: vi.fn(async () => { throw new Error('x'); }) });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.svc.say).toHaveBeenCalledTimes(1);
+  expect(t.svc.say).toHaveBeenCalledWith('A session needs you.');
+  expect(t.stamps.has('s1')).toBe(true);
+});
+
+test('needs-input: failed say does not stamp and clears in-flight', async () => {
+  const say = vi.fn(() => { throw new Error('tts'); });
+  const t = mkWire({ getEpicTitle: async () => 'T', say });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(t.stamps.has('s1')).toBe(false);
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  expect(say).toHaveBeenCalledTimes(2);
+});
+
+test('needs-input: stamps older than 60 s are pruned on each event', async () => {
+  const t = mkWire({ getEpicTitle: async () => 'T' });
+  await t.fire({ sessionId: 's1', cwd: '/p' });
+  await t.fire({ sessionId: 's2', cwd: '/p' });
+  expect([...t.stamps.keys()]).toEqual(['s1', 's2']);
+  t.tick(60_000);
+  await t.fire({ sessionId: 's3', cwd: '/p' });
+  expect([...t.stamps.keys()]).toEqual(['s3']);
+});

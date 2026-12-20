@@ -42,21 +42,29 @@ async function defaultGetEpicTitle(cwd, sessionId) {
  * While Ambient is on, say '<title> needs you.' when an Epic chat turn ends
  * asking the human a question. At most one announcement per sessionId per 60 s.
  */
-function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, now = () => Date.now() }) {
-  const last = new Map();
+function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, now = () => Date.now(), stamps = new Map() }) {
+  const last = stamps;
+  const inFlight = new Set();
   return onNeedsInput(async ({ sessionId, cwd }) => {
+    let marked = false;
     try {
       const st = svc.status();
       if (!st || !st.enabled) return;
       const t = now();
+      for (const [k, v] of last) if (t - v >= ANNOUNCE_WINDOW_MS) last.delete(k);
+      if (inFlight.has(sessionId)) return;
       const prev = last.get(sessionId);
       if (prev !== undefined && t - prev < ANNOUNCE_WINDOW_MS) return;
-      last.set(sessionId, t);
+      inFlight.add(sessionId);
+      marked = true;
       let title = '';
       try { title = String((await getEpicTitle(cwd, sessionId)) || '').trim(); } catch { title = ''; }
-      svc.say(`${title || 'A session'} needs you.`);
+      await svc.say(`${title || 'A session'} needs you.`);
+      last.set(sessionId, now());
     } catch (e) {
       console.warn(`[ambientIpc] needs-you: ${e && e.message}`);
+    } finally {
+      if (marked) inFlight.delete(sessionId);
     }
   });
 }

@@ -80,7 +80,7 @@ function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath
   function getTurn(turnId) {
     try {
       const t = typeof turnId === 'string' ? turns.get(turnId) : null;
-      if (!t) return null;
+      if (!t || now() - t.at > ttlMs) return null;
       return { turnId: t.turnId, source: t.source, text: t.text, at: t.at, claimedBy: [...t.claims] };
     } catch { return null; }
   }
@@ -105,7 +105,7 @@ function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath
   }
 
   function recentTurns(limit = maxTurns) {
-    return [...turns.values()].slice(-limit).map((t) => getTurn(t.turnId));
+    return [...turns.values()].slice(-limit).map((t) => getTurn(t.turnId)).filter(Boolean);
   }
 
   return { recordTurn, getTurn, claimTurn, releaseTurn, recentTurns, audit };

@@ -63,6 +63,19 @@ describe('turnLedger', () => {
     expect(l.claimTurn(id2, 'op')).toBe(false);
   });
 
+  it('getTurn returns null and recentTurns omits expired turns', () => {
+    const l = mk({ ttlMs: 1000 });
+    const a = l.recordTurn({ source: 'typed', text: 'a' });
+    t += 600;
+    const b = l.recordTurn({ source: 'typed', text: 'b' });
+    t += 400;
+    expect(l.getTurn(a).text).toBe('a');
+    t += 1;
+    expect(l.getTurn(a)).toBeNull();
+    expect(l.getTurn(b).text).toBe('b');
+    expect(l.recentTurns().map((x) => x.turnId)).toEqual([b]);
+  });
+
   it('non-string ids never throw', () => {
     const l = mk();
     for (const bad of [undefined, null, 1, {}, []]) {

@@ -55,7 +55,6 @@ export function siteEpicTitle(type: string, title: string): string {
   return `[Site ${type}] “${cleanSiteTitle(title)}”`
 }
 
-
 /** The intake goal text (exported for tests); `item.report` must be non-null for full content. */
 export function buildSiteGoal(item: SiteFeedbackItemDetail): string {
   const { meta, report } = item

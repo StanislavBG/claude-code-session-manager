@@ -1,4 +1,5 @@
 import type { AgentPersona } from '../../../preload/api'
+import { NO_AGENT, OPERATOR_ACTOR } from '../../lib/epicAgentDefault'
 
 /** Deterministic dot color per agent name, same hashed-palette idea
  *  sched-primitives.tsx's ProjectTag uses for project dots — a stable,
@@ -37,7 +38,6 @@ export function groupAgentsByDepartment(agents: AgentPersona[]): Array<{ departm
   return [...known, ...unknown]
 }
 
-import { NO_AGENT, OPERATOR_ACTOR } from '../../lib/epicAgentDefault'
 export { NO_AGENT }
 const NONE_DOT = '#8a7a60'
 const NONE_ROLE = 'Plain Claude — no persona'

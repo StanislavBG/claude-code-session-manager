@@ -94,7 +94,6 @@ function InboxContext({ it }: { it: CustomerFeedbackInboxItem }) {
   )
 }
 
-
 async function buildIntake(it: CustomerFeedbackInboxItem, cwd: string) {
   const fence = fenceFor(it.body)
   const paragraphs = [

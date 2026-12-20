@@ -248,7 +248,7 @@ Reason strings exactly as the code returns them:
 "Cancelled."), driver failure or model error ("I didn't catch that." / "Sorry, I couldn't reach the model.").
 Named `new_session` / `new_project` refusals (spoken):
 
-- "I don't know a project called <name>." · "There is no agent called <x>." · "There is no tag called <x>." · "I could not check the project list."
+- "I could not understand that session request." · "The new session did not start." · "I don't know a project called <name>." · "There is no agent called <x>." · "There is no tag called <x>." · "I could not check the project list."
 - "I can't use that name: <error>" · "I don't know where to put new projects." · "A folder named <name> already exists, so I did not create it." · "I could not create <name>: <error>" · "I created <name> but the session did not start."
 
 Driver readiness reasons (e.g. `mac-embedded-kernel-pending`) appear in `drivers[].reason`.

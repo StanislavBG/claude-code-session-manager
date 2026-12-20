@@ -17,11 +17,12 @@ Read from the code on 2026-12-05. Cite identifiers, never line numbers. A new `c
 | `docEdit.cjs` → `runClaudeP` | rewrites a doc the user asked to edit | caller-pinned (`sonnet`) | none | yes | yes (step `doc-edit`) |
 | `lib/classifyPromptTicket.cjs` → `runClaudeP` | judges a queued ticket: `inline` / `develop` | `sonnet` | none; `env: 'clean'` (credential-free) | yes | yes (step `classify-ticket`) |
 | `supervisor.cjs` `runProbe` | judges a stale job `ok` / `stuck` + action; code applies it behind a descendant-pid check | `claude-haiku-5-5` | none | yes | yes (step `supervisor-probe`) |
+| `lib/ambient/intent.cjs` `judgeTurn` → `runClaudeP` | judges one Ambient Agent turn into a validated intent JSON; code validates and executes it | `claude-haiku-5-5` (caller may override) | none; `env: 'clean'` | yes | yes (step `ambient-intent`) |
 
 **Ownership (RULE-17): a call counts under the project whose code makes it.** Every internal row above
 (`runClaudeP`'s `ledger` option and the supervisor probe) lands in Session Manager's OWN Tasks ledger, with
 `caller.pipeline: 'session-manager'` and one step per call site (`owner-review`, `memory-assist`,
-`memory-clusters`, `project-brief`, `doc-edit`, `classify-ticket`, `supervisor-probe`). The served project's
+`memory-clusters`, `project-brief`, `doc-edit`, `classify-ticket`, `supervisor-probe`, `ambient-intent`). The served project's
 root goes in `caller.runId` (`servedRunId`); a global-scope call records runId `'global'`. The ledger root is
 `smOwnLedgerCwd()` (`lib/claude/smOwnLedger.cjs`): `SM_OWN_LEDGER_CWD` (absolute), then the app package root,
 then the first known project cwd that is the session-manager repo with an ops dir. A row is skipped (warned

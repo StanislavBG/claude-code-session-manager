@@ -3,7 +3,7 @@ import { createElement, Fragment } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { timeMarkerIdsFor, withTimeMarker } from '../EpicDetail'
+import { timeMarkerIdsFor, withTimeMarker } from '../timeMarkers'
 import type { ChatTurn } from '../../../state/chat'
 
 let host: HTMLDivElement | null = null

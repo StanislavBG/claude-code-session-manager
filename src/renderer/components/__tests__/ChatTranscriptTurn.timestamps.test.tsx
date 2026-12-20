@@ -2,10 +2,11 @@
 import { createElement, type ComponentProps } from 'react'
 import type { Turn as TurnType } from '../ChatTranscriptTurn'
 
-type TurnProps = ComponentProps<typeof TurnType>
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+
+type TurnProps = ComponentProps<typeof TurnType>
 
 /**
  * Turn timestamps (6056): user/assistant turns show a short per-turn time

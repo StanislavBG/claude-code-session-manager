@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChat, attachTranscriptFeed, detachTranscriptFeed, type ChatTurn } from '../../state/chat'
 import { buildEpicTimeline, groupUpdateRuns, updateTone, updateText, type TimelineEvent } from '../../lib/epicTimeline'
 import { FoldLine, FoldTimeline } from '../chat/FoldLine'
@@ -49,26 +49,7 @@ import type { ScheduleJob } from '../../../preload/api'
 import { parseTranscriptTurns, selectNewTurns } from '../../lib/terminalHandoffTranscript'
 import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
 import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
-import { chatTimeMarkerIds, showsTimeMarkers as levelShowsTimeMarkers } from '../../lib/chatTimeMarkers'
-import { formatHourMarker, formatTurnTimeFull } from '../../lib/formatTime'
-
-/** Ids of turns that get a coarse time marker at this level, or null when the level shows none. */
-export function timeMarkerIdsFor(level: string, turns: readonly Pick<ChatTurn, 'id' | 'role' | 'at'>[]): Set<string> | null {
-  return levelShowsTimeMarkers(level) ? chatTimeMarkerIds(turns) : null
-}
-
-/** Prefixes a feed node with its coarse time marker when the turn is in `ids`. */
-export function withTimeMarker(node: ReactNode, turn: Pick<ChatTurn, 'id' | 'at'>, ids: Set<string> | null): ReactNode {
-  if (!ids?.has(turn.id)) return node
-  return (
-    <Fragment key={`marker-${turn.id}`}>
-      <div data-testid="chat-time-marker" title={formatTurnTimeFull(turn.at)} className="text-center text-[10px] text-fg-faint">
-        {formatHourMarker(turn.at)}
-      </div>
-      {node}
-    </Fragment>
-  )
-}
+import { timeMarkerIdsFor, withTimeMarker } from './timeMarkers'
 import {
   ASSISTANT_CLAMP_CHARS,
   showsToolStrip,

@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -92,4 +92,102 @@ test('take-new backs up the installed file byte-for-byte, even when it is not va
   expect(Buffer.compare(fs.readFileSync(backupPath), old)).toBe(0);
   expect(fs.readFileSync(backupPath).equals(old)).toBe(true);
   expect(backupPath).toBe(require('../../../seedAgentPersonas.cjs').backupPathFor('sm', old));
+});
+
+// ---- retire / reset-to-default ----
+const { execFileSync } = require('node:child_process');
+const agentsDir = () => path.join(tmpHome, '.claude', 'agents');
+const seedFile = (n) => fs.readFileSync(path.join(__dirname, '../../../../seed/agents', `${n}.md`), 'utf8');
+function shippedArchitect() {
+  const { SHIPPED_PERSONA_SEEDS } = require('../shippedPersonaSeeds.cjs');
+  const seeds = require('../../../seedAgentPersonas.cjs');
+  const root = path.join(__dirname, '../../../../..');
+  for (const e of SHIPPED_PERSONA_SEEDS.architect) {
+    try {
+      const t = execFileSync('git', ['show', `${e.commit}:src/seed/agents/architect.md`], { cwd: root, encoding: 'utf8' });
+      if (seeds.personaBodyHash(t) === e.bodySha256) return t;
+    } catch { /* try next */ }
+  }
+  throw new Error('no shipped architect text reachable');
+}
+const put = (n, t) => { fs.mkdirSync(agentsDir(), { recursive: true }); fs.writeFileSync(path.join(agentsDir(), `${n}.md`), t); };
+const has = (n) => fs.existsSync(path.join(agentsDir(), `${n}.md`));
+const withSm = () => put('sm', seedFile('sm'));
+
+test('unedited architect with sm present is retired with a backup', async () => {
+  const t = shippedArchitect(); put('architect', t); withSm();
+  expect(mod.personaRetireFor('architect', t)).toEqual({ kind: 'retired', replacedBy: 'sm', edited: false });
+  const r = await mod.retirePersona('architect');
+  expect(fs.readFileSync(r.backupPath, 'utf8')).toBe(t);
+  expect(has('architect')).toBe(false);
+});
+
+test('edited architect body is kept', async () => {
+  put('architect', shippedArchitect() + '\nmine\n'); withSm();
+  const t = fs.readFileSync(path.join(agentsDir(), 'architect.md'), 'utf8');
+  expect(mod.personaRetireFor('architect', t).edited).toBe(true);
+  await expect(mod.retirePersona('architect')).rejects.toThrow('edited_kept');
+  expect((await mod.resetToDefaultConfiguration()).kept).toContainEqual({ name: 'architect', reason: 'edited' });
+});
+
+test('changed frontmatter counts as edited', async () => {
+  for (const [n, t] of [['architect', shippedArchitect().replace(/^model: .*$/m, 'model: haiku')], ['forma-artist', seedFile('forma-artist').replace(/^model: .*$/m, 'model: haiku')]]) {
+    put(n, t); withSm();
+    expect(mod.personaRetireFor(n, t).edited).toBe(true);
+    await expect(mod.retirePersona(n)).rejects.toThrow('edited_kept');
+  }
+});
+
+test('sm absent and seeder disabled -> replacement_missing', async () => {
+  process.env.SM_SEED_AGENT_PERSONAS_DISABLE = '1';
+  try {
+    put('architect', shippedArchitect());
+    await expect(mod.retirePersona('architect')).rejects.toThrow('replacement_missing');
+    expect(has('architect')).toBe(true);
+    expect((await mod.resetToDefaultConfiguration()).kept).toContainEqual({ name: 'architect', reason: 'replacement_missing' });
+  } finally { delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE; }
+});
+
+test('unedited forma-artist is optional, removed, and reinstallable', async () => {
+  const t = seedFile('forma-artist'); put('forma-artist', t);
+  expect(mod.personaRetireFor('forma-artist', t)).toEqual({ kind: 'optional', edited: false });
+  const res = await mod.resetToDefaultConfiguration();
+  expect(res.removed).toContain('forma-artist');
+  expect(has('forma-artist')).toBe(false);
+  expect(require('../../../seedAgentPersonas.cjs').ensureBundledPersona('forma-artist').reason).toBe('installed');
+});
+
+test('core and user personas are never touched', async () => {
+  withSm(); put('dev-lead', seedFile('dev-lead')); put('my-agent', '---\nname: my-agent\n---\nhi\n');
+  expect(mod.personaRetireFor('sm', seedFile('sm'))).toBeNull();
+  expect(mod.personaRetireFor('dev-lead', seedFile('dev-lead'))).toBeNull();
+  expect(mod.personaRetireFor('my-agent', 'x')).toBeNull();
+  await expect(mod.retirePersona('my-agent')).rejects.toThrow('not_retirable');
+  const res = await mod.resetToDefaultConfiguration();
+  expect(res).toEqual({ removed: [], kept: [] });
+  expect(has('my-agent') && has('sm') && has('dev-lead')).toBe(true);
+});
+
+test('dismiss / undismiss retire; upgrade dismissal preserves retire keys', async () => {
+  const t = seedFile('forma-artist'); put('forma-artist', t);
+  await mod.dismissPersonaRetire('forma-artist');
+  expect(mod.personaRetireFor('forma-artist', t)).toBeNull();
+  await mod.dismissPersonaUpgrade('sm', 2);
+  expect(mod.readDismissals()['retire:forma-artist']).toBe(1);
+  expect((await mod.resetToDefaultConfiguration()).kept).toContainEqual({ name: 'forma-artist', reason: 'dismissed' });
+  await mod.undismissPersonaRetire('forma-artist');
+  expect(mod.personaRetireFor('forma-artist', t)).not.toBeNull();
+});
+
+test('doomed validateWrite deletes nothing and leaves no backup; missing file -> not_installed', async () => {
+  const t = seedFile('forma-artist'); put('forma-artist', t);
+  purge();
+  const cfg = require('../../../config.cjs');
+  const spy = vi.spyOn(cfg, 'validateWrite').mockImplementation(() => { throw new Error('nope'); });
+  mod = require('../personaUpgrade.cjs');
+  await expect(mod.retirePersona('forma-artist')).rejects.toThrow('nope');
+  spy.mockRestore();
+  expect(has('forma-artist')).toBe(true);
+  expect(fs.existsSync(path.join(tmpHome, '.claude', 'session-manager', 'persona-backups'))).toBe(false);
+  await expect(mod.retirePersona('blender-artist')).rejects.toThrow('not_installed');
 });

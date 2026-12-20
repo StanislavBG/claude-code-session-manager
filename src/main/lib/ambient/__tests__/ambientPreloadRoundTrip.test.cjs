@@ -46,7 +46,6 @@ beforeAll(() => {
     enqueueExternalPrompt: vi.fn(async () => ({ ok: true, disposition: 'sent' })),
     startExternalNewSession: vi.fn(async () => ({ ok: true })),
     runDesktopTask: vi.fn(async () => ({ ok: true })),
-    desktopStatus: async () => ({ ok: true, enabled: false }),
     runOpForAmbient: vi.fn(async () => ({ ok: true })),
     judgeTurn: vi.fn(async () => ({ say: 'ok', action: { kind: 'none' } })),
     readAmbientSettings: () => stored,

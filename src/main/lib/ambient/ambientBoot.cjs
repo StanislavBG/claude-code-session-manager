@@ -25,7 +25,6 @@ const { createBuiltinDrivers } = require('./builtinDrivers.cjs');
 const { createAmbientService, setAmbientService } = require('./ambientService.cjs');
 const settingsMod = require('./ambientSettings.cjs');
 
-/** Known project cwds, refreshed in the background (openProjects is async). */
 /** @type {any} */
 let currentRuntime = null;
 function setAmbientRuntime(r) { currentRuntime = r || null; }
@@ -39,6 +38,7 @@ async function persistAndApplyEnabled(runtime, enabled) {
   return { ok: true, status: runtime.applyEnabled(enabled) };
 }
 
+/** Known project cwds, refreshed in the background (openProjects is async). */
 function createProjectCwdCache(openProjects) {
   let cwds = [];
   let inflight = false;

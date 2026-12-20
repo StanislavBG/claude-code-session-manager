@@ -8,6 +8,10 @@ let ctx = null; // { screen, readSettings, writeSettings, refresh, setTimeout, c
 
 const SNAP_OFFSET = 24;
 const DRAG_DEBOUNCE_MS = 250;
+// Linux fires 'move' asynchronously after setBounds, so our own fits arrive as moves later.
+// Each programmatic setBounds raises a guard for this long; any move inside it is ignored.
+// Trade-off (accepted): a genuine user drag that starts within 600 ms of a fit is dropped.
+const PROGRAMMATIC_GUARD_MS = 600;
 const MINI = { width: 240, height: 56 };
 
 function workAreaFor(screen, point) {
@@ -68,6 +72,9 @@ function makeCtx(deps) {
     clearTimeout: deps.clearTimeout || ((t) => clearTimeout(t)),
     snapping: false,
     timer: null,
+    guard: false,
+    guardTimer: null,
+    lastSet: null,
   };
 }
 
@@ -76,6 +83,10 @@ function centreOf(b) { return { x: Math.round(b.x + b.width / 2), y: Math.round(
 /** setBounds under the re-entrancy guard, so our own move events never schedule a snap. */
 function guardedSetBounds(w, c, b) {
   c.snapping = true;
+  c.lastSet = { x: b.x, y: b.y };
+  c.guard = true;
+  if (c.guardTimer != null) c.clearTimeout(c.guardTimer);
+  c.guardTimer = c.setTimeout(() => { c.guardTimer = null; c.guard = false; }, PROGRAMMATIC_GUARD_MS);
   try { w.setBounds(b); } finally { c.snapping = false; }
 }
 
@@ -138,12 +149,15 @@ function openAmbientWindow(deps = {}) {
   w.once('ready-to-show', () => { if (!w.isDestroyed()) w.showInactive(); });
   // 'move' is cross-platform ('moved' never fires on Linux); debounce then snap.
   w.on('move', () => {
-    if (c.snapping) return;
+    if (c.snapping || c.guard) return;
+    const cur = w.getBounds();
+    if (c.lastSet && cur.x === c.lastSet.x && cur.y === c.lastSet.y) return;
     if (c.timer != null) c.clearTimeout(c.timer);
     c.timer = c.setTimeout(() => { c.timer = null; snapAmbientWindow(w, c); }, DRAG_DEBOUNCE_MS);
   });
   w.on('closed', () => {
     if (c.timer != null) { c.clearTimeout(c.timer); c.timer = null; }
+    if (c.guardTimer != null) { c.clearTimeout(c.guardTimer); c.guardTimer = null; }
     if (win === w) { win = null; ctx = null; }
   });
   const distAmbient = path.join(__dirname, '..', '..', '..', '..', 'dist', 'ambient.html');
@@ -157,6 +171,7 @@ function closeAmbientWindow() {
   const w = win;
   win = null;
   if (ctx && ctx.timer != null) ctx.clearTimeout(ctx.timer);
+  if (ctx && ctx.guardTimer != null) ctx.clearTimeout(ctx.guardTimer);
   ctx = null;
   if (w && !w.isDestroyed()) w.destroy();
 }
@@ -165,4 +180,4 @@ function getAmbientWindow() {
   return win && !win.isDestroyed() ? win : null;
 }
 
-module.exports = { openAmbientWindow, closeAmbientWindow, getAmbientWindow, fitAmbientWindow, snapAmbientWindow, placeAt, nearestCorner, workAreaFor, DRAG_DEBOUNCE_MS, SNAP_OFFSET };
+module.exports = { openAmbientWindow, closeAmbientWindow, getAmbientWindow, fitAmbientWindow, snapAmbientWindow, placeAt, nearestCorner, workAreaFor, DRAG_DEBOUNCE_MS, SNAP_OFFSET, PROGRAMMATIC_GUARD_MS };

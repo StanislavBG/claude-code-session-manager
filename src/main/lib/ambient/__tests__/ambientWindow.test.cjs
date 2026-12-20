@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const path = require('node:path');
 const { openAmbientWindow, closeAmbientWindow, getAmbientWindow, fitAmbientWindow } = require('../ambientWindow.cjs');
@@ -47,7 +47,7 @@ function fake() {
     showInactive() { this.calls.push(['showInactive']); }
     show() { this.calls.push(['show']); }
     getBounds() { return this.bounds || { x: this.opts.x, y: this.opts.y, width: this.opts.width, height: this.opts.height }; }
-    setBounds(b) { this.bounds = b; this.calls.push(['setBounds', b]); if (this.handlers.move) this.handlers.move(); }
+    setBounds(b) { this.bounds = b; this.calls.push(['setBounds', b]); if (this.syncMove && this.handlers.move) this.handlers.move(); }
     loadURL(u) { this.loaded = u; }
     loadFile(f) { this.loaded = f; }
     isDestroyed() { return this.destroyed; }
@@ -142,7 +142,7 @@ test('fit keeps the saved corner anchored and does not snap', () => {
   const w = openAmbientWindow({ ...t.deps, BrowserWindow: FakeBW });
   const b = fitAmbientWindow(w, { width: 400, height: 600 });
   expect(b).toEqual({ x: 1920 - 400 - 24, y: 1040 - 600 - 24, width: 400, height: 600 });
-  expect(t.timers.length).toBe(0);
+  expect(t.timers.filter((x) => x.ms === 250).length).toBe(0);
 });
 
 test('several move events -> one snap after 250 ms, no loop', async () => {
@@ -158,7 +158,7 @@ test('several move events -> one snap after 250 ms, no loop', async () => {
   live.fn();
   await new Promise((r) => setTimeout(r, 0));
   expect(w.bounds).toEqual({ x: 24, y: 24, width: 240, height: 56 });
-  expect(t.timers.length).toBe(5); // own setBounds scheduled nothing
+  expect(t.timers.filter((x) => x.ms === 250).length).toBe(5); // own setBounds scheduled no snap
   expect(t.writes).toEqual([{ widget: { corner: 'top-left', offsetX: 24, offsetY: 24 } }]);
   expect(t.refreshes()).toBe(1);
 });
@@ -183,4 +183,32 @@ test('snap per quadrant, on the display under the window', async () => {
     expect(t.writes[0].widget.corner).toBe(corner);
     closeAmbientWindow();
   }
+});
+
+test('async Linux moves after fit never snap; a real drag at +601 ms snaps once', async () => {
+  vi.useFakeTimers();
+  try {
+    const t = base({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) });
+    const { FakeBW } = fake();
+    const w = openAmbientWindow({ ...t.deps, BrowserWindow: FakeBW });
+    const move = () => setTimeout(() => w.handlers.move(), 10);
+    fitAmbientWindow(w, { width: 400, height: 600 }); move();
+    await vi.advanceTimersByTimeAsync(300);
+    fitAmbientWindow(w, { width: 240, height: 56 }); move();
+    await vi.advanceTimersByTimeAsync(2000);
+    // late echo of our own position, after the guard: still ignored
+    w.handlers.move();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.writes).toEqual([]);
+    expect(t.refreshes()).toBe(0);
+    fitAmbientWindow(w, { width: 240, height: 56 });
+    await vi.advanceTimersByTimeAsync(601);
+    w.bounds = { x: 100, y: 100, width: 240, height: 56 };
+    w.handlers.move();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(t.writes).toEqual([{ widget: { corner: 'top-left', offsetX: 24, offsetY: 24 } }]);
+    expect(w.bounds).toEqual({ x: 24, y: 24, width: 240, height: 56 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.writes.length).toBe(1);
+  } finally { vi.useRealTimers(); }
 });

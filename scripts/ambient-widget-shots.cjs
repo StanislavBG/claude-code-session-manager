@@ -30,21 +30,38 @@ function baseStatus(state) {
   return { enabled: true, state, drivers: DRIVERS, lastTurns: TURNS, needs: [] }
 }
 
+// Board copy (session-manager-operations/design-mocks/ambient-agent/boards/) so shots compare
+// like-for-like with renders/*.png. Each value cites the board it is copied from.
+const BOARD_COPY = {
+  listening: { heard: 'open the bur', lastAgent: 'Ambient is on.' }, // 03-Listening-light
+  thinking: { you: 'open the burrow session' }, // 10-Thinking-dark
+  acting: { summary: 'Opening burrow', you: 'open the burrow session', step: 2, steps: 3 }, // 05-Acting-light
+  confirm: { summary: 'Set theme to dark', you: 'turn dark mode on', countdownS: 24 }, // 07-Waiting-for-confirm-light
+  needs: { title: 'burrow', question: 'Should the parser tests cover the legacy format too?' }, // 20-Flow-7-A-session-needs-you
+  error: { you: 'open the burow sesion', error: 'I didn\u2019t catch that.' }, // 23-Errors-and-edge-cases
+}
+
+const youEntry = (text) => ({ at: T0, who: 'you', text, kind: 'you', source: 'voice' })
+
 /** Status per designed state (mode/theme applied per fixture). */
 const STATE_STATUS = {
-  listening: { ...baseStatus('listening'), entry: { at: T0, who: 'you', text: 'Open the ambient Epic', kind: 'you', source: 'voice' } },
-  thinking: baseStatus('thinking'),
-  acting: { ...baseStatus('acting'), activity: { summary: 'Opening the Ambient Agent session', driver: 'Session Manager', step: 2, steps: 3 } },
+  listening: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: BOARD_COPY.listening.lastAgent, kind: 'agent' } },
+  thinking: { ...baseStatus('thinking'), entry: youEntry(BOARD_COPY.thinking.you) },
+  acting: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.acting.you), activity: { summary: BOARD_COPY.acting.summary, driver: 'Session Manager', step: BOARD_COPY.acting.step, steps: BOARD_COPY.acting.steps } },
   speaking: { ...baseStatus('speaking'), speaking: { text: 'Two sessions are running and one needs you.' } },
-  confirm: { ...baseStatus('acting'), pending: { confirmId: 'c-1', summary: 'Cancel the running PRD 6162?', countdownS: 24 } },
-  needs: { ...baseStatus('listening'), needs: [{ epicId: 'e-1', title: 'Ambient Agent', question: 'Ship the widget now or after review?' }] },
-  error: { ...baseStatus('listening'), entry: { at: T0, who: 'agent', text: 'Session Manager did not answer.', kind: 'error', code: 'driver-timeout' } },
+  confirm: { ...baseStatus('acting'), entry: youEntry(BOARD_COPY.confirm.you), pending: { confirmId: 'c-1', summary: BOARD_COPY.confirm.summary, countdownS: BOARD_COPY.confirm.countdownS } },
+  needs: { ...baseStatus('listening'), needs: [{ epicId: 'e-1', title: BOARD_COPY.needs.title, question: BOARD_COPY.needs.question }] },
+  error: { ...baseStatus('listening'), lastTurns: [{ at: T0 - 1000, source: 'voice', text: BOARD_COPY.error.you, say: '' }], entry: { at: T0, who: 'agent', text: BOARD_COPY.error.error, kind: 'error', code: 'not-understood' } },
 }
 
 /** Voice values fed through window.__AMBIENT_SHOTS__ per state. */
 const STATE_VOICE = {
-  listening: { heard: 'Open the ambient Epic', level: 0.45 },
+  listening: { heard: BOARD_COPY.listening.heard, level: 0.45 },
 }
+
+/** Page colour behind the transparent widget: boards/proto.tokens.css --desk. */
+const DESK = { light: '#E3DDD3', dark: '#141210' }
+const deskCss = (theme) => `html,body{background:${DESK[theme]} !important}`
 
 const STATE_FIXTURES = []
 for (const state of STATES) {
@@ -140,7 +157,7 @@ function initScript(status, voice = { heard: '', level: 0 }) {
 }
 
 function parseArgs(argv) {
-  const out = { out: path.join(os.tmpdir(), 'ambient-widget-shots'), dist: path.resolve(__dirname, '..', 'dist'), strict: false }
+  const out = { out: path.join(os.tmpdir(), 'ambient-shots-gate'), dist: path.resolve(__dirname, '..', 'dist'), strict: false }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') out.out = path.resolve(argv[++i])
     else if (argv[i] === '--dist') out.dist = path.resolve(argv[++i])
@@ -203,6 +220,7 @@ async function main() {
         try {
           await page.addInitScript({ content: initScript(f.status, f.voice) })
           await page.goto(`${origin}/ambient.html`, { waitUntil: 'load', timeout: WAIT_MS })
+          await page.addStyleTag({ content: deskCss(f.theme) })
           const root = page.locator(`[data-testid="ambient-widget-root"][data-mode="${f.mode}"]`).first()
           await root.waitFor({ state: 'visible', timeout: WAIT_MS })
           await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]))
@@ -235,7 +253,7 @@ async function main() {
   return failures.length ? 1 : 0
 }
 
-module.exports = { STATE_FIXTURES, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir }
+module.exports = { STATE_FIXTURES, BOARD_COPY, DESK, deskCss, STATES, THEMES, MODES, validateStatus, initScript, parseArgs, serveDir }
 
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { console.error(`ambient-widget-shots: ${String(e && e.message).split('\n')[0]}`); process.exit(1) })

@@ -199,3 +199,43 @@ describe('resolvePersonaDefaultEstimate global-first', () => {
     fs.rmSync(d.root, { recursive: true, force: true });
   });
 });
+
+// ── First-use install of bundled opt-in personas (real ensureBundledPersona, temp HOME) ──
+describe('assertAgentTypeWritable first-use bundled install', () => {
+  async function withTempHome(fn) {
+    const home = await mkTmpDir('sm-prd-agenttype-home-');
+    const realHome = process.env.HOME;
+    const mods = ['../lib/prd/prdAgentType.cjs', '../agentLibrary.cjs', '../seedAgentPersonas.cjs', '../config.cjs'];
+    const purge = () => { for (const m of mods) { try { delete require.cache[require.resolve(m)]; } catch { /* */ } } };
+    process.env.HOME = home;
+    delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+    purge();
+    try {
+      return await fn(home, require('../lib/prd/prdAgentType.cjs'));
+    } finally {
+      process.env.HOME = realHome;
+      purge();
+      await fsp.rm(home, { recursive: true, force: true });
+    }
+  }
+
+  test('accepts forma-artist on a home without it and installs the file', async () => {
+    await withTempHome(async (home, mod) => {
+      const cwd = await mkTmpDir('sm-prd-agenttype-cwd-');
+      try {
+        await expect(mod.assertAgentTypeWritable(cwd, 'forma-artist')).resolves.toBeUndefined();
+        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'forma-artist.md'))).toBe(true);
+      } finally { await fsp.rm(cwd, { recursive: true, force: true }); }
+    });
+  });
+
+  test('still refuses an unknown non-bundled name', async () => {
+    await withTempHome(async (home, mod) => {
+      const cwd = await mkTmpDir('sm-prd-agenttype-cwd-');
+      try {
+        await expect(mod.assertAgentTypeWritable(cwd, 'nope', { listPersonas: async () => [] })).rejects.toThrow(/nope/);
+        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'nope.md'))).toBe(false);
+      } finally { await fsp.rm(cwd, { recursive: true, force: true }); }
+    });
+  });
+});

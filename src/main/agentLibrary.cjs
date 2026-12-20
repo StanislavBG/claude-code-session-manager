@@ -446,7 +446,28 @@ async function getPersonaBody({
   ...deps
 } = {}) {
   // PERSONA_NAME_RE is enforced inside resolvePersona (the traversal guard).
+  const first = resolvePersona(cwd, name, { ...deps, validatePath });
+  if (first || !installBundledOnMiss(name, deps)) return first;
   return resolvePersona(cwd, name, { ...deps, validatePath });
+}
+
+/**
+ * First-use install of a bundled opt-in persona (seedAgentPersonas.cjs
+ * ensureBundledPersona) on a persona-file miss. Synchronous; never throws.
+ * Skipped when the caller injected its own globalDir (the install always
+ * targets the real ~/.claude/agents). Returns true when a re-read is worth it.
+ */
+function installBundledOnMiss(name, deps = {}) {
+  if (deps.globalDir) return false;
+  try {
+    const seed = require('./seedAgentPersonas.cjs');
+    if (typeof name !== 'string' || !seed.PERSONAS.includes(name)) return false;
+    const r = seed.ensureBundledPersona(name);
+    return r.installed || r.reason === 'already_present';
+  } catch (err) {
+    console.warn('[agentLibrary] bundled persona install failed:', err?.message ?? err);
+    return false;
+  }
 }
 
 module.exports = {
@@ -457,6 +478,7 @@ module.exports = {
   deletePersona,
   serializePersona,
   getPersonaBody,
+  installBundledOnMiss,
   PERSONA_NAME_RE,
   ALL_PROJECTS,
   MANAGED_PERSONA_KEYS,

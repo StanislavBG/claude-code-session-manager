@@ -430,11 +430,11 @@ test('listPersonas entries carry the loadout state', async () => {
 test('listPersonas adds upgrade for an edited bundled-name persona behind the bundled file; dismissed and non-bundled are null', async () => {
   const globalDir = await mkTmp('sm-agent-library-upg-global-');
   const srcDir = await mkTmp('sm-agent-library-upg-src-');
-  await fsp.writeFile(path.join(srcDir, 'architect.md'), '---\nname: architect\nseedVersion: 5\n---\n\nNew bundled body.\n');
-  const old = '---\nname: architect\nseedVersion: 2\n---\n\nMy edited body.\n';
-  await fsp.writeFile(path.join(globalDir, 'architect.md'), old);
-  await fsp.writeFile(path.join(globalDir, 'validator.md'), old.replace(/architect/, 'validator'));
-  await fsp.writeFile(path.join(globalDir, 'custom-thing.md'), old.replace(/architect/, 'custom-thing'));
+  await fsp.writeFile(path.join(srcDir, 'sm.md'), '---\nname: sm\nseedVersion: 5\n---\n\nNew bundled body.\n');
+  const old = '---\nname: sm\nseedVersion: 2\n---\n\nMy edited body.\n';
+  await fsp.writeFile(path.join(globalDir, 'sm.md'), old);
+  await fsp.writeFile(path.join(globalDir, 'validator.md'), old.replace(/sm/, 'validator'));
+  await fsp.writeFile(path.join(globalDir, 'custom-thing.md'), old.replace(/sm/, 'custom-thing'));
   await fsp.writeFile(path.join(srcDir, 'validator.md'), '---\nname: validator\nseedVersion: 5\n---\n\nV.\n');
   const run = (dismissals) => listPersonas({
     globalDir,
@@ -444,7 +444,7 @@ test('listPersonas adds upgrade for an edited bundled-name persona behind the bu
   });
   const rows = await run({ validator: 5 });
   const by = Object.fromEntries(rows.map((r) => [r.name, r]));
-  expect(by.architect.upgrade).toEqual({ installedVersion: 2, bundledVersion: 5, edited: true, bundledBody: 'New bundled body.' });
+  expect(by.sm.upgrade).toEqual({ installedVersion: 2, bundledVersion: 5, edited: true, bundledBody: 'New bundled body.' });
   expect(by.validator.upgrade).toBeNull();
   expect(by['custom-thing'].upgrade).toBeNull();
 });
@@ -462,4 +462,54 @@ test('getPersonaBody returns resolvePersona\'s result: a same-name project file 
   expect(p.body.trim()).toBe('Global body.');
   expect(p).not.toHaveProperty('provenance');
   expect(p).not.toHaveProperty('bodySource');
+});
+
+// ── First-use install of bundled opt-in personas (real ensureBundledPersona, temp HOME) ──
+async function withTempHome(fn) {
+  const home = await mkTmp('sm-agentlib-home-');
+  const realHome = process.env.HOME;
+  const purge = () => {
+    for (const m of ['../agentLibrary.cjs', '../seedAgentPersonas.cjs', '../config.cjs']) {
+      try { delete require.cache[require.resolve(m)]; } catch { /* not loaded */ }
+    }
+  };
+  process.env.HOME = home;
+  purge();
+  try {
+    return await fn(home, require('../agentLibrary.cjs'));
+  } finally {
+    process.env.HOME = realHome;
+    delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE;
+    purge();
+  }
+}
+
+test('getPersonaBody installs a bundled opt-in persona on first use', async () => {
+  await withTempHome(async (home, lib) => {
+    const cwd = await mkTmp('sm-agentlib-cwd-');
+    const file = path.join(home, '.claude', 'agents', 'md-network-curator.md');
+    expect(fs.existsSync(file)).toBe(false);
+    const r = await lib.getPersonaBody({ cwd, name: 'md-network-curator', validatePath: identityValidatePath });
+    expect(r && r.body).toBeTruthy();
+    expect(fs.existsSync(file)).toBe(true);
+  });
+});
+
+test('getPersonaBody returns null and writes nothing for a non-bundled missing name', async () => {
+  await withTempHome(async (home, lib) => {
+    const cwd = await mkTmp('sm-agentlib-cwd-');
+    const r = await lib.getPersonaBody({ cwd, name: 'nope', validatePath: identityValidatePath });
+    expect(r).toBeNull();
+    expect(fs.existsSync(path.join(home, '.claude', 'agents'))).toBe(false);
+  });
+});
+
+test('getPersonaBody returns null when bundled install is disabled', async () => {
+  await withTempHome(async (home, lib) => {
+    process.env.SM_SEED_AGENT_PERSONAS_DISABLE = '1';
+    const cwd = await mkTmp('sm-agentlib-cwd-');
+    const r = await lib.getPersonaBody({ cwd, name: 'md-network-curator', validatePath: identityValidatePath });
+    expect(r).toBeNull();
+    expect(fs.existsSync(path.join(home, '.claude', 'agents', 'md-network-curator.md'))).toBe(false);
+  });
 });

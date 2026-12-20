@@ -159,9 +159,22 @@ describe('AmbientWidget', () => {
     expect(api.setMode).not.toHaveBeenCalled()
     act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 1000) })
     expect(q('ambient-panel')).not.toBeNull()
+    expect(q('ambient-panel-label')!.textContent).toBe('Can’t hear you')
     voice.error = null
     act(() => root.render(createElement(AmbientWidget)))
     expect(q('ambient-capsule')).not.toBeNull()
+  })
+
+  it('mic-error header returns to Listening once voice.error clears (panel mode)', async () => {
+    await mount()
+    act(() => push(ps({ widget: { corner: 'top-right', offsetX: 0, offsetY: 0, mode: 'panel' } })))
+    voice.error = 'Voice: mic denied'
+    act(() => root.render(createElement(AmbientWidget)))
+    act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 1000) })
+    expect(q('ambient-panel-label')!.textContent).toBe('Can’t hear you')
+    voice.error = null
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(q('ambient-panel-label')!.textContent).toBe('Listening')
   })
 
   it('quick (non-mic) errors keep the capsule', async () => {

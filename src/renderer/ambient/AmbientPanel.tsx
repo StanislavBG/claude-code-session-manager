@@ -20,7 +20,8 @@ export interface AmbientPanelProps {
   now: number
   activity?: string
   driver?: string
-  step?: string
+  /** Mic error (voice.error): header must never claim the mic is on (board 23). */
+  micBlocked?: boolean
   /** Numeric progress for the acting bar (board 05); no bar without steps. */
   stepNum?: number
   steps?: number
@@ -45,7 +46,7 @@ const DRAG = { WebkitAppRegion: 'drag' } as CSSProperties
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
 /** Mirrors boards/proto.dc.js renderVals (panLabel / panSub). */
-export function panelText(p: AmbientUiPhase, o: { activity?: string; driver?: string; step?: string; needsTitle?: string }): { label: string; sub: string } {
+export function panelText(p: AmbientUiPhase, o: { activity?: string; driver?: string; needsTitle?: string }): { label: string; sub: string } {
   // Board 20: a needing session never takes over the header — it stays 'Listening'.
   // Board 05: acting reads 'Acting' over the activity summary.
   const label: Record<AmbientUiPhase, string> = {
@@ -97,7 +98,11 @@ function StateMark({ phase, frac, secs, markAttr }: { phase: AmbientUiPhase; fra
 export function AmbientPanel(props: AmbientPanelProps) {
   const { status, entries, now, pending, needs, onSend, onStop } = props
   const phase = derivePhase(status ? { ...status, needs: status.needs ?? !!needs } : status, entries, now)
-  const { label, sub } = panelText(phase, { activity: props.activity, driver: props.driver, step: props.step, needsTitle: needs?.title })
+  const blockedHeader = !!props.micBlocked && (phase === 'listening' || phase === 'error' || phase === 'needs')
+  const base = panelText(phase, { activity: props.activity, driver: props.driver, needsTitle: needs?.title })
+  const label = blockedHeader ? 'Can’t hear you' : base.label
+  const sub = blockedHeader ? 'Mic off · typing still works' : base.sub
+  const micSlash = (size: number) => <svg data-testid="ambient-panel-mic-slash" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--ink3)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2M2.5 2.5l11 11" /></svg>
   const frac = pending ? clampFrac(pending.secondsLeft) : 0
   const secs = pending ? Math.max(0, pending.secondsLeft) : 0
   const { onError } = props
@@ -136,13 +141,17 @@ export function AmbientPanel(props: AmbientPanelProps) {
   return (
     <div data-testid="ambient-panel" data-phase={phase} style={{ width: 360, height: 500, boxSizing: 'border-box', borderRadius: 20, background: 'var(--surf)', border: '1px solid var(--line)', boxShadow: '0 14px 40px var(--shadow)', display: 'flex', flexDirection: 'column', overflow: 'hidden', font: '400 14px Inter,sans-serif', color: 'var(--ink)' }}>
       <div data-testid="ambient-panel-header" data-drag="drag" style={{ ...DRAG, padding: '12px 10px 12px 12px', display: 'flex', alignItems: 'center', gap: 10, borderBottom: '1px solid var(--line)' }}>
-        <StateMark phase={phase === 'needs' || phase === 'error' ? 'listening' : phase} markAttr={phase === 'needs' ? 'listening' : phase} frac={frac} secs={secs} />
+        {blockedHeader
+          ? <span data-testid="ambient-panel-mark" data-mark="blocked" style={{ width: 36, height: 36, borderRadius: '50%', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surf2)' }}>{micSlash(18)}</span>
+          : <StateMark phase={phase === 'needs' || phase === 'error' ? 'listening' : phase} markAttr={phase === 'needs' ? 'listening' : phase} frac={frac} secs={secs} />}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span data-testid="ambient-panel-label" style={{ font: '600 15px Inter,sans-serif', color: 'var(--ink)' }}>{label}</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden' }}>
-            {phase !== 'speaking'
+            {blockedHeader ? null : props.micBlocked
+              ? <span data-testid="ambient-panel-mic" data-mic="off" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--ink3)' }}>{micSlash(13)}Mic off</span>
+              : phase !== 'speaking'
               ? <span data-testid="ambient-panel-mic" data-mic="on" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--clayT)' }}><span data-testid="ambient-panel-mic-dot" aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--clay)' }} />Mic on</span>
-              : <span data-testid="ambient-panel-mic" data-mic="paused" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--ink3)' }}><svg data-testid="ambient-panel-mic-slash" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--ink3)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2M2.5 2.5l11 11" /></svg>Mic paused</span>}
+              : <span data-testid="ambient-panel-mic" data-mic="paused" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--ink3)' }}>{micSlash(13)}Mic paused</span>}
             <span data-testid="ambient-panel-sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
           </span>
         </div>
@@ -216,7 +225,7 @@ export function AmbientPanel(props: AmbientPanelProps) {
                 <span data-testid="ambient-panel-activity-summary" style={{ font: '600 14px Inter,sans-serif', fontWeight: 600, color: 'var(--ink)' }}>{props.activity || 'Working'}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span data-testid="ambient-panel-activity-driver" style={{ fontSize: 12, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{(props.driver || 'Session Manager') + (props.step ? ' · ' + props.step : '')}</span>
+                <span data-testid="ambient-panel-activity-driver" style={{ fontSize: 12, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{props.driver || 'Session Manager'}</span>
                 {barPct != null && (
                   <div aria-hidden="true" style={{ flex: 1, height: 3, borderRadius: 2, background: 'var(--line)', overflow: 'hidden' }}>
                     <div data-testid="ambient-panel-activity-bar" style={{ width: `${barPct}%`, height: 3, background: 'var(--ink)' }} />

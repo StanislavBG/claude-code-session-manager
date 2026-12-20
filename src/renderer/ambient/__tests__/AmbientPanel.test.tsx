@@ -23,7 +23,7 @@ describe('AmbientPanel header', () => {
   const cases: Array<[string, Partial<AmbientPanelProps>, string, string]> = [
     ['listening', {}, 'Listening', 'Say “stop” any time'],
     ['thinking', { status: on('thinking') }, 'Thinking', 'Working out what you asked'],
-    ['acting', { status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', step: 'Step 2 of 3' }, 'Acting', 'Opening burrow'],
+    ['acting', { status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', stepNum: 2, steps: 3 }, 'Acting', 'Opening burrow'],
     ['speaking', { status: on('speaking') }, 'Speaking', 'while I talk'],
     ['confirm', { status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'Merge', secondsLeft: 15 } }, 'Waiting for you', 'Confirm or deny'],
     ['needs', { needs: { title: 'burrow', question: 'Legacy too?' } }, 'Listening', 'Say “stop” any time'],
@@ -124,11 +124,11 @@ describe('AmbientPanel cards', () => {
     expect(q('ambient-panel-confirm-bar')!.style.width).toBe('100%')
   })
   it('acting card shows summary over driver line with spinner', () => {
-    render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', step: 'Step 2 of 3', entries: [{ kind: 'you', text: 'open the burrow session' }] })
+    render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager', stepNum: 2, steps: 3, entries: [{ kind: 'you', text: 'open the burrow session' }] })
     const card = q('ambient-panel-activity')!
     expect(q('ambient-panel-activity-summary')!.textContent).toBe('Opening burrow')
-    expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager · Step 2 of 3')
-    expect(q('ambient-panel-activity-bar')).toBeNull()
+    expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager')
+    expect(q('ambient-panel-activity-bar')).not.toBeNull()
     render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager' })
     expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager')
   })
@@ -221,6 +221,33 @@ describe('AmbientPanel board polish', () => {
     expect(m.textContent).toContain('Microphone is blocked')
     expect(m.textContent).toContain('Ambient can’t hear you until Session Manager is allowed to use the microphone in your system settings. You can still type below.')
     expect(m.querySelector('button')).toBeNull()
+  })
+  it('micBlocked: listening/error/needs header reads Can’t hear you, still after ERROR_SHOW_MS', () => {
+    const entry = { kind: 'error' as const, code: 'mic-error', text: 'denied', at: 900 }
+    for (const p of [{}, { entries: [entry], now: 900 + 7000 }, { needs: { title: 'Burrow', question: '?' } }] as Partial<AmbientPanelProps>[]) {
+      render({ ...p, micBlocked: true })
+      expect(q('ambient-panel-label')!.textContent).toBe('Can’t hear you')
+      expect(q('ambient-panel-sub')!.textContent).toBe('Mic off · typing still works')
+      expect(q('ambient-panel-mark')!.querySelector('[data-testid="ambient-panel-mic-slash"]')).not.toBeNull()
+      expect(q('ambient-panel-mic')).toBeNull()
+      expect(q('ambient-panel-header')!.textContent).not.toContain('Mic on')
+    }
+    render({ micBlocked: false })
+    expect(q('ambient-panel-label')!.textContent).toBe('Listening')
+    expect(q('ambient-panel-mic')!.textContent).toBe('Mic on')
+  })
+  it('micBlocked on a busy phase keeps its label but the chip reads Mic off', () => {
+    for (const s of ['thinking', 'acting', 'speaking']) {
+      render({ status: on(s), micBlocked: true })
+      expect(q('ambient-panel-mic')!.textContent).toBe('Mic off')
+      expect(q('ambient-panel-header')!.querySelectorAll('[data-testid="ambient-panel-mic-slash"]').length).toBe(1)
+      expect(q('ambient-panel-header')!.textContent).not.toContain('Mic on')
+    }
+    render({ status: on('acting'), micBlocked: true })
+    expect(q('ambient-panel-label')!.textContent).toBe('Acting')
+    render({ status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'X', secondsLeft: 10 }, micBlocked: true })
+    expect(q('ambient-panel-label')!.textContent).toBe('Waiting for you')
+    expect(q('ambient-panel-mic')!.textContent).toBe('Mic off')
   })
   it('confirm summary and Confirm label weigh 500', () => {
     render({ status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'X', secondsLeft: 10 } })

@@ -176,7 +176,7 @@ export function AmbientWidget() {
             stepNum={typeof a?.step === 'number' ? a.step : undefined}
             steps={typeof a?.steps === 'number' ? a.steps : undefined}
             heard={voice.heard}
-            step={a?.step ? `Step ${a.step}${a.steps ? ` of ${a.steps}` : ''}` : undefined}
+            micBlocked={!!voice.error}
             pending={pending ? { summary: pending.summary, secondsLeft } : null}
             needs={need ? { epicId: need.epicId, title: need.title, question: need.question } : null}
             onError={(msg) => addError(msg, 'open-failed')}

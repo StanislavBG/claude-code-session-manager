@@ -107,7 +107,6 @@ function isDir(dir, statSync) {
   }
 }
 
-/** The Epic record for a session id: active-index first, else a bounded scan of archived `<id>.json`. */
 /** True when refs/heads/<branch> exists in `gitCwd`. Never throws (unknown → true, keep old text). */
 function defaultBranchExists(gitCwd, branch) {
   if (!gitCwd) return true;
@@ -124,6 +123,7 @@ function projectRootOfSafe(cwd) {
   try { return projectRootOf(cwd); } catch { return cwd; }
 }
 
+/** The Epic record for a session id: active-index first, else a bounded scan of archived `<id>.json`. */
 function findEpic(cwd, claudeSessionId, deps) {
   try {
     for (const s of Object.values((deps.readActiveIndex || readActiveIndex)(cwd).sessions || {})) {

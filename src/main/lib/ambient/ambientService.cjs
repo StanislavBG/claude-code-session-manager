@@ -71,12 +71,20 @@ function createAmbientService(input) {
   let running = false;
   let current = null; // { controller, gen }
   let gen = 0;
-  let pending = null; // { confirmId, settle(bool) }
+  /** FIFO of open confirmations; [0] is the one shown. */
+  /** @type {Array<{confirmId: string, summary: string, at: number, ms: number, external: boolean, settle: (v: any) => void, cancel: () => void}>} */
+  const confirms = [];
   let confirmSeq = 0;
   let drainPromise = Promise.resolve();
 
   const safe = (fn) => { try { const r = fn(); if (r && typeof r.catch === 'function') r.catch(() => {}); return r; } catch { return undefined; } };
-  function emitStatus() { safe(() => deps.emit('ambient:status', status())); }
+  function emitStatus(entry) {
+    safe(() => {
+      const st = status();
+      if (entry) st.entry = entry;
+      deps.emit('ambient:status', st);
+    });
+  }
   function setState(s) { state = enabled ? s : 'off'; emitStatus(); }
   function pushLast(e) { lastTurns.push(e); while (lastTurns.length > MAX_LAST) lastTurns.shift(); }
 
@@ -87,6 +95,7 @@ function createAmbientService(input) {
     if (enabled) setState('speaking');
     safe(() => deps.speak(text));
     if (enabled && state === 'speaking') setState(prev === 'speaking' ? 'listening' : prev);
+    emitStatus({ at: deps.now(), who: 'agent', text });
   }
 
   function audit(turnId, action, ok, say) {
@@ -101,50 +110,75 @@ function createAmbientService(input) {
   }
 
   function status() {
-    return { enabled, state, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
+    const st = { enabled, state, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
+    const c = confirms[0];
+    if (c) st.pending = { confirmId: c.confirmId, summary: c.summary, countdownS: Math.max(0, Math.ceil((c.at + c.ms - deps.now()) / 1000)) };
+    return st;
   }
 
-  function denyPending() {
-    if (pending) { const p = pending; pending = null; p.settle(false); }
+  /** Settle (false) every confirmation matching pred; shows the next head if the head went. */
+  function denyWhere(pred) {
+    // queued ones first (silently), then the head, so only a surviving next one is spoken
+    for (const c of confirms.slice().reverse()) if (pred(c)) c.settle(false);
+  }
+  function denyPending() { denyWhere(() => true); }
+
+  function showHead() {
+    const c = confirms[0];
+    if (c) speakOut(c.summary);
+    emitStatus();
   }
 
-  /** Speak a summary and wait <= ms for answer(). */
-  function askConfirm(summary, ms = CONFIRM_MS, onAnswer) {
-    denyPending();
-    const confirmId = 'c' + (++confirmSeq);
+  function removeConfirm(confirmId) {
+    const i = confirms.findIndex((c) => c.confirmId === confirmId);
+    if (i < 0) return false;
+    confirms.splice(i, 1);
+    if (i === 0) showHead();
+    return true;
+  }
+
+  /** Queue a confirmation (FIFO); speaks its summary when it reaches the head; resolves <= ms after the request. */
+  function askConfirm(summary, ms = CONFIRM_MS, onAnswer, opts = {}) {
+    const confirmId = opts.confirmId || ('c' + (++confirmSeq));
     let timer = null;
     let quiet = false;
+    let done = false;
     const p = new Promise((resolve) => {
       const settle = (v) => {
+        if (done) return;
+        done = true;
         if (timer !== null) clearT(timer);
-        if (pending && pending.confirmId === confirmId) pending = null;
         resolve(v === true);
+        removeConfirm(confirmId);
       };
-      pending = { confirmId, settle, cancel: () => { quiet = true; settle(false); } };
+      confirms.push({ confirmId, summary, at: deps.now(), ms, external: !!opts.external, settle, cancel: () => { quiet = true; settle(false); } });
       timer = deps.setTimeout(() => settle(false), ms);
     });
-    speakOut(summary);
+    if (confirms.length === 1) showHead();
+    else emitStatus();
     if (onAnswer) p.then((v) => { if (!quiet) safe(() => onAnswer(v)); });
     return { confirmId, promise: p };
   }
 
   function answer({ confirmId, approved } = /** @type {any} */ ({})) {
-    if (!pending || (confirmId && pending.confirmId !== confirmId)) return { ok: false, reason: 'no-pending' };
-    const p = pending; pending = null; p.settle(approved === true);
+    const c = confirms[0];
+    if (!c || (confirmId && c.confirmId !== confirmId)) return { ok: false, reason: 'no-pending' };
+    c.settle(approved === true);
     return { ok: true };
   }
 
   function addExternalConfirm({ confirmId, summary, countdownS, onAnswer } = /** @type {any} */ ({})) {
     const ms = Math.max(1, Number(countdownS) || 30) * 1000;
-    const c = askConfirm(String(summary || 'Confirm?'), ms, onAnswer);
-    if (confirmId && pending && pending.confirmId === c.confirmId) pending.confirmId = confirmId;
-    return { ok: true, confirmId: confirmId || c.confirmId };
+    const id = (confirmId && !confirms.some((c) => c.confirmId === confirmId)) ? String(confirmId) : undefined;
+    const c = askConfirm(String(summary || 'Confirm?'), ms, onAnswer, { confirmId: id, external: true });
+    return { ok: true, confirmId: c.confirmId };
   }
 
-  /** Settled elsewhere (e.g. main-window dialog): drop the pending entry without calling onAnswer. */
+  /** Settled elsewhere (e.g. main-window dialog): drop the entry (shown or queued) without calling onAnswer. */
   function cancelExternalConfirm(confirmId) {
-    if (!pending || !confirmId || pending.confirmId !== confirmId) return { ok: false, reason: 'no-pending' };
-    const p = pending; pending = null; p.cancel();
+    const c = confirmId ? confirms.find((x) => x.confirmId === confirmId) : null;
+    if (!c) return { ok: false, reason: 'no-pending' };
+    c.cancel();
     emitStatus();
     return { ok: true };
   }
@@ -264,6 +298,9 @@ function createAmbientService(input) {
       case 'op': {
         const op = ops.find((o) => o.name === a.op);
         if (!op) return fail('That operation is not allowed by voice.');
+        const oa = a.args && typeof a.args === 'object' ? a.args : {};
+        if (typeof oa.epicId === 'string' && !live.some((s) => s.epicId === oa.epicId)) return fail("I don't know that session.");
+        if (typeof oa.cwd === 'string' && !live.some((s) => s.cwd === oa.cwd)) return fail("I don't know that session.");
         if (op.kind === 'set' && !(await gate(item, res.say))) return;
         return runDriver(item, 'sm', { name: 'op', args: { op: a.op, args: a.args } }, 'op:' + a.op, true);
       }
@@ -307,17 +344,17 @@ function createAmbientService(input) {
     switch (parsed.kind) {
       case 'stop': stop(); audit(turnId, 'stop', true, ''); break;
       case 'confirm': case 'deny':
-        if (pending) { answer({ confirmId: pending.confirmId, approved: parsed.kind === 'confirm' }); audit(turnId, parsed.kind, true, ''); } else speakOut('Nothing to confirm.', entry);
+        if (confirms.length) { answer({ confirmId: confirms[0].confirmId, approved: parsed.kind === 'confirm' }); audit(turnId, parsed.kind, true, ''); } else speakOut('Nothing to confirm.', entry);
         break;
       case 'agent': case 'dictate':
-        if (parsed.kind === 'agent') denyPending();
+        if (parsed.kind === 'agent') denyWhere((c) => !c.external);
         queue.push({ turnId, parsed, entry });
         if (queue.length > MAX_QUEUE) { queue.shift(); speakOut('Dropped one request.'); }
         if (!running) drainPromise = drain();
         break;
       default: break;
     }
-    emitStatus();
+    emitStatus({ at: entry.at, who: 'you', text: entry.text });
     return { ok: true, turnId };
   }
 

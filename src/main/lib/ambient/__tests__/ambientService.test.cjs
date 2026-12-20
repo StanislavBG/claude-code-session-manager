@@ -291,3 +291,121 @@ test('cancelExternalConfirm: clears pending without calling onAnswer', async () 
   expect(onAnswer).not.toHaveBeenCalled();
   expect(svc.answer({ confirmId: 'd1', approved: true })).toEqual({ ok: false, reason: 'no-pending' });
 });
+
+const pushes = (deps) => deps.emit.mock.calls.filter((c) => c[0] === 'ambient:status').map((c) => c[1]);
+
+test('pending in status and pushes; countdown measured from request time', async () => {
+  let t = 0;
+  const { svc, deps } = mk({ now: () => t });
+  svc.setEnabled(true, { silent: true });
+  expect(svc.status().pending).toBeUndefined();
+  svc.addExternalConfirm({ confirmId: 'x1', summary: 'Approve?', countdownS: 20, onAnswer: () => {} });
+  expect(pushes(deps).at(-1).pending).toEqual({ confirmId: 'x1', summary: 'Approve?', countdownS: 20 });
+  t = 5000;
+  expect(svc.status().pending).toEqual({ confirmId: 'x1', summary: 'Approve?', countdownS: 15 });
+  svc.answer({ confirmId: 'x1', approved: false });
+  expect(svc.status().pending).toBeUndefined();
+  expect(pushes(deps).at(-1).pending).toBeUndefined();
+  // spoken gate
+  const judgeTurn = vi.fn(async () => ({ say: 'Start one?', action: { kind: 'new_session', cwd: '/p/a' } }));
+  const m = mk({ judgeTurn });
+  m.svc.setEnabled(true, { silent: true });
+  m.svc.handleTurn({ source: 'voice', text: 'start' });
+  await flush();
+  expect(m.svc.status().pending).toMatchObject({ summary: 'Start one?', countdownS: 30 });
+  expect(pushes(m.deps).some((p) => p.pending && p.pending.summary === 'Start one?')).toBe(true);
+  m.svc.stop();
+});
+
+test('entry only on line pushes; status() never carries entry', async () => {
+  const { svc, deps } = mk();
+  svc.setEnabled(true, { silent: true });
+  deps.emit.mockClear();
+  svc.handleTurn({ source: 'voice', text: 'what is up' });
+  await svc.idle();
+  const ps = pushes(deps);
+  const withEntry = ps.filter((p) => p.entry);
+  expect(withEntry.map((p) => p.entry)).toEqual([{ at: 1000, who: 'you', text: 'what is up' }, { at: 1000, who: 'agent', text: 'ok' }]);
+  expect(ps.length).toBeGreaterThan(2);
+  expect(svc.status().entry).toBeUndefined();
+});
+
+test('FIFO across external and spoken gates', async () => {
+  vi.useFakeTimers();
+  const judgeTurn = vi.fn(async () => ({ say: 'Start one?', action: { kind: 'new_session', cwd: '/p/a' } }));
+  const { svc, runs, spoken } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  const on1 = vi.fn();
+  svc.addExternalConfirm({ confirmId: 'x1', summary: 'Ext?', countdownS: 60, onAnswer: on1 });
+  svc.handleTurn({ source: 'voice', text: 'start' });
+  await flush();
+  expect(on1).not.toHaveBeenCalled();
+  expect(svc.status().pending.confirmId).toBe('x1');
+  expect(spoken).toEqual(['Ext?']);
+  svc.handleTurn({ source: 'voice', text: 'yes' });
+  await flush();
+  expect(on1).toHaveBeenCalledWith(true);
+  expect(svc.status().pending.summary).toBe('Start one?');
+  expect(spoken.at(-1)).toBe('Start one?');
+  svc.handleTurn({ source: 'voice', text: 'yes' });
+  await flush();
+  expect(runs.map((r) => r.action.name)).toEqual(['new_session']);
+});
+
+test('cancelExternalConfirm removes a queued confirmation', async () => {
+  const { svc } = mk();
+  svc.setEnabled(true, { silent: true });
+  const on1 = vi.fn(); const on2 = vi.fn();
+  svc.addExternalConfirm({ confirmId: 'a', summary: 'A', countdownS: 60, onAnswer: on1 });
+  svc.addExternalConfirm({ confirmId: 'b', summary: 'B', countdownS: 60, onAnswer: on2 });
+  expect(svc.cancelExternalConfirm('b')).toEqual({ ok: true });
+  expect(svc.status().pending.confirmId).toBe('a');
+  svc.answer({ approved: true });
+  await flush();
+  expect(on1).toHaveBeenCalledWith(true);
+  expect(on2).not.toHaveBeenCalled();
+  expect(svc.status().pending).toBeUndefined();
+});
+
+test('agent turn keeps external confirmations, drops spoken ones', async () => {
+  vi.useFakeTimers();
+  const judgeTurn = vi.fn()
+    .mockResolvedValueOnce({ say: 'Start one?', action: { kind: 'new_session', cwd: '/p/a' } })
+    .mockResolvedValueOnce({ say: 'Hi', action: { kind: 'none' } });
+  const { svc, runs } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'start' });
+  await flush();
+  const on1 = vi.fn();
+  svc.addExternalConfirm({ confirmId: 'x1', summary: 'Ext?', countdownS: 60, onAnswer: on1 });
+  svc.handleTurn({ source: 'voice', text: 'hello' });
+  await flush();
+  expect(on1).not.toHaveBeenCalled();
+  expect(svc.status().pending.confirmId).toBe('x1');
+  expect(runs).toEqual([]);
+});
+
+test('stop and disable drain the queue', async () => {
+  for (const how of ['stop', 'off']) {
+    const { svc } = mk();
+    svc.setEnabled(true, { silent: true });
+    const on1 = vi.fn(); const on2 = vi.fn();
+    svc.addExternalConfirm({ confirmId: 'a', summary: 'A', countdownS: 60, onAnswer: on1 });
+    svc.addExternalConfirm({ confirmId: 'b', summary: 'B', countdownS: 60, onAnswer: on2 });
+    if (how === 'stop') svc.stop(); else svc.setEnabled(false);
+    await flush();
+    expect(on1).toHaveBeenCalledWith(false);
+    expect(on2).toHaveBeenCalledWith(false);
+    expect(svc.status().pending).toBeUndefined();
+  }
+});
+
+test('op args plan check: unknown epicId refused', async () => {
+  const judgeTurn = vi.fn(async () => ({ say: 'Getting it', action: { kind: 'op', op: 'epic.get', args: { epicId: 'nope' } } }));
+  const { svc, runs, spoken } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  svc.handleTurn({ source: 'voice', text: 'get nope' });
+  await svc.idle();
+  expect(runs).toEqual([]);
+  expect(spoken).toEqual(["I don't know that session."]);
+});

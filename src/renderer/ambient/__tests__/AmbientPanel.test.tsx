@@ -27,7 +27,7 @@ describe('AmbientPanel header', () => {
     ['speaking', { status: on('speaking') }, 'Speaking', 'while I talk'],
     ['confirm', { status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'Merge', secondsLeft: 15 } }, 'Waiting for you', 'Confirm or deny'],
     ['needs', { needs: { title: 'burrow', question: 'Legacy too?' } }, 'Listening', 'Say “stop” any time'],
-    ['error', { entries: [{ kind: 'error', text: 'boom', at: 900 }] }, 'Didn’t work', 'Say it again, or type it'],
+    ['error', { entries: [{ kind: 'error', text: 'boom', at: 900 }] }, 'Listening', 'Say “stop” any time'],
   ]
   for (const [phase, p, label, sub] of cases) {
     it(`renders ${phase}`, () => {
@@ -128,7 +128,7 @@ describe('AmbientPanel cards', () => {
     const card = q('ambient-panel-activity')!
     expect(q('ambient-panel-activity-summary')!.textContent).toBe('Opening burrow')
     expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager · Step 2 of 3')
-    expect(card.querySelector('svg.spin')).not.toBeNull()
+    expect(q('ambient-panel-activity-bar')).toBeNull()
     render({ status: on('acting'), activity: 'Opening burrow', driver: 'Session Manager' })
     expect(q('ambient-panel-activity-driver')!.textContent).toBe('Session Manager')
   })
@@ -166,6 +166,66 @@ describe('AmbientPanel cards', () => {
       const onError = await press()
       expect(onError).toHaveBeenCalledTimes(1); expect(onError.mock.calls[0][0]).toContain('boom')
     })
+  })
+})
+
+describe('AmbientPanel board polish', () => {
+  it('needs card buttons stay on one line', () => {
+    render({ needs: { title: 'a very long session title indeed', question: 'Q', epicId: 'e' } })
+    expect(q('ambient-panel-needs-open')!.style.whiteSpace).toBe('nowrap')
+    const h = q('ambient-panel-needs-hint')!.style
+    expect(h.whiteSpace).toBe('nowrap'); expect(h.textOverflow).toBe('ellipsis'); expect(h.overflow).toBe('hidden')
+  })
+  it('acting: arrow mark and step bar', () => {
+    render({ status: on('acting'), activity: 'Opening', stepNum: 2, steps: 3 })
+    expect(q('ambient-panel-mark')!.dataset.mark).toBe('acting')
+    expect(q('ambient-panel-mark-acting-arrow')!.querySelector('path')!.getAttribute('d')).toBe('M3.5 2.5l9 4.25-4 1.25-1.25 4z')
+    expect(q('ambient-panel-activity-bar')!.style.width).toBe('67%')
+    render({ status: on('acting'), activity: 'Opening', stepNum: 5, steps: 3 })
+    expect(q('ambient-panel-activity-bar')!.style.width).toBe('100%')
+    render({ status: on('acting'), activity: 'Opening' })
+    expect(q('ambient-panel-activity-bar')).toBeNull()
+  })
+  it('speaking: speaker glyph, mic-slash, spoken line weight 500', () => {
+    render({ status: on('speaking'), entries: [{ kind: 'agent', text: 'hi' }] })
+    expect(q('ambient-panel-mark')!.dataset.mark).toBe('speaking')
+    expect(q('ambient-panel-mark-speaking-glyph')).not.toBeNull()
+    expect(q('ambient-panel-mic')!.querySelector('[data-testid="ambient-panel-mic-slash"]')).not.toBeNull()
+    const line = container.querySelector('[data-now="true"] div') as HTMLElement
+    expect(line.style.fontWeight).toBe('500')
+  })
+  it('thinking row shows even without a you entry', () => {
+    render({ status: on('thinking') })
+    expect(q('ambient-panel-thinking-row')!.textContent).toBe('Thinking…')
+    render()
+    expect(q('ambient-panel-thinking-row')).toBeNull()
+  })
+  it('listening: heard partial is a dashed italic interim bubble; empty renders none', () => {
+    render({ heard: 'open the bur' })
+    const b = q('ambient-entry-interim')!.firstElementChild as HTMLElement
+    expect(b.textContent).toContain('open the bur')
+    expect(b.style.border).toContain('dashed'); expect(b.style.fontStyle).toBe('italic')
+    render({ heard: '   ' })
+    expect(q('ambient-entry-interim')).toBeNull()
+    render({ status: on('thinking'), heard: 'x' })
+    expect(q('ambient-entry-interim')).toBeNull()
+  })
+  it('error: listening header, triangle glyph, 85% width, mic-blocked card', () => {
+    render({ entries: [{ kind: 'error', text: 'boom', at: 900 }] })
+    expect(q('ambient-panel-label')!.textContent).toBe('Listening')
+    const e = container.querySelector('[data-testid="ambient-entry"][data-kind="error"]') as HTMLElement
+    expect(e.style.maxWidth).toBe('85%')
+    expect(e.querySelector('[data-testid="ambient-entry-error-glyph"] path')!.getAttribute('d')).toBe('M8 2.25l6 10.5H2z')
+    render({ entries: [{ kind: 'error', code: 'mic-error', text: 'denied', at: 900 }] })
+    const m = q('ambient-panel-mic-blocked')!
+    expect(m.textContent).toContain('Microphone is blocked')
+    expect(m.textContent).toContain('Ambient can’t hear you until Session Manager is allowed to use the microphone in your system settings. You can still type below.')
+    expect(m.querySelector('button')).toBeNull()
+  })
+  it('confirm summary and Confirm label weigh 500', () => {
+    render({ status: on('listening', { pending: { confirmId: 'c' } }), pending: { summary: 'X', secondsLeft: 10 } })
+    expect(q('ambient-panel-confirm-summary')!.style.fontWeight).toBe('500')
+    expect(q('ambient-panel-confirm-yes')!.style.fontWeight).toBe('500')
   })
 })
 

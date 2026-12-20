@@ -7,6 +7,8 @@ export type AmbientPanelEntry = {
   kind: 'you' | 'agent' | 'error' | 'system'
   text: string
   source?: 'voice' | 'typed'
+  /** Error code; 'mic-error' renders board 23's Microphone-is-blocked card. */
+  code?: string
   at?: number
 }
 export interface AmbientPanelPending { summary: string; step?: string; secondsLeft: number }
@@ -19,6 +21,11 @@ export interface AmbientPanelProps {
   activity?: string
   driver?: string
   step?: string
+  /** Numeric progress for the acting bar (board 05); no bar without steps. */
+  stepNum?: number
+  steps?: number
+  /** Live voice partial; shown as the interim you bubble while listening (board 03). */
+  heard?: string
   pending?: AmbientPanelPending | null
   needs?: AmbientPanelNeeds | null
   onSend: (text: string) => void
@@ -43,11 +50,11 @@ export function panelText(p: AmbientUiPhase, o: { activity?: string; driver?: st
   // Board 05: acting reads 'Acting' over the activity summary.
   const label: Record<AmbientUiPhase, string> = {
     off: 'Off', listening: 'Listening', thinking: 'Thinking', acting: 'Acting', speaking: 'Speaking',
-    error: 'Didn’t work', needs: 'Listening', confirm: 'Waiting for you',
+    error: 'Listening', needs: 'Listening', confirm: 'Waiting for you',
   }
   const sub: Record<AmbientUiPhase, string> = {
     off: '', listening: 'Say “stop” any time', thinking: 'Working out what you asked', acting: o.activity || '', speaking: 'while I talk',
-    error: 'Say it again, or type it', needs: 'Say “stop” any time', confirm: 'Confirm or deny',
+    error: 'Say “stop” any time', needs: 'Say “stop” any time', confirm: 'Confirm or deny',
   }
   return { label: label[p], sub: sub[p] }
 }
@@ -56,7 +63,7 @@ function clampFrac(secondsLeft: number): number {
   return Math.max(0, Math.min(1, secondsLeft / CONFIRM_TOTAL_S))
 }
 
-function StateMark({ phase, frac, secs }: { phase: AmbientUiPhase; frac: number; secs: number }) {
+function StateMark({ phase, frac, secs, markAttr }: { phase: AmbientUiPhase; frac: number; secs: number; markAttr?: AmbientUiPhase }) {
   const base: CSSProperties = { width: 36, height: 36, borderRadius: '50%', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }
   if (phase === 'confirm') {
     const c = 2 * Math.PI * 16.5
@@ -75,16 +82,13 @@ function StateMark({ phase, frac, secs }: { phase: AmbientUiPhase; frac: number;
     return <span data-testid="ambient-panel-mark" data-mark="thinking" style={{ ...base, background: 'var(--surf2)' }}><span className="dots" aria-hidden="true" style={{ display: 'inline-flex', gap: 4 }}><i /><i style={{ animationDelay: '.2s' }} /><i style={{ animationDelay: '.4s' }} /></span></span>
   }
   if (phase === 'acting') {
-    return <span data-testid="ambient-panel-mark" data-mark="acting" style={{ ...base, background: 'var(--surf2)' }}><svg className="spin" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--line)" strokeWidth="3" /><path d="M16 3a13 13 0 0113 13" fill="none" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" /></svg></span>
+    return <span data-testid="ambient-panel-mark" data-mark="acting" style={{ ...base, background: 'var(--surf2)' }}><svg className="spin" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" style={{ position: 'absolute' }}><circle cx="16" cy="16" r="13" fill="none" stroke="var(--line)" strokeWidth="3" /><path d="M16 3a13 13 0 0113 13" fill="none" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" /></svg><svg data-testid="ambient-panel-mark-acting-arrow" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 2.5l9 4.25-4 1.25-1.25 4z" /></svg></span>
   }
   if (phase === 'speaking') {
-    return <span data-testid="ambient-panel-mark" data-mark="speaking" style={{ ...base, background: 'var(--surf2)' }}><span className="bars" aria-hidden="true" style={{ display: 'inline-flex', gap: 3, alignItems: 'center', height: 16 }}><i style={{ height: 8 }} /><i style={{ height: 14, animationDelay: '.15s' }} /><i style={{ height: 10, animationDelay: '.3s' }} /></span></span>
-  }
-  if (phase === 'error') {
-    return <span data-testid="ambient-panel-mark" data-mark={phase} style={{ ...base, background: 'var(--clayTint)', color: 'var(--clayT)', font: '700 16px Inter,sans-serif' }} aria-hidden="true">!</span>
+    return <span data-testid="ambient-panel-mark" data-mark="speaking" style={{ ...base, background: 'var(--surf2)' }}><svg data-testid="ambient-panel-mark-speaking-glyph" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 6h2.5l3.25-2.75v9.5L5 10H2.5z" /><path d="M10.75 5.75a3.25 3.25 0 010 4.5M12.75 3.75a6 6 0 010 8.5" /></svg></span>
   }
   return (
-    <span data-testid="ambient-panel-mark" data-mark={phase} style={{ ...base, background: phase === 'off' ? 'var(--surf2)' : 'var(--clay)' }}>
+    <span data-testid="ambient-panel-mark" data-mark={markAttr ?? phase} style={{ ...base, background: phase === 'off' ? 'var(--surf2)' : 'var(--clay)' }}>
       <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke={phase === 'off' ? 'var(--ink3)' : '#fff'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2" /></svg>
     </span>
   )
@@ -97,6 +101,9 @@ export function AmbientPanel(props: AmbientPanelProps) {
   const frac = pending ? clampFrac(pending.secondsLeft) : 0
   const secs = pending ? Math.max(0, pending.secondsLeft) : 0
   const { onError } = props
+  const heardText = phase === 'listening' ? (props.heard ?? '').trim() : ''
+  const barPct = props.steps && props.steps > 0 && props.stepNum != null
+    ? Math.max(0, Math.min(100, Math.round((props.stepNum / props.steps) * 100))) : null
   const openSession = () => {
     const epicId = needs?.epicId
     if (!epicId) { onError?.('Could not open the session: no session id'); return }
@@ -129,13 +136,13 @@ export function AmbientPanel(props: AmbientPanelProps) {
   return (
     <div data-testid="ambient-panel" data-phase={phase} style={{ width: 360, height: 500, boxSizing: 'border-box', borderRadius: 20, background: 'var(--surf)', border: '1px solid var(--line)', boxShadow: '0 14px 40px var(--shadow)', display: 'flex', flexDirection: 'column', overflow: 'hidden', font: '400 14px Inter,sans-serif', color: 'var(--ink)' }}>
       <div data-testid="ambient-panel-header" data-drag="drag" style={{ ...DRAG, padding: '12px 10px 12px 12px', display: 'flex', alignItems: 'center', gap: 10, borderBottom: '1px solid var(--line)' }}>
-        <StateMark phase={phase === 'needs' ? 'listening' : phase} frac={frac} secs={secs} />
+        <StateMark phase={phase === 'needs' || phase === 'error' ? 'listening' : phase} markAttr={phase === 'needs' ? 'listening' : phase} frac={frac} secs={secs} />
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span data-testid="ambient-panel-label" style={{ font: '600 15px Inter,sans-serif', color: 'var(--ink)' }}>{label}</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden' }}>
             {phase !== 'speaking'
               ? <span data-testid="ambient-panel-mic" data-mic="on" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--clayT)' }}><span data-testid="ambient-panel-mic-dot" aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--clay)' }} />Mic on</span>
-              : <span data-testid="ambient-panel-mic" data-mic="paused" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--ink3)' }}>Mic paused</span>}
+              : <span data-testid="ambient-panel-mic" data-mic="paused" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, font: '500 12px Inter,sans-serif', color: 'var(--ink3)' }}><svg data-testid="ambient-panel-mic-slash" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--ink3)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2M2.5 2.5l11 11" /></svg>Mic paused</span>}
             <span data-testid="ambient-panel-sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
           </span>
         </div>
@@ -166,14 +173,24 @@ export function AmbientPanel(props: AmbientPanelProps) {
               return (
                 <div key={i} data-testid="ambient-entry" data-kind="agent" data-now={isNow ? 'true' : undefined} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', maxWidth: '92%' }}>
                   {isNow && <span style={{ paddingTop: 3 }}><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="var(--ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 6h2.5l3.25-2.75v9.5L5 10H2.5z" /><path d="M10.75 5.75a3.25 3.25 0 010 4.5M12.75 3.75a6 6 0 010 8.5" /></svg></span>}
-                  <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink)' }}>{e.text}</div>
+                  <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink)', fontWeight: isNow ? 500 : undefined }}>{e.text}</div>
+                </div>
+              )
+            }
+            if (e.kind === 'error' && e.code === 'mic-error') {
+              return (
+                <div key={i} data-testid="ambient-panel-mic-blocked" data-kind="error" style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start', padding: '8px 6px' }}>
+                  <span style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--clayTint)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--clayT)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2M2.5 2.5l11 11" /></svg></span>
+                  <div style={{ font: '600 18px/1.3 Inter,sans-serif', fontWeight: 600, color: 'var(--ink)' }}>Microphone is blocked</div>
+                  <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink2)' }}>Ambient can’t hear you until Session Manager is allowed to use the microphone in your system settings. You can still type below.</div>
+                  {e.text && <div data-testid="ambient-panel-mic-blocked-detail" style={{ fontSize: 12, color: 'var(--ink3)' }}>{e.text}</div>}
                 </div>
               )
             }
             if (e.kind === 'error') {
               return (
-                <div key={i} data-testid="ambient-entry" data-kind="error" style={{ background: 'var(--clayTint)', borderRadius: 12, padding: '9px 12px', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                  <span style={{ paddingTop: 2 }}><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="var(--clayT)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.25l6 10.5H2z" /><path d="M8 6.5v3M8 11.25h.01" /></svg></span>
+                <div key={i} data-testid="ambient-entry" data-kind="error" style={{ maxWidth: '85%', background: 'var(--clayTint)', borderRadius: 12, padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                  <span style={{ paddingTop: 2 }}><svg data-testid="ambient-entry-error-glyph" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0 }} fill="none" stroke="var(--clayT)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.25l6 10.5H2z" /><path d="M8 6.5v3M8 11.25h.01" /></svg></span>
                   <span style={{ fontSize: 14, lineHeight: 1.45, color: 'var(--ink)' }}>{e.text}</span>
                 </div>
               )
@@ -181,12 +198,30 @@ export function AmbientPanel(props: AmbientPanelProps) {
             return <div key={i} data-testid="ambient-entry" data-kind="system" style={{ alignSelf: 'center', fontSize: 12, color: 'var(--ink3)' }}>{e.text}</div>
           })}
 
+          {heardText && (
+            <div data-testid="ambient-entry-interim" data-kind="you" style={{ alignSelf: 'flex-end', maxWidth: '82%', display: 'flex', alignItems: 'flex-end', gap: 6 }}>
+              <div style={{ background: 'var(--surf)', border: '1px dashed var(--line)', color: 'var(--ink2)', borderRadius: '12px 12px 4px 12px', padding: '7px 11px', fontSize: 14, lineHeight: 1.45, fontStyle: 'italic' }}>{heardText}<span style={{ color: 'var(--clay)', fontStyle: 'normal' }}>▍</span></div>
+            </div>
+          )}
+
+          {phase === 'thinking' && (
+            <div data-testid="ambient-panel-thinking-row" style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink3)', fontSize: 13 }}>
+              <span className="dots" aria-hidden="true" style={{ display: 'inline-flex', gap: 4 }}><i /><i style={{ animationDelay: '.2s' }} /><i style={{ animationDelay: '.4s' }} /></span>Thinking…
+            </div>
+          )}
+
           {phase === 'acting' && (
-            <div data-testid="ambient-panel-activity" style={{ background: 'var(--surf2)', borderRadius: 12, padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <svg className="spin" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true" style={{ flexShrink: 0 }}><circle cx="16" cy="16" r="13" fill="none" stroke="var(--line)" strokeWidth="3" /><path d="M16 3a13 13 0 0113 13" fill="none" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" /></svg>
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span data-testid="ambient-panel-activity-summary" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)' }}>{props.activity || 'Working'}</span>
-                <span data-testid="ambient-panel-activity-driver" style={{ fontSize: 12, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{(props.driver || 'Session Manager') + (props.step ? ' · ' + props.step : '')}</span>
+            <div data-testid="ambient-panel-activity" style={{ background: 'var(--surf2)', borderRadius: 12, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span data-testid="ambient-panel-activity-summary" style={{ font: '600 14px Inter,sans-serif', fontWeight: 600, color: 'var(--ink)' }}>{props.activity || 'Working'}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span data-testid="ambient-panel-activity-driver" style={{ fontSize: 12, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{(props.driver || 'Session Manager') + (props.step ? ' · ' + props.step : '')}</span>
+                {barPct != null && (
+                  <div aria-hidden="true" style={{ flex: 1, height: 3, borderRadius: 2, background: 'var(--line)', overflow: 'hidden' }}>
+                    <div data-testid="ambient-panel-activity-bar" style={{ width: `${barPct}%`, height: 3, background: 'var(--ink)' }} />
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -198,12 +233,12 @@ export function AmbientPanel(props: AmbientPanelProps) {
                 {pending.step && <span data-testid="ambient-panel-confirm-step" style={{ fontSize: 12.5, color: 'var(--ink3)' }}>{pending.step}</span>}
                 <span data-testid="ambient-panel-confirm-secs" style={{ marginLeft: 'auto', font: '600 12.5px Inter,sans-serif', color: 'var(--clayT)', fontVariantNumeric: 'tabular-nums' }}>{Math.max(0, pending.secondsLeft)} s</span>
               </div>
-              <div data-testid="ambient-panel-confirm-summary" style={{ font: '600 16px/1.35 Inter,sans-serif', color: 'var(--ink)' }}>{pending.summary}</div>
+              <div data-testid="ambient-panel-confirm-summary" style={{ font: '500 16px/1.35 Inter,sans-serif', fontWeight: 500, color: 'var(--ink)' }}>{pending.summary}</div>
               <div aria-hidden="true" style={{ height: 3, borderRadius: 2, background: 'var(--clayTint)' }}>
                 <div data-testid="ambient-panel-confirm-bar" style={{ height: 3, borderRadius: 2, background: 'var(--clay)', width: `${Math.round(frac * 100)}%` }} />
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" data-drag="no-drag" data-testid="ambient-panel-confirm-yes" onClick={props.onConfirm} style={{ ...NO_DRAG, flex: 1, height: 36, borderRadius: 9, border: 'none', background: 'var(--clay)', color: '#fff', font: '600 14px Inter,sans-serif', cursor: 'pointer' }}>Confirm</button>
+                <button type="button" data-drag="no-drag" data-testid="ambient-panel-confirm-yes" onClick={props.onConfirm} style={{ ...NO_DRAG, flex: 1, height: 36, borderRadius: 9, border: 'none', background: 'var(--clay)', color: '#fff', font: '500 14px Inter,sans-serif', fontWeight: 500, cursor: 'pointer' }}>Confirm</button>
                 <button type="button" data-drag="no-drag" data-testid="ambient-panel-confirm-no" onClick={props.onDeny} style={{ ...NO_DRAG, flex: 1, height: 36, borderRadius: 9, border: '1px solid var(--line)', background: 'var(--surf)', color: 'var(--ink)', font: '500 14px Inter,sans-serif', cursor: 'pointer' }}>Deny</button>
               </div>
               <div style={{ fontSize: 12, color: 'var(--ink3)' }}>Or say “confirm” or “deny”.</div>
@@ -218,8 +253,8 @@ export function AmbientPanel(props: AmbientPanelProps) {
               </div>
               <div data-testid="ambient-panel-needs-question" style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink)' }}>“{needs.question}”</div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button type="button" data-drag="no-drag" data-testid="ambient-panel-needs-open" onClick={openSession} style={{ ...NO_DRAG, height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--surf)', color: 'var(--ink)', font: '500 13px Inter,sans-serif', cursor: 'pointer' }}>Open session</button>
-                <span data-testid="ambient-panel-needs-hint" style={{ fontSize: 12, color: 'var(--ink3)' }}>or say “prompt to {needs.title}: …”</span>
+                <button type="button" data-drag="no-drag" data-testid="ambient-panel-needs-open" onClick={openSession} style={{ ...NO_DRAG, height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--surf)', color: 'var(--ink)', font: '500 13px Inter,sans-serif', whiteSpace: 'nowrap', flexShrink: 0, cursor: 'pointer' }}>Open session</button>
+                <span data-testid="ambient-panel-needs-hint" style={{ fontSize: 12, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>or say “prompt to {needs.title}: …”</span>
               </div>
             </div>
           )}

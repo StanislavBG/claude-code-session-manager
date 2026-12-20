@@ -1,0 +1,76 @@
+<h1>Ambient Agent — run Session Manager by voice</h1>
+<p class="lede">Switch the Ambient Agent on, talk to it, dictate a prompt, confirm or deny an action, and stop it — all by voice.</p>
+
+<p>The <strong>Ambient Agent</strong> listens to you and runs Session Manager for you. It can
+focus a session, send it a prompt, start a new session or run a Session Manager action. It
+answers out loud. It is off until you turn it on.</p>
+
+<h2>Turn it on</h2>
+
+<p>Open the <strong>Voice</strong> window and turn on the <strong>Ambient Agent</strong> switch.
+You hear <strong>"Ambient is on."</strong> Now it is listening.</p>
+
+<h2>The floating widget</h2>
+
+<p>While it is on, a small floating widget stays on top of your screen. It shows what the agent
+is doing and what it last said. It has a text box: type a request there and press Enter when you
+cannot speak out loud. A typed request works just like a spoken one.</p>
+
+<h2>Talk to it</h2>
+
+<p>Just say what you want, for example "focus the website session" or "start a new session in
+my blog project to fix the footer". The agent works out what you mean and tells you what it did.</p>
+
+<p>Requests wait in line. At most 3 can wait. If you add a fourth, the oldest waiting one is
+dropped and you hear <strong>"Dropped one request."</strong></p>
+
+<h2>Dictate a prompt</h2>
+
+<p>Start with the word <strong>prompt</strong> to send your exact words to a session:</p>
+
+<ul>
+  <li><strong>"prompt ..."</strong> — for example "prompt add a dark mode toggle". It goes to the
+  session you last focused. If there is none, you hear "Which session?"</li>
+  <li><strong>"prompt to &lt;session&gt;: ..."</strong> — for example "prompt to website: fix the
+  footer". It goes to the session you named.</li>
+</ul>
+
+<p>You hear "Sent." or, if that session is busy, "Queued behind the running turn."</p>
+
+<h2>Confirm or deny</h2>
+
+<p>Some actions need a spoken <strong>"confirm"</strong> first: starting a new session, any
+Session Manager action that changes something, and a desktop task (except guide mode). The agent
+says what it is about to do and waits.</p>
+
+<ul>
+  <li>Say <strong>"confirm"</strong> (or "approve", "yes", "do it") to go ahead.</li>
+  <li>Say <strong>"deny"</strong> (or "no", "don't") to block it.</li>
+</ul>
+
+<p>If you say nothing for 30 seconds, it is not done and you hear <strong>"Cancelled."</strong>
+Looking things up, focusing a session and dictating never need a confirm.</p>
+
+<h2>Stop it</h2>
+
+<p>There are three ways to stop whatever the agent is doing right now:</p>
+
+<ul>
+  <li><strong>Say stop:</strong> say "stop", "cancel" or "never mind".</li>
+  <li><strong>The Stop button</strong> on the floating widget.</li>
+  <li><strong>The stop hotkey:</strong> <kbd>CmdOrCtrl+Alt+Escape</kbd> by default
+  (<kbd>Ctrl+Alt+Esc</kbd> on Windows and Linux, <kbd>Cmd+Option+Esc</kbd> on Mac).</li>
+</ul>
+
+<p>Stopping ends the current action and quiets the voice. The agent stays on and keeps
+listening. To turn it off, switch off the Ambient Agent in the Voice window.</p>
+
+<h2>On a Mac</h2>
+
+<p>On Mac, desktop pointer control is not available yet, so the agent cannot move your mouse or
+use other apps. Every Session Manager action still works by voice: focus, dictate, new sessions
+and the rest.</p>
+
+<aside class="manual-analogy"><strong>Think of it like this:</strong> the Ambient Agent is a
+helper in the room. Ask it to do things, say "confirm" before anything big, and say "stop"
+whenever you want it to stop.</aside>

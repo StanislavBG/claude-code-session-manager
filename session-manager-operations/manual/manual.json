@@ -110,6 +110,14 @@
       "file": "desktop-control.html"
     },
     {
+      "slug": "ambient-agent",
+      "title": "Ambient Agent — run Session Manager by voice",
+      "blurb": "Switch the Ambient Agent on, talk to it, dictate a prompt, confirm or deny an action, and stop it — all by voice.",
+      "part": "Make it yours",
+      "free": true,
+      "file": "ambient-agent.html"
+    },
+    {
       "slug": "glossary",
       "title": "Glossary — every term in plain English",
       "blurb": "Every word this manual uses, explained in a sentence or two, with a pointer to where it is covered.",

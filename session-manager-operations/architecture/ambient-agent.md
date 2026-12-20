@@ -1,4 +1,4 @@
-# Ambient Agent — API spec (v1, proposed 2026-12-19)
+# Ambient Agent — API spec (v1, proposed 2026-12-19, revised after plan review)
 
 Kind: REFERENCE. The contract for Session Manager's **Ambient Agent**: a voice-first agent the owner
 switches on from the voice controls, that lives in a floating widget above every window and operates the
@@ -87,7 +87,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
 | driver | actions | backed by |
 | --- | --- | --- |
 | `sm` | `op` — run one allow-listed agent op | `agentOps.runOpForAmbient` (new in-process entry; today ops are reachable only over `/admin/ops/*`) |
-| `session` | `focus`, `dictate`, `new_session` | renderer push `ambient:focus-epic`; `chatRunner.enqueueExternalPrompt(tabId, text, { origin:'human', relay:'ambient' })` (recorded as a human message, `via:'ambient-voice'`); `chatRunner.startExternalNewSession` after confirm |
+| `session` | `focus`, `dictate`, `new_session` | renderer push `ambient:focus-epic`; `chatRunner.enqueueExternalPrompt(epicId, text, { relay:'ambient' })` → the renderer sends it with origin `human` (human-prompt ledger + `human.message` `via:'ambient-voice'`); `chatRunner.startExternalNewSession` after confirm |
 | `desktop` | `task` | `desktopAdminRoutes.runDesktopTask(..., origin 'ambient:<turnId>', { supervised:true })`; its `SM-CONFIRM` steps go to `ctx.confirm` |
 
 A future driver adds one file and one `registerDriver` call; nothing else changes.
@@ -108,9 +108,10 @@ registry, args validation, `succeeded()` and `agent_op` audit (with `origin:'amb
 HTTP routes; replaces the Epic + typed-quote check with `claimTurn(turnId, name)`. Refusals:
 `unknown_op`, `not_allowed` (not in `AMBIENT_OPS`), `invalid_args`, `turn_unverified`, `turn_already_used`, `op_failed`.
 
-`AMBIENT_OPS` (v1): every `get` op that is not `sensitive`, plus the `set` ops `settings.*`, `views.*`,
-`actions.*`, `epic.*` except mint-like ops, `desktop.run_task`. Never: ops that mint, purge, publish, or
-change the task switch. The list lives in `ambient/ambientOps.cjs` and is tested against `ops.list`.
+`AMBIENT_OPS` (v1, `ambient/ambientOps.cjs`): every non-sensitive `get` op, plus exactly the `set` ops
+`app.settings_set`, `app.option_set`, `voice.set_engine`, `voice.set_tts`, `voice.set_turn_detector`,
+`desktop.run_task`, `epic.comment`, `epic.approve`. Deny substrings win: mint, purge, publish, delete, remove,
+task_switch, install, uninstall, merge, discard. A test pins every allowed name to the real op registry.
 
 ## Agent ops (outside API — `sm_get` / `sm_set`)
 
@@ -131,14 +132,17 @@ No new admin route or MCP tool (law: add an op).
 | `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok, turnId }` |
 | `ambient:stop` | invoke | `{}` → `{ ok }` |
 | `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok }` (button equivalent of spoken confirm/deny) |
+| `ambient:status` | invoke | `{}` → `{ enabled, state, drivers, lastTurns }` (the widget seeds itself with it on mount) |
+| `ambient:focus-report` | invoke | `{ epicId }` → `{ ok }` — the main window reports the Epic you selected (default dictation target) |
 | `ambient:state` | push | `{ enabled, state, pending?:{confirmId, summary, countdownS}, entry?:{at, who:'you'|'agent', text} }` |
-| `ambient:speak` | push → widget | `{ text, utteranceId }` — the widget speaks it (TTS lives in the renderer) |
+| `ambient:speak` | push → widget | `{ text }` — the widget speaks it (TTS lives in the renderer) |
+| `ambient:stop-speaking` | push → widget | `{}` — cut speech now (Stop / spoken stop) |
+| `ambient:focus-epic` | push → main window | `{ epicId }` — select that Epic |
 
 ## Widget window (`ambientWindow.cjs`)
 
-Separate `BrowserWindow` loading the `ambient.html` Vite entry, own preload: 360×420, frameless, `alwaysOnTop`
-at level `'floating'`, `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })`, `focusable:false`
-until the user clicks its text box, `skipTaskbar:true`. Created on enable, destroyed on disable; independent of
+Separate `BrowserWindow` loading the `ambient.html` Vite entry, own preload: 360×420, frameless, shown with `showInactive()` (never steals focus; clicking its text box focuses it), `alwaysOnTop`
+at level `'floating'`, `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })`, `skipTaskbar:true`. Created on enable, destroyed on disable; independent of
 the main window, so minimising the main window changes nothing. No `process.platform` branch (law: no per-OS
 chrome). Shows: status pill (listening / thinking / acting / speaking), the transcript (you / agent), the
 pending confirmation with countdown and Confirm/Deny, a text box (typed turn), and a Stop button.

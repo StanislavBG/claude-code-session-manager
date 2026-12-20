@@ -1,4 +1,4 @@
-# Ambient Agent — API spec (v1, proposed 2026-12-19, revised after plan review)
+# Ambient Agent — API spec (v1 core landed 2026-12-19)
 
 Kind: REFERENCE. The contract for Session Manager's **Ambient Agent**: a voice-first agent the owner
 switches on from the voice controls, that lives in a floating widget above every window and operates the
@@ -81,12 +81,12 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
  * }} AmbientDriver */
 ```
 
-`drivers.cjs`: `registerDriver(d)` (duplicate id throws), `getDriver(id)`, `listDrivers()`, `stopAll()` (calls every
-`stop()` in parallel, each capped at 1 s, never throws). Built-ins (`builtinDrivers.cjs`):
+`drivers.cjs`: `createDriverRegistry()` → `{ registerDriver(d)` (duplicate id throws), `getDriver(id)`, `listDrivers()`, `stopAll()` (calls every
+`stop()` in parallel, each capped at 1 s, never throws) }`. Built-ins (`createBuiltinDrivers`, (`builtinDrivers.cjs`):
 
 | driver | actions | backed by |
 | --- | --- | --- |
-| `sm` | `op` — run one allow-listed agent op | `agentOps.runOpForAmbient` (new in-process entry; today ops are reachable only over `/admin/ops/*`) |
+| `sm` | `op` — run one allow-listed agent op | `agentOps.runOpForAmbient` (in-process entry; deps wired once by `adminRouteRegistry.cjs` via `agentOps.setAgentOpsDeps`) |
 | `session` | `focus`, `dictate`, `new_session` | renderer push `ambient:focus-epic`; `chatRunner.enqueueExternalPrompt(epicId, text, { relay:'ambient' })` → the renderer sends it with origin `human` (human-prompt ledger + `human.message` `via:'ambient-voice'`); `chatRunner.startExternalNewSession` after confirm |
 | `desktop` | `task` | `desktopAdminRoutes.runDesktopTask(..., origin 'ambient:<turnId>', { supervised:true })`; its `SM-CONFIRM` steps go to `ctx.confirm` |
 
@@ -98,20 +98,32 @@ A future driver adds one file and one `registerDriver` call; nothing else change
   ambient IPC handlers (widget/main-window mic and widget text box) — never from ops, HTTP or MCP.
 - `claimTurn(turnId, opName)` → `true` once per (turn, op), only within TTL; a refused or thrown op frees it
   (`releaseTurn`), mirroring agentOps' humanQuote reuse rule.
-- Every turn and every action outcome appends one JSON line to `~/.claude/session-manager/ambient-audit.jsonl`
-  (rolls at 1 MB to `ambient-audit.1.jsonl`, never throws). Transcript text is kept; no audio is stored.
+- `createTurnLedger()` → `recordTurn`, `claimTurn`, `releaseTurn`, `audit`. Every turn and every action outcome
+  appends one JSON line to `~/.claude/session-manager/ambient-audit.jsonl` (dir 0700, file 0600, never throws).
+  **Retention:** spoken text only (each field ≤ 500 chars), no audio; rolls past 1 MB to `ambient-audit.1.jsonl`,
+  so about 2 MB across `ambient-audit.jsonl` and `ambient-audit.1.jsonl`.
 
 ## agentOps in-process entry (`agentOps.runOpForAmbient`)
 
-`runOpForAmbient(name, rawArgs, { turnId, cwd?, epicId? }) → { ok, result } | { ok:false, error }` — same
+`runOpForAmbient(name, rawArgs, { turnId, ledger, cwd?, epicId? }) → { ok:true, result } | { ok:false, error, reason?, issues? }` — same
 registry, args validation, `succeeded()` and `agent_op` audit (with `origin:'ambient'`, `turnId`) as the
-HTTP routes; replaces the Epic + typed-quote check with `claimTurn(turnId, name)`. Refusals:
+HTTP routes, using the deps set by `setAgentOpsDeps(deps)`; replaces the Epic + typed-quote check with `claimTurn(turnId, name)`. Refusals:
 `unknown_op`, `not_allowed` (not in `AMBIENT_OPS`), `invalid_args`, `turn_unverified`, `turn_already_used`, `op_failed`.
 
-`AMBIENT_OPS` (v1, `ambient/ambientOps.cjs`): every non-sensitive `get` op, plus exactly the `set` ops
-`app.settings_set`, `app.option_set`, `voice.set_engine`, `voice.set_tts`, `voice.set_turn_detector`,
-`desktop.run_task`, `epic.comment`, `epic.approve`. Deny substrings win: mint, purge, publish, delete, remove,
-task_switch, install, uninstall, merge, discard. A test pins every allowed name to the real op registry.
+`AMBIENT_OPS` (v1, `ambient/ambientOps.cjs`, `isAmbientAllowed(opName, op)`): every `get` op not marked
+`sensitive`, plus exactly these `set` op names (`AMBIENT_ALLOW_SET`):
+
+- `app.settings_set`
+- `app.option_set`
+- `voice.set_engine`
+- `voice.set_tts`
+- `voice.set_turn_detector`
+- `desktop.run_task`
+- `epic.comment`
+- `epic.approve`
+
+`AMBIENT_DENY` substrings win over both: `mint`, `purge`, `publish`, `delete`, `remove`, `task_switch`,
+`install`, `uninstall`, `merge`, `discard`. A test pins every allowed name to the real op registry.
 
 ## Agent ops (outside API — `sm_get` / `sm_set`)
 
@@ -128,7 +140,7 @@ No new admin route or MCP tool (law: add an op).
 
 | channel | dir | payload |
 | --- | --- | --- |
-| `ambient:set-enabled` | invoke | `{ enabled }` → `{ ok, state }` |
+| `ambient:set-enabled` | invoke | `enabled` (boolean) → `{ ok, state }` |
 | `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok, turnId }` |
 | `ambient:stop` | invoke | `{}` → `{ ok }` |
 | `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok }` (button equivalent of spoken confirm/deny) |
@@ -138,6 +150,12 @@ No new admin route or MCP tool (law: add an op).
 | `ambient:speak` | push → widget | `{ text }` — the widget speaks it (TTS lives in the renderer) |
 | `ambient:stop-speaking` | push → widget | `{}` — cut speech now (Stop / spoken stop) |
 | `ambient:focus-epic` | push → main window | `{ epicId }` — select that Epic |
+
+## Boot (`ambientBoot.cjs`)
+
+`createAmbientRuntime(mainDeps)` (called once from `index.cjs`) builds the turn ledger, driver registry with the
+built-in drivers, intent judge, settings and service, and registers the service singleton (`setAmbientService`).
+`ambientIpc.cjs` (`registerAmbientIpc`, `makePush`) attaches the push function; pushes before that drop.
 
 ## Widget window (`ambientWindow.cjs`)
 

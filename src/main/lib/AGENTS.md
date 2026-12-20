@@ -1,10 +1,11 @@
 # src/main/lib/ — scoped context
 
-Shared main-process helpers (CommonJS `.cjs`). `scripts/lib-layout.json` maps top-level lib modules only: a module inside an existing subfolder needs no entry, and listing the file in a PRD's files makes that PRD wait for every other PRD that lists it.
+Main-process helpers (`.cjs`). `scripts/lib-layout.json` maps top-level lib modules only; a module in an existing subfolder needs no entry (listing a file in a PRD makes it wait on every PRD listing it).
 
 ## What's here
 
 - `agentOps/` — op registry behind `sm_get`/`sm_set`.
+- `ambient/` — Ambient Agent: turn parser and ledger, driver registry and built-in drivers, intent judge, service, IPC.
 - `agent-cli/` — other agent CLIs: registry, adapters, session store, turn planner, IPC.
 - `app-preview/` — Epic dev-server preview processes (spawn, URL detect, stop, orphan sweep).
 - `claude/` — claude CLI binary, caps, model/effort resolution.
@@ -54,5 +55,5 @@ Pin `--model` on every `claude -p` spawn.
 ## What must NOT be assumed
 
 - No private process caps, no hand-rolled tmp+rename, no new `JSON.parse(readFileSync)` fallbacks.
-- Never call `activeSessions.cjs` `allProjectCwds`/`activeProjectCwds` on an IPC, boot or timer hot path: they scan `~/.claude/projects` synchronously (7k+ dirs, 0.3-4 s; the 2026-10-25 OOM crashes).
-- `ipcSchemas.cjs` `validated()` passes the zod-parsed payload, which strips unknown keys: an IPC key rename the schema misses silently drops the key (2026-11-07 persona wipe). Rename keys and schema in one PRD; prefer `.strict()`.
+- Never call `activeSessions.cjs` `allProjectCwds`/`activeProjectCwds` on an IPC, boot or timer hot path: they scan `~/.claude/projects` synchronously (0.3-4 s; 2026-10-25 OOM).
+- `ipcSchemas.cjs` `validated()` passes the zod-parsed payload, which strips unknown keys: an IPC key rename the schema misses silently drops the key. Rename keys and schema in one PRD; prefer `.strict()`.

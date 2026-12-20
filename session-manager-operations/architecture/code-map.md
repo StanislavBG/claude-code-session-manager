@@ -121,6 +121,9 @@
 - `src/renderer/lib/useAgentCliDetect.ts` — shared renderer detect state over `agentCli:detect` (module-scope rows + one in-flight call): every picker sees the same installed-CLI rows, and one Re-check refreshes every consumer.
 - `src/renderer/lib/agentCliCatalog.ts` — renderer display labels per CLI id (`agentCliLabel`) for the Epic header / queue chip; mirrors the registry's labels, held in step by `tests/unit/agentCliCatalog-crossBoundary.spec.ts`.
 
+**Ambient Agent** (voice-first machine-global agent; spec: [ambient-agent.md](ambient-agent.md)):
+- `src/main/lib/ambient/` — `turnParse` + `turnLedger` (human turns, audit), `drivers` + `builtinDrivers` (`sm` / `session` / `desktop`), `intent` (haiku judge), `ambientOps` (allow-list), `ambientService`, `ambientBoot` (`createAmbientRuntime`), `ambientIpc`, `ambientWindow`, `ambientSettings`; ops run in-process via `agentOps.runOpForAmbient`.
+
 ## Renderer data flow
 
 The renderer uses isolated zustand stores (no cross-store subscription). Data flows: **main process → IPC broadcast → store subscription → selector → component hook**.

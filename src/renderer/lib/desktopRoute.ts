@@ -1,5 +1,6 @@
 import { toast } from '../state/toast'
 import { log } from './logger'
+import { refusalText } from './desktopRefusals'
 
 export const DESKTOP_OFF_MESSAGE = 'Desktop control is off. Turn it on in Settings to use "computer, ...".'
 
@@ -48,7 +49,7 @@ export async function routeDesktopTask(task: string, opts: RouteDesktopOpts): Pr
       toast.info(res.outcome ? String(res.outcome) : 'Desktop task done')
       opts.onRan?.()
     } else if (refuse) {
-      const msg = typeof res.message === 'string' && res.message ? res.message : res.reason ?? 'unknown'
+      const msg = typeof res.message === 'string' && res.message ? res.message : refusalText(res.reason)
       toast.error(msg)
     } else if (res.reason === 'busy') toast.error('A desktop task is already running')
     else toast.error(`Desktop task failed: ${res.reason ?? 'unknown'}`)

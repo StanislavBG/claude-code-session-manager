@@ -215,6 +215,19 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   persona's `agentCli` default is ignored there. The agent-CLI IPC channels are desktop-only and not in the
   web-remote allowlist.
 
+## Local models
+
+- **`ollama:<tag>` is just a `model` value** — per Epic (New Session's Runtime panel) or per persona `model`
+  frontmatter. Defaults are unchanged: nothing runs locally unless picked.
+- **Launch** (`src/main/lib/claude/localModel.cjs`): Claude Code gets `--model <tag>`, a loopback
+  `ANTHROPIC_BASE_URL` (default `http://127.0.0.1:11434`; `SM_OLLAMA_BASE_URL` overrides, loopback only) and the
+  placeholder token `sm-local-model`, so the Claude login is never sent. No effort flag is passed.
+- **Where it works:** Chat, Terminal (POSIX shells only), PRD jobs and Tasks. Only PRD jobs are exempt from the
+  utilization hold; Chat and Tasks stay held. An unreachable Ollama fails through the normal error paths;
+  `ollamaProbe.cjs` only feeds the picker's warnings.
+- **Unsupported / elsewhere:** a validator or plan-reviewer on a local model is unsupported. Codex reaches
+  local models with its own `--oss`; OpenCode needs its own provider config.
+
 ## Settings is substrate, not per-Epic curation
 
 - The Settings page (`Settings.tsx`: General / Permissions / Hooks / Raw tabs) and the Extensions page (Skills /

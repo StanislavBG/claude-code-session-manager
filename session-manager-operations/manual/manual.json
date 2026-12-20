@@ -110,6 +110,14 @@
       "file": "desktop-control.html"
     },
     {
+      "slug": "local-models",
+      "title": "Local models (Ollama, Gemma)",
+      "blurb": "Install Ollama, download Gemma, pick it for a session or a persona, and learn what each warning means and what local models can't do well.",
+      "part": "Make it yours",
+      "free": true,
+      "file": "local-models.html"
+    },
+    {
       "slug": "ambient-agent",
       "title": "Ambient Agent — run Session Manager by voice",
       "blurb": "Switch the Ambient Agent on, talk to it, dictate a prompt, confirm or deny an action, and stop it — all by voice.",

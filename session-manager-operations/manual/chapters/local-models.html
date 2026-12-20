@@ -1,0 +1,61 @@
+<h1>Local models — Ollama and Gemma</h1>
+<p class="lede">Run a session on a model that lives on your own computer: install Ollama, download Gemma, pick it, and know what to expect.</p>
+
+<p>Session Manager can run Claude Code against a model on your own computer instead of Claude. It
+uses a free tool called <strong>Ollama</strong>. Your Claude login is never sent to it. Nothing
+changes until you pick a local model.</p>
+
+<h2>Install Ollama</h2>
+
+<p>Download Ollama from <code>ollama.com</code> and start it. Use a recent version: Claude Code
+needs Ollama 0.14 or newer.</p>
+
+<h2>Download a model</h2>
+
+<p>Open a terminal and run <code>ollama pull gemma4:e4b</code>. It is small enough for most
+laptops. If you have more memory or a graphics card, try a larger Gemma 4 model or
+<code>qwen3-coder</code>.</p>
+
+<p>Claude Code needs a big context window. Set <code>OLLAMA_CONTEXT_LENGTH=32768</code> (or more)
+in Ollama's environment and restart Ollama.</p>
+
+<h2>Pick it for one session</h2>
+
+<p>Press <strong>New Session</strong>, open the advanced face, and find <strong>model</strong> in
+the Runtime panel. Your downloaded models show up as <code>ollama:&lt;name&gt;</code>, for example
+<code>ollama:gemma4:e4b</code>. Pick one. It works in Chat and in the Terminal.</p>
+
+<h2>Use it for scheduled jobs</h2>
+
+<p>Open <strong>Home &#9656; Agents</strong>, choose a persona, and set its <strong>model</strong>
+to <code>ollama:gemma4:e4b</code>. Jobs and Tasks that run as that persona use the local model.
+Scheduled jobs on a local model keep running even when your Claude usage is high; chats and Tasks
+still wait like any other.</p>
+
+<h2>What the warnings mean</h2>
+
+<table>
+  <thead><tr><th>Warning</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>Start Ollama</td><td>Session Manager cannot reach Ollama. Start it, then reopen the card.</td></tr>
+    <tr><td>Run: ollama pull &lt;name&gt;</td><td>The model is not downloaded yet. Run that command.</td></tr>
+    <tr><td>This model cannot call tools</td><td>Claude Code needs a model that can call tools. Pick another one, such as Gemma 4 or qwen3-coder.</td></tr>
+    <tr><td>Set OLLAMA_CONTEXT_LENGTH=32768</td><td>Ollama's context window is too small. Set it and restart Ollama.</td></tr>
+  </tbody>
+</table>
+
+<p>If Ollama is not running when a session starts, you get the normal error message for a failed
+turn or job.</p>
+
+<h2>Limits</h2>
+
+<ul>
+  <li><strong>Speed:</strong> without a graphics card, a local model is much slower than Claude.</li>
+  <li><strong>Quality:</strong> small models are worse at using tools and following long plans. Keep tasks small.</li>
+  <li><strong>Terminal:</strong> works in POSIX shells (bash, zsh) only.</li>
+  <li><strong>Reviews:</strong> the validator and plan reviewer must stay on Claude.</li>
+  <li><strong>Other CLIs:</strong> Codex uses its own <code>--oss</code> switch; OpenCode needs its own provider settings.</li>
+</ul>
+
+<aside class="manual-analogy"><strong>Think of it like this:</strong> a local model is a home
+kitchen — private and free, but slower than the restaurant. Cook simple dishes there.</aside>

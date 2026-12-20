@@ -46,7 +46,7 @@ describe('AmbientCapsule', () => {
     render({ phase: 'thinking', entries: [{ who: 'you', text: 'run tests' }, { who: 'agent', text: 'ok' }] })
     expect(text()).toEqual(['Thinking', '“run tests”']); expect(q('ambient-capsule-mark-thinking')).toBeTruthy()
     render({ phase: 'acting', status: { ...base, activity: { summary: 'Opening burrow', driver: 'desktop', step: 2, steps: 4 } } })
-    expect(text()).toEqual(['Opening burrow', 'desktop · Step 2 of 4']); expect(container.querySelector('.spin')).toBeTruthy()
+    expect(text()).toEqual(['Opening burrow', 'desktop · Stop cancels']); expect(container.querySelector('.spin')).toBeTruthy()
     render({ phase: 'speaking', status: { ...base, speaking: { text: 'Two jobs running.' } } })
     expect(text()).toEqual(['Speaking', 'Two jobs running.']); expect(q('ambient-capsule-mark-speaking')).toBeTruthy()
     render({ phase: 'error', entries: [{ who: 'agent', kind: 'error', text: 'No driver.' }] })
@@ -70,19 +70,29 @@ describe('AmbientCapsule', () => {
     expect(t({ code: 'no-slot' })).toEqual(['Busy', ''])
   })
 
-  it('needs label: ellipsised title span + fixed suffix span', () => {
+  it('needs label: one inline block that wraps (board 20)', () => {
     render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'burrow', question: 'q' }] } })
-    const ti = q('ambient-capsule-label-title')!, sf = q('ambient-capsule-label-suffix')!
-    expect(q('ambient-capsule-label')!.textContent).toBe('burrow needs you')
-    expect(ti.textContent).toBe('burrow'); expect(sf.textContent).toBe(' needs you')
-    expect([ti.style.whiteSpace, ti.style.overflow, ti.style.textOverflow, ti.style.minWidth, ti.style.flex]).toEqual(['nowrap', 'hidden', 'ellipsis', '0px', '0 1 auto'])
-    expect([sf.style.flexShrink, sf.style.whiteSpace]).toEqual(['0', 'nowrap'])
+    const l = q('ambient-capsule-label')!
+    expect(l.textContent).toBe('burrow needs you')
+    expect(l.children.length).toBe(0)
+    expect([l.style.whiteSpace, l.style.textOverflow, l.style.overflow, l.style.paddingLeft]).toEqual(['normal', '', '', ''])
+    expect(q('ambient-capsule-label-title')).toBeNull(); expect(q('ambient-capsule-label-suffix')).toBeNull()
+    expect(q('ambient-capsule')!.style.minHeight).toBe('60px'); expect(q('ambient-capsule')!.style.height).toBe('')
+  })
+
+  it('needs title over 28 chars is cut in JS so needs you stays visible', () => {
+    const t28 = 'a'.repeat(28)
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: t28, question: 'q' }] } })
+    expect(q('ambient-capsule-label')!.textContent).toBe(t28 + ' needs you')
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: 'b'.repeat(29), question: 'q' }] } })
+    expect(q('ambient-capsule-label')!.textContent).toBe('b'.repeat(28) + '… needs you')
   })
 
   it('acting sub forms', () => {
     const sub = (activity: NonNullable<AmbientStatus['activity']>) => { render({ phase: 'acting', status: { ...base, activity } }); return text()[1] }
-    expect(sub({ summary: 's', driver: 'desktop', step: 2, steps: 4 })).toBe('desktop · Step 2 of 4')
-    expect(sub({ summary: 's', driver: 'desktop', step: 2 })).toBe('desktop · Step 2')
+    expect(sub({ summary: 's', driver: 'desktop', step: 2, steps: 4 })).toBe('desktop · Stop cancels')
+    expect(sub({ summary: 's', driver: 'desktop', step: 2 })).toBe('desktop · Stop cancels')
+    expect(sub({ summary: 's', driver: '', step: 2, steps: 4 })).toBe('Stop cancels')
     expect(sub({ summary: 's', driver: 'desktop' })).toBe('desktop · Stop cancels')
     expect(sub({ summary: 's', driver: '' })).toBe('Stop cancels')
   })
@@ -111,7 +121,7 @@ describe('AmbientCapsule', () => {
   it('capsule geometry, drag regions, stop/expand callbacks', () => {
     const p = render({})
     const c = q('ambient-capsule')!
-    expect(c.style.width).toBe('340px'); expect(c.style.height).toBe('60px'); expect(c.style.borderRadius).toBe('30px')
+    expect(c.style.width).toBe('340px'); expect(c.style.minHeight).toBe('60px'); expect(c.style.borderRadius).toBe('30px')
     expect(c.getAttribute('data-app-region')).toBe('drag')
     expect(q('ambient-capsule-stop')!.getAttribute('data-app-region')).toBe('no-drag')
     expect(q('ambient-capsule-expand')!.getAttribute('data-app-region')).toBe('no-drag')
@@ -133,17 +143,18 @@ describe('AmbientCapsule', () => {
     expect(p.onConfirm).toHaveBeenCalledTimes(1); expect(p.onDeny).toHaveBeenCalledTimes(1); expect(p.onStop).toHaveBeenCalledTimes(1)
   })
 
-  it('label and sub truncate to one line with an ellipsis for long text', () => {
+  it('label (except needs) and sub truncate to one line with an ellipsis for long text', () => {
     const long = 'x'.repeat(200)
-    const check = () => {
-      for (const id of ['ambient-capsule-label', 'ambient-capsule-sub']) {
+    const check = (ids = ['ambient-capsule-label', 'ambient-capsule-sub']) => {
+      for (const id of ids) {
         const st = q(id)!.style
         expect([st.whiteSpace, st.overflow, st.textOverflow]).toEqual(['nowrap', 'hidden', 'ellipsis'])
       }
-      expect(q('ambient-capsule')!.style.height).toBe('60px')
+      expect(q('ambient-capsule')!.style.minHeight).toBe('60px')
     }
     render({ phase: 'acting', status: { ...base, activity: { summary: long, driver: long, step: 1, steps: 2 } } }); check()
     render({ phase: 'listening', heard: long }); check()
-    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: long, question: long }] } }); check()
+    render({ phase: 'needs', status: { ...base, needs: [{ epicId: 'e', title: long, question: long }] } }); check(['ambient-capsule-sub'])
+    expect(q('ambient-capsule-label')!.style.whiteSpace).toBe('normal')
   })
 })

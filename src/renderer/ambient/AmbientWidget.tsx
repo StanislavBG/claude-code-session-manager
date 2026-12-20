@@ -52,6 +52,10 @@ export function AmbientWidget() {
   const pendingIdRef = useRef<string | null>(null)
   const enabled = !!status?.enabled && status.state !== 'off'
   const voice = useAmbientVoice(enabled)
+  // Board 23: while the mic is broken the local mode is ours (auto-open, user collapse); pushes only update the saved mode.
+  const voiceErrRef = useRef<string | null>(null)
+  voiceErrRef.current = voice.error
+  const savedModeRef = useRef<AmbientWidgetMode>('mini')
 
   const addError = useCallback((text: string, code = 'request-failed') => {
     const at = Date.now()
@@ -62,7 +66,10 @@ export function AmbientWidget() {
   const apply = useCallback((s: AmbientStatus) => {
     const t = Date.now()
     setStatus(s)
-    if (s.widget && (s.widget.mode === 'mini' || s.widget.mode === 'panel')) setModeState(s.widget.mode)
+    if (s.widget && (s.widget.mode === 'mini' || s.widget.mode === 'panel')) {
+      savedModeRef.current = s.widget.mode
+      if (!voiceErrRef.current) setModeState(s.widget.mode)
+    }
     const e = toEntry(s.entry, t)
     if (e) { setNow(t); setEntries((prev) => [...prev, e].slice(-MAX_ENTRIES)) }
     if (s.pending) {
@@ -95,6 +102,14 @@ export function AmbientWidget() {
 
   // Voice failure → Error phase, code mic-error.
   useEffect(() => { if (voice.error) addError(voice.error, 'mic-error') }, [voice.error, addError])
+  // Mic error null → string auto-opens the panel without saving; clearing it restores the saved mode.
+  const micBroken = !!voice.error
+  const prevBroken = useRef(false)
+  useEffect(() => {
+    if (micBroken && !prevBroken.current) setModeState('panel')
+    else if (!micBroken && prevBroken.current) setModeState(savedModeRef.current)
+    prevBroken.current = micBroken
+  }, [micBroken])
 
   // Countdown ticks locally each second.
   const pending = status?.pending ?? null
@@ -134,12 +149,15 @@ export function AmbientWidget() {
 
   const needsList = status?.needs ?? []
   const phaseStatus = status ? { enabled: status.enabled, state: status.state, pending: status.pending, needs: needsList.length > 0 } : null
-  const phase = derivePhase(phaseStatus, entries as unknown as PhaseEntry[], now)
+  const derived = derivePhase(phaseStatus, entries as unknown as PhaseEntry[], now)
+  // Board 23 'In mini': a broken mic holds the error phase past ERROR_SHOW_MS; busier phases keep precedence.
+  const phase = voice.error && (derived === 'listening' || derived === 'error') ? 'error' : derived
   const secondsLeft = pending ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0
   const expired = pending !== null && secondsLeft <= 0
 
   const setMode = (m: AmbientWidgetMode) => {
     setModeState(m)
+    savedModeRef.current = m
     try { Promise.resolve(window.api.ambient.setMode({ mode: m })).catch(swallow) } catch { /* ignore */ }
   }
   const answer = (approved: boolean) => {
@@ -161,8 +179,7 @@ export function AmbientWidget() {
 
   const a = status?.activity
   const need = needsList[0]
-  // Board 23: a mic-error holds the panel open (saved mode untouched) until the mic works again.
-  const shownMode: AmbientWidgetMode = voice.error ? 'panel' : mode
+  const shownMode = mode
   return (
     <div ref={rootRef} data-testid="ambient-widget-root" data-mode={shownMode} data-phase={phase} className="inline-block w-fit" style={padStyle}>
       <div ref={contentRef} data-testid="ambient-widget-content" className="w-fit">

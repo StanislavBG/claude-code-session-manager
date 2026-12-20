@@ -177,6 +177,31 @@ describe('AmbientWidget', () => {
     expect(q('ambient-panel-label')!.textContent).toBe('Listening')
   })
 
+  it('mic error: auto-open survives pushes, user collapse shows the Can’t hear you mini, clearing returns to derived phase', async () => {
+    await mount()
+    voice.error = 'Voice: mic denied'
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(q('ambient-panel')).not.toBeNull()
+    expect(api.setMode).not.toHaveBeenCalled()
+    act(() => push(ps({ widget: { corner: 'top-right', offsetX: 0, offsetY: 0, mode: 'mini' } })))
+    expect(q('ambient-panel')).not.toBeNull()
+    act(() => q('ambient-panel-collapse')!.click())
+    expect(api.setMode).toHaveBeenLastCalledWith({ mode: 'mini' })
+    expect(q('ambient-capsule')).not.toBeNull()
+    expect(q('ambient-capsule-label')!.textContent).toBe('Can’t hear you')
+    expect(q('ambient-capsule-sub')!.textContent).toBe('Microphone is blocked')
+    act(() => { vi.advanceTimersByTime(ERROR_SHOW_MS + 1000) })
+    expect(q('ambient-capsule-label')!.textContent).toBe('Can’t hear you')
+    expect(q('ambient-widget-root')!.getAttribute('data-phase')).toBe('error')
+    act(() => push(ps({ widget: { corner: 'top-right', offsetX: 0, offsetY: 0, mode: 'panel' } })))
+    expect(q('ambient-capsule')).not.toBeNull()
+    act(() => push(ps({ widget: { corner: 'top-right', offsetX: 0, offsetY: 0, mode: 'mini' } })))
+    voice.error = null
+    act(() => root.render(createElement(AmbientWidget)))
+    expect(q('ambient-widget-root')!.getAttribute('data-phase')).toBe('listening')
+    expect(q('ambient-capsule')).not.toBeNull()
+  })
+
   it('quick (non-mic) errors keep the capsule', async () => {
     await mount()
     act(() => push(ps({ entry: { at: 1, who: 'agent', kind: 'error', code: 'request-failed', text: 'Broke' } })))

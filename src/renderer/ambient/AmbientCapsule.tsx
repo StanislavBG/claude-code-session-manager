@@ -109,6 +109,9 @@ function lastError(entries: readonly CapsuleEntry[]): CapsuleEntry | undefined {
 }
 
 export const NEEDS_SUFFIX = ' needs you'
+/** Board 20: the needs label wraps to at most two lines, so the title is cut in JS and ' needs you' stays visible. */
+export const NEEDS_TITLE_MAX = 28
+export function cutNeedsTitle(t: string): string { return t.length > NEEDS_TITLE_MAX ? t.slice(0, NEEDS_TITLE_MAX) + '…' : t }
 
 /** Label + sub-line per phase, as boards/proto.dc.js renderVals computes capLabel/capSub. */
 export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null, entries: readonly CapsuleEntry[], heard: string): { label: string; sub: string } {
@@ -122,9 +125,9 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
     }
     case 'acting': {
       const a = status?.activity
-      const tail = a && a.step ? 'Step ' + a.step + (a.steps ? ' of ' + a.steps : '') : 'Stop cancels'
       const driver = a?.driver ?? ''
-      return { label: a?.summary ?? '', sub: driver ? driver + ' · ' + tail : tail }
+      // Board 05: step progress lives only in the panel's bar.
+      return { label: a?.summary ?? '', sub: driver ? driver + ' · Stop cancels' : 'Stop cancels' }
     }
     case 'speaking':
       return { label: 'Speaking', sub: status?.speaking?.text || lastText(entries, isAgent) }
@@ -134,7 +137,7 @@ export function capsuleText(phase: AmbientUiPhase, status: AmbientStatus | null,
     }
     case 'needs': {
       const n = status?.needs?.[0]
-      return { label: (n?.title ?? '') + NEEDS_SUFFIX, sub: n?.question ?? '' }
+      return { label: cutNeedsTitle(n?.title ?? '') + NEEDS_SUFFIX, sub: n?.question ?? '' }
     }
     default:
       return { label: '', sub: '' }
@@ -167,14 +170,10 @@ export function AmbientCapsule({ status, entries, phase, heard = '', level = 0, 
   const { label, sub } = capsuleText(phase, status, entries, heard)
   const lv = Math.max(0, Math.min(1, level))
   return (
-    <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, height: 60, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
+    <div data-testid="ambient-capsule" data-phase={phase} data-app-region="drag" style={{ ...DRAG, fontFamily: FONT, width: 340, minHeight: 60, boxSizing: 'border-box', borderRadius: 30, background: 'var(--surf)', border: phase === 'needs' ? '1.5px solid var(--clay)' : '1px solid var(--line)', boxShadow: '0 10px 30px var(--shadow)', display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 0 10px' }}>
       <Mark phase={phase} />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...(phase === 'needs' ? { display: 'flex' } : {}) }}>
-          {phase === 'needs'
-            ? <><span data-testid="ambient-capsule-label-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto' }}>{label.slice(0, -NEEDS_SUFFIX.length)}</span><span data-testid="ambient-capsule-label-suffix" style={{ flexShrink: 0, whiteSpace: 'nowrap', paddingLeft: '0.28em' }}>{NEEDS_SUFFIX}</span></>
-            : label}
-        </span>
+        <span data-testid="ambient-capsule-label" style={{ font: '600 14px Inter,sans-serif', color: 'var(--ink)', ...(phase === 'needs' ? { whiteSpace: 'normal' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{label}</span>
         <span data-testid="ambient-capsule-sub" style={{ fontSize: 12.5, color: 'var(--ink3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
       </div>
       {phase === 'listening' && (

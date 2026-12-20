@@ -90,7 +90,7 @@ export function AmbientToggle() {
     const amb = window.api?.ambient
     let cancelled = false
     void amb?.status?.()
-      .then((s) => { if (!cancelled && s) setEnabled(!!s.enabled) })
+      .then((r) => { if (!cancelled && r && r.ok === true) setEnabled(!!r.status.enabled) })
       .catch(() => {})
     const off = amb?.onState?.((s) => setEnabled(!!s?.enabled))
     return () => { cancelled = true; off?.() }
@@ -100,9 +100,9 @@ export function AmbientToggle() {
     const fn = window.api?.ambient?.setEnabled
     if (!fn) { show('error', 'Ambient Agent is not available here'); return }
     try {
-      const r = (await fn(next)) as { ok?: boolean; error?: string; enabled?: boolean } | undefined
-      if (r && r.ok === false) { show('error', `Ambient Agent: ${r.error ?? 'could not switch'}`); return }
-      const now = typeof r?.enabled === 'boolean' ? r.enabled : next
+      const r = await fn(next)
+      if (!r || r.ok === false) { show('error', `Ambient Agent: ${(r && r.reason) || 'could not switch'}`); return }
+      const now = typeof r.status?.enabled === 'boolean' ? r.status.enabled : next
       setAmbientEnabledLocal(now)
       setEnabled(now)
     } catch (e) {

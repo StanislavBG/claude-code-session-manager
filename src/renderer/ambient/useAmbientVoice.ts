@@ -57,7 +57,7 @@ export function useAmbientVoice(enabled: boolean): { error: string | null } {
           if (!t) return
           setError(null)
           api.turn({ source: 'voice', text: t }).then(
-            (r) => { if (alive && r && r.ok === false) setError(r.error || 'Ambient turn failed') },
+            (r) => { if (alive && r && r.ok === false) setError(r.reason || 'Ambient turn failed') },
             (err) => { if (alive) setError(err instanceof Error ? err.message : String(err)) },
           )
         },

@@ -16,7 +16,7 @@ import { toast } from './toast'
 import { routeDesktopTask } from '../lib/desktopRoute'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
-import { setPendingPromptSessionId } from '../lib/promptSessionDeepLink'
+import { openPromptSession } from '../lib/epicNav'
 
 export type GateReason =
   | 'ready'
@@ -1293,7 +1293,7 @@ function sendAmbientTurn(text: string): void {
   if (!turn) { toast.error('Ambient Agent is not available'); return }
   Promise.resolve()
     .then(() => turn({ source: 'voice', text }))
-    .then((r) => { if (r && r.ok === false) toast.error(`Ambient Agent: ${r.error ?? 'turn failed'}`) })
+    .then((r) => { if (r && r.ok === false) toast.error(`Ambient Agent: ${r.reason || 'turn failed'}`) })
     .catch((e: unknown) => toast.error(`Ambient Agent: ${e instanceof Error ? e.message : String(e)}`))
 }
 
@@ -1308,20 +1308,15 @@ if (typeof window !== 'undefined') {
   const amb = window.api?.ambient
   Promise.resolve()
     .then(() => amb?.status?.())
-    .then((s) => { if (s && typeof s.enabled === 'boolean') ambientEnabled = s.enabled })
+    .then((r) => { if (r && r.ok === true && typeof r.status?.enabled === 'boolean') ambientEnabled = r.status.enabled })
     .catch((e: unknown) => {
       log.warn('voice', 'ambient.status failed', { error: e instanceof Error ? e.message : String(e) })
     })
   amb?.onState?.((s) => { if (s && typeof s.enabled === 'boolean') ambientEnabled = s.enabled })
-  // ambient:focus-epic → select the Epic via the same path the Epic list
-  // row's onClick lands in: EpicQueue QueueRow onClick → onSelect =
-  // EpicsWorkspace.handleSelect → setSelectedId. From outside the component
-  // that is reached through setPendingPromptSessionId (the
-  // 'sm:select-prompt-session' deep link EpicsWorkspace listens for).
+  // ambient:focus-epic → the one shared "open this Epic" helper (epicNav).
   amb?.onFocusEpic?.((e) => {
     if (!e?.epicId) return
-    setPendingPromptSessionId(e.epicId)
-    window.dispatchEvent?.(new CustomEvent('sm:navigate', { detail: 'terminal' }))
+    openPromptSession(e.epicId)
   })
 }
 

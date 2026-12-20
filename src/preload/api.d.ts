@@ -3087,34 +3087,47 @@ export interface ChatRunNoticeEvent {
 
 /** Ambient Agent phase. */
 export type AmbientPhase = 'off' | 'listening' | 'thinking' | 'acting' | 'speaking';
-/** A confirmation the Ambient Agent is waiting on. */
+/** A confirmation the Ambient Agent is waiting on (ambientService.cjs status().pending). */
 export interface AmbientPending {
   confirmId: string;
-  prompt?: string;
-  [k: string]: unknown;
+  summary: string;
+  /** Seconds left when the status was built. */
+  countdownS: number;
 }
-/** Pushed on `ambient:state`; returned by `ambient.status()`. */
-export interface AmbientState {
+/** A driver row in status(). */
+export interface AmbientDriverStatus { id: string; ready: boolean; reason?: string }
+/** A recent turn kept by the service. */
+export interface AmbientLastTurn { at: number; source: string; text: string; say: string }
+/** A transcript line attached to a pushed status. */
+export interface AmbientEntry { at: number; who: 'you' | 'agent'; text: string }
+/** Mirrors ambientService.cjs status(); pushed on `ambient:state` with optional `entry`. */
+export interface AmbientStatus {
   enabled: boolean;
   state: AmbientPhase;
+  drivers: AmbientDriverStatus[];
+  lastTurns: AmbientLastTurn[];
   pending?: AmbientPending;
-  entry?: Record<string, unknown>;
+  entry?: AmbientEntry;
 }
+/** @deprecated alias kept for pushes — same shape as AmbientStatus. */
+export type AmbientState = AmbientStatus;
+export type AmbientStatusReply = { ok: true; status: AmbientStatus } | { ok: false; reason: string };
+export type AmbientTurnReply = { ok: true; turnId: string } | { ok: false; reason: string };
+export interface AmbientResult { ok: boolean; reason?: string }
 export interface AmbientTurnPayload { source: string; text: string }
 export interface AmbientAnswerPayload { confirmId: string; approved: boolean }
 export interface AmbientFocusPayload { epicId: string }
 export interface AmbientSpeakEvent { text: string; [k: string]: unknown }
-export interface AmbientFocusEpicEvent { epicId: string; cwd?: string; [k: string]: unknown }
-export interface AmbientResult { ok: boolean; error?: string; [k: string]: unknown }
+export interface AmbientFocusEpicEvent { epicId: string; [k: string]: unknown }
 /** window.api.ambient — desktop-only (apiSurface remote: deny). */
 export interface AmbientApi {
-  setEnabled: (enabled: boolean) => Promise<AmbientState>;
-  turn: (payload: AmbientTurnPayload) => Promise<AmbientResult>;
+  setEnabled: (enabled: boolean) => Promise<AmbientStatusReply>;
+  turn: (payload: AmbientTurnPayload) => Promise<AmbientTurnReply>;
   stop: () => Promise<AmbientResult>;
   answer: (payload: AmbientAnswerPayload) => Promise<AmbientResult>;
-  status: () => Promise<AmbientState>;
+  status: () => Promise<AmbientStatusReply>;
   reportFocus: (payload: AmbientFocusPayload) => Promise<AmbientResult>;
-  onState: (cb: (s: AmbientState) => void) => () => void;
+  onState: (cb: (s: AmbientStatus) => void) => () => void;
   onSpeak: (cb: (e: AmbientSpeakEvent) => void) => () => void;
   onStopSpeaking: (cb: (e?: unknown) => void) => () => void;
   onFocusEpic: (cb: (e: AmbientFocusEpicEvent) => void) => () => void;

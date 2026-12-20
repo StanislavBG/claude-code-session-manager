@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AmbientPending, AmbientPhase, AmbientResult, AmbientState } from '../../preload/api'
+import type { AmbientPending, AmbientPhase, AmbientResult, AmbientStatus } from '../../preload/api'
 import { stopSpeaking } from '../lib/speechSynthesis'
 import { useAmbientVoice } from './useAmbientVoice'
 
@@ -9,25 +9,15 @@ const PHASE_LABEL: Record<AmbientPhase, string> = {
   off: 'Off', listening: 'Listening', thinking: 'Thinking', acting: 'Acting', speaking: 'Speaking',
 }
 const MAX_ENTRIES = 30
-const DEFAULT_CONFIRM_MS = 30_000
 
-function toEntry(raw: Record<string, unknown> | undefined): AmbientEntry | null {
+function toEntry(raw: AmbientStatus['entry']): AmbientEntry | null {
   if (!raw) return null
   const who = raw.who === 'you' || raw.who === 'agent' ? raw.who : null
-  const text = typeof raw.text === 'string' ? raw.text : null
-  return who && text !== null ? { who, text } : null
+  return who && typeof raw.text === 'string' ? { who, text: raw.text } : null
 }
 
 function deadlineOf(p: AmbientPending, now: number): number {
-  if (typeof p.expiresAt === 'number') return p.expiresAt
-  if (typeof p.expiresAt === 'string') { const t = Date.parse(p.expiresAt); if (!Number.isNaN(t)) return t }
-  if (typeof p.timeoutMs === 'number') return now + p.timeoutMs
-  return now + DEFAULT_CONFIRM_MS
-}
-
-function summaryOf(p: AmbientPending): string {
-  if (typeof p.summary === 'string') return p.summary
-  return p.prompt ?? ''
+  return now + Math.max(0, Number(p.countdownS) || 0) * 1000
 }
 
 export function AmbientWidget() {
@@ -42,7 +32,7 @@ export function AmbientWidget() {
   const pendingIdRef = useRef<string | null>(null)
   const voice = useAmbientVoice(enabled)
 
-  const apply = useCallback((s: AmbientState) => {
+  const apply = useCallback((s: AmbientStatus) => {
     setPhase(s.enabled ? s.state : 'off')
     setEnabled(!!s.enabled)
     const e = toEntry(s.entry)
@@ -62,7 +52,7 @@ export function AmbientWidget() {
   }, [])
 
   const report = useCallback((r: AmbientResult | undefined) => {
-    if (r && r.ok === false) setError(r.error || 'Ambient Agent request failed')
+    if (r && r.ok === false) setError(r.reason || 'Ambient Agent request failed')
     else setError(null)
   }, [])
   const reportErr = useCallback((err: unknown) => {
@@ -72,11 +62,10 @@ export function AmbientWidget() {
   useEffect(() => {
     const api = window.api.ambient
     let alive = true
-    api.status().then((s) => {
+    api.status().then((r) => {
       if (!alive) return
-      const r = s as unknown as AmbientResult
-      if (!s || r.ok === false) { setError(r?.error || 'Ambient Agent unavailable'); setPhase('off'); return }
-      apply(s)
+      if (!r || r.ok === false) { setError((r && r.reason) || 'Ambient Agent unavailable'); setPhase('off'); setEnabled(false); return }
+      apply(r.status)
     }, (err) => { if (alive) { reportErr(err); setPhase('off') } })
     const off = api.onState((s) => { if (alive) apply(s) })
     return () => { alive = false; off() }
@@ -123,7 +112,7 @@ export function AmbientWidget() {
       </div>
       {pending && (
         <div data-testid="ambient-confirm" className="flex items-center gap-2 rounded border border-amber-500 p-2">
-          <span className="flex-1">{summaryOf(pending)}</span>
+          <span className="flex-1">{pending.summary}</span>
           <span data-testid="ambient-countdown" className="text-xs tabular-nums">{secondsLeft}s</span>
           <button type="button" data-testid="ambient-confirm-yes" disabled={expired} className="rounded bg-green-600 px-2 text-white disabled:opacity-40" onClick={() => answer(true)}>Confirm</button>
           <button type="button" data-testid="ambient-confirm-no" disabled={expired} className="rounded bg-neutral-600 px-2 text-white disabled:opacity-40" onClick={() => answer(false)}>Deny</button>

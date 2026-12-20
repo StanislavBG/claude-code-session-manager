@@ -7,7 +7,9 @@ import { act } from 'react-dom/test-utils'
 const stopSpeaking = vi.fn()
 vi.mock('../../lib/speechSynthesis', () => ({ stopSpeaking: () => stopSpeaking() }))
 
-vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: () => ({ error: null }) }))
+const voiceCalls: boolean[] = []
+vi.mock('../useAmbientVoice', () => ({ useAmbientVoice: (on: boolean) => { voiceCalls.push(on); return { error: null } } }))
+const st = (o: Record<string, unknown>) => ({ ok: true, status: { drivers: [], lastTurns: [], ...o } })
 
 import { AmbientWidget } from '../AmbientWidget'
 
@@ -20,7 +22,7 @@ let root: Root
 const q = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve() }) }
 
-async function mount(status: unknown = { enabled: true, state: 'listening' }) {
+async function mount(status: unknown = st({ enabled: true, state: 'listening' })) {
   api.status.mockResolvedValue(status)
   act(() => root.render(createElement(AmbientWidget)))
   await flush()
@@ -34,7 +36,7 @@ function setInput(el: HTMLInputElement, v: string) {
 beforeEach(() => {
   vi.useFakeTimers()
   unsub = vi.fn()
-  stopSpeaking.mockClear()
+  stopSpeaking.mockClear(); voiceCalls.length = 0
   api = {
     status: vi.fn(),
     onState: vi.fn((cb: Cb) => { push = cb; return unsub }),
@@ -49,10 +51,11 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimer
 
 describe('AmbientWidget', () => {
   it('seeds from status once with no push, then applies pushes, unsubscribes on unmount', async () => {
-    await mount({ enabled: true, state: 'thinking' })
+    await mount(st({ enabled: true, state: 'thinking' }))
     expect(api.status).toHaveBeenCalledTimes(1)
     expect(q('ambient-status')!.textContent).toBe('Thinking')
-    act(() => push({ enabled: true, state: 'speaking', entry: { who: 'agent', text: 'hi' } }))
+    expect(voiceCalls[voiceCalls.length - 1]).toBe(true)
+    act(() => push({ enabled: true, state: 'speaking', entry: { at: 1, who: 'agent', text: 'hi' } }))
     expect(q('ambient-status')!.textContent).toBe('Speaking')
     const es = container.querySelectorAll('[data-testid="ambient-entry"]')
     expect(es.length).toBe(1)
@@ -64,16 +67,17 @@ describe('AmbientWidget', () => {
 
   it('keeps only last 30 entries', async () => {
     await mount()
-    act(() => { for (let i = 0; i < 35; i++) push({ enabled: true, state: 'listening', entry: { who: i % 2 ? 'you' : 'agent', text: `t${i}` } }) })
+    act(() => { for (let i = 0; i < 35; i++) push({ enabled: true, state: 'listening', entry: { at: i, who: i % 2 ? 'you' : 'agent', text: `t${i}` } }) })
     const es = container.querySelectorAll('[data-testid="ambient-entry"]')
     expect(es.length).toBe(30)
     expect(es[0].textContent).toContain('t5')
   })
 
   it('shows error + Off for {ok:false} or rejected status', async () => {
-    await mount({ ok: false, error: 'boom' })
+    await mount({ ok: false, reason: 'boom' })
     expect(q('ambient-error')!.textContent).toBe('boom')
     expect(q('ambient-status')!.textContent).toBe('Off')
+    expect(voiceCalls.every((v) => v === false)).toBe(true)
     act(() => root.unmount()); root = createRoot(container)
     api.status.mockRejectedValue(new Error('gone'))
     act(() => root.render(createElement(AmbientWidget)))
@@ -84,7 +88,7 @@ describe('AmbientWidget', () => {
 
   it('confirm/deny call answer; countdown disables at 0 and row stays until push', async () => {
     await mount()
-    act(() => push({ enabled: true, state: 'acting', pending: { confirmId: 'c1', summary: 'Delete it?', timeoutMs: 3000 } }))
+    act(() => push({ enabled: true, state: 'acting', pending: { confirmId: 'c1', summary: 'Delete it?', countdownS: 3 } }))
     expect(q('ambient-confirm')!.textContent).toContain('Delete it?')
     expect(q('ambient-countdown')!.textContent).toBe('3s')
     act(() => q('ambient-confirm-yes')!.click())
@@ -107,7 +111,7 @@ describe('AmbientWidget', () => {
     const input = q('ambient-input') as HTMLInputElement
     act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect(api.turn).not.toHaveBeenCalled()
-    api.turn.mockResolvedValue({ ok: false, error: 'nope' })
+    api.turn.mockResolvedValue({ ok: false, reason: 'nope' })
     act(() => setInput(input, 'hello'))
     act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect(api.turn).toHaveBeenCalledWith({ source: 'typed', text: 'hello' })

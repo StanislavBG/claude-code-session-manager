@@ -23,10 +23,10 @@ vi.mock('../../lib/speechSynthesis', () => ({
   isSpeaking: vi.fn(() => false),
   getSpeakStartedAt: vi.fn(() => null),
 }))
-const setPending = vi.fn()
-vi.mock('../../lib/promptSessionDeepLink', () => ({ setPendingPromptSessionId: (id: string) => setPending(id) }))
+const openPS = vi.fn()
+vi.mock('../../lib/epicNav', () => ({ openPromptSession: (id: string) => openPS(id) }))
 
-function install(opts: { enabled?: boolean; turn?: any } = {}) {
+function install(opts: { enabled?: boolean; turn?: any; status?: any; noAmbient?: boolean } = {}) {
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0))
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
   vi.stubGlobal('document', { hasFocus: () => true })
@@ -35,7 +35,7 @@ function install(opts: { enabled?: boolean; turn?: any } = {}) {
   let stateCb: any = null
   let focusCb: any = null
   const ambient = {
-    status: vi.fn().mockResolvedValue({ enabled: opts.enabled ?? false, state: 'off' }),
+    status: vi.fn().mockResolvedValue(opts.status ?? { ok: true, status: { enabled: opts.enabled ?? false, state: 'off', drivers: [], lastTurns: [] } }),
     onState: vi.fn((cb: any) => { stateCb = cb; return () => {} }),
     onFocusEpic: vi.fn((cb: any) => { focusCb = cb; return () => {} }),
     turn,
@@ -47,7 +47,7 @@ function install(opts: { enabled?: boolean; turn?: any } = {}) {
     voice: { getDevicePref: vi.fn().mockResolvedValue(null) },
     desktop: { getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { enabled: false } }), runTask: vi.fn() },
     logs: { write: vi.fn() },
-    ambient,
+    ...(opts.noAmbient ? {} : { ambient }),
   }
   vi.stubGlobal('window', { api, dispatchEvent: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() })
   return { ptyWrite, turn, push: (s: any) => stateCb(s), focus: (e: any) => focusCb(e) }
@@ -69,7 +69,7 @@ async function start() {
 }
 
 describe('voice.ts onFinal — ambient route', () => {
-  beforeEach(() => { vi.resetModules(); capturedOpts = null; setPending.mockReset() })
+  beforeEach(() => { vi.resetModules(); capturedOpts = null; openPS.mockReset() })
 
   it('ambient on → turn, no terminal write, no auto-send', async () => {
     const h = install({ enabled: true })
@@ -105,7 +105,7 @@ describe('voice.ts onFinal — ambient route', () => {
   })
 
   it('{ok:false} → toast, no terminal write', async () => {
-    const h = install({ enabled: true, turn: vi.fn().mockResolvedValue({ ok: false, error: 'busy' }) })
+    const h = install({ enabled: true, turn: vi.fn().mockResolvedValue({ ok: false, reason: 'busy' }) })
     const { useToast, opts } = await start()
     opts.onFinal('do a thing')
     await flush(); await flush()
@@ -122,10 +122,28 @@ describe('voice.ts onFinal — ambient route', () => {
     expect(h.ptyWrite).toHaveBeenCalledWith(expect.objectContaining({ tabId: 't1', data: 'plain words' }))
   })
 
-  it('focus push selects the Epic via setPendingPromptSessionId', async () => {
+  it('focus push opens the Epic via openPromptSession', async () => {
     const h = install()
     await start()
     h.focus({ epicId: 'ep-42' })
-    expect(setPending).toHaveBeenCalledWith('ep-42')
+    expect(openPS).toHaveBeenCalledWith('ep-42')
+  })
+
+  it('{ok:false} status seed stays off with no toast', async () => {
+    const h = install({ status: { ok: false, reason: 'internal-error' } })
+    const { useToast, opts } = await start()
+    const { isAmbientEnabled } = await import('../voice')
+    expect(isAmbientEnabled()).toBe(false)
+    expect(JSON.stringify(useToast.getState())).not.toContain('internal-error')
+    opts.onFinal('plain words')
+    await flush()
+    expect(h.turn).not.toHaveBeenCalled()
+  })
+
+  it('missing window.api.ambient is a no-op', async () => {
+    install({ noAmbient: true })
+    await start()
+    const { isAmbientEnabled } = await import('../voice')
+    expect(isAmbientEnabled()).toBe(false)
   })
 })

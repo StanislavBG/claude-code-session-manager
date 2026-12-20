@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { logMel, tdtGreedyDecode, parseVocab, createParakeet } = require('../parakeetStt.cjs');
 
-test('logMel shape, normalization, silence, speed', () => {
+test('logMel shape, normalization, silence', () => {
   const s = new Float32Array(16000);
   for (let i = 0; i < s.length; i++) s[i] = Math.sin((2 * Math.PI * 440 * i) / 16000) * 0.3 + Math.random() * 0.01;
   const { data, frames } = logMel(s);
@@ -18,6 +18,10 @@ test('logMel shape, normalization, silence, speed', () => {
   }
   const sil = logMel(new Float32Array(8000));
   expect(sil.data.every((v) => Number.isFinite(v))).toBe(true);
+});
+
+// Wall-clock bound: flaky under CPU contention, so opt-in only (SM_PERF_TESTS=1).
+test.skipIf(process.env.SM_PERF_TESTS !== '1')('logMel speed (SM_PERF_TESTS=1)', () => {
   const long = new Float32Array(30 * 16000).map(() => Math.random() - 0.5);
   const t0 = performance.now();
   logMel(long);

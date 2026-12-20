@@ -1,6 +1,6 @@
 # Page stewards
 
-> A page steward is one subagent per nav page, `session-manager-operations/architecture/page-stewards/page-<NavKey>.md`, that audits, reviews and
+> A page steward is a doc per nav page under `architecture/page-stewards/` (`page-<NavKey>.md`) that any agent reads before it audits, reviews and
 > implements changes to that page. This file is the only copy of the principles; personas point here and
 > never restate them.
 

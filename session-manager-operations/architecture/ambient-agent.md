@@ -130,32 +130,47 @@ HTTP routes, using the deps set by `setAgentOpsDeps(deps)`; replaces the Epic + 
 | op | kind | args | result |
 | --- | --- | --- | --- |
 | `ambient.status` | get | `{}` | `{ enabled, state, drivers:[{id,ready,reason?}], lastTurns:[{at,source,text,say}] ≤ 10 }` |
-| `ambient.set_enabled` | set (humanQuote) | `{ enabled: boolean }` | `{ ok, enabled, state }` |
+| `ambient.set_enabled` | set (humanQuote) | `{ enabled: boolean }` | `{ ok:true, status }` \| `{ ok:false, reason:'settings-write-failed' }` (same persist + enable path as IPC) |
 | `ambient.stop` | set (`humanQuote:false`) | `{}` | `{ ok:true }` — like `desktop_stop`, any session may stop it |
-| `ambient.say` | set (humanQuote) | `{ text ≤ 400 }` | `{ ok, spoken }` — an Epic agent speaks to the owner through the widget |
+| `ambient.say` | set (humanQuote) | `{ text ≤ 400 }` | `{ ok:true }` — an Epic agent speaks to the owner through the widget |
 
-No new admin route or MCP tool (law: add an op).
+With no ambient service/runtime, `ambient.status` reports `{ enabled:false, state:'off', drivers:[], lastTurns:[] }` and every set op returns `{ ok:false, reason:'ambient-unavailable' }`. No new admin route or MCP tool (law: add an op).
 
 ## IPC (preload `window.api.ambient`, mirrored in `api.d.ts` + `ipcSchemas.cjs`)
 
-| channel | dir | payload |
+Every handler replies `{ ok:false, reason }` on failure and never throws: a payload that fails its zod
+schema (or a non-empty payload on a no-arg channel) → `invalid-input`; a thrown handler → `internal-error`.
+
+| channel | dir | payload → reply |
 | --- | --- | --- |
-| `ambient:set-enabled` | invoke | `enabled` (boolean) → `{ ok, state }` |
-| `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok, turnId }` |
-| `ambient:stop` | invoke | `{}` → `{ ok }` |
-| `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok }` (button equivalent of spoken confirm/deny) |
-| `ambient:status` | invoke | `{}` → `{ enabled, state, drivers, lastTurns }` (the widget seeds itself with it on mount) |
-| `ambient:focus-report` | invoke | `{ epicId }` → `{ ok }` — the main window reports the Epic you selected (default dictation target) |
-| `ambient:state` | push | `{ enabled, state, pending?:{confirmId, summary, countdownS}, entry?:{at, who:'you'|'agent', text} }` |
+| `ambient:set-enabled` | invoke | `{ enabled: boolean }` → `{ ok:true, status }` (writes `ambient.json`, then the runtime enable path; write failure → `{ ok:false, reason:'settings-write-failed' }`) |
+| `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok:true, turnId }` \| `{ ok:false, reason:'ambient-off'|'invalid-turn' }` |
+| `ambient:stop` | invoke | `{}` → `{ ok:true }` |
+| `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok:true }` \| `{ ok:false, reason:'no-pending' }` (button equivalent of spoken confirm/deny) |
+| `ambient:status` | invoke | `{}` → `{ ok:true, status }` where `status` = `{ enabled, state, drivers, lastTurns, pending? }` (the widget seeds itself with it on mount) |
+| `ambient:focus-report` | invoke | `{ epicId }` → `{ ok:true }` — the main window reports the Epic you selected (default dictation target) |
+| `ambient:state` | push | the service `status()`: `{ enabled, state, drivers:[{id,ready,reason?}], lastTurns:[{at,source,text,say}] ≤ 10, pending?:{confirmId, summary, countdownS} }`, plus `entry:{at, who:'you'|'agent', text}` only on a transcript-line push |
 | `ambient:speak` | push → widget | `{ text }` — the widget speaks it (TTS lives in the renderer) |
 | `ambient:stop-speaking` | push → widget | `{}` — cut speech now (Stop / spoken stop) |
-| `ambient:focus-epic` | push → main window | `{ epicId }` — select that Epic |
+| `ambient:focus-epic` | push → main window | `{ epicId }` only — select that Epic |
+
+**Desktop confirms.** While Ambient is on, `wireDesktopConfirm` turns each desktop confirm-broker request into a
+pending confirmation (`<summary> — confirm?`, the broker's own countdown). An answer from the widget or by voice
+calls `broker.answer({ confirmId, approved })` with no `source`, so the broker treats it as non-window and
+broadcasts `desktop:confirm-cancel { confirmId }` to every live window, closing the main window's dialog;
+only `source:'window'` (the dialog itself) skips that broadcast. A broker settle from elsewhere (`onSettle`)
+drops the widget's pending entry without answering.
 
 ## Boot (`ambientBoot.cjs`)
 
 `createAmbientRuntime(mainDeps)` (called once from `index.cjs`) builds the turn ledger, driver registry with the
 built-in drivers, intent judge, settings and service, and registers the service singleton (`setAmbientService`).
 `ambientIpc.cjs` (`registerAmbientIpc`, `makePush`) attaches the push function; pushes before that drop.
+`bootEnable()` re-applies a persisted `enabled:true` silently (no "Ambient is on."). **Session warm-up:**
+without an injected `listSessions`, the project-cwd cache is warmed once at creation (async, via
+`agentLibrary.openProjects`, never `activeSessions`); each later read refreshes it in the background, and a turn
+judged before the warm-up resolves sees the sessions loaded so far (possibly none). A failed warm-up logs
+`[ambient] session warm-up failed` once.
 
 ## Widget window (`ambientWindow.cjs`)
 
@@ -186,10 +201,22 @@ voiceName?, stopHotkey }`. Global, not per project, so no ops-root namespace. `e
 
 ## Refusals (`{ ok:false, reason }`, never a throw)
 
-`ambient-off`, `busy`, `turn-unverified`, `turn-already-used`, `not-allowed`, `invalid-args`, `unknown-session`,
-`confirm-timeout`, `denied`, `driver-not-ready:<id>` (e.g. `driver-not-ready:desktop` with the desktop
-refusal text, such as `mac-embedded-kernel-pending`), `intent-failed` (model error/timeout/bad JSON → spoken
-"I didn't catch that").
+Reason strings exactly as the code returns them:
+
+| reason | returned by | when |
+| --- | --- | --- |
+| `invalid-input` | `ambientIpc.cjs` | payload fails the channel's schema |
+| `internal-error` | `ambientIpc.cjs` | a handler threw |
+| `settings-write-failed` | `ambientBoot.persistAndApplyEnabled` (IPC + `ambient.set_enabled`) | `ambient.json` write failed |
+| `ambient-off` | `ambientService.handleTurn` | a turn while Ambient is off |
+| `invalid-turn` | `ambientService.handleTurn` | the turn ledger refused the turn (bad source/text) |
+| `no-pending` | `ambientService.answer` / `cancelExternalConfirm` | no matching pending confirmation |
+| `ambient-unavailable` | `ops/ambient.cjs` | set op with no ambient service/runtime |
+
+`runOpForAmbient` refusals (`error` field) are listed in its section above. Inside a turn, failures are
+**spoken**, not returned: an unknown or disallowed op, bad target, unconfirmed (30 s silence or deny →
+"Cancelled."), driver failure or model error ("I didn't catch that." / "Sorry, I couldn't reach the model.").
+Driver readiness reasons (e.g. `mac-embedded-kernel-pending`) appear in `drivers[].reason`.
 
 ## Delivery plans
 
@@ -200,4 +227,4 @@ refusal text, such as `mac-embedded-kernel-pending`), `intent-failed` (model err
 | Ambient sessions | spoken New Epic card + confirm, spoken Needs-you announcements |
 
 Mac pointer movement arrives with the embedded desktop kernel ([desktop-control-embedded.md](desktop-control-embedded.md));
-until then the `desktop` driver reports `driver-not-ready:desktop` on Mac and every SM operation runs through the API.
+until then the `desktop` driver reports not ready on Mac and every SM operation runs through the API.

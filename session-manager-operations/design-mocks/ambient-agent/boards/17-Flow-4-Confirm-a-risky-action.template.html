@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Ambient flow 4: Confirm a risky action</title>
+<script src="76721b00-830a-46e1-9152-8b6dcf82ad99"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>/* cyrillic-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("e92dfee7-51ba-4e63-88fc-42c5242b76fd") format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("49b4328a-3d2b-4087-ba2e-5f2f63335338") format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("00ee8f79-afb5-4409-be95-738c5b790d95") format('woff2');
+  unicode-range: U+1F00-1FFF;
+}
+/* greek */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("251e9df4-4a90-478e-940c-06ca974ec410") format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("a141f0e7-7d39-4a9c-a97c-b7e842c1b9d1") format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("ac1d1b3c-9b73-4c0a-bbbb-5ffa0b61b90e") format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("e4af4ee8-18a8-4add-baf2-d5571f742924") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("e92dfee7-51ba-4e63-88fc-42c5242b76fd") format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("49b4328a-3d2b-4087-ba2e-5f2f63335338") format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("00ee8f79-afb5-4409-be95-738c5b790d95") format('woff2');
+  unicode-range: U+1F00-1FFF;
+}
+/* greek */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("251e9df4-4a90-478e-940c-06ca974ec410") format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("a141f0e7-7d39-4a9c-a97c-b7e842c1b9d1") format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("ac1d1b3c-9b73-4c0a-bbbb-5ffa0b61b90e") format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("e4af4ee8-18a8-4add-baf2-d5571f742924") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("e92dfee7-51ba-4e63-88fc-42c5242b76fd") format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("49b4328a-3d2b-4087-ba2e-5f2f63335338") format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("00ee8f79-afb5-4409-be95-738c5b790d95") format('woff2');
+  unicode-range: U+1F00-1FFF;
+}
+/* greek */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("251e9df4-4a90-478e-940c-06ca974ec410") format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("a141f0e7-7d39-4a9c-a97c-b7e842c1b9d1") format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("ac1d1b3c-9b73-4c0a-bbbb-5ffa0b61b90e") format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("e4af4ee8-18a8-4add-baf2-d5571f742924") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("4c3269e0-9a46-4ddc-aa82-3de3d88539a9") format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("e264964c-6c19-4173-85ab-5e153dba68f8") format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("c11c04f2-21db-499e-ba67-952abd74f6e8") format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("8285a181-c782-4e11-b280-38180584e605") format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("57a2b428-91bf-4ac9-9708-922044f46d49") format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("242859da-426c-4f60-9da9-6874074d2f51") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("4c3269e0-9a46-4ddc-aa82-3de3d88539a9") format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("e264964c-6c19-4173-85ab-5e153dba68f8") format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("c11c04f2-21db-499e-ba67-952abd74f6e8") format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("8285a181-c782-4e11-b280-38180584e605") format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("57a2b428-91bf-4ac9-9708-922044f46d49") format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("242859da-426c-4f60-9da9-6874074d2f51") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* cyrillic-ext */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukAHr4cXk.woff2) format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+/* cyrillic */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukCXr4cXk.woff2) format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* greek */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukDnr4cXk.woff2) format('woff2');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+/* vietnamese */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukAnr4cXk.woff2) format('woff2');
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+/* latin-ext */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukA3r4cXk.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* latin */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/sourceserif4/v15/vEFF2_tTDB4M7-auWDN0ahZJW3IX2iZPwg3BucvUa_ukDXr4.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+</style>
+<style>
+body{margin:0}
+a{color:var(--clayT)}
+button{font-family:Inter,sans-serif}
+.light{--desk:#E3DDD3;--win:#EEE9E1;--surf:#FFFDF9;--surf2:#F4EEE4;--line:#E2D7C6;--ink:#2B2420;--ink2:#5E544B;--ink3:#6F655B;--clay:#B04A22;--clayT:#A1441F;--clayTint:#F6E1D7;--green:#3F5524;--greenTint:#E7ECD8;--you:#EFE6D8;--shadow:rgba(43,36,32,.20);--stopBg:#2B2420;--stopInk:#FBF7F0}
+.dark{--desk:#141210;--win:#1C1917;--surf:#221D1A;--surf2:#2E2824;--line:#3D3530;--ink:#F3EDE4;--ink2:#D2C6B6;--ink3:#ADA192;--clay:#B04A22;--clayT:#F0956E;--clayTint:#3B2519;--green:#A9C98A;--greenTint:#263020;--you:#3A322C;--shadow:rgba(0,0,0,.55);--stopBg:#F3EDE4;--stopInk:#221D1A}
+.bars i{display:inline-block;width:3px;border-radius:2px;background:var(--clay);animation:lv 1s ease-in-out infinite}
+@keyframes lv{0%,100%{transform:scaleY(.55)}50%{transform:scaleY(1)}}
+.spin{animation:sp 1.1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.dots i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ink2);animation:dt 1.2s ease-in-out infinite}@keyframes dt{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.bars i,.spin,.dots i{animation:none}}
+</style>
+</helmet>
+<div class="light" style="width:1648px;height:560px;box-sizing:border-box;padding:48px;background:var(--desk);font-family:Inter,sans-serif;color:var(--ink);position:relative;overflow:hidden">
+<div style="display:flex;flex-direction:column;gap:28px"><div style="display:flex;flex-direction:column;gap:6px"><span style="font:500 13px Inter,sans-serif;color:var(--ink2)">Flow 4</span><h1 style="margin:0;font:600 30px/1.2 'Source Serif 4',serif;color:var(--ink)">Confirm a risky action</h1><p style="margin:0;font-size:15px;line-height:1.5;color:var(--ink2);max-width:900px">Changing a setting, starting a session or letting it drive the mouse is read back and waits up to 30 seconds. Nothing irreversible happens without “confirm”.</p></div><div style="display:flex;gap:20px;align-items:flex-start"><div style="display:flex;flex-direction:column;gap:14px;flex-shrink:0"><div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 13px Inter,sans-serif;color:var(--ink2);font-variant-numeric:tabular-nums">1</span><span style="font:600 15px Inter,sans-serif;color:var(--ink)">You ask</span></div><div style="display:inline-flex;align-items:center;gap:8px;background:var(--surf);border:1px solid var(--line);border-radius:999px;padding:6px 12px 6px 8px;align-self:flex-start"><span style="width:22px;height:22px;border-radius:50%;background:var(--clay);display:inline-flex;align-items:center;justify-content:center"><svg width="12" height="12" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"></rect><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2"></path></svg></span><span style="font-size:13.5px;color:var(--ink)">“turn dark mode on”</span></div><div style="width:340px;height:60px;box-sizing:border-box;border-radius:30px;background:var(--surf);border:1px solid var(--line);box-shadow:0 10px 30px var(--shadow);display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;flex-shrink:0"><span style="width:40px;height:40px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--surf2)"><span class="dots" aria-hidden="true" style="display:inline-flex;gap:4px"><i></i><i style="animation-delay:.2s"></i><i style="animation-delay:.4s"></i></span></span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif;color:var(--ink)">Thinking</span><span style="font-size:12.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">“turn dark mode on”</span></div><button aria-label="Stop" style="width:34px;height:34px;border-radius:50%;border:none;background:var(--stopBg);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="11" height="11" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="var(--stopInk)"></rect></svg></button><button aria-label="Expand" style="width:28px;height:28px;border-radius:50%;border:none;background:transparent;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"></path></svg></button></div><div style="font-size:13.5px;line-height:1.5;color:var(--ink2);max-width:360px"></div></div><div aria-hidden="true" style="align-self:center;color:var(--ink3);padding-top:40px"><svg width="24" height="16" sc-camel-view-box="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h19M15 2.5L21 8l-6 5.5"></path></svg></div><div style="display:flex;flex-direction:column;gap:14px;flex-shrink:0"><div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 13px Inter,sans-serif;color:var(--ink2);font-variant-numeric:tabular-nums">2</span><span style="font:600 15px Inter,sans-serif;color:var(--ink)">It reads it back</span></div><div style="width:340px;box-sizing:border-box;border-radius:22px;background:var(--surf);border:1.5px solid var(--clay);box-shadow:0 10px 30px var(--shadow);display:flex;flex-direction:column;gap:12px;padding:12px 12px 12px 12px;flex-shrink:0"><div style="display:flex;align-items:center;gap:10px"><span style="position:relative;width:40px;height:40px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center"><svg width="40" height="40" sc-camel-view-box="0 0 40 40" aria-hidden="true" style="position:absolute;inset:0;transform:rotate(-90deg)"><circle cx="20.0" cy="20.0" r="18.5" fill="none" stroke="var(--clayTint)" stroke-width="3"></circle><circle cx="20.0" cy="20.0" r="18.5" fill="none" stroke="var(--clay)" stroke-width="3" stroke-linecap="round" stroke-dasharray="93.0 116.2"></circle></svg><span style="position:relative;font:600 13px Inter,sans-serif;color:var(--clayT);font-variant-numeric:tabular-nums">24</span></span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span style="font:600 14.5px/1.35 Inter,sans-serif;color:var(--ink)">Set theme to dark</span></div><button aria-label="Stop" style="width:34px;height:34px;border-radius:50%;border:none;background:var(--stopBg);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="11" height="11" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="var(--stopInk)"></rect></svg></button></div><div style="display:flex;align-items:center;gap:8px"><button style="flex:1;height:38px;border-radius:10px;border:none;background:var(--clay);color:#fff;font:600 14px Inter,sans-serif">Confirm</button><button style="flex:1;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surf);color:var(--ink);font:500 14px Inter,sans-serif">Deny</button></div><div style="font-size:12px;color:var(--ink3);text-align:center">or say “confirm” or “deny” · silence cancels in 24 s</div></div><div style="font-size:13.5px;line-height:1.5;color:var(--ink2);max-width:360px">Spoken: “Set theme to dark — confirm?” The capsule grows into the confirm card.</div></div><div aria-hidden="true" style="align-self:center;color:var(--ink3);padding-top:40px"><svg width="24" height="16" sc-camel-view-box="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h19M15 2.5L21 8l-6 5.5"></path></svg></div><div style="display:flex;flex-direction:column;gap:14px;flex-shrink:0"><div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 13px Inter,sans-serif;color:var(--ink2);font-variant-numeric:tabular-nums">3</span><span style="font:600 15px Inter,sans-serif;color:var(--ink)">You confirm</span></div><div style="display:inline-flex;align-items:center;gap:8px;background:var(--surf);border:1px solid var(--line);border-radius:999px;padding:6px 12px 6px 8px;align-self:flex-start"><span style="width:22px;height:22px;border-radius:50%;background:var(--clay);display:inline-flex;align-items:center;justify-content:center"><svg width="12" height="12" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"></rect><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2"></path></svg></span><span style="font-size:13.5px;color:var(--ink)">“confirm”</span></div><div style="width:340px;height:60px;box-sizing:border-box;border-radius:30px;background:var(--surf);border:1px solid var(--line);box-shadow:0 10px 30px var(--shadow);display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;flex-shrink:0"><span style="width:40px;height:40px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--greenTint)"><svg width="18" height="18" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="var(--green)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"></path></svg></span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif;color:var(--ink)">Theme set to dark</span><span style="font-size:12.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Done.</span></div><button aria-label="Stop" style="width:34px;height:34px;border-radius:50%;border:none;background:var(--stopBg);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="11" height="11" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="var(--stopInk)"></rect></svg></button><button aria-label="Expand" style="width:28px;height:28px;border-radius:50%;border:none;background:transparent;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"></path></svg></button></div><div style="font-size:13.5px;line-height:1.5;color:var(--ink2);max-width:360px">By voice, or click Confirm.</div></div><div aria-hidden="true" style="align-self:center;color:var(--ink3);padding-top:40px"><svg width="24" height="16" sc-camel-view-box="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h19M15 2.5L21 8l-6 5.5"></path></svg></div><div style="display:flex;flex-direction:column;gap:14px;flex-shrink:0"><div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 13px Inter,sans-serif;color:var(--ink2);font-variant-numeric:tabular-nums">4</span><span style="font:600 15px Inter,sans-serif;color:var(--ink)">Or nobody answers</span></div><div style="width:340px;height:60px;box-sizing:border-box;border-radius:30px;background:var(--surf);border:1px solid var(--line);box-shadow:0 10px 30px var(--shadow);display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;flex-shrink:0"><span style="width:40px;height:40px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--clay);color:#fff"><svg width="18" height="18" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"></rect><path d="M3.25 7.5a4.75 4.75 0 009.5 0M8 12.25v2"></path></svg></span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span style="font:600 14px Inter,sans-serif;color:var(--ink)">Listening</span><span style="font-size:12.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Cancelled.</span></div><span class="bars" aria-hidden="true" style="display:inline-flex;align-items:center;gap:2px;height:18px"><i style="height:8px;animation-delay:0.00s"></i><i style="height:14px;animation-delay:0.13s"></i><i style="height:18px;animation-delay:0.26s"></i><i style="height:11px;animation-delay:0.39s"></i><i style="height:15px;animation-delay:0.52s"></i></span><button aria-label="Stop" style="width:34px;height:34px;border-radius:50%;border:none;background:var(--stopBg);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="11" height="11" sc-camel-view-box="0 0 12 12" aria-hidden="true" style="flex-shrink:0"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="var(--stopInk)"></rect></svg></button><button aria-label="Expand" style="width:28px;height:28px;border-radius:50%;border:none;background:transparent;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0"><svg width="16" height="16" sc-camel-view-box="0 0 16 16" aria-hidden="true" style="flex-shrink:0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"></path></svg></button></div><div style="font-size:13.5px;line-height:1.5;color:var(--ink2);max-width:360px">Silence or “deny” changes nothing.</div></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1648,&quot;height&quot;:560}}">
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+
+
+</body></html>

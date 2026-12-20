@@ -259,6 +259,7 @@ const { PLAN_REVIEW_SCHEMA, parsePlanReview, isAllOk: isAllOkPlanReview, planRev
 const { readSettingsModel } = require('./lib/claude/modelCatalog.cjs');
 const { VALIDATOR_VERDICT_SCHEMA, parseValidatorVerdict, verdictRowsFromStructured, expectedFromCriteria, formatCriteriaChecksSection } = require('./lib/scheduler/validatorVerdictSchema.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
+const { isLocalModel, localLaunch } = require('./lib/claude/localModel.cjs');
 const { transitionJob, emitJobEvent, STATUS_HISTORY_CAP, LEGAL_TRANSITIONS } = require('./lib/scheduler/scheduleJobTransitions.cjs');
 const { buildContextDigest, composeExecutorPrompt } = require('./lib/epic/epicContextDigest.cjs');
 const { JOB_STATUSES } = require('./lib/scheduler/scheduleJobSchema.cjs');
@@ -6587,6 +6588,8 @@ function resolveJobTrialModel({ job, goalText, personaModel, personaEffort, effo
   const agentType = (job && job.agentType) || DEFAULT_PRD_AGENT_TYPE;
   const goalType = modelTrialArm.goalTypeOf(goalText);
   const keepPrdEffort = effortSource === 'prd';
+  // A local model (ollama:<tag>) is never swapped for a Claude trial arm.
+  if (isLocalModel(personaModel)) return { model: personaModel, effort: personaEffort, arm: null, logLine: null };
   if (ledgerEntry && (ledgerEntry.arm === 'trial' || ledgerEntry.arm === 'control')) {
     const goal = goalType || ledgerEntry.goal || 'unknown';
     if (ledgerEntry.arm === 'trial' && typeof ledgerEntry.model === 'string' && ledgerEntry.model) {
@@ -6647,6 +6650,27 @@ async function resolveJobTrialForSpawn({ job, prdPath, spawnModel, personaEffort
     } catch (e) { deps.log('[scheduler] model-trial ledger append failed', job.slug, e); }
   }
   return res;
+}
+
+/**
+ * Pure: spawn overrides for a local-model job. null for a non-local model;
+ * otherwise the bare tag, no effort, and the local launch env. An `ollama:`
+ * id the parser rejects throws (before spawn) so it never reaches Anthropic.
+ * @param {unknown} spawnModel
+ * @param {{ model?: unknown }|null} [trialResolution]
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {{ model: string, effort: null, envExtra: Record<string, string> }|null}
+ */
+function localJobSpawnOverrides(spawnModel, trialResolution, env = process.env) {
+  const finalModel = trialResolution && typeof trialResolution.model === 'string' ? trialResolution.model : spawnModel;
+  const launch = localLaunch(finalModel, env);
+  if (launch) return { model: launch.modelArg, effort: null, envExtra: launch.env };
+  for (const m of [finalModel, spawnModel]) {
+    if (typeof m === 'string' && m.startsWith('ollama:')) {
+      throw new Error(`invalid local model id ${JSON.stringify(m)}: expected ollama:<tag>`);
+    }
+  }
+  return null;
 }
 
 function modelTrialLedgerPath() { return path.join(schedulerPaths.schedulerHome(), 'model-trial-runs.jsonl'); }
@@ -7382,6 +7406,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   });
   if (trialResolution.arm) job.model = trialResolution.model;
   if (trialResolution.logLine) safeLog(`${trialResolution.logLine}\n`);
+  const localJob = localJobSpawnOverrides(spawnModel, trialResolution);
   /** @type {object|null} */
   let planReviewJsonSchema = null;
   if (isPlanReviewer) {
@@ -7537,6 +7562,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     // it starts has nothing to report back to — same stall as a tool that
     // waits for one.
     childEnv.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+    if (localJob) Object.assign(childEnv, localJob.envExtra);
     applyPromptCacheEnv(childEnv, launchEnv);
     // This run's artifact staging folder; harvestJobArtifacts ingests it
     // into the Artifacts store before the worktree is removed.
@@ -7780,8 +7806,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       `tmp=${sandboxTmpDir ?? 'none'}\n`);
     const jobArgs = buildClaudeSpawnArgs({
       sandboxArgs: sandboxPolicy.argv,
-      model: trialResolution.model,
-      effort: trialResolution.effort,
+      model: localJob ? localJob.model : trialResolution.model,
+      effort: localJob ? localJob.effort : trialResolution.effort,
       sessionId,
       resume: !!resumeTarget,
       systemPrompt: jobSystemPrompt,
@@ -17099,6 +17125,7 @@ async function readQueueHealth(cwd) {
 }
 
 module.exports = {
+  localJobSpawnOverrides,
   resolveJobTrialModel,
   resolveJobTrialForSpawn,
   formatModelTrialLog,

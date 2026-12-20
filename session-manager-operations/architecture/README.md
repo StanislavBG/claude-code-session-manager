@@ -33,6 +33,7 @@ Classes: **LAW-RATIONALE** (the why behind a root `CLAUDE.md` law) · **REFERENC
 | [tasks.md](tasks.md) | Task admin contract for outside callers: routes, errors, statuses, argv, env, fallback | REFERENCE |
 | [external-contract.md](external-contract.md) | what outside apps may rely on: discovery, handoff, Epic reads, events, version rule | REFERENCE |
 | [mcp-tools.md](mcp-tools.md) | generated MCP tool table (name, group, required args, summary); `npm run readme:build` writes it | REFERENCE |
+| [ambient-agent.md](ambient-agent.md) | Ambient Agent API spec: voice widget, turn pipeline, drivers, human-turn ledger, ops, IPC | REFERENCE |
 | [desktop-control.md](desktop-control.md) | FreeFall desktop control: pinned artifacts, processes, MCP tools, consent, audit, support table | REFERENCE |
 | [application-menu.md](application-menu.md) | Electron application menu structure | REFERENCE |
 | [heap-snapshot-diagnostics.md](heap-snapshot-diagnostics.md) | renderer heap-snapshot procedure | RUNBOOK |

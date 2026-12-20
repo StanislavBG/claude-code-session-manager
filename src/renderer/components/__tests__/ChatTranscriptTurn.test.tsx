@@ -319,7 +319,7 @@ describe('Turn — consent NeedsYouCard + streaming LiveStep', () => {
     const dot = working.querySelector('[data-testid="chat-turn-working-dot"]')!
     for (const c of ['inline-block', 'h-[6px]', 'w-[6px]', 'rounded-full', 'bg-fg']) expect(dot.classList.contains(c)).toBe(true)
     expect(dot.textContent).toBe('')
-    expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.className).not.toContain('max-w-[90%]')
+    expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.className).toBe('group w-full')
     const step = el.querySelector('[data-testid="chat-live-step"]')!
     expect(step).not.toBeNull()
     expect(el.textContent).toContain('Writing the fix now')
@@ -591,7 +591,7 @@ describe('Turn — chat turn visuals restyle (PRD chat-turn-visuals)', () => {
     expect(bubble.className).toContain('bg-elev')
     expect(bubble.className).not.toContain('bg-fg')
     expect(bubble.className).toContain('rounded-[14px_14px_4px_14px]')
-    expect(bubble.className).toContain('max-w-[520px]')
+    expect(bubble.className).toContain('max-w-[75%]')
     expect(el.querySelector('[data-testid="chat-turn-sender"]')).not.toBeNull()
     expect(bubble.getAttribute('title')).toMatch(/^you ·/)
     expect(el.querySelector('[data-testid="chat-turn-quote"]')).not.toBeNull()
@@ -886,5 +886,17 @@ describe('formatWorkingPhrase — unprefixed', () => {
     expect(formatWorkingPhrase(0, 30_000)).toBe('working · <1m')
     expect(formatWorkingPhrase(0, 3 * 60_000)).toBe('working · 3m')
     expect(formatWorkingPhrase(0, 2 * 3_600_000)).toBe('working · 2h')
+  })
+})
+
+describe('ChatTranscriptTurn density', () => {
+  it('finished assistant turn is full width', async () => {
+    installWindowApiMock()
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, {
+      turn: { id: 'done', role: 'assistant', text: 'Done.', at: Date.now() } as any,
+      cwd: '/tmp/proj', tabId: 'tab-1', sessionId: 'sess-1',
+    }))
+    expect(el.querySelector('[data-testid="chat-turn-assistant"]')!.className).toBe('group w-full')
   })
 })

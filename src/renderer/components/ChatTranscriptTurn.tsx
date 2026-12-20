@@ -1294,7 +1294,7 @@ export function formatWorkingPhrase(startedAt: number | undefined, now: number):
 
 function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt, showTime = false }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number; showTime?: boolean }) {
   return (
-    <div className="mb-1.5 flex items-center gap-2" data-testid="chat-turn-header">
+    <div className="mb-1 flex items-center gap-2" data-testid="chat-turn-header">
       <div
         data-testid="chat-turn-avatar"
         className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-accent text-[12px] font-semibold text-white"
@@ -1488,7 +1488,7 @@ function TurnComponent({
           <div
             data-testid="chat-turn-user-card"
             title={split?.body ?? turn.text ?? ''}
-            className="max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
+            className="max-w-[75%] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-2 text-sm text-fg"
           >
             <SenderLabel origin={turn.origin} />
             <div className="truncate whitespace-nowrap">{(split?.body ?? turn.text ?? '').replace(/\s+/g, ' ').trim()}</div>
@@ -1534,7 +1534,7 @@ function TurnComponent({
         <div
           data-testid="chat-turn-user-card"
           title={`you · ${formatAgo(turn.at, Date.now())}`}
-          className="max-w-[520px] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-[10px] text-sm text-fg"
+          className="max-w-[75%] rounded-[14px_14px_4px_14px] bg-elev px-[14px] py-2 text-sm text-fg"
         >
           <SenderLabel origin={turn.origin} />
           <div className="break-words whitespace-pre-wrap">{shownText}</div>
@@ -1767,7 +1767,7 @@ function TurnComponent({
   const foldTools = toolStripVariant === 'collapsible' && !!turn.toolUses?.length
   const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
-    <div className={isRunning ? 'group w-full' : 'group max-w-[90%]'} data-testid="chat-turn-assistant">
+    <div className="group w-full" data-testid="chat-turn-assistant">
       <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt} showTime={showsTurnTime(level)}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
         {onQuote && presentation === 'text' && !isRunning && (
@@ -1793,12 +1793,12 @@ function TurnComponent({
             (no textual reply — see tool activity above)
           </div>
         ) : atBrief ? (
-          <p data-testid="chat-turn-brief" className="m-0 text-[15px] leading-[1.65] text-fg">{briefText}</p>
+          <p data-testid="chat-turn-brief" className="m-0 text-[14px] leading-[1.55] text-fg">{briefText}</p>
         ) : (
           <>
             <div
               ref={bodyRef}
-              className={`prose-chat text-[15px] leading-[1.65] ${bodyTone} ${isPlan ? 'prose-chat--plan' : ''}`}
+              className={`prose-chat text-[14px] leading-[1.55] ${bodyTone} ${isPlan ? 'prose-chat--plan' : ''}`}
               onClick={(e) => { void handleChatLinkClick(e, linkRoot, linkFallbacks) }}
               dangerouslySetInnerHTML={{ __html: shownHtml }}
             />

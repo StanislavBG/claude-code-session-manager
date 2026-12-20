@@ -281,9 +281,8 @@ function createAmbientService(input) {
     const d = safe(() => deps.registry.getDriver(driverId));
     if (!d) { speakOut('That is not available.', entry, { code: 'driver-unavailable' }); audit(turnId, label, false, 'That is not available.'); return; }
     if (driverId === 'session' && action.name === 'dictate') removeNeeds(action.args.epicId);
-    setState('acting');
     activity = activityFor(item, driverId, action, label);
-    emitStatus();
+    setState('acting');
     let r;
     let threw = false;
     try {
@@ -419,6 +418,7 @@ function createAmbientService(input) {
     if (!turnId) return { ok: false, reason: 'invalid-turn' };
     const entry = { at: deps.now(), source, text: String(text).trim(), say: '' };
     pushLast(entry);
+    emitStatus({ at: entry.at, who: 'you', kind: 'you', text: entry.text, source: source === 'typed' ? 'typed' : 'voice' });
     const parsed = safe(() => deps.parseTurn(text)) || { kind: 'empty' };
     switch (parsed.kind) {
       case 'stop': stop(); audit(turnId, 'stop', true, ''); break;
@@ -433,7 +433,6 @@ function createAmbientService(input) {
         break;
       default: break;
     }
-    emitStatus({ at: entry.at, who: 'you', kind: 'you', text: entry.text, source: source === 'typed' ? 'typed' : 'voice' });
     return { ok: true, turnId };
   }
 

@@ -327,7 +327,7 @@ test('entry only on line pushes; status() never carries entry', async () => {
   deps.emit.mockClear();
   svc.handleTurn({ source: 'voice', text: 'what is up' });
   await svc.idle();
-  const ps = pushes(deps);
+  const ps = statusPushes(deps);
   const withEntry = ps.filter((p) => p.entry);
   expect(withEntry.map((p) => p.entry)).toEqual([{ at: 1000, who: 'you', kind: 'you', text: 'what is up', source: 'voice' }, { at: 1000, who: 'agent', kind: 'agent', text: 'ok' }]);
   expect(ps.length).toBeGreaterThan(2);
@@ -555,4 +555,53 @@ test('widget in status; refresh pushes status', () => {
   t.svc.refresh();
   expect(t.deps.emit).toHaveBeenCalledTimes(1);
   expect(t.deps.emit.mock.calls[0][1].widget.mode).toBe('panel');
+});
+
+function statusPushes(deps) {
+  return deps.emit.mock.calls.filter((c) => c[0] === 'ambient:status').map((c) => c[1]);
+}
+function seq(list) {
+  const out = [];
+  for (const st of list) {
+    if (st.entry) out.push(st.entry.kind === 'you' ? 'you' : st.entry.kind + ':' + st.entry.text);
+    else if (out[out.length - 1] !== 'state:' + st.state) out.push('state:' + st.state);
+  }
+  return out;
+}
+
+test('6184 ac-3: agent turn pushes you before thinking/acting; acting always carries activity', async () => {
+  const { svc, deps } = mk({ judgeTurn: vi.fn(async () => ({ say: 'Focusing', action: { kind: 'focus', epicId: 'e1' } })) });
+  svc.setEnabled(true, { silent: true });
+  await flush();
+  deps.emit.mockClear();
+  svc.handleTurn({ source: 'voice', text: 'go to alpha' });
+  await svc.idle();
+  const list = statusPushes(deps);
+  const s = seq(list);
+  expect(s[0]).toBe('you');
+  expect(s[1]).toBe('state:thinking');
+  expect(s).toContain('state:acting');
+  for (const st of list) if (st.state === 'acting') expect(st.activity).toBeTruthy();
+});
+
+test('6184 ac-3: confirm/deny with nothing pending pushes [you, agent line]', () => {
+  for (const text of ['yes', 'no']) {
+    const { svc, deps } = mk();
+    svc.setEnabled(true, { silent: true });
+    deps.emit.mockClear();
+    svc.handleTurn({ source: 'voice', text });
+    const entries = statusPushes(deps).filter((p) => p.entry).map((p) => p.entry);
+    expect(entries.map((e) => e.kind)).toEqual(['you', 'agent']);
+    expect(entries[1].text).toBe('Nothing to confirm.');
+  }
+});
+
+test('6184 ac-3: stop turn pushes [you, Stopped]', () => {
+  const { svc, deps } = mk();
+  svc.setEnabled(true, { silent: true });
+  deps.emit.mockClear();
+  svc.handleTurn({ source: 'voice', text: 'stop' });
+  const entries = statusPushes(deps).filter((p) => p.entry).map((p) => p.entry);
+  expect(entries.map((e) => e.kind)).toEqual(['you', 'system']);
+  expect(entries[1].text).toBe('Stopped');
 });

@@ -157,6 +157,24 @@ choices:</p>
   bundled version comes out.</li>
 </ul>
 
+<h2>Default configuration</h2>
+
+<p>Older installs still hold shipped copies of the architect and the opt-in specialists. The
+Agent Library marks them with chips: <strong>replaced by sm</strong> for the architect, and
+<strong>installs on first use</strong> for a specialist. Press <strong>Default configuration</strong>
+and then <strong>Remove (backup kept)</strong> to drop the unedited ones.</p>
+
+<ul>
+  <li>It removes the unedited architect and the unedited opt-in specialists. Each is saved first in
+  <code>~/.claude/session-manager/persona-backups/</code>.</li>
+  <li>It keeps the core four, your own agents, and edited copies. An edited copy shows
+  <strong>edited — kept</strong>.</li>
+  <li>A specialist you remove comes back on first use, so nothing is lost.</li>
+</ul>
+
+<p>"Edited" means you changed the agent's text or its settings (model, effort, gear). The notice
+on an edited copy only offers <strong>Keep mine</strong>.</p>
+
 <h2>Gear and loadouts</h2>
 
 <p>Every agent has a loadout: what it may use. The roster shows it as a state.

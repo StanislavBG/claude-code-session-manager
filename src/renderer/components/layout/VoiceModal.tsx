@@ -25,7 +25,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
       {variant === 'page' ? (
         <div className="p-4 space-y-4" data-testid="voice-page-cards">
           <VoiceCard title="Ambient Agent" testId="voice-card-ambient">
-            <VoiceRow label="Ambient Agent" hint="A floating widget that listens and runs Session Manager for you. Say “stop” or press Ctrl+Alt+Esc to stop it.">
+            <VoiceRow label="Turn on" hint="A floating widget that listens and runs Session Manager for you. Say “stop” or press Ctrl+Alt+Esc to stop it.">
               <AmbientToggle />
             </VoiceRow>
           </VoiceCard>

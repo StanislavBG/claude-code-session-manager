@@ -688,6 +688,13 @@ require('./lib/project-pages/voicesIpc.cjs').registerVoicesIpc(ipcMain, {
 });
 // Desktop control (FreeFall): renderer IPC over the same runtime + settings as /admin/desktop/*.
 require('./lib/desktop/desktopIpc.cjs').registerDesktopIpc(ipcMain, { schemas });
+// Ambient Agent: one runtime (ledger, drivers, service) + its ambient:* IPC; boots enabled from ambient.json.
+{
+  const getWindows = () => BrowserWindow.getAllWindows();
+  const ambientRuntime = require('./lib/ambient/ambientBoot.cjs').createAmbientRuntime({ getWindows });
+  require('./lib/ambient/ambientIpc.cjs').registerAmbientIpc(ipcMain, { schemas, getWindows, runtime: ambientRuntime });
+  ambientRuntime.bootEnable();
+}
 // claudeConfig (lib/claudeConfig.cjs): key-scoped read/patch of Claude's JSON config files.
 // A successful patch broadcasts `config:changed` so renderer state refreshes.
 ipcMain.handle('claudeConfig:read', validated(schemas.claudeConfigRead, async (p) => {

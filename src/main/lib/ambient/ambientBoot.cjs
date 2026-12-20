@@ -1,0 +1,133 @@
+'use strict';
+
+/**
+ * ambientBoot.cjs — builds the Ambient Agent runtime once at app boot: turn
+ * ledger, driver registry with the builtin drivers, intent judge, settings and
+ * the service; registers it as the process singleton (setAmbientService).
+ *
+ * Pushes (ambient:state / ambient:speak / ambient:stop-speaking) go through a
+ * push function attached by ambientIpc.cjs (attachPush); before that they drop.
+ *
+ * mainDeps (all optional; tests inject fakes):
+ *   getWindows, enqueueExternalPrompt, startExternalNewSession, runDesktopTask,
+ *   desktopStatus, runOpForAmbient, judgeTurn, readAmbientSettings,
+ *   writeAmbientSettings, listSessions, listOps, ledger, now, setTimeout, driverDeps
+ */
+
+const { createTurnLedger } = require('./turnLedger.cjs');
+const { createDriverRegistry } = require('./drivers.cjs');
+const { createBuiltinDrivers } = require('./builtinDrivers.cjs');
+const { createAmbientService, setAmbientService } = require('./ambientService.cjs');
+const settingsMod = require('./ambientSettings.cjs');
+
+/** Known project cwds, refreshed in the background (openProjects is async). */
+function createProjectCwdCache() {
+  let cwds = [];
+  let inflight = false;
+  function refresh() {
+    if (inflight) return;
+    inflight = true;
+    Promise.resolve()
+      .then(() => require('../../agentLibrary.cjs').openProjects())
+      .then((ps) => { cwds = (ps || []).map((p) => p.cwd).filter(Boolean); })
+      .catch(() => {})
+      .finally(() => { inflight = false; });
+  }
+  return { get: () => { refresh(); return cwds; } };
+}
+
+/** Sessions from each open project's prompt-sessions active index. */
+function defaultListSessions() {
+  const cache = createProjectCwdCache();
+  return () => {
+    const { readActiveIndex } = require('../epic/epicMint.cjs');
+    const out = [];
+    for (const cwd of cache.get()) {
+      let sessions = {};
+      try { sessions = readActiveIndex(cwd).sessions || {}; } catch { sessions = {}; }
+      for (const [epicId, s] of Object.entries(sessions)) {
+        const title = s && typeof s === 'object' ? (s.title || (s.session && s.session.title) || '') : '';
+        out.push({ epicId, title: String(title), cwd });
+      }
+    }
+    return out;
+  };
+}
+
+function createAmbientRuntime(mainDeps = {}) {
+  const m = mainDeps;
+  const getWindows = m.getWindows || (() => []);
+  const ledger = m.ledger || createTurnLedger();
+  const desktopRoutes = () => require('../desktop/desktopAdminRoutes.cjs');
+
+  /** @type {(channel: string, payload?: any) => void} */
+  let push = (channel, payload) => {
+    for (const w of safeList(getWindows)) {
+      try { if (w && !w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* window gone */ }
+    }
+  };
+
+  const driverDeps = {
+    ledger,
+    sendToRenderer: (channel, payload) => push(channel, payload),
+    enqueueExternalPrompt: m.enqueueExternalPrompt || ((...a) => require('../../chatRunner.cjs').enqueueExternalPrompt(...a)),
+    startExternalNewSession: m.startExternalNewSession || ((p) => require('../../chatRunner.cjs').startExternalNewSession(p)),
+    runDesktopTask: m.runDesktopTask || ((body, origin, opts) => desktopRoutes().runDesktopTask(desktopRoutes().depsOf({}), () => body, origin, opts)),
+    desktopReadiness: async () => {
+      const st = await (m.desktopStatus ? m.desktopStatus() : desktopRoutes().desktopStatus(desktopRoutes().depsOf({})));
+      if (!st || !st.enabled) return { reason: 'desktop-control-off' };
+      return { reason: st.installed === false ? 'not-installed' : null };
+    },
+    runOpForAmbient: m.runOpForAmbient || ((...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a)),
+    ...(m.driverDeps || {}),
+  };
+  const registry = createDriverRegistry();
+  for (const d of createBuiltinDrivers(driverDeps)) registry.registerDriver(d);
+
+  const readSettings = m.readAmbientSettings || (() => settingsMod.readAmbientSettings());
+  const writeSettings = m.writeAmbientSettings || ((p) => settingsMod.writeAmbientSettings(p));
+
+  const service = createAmbientService({
+    ledger,
+    registry,
+    judgeTurn: m.judgeTurn || ((...a) => require('./intent.cjs').judgeTurn(...a)),
+    parseTurn: (t) => require('./turnParse.cjs').parseTurn(t),
+    listSessions: m.listSessions || defaultListSessions(),
+    listOps: m.listOps || (() => require('../agentOps/agentOps.cjs').listOps()),
+    isAmbientAllowed: (...a) => require('./ambientOps.cjs').isAmbientAllowed(...a),
+    readSettings,
+    emit: (_channel, payload) => push('ambient:state', payload),
+    speak: (text) => push('ambient:speak', { text }),
+    stopSpeaking: () => push('ambient:stop-speaking', {}),
+    now: m.now || (() => Date.now()),
+    setTimeout: m.setTimeout || ((fn, ms) => setTimeout(fn, ms)),
+    clearTimeout: (t) => clearTimeout(t),
+  });
+  setAmbientService(service);
+
+  /** @type {Array<(enabled: boolean) => void>} */
+  const listeners = [];
+  function onEnabledChanged(fn) { if (typeof fn === 'function') listeners.push(fn); return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }; }
+
+  /** The one enable path (IPC + boot): service state, then listeners. */
+  function applyEnabled(on, opts = {}) {
+    const st = service.setEnabled(on === true, opts);
+    for (const fn of listeners.slice()) { try { fn(on === true); } catch { /* listener bug */ } }
+    return st;
+  }
+
+  /** At boot: ambient.json enabled:true runs the same enable path, silently. */
+  function bootEnable() {
+    let s = null;
+    try { s = readSettings(); } catch { s = null; }
+    if (s && s.enabled === true) applyEnabled(true, { silent: true });
+  }
+
+  function attachPush(fn) { if (typeof fn === 'function') push = fn; }
+
+  return { service, ledger, registry, readSettings, writeSettings, applyEnabled, bootEnable, onEnabledChanged, attachPush };
+}
+
+function safeList(fn) { try { const l = fn(); return Array.isArray(l) ? l : []; } catch { return []; } }
+
+module.exports = { createAmbientRuntime };

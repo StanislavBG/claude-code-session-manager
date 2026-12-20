@@ -1850,6 +1850,12 @@ const desktopSetSettings = z.object({
 // One run-task contract for IPC + admin route (lib/desktop/desktopContract.cjs).
 const desktopRunTask = require('./lib/desktop/desktopContract.cjs').RunTaskSchema;
 
+// ──────────────────────────────────────────── Ambient Agent (lib/ambient/ambientIpc.cjs)
+const ambientSetEnabled = z.object({ enabled: z.boolean() }).strict();
+const ambientTurn = z.object({ source: z.enum(['voice', 'typed']), text: z.string().min(1).max(2000) }).strict();
+const ambientAnswer = z.object({ confirmId: z.string().min(1).max(100), approved: z.boolean() }).strict();
+const ambientFocus = z.object({ epicId: z.string().min(1).max(200) }).strict();
+
 /**
  * Wrap an IPC handler with schema validation. Returns a new handler that
  * parses the payload before calling the original. On invalid payload throws
@@ -2156,6 +2162,10 @@ module.exports = {
     artifactsWorktrees,
     desktopSetSettings,
     desktopRunTask,
+    ambientSetEnabled,
+    ambientTurn,
+    ambientAnswer,
+    ambientFocus,
   },
   validated,
 };

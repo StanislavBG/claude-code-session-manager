@@ -16,7 +16,7 @@ describe('buildEpicClaudeCommand', () => {
   })
 
   it('loop-off appends --settings with enabledPlugins false', () => {
-    const cmd = buildEpicClaudeCommand({ sessionId: 'abc', resume: true, model: 'sonnet', developLoop: false })
+    const cmd = buildEpicClaudeCommand({ sessionId: 'abc', resume: true, model: 'sonnet', developLoop: false })!
     expect(cmd.endsWith('\r')).toBe(true)
     const m = cmd.slice(0, -1).match(/ --settings '(.*)'$/)
     expect(m).not.toBeNull()
@@ -42,5 +42,22 @@ describe('buildEpicClaudeCommand', () => {
   it('empty pack args leave the line unchanged', () => {
     const base = { sessionId: 'abc', resume: true, model: 'sonnet' }
     expect(buildEpicClaudeCommand({ ...base, packArgs: [] })).toBe(buildEpicClaudeCommand(base))
+  })
+
+  describe('local model', () => {
+    const PREFIX = 'ANTHROPIC_BASE_URL="${SM_OLLAMA_BASE_URL:-http://127.0.0.1:11434}" ANTHROPIC_AUTH_TOKEN=sm-local-model ANTHROPIC_API_KEY= '
+    it('prefixes the exact env line, passes the bare tag, omits --effort', () => {
+      const cmd = buildEpicClaudeCommand({ sessionId: 'abc', resume: false, model: 'ollama:gemma4:26b-a4b', effort: 'high', platform: 'linux' })
+      expect(cmd).toBe(`${PREFIX}claude --dangerously-skip-permissions --session-id 'abc' --model 'gemma4:26b-a4b'\r`)
+      expect(cmd).not.toContain('--effort')
+    })
+    it('sonnet is unchanged with a platform passed', () => {
+      expect(buildEpicClaudeCommand({ sessionId: 'abc', resume: true, model: 'sonnet', effort: 'high', platform: 'win32' })).toBe(
+        "claude --dangerously-skip-permissions --resume 'abc' --model 'sonnet' --effort 'high'\r",
+      )
+    })
+    it('refuses a local model on win32', () => {
+      expect(buildEpicClaudeCommand({ sessionId: 'abc', resume: true, model: 'ollama:llama3', platform: 'win32' })).toBeNull()
+    })
   })
 })

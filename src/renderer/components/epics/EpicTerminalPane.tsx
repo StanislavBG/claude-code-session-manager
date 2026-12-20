@@ -4,12 +4,13 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { mountTerminalSettings, DEFAULT_TERMINAL_SETTINGS, TERMINAL_THEMES } from '../../lib/terminalSettings'
 import { writeInChunks } from '../Terminal'
-import { buildEpicClaudeCommand } from '../../lib/epicLaunchCommand'
+import { buildEpicClaudeCommand, LOCAL_MODEL_WIN32_REFUSAL } from '../../lib/epicLaunchCommand'
+import { isWin32 } from '../../lib/chatFileLinks'
 import { canFit } from '../../lib/terminalFit'
 import { transcriptExists } from '../../lib/transcriptExists'
 import { useEpicTerminal } from '../../state/epicTerminal'
 import { usePromptSessions } from '../../state/promptSessions'
-import { toast } from '../../state/toast'
+import { toast, useToast } from '../../state/toast'
 
 /** Mirrors agentModelResolve.cjs's FALLBACK_MODEL — the floor this pane falls
  *  back to if the IPC hop itself fails (never on a normal resolution: the
@@ -188,7 +189,11 @@ export function EpicTerminalPane({ epicId, cwd, sessionId, onReturnToChat }: Pro
         const model = haveIds ? await resolveEpicModel(cwd, sessionId) : FALLBACK_MODEL
         const effort = haveIds ? await resolveEpicEffort(cwd, sessionId) : null
         const packArgs = haveIds ? await resolveEpicPackArgs(cwd, sessionId) : []
-        const cmd = buildEpicClaudeCommand({ sessionId: sessionId || '', resume, model, effort, developLoop: developLoopRef.current, packArgs })
+        const cmd = buildEpicClaudeCommand({ sessionId: sessionId || '', resume, model, effort, developLoop: developLoopRef.current, packArgs, platform: isWin32() ? 'win32' : undefined })
+        if (cmd === null) {
+          useToast.getState().show('error', LOCAL_MODEL_WIN32_REFUSAL)
+          return
+        }
         setTimeout(() => writeInChunks(sessionId, cmd), 1500)
       })
       .catch((err) => {

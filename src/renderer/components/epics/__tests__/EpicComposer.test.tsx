@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { refusalText } from '../../../lib/desktopRefusals'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -486,7 +487,7 @@ describe('EpicComposer typed "computer, …"', () => {
     expect(el.querySelector('[data-testid="epic-composer-desktop-hint"]')).toBeNull()
   })
 
-  it('runTask refusal shows res.message (else reason), keeps the draft', async () => {
+  it('runTask refusal shows res.message (else refusalText(reason)), keeps the draft', async () => {
     runTask.mockResolvedValue({ ok: false, reason: 'busy', message: 'A task is already running.' })
     const { ta } = await type('computer, open gedit')
     expect(await toastError()).toHaveBeenCalledWith('A task is already running.')
@@ -495,7 +496,7 @@ describe('EpicComposer typed "computer, …"', () => {
     runTask.mockResolvedValue({ ok: false, reason: 'no-brain' })
     act(() => root?.unmount()); container?.remove()
     await type('computer, open gedit')
-    expect(await toastError()).toHaveBeenCalledWith('no-brain')
+    expect(await toastError()).toHaveBeenCalledWith(refusalText('no-brain'))
   })
 
   it('getSettings rejects: toast.error, not sent, draft kept', async () => {

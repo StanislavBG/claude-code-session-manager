@@ -404,7 +404,7 @@ function ensureEpic(cwd, { goalText, tag, epicId: explicitEpicId, status = 'prop
       }
       if (!personaOk) {
         const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
-        const reason = `agentType '${agentType}' does not resolve to a readable persona file — checked `
+        const reason = `agentType '${agentType}' does not resolve to a readable persona file (persona_missing) — checked `
           + `${projectPath} and ${globalPath}`;
         appendAuditEvent('epic_mint_refused', { cwd, epicId: explicitEpicId ?? null, status, reason });
         throw new Error(`ensureEpic: ${reason}`);

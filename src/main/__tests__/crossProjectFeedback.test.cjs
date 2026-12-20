@@ -468,9 +468,9 @@ test('explicit unknown agentType is refused with persona_missing', async () => {
   const from = await mkProject();
   const r = await openFeedbackSession({ ...payload(to, from), agentType: 'does-not-exist' });
   expect(r.ok).toBe(false);
-  // epicMint's real refusal for an unknown persona names the missing file
-  // (the "persona_missing" token comes from the AgentSnapshot pin path).
-  expect(r.error).toMatch(/persona_missing|does not resolve to a readable persona file/);
+  // epicMint's write-time FK refusal carries the same "(persona_missing)"
+  // token as the AgentSnapshot pin refusal, so callers match one code.
+  expect(r.error).toMatch(/persona_missing/);
 });
 
 test('explicit sm persona missing (seeder disabled/failed): the persona_missing refusal surfaces', async () => {

@@ -21,7 +21,6 @@ function mk(settings = { enabled: false, model: 'sonnet' }) {
     ledger: createTurnLedger({ auditPath: path.join(dir, 'audit.jsonl') }),
     ...chat,
     runDesktopTask: vi.fn(async () => ({ ok: true })),
-    desktopStatus: async () => ({ ok: true, enabled: false }),
     runOpForAmbient: vi.fn(async () => ({ ok: true })),
     judgeTurn,
     readAmbientSettings: () => stored,
@@ -66,4 +65,50 @@ test('bootEnable with enabled:true takes the silent enable path', () => {
   expect(seen).toEqual([true]);
   expect(t.runtime.service.status().enabled).toBe(true);
   expect(t.sent.some(([c]) => c === 'ambient:speak')).toBe(false);
+});
+
+function mkWarm(openProjects) {
+  const judgeTurn = vi.fn(async () => ({ say: 'ok', action: { kind: 'none' } }));
+  const readActiveIndex = vi.fn((cwd) => ({ sessions: { ['e-' + path.basename(cwd)]: { title: 'T ' + cwd } } }));
+  const runtime = createAmbientRuntime({
+    getWindows: () => [],
+    ledger: createTurnLedger({ auditPath: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-warm-')), 'a.jsonl') }),
+    judgeTurn, readAmbientSettings: () => ({ enabled: true, model: 'sonnet' }), writeAmbientSettings: async () => ({ ok: true }),
+    listOps: () => [], openProjects, readActiveIndex, runOpForAmbient: vi.fn(async () => ({ ok: true })),
+  });
+  return { runtime, judgeTurn };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('warms the session cache once at creation via openProjects', async () => {
+  let resolve;
+  const openProjects = vi.fn(() => new Promise((r) => { resolve = r; }));
+  const { runtime, judgeTurn } = mkWarm(openProjects);
+  await flush();
+  expect(openProjects).toHaveBeenCalledTimes(1);
+  runtime.applyEnabled(true, { silent: true });
+  await runtime.service.handleTurn({ source: 'typed', text: 'what is up' });
+  await runtime.service.idle();
+  // judged before warm-up resolved: empty sessions allowed
+  expect(judgeTurn).toHaveBeenCalled();
+  resolve([{ cwd: '/p/alpha' }]);
+  await flush(); await flush();
+  await runtime.service.handleTurn({ source: 'typed', text: 'what now' });
+  await runtime.service.idle();
+  expect(JSON.stringify(judgeTurn.mock.calls.at(-1))).toContain('e-alpha');
+});
+
+test('a rejecting openProjects warns once', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const openProjects = vi.fn(async () => { throw new Error('boom'); });
+  const { runtime } = mkWarm(openProjects);
+  await flush(); await flush();
+  runtime.applyEnabled(true, { silent: true });
+  await runtime.service.handleTurn({ source: 'typed', text: 'hello there' });
+  await runtime.service.idle();
+  await flush(); await flush();
+  expect(openProjects.mock.calls.length).toBeGreaterThanOrEqual(1);
+  const hits = warn.mock.calls.filter((c) => String(c[0]).includes('[ambient] session warm-up failed'));
+  expect(hits.length).toBe(1);
+  warn.mockRestore();
 });

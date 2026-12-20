@@ -38,7 +38,7 @@ function tagOptions() {
   return require('../promptSessionSchema.cjs').EpicTagSchema.options;
 }
 
-function defaultDeps() {
+function defaultDeps(desktopDeps = {}) {
   return {
     runOpForAmbient: (...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a),
     ledger: null,
@@ -59,11 +59,11 @@ function defaultDeps() {
     },
     runDesktopTask: (body, origin, opts) => {
       const routes = require('../desktop/desktopAdminRoutes.cjs');
-      return routes.runDesktopTask(routes.depsOf({}), () => body, origin, opts);
+      return routes.runDesktopTask(routes.depsOf(desktopDeps), () => body, origin, opts);
     },
     desktopReadiness: async () => {
       const routes = require('../desktop/desktopAdminRoutes.cjs');
-      const d = routes.depsOf({});
+      const d = routes.depsOf(desktopDeps);
       if (!d.readSettings().enabled) return { reason: 'desktop-control-off' };
       const ni = await require('../desktop/desktopContract.cjs').notInstalledCheck(d);
       return ni ? { reason: ni.reason } : { reason: null };
@@ -217,8 +217,9 @@ function createDesktopDriver(deps) {
   };
 }
 
+/** deps.desktopDeps: a depsOf-compatible { readSettings, platform, isInstalled, ... } for the default desktop readiness/run. */
 function createBuiltinDrivers(deps) {
-  const d = { ...defaultDeps(), ...(deps || {}) };
+  const d = { ...defaultDeps((deps && deps.desktopDeps) || {}), ...(deps || {}) };
   return [createSmDriver(d), createSessionDriver(d), createDesktopDriver(d)];
 }
 

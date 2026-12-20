@@ -10,8 +10,13 @@
  *
  * mainDeps (all optional; tests inject fakes):
  *   getWindows, enqueueExternalPrompt, startExternalNewSession, runDesktopTask,
- *   desktopStatus, runOpForAmbient, judgeTurn, readAmbientSettings,
- *   writeAmbientSettings, listSessions, listOps, ledger, now, setTimeout, driverDeps
+ *   desktopDeps, runOpForAmbient, judgeTurn, readAmbientSettings,
+ *   writeAmbientSettings, listSessions, openProjects, readActiveIndex, listOps,
+ *   ledger, now, setTimeout, driverDeps
+ *
+ * Without mainDeps.listSessions the project-cwd cache is warmed once at creation
+ * (async, via openProjects — never activeSessions allProjectCwds). A turn judged
+ * before the warm-up resolves sees the sessions loaded so far (possibly none).
  */
 
 const { createTurnLedger } = require('./turnLedger.cjs');
@@ -34,26 +39,29 @@ async function persistAndApplyEnabled(runtime, enabled) {
   return { ok: true, status: runtime.applyEnabled(enabled) };
 }
 
-function createProjectCwdCache() {
+function createProjectCwdCache(openProjects) {
   let cwds = [];
   let inflight = false;
+  let warned = false;
   function refresh() {
     if (inflight) return;
     inflight = true;
     Promise.resolve()
-      .then(() => require('../../agentLibrary.cjs').openProjects())
-      .then((ps) => { cwds = (ps || []).map((p) => p.cwd).filter(Boolean); })
-      .catch(() => {})
+      .then(() => openProjects())
+      .then((ps) => { cwds = (ps || []).map((p) => p && p.cwd).filter(Boolean); })
+      .catch((e) => {
+        if (!warned) { warned = true; console.warn('[ambient] session warm-up failed', e && e.message ? e.message : e); }
+      })
       .finally(() => { inflight = false; });
   }
-  return { get: () => { refresh(); return cwds; } };
+  return { refresh, get: () => { refresh(); return cwds; } };
 }
 
-/** Sessions from each open project's prompt-sessions active index. */
-function defaultListSessions() {
-  const cache = createProjectCwdCache();
+/** Sessions from each open project's prompt-sessions active index; warms the cwd cache at creation. */
+function defaultListSessions({ openProjects, readActiveIndex }) {
+  const cache = createProjectCwdCache(openProjects);
+  cache.refresh();
   return () => {
-    const { readActiveIndex } = require('../epic/epicMint.cjs');
     const out = [];
     for (const cwd of cache.get()) {
       let sessions = {};
@@ -86,12 +94,8 @@ function createAmbientRuntime(mainDeps = {}) {
     sendToRenderer: (channel, payload) => push(channel, payload),
     enqueueExternalPrompt: m.enqueueExternalPrompt || ((...a) => require('../../chatRunner.cjs').enqueueExternalPrompt(...a)),
     startExternalNewSession: m.startExternalNewSession || ((p) => require('../../chatRunner.cjs').startExternalNewSession(p)),
-    runDesktopTask: m.runDesktopTask || ((body, origin, opts) => desktopRoutes().runDesktopTask(desktopRoutes().depsOf({}), () => body, origin, opts)),
-    desktopReadiness: async () => {
-      const st = await (m.desktopStatus ? m.desktopStatus() : desktopRoutes().desktopStatus(desktopRoutes().depsOf({})));
-      if (!st || !st.enabled) return { reason: 'desktop-control-off' };
-      return { reason: st.installed === false ? 'not-installed' : null };
-    },
+    runDesktopTask: m.runDesktopTask || ((body, origin, opts) => desktopRoutes().runDesktopTask(desktopRoutes().depsOf(m.desktopDeps || {}), () => body, origin, opts)),
+    desktopDeps: m.desktopDeps || {},
     runOpForAmbient: m.runOpForAmbient || ((...a) => require('../agentOps/agentOps.cjs').runOpForAmbient(...a)),
     ...(m.driverDeps || {}),
   };
@@ -106,7 +110,10 @@ function createAmbientRuntime(mainDeps = {}) {
     registry,
     judgeTurn: m.judgeTurn || ((...a) => require('./intent.cjs').judgeTurn(...a)),
     parseTurn: (t) => require('./turnParse.cjs').parseTurn(t),
-    listSessions: m.listSessions || defaultListSessions(),
+    listSessions: m.listSessions || defaultListSessions({
+      openProjects: m.openProjects || (() => require('../../agentLibrary.cjs').openProjects()),
+      readActiveIndex: m.readActiveIndex || ((cwd) => require('../epic/epicMint.cjs').readActiveIndex(cwd)),
+    }),
     listOps: m.listOps || (() => require('../agentOps/agentOps.cjs').listOps()),
     isAmbientAllowed: (...a) => require('./ambientOps.cjs').isAmbientAllowed(...a),
     readSettings,

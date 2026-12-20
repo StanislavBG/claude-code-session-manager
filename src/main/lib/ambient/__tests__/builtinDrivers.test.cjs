@@ -132,3 +132,27 @@ test('stop never throws and resolves within 1 s', async () => {
   await expect(g.desktop.stop()).resolves.toBeUndefined();
   expect(f.desktopStop).toBeUndefined;
 });
+
+describeDesktopDeps();
+function describeDesktopDeps() {
+  const status = (desktopDeps) => {
+    const { desktopReadiness, ...rest } = fakes();
+    return get({ ...rest, desktopDeps }).desktop.status();
+  };
+  test('desktopDeps darwin -> mac-embedded-kernel-pending', async () => {
+    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'darwin', isInstalled: async () => ({ installed: true }) });
+    expect(r).toEqual({ ready: false, reason: refusalText('mac-embedded-kernel-pending') });
+  });
+  test('desktopDeps nothing installed -> not-installed', async () => {
+    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'linux', isInstalled: async () => ({ installed: false }) });
+    expect(r).toEqual({ ready: false, reason: refusalText('not-installed') });
+  });
+  test('desktopDeps settings disabled -> desktop-control-off', async () => {
+    const r = await status({ readSettings: () => ({ enabled: false }), platform: 'linux', isInstalled: async () => ({ installed: true }) });
+    expect(r).toEqual({ ready: false, reason: refusalText('desktop-control-off') });
+  });
+  test('desktopDeps installed+enabled -> ready', async () => {
+    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'linux', isInstalled: async () => ({ installed: true }) });
+    expect(r).toEqual({ ready: true });
+  });
+}

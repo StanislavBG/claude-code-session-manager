@@ -1422,6 +1422,11 @@ try {
   }
 } catch { /* default features */ }
 
+// Web Speech voices on Linux need speech-dispatcher; switches are read at browser init.
+try {
+  for (const s of require('./lib/process/speechSwitches.cjs').speechSwitches(process.platform)) app.commandLine.appendSwitch(s);
+} catch { /* default */ }
+
 app.whenReady().then(async () => {
   logs.pruneOld();
   // Kill "Run preview" dev servers orphaned by a crashed previous run

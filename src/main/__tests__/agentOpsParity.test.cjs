@@ -233,6 +233,7 @@ const HUMAN_ONLY = {
   'ambient:stop': 'the owner interrupts the Ambient Agent',
   'ambient:answer': 'answering an ambient confirmation is the human decision itself',
   'ambient:status': 'desktop-only ambient state read for the owner\'s window',
+  'localModels:list': 'desktop-only local Ollama loopback probe for the owner\'s window',
   'ambient:focus-report': 'reports the owner\'s focused Epic from the window',
   'desktop:confirm-answer': 'approving a supervised drive action is the owner at the keyboard',
   'history:scan-projects': 'all-projects scan stays a window action (cost)',

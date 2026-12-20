@@ -2167,7 +2167,7 @@
   "kind": "invoke",
   "remote": "deny"
  },
- { "ns": "ambient", "method": "setEnabled", "channel": "ambient:set-enabled", "kind": "invoke", "remote": "deny" },
+ { "ns": "ambient", "method": "setEnabled", "channel": "ambient:set-enabled", "kind": "invoke", "remote": "deny", "pack": ["enabled"] },
  { "ns": "ambient", "method": "turn", "channel": "ambient:turn", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "stop", "channel": "ambient:stop", "kind": "invoke", "remote": "deny" },
  { "ns": "ambient", "method": "answer", "channel": "ambient:answer", "kind": "invoke", "remote": "deny" },

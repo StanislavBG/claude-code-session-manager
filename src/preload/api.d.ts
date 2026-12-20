@@ -3102,7 +3102,7 @@ export interface AmbientState {
 }
 export interface AmbientTurnPayload { source: string; text: string }
 export interface AmbientAnswerPayload { confirmId: string; approved: boolean }
-export interface AmbientFocusPayload { epicId: string | null }
+export interface AmbientFocusPayload { epicId: string }
 export interface AmbientSpeakEvent { text: string; [k: string]: unknown }
 export interface AmbientFocusEpicEvent { epicId: string; cwd?: string; [k: string]: unknown }
 export interface AmbientResult { ok: boolean; error?: string; [k: string]: unknown }

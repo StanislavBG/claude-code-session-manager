@@ -542,7 +542,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // Ambient Agent — desktop-only (apiSurface remote: deny); the phone relay never reaches it.
   ambient: {
-    setEnabled: (enabled) => ipcRenderer.invoke('ambient:set-enabled', enabled),
+    setEnabled: (enabled) => ipcRenderer.invoke('ambient:set-enabled', { enabled }),
     turn: (payload) => ipcRenderer.invoke('ambient:turn', payload),
     stop: () => ipcRenderer.invoke('ambient:stop'),
     answer: (payload) => ipcRenderer.invoke('ambient:answer', payload),

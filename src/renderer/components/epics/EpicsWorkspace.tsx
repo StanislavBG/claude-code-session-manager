@@ -69,7 +69,8 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   useEffect(() => {
     usePromptSessions.getState().setFocusedEpicId(selectedId)
     // Ambient Agent focus report (PRD 6086): every Epic selection.
-    void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.(() => {})
+    // A deselect sends nothing — ambientFocus requires a non-empty epicId.
+    if (selectedId) void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.(() => {})
     return () => usePromptSessions.getState().setFocusedEpicId(null)
   }, [selectedId])
   const [showNewEpic, setShowNewEpic] = useState(false)

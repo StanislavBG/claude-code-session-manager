@@ -1138,9 +1138,9 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" data-testid="epic-detail">
-      <header className="shrink-0 border-b border-line px-7 pt-5">
+      <header className="shrink-0 border-b border-line px-6 pt-3">
         {/* Tags sit above the row so the title h1 and the actions share one row at every level. */}
-        <div className="mb-1.5 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
+        <div className="mb-1 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
           <StatusPill tone={chatTone} />
           <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] text-fg-dim" data-testid="epic-detail-meta-line" title={metaTitle}>
             {promptSession.tag && <span data-testid="epic-detail-kind">{epicKindLabel(promptSession.tag)}</span>}
@@ -1151,15 +1151,15 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         </div>
         <div className="flex flex-wrap items-start gap-x-3.5 gap-y-2" data-testid="epic-detail-header-row">
           <div className="min-w-[min(60%,520px)] flex-1">
-            <div className="flex min-w-0 items-baseline gap-2 font-serif text-[22px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
+            <div className="flex min-w-0 items-baseline gap-2 font-serif text-[20px] font-semibold" style={{ fontFamily: 'Newsreader, serif' }}>
               <EpicTitle epicId={epicId} title={title} goal={goal} />
             </div>
             {/* Read-only by design: this paragraph is the session's first
                 prompt, already sent — see EpicTitle's header comment. */}
             {goal && (
-              <div className="mt-1.5 max-w-[700px]">
+              <div className="mt-1 flex min-w-0 items-baseline gap-2" data-testid="epic-detail-goal-row">
                 <p
-                  className={`m-0 text-[13.5px] leading-relaxed text-fg-dim ${goalExpanded ? '' : 'line-clamp-1'}`}
+                  className={`m-0 min-w-0 flex-1 text-[13.5px] leading-relaxed text-fg-dim ${goalExpanded ? '' : 'line-clamp-1'}`}
                   data-testid="epic-detail-goal"
                 >
                   {goal}
@@ -1169,7 +1169,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                     type="button"
                     onClick={() => setGoalExpanded((v) => !v)}
                     data-testid="epic-detail-goal-more"
-                    className="text-[11px] font-semibold text-accent hover:underline"
+                    className="shrink-0 text-[11px] font-semibold text-accent hover:underline"
                   >
                     {goalExpanded ? 'less' : 'more'}
                   </button>
@@ -1279,7 +1279,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         )}
 
         {mode === 'chat' && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+          <div className="flex flex-wrap items-center gap-3 border-t border-line pt-1">
             <DetailTabs options={views} active={view} onChange={setView} />
           </div>
         )}

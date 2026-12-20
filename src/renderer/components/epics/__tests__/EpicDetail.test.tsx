@@ -284,6 +284,11 @@ describe('EpicDetail (PRD 827)', () => {
     const more = el.querySelector('[data-testid="epic-detail-goal-more"]') as HTMLButtonElement
     expect(more).not.toBeNull()
     expect(more.textContent).toBe('more')
+    const row = el.querySelector('[data-testid="epic-detail-goal-row"]') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(goal.parentElement).toBe(row)
+    expect(more.parentElement).toBe(row)
+    expect(row.className).not.toContain('max-w-[700px]')
 
     act(() => more.click())
     expect((el.querySelector('[data-testid="epic-detail-goal"]') as HTMLElement).className).not.toContain('line-clamp-1')
@@ -301,6 +306,17 @@ describe('EpicDetail (PRD 827)', () => {
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
     expect(el.querySelector('[data-testid="epic-detail-goal-more"]')).toBeNull()
+    expect(el.querySelector('[data-testid="epic-detail-goal-row"]')).not.toBeNull()
+  })
+
+  it('renders no goal row when the Epic has no goal', async () => {
+    installWindowApiMock()
+    const session = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+
+    const el = mount(createElement(EpicDetail, { promptSession: session }))
+
+    expect(el.querySelector('[data-testid="epic-detail-goal-row"]')).toBeNull()
+    expect(el.querySelector('[data-testid="epic-detail-goal"]')).toBeNull()
   })
 
   it('renders the Agent chip', async () => {

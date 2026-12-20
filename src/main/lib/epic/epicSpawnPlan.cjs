@@ -108,6 +108,22 @@ function isDir(dir, statSync) {
 }
 
 /** The Epic record for a session id: active-index first, else a bounded scan of archived `<id>.json`. */
+/** True when refs/heads/<branch> exists in `gitCwd`. Never throws (unknown → true, keep old text). */
+function defaultBranchExists(gitCwd, branch) {
+  if (!gitCwd) return true;
+  try {
+    require('node:child_process').execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: gitCwd, stdio: 'ignore', timeout: 10_000 });
+    return true;
+  } catch (e) {
+    // exit 1 = ref missing; anything else (no git, bad cwd) → unknown.
+    return /** @type {any} */ (e)?.status !== 1;
+  }
+}
+
+function projectRootOfSafe(cwd) {
+  try { return projectRootOf(cwd); } catch { return cwd; }
+}
+
 function findEpic(cwd, claudeSessionId, deps) {
   try {
     for (const s of Object.values((deps.readActiveIndex || readActiveIndex)(cwd).sessions || {})) {
@@ -205,7 +221,9 @@ function planEpicSpawn({ cwd, claudeSessionId, fallbackResume = false, worktreeD
       const wt = epic?.worktree;
       const recovery = wt?.status === 'merged'
         ? `That checkout was removed when the Epic was merged to main and its ${wt.branch || 'sm-epic/*'} branch was deleted, so it cannot be recreated. Start a new Epic.`
-        : `The checkout is gone and could not be re-attached (it may have been swept from its temp/state directory). Recreate it (git worktree add "${missing}" ${wt?.branch || '<sm-epic branch>'}) or start a new Epic.`;
+        : (wt?.branch && !(deps.branchExists || defaultBranchExists)(wt.baseCwd || projectRootOfSafe(cwd), wt.branch))
+          ? `The checkout is gone and its ${wt.branch} branch was deleted, so it cannot be re-attached as-is. Recreate the branch from its last commit (git branch ${wt.branch} <sha> — find the SHA via a tag, \`git log --all --oneline\` or \`git fsck --lost-found\`), then git worktree add "${missing}" ${wt.branch}; or start a new Epic.`
+          : `The checkout is gone and could not be re-attached (it may have been swept from its temp/state directory). Recreate it (git worktree add "${missing}" ${wt?.branch || '<sm-epic branch>'}) or start a new Epic.`;
       const message =
         `Session ${claudeSessionId} cannot be resumed: its transcript is at ${resolved.existingPaths[0]}, ` +
         `which the CLI only finds when run from ${missing}. ${recovery}`;

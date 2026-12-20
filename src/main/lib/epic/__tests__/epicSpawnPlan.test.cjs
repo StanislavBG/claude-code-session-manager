@@ -271,3 +271,23 @@ test('non-Claude Epic with an existing worktree dir => today\'s execCwd (the wor
     fs.rmSync(wt, { recursive: true, force: true });
   }
 });
+
+test('session_unreachable: branch present => existing git worktree add recipe', () => {
+  transcriptUnder(DEAD);
+  const plan = planEpicSpawn({ cwd: PROJECT, claudeSessionId: SID, deps: { homeDir: home, readActiveIndex: () => ({ sessions: epic() }), restoreWorktree: () => false, branchExists: () => true } });
+  expect(plan).toMatchObject({ ok: false, code: 'session_unreachable' });
+  expect(plan.message).toContain(`git worktree add "${DEAD}" sm-epic/e1`);
+  expect(plan.message).not.toMatch(/deleted/);
+});
+
+test('session_unreachable: branch deleted => says so and recreates the branch first', () => {
+  transcriptUnder(DEAD);
+  const seen = [];
+  const plan = planEpicSpawn({ cwd: PROJECT, claudeSessionId: SID, deps: { homeDir: home, readActiveIndex: () => ({ sessions: epic() }), restoreWorktree: () => false, branchExists: (c, b) => { seen.push([c, b]); return false; } } });
+  expect(plan.code).toBe('session_unreachable');
+  expect(plan.message).toMatch(/branch was deleted/);
+  expect(plan.message).toMatch(/git branch sm-epic\/e1 <sha>/);
+  expect(plan.message).toMatch(/git fsck --lost-found/);
+  expect(plan.message).toMatch(/new Epic/);
+  expect(seen[0]).toEqual([PROJECT, 'sm-epic/e1']);
+});

@@ -312,3 +312,31 @@ test('restoreEpicWorktree copies the external-include approval onto the restored
     fsx.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('restoreEpicWorktree re-attaches a locked worktree whose dir was rm -rf\'d, and re-locks it', () => {
+  const { restoreEpicWorktree } = require('../epicSpawnCwd.cjs');
+  const fsx = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const tmp = fsx.realpathSync(fsx.mkdtempSync(path.join(os.tmpdir(), 'sm-restore-lock-')));
+  try {
+    const repo = path.join(tmp, 'repo');
+    fsx.mkdirSync(repo);
+    const git = (args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+    git(['init', '-q']);
+    git(['-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    git(['branch', 'sm-epic/l1']);
+    const dir = path.join(tmp, 'session-manager-epic-worktrees', 'l1');
+    git(['worktree', 'add', '-q', dir, 'sm-epic/l1']);
+    git(['worktree', 'lock', dir]);
+    fsx.rmSync(dir, { recursive: true, force: true });
+    expect(restoreEpicWorktree({ dir, branch: 'sm-epic/l1', baseCwd: repo })).toBe(true);
+    expect(fsx.statSync(dir).isDirectory()).toBe(true);
+    const list = git(['worktree', 'list', '--porcelain']);
+    const block = list.split('\n\n').find((b) => b.includes(`worktree ${dir}`));
+    expect(block).toMatch(/^locked/m);
+  } finally {
+    fsx.rmSync(tmp, { recursive: true, force: true });
+  }
+});

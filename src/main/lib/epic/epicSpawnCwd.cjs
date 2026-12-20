@@ -76,8 +76,12 @@ function restoreEpicWorktree({ dir, branch, baseCwd }) {
     if (typeof branch !== 'string' || !/^sm-epic\/[A-Za-z0-9._-]+$/.test(branch)) return false;
     const run = (args) => execFileSync('git', args, { cwd: baseCwd, stdio: 'ignore', timeout: 15_000 });
     run(['worktree', 'prune']);
+    // A locked admin entry survives prune even when its dir is gone and blocks `worktree add`.
+    try { run(['worktree', 'unlock', dir]); } catch { /* not locked / no entry */ }
+    run(['worktree', 'prune']); // now the unlocked stale entry goes too
     run(['worktree', 'add', dir, branch]);
     require('../claude/claudeJsonApproval.cjs').copyExternalIncludeApprovalSync({ fromPath: baseCwd, toPath: dir });
+    try { run(['worktree', 'lock', '--reason', 'Session Manager Epic is live; Session Manager unlocks it on merge/teardown', dir]); } catch { /* best-effort */ }
     return isUsableDir(dir, fs.statSync);
   } catch {
     return false;

@@ -21,7 +21,7 @@ import { ToolTable, toolRowsFromTraces } from './chat/ToolTable'
 import { MessageMenu } from './chat/MessageMenu'
 import { splitInjectedPreamble, describeInjectedBlocks } from '../lib/promptPreamble'
 import { splitStopSignal } from '../lib/stopSignal'
-import { formatAgo } from '../lib/formatTime'
+import { formatAgo, formatTurnTime, formatTurnTimeFull } from '../lib/formatTime'
 import { copyText as writeClipboard } from '../lib/clipboard'
 import { MarkdownPreview } from './tabs/editor/MarkdownPreview'
 import { InlineConsentTerminal } from './InlineConsentTerminal'
@@ -1269,6 +1269,19 @@ function SenderLabel({ origin }: { origin: ChatTurn['origin'] }) {
   return <span data-testid="chat-turn-sender" className="block text-[12px] text-fg-dim">{senderLabel(origin)}</span>
 }
 
+/** Per-turn clock label, shown only at 'detail' and 'raw'. */
+export function showsTurnTime(level: ChatVerbosity | undefined): boolean {
+  return level === 'detail' || level === 'raw'
+}
+
+function TurnTime({ at }: { at: number }) {
+  return (
+    <span data-testid="chat-turn-time" title={formatTurnTimeFull(at)} className="whitespace-nowrap text-[10px] text-fg-faint">
+      {formatTurnTime(at)}
+    </span>
+  )
+}
+
 /** The one Claude turn header (accent C avatar, bold Claude, age, chips) —
  *  shared by assistant replies and question turns. Extras go in children. */
 /** Live header phrase: 'working · <N>m' (<1m, Nh); bare 'working' when the start is unknown. */
@@ -1279,7 +1292,7 @@ export function formatWorkingPhrase(startedAt: number | undefined, now: number):
   return `working · ${age}`
 }
 
-function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number }) {
+function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt, showTime = false }: { turn: ChatTurn; children?: ReactNode; working?: boolean; workingStartedAt?: number; showTime?: boolean }) {
   return (
     <div className="mb-1.5 flex items-center gap-2" data-testid="chat-turn-header">
       <div
@@ -1297,6 +1310,7 @@ function ClaudeTurnHeader({ turn, children, working = false, workingStartedAt }:
       ) : (
         <span className="text-[12px] text-fg-dim">{formatAgo(turn.at, Date.now())}</span>
       )}
+      {showTime && !working && <TurnTime at={turn.at} />}
       <AttributionChips attribution={turn.attribution} />
       {children}
     </div>
@@ -1505,6 +1519,7 @@ function TurnComponent({
               ≡
             </button>
           )}
+          {showsTurnTime(level) && <TurnTime at={turn.at} />}
           <AttributionChips attribution={turn.attribution} />
         </div>
         {hasPreamble && preambleOpen && (
@@ -1753,7 +1768,7 @@ function TurnComponent({
   const toolNames = foldTools ? [...new Set(turn.toolUses!.map((u) => truncateToolChipLabel(u.label)))] : []
   return (
     <div className={isRunning ? 'group w-full' : 'group max-w-[90%]'} data-testid="chat-turn-assistant">
-      <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt}>
+      <ClaudeTurnHeader turn={turn} working={isRunning} workingStartedAt={liveStartedAt} showTime={showsTurnTime(level)}>
         {turn.outcome && <span className="font-mono text-[10.5px] font-semibold text-sage">{turn.outcome}</span>}
         {onQuote && presentation === 'text' && !isRunning && (
           <button

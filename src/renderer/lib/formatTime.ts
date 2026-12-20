@@ -97,3 +97,35 @@ export function formatTimingLabel(ms: number): string {
   const rem = m % 60
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`
 }
+
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+/** Chat turn time: '10:15 PM' today, 'Dec 18, 10:15 PM' on an earlier day (user-local, no seconds/zone). */
+export function formatTurnTime(ms: number, now: number = Date.now()): string {
+  const d = new Date(ms)
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  if (sameLocalDay(d, new Date(now))) return time
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`
+}
+
+/** Full tooltip: 'Sat, Dec 19, 2026, 10:15 PM PST'. */
+export function formatTurnTimeFull(ms: number): string {
+  return new Date(ms).toLocaleString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  })
+}
+
+/** Hour-precision marker label: 'Today · 10 PM' / 'Dec 18 · 9 PM'. */
+export function formatHourMarker(ms: number, now: number = Date.now()): string {
+  const d = new Date(ms)
+  const hour = d.toLocaleTimeString('en-US', { hour: 'numeric' })
+  const day = sameLocalDay(d, new Date(now)) ? 'Today' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return `${day} · ${hour}`
+}
+
+export function isSameLocalDay(a: number, b: number): boolean {
+  return sameLocalDay(new Date(a), new Date(b))
+}

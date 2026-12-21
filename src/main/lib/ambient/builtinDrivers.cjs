@@ -8,6 +8,7 @@ const { z } = require('zod');
 
 const STOPPED = Object.freeze({ ok: false, say: 'Stopped.' });
 const STOP_BUDGET_MS = 900;
+const DESKTOP_STATUS_BUDGET_MS = 1500;
 
 /** Run fn, swallow any throw, never wait longer than STOP_BUDGET_MS. */
 function safeStop(fn) {
@@ -70,7 +71,21 @@ function defaultDeps(desktopDeps = {}) {
       const d = routes.depsOf(desktopDeps);
       if (!d.readSettings().enabled) return { reason: 'desktop-control-off' };
       const ni = await require('../desktop/desktopContract.cjs').notInstalledCheck(d);
-      return ni ? { reason: ni.reason } : { reason: null };
+      if (ni) return { reason: ni.reason };
+      let st = null;
+      let t;
+      try {
+        st = await Promise.race([
+          Promise.resolve().then(() => d.runtime().status()),
+          new Promise((resolve) => { t = setTimeout(() => resolve(null), DESKTOP_STATUS_BUDGET_MS); }),
+        ]);
+      } catch { st = null; } finally { clearTimeout(t); }
+      const out = { reason: null };
+      if (st && Array.isArray(st.modes)) {
+        out.modes = st.modes.filter((m) => typeof m === 'string');
+        if (typeof st.driveRefusal === 'string' && st.driveRefusal) out.driveRefusal = st.driveRefusal;
+      }
+      return out;
     },
     desktopStop: () => require('../desktop/desktopAdminRoutes.cjs').getDesktopRuntime().stopTask(),
   };
@@ -272,7 +287,15 @@ function createDesktopDriver(deps) {
       let r;
       try { r = await deps.desktopReadiness(); } catch { r = { reason: 'status-failed' }; }
       if (r && r.reason) return { ready: false, reason: contract().refusalText(r.reason) };
-      return { ready: true };
+      if (!r || !Array.isArray(r.modes)) return { ready: true };
+      const out = { ready: true, modes: r.modes };
+      if (r.driveRefusal) {
+        out.driveRefusal = r.driveRefusal;
+        out.driveNote = contract().refusalText(r.driveRefusal);
+      } else if (!r.modes.includes('drive')) {
+        out.driveNote = contract().refusalText('drive-unsupported-headless');
+      }
+      return out;
     },
     run: async (action, ctx) => {
       if (aborted(ctx)) return STOPPED;

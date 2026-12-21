@@ -154,8 +154,36 @@ function describeDesktopDeps() {
     expect(r).toEqual({ ready: false, reason: refusalText('desktop-control-off') });
   });
   test('desktopDeps installed+enabled -> ready', async () => {
-    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'linux', isInstalled: async () => ({ installed: true }) });
+    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'linux', isInstalled: async () => ({ installed: true }), runtime: { status: async () => ({}) } });
     expect(r).toEqual({ ready: true });
+  });
+  const on = (runtime, over = {}) => ({ readSettings: () => ({ enabled: true }), platform: 'linux', isInstalled: async () => ({ installed: true }), runtime, ...over });
+  test('modes without drive + driveRefusal reach listDrivers with driveNote', async () => {
+    const { desktopReadiness, ...rest } = fakes();
+    const reg = createDriverRegistry();
+    for (const d of createBuiltinDrivers({ ...rest, desktopDeps: on({ status: async () => ({ modes: ['dry-run', 'guide', 7], driveRefusal: 'kernel-failed' }) }) })) reg.registerDriver(d);
+    const desk = (await reg.listDrivers()).find((x) => x.id === 'desktop');
+    expect(desk).toEqual({ id: 'desktop', title: 'Desktop', ready: true, modes: ['dry-run', 'guide'], driveNote: refusalText('kernel-failed') });
+    const s = await get({ ...rest, desktopDeps: on({ status: async () => ({ modes: ['dry-run', 'guide'], driveRefusal: 'kernel-failed' }) }) }).desktop.status();
+    expect(s).toEqual({ ready: true, modes: ['dry-run', 'guide'], driveRefusal: 'kernel-failed', driveNote: refusalText('kernel-failed') });
+  });
+  test('no drive, no driveRefusal -> drive-unsupported-headless note', async () => {
+    const r = await status(on({ status: async () => ({ modes: ['dry-run', 'guide'] }) }));
+    expect(r).toEqual({ ready: true, modes: ['dry-run', 'guide'], driveNote: refusalText('drive-unsupported-headless') });
+  });
+  test('throwing status keeps ready with no modes', async () => {
+    expect(await status(on({ status: async () => { throw new Error('x'); } }))).toEqual({ ready: true });
+  });
+  test('never-resolving status returns under 2 s', async () => {
+    const t0 = Date.now();
+    expect(await status(on({ status: () => new Promise(() => {}) }))).toEqual({ ready: true });
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+  test('off / not installed keep reason, no modes', async () => {
+    const rt = { status: vi.fn(async () => ({ modes: ['dry-run'] })) };
+    expect(await status(on(rt, { readSettings: () => ({ enabled: false }) }))).toEqual({ ready: false, reason: refusalText('desktop-control-off') });
+    expect(await status(on(rt, { isInstalled: async () => ({ installed: false }) }))).toEqual({ ready: false, reason: refusalText('not-installed') });
+    expect(rt.status).not.toHaveBeenCalled();
   });
 }
 

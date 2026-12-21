@@ -66,6 +66,8 @@ function createDriverRegistry() {
         const s = await withTimeout(() => d.status(), STATUS_TIMEOUT_MS);
         const out = { id: d.id, title: d.title, ready: !!(s && s.ready) };
         if (s && s.reason !== undefined) out.reason = s.reason;
+        if (s && Array.isArray(s.modes)) out.modes = s.modes.filter((m) => typeof m === 'string').slice(0, 5);
+        if (s && typeof s.driveNote === 'string') out.driveNote = s.driveNote.slice(0, 200);
         return out;
       } catch {
         return { id: d.id, title: d.title, ready: false, reason: 'status-failed' };

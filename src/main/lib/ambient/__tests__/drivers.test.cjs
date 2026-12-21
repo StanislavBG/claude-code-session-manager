@@ -66,3 +66,15 @@ test('stopAll: parallel, capped, never rejects', async () => {
   expect(res.stopped).toEqual(['ops']);
   expect(res.failed.sort()).toEqual(['boom', 'hang']);
 });
+
+test('listDrivers copies modes (strings, <=5) and driveNote (<=200)', async () => {
+  const r = createDriverRegistry();
+  r.registerDriver(mk({ id: 'a', status: async () => ({ ready: true, modes: ['x', 1, null, 'y', 'z', 'w', 'v', 'u'], driveNote: 'n'.repeat(300) }) }));
+  r.registerDriver(mk({ id: 'b', status: async () => ({ ready: true, modes: 'drive', driveNote: 5 }) }));
+  r.registerDriver(mk({ id: 'c' }));
+  const [a, b, c] = await r.listDrivers();
+  expect(a.modes).toEqual(['x', 'y', 'z', 'w', 'v']);
+  expect(a.driveNote).toHaveLength(200);
+  expect(b).toEqual({ id: 'b', title: 'Ops', ready: true });
+  expect(c).toEqual({ id: 'c', title: 'Ops', ready: true });
+});

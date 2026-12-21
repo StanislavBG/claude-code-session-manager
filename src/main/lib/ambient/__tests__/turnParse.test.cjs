@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect } from 'vitest';
+import { test, expect, describe } from 'vitest';
 const { parseTurn } = require('../turnParse.cjs');
 
 test.each(['stop', 'Cancel.', '  never mind!', 'never   mind', 'NEVERMIND?'])('stop: %s', (s) => {
@@ -65,4 +65,23 @@ test('answerTail', () => {
   expect(answerTail('')).toBeNull();
   expect(answerTail('...')).toBeNull();
   expect(answerTail(42)).toBeNull();
+});
+
+describe('6293 stripEcho answer tail', () => {
+  const sp = ['Opening a browser — say confirm or deny.'];
+  test('owner answer kept', () => {
+    expect(stripEcho('say confirm or deny. Confirm', sp)).toBe('Confirm');
+    expect(stripEcho('say confirm or deny. Deny', sp)).toBe('Deny');
+  });
+  test('echo only', () => {
+    expect(stripEcho('say confirm or deny', sp)).toBe('');
+  });
+  test('answer word inside the echo is echo', () => {
+    expect(stripEcho('Okay, do it.', ['Okay, do it.'])).toBe('');
+    expect(stripEcho('Got it, yes.', ['Got it, yes.'])).toBe('');
+    expect(stripEcho('Got it, yes.', [])).toBe('Got it, yes.');
+  });
+  test('unpunctuated tail (pinned landed outcome)', () => {
+    expect(stripEcho('say confirm or deny confirm', sp)).toBe('');
+  });
 });

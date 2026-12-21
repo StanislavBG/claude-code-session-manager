@@ -863,3 +863,56 @@ function describe6282() {
     expect(deps.judgeTurn).toHaveBeenCalledTimes(1);
   });
 }
+
+describe6293();
+function describe6293() {
+  const ask = () => vi.fn()
+    .mockResolvedValueOnce({ say: 'Opening a browser.', action: { kind: 'desktop', text: 'open browser', mode: 'drive' } })
+    .mockResolvedValue({ say: 'Hi', action: { kind: 'none' } });
+  const setup = async () => {
+    vi.useFakeTimers();
+    const judgeTurn = ask();
+    const m = mk({ judgeTurn });
+    m.svc.setEnabled(true, { silent: true });
+    m.svc.handleTurn({ source: 'voice', text: 'open a browser' });
+    await flush();
+    expect(m.spoken.at(-1)).toBe('Opening a browser — say confirm or deny.');
+    return { ...m, judgeTurn };
+  };
+  const settle = async (svc) => { await flush(); await svc.idle(); await flush(); };
+
+  test('6293 ac-5: echo + Confirm approves once', async () => {
+    const { svc, spoken, runs, audits } = await setup();
+    svc.handleTurn({ source: 'voice', text: 'say confirm or deny. Confirm' });
+    await settle(svc);
+    expect(spoken).not.toContain('Cancelled.');
+    expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(1);
+    expect(audits.filter((a) => a.action === 'confirm')).toHaveLength(1);
+  });
+  test('6293 ac-5: echo + Deny denies once', async () => {
+    const { svc, runs, audits } = await setup();
+    svc.handleTurn({ source: 'voice', text: 'say confirm or deny. Deny' });
+    await settle(svc);
+    expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(0);
+    expect(audits.filter((a) => a.action === 'deny')).toHaveLength(1);
+  });
+  test('6293 ac-5: echo only stays pending', async () => {
+    const { svc, runs, audits } = await setup();
+    svc.handleTurn({ source: 'voice', text: 'say confirm or deny' });
+    await flush();
+    expect(audits.at(-1)).toMatchObject({ action: 'echo-dropped' });
+    expect(svc.status().pending).toBeTruthy();
+    expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(0);
+  });
+  for (const line of ['Okay, do it.', 'Got it, yes.']) {
+    test(`6293 ac-5: agent's own '${line}' echo cannot answer`, async () => {
+      const { svc, runs, audits } = await setup();
+      svc.say(line);
+      svc.handleTurn({ source: 'voice', text: line });
+      await flush();
+      expect(audits.at(-1)).toMatchObject({ action: 'echo-dropped' });
+      expect(svc.status().pending).toBeTruthy();
+      expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(0);
+    });
+  }
+}

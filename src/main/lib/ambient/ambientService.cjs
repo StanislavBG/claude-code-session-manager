@@ -513,12 +513,6 @@ function createAmbientService(input) {
       const kept = keptSpoken();
       const stripped = safe(() => turnParse.stripEcho(String(text), kept));
       heard = typeof stripped === 'string' ? stripped : String(text);
-      // stripEcho's edit budget can absorb a trailing 'Confirm' as a substitution
-      // (e.g. 'say confirm or deny. Confirm' -> ''); keep the heard answer word.
-      if (confirms.length && !safe(() => turnParse.answerTail(heard))) {
-        const rawTail = safe(() => turnParse.answerTail(String(text)));
-        if (rawTail) heard = rawTail;
-      }
       if (!heard) { audit(turnId, 'echo-dropped', true, ''); return { ok: true, turnId }; }
     }
     let parsed = safe(() => deps.parseTurn(heard)) || { kind: 'empty' };

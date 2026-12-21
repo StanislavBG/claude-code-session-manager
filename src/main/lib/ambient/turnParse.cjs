@@ -81,6 +81,8 @@ function stripEcho(text, spoken) {
       const k = wordKey(m[0]);
       if (k) toks.push({ k, end: m.index + m[0].length });
     }
+    const tail = answerTailEcho(raw, toks.map((t) => t.k), spoken);
+    if (tail !== null) return tail;
     if (toks.length < MIN_ECHO_WORDS) return raw.trim();
     let bestLen = 0;
     for (const sp of spoken.slice(0, MAX_SPOKEN)) {
@@ -110,6 +112,60 @@ function stripEcho(text, spoken) {
   } catch {
     return typeof text === 'string' ? text.trim() : '';
   }
+}
+
+/**
+ * Answer-tail step of stripEcho: when the last segment is a confirm/deny word,
+ * decide whether it is part of the echo ('') or the owner's own answer (its
+ * trimmed text). Returns null to fall through to the plain prefix match.
+ * @param {string} raw
+ * @param {string[]} keys wordKey tokens of raw
+ * @param {string[]} spoken
+ * @returns {string | null}
+ */
+function answerTailEcho(raw, keys, spoken) {
+  const segs = raw.split(/[.!?,;]/).filter((s) => normalize(s));
+  if (!segs.length) return null;
+  const lastSeg = segs[segs.length - 1];
+  const ln = normalize(lastSeg);
+  if (!CONFIRM_WORDS.includes(ln) && !DENY_WORDS.includes(ln)) return null;
+  const A = lastSeg.split(/\s+/).map(wordKey).filter(Boolean);
+  const k = A.length;
+  const n = keys.length;
+  if (!k || n <= k) return null;
+  const P = keys.slice(0, n - k);
+  const budget = P.length < MIN_ECHO_WORDS ? 0 : Math.max(1, Math.floor(P.length / 4));
+  let prefixEcho = false;
+  for (const sp of spoken.slice(0, MAX_SPOKEN)) {
+    if (typeof sp !== 'string') continue;
+    const sw = sp.split(/\s+/).map(wordKey).filter(Boolean).slice(0, MAX_SPOKEN_WORDS);
+    if (!sw.length) continue;
+    // Free-start edit distance of P against a spoken window ending at j.
+    let prev = new Array(sw.length + 1).fill(0);
+    let short = prev;
+    for (let i = 1; i <= P.length; i++) {
+      const cur = new Array(sw.length + 1);
+      cur[0] = i;
+      for (let j = 1; j <= sw.length; j++) {
+        const sub = prev[j - 1] + (P[i - 1] === sw[j - 1] ? 0 : 1);
+        cur[j] = Math.min(sub, prev[j] + 1, cur[j - 1] + 1);
+      }
+      if (i === P.length - 1) short = cur;
+      prev = cur;
+    }
+    if (P.length === 1) short = new Array(sw.length + 1).fill(0);
+    const lastP = P[P.length - 1];
+    for (let j = 1; j <= sw.length; j++) {
+      // Echo: P's last token lands exactly on sw[j-1] (the budget may not
+      // delete it to pull the answer word into the window), then A follows.
+      if (sw[j - 1] === lastP && short[j - 1] <= budget &&
+          j + k <= sw.length && A.every((a, x) => sw[j + x] === a)) return '';
+      const cost = prev[j];
+      if (cost > budget) continue;
+      if (P.length >= MIN_ECHO_WORDS && P.length - cost >= MIN_ECHO_WORDS) prefixEcho = true;
+    }
+  }
+  return prefixEcho ? lastSeg.trim() : null;
 }
 
 /**

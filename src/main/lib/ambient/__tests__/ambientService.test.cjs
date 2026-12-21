@@ -915,6 +915,15 @@ function describe6293() {
       expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(0);
     });
   }
+  test("6302: garbled echo 'God it, yes.' of 'Got it, yes.' cannot answer", async () => {
+    const { svc, runs, audits } = await setup();
+    svc.say('Got it, yes.');
+    svc.handleTurn({ source: 'voice', text: 'God it, yes.' });
+    await flush();
+    expect(audits.at(-1)).toMatchObject({ action: 'echo-dropped' });
+    expect(svc.status().pending).toBeTruthy();
+    expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(0);
+  });
 }
 
 test('farewell off: pending flag, speech end disables, status reports off', async () => {

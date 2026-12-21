@@ -81,6 +81,11 @@ describe('6293 stripEcho answer tail', () => {
     expect(stripEcho('Got it, yes.', ['Got it, yes.'])).toBe('');
     expect(stripEcho('Got it, yes.', [])).toBe('Got it, yes.');
   });
+  test('6302: one misheard word in a short whole-text echo is still echo', () => {
+    expect(stripEcho('God it, yes.', ['Got it, yes.'])).toBe('');
+    expect(stripEcho('Got it, yes.', [])).toBe('Got it, yes.');
+    expect(stripEcho('Okay, do it.', ['Opening a browser — say confirm or deny.'])).toBe('Okay, do it.');
+  });
   test('unpunctuated tail (pinned landed outcome)', () => {
     expect(stripEcho('say confirm or deny confirm', sp)).toBe('');
   });

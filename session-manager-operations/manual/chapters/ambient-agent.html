@@ -76,9 +76,11 @@ and look at windows; if the desktop driver is not ready, it tells you why (see <
 works out for a session you are not looking at asks you to confirm first.</p>
 
 <p><strong>Your answer works even over the agent's own voice.</strong> If the mic caught the agent's
-words and your "confirm" or "deny" came right after them, the answer is still accepted. The agent's
-own echoed speech is ignored: it is never treated as something you said, so it cannot start a request
-or answer a confirm by itself.</p>
+words and you said "confirm" or "deny" after them, your answer still counts. The agent's own
+echoed words never answer a confirm: when it asks "say confirm or deny" and the mic picks that up,
+the "confirm" or "deny" inside its own echo is dropped. Only a "confirm" or "deny" you add after the
+echo is taken as your answer. Echoed speech is never treated as something you said, so it cannot
+start a request by itself either.</p>
 
 <h2 id="bug-report">Send a bug report by voice</h2>
 
@@ -123,7 +125,8 @@ click, type or navigate for you.</p>
 </ul>
 
 <p>Stopping ends the current action and quiets the voice. The agent stays on and keeps
-listening. To turn it off, ask the agent (for example "turn Ambient off"); you hear <strong>"Ambient is off."</strong> You can also turn off the switch in App Settings ▸ Voice.</p>
+listening. To turn it off, ask the agent (for example "turn Ambient off"); it says <strong>"Ambient is off."</strong> and then stops listening. Anything said while it is
+saying goodbye is ignored. You can also turn off the switch in App Settings ▸ Voice.</p>
 
 <h2>On a Mac</h2>
 

@@ -1024,6 +1024,13 @@ test('6303: farewell off writes no Stopped entry; an explicit stop() still logs 
   await vi.advanceTimersByTimeAsync(9000);
   expect(t.svc.status().enabled).toBe(false);
   expect(texts().filter((x) => String(x).startsWith('Stopped'))).toEqual([]);
+  // a plain off racing a pending farewell also writes no Stopped entry
+  t.svc.setEnabled(true, { silent: true });
+  t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  t.svc.setEnabled(false);
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(t.svc.status().enabled).toBe(false);
+  expect(texts().filter((x) => String(x).startsWith('Stopped'))).toEqual([]);
   t.svc.setEnabled(true, { silent: true });
   t.svc.stop(); await vi.advanceTimersByTimeAsync(5000);
   expect(texts().filter((x) => String(x).startsWith('Stopped'))).toEqual(['Stopped']);

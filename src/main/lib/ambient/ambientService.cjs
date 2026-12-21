@@ -343,7 +343,8 @@ function createAmbientService(input) {
       enabled = true; setState('listening'); refreshDrivers();
       if (!silent) speakOut('Ambient is on.');
     } else if (!on && enabled) {
-      stop();
+      // a plain off racing a pending farewell completes it quietly (no 'Stopped' entry)
+      if (pendingOff) haltAll({ quiet: true }); else stop();
       enabled = false; setState('off');
     }
     return status();

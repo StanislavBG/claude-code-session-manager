@@ -193,5 +193,11 @@ test('6303: off listeners fire once for farewell-then-plain and plain-then-farew
     t.runtime.applyEnabled(false);
     await vi.advanceTimersByTimeAsync(10000);
     expect(seen).toEqual([false]);
+    // repeated plain offs while already off fire nothing; the next on->off edge fires again
+    t.runtime.applyEnabled(false);
+    expect(seen).toEqual([false]);
+    t.runtime.applyEnabled(true, { silent: true });
+    t.runtime.applyEnabled(false);
+    expect(seen).toEqual([false, true, false]);
   } finally { vi.useRealTimers(); }
 });

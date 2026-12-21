@@ -34,6 +34,8 @@ function clampCountdown(v) {
 const NO_OUTPUT_FORMATS_LINE = /^.*no more output formats.*$/m;
 // A kernel built without --features pipewire cannot capture a Wayland screen.
 const NO_PIPEWIRE_LINE = /^.*no PipeWire support.*$/m;
+// The portal has no RemoteDesktop interface (Pop!_OS COSMIC): no remote keyboard/mouse.
+const NO_REMOTE_DESKTOP_LINE = /^.*org\.freedesktop\.portal\.RemoteDesktop.*$/m;
 /** Last non-empty line of s, or ''. */
 const lastLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
 const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
@@ -132,6 +134,11 @@ function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
   const { install, spawnImpl, settings, connectProbe, findFile } = opts;
   const arch = opts.arch || process.arch;
+  // Lazy default writer: logs.cjs needs Electron, so it is required only on a failure path.
+  const log = typeof opts.log === 'function' ? opts.log : (p) => { try { require('../../logs.cjs').writeLine(p); } catch {} };
+  const logExit = (exitCode, reason, detail) => {
+    try { log({ level: 'warn', scope: 'desktop', message: 'kernel exit', meta: { exitCode: exitCode ?? null, reason, detail: detail || '' } }); } catch {}
+  };
   const ownerPresent = typeof opts.ownerPresent === 'function' ? opts.ownerPresent : () => false;
   const onConfirm = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
   const onConfirmAbandon = typeof opts.onConfirmAbandon === 'function' ? opts.onConfirmAbandon : null;
@@ -544,21 +551,22 @@ function createFreefallRuntime(opts = {}) {
           abandonPending();
           pending.clear();
           done = true; clearTimeout(timer);
-          if (timedOut) return resolve({ ok: false, outcome: 'timeout', output: capTail(out) });
-          if (spawnErr) return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) });
+          if (timedOut) { logExit(code, 'timeout', ''); return resolve({ ok: false, outcome: 'timeout', output: capTail(out) }); }
+          if (spawnErr) { logExit(code, 'spawn-failed', lastLine(err).slice(0, 200)); return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) }); }
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
           if (code !== 0) {
             // One match per exit: the matched line feeds reason, message and detail.
+            let reason = 'kernel-failed'; let detail;
             const pw = NO_PIPEWIRE_LINE.exec(out) || NO_PIPEWIRE_LINE.exec(err);
-            if (pw) {
-              return resolve(withMessage({ ok: false, outcome: 'error', reason: 'capture-backend-missing', detail: pw[0].trim().slice(0, 200) }));
-            }
-            const fmt = NO_OUTPUT_FORMATS_LINE.exec(out) || NO_OUTPUT_FORMATS_LINE.exec(err);
-            if (fmt) {
-              return resolve(withMessage({ ok: false, outcome: 'error', reason: 'capture-format-unsupported', detail: fmt[0].trim().slice(0, 200) }));
-            }
-            const detail = (lastLine(err) || lastLine(out)).slice(0, 200);
-            return resolve(withMessage({ ok: false, outcome: 'error', reason: 'kernel-failed', detail, output: capTail(err) }));
+            const fmt = !pw && (NO_OUTPUT_FORMATS_LINE.exec(out) || NO_OUTPUT_FORMATS_LINE.exec(err));
+            const rd = !pw && !fmt && (NO_REMOTE_DESKTOP_LINE.exec(out) || NO_REMOTE_DESKTOP_LINE.exec(err));
+            if (pw) { reason = 'capture-backend-missing'; detail = pw[0].trim().slice(0, 200); }
+            else if (fmt) { reason = 'capture-format-unsupported'; detail = fmt[0].trim().slice(0, 200); }
+            else if (rd) { reason = 'remote-input-unavailable'; detail = rd[0].trim().slice(0, 200); }
+            else detail = (lastLine(err) || lastLine(out)).slice(0, 200);
+            logExit(code, reason, detail);
+            if (reason === 'kernel-failed') return resolve(withMessage({ ok: false, outcome: 'error', reason, detail, output: capTail(err) }));
+            return resolve(withMessage({ ok: false, outcome: 'error', reason, detail }));
           }
           resolve({ ok: true, outcome: 'done', output: capTail(out) });
         };

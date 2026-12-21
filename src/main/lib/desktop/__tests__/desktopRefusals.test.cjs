@@ -38,3 +38,8 @@ test('drive refusals + invalid-seconds names both limits', () => {
   expect(refusalText('invalid-seconds')).toMatch(/300/);
   expect(refusalText('invalid-seconds')).toMatch(/900/);
 });
+
+test('pinned kernel texts', () => {
+  expect(REFUSAL_TEXT['remote-input-unavailable']).toBe('The desktop screen-sharing portal offers no remote keyboard or mouse (RemoteDesktop), so desktop control can watch but cannot click or type here. Known on Pop!_OS COSMIC.');
+  expect(REFUSAL_TEXT['kernel-failed']).toBe('The desktop control kernel stopped with an error.');
+});

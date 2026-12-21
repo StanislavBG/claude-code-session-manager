@@ -93,6 +93,14 @@ function refusalText(code, detail) {
   if (!known) return UNKNOWN_TEXT;
   // provider-not-local names the refused provider (detail: "Freefall.app uses <name>").
   if (code === 'provider-not-local' && typeof detail === 'string' && detail.trim()) return `${REFUSAL_TEXT[code]} (${detail.trim().slice(0, 100)})`;
+  // kernel-failed speaks the kernel's last line: home -> '~', one line, <=120 chars.
+  if (code === 'kernel-failed' && typeof detail === 'string') {
+    const home = require('os').homedir();
+    let d = detail;
+    if (home) d = d.split(home).join('~');
+    d = d.replace(/\s+/g, ' ').trim().slice(0, 120).trim();
+    if (d) return `${REFUSAL_TEXT[code].replace(/\.$/, '')}: ${d}.`;
+  }
   return REFUSAL_TEXT[code];
 }
 

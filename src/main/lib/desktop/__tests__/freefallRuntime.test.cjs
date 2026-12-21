@@ -41,7 +41,9 @@ function harness(o = {}) {
     return child;
   });
   let t = 0;
+  const log = o.log || vi.fn();
   const rt = createFreefallRuntime({
+    log,
     platform: o.platform || 'linux',
     install: o.install || vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
     isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: INST.tag })),
@@ -63,7 +65,7 @@ function harness(o = {}) {
     ...(o.onConfirm ? { onConfirm: o.onConfirm } : {}),
     ...(o.onConfirmAbandon ? { onConfirmAbandon: o.onConfirmAbandon } : {}),
   });
-  return { rt, spawns, kills, settings, st, setListening: (v) => { listening = v; } };
+  return { rt, log, spawns, kills, settings, st, setListening: (v) => { listening = v; } };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -113,14 +115,14 @@ test('ac-3 failures', async () => {
   const hang = harness({ brainBehavior: 'hang' });
   expect(await hang.rt.start()).toEqual({ ok: false, reason: 'brain-not-ready' });
   expect(hang.kills).toEqual([{ pid: hang.spawns[0].child.pid, sig: 'SIGKILL' }]);
-  const bad = createFreefallRuntime({ platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }), spawnImpl: () => { throw new Error('x'); },
+  const bad = createFreefallRuntime({ log: vi.fn(), platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }), spawnImpl: () => { throw new Error('x'); },
     settings: () => ({ provider: 'ollama:a' }), connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null });
   expect(await bad.start()).toEqual({ ok: false, reason: 'spawn-failed' });
 });
 
 test('ac-3 brain-exited when child exits before ready', async () => {
   let child;
-  const rt = createFreefallRuntime({ platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
+  const rt = createFreefallRuntime({ log: vi.fn(), platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: () => { child = fakeChild(); return child; },
     settings: () => ({ provider: 'ollama:a' }),
     connectProbe: async () => false, isPortFree: async () => true, findFile: async () => null,
@@ -168,6 +170,8 @@ test('ac-4 validation + non-zero exit', async () => {
   expect(h.spawns).toHaveLength(0);
   const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
   expect(r).toMatchObject({ ok: false, outcome: 'error', reason: 'kernel-failed', detail: 'boom', output: 'boom' });
+  expect(h.log).toHaveBeenCalledTimes(1);
+  expect(h.log).toHaveBeenCalledWith({ level: 'warn', scope: 'desktop', message: 'kernel exit', meta: { exitCode: 2, reason: 'kernel-failed', detail: 'boom' } });
 });
 
 test('ac-5 refusals, consent, busy, timeout', async () => {
@@ -211,6 +215,7 @@ function macHarness(o = {}) {
     return o.answer(op, args, calls);
   });
   const rt = createFreefallRuntime({
+    log: vi.fn(),
     platform: 'darwin',
     install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
@@ -316,7 +321,9 @@ test('client capture-format failure maps to capture-format-unsupported; other er
   const LINE = 'error: pipewire: the capture stream failed (no more output formats)...';
   const run = async (stdout, code) => {
     const h = harness({ listening: true, onClient: (c) => setTimeout(() => { if (stdout) c.stdout.emit('data', stdout); c.stderr.emit('data', 'boom'); c.emit('exit', code); }, 0) });
-    return h.rt.runTask({ text: 'a', mode: 'guide' });
+    const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
+    expect(h.log).toHaveBeenCalledTimes(1);
+    return r;
   };
   const r = await run(LINE + '\nmore', 1);
   expect(r).toMatchObject({ ok: false, reason: 'capture-format-unsupported', detail: LINE });
@@ -330,7 +337,9 @@ test('no PipeWire support line maps to capture-backend-missing, checked before c
   const FMT = 'error: pipewire: the capture stream failed (no more output formats)';
   const run = async (stdout, stderr) => {
     const h = harness({ listening: true, onClient: (c) => setTimeout(() => { if (stdout) c.stdout.emit('data', stdout); if (stderr) c.stderr.emit('data', stderr); c.emit('exit', 1); }, 0) });
-    return h.rt.runTask({ text: 'a', mode: 'guide' });
+    const r = await h.rt.runTask({ text: 'a', mode: 'guide' });
+    expect(h.log).toHaveBeenCalledTimes(1);
+    return r;
   };
   for (const r of [await run(PW + '\n', ''), await run('', PW + '\n'), await run(FMT + '\n', PW + '\n')]) {
     expect(r).toMatchObject({ ok: false, outcome: 'error', reason: 'capture-backend-missing', detail: PW });
@@ -549,3 +558,65 @@ test('onConfirmAbandon: owner answer and timer expiry never call it', async () =
   await p2;
   expect(ab).not.toHaveBeenCalled();
 });
+
+{
+  const COSMIC = 'Error: portal: org.freedesktop.DBus.Error.UnknownMethod: No such interface “org.freedesktop.portal.RemoteDesktop” on object at path /org/freedesktop/portal/desktop';
+  const PW = 'error: this build has no PipeWire support (Wayland capture); rebuild with --features pipewire';
+  const run = async (stdout, stderr, o = {}) => {
+    const h = harness({ ...o, listening: true, onClient: (c) => setTimeout(() => { if (stdout) c.stdout.emit('data', stdout); if (stderr) c.stderr.emit('data', stderr); c.emit('exit', 1); }, 0) });
+    return { h, r: await h.rt.runTask({ text: 'secret task', mode: 'guide' }) };
+  };
+  test('COSMIC RemoteDesktop line maps to remote-input-unavailable and is logged once', async () => {
+    const { h, r } = await run('', COSMIC + '\n');
+    expect(r).toMatchObject({ ok: false, outcome: 'error', reason: 'remote-input-unavailable', detail: COSMIC.slice(0, 200) });
+    expect(r.message).toMatch(/^The desktop screen-sharing portal offers no remote keyboard/);
+    expect(h.log).toHaveBeenCalledTimes(1);
+    const p = h.log.mock.calls[0][0];
+    expect(p).toEqual({ level: 'warn', scope: 'desktop', message: 'kernel exit', meta: { exitCode: 1, reason: 'remote-input-unavailable', detail: COSMIC.slice(0, 200) } });
+    expect(JSON.stringify(p)).not.toContain('secret task');
+  });
+  test('PipeWire line beats RemoteDesktop line', async () => {
+    expect((await run('', PW + '\n' + COSMIC + '\n')).r.reason).toBe('capture-backend-missing');
+  });
+  test('generic failure: kernel-failed with suffix, capped, home as ~, empty gives none', async () => {
+    const g = (await run('', 'segfault in thing\n')).r;
+    expect(g.message).toBe('The desktop control kernel stopped with an error: segfault in thing.');
+    const long = (await run('', 'y'.repeat(300))).r;
+    expect(long.detail).toHaveLength(200);
+    const suffix = long.message.slice('The desktop control kernel stopped with an error: '.length, -1);
+    expect(suffix.length).toBeLessThanOrEqual(120);
+    const home = require('os').homedir();
+    const hp = (await run('', `cannot open ${home}/x/y\n`)).r;
+    expect(hp.message).toBe('The desktop control kernel stopped with an error: cannot open ~/x/y.');
+    expect(hp.detail).toContain(home);
+    const e = (await run('', '')).r;
+    expect(e).toMatchObject({ reason: 'kernel-failed', detail: '' });
+    expect(e.message).toBe('The desktop control kernel stopped with an error.');
+  });
+  test('owner stop writes no log line', async () => {
+    const h = harness({ listening: true, onClient: () => {} });
+    const p = h.rt.runTask({ text: 'a', mode: 'guide' });
+    await new Promise((r) => setTimeout(r, 5));
+    h.rt.stopTask();
+    h.spawns.at(-1).child.emit('exit', null);
+    expect((await p).outcome).toBe('stopped');
+    expect(h.log).not.toHaveBeenCalled();
+  });
+  test('default writer resolves logs.cjs lazily', async () => {
+    const logsPath = require('node:path').resolve(__dirname, '../../../logs.cjs');
+    const spy = vi.fn();
+    const prev = require.cache[logsPath];
+    require.cache[logsPath] = { id: logsPath, filename: logsPath, loaded: true, exports: { writeLine: spy } };
+    try {
+      const { createFreefallRuntime: mk } = require('../freefallRuntime.cjs');
+      let child;
+      const rt = mk({ platform: 'linux', install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
+        spawnImpl: (cmd, args) => { child = fakeChild(); if (args[0] === 'client' || args[0] === '--brain') setTimeout(() => { child.stderr.emit('data', COSMIC); child.emit('exit', 1); }, 0); return child; },
+        settings: () => ({ provider: 'ollama:a' }), connectProbe: async () => true, isPortFree: async () => true,
+        findFile: async (d, n) => `${d}/x/${n}`, kill: () => {}, sleep: async () => {}, now: () => 0 });
+      expect((await rt.runTask({ text: 'a', mode: 'guide' })).reason).toBe('remote-input-unavailable');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0]).toMatchObject({ message: 'kernel exit', meta: { reason: 'remote-input-unavailable' } });
+    } finally { if (prev) require.cache[logsPath] = prev; else delete require.cache[logsPath]; }
+  });
+}

@@ -85,3 +85,18 @@ test('RunTaskSchema: strict, no supervised, 900 for drive only', () => {
   expect(RunTaskSchema.safeParse({ text: 'x', mode: 'guide', seconds: 301 }).success).toBe(false);
   expect(RunTaskSchema.safeParse({ text: 'x', mode: 'drive', supervised: true }).success).toBe(false);
 });
+
+test('refusalText kernel-failed detail suffix; remote-input-unavailable plain', () => {
+  const base = 'The desktop control kernel stopped with an error';
+  expect(refusalText('kernel-failed', 'boom')).toBe(`${base}: boom.`);
+  expect(refusalText('kernel-failed', '  a\n\n  b\tc ')).toBe(`${base}: a b c.`);
+  expect(refusalText('kernel-failed', '')).toBe(`${base}.`);
+  expect(refusalText('kernel-failed', ' \n ')).toBe(`${base}.`);
+  expect(refusalText('kernel-failed')).toBe(`${base}.`);
+  const long = refusalText('kernel-failed', 'z'.repeat(300));
+  expect(long.slice(base.length + 2, -1).length).toBeLessThanOrEqual(120);
+  const home = require('os').homedir();
+  expect(refusalText('kernel-failed', `bad ${home}/f`)).toBe(`${base}: bad ~/f.`);
+  const plain = refusalText('remote-input-unavailable');
+  expect(refusalText('remote-input-unavailable', 'org.freedesktop.portal.RemoteDesktop')).toBe(plain);
+});

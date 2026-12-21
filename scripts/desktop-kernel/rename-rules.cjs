@@ -484,8 +484,11 @@ use crate::portal::Stream;
 
 pub const UINPUT_PATH: &str = "/dev/uinput";
 
-/// The one error line when neither input path is usable.
-pub const NO_INPUT: &str = "drive mode has no input: the portal has no RemoteDesktop interface (org.freedesktop.portal.RemoteDesktop), and /dev/uinput is not writable by this user";
+/// The error line when neither input path is usable; open_err is open()'s
+/// "/dev/uinput: <io error>" so the real cause (absent module, no write access) shows.
+pub fn no_input(open_err: &str) -> String {
+    format!("drive mode has no input: no RemoteDesktop portal; {open_err}")
+}
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -500,6 +503,64 @@ const BTN_LEFT: u16 = 0x110;
 const BTN_RIGHT: u16 = 0x111;
 const BTN_MIDDLE: u16 = 0x112;
 const KEY_LEFTSHIFT: u16 = 42;
+const KEYSYM_SHIFT_L: u32 = 0xffe1;
+const KEYSYM_SHIFT_R: u32 = 0xffe2;
+
+// struct input_event starts with a struct timeval of two C longs.
+#[cfg(target_pointer_width = "64")]
+const TIMEVAL_BYTES: usize = 16;
+#[cfg(target_pointer_width = "32")]
+const TIMEVAL_BYTES: usize = 8;
+pub const INPUT_EVENT_BYTES: usize = TIMEVAL_BYTES + 8;
+
+/// One struct input_event (zero timestamp; the kernel stamps it).
+pub fn encode_event(kind: u16, code: u16, value: i32) -> [u8; INPUT_EVENT_BYTES] {
+    let mut b = [0u8; INPUT_EVENT_BYTES];
+    let t = TIMEVAL_BYTES;
+    b[t..t + 2].copy_from_slice(&kind.to_ne_bytes());
+    b[t + 2..t + 4].copy_from_slice(&code.to_ne_bytes());
+    b[t + 4..t + 8].copy_from_slice(&value.to_ne_bytes());
+    b
+}
+
+/// Keyboard state: whether the plan holds Shift itself (Op::Key Shift_L/R).
+#[derive(Default)]
+pub struct KeyState {
+    shift_l: bool,
+    shift_r: bool,
+}
+
+impl KeyState {
+    /// The (type, code, value) events for one key op, SYN_REPORT after each.
+    /// A shifted character adds an implicit Shift only when the plan is not
+    /// already holding Shift, and releases only what it added.
+    pub fn key(&mut self, keysym: u32, press: bool) -> Result<Vec<(u16, u16, i32)>, String> {
+        let (code, shifted) = evdev_key(keysym)?;
+        let implicit = shifted && !(self.shift_l || self.shift_r);
+        match keysym {
+            KEYSYM_SHIFT_L => self.shift_l = press,
+            KEYSYM_SHIFT_R => self.shift_r = press,
+            _ => {}
+        }
+        let mut out = Vec::new();
+        let mut key = |c: u16, v: i32| {
+            out.push((EV_KEY, c, v));
+            out.push((EV_SYN, SYN_REPORT, 0));
+        };
+        if press {
+            if implicit {
+                key(KEY_LEFTSHIFT, 1);
+            }
+            key(code, 1);
+        } else {
+            key(code, 0);
+            if implicit {
+                key(KEY_LEFTSHIFT, 0);
+            }
+        }
+        Ok(out)
+    }
+}
 
 // _IO('U', 1), _IO('U', 2), _IOW('U', 100..103, int)
 const UI_DEV_CREATE: std::ffi::c_ulong = 0x5501;
@@ -668,6 +729,7 @@ struct UinputUserDev {
 pub struct UinputInput {
     dev: File,
     max: [i32; 2],
+    keys: KeyState,
 }
 
 impl UinputInput {
@@ -727,15 +789,12 @@ impl UinputInput {
         }
         // Give the compositor a moment to pick the new device up.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        Ok(UinputInput { dev, max })
+        Ok(UinputInput { dev, max, keys: KeyState::default() })
     }
 
     fn emit(&mut self, kind: u16, code: u16, value: i32) -> Result<(), String> {
-        let mut b = [0u8; 24]; // struct input_event on 64-bit: timeval(16) type code value
-        b[16..18].copy_from_slice(&kind.to_ne_bytes());
-        b[18..20].copy_from_slice(&code.to_ne_bytes());
-        b[20..24].copy_from_slice(&value.to_ne_bytes());
-        self.dev.write_all(&b).map_err(|err| format!("uinput write: {err}"))
+        self.dev
+            .write_all(&encode_event(kind, code, value)).map_err(|err| format!("uinput write: {err}"))
     }
 
     fn syn(&mut self) -> Result<(), String> {
@@ -792,21 +851,8 @@ impl Input for UinputInput {
                     self.syn()?;
                 }
                 Op::Key { keysym, press } => {
-                    let (code, shift) = evdev_key(keysym)?;
-                    if press {
-                        if shift {
-                            self.emit(EV_KEY, KEY_LEFTSHIFT, 1)?;
-                            self.syn()?;
-                        }
-                        self.emit(EV_KEY, code, 1)?;
-                        self.syn()?;
-                    } else {
-                        self.emit(EV_KEY, code, 0)?;
-                        self.syn()?;
-                        if shift {
-                            self.emit(EV_KEY, KEY_LEFTSHIFT, 0)?;
-                            self.syn()?;
-                        }
+                    for (kind, code, value) in self.keys.key(keysym, press)? {
+                        self.emit(kind, code, value)?;
                     }
                 }
                 Op::Sleep { ms } => std::thread::sleep(std::time::Duration::from_millis(ms)),
@@ -884,7 +930,37 @@ mod tests {
         ));
         assert!(!remote_desktop_missing("portal: org.freedesktop.DBus.Error.UnknownMethod: No such interface \u{201c}org.freedesktop.portal.ScreenCast\u{201d}"));
         assert!(!remote_desktop_missing("the portal request was cancelled"));
-        assert!(NO_INPUT.contains("RemoteDesktop") && NO_INPUT.contains("/dev/uinput"));
+        let msg = no_input("/dev/uinput: No such file or directory (os error 2)");
+        assert!(msg.contains("no RemoteDesktop portal; /dev/uinput: No such file or directory"), "{msg}");
+    }
+
+    #[test]
+    fn uinput_input_event_size_follows_target() {
+        let want = if cfg!(target_pointer_width = "64") { 24 } else { 16 };
+        assert_eq!(encode_event(EV_KEY, 30, 1).len(), want);
+        assert_eq!(INPUT_EVENT_BYTES, want);
+        let b = encode_event(EV_KEY, 30, 1);
+        assert_eq!(&b[want - 8..want - 6], &EV_KEY.to_ne_bytes());
+        assert_eq!(&b[want - 4..], &1i32.to_ne_bytes());
+    }
+
+    #[test]
+    fn uinput_explicit_shift_held_across_a_capital() {
+        let keys = |evs: Vec<(u16, u16, i32)>| -> Vec<(u16, i32)> {
+            evs.into_iter().filter(|e| e.0 == EV_KEY).map(|e| (e.1, e.2)).collect()
+        };
+        let mut s = KeyState::default();
+        assert_eq!(keys(s.key(KEYSYM_SHIFT_L, true).unwrap()), vec![(42, 1)]);
+        assert_eq!(keys(s.key(0x41, true).unwrap()), vec![(30, 1)]);
+        assert_eq!(keys(s.key(0x41, false).unwrap()), vec![(30, 0)]);
+        assert_eq!(keys(s.key(KEYSYM_SHIFT_L, false).unwrap()), vec![(42, 0)]);
+        // Without an explicit Shift the capital adds and releases its own.
+        assert_eq!(keys(s.key(0x41, true).unwrap()), vec![(42, 1), (30, 1)]);
+        assert_eq!(keys(s.key(0x41, false).unwrap()), vec![(30, 0), (42, 0)]);
+        // Shift_R held also suppresses the implicit Shift_L.
+        s.key(KEYSYM_SHIFT_R, true).unwrap();
+        assert_eq!(keys(s.key(0x21, true).unwrap()), vec![(2, 1)]);
+        assert_eq!(keys(s.key(0x21, false).unwrap()), vec![(2, 0)]);
     }
 }
 `;
@@ -1094,7 +1170,7 @@ const PATCHES = {
           '                let mut session = match portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive) {',
           '                    Ok(s) => s,',
           '                    Err(err) if mode == Mode::Drive && crate::uinput::remote_desktop_missing(&err) => {',
-          '                        uinput_dev = Some(crate::uinput::open().map_err(|_| crate::uinput::NO_INPUT.to_string())?);',
+          '                        uinput_dev = Some(crate::uinput::open().map_err(|e| crate::uinput::no_input(&e))?);',
           '                        portal_dbus::Portal::connect()?.start(target.is_some(), false)?',
           '                    }',
           '                    Err(err) => return Err(err),',

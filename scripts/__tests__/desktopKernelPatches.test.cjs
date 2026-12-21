@@ -228,12 +228,16 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(uinput).toContain('pub struct UinputInput');
     expect(uinput).toContain('impl Input for UinputInput');
     expect(uinput).toContain('err.contains("UnknownMethod") || err.contains("No such interface")');
-    expect(uinput).toContain('the portal has no RemoteDesktop interface (org.freedesktop.portal.RemoteDesktop), and /dev/uinput is not writable by this user');
+    expect(uinput).toContain('format!("drive mode has no input: no RemoteDesktop portal; {open_err}")');
+    expect(uinput).toContain('.map_err(|err| format!("{UINPUT_PATH}: {err}"))');
+    expect(uinput).toContain('#[cfg(target_pointer_width = "32")]');
+    expect(uinput).toContain('fn uinput_explicit_shift_held_across_a_capital()');
     const lib = fs.readFileSync(path.join(out, 'clients/linux/src/lib.rs'), 'utf8');
     expect(lib).toContain('pub mod uinput;');
     expect(lib).toContain('crate::uinput::remote_desktop_missing(&err)');
     expect(lib).toContain('portal_dbus::Portal::connect()?.start(target.is_some(), false)?');
-    expect(lib).toContain('crate::uinput::NO_INPUT');
+    expect(lib).toContain('crate::uinput::open().map_err(|e| crate::uinput::no_input(&e))?');
+    expect(lib).not.toContain('NO_INPUT');
   });
 });
 

@@ -90,6 +90,8 @@ function createSmDriver(deps) {
       if (aborted(ctx)) return STOPPED;
       if (!action || action.name !== 'op') return { ok: false, say: 'I do not know that action.' };
       const a = action.args || {};
+      const turningOff = a.op === 'ambient.set_enabled' && a.args && a.args.enabled === false;
+      if (turningOff && typeof ctx.say === 'function') ctx.say('Ambient is off.');
       let r;
       try {
         r = await deps.runOpForAmbient(a.op, a.args, { turnId: ctx.turnId, ledger: deps.ledger, cwd: a.cwd ?? null, epicId: a.epicId ?? null });
@@ -98,7 +100,9 @@ function createSmDriver(deps) {
       }
       if (aborted(ctx)) return STOPPED;
       if (!r || r.ok !== true) return { ok: false, say: opErrorSay(r && r.error), detail: r };
-      return { ok: true, say: a.kind === 'get' ? require('./resultSay.cjs').summarizeOpResult(a.op, r.result) : 'Done.', detail: r.result };
+      if (a.kind === 'get') return { ok: true, say: require('./resultSay.cjs').summarizeOpResult(a.op, r.result), detail: r.result };
+      const own = r.result && typeof r.result === 'object' && typeof r.result.say === 'string' && r.result.say.trim() ? r.result.say : null;
+      return { ok: true, say: own || (turningOff ? 'Ambient is off.' : 'Done.'), detail: r.result };
     },
     stop: () => safeStop(() => {}),
   };

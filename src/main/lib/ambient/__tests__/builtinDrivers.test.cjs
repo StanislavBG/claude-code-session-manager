@@ -167,6 +167,17 @@ test('sm get op speaks result; set op and missing kind say Done.', async () => {
   expect((await d.run({ name: 'op', args: { op: 'x.get' } }, ctx())).say).toBe('Done.');
 });
 
+test('sm set op speaks its result say; ambient off speaks first', async () => {
+  const f = fakes({ runOpForAmbient: vi.fn(async () => ({ ok: true, result: { ok: true, say: 'Sent to the Session Manager maintainers.' } })) });
+  const d = get(f).sm;
+  expect((await d.run({ name: 'op', args: { op: 'feedback.customer_submit', kind: 'set' } }, ctx())).say).toBe('Sent to the Session Manager maintainers.');
+  const order = [];
+  const g = fakes({ runOpForAmbient: vi.fn(async () => { order.push('op'); return { ok: true, result: { ok: true } }; }) });
+  const r = await get(g).sm.run({ name: 'op', args: { op: 'ambient.set_enabled', kind: 'set', args: { enabled: false } } }, ctx({ say: (t) => order.push(t) }));
+  expect(order).toEqual(['Ambient is off.', 'op']);
+  expect(r.say).toBe('Ambient is off.');
+});
+
 test('desktop task speaks last output line, ANSI stripped', async () => {
   const run = (output) => get(fakes({ runDesktopTask: vi.fn(async () => ({ status: 200, out: { ok: true, output } })) })).desktop.run({ name: 'task', args: { text: 'open', mode: 'drive' } }, ctx());
   expect((await run('step 1\n\x1b[32mOpened Firefox.\x1b[0m  \n\n')).say).toBe('Opened Firefox.');

@@ -94,7 +94,9 @@ test('allow-list matches the real registry and deny wins', () => {
     expect(reg.has(name)).toBe(true);
     expect(isAmbientAllowed(name, reg.get(name))).toBe(true);
   }
-  expect(AMBIENT_ALLOW_SET.size).toBe(8);
+  expect(AMBIENT_ALLOW_SET.size).toBe(10);
+  for (const n of ['feedback.customer_submit', 'ambient.set_enabled']) expect(isAmbientAllowed(n, reg.get(n))).toBe(true);
+  for (const d of AMBIENT_DENY) expect(isAmbientAllowed(`x.${d}`, { kind: 'set' })).toBe(false);
   expect(AMBIENT_DENY).toContain('merge');
   expect(isAmbientAllowed('app.delete_set', { kind: 'get' })).toBe(false);
   expect(isAmbientAllowed('x.y', { kind: 'get', sensitive: true })).toBe(false);

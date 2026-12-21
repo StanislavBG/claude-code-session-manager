@@ -40,7 +40,7 @@ function setup(remainingImpl, extra = {}) {
 }
 
 const NO_QUOTE = ['persona.dismiss_upgrade', 'persona.dismiss_retire', 'telemetry.flush', 'updater.check', 'updater.cancel_deferred', 'plugin.abort'];
-const QUOTE = ['persona.take_bundled', 'persona.retire', 'persona.reset_default_config', 'feedback.customer_set_status', 'epic.refresh_snapshot', 'updater.install',
+const QUOTE = ['persona.take_bundled', 'persona.retire', 'persona.reset_default_config', 'feedback.customer_set_status', 'feedback.customer_submit', 'epic.refresh_snapshot', 'updater.install',
   'voice.set_engine', 'voice.install_engine', 'voice.set_tts', 'voice.set_turn_detector', 'voice.wizard_complete',
   'doc.edit_in_session', 'epic.create_worktree', 'hook.test_fire', 'desktop.install', 'desktop.set_settings', 'desktop.remove'];
 
@@ -161,4 +161,22 @@ test('desktop.remove runs the cleanup with injected opts', async () => {
   const res = await call('desktop.remove', {});
   expect(res.status).toBe(200);
   expect(res.body.result).toEqual({ ok: true, removed: [], failed: [] });
+});
+
+test('feedback.customer_submit validates, redacts home, sends text only', async () => {
+  const home = require('os').homedir();
+  const seen = [];
+  const { call } = setup({ submitFeedback: async (p) => { seen.push(p); return { ok: true, item: { id: 'f1' } }; } });
+  expect((await call('feedback.customer_submit', { goal: '', description: 'd', tag: 'bug' })).status).not.toBe(200);
+  expect((await call('feedback.customer_submit', { goal: 'g'.repeat(121), description: 'd', tag: 'bug' })).status).not.toBe(200);
+  expect((await call('feedback.customer_submit', { goal: 'g', description: 'd', tag: 'nope' })).status).not.toBe(200);
+  expect(seen).toHaveLength(0);
+  const res = await call('feedback.customer_submit', { goal: 'Broken', description: `see ${home}/x`, tag: 'bug' });
+  expect(res.status).toBe(200);
+  expect(seen).toEqual([{ title: 'Broken', body: 'see ~/x', tag: 'bug', imagePaths: [] }]);
+  expect(res.body.result.say).toBe('Sent to the Session Manager maintainers.');
+  const fail = setup({ submitFeedback: async () => ({ ok: false, error: 'offline' }) });
+  expect((await fail.call('feedback.customer_submit', { goal: 'g', description: 'd', tag: 'bug' })).status).toBe(500);
+  const op = remainingOps.find((o) => o.name === 'feedback.customer_submit');
+  for (const w of ['goal', 'description', 'tag']) expect(op.summary).toContain(w);
 });

@@ -14,6 +14,8 @@ const AMBIENT_ALLOW_SET = Object.freeze(new Set([
   'desktop.run_task',
   'epic.comment',
   'epic.approve',
+  'feedback.customer_submit',
+  'ambient.set_enabled',
 ]));
 
 const AMBIENT_DENY = Object.freeze(['mint', 'purge', 'publish', 'delete', 'remove', 'task_switch', 'install', 'uninstall', 'merge', 'discard']);

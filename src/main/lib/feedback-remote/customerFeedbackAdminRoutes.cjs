@@ -169,4 +169,4 @@ function registerAdminRoute(adminHttp, opts = {}) {
   adminHttp.registerRoute('POST', '/admin/customer-feedback/submit', submitHandler(opts.submit));
 }
 
-module.exports = { registerAdminRoute };
+module.exports = { registerAdminRoute, redactHome };

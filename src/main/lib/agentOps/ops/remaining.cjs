@@ -26,6 +26,7 @@ function defaultImpl() {
     telemetryFlush: () => require('../../telemetry/telemetryClient.cjs').flush('manual'),
     feedbackSetStatus: (/** @type {string} */ id, /** @type {string} */ status, /** @type {string|undefined} */ note) =>
       require('../../feedback-remote/customerFeedbackInbox.cjs').setStatus(id, status, note),
+    submitFeedback: (/** @type {any} */ p) => require('../../feedback-remote/customerFeedbackIpc.cjs').submitFeedback(p),
     validatePath: (/** @type {string} */ p) => require('../../../config.cjs').validatePath(p),
     refreshAgentSnapshot: (/** @type {any} */ a) => require('../../epic/epicAgentRefresh.cjs').refreshEpicAgentSnapshot(a),
     createWorktree: (/** @type {string} */ cwd, /** @type {string} */ epicId) =>
@@ -112,6 +113,20 @@ module.exports = [
     summary: 'Set an owner customer-feedback inbox item status (as customerFeedback:inbox-set-status).',
     args: schemas.customerFeedbackInboxSetStatus,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).feedbackSetStatus(a.id, a.status, a.note)),
+  }),
+  defineOp({
+    name: 'feedback.customer_submit', kind: 'set',
+    summary: 'Send feedback to the Session Manager maintainers {goal (≤120 chars), description (≤5000 chars), tag: bug|feature|discussion}.',
+    args: z.object({
+      goal: z.string().min(1).max(120),
+      description: z.string().min(1).max(5000),
+      tag: z.enum(['bug', 'feature', 'discussion']),
+    }).strict(),
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
+      const { redactHome } = require('../../feedback-remote/customerFeedbackAdminRoutes.cjs');
+      const r = okOrThrow(await impl(ctx).submitFeedback({ title: redactHome(a.goal), body: redactHome(a.description), tag: a.tag, imagePaths: [] }));
+      return { ...(r && typeof r === 'object' ? r : {}), say: 'Sent to the Session Manager maintainers.' };
+    },
   }),
   defineOp({
     name: 'epic.refresh_snapshot', kind: 'set',

@@ -71,9 +71,28 @@ says what it is about to do and waits.</p>
 <p>Say <strong>"confirm"</strong> to approve. If you say nothing for 30 seconds, it is not done and
 you hear <strong>"No answer, so I cancelled. Say it again when ready."</strong> Looking things up and
 opening a session never need a confirm. On the desktop it can open apps and websites, search the web
-and look at windows; if the desktop driver is not ready, it tells you why. A
+and look at windows; if the desktop driver is not ready, it tells you why (see <a href="#desktop-unavailable">When the desktop cannot be driven</a>). A
 <strong>"prompt to &lt;session&gt;: …"</strong> dictation sends at once. A dictation the agent
 works out for a session you are not looking at asks you to confirm first.</p>
+
+<h2 id="desktop-unavailable">When the desktop cannot be driven</h2>
+
+<p>Some desktops share the screen but offer no remote keyboard or mouse: their screen-sharing
+portal has no <strong>RemoteDesktop</strong> part. This is known on <strong>Pop!_OS COSMIC</strong>.
+There desktop control can watch the screen and guide you, but it cannot drive: it cannot open,
+click, type or navigate for you.</p>
+
+<ul>
+  <li><strong>Status says so.</strong> Ask for the desktop status and you hear
+  <strong>"Desktop control is on, but it cannot click or type here: …"</strong> followed by the reason,
+  instead of "on and ready".</li>
+  <li><strong>No confirm for an impossible drive.</strong> If you ask it to open a browser or click
+  something, the agent does not ask you to confirm. It declines at once and says why. It can still
+  explain what is already on screen.</li>
+  <li><strong>Kernel errors are logged.</strong> If the desktop-control kernel stops with an error,
+  the agent speaks the kernel's own error line, and the app log gets a <code>kernel exit</code> entry
+  (scope desktop) with the exit code, the reason and that same line.</li>
+</ul>
 
 <h2>Hearing replies</h2>
 

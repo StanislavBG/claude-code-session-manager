@@ -239,6 +239,27 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(lib).toContain('crate::uinput::open().map_err(|e| crate::uinput::no_input(&e))?');
     expect(lib).not.toContain('NO_INPUT');
   });
+
+  test('0010-screencast-restore-and-wait-line persists the pick and prints SM-PORTAL-WAIT', () => {
+    expect(cloneReady).toBe(true);
+    const patch = fs.readFileSync(path.join(K.PATCHES_ROOT, 'v0.3.0', '0010-screencast-restore-and-wait-line.patch'), 'utf8');
+    expect(patch).toContain('persist_mode');
+    expect(patch).toContain('"SM-PORTAL-WAIT"');
+    const out = path.join(tmp, 'real-restore');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('0010-screencast-restore-and-wait-line.patch');
+    const rt = fs.readFileSync(path.join(out, 'clients/linux/src/restore_token.rs'), 'utf8');
+    expect(rt).toContain('pub const WAIT_LINE: &str = "SM-PORTAL-WAIT";');
+    expect(rt).toContain('o.insert("persist_mode", Value::from(PERSIST_MODE));');
+    expect(rt).toContain('.join("data")');
+    const portal = fs.readFileSync(path.join(out, 'clients/linux/src/portal_dbus.rs'), 'utf8');
+    expect(portal).toContain('fn start_inner(');
+    expect(portal).toContain('rt::persist_options(sc_version, token.as_deref())');
+    expect(portal).toContain('"org.freedesktop.portal.Session"');
+    expect(fs.readFileSync(path.join(out, 'clients/linux/src/lib.rs'), 'utf8')).toContain('pub mod restore_token;');
+    expect(fs.readFileSync(path.join(out, 'clients/linux/src/uinput.rs'), 'utf8')).toContain('fn uinput_unshifted_key_releases_implicit_shift()');
+  });
 });
 
 test('run() --out moves the patched copy into place and leaves no temp copy', () => {

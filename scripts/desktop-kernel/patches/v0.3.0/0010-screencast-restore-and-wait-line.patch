@@ -1,0 +1,457 @@
+# SM feature (not a rename): ScreenCast restore token + picker wait line.
+# A ScreenCast-only session (version 4+) sends persist_mode=2 and the stored
+# restore_token in SelectSources and keeps the token Start returns in
+# $SM_DESKTOP_HOME/data/screencast-restore-token (else $XDG_STATE_HOME/sm-desktop/,
+# else ~/.local/state/sm-desktop/), written tmp+rename, mode 0600. A start that
+# fails with a token deletes it, closes the session and retries once without one.
+# Before a SelectSources without a token, or when a token-backed Start has not
+# answered in 2 s, the client prints one SM-PORTAL-WAIT stdout line (once per run).
+# uinput.rs: an unshifted key pressed while only an implicit Shift is down
+# releases that Shift first (hold A, press b types b).
+
+diff --git a/clients/linux/src/lib.rs b/clients/linux/src/lib.rs
+index 2bbcde8..4364145 100644
+--- a/clients/linux/src/lib.rs
++++ b/clients/linux/src/lib.rs
+@@ -46,6 +46,8 @@ pub mod portal_dbus;
+ #[cfg(all(target_os = "linux", feature = "pipewire"))]
+ pub mod pw;
+ #[cfg(target_os = "linux")]
++pub mod restore_token;
++#[cfg(target_os = "linux")]
+ pub mod uinput;
+ #[cfg(target_os = "linux")]
+ pub mod x11;
+diff --git a/clients/linux/src/portal_dbus.rs b/clients/linux/src/portal_dbus.rs
+index b2705a4..1a20784 100644
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -135,41 +135,165 @@ impl Portal {
+ 
+     /// Start a screencast (and, for drive mode, remote input in the same
+     /// session). Shows the compositor's picker.
++    ///
++    /// SM patch: a ScreenCast-only session (remote=false) asks the portal to
++    /// persist the pick (persist_mode 2) and reuses the stored restore_token
++    /// (restore_token.rs). A start that fails while a token was sent deletes
++    /// the token, closes that session and retries once without a token.
+     pub fn start(mut self, private: bool, remote: bool) -> Result<PortalSession, String> {
++        use crate::restore_token as rt;
++        let (sc_version, dir) = if remote {
++            (0, None)
++        } else {
++            (self.screencast_version(), rt::base_dir())
++        };
++        let token = if sc_version >= rt::MIN_SC_VERSION {
++            dir.as_deref().and_then(rt::load)
++        } else {
++            None
++        };
++        let sent = token.is_some();
++        let (session, stream, fd) = match self.start_inner(private, remote, sc_version, dir.as_deref(), token) {
++            Ok(started) => started,
++            Err((old, err)) if sent => {
++                eprintln!("sm-desktop: the portal did not restore the stored screen-share pick ({err}); asking again");
++                if let Some(d) = &dir {
++                    rt::delete(d);
++                }
++                if let Some(old) = old {
++                    self.close_session(&old);
++                }
++                self.start_inner(private, remote, sc_version, dir.as_deref(), None)
++                    .map_err(|(_, err)| err)?
++            }
++            Err((_, err)) => return Err(err),
++        };
++        Ok(PortalSession {
++            conn: self.conn,
++            handle: session,
++            stream,
++            fd: Some(fd),
++        })
++    }
++
++    /// SM patch: the ScreenCast interface version (0 when it can not be read).
++    fn screencast_version(&self) -> u32 {
++        self.conn
++            .call_method(
++                Some(DESTINATION),
++                OBJECT,
++                Some("org.freedesktop.DBus.Properties"),
++                "Get",
++                &("org.freedesktop.portal.ScreenCast", "version"),
++            )
++            .ok()
++            .and_then(|m| m.body().deserialize::<OwnedValue>().ok())
++            .and_then(|v| u32::try_from(v).ok())
++            .unwrap_or(0)
++    }
++
++    /// SM patch: close a portal session that failed to start.
++    fn close_session(&self, session: &OwnedObjectPath) {
++        let _ = self.conn.call_method(
++            Some(DESTINATION),
++            session,
++            Some("org.freedesktop.portal.Session"),
++            "Close",
++            &(),
++        );
++    }
++
++    /// One start attempt. On error, also hands back the session it created.
++    #[allow(clippy::type_complexity)]
++    fn start_inner(
++        &mut self,
++        private: bool,
++        remote: bool,
++        sc_version: u32,
++        dir: Option<&std::path::Path>,
++        token: Option<String>,
++    ) -> Result<(OwnedObjectPath, Stream, OwnedFd), (Option<OwnedObjectPath>, String)> {
++        use crate::restore_token as rt;
+         const SC: &str = "org.freedesktop.portal.ScreenCast";
+         const RD: &str = "org.freedesktop.portal.RemoteDesktop";
+-        let session = self.create_session(if remote { RD } else { SC })?;
++        let token_sent = token.is_some();
++        if !token_sent {
++            // A picker will be shown: tell SM before asking.
++            rt::wait_line();
++        }
++        let session = self.create_session(if remote { RD } else { SC }).map_err(|err| (None, err))?;
++        let fail = |err: String| (Some(session.clone()), err);
+         let handle = ObjectPath::from(&session);
+         if remote {
+-            let token = self.token();
++            let t = self.token();
+             let mut o = Options::new();
+-            o.insert("handle_token", Value::from(token.as_str()));
++            o.insert("handle_token", Value::from(t.as_str()));
+             o.insert("types", Value::from(portal::DEVICE_KEYBOARD | portal::DEVICE_POINTER));
+-            self.request(RD, "SelectDevices", &token, &(&handle, o))?;
++            self.request(RD, "SelectDevices", &t, &(&handle, o)).map_err(&fail)?;
+         }
+-        let token = self.token();
++        // RemoteDesktop sessions send and store no token.
++        let persist = || {
++            if remote {
++                HashMap::new()
++            } else {
++                rt::persist_options(sc_version, token.as_deref())
++            }
++        };
++        let t = self.token();
+         let mut o = Options::new();
+-        o.insert("handle_token", Value::from(token.as_str()));
++        o.insert("handle_token", Value::from(t.as_str()));
+         o.insert("types", Value::from(portal::source_type(private)));
+         o.insert("multiple", Value::from(false));
+         o.insert("cursor_mode", Value::from(portal::CURSOR_EMBEDDED));
+-        if self.request(SC, "SelectSources", &token, &(&handle, o)).is_err() {
++        for (k, v) in persist() {
++            o.insert(k, v);
++        }
++        if self.request(SC, "SelectSources", &t, &(&handle, o)).is_err() {
+             // Some backends do not offer an embedded cursor: ask without it.
+-            let token = self.token();
++            let t = self.token();
+             let mut o = Options::new();
+-            o.insert("handle_token", Value::from(token.as_str()));
++            o.insert("handle_token", Value::from(t.as_str()));
+             o.insert("types", Value::from(portal::source_type(private)));
+             o.insert("multiple", Value::from(false));
+-            self.request(SC, "SelectSources", &token, &(&handle, o))?;
++            for (k, v) in persist() {
++                o.insert(k, v);
++            }
++            self.request(SC, "SelectSources", &t, &(&handle, o)).map_err(&fail)?;
+         }
+-        let token = self.token();
++        let t = self.token();
+         let mut o = Options::new();
+-        o.insert("handle_token", Value::from(token.as_str()));
+-        let results = self.request(if remote { RD } else { SC }, "Start", &token, &(&handle, "", o))?;
++        o.insert("handle_token", Value::from(t.as_str()));
++        // With a token the portal should not ask; if Start is still pending
++        // after a moment a picker may be up after all.
++        let watchdog = token_sent.then(|| {
++            let (tx, rx) = std::sync::mpsc::channel::<()>();
++            let _ = std::thread::Builder::new()
++                .name("sm-portal-wait".into())
++                .spawn(move || {
++                    if rx.recv_timeout(rt::WAIT_AFTER) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
++                        rt::wait_line();
++                    }
++                });
++            tx
++        });
++        let started = self.request(if remote { RD } else { SC }, "Start", &t, &(&handle, "", o));
++        drop(watchdog);
++        let results = started.map_err(&fail)?;
++        if !remote
++            && sc_version >= rt::MIN_SC_VERSION
++            && let Some(d) = dir
++            && let Some(Value::Str(fresh)) = results.get("restore_token").map(|v| &**v)
++            && let Err(err) = rt::save(d, fresh.as_str())
++        {
++            eprintln!("sm-desktop: {err}");
++        }
+         let streams = results.get("streams").map(|v| parse_streams(v)).unwrap_or_default();
+-        let stream = streams.into_iter().next().ok_or("the portal started no stream")?;
++        let stream = streams
++            .into_iter()
++            .next()
++            .ok_or_else(|| fail("the portal started no stream".into()))?;
+         if private && stream.source_type.is_some_and(|t| t != portal::SOURCE_WINDOW) {
+-            return Err("Private mode needs a window, and a whole screen was picked".into());
++            return Err(fail("Private mode needs a window, and a whole screen was picked".into()));
+         }
+         let fd: OwnedFd = self
+             .conn
+@@ -180,16 +304,10 @@ impl Portal {
+                 "OpenPipeWireRemote",
+                 &(&handle, Options::new()),
+             )
+-            .map_err(e)?
+-            .body()
+-            .deserialize()
+-            .map_err(e)?;
+-        Ok(PortalSession {
+-            conn: self.conn,
+-            handle: session,
+-            stream,
+-            fd: Some(fd),
+-        })
++            .map_err(e)
++            .and_then(|m| m.body().deserialize().map_err(e))
++            .map_err(&fail)?;
++        Ok((session, stream, fd))
+     }
+ }
+ 
+diff --git a/clients/linux/src/restore_token.rs b/clients/linux/src/restore_token.rs
+new file mode 100644
+index 0000000..5c90ff0
+--- /dev/null
++++ b/clients/linux/src/restore_token.rs
+@@ -0,0 +1,183 @@
++//! ScreenCast restore token (SM patch, not upstream).
++//!
++//! A ScreenCast-only portal session asks the portal to persist the owner's
++//! pick (persist_mode 2) and sends back the restore_token the last Start
++//! returned, so a portal that honours tokens shows the picker once. Whenever
++//! a picker may appear the client prints one SM-PORTAL-WAIT line on stdout.
++
++use std::collections::HashMap;
++use std::io::Write;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::Duration;
++
++use zbus::zvariant::Value;
++
++/// The token file's name inside the base dir.
++pub const FILE: &str = "screencast-restore-token";
++/// The stdout line SM's runtime watches for (freefallRuntime.cjs PORTAL_WAIT_LINE).
++pub const WAIT_LINE: &str = "SM-PORTAL-WAIT";
++/// persist_mode 2: persist until the owner revokes it.
++pub const PERSIST_MODE: u32 = 2;
++/// ScreenCast gained persist_mode / restore_token in interface version 4.
++pub const MIN_SC_VERSION: u32 = 4;
++/// A token-backed Start that has not answered by then may be showing a picker.
++pub const WAIT_AFTER: Duration = Duration::from_secs(2);
++const MAX_TOKEN_BYTES: usize = 256;
++
++/// The SelectSources persistence options for a ScreenCast-only session:
++/// nothing below ScreenCast version 4.
++pub fn persist_options(sc_version: u32, token: Option<&str>) -> HashMap<&'static str, Value<'static>> {
++    let mut o = HashMap::new();
++    if sc_version < MIN_SC_VERSION {
++        return o;
++    }
++    o.insert("persist_mode", Value::from(PERSIST_MODE));
++    if let Some(t) = token {
++        o.insert("restore_token", Value::from(t.to_string()));
++    }
++    o
++}
++
++/// Where the token lives: $SM_DESKTOP_HOME/data when set (as consent.rs),
++/// else $XDG_STATE_HOME/sm-desktop, else ~/.local/state/sm-desktop.
++pub fn base_dir() -> Option<PathBuf> {
++    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
++    if let Some(root) = var("SM_DESKTOP_HOME") {
++        return Some(Path::new(&root).join("data"));
++    }
++    if let Some(state) = var("XDG_STATE_HOME") {
++        return Some(Path::new(&state).join("sm-desktop"));
++    }
++    var("HOME").map(|h| Path::new(&h).join(".local").join("state").join("sm-desktop"))
++}
++
++fn valid(token: &str) -> bool {
++    !token.trim().is_empty() && token.len() <= MAX_TOKEN_BYTES
++}
++
++/// The stored token; an empty, whitespace-only, oversized or non-UTF-8 file
++/// counts as absent and is deleted. A trailing newline is trimmed.
++pub fn load(dir: &Path) -> Option<String> {
++    let bytes = std::fs::read(dir.join(FILE)).ok()?;
++    let token = if bytes.len() > MAX_TOKEN_BYTES + 2 {
++        None
++    } else {
++        String::from_utf8(bytes).ok().map(|s| {
++            let s = s.strip_suffix('\n').unwrap_or(&s);
++            s.strip_suffix('\r').unwrap_or(s).to_string()
++        })
++    };
++    match token {
++        Some(t) if valid(&t) => Some(t),
++        _ => {
++            delete(dir);
++            None
++        }
++    }
++}
++
++/// Store a token atomically (tmp + rename), mode 0600.
++pub fn save(dir: &Path, token: &str) -> Result<(), String> {
++    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
++    if !valid(token) {
++        return Err("the portal returned an unusable restore token".into());
++    }
++    let err = |e: std::io::Error| format!("cannot keep the screen-share pick in {}: {e}", dir.display());
++    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(err)?;
++    let tmp = dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
++    let written = (|| {
++        let mut f = std::fs::OpenOptions::new()
++            .write(true)
++            .create(true)
++            .truncate(true)
++            .mode(0o600)
++            .open(&tmp)?;
++        f.write_all(token.as_bytes())?;
++        f.sync_all()?;
++        std::fs::rename(&tmp, dir.join(FILE))
++    })();
++    if written.is_err() {
++        let _ = std::fs::remove_file(&tmp);
++    }
++    written.map_err(err)
++}
++
++/// Forget the stored token (missing is fine).
++pub fn delete(dir: &Path) {
++    let _ = std::fs::remove_file(dir.join(FILE));
++}
++
++static WAIT_PRINTED: AtomicBool = AtomicBool::new(false);
++
++/// Print SM-PORTAL-WAIT on its own flushed stdout line, at most once per run.
++pub fn wait_line() {
++    if WAIT_PRINTED.swap(true, Ordering::SeqCst) {
++        return;
++    }
++    let mut out = std::io::stdout().lock();
++    let _ = writeln!(out, "{WAIT_LINE}");
++    let _ = out.flush();
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::os::unix::fs::PermissionsExt;
++
++    fn tempdir(name: &str) -> PathBuf {
++        let d = std::env::temp_dir().join(format!("sm-restore-token-{}-{name}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&d);
++        d
++    }
++
++    #[test]
++    fn persist_options_by_version_and_token() {
++        let o = persist_options(5, None);
++        assert_eq!(o.len(), 1);
++        assert_eq!(o.get("persist_mode"), Some(&Value::U32(2)));
++        let o = persist_options(4, Some("tok"));
++        assert_eq!(o.len(), 2);
++        assert_eq!(o.get("persist_mode"), Some(&Value::U32(2)));
++        assert_eq!(o.get("restore_token"), Some(&Value::from("tok")));
++        assert!(persist_options(3, Some("tok")).is_empty());
++        assert!(persist_options(0, None).is_empty());
++    }
++
++    #[test]
++    fn save_then_load_is_private_and_atomic() {
++        let d = tempdir("save");
++        assert_eq!(load(&d), None);
++        save(&d, "abc-123").unwrap();
++        let mode = std::fs::metadata(d.join(FILE)).unwrap().permissions().mode() & 0o777;
++        assert_eq!(mode, 0o600);
++        let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
++        assert_eq!(left, vec![std::ffi::OsString::from(FILE)]);
++        assert_eq!(load(&d).as_deref(), Some("abc-123"));
++        save(&d, "def").unwrap();
++        assert_eq!(load(&d).as_deref(), Some("def"));
++        delete(&d);
++        assert!(!d.join(FILE).exists());
++        delete(&d);
++        assert!(save(&d, "  ").is_err());
++        std::fs::remove_dir_all(&d).unwrap();
++    }
++
++    #[test]
++    fn bad_files_count_as_absent_and_are_deleted() {
++        let d = tempdir("bad");
++        std::fs::create_dir_all(&d).unwrap();
++        let long = vec![b'x'; 257];
++        let bad: [&[u8]; 4] = [b"", b"  \n\t\n", &long, &[0xff, 0xfe, b'a']];
++        for body in bad {
++            std::fs::write(d.join(FILE), body).unwrap();
++            assert_eq!(load(&d), None, "{body:?}");
++            assert!(!d.join(FILE).exists());
++        }
++        std::fs::write(d.join(FILE), "tok\n").unwrap();
++        assert_eq!(load(&d).as_deref(), Some("tok"));
++        std::fs::write(d.join(FILE), "x".repeat(256)).unwrap();
++        assert_eq!(load(&d).map(|t| t.len()), Some(256));
++        std::fs::remove_dir_all(&d).unwrap();
++    }
++}
+diff --git a/clients/linux/src/uinput.rs b/clients/linux/src/uinput.rs
+index d600c97..0f28ea6 100644
+--- a/clients/linux/src/uinput.rs
++++ b/clients/linux/src/uinput.rs
+@@ -91,7 +91,15 @@ impl KeyState {
+             KEYSYM_SHIFT_L => self.shift_l = press,
+             KEYSYM_SHIFT_R => self.shift_r = press,
+             _ if press => {
+-                let implicit = shifted && !(self.shift_l || self.shift_r);
++                let explicit = self.shift_l || self.shift_r;
++                // SM 0010: an unshifted key while only an implicit Shift is down
++                // releases that Shift first, so hold A then press b types b.
++                if !shifted && !explicit {
++                    for implicit in self.down.values_mut() {
++                        *implicit = false;
++                    }
++                }
++                let implicit = shifted && !explicit;
+                 self.down.insert(code, implicit);
+             }
+             _ => {
+@@ -553,4 +561,16 @@ mod tests {
+         assert_eq!(uinput_keys(s.key(0x41, false).unwrap()), vec![(30, 0)]);
+         assert_eq!(uinput_keys(s.key(0x42, false).unwrap()), vec![(48, 0), (42, 0)]);
+     }
++
++    #[test]
++    fn uinput_unshifted_key_releases_implicit_shift() {
++        let mut s = KeyState::default();
++        assert_eq!(uinput_keys(s.key(0x41, true).unwrap()), vec![(42, 1), (30, 1)]);
++        assert_eq!(uinput_keys(s.key(0x62, true).unwrap()), vec![(42, 0), (48, 1)]);
++        assert_eq!(uinput_keys(s.key(0x62, false).unwrap()), vec![(48, 0)]);
++        assert_eq!(uinput_keys(s.key(0x41, false).unwrap()), vec![(30, 0)]);
++        // An explicit Shift is never released by an unshifted key.
++        s.key(KEYSYM_SHIFT_L, true).unwrap();
++        assert_eq!(uinput_keys(s.key(0x62, true).unwrap()), vec![(48, 1)]);
++    }
+ }

@@ -34,6 +34,7 @@ const STOP_BUDGET_MS = 1200;
 const MAX_NEEDS = 5;
 const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', new_project: 'Creating project', desktop: 'Controlling the desktop' };
 const speakFallbackMs = (text) => Math.max(4000, 90 * String(text || '').length);
+const turnParse = require('./turnParse.cjs');
 
 function defaultDeps() {
   const { createTurnLedger } = require('./turnLedger.cjs');
@@ -121,9 +122,23 @@ function createAmbientService(input) {
   function sysEntry(text) { emitStatus({ at: deps.now(), who: 'agent', kind: 'system', text }); }
   function pushLast(e) { lastTurns.push(e); while (lastTurns.length > MAX_LAST) lastTurns.shift(); }
 
+  /** Recently spoken texts, for stripping mic echo off voice turns. @type {{text: string, startedAt: number}[]} */
+  const recentSpoken = [];
+  const MAX_RECENT_SPOKEN = 5;
+  function keptSpoken() {
+    const now = deps.now();
+    for (let i = recentSpoken.length - 1; i >= 0; i--) {
+      const r = recentSpoken[i];
+      if (now - r.startedAt > Math.max(20000, speakFallbackMs(r.text)) + 5000) recentSpoken.splice(i, 1);
+    }
+    return recentSpoken.map((r) => r.text);
+  }
+
   /** @param {{code?: string}} [meta]  code => a kind 'error' transcript entry */
   function speakOut(text, entry, meta) {
     if (!text) return;
+    recentSpoken.push({ text, startedAt: deps.now() });
+    while (recentSpoken.length > MAX_RECENT_SPOKEN) recentSpoken.shift();
     if (entry) entry.say = text; else pushLast({ at: deps.now(), source: 'agent', text: '', say: text });
     if (enabled) {
       const sp = { text, timer: null };
@@ -493,7 +508,24 @@ function createAmbientService(input) {
     const entry = { at: deps.now(), source, text: String(text).trim(), say: '' };
     pushLast(entry);
     emitStatus({ at: entry.at, who: 'you', kind: 'you', text: entry.text, source: source === 'typed' ? 'typed' : 'voice' });
-    const parsed = safe(() => deps.parseTurn(text)) || { kind: 'empty' };
+    let heard = text;
+    if (source === 'voice') {
+      const kept = keptSpoken();
+      const stripped = safe(() => turnParse.stripEcho(String(text), kept));
+      heard = typeof stripped === 'string' ? stripped : String(text);
+      // stripEcho's edit budget can absorb a trailing 'Confirm' as a substitution
+      // (e.g. 'say confirm or deny. Confirm' -> ''); keep the heard answer word.
+      if (confirms.length && !safe(() => turnParse.answerTail(heard))) {
+        const rawTail = safe(() => turnParse.answerTail(String(text)));
+        if (rawTail) heard = rawTail;
+      }
+      if (!heard) { audit(turnId, 'echo-dropped', true, ''); return { ok: true, turnId }; }
+    }
+    let parsed = safe(() => deps.parseTurn(heard)) || { kind: 'empty' };
+    if (source === 'voice' && parsed.kind === 'agent' && confirms.length) {
+      const tail = safe(() => turnParse.answerTail(heard));
+      if (tail === 'confirm' || tail === 'deny') parsed = { kind: tail };
+    }
     switch (parsed.kind) {
       case 'stop': stop(); audit(turnId, 'stop', true, ''); break;
       case 'confirm': case 'deny':

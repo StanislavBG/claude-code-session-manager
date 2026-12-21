@@ -803,3 +803,63 @@ test('desktop modes absent: drive flow unchanged (confirm then run)', async () =
   await flush();
   expect(desktop.run).toHaveBeenCalledTimes(1);
 });
+
+describe6282();
+function describe6282() {
+  const askDesktop = (say) => vi.fn()
+    .mockResolvedValueOnce({ say, action: { kind: 'desktop', text: 'open browser', mode: 'drive' } })
+    .mockResolvedValue({ say: 'Hi', action: { kind: 'none' } });
+
+  const confirmCase = (name, say, heard) => test(`6282 ac-5 ${name}`, async () => {
+    vi.useFakeTimers();
+    const judgeTurn = askDesktop(say);
+    const { svc, spoken, runs, audits } = mk({ judgeTurn });
+    svc.setEnabled(true, { silent: true });
+    svc.handleTurn({ source: 'voice', text: 'open a browser' });
+    await flush();
+    expect(svc.status().pending).toBeTruthy();
+    svc.handleTurn({ source: 'voice', text: heard });
+    await flush(); await svc.idle(); await flush();
+    expect(spoken).not.toContain('Cancelled.');
+    expect(runs.filter((r) => r.id === 'desktop')).toHaveLength(1);
+    expect(judgeTurn).toHaveBeenCalledTimes(1);
+    expect(audits.some((a) => a.action === 'confirm')).toBe(true);
+  });
+  confirmCase('(a) garbled echo + Confirm', 'Got it. Opening the browser to check your X account now.',
+    "But rather the chance you'll have to encounter out, say confirm or deny. Confirm");
+  confirmCase('(b) echo tail + Confirm', 'Opening a browser.', 'say confirm or deny. Confirm');
+  confirmCase('(c) bare Confirm', 'Opening a browser.', 'Confirm');
+
+  test('6282 ac-6: pure echo dropped, no judge', async () => {
+    const { svc, deps, audits } = mk();
+    svc.setEnabled(true, { silent: true });
+    svc.say('I can open apps and browse the web for you.');
+    svc.handleTurn({ source: 'voice', text: 'I can open apps and browse the web for you.' });
+    await svc.idle();
+    expect(deps.judgeTurn).not.toHaveBeenCalled();
+    expect(audits.at(-1)).toMatchObject({ action: 'echo-dropped' });
+  });
+
+  test('6282 ac-6: long spoken text still stripped at 25 s', async () => {
+    let t = 1000;
+    const { svc, deps } = mk({ now: () => t });
+    svc.setEnabled(true, { silent: true });
+    const long = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+    expect(long.length).toBeGreaterThanOrEqual(300);
+    svc.say(long);
+    t += 25000;
+    svc.handleTurn({ source: 'voice', text: long.split(' ').slice(0, 10).join(' ') + '. What is the weather in Paris today please' });
+    await svc.idle();
+    expect(deps.judgeTurn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(deps.judgeTurn.mock.calls[0])).toContain('weather in Paris');
+    expect(deps.judgeTurn.mock.calls[0][0].text).not.toContain('word3');
+  });
+
+  test('6282 ac-6: plain sentence with confirm word goes to judge', async () => {
+    const { svc, deps } = mk();
+    svc.setEnabled(true, { silent: true });
+    svc.handleTurn({ source: 'voice', text: 'Hey, I was not able to confirm the message' });
+    await svc.idle();
+    expect(deps.judgeTurn).toHaveBeenCalledTimes(1);
+  });
+}

@@ -102,7 +102,7 @@ test('desktop task: supervised, ambient origin', async () => {
   const f = fakes();
   const r = await get(f).desktop.run({ name: 'task', args: { text: 'open x', mode: 'drive' } }, ctx());
   expect(r.ok).toBe(true);
-  expect(f.runDesktopTask).toHaveBeenCalledWith({ text: 'open x', mode: 'drive' }, 'ambient:t1', { supervised: true });
+  expect(f.runDesktopTask).toHaveBeenCalledWith({ text: 'open x', mode: 'drive' }, 'ambient:t1', { supervised: true, onPortalWait: expect.any(Function) });
   expect((await get(f).desktop.run({ name: 'task', args: { text: '' } }, ctx())).ok).toBe(false);
 });
 
@@ -296,3 +296,12 @@ function describe_newProject() {
     expect(f.createProjectFolder).not.toHaveBeenCalled();
   });
 }
+
+test('desktop task: portal wait cue spoken once via ctx.say', async () => {
+  const f = fakes();
+  f.runDesktopTask.mockImplementation(async (_b, _o, opts) => { opts.onPortalWait(); return { out: { ok: true, output: 'done' } }; });
+  const say = vi.fn();
+  await get(f).desktop.run({ name: 'task', args: { text: 'open x', mode: 'drive' } }, ctx({ say }));
+  expect(say).toHaveBeenCalledTimes(1);
+  expect(say).toHaveBeenCalledWith('Choose the screen to share in the dialog on your screen.');
+});

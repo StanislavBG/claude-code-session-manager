@@ -800,3 +800,80 @@ describe('uinput fallback when the portal lacks RemoteDesktop', () => {
   test('uinputWritable throwing → refused', async () => { await refused(mk({ uinputWritable: () => { throw new Error('EACCES'); } })); });
   test('installed sd1 with pin sd2 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' })); });
 });
+
+describe('portal wait line (SM-PORTAL-WAIT)', () => {
+  const { PORTAL_WAIT_LINE } = require('../freefallRuntime.cjs');
+  const emitHarness = (emit, o = {}) => harness({ ...o, onClient: (c) => setTimeout(() => emit(c), 0) });
+
+  test('exported literal', () => { expect(PORTAL_WAIT_LINE).toBe('SM-PORTAL-WAIT'); });
+
+  test.each(['dry-run', 'guide'])('%s: line consumed, callback once, throwing callback ignored', async (mode) => {
+    const cb = vi.fn(() => { throw new Error('x'); });
+    const h = emitHarness((c) => {
+      c.stdout.emit('data', 'a\nSM-PORTAL-WAIT\n'); c.stdout.emit('data', 'SM-PORTAL-WAIT\nb\n'); c.emit('exit', 0);
+    });
+    const r = await h.rt.runTask({ text: 'a', mode, onPortalWait: cb });
+    expect(r.ok).toBe(true);
+    expect(r.output).toBe('a\nb\n');
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
+  test('split across two chunks', async () => {
+    const cb = vi.fn();
+    const h = emitHarness((c) => { c.stdout.emit('data', 'SM-PORT'); c.stdout.emit('data', 'AL-WAIT\nok'); c.emit('exit', 0); });
+    const r = await h.rt.runTask({ text: 'a', mode: 'guide', onPortalWait: cb });
+    expect(r.output).toBe('ok');
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
+  test('non-function onPortalWait ignored', async () => {
+    const h = emitHarness((c) => { c.stdout.emit('data', 'SM-PORTAL-WAIT\n'); c.emit('exit', 0); });
+    expect((await h.rt.runTask({ text: 'a', mode: 'guide', onPortalWait: 'x' })).ok).toBe(true);
+  });
+
+  const timeoutRun = async (after) => {
+    vi.useFakeTimers();
+    const log = vi.fn();
+    const h = emitHarness((c) => { c.stdout.emit('data', 'SM-PORTAL-WAIT\n'); if (after) after(c); }, { log });
+    const p = h.rt.runTask({ text: 'a', mode: 'guide', seconds: 5 });
+    await vi.advanceTimersByTimeAsync(20000);
+    const client = h.spawns[1].child;
+    // Rearmed to 130 s: not killed at the original 15 s.
+    expect(h.kills.some((k) => k.pid === client.pid)).toBe(false);
+    await vi.advanceTimersByTimeAsync(115000);
+    expect(h.kills).toContainEqual({ pid: client.pid, sig: 'SIGKILL' });
+    client.emit('exit', null);
+    return { r: await p, log };
+  };
+
+  test('timer rearmed; timeout after the line -> portal-dialog-unanswered', async () => {
+    const { r, log } = await timeoutRun();
+    expect(r.ok).toBe(false);
+    expect(r.outcome).toBe('timeout');
+    expect(r.reason).toBe('portal-dialog-unanswered');
+    expect(r.message).toMatch(/screen-share dialog was not answered/);
+    expect(log.mock.calls.some(([e]) => e.meta && e.meta.reason === 'portal-dialog-unanswered')).toBe(true);
+  });
+
+  test('stderr after the line keeps plain timeout', async () => {
+    const { r } = await timeoutRun((c) => c.stderr.emit('data', 'working'));
+    expect(r.outcome).toBe('timeout');
+    expect(r.reason).toBeUndefined();
+  });
+
+  test('stdout after the line keeps plain timeout', async () => {
+    const { r } = await timeoutRun((c) => c.stdout.emit('data', 'step 1\n'));
+    expect(r.reason).toBeUndefined();
+  });
+
+  test('no line keeps today timeout', async () => {
+    vi.useFakeTimers();
+    const h = emitHarness(() => {});
+    const p = h.rt.runTask({ text: 'a', mode: 'guide', seconds: 5 });
+    await vi.advanceTimersByTimeAsync(15100);
+    const client = h.spawns[1].child;
+    expect(h.kills).toContainEqual({ pid: client.pid, sig: 'SIGKILL' });
+    client.emit('exit', null);
+    expect(await p).toEqual({ ok: false, outcome: 'timeout', output: '' });
+  });
+});

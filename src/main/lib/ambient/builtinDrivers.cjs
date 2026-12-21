@@ -1,4 +1,7 @@
 'use strict';
+
+/** Spoken once per desktop run when the screen-share picker waits for the owner. */
+const PORTAL_WAIT_SAY = 'Choose the screen to share in the dialog on your screen.';
 // Built-in Ambient Agent drivers: sm (one allow-listed agent op), session (focus /
 // dictate / new session after confirm) and desktop (one FreeFall task). Every
 // collaborator comes through deps; defaultDeps() lazily requires the real modules.
@@ -305,7 +308,7 @@ function createDesktopDriver(deps) {
       if (!p.success) return { ok: false, say: 'That desktop task is not valid.' };
       let res;
       try {
-        res = await deps.runDesktopTask(p.data, 'ambient:' + ctx.turnId, { supervised: true });
+        res = await deps.runDesktopTask(p.data, 'ambient:' + ctx.turnId, { supervised: true, onPortalWait: () => ctx.say(PORTAL_WAIT_SAY) });
       } catch {
         return { ok: false, say: 'Desktop control could not finish that.' };
       }

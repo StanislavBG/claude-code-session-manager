@@ -203,10 +203,10 @@ function guarded(fn) {
  * The ONE run-task path for POST /admin/desktop/run-task and the desktop.run_task op.
  * Checks in order: body, RunTaskSchema, the owner's enabled switch, notInstalledCheck;
  * always appends one audit line (origin as given). supervised is merged AFTER parsing (a body
- * can never set it); only trusted callers (IPC, the quoted op) pass true — the admin route never does. getBody() may throw (bad JSON -> 400).
+ * can never set it; same for onPortalWait); only trusted callers (IPC, the quoted op) pass true — the admin route never does. getBody() may throw (bad JSON -> 400).
  * @returns {Promise<{ status: number, out: any }>}
  */
-async function runDesktopTask(d, getBody, origin, { supervised = false } = {}) {
+async function runDesktopTask(d, getBody, origin, { supervised = false, onPortalWait } = {}) {
   let line = buildAuditEntry({ body: null, origin, ts: d.now() });
   let status = 500; let out = { ok: false, reason: 'internal' };
   try {
@@ -221,7 +221,9 @@ async function runDesktopTask(d, getBody, origin, { supervised = false } = {}) {
     if (!d.readSettings().enabled) { status = 409; out = OFF; return { status, out }; }
     const ni = await notInstalledCheck(d);
     if (ni) { status = 200; out = ni; line.outcome = ni.reason; return { status, out }; }
-    const r = await d.runtime().runTask({ ...p.data, supervised: supervised === true });
+    const input = { ...p.data, supervised: supervised === true };
+    if (typeof onPortalWait === 'function') input.onPortalWait = onPortalWait;
+    const r = await d.runtime().runTask(input);
     status = 200; out = r;
     line.outcome = outcomeOf(r);
     if (r && typeof r.reason === 'string' && r.reason !== line.outcome) line.reason = String(r.reason).slice(0, 60);

@@ -430,3 +430,17 @@ test('confirm broker: a throwing window does not stop the broadcast or the resol
   expect(await p).toBe(true);
   expect(cancels(a)).toEqual([['desktop:confirm-cancel', { confirmId: 'c1' }]]);
 });
+
+test('a body can never set onPortalWait; the trusted option is forwarded', async () => {
+  enable(true);
+  const h = harness();
+  const r = await h.call('POST', '/admin/desktop/run-task', { text: 'go', mode: 'guide', onPortalWait: 'x' });
+  expect(r.status).toBe(400);
+  expect(h.rt.runTask).not.toHaveBeenCalled();
+  const { runDesktopTask } = require('../desktopAdminRoutes.cjs');
+  const cb = () => {};
+  const rt = { runTask: vi.fn(async () => ({ ok: true, outcome: 'done' })) };
+  const d = { now: () => 1, audit: () => {}, readSettings: () => ({ enabled: true }), runtime: () => rt, isInstalled: () => ({ installed: true }), platform: 'linux' };
+  await runDesktopTask(d, () => ({ text: 'go', mode: 'guide' }), 'ipc', { onPortalWait: cb });
+  expect(rt.runTask).toHaveBeenCalledWith({ text: 'go', mode: 'guide', supervised: false, onPortalWait: cb });
+});

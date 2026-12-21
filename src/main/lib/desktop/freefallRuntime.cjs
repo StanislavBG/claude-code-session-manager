@@ -24,6 +24,10 @@ const freefallPin = require('./freefallPin.cjs');
 
 /** Wire prefix of a confirm request from the --supervised client (patch 0008). */
 const CONFIRM_PREFIX = 'SM-CONFIRM ';
+/** Kernel stdout line (patch 0010): the screen-share portal picker is waiting for the owner. */
+const PORTAL_WAIT_LINE = 'SM-PORTAL-WAIT';
+/** Kill-timer floor after the wait line (s): the client's 120 s portal window + slack. */
+const PORTAL_WAIT_FLOOR_S = 130;
 /** Countdown clamp (s); non-finite or missing -> default. */
 function clampCountdown(v) {
   if (typeof v !== 'number' || !Number.isFinite(v)) return 60;
@@ -592,32 +596,54 @@ function createFreefallRuntime(opts = {}) {
           pr.then((ok) => { if (pending.has(id)) answer(id, ok === true && isOwnerPresent()); }, () => { if (pending.has(id)) answer(id, false); });
         };
         let lineBuf = '';
+        // Portal wait: seen once per run; any later kernel output means the picker was answered.
+        let portalWaiting = false; let portalSeen = false;
+        const onPortalWait = input && typeof input.onPortalWait === 'function' ? input.onPortalWait : null;
+        const onWaitLine = () => {
+          portalWaiting = true;
+          if (portalSeen) return;
+          portalSeen = true;
+          const remaining = deadline - Date.now();
+          clearTimeout(timer);
+          deadline = Date.now() + Math.max(remaining, PORTAL_WAIT_FLOOR_S * 1000);
+          timer = setTimeout(onTimeout, deadline - Date.now());
+          if (onPortalWait) { try { onPortalWait(); } catch { /* caller's cue only */ } }
+        };
         const onOut = (d) => {
-          if (!drive) { out = capTail(out + d); return; }
           lineBuf += String(d);
           let i;
           while ((i = lineBuf.indexOf('\n')) >= 0) {
             const line = lineBuf.slice(0, i + 1); lineBuf = lineBuf.slice(i + 1);
             const t = line.replace(/\r?\n$/, '');
-            if (t.startsWith(CONFIRM_PREFIX)) handleConfirm(t.slice(CONFIRM_PREFIX.length));
+            if (t.trim() === PORTAL_WAIT_LINE) { onWaitLine(); continue; }
+            if (t.trim()) portalWaiting = false;
+            if (drive && t.startsWith(CONFIRM_PREFIX)) handleConfirm(t.slice(CONFIRM_PREFIX.length));
             else out = capTail(out + line);
           }
-          if (lineBuf.length > OUTPUT_CAP && !lineBuf.startsWith(CONFIRM_PREFIX.slice(0, lineBuf.length))) { out = capTail(out + lineBuf); lineBuf = ''; }
+          if (lineBuf.length > OUTPUT_CAP && !(drive && lineBuf.startsWith(CONFIRM_PREFIX.slice(0, lineBuf.length)))) { out = capTail(out + lineBuf); lineBuf = ''; portalWaiting = false; }
         };
         const flushOut = () => {
-          if (!drive || !lineBuf) return;
-          if (!lineBuf.startsWith(CONFIRM_PREFIX)) out = capTail(out + lineBuf);
+          if (!lineBuf) return;
+          const t = lineBuf.trim();
+          if (t === PORTAL_WAIT_LINE) onWaitLine();
+          else if (!(drive && lineBuf.startsWith(CONFIRM_PREFIX))) { out = capTail(out + lineBuf); if (t) portalWaiting = false; }
           lineBuf = '';
         };
         if (child.stdout) child.stdout.on('data', onOut);
-        if (child.stderr) child.stderr.on('data', (d) => { err = capTail(err + d); });
-        const timer = setTimeout(() => { timedOut = true; if (child.pid) kill(child.pid, 'SIGKILL'); }, (v.seconds + 10) * 1000);
+        if (child.stderr) child.stderr.on('data', (d) => { if (String(d).trim()) portalWaiting = false; err = capTail(err + d); });
+        const onTimeout = () => { timedOut = true; if (child.pid) kill(child.pid, 'SIGKILL'); };
+        let deadline = Date.now() + (v.seconds + 10) * 1000;
+        let timer = setTimeout(onTimeout, deadline - Date.now());
         const finish = (code, spawnErr) => {
           if (done) return;
           flushOut();
           abandonPending();
           pending.clear();
           done = true; clearTimeout(timer);
+          if (timedOut && portalWaiting) {
+            logExit(code, 'portal-dialog-unanswered', '');
+            return resolve(withMessage({ ok: false, outcome: 'timeout', reason: 'portal-dialog-unanswered', output: capTail(out) }));
+          }
           if (timedOut) { logExit(code, 'timeout', ''); return resolve({ ok: false, outcome: 'timeout', output: capTail(out) }); }
           if (spawnErr) { logExit(code, 'spawn-failed', lastLine(err).slice(0, 200)); return resolve({ ok: false, outcome: 'error', reason: 'spawn-failed', output: capTail(err) }); }
           if (slot.stopped) return resolve({ ok: false, outcome: 'stopped', output: capTail(out) });
@@ -700,4 +726,4 @@ function createFreefallRuntime(opts = {}) {
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { lastLine, DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };
+module.exports = { PORTAL_WAIT_LINE, lastLine, DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

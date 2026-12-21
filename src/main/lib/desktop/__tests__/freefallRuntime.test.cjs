@@ -706,6 +706,30 @@ test('non-drive modes never probe', async () => {
   expect(probe).not.toHaveBeenCalled();
   h.rt.stopAllSync();
 });
+test('unknown then, after 60 s, no -> drive refused on the second status()', async () => {
+  let t = 0;
+  const results = ['unknown', 'no'];
+  const probe = vi.fn(async () => results.shift());
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, now: () => t });
+  expect((await h.rt.status()).modes).toContain('drive');
+  t = 60000;
+  expect((await h.rt.status()).driveRefusal).toBe('remote-input-unavailable');
+  expect(probe).toHaveBeenCalledTimes(2);
+});
+test('unknown within 60 s -> one probe', async () => {
+  let t = 0;
+  const probe = vi.fn(async () => 'unknown');
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, now: () => t });
+  await h.rt.status(); t = 59999; await h.rt.status();
+  expect(probe).toHaveBeenCalledTimes(1);
+});
+test('yes string cached for life', async () => {
+  let t = 0;
+  const probe = vi.fn(async () => 'yes');
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, now: () => t });
+  await h.rt.status(); t = 1e9; await h.rt.status();
+  expect(probe).toHaveBeenCalledTimes(1);
+});
 describe('default busctl probe', () => {
   const run = async (errOf, stderr, t0 = () => 0) => {
     const calls = [];
@@ -720,10 +744,20 @@ describe('default busctl probe', () => {
     expect(calls[0].a).toEqual(['--user', 'get-property', 'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version']);
     expect(calls[0].op.timeout).toBe(1500);
   });
-  test('ENOENT -> true and cached true', async () => {
-    const { st, h, calls } = await run(() => Object.assign(new Error('x'), { code: 'ENOENT' }), '');
+  test('ENOENT -> unknown: drive allowed, cached only 60 s', async () => {
+    let t = 0;
+    const { st, h, calls } = await run(() => Object.assign(new Error('x'), { code: 'ENOENT' }), '', () => t);
     expect(st.modes).toContain('drive');
-    await h.rt.status();
+    t = 59999; await h.rt.status();
+    expect(calls).toHaveLength(1);
+    t = 60000; await h.rt.status();
+    expect(calls).toHaveLength(2);
+  });
+  test('exit 0 -> yes, never re-probed', async () => {
+    let t = 0;
+    const { st, h, calls } = await run(() => null, '', () => t);
+    expect(st.modes).toContain('drive');
+    t = 1e9; await h.rt.status();
     expect(calls).toHaveLength(1);
   });
   test('timeout -> true, not refused', async () => {

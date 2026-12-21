@@ -134,18 +134,18 @@ const REMOTE_INPUT_FALSE_TTL_MS = 60000;
 // busctl stderr that means the portal really lacks the RemoteDesktop interface.
 const MISSING_IFACE_RE = /No such interface|Unknown interface|UnknownInterface|UnknownMethod|UnknownObject/;
 
-/** Default probe: true unless busctl proves the portal has no RemoteDesktop. */
+/** Default probe: 'yes' on exit 0, 'no' when busctl proves the portal has no RemoteDesktop, else 'unknown'. */
 function defaultProbeRemoteInput(execFileImpl) {
   const ef = execFileImpl || require('node:child_process').execFile;
   return new Promise((resolve) => {
     try {
       ef('busctl', ['--user', 'get-property', 'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version'],
         { timeout: REMOTE_INPUT_PROBE_MS }, (err, _stdout, stderr) => {
-          if (!err) return resolve(true);
+          if (!err) return resolve('yes');
           const nonZero = typeof err.code === 'number' && err.code !== 0 && !err.killed;
-          resolve(!(nonZero && MISSING_IFACE_RE.test(String(stderr || ''))));
+          resolve(nonZero && MISSING_IFACE_RE.test(String(stderr || '')) ? 'no' : 'unknown');
         });
-    } catch { resolve(true); }
+    } catch { resolve('unknown'); }
   });
 }
 
@@ -177,20 +177,22 @@ function createFreefallRuntime(opts = {}) {
   const env = opts.env || process.env;
   const isWayland = () => !!(env && (env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland'));
   const probeRemoteInput = typeof opts.probeRemoteInput === 'function' ? opts.probeRemoteInput : () => defaultProbeRemoteInput(opts.probeExecFile);
-  let riCache = null; // { ok, at }
+  /** Normalize a probe result to 'yes' | 'no' | 'unknown' (booleans from injected probes map to yes/no). */
+  const triState = (v) => (v === true || v === 'yes' ? 'yes' : v === false || v === 'no' ? 'no' : 'unknown');
+  let riCache = null; // { state, at }
   let riInFlight = null;
-  /** true unless the portal is known to lack RemoteDesktop. true cached forever, false for 60 s. */
+  /** true unless the portal is known to lack RemoteDesktop. yes cached forever; no and unknown for 60 s (unknown allows drive). */
   function remoteInputOk() {
     if (riCache) {
-      if (riCache.ok) return Promise.resolve(true);
+      if (riCache.state === 'yes') return Promise.resolve(true);
       const age = now() - riCache.at;
-      if (age >= 0 && age < REMOTE_INPUT_FALSE_TTL_MS) return Promise.resolve(false);
+      if (age >= 0 && age < REMOTE_INPUT_FALSE_TTL_MS) return Promise.resolve(riCache.state !== 'no');
       riCache = null;
     }
     if (riInFlight) return riInFlight;
-    const p = Promise.resolve().then(probeRemoteInput).then((v) => v !== false, () => true).then((ok) => {
-      riCache = { ok, at: now() };
-      return ok;
+    const p = Promise.resolve().then(probeRemoteInput).then(triState, () => 'unknown').then((state) => {
+      riCache = { state, at: now() };
+      return state !== 'no';
     }).finally(() => { if (riInFlight === p) riInFlight = null; });
     riInFlight = p;
     return p;

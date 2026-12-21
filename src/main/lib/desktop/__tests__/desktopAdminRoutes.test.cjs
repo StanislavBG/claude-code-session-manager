@@ -195,7 +195,7 @@ test('real runtime: GET status never downloads or creates the freefall dir; repo
   const r = await h.call('GET', '/admin/desktop/status');
   expect(r.status).toBe(200);
   expect(r.body).toMatchObject({ ok: true, installed: false, reason: 'not-installed', pinnedTag: readPin().tag, tag: readPin().smReleaseTag });
-  expect(readPin()).toMatchObject({ kernelSource: 'sm', smReleaseTag: 'desktop-kernel-v0.3.0-sd2', smSupervisedDrive: true });
+  expect(readPin()).toMatchObject({ kernelSource: 'sm', smReleaseTag: 'desktop-kernel-v0.3.0-sd3', smSupervisedDrive: true });
   expect(fs.existsSync(ffDir())).toBe(false);
   expect(h.fetchImpl).not.toHaveBeenCalled();
 });

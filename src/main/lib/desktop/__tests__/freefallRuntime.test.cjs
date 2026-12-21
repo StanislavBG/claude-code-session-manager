@@ -774,10 +774,10 @@ describe('default busctl probe', () => {
 
 // ---- uinput drive input (patch 0009) ----
 describe('uinput fallback when the portal lacks RemoteDesktop', () => {
-  const SD2 = 'desktop-kernel-v0.3.0-sd2';
-  const mk = (o = {}) => driveHarness({ env: WL, probeRemoteInput: async () => false, installedTag: SD2,
-    pin: { smUinputInput: true, smReleaseTag: SD2, ...(o.pin || {}) }, uinputWritable: () => true, ...o });
-  test('flag + writable + installed sd2 keeps drive and the run proceeds', async () => {
+  const SD3 = 'desktop-kernel-v0.3.0-sd3';
+  const mk = (o = {}) => driveHarness({ env: WL, probeRemoteInput: async () => false, installedTag: SD3,
+    pin: { smUinputInput: true, smReleaseTag: SD3, ...(o.pin || {}) }, uinputWritable: () => true, ...o });
+  test('flag + writable + installed sd3 keeps drive and the run proceeds', async () => {
     const h = mk();
     const st = await h.rt.status();
     expect(st.modes).toContain('drive');
@@ -798,7 +798,9 @@ describe('uinput fallback when the portal lacks RemoteDesktop', () => {
   test('flag + not writable → refused', async () => { await refused(mk({ uinputWritable: () => false })); });
   test('no flag → refused', async () => { await refused(mk({ pin: { smUinputInput: undefined } })); });
   test('uinputWritable throwing → refused', async () => { await refused(mk({ uinputWritable: () => { throw new Error('EACCES'); } })); });
-  test('installed sd1 with pin sd2 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' })); });
+  // Deliberate older installed kernels (not the shipped pin): an installed tag below the pin must refuse uinput drive.
+  test('installed sd1 with pin sd3 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' })); });
+  test('installed sd2 with pin sd3 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd2' })); });
 });
 
 describe('portal wait line (SM-PORTAL-WAIT)', () => {

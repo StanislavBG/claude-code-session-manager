@@ -30,17 +30,17 @@
   },
   "kernelSource": "sm",
   "smRepo": "StanislavBG/claude-code-session-manager",
-  "smReleaseTag": "desktop-kernel-v0.3.0-sd2",
+  "smReleaseTag": "desktop-kernel-v0.3.0-sd3",
   "smSupervisedDrive": true,
   "smUinputInput": true,
   "smAssets": {
     "linux-x64": {
       "name": "sm-desktop-linux-x64.tar.gz",
-      "sha256": "38506c672971b8463a0d42c9e8665c51ee439b8a921a592003b4d84d51e7f8b1"
+      "sha256": "c76a10347388ca8225e4b98e597610ae2352285e3da7d499b9e4334ffbd5929d"
     },
     "win32-x64": {
       "name": "sm-desktop-windows-x64.zip",
-      "sha256": "d2e0802cab61e5dc285a266dea34d116c1895f23f4c9a4e77360ad3d47b159f8"
+      "sha256": "efa56be18c1d500911dce513223918c6b502f1b6221866d3c13b40eafd0667c6"
     }
   }
 }

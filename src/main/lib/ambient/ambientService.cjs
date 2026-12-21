@@ -78,6 +78,7 @@ function createAmbientService(input) {
   let lastFocusedEpic = null;
   let drivers = [];
   let rawDrivers = [];
+  const DRIVER_STATUS_TIMEOUT_MS = 2000;
   const lastTurns = [];
   /** @type {Array<{turnId: string, parsed: any, entry: any}>} */
   const queue = [];
@@ -140,11 +141,22 @@ function createAmbientService(input) {
   }
 
   function refreshDrivers() {
-    safe(() => Promise.resolve(deps.registry.listDrivers()).then((l) => {
+    return safe(() => Promise.resolve(deps.registry.listDrivers()).then((l) => {
       rawDrivers = (Array.isArray(l) ? l : []).filter((d) => d && typeof d === 'object');
       drivers = rawDrivers.map((d) => (d.reason !== undefined ? { id: d.id, ready: d.ready, reason: d.reason } : { id: d.id, ready: d.ready }));
       emitStatus();
     }));
+  }
+
+  // Re-reads driver status (bounded by the registry's 2 s status timeout) so desktop modes are current.
+  async function refreshDriversBounded() {
+    let t;
+    try {
+      await Promise.race([
+        Promise.resolve(refreshDrivers()),
+        new Promise((resolve) => { t = deps.setTimeout(resolve, DRIVER_STATUS_TIMEOUT_MS); }),
+      ]);
+    } catch { /* keep the previous driver list */ } finally { if (t !== undefined) clearT(t); }
   }
 
   // Richer driver list for the intent judge only; status().drivers keeps its slim shape.
@@ -154,6 +166,8 @@ function createAmbientService(input) {
       if (typeof d.title === 'string') out.title = d.title;
       out.ready = d.ready;
       if (d.reason !== undefined) out.reason = d.reason;
+      if (Array.isArray(d.modes)) out.modes = d.modes.filter((m) => typeof m === 'string');
+      if (typeof d.driveNote === 'string') out.driveNote = d.driveNote;
       const acts = safe(() => {
         const drv = typeof deps.registry.getDriver === 'function' ? deps.registry.getDriver(d.id) : null;
         if (!drv || typeof drv.actions !== 'function') return undefined;
@@ -423,6 +437,14 @@ function createAmbientService(input) {
         return runDriver(item, 'session', { name: 'new_project', args }, 'new_project', true);
       }
       case 'desktop':
+        if (a.mode === 'drive') {
+          await refreshDriversBounded();
+          const desk = rawDrivers.find((d) => d.id === 'desktop');
+          if (desk && Array.isArray(desk.modes) && !desk.modes.includes('drive')) {
+            const why = typeof desk.driveNote === 'string' && desk.driveNote ? desk.driveNote : 'Desktop control cannot click or type on this desktop.';
+            return fail(why, 'drive-unavailable');
+          }
+        }
         if (a.mode !== 'guide' && !(await gate(item, res.say))) return;
         return runDriver(item, 'desktop', { name: 'task', args: { text: a.text, mode: a.mode, ...(typeof a.app === 'string' && a.app ? { app: a.app } : {}) } }, 'desktop', true);
       case 'op': {

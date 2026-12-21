@@ -733,3 +733,73 @@ test('new_project: no parent dir and invalid name refuse before confirm', async 
   expect(spoken[0]).toBe("I don't know where to put new projects.");
   expect(spoken[1]).toContain("I can't use that name");
 });
+
+const { createDriverRegistry } = require('../drivers.cjs');
+
+function mkReal(statusRef, judgeTurn) {
+  const registry = createDriverRegistry();
+  const desktop = {
+    id: 'desktop', title: 'Desktop', actions: () => [{ name: 'task', summary: 'do a task' }],
+    status: async () => statusRef.current,
+    run: vi.fn(async () => ({ ok: true, say: 'done' })), stop: async () => {},
+  };
+  registry.registerDriver(desktop);
+  const t = mk({ registry, judgeTurn });
+  return { ...t, desktop };
+}
+
+const NOTE = 'Wayland blocks clicking and typing here.';
+
+test('desktop modes without drive: judge sees modes, drive refused before confirm', async () => {
+  const statusRef = { current: { ready: true, modes: ['dry-run', 'guide'], driveNote: NOTE } };
+  const judgeTurn = vi.fn(async () => ({ say: 'Opening a browser — confirm?', action: { kind: 'desktop', text: 'open browser', mode: 'drive' } }));
+  const { svc, spoken, audits, desktop, deps } = mkReal(statusRef, judgeTurn);
+  svc.setEnabled(true, { silent: true });
+  await flush();
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await svc.idle();
+  const drv = judgeTurn.mock.calls[0][0].drivers.find((d) => d.id === 'desktop');
+  expect(drv.modes).toEqual(['dry-run', 'guide']);
+  expect(drv.driveNote).toBe(NOTE);
+  expect(spoken.at(-1)).toBe(NOTE);
+  expect(deps.emit.mock.calls.some((c) => JSON.stringify(c).includes('drive-unavailable'))).toBe(true);
+  expect(svc.status().needs || []).toEqual([]);
+  expect(desktop.run).not.toHaveBeenCalled();
+  const ac = audits.filter((a) => a.kind === 'action' && a.turnId === 't1');
+  expect(ac).toHaveLength(1);
+  expect(ac[0]).toMatchObject({ ok: false, say: NOTE });
+});
+
+test('desktop modes change between turns: second turn follows new modes', async () => {
+  vi.useFakeTimers();
+  const statusRef = { current: { ready: true, modes: ['dry-run', 'guide', 'drive'] } };
+  const judgeTurn = vi.fn(async () => ({ say: 'Open it?', action: { kind: 'desktop', text: 'open', mode: 'drive' } }));
+  const { svc, spoken, desktop } = mkReal(statusRef, judgeTurn);
+  svc.setEnabled(true, { silent: true });
+  await flush();
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await flush();
+  expect(spoken.at(-1)).toMatch(/confirm/i);
+  svc.handleTurn({ source: 'voice', text: 'no' });
+  await flush();
+  statusRef.current = { ready: true, modes: ['dry-run', 'guide'] };
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await flush();
+  expect(spoken.at(-1)).toBe('Desktop control cannot click or type on this desktop.');
+  expect(desktop.run).not.toHaveBeenCalled();
+});
+
+test('desktop modes absent: drive flow unchanged (confirm then run)', async () => {
+  vi.useFakeTimers();
+  const statusRef = { current: { ready: true } };
+  const judgeTurn = vi.fn(async () => ({ say: 'Open it?', action: { kind: 'desktop', text: 'open', mode: 'drive' } }));
+  const { svc, spoken, desktop } = mkReal(statusRef, judgeTurn);
+  svc.setEnabled(true, { silent: true });
+  await flush();
+  svc.handleTurn({ source: 'voice', text: 'open a browser' });
+  await flush();
+  expect(spoken.at(-1)).toMatch(/confirm/i);
+  svc.handleTurn({ source: 'voice', text: 'yes' });
+  await flush();
+  expect(desktop.run).toHaveBeenCalledTimes(1);
+});

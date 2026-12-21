@@ -130,3 +130,21 @@ test('new_project schema: name required, prompt optional, prompt documents it', 
   expect(IntentSchema.safeParse({ say: 'ok', action: { kind: 'new_project', name: '  ' } }).success).toBe(false);
   expect(buildPrompt({ text: 'x' })).toContain('"kind":"new_project","name"');
 });
+
+test('buildPrompt: OVERRIDES ROUTING note right after ROUTING only when drive is missing', () => {
+  const note = 'Wayland blocks synthetic input.';
+  const lines = buildPrompt({ text: 'open a browser', drivers: [{ id: 'desktop', title: 'Desktop', ready: true, modes: ['dry-run', 'guide'], driveNote: note }] }).split('\n');
+  const i = lines.findIndex((l) => l.startsWith('ROUTING:'));
+  expect(lines[i + 1]).toMatch(/^OVERRIDES ROUTING:/);
+  expect(lines[i + 1]).toContain('NOT available on this desktop');
+  expect(lines[i + 1]).toContain('open, launch, click, type, navigate, search');
+  expect(lines[i + 1]).toContain(note);
+  expect(lines[i + 1]).toMatch(/"guide" only to explain what is already on screen/);
+  expect(lines[i + 1]).toMatch(/kind "none"/);
+  for (const d of [{ modes: ['dry-run', 'guide', 'drive'], driveNote: note }, {}]) {
+    const p = buildPrompt({ text: 'x', drivers: [{ id: 'desktop', title: 'Desktop', ready: true, ...d }] });
+    expect(p).not.toContain('OVERRIDES ROUTING');
+    const ls = p.split('\n');
+    expect(ls[ls.findIndex((l) => l.startsWith('ROUTING:')) + 1]).toBe('Desktop control is available via kind "desktop".');
+  }
+});

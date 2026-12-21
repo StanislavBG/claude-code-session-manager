@@ -129,6 +129,25 @@ async function defaultReadTail(file, bytes) {
 }
 
 const READINESS_CACHE_MS = 2000;
+const REMOTE_INPUT_PROBE_MS = 1500;
+const REMOTE_INPUT_FALSE_TTL_MS = 60000;
+// busctl stderr that means the portal really lacks the RemoteDesktop interface.
+const MISSING_IFACE_RE = /No such interface|Unknown interface|UnknownInterface|UnknownMethod|UnknownObject/;
+
+/** Default probe: true unless busctl proves the portal has no RemoteDesktop. */
+function defaultProbeRemoteInput(execFileImpl) {
+  const ef = execFileImpl || require('node:child_process').execFile;
+  return new Promise((resolve) => {
+    try {
+      ef('busctl', ['--user', 'get-property', 'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version'],
+        { timeout: REMOTE_INPUT_PROBE_MS }, (err, _stdout, stderr) => {
+          if (!err) return resolve(true);
+          const nonZero = typeof err.code === 'number' && err.code !== 0 && !err.killed;
+          resolve(!(nonZero && MISSING_IFACE_RE.test(String(stderr || ''))));
+        });
+    } catch { resolve(true); }
+  });
+}
 
 function createFreefallRuntime(opts = {}) {
   const platform = opts.platform || process.platform;
@@ -155,6 +174,32 @@ function createFreefallRuntime(opts = {}) {
   const isInstalledImpl = opts.isInstalled || (() => ({ installed: false, tag: null }));
   const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = opts.now || (() => Date.now());
+  const env = opts.env || process.env;
+  const isWayland = () => !!(env && (env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland'));
+  const probeRemoteInput = typeof opts.probeRemoteInput === 'function' ? opts.probeRemoteInput : () => defaultProbeRemoteInput(opts.probeExecFile);
+  let riCache = null; // { ok, at }
+  let riInFlight = null;
+  /** true unless the portal is known to lack RemoteDesktop. true cached forever, false for 60 s. */
+  function remoteInputOk() {
+    if (riCache) {
+      if (riCache.ok) return Promise.resolve(true);
+      const age = now() - riCache.at;
+      if (age >= 0 && age < REMOTE_INPUT_FALSE_TTL_MS) return Promise.resolve(false);
+      riCache = null;
+    }
+    if (riInFlight) return riInFlight;
+    const p = Promise.resolve().then(probeRemoteInput).then((v) => v !== false, () => true).then((ok) => {
+      riCache = { ok, at: now() };
+      return ok;
+    }).finally(() => { if (riInFlight === p) riInFlight = null; });
+    riInFlight = p;
+    return p;
+  }
+  /** 'remote-input-unavailable' when a Wayland portal lacks RemoteDesktop, else null. */
+  async function remoteInputRefusal() {
+    if (platform !== 'linux' || !isWayland()) return null;
+    return (await remoteInputOk()) ? null : 'remote-input-unavailable';
+  }
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const isPortFree = opts.isPortFree || defaultIsPortFree;
@@ -443,6 +488,10 @@ function createFreefallRuntime(opts = {}) {
     if (drive) {
       const kr = driveKernelRefusal();
       if (kr) return { ok: false, reason: kr };
+      if ((await checkInstalled()).installed) {
+        const rr = await remoteInputRefusal();
+        if (rr) return withMessage({ ok: false, reason: rr });
+      }
       // `supervised` is not a schema field: only trusted callers set it after parsing.
       if (!input || input.supervised !== true || !isOwnerPresent()) return { ok: false, reason: 'drive-needs-owner' };
     }
@@ -592,6 +641,14 @@ function createFreefallRuntime(opts = {}) {
       port: null,
       modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive' || driveKernelRefusal() === null),
     };
+    if (platform !== 'darwin') {
+      const kr = driveKernelRefusal();
+      if (kr) base.driveRefusal = kr;
+      else if (inst.installed) {
+        const rr = await remoteInputRefusal();
+        if (rr) { base.modes = base.modes.filter((m) => m !== 'drive'); base.driveRefusal = rr; }
+      }
+    }
     if (platform === 'darwin') {
       const [tasks, readiness] = await Promise.all([macTasks(), Promise.resolve().then(macReadiness).catch(() => null)]);
       const rdOk = !!readiness && Array.isArray(readiness.problems) && readiness.problems.length === 0;

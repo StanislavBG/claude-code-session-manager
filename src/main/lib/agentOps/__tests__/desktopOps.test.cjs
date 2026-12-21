@@ -21,12 +21,12 @@ function mkRes() {
 
 const ARGS = { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 };
 
-function setup({ enabled = true, installed = true, platform = 'linux' } = {}) {
+function setup({ enabled = true, installed = true, platform = 'linux', runtimeStatus = { running: false } } = {}) {
   const routes = {};
   const audits = [];
   const runs = [];
   const desktopDeps = {
-    runtime: { runTask: async (a) => { runs.push(a); return { ok: true, outcome: 'started' }; }, status: async () => ({ running: false }) },
+    runtime: { runTask: async (a) => { runs.push(a); return { ok: true, outcome: 'started' }; }, status: async () => ({ ...runtimeStatus }), probeRemoteInput: async () => true },
     readSettings: () => ({ enabled }),
     audit: (l) => audits.push(l),
     now: () => 'T',
@@ -130,4 +130,12 @@ test('darwin: run_task answers mac-embedded-kernel-pending, never touches the co
   expect(runs).toHaveLength(0);
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
+});
+
+test('desktop.status with driveRefusal remote-input-unavailable yields the cannot-click sentence', async () => {
+  const { summarizeOpResult } = require('../../ambient/resultSay.cjs');
+  const { call } = setup({ runtimeStatus: { installed: true, modes: ['dry-run', 'guide', 'background'], driveRefusal: 'remote-input-unavailable' } });
+  const r = await call('get', 'desktop.status', {});
+  expect(r.body.result.driveRefusal).toBe('remote-input-unavailable');
+  expect(summarizeOpResult('desktop.status', r.body.result)).toBe('Desktop control is on, but it cannot click or type here: the desktop screen-sharing portal offers no remote keyboard or mouse (RemoteDesktop), so desktop control can watch but cannot click or type here. Known on Pop!_OS COSMIC.');
 });

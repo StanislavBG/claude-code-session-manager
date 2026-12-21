@@ -183,7 +183,7 @@ test('audit rolls at 1 MB and never throws', () => {
 
 function realHarness(o = {}) {
   const fetchImpl = vi.fn(async () => { throw new Error('no network in test'); });
-  const rt = buildDesktopRuntime({ home, platform: o.platform || 'linux', arch: 'x64', fetchImpl, settings: () => settings.readDesktopSettings(home), controlCall: o.controlCall, macReadiness: async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] }) });
+  const rt = buildDesktopRuntime({ home, platform: o.platform || 'linux', arch: 'x64', fetchImpl, settings: () => settings.readDesktopSettings(home), controlCall: o.controlCall, probeRemoteInput: async () => true, macReadiness: async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] }) });
   const install = vi.fn(async () => require('../freefallInstall.cjs').ensureInstalled({ home, platform: 'linux', arch: 'x64', fetchImpl }));
   return { ...harness(rt, install), fetchImpl };
 }

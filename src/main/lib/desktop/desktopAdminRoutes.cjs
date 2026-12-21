@@ -48,6 +48,8 @@ function buildDesktopRuntime(o = {}) {
       platform: o.platform,
       controlCall: o.controlCall,
       ...(o.macReadiness ? { macReadiness: o.macReadiness } : {}),
+      ...(o.probeRemoteInput ? { probeRemoteInput: o.probeRemoteInput } : {}),
+      ...(o.env ? { env: o.env } : {}),
       install: () => ensureInstalled({ ...where, fetchImpl: o.fetchImpl, spawnImpl: o.spawnImpl }),
       isInstalled: () => isInstalled(where),
       spawnImpl: o.spawnImpl || require('node:child_process').spawn,

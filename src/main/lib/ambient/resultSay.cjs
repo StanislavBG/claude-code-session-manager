@@ -18,7 +18,12 @@ function cap(s) {
 function desktopStatusSay(r) {
   const ready = r.enabled === true && r.installed !== false && !r.reason;
   let s;
-  if (ready) s = 'Desktop control is on and ready.';
+  if (ready && r.driveRefusal === 'remote-input-unavailable') {
+    let why;
+    try { why = require('../desktop/desktopContract.cjs').refusalText(r.driveRefusal); } catch { why = 'desktop control cannot click or type here.'; }
+    why = String(why).trim();
+    s = `Desktop control is on, but it cannot click or type here: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
+  } else if (ready) s = 'Desktop control is on and ready.';
   else if (r.enabled !== true && !r.reason) s = 'Desktop control is off.';
   else {
     let why;

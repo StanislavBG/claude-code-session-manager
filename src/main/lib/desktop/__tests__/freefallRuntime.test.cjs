@@ -4,7 +4,7 @@
  */
 'use strict';
 
-import { test, expect, vi, afterEach } from 'vitest';
+import { test, expect, vi, afterEach, describe } from 'vitest';
 const { EventEmitter } = require('node:events');
 const { createFreefallRuntime, MACOS_REASON } = require('../freefallRuntime.cjs');
 
@@ -58,7 +58,10 @@ function harness(o = {}) {
     kill: (pid, sig) => { kills.push({ pid: Math.abs(pid), sig }); },
     execFile: (f, a, op, cb) => { kills.push({ pid: Number(a[1]), sig: 'taskkill' }); cb(null); },
     sleep: async () => { t += 250; },
-    now: () => t,
+    now: o.now || (() => t),
+    env: o.env || {},
+    ...(o.probeRemoteInput === null ? {} : { probeRemoteInput: o.probeRemoteInput || (async () => true) }),
+    ...(o.probeExecFile ? { probeExecFile: o.probeExecFile } : {}),
     ...(o.readPin ? { readPin: o.readPin } : {}),
     ...(o.arch ? { arch: o.arch } : {}),
     ...(o.ownerPresent ? { ownerPresent: o.ownerPresent } : {}),
@@ -238,7 +241,7 @@ test('ac-6 status, stop, stopAllSync', async () => {
   const h = harness({ readPin: UPSTREAM_PIN });
   const s0 = h.rt.status();
   expect(s0).toBeInstanceOf(Promise);
-  expect(await s0).toEqual({ installed: true, tag: 'vTEST-fixture', brainRunning: false, taskRunning: false, platform: 'linux', port: null, modes: ['dry-run', 'guide', 'background'] });
+  expect(await s0).toEqual({ installed: true, tag: 'vTEST-fixture', brainRunning: false, taskRunning: false, platform: 'linux', port: null, modes: ['dry-run', 'guide', 'background'], driveRefusal: 'drive-unsupported-headless' });
   // Shipped lock (sm kernel, smSupervisedDrive) offers drive on linux-x64.
   expect((await harness().rt.status()).modes).toEqual(['dry-run', 'guide', 'background', 'drive']);
   await h.rt.start();
@@ -362,6 +365,7 @@ function driveHarness(o = {}) {
   const h = harness({
     listening: true, arch: 'x64', readPin: () => SM_PIN(o.pin || {}), ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm, onConfirmAbandon: o.onConfirmAbandon,
     platform: o.platform, ...(o.noConfirm ? {} : {}),
+    env: o.env, probeRemoteInput: o.probeRemoteInput, probeExecFile: o.probeExecFile, now: o.now,
     onClient: (c) => { client = c; if (o.onClient) o.onClient(c); },
   });
   return { ...h, client: () => client };
@@ -620,3 +624,114 @@ test('onConfirmAbandon: owner answer and timer expiry never call it', async () =
     } finally { if (prev) require.cache[logsPath] = prev; else delete require.cache[logsPath]; }
   });
 }
+
+
+// ---- remote-input probe (portal RemoteDesktop) ----
+const WL = { WAYLAND_DISPLAY: 'wayland-1' };
+test('wayland + probe false: no drive mode, driveRefusal, drive run refused with zero spawns', async () => {
+  const probe = vi.fn(async () => false);
+  const h = driveHarness({ env: WL, probeRemoteInput: probe });
+  const st = await h.rt.status();
+  expect(st.modes).not.toContain('drive');
+  expect(st.driveRefusal).toBe('remote-input-unavailable');
+  const r = await h.rt.runTask(DRIVE);
+  expect(r).toMatchObject({ ok: false, reason: 'remote-input-unavailable' });
+  expect(r.message).toMatch(/RemoteDesktop/);
+  expect(h.spawns).toHaveLength(0);
+});
+test('wayland + probe true keeps drive', async () => {
+  const h = driveHarness({ env: { XDG_SESSION_TYPE: 'wayland' }, probeRemoteInput: async () => true });
+  const st = await h.rt.status();
+  expect(st.modes).toContain('drive');
+  expect(st.driveRefusal).toBeUndefined();
+});
+test('X11 never probes', async () => {
+  const probe = vi.fn(async () => false);
+  const h = driveHarness({ env: { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' }, probeRemoteInput: probe });
+  expect((await h.rt.status()).modes).toContain('drive');
+  expect(probe).not.toHaveBeenCalled();
+});
+test('not installed: no probe, no driveRefusal', async () => {
+  const probe = vi.fn(async () => false);
+  const h = harness({ notInstalled: true, arch: 'x64', readPin: () => SM_PIN(), env: WL, probeRemoteInput: probe });
+  const st = await h.rt.status();
+  expect(st.driveRefusal).toBeUndefined();
+  expect(probe).not.toHaveBeenCalled();
+});
+test('false result cached for 60 s, then re-probed', async () => {
+  let t = 0;
+  const probe = vi.fn(async () => false);
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, now: () => t });
+  await h.rt.status(); t = 59999; await h.rt.status();
+  expect(probe).toHaveBeenCalledTimes(1);
+  t = 60000; await h.rt.status();
+  expect(probe).toHaveBeenCalledTimes(2);
+});
+test('true result cached for life', async () => {
+  let t = 0;
+  const probe = vi.fn(async () => true);
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, now: () => t });
+  await h.rt.status(); t = 1e9; await h.rt.status();
+  expect(probe).toHaveBeenCalledTimes(1);
+});
+test('two concurrent status() calls share one probe', async () => {
+  let release;
+  const probe = vi.fn(() => new Promise((r) => { release = r; }));
+  const h = driveHarness({ env: WL, probeRemoteInput: probe });
+  const a = h.rt.status(); const b = h.rt.status();
+  await tick(); await tick();
+  release(false);
+  const [sa, sb] = await Promise.all([a, b]);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(sa.driveRefusal).toBe('remote-input-unavailable');
+  expect(sb.driveRefusal).toBe('remote-input-unavailable');
+});
+test('non-null driveKernelRefusal skips the probe', async () => {
+  const probe = vi.fn(async () => false);
+  const h = driveHarness({ env: WL, probeRemoteInput: probe, pin: { smSupervisedDrive: false } });
+  const st = await h.rt.status();
+  expect(st.driveRefusal).toBe('kernel-needs-update');
+  expect((await h.rt.runTask(DRIVE)).reason).toBe('kernel-needs-update');
+  expect(probe).not.toHaveBeenCalled();
+});
+test('remote-input refusal comes before drive-needs-owner', async () => {
+  const h = driveHarness({ env: WL, probeRemoteInput: async () => false, ownerPresent: () => false });
+  expect((await h.rt.runTask({ text: 'a', mode: 'drive' })).reason).toBe('remote-input-unavailable');
+});
+test('non-drive modes never probe', async () => {
+  const probe = vi.fn(async () => false);
+  const h = driveHarness({ env: WL, probeRemoteInput: probe });
+  h.rt.runTask({ text: 'a', mode: 'guide' }).catch(() => {});
+  for (let i = 0; i < 5; i++) await tick();
+  expect(probe).not.toHaveBeenCalled();
+  h.rt.stopAllSync();
+});
+describe('default busctl probe', () => {
+  const run = async (errOf, stderr, t0 = () => 0) => {
+    const calls = [];
+    const probeExecFile = (f, a, op, cb) => { calls.push({ f, a, op }); setTimeout(() => cb(errOf(), '', stderr), 0); };
+    const h = driveHarness({ env: WL, probeRemoteInput: null, probeExecFile, now: t0 });
+    return { st: await h.rt.status(), h, calls };
+  };
+  test('non-zero + No such interface -> false; busctl args + 1500 ms timeout', async () => {
+    const { st, calls } = await run(() => Object.assign(new Error('x'), { code: 1 }), 'Failed to get property version: No such interface "org.freedesktop.portal.RemoteDesktop"');
+    expect(st.driveRefusal).toBe('remote-input-unavailable');
+    expect(calls[0].f).toBe('busctl');
+    expect(calls[0].a).toEqual(['--user', 'get-property', 'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version']);
+    expect(calls[0].op.timeout).toBe(1500);
+  });
+  test('ENOENT -> true and cached true', async () => {
+    const { st, h, calls } = await run(() => Object.assign(new Error('x'), { code: 'ENOENT' }), '');
+    expect(st.modes).toContain('drive');
+    await h.rt.status();
+    expect(calls).toHaveLength(1);
+  });
+  test('timeout -> true, not refused', async () => {
+    const { st } = await run(() => Object.assign(new Error('x'), { code: null, killed: true, signal: 'SIGTERM' }), '');
+    expect(st.driveRefusal).toBeUndefined();
+  });
+  test('other non-zero failure -> true', async () => {
+    const { st } = await run(() => Object.assign(new Error('x'), { code: 1 }), 'Failed to connect to bus');
+    expect(st.modes).toContain('drive');
+  });
+});

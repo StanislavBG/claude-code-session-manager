@@ -40,3 +40,18 @@ test('secret filter matches whole key segments only', () => {
   expect(r).not.toMatch(/K1|T1|S1/);
   expect(s('x', { author: 'a', monkey: 1 })).toBe('author: a, monkey: 1');
 });
+
+const RI_SAY = 'Desktop control is on, but it cannot click or type here: the desktop screen-sharing portal offers no remote keyboard or mouse (RemoteDesktop), so desktop control can watch but cannot click or type here. Known on Pop!_OS COSMIC.';
+test('desktop.status with remote-input-unavailable says it cannot click or type', () => {
+  const out = s('desktop.status', { enabled: true, installed: true, driveRefusal: 'remote-input-unavailable' });
+  expect(out).toBe(RI_SAY);
+  expect(out.length).toBeLessThan(300);
+  expect(out).not.toContain('ready');
+  expect(out).not.toContain('…');
+  expect(out).not.toContain('...');
+});
+test('desktop.status driveRefusal keeps off / not-ready sentences and ignores non-strings', () => {
+  expect(s('desktop.status', { enabled: false, installed: true, driveRefusal: 'remote-input-unavailable' })).toBe('Desktop control is off.');
+  expect(s('desktop.status', { enabled: true, installed: false, driveRefusal: 'remote-input-unavailable' })).toMatch(/^Desktop control is not ready/);
+  expect(s('desktop.status', { enabled: true, installed: true, driveRefusal: 7 })).toBe('Desktop control is on and ready.');
+});

@@ -34,11 +34,11 @@ function setAmbientRuntime(r) { currentRuntime = r || null; }
 function getAmbientRuntime() { return currentRuntime; }
 
 /** The one persisted enable path (IPC + agent op): write ambient.json, then applyEnabled. */
-async function persistAndApplyEnabled(runtime, enabled) {
+async function persistAndApplyEnabled(runtime, enabled, opts) {
   let w;
   try { w = await runtime.writeSettings({ enabled }); } catch { w = null; }
   if (!w || w.ok !== true) return { ok: false, reason: 'settings-write-failed' };
-  return { ok: true, status: runtime.applyEnabled(enabled) };
+  return { ok: true, status: opts ? runtime.applyEnabled(enabled, opts) : runtime.applyEnabled(enabled) };
 }
 
 /** Known project cwds, refreshed in the background (openProjects is async). */
@@ -179,7 +179,15 @@ function createAmbientRuntime(mainDeps = {}) {
   /** The one enable path (IPC + boot): service state, then listeners. */
   function applyEnabled(on, opts = {}) {
     const st = service.setEnabled(on === true, opts);
-    for (const fn of listeners.slice()) { try { fn(on === true); } catch { /* listener bug */ } }
+    const fire = () => { for (const fn of listeners.slice()) { try { fn(on === true); } catch { /* listener bug */ } } };
+    const done = on !== true && opts && opts.farewell && st && st.offDone;
+    if (done && typeof done.then === 'function') {
+      // farewell: close the TTS widget etc. only once 'Ambient is off.' has played (false = cancelled by re-enable)
+      done.then((off) => { if (off !== false) fire(); }, () => {});
+      const { offDone: _d, ...rest } = st;
+      return rest;
+    }
+    fire();
     return st;
   }
 

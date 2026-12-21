@@ -106,7 +106,6 @@ function createSmDriver(deps) {
       if (!action || action.name !== 'op') return { ok: false, say: 'I do not know that action.' };
       const a = action.args || {};
       const turningOff = a.op === 'ambient.set_enabled' && a.args && a.args.enabled === false;
-      if (turningOff && typeof ctx.say === 'function') ctx.say('Ambient is off.');
       let r;
       try {
         r = await deps.runOpForAmbient(a.op, a.args, { turnId: ctx.turnId, ledger: deps.ledger, cwd: a.cwd ?? null, epicId: a.epicId ?? null });
@@ -117,7 +116,9 @@ function createSmDriver(deps) {
       if (!r || r.ok !== true) return { ok: false, say: opErrorSay(r && r.error), detail: r };
       if (a.kind === 'get') return { ok: true, say: require('./resultSay.cjs').summarizeOpResult(a.op, r.result), detail: r.result };
       const own = r.result && typeof r.result === 'object' && typeof r.result.say === 'string' && r.result.say.trim() ? r.result.say : null;
-      return { ok: true, say: own || (turningOff ? 'Ambient is off.' : 'Done.'), detail: r.result };
+      // turningOff: the op itself speaks the farewell (setEnabled farewell), so speak nothing here
+      if (turningOff && !own) return { ok: true, silent: true, say: 'Ambient is off.', detail: r.result };
+      return { ok: true, say: own || 'Done.', detail: r.result };
     },
     stop: () => safeStop(() => {}),
   };

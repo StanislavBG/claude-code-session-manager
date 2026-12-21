@@ -111,14 +111,18 @@ function createAmbientService(input) {
     const i = speeches.indexOf(sp);
     if (i < 0) return;
     speeches.splice(i, 1);
-    if (!speeches.length) emitStatus();
+    if (!speeches.length) { emitStatus(); maybeFinishOff(); }
   }
   /** Renderer TTS state: false = playback finished; ends every live utterance. */
   function speakState(on) {
     if (on !== false || !speeches.length) return;
     clearSpeeches();
     emitStatus();
+    maybeFinishOff();
   }
+  /** Pending farewell-off: { timer, resolve, promise } while 'Ambient is off.' plays. */
+  let pendingOff = null;
+  function maybeFinishOff() { if (pendingOff && !speeches.length) stop(); }
   function sysEntry(text) { emitStatus({ at: deps.now(), who: 'agent', kind: 'system', text }); }
   function pushLast(e) { lastTurns.push(e); while (lastTurns.length > MAX_LAST) lastTurns.shift(); }
 
@@ -196,9 +200,10 @@ function createAmbientService(input) {
 
   function status() {
     const es = effState();
-    const st = { enabled, state: es, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
+    const st = { enabled: enabled && !pendingOff, state: pendingOff ? 'off' : es, drivers: drivers.slice(), lastTurns: lastTurns.map((t) => ({ ...t })) };
     const c = confirms[0];
-    if (es === 'speaking') st.speaking = { text: speeches[speeches.length - 1].text };
+    if (pendingOff) st.pendingOff = true;
+    else if (es === 'speaking') st.speaking = { text: speeches[speeches.length - 1].text };
     if (es === 'acting' && activity) st.activity = { ...activity };
     st.needs = needs.map(({ epicId, title, question }) => ({ epicId, title, question }));
     const ws = safe(() => deps.readSettings());
@@ -303,12 +308,34 @@ function createAmbientService(input) {
     clearSpeeches();
     sysEntry(hadConfirm ? 'Stopped · confirm denied' : 'Stopped');
     const stopAll = Promise.resolve(safe(() => deps.registry.stopAll())).catch(() => {});
+    if (pendingOff) {
+      const p = pendingOff; pendingOff = null;
+      if (p.timer != null) clearT(p.timer);
+      enabled = false; setState('off');
+      p.resolve(true);
+    }
     if (enabled) setState('listening');
     return Promise.race([stopAll, new Promise((r) => deps.setTimeout(r, STOP_BUDGET_MS))]).then(() => { if (enabled && !running) setState('listening'); });
   }
 
-  function setEnabled(on, { silent = false } = {}) {
-    if (on && !enabled) {
+  function setEnabled(on, { silent = false, farewell = '' } = {}) {
+    if (on && pendingOff) {
+      const p = pendingOff; pendingOff = null;
+      if (p.timer != null) clearT(p.timer);
+      p.resolve(false);
+      emitStatus();
+    } else if (!on && farewell && pendingOff) {
+      return { ...status(), offDone: pendingOff.promise };
+    } else if (!on && farewell && enabled) {
+      /** @type {any} */
+      const p = { timer: null, resolve: null, promise: null };
+      p.promise = new Promise((r) => { p.resolve = r; });
+      pendingOff = p;
+      speakOut(String(farewell));
+      if (pendingOff === p) p.timer = safe(() => deps.setTimeout(() => { if (pendingOff === p) stop(); }, Math.min(8000, speakFallbackMs(farewell))));
+      emitStatus();
+      return { ...status(), offDone: p.promise };
+    } else if (on && !enabled) {
       enabled = true; setState('listening'); refreshDrivers();
       if (!silent) speakOut('Ambient is on.');
     } else if (!on && enabled) {
@@ -357,6 +384,7 @@ function createAmbientService(input) {
     } catch { threw = true; r = { ok: false, say: 'That did not work.' }; }
     if (current.controller.signal.aborted) return;
     const ok = !!(r && r.ok === true);
+    if (ok && r.silent === true) { audit(turnId, label, true, typeof r.say === 'string' ? r.say : ''); return; }
     const sayText = (r && typeof r.say === 'string' && r.say) || (ok ? 'Done.' : 'That did not work.');
     if (ok && driverId === 'session' && action.name === 'focus') { lastFocusedEpic = action.args.epicId; removeNeeds(action.args.epicId); }
     const code = ok ? undefined : threw ? 'driver-error'
@@ -502,7 +530,7 @@ function createAmbientService(input) {
   }
 
   function handleTurn({ source, text } = /** @type {any} */ ({})) {
-    if (!enabled) return { ok: false, reason: 'ambient-off' };
+    if (!enabled || pendingOff) return { ok: false, reason: 'ambient-off' };
     const turnId = safe(() => deps.ledger.recordTurn({ source, text }));
     if (!turnId) return { ok: false, reason: 'invalid-turn' };
     const entry = { at: deps.now(), source, text: String(text).trim(), say: '' };

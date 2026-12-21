@@ -916,3 +916,88 @@ function describe6293() {
     });
   }
 }
+
+test('farewell off: pending flag, speech end disables, status reports off', async () => {
+  const t = mk();
+  t.svc.setEnabled(true, { silent: true });
+  const st = t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  expect(st.enabled).toBe(false); expect(st.state).toBe('off'); expect(st.pendingOff).toBe(true);
+  expect(typeof st.offDone.then).toBe('function');
+  expect(t.spoken).toEqual(['Ambient is off.']);
+  expect(t.deps.stopSpeaking).not.toHaveBeenCalled();
+  expect(t.svc.handleTurn({ source: 'voice', text: 'hi' })).toEqual({ ok: false, reason: 'ambient-off' });
+  // repeated farewell call is a no-op
+  t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  expect(t.spoken).toEqual(['Ambient is off.']);
+  let done; st.offDone.then((v) => { done = v; });
+  await flush(); expect(done).toBeUndefined();
+  t.svc.speakState(false);
+  await flush();
+  expect(done).toBe(true);
+  expect(t.deps.stopSpeaking).toHaveBeenCalled();
+  expect(t.svc.status().pendingOff).toBeUndefined();
+  expect(t.svc.status().enabled).toBe(false);
+});
+
+test('farewell off: fallback timer capped at 8 s; re-enable cancels; plain off and stop complete at once', async () => {
+  vi.useFakeTimers();
+  const t = mk();
+  t.svc.setEnabled(true, { silent: true });
+  const long = 'x'.repeat(200); // 18 s fallback -> capped 8 s
+  const st = t.svc.setEnabled(false, { farewell: long });
+  let done; st.offDone.then((v) => { done = v; });
+  await vi.advanceTimersByTimeAsync(7900); expect(done).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(200); expect(done).toBe(true);
+
+  t.svc.setEnabled(true, { silent: true });
+  const st2 = t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  let d2; st2.offDone.then((v) => { d2 = v; });
+  t.svc.setEnabled(true);
+  await flush();
+  expect(d2).toBe(false);
+  expect(t.svc.status().enabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(t.svc.status().enabled).toBe(true);
+
+  const st3 = t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  let d3; st3.offDone.then((v) => { d3 = v; });
+  t.svc.setEnabled(false); await flush();
+  expect(d3).toBe(true); expect(t.svc.status().state).toBe('off');
+
+  t.svc.setEnabled(true, { silent: true });
+  const st4 = t.svc.setEnabled(false, { farewell: 'Ambient is off.' });
+  let d4; st4.offDone.then((v) => { d4 = v; });
+  t.svc.stop(); await flush();
+  expect(d4).toBe(true); expect(t.svc.status().enabled).toBe(false);
+  await vi.advanceTimersByTimeAsync(10000);
+  // without farewell: unchanged
+  t.svc.setEnabled(true, { silent: true });
+  const st5 = t.svc.setEnabled(false);
+  expect(st5.offDone).toBeUndefined(); expect(st5.pendingOff).toBeUndefined(); expect(st5.state).toBe('off');
+});
+
+test('voice "turn ambient off" through the real sm driver speaks the farewell exactly once', async () => {
+  const { createBuiltinDrivers } = require('../builtinDrivers.cjs');
+  let svc;
+  const sm = createBuiltinDrivers({
+    ledger: {},
+    runOpForAmbient: async () => ({ ok: true, result: { ok: true, status: svc.setEnabled(false, { farewell: 'Ambient is off.' }) } }),
+  }).find((d) => d.id === 'sm');
+  const t = mk({
+    registry: { getDriver: (id) => (id === 'sm' ? sm : null), listDrivers: async () => [], stopAll: async () => ({}) },
+    judgeTurn: async () => ({ say: '', action: { kind: 'op', op: 'ambient.set_enabled', args: { enabled: false } } }),
+    listOps: () => [{ name: 'ambient.set_enabled', kind: 'set' }],
+    isAmbientAllowed: () => true,
+  });
+  svc = t.svc;
+  t.svc.setEnabled(true, { silent: true });
+  t.svc.handleTurn({ source: 'voice', text: 'turn ambient off' });
+  for (let i = 0; i < 10; i++) await flush();
+  t.svc.handleTurn({ source: 'voice', text: 'confirm' });
+  for (let i = 0; i < 10; i++) await flush();
+  expect(t.spoken.filter((x) => x === 'Ambient is off.').length).toBe(1);
+  expect(t.svc.status().pendingOff).toBe(true);
+  t.svc.speakState(false);
+  expect(t.svc.status().enabled).toBe(false);
+  expect(t.spoken.filter((x) => x === 'Ambient is off.').length).toBe(1);
+});

@@ -25,7 +25,7 @@ function fakeRuntime(writeOk = true) {
     calls,
     onEnabledChanged: (fn) => listeners.push(fn),
     writeSettings: async (p) => { calls.push(['write', p]); if (writeOk === 'throw') throw new Error('x'); return { ok: writeOk }; },
-    applyEnabled: (on) => { calls.push(['apply', on]); for (const fn of listeners) fn(on); return { enabled: on }; },
+    applyEnabled: (on, opts) => { calls.push(opts ? ['apply', on, opts] : ['apply', on]); for (const fn of listeners) fn(on); return { enabled: on }; },
   };
 }
 
@@ -87,4 +87,13 @@ test('args are strict', () => {
   expect(byName['ambient.say'].args.safeParse({ text: '' }).success).toBe(false);
   expect(byName['ambient.say'].args.safeParse({ text: 'a'.repeat(401) }).success).toBe(false);
   expect(byName['ambient.set_enabled'].args.safeParse({ enabled: true, x: 1 }).success).toBe(false);
+});
+
+test('set_enabled false: ambient origin gets the farewell; other origins do not', async () => {
+  const r = fakeRuntime();
+  await byName['ambient.set_enabled'].run({ enabled: false }, { deps: { ambientRuntime: r }, origin: 'ambient:t1' });
+  await byName['ambient.set_enabled'].run({ enabled: false }, { deps: { ambientRuntime: r }, origin: 'ipc' });
+  await byName['ambient.set_enabled'].run({ enabled: false }, { deps: { ambientRuntime: r } });
+  await byName['ambient.set_enabled'].run({ enabled: true }, { deps: { ambientRuntime: r }, origin: 'ambient:t2' });
+  expect(r.calls.filter((c) => c[0] === 'apply')).toEqual([['apply', false, { farewell: 'Ambient is off.' }], ['apply', false], ['apply', false], ['apply', true]]);
 });

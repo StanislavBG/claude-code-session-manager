@@ -151,3 +151,23 @@ test('session driver refuses new_project when injected validatePath throws', asy
   expect(r).toMatchObject({ ok: false, say: "I don't know where to put new projects." });
   expect(createProjectFolder).not.toHaveBeenCalled();
 });
+
+test('applyEnabled(false, { farewell }) fires listeners only after the farewell ends; plain off fires synchronously', async () => {
+  const t = mk({ enabled: true, model: 'sonnet' });
+  t.runtime.bootEnable();
+  const seen = [];
+  t.runtime.onEnabledChanged((on) => seen.push(on));
+  const st = t.runtime.applyEnabled(false, { farewell: 'Ambient is off.' });
+  expect(st.pendingOff).toBe(true); expect(st.offDone).toBeUndefined();
+  await flush();
+  expect(seen).toEqual([]);
+  t.runtime.service.speakState(false);
+  await flush();
+  expect(seen).toEqual([false]);
+  await flush();
+  expect(seen).toEqual([false]);
+  t.runtime.applyEnabled(true, { silent: true });
+  seen.length = 0;
+  t.runtime.applyEnabled(false);
+  expect(seen).toEqual([false]);
+});

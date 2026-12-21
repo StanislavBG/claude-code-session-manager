@@ -37,7 +37,8 @@ module.exports = [
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const r = runtimeOf(ctx);
       if (!r) return UNAVAILABLE();
-      return require('../../ambient/ambientBoot.cjs').persistAndApplyEnabled(r, a.enabled);
+      const fromVoice = a.enabled === false && typeof ctx?.origin === 'string' && ctx.origin.startsWith('ambient:');
+      return require('../../ambient/ambientBoot.cjs').persistAndApplyEnabled(r, a.enabled, fromVoice ? { farewell: 'Ambient is off.' } : undefined);
     },
   }),
   defineOp({

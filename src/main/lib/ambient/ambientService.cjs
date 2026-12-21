@@ -122,7 +122,7 @@ function createAmbientService(input) {
   }
   /** Pending farewell-off: { timer, resolve, promise } while 'Ambient is off.' plays. */
   let pendingOff = null;
-  function maybeFinishOff() { if (pendingOff && !speeches.length) stop(); }
+  function maybeFinishOff() { if (pendingOff && !speeches.length) haltAll({ quiet: true }); }
   function sysEntry(text) { emitStatus({ at: deps.now(), who: 'agent', kind: 'system', text }); }
   function pushLast(e) { lastTurns.push(e); while (lastTurns.length > MAX_LAST) lastTurns.shift(); }
 
@@ -298,7 +298,11 @@ function createAmbientService(input) {
     if (needs.length !== n) emitStatus();
   }
 
-  function stop() {
+  /** Owner Stop: halt everything and log it. */
+  function stop() { return haltAll({ quiet: false }); }
+
+  /** Shared halt; quiet = farewell completion (no 'Stopped' entry). */
+  function haltAll({ quiet }) {
     gen += 1;
     if (current) safe(() => current.controller.abort());
     queue.length = 0;
@@ -306,7 +310,7 @@ function createAmbientService(input) {
     denyPending();
     safe(() => deps.stopSpeaking());
     clearSpeeches();
-    sysEntry(hadConfirm ? 'Stopped · confirm denied' : 'Stopped');
+    if (!quiet) sysEntry(hadConfirm ? 'Stopped · confirm denied' : 'Stopped');
     const stopAll = Promise.resolve(safe(() => deps.registry.stopAll())).catch(() => {});
     if (pendingOff) {
       const p = pendingOff; pendingOff = null;
@@ -332,7 +336,7 @@ function createAmbientService(input) {
       p.promise = new Promise((r) => { p.resolve = r; });
       pendingOff = p;
       speakOut(String(farewell));
-      if (pendingOff === p) p.timer = safe(() => deps.setTimeout(() => { if (pendingOff === p) stop(); }, Math.min(8000, speakFallbackMs(farewell))));
+      if (pendingOff === p) p.timer = safe(() => deps.setTimeout(() => { if (pendingOff === p) haltAll({ quiet: true }); }, Math.min(8000, speakFallbackMs(farewell))));
       emitStatus();
       return { ...status(), offDone: p.promise };
     } else if (on && !enabled) {

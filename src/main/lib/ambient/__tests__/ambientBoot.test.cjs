@@ -171,3 +171,27 @@ test('applyEnabled(false, { farewell }) fires listeners only after the farewell 
   t.runtime.applyEnabled(false);
   expect(seen).toEqual([false]);
 });
+
+test('6303: off listeners fire once for farewell-then-plain and plain-then-farewell-timer', async () => {
+  vi.useFakeTimers();
+  try {
+    const t = mk({ enabled: true, model: 'sonnet' });
+    t.runtime.bootEnable();
+    const seen = [];
+    t.runtime.onEnabledChanged((on) => seen.push(on));
+    // farewell completion wins (plain off arrives after the farewell finished)
+    t.runtime.applyEnabled(false, { farewell: 'Ambient is off.' });
+    t.runtime.service.speakState(false);
+    await vi.advanceTimersByTimeAsync(0);
+    t.runtime.applyEnabled(false);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(seen).toEqual([false]);
+    // plain off wins during a pending farewell, then the fallback timer fires
+    t.runtime.applyEnabled(true, { silent: true });
+    seen.length = 0;
+    t.runtime.applyEnabled(false, { farewell: 'Ambient is off.' });
+    t.runtime.applyEnabled(false);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(seen).toEqual([false]);
+  } finally { vi.useRealTimers(); }
+});

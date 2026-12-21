@@ -177,9 +177,15 @@ function createAmbientRuntime(mainDeps = {}) {
   function onEnabledChanged(fn) { if (typeof fn === 'function') listeners.push(fn); return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }; }
 
   /** The one enable path (IPC + boot): service state, then listeners. */
+  let offFired = false;
   function applyEnabled(on, opts = {}) {
     const st = service.setEnabled(on === true, opts);
-    const fire = () => { for (const fn of listeners.slice()) { try { fn(on === true); } catch { /* listener bug */ } } };
+    // off listeners fire once per on->off edge: a plain off racing a pending farewell must not double-fire
+    const fire = () => {
+      if (on !== true && offFired) return;
+      offFired = on !== true;
+      for (const fn of listeners.slice()) { try { fn(on === true); } catch { /* listener bug */ } }
+    };
     const done = on !== true && opts && opts.farewell && st && st.offDone;
     if (done && typeof done.then === 'function') {
       // farewell: close the TTS widget etc. only once 'Ambient is off.' has played (false = cancelled by re-enable)

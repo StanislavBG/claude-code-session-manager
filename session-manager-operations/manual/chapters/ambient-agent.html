@@ -92,10 +92,11 @@ to Session Manager; say <strong>"deny"</strong> and nothing is sent.</p>
 
 <p>Some desktops share the screen but offer no remote keyboard or mouse: their screen-sharing
 portal has no <strong>RemoteDesktop</strong> part. This is known on <strong>Pop!_OS COSMIC</strong>.
-On COSMIC, drive still works through <code>/dev/uinput</code> when the pinned <strong>sd2</strong>
-kernel (or newer) is installed and <code>/dev/uinput</code> is writable by you. Without both,
+On COSMIC, drive still works through <code>/dev/uinput</code> when the kernel Session Manager pins
+(installed automatically; the installed version must equal the pin exactly) is installed and <code>/dev/uinput</code> is writable by you. Without both,
 desktop control can watch the screen and guide you, but it cannot drive: it cannot open,
 click, type or navigate for you.</p>
+<p>The first run that shares the screen, in any mode, shows your desktop's screen-share dialog. While it waits, Ambient says "Choose the screen to share in the dialog on your screen." The choice is usually remembered, but the desktop may ask again (for example after the choice is cleared or after an update). <strong>Remove desktop control</strong> forgets it. If the dialog is not answered, the run ends with: "The screen-share dialog was not answered, so desktop control did not start. Choose a screen in the dialog and ask again."</p>
 
 <ul>
   <li><strong>Status says so.</strong> Ask for the desktop status and you hear

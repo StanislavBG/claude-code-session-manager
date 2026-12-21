@@ -200,7 +200,23 @@ function createFreefallRuntime(opts = {}) {
   /** 'remote-input-unavailable' when a Wayland portal lacks RemoteDesktop, else null. */
   async function remoteInputRefusal() {
     if (platform !== 'linux' || !isWayland()) return null;
-    return (await remoteInputOk()) ? null : 'remote-input-unavailable';
+    if (await remoteInputOk()) return null;
+    return (await uinputDriveOk()) ? null : 'remote-input-unavailable';
+  }
+  const uinputWritable = typeof opts.uinputWritable === 'function' ? opts.uinputWritable : () => {
+    const fs = require('node:fs');
+    fs.accessSync('/dev/uinput', fs.constants.W_OK);
+    return true;
+  };
+  /** Portal missing but the pinned sm kernel drives /dev/uinput, it is writable, and that kernel is installed. */
+  async function uinputDriveOk() {
+    const pin = pinNow();
+    if (!freefallPin.smUinputInputOf(pin)) return false;
+    let w = false;
+    try { w = uinputWritable() === true; } catch { w = false; }
+    if (!w) return false;
+    const inst = await checkInstalled();
+    return !!pin && inst.installed && inst.tag === pin.smReleaseTag;
   }
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));

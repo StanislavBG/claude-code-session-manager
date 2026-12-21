@@ -43,6 +43,7 @@ const PinSchema = z.object({
   smAssets: z.record(z.string(), AssetSchema).optional(),
   // true only for an smReleaseTag built with patch 0008 (client --supervised drive).
   smSupervisedDrive: z.boolean().optional(),
+  smUinputInput: z.boolean().optional(),
 }).strict().superRefine((p, ctx) => {
   if ((p.kernelSource || 'upstream') !== 'sm') return;
   if (!p.smRepo) ctx.addIssue({ code: 'custom', path: ['smRepo'], message: 'required when kernelSource is sm' });
@@ -110,4 +111,9 @@ function assetFor(pin, platform, arch) {
   };
 }
 
-module.exports = { kernelSourceOf, smSupervisedDriveOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };
+/** True when the sm kernel injects input via /dev/uinput (no portal RemoteDesktop needed). */
+function smUinputInputOf(pin) {
+  return !!pin && kernelSourceOf(pin) === 'sm' && pin.smUinputInput === true;
+}
+
+module.exports = { kernelSourceOf, smSupervisedDriveOf, smUinputInputOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };

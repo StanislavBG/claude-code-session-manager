@@ -46,7 +46,7 @@ function harness(o = {}) {
     log,
     platform: o.platform || 'linux',
     install: o.install || vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
-    isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: INST.tag })),
+    isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: o.installedTag || INST.tag })),
     controlCall: o.controlCall,
     macReadiness: async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] }),
     prefsWrittenAt: () => null,
@@ -62,6 +62,7 @@ function harness(o = {}) {
     env: o.env || {},
     ...(o.probeRemoteInput === null ? {} : { probeRemoteInput: o.probeRemoteInput || (async () => true) }),
     ...(o.probeExecFile ? { probeExecFile: o.probeExecFile } : {}),
+    ...(o.uinputWritable ? { uinputWritable: o.uinputWritable } : {}),
     ...(o.readPin ? { readPin: o.readPin } : {}),
     ...(o.arch ? { arch: o.arch } : {}),
     ...(o.ownerPresent ? { ownerPresent: o.ownerPresent } : {}),
@@ -365,7 +366,7 @@ function driveHarness(o = {}) {
   const h = harness({
     listening: true, arch: 'x64', readPin: () => SM_PIN(o.pin || {}), ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm, onConfirmAbandon: o.onConfirmAbandon,
     platform: o.platform, ...(o.noConfirm ? {} : {}),
-    env: o.env, probeRemoteInput: o.probeRemoteInput, probeExecFile: o.probeExecFile, now: o.now,
+    env: o.env, probeRemoteInput: o.probeRemoteInput, probeExecFile: o.probeExecFile, now: o.now, uinputWritable: o.uinputWritable, installedTag: o.installedTag,
     onClient: (c) => { client = c; if (o.onClient) o.onClient(c); },
   });
   return { ...h, client: () => client };
@@ -768,4 +769,34 @@ describe('default busctl probe', () => {
     const { st } = await run(() => Object.assign(new Error('x'), { code: 1 }), 'Failed to connect to bus');
     expect(st.modes).toContain('drive');
   });
+});
+
+
+// ---- uinput drive input (patch 0009) ----
+describe('uinput fallback when the portal lacks RemoteDesktop', () => {
+  const SD2 = 'desktop-kernel-v0.3.0-sd2';
+  const mk = (o = {}) => driveHarness({ env: WL, probeRemoteInput: async () => false, installedTag: SD2,
+    pin: { smUinputInput: true, smReleaseTag: SD2, ...(o.pin || {}) }, uinputWritable: () => true, ...o });
+  test('flag + writable + installed sd2 keeps drive and the run proceeds', async () => {
+    const h = mk();
+    const st = await h.rt.status();
+    expect(st.modes).toContain('drive');
+    expect(st.driveRefusal).toBeUndefined();
+    const p = h.rt.runTask(DRIVE);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(h.spawns.length).toBeGreaterThan(0);
+    h.rt.stopTask();
+    for (const s of h.spawns) s.child.emit('exit', null);
+    const r = await p;
+    expect(r.reason).not.toBe('remote-input-unavailable');
+  });
+  const refused = async (h) => {
+    expect((await h.rt.status()).driveRefusal).toBe('remote-input-unavailable');
+    expect((await h.rt.runTask(DRIVE)).reason).toBe('remote-input-unavailable');
+    expect(h.spawns).toHaveLength(0);
+  };
+  test('flag + not writable → refused', async () => { await refused(mk({ uinputWritable: () => false })); });
+  test('no flag → refused', async () => { await refused(mk({ pin: { smUinputInput: undefined } })); });
+  test('uinputWritable throwing → refused', async () => { await refused(mk({ uinputWritable: () => { throw new Error('EACCES'); } })); });
+  test('installed sd1 with pin sd2 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' })); });
 });

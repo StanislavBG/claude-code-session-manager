@@ -8,7 +8,7 @@ import { test, expect, describe, beforeAll, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readPin, assetFor, validatePin } = require('../freefallPin.cjs');
+const { readPin, assetFor, validatePin, smUinputInputOf } = require('../freefallPin.cjs');
 
 const TOOLS = ['freefall_observe', 'freefall_run_task', 'freefall_task_status', 'freefall_tasks',
   'freefall_act', 'freefall_point', 'freefall_decide', 'freefall_stop', 'freefall_set_mode'];
@@ -121,4 +121,13 @@ test('smSupervisedDrive: optional boolean, true only with an sm kernel', () => {
   const base = readPin();
   expect(validatePin({ ...base, smSupervisedDrive: true }).ok).toBe(true);
   expect(validatePin({ ...base, smSupervisedDrive: 'yes' }).ok).toBe(false);
+});
+
+describe('smUinputInputOf', () => {
+  test('true only for sm pins with smUinputInput === true', () => {
+    expect(smUinputInputOf({ kernelSource: 'sm', smUinputInput: true })).toBe(true);
+    expect(smUinputInputOf({ kernelSource: 'sm' })).toBe(false);
+    expect(smUinputInputOf({ kernelSource: 'upstream', smUinputInput: true })).toBe(false);
+    expect(smUinputInputOf(null)).toBe(false);
+  });
 });

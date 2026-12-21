@@ -75,6 +75,17 @@ and look at windows; if the desktop driver is not ready, it tells you why (see <
 <strong>"prompt to &lt;session&gt;: …"</strong> dictation sends at once. A dictation the agent
 works out for a session you are not looking at asks you to confirm first.</p>
 
+<p><strong>Your answer works even over the agent's own voice.</strong> If the mic caught the agent's
+words and your "confirm" or "deny" came right after them, the answer is still accepted. The agent's
+own echoed speech is ignored: it is never treated as something you said, so it cannot start a request
+or answer a confirm by itself.</p>
+
+<h2 id="bug-report">Send a bug report by voice</h2>
+
+<p>Say that something is broken in Session Manager and ask the agent to <strong>send a bug report</strong>.
+It tells you what it will send and asks you to confirm first. Say <strong>"confirm"</strong> and the report goes
+to Session Manager; say <strong>"deny"</strong> and nothing is sent.</p>
+
 <h2 id="desktop-unavailable">When the desktop cannot be driven</h2>
 
 <p>Some desktops share the screen but offer no remote keyboard or mouse: their screen-sharing
@@ -112,7 +123,7 @@ click, type or navigate for you.</p>
 </ul>
 
 <p>Stopping ends the current action and quiets the voice. The agent stays on and keeps
-listening. To turn it off, turn off the switch in App Settings ▸ Voice.</p>
+listening. To turn it off, ask the agent (for example "turn Ambient off"); you hear <strong>"Ambient is off."</strong> You can also turn off the switch in App Settings ▸ Voice.</p>
 
 <h2>On a Mac</h2>
 

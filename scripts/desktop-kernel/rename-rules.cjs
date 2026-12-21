@@ -523,40 +523,59 @@ pub fn encode_event(kind: u16, code: u16, value: i32) -> [u8; INPUT_EVENT_BYTES]
     b
 }
 
-/// Keyboard state: whether the plan holds Shift itself (Op::Key Shift_L/R).
+/// Keyboard state: whether the plan holds Shift itself (Op::Key Shift_L/R),
+/// and, per pressed keycode, whether its press needed an implicit Shift.
 #[derive(Default)]
 pub struct KeyState {
     shift_l: bool,
     shift_r: bool,
+    /// keycode -> its press wanted an implicit KEY_LEFTSHIFT (recorded at press time).
+    down: std::collections::HashMap<u16, bool>,
 }
 
 impl KeyState {
+    /// KEY_LEFTSHIFT is down while explicit Shift_L or any implicit-Shift key is down.
+    fn left_shift(&self) -> bool {
+        self.shift_l || self.down.values().any(|&i| i)
+    }
+
     /// The (type, code, value) events for one key op, SYN_REPORT after each.
     /// A shifted character adds an implicit Shift only when the plan is not
-    /// already holding Shift, and releases only what it added.
+    /// already holding Shift; KEY_LEFTSHIFT is emitted only on transitions, so
+    /// explicit and implicit Shift never release each other.
     pub fn key(&mut self, keysym: u32, press: bool) -> Result<Vec<(u16, u16, i32)>, String> {
         let (code, shifted) = evdev_key(keysym)?;
-        let implicit = shifted && !(self.shift_l || self.shift_r);
+        let before = self.left_shift();
         match keysym {
             KEYSYM_SHIFT_L => self.shift_l = press,
             KEYSYM_SHIFT_R => self.shift_r = press,
-            _ => {}
+            _ if press => {
+                let implicit = shifted && !(self.shift_l || self.shift_r);
+                self.down.insert(code, implicit);
+            }
+            _ => {
+                self.down.remove(&code);
+            }
         }
+        let after = self.left_shift();
         let mut out = Vec::new();
         let mut key = |c: u16, v: i32| {
             out.push((EV_KEY, c, v));
             out.push((EV_SYN, SYN_REPORT, 0));
         };
-        if press {
-            if implicit {
-                key(KEY_LEFTSHIFT, 1);
+        let shift_edge = |key: &mut dyn FnMut(u16, i32)| {
+            if before != after {
+                key(KEY_LEFTSHIFT, after as i32);
             }
+        };
+        if code == KEY_LEFTSHIFT {
+            shift_edge(&mut key);
+        } else if press {
+            shift_edge(&mut key);
             key(code, 1);
         } else {
             key(code, 0);
-            if implicit {
-                key(KEY_LEFTSHIFT, 0);
-            }
+            shift_edge(&mut key);
         }
         Ok(out)
     }
@@ -961,6 +980,37 @@ mod tests {
         s.key(KEYSYM_SHIFT_R, true).unwrap();
         assert_eq!(keys(s.key(0x21, true).unwrap()), vec![(2, 1)]);
         assert_eq!(keys(s.key(0x21, false).unwrap()), vec![(2, 0)]);
+    }
+
+    fn uinput_keys(evs: Vec<(u16, u16, i32)>) -> Vec<(u16, i32)> {
+        evs.into_iter().filter(|e| e.0 == EV_KEY).map(|e| (e.1, e.2)).collect()
+    }
+
+    #[test]
+    fn uinput_explicit_shift_released_while_capital_down() {
+        let mut s = KeyState::default();
+        assert_eq!(uinput_keys(s.key(0x41, true).unwrap()), vec![(42, 1), (30, 1)]);
+        assert_eq!(uinput_keys(s.key(KEYSYM_SHIFT_L, true).unwrap()), vec![]);
+        assert_eq!(uinput_keys(s.key(KEYSYM_SHIFT_L, false).unwrap()), vec![]);
+        assert_eq!(uinput_keys(s.key(0x41, false).unwrap()), vec![(30, 0), (42, 0)]);
+    }
+
+    #[test]
+    fn uinput_shift_pressed_mid_capital_stays_down() {
+        let mut s = KeyState::default();
+        assert_eq!(uinput_keys(s.key(0x41, true).unwrap()), vec![(42, 1), (30, 1)]);
+        assert_eq!(uinput_keys(s.key(KEYSYM_SHIFT_L, true).unwrap()), vec![]);
+        assert_eq!(uinput_keys(s.key(0x41, false).unwrap()), vec![(30, 0)]);
+        assert_eq!(uinput_keys(s.key(KEYSYM_SHIFT_L, false).unwrap()), vec![(42, 0)]);
+    }
+
+    #[test]
+    fn uinput_overlapping_capitals_share_one_shift() {
+        let mut s = KeyState::default();
+        assert_eq!(uinput_keys(s.key(0x41, true).unwrap()), vec![(42, 1), (30, 1)]);
+        assert_eq!(uinput_keys(s.key(0x42, true).unwrap()), vec![(48, 1)]);
+        assert_eq!(uinput_keys(s.key(0x41, false).unwrap()), vec![(30, 0)]);
+        assert_eq!(uinput_keys(s.key(0x42, false).unwrap()), vec![(48, 0), (42, 0)]);
     }
 }
 `;

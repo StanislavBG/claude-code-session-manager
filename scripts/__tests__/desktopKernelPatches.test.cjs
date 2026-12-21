@@ -219,6 +219,22 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     const session = fs.readFileSync(path.join(out, 'clients/core/src/session.rs'), 'utf8');
     expect(session).toContain('ConfirmPolicy::Stdio =>');
   });
+
+  test('0009-uinput-drive-input falls back to ScreenCast + /dev/uinput without RemoteDesktop', () => {
+    const out = path.join(tmp, 'real-uinput');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const uinput = fs.readFileSync(path.join(out, 'clients/linux/src/uinput.rs'), 'utf8');
+    expect(uinput).toContain('pub struct UinputInput');
+    expect(uinput).toContain('impl Input for UinputInput');
+    expect(uinput).toContain('err.contains("UnknownMethod") || err.contains("No such interface")');
+    expect(uinput).toContain('the portal has no RemoteDesktop interface (org.freedesktop.portal.RemoteDesktop), and /dev/uinput is not writable by this user');
+    const lib = fs.readFileSync(path.join(out, 'clients/linux/src/lib.rs'), 'utf8');
+    expect(lib).toContain('pub mod uinput;');
+    expect(lib).toContain('crate::uinput::remote_desktop_missing(&err)');
+    expect(lib).toContain('portal_dbus::Portal::connect()?.start(target.is_some(), false)?');
+    expect(lib).toContain('crate::uinput::NO_INPUT');
+  });
 });
 
 test('run() --out moves the patched copy into place and leaves no temp copy', () => {

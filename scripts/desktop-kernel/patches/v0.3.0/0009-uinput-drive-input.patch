@@ -1,0 +1,509 @@
+# SM feature (not a rename): uinput drive input for portals without RemoteDesktop.
+# In Wayland drive mode the client tries the RemoteDesktop portal first; only when
+# that fails with UnknownMethod / No such interface for
+# org.freedesktop.portal.RemoteDesktop (Pop!_OS COSMIC) does it start a
+# ScreenCast-only session for capture and post input through a /dev/uinput
+# virtual device (absolute pointer + US-layout keyboard, clients/linux/src/uinput.rs).
+# Single monitor is the supported case: ABS_X/ABS_Y span 0..position+size of the
+# captured stream; a stream away from the origin warns once on stderr.
+# Also fixes the crate tests for the 0001 binary rename and the 0008 Args field.
+
+diff --git a/clients/linux/src/lib.rs b/clients/linux/src/lib.rs
+index d293b1e..f1cf5d6 100644
+--- a/clients/linux/src/lib.rs
++++ b/clients/linux/src/lib.rs
+@@ -46,6 +46,8 @@ pub mod portal_dbus;
+ #[cfg(all(target_os = "linux", feature = "pipewire"))]
+ pub mod pw;
+ #[cfg(target_os = "linux")]
++pub mod uinput;
++#[cfg(target_os = "linux")]
+ pub mod x11;
+ 
+ use freefall_client_core::backend::Backends;
+@@ -303,11 +305,22 @@ mod linux {
+                     })?),
+                     _ => None,
+                 };
+-                let mut session = portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive)?;
++                // SM patch: no RemoteDesktop portal (COSMIC) -> ScreenCast-only + /dev/uinput.
++                let mut uinput_dev = None;
++                let mut session = match portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive) {
++                    Ok(s) => s,
++                    Err(err) if mode == Mode::Drive && crate::uinput::remote_desktop_missing(&err) => {
++                        uinput_dev = Some(crate::uinput::open().map_err(|_| crate::uinput::NO_INPUT.to_string())?);
++                        portal_dbus::Portal::connect()?.start(target.is_some(), false)?
++                    }
++                    Err(err) => return Err(err),
++                };
+                 let frames = frame_source(session.fd.take().ok_or("no PipeWire remote")?, &session.stream)?;
+                 let session = std::rc::Rc::new(session);
+                 let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target);
+-                let input: Box<dyn Input> = if mode == Mode::Drive {
++                let input: Box<dyn Input> = if let Some(dev) = uinput_dev {
++                    Box::new(crate::uinput::UinputInput::new(dev, &session.stream)?)
++                } else if mode == Mode::Drive {
+                     Box::new(portal_dbus::RemoteInput::new(session))
+                 } else {
+                     Box::new(input::ElementsOnly)
+diff --git a/clients/linux/src/uinput.rs b/clients/linux/src/uinput.rs
+new file mode 100644
+index 0000000..677d138
+--- /dev/null
++++ b/clients/linux/src/uinput.rs
+@@ -0,0 +1,430 @@
++//! Drive-mode input through /dev/uinput (SM patch, not upstream).
++//!
++//! Used only on Wayland when the portal has no RemoteDesktop interface (Pop!_OS
++//! COSMIC offers ScreenCast only). Capture still comes from a ScreenCast-only
++//! portal session; pointer and keyboard go to a virtual device the kernel
++//! creates: an absolute pointer plus a US-layout keyboard. Needs write access
++//! to /dev/uinput (an rw ACL or the input group).
++//!
++//! Single monitor is the supported case: ABS_X/ABS_Y span 0 to the bottom-right
++//! of the captured stream (position + size), and the compositor maps that range
++//! onto its output, so a stream that does not start at the origin warns once.
++
++use std::fs::{File, OpenOptions};
++use std::io::Write;
++use std::os::fd::AsRawFd;
++
++use freefall_client_core::backend::Input;
++use freefall_client_core::lines::Button;
++use freefall_client_core::plan::PlannedEvent;
++use freefall_client_core::privacy::TargetBinding;
++use freefall_client_core::protocol::Mode;
++
++use crate::input::{self, Op};
++use crate::portal::Stream;
++
++pub const UINPUT_PATH: &str = "/dev/uinput";
++
++/// The one error line when neither input path is usable.
++pub const NO_INPUT: &str = "drive mode has no input: the portal has no RemoteDesktop interface (org.freedesktop.portal.RemoteDesktop), and /dev/uinput is not writable by this user";
++
++const EV_SYN: u16 = 0x00;
++const EV_KEY: u16 = 0x01;
++const EV_REL: u16 = 0x02;
++const EV_ABS: u16 = 0x03;
++const SYN_REPORT: u16 = 0;
++const REL_HWHEEL: u16 = 0x06;
++const REL_WHEEL: u16 = 0x08;
++const ABS_X: u16 = 0x00;
++const ABS_Y: u16 = 0x01;
++const BTN_LEFT: u16 = 0x110;
++const BTN_RIGHT: u16 = 0x111;
++const BTN_MIDDLE: u16 = 0x112;
++const KEY_LEFTSHIFT: u16 = 42;
++
++// _IO('U', 1), _IO('U', 2), _IOW('U', 100..103, int)
++const UI_DEV_CREATE: std::ffi::c_ulong = 0x5501;
++const UI_DEV_DESTROY: std::ffi::c_ulong = 0x5502;
++const UI_SET_EVBIT: std::ffi::c_ulong = 0x4004_5564;
++const UI_SET_KEYBIT: std::ffi::c_ulong = 0x4004_5565;
++const UI_SET_RELBIT: std::ffi::c_ulong = 0x4004_5566;
++const UI_SET_ABSBIT: std::ffi::c_ulong = 0x4004_5567;
++
++unsafe extern "C" {
++    fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
++}
++
++/// True when a failed RemoteDesktop start means the portal lacks the
++/// interface (an e()-wrapped "portal: ..." D-Bus UnknownMethod error).
++pub fn remote_desktop_missing(err: &str) -> bool {
++    err.starts_with("portal: ")
++        && (err.contains("UnknownMethod") || err.contains("No such interface"))
++        && err.contains("org.freedesktop.portal.RemoteDesktop")
++}
++
++/// US layout: an X keysym to (evdev keycode, Shift held).
++pub fn evdev_key(keysym: u32) -> Result<(u16, bool), String> {
++    let plain = |c: u16| Ok((c, false));
++    let shifted = |c: u16| Ok((c, true));
++    match keysym {
++        0x61..=0x7a => plain(letter(keysym - 0x61)),
++        0x41..=0x5a => shifted(letter(keysym - 0x41)),
++        0x31..=0x39 => plain(2 + (keysym - 0x31) as u16),
++        0x30 => plain(11),
++        0x20 => plain(57),
++        0x2d => plain(12),
++        0x3d => plain(13),
++        0x5b => plain(26),
++        0x5d => plain(27),
++        0x3b => plain(39),
++        0x27 => plain(40),
++        0x60 => plain(41),
++        0x5c => plain(43),
++        0x2c => plain(51),
++        0x2e => plain(52),
++        0x2f => plain(53),
++        0x21 => shifted(2),
++        0x40 => shifted(3),
++        0x23 => shifted(4),
++        0x24 => shifted(5),
++        0x25 => shifted(6),
++        0x5e => shifted(7),
++        0x26 => shifted(8),
++        0x2a => shifted(9),
++        0x28 => shifted(10),
++        0x29 => shifted(11),
++        0x5f => shifted(12),
++        0x2b => shifted(13),
++        0x7b => shifted(26),
++        0x7d => shifted(27),
++        0x3a => shifted(39),
++        0x22 => shifted(40),
++        0x7e => shifted(41),
++        0x7c => shifted(43),
++        0x3c => shifted(51),
++        0x3e => shifted(52),
++        0x3f => shifted(53),
++        0xff08 => plain(14),  // BackSpace
++        0xff09 => plain(15),  // Tab
++        0xff0d => plain(28),  // Return
++        0xff1b => plain(1),   // Escape
++        0xff50 => plain(102), // Home
++        0xff51 => plain(105), // Left
++        0xff52 => plain(103), // Up
++        0xff53 => plain(106), // Right
++        0xff54 => plain(108), // Down
++        0xff55 => plain(104), // Page_Up
++        0xff56 => plain(109), // Page_Down
++        0xff57 => plain(107), // End
++        0xff63 => plain(110), // Insert
++        0xffff => plain(111), // Delete
++        0xffbe..=0xffc7 => plain(59 + (keysym - 0xffbe) as u16), // F1-F10
++        0xffc8 => plain(87),  // F11
++        0xffc9 => plain(88),  // F12
++        0xffe1 => plain(42),  // Shift_L
++        0xffe2 => plain(54),  // Shift_R
++        0xffe3 => plain(29),  // Control_L
++        0xffe4 => plain(97),  // Control_R
++        0xffe5 => plain(58),  // Caps_Lock
++        0xffe9 => plain(56),  // Alt_L
++        0xffea => plain(100), // Alt_R
++        0xffeb => plain(125), // Super_L
++        0xffec => plain(126), // Super_R
++        _ => Err(format!("bad_command: keysym 0x{keysym:x} has no key on the uinput US layout")),
++    }
++}
++
++fn letter(i: u32) -> u16 {
++    const ROW: [u16; 26] = [
++        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44,
++    ];
++    ROW[i as usize]
++}
++
++/// Every keycode the device declares.
++pub fn declared_keys() -> Vec<u16> {
++    let mut keys: Vec<u16> = (0u32..=0x7e)
++        .chain(0xff00..=0xffff)
++        .filter_map(|k| evdev_key(k).ok().map(|(c, _)| c))
++        .collect();
++    keys.extend([KEY_LEFTSHIFT, BTN_LEFT, BTN_RIGHT, BTN_MIDDLE]);
++    keys.sort_unstable();
++    keys.dedup();
++    keys
++}
++
++/// X scroll button 4-7 to (REL code, value): 4 up, 5 down, 6 left, 7 right.
++pub fn scroll_rel(x_button: u8, count: u32) -> (u16, i32) {
++    let n = count as i32;
++    match x_button {
++        4 => (REL_WHEEL, n),
++        5 => (REL_WHEEL, -n),
++        6 => (REL_HWHEEL, -n),
++        _ => (REL_HWHEEL, n),
++    }
++}
++
++/// ABS_X/ABS_Y max: the bottom-right of the stream, and whether the stream
++/// starts away from the origin (the single-monitor mapping then drifts).
++pub fn abs_max(stream: &Stream) -> Result<([i32; 2], bool), String> {
++    let pos = stream.position.unwrap_or([0, 0]);
++    let size = stream
++        .size
++        .filter(|s| s[0] > 0 && s[1] > 0)
++        .ok_or("the portal gave no stream size for the uinput pointer")?;
++    Ok(([pos[0] + size[0], pos[1] + size[1]], pos != [0, 0]))
++}
++
++fn button_code(b: Button) -> u16 {
++    match b {
++        Button::Left => BTN_LEFT,
++        Button::Right => BTN_RIGHT,
++        Button::Middle => BTN_MIDDLE,
++    }
++}
++
++/// Open /dev/uinput for writing (fails when the user has no access).
++pub fn open() -> Result<File, String> {
++    OpenOptions::new()
++        .write(true)
++        .open(UINPUT_PATH)
++        .map_err(|err| format!("{UINPUT_PATH}: {err}"))
++}
++
++#[repr(C)]
++struct UinputUserDev {
++    name: [u8; 80],
++    bustype: u16,
++    vendor: u16,
++    product: u16,
++    version: u16,
++    ff_effects_max: u32,
++    absmax: [i32; 64],
++    absmin: [i32; 64],
++    absfuzz: [i32; 64],
++    absflat: [i32; 64],
++}
++
++/// A virtual absolute pointer + keyboard; destroyed on drop.
++pub struct UinputInput {
++    dev: File,
++    max: [i32; 2],
++}
++
++impl UinputInput {
++    pub fn new(dev: File, stream: &Stream) -> Result<Self, String> {
++        let (max, off_origin) = abs_max(stream)?;
++        if off_origin {
++            eprintln!(
++                "uinput: the stream starts at {:?}, but the pointer mapping assumes the stream covers the origin (single monitor)",
++                stream.position.unwrap_or([0, 0])
++            );
++        }
++        let fd = dev.as_raw_fd();
++        let set = |req: std::ffi::c_ulong, v: u16| -> Result<(), String> {
++            // SAFETY: a uinput ioctl taking an int on an open fd.
++            if unsafe { ioctl(fd, req, v as std::ffi::c_int) } < 0 {
++                return Err(format!("uinput ioctl 0x{req:x}: {}", std::io::Error::last_os_error()));
++            }
++            Ok(())
++        };
++        for ev in [EV_SYN, EV_KEY, EV_REL, EV_ABS] {
++            set(UI_SET_EVBIT, ev)?;
++        }
++        for k in declared_keys() {
++            set(UI_SET_KEYBIT, k)?;
++        }
++        for r in [REL_WHEEL, REL_HWHEEL] {
++            set(UI_SET_RELBIT, r)?;
++        }
++        for a in [ABS_X, ABS_Y] {
++            set(UI_SET_ABSBIT, a)?;
++        }
++        let mut u = UinputUserDev {
++            name: [0; 80],
++            bustype: 0x06, // BUS_VIRTUAL
++            vendor: 0x5345,
++            product: 0x0001,
++            version: 1,
++            ff_effects_max: 0,
++            absmax: [0; 64],
++            absmin: [0; 64],
++            absfuzz: [0; 64],
++            absflat: [0; 64],
++        };
++        let name = b"sm-desktop virtual input";
++        u.name[..name.len()].copy_from_slice(name);
++        u.absmax[ABS_X as usize] = max[0];
++        u.absmax[ABS_Y as usize] = max[1];
++        // SAFETY: UinputUserDev is repr(C) plain data; the slice covers it exactly.
++        let bytes = unsafe {
++            std::slice::from_raw_parts(&u as *const UinputUserDev as *const u8, std::mem::size_of::<UinputUserDev>())
++        };
++        let mut dev = dev;
++        dev.write_all(bytes).map_err(|err| format!("uinput setup: {err}"))?;
++        // SAFETY: UI_DEV_CREATE takes no argument.
++        if unsafe { ioctl(fd, UI_DEV_CREATE) } < 0 {
++            return Err(format!("uinput create: {}", std::io::Error::last_os_error()));
++        }
++        // Give the compositor a moment to pick the new device up.
++        std::thread::sleep(std::time::Duration::from_millis(300));
++        Ok(UinputInput { dev, max })
++    }
++
++    fn emit(&mut self, kind: u16, code: u16, value: i32) -> Result<(), String> {
++        let mut b = [0u8; 24]; // struct input_event on 64-bit: timeval(16) type code value
++        b[16..18].copy_from_slice(&kind.to_ne_bytes());
++        b[18..20].copy_from_slice(&code.to_ne_bytes());
++        b[20..24].copy_from_slice(&value.to_ne_bytes());
++        self.dev.write_all(&b).map_err(|err| format!("uinput write: {err}"))
++    }
++
++    fn syn(&mut self) -> Result<(), String> {
++        self.emit(EV_SYN, SYN_REPORT, 0)
++    }
++}
++
++impl Drop for UinputInput {
++    fn drop(&mut self) {
++        // SAFETY: UI_DEV_DESTROY takes no argument; the fd is still open.
++        unsafe {
++            ioctl(self.dev.as_raw_fd(), UI_DEV_DESTROY);
++        }
++    }
++}
++
++impl Input for UinputInput {
++    fn name(&self) -> &'static str {
++        "uinput"
++    }
++
++    fn post(
++        &mut self,
++        events: &[PlannedEvent],
++        mode: Mode,
++        target: Option<TargetBinding>,
++    ) -> Result<&'static str, String> {
++        if mode != Mode::Drive {
++            return input::ElementsOnly.post(events, mode, target);
++        }
++        let ops = input::ops(events)?;
++        // Map every key first so an unmapped keysym posts nothing.
++        for op in &ops {
++            if let Op::Key { keysym, .. } = op {
++                evdev_key(*keysym)?;
++            }
++        }
++        for op in ops {
++            match op {
++                Op::Motion { x, y } => {
++                    let x = (x.round() as i32).clamp(0, self.max[0]);
++                    let y = (y.round() as i32).clamp(0, self.max[1]);
++                    self.emit(EV_ABS, ABS_X, x)?;
++                    self.emit(EV_ABS, ABS_Y, y)?;
++                    self.syn()?;
++                }
++                Op::Button { button, press } => {
++                    self.emit(EV_KEY, button_code(button), press as i32)?;
++                    self.syn()?;
++                }
++                Op::Scroll { x_button, count } => {
++                    let (code, value) = scroll_rel(x_button, count);
++                    self.emit(EV_REL, code, value)?;
++                    self.syn()?;
++                }
++                Op::Key { keysym, press } => {
++                    let (code, shift) = evdev_key(keysym)?;
++                    if press {
++                        if shift {
++                            self.emit(EV_KEY, KEY_LEFTSHIFT, 1)?;
++                            self.syn()?;
++                        }
++                        self.emit(EV_KEY, code, 1)?;
++                        self.syn()?;
++                    } else {
++                        self.emit(EV_KEY, code, 0)?;
++                        self.syn()?;
++                        if shift {
++                            self.emit(EV_KEY, KEY_LEFTSHIFT, 0)?;
++                            self.syn()?;
++                        }
++                    }
++                }
++                Op::Sleep { ms } => std::thread::sleep(std::time::Duration::from_millis(ms)),
++            }
++        }
++        Ok("hid-events")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::keysyms;
++
++    fn typed(s: &str) -> Vec<(u16, bool)> {
++        s.chars().map(|c| evdev_key(keysyms::char_keysym(c).unwrap()).unwrap()).collect()
++    }
++
++    #[test]
++    fn uinput_types_a_url_and_a_capital() {
++        assert_eq!(typed("x.com"), vec![(45, false), (52, false), (46, false), (24, false), (50, false)]);
++        assert_eq!(typed("Hello"), vec![(35, true), (18, false), (38, false), (38, false), (24, false)]);
++        assert_eq!(typed("a1!?"), vec![(30, false), (2, false), (2, true), (53, true)]);
++        assert_eq!(typed("\n\t "), vec![(28, false), (15, false), (57, false)]);
++    }
++
++    #[test]
++    fn uinput_maps_named_keys() {
++        let k = |name: &str| evdev_key(keysyms::keysym(name).unwrap()).unwrap();
++        assert_eq!(k("return"), (28, false));
++        assert_eq!(k("escape"), (1, false));
++        assert_eq!(k("backspace"), (14, false));
++        assert_eq!(k("forwarddelete"), (111, false));
++        assert_eq!(k("left"), (105, false));
++        assert_eq!(k("pagedown"), (109, false));
++        assert_eq!(k("home"), (102, false));
++        assert_eq!(k("end"), (107, false));
++        assert_eq!(k("f1"), (59, false));
++        assert_eq!(k("f10"), (68, false));
++        assert_eq!(k("f12"), (88, false));
++        assert_eq!(k("ctrl"), (29, false));
++        assert_eq!(k("shift"), (42, false));
++        assert_eq!(k("alt"), (56, false));
++        assert_eq!(k("cmd"), (125, false));
++    }
++
++    #[test]
++    fn uinput_unmapped_keysym_names_it() {
++        let err = evdev_key(0x0100_20ac).unwrap_err();
++        assert!(err.contains("0x10020ac"), "{err}");
++        assert!(evdev_key(0x1008ff12).is_err());
++    }
++
++    #[test]
++    fn uinput_scroll_and_abs_range() {
++        assert_eq!(scroll_rel(4, 3), (REL_WHEEL, 3));
++        assert_eq!(scroll_rel(5, 2), (REL_WHEEL, -2));
++        assert_eq!(scroll_rel(6, 1), (REL_HWHEEL, -1));
++        assert_eq!(scroll_rel(7, 1), (REL_HWHEEL, 1));
++        let s = Stream { position: Some([0, 0]), size: Some([1920, 1080]), ..Default::default() };
++        assert_eq!(abs_max(&s), Ok(([1920, 1080], false)));
++        let s = Stream { position: Some([1920, 0]), size: Some([1280, 1024]), ..Default::default() };
++        assert_eq!(abs_max(&s), Ok(([3200, 1024], true)));
++        assert!(abs_max(&Stream::default()).is_err());
++        let keys = declared_keys();
++        for k in [BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, KEY_LEFTSHIFT, 28, 88, 125] {
++            assert!(keys.contains(&k), "{k}");
++        }
++    }
++
++    #[test]
++    fn uinput_fallback_only_on_missing_remote_desktop() {
++        assert!(remote_desktop_missing(
++            "portal: org.freedesktop.DBus.Error.UnknownMethod: No such interface \u{201c}org.freedesktop.portal.RemoteDesktop\u{201d} on object at path /org/freedesktop/portal/desktop"
++        ));
++        assert!(!remote_desktop_missing("portal: org.freedesktop.DBus.Error.UnknownMethod: No such interface \u{201c}org.freedesktop.portal.ScreenCast\u{201d}"));
++        assert!(!remote_desktop_missing("the portal request was cancelled"));
++        assert!(NO_INPUT.contains("RemoteDesktop") && NO_INPUT.contains("/dev/uinput"));
++    }
++}
+diff --git a/clients/linux/tests/bare_launch.rs b/clients/linux/tests/bare_launch.rs
+index bfb1479..f4f0d47 100644
+--- a/clients/linux/tests/bare_launch.rs
++++ b/clients/linux/tests/bare_launch.rs
+@@ -8,7 +8,7 @@ use std::process::Command;
+ #[test]
+ fn a_run_without_text_builds_no_screen_backend() {
+     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+-    let out = Command::new(env!("CARGO_BIN_EXE_freefall-linux"))
++    let out = Command::new(env!("CARGO_BIN_EXE_sm-desktop-linux"))
+         .args(["--brain", &format!("ws://127.0.0.1:{port}/v1/session")])
+         .env_remove("DISPLAY")
+         .env_remove("WAYLAND_DISPLAY")
+diff --git a/clients/linux/tests/xvfb_e2e.rs b/clients/linux/tests/xvfb_e2e.rs
+index 63ec25a..193ad04 100644
+--- a/clients/linux/tests/xvfb_e2e.rs
++++ b/clients/linux/tests/xvfb_e2e.rs
+@@ -224,6 +224,7 @@ fn xvfb_end_to_end() {
+             fake: false,
+             seconds: 20,
+             yes: false,
++            supervised: false,
+         };
+         assert!(real.monitor.is_some(), "the XInput2 monitor started");
+         let monitor = freefall_linux::require_monitor(Mode::DryRun, real.monitor).unwrap();

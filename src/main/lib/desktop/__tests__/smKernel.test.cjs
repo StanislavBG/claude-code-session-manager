@@ -76,7 +76,7 @@ test('ac-1 schema: upstream default unchanged; sm requires repo, tag, every asse
   expect(validatePin({ ...SM, kernelSource: 'other' }).ok).toBe(false);
   const shipped = readPin();
   expect(shipped.kernelSource).toBe('sm');
-  expect(shipped.smReleaseTag).toBe('desktop-kernel-v0.3.0-sd1');
+  expect(shipped.smReleaseTag).toBe('desktop-kernel-v0.3.0-sd2');
   expect(shipped.smSupervisedDrive).toBe(true);
 });
 

@@ -41,12 +41,12 @@ describe('readPin', () => {
   });
   test('shipped lock has the right shape, tools and URL', () => {
     const pin = readPin();
-    expect(Object.keys(pin).sort()).toEqual(['assets', 'kernelSource', 'mcpTools', 'protocol', 'publishedAt', 'repo', 'smAssets', 'smReleaseTag', 'smRepo', 'smSupervisedDrive', 'tag']);
+    expect(Object.keys(pin).sort()).toEqual(['assets', 'kernelSource', 'mcpTools', 'protocol', 'publishedAt', 'repo', 'smAssets', 'smReleaseTag', 'smRepo', 'smSupervisedDrive', 'smUinputInput', 'tag']);
     expect(pin.mcpTools).toEqual(TOOLS);
     expect(Object.keys(pin.assets).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64']);
     expect(Object.keys(pin.smAssets).sort()).toEqual(['linux-x64', 'win32-x64']);
-    expect(pin).toMatchObject({ kernelSource: 'sm', smRepo: 'StanislavBG/claude-code-session-manager', smReleaseTag: 'desktop-kernel-v0.3.0-sd1', smSupervisedDrive: true });
-    expect(assetFor(pin, 'linux', 'x64').url).toBe('https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd1/sm-desktop-linux-x64.tar.gz');
+    expect(pin).toMatchObject({ kernelSource: 'sm', smRepo: 'StanislavBG/claude-code-session-manager', smReleaseTag: 'desktop-kernel-v0.3.0-sd2', smSupervisedDrive: true, smUinputInput: true });
+    expect(assetFor(pin, 'linux', 'x64').url).toBe('https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd2/sm-desktop-linux-x64.tar.gz');
     // upstream path, on an explicit upstream fixture pin built from the shipped upstream fields
     const { kernelSource, smRepo, smReleaseTag, smAssets, smSupervisedDrive, ...up } = pin;
     const a = assetFor(up, 'linux', 'x64');

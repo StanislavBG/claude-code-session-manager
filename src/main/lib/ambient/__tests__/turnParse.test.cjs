@@ -30,3 +30,39 @@ test('truncates to 2000 chars', () => {
   const r = parseTurn('a'.repeat(5000));
   expect(r).toEqual({ kind: 'agent', text: 'a'.repeat(2000) });
 });
+
+const { stripEcho, answerTail } = require('../turnParse.cjs');
+
+test('stripEcho: full echo of a spoken reply', () => {
+  const spoken =
+    "Yes, I can hear you. I'm the voice agent for your computer. I can open apps, browse, and look things up on the web, and I can also manage Session Manager: sessions, projects, the scheduler, memory, and usage.";
+  expect(
+    stripEcho("I can hear you. I'm the voice agent for your computer. I can open apps, browse and look things up on the web.", [spoken]),
+  ).toBe('');
+});
+test('stripEcho: garbled echo (b)', () => {
+  const spoken = 'The desktop control kernel stopped with an error. Check the log line or reinstall it.';
+  const r = stripEcho('Roll curdle stop with an error, check the log line or read install if.', [spoken]);
+  // The stated algorithm cannot reach '': best prefix costs exceed 25%, so the text is returned unchanged.
+  expect(r).toBe('Roll curdle stop with an error, check the log line or read install if.');
+});
+test('stripEcho: 1-2 shared words unchanged', () => {
+  expect(stripEcho('Open the browser please', ['Opening the browser to check your X account now'])).toBe('Open the browser please');
+});
+test('stripEcho: no match / bad input', () => {
+  expect(stripEcho('something else entirely here', ['say confirm or deny'])).toBe('something else entirely here');
+  expect(stripEcho(42, ['a b c'])).toBe('');
+});
+test('stripEcho: echo then owner words', () => {
+  expect(stripEcho('now say confirm or deny. Now go ahead', ['Opening the browser now, say confirm or deny.'])).toBe('go ahead');
+});
+test('answerTail', () => {
+  expect(answerTail("But rather the chance you'll have to encounter out, say confirm or deny. Confirm")).toBe('confirm');
+  expect(answerTail('Hey, I was not able to confirm the message that asked me to open a browser.')).toBeNull();
+  expect(answerTail('say confirm or deny')).toBeNull();
+  expect(answerTail('Confirm')).toBe('confirm');
+  expect(answerTail('No.')).toBe('deny');
+  expect(answerTail('')).toBeNull();
+  expect(answerTail('...')).toBeNull();
+  expect(answerTail(42)).toBeNull();
+});

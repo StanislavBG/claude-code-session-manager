@@ -1,10 +1,11 @@
 'use strict';
 
-/** Spoken once per desktop run when the screen-share picker waits for the owner. */
-const PORTAL_WAIT_SAY = 'Choose the screen to share in the dialog on your screen.';
 // Built-in Ambient Agent drivers: sm (one allow-listed agent op), session (focus /
 // dictate / new session after confirm) and desktop (one FreeFall task). Every
 // collaborator comes through deps; defaultDeps() lazily requires the real modules.
+
+/** Spoken once per desktop run when the screen-share picker waits for the owner. */
+const PORTAL_WAIT_SAY = 'Choose the screen to share in the dialog on your screen.';
 
 const path = require('path');
 const { z } = require('zod');

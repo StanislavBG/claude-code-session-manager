@@ -67,7 +67,7 @@ mid-task, so they are always answered no. If FreeFall is not installed, the answ
 
 <h2>Supervised drive (Linux)</h2>
 
-<p>On a desktop with no remote keyboard or mouse (e.g. Pop!_OS COSMIC), see <a href="ambient-agent.html#desktop-unavailable">When the desktop cannot be driven</a>.</p>
+<p>On a desktop with no remote keyboard or mouse (e.g. Pop!_OS COSMIC), drive works through <code>/dev/uinput</code> when the pinned sd2 kernel (or newer) is installed and <code>/dev/uinput</code> is writable; otherwise it is refused with "cannot click or type here". See <a href="ambient-agent.html#desktop-unavailable">When the desktop cannot be driven</a>.</p>
 
 <p>In <strong>drive</strong> mode the agent moves your mouse and keyboard, so you must be at the
 computer. Start it yourself: the Run a task row, a typed "computer, ..." in a chat, or by voice, with the Default mode set to drive; or ask an agent

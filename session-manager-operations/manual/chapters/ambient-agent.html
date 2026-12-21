@@ -92,7 +92,9 @@ to Session Manager; say <strong>"deny"</strong> and nothing is sent.</p>
 
 <p>Some desktops share the screen but offer no remote keyboard or mouse: their screen-sharing
 portal has no <strong>RemoteDesktop</strong> part. This is known on <strong>Pop!_OS COSMIC</strong>.
-There desktop control can watch the screen and guide you, but it cannot drive: it cannot open,
+On COSMIC, drive still works through <code>/dev/uinput</code> when the pinned <strong>sd2</strong>
+kernel (or newer) is installed and <code>/dev/uinput</code> is writable by you. Without both,
+desktop control can watch the screen and guide you, but it cannot drive: it cannot open,
 click, type or navigate for you.</p>
 
 <ul>

@@ -1672,6 +1672,12 @@ const voiceSetTurnDetector = z.object({
   schemaVersion: z.number().int().optional(),
 }).passthrough();
 
+const voiceSetSubmit = z.object({
+  autoSubmit: z.boolean(),
+  delayMs: z.number().int().min(1000).max(30000),
+  onMicStop: z.enum(['send', 'keep', 'cancel']),
+}).strict();
+
 const voiceSetRecording = z.boolean();
 // voice:ensure-mic takes no payload; its result shape (mirrors VoiceEnsureMicResult in api.d.ts).
 const voiceEnsureMicResult = z.object({ status: z.enum(['granted', 'denied']) });
@@ -2023,6 +2029,7 @@ module.exports = {
     voiceSetHotkey,
     voiceSetDevicePref,
     voiceSetTurnDetector,
+    voiceSetSubmit,
     voiceSetRecording,
     voiceEnsureMicResult,
     voiceTranscribe,

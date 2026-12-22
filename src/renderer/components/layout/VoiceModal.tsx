@@ -4,7 +4,8 @@ import { VoiceButton, TTSToggle } from '../VoiceButton'
 import { MicDevicePicker } from '../MicDevicePicker'
 import { MicLevelMeter } from '../MicLevelMeter'
 import { SubmitCountdown } from '../SubmitCountdown'
-import { useVoice, isAmbientEnabled, setAmbientEnabledLocal } from '../../state/voice'
+import { VOICE_COMMANDS } from '../../lib/voiceCommands'
+import { useVoice, VOICE_ON_MIC_STOP, SUBMIT_DELAY_MIN_MS, SUBMIT_DELAY_MAX_MS, type VoiceOnMicStop, isAmbientEnabled, setAmbientEnabledLocal } from '../../state/voice'
 import { useToast } from '../../state/toast'
 import { DesktopControlSection } from '../DesktopControlSection'
 import { Choice } from '../ui/Choice'
@@ -45,6 +46,16 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             <VoiceRow label="Read replies aloud" hint="Speak the agent's answers back to you.">
               <TTSToggle />
             </VoiceRow>
+            <VoiceRow label="Auto-send" hint="Send the dictated text after a pause.">
+              <AutoSubmitToggle />
+            </VoiceRow>
+            <VoiceRow label="Send delay" hint="Seconds of silence before auto-send.">
+              <SubmitDelayInput />
+            </VoiceRow>
+            <VoiceRow label="When the mic stops" hint="Send, keep or cancel the pending text.">
+              <OnMicStopSelect />
+            </VoiceRow>
+            <VoiceCommandHint />
             <VoiceRow label="Mic check" hint="Walk through a short test of your microphone.">
               <MicCheckButton page />
             </VoiceRow>
@@ -72,6 +83,12 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
             <TTSToggle />
             <AmbientToggle />
           </div>
+          <div className="flex items-center gap-3 flex-wrap">
+            <AutoSubmitToggle />
+            <SubmitDelayInput />
+            <OnMicStopSelect />
+          </div>
+          <VoiceCommandHint />
           <HotkeyHint />
           <div className="flex items-center gap-4 flex-wrap">
             <MicCheckButton />
@@ -82,6 +99,88 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
         </div>
       )}
     </TabModal>
+  )
+}
+
+/** Persist the current submit settings with one field overridden. */
+function persistSubmit(patch: Partial<{ autoSubmit: boolean; delayMs: number; onMicStop: VoiceOnMicStop }>) {
+  const v = useVoice.getState()
+  const state = { autoSubmit: v.autoSubmit, delayMs: v.submitDelayMs, onMicStop: v.onMicStop, ...patch }
+  const fn = window.api?.voice?.setSubmit
+  if (typeof fn !== 'function') return
+  fn(state).catch((e: unknown) => toast.error(`Could not save voice send settings: ${String(e)}`))
+}
+
+export function AutoSubmitToggle() {
+  const autoSubmit = useVoice((s) => s.autoSubmit)
+  return (
+    <label className="flex items-center gap-2 text-xs text-fg-dim">
+      <input
+        type="checkbox"
+        data-testid="voice-autosubmit-toggle"
+        checked={autoSubmit}
+        onChange={(e) => {
+          const v = e.target.checked
+          useVoice.getState().setAutoSubmit(v)
+          persistSubmit({ autoSubmit: v })
+        }}
+      />
+      Auto-send
+    </label>
+  )
+}
+
+export function SubmitDelayInput() {
+  const ms = useVoice((s) => s.submitDelayMs)
+  return (
+    <label className="flex items-center gap-2 text-xs text-fg-dim">
+      <input
+        type="number"
+        data-testid="voice-submit-delay"
+        className="w-16 rounded border border-line bg-bg px-1 py-0.5 text-fg"
+        min={SUBMIT_DELAY_MIN_MS / 1000}
+        max={SUBMIT_DELAY_MAX_MS / 1000}
+        step={1}
+        value={ms / 1000}
+        onChange={(e) => {
+          const n = Number(e.target.value)
+          if (!Number.isFinite(n)) return
+          useVoice.getState().setSubmitDelayMs(n * 1000)
+          persistSubmit({ delayMs: useVoice.getState().submitDelayMs })
+        }}
+      />
+      s
+    </label>
+  )
+}
+
+const ON_MIC_STOP_LABEL: Record<VoiceOnMicStop, string> = { send: 'Send', keep: 'Keep text', cancel: 'Cancel' }
+
+export function OnMicStopSelect() {
+  const v = useVoice((s) => s.onMicStop)
+  return (
+    <select
+      data-testid="voice-onmicstop-select"
+      aria-label="When the mic stops"
+      className="rounded border border-line bg-bg px-1 py-0.5 text-xs text-fg"
+      value={v}
+      onChange={(e) => {
+        const next = e.target.value as VoiceOnMicStop
+        useVoice.getState().setOnMicStop(next)
+        persistSubmit({ onMicStop: useVoice.getState().onMicStop })
+      }}
+    >
+      {VOICE_ON_MIC_STOP.map((o) => <option key={o} value={o}>{ON_MIC_STOP_LABEL[o]}</option>)}
+    </select>
+  )
+}
+
+export function VoiceCommandHint() {
+  const words = VOICE_COMMANDS.map((c) => `“${c.label}”`).join(', ')
+  return (
+    <p className="text-xs text-fg-faint" data-testid="voice-command-hint">
+      Say {words} to control the prompt.
+    </p>
   )
 }
 

@@ -18,6 +18,13 @@
  * F5/F7 invariant: writes preserve unknown top-level keys so the hotkey-config
  * writer doesn't clobber the device/wizard subtrees (and vice versa).
  * Last-writer-wins within a single subtree is acceptable per F5 PRD v2 §Persistence.
+ *
+ * Exception to preserve-unknown-keys: the legacy top-level `dictationMode` key
+ * (dead; no code reads or writes it) is deleted by writeMerged on every write
+ * and stripped by readRaw, so old user files shed it.
+ *
+ * `submit` subtree: { autoSubmit: boolean, delayMs: int 1000-30000,
+ * onMicStop: 'send'|'keep'|'cancel' } — voice auto-send settings.
  */
 
 const fs = require('node:fs');
@@ -117,7 +124,9 @@ async function readRaw() {
   try {
     const raw = await fsp.readFile(p, 'utf8');
     const data = JSON.parse(raw);
-    return (data && typeof data === 'object') ? data : null;
+    if (!data || typeof data !== 'object') return null;
+    delete data.dictationMode;
+    return data;
   } catch (e) {
     if (e.code !== 'ENOENT') {
       console.warn('[voiceSettings] readRaw failed:', e.message);
@@ -139,6 +148,7 @@ async function writeMerged(patch) {
   const run = async () => {
     const existing = (await readRaw()) || {};
     const next = { ...existing, ...patch };
+    delete next.dictationMode;
     await config.writeTextAtomic(storePath(), JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     return { ok: true };
   };
@@ -348,6 +358,37 @@ async function saveTtsEnabled(enabled) {
   return writeMerged(patch);
 }
 
+// ──────────────────────────────────────────── Submit (auto-send) settings
+const ON_MIC_STOP = Object.freeze(['send', 'keep', 'cancel']);
+const SUBMIT_DELAY_MIN = 1000;
+const SUBMIT_DELAY_MAX = 30000;
+const DEFAULT_SUBMIT = Object.freeze({ autoSubmit: true, delayMs: 8000, onMicStop: 'send' });
+
+/** Per-field normalize; any invalid field falls back to its default. */
+function normalizeSubmit(s) {
+  const o = s && typeof s === 'object' ? s : {};
+  return {
+    autoSubmit: typeof o.autoSubmit === 'boolean' ? o.autoSubmit : DEFAULT_SUBMIT.autoSubmit,
+    delayMs: Number.isInteger(o.delayMs) && o.delayMs >= SUBMIT_DELAY_MIN && o.delayMs <= SUBMIT_DELAY_MAX
+      ? o.delayMs : DEFAULT_SUBMIT.delayMs,
+    onMicStop: ON_MIC_STOP.includes(o.onMicStop) ? o.onMicStop : DEFAULT_SUBMIT.onMicStop,
+  };
+}
+
+async function loadSubmit() {
+  const raw = await readRaw();
+  return normalizeSubmit(raw && raw.submit);
+}
+
+async function saveSubmit(state) {
+  const submit = normalizeSubmit(state);
+  const raw = await readRaw();
+  const patch = { submit };
+  if (!raw || typeof raw.schemaVersion !== 'number') patch.schemaVersion = SCHEMA_VERSION;
+  await writeMerged(patch);
+  return { ok: true, state: submit };
+}
+
 // ──────────────────────────────────────────── Speech engine
 // Top-level `engine` on voice.json: 'moonshine' (default, renderer) or
 // 'parakeet' (main-process ONNX). Unknown/absent values read as 'moonshine'.
@@ -371,6 +412,10 @@ async function saveEngine(engine) {
 }
 
 module.exports = {
+  loadSubmit,
+  saveSubmit,
+  normalizeSubmit,
+  DEFAULT_SUBMIT,
   ENGINES,
   normalizeEngine,
   loadEngine,

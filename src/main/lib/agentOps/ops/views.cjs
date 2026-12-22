@@ -52,6 +52,7 @@ function defaultImpl() {
     voiceEngineStatus: notWired('voiceEngineStatus'),
     voiceTtsEnabled: () => require(M + 'voiceSettings.cjs').loadTtsEnabled(),
     voiceTurnDetector: () => require(M + 'voiceWizard.cjs').getTurnDetector(),
+    voiceSubmit: () => require(M + 'voiceSettings.cjs').loadSubmit(),
     voiceWizardState: () => require(M + 'voiceWizard.cjs').wizardState(),
     // web_remote.view (webRemote.cjs)
     webRemoteAuditTail: (/** @type {number|undefined} */ n) => require(M + 'webRemote.cjs').auditTail(n),
@@ -232,12 +233,13 @@ module.exports = [
       if (a.what === 'config_path') return i.telemetryConfigPath();
       return i.telemetryRecentRecords();
     }),
-  view('voice.view', 'Voice reads: what engine_status|tts_enabled|turn_detector|wizard_state (as voice:*).',
-    union([w('engine_status'), w('tts_enabled'), w('turn_detector'), w('wizard_state')]),
+  view('voice.view', 'Voice reads: what engine_status|tts_enabled|turn_detector|submit|wizard_state (as voice:*).',
+    union([w('engine_status'), w('tts_enabled'), w('turn_detector'), w('submit'), w('wizard_state')]),
     (a, i) => {
       if (a.what === 'engine_status') return i.voiceEngineStatus();
       if (a.what === 'tts_enabled') return i.voiceTtsEnabled();
       if (a.what === 'turn_detector') return i.voiceTurnDetector();
+      if (a.what === 'submit') return i.voiceSubmit();
       return i.voiceWizardState();
     }),
   view('web_remote.view', 'Web remote reads: what audit_tail (lines) | services_list (as webRemote:*); tokens and pairing codes stripped.',

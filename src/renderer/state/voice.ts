@@ -63,6 +63,20 @@ export type HotkeyState =
 
 export type HotkeyMode = 'hold' | 'toggle'
 
+export type VoiceOnMicStop = 'send' | 'keep' | 'cancel'
+export const VOICE_ON_MIC_STOP: readonly VoiceOnMicStop[] = ['send', 'keep', 'cancel']
+export const SUBMIT_DELAY_MIN_MS = 1000
+export const SUBMIT_DELAY_MAX_MS = 30_000
+
+function isValidSubmitSettings(v: unknown): v is { autoSubmit: boolean; delayMs: number; onMicStop: VoiceOnMicStop } {
+  if (!v || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  return typeof o.autoSubmit === 'boolean'
+    && typeof o.delayMs === 'number' && Number.isInteger(o.delayMs)
+    && o.delayMs >= SUBMIT_DELAY_MIN_MS && o.delayMs <= SUBMIT_DELAY_MAX_MS
+    && VOICE_ON_MIC_STOP.includes(o.onMicStop as VoiceOnMicStop)
+}
+
 interface VoiceState {
   isRecording: boolean
   /**
@@ -87,6 +101,8 @@ interface VoiceState {
   autoSubmit: boolean
   /** ms after the last onFinal before auto-submit + mic-close fires. */
   submitDelayMs: number
+  /** What a mic stop does with pending text: send (default), keep, or cancel. Persisted; stop behaviour consumes it later. */
+  onMicStop: VoiceOnMicStop
   /** performance.now() when the current submit countdown began. null = not armed. */
   submitCountdownStartAt: number | null
   lastTranscript: string
@@ -177,6 +193,9 @@ interface VoiceState {
   toggleTTS: () => void
   setAutoSubmit: (v: boolean) => void
   setSubmitDelayMs: (ms: number) => void
+  setOnMicStop: (v: VoiceOnMicStop) => void
+  /** Seed autoSubmit/submitDelayMs/onMicStop from voice.json; any failure keeps defaults + one warn. */
+  loadSubmitSettings: () => Promise<void>
   /** Cancel an armed submit countdown (e.g. user typed manually). */
   cancelSubmit: () => void
   /** F6: kill-switch setter. */
@@ -544,6 +563,7 @@ export const useVoice = create<VoiceState>((set, get) => {
   ttsEnabled: false,
   autoSubmit: true,
   submitDelayMs: 8000,
+  onMicStop: 'send',
   submitCountdownStartAt: null,
   lastTranscript: '',
   lastPartial: '',
@@ -987,7 +1007,24 @@ export const useVoice = create<VoiceState>((set, get) => {
       })
   },
   setAutoSubmit: (v) => set({ autoSubmit: v }),
-  setSubmitDelayMs: (ms) => set({ submitDelayMs: Math.max(500, Math.min(13_000, Math.floor(ms))) }),
+  setSubmitDelayMs: (ms) => set({ submitDelayMs: Math.max(SUBMIT_DELAY_MIN_MS, Math.min(SUBMIT_DELAY_MAX_MS, Math.floor(ms))) }),
+  setOnMicStop: (v) => set({ onMicStop: VOICE_ON_MIC_STOP.includes(v) ? v : 'send' }),
+  loadSubmitSettings: async () => {
+    let v: unknown
+    try {
+      const fn = window.api?.voice?.getSubmit
+      if (typeof fn !== 'function') throw new Error('getSubmit unavailable')
+      v = await fn()
+    } catch (e) {
+      log.warn('voice', 'submit settings load failed; using defaults', { error: String(e) })
+      return
+    }
+    if (!isValidSubmitSettings(v)) {
+      log.warn('voice', 'submit settings invalid shape; using defaults')
+      return
+    }
+    set({ autoSubmit: v.autoSubmit, submitDelayMs: v.delayMs, onMicStop: v.onMicStop })
+  },
   cancelSubmit: () => cancelSubmitInternal(),
   setPartialsEnabled: (v) => {
     if (get().partialsEnabled === v) return

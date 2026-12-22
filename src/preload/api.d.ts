@@ -766,6 +766,19 @@ export interface VoiceSetTurnDetectorResult {
   state: VoiceTurnDetectorState;
 }
 
+/** Voice auto-send settings (voice.json `submit`). */
+export interface VoiceSubmitSettings {
+  autoSubmit: boolean;
+  /** 1000-30000 ms. */
+  delayMs: number;
+  onMicStop: 'send' | 'keep' | 'cancel';
+}
+
+export interface VoiceSetSubmitResult {
+  ok: boolean;
+  state: VoiceSubmitSettings;
+}
+
 export type VoiceEngine = 'moonshine' | 'parakeet';
 
 export type VoiceTranscribeResult =
@@ -3642,6 +3655,10 @@ export interface SessionManagerAPI {
     getTurnDetector: () => Promise<VoiceTurnDetectorState>;
     /** F8 — persist turn-detector settings. */
     setTurnDetector: (state: VoiceTurnDetectorState) => Promise<VoiceSetTurnDetectorResult>;
+    /** Read persisted voice auto-send settings. */
+    getSubmit: () => Promise<VoiceSubmitSettings>;
+    /** Persist voice auto-send settings. */
+    setSubmit: (state: VoiceSubmitSettings) => Promise<VoiceSetSubmitResult>;
     /** Transcribe one finished 16 kHz mono segment with the main-process Parakeet engine. */
     transcribe: (samples: Float32Array) => Promise<VoiceTranscribeResult>;
     getEngineStatus: () => Promise<VoiceEngineStatus>;

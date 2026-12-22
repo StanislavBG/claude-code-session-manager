@@ -36,6 +36,7 @@ function defaultImpl() {
       return { ok: true, ttsEnabled: enabled };
     },
     voiceSetTurnDetector: (/** @type {any} */ s) => require('../../../voiceWizard.cjs').setTurnDetector(s),
+    voiceSetSubmit: (/** @type {any} */ s) => require('../../../voiceSettings.cjs').saveSubmit(s),
     voiceWizardComplete: () => require('../../../voiceWizard.cjs').wizardComplete(),
     desktopInstall: () => require('../../desktop/freefallInstall.cjs').ensureInstalled(),
     desktopRemove: (/** @type {any} */ o) => require('../../desktop/desktopCleanup.cjs').removeDesktopControl(o || {}),
@@ -198,6 +199,12 @@ module.exports = [
     summary: 'Set the voice turn detector (as voice:set-turn-detector).',
     args: schemas.voiceSetTurnDetector,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).voiceSetTurnDetector(a)),
+  }),
+  defineOp({
+    name: 'voice.set_submit', kind: 'set',
+    summary: 'Set voice auto-send: autoSubmit, delayMs 1000-30000, onMicStop send|keep|cancel (as voice:set-submit).',
+    args: schemas.voiceSetSubmit,
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).voiceSetSubmit(a)),
   }),
   defineOp({
     name: 'voice.wizard_complete', kind: 'set',

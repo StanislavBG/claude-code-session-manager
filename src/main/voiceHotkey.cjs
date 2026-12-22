@@ -444,6 +444,8 @@ function registerHotkeyHandlers() {
   ipcMain.handle('voice:wizard-state', () => voiceWizard.wizardState());
   ipcMain.handle('voice:wizard-complete', () => voiceWizard.wizardComplete());
   ipcMain.handle('voice:get-turn-detector', () => voiceWizard.getTurnDetector());
+  ipcMain.handle('voice:get-submit', () => voiceSettings.loadSubmit());
+  ipcMain.handle('voice:set-submit', validated(schemas.voiceSetSubmit, (state) => voiceSettings.saveSubmit(state)));
   ipcMain.handle('voice:set-turn-detector', validated(schemas.voiceSetTurnDetector, (state) => voiceWizard.setTurnDetector(state)));
 
   // TTS toggle persistence (top-level `ttsEnabled` on voice.json).

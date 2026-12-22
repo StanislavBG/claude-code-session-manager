@@ -463,6 +463,7 @@ export function App() {
     // F1 push-to-talk: fetch initial config + subscribe to hotkey events.
     // Mode is read off a ref so the listener (registered once) sees fresh
     // mode after a config change.
+    void useVoice.getState().loadSubmitSettings()
     window.api.voice.getHotkeyConfig()
       .then((cfg) => { hotkeyModeRef.current = cfg.mode })
       .catch((e) => log.warn('voice-hotkey', 'getHotkeyConfig failed', { error: String(e) }))

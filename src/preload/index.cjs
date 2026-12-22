@@ -266,6 +266,8 @@ contextBridge.exposeInMainWorld('api', {
     setTtsEnabled: (enabled) => ipcRenderer.invoke('voice:set-tts-enabled', !!enabled),
     getTurnDetector: () => ipcRenderer.invoke('voice:get-turn-detector'),
     setTurnDetector: (state) => ipcRenderer.invoke('voice:set-turn-detector', state),
+    getSubmit: () => ipcRenderer.invoke('voice:get-submit'),
+    setSubmit: (state) => ipcRenderer.invoke('voice:set-submit', state),
     // Speech engine: 'moonshine' (renderer) | 'parakeet' (main-process ONNX).
     transcribe: (samples) => ipcRenderer.invoke('voice:transcribe', samples),
     getEngineStatus: () => ipcRenderer.invoke('voice:engine-status'),

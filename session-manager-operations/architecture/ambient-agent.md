@@ -52,6 +52,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    ```json
    { "say": "string ≤ 400 chars", "action":
      { "kind": "none" }
+   | { "kind": "ignore" }
    | { "kind": "op", "op": "settings.set", "args": { } }
    | { "kind": "focus", "epicId": "…" }
    | { "kind": "dictate", "epicId": "…", "text": "…" }
@@ -59,6 +60,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | { "kind": "new_project", "name": "…", "prompt": "…" }
    | { "kind": "desktop", "text": "…", "mode": "guide|background|drive" } }
    ```
+   `ignore` (the only kind whose `say` may be `""`) is for fragments, background chatter or speech clearly not addressed to the agent — never for a short addressed request. On a voice turn the service stays silent: no TTS, no agent entry, audit action `ignore`, state back to `listening`, and the turn is left out of the next judge's HISTORY. A typed turn judged `ignore` answers "I didn't catch that.". Confirm/deny answers and the stop word are consumed before the judge.
 4. **Plan check (plain code)**: an `op` must be on `AMBIENT_OPS` (allow-list, below) and its args must pass the
    op's own zod schema; an unknown op, bad args or unknown `epicId` becomes `none` + a spoken reason.
    **Confirm gate**: every `set` op, `new_session`, `new_project`, `desktop` with mode `drive|background`, and any dictation

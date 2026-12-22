@@ -442,7 +442,7 @@ function createAmbientService(input) {
     let res;
     try {
       res = await deps.judgeTurn(
-        { text: parsed.text, history: lastTurns.slice(0, -1).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), projects: projects(), drivers: judgeDrivers() },
+        { text: parsed.text, history: lastTurns.slice(0, -1).filter((t) => !t.ignored).map((t) => ({ source: t.source, text: t.text, say: t.say })), ops, sessions: sessions(), projects: projects(), drivers: judgeDrivers() },
         { model: settings.model, signal: current.controller.signal },
       );
     } catch { res = { say: "Sorry, I couldn't reach the model.", action: { kind: 'none' }, error: 'intent-failed' }; }
@@ -457,6 +457,10 @@ function createAmbientService(input) {
     const fail = (s, code) => { speakOut(s, entry, { code }); audit(turnId, a.kind, false, s); };
     switch (a.kind) {
       case 'none': speakOut(res.say, entry); audit(turnId, 'none', true, res.say); return;
+      case 'ignore':
+        // Background speech: silent for voice turns only (no speak, no agent entry, kept out of HISTORY).
+        if (entry && entry.source === 'voice') { entry.ignored = true; audit(turnId, 'ignore', true, ''); return; }
+        speakOut("I didn't catch that.", entry); audit(turnId, 'ignore', true, "I didn't catch that."); return;
       case 'focus':
         if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.", 'unknown-session');
         return runDriver(item, 'session', { name: 'focus', args: { epicId: a.epicId } }, 'focus', true);

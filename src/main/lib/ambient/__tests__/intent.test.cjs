@@ -188,3 +188,12 @@ describe('web fallback to new_session when desktop is unavailable', () => {
     expect(ok({ kind: 'new_session', cwd: '/p/a', bogus: 1 })).toBe(false);
   });
 });
+
+test('buildPrompt: fallbackFor is advertised only on new_session, never on new_project (strict schema rejects it there)', () => {
+  const p = buildPrompt({ text: 'hi', history: [], sessions: [], ops: [] });
+  const proj = p.split('\n').find((l) => l.includes('"kind":"new_project"'));
+  const sess = p.split('\n').find((l) => l.includes('"kind":"new_session"'));
+  expect(proj).toBeTruthy();
+  expect(proj).not.toContain('fallbackFor');
+  expect(sess).toContain('fallbackFor');
+});

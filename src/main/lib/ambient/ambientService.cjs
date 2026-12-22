@@ -32,6 +32,7 @@ const MAX_QUEUE = 3;
 const MAX_LAST = 10;
 const STOP_BUDGET_MS = 1200;
 const MAX_NEEDS = 5;
+const DESKTOP_FALLBACK_SAY = 'Desktop control is not available here, so I can start a session for that.';
 const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', new_project: 'Creating project', desktop: 'Controlling the desktop' };
 const speakFallbackMs = (text) => Math.max(4000, 90 * String(text || '').length);
 const turnParse = require('./turnParse.cjs');
@@ -465,7 +466,16 @@ function createAmbientService(input) {
       case 'new_session': {
         const rc = require('./builtinDrivers.cjs').resolveProjectCwd(a.cwd, projectCwds());
         if (!rc.ok) return fail(rc.say, 'unknown-project');
-        if (!(await gate(item, res.say))) return;
+        let ask = res.say;
+        if (a.fallbackFor === 'desktop') {
+          await refreshDriversBounded();
+          if (myGen !== gen || current.controller.signal.aborted) return;
+          const desk = rawDrivers.find((d) => d.id === 'desktop');
+          if (desk && (desk.ready === false || (Array.isArray(desk.modes) && !desk.modes.includes('drive')))) {
+            ask = `${DESKTOP_FALLBACK_SAY} ${String(res.say || '').trim()}`.trim();
+          }
+        }
+        if (!(await gate(item, ask))) return;
         const args = { cwd: rc.cwd, prompt: a.prompt || parsed.text };
         if (a.agentType) args.agentType = a.agentType;
         if (a.tag) args.tag = a.tag;

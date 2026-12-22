@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect, vi, afterEach } from 'vitest';
+import { test, expect, vi, afterEach, describe } from 'vitest';
 const { createAmbientService } = require('../ambientService.cjs');
 const { parseTurn } = require('../turnParse.cjs');
 const { isAmbientAllowed } = require('../ambientOps.cjs');
@@ -1035,4 +1035,41 @@ test('6303: farewell off writes no Stopped entry; an explicit stop() still logs 
   t.svc.stop(); await vi.advanceTimersByTimeAsync(5000);
   expect(texts().filter((x) => String(x).startsWith('Stopped'))).toEqual(['Stopped']);
   vi.useRealTimers();
+});
+
+describe('ac-5: desktop fallback prefix on new_session', () => {
+  const PREFIX = 'Desktop control is not available here, so I can start a session for that.';
+  const run = async (action, deskList) => {
+    vi.useFakeTimers();
+    const judgeTurn = vi.fn(async () => ({ say: 'Start a session to check the weather?', action }));
+    const m = mk({ judgeTurn, registry: { getDriver: (id) => m2.drivers[id], listDrivers: async () => [{ id: 'session', ready: true }, deskList], stopAll: vi.fn(async () => ({})) } });
+    var m2 = m;
+    m.svc.setEnabled(true, { silent: true });
+    await flush();
+    m.svc.handleTurn({ source: 'voice', text: 'what is the weather' });
+    await flush();
+    const first = m.spoken[0];
+    m.svc.handleTurn({ source: 'voice', text: 'yes' });
+    await flush();
+    return { first, m };
+  };
+  const fb = { kind: 'new_session', cwd: '/p/a', prompt: 'weather', fallbackFor: 'desktop' };
+  test.each([
+    [{ id: 'desktop', ready: false, reason: 'mac' }],
+    [{ id: 'desktop', ready: true, modes: ['guide'] }],
+  ])('prefix spoken first, gate stays, result after: %j', async (desk) => {
+    const { first, m } = await run(fb, desk);
+    expect(first.startsWith(PREFIX)).toBe(true);
+    expect(first).toMatch(/say confirm or deny\.$/);
+    expect(m.runs.map((r) => r.action.name)).toEqual(['new_session']);
+    expect(m.spoken.at(-1)).toBe('session ok');
+    expect(m.spoken.indexOf('session ok')).toBeGreaterThan(0);
+  });
+  test('no prefix without fallbackFor or with drive available', async () => {
+    const a = await run({ kind: 'new_session', cwd: '/p/a' }, { id: 'desktop', ready: false, reason: 'mac' });
+    expect(a.first.startsWith(PREFIX)).toBe(false);
+    const b = await run(fb, { id: 'desktop', ready: true, modes: ['guide', 'drive'] });
+    expect(b.first.startsWith(PREFIX)).toBe(false);
+    expect(b.m.runs.map((r) => r.action.name)).toEqual(['new_session']);
+  });
 });

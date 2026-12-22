@@ -45,7 +45,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | starts with `prompt` + words | `{ kind:'dictate', text }` into the **target session** |
    | starts with `prompt to <name>` + words | `{ kind:'dictate', target:<name>, text }` |
    | anything else | `{ kind:'agent' }` → step 3 |
-3. **Intent (model judges, `intent.judgeTurn`)**: framed as a voice agent that operates the owner's *whole machine* (Session Manager is one driver). Routing rule: apps, browser, websites, web lookups, files and windows are `desktop` — `drive` to act, `guide` to look up or answer, never `background` (needs an app name); `desktop.text` ≤ 500 chars; ops only for SM's own state. Drivers are passed with titles and action summaries. Input = the turn text, the last 6 turns/replies, the
+3. **Intent (model judges, `intent.judgeTurn`)**: framed as a voice agent that operates the owner's *whole machine* (Session Manager is one driver). Routing rule: apps, browser, websites, web lookups, files and windows are `desktop` — `drive` to act, `guide` to look up or answer, never `background` (needs an app name); `desktop.text` ≤ 500 chars; ops only for SM's own state. Web fallback: when desktop is not ready or lacks `drive` but the `session` driver is ready, web lookups, research and browser tasks go to `new_session` (cwd from PROJECTS, prompt = the task, `fallbackFor: 'desktop'`); the service then prefixes the confirm question with "Desktop control is not available here, so I can start a session for that." and keeps the gate. With the session driver not ready, the plain desktop refusal stays. Drivers are passed with titles and action summaries. Input = the turn text, the last 6 turns/replies, the
    ops catalog subset the agent may use (names, summaries, args JSON schema), open sessions
    (`{epicId, title, project}` ≤ 40), `PROJECTS` (known project `{name, cwd}` list, ≤ 60 — `new_session.cwd` must be copied from it, else `none` + ask which project) and driver list. Output (zod-validated, else fail-safe `none`):
 
@@ -251,7 +251,7 @@ Named `new_session` / `new_project` refusals (spoken):
 - "I could not understand that session request." · "The new session did not start." · "I don't know a project called <name>." · "There is no agent called <x>." · "There is no tag called <x>." · "I could not check the project list."
 - "I can't use that name: <error>" · "I don't know where to put new projects." · "A folder named <name> already exists, so I did not create it." · "I could not create <name>: <error>" · "I created <name> but the session did not start."
 
-Driver readiness reasons (e.g. `mac-embedded-kernel-pending`) appear in `drivers[].reason`.
+Driver readiness reasons (e.g. `mac-embedded-kernel-pending`, rendered as its `desktopRefusals.json` sentence, which says Mac desktop control is not available yet and is not a setting) appear in `drivers[].reason`. When desktop is unavailable and the session driver is ready, the judge routes web tasks to `new_session` instead of only speaking that reason.
 
 ## Delivery plans
 

@@ -2,7 +2,7 @@
   "portal-dialog-unanswered": "The screen-share dialog was not answered, so desktop control did not start. Choose a screen in the dialog and ask again.",
   "_unknown": "Desktop control could not finish that. Try again.",
   "not-installed": "Desktop control is not installed yet. Press Install first.",
-  "mac-embedded-kernel-pending": "Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet.",
+  "mac-embedded-kernel-pending": "Desktop control on Mac is not available yet: it is being rebuilt to run inside Session Manager. This is not a setting you can change.",
   "unsupported-windows-arm": "Desktop control is not available on Windows on ARM.",
   "unsupported-linux-arm": "Desktop control is not available on Linux ARM yet.",
   "artifact-missing": "The desktop control download is not published yet. Try again after the next update.",

@@ -100,3 +100,9 @@ test('refusalText kernel-failed detail suffix; remote-input-unavailable plain', 
   const plain = refusalText('remote-input-unavailable');
   expect(refusalText('remote-input-unavailable', 'org.freedesktop.portal.RemoteDesktop')).toBe(plain);
 });
+
+test('mac-embedded-kernel-pending says not available yet and not a setting', () => {
+  const t = contract.refusalText('mac-embedded-kernel-pending');
+  expect(t).toMatch(/Mac is not available yet/);
+  expect(t).toMatch(/not a setting/);
+});

@@ -154,7 +154,7 @@ describe('DesktopControlSection', () => {
     expect(q('desktop-control-restart-needed')).toBeNull()
     expect(q('desktop-control-problems')).toBeNull()
     expect(q('desktop-control-stop')).not.toBeNull()
-    expect(q('desktop-control-status')!.textContent).toBe('Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet.')
+    expect(q('desktop-control-status')!.textContent).toBe('Desktop control on Mac is not available yet: it is being rebuilt to run inside Session Manager. This is not a setting you can change.')
   })
   it('unknown codes never leak', () => {
     expect(reasonText('macos-use-freefall-app')).not.toContain('macos-use')

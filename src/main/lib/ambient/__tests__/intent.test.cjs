@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect, vi } from 'vitest';
+import { test, expect, vi, describe } from 'vitest';
 const { judgeTurn, buildPrompt } = require('../intent.cjs');
 
 const slots = () => ({ acquire: vi.fn(() => 'tok'), release: vi.fn() });
@@ -147,4 +147,44 @@ test('buildPrompt: OVERRIDES ROUTING note right after ROUTING only when drive is
     const ls = p.split('\n');
     expect(ls[ls.findIndex((l) => l.startsWith('ROUTING:')) + 1]).toBe('Desktop control is available via kind "desktop".');
   }
+});
+
+describe('web fallback to new_session when desktop is unavailable', () => {
+  const macReason = require('../../desktop/desktopContract.cjs').refusalText('mac-embedded-kernel-pending');
+  const projects = [{ cwd: '/p/a', name: 'a' }];
+  const ruleOf = (p) => p.split('\n').find((l) => l.startsWith('WEB FALLBACK:'));
+  test('ac-1: desktop not ready + session ready → new_session rule, no desktop-only refusal', () => {
+    const p = buildPrompt({ text: 'what is the weather', projects, drivers: [{ id: 'desktop', ready: false, reason: macReason }, { id: 'session', ready: true }] });
+    const r = ruleOf(p);
+    expect(r).toBeTruthy();
+    expect(r).toMatch(/web lookups, research and browser tasks/);
+    expect(r).toContain('kind "new_session"');
+    expect(r).toContain('cwd copied from PROJECTS');
+    expect(r).toContain('prompt = the task');
+    expect(r).toContain('"fallbackFor":"desktop"');
+    expect(p).not.toContain('For a desktop request, say exactly that reason');
+    expect(p).toContain(macReason);
+  });
+  test('ac-2: desktop ready without drive + session ready → rule appears', () => {
+    const p = buildPrompt({ text: 'x', projects, drivers: [{ id: 'desktop', ready: true, modes: ['guide'] }, { id: 'session', ready: true }] });
+    expect(ruleOf(p)).toContain('"fallbackFor":"desktop"');
+    expect(p).toMatch(/OVERRIDES ROUTING:.*web tasks follow WEB FALLBACK/);
+  });
+  test('ac-3: session not ready → plain refusal, no fallback', () => {
+    for (const s of [{ id: 'session', ready: false }, null]) {
+      const p = buildPrompt({ text: 'x', projects, drivers: [{ id: 'desktop', ready: false, reason: macReason }, ...(s ? [s] : [])] });
+      expect(ruleOf(p)).toBeUndefined();
+      expect(p).not.toContain('fallbackFor":"desktop"');
+      expect(p).toContain('For a desktop request, say exactly that reason');
+    }
+    const q = buildPrompt({ text: 'x', drivers: [{ id: 'desktop', ready: true, modes: ['drive'] }, { id: 'session', ready: true }] });
+    expect(ruleOf(q)).toBeUndefined();
+  });
+  test('ac-4: schema accepts fallbackFor desktop, stays strict', () => {
+    const { IntentSchema } = require('../intent.cjs');
+    const ok = (action) => IntentSchema.safeParse({ say: 'ok', action }).success;
+    expect(ok({ kind: 'new_session', cwd: '/p/a', prompt: 'w', fallbackFor: 'desktop' })).toBe(true);
+    expect(ok({ kind: 'new_session', cwd: '/p/a', fallbackFor: 'other' })).toBe(false);
+    expect(ok({ kind: 'new_session', cwd: '/p/a', bogus: 1 })).toBe(false);
+  });
 });

@@ -12,6 +12,7 @@ import { extractAttribution, type Attribution } from '../lib/chatAttribution'
 import { splitInjectedPreamble } from '../lib/promptPreamble'
 import { normalizeQuestions, parseStopSignalQuestions, splitStopSignal } from '../lib/stopSignal'
 import { autoApproveInbound } from '../lib/inboundAutoApprove'
+import { breadcrumb } from '../lib/hangBreadcrumbs'
 
 /**
  * Per-tab chat state for the terminal chat experience (PRD 319). Each tab that
@@ -458,7 +459,9 @@ export const useChat = create<ChatState>((set, get) => ({
     if (typeof window === 'undefined' || !window.api?.exchanges) return
 
     try {
+      breadcrumb('chat.hydrate.start')
       const exchanges = await window.api.exchanges.list({ cwd, sessionId })
+      breadcrumb('chat.hydrate.done', { exchanges: exchanges.length })
       if (!exchanges.length) return
 
       // API returns newest-first; reverse to chronological for display.
@@ -1562,6 +1565,7 @@ export function ingestTranscriptEvent(tabId: string, ev: TranscriptEvent): void 
  */
 export function ingestTranscriptEvents(tabId: string, events: TranscriptEvent[]): void {
   if (events.length === 0) return
+  if (events.length >= 200) breadcrumb('chat.replay', { events: events.length })
   patch(tabId, (c) => events.reduce((acc, ev) => applyTranscriptEvent(tabId, acc, ev), c))
 }
 

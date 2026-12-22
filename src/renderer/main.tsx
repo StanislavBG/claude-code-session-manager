@@ -2,6 +2,7 @@ import ReactDOM from 'react-dom/client'
 import { App } from './App'
 import { runApiBootCheck } from './lib/apiBootCheck'
 import { registerRemoteNewSession } from './lib/remoteNewSession'
+import { breadcrumb, startBootHeapSampler } from './lib/hangBreadcrumbs'
 import './fonts.css'
 import './styles.css'
 
@@ -42,4 +43,6 @@ if (typeof window.api?.chat?.onExternalNewSession === 'function') registerRemote
 // xterm instance tied to a PTY process in the main process; StrictMode's
 // double-invocation of effects disposes the xterm after the PTY has already
 // spawned, leaving a live PTY with no terminal to display it or receive input.
+breadcrumb('boot.render')
+startBootHeapSampler()
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />)

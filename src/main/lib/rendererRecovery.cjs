@@ -57,6 +57,7 @@ function attachRendererRecovery(wc, {
   isWindowAlive = () => require('../crashDiagnostics.cjs').windowAliveFor(wc, fromWebContents),
   isClosing = () => require('../crashDiagnostics.cjs').isWindowClosing(wc),
   watchClosing = () => require('../crashDiagnostics.cjs').watchWindowClosing(wc, fromWebContents),
+  markForcedKill = () => require('../crashDiagnostics.cjs').markRecoveryKill(wc),
 } = {}) {
   watchClosing();
   let unresponsiveTimer = null;
@@ -98,6 +99,7 @@ function attachRendererRecovery(wc, {
     try {
       if (typeof wc.forcefullyCrashRenderer !== 'function') throw new Error('forcefullyCrashRenderer unavailable');
       log('warn', 'renderer unresponsive — forcefully crashing for recovery');
+      markForcedKill();
       wc.forcefullyCrashRenderer();
     } catch (e) {
       log('warn', 'forcefullyCrashRenderer failed — falling back to reload', { error: e?.message });

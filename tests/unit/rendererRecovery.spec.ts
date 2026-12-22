@@ -14,7 +14,9 @@ function harness(state: { quitting?: boolean; windowAlive?: boolean } = {}) {
   const timers: { fn: () => void; cancelled: boolean }[] = []
   const delays: number[] = []
   const lines: any[] = []
+  const marks: string[] = []
   rr.attachRendererRecovery(wc, {
+    markForcedKill: () => marks.push('marked'),
     logs: { writeLine: (l: any) => lines.push(l) },
     policy,
     setTimer: (fn: () => void, ms: number) => { delays.push(ms); const h = { fn, cancelled: false }; timers.push(h); return h },
@@ -23,7 +25,7 @@ function harness(state: { quitting?: boolean; windowAlive?: boolean } = {}) {
     isWindowAlive: () => state.windowAlive !== false,
   })
   const fire = () => timers.filter((x) => !x.cancelled).forEach((x) => { x.cancelled = true; x.fn() })
-  return { wc, policy, lines, timers, delays, fire, advance: (ms: number) => { t += ms } }
+  return { wc, policy, lines, marks, timers, delays, fire, advance: (ms: number) => { t += ms } }
 }
 
 describe('rendererRecovery', () => {
@@ -125,6 +127,15 @@ describe('rendererRecovery', () => {
     expect(h.wc.forcefullyCrashRenderer).toHaveBeenCalledTimes(1)
     expect(h.wc.reload).not.toHaveBeenCalled()
     expect(h.lines.some((l) => l.scope === 'crash-diag' && l.message === 'renderer unresponsive')).toBe(true)
+  })
+
+  it('marks the renderer as a recovery kill before force-crashing it', () => {
+    const h = harness()
+    h.wc.forcefullyCrashRenderer = vi.fn(() => { expect(h.marks).toEqual(['marked']) })
+    h.wc.emit('unresponsive')
+    h.fire()
+    expect(h.wc.forcefullyCrashRenderer).toHaveBeenCalledTimes(1)
+    expect(h.marks).toEqual(['marked'])
   })
 
   it('hang recovery consumes exactly one cap slot', () => {

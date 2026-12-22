@@ -91,4 +91,21 @@ function reportChildProcessGone({ details, lastTotalMb, deps } = {}) {
   }
 }
 
-module.exports = { reportCrash, classifyUncleanShutdown, reportChildProcessGone };
+/**
+ * Routes a render-process-gone event. A renderer our own hang recovery killed
+ * (forcefullyCrashRenderer, exit 132 on Linux) is 'renderer-hang', not
+ * 'crashed'. A clean-exit while quitting or with no live window is a normal
+ * teardown, not a crash, so nothing is sent. Fail-inert: never throws.
+ */
+function reportRenderProcessGone({ reason, meta, forcedByRecovery = false, deps } = {}) {
+  try {
+    const m = meta || {};
+    if (reason === 'clean-exit' && (m.quitting || m.windowAlive === false)) return undefined;
+    if (forcedByRecovery) return reportCrash({ reason: 'renderer-hang', meta: { ...m, goneReason: reason }, deps });
+    return reportCrash({ reason: reason || 'unknown', meta: m, deps });
+  } catch {
+    return undefined;
+  }
+}
+
+module.exports = { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone };

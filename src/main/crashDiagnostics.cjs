@@ -27,7 +27,7 @@ const { app, powerSaveBlocker, powerMonitor, crashReporter } = require('electron
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { reportCrash, classifyUncleanShutdown, reportChildProcessGone } = require('./lib/telemetry/crashTelemetry.cjs');
+const { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone } = require('./lib/telemetry/crashTelemetry.cjs');
 const { maybeCaptureMainHeap } = require('./lib/telemetry/mainHeapSnapshot.cjs');
 const { createLoopDelayMonitor, stallVerdict } = require('./lib/util/loopDelay.cjs');
 
@@ -360,6 +360,12 @@ function watchWindowClosing(wc, fromWebContents) {
   } catch { /* no window yet */ }
 }
 
+// webContents whose renderer our own hang recovery is about to kill, so the
+// resulting render-process-gone is reported as a hang, not a crash.
+const recoveryKilled = new WeakSet();
+/** Mark `wc` as about to be killed by rendererRecovery's hang path. */
+function markRecoveryKill(wc) { if (wc) recoveryKilled.add(wc); }
+
 /** Has the window owning `wc` started closing (or wc been destroyed)? */
 function isWindowClosing(wc) { return !!wc && closingContents.has(wc); }
 
@@ -398,13 +404,15 @@ function registerCrashHooks() {
       windowAlive: windowAliveFor(wc),
       uptimeSec: process.uptime(),
     });
+    const forcedByRecovery = !!wc && recoveryKilled.has(wc);
+    if (forcedByRecovery) recoveryKilled.delete(wc);
     logs?.writeLine({
       scope: 'crash-diag',
       level: 'error',
       message: 'render-process-gone',
-      meta: { reason: details?.reason, ...meta },
+      meta: { reason: details?.reason, forcedByRecovery, ...meta },
     });
-    reportCrash({ reason: details?.reason || 'unknown', meta });
+    reportRenderProcessGone({ reason: details?.reason, meta, forcedByRecovery });
   });
 
   // GPU / Utility / Pepper / network-service child death.
@@ -467,4 +475,4 @@ function markCleanShutdown() {
   persistSentinel(true);
 }
 
-module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, watchWindowClosing, isWindowClosing, buildRenderGoneMeta };
+module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, watchWindowClosing, isWindowClosing, markRecoveryKill, buildRenderGoneMeta };

@@ -192,3 +192,36 @@ test('reportCrash never throws even when the injected telemetryClient throws', (
   const throwingClient = { reportError: () => { throw new Error('telemetry boom'); } };
   expect(() => reportCrash({ reason: 'oom', meta: {}, deps: { telemetryClient: throwingClient } })).not.toThrow();
 });
+
+test('reportRenderProcessGone: a recovery kill is crash.renderer-hang, not crash.crashed', () => {
+  const { reportRenderProcessGone } = require('../crashTelemetry.cjs');
+  const err = [];
+  const deps = { telemetryClient: { reportError: (a) => err.push(a) } };
+  const meta = { type: 'render', exitCode: 132, lastTotalMb: 3023, quitting: false, windowAlive: true, uptimeSec: 66 };
+  reportRenderProcessGone({ reason: 'crashed', meta, forcedByRecovery: true, deps });
+  reportRenderProcessGone({ reason: 'crashed', meta, deps });
+  expect(err.map((e) => e.name)).toEqual(['crash.renderer-hang', 'crash.crashed']);
+  expect(err[0].context).toEqual({ ...meta, goneReason: 'crashed' });
+  expect(err[1].context).toEqual(meta);
+});
+
+test('reportRenderProcessGone: clean-exit while quitting or windowless is not reported; while running it is', () => {
+  const { reportRenderProcessGone } = require('../crashTelemetry.cjs');
+  const err = [];
+  const deps = { telemetryClient: { reportError: (a) => err.push(a) } };
+  reportRenderProcessGone({ reason: 'clean-exit', meta: { quitting: true, windowAlive: true }, deps });
+  reportRenderProcessGone({ reason: 'clean-exit', meta: { quitting: false, windowAlive: false }, deps });
+  expect(err).toEqual([]);
+  reportRenderProcessGone({ reason: 'clean-exit', meta: { quitting: false, windowAlive: true }, deps });
+  expect(err.map((e) => e.name)).toEqual(['crash.clean-exit']);
+  // A quitting oom is still a crash.
+  reportRenderProcessGone({ reason: 'oom', meta: { quitting: true, windowAlive: true }, deps });
+  expect(err.map((e) => e.name)).toEqual(['crash.clean-exit', 'crash.oom']);
+});
+
+test('reportRenderProcessGone never throws', () => {
+  const { reportRenderProcessGone } = require('../crashTelemetry.cjs');
+  const throwing = { reportError: () => { throw new Error('boom'); } };
+  expect(() => reportRenderProcessGone({ reason: 'crashed', deps: { telemetryClient: throwing } })).not.toThrow();
+  expect(() => reportRenderProcessGone()).not.toThrow();
+});

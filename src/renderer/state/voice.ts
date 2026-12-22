@@ -105,6 +105,8 @@ interface VoiceState {
   onMicStop: VoiceOnMicStop
   /** performance.now() when the current submit countdown began. null = not armed. */
   submitCountdownStartAt: number | null
+  /** Why a pending voice send was just cancelled by speech (VAD/RMS/onSpeechStart); short-lived, rendered by SubmitCountdown. */
+  lastSubmitCancelReason: { text: string; at: number } | null
   lastTranscript: string
   /**
    * F6 — Streaming partials: provisional, **display-only** transcript text
@@ -196,8 +198,8 @@ interface VoiceState {
   setOnMicStop: (v: VoiceOnMicStop) => void
   /** Seed autoSubmit/submitDelayMs/onMicStop from voice.json; any failure keeps defaults + one warn. */
   loadSubmitSettings: () => Promise<void>
-  /** Cancel an armed submit countdown (e.g. user typed manually). */
-  cancelSubmit: () => void
+  /** Cancel an armed submit countdown; a reason is toasted when given. */
+  cancelSubmit: (reason?: string) => void
   /** F6: kill-switch setter. */
   setPartialsEnabled: (v: boolean) => void
   clearError: () => void
@@ -318,7 +320,7 @@ function startSubmitGuard(countdownStartAt: number) {
     if (now - lastVoiceProbAt < 200 && lastVoiceProb > SUBMIT_PRECEDENCE_PROB) {
       const msIntoCountdown = now - countdownStartAt
       log.info('voice', 'submit.preempted_by_voice', { reason: 'vad', prob: lastVoiceProb.toFixed(2), msIntoCountdown: Math.round(msIntoCountdown) })
-      cancelSubmitInternal()
+      cancelSubmitInternal({ text: SPEECH_CANCEL_REASON, surface: 'inline' })
       armIdleAutoStop()
       return
     }
@@ -338,7 +340,7 @@ function startSubmitGuard(countdownStartAt: number) {
       if (rms > SUBMIT_PRECEDENCE_RMS) {
         const msIntoCountdown = now - countdownStartAt
         log.info('voice', 'submit.preempted_by_voice', { reason: 'rms', rms: rms.toFixed(3), msIntoCountdown: Math.round(msIntoCountdown) })
-        cancelSubmitInternal()
+        cancelSubmitInternal({ text: SPEECH_CANCEL_REASON, surface: 'inline' })
         armIdleAutoStop()
         return
       }
@@ -349,50 +351,93 @@ function startSubmitGuard(countdownStartAt: number) {
   submitGuardRaf = requestAnimationFrame(tick)
 }
 
+/** Tab of the armed countdown (null = none armed). */
+let armedSubmitTabId: string | null = null
+/** Tab a drained final (delivered after stopRecording) wanted to submit. */
+let drainedSubmitTabId: string | null = null
+
+const SPEECH_CANCEL_REASON = 'Send paused — you are speaking'
+const REASON_TTL_MS = 4000
+let reasonTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Send what the voice delivered: '\r' to the pty, or pendingVoiceText for a dormant tab. */
+function sendPendingNow(tabId: string) {
+  const tab = useSessions.getState().tabs.find((t) => t.id === tabId)
+  if (tab?.status === 'dormant') {
+    // No PTY to send '\r' to — dispatch the accumulated voice text through
+    // the Chat composer's own send() path instead.
+    const pendingText = useChat.getState().chats[tabId]?.pendingVoiceText
+    if (pendingText) {
+      useChat.getState().send({ tabId, sessionId: tab.sessionId, cwd: tab.cwd, prompt: pendingText })
+      useChat.getState().clearPendingVoiceText(tabId)
+    }
+  } else {
+    try {
+      window.api.pty.write({ tabId, data: '\r' })
+    } catch (e: unknown) {
+      log.warn('voice', 'submit pty.write failed', { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+}
+
 function armSubmit(tabId: string) {
+  // After a stop the mic is off: never arm a fresh countdown. Remember the
+  // tab so an onMicStop='send' stop can send the drained text.
+  if (!useVoice.getState().isRecording) {
+    drainedSubmitTabId = tabId
+    return
+  }
   if (submitTimer) clearTimeout(submitTimer)
   const delayMs = useVoice.getState().submitDelayMs
   const countdownStartAt = performance.now()
+  armedSubmitTabId = tabId
   useVoice.setState({ submitCountdownStartAt: countdownStartAt })
   submitTimer = setTimeout(() => {
     submitTimer = null
+    armedSubmitTabId = null
     useVoice.setState({ submitCountdownStartAt: null })
-    const tab = useSessions.getState().tabs.find((t) => t.id === tabId)
-    if (tab?.status === 'dormant') {
-      // No PTY to send '\r' to — dispatch the accumulated voice text through
-      // the Chat composer's own send() path instead.
-      const pendingText = useChat.getState().chats[tabId]?.pendingVoiceText
-      if (pendingText) {
-        useChat.getState().send({ tabId, sessionId: tab.sessionId, cwd: tab.cwd, prompt: pendingText })
-        useChat.getState().clearPendingVoiceText(tabId)
-      }
-    } else {
-      try {
-        window.api.pty.write({ tabId, data: '\r' })
-      } catch (e: unknown) {
-        log.warn('voice', 'submit pty.write failed', { error: e instanceof Error ? e.message : String(e) })
-      }
-    }
-    // Continuous listening: keep the mic open across turns. The user closes
-    // it explicitly via hotkey/button; if they truly walk away, the idle
-    // auto-stop (re-armed here) catches it after IDLE_AUTO_STOP_MS.
-    armIdleAutoStop()
+    sendPendingNow(tabId)
+    // Continuous listening: keep the mic open across turns. If the mic was
+    // stopped (onMicStop='keep'), there is nothing to auto-stop.
+    if (useVoice.getState().isRecording) armIdleAutoStop()
   }, delayMs)
   startSubmitGuard(countdownStartAt)
 }
 
-function cancelSubmitInternal() {
+function stopSubmitGuard() {
   if (submitGuardRaf !== null) {
     cancelAnimationFrame(submitGuardRaf)
     submitGuardRaf = null
   }
+}
+
+/**
+ * Cancel the armed countdown. A reason is shown only when a countdown was
+ * actually armed: 'toast' for stop/click/error, 'inline' (SubmitCountdown)
+ * for speech-driven cancels. No reason = intentional (voice command, destroy).
+ */
+function cancelSubmitInternal(reason?: { text: string; surface: 'toast' | 'inline' }) {
+  const wasArmed = submitTimer !== null
+  stopSubmitGuard()
   if (submitTimer) {
     clearTimeout(submitTimer)
     submitTimer = null
   }
+  armedSubmitTabId = null
   if (useVoice.getState().submitCountdownStartAt !== null) {
     useVoice.setState({ submitCountdownStartAt: null })
   }
+  if (!reason || !wasArmed) return
+  if (reason.surface === 'toast') {
+    toast.info(reason.text)
+    return
+  }
+  if (reasonTimer) clearTimeout(reasonTimer)
+  useVoice.setState({ lastSubmitCancelReason: { text: reason.text, at: performance.now() } })
+  reasonTimer = setTimeout(() => {
+    reasonTimer = null
+    useVoice.setState({ lastSubmitCancelReason: null })
+  }, REASON_TTL_MS)
 }
 
 let activeHandle: RecognitionHandle | null = null
@@ -565,6 +610,7 @@ export const useVoice = create<VoiceState>((set, get) => {
   submitDelayMs: 8000,
   onMicStop: 'send',
   submitCountdownStartAt: null,
+  lastSubmitCancelReason: null,
   lastTranscript: '',
   lastPartial: '',
   statusPill: 'idle',
@@ -646,6 +692,8 @@ export const useVoice = create<VoiceState>((set, get) => {
 
   startRecording: (tabId: string, opts?: { sink?: (text: string) => void }) => {
     if (get().isRecording) return
+    // A countdown kept across a stop (onMicStop='keep') ends when the mic restarts.
+    cancelSubmitInternal({ text: 'Voice send cancelled — mic restarted', surface: 'toast' })
     // macOS mic consent: main checks/asks the OS before every start. A
     // missing bridge (non-Electron host) skips the check.
     const ensureMic = window.api?.voice?.ensureMic
@@ -811,7 +859,7 @@ export const useVoice = create<VoiceState>((set, get) => {
           set({ statusPill: 'listening', lastPartial: '' })
           cancelIdleAutoStop()
           // User is talking again — defer auto-submit until they pause again.
-          cancelSubmitInternal()
+          cancelSubmitInternal({ text: SPEECH_CANCEL_REASON, surface: 'inline' })
           const ttsWasSpeaking = isSpeaking()
           if (ttsWasSpeaking) {
             const startedAt = getSpeakStartedAt()
@@ -881,7 +929,7 @@ export const useVoice = create<VoiceState>((set, get) => {
           log.error('voice', 'recognition error', { err })
           // Cancel any armed submit countdown — without this, a pty.write('\r')
           // would fire seconds after the mic errored out.
-          cancelSubmitInternal()
+          cancelSubmitInternal({ text: 'Voice send cancelled — microphone error', surface: 'toast' })
           set({ error: err, errorKind: 'recording', isRecording: false, lastPartial: '', statusPill: 'idle' })
           // Without this, an error mid-recording leaks a VAD-ducking
           // listener pair; the next startRecording would stack another.
@@ -949,7 +997,14 @@ export const useVoice = create<VoiceState>((set, get) => {
     const handle = activeHandle
     if (!handle) return
     cancelIdleAutoStop()
-    cancelSubmitInternal()
+    // onMicStop: 'send' sends after the drain, 'keep' leaves the countdown
+    // running (guard off — the mic is closed), 'cancel' drops it visibly.
+    const onMicStop = get().onMicStop
+    const sendTabId = armedSubmitTabId
+    drainedSubmitTabId = null
+    if (onMicStop === 'send') cancelSubmitInternal()
+    else if (onMicStop === 'keep') stopSubmitGuard()
+    else cancelSubmitInternal({ text: 'Voice send cancelled — mic stopped', surface: 'toast' })
     lastVoiceProb = 0
     lastVoiceProbAt = 0
     detachVadDucking?.()
@@ -959,6 +1014,12 @@ export const useVoice = create<VoiceState>((set, get) => {
     // double-click in startRecording sees it and bails.
     armModelIdleRelease()
     handle.stop().finally(() => {
+      if (onMicStop === 'send') {
+        // After any drained final reached the pty: exactly one send.
+        const tab = sendTabId ?? drainedSubmitTabId
+        drainedSubmitTabId = null
+        if (tab && !get().isRecording) sendPendingNow(tab)
+      }
       handle.destroy()
       if (activeHandle === handle) { activeHandle = null; currentSink = null }
       // F1: if a hotkey-driven flow is in `stopping`, transition to `idle`
@@ -1025,7 +1086,7 @@ export const useVoice = create<VoiceState>((set, get) => {
     }
     set({ autoSubmit: v.autoSubmit, submitDelayMs: v.delayMs, onMicStop: v.onMicStop })
   },
-  cancelSubmit: () => cancelSubmitInternal(),
+  cancelSubmit: (reason) => cancelSubmitInternal(reason ? { text: reason, surface: 'toast' } : undefined),
   setPartialsEnabled: (v) => {
     if (get().partialsEnabled === v) return
     set({ partialsEnabled: v })

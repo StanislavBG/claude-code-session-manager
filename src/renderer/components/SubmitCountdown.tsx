@@ -7,11 +7,13 @@ import { useVoice } from '../state/voice'
  * Color is accent (calm) for the first 80% of the window, then amber (warn)
  * for the final 500ms so the user has visual notice that Enter is imminent.
  *
- * Renders nothing when no countdown is armed.
+ * When no countdown is armed, renders the short-lived speech-cancel reason
+ * (lastSubmitCancelReason) if any, else nothing.
  */
 export function SubmitCountdown() {
   const startAt = useVoice((s) => s.submitCountdownStartAt)
   const delayMs = useVoice((s) => s.submitDelayMs)
+  const reason = useVoice((s) => s.lastSubmitCancelReason)
   const [now, setNow] = useState(() => performance.now())
 
   useEffect(() => {
@@ -25,16 +27,24 @@ export function SubmitCountdown() {
     return () => cancelAnimationFrame(frame)
   }, [startAt])
 
-  if (startAt === null) return null
+  if (startAt === null) {
+    if (!reason) return null
+    return (
+      <div className="px-3 pb-1 text-xs text-muted" data-testid="submit-cancel-reason" role="status">
+        {reason.text}
+      </div>
+    )
+  }
   const elapsed = now - startAt
   const remaining = Math.max(0, delayMs - elapsed)
   const pct = Math.max(0, Math.min(100, (remaining / delayMs) * 100))
   const isWarning = remaining < 500
-  const cancel = useVoice.getState().cancelSubmit
+  const cancel = () => useVoice.getState().cancelSubmit('Voice send cancelled')
 
   return (
     <div
       className="px-3 pb-1"
+      data-testid="submit-countdown"
       onClick={cancel}
       title={`Submitting in ${(remaining / 1000).toFixed(1)}s — click to cancel`}
     >

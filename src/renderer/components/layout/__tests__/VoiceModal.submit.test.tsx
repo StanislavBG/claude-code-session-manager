@@ -89,4 +89,24 @@ describe('VoiceModal submit settings controls', () => {
     expect(useVoice.getState().submitDelayMs).toBe(8000)
     done()
   })
+
+  it('unmount without blur commits a pending valid draft once', async () => {
+    const { setSubmit, delay, done } = await mountDelay()
+    await act(async () => { setValue(delay, '12') })
+    done()
+    expect(setSubmit).toHaveBeenCalledTimes(1)
+    expect(setSubmit).toHaveBeenCalledWith({ autoSubmit: true, delayMs: 12000, onMicStop: 'send' })
+  })
+
+  it('unmount with empty, invalid or unchanged draft saves nothing', async () => {
+    for (const v of ['', 'abc', '8']) {
+      const { setSubmit, delay, done } = await mountDelay()
+      await act(async () => { setValue(delay, v) })
+      done()
+      expect(setSubmit).not.toHaveBeenCalled()
+    }
+    const { setSubmit, done } = await mountDelay()
+    done()
+    expect(setSubmit).not.toHaveBeenCalled()
+  })
 })

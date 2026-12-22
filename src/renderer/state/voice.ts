@@ -1018,12 +1018,10 @@ export const useVoice = create<VoiceState>((set, get) => {
       if (onMicStop === 'send') {
         // After any drained final reached the pty: exactly one send.
         const tab = sendTabId ?? drainedSubmitTabId
-        drainedSubmitTabId = null
         if (tab && !get().isRecording) sendPendingNow(tab)
       } else if (drainedSubmitTabId && !sendTabId && !get().isRecording) {
         // A final drained by stop() with no countdown armed before the stop.
         const tab = drainedSubmitTabId
-        drainedSubmitTabId = null
         if (onMicStop === 'keep') {
           if (submitTimer === null) { armSubmit(tab, true); stopSubmitGuard() }
         } else {

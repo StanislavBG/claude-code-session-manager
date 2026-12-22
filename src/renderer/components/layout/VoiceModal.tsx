@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { TabModal } from './TabModal'
 import { VoiceButton, TTSToggle } from '../VoiceButton'
 import { MicDevicePicker } from '../MicDevicePicker'
@@ -146,6 +146,19 @@ export function SubmitDelayInput() {
     useVoice.getState().setSubmitDelayMs(n * 1000)
     persistSubmit({ delayMs: useVoice.getState().submitDelayMs })
   }
+  // Closing the modal (Escape/unmount) fires no blur: commit a pending valid, changed draft.
+  const draftRef = useRef<string | null>(null)
+  draftRef.current = draft
+  useEffect(() => () => {
+    const d = draftRef.current
+    if (d === null || d.trim() === '') return
+    const n = Number(d)
+    if (!Number.isFinite(n)) return
+    const before = useVoice.getState().submitDelayMs
+    useVoice.getState().setSubmitDelayMs(n * 1000)
+    const after = useVoice.getState().submitDelayMs
+    if (after !== before) persistSubmit({ delayMs: after })
+  }, [])
   return (
     <label className="flex items-center gap-2 text-xs text-fg-dim">
       <input

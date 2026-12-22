@@ -56,7 +56,9 @@ function runChild(voiceId, { releaseFile = '', reportFile = '' } = {}) {
     let reported = false;
     const r = lane.waitTurn(t, { timeoutMs: 20000, pollMs: 25, onPosition: (p) => {
       positions.push(p.position);
-      if (reportFile && !reported && p.position > 0) { fs.writeFileSync(reportFile, String(p.position)); reported = true; }
+      // tmp + rename: the parent polls existsSync, so a plain write could be seen
+      // created-but-empty (the full-suite '' vs '1' race).
+      if (reportFile && !reported && p.position > 0) { fs.writeFileSync(reportFile + '.tmp', String(p.position)); fs.renameSync(reportFile + '.tmp', reportFile); reported = true; }
     } });
     const start = Date.now();
     if (releaseFile) {

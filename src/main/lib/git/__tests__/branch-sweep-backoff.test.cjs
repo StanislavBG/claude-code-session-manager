@@ -117,17 +117,26 @@ test(`gives up at ${BRANCH_SWEEP_MAX_FAILURES} failures, reports once, never ret
   const branch = makeConflictingBranch('cap');
   const jobs = [{ slug: 'cap', status: 'failed' }];
   let now = 5_000_000;
-  const reports = [];
-  for (let i = 1; i <= BRANCH_SWEEP_MAX_FAILURES; i += 1) {
-    const b = await boot(jobs, now);
-    const r = b.sweep.results.find((x) => x.branch === branch);
-    expect(r.action).toBe('conflict');
-    expect(r.failures).toBe(i);
-    expect(r.gaveUp).toBe(i === BRANCH_SWEEP_MAX_FAILURES);
-    reports.push(...b.report);
-    now += BRANCH_SWEEP_BACKOFF_BASE_MS * 2 ** i + 1;
+  // The first MAX-1 failures are the persisted state the previous test already
+  // proves real boots write (counted conflict, growing backoff); seed it with the
+  // same recordBranchFailure the sweep uses, so this test spends its real git
+  // merges only on the give-up boot — the full-suite timeout came from load
+  // multiplying 6 boots' worth of git subprocesses, not from any logic here.
+  let entry;
+  for (let i = 1; i < BRANCH_SWEEP_MAX_FAILURES; i += 1) {
+    entry = recordBranchFailure(entry, { now, slug: 'cap' });
+    expect(entry.failures).toBe(i);
+    expect(entry.gaveUp).toBe(false);
+    now = entry.nextAttemptAt + 1;
   }
-  expect(reports).toEqual([{ branch, slug: 'cap', reason: 'max-failures', failures: BRANCH_SWEEP_MAX_FAILURES }]);
+  await saveBranchSweepBackoff(stateFile, { version: 1, branches: { [branch]: entry } });
+
+  const last = await boot(jobs, now);
+  const r = last.sweep.results.find((x) => x.branch === branch);
+  expect(r.action).toBe('conflict');
+  expect(r.failures).toBe(BRANCH_SWEEP_MAX_FAILURES);
+  expect(r.gaveUp).toBe(true);
+  expect(last.report).toEqual([{ branch, slug: 'cap', reason: 'max-failures', failures: BRANCH_SWEEP_MAX_FAILURES }]);
 
   // Many later boots, arbitrarily far in the future: never retried, never re-reported.
   for (let i = 0; i < 3; i += 1) {

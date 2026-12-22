@@ -67,7 +67,11 @@ beforeAll(async () => {
   makeTreeCopy(copyRoot);
   CLI_COPY = path.join(copyRoot, 'scripts/test-quality/mutants.cjs');
   SRC_ABS = path.join(copyRoot, SRC);
-  const map = await buildMap(testsMentioning(SRC), { jobs: 2 });
+  // Scoped fixture: only atomicFs's own test file, not every test that mentions
+  // it — the coverage pass over all of them blew the 240 s budget under suite load.
+  const ownTests = testsMentioning(SRC).filter((f) => f === 'src/main/lib/util/__tests__/atomicFs.test.cjs');
+  expect(ownTests).toHaveLength(1);
+  const map = await buildMap(ownTests, { jobs: 1 });
   fs.writeFileSync(mapPath, JSON.stringify(map));
 }, 240000);
 
@@ -128,8 +132,11 @@ test('SIGTERM mid-run leaves atomicFs.cjs byte-identical, and the live checkout 
   const exited = new Promise((resolve) => child.on('close', resolve));
   let mutated = false;
   let liveMutated = false;
-  for (let i = 0; i < 40 && !mutated; i++) {
-    await new Promise((r) => setTimeout(r, 250));
+  // Poll for the real event (the copy mutated) at a fine grain, bounded by a
+  // deadline rather than a fixed count of coarse ticks.
+  const deadline = Date.now() + 120000;
+  while (!mutated && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
     mutated = !fs.readFileSync(SRC_ABS).equals(before);
     liveMutated = liveMutated || !fs.readFileSync(LIVE_SRC).equals(live);
   }

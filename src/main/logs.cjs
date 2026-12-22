@@ -77,6 +77,9 @@ function writeLine(payload) {
 
 function registerLogHandlers() {
   ipcMain.on('log:write', (_e, payload) => {
+    try {
+      require('./lib/telemetry/crashTelemetry.cjs').noteBreadcrumb(_e.sender.id, payload, Date.now());
+    } catch { /* best-effort */ }
     writeLine(payload);
     // Renderer errors that name which project/tab they belong to also land
     // in that project's own session-manager-operations/logs/ — the

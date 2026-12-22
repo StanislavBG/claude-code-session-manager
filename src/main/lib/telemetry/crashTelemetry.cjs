@@ -108,4 +108,46 @@ function reportRenderProcessGone({ reason, meta, forcedByRecovery = false, deps 
   }
 }
 
-module.exports = { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone };
+// Last renderer breadcrumb per webContents id — evidence for hang recovery.
+// Only the sanitized stage + numeric meta are kept (telemetry is anonymous).
+const BREADCRUMB_MAX_KEYS = 16;
+const breadcrumbs = new Map();
+
+function noteBreadcrumb(key, payload, nowMs) {
+  try {
+    if (key === undefined || key === null || !payload || payload.scope !== 'renderer-breadcrumb') return;
+    const stage = typeof payload.message === 'string' ? payload.message.slice(0, 40) : '';
+    if (!/^[a-z0-9.:-]+$/.test(stage)) return;
+    let heapMb = null;
+    const counts = {};
+    const meta = payload.meta && typeof payload.meta === 'object' ? payload.meta : {};
+    let n = 0;
+    for (const [k, v] of Object.entries(meta)) {
+      if (n >= 6) break;
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (k === 'heapMb') heapMb = v;
+      else if (/^[A-Za-z0-9_]{1,32}$/.test(k)) counts[k] = v;
+      else continue;
+      n++;
+    }
+    breadcrumbs.delete(key);
+    breadcrumbs.set(key, { stage, heapMb, counts, at: Number.isFinite(nowMs) ? nowMs : Date.now() });
+    while (breadcrumbs.size > BREADCRUMB_MAX_KEYS) breadcrumbs.delete(breadcrumbs.keys().next().value);
+  } catch { /* never throw */ }
+}
+
+function lastBreadcrumbMeta(key, nowMs) {
+  try {
+    const b = breadcrumbs.get(key);
+    if (!b) return null;
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    return {
+      lastStage: b.stage,
+      lastHeapMb: b.heapMb,
+      lastCounts: { ...b.counts },
+      lastCrumbAgeSec: Math.max(0, Math.round((now - b.at) / 1000)),
+    };
+  } catch { return null; }
+}
+
+module.exports = { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone, noteBreadcrumb, lastBreadcrumbMeta };

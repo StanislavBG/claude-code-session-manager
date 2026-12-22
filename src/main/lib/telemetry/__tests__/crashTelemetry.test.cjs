@@ -225,3 +225,42 @@ test('reportRenderProcessGone never throws', () => {
   expect(() => reportRenderProcessGone({ reason: 'crashed', deps: { telemetryClient: throwing } })).not.toThrow();
   expect(() => reportRenderProcessGone()).not.toThrow();
 });
+
+// ── renderer breadcrumbs (hang evidence) ─────────────────────────────────
+const { noteBreadcrumb, lastBreadcrumbMeta } = require('../crashTelemetry.cjs');
+
+test('noteBreadcrumb stores and lastBreadcrumbMeta reads back', () => {
+  noteBreadcrumb('bc-1', { scope: 'renderer-breadcrumb', message: 'boot:stores', meta: { heapMb: 120, tabs: 3 } }, 1000);
+  expect(lastBreadcrumbMeta('bc-1', 6000)).toEqual({ lastStage: 'boot:stores', lastHeapMb: 120, lastCounts: { tabs: 3 }, lastCrumbAgeSec: 5 });
+});
+
+test('non-breadcrumb scope ignored', () => {
+  noteBreadcrumb('bc-2', { scope: 'other', message: 'x' }, 0);
+  expect(lastBreadcrumbMeta('bc-2', 0)).toBeNull();
+});
+
+test('bad stage ignored', () => {
+  noteBreadcrumb('bc-3', { scope: 'renderer-breadcrumb', message: 'Has /home/user path' }, 0);
+  expect(lastBreadcrumbMeta('bc-3', 0)).toBeNull();
+});
+
+test('string meta values dropped', () => {
+  noteBreadcrumb('bc-4', { scope: 'renderer-breadcrumb', message: 'a', meta: { cwd: '/secret', n: 2 } }, 0);
+  expect(lastBreadcrumbMeta('bc-4', 0).lastCounts).toEqual({ n: 2 });
+});
+
+test('age computed from nowMs', () => {
+  noteBreadcrumb('bc-5', { scope: 'renderer-breadcrumb', message: 'a' }, 2000);
+  expect(lastBreadcrumbMeta('bc-5', 14000).lastCrumbAgeSec).toBe(12);
+});
+
+test('17th key evicts the oldest', () => {
+  for (let i = 0; i < 17; i++) noteBreadcrumb(`ev-${i}`, { scope: 'renderer-breadcrumb', message: 'a' }, 0);
+  expect(lastBreadcrumbMeta('ev-0', 0)).toBeNull();
+  expect(lastBreadcrumbMeta('ev-16', 0)).not.toBeNull();
+});
+
+test('never throws on undefined input', () => {
+  expect(() => noteBreadcrumb(undefined, undefined, undefined)).not.toThrow();
+  expect(lastBreadcrumbMeta(undefined, undefined)).toBeNull();
+});

@@ -27,7 +27,7 @@ const { app, powerSaveBlocker, powerMonitor, crashReporter } = require('electron
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone } = require('./lib/telemetry/crashTelemetry.cjs');
+const { reportCrash, classifyUncleanShutdown, reportChildProcessGone, reportRenderProcessGone, lastBreadcrumbMeta } = require('./lib/telemetry/crashTelemetry.cjs');
 const { maybeCaptureMainHeap } = require('./lib/telemetry/mainHeapSnapshot.cjs');
 const { createLoopDelayMonitor, stallVerdict } = require('./lib/util/loopDelay.cjs');
 
@@ -398,14 +398,17 @@ function registerCrashHooks() {
   // 'launch-failed' | 'integrity-failure'. This fires even when the kernel
   // OOM-kills only the renderer (main process survives to log it).
   app.on('render-process-gone', (_e, wc, details) => {
-    const meta = buildRenderGoneMeta(details, {
+    let meta = buildRenderGoneMeta(details, {
       lastTotalMb: lastSample?.totalMb,
       quitting: appQuitting,
       windowAlive: windowAliveFor(wc),
       uptimeSec: process.uptime(),
     });
     const forcedByRecovery = !!wc && recoveryKilled.has(wc);
-    if (forcedByRecovery) recoveryKilled.delete(wc);
+    if (forcedByRecovery) {
+      recoveryKilled.delete(wc);
+      meta = { ...meta, ...(lastBreadcrumbMeta(wc.id, Date.now()) || {}) };
+    }
     logs?.writeLine({
       scope: 'crash-diag',
       level: 'error',

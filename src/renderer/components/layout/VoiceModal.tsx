@@ -134,31 +134,31 @@ export function AutoSubmitToggle() {
   )
 }
 
+/** Parse a typed delay (seconds), clamp it via the store, persist only when the value changed. */
+function applyDelayDraft(d: string | null): void {
+  if (d === null || d.trim() === '') return
+  const n = Number(d)
+  if (!Number.isFinite(n)) return
+  const before = useVoice.getState().submitDelayMs
+  useVoice.getState().setSubmitDelayMs(n * 1000)
+  const after = useVoice.getState().submitDelayMs
+  if (after !== before) persistSubmit({ delayMs: after })
+}
+
 export function SubmitDelayInput() {
   const ms = useVoice((s) => s.submitDelayMs)
   // Typed text stays local; clamp + persist only on blur / Enter (fb_mxy0hwtd).
   const [draft, setDraft] = useState<string | null>(null)
-  const commit = () => {
-    if (draft === null) return
-    setDraft(null)
-    const n = Number(draft)
-    if (draft.trim() === '' || !Number.isFinite(n)) return
-    useVoice.getState().setSubmitDelayMs(n * 1000)
-    persistSubmit({ delayMs: useVoice.getState().submitDelayMs })
-  }
-  // Closing the modal (Escape/unmount) fires no blur: commit a pending valid, changed draft.
+  // Closing the modal (Escape/unmount) fires no blur: the cleanup commits a pending draft.
   const draftRef = useRef<string | null>(null)
   draftRef.current = draft
-  useEffect(() => () => {
+  const commit = () => {
     const d = draftRef.current
-    if (d === null || d.trim() === '') return
-    const n = Number(d)
-    if (!Number.isFinite(n)) return
-    const before = useVoice.getState().submitDelayMs
-    useVoice.getState().setSubmitDelayMs(n * 1000)
-    const after = useVoice.getState().submitDelayMs
-    if (after !== before) persistSubmit({ delayMs: after })
-  }, [])
+    draftRef.current = null
+    setDraft(null)
+    applyDelayDraft(d)
+  }
+  useEffect(() => () => applyDelayDraft(draftRef.current), [])
   return (
     <label className="flex items-center gap-2 text-xs text-fg-dim">
       <input

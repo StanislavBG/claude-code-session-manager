@@ -139,6 +139,31 @@ describe('stopRecording honors onMicStop', () => {
     expect(crs()).toBe(0)
   })
 
+  it("'keep': a final drained by stop() with no countdown armed arms one that fires once", async () => {
+    const { useVoice } = await setup('keep')
+    stopImpl = () => { capturedOpts.onFinal('drained only'); return Promise.resolve() }
+    useVoice.getState().stopRecording()
+    await flush()
+    expect(useVoice.getState().submitCountdownStartAt).not.toBeNull()
+    expect(crs()).toBe(0)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(crs()).toBe(1)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(crs()).toBe(1)
+  })
+
+  it("'cancel': a final drained by stop() with no countdown shows the reason, sends nothing", async () => {
+    const { useVoice } = await setup('cancel')
+    stopImpl = () => { capturedOpts.onFinal('drained only'); return Promise.resolve() }
+    useVoice.getState().stopRecording()
+    await flush()
+    expect(toastInfo).toHaveBeenCalledTimes(1)
+    expect(toastInfo).toHaveBeenCalledWith(expect.stringMatching(/mic stopped/i))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(crs()).toBe(0)
+    expect(useVoice.getState().submitCountdownStartAt).toBeNull()
+  })
+
   it("'cancel': stop cancels the countdown with a visible reason", async () => {
     const { useVoice } = await setup('cancel')
     capturedOpts.onFinal('drop me')

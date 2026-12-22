@@ -381,10 +381,10 @@ function sendPendingNow(tabId: string) {
   }
 }
 
-function armSubmit(tabId: string) {
+function armSubmit(tabId: string, afterStop = false) {
   // After a stop the mic is off: never arm a fresh countdown. Remember the
-  // tab so an onMicStop='send' stop can send the drained text.
-  if (!useVoice.getState().isRecording) {
+  // tab so stopRecording's drain can apply onMicStop to the drained text.
+  if (!afterStop && !useVoice.getState().isRecording) {
     drainedSubmitTabId = tabId
     return
   }
@@ -1020,7 +1020,17 @@ export const useVoice = create<VoiceState>((set, get) => {
         const tab = sendTabId ?? drainedSubmitTabId
         drainedSubmitTabId = null
         if (tab && !get().isRecording) sendPendingNow(tab)
+      } else if (drainedSubmitTabId && !sendTabId && !get().isRecording) {
+        // A final drained by stop() with no countdown armed before the stop.
+        const tab = drainedSubmitTabId
+        drainedSubmitTabId = null
+        if (onMicStop === 'keep') {
+          if (submitTimer === null) { armSubmit(tab, true); stopSubmitGuard() }
+        } else {
+          toast.info('Voice send cancelled — mic stopped')
+        }
       }
+      drainedSubmitTabId = null
       handle.destroy()
       if (activeHandle === handle) { activeHandle = null; currentSink = null }
       // F1: if a hotkey-driven flow is in `stopping`, transition to `idle`

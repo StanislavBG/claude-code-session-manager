@@ -13,7 +13,7 @@ import { EffectiveRuntimeLine } from './EffectiveRuntimeLine'
 import { useChat } from '../../state/chat'
 import { usePendingRestore } from '../../state/pendingRestore'
 import { toast } from '../../state/toast'
-import { NO_HANDLER_RE, RESTART_REQUIRED_MESSAGE as GUARD_RESTART_MESSAGE } from '../../lib/ipcSkew'
+import { NO_HANDLER_RE, notifyRestartRequired } from '../../lib/ipcSkew'
 import { computeGroundingBoard, summarizeGroundingBoard, type GroundingGroup } from '../../lib/groundingBoard'
 import { agentTagDef } from '../../lib/agentTagDefs'
 import { tagLibraryEntry, NO_MISSION, type EpicTag } from '../../lib/tagLibrary'
@@ -403,7 +403,7 @@ export function NewEpicCard({
       // explicit "restart" story an old-main IPC rejection gets below.
       if (!available()) {
         console.error(GUARD_INSTALL_LOG_PREFIX, 'result', { fixAction, cwd, outcome: 'api-method-missing' })
-        toast.error(GUARD_RESTART_MESSAGE)
+        notifyRestartRequired()
         return
       }
       const r = await install(cwd)
@@ -422,7 +422,8 @@ export function NewEpicCard({
       const message = e instanceof Error ? e.message : String(e)
       const isNoHandler = NO_HANDLER_RE.test(message)
       console.error(GUARD_INSTALL_LOG_PREFIX, 'result', { fixAction, cwd, outcome: isNoHandler ? 'no-handler-registered' : 'threw', error: message })
-      toast.error(isNoHandler ? GUARD_RESTART_MESSAGE : `Could not install the ${name} hook: ${message}`)
+      if (isNoHandler) notifyRestartRequired()
+      else toast.error(`Could not install the ${name} hook: ${message}`)
     } finally {
       setFixing(null)
     }

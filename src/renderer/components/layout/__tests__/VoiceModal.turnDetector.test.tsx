@@ -49,4 +49,11 @@ describe('VoiceModal turn-detector row', () => {
     expect(setTurnDetector).toHaveBeenCalledWith({ enabled: true, mode: 'text', schemaVersion: 1 })
     expect(select.value).toBe('text')
   })
+  it('shows a restart note only after the mode is changed', async () => {
+    const { select } = await mount()
+    expect(el.querySelector('[data-testid="voice-turn-detector-restart-note"]')).toBeNull()
+    await choose(select, 'text')
+    const note = el.querySelector('[data-testid="voice-turn-detector-restart-note"]')
+    expect(note?.textContent).toMatch(/after restarting Session Manager/)
+  })
 })

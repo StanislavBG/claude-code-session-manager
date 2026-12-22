@@ -204,6 +204,9 @@ const TURN_DETECTOR_LABEL: Record<TurnDetectorMode, string> = { off: 'Off', text
  */
 export function TurnDetectorSelect() {
   const [mode, setMode] = useState<TurnDetectorMode>('off')
+  // The worker is spawned once at app mount (App.tsx), so a saved change only
+  // takes effect after a restart — say so instead of implying it is live.
+  const [changed, setChanged] = useState(false)
   const show = useToast((s) => s.show)
   useEffect(() => {
     let cancelled = false
@@ -222,6 +225,7 @@ export function TurnDetectorSelect() {
       const r = await fn({ enabled: next !== 'off', mode: next, schemaVersion: 1 })
       if (r && r.ok === false) { setMode(prev); show('error', 'Turn detector: could not save'); return }
       useVoice.setState({ turnDetectorMode: next })
+      setChanged(true)
     } catch (e) {
       setMode(prev)
       if (handleIpcSkew(e)) return
@@ -241,6 +245,11 @@ export function TurnDetectorSelect() {
         <option value="text">{TURN_DETECTOR_LABEL.text}</option>
         <option value="audio" disabled data-testid="voice-turn-detector-audio-unavailable">Not available yet</option>
       </select>
+      {changed && (
+        <span data-testid="voice-turn-detector-restart-note" className="text-xs text-fg-dim">
+          Applies after restarting Session Manager
+        </span>
+      )}
     </div>
   )
 }

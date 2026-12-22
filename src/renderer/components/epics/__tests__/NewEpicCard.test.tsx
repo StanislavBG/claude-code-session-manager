@@ -7,6 +7,7 @@ import { usePromptSessions } from '../../../state/promptSessions'
 import { useSessions } from '../../../state/sessions'
 import { useChat } from '../../../state/chat'
 import { useToast } from '../../../state/toast'
+import { handleIpcSkew, __resetIpcSkewForTests } from '../../../lib/ipcSkew'
 import { useConfig } from '../../../state/config'
 import { usePendingRestore } from '../../../state/pendingRestore'
 import { agentTagDef } from '../../../lib/agentTagDefs'
@@ -897,6 +898,22 @@ describe('NewEpicCard', () => {
     // threw: an IPC rejection from an older main with no handler registered,
     // and a preload predating this api method entirely).
     describe('installGuard diagnostics (fix-it-does-nothing)', () => {
+      beforeEach(() => { __resetIpcSkewForTests() })
+
+      it('shows exactly one restart toast when an ambient no-handler rejection already raised one', async () => {
+        useToast.setState({ toasts: [] } as never)
+        expect(handleIpcSkew(new Error("No handler registered for 'ambient:status'"))).toBe(true)
+        ;(window.api.app.installPrdWriteGuard as ReturnType<typeof vi.fn>)
+          .mockRejectedValue(new Error("No handler registered for 'app:install-prd-write-guard'"))
+        const el = mountWithFailingPrdWriteGuard()
+        await act(async () => {})
+        const btn = el.querySelector('[data-testid="delegation-readiness-fix-prd-write-guard"]') as HTMLButtonElement
+        act(() => btn.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+        await act(async () => {})
+        const restart = useToast.getState().toasts.filter((t) => t.message.includes('restart Session Manager'))
+        expect(restart).toHaveLength(1)
+      })
+
       function mountWithFailingPrdWriteGuard() {
         const readinessSpy = window.api.app.delegationReadiness as ReturnType<typeof vi.fn>
         readinessSpy.mockResolvedValue({

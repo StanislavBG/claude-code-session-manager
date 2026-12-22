@@ -264,6 +264,8 @@ test.each([
   ['pass_no_commit_artifact_verified', v('pass_no_commit_artifact_verified'), false, [], false],
   ['pass_no_commit_plan_review worktree, clean tree', v('pass_no_commit_plan_review'), true, [], true],
   ['pass_no_commit_plan_review worktree + dirt (stray reviewer edits)', v('pass_no_commit_plan_review'), true, ['x'], false],
+  ['pass_no_commit_validator_verdicts worktree, clean tree', v('pass_no_commit_validator_verdicts'), true, [], true],
+  ['pass_no_commit_validator_verdicts worktree + dirt (stray validator edits)', v('pass_no_commit_validator_verdicts'), true, ['x'], false],
   ['other verdict', v('transcript_errors', 'needs_review'), false, [], false],
 ])('commitGuardSkipped: %s', (_name, verifyResult, ranInWorktree, newlyDirty, expected) => {
   expect(gitTreeGuard.commitGuardSkipped({ verifyResult, ranInWorktree, newlyDirty })).toBe(expected);

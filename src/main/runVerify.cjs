@@ -31,6 +31,7 @@
  *   run_commit_not_landed → 'needs_review' (PASS but transcript SHA unreachable)
  *   pass_no_commit_already_shipped → historical rows only; no longer emitted
  *   pass_no_commit_plan_review → null (plan-reviewer's structured review is the deliverable)
+ *   pass_no_commit_validator_verdicts → null (validator's structured PASS verdicts are the deliverable)
  *
  * Time complexity: O(N·L) where N = log line count, L = avg content line count.
  * The log is read once with readFileSync (700 KB typical; well within Node.js
@@ -390,6 +391,22 @@ function isPlanReviewStructured(queueEntry, resultEvent) {
   const so = resultEvent?.structuredOutput;
   if (!so || typeof so !== 'object' || Array.isArray(so)) return false;
   return Array.isArray(/** @type {{prds?: unknown}} */ (so).prds);
+}
+
+/**
+ * Did a validator run return a structured PASS with at least one verdict?
+ * Shape only — a plain object, `schedulerVerdict === 'PASS'`, non-empty
+ * `verdicts` array.
+ * @param {{agentType?: string}|null|undefined} queueEntry
+ * @param {{structuredOutput?: unknown}|null|undefined} resultEvent
+ * @returns {boolean}
+ */
+function isValidatorStructuredPass(queueEntry, resultEvent) {
+  if (queueEntry?.agentType !== 'validator') return false;
+  const so = resultEvent?.structuredOutput;
+  if (!so || typeof so !== 'object' || Array.isArray(so)) return false;
+  const { schedulerVerdict, verdicts } = /** @type {{schedulerVerdict?: unknown, verdicts?: unknown}} */ (so);
+  return schedulerVerdict === 'PASS' && Array.isArray(verdicts) && verdicts.length > 0;
 }
 
 /**
@@ -1007,6 +1024,21 @@ async function verifyRun({
         .filter((sha) => (isMergeMainSlug(queueEntry?.slug)
           ? !commitOnAnyRef({ cwd: queueEntry?.cwd, sha })
           : !isAncestorCommit({ cwd: queueEntry?.cwd, sha })));
+    }
+    // A validator is read-only by design: its deliverable is the structured
+    // output (schedulerVerdict + verdicts), never a commit. Without this, a
+    // validator PASS only completed when every `# Files` path happened to have
+    // a later commit on main (job 6341 parked silent_no_op). Sits after the
+    // sentinel_fail return and the unlanded-commit computation, so a structured
+    // FAIL or a dropped transcript commit is still flagged.
+    if (sentinel === 'pass' && !commitEvidence && exitCode === 0
+      && unlandedTranscriptShas.length === 0 && isValidatorStructuredPass(queueEntry, resultEvent)) {
+      return conclude(
+        'pass_no_commit_validator_verdicts',
+        'validator returned its structured verdicts (schedulerVerdict PASS); validators are read-only, no commit is expected',
+        null,
+        extras,
+      );
     }
     if (unlandedTranscriptShas.length > 0) {
       issues.push({

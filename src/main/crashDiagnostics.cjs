@@ -390,6 +390,24 @@ function buildRenderGoneMeta(details, { lastTotalMb, quitting, windowAlive, upti
   };
 }
 
+/** render-process-gone handler body; deps injected so it is testable without electron. */
+function handleRenderProcessGone(wc, details, deps = {}) {
+  const { logs: log, lastSample: sample, quitting, windowAlive, uptimeSec, now = Date.now, report = reportRenderProcessGone } = deps;
+  let meta = buildRenderGoneMeta(details, { lastTotalMb: sample?.totalMb, quitting, windowAlive, uptimeSec });
+  const forcedByRecovery = !!wc && recoveryKilled.has(wc);
+  if (forcedByRecovery) {
+    recoveryKilled.delete(wc);
+    meta = { ...meta, ...(lastBreadcrumbMeta(wc.id, now()) || {}) };
+  }
+  log?.writeLine({
+    scope: 'crash-diag',
+    level: 'error',
+    message: 'render-process-gone',
+    meta: { reason: details?.reason, forcedByRecovery, ...meta },
+  });
+  report({ reason: details?.reason, meta, forcedByRecovery });
+}
+
 function registerCrashHooks() {
   app.on('before-quit', () => { appQuitting = true; });
   app.on('will-quit', () => { appQuitting = true; });
@@ -398,24 +416,9 @@ function registerCrashHooks() {
   // 'launch-failed' | 'integrity-failure'. This fires even when the kernel
   // OOM-kills only the renderer (main process survives to log it).
   app.on('render-process-gone', (_e, wc, details) => {
-    let meta = buildRenderGoneMeta(details, {
-      lastTotalMb: lastSample?.totalMb,
-      quitting: appQuitting,
-      windowAlive: windowAliveFor(wc),
-      uptimeSec: process.uptime(),
+    handleRenderProcessGone(wc, details, {
+      logs, lastSample, quitting: appQuitting, windowAlive: windowAliveFor(wc), uptimeSec: process.uptime(), now: Date.now,
     });
-    const forcedByRecovery = !!wc && recoveryKilled.has(wc);
-    if (forcedByRecovery) {
-      recoveryKilled.delete(wc);
-      meta = { ...meta, ...(lastBreadcrumbMeta(wc.id, Date.now()) || {}) };
-    }
-    logs?.writeLine({
-      scope: 'crash-diag',
-      level: 'error',
-      message: 'render-process-gone',
-      meta: { reason: details?.reason, forcedByRecovery, ...meta },
-    });
-    reportRenderProcessGone({ reason: details?.reason, meta, forcedByRecovery });
   });
 
   // GPU / Utility / Pepper / network-service child death.
@@ -478,4 +481,4 @@ function markCleanShutdown() {
   persistSentinel(true);
 }
 
-module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, watchWindowClosing, isWindowClosing, markRecoveryKill, buildRenderGoneMeta };
+module.exports = { startCrashReporter, init, markCleanShutdown, checkPreviousRun, isAppQuitting, windowAliveFor, watchWindowClosing, isWindowClosing, markRecoveryKill, buildRenderGoneMeta, handleRenderProcessGone };

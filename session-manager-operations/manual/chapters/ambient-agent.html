@@ -82,6 +82,11 @@ the "confirm" or "deny" inside its own echo is dropped. Only a "confirm" or "den
 echo is taken as your answer. Echoed speech is never treated as something you said, so it cannot
 start a request by itself either.</p>
 
+<p><strong>Speech that isn't meant for it is skipped.</strong> When the mic catches a fragment,
+background chatter or talk clearly not addressed to the agent, it stays silent and keeps listening
+instead of answering. A short request addressed to it is always answered. If you type something it
+cannot make sense of, it replies "I didn't catch that."</p>
+
 <h2 id="bug-report">Send a bug report by voice</h2>
 
 <p>Say that something is broken in Session Manager and ask the agent to <strong>send a bug report</strong>.

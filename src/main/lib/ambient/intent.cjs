@@ -86,7 +86,7 @@ function buildPrompt({ text, history, ops, sessions, drivers, projects } = {}) {
     '  {"kind":"focus","epicId":<id from SESSIONS>}',
     '  {"kind":"dictate","epicId":<id from SESSIONS>,"text":string}',
     '  {"kind":"new_session","cwd":<cwd from PROJECTS>,"agentType"?:string,"tag"?:string,"prompt"?:string,"fallbackFor"?:"desktop"}',
-    '  {"kind":"new_project","name":string (the spoken project name, verbatim),"prompt"?:string,"fallbackFor"?:"desktop"}',
+    '  {"kind":"new_project","name":string (the spoken project name, verbatim),"prompt"?:string}',
     '  {"kind":"desktop","text":string (<=500),"mode":"guide"|"drive"} }',
     'Use new_project when the human asks to create/open a NEW project (a folder that is not in PROJECTS); name is the name as spoken, keep spaces.',
     projNote,

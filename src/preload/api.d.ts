@@ -3111,7 +3111,7 @@ export interface AmbientPending {
 /** A driver row in status(). */
 export interface AmbientDriverStatus { id: string; ready: boolean; reason?: string }
 /** A recent turn kept by the service. */
-export interface AmbientLastTurn { at: number; source: string; text: string; say: string }
+export interface AmbientLastTurn { at: number; source: string; text: string; say: string; /** Set when the judge ignored this voice turn as background speech. */ ignored?: boolean }
 /** A transcript line attached to a pushed status. */
 export interface AmbientEntry {
   at: number;

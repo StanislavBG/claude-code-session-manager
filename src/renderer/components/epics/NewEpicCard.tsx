@@ -152,7 +152,7 @@ export function NewEpicCard({
   const [savedDefault, setSavedDefault] = useState<string | null>(null)
   const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load Agent Library'))
   // Tracks whether the human has clicked an Agent chip, so the async
-  // default (set once listPersonas() / the last-agent read resolves) never clobbers
+  // default (set once listPersonas() / the project default-agent read resolves) never clobbers
   // a manual pick made before or after that resolution.
   const agentTouchedRef = useRef(Boolean(seed))
   const att = useAttachments()

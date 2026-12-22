@@ -893,6 +893,20 @@
  },
  {
   "ns": "voice",
+  "method": "getSubmit",
+  "channel": "voice:get-submit",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "voice",
+  "method": "setSubmit",
+  "channel": "voice:set-submit",
+  "kind": "invoke",
+  "remote": "mutate"
+ },
+ {
+  "ns": "voice",
   "method": "getTurnDetector",
   "channel": "voice:get-turn-detector",
   "kind": "invoke",

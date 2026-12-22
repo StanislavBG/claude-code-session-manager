@@ -41,7 +41,7 @@ function setup(remainingImpl, extra = {}) {
 
 const NO_QUOTE = ['persona.dismiss_upgrade', 'persona.dismiss_retire', 'telemetry.flush', 'updater.check', 'updater.cancel_deferred', 'plugin.abort'];
 const QUOTE = ['persona.take_bundled', 'persona.retire', 'persona.reset_default_config', 'feedback.customer_set_status', 'feedback.customer_submit', 'epic.refresh_snapshot', 'updater.install',
-  'voice.set_engine', 'voice.install_engine', 'voice.set_tts', 'voice.set_turn_detector', 'voice.wizard_complete',
+  'voice.set_engine', 'voice.install_engine', 'voice.set_tts', 'voice.set_turn_detector', 'voice.set_submit', 'voice.wizard_complete',
   'doc.edit_in_session', 'epic.create_worktree', 'hook.test_fire', 'desktop.install', 'desktop.set_settings', 'desktop.remove'];
 
 test('every remaining op is registered with its humanQuote', () => {

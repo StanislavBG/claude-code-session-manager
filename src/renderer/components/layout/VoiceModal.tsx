@@ -136,6 +136,16 @@ export function AutoSubmitToggle() {
 
 export function SubmitDelayInput() {
   const ms = useVoice((s) => s.submitDelayMs)
+  // Typed text stays local; clamp + persist only on blur / Enter (fb_mxy0hwtd).
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    if (draft === null) return
+    setDraft(null)
+    const n = Number(draft)
+    if (draft.trim() === '' || !Number.isFinite(n)) return
+    useVoice.getState().setSubmitDelayMs(n * 1000)
+    persistSubmit({ delayMs: useVoice.getState().submitDelayMs })
+  }
   return (
     <label className="flex items-center gap-2 text-xs text-fg-dim">
       <input
@@ -145,13 +155,10 @@ export function SubmitDelayInput() {
         min={SUBMIT_DELAY_MIN_MS / 1000}
         max={SUBMIT_DELAY_MAX_MS / 1000}
         step={1}
-        value={ms / 1000}
-        onChange={(e) => {
-          const n = Number(e.target.value)
-          if (!Number.isFinite(n)) return
-          useVoice.getState().setSubmitDelayMs(n * 1000)
-          persistSubmit({ delayMs: useVoice.getState().submitDelayMs })
-        }}
+        value={draft ?? String(ms / 1000)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit() }}
       />
       s
     </label>

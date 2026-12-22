@@ -35,6 +35,7 @@ describe('VoiceModal submit settings controls', () => {
 
     const delay = c.querySelector('[data-testid="voice-submit-delay"]') as HTMLInputElement
     await act(async () => { setValue(delay, '30') })
+    await act(async () => { delay.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(useVoice.getState().submitDelayMs).toBe(30000)
     expect(setSubmit).toHaveBeenLastCalledWith({ autoSubmit: false, delayMs: 30000, onMicStop: 'send' })
 
@@ -43,5 +44,49 @@ describe('VoiceModal submit settings controls', () => {
     expect(useVoice.getState().onMicStop).toBe('keep')
     expect(setSubmit).toHaveBeenLastCalledWith({ autoSubmit: false, delayMs: 30000, onMicStop: 'keep' })
     act(() => root.unmount()); c.remove()
+  })
+  async function mountDelay() {
+    useVoice.setState({ autoSubmit: true, submitDelayMs: 8000, onMicStop: 'send' })
+    const setSubmit = vi.fn().mockResolvedValue({ ok: true })
+    ;(window as unknown as { api: unknown }).api = { voice: { setSubmit } }
+    const c = document.createElement('div'); document.body.appendChild(c); const root = createRoot(c)
+    await act(async () => { root.render(createElement(SubmitDelayInput)) })
+    const delay = c.querySelector('[data-testid="voice-submit-delay"]') as HTMLInputElement
+    const done = () => { act(() => root.unmount()); c.remove() }
+    return { setSubmit, delay, done }
+  }
+  const blur = (el: HTMLElement) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+
+  it('clearing then typing 12 persists once, 12000, only on blur', async () => {
+    const { setSubmit, delay, done } = await mountDelay()
+    await act(async () => { setValue(delay, '') })
+    await act(async () => { setValue(delay, '1') })
+    await act(async () => { setValue(delay, '12') })
+    expect(setSubmit).not.toHaveBeenCalled()
+    expect(delay.value).toBe('12')
+    await act(async () => { blur(delay) })
+    expect(setSubmit).toHaveBeenCalledTimes(1)
+    expect(setSubmit).toHaveBeenCalledWith({ autoSubmit: true, delayMs: 12000, onMicStop: 'send' })
+    expect(useVoice.getState().submitDelayMs).toBe(12000)
+    done()
+  })
+
+  it('Enter commits like blur', async () => {
+    const { setSubmit, delay, done } = await mountDelay()
+    await act(async () => { setValue(delay, '20') })
+    await act(async () => { delay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(setSubmit).toHaveBeenCalledTimes(1)
+    expect(setSubmit).toHaveBeenCalledWith({ autoSubmit: true, delayMs: 20000, onMicStop: 'send' })
+    done()
+  })
+
+  it('empty or invalid on blur restores saved value without persisting', async () => {
+    const { setSubmit, delay, done } = await mountDelay()
+    await act(async () => { setValue(delay, '') })
+    await act(async () => { blur(delay) })
+    expect(setSubmit).not.toHaveBeenCalled()
+    expect(delay.value).toBe('8')
+    expect(useVoice.getState().submitDelayMs).toBe(8000)
+    done()
   })
 })

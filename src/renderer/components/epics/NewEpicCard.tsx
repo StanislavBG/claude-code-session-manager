@@ -23,7 +23,7 @@ import { Badge } from '../ui/Badge'
 import { Tooltip } from '../ui/Tooltip'
 import type { AgentPersona, DelegationReadiness, DelegationReadinessCheck, InstallGuardResult, PackListRow, RestorableSession } from '../../../preload/api'
 import { AgentPicker, agentDot, NO_AGENT } from './AgentPicker'
-import { pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../../lib/epicAgentDefault'
+import { pickDefaultEpicAgent, readDefaultEpicAgent, saveDefaultEpicAgent } from '../../lib/epicAgentDefault'
 import { AgentCliPicker, type AgentCliChoice } from './AgentCliPicker'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useAgentCliDetect } from '../../lib/useAgentCliDetect'
@@ -155,6 +155,7 @@ export function NewEpicCard({
   // Default is plain claude (NO_AGENT) unless the project's last-used Agent still exists;
   // sm is the operator agent, never the default.
   const [agentName, setAgentName] = useState(seed?.agentName ?? NO_AGENT)
+  const [savedDefault, setSavedDefault] = useState<string | null>(null)
   const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load Agent Library'))
   // Tracks whether the human has clicked an Agent chip, so the async
   // default (set once listPersonas() / the last-agent read resolves) never clobbers
@@ -334,9 +335,10 @@ export function NewEpicCard({
   useEffect(() => {
     if (!effectiveCwd) return
     let cancelled = false
-    readLastEpicAgent(effectiveCwd).then((value) => {
+    readDefaultEpicAgent(effectiveCwd).then((value) => {
       if (cancelled) return
       lastAgentByCwd.current.set(effectiveCwd, value)
+      setSavedDefault(value)
       const list = agentsRef.current
       if (agentTouchedRef.current || editDraft || justClaudeRef.current || !list) return
       setAgentName(pickDefaultEpicAgent(list, value))
@@ -671,12 +673,6 @@ export function NewEpicCard({
       cwd: effectiveCwd,
       prompt: openingPrompt,
     })
-    if ((selectedAgent || agentless) && !justClaude) {
-      const remembered = selectedAgent ? selectedAgent.name : NO_AGENT
-      lastAgentByCwd.current.set(effectiveCwd, remembered)
-      rememberEpicAgent(effectiveCwd, remembered).catch((e) =>
-        toast.error(e instanceof Error ? e.message : String(e)))
-    }
     resetForm()
     onCreated(session.id)
     } catch (err) {
@@ -903,6 +899,24 @@ export function NewEpicCard({
                       setAgentName(name)
                     }}
                   />
+                  {effectiveCwd && (
+                    <label className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-fg-dim">
+                      <input
+                        type="checkbox"
+                        data-testid="new-epic-agent-make-default"
+                        checked={agentName !== NO_AGENT && agentName === savedDefault}
+                        disabled={agentName === NO_AGENT && !savedDefault}
+                        onChange={(e) => {
+                          const next = e.target.checked && agentName !== NO_AGENT ? agentName : null
+                          setSavedDefault(next)
+                          lastAgentByCwd.current.set(effectiveCwd, next)
+                          saveDefaultEpicAgent(effectiveCwd, next).catch((err) =>
+                            toast.error(err instanceof Error ? err.message : String(err)))
+                        }}
+                      />
+                      Make default for this project
+                    </label>
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { NO_AGENT, OPERATOR_ACTOR, pickDefaultEpicAgent, readLastEpicAgent, rememberEpicAgent } from '../epicAgentDefault'
+import { NO_AGENT, OPERATOR_ACTOR, pickDefaultEpicAgent, readDefaultEpicAgent, saveDefaultEpicAgent } from '../epicAgentDefault'
 import { uiPrefsPath } from '../uiPrefs'
 
 function installApi(config: { readJson: any; writeJson: any }) {
@@ -41,39 +41,50 @@ describe('pickDefaultEpicAgent', () => {
   })
 })
 
-describe('readLastEpicAgent', () => {
+describe('readDefaultEpicAgent', () => {
   it('returns the stored name', async () => {
-    const readJson = vi.fn().mockResolvedValue({ exists: true, data: { lastEpicAgent: 'claude' } })
+    const readJson = vi.fn().mockResolvedValue({ exists: true, data: { defaultEpicAgent: 'claude' } })
     installApi({ readJson, writeJson: vi.fn() })
-    expect(await readLastEpicAgent('/p')).toBe('claude')
+    expect(await readDefaultEpicAgent('/p')).toBe('claude')
     expect(readJson).toHaveBeenCalledWith(uiPrefsPath('/p'))
   })
-  it('returns null on missing file, number, empty string, empty cwd, and read failure', async () => {
+  it('ignores the old lastEpicAgent key', async () => {
+    installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { lastEpicAgent: 'sm' } }), writeJson: vi.fn() })
+    expect(await readDefaultEpicAgent('/p')).toBeNull()
+  })
+  it('returns null on missing file, number, empty, null, NO_AGENT, empty cwd, and read failure', async () => {
     installApi({ readJson: vi.fn().mockResolvedValue({ exists: false }), writeJson: vi.fn() })
-    expect(await readLastEpicAgent('/p')).toBeNull()
-    installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { lastEpicAgent: 5 } }), writeJson: vi.fn() })
-    expect(await readLastEpicAgent('/p')).toBeNull()
-    installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { lastEpicAgent: '' } }), writeJson: vi.fn() })
-    expect(await readLastEpicAgent('/p')).toBeNull()
-    expect(await readLastEpicAgent('')).toBeNull()
+    expect(await readDefaultEpicAgent('/p')).toBeNull()
+    for (const v of [5, '', null, NO_AGENT]) {
+      installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { defaultEpicAgent: v } }), writeJson: vi.fn() })
+      expect(await readDefaultEpicAgent('/p')).toBeNull()
+    }
+    expect(await readDefaultEpicAgent('')).toBeNull()
     installApi({ readJson: vi.fn().mockRejectedValue(new Error('boom')), writeJson: vi.fn() })
-    expect(await readLastEpicAgent('/p')).toBeNull()
+    expect(await readDefaultEpicAgent('/p')).toBeNull()
   })
 })
 
-describe('rememberEpicAgent', () => {
-  it('writes only lastEpicAgent and keeps other fields', async () => {
-    const readJson = vi.fn().mockResolvedValue({ exists: true, data: { queueFilterStatus: 'done', lastEpicAgent: 'old' } })
+describe('saveDefaultEpicAgent', () => {
+  it('writes only defaultEpicAgent and keeps other fields', async () => {
+    const readJson = vi.fn().mockResolvedValue({ exists: true, data: { queueFilterStatus: 'done', defaultEpicAgent: 'old' } })
     const writeJson = vi.fn().mockResolvedValue(undefined)
     installApi({ readJson, writeJson })
-    await rememberEpicAgent('/p', 'claude')
-    expect(writeJson).toHaveBeenCalledWith(uiPrefsPath('/p'), { queueFilterStatus: 'done', lastEpicAgent: 'claude' }, 'ui-prefs')
+    await saveDefaultEpicAgent('/p', 'claude')
+    expect(writeJson).toHaveBeenCalledWith(uiPrefsPath('/p'), { queueFilterStatus: 'done', defaultEpicAgent: 'claude' }, 'ui-prefs')
   })
-  it('is a no-op for empty cwd or name', async () => {
+  it('null or NO_AGENT clears it', async () => {
+    const writeJson = vi.fn().mockResolvedValue(undefined)
+    installApi({ readJson: vi.fn().mockResolvedValue({ exists: false }), writeJson })
+    await saveDefaultEpicAgent('/p', null)
+    await saveDefaultEpicAgent('/p', NO_AGENT)
+    expect(writeJson).toHaveBeenNthCalledWith(1, uiPrefsPath('/p'), { defaultEpicAgent: null }, 'ui-prefs')
+    expect(writeJson).toHaveBeenNthCalledWith(2, uiPrefsPath('/p'), { defaultEpicAgent: null }, 'ui-prefs')
+  })
+  it('is a no-op for empty cwd', async () => {
     const writeJson = vi.fn()
     installApi({ readJson: vi.fn().mockResolvedValue({ exists: false }), writeJson })
-    await rememberEpicAgent('', 'claude')
-    await rememberEpicAgent('/p', '')
+    await saveDefaultEpicAgent('', 'claude')
     expect(writeJson).not.toHaveBeenCalled()
   })
 })

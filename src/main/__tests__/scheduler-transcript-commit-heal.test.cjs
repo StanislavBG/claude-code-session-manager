@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { test, expect, afterAll } from 'vitest';
+import { test, expect, afterAll, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,10 +21,28 @@ process.env.HOME = tmpHome;
 process.env.SM_AUTOFIX_DISABLE = '1';
 
 const { registerActiveProject, writeProjectQueue, writeRunLog } = require('./_helpers/schedulerHarness.cjs');
-const { ownTranscriptCommitOnHead, reverifyNeedsReview } = require('../scheduler.cjs');
+const schedulerModule = require('../scheduler.cjs');
+const { ownTranscriptCommitOnHead, reverifyNeedsReview, awaitGateShadowIdle } = schedulerModule;
 const { resolvePrdWriteDir } = require('../lib/prd/prdLocations.cjs');
 
-afterAll(() => {
+// ROOT CAUSE of the 'oneline' missing-row flake: reverifyNeedsReview()'s heal
+// branch archives the healed row's PRD and calls broadcast(), which only arms
+// the 200ms broadcastCoalescer timer. When that timer fires it runs
+// mutate(reconcile), and reconcile drops a completed row whose PRD file is
+// already archived into history.jsonl ("backfilled ... row about to drop").
+// The gate-shadow chain a pass leaves running (gateShadowPending, not awaited
+// by reverifyNeedsReview) calls broadcast() too, arming the timer early in the
+// NEXT case. Whenever a case's remaining work outlasts that window — load, or
+// a chain landing mid-case (a 10-80ms delay in the chain's pick reproduced it
+// every run) — the timer-fired reconcile prunes the just-healed row before the
+// test reads queue.json, which then holds {"jobs": []}. reconcile's pruning is
+// correct scheduler behaviour, so stub its timer seam (module.exports.reconcile,
+// same as scheduler-looks-done.test.cjs): no test here asserts on reconcile.
+vi.spyOn(schedulerModule, 'reconcile').mockResolvedValue(undefined);
+
+afterAll(async () => {
+  // No gate-shadow chain may still be writing into the HOME removed below.
+  await awaitGateShadowIdle();
   process.env.HOME = originalHome;
   if (originalAutofix === undefined) delete process.env.SM_AUTOFIX_DISABLE;
   else process.env.SM_AUTOFIX_DISABLE = originalAutofix;
@@ -96,6 +114,10 @@ test('ownTranscriptCommitOnHead is null outside the window, for a non-ancestor, 
 });
 
 async function reverifyCase(name, ownAt, shape = 'summary') {
+  // Defensive: no gate-shadow chain may be live when this case's fixtures are
+  // written (a live one would also make this pass skip its own pick). The
+  // trailing wait below is the one each case actually depends on.
+  await awaitGateShadowIdle();
   const { dir, sha } = makeRepo(name, ownAt);
   registerActiveProject(dir, `proj-${name}-slug`);
   const slug = `4908-transcript-heal-${name}`;
@@ -110,6 +132,7 @@ async function reverifyCase(name, ownAt, shape = 'summary') {
     exitCode: 0, verifierVerdict: 'pass_no_commit',
   }]);
   await reverifyNeedsReview();
+  await awaitGateShadowIdle();
   return { row: JSON.parse(fs.readFileSync(queuePath, 'utf8')).jobs.find((j) => j.slug === slug), sha };
 }
 

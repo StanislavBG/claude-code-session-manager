@@ -10,6 +10,7 @@ import {
 import { stopSpeaking, isSpeaking, getSpeakStartedAt } from '../lib/speechSynthesis'
 import { attachVadDucking } from '../lib/vadDucking'
 import { log } from '../lib/logger'
+import { MVP_LOAD_FAILED_REASON } from '../lib/turnDetectorReason'
 import { matchVoiceCommand, matchDesktopCommand } from '../lib/voiceCommands'
 import { isStopUtterance } from '../lib/transcriptSanitize'
 import { toast } from './toast'
@@ -216,7 +217,7 @@ interface VoiceState {
    * snapshot. Persistence is fire-and-forget; failures log warn.
    */
   /** Internal setter for the runtime state enum (App.tsx mount hook only). */
-  setTurnDetectorRuntimeState: (s: TurnDetectorState) => void
+  setTurnDetectorRuntimeState: (s: TurnDetectorState, reason?: string) => void
 
   /** F7: arm/disarm and open/close the first-run wizard modal. */
   setWizardArmed: (v: boolean) => void
@@ -1103,11 +1104,15 @@ export const useVoice = create<VoiceState>((set, get) => {
     set({ levelMeterEnabled: v })
   },
 
-  setTurnDetectorRuntimeState: (s) => {
+  setTurnDetectorRuntimeState: (s, reason) => {
     if (get().turnDetectorState === s) return
     set({ turnDetectorState: s })
-    if (s === 'load_failed') log.warn('voice-turn', 'voice-turn.load_failed')
-    else if (s === 'runtime_error') log.warn('voice-turn', 'voice-turn.runtime_error')
+    const r = reason || 'unknown'
+    // The stub worker always reports MVP_LOAD_FAILED_REASON; pure VAD is what
+    // actually runs, so say that at info instead of an unexplained WARN.
+    if (s === 'load_failed' && reason === MVP_LOAD_FAILED_REASON) log.info('voice-turn', 'voice-turn.fallback_to_vad', { reason: r })
+    else if (s === 'load_failed') log.warn('voice-turn', 'voice-turn.load_failed', { reason: r })
+    else if (s === 'runtime_error') log.warn('voice-turn', 'voice-turn.runtime_error', { reason: r })
     else if (s === 'disabled') log.info('voice-turn', 'voice-turn.fallback_to_vad')
   },
 

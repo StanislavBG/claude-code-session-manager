@@ -27,6 +27,8 @@
  *     {type: 'result', endOfTurn: number, ms: number, error?: 'runtime_error'|'inference_timeout'}
  */
 
+import { MVP_LOAD_FAILED_REASON } from './turnDetectorReason'
+
 type InMsg =
   | { type: 'load' }
   | { type: 'predict'; audio: Float32Array; partial: boolean }
@@ -48,7 +50,6 @@ interface ResultOut {
   error?: 'runtime_error' | 'inference_timeout'
 }
 
-const MVP_LOAD_FAILED_REASON = 'F8 MVP: model not loaded'
 
 self.addEventListener('message', (e: MessageEvent<InMsg>) => {
   const msg = e.data

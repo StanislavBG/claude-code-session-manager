@@ -39,6 +39,7 @@ import { useDensity } from './lib/useDensity'
 import { useCrossProjectReplyToast } from './lib/useCrossProjectReplyToast'
 import { useAgentEpicRequests } from './lib/useAgentEpicRequests'
 import { log } from './lib/logger'
+import { applyTurnDetectorStatus } from './lib/turnDetectorHost'
 
 // Module-scope once-flag for the unsupported warning. Survives StrictMode
 // double-effect; resets only on full reload.
@@ -631,24 +632,13 @@ export function App() {
         tdWorker.addEventListener('message', (e: MessageEvent) => {
           const msg = e.data
           if (!msg || typeof msg !== 'object') return
-          if (msg.type === 'status') {
-            const status = msg.status as 'loading' | 'ready' | 'load_failed' | 'runtime_error'
-            // Map the worker's status enum onto the store's TurnDetectorState.
-            // 'loading' is an in-flight signal we don't track; 'ready' becomes
-            // 'ok'; 'load_failed' / 'runtime_error' route as-is. The store's
-            // setter logs each transition.
-            if (status === 'ready') {
-              useVoice.getState().setTurnDetectorRuntimeState('ok')
-            } else if (status === 'load_failed' || status === 'runtime_error') {
-              useVoice.getState().setTurnDetectorRuntimeState(status)
-            }
-          }
+          applyTurnDetectorStatus(msg)
         })
         tdWorker.addEventListener('error', (e: ErrorEvent) => {
           log.error('voice-turn', 'turn-detector worker error', {
             message: e.message,
           })
-          useVoice.getState().setTurnDetectorRuntimeState('runtime_error')
+          useVoice.getState().setTurnDetectorRuntimeState('runtime_error', e.message)
         })
         // Trigger init. Stub responds load_failed; once the follow-up lands
         // real ORT, this same message kicks off model download + warmup.

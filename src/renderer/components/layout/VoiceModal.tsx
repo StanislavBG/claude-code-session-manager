@@ -70,6 +70,9 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
           </VoiceCard>
           <VoiceCard title="Engine" testId="voice-card-engine">
             <VoiceEngineChoice page />
+            <VoiceRow label="Turn detector" hint="How the app decides you finished talking. Off = pause detection only.">
+              <TurnDetectorSelect />
+            </VoiceRow>
           </VoiceCard>
           <DesktopControlSection />
         </div>
@@ -96,6 +99,7 @@ export function VoiceModal({ open, onClose, variant = 'overlay' }: { open: boole
           </div>
           <MicLevelMeter />
           <VoiceEngineChoice />
+          <TurnDetectorSelect />
         </div>
       )}
     </TabModal>
@@ -181,6 +185,56 @@ export function VoiceCommandHint() {
     <p className="text-xs text-fg-faint" data-testid="voice-command-hint">
       Say {words} to control the prompt.
     </p>
+  )
+}
+
+type TurnDetectorMode = 'off' | 'text' | 'audio'
+const TURN_DETECTOR_LABEL: Record<TurnDetectorMode, string> = { off: 'Off', text: 'Text', audio: 'Audio' }
+
+/**
+ * Turn-detector mode (voice.json `turnDetector`). The audio model is not
+ * implemented yet (the worker is a stub), so its option is disabled.
+ */
+export function TurnDetectorSelect() {
+  const [mode, setMode] = useState<TurnDetectorMode>('off')
+  const show = useToast((s) => s.show)
+  useEffect(() => {
+    let cancelled = false
+    void window.api?.voice?.getTurnDetector?.()
+      .then((st) => { if (!cancelled && st && typeof st.mode === 'string') setMode(st.mode) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  const onChange = async (next: TurnDetectorMode) => {
+    if (next === 'audio' || next === mode) return
+    const fn = window.api?.voice?.setTurnDetector
+    if (typeof fn !== 'function') { show('error', 'Turn detector is not available here'); return }
+    const prev = mode
+    setMode(next)
+    try {
+      const r = await fn({ enabled: next !== 'off', mode: next, schemaVersion: 1 })
+      if (r && r.ok === false) { setMode(prev); show('error', 'Turn detector: could not save'); return }
+      useVoice.setState({ turnDetectorMode: next })
+    } catch (e) {
+      setMode(prev)
+      if (handleIpcSkew(e)) return
+      show('error', `Turn detector: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return (
+    <div className="flex items-center gap-2" data-testid="voice-turn-detector">
+      <select
+        data-testid="voice-turn-detector-select"
+        aria-label="Turn detector"
+        className="rounded border border-line bg-bg px-1 py-0.5 text-xs text-fg"
+        value={mode}
+        onChange={(e) => void onChange(e.target.value as TurnDetectorMode)}
+      >
+        <option value="off">{TURN_DETECTOR_LABEL.off}</option>
+        <option value="text">{TURN_DETECTOR_LABEL.text}</option>
+        <option value="audio" disabled data-testid="voice-turn-detector-audio-unavailable">Not available yet</option>
+      </select>
+    </div>
   )
 }
 

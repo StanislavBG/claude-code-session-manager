@@ -8,7 +8,9 @@ interface PerformanceWithMemory {
 }
 
 const STAGE_RE = /^[a-z0-9.:-]+$/
-const MAX_COUNTS = 6
+// Main's noteBreadcrumb (crashTelemetry.cjs) keeps 6 meta keys total: heapMb + 5 counts.
+const MAX_COUNTS = 5
+const COUNT_KEY_RE = /^[a-zA-Z][a-zA-Z0-9]{0,23}$/
 const SAMPLE_MS = 5000
 const SAMPLE_WINDOW_MS = 120000
 
@@ -32,6 +34,7 @@ export function breadcrumb(stage: string, counts?: Record<string, number>): void
       let n = 0
       for (const [k, v] of Object.entries(counts)) {
         if (n >= MAX_COUNTS) break
+        if (k === 'heapMb' || !COUNT_KEY_RE.test(k)) continue
         if (typeof v !== 'number' || !Number.isFinite(v)) continue
         meta[k] = v
         n++

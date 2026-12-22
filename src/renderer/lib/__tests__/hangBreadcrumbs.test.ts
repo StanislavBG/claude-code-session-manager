@@ -42,7 +42,19 @@ describe('breadcrumb', () => {
     const counts = { a: 1, b: Number.NaN, c: Infinity, d: 'x', e: 2, f: 3, g: 4, h: 5, i: 6, j: 7 } as unknown as Record<string, number>
     breadcrumb('x', counts)
     const meta = write.mock.calls[0][3] as Record<string, unknown>
-    expect(meta).toEqual({ heapMb: 300, a: 1, e: 2, f: 3, g: 4, h: 5, i: 6 })
+    expect(meta).toEqual({ heapMb: 300, a: 1, e: 2, f: 3, g: 4, h: 5 })
+  })
+  it('sends at most 5 counts plus heapMb (main keeps 6 keys)', () => {
+    breadcrumb('x', { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 })
+    const meta = write.mock.calls[0][3] as Record<string, unknown>
+    expect(meta).toEqual({ heapMb: 300, a: 1, b: 2, c: 3, d: 4, e: 5 })
+    expect(Object.keys(meta)).toHaveLength(6)
+  })
+  it('drops unsafe keys without using the budget', () => {
+    const long = 'k'.repeat(30)
+    breadcrumb('x', { 'a b': 9, '../x': 9, heapMb: 9, [long]: 9, a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 })
+    const meta = write.mock.calls[0][3] as Record<string, unknown>
+    expect(meta).toEqual({ heapMb: 300, a: 1, b: 2, c: 3, d: 4, e: 5 })
   })
   it('never throws', () => {
     write.mockImplementation(() => { throw new Error('boom') })

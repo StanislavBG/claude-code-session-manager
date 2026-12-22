@@ -790,17 +790,19 @@ describe('uinput fallback when the portal lacks RemoteDesktop', () => {
     const r = await p;
     expect(r.reason).not.toBe('remote-input-unavailable');
   });
-  const refused = async (h) => {
-    expect((await h.rt.status()).driveRefusal).toBe('remote-input-unavailable');
-    expect((await h.rt.runTask(DRIVE)).reason).toBe('remote-input-unavailable');
-    expect(h.spawns).toHaveLength(0);
-  };
-  test('flag + not writable → refused', async () => { await refused(mk({ uinputWritable: () => false })); });
-  test('no flag → refused', async () => { await refused(mk({ pin: { smUinputInput: undefined } })); });
-  test('uinputWritable throwing → refused', async () => { await refused(mk({ uinputWritable: () => { throw new Error('EACCES'); } })); });
+  // Each test asserts in its own body (lint:test-smells no-assert): the helper only gathers.
+  const refusalOf = async (h) => ({
+    driveRefusal: (await h.rt.status()).driveRefusal,
+    runReason: (await h.rt.runTask(DRIVE)).reason,
+    spawns: h.spawns.length,
+  });
+  const REFUSED = { driveRefusal: 'remote-input-unavailable', runReason: 'remote-input-unavailable', spawns: 0 };
+  test('flag + not writable → refused', async () => { expect(await refusalOf(mk({ uinputWritable: () => false }))).toEqual(REFUSED); });
+  test('no flag → refused', async () => { expect(await refusalOf(mk({ pin: { smUinputInput: undefined } }))).toEqual(REFUSED); });
+  test('uinputWritable throwing → refused', async () => { expect(await refusalOf(mk({ uinputWritable: () => { throw new Error('EACCES'); } }))).toEqual(REFUSED); });
   // Deliberate older installed kernels (not the shipped pin): an installed tag below the pin must refuse uinput drive.
-  test('installed sd1 with pin sd3 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' })); });
-  test('installed sd2 with pin sd3 → refused', async () => { await refused(mk({ installedTag: 'desktop-kernel-v0.3.0-sd2' })); });
+  test('installed sd1 with pin sd3 → refused', async () => { expect(await refusalOf(mk({ installedTag: 'desktop-kernel-v0.3.0-sd1' }))).toEqual(REFUSED); });
+  test('installed sd2 with pin sd3 → refused', async () => { expect(await refusalOf(mk({ installedTag: 'desktop-kernel-v0.3.0-sd2' }))).toEqual(REFUSED); });
 });
 
 describe('portal wait line (SM-PORTAL-WAIT)', () => {

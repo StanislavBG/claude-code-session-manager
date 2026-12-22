@@ -25,6 +25,7 @@ import { usePendingRestore } from '../../state/pendingRestore'
 import { useLayout } from '../../state/layout'
 import { isEditableDraft } from '../../lib/epicDraft'
 import { EmptyState } from '../ui/EmptyState'
+import { handleIpcSkew } from '../../lib/ipcSkew'
 
 const EMPTY_JOBS: ScheduleJob[] = []
 
@@ -70,7 +71,7 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
     usePromptSessions.getState().setFocusedEpicId(selectedId)
     // Ambient Agent focus report (PRD 6086): every Epic selection.
     // A deselect sends nothing — ambientFocus requires a non-empty epicId.
-    if (selectedId) void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.(() => {})
+    if (selectedId) void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.((e: unknown) => { handleIpcSkew(e) })
     return () => usePromptSessions.getState().setFocusedEpicId(null)
   }, [selectedId])
   const [showNewEpic, setShowNewEpic] = useState(false)

@@ -12,6 +12,7 @@ import { log } from '../../lib/logger'
 import { toast } from '../../state/toast'
 import { refreshEngineStatus } from '../../lib/speechRecognition'
 import type { VoiceHotkeyConfig, VoiceEngine, VoiceEngineStatus } from '../../../preload/api'
+import { handleIpcSkew } from '../../lib/ipcSkew'
 
 /**
  * Voice / Microphone modal — replaces the MicrophoneSection that used to
@@ -108,6 +109,7 @@ export function AmbientToggle() {
       setAmbientEnabledLocal(now)
       setEnabled(now)
     } catch (e) {
+      if (handleIpcSkew(e)) return
       show('error', `Ambient Agent: ${e instanceof Error ? e.message : String(e)}`)
     }
   }

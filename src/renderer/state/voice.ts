@@ -13,6 +13,7 @@ import { log } from '../lib/logger'
 import { matchVoiceCommand, matchDesktopCommand } from '../lib/voiceCommands'
 import { isStopUtterance } from '../lib/transcriptSanitize'
 import { toast } from './toast'
+import { handleIpcSkew } from '../lib/ipcSkew'
 import { routeDesktopTask } from '../lib/desktopRoute'
 import { useSessions } from './sessions'
 import { useChat } from './chat'
@@ -1310,6 +1311,7 @@ if (typeof window !== 'undefined') {
     .then(() => amb?.status?.())
     .then((r) => { if (r && r.ok === true && typeof r.status?.enabled === 'boolean') ambientEnabled = r.status.enabled })
     .catch((e: unknown) => {
+      if (handleIpcSkew(e)) return
       log.warn('voice', 'ambient.status failed', { error: e instanceof Error ? e.message : String(e) })
     })
   amb?.onState?.((s) => { if (s && typeof s.enabled === 'boolean') ambientEnabled = s.enabled })

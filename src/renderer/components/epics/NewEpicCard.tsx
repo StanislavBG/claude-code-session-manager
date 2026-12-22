@@ -13,6 +13,7 @@ import { EffectiveRuntimeLine } from './EffectiveRuntimeLine'
 import { useChat } from '../../state/chat'
 import { usePendingRestore } from '../../state/pendingRestore'
 import { toast } from '../../state/toast'
+import { NO_HANDLER_RE, RESTART_REQUIRED_MESSAGE as GUARD_RESTART_MESSAGE } from '../../lib/ipcSkew'
 import { computeGroundingBoard, summarizeGroundingBoard, type GroundingGroup } from '../../lib/groundingBoard'
 import { agentTagDef } from '../../lib/agentTagDefs'
 import { tagLibraryEntry, NO_MISSION, type EpicTag } from '../../lib/tagLibrary'
@@ -84,11 +85,6 @@ const GUARD_INSTALLERS: Record<GuardFixAction, GuardInstaller> = {
 // even when no toast/main-log evidence is otherwise obvious.
 const GUARD_INSTALL_LOG_PREFIX = '[NewEpicCard.installGuard]'
 
-// Electron's ipcRenderer.invoke rejects with exactly this substring when the
-// main process has no `ipcMain.handle` registered for the channel — the
-// signature of a renderer bundle newer than the main process it's paired
-// with (see this PRD's header for the four-Electron-instances incident).
-const NO_HANDLER_RE = /No handler registered/i
 
 const AUTOSAVE_DEBOUNCE_MS = 800
 
@@ -101,8 +97,6 @@ interface AutosaveSnap {
   run: () => Promise<void>
 }
 
-const GUARD_RESTART_MESSAGE =
-  'This window is running an older Session Manager than the app files on disk — restart Session Manager'
 
 /**
  * Centered New Epic creation card — replaces ProjectsLanding's "New starting

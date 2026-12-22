@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { handleIpcSkew } from './ipcSkew'
 import type { LocalModelsResult } from '../../preload/api'
 
 const EMPTY: LocalModelsResult = { reachable: false, version: null, baseUrl: '', models: [], contextHint: null }
@@ -9,7 +10,8 @@ async function probe(refresh: boolean): Promise<LocalModelsResult> {
     if (!list) return EMPTY
     const r = await list(refresh ? { refresh: true } : undefined)
     return r && Array.isArray(r.models) ? r : EMPTY
-  } catch {
+  } catch (e) {
+    handleIpcSkew(e)
     return EMPTY
   }
 }

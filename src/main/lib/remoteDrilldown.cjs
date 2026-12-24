@@ -1,10 +1,12 @@
 'use strict';
 
-// Pure builders for the phone remote's drill-down lists: projects (open tabs),
+// Builders for the phone remote's drill-down lists: projects (open tabs),
 // then one project's Epics in every lifecycle status. readIndex is injected
-// (production passes epicMint's readActiveIndex) so this module stays pure.
+// (production passes epicMint's readActiveIndex); the only disk access here is
+// worktreeSpawnDir's check that a worktree's project subfolder exists.
 
 const path = require('node:path');
+const { worktreeSpawnDir } = require('./epic/epicSpawnCwd.cjs');
 
 const STATUS_RANK = { active: 0, proposed: 1, completed: 2 };
 
@@ -71,7 +73,7 @@ function listRemoteProjectSessions(tabs, readIndex, cwd, { completedLimit = 20 }
       status: epic.status,
       tag: epic.tag,
       agentType: epic.agentType,
-      spawnCwd: epic.worktree?.dir || epic.cwd || tab.cwd,
+      spawnCwd: (epic.worktree?.dir && worktreeSpawnDir(epic.worktree)) || epic.cwd || tab.cwd,
       updatedAt: epicUpdatedAt(epic),
     });
   }

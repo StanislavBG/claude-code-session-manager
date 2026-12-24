@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createAppPreviewManager } = require('./appPreviewManager.cjs');
 const { listPreviewScripts } = require('./appPreviewScripts.cjs');
+const { worktreeSpawnDir } = require('../epic/epicSpawnCwd.cjs');
 const { sendIfAlive } = require('../sendToRenderer.cjs');
 
 let manager = null;
@@ -59,7 +60,7 @@ function resolveAppPreviewDir({ cwd, epicId, deps = {} } = {}) {
     }
     const wt = session.worktree;
     if (wt && wt.dir && wt.status !== 'merged' && wt.status !== 'disabled') {
-      if (isUsableDir(wt.dir, statSync)) return { ok: true, dir: wt.dir, inWorktree: true };
+      if (isUsableDir(wt.dir, statSync)) return { ok: true, dir: worktreeSpawnDir(wt, statSync), inWorktree: true };
       return {
         ok: false,
         error: `This session's worktree folder is missing (${wt.dir}). Open its Chat or Terminal once to restore it, then run the preview again.`,

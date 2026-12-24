@@ -32,6 +32,15 @@ describe('resolveAppPreviewDir', () => {
     expect(r).toEqual({ ok: true, dir: WT, inWorktree: true });
   });
 
+  test('worktree with a subdir → the project folder inside it; a missing subfolder → the worktree top', () => {
+    const sub = `${WT}/apps/web`;
+    const sessions = { e1: { status: 'active', worktree: { dir: WT, subdir: 'apps/web', status: 'active' } } };
+    const found = resolveAppPreviewDir({ cwd: CWD, epicId: 'e1', deps: deps(sessions, { existing: [WT, sub, CWD] }) });
+    expect(found).toEqual({ ok: true, dir: sub, inWorktree: true });
+    const gone = resolveAppPreviewDir({ cwd: CWD, epicId: 'e1', deps: deps(sessions) });
+    expect(gone).toEqual({ ok: true, dir: WT, inWorktree: true });
+  });
+
   test('restorable worktree whose dir is missing → refused, never the main checkout', () => {
     const r = resolveAppPreviewDir({ cwd: CWD, epicId: 'e1', deps: deps({ e1: { status: 'active', worktree: { dir: WT, status: 'active' } } }, { existing: [CWD] }) });
     expect(r.ok).toBe(false);

@@ -61,6 +61,7 @@ const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResol
 const { planEpicSpawn, resolveEpicTurnModel } = require('./lib/epic/epicSpawnPlan.cjs');
 const { buildPersonaToolScope, personaToolScopeArgs, skillDenyArgs, listProjectSkills, HEADLESS_SCOPE_AGENT_NAME, CHAT_HARNESS_MCP_SERVERS } = require('./lib/claude/personaToolScope.cjs');
 const epicWorktreeMint = require('./lib/epic/epicWorktreeMint.cjs');
+const { worktreeSpawnDir } = require('./lib/epic/epicSpawnCwd.cjs');
 const epicDepsSync = require('./lib/epic/epicDepsSync.cjs');
 const logs = require('./logs.cjs');
 const chatInflight = require('./lib/chatInflight.cjs');
@@ -695,7 +696,7 @@ function run(opts) {
       .then((wt) => {
         if (pendingStart.get(opts.tabId) !== opts) return; // cancelled meanwhile
         pendingStart.delete(opts.tabId);
-        run({ ...opts, worktreeDirHint: wt && wt.dir ? wt.dir : undefined });
+        run({ ...opts, worktreeDirHint: wt && wt.dir ? worktreeSpawnDir(wt) : undefined });
       });
     if (!opts.silent) pokeState(opts.cwd, opts.sessionId);
     return { accepted: true, queued: tabBusy };

@@ -3,6 +3,9 @@
 // Run: timeout 120 npx vitest run src/main/lib/__tests__/remoteDrilldown.test.cjs
 
 import { describe, it, expect } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { listRemoteProjects, listRemoteProjectSessions } = require('../remoteDrilldown.cjs');
 
 const tabs = [
@@ -50,6 +53,27 @@ describe('listRemoteProjectSessions', () => {
     expect(sessions.find((s) => s.epicId === 'c').spawnCwd).toBe('/p/alpha');
     expect(sessions.find((s) => s.epicId === 'g').updatedAt).toBeNull();
     expect(sessions.find((s) => s.epicId === 'a').updatedAt).toBe(Date.parse('2026-01-02T00:00:00Z'));
+  });
+  it('spawnCwd is the project folder inside the worktree, the worktree top, or the project cwd', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-drilldown-wt-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'apps', 'web'), { recursive: true });
+      const sessions = {
+        sub: { id: 'sub', status: 'active', cwd: '/p/alpha', worktree: { dir, subdir: 'apps/web' } },
+        top: { id: 'top', status: 'active', cwd: '/p/alpha', worktree: { dir } },
+        own: { id: 'own', status: 'active', cwd: '/p/own' },
+        tab: { id: 'tab', status: 'active' },
+      };
+      const out = listRemoteProjectSessions(tabs, () => ({ sessions }), '/p/alpha');
+      expect(Object.fromEntries(out.sessions.map((s) => [s.epicId, s.spawnCwd]))).toEqual({
+        sub: path.join(dir, 'apps', 'web'),
+        top: dir,
+        own: '/p/own',
+        tab: '/p/alpha',
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
   it('caps completed entries', () => {
     const { sessions } = listRemoteProjectSessions(tabs, readIndex, '/p/alpha', { completedLimit: 1 });

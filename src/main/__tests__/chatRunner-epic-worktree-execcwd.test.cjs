@@ -146,6 +146,25 @@ test('turn 1 with an in-flight mint resolving to a dir spawns inside that dir', 
   }
 });
 
+test('turn 1 with an in-flight mint whose worktree has a subdir spawns in <dir>/<subdir>', async () => {
+  const mainCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-chatrunner-pendsub-main-'));
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-chatrunner-pendsub-wt-'));
+  const projectDir = path.join(wt, 'apps', 'web');
+  fs.mkdirSync(projectDir, { recursive: true });
+  vi.spyOn(mintMod(), 'hasPendingEpicWorktree').mockReturnValueOnce(true);
+  vi.spyOn(mintMod(), 'awaitPendingEpicWorktree').mockResolvedValue({ dir: wt, subdir: 'apps/web' });
+  process.env.SM_CLAUDE_BIN = writeClaudeStub();
+  try {
+    cr.run({ tabId: 'epic-pendsub', sessionId: `pendsub-sess-${process.pid}`, prompt: 'hello', cwd: mainCwd, resume: false });
+    await waitForFile(path.join(projectDir, 'ran-here.marker'), 4000);
+    expect(fs.existsSync(path.join(wt, 'ran-here.marker'))).toBe(false);
+    expect(fs.existsSync(path.join(mainCwd, 'ran-here.marker'))).toBe(false);
+  } finally {
+    fs.rmSync(mainCwd, { recursive: true, force: true });
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+});
+
 test('nothing pending leaves the spawn cwd unchanged', async () => {
   const mainCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-chatrunner-nopend-'));
   process.env.SM_CLAUDE_BIN = writeClaudeStub();

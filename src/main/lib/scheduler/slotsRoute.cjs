@@ -6,28 +6,24 @@
  *
  *   POST /admin/scheduler/slots  (body ≤ 64 KiB)
  *     { cap, quote, originClaudeSessionId, originProjectRoot?, callerJobSlug? }
- *     Changes the cap only on a verbatim quote of what the human typed in the
- *     calling chat session. Checks, in order, each refusal writing and auditing
+ *     Changes the cap only on a quote of what the human said in the calling
+ *     chat, typed or on a question card. The rule: the app proves a human said
+ *     the quoted words; what they mean is the agent's to interpret; the audit
+ *     event lets a human check it. Checks, in order, each refusal writing and auditing
  *     nothing:
  *       1. 400 invalid_request — bad body, or cap not an integer in
  *          [MIN_SLOTS, MAX_SLOTS];
  *       2. 403 called_from_headless_job — callerJobSlug is set (the MCP tool
  *          forwards SM_SCHEDULER_JOB_SLUG): a scheduled job never moves the cap;
- *       3. 403 human_request_unverified — the quote is not in a prompt the
- *          human typed in originClaudeSessionId. Same verifier as
- *          taskSwitchRoute.cjs (humanPromptLedger.findHumanPromptContaining);
- *          headless jobs and Tasks never record prompts there, so they fail here
- *          too;
- *       4. 403 quote_does_not_name_slots — no sentence of the quote is the
- *          one accepted form (see SLOT_COMMAND), or no whole sentence of the
- *          matched human prompt that contains the quote (or that the quote
- *          wholly covers) is that form — so "don't raise the limit to 14" or
- *          "raise the limit to 14?" never authorize via the quote
- *          'raise the limit to 14'. The reason gives the form, e.g. say
- *          'raise the limit to 14'.
+ *       3. 403 human_request_unverified — humanPromptLedger.findHumanWords does
+ *          not find the quote among what the human said in
+ *          originClaudeSessionId. Headless jobs and Tasks never record words
+ *          there, so they fail here too;
+ *       4. 409 request_already_used — that human message already authorized a
+ *          change (one message, one change; a failed write frees it).
  *     Success: sessionSlots.setCap(cap) (persists + wakes waiters), one
- *     slot_cap_changed audit event { from, to, epicId, quote, promptAt },
- *     200 { ok, from, to }.
+ *     slot_cap_changed audit event { from, to, epicId, quote, promptAt,
+ *     humanText, via, question }, 200 { ok, from, to }.
  *
  * Registered from index.cjs next to the other /admin/scheduler/ routes.
  */
@@ -35,7 +31,6 @@
 
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
-const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
 
 const MAX_SLOTS_BODY_BYTES = 64 * 1024;
 
@@ -47,81 +42,30 @@ const slotsBodySchema = z.object({
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
 
-// The one accepted sentence form, matched against a whole sentence after
-// lowercasing and collapsing spaces:
-//   [please|ok|okay|so|now|then[,]] set|raise|increase|bump|lower|reduce|change
-//   [the|our] [session|slot|parallel] limit|cap|slots to <digits> [sessions|slots]
-// Nothing else may be in that sentence. Anything else —
-// questions, negations, percentages, number words, extra words — is refused.
-const SLOT_COMMAND = new RegExp(
-  '^(?:(?:please|ok|okay|so|now|then),? )?'
-  + '(?:set|raise|increase|bump|lower|reduce|change) '
-  + '(?:(?:the|our) )?'
-  + '(?:(?:session|slot|parallel) )?'
-  + '(?:limit|cap|slots) to (\\d+)'
-  + '(?: (?:sessions|slots))?$',
-);
-
-/** The accepted form, as the refusal states it. @param {number} cap */
-function acceptedFormHint(cap) {
-  return `say 'raise the limit to ${cap}' (one sentence: [please|ok|okay|so|now|then] `
-    + 'set|raise|increase|bump|lower|reduce|change [the|our] [session|slot|parallel] limit|cap|slots '
-    + 'to <number in digits> [sessions|slots], with nothing else in the sentence, a comma only right after '
-    + 'the lead-in word, and no question mark)';
-}
-
-/** @param {string} body @param {string} term @param {number} cap */
-function sentenceNamesCap(body, term, cap) {
-  if (isQuestion({ term }) || !body) return false;
-  const hit = SLOT_COMMAND.exec(body);
-  return !!hit && hit[1] === String(cap);
-}
-
-/**
- * True only when the human prompt `promptText` (the text the ledger matched)
- * has a whole sentence in the strict SLOT_COMMAND form naming `cap` that
- * either contains an occurrence of `quote` or lies wholly inside one. The
- * quote is located the way humanPromptLedger matches it (lowercased,
- * whitespace collapsed). A sentence the quote only partly overlaps never
- * authorizes. Refuses on doubt.
- * @param {unknown} promptText
- * @param {unknown} quote
- * @param {number} cap
- */
-function promptSentenceNamesSlots(promptText, quote, cap) {
-  if (typeof promptText !== 'string' || typeof quote !== 'string') return false;
-  if (!Number.isInteger(cap) || cap < 0) return false;
-  return sentencesAtQuote(promptText, quote)
-    .some((hit) => hit.some((s) => sentenceNamesCap(s.body, s.term, cap)));
-}
-
-/**
- * True only when one sentence of the quote is exactly the SLOT_COMMAND form
- * naming `cap` in digits. Sentences split on . ! ? ; and line breaks; a
- * sentence ended by '?' never authorizes; a decimal ("14.5") is not split, so
- * it never reads as 14. Refuses on doubt.
- * @param {unknown} quote
- * @param {number} cap
- */
-function quoteNamesSlots(quote, cap) {
-  if (typeof quote !== 'string' || !Number.isInteger(cap) || cap < 0) return false;
-  return sentenceSpans(quote).some((x) => sentenceNamesCap(x.body, x.term, cap));
-}
+const HUMAN_WORDS_NOT_FOUND = 'the quoted words were not found among what the human said in this chat in the last 24 hours '
+  + '(an app restart clears that record). Any wording counts: quote their message, or their answer to a question card, '
+  + 'exactly as they gave it. If it is gone, ask your question again and quote the new answer';
+const REQUEST_ALREADY_USED = 'this human message already authorized one change; send all values in one call, '
+  + 'or ask the human a new question and quote the new answer';
+const USED_TTL_MS = 24 * 60 * 60 * 1000; // the ledger forgets a message after 24 h too
+const MAX_AUDIT_TEXT_CHARS = 2000;
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ findHumanPromptContaining?: Function, resolveProjectContext?: Function,
+ * @param {{ findHumanWords?: Function, resolveProjectContext?: Function,
  *   sessionSlots?: any, appendAuditEvent?: Function, now?: () => number }} [deps]
  */
 function registerSlotsRoute(adminHttp, deps = {}) {
-  const findPrompt = deps.findHumanPromptContaining
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanPromptContaining(s, q, n));
+  const findHumanWords = deps.findHumanWords
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanWords(s, q, n));
   const resolveContext = deps.resolveProjectContext
     || ((/** @type {any} */ o) => require('../projectRootResolve.cjs').resolveProjectContext(o));
   const slots = () => deps.sessionSlots || require('./sessionSlots.cjs');
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
   const now = deps.now || Date.now;
+  /** Human messages that already authorized a change: findHumanWords key → time used. @type {Map<string, number>} */
+  const usedMessages = new Map();
 
   adminHttp.registerRoute('GET', '/admin/scheduler/slots', (/** @type {any} */ _req, /** @type {any} */ res) => {
     const s = slots();
@@ -168,15 +112,19 @@ function registerSlotsRoute(adminHttp, deps = {}) {
       return;
     }
 
-    const found = findPrompt(originClaudeSessionId, quote, now());
+    const t = now();
+    const found = findHumanWords(originClaudeSessionId, quote, t);
     if (!found) {
-      refuse(403, 'human_request_unverified', 'quote was not found in a prompt the human typed in this chat session');
+      refuse(403, 'human_request_unverified', HUMAN_WORDS_NOT_FOUND);
       return;
     }
-    if (!quoteNamesSlots(quote, cap) || !promptSentenceNamesSlots(found.text, quote, cap)) {
-      refuse(403, 'quote_does_not_name_slots', `the human's quote does not ask to change the session limit to ${cap} in the accepted form; ${acceptedFormHint(cap)}`);
+    for (const [k, at] of usedMessages) if (t - at > USED_TTL_MS) usedMessages.delete(k);
+    if (usedMessages.has(found.key)) {
+      refuse(409, 'request_already_used', REQUEST_ALREADY_USED);
       return;
     }
+    // Reserve with no await since the check, so a concurrent call sees it.
+    usedMessages.set(found.key, t);
 
     let epicId = null;
     try {
@@ -184,22 +132,33 @@ function registerSlotsRoute(adminHttp, deps = {}) {
       if (ctx && typeof ctx.epicId === 'string' && ctx.epicId) epicId = ctx.epicId;
     } catch { epicId = null; }
 
-    const from = s.totalSlots();
+    let from;
     let to;
     try {
+      from = s.totalSlots();
       to = s.setCap(cap);
     } catch (e) {
+      usedMessages.delete(found.key);
       sendJson(res, 500, { ok: false, error: 'cap_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
     const promptMs = Number(found.at);
     const promptAt = Number.isFinite(promptMs) ? new Date(promptMs).toISOString() : null;
     try {
-      audit('slot_cap_changed', { from, to, epicId, quote, promptAt });
+      audit('slot_cap_changed', {
+        from,
+        to,
+        epicId,
+        quote,
+        promptAt,
+        humanText: found.text.slice(0, MAX_AUDIT_TEXT_CHARS),
+        via: found.via,
+        question: found.question ? found.question.slice(0, MAX_AUDIT_TEXT_CHARS) : null,
+      });
     } catch { /* audit is best-effort, like taskSwitchRoute */ }
 
     sendJson(res, 200, { ok: true, from, to });
   });
 }
 
-module.exports = { registerSlotsRoute, quoteNamesSlots, promptSentenceNamesSlots, MAX_SLOTS_BODY_BYTES };
+module.exports = { registerSlotsRoute, MAX_SLOTS_BODY_BYTES };

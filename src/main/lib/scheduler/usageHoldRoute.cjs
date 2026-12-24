@@ -25,12 +25,14 @@ const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 //   body { threshold?: int 1..99, proRate?: boolean, quote, originClaudeSessionId?, callerJobSlug? }
 // Saved through scheduler.setUtilizationThreshold (the schedule:set-config
 // mutate + rescheduleTimer). Refused from headless jobs (403
-// called_from_headless_job) before any body validation. The quote must be
-// found in a prompt the human typed in this chat (humanPromptLedger, 403
-// human_request_unverified) and name the change in a non-question sentence,
-// both in the quote and in the prompt sentence it came from (403
-// quote_does_not_name_usage_hold). A blank quote, a body with neither field, a bad
-// threshold, non-JSON or an oversized body answer 400 invalid_request.
+// called_from_headless_job) before any body validation. The rule: the app
+// proves a human said the quoted words in this chat, typed or on a question
+// card (humanPromptLedger.findHumanWords, else 403 human_request_unverified);
+// what they mean is the agent's to interpret; the usage_threshold_set audit
+// event (humanText, via, question) lets a human check it. One human message
+// authorizes one change (409 request_already_used); a failed write frees it.
+// A blank quote, a body with neither field, a bad threshold, non-JSON or an
+// oversized body answer 400 invalid_request.
 const MAX_USAGE_HOLD_BODY_BYTES = 16 * 1024;
 const THRESHOLD_MIN = 1;
 const THRESHOLD_MAX = 99; // matches the Home control's max (owner 11-24)
@@ -44,64 +46,13 @@ const usageHoldBodySchema = z.object({
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
 
-const { sentenceSpans, sentencesAtQuote, isQuestion } = require('../feedback-remote/humanQuoteSentences.cjs');
-
-const HOLD_WORD = /\b(?:paus\w*|hold\w*|limit\w*|threshold\w*|caps?|capped)\b/;
-const PRORATE_WORD = /pro-?rat\w*|\bpac(?:e|es|ed|ing)\b/;
-
-/** @param {{ threshold?: number, proRate?: boolean }} patch */
-function acceptedFormHint(patch) {
-  const parts = [];
-  if (typeof patch.threshold === 'number') parts.push(`one sentence with ${patch.threshold} (as "${patch.threshold}", "${patch.threshold}%" or "${patch.threshold} percent") and a pause/hold/limit/threshold/cap word, e.g. 'set pause above to ${patch.threshold}%'`);
-  if (patch.proRate !== undefined) parts.push("one sentence with pro-rate, prorate or pace, e.g. 'turn pro-rate " + (patch.proRate ? 'on' : 'off') + "'");
-  return `the human's own words must say ${parts.join(' and ')}; a question never counts`;
-}
-
-/** @param {string} body @param {string} term @param {number} n */
-function sentenceNamesThreshold(body, term, n) {
-  if (isQuestion({ term }) || !body) return false;
-  const num = new RegExp(`(?<![\\d#])${n}(?![\\d#])`);
-  return num.test(body) && HOLD_WORD.test(body);
-}
-
-/** @param {string} body @param {string} term */
-function sentenceNamesProRate(body, term) {
-  return !isQuestion({ term }) && !!body && PRORATE_WORD.test(body);
-}
-
-/**
- * True when the given sentences name every field of `patch` (each field by
- * some sentence).
- * @param {Array<{ body: string, term: string }>} sentences
- * @param {{ threshold?: number, proRate?: boolean }} patch
- */
-function sentencesNamePatch(sentences, patch) {
-  if (typeof patch.threshold === 'number') {
-    const n = patch.threshold;
-    if (!sentences.some((s) => sentenceNamesThreshold(s.body, s.term, n))) return false;
-  }
-  if (patch.proRate !== undefined && !sentences.some((s) => sentenceNamesProRate(s.body, s.term))) return false;
-  return true;
-}
-
-/** @param {unknown} quote @param {{ threshold?: number, proRate?: boolean }} patch */
-function quoteNamesUsageHold(quote, patch) {
-  if (typeof quote !== 'string') return false;
-  return sentencesNamePatch(sentenceSpans(quote), patch);
-}
-
-/**
- * True only when, at some occurrence of `quote` in `promptText` (matched the
- * way humanPromptLedger does: lowercased, whitespace collapsed), the prompt
- * sentences that contain the quote or lie wholly inside it name the patch.
- * Refuses on doubt.
- * @param {unknown} promptText @param {unknown} quote
- * @param {{ threshold?: number, proRate?: boolean }} patch
- */
-function promptSentenceNamesUsageHold(promptText, quote, patch) {
-  if (typeof promptText !== 'string' || typeof quote !== 'string') return false;
-  return sentencesAtQuote(promptText, quote).some((hit) => hit.length > 0 && sentencesNamePatch(hit, patch));
-}
+const HUMAN_WORDS_NOT_FOUND = 'the quoted words were not found among what the human said in this chat in the last 24 hours '
+  + '(an app restart clears that record). Any wording counts: quote their message, or their answer to a question card, '
+  + 'exactly as they gave it. If it is gone, ask your question again and quote the new answer';
+const REQUEST_ALREADY_USED = 'this human message already authorized one change; send all values in one call, '
+  + 'or ask the human a new question and quote the new answer';
+const USED_TTL_MS = 24 * 60 * 60 * 1000; // the ledger forgets a message after 24 h too
+const MAX_AUDIT_TEXT_CHARS = 2000;
 
 /**
  * @typedef {import('../../scheduler/utilizationHold.cjs').AutoDispatchHold} AutoDispatchHold
@@ -167,7 +118,7 @@ function usageHeldBody(hold, hint) {
  *   limits?: () => { queue: LaneLimit | null, script: LaneLimit | null },
  *   scriptJobHold?: () => AutoDispatchHold | null, queueHold?: () => AutoDispatchHold | null,
  *   setUsageHold?: (patch: { threshold?: number, proRate?: boolean }) => Promise<{ from: number, threshold: number, proRate: boolean }>,
- *   appendAuditEvent?: Function, findHumanPromptContaining?: Function, now?: () => number }} [deps]
+ *   appendAuditEvent?: Function, findHumanWords?: Function, now?: () => number }} [deps]
  */
 function registerUsageHoldRoute(adminHttp, deps = {}) {
   const usageHold = deps.usageHold || (() => require('../../scheduler.cjs').currentUsageHold());
@@ -181,9 +132,11 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
 
-  const findPrompt = deps.findHumanPromptContaining
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanPromptContaining(s, q, n));
+  const findHumanWords = deps.findHumanWords
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanWords(s, q, n));
   const now = deps.now || Date.now;
+  /** Human messages that already authorized a change: findHumanWords key → time used. @type {Map<string, number>} */
+  const usedMessages = new Map();
 
   const readHolds = () => ({
     hold: publicHold(usageHold() ?? null),
@@ -253,27 +206,41 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
     if (typeof tIn === 'number') patch.threshold = tIn;
     if (prIn !== undefined) patch.proRate = prIn;
     if (!originClaudeSessionId) {
-      refuse('human_request_unverified', 'no chat session identity: the quote can only be checked against a prompt the human typed in this chat session');
+      refuse('human_request_unverified', 'no chat session identity: the quote can only be checked against what the human said in the calling chat');
       return;
     }
-    const found = findPrompt(originClaudeSessionId, quote, now());
+    const t = now();
+    const found = findHumanWords(originClaudeSessionId, quote, t);
     if (!found) {
-      refuse('human_request_unverified', 'quote was not found in a prompt the human typed in this chat session');
+      refuse('human_request_unverified', HUMAN_WORDS_NOT_FOUND);
       return;
     }
-    if (!quoteNamesUsageHold(quote, patch) || !promptSentenceNamesUsageHold(found.text, quote, patch)) {
-      refuse('quote_does_not_name_usage_hold', `the human's quote does not ask for this usage-hold change; ${acceptedFormHint(patch)}`);
+    for (const [k, at] of usedMessages) if (t - at > USED_TTL_MS) usedMessages.delete(k);
+    if (usedMessages.has(found.key)) {
+      sendJson(res, 409, { ok: false, error: 'request_already_used', reason: REQUEST_ALREADY_USED });
       return;
     }
+    // Reserve with no await since the check, so a concurrent call sees it.
+    usedMessages.set(found.key, t);
     let saved;
     try {
       saved = await setUsageHold(patch);
     } catch (e) {
+      usedMessages.delete(found.key);
       sendJson(res, 500, { ok: false, error: 'usage_hold_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
     try {
-      audit('usage_threshold_set', { from: saved.from, to: saved.threshold, proRate: saved.proRate, quote, originClaudeSessionId: originClaudeSessionId ?? null });
+      audit('usage_threshold_set', {
+        from: saved.from,
+        to: saved.threshold,
+        proRate: saved.proRate,
+        quote,
+        originClaudeSessionId,
+        humanText: found.text.slice(0, MAX_AUDIT_TEXT_CHARS),
+        via: found.via,
+        question: found.question ? found.question.slice(0, MAX_AUDIT_TEXT_CHARS) : null,
+      });
     } catch { /* audit is best-effort, like slotsRoute */ }
     let holds;
     try {

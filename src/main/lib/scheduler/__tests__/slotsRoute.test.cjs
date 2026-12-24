@@ -14,12 +14,9 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const sessionSlots = require('../sessionSlots.cjs');
 const humanPromptLedger = require('../../feedback-remote/humanPromptLedger.cjs');
-const { registerSlotsRoute, quoteNamesSlots, promptSentenceNamesSlots } = require('../slotsRoute.cjs');
+const { registerSlotsRoute } = require('../slotsRoute.cjs');
 
 const SID = 'chat-session-slots';
-// The owner's own sentence: it mentions sessions, the limit and 10, but asks
-// for no change — it must authorize no cap.
-const OWNER_SENTENCE = 'lets see first 10 sessions chugging and then we will move the limit via the mcp';
 const QUOTE = 'ok, raise the session limit to 10';
 
 function fakeReq(body) {
@@ -89,81 +86,6 @@ function expectNoWrite() {
   expect(audit).not.toHaveBeenCalled();
 }
 
-describe('quoteNamesSlots', () => {
-  test.each(Array.from({ length: 33 }, (_, n) => [n]))('the owner sentence authorizes no cap (%i)', (n) => {
-    expect(quoteNamesSlots(OWNER_SENTENCE, n)).toBe(false);
-  });
-
-  // [quote, cap, accepted] — only the strict sentence form authorizes.
-  test.each([
-    // accepted: the strict sentence form
-    ['raise the limit to 14', 14, true],
-    ['Please set the session limit to 12.', 12, true],
-    ['ok, lower the cap to 6 slots', 6, true],
-    [QUOTE, 10, true],
-    ['set the slots to 12', 12, true],
-    ['bump our parallel limit to 20 sessions', 20, true],
-    ['Now   INCREASE the slot cap to 8!', 8, true],
-    ['change the cap to 0', 0, true],
-    ['thanks. reduce the limit to 4', 4, true],
-    ['I cant wait\nset the slots to 12', 12, true],
-    // refused: anything after the number, or a question
-    ['raise the limit to 14 (pct)', 14, false],
-    ['raise the limit to 14?', 14, false],
-    ['raise the limit to 14 percent', 14, false],
-    ['raise the limit to 14%', 14, false],
-    ['raise the limit to 14 parallel sessions', 14, false],
-    ['raise the limit to 14 please', 14, false],
-    ['raise the limit to 14?"', 14, false],
-    // refused: anything before the verb that is not a lead-in
-    ['will you raise the limit to 14', 14, false],
-    ['I want to raise the limit to 14', 14, false],
-    ["don't raise the limit to 14", 14, false],
-    ['I cant wait, set the slots to 12', 12, false],
-    ['ok now raise the session limit to 10', 10, false],
-    // refused: not the form at all
-    ['make it 16 parallel sessions', 16, false],
-    [OWNER_SENTENCE, 10, false],
-    ['the limit was set to 10 yesterday', 10, false],
-    ['set it to 10 please', 10, false],
-    ['raise the limit to fourteen', 14, false],
-    ['raise the limit. to 14', 14, false],
-    // refused: wrong / ambiguous number
-    ['raise the session limit to 10', 12, false],
-    ['raise the session limit to 100', 10, false],
-    ['raise the limit to 14.5', 14, false],
-    ['raise the limit to 014', 14, false],
-    // refused: not a string / not an integer
-    [42, 42, false],
-    ['raise the limit to 14', 14.5, false],
-  ])('%j / %s → %s', (q, n, want) => {
-    expect(quoteNamesSlots(q, n)).toBe(want);
-  });
-});
-
-describe('promptSentenceNamesSlots', () => {
-  // [human prompt, quote, cap, accepted] — the whole prompt sentence around the quote must be the form.
-  test.each([
-    ['Thanks. Raise the limit to 14.', 'raise the limit to 14', 14, true],
-    ['raise the limit to 14', 'raise the limit to 14', 14, true],
-    ['thanks.\n  ok, RAISE   the limit to 14\nbye', 'ok, raise the limit to 14', 14, true],
-    ['hi. thanks. reduce the limit to 4', 'thanks. reduce the limit to 4', 4, true],
-    ["don't raise the limit to 14", 'raise the limit to 14', 14, false],
-    ['raise the limit to 14?', 'raise the limit to 14', 14, false],
-    ['will you raise the limit to 14', 'raise the limit to 14', 14, false],
-    ['raise the limit to 14 (pct)', 'raise the limit to 14', 14, false],
-    ['raise the limit to 14.5', 'raise the limit to 14', 14, false],
-    ['raise the limit to 14 please', 'raise the limit to 14', 14, false],
-    ['raise the limit to 14', 'raise the limit to 14', 12, false],
-    // a sentence the quote only partly overlaps never authorizes
-    ['raise the limit to 14. it is fine', 'limit to 14. it is fine', 14, false],
-    ['raise the limit to 14', 'not in the prompt at all', 14, false],
-    [null, 'raise the limit to 14', 14, false],
-  ])('%j / %j / %s → %s', (p, q, n, want) => {
-    expect(promptSentenceNamesSlots(p, q, n)).toBe(want);
-  });
-});
-
 describe('GET /admin/scheduler/slots', () => {
   test('returns cap, bounds, in-use and available from sessionSlots', async () => {
     const tok = sessionSlots.acquire('test:holder');
@@ -201,6 +123,9 @@ describe('POST /admin/scheduler/slots', () => {
       epicId: 'epic-1',
       quote: QUOTE,
       promptAt: new Date(at).toISOString(),
+      humanText: `Thanks.\n${QUOTE}. thanks`,
+      via: 'prompt',
+      question: null,
     });
   });
 
@@ -209,78 +134,76 @@ describe('POST /admin/scheduler/slots', () => {
     const res = await call('POST', { cap: 10, quote: QUOTE, originClaudeSessionId: SID });
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('human_request_unverified');
+    expect(res.body.reason).toMatch(/last 24 hours.*restart.*Any wording counts.*ask your question again/);
     expectNoWrite();
   });
 
-  test('403 quote_does_not_name_slots when the quote lacks the limit word', async () => {
-    const q = 'please bump it up to 10 right now, thanks';
-    humanPromptLedger.recordHumanPrompt(SID, q, clock - 1_000);
-    const res = await call('POST', { cap: 10, quote: q, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_slots');
-    expect(res.body.reason).toContain("say 'raise the limit to 10'");
-    expectNoWrite();
-  });
+  const CARD = 'Raise the session limit to 14 sessions?';
+  const answer = (text, at = clock - 1_000) => humanPromptLedger.recordQuestionReply(SID, { questions: [CARD], answers: [{ kind: 'answer', text }] }, at);
+  const post = (cap, quote) => call('POST', { cap, quote, originClaudeSessionId: SID });
 
-  test('403 quote_does_not_name_slots for the owner sentence, even though it names 10 sessions and the limit', async () => {
-    humanPromptLedger.recordHumanPrompt(SID, OWNER_SENTENCE, clock - 1_000);
-    const res = await call('POST', { cap: 10, quote: OWNER_SENTENCE, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_slots');
-    expectNoWrite();
+  test("'yes' to a card asking for 14 sets the cap and audits answer and question", async () => {
+    answer('yes');
+    const res = await post(14, 'yes');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, from: sessionSlots.DEFAULT_SLOTS, to: 14 });
+    expect(sessionSlots.totalSlots()).toBe(14);
+    expect(audit).toHaveBeenCalledTimes(1);
+    expect(audit.mock.calls[0][1]).toMatchObject({ humanText: 'yes', via: 'answer', question: CARD });
   });
 
   test.each([
-    ["don't raise the limit to 14"],
-    ['raise the limit to 14?'],
-    ['will you raise the limit to 14'],
-    ['raise the limit to 14 (pct)'],
-  ])('403 quote_does_not_name_slots when the human prompt is %j, though the quote alone is the form', async (prompt) => {
-    humanPromptLedger.recordHumanPrompt(SID, prompt, clock - 1_000);
-    const res = await call('POST', { cap: 14, quote: 'raise the limit to 14', originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_slots');
-    expect(res.body.reason).toContain('[please|ok|okay|so|now|then]');
-    expect(res.body.reason).toContain('a comma only right after the lead-in word');
-    expectNoWrite();
-  });
-
-  test('the quote authorizes 14 when the human prompt is "Thanks. Raise the limit to 14."', async () => {
-    humanPromptLedger.recordHumanPrompt(SID, 'Thanks. Raise the limit to 14.', clock - 1_000);
-    const res = await call('POST', { cap: 14, quote: 'raise the limit to 14', originClaudeSessionId: SID });
+    'lets go with 14',
+    'please bump it up to 14 right now, thanks',
+    'will you raise the limit to 14',
+    'raise the limit to fourteen',
+  ])('typed %j sets the cap to 14 whatever the phrasing', async (text) => {
+    humanPromptLedger.recordHumanPrompt(SID, text, clock - 1_000);
+    const res = await post(14, text);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, from: sessionSlots.DEFAULT_SLOTS, to: 14 });
     expect(sessionSlots.totalSlots()).toBe(14);
     expect(audit).toHaveBeenCalledTimes(1);
   });
 
-  test('the latest matching human prompt decides: a later "don\'t raise the limit to 14" refuses', async () => {
-    humanPromptLedger.recordHumanPrompt(SID, 'raise the limit to 14', clock - 2_000);
-    humanPromptLedger.recordHumanPrompt(SID, "don't raise the limit to 14", clock - 1_000);
-    const res = await call('POST', { cap: 14, quote: 'raise the limit to 14', originClaudeSessionId: SID });
+  test.each([
+    ["a 'no', quoting the answer", () => answer('no'), 'no'],
+    ["a 'no', quoting the question", () => answer('no'), CARD],
+    ['an unanswered question', () => {}, CARD],
+    ['agent-only words', () => humanPromptLedger.recordHumanPrompt(SID, 'how many run now', clock - 1_000, 'I suggest raising the limit to 14.'), 'I suggest raising the limit to 14.'],
+  ])('%s → 403 human_request_unverified, nothing changes', async (_n, setup, quote) => {
+    setup();
+    const res = await post(14, quote);
     expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_slots');
-    expect(res.body.reason).toContain('nothing else in the sentence');
-    expect(res.body.reason).not.toContain('nothing before or after it');
+    expect(res.body.error).toBe('human_request_unverified');
     expectNoWrite();
   });
 
-  test('the latest matching human prompt decides: a later "raise the limit to 14" authorizes 14', async () => {
-    humanPromptLedger.recordHumanPrompt(SID, "don't raise the limit to 14", clock - 2_000);
-    humanPromptLedger.recordHumanPrompt(SID, 'raise the limit to 14', clock - 1_000);
-    const res = await call('POST', { cap: 14, quote: 'raise the limit to 14', originClaudeSessionId: SID });
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, from: sessionSlots.DEFAULT_SLOTS, to: 14 });
+  test('one human message authorizes one change; a newer yes succeeds', async () => {
+    answer('yes', clock - 5_000);
+    expect((await post(14, 'yes')).status).toBe(200);
+    for (const [cap, quote] of [[14, 'yes'], [20, 'yes'], [20, CARD]]) {
+      const res = await post(cap, quote);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('request_already_used');
+      expect(res.body.reason).toMatch(/all values in one call.*new question/);
+    }
     expect(sessionSlots.totalSlots()).toBe(14);
     expect(audit).toHaveBeenCalledTimes(1);
+    answer('yes', clock - 1_000);
+    expect((await post(20, 'yes')).status).toBe(200);
+    expect(sessionSlots.totalSlots()).toBe(20);
+    expect(audit).toHaveBeenCalledTimes(2);
   });
 
-  test('403 quote_does_not_name_slots when the quote names a different number', async () => {
-    humanPromptLedger.recordHumanPrompt(SID, QUOTE, clock - 1_000);
-    const res = await call('POST', { cap: 20, quote: QUOTE, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_slots');
+  test('a failed write answers 500, audits nothing and frees the message', async () => {
+    answer('yes');
+    vi.spyOn(sessionSlots, 'setCap').mockImplementationOnce(() => { throw new Error('disk full'); });
+    const failed = await post(14, 'yes');
+    expect(failed.status).toBe(500);
+    expect(failed.body.error).toBe('cap_write_failed');
     expectNoWrite();
+    expect((await post(14, 'yes')).status).toBe(200);
+    expect(sessionSlots.totalSlots()).toBe(14);
   });
 
   test.each([[33], [-1], [2.5], ['10'], [null]])('400 for cap %j', async (cap) => {

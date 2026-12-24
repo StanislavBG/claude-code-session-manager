@@ -6,9 +6,10 @@
  */
 'use strict';
 
-import { test, expect } from 'vitest';
+import { test, expect, describe, beforeEach } from 'vitest';
 const { EventEmitter } = require('node:events');
 const { registerUsageHoldRoute, publicHold, usageHeldBody } = require('../usageHoldRoute.cjs');
+const ledger = require('../../feedback-remote/humanPromptLedger.cjs');
 const utilizationHold = require('../../../scheduler/utilizationHold.cjs');
 
 /** Lane deps default to "nothing held" so each test names only what it checks. */
@@ -196,7 +197,7 @@ async function post(body, deps = {}) {
     },
     appendAuditEvent: (k, f) => audits.push({ k, f }),
     // Default ledger: the human typed exactly the quote in this chat.
-    findHumanPromptContaining: (sess, q) => (sess ? { text: q } : null),
+    findHumanWords: (sess, q) => (sess ? { text: q, at: 900, via: 'prompt', key: `${sess}|900|${q}` } : null),
     now: () => 1_000,
     ...deps,
   });
@@ -210,7 +211,7 @@ test('POST saves threshold via the setter, audits once, answers holds computed a
   expect(res.status).toBe(200);
   expect(writes).toEqual([{ threshold: 40 }]);
   expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null, limits: LIMITS });
-  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' } }]);
+  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1', humanText: 'please set pause above to 40%', via: 'prompt', question: null } }]);
 });
 
 test('POST with only proRate saves proRate', async () => {
@@ -270,7 +271,7 @@ test('POST without originClaudeSessionId → 403 human_request_unverified; finde
   const calls = [];
   const { res, writes, audits } = await post(
     { threshold: 40, quote: 'please set pause above to 40%' },
-    { findHumanPromptContaining: (...a) => { calls.push(a); return { text: a[1] }; } },
+    { findHumanWords: (...a) => { calls.push(a); return { text: a[1] }; } },
   );
   expect(res.status).toBe(403);
   expect(res.body.error).toBe('human_request_unverified');
@@ -284,52 +285,154 @@ test('POST with a quote not in the ledger → 403 human_request_unverified, noth
   const calls = [];
   const { res, writes, audits } = await post(
     { threshold: 40, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' },
-    { findHumanPromptContaining: (...a) => { calls.push(a); return null; } },
+    { findHumanWords: (...a) => { calls.push(a); return null; } },
   );
   expect(res.status).toBe(403);
   expect(res.body.error).toBe('human_request_unverified');
+  expect(res.body.reason).toMatch(/last 24 hours.*restart.*Any wording counts.*ask your question again/);
   expect(calls).toEqual([['sess-1', 'please set pause above to 40%', 1_000]]);
   expect(writes).toEqual([]);
   expect(audits).toEqual([]);
 });
 
-test.each([
-  ['wrong number', { threshold: 45, quote: 'please set pause above to 40%' }],
-  ['a question', { threshold: 40, quote: 'should we set pause above to 40%?' }],
-  ['names neither', { threshold: 40, quote: 'please do whatever you think is best here' }],
-  ['proRate quote naming nothing', { proRate: true, quote: 'please flip that switch for me now' }],
-  ['decimal does not read as the integer', { threshold: 40, quote: 'set the pause threshold to 40.5 percent' }],
-])('POST refuses %s → 403 quote_does_not_name_usage_hold', async (_n, body) => {
-  const { res, writes, audits } = await post({ ...body, originClaudeSessionId: 'sess-1' });
-  expect(res.status).toBe(403);
-  expect(res.body.error).toBe('quote_does_not_name_usage_hold');
-  expect(res.body.reason).toContain('e.g.');
-  expect(writes).toEqual([]);
-  expect(audits).toEqual([]);
-});
+// ── POST over the real ledger: any human words count, agent words never do ──
 
-test('POST: finder matches but the prompt sentence around the quote is a question → 403', async () => {
-  const { res, writes } = await post(
-    { threshold: 40, quote: 'set pause above to 40 percent', originClaudeSessionId: 'sess-1' },
-    { findHumanPromptContaining: () => ({ text: 'Hmm. Would you set pause above to 40 percent?' }) },
-  );
-  expect(res.status).toBe(403);
-  expect(res.body.error).toBe('quote_does_not_name_usage_hold');
-  expect(writes).toEqual([]);
-});
+describe('POST /admin/usage-hold with the real humanPromptLedger', () => {
+  const Q = 'Turn pro-rate on with pause above at 90%?';
+  const BOTH = { threshold: 90, proRate: true };
+  let route;
+  let clock;
 
-test('POST: prompt sentence containing the quote is a plain request → accepted', async () => {
-  const { res, writes } = await post(
-    { threshold: 40, quote: 'set pause above to 40 percent', originClaudeSessionId: 'sess-1' },
-    { findHumanPromptContaining: () => ({ text: 'Thanks. Please set pause above to 40 percent today.' }) },
-  );
-  expect(res.status).toBe(200);
-  expect(writes).toEqual([{ threshold: 40 }]);
-});
+  /** One registered route kept across POSTs, so single use is visible. */
+  function makeRoute() {
+    const handlers = new Map();
+    const r = { writes: [], audits: [], failNext: false, gate: null };
+    registerUsageHoldRoute({ registerRoute: (m, p, h) => handlers.set(`${m} ${p}`, h) }, {
+      ...LANES,
+      usageHold: () => null,
+      threshold: () => 99,
+      setUsageHold: async (patch) => {
+        if (r.gate) await r.gate;
+        if (r.failNext) { r.failNext = false; throw new Error('disk full'); }
+        r.writes.push(patch);
+        return { from: 99, threshold: patch.threshold ?? 99, proRate: patch.proRate ?? false };
+      },
+      appendAuditEvent: (k, f) => r.audits.push({ k, f }),
+      now: () => clock,
+    });
+    r.post = async (body) => {
+      const res = fakeRes();
+      await handlers.get('POST /admin/usage-hold')(postReq({ originClaudeSessionId: 's', ...body }), res);
+      return res;
+    };
+    return r;
+  }
 
-test('POST with both fields needs both named', async () => {
-  const ok = await post({ threshold: 70, proRate: false, quote: 'cap at 70%. turn off pacing please', originClaudeSessionId: 's' });
-  expect(ok.res.status).toBe(200);
-  const no = await post({ threshold: 70, proRate: false, quote: 'please set the cap to 70%', originClaudeSessionId: 's' });
-  expect(no.res.body.error).toBe('quote_does_not_name_usage_hold');
+  const answer = (a, at = clock - 1_000) => ledger.recordQuestionReply('s', { questions: [Q], answers: [a] }, at);
+
+  beforeEach(() => {
+    ledger._resetForTests();
+    clock = 10_000_000;
+    route = makeRoute();
+  });
+
+  test.each([
+    ['yes, all of t hem', { kind: 'answer', text: 'yes, all of t hem' }, 'yes, all of t hem', 'answer'],
+    ['yes, thats a good practice to run', { kind: 'answer', text: 'yes, thats a good practice to run' }, 'yes, thats a good practice to run', 'answer'],
+    ['Approve', { kind: 'approve' }, ledger.CHOICE_TEXT.approve, 'approve'],
+    ['You decide', { kind: 'delegate' }, ledger.CHOICE_TEXT.delegate, 'delegate'],
+  ])('card answered %j saves both values once and audits the human words', async (_n, reply, words, via) => {
+    answer(reply);
+    const res = await route.post({ ...BOTH, quote: words });
+    expect(res.status).toBe(200);
+    expect(route.writes).toEqual([BOTH]);
+    expect(route.audits).toEqual([{
+      k: 'usage_threshold_set',
+      f: { from: 99, to: 90, proRate: true, quote: words, originClaudeSessionId: 's', humanText: words, via, question: Q },
+    }]);
+  });
+
+  test('quoting the question the human said yes to works too', async () => {
+    answer({ kind: 'answer', text: 'yes, all of t hem' });
+    const res = await route.post({ ...BOTH, quote: Q });
+    expect(res.status).toBe(200);
+    expect(route.writes).toEqual([BOTH]);
+    expect(route.audits[0].f).toMatchObject({ humanText: 'yes, all of t hem', via: 'answer', question: Q });
+  });
+
+  test.each([
+    'please do whatever you think is best here',
+    'should we set pause above to 40%?',
+    'make it forty',
+    'ok',
+  ])('typed words %j are accepted whatever the phrasing', async (text) => {
+    ledger.recordHumanPrompt('s', text, clock - 1_000);
+    const res = await route.post({ threshold: 40, quote: text });
+    expect(res.status).toBe(200);
+    expect(route.writes).toEqual([{ threshold: 40 }]);
+    expect(route.audits[0].f).toMatchObject({ humanText: text, via: 'prompt', question: null });
+  });
+
+  test.each([
+    ["a 'no' answer, quoting the answer", () => answer({ kind: 'answer', text: 'no' }), 'no'],
+    ["a 'no' answer, quoting the question", () => answer({ kind: 'answer', text: 'no' }), Q],
+    ['an unanswered question', () => {}, Q],
+    ['words only the agent wrote', () => ledger.recordHumanPrompt('s', 'what is the limit now', clock - 1_000, 'I suggest pause above at 90% with pro-rate on.'), 'I suggest pause above at 90% with pro-rate on.'],
+  ])('%s → 403 human_request_unverified, no save, no audit', async (_n, setup, quote) => {
+    setup();
+    const res = await route.post({ ...BOTH, quote });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+    expect(route.writes).toEqual([]);
+    expect(route.audits).toEqual([]);
+  });
+
+  test('one human message authorizes one change; a newer yes succeeds', async () => {
+    answer({ kind: 'answer', text: 'yes' }, clock - 5_000);
+    expect((await route.post({ ...BOTH, quote: 'yes' })).status).toBe(200);
+    // Same value, another value, and the same message reached through its question.
+    for (const body of [{ ...BOTH, quote: 'yes' }, { threshold: 50, quote: 'yes' }, { threshold: 50, quote: Q }]) {
+      const res = await route.post(body);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('request_already_used');
+      expect(res.body.reason).toMatch(/all values in one call.*new question/);
+    }
+    expect(route.writes).toEqual([BOTH]);
+    expect(route.audits).toHaveLength(1);
+    answer({ kind: 'answer', text: 'yes' }, clock - 1_000);
+    expect((await route.post({ threshold: 50, quote: 'yes' })).status).toBe(200);
+    expect(route.writes).toEqual([BOTH, { threshold: 50 }]);
+    expect(route.audits).toHaveLength(2);
+  });
+
+  test('a second call while the first is still saving answers 409', async () => {
+    answer({ kind: 'approve' });
+    let open;
+    route.gate = new Promise((r) => { open = r; });
+    const first = route.post({ ...BOTH, quote: Q });
+    const second = await route.post({ ...BOTH, quote: Q });
+    open();
+    expect(second.status).toBe(409);
+    expect((await first).status).toBe(200);
+    expect(route.writes).toEqual([BOTH]);
+  });
+
+  test('a failed write answers 500, audits nothing and frees the message', async () => {
+    answer({ kind: 'approve' });
+    route.failNext = true;
+    const failed = await route.post({ ...BOTH, quote: Q });
+    expect(failed.status).toBe(500);
+    expect(failed.body.error).toBe('usage_hold_write_failed');
+    expect(route.audits).toEqual([]);
+    expect((await route.post({ ...BOTH, quote: Q })).status).toBe(200);
+    expect(route.writes).toEqual([BOTH]);
+  });
+
+  test('audited human text and question are capped at 2000 chars', async () => {
+    const question = `Set it to 40%? ${'q'.repeat(3000)}`;
+    ledger.recordQuestionReply('s', { questions: [question], answers: [{ kind: 'answer', text: `yes please go ahead now ${'x'.repeat(3000)}` }] }, clock - 1_000);
+    expect((await route.post({ threshold: 40, quote: 'yes please go ahead now' })).status).toBe(200);
+    expect(route.audits[0].f.humanText).toHaveLength(2000);
+    expect(route.audits[0].f.question).toHaveLength(2000);
+  });
 });

@@ -15,7 +15,7 @@
  * Complexity: O(V log V + E) overall — grouping, one memoized DFS per plan for
  * depth, sorts per stage. No nested loops over user-scaled data.
  */
-import type { ScheduleJob } from '../../preload/api'
+import type { ScheduleJob, ScheduleMissionBrief, ScheduleMissionProgress } from '../../preload/api'
 import type { PromptSession } from '../state/promptSessions'
 import { buildBacklogTree, flattenBacklogNodes, type BacklogBlocker } from './backlogTree'
 import { bareSlug, canonicalizeDependsOn } from './depSlugResolve'
@@ -59,6 +59,9 @@ export interface PlanRow {
   blockers: BacklogBlocker[]
   /** True when the job carries main's cancelled: true (cancelledRow.cjs) — a human cancelled it. */
   cancelled?: boolean
+  /** The job's own mission fields, by reference; absent on an ordinary row. */
+  mission?: ScheduleMissionBrief
+  missionProgress?: ScheduleMissionProgress
   job: ScheduleJob
 }
 
@@ -394,6 +397,8 @@ export function buildPlans(jobs: ScheduleJob[], opts: PlanOpts): Plan[] {
           crossEpicDeps: (j.dependsOn ?? []).filter((d) => !inEpic.has(d)),
           blockers: n.blockers,
           ...(isCancelled(j) ? { cancelled: true } : {}),
+          ...(j.mission ? { mission: j.mission } : {}),
+          ...(j.missionProgress ? { missionProgress: j.missionProgress } : {}),
           job: j,
         }
       })

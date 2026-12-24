@@ -31,8 +31,7 @@ function setup() {
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops: insightsOps,
     resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
-    findHumanPromptContaining: () => null,
-    findAffirmedQuestion: () => null,
+    findHumanWords: () => null,
     appendAuditEvent: () => {},
     getBootStatus: () => ({ version: '9.9.9', claudeBin: { foundOnDisk: true }, homeSelfCheck: { ok: true } }),
     insightsImpl,

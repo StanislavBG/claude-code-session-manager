@@ -12,9 +12,11 @@
  *     kind       'get' (read, POST /admin/ops/get) | 'set' (change, POST /admin/ops/set).
  *     summary    one line for ops.list.
  *     args       zod schema; validated before run (400 invalid_args on failure).
- *     humanQuote sets default TRUE: the caller must pass humanRequestQuote that the
- *                human typed (or affirmed) in originClaudeSessionId; single-use per
- *                (session, op, sha256(humanRequestQuote)), reserved before run, used up only when succeeded(result) is true;
+ *     humanQuote sets default TRUE: the caller must pass humanRequestQuote, words the human
+ *                said in originClaudeSessionId (typed, answered on a card or clicked; any
+ *                wording or length) — humanPromptLedger.findHumanWords. The app proves WHO
+ *                spoke; the agent reads what they meant. Single-use per (session, op, human
+ *                message), reserved before run, used up only when succeeded(result) is true;
  *                a throw or a refused result (ok:false) frees it for a retry. Opt out ONLY with humanQuote:false.
  *     succeeded  optional (result) => boolean; default: success unless result is an object with ok === false.
  *                A refused set returns 200 unchanged, with no agent_op audit row.
@@ -33,7 +35,6 @@
  * No Electron requires here.
  */
 
-const crypto = require('crypto');
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 
@@ -105,7 +106,7 @@ function listOps(reg) {
   return [...(reg || registry()).values()].map(describe);
 }
 
-const HUMAN_REQUEST_UNVERIFIED_REASON = 'humanRequestQuote must be an exact whole message (at least 8 characters and 2 words) or at least 20 characters of one the human typed (or a question the human affirmed) in this session; an app restart clears that record, so ask the human to type the request again';
+const HUMAN_REQUEST_UNVERIFIED_REASON = 'humanRequestQuote was not found among what the human said in this session in the last 24 hours. Any wording counts: a typed message, a card answer or an Approve click. An app restart clears the record; if that happened, ask the human again';
 
 const bodySchema = z.object({
   op: z.string().min(1).max(200),
@@ -125,22 +126,19 @@ function stable(v) {
 /**
  * @param {{ registerRoute: Function }} adminHttp
  * @param {any} [deps] index.cjs callbacks (passed to run as ctx.deps) + test seams:
- *   ops (array replacing discovery), resolveProjectContext, findHumanPromptContaining,
- *   findAffirmedQuestion, appendAuditEvent, now.
+ *   ops (array replacing discovery), resolveProjectContext, findHumanWords,
+ *   appendAuditEvent, now.
  */
 function registerAgentOpsRoutes(adminHttp, deps = {}) {
   const reg = deps.ops ? buildRegistry([listOpsOp, ...deps.ops]) : registry();
-  const ledger = () => require('../feedback-remote/humanPromptLedger.cjs');
   const resolveContext = deps.resolveProjectContext
     || ((/** @type {any} */ o) => require('../projectRootResolve.cjs').resolveProjectContext(o));
-  const findPrompt = deps.findHumanPromptContaining
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n, /** @type {any} */ o) => ledger().findHumanPromptContaining(s, q, n, o));
-  const findAffirmed = deps.findAffirmedQuestion
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => ledger().findAffirmedQuestion(s, q, n));
+  const findWords = deps.findHumanWords
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanWords(s, q, n));
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
   const now = deps.now || Date.now;
-  /** @type {Map<string, number>} */
+  /** session, op and findHumanWords key -> when it was used. @type {Map<string, number>} */
   const usedQuotes = new Map();
 
   for (const kind of /** @type {const} */ (['get', 'set'])) {
@@ -181,14 +179,15 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
           const t = now();
           let found = null;
           if (humanRequestQuote) {
-            try { found = findPrompt(originClaudeSessionId, humanRequestQuote, t, { allowShortWhole: true }) || findAffirmed(originClaudeSessionId, humanRequestQuote, t); } catch { found = null; }
+            try { found = findWords(originClaudeSessionId, humanRequestQuote, t); } catch { found = null; }
           }
           if (!found) {
             sendJson(res, 403, { ok: false, error: 'human_request_unverified', reason: HUMAN_REQUEST_UNVERIFIED_REASON });
             return;
           }
           for (const [k, at] of usedQuotes) if (t - at > QUOTE_TTL_MS) usedQuotes.delete(k);
-          quoteKey = `${originClaudeSessionId}\n${name}\n${crypto.createHash('sha256').update(String(humanRequestQuote)).digest('hex')}`;
+          // found.key names the human message, so quoting it differently cannot reuse it.
+          quoteKey = `${originClaudeSessionId}\n${name}\n${found.key}`;
           if (usedQuotes.has(quoteKey)) {
             sendJson(res, 409, { ok: false, error: 'request_already_used', reason: 'this human request already authorized this op' });
             return;

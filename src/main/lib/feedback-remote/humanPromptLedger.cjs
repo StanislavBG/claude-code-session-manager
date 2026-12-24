@@ -21,9 +21,7 @@
  * findHumanPromptContaining searches. `questions` holds Needs-you question-card
  * replies ({ question, answer }) recorded by recordQuestionReply: the question
  * text is AGENT-written, so it is never put in `prompts`; only the human's
- * answer texts / delegate notes are. findAffirmedQuestion searches `questions`
- * for a question the human answered affirmatively (isAffirmativeAnswer) or
- * approved with the card's Approve button and no note (a note may qualify the yes).
+ * answer texts / notes are.
  *
  * findHumanWords is the one lookup for "what did the human really say": it
  * searches prompts, card answers and the card's Approve / You decide buttons at
@@ -40,8 +38,6 @@ const MAX_PER_SESSION = 10;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 200;
 const MAX_TEXT_CHARS = 20000;
-/** Opt-in short whole-message floor (agentOps only): >= 8 chars, >= 2 words. */
-const MIN_SHORT_WHOLE_CHARS = 8;
 const DEDUPE_MS = 1000;
 
 /** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
@@ -96,7 +92,7 @@ function pushPrompt(list, text, now, replyTo, queued = false) {
   /** @type {PromptEntry} */
   const entry = { text: stored, norm, at: now };
   // replyTo is AGENT text (the turn the human replied to): kept only to locate
-  // what a consent reply refers to; never searched as the human's words.
+  // what a short reply refers to; never searched as the human's words.
   if (typeof replyTo === 'string' && replyTo.trim()) entry.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
   if (queued) entry.queued = true;
   list.push(entry);
@@ -165,65 +161,20 @@ function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
   }
 }
 
-const AFFIRM_RE = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|approved|approve|do it|go ahead|go for it)(?:,? please)?(?:,? (?:turn it on|go ahead|do it))?(?:,? please)?$/;
-
 /**
- * True only when the WHOLE answer is a bare affirmation. Conservative: any
- * qualifier ('but', 'only', 'after', 'not', …) makes it false.
- * @param {unknown} text
- */
-function isAffirmativeAnswer(text) {
-  if (typeof text !== 'string' || text.length > 60) return false;
-  const t = normalize(text).replace(/[.!\s]+$/, '');
-  return AFFIRM_RE.test(t);
-}
-
-/**
+ * A typed prompt containing `quote` (>= MIN_QUOTE_CHARS). Used by the
+ * auto-approve paths (crossProjectFeedback.cjs, macroAdminRoutes.cjs); every
+ * settings route uses findHumanWords.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
- * @returns {{ question: string, answer: string, at: number } | null}
+ * @returns {{ text: string, at: number } | null}
  */
-function findAffirmedQuestion(claudeSessionId, quote, now = Date.now()) {
+function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
   try {
     if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
     const q = normalize(quote);
     if (q.length < MIN_QUOTE_CHARS) return null;
-    const rec = ledger.get(claudeSessionId);
-    if (!rec) return null;
-    const list = rec.questions;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const e = list[i];
-      if (now - e.at > TTL_MS || !e.norm.includes(q)) continue;
-      if (e.answer.kind === 'answer' && isAffirmativeAnswer(e.answer.text)) {
-        return { question: e.question, answer: e.answer.text, at: e.at };
-      }
-      if (e.answer.kind === 'approve' && !(e.answer.note || '').trim()) {
-        return { question: e.question, answer: 'Approved', at: e.at };
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * @param {unknown} claudeSessionId
- * @param {unknown} quote
- * @param {number} [now]
- * @param {{ allowShortWhole?: boolean }} [opts] allowShortWhole (agentOps only):
- *   a quote under MIN_QUOTE_CHARS matches only an exact WHOLE prompt of
- *   >= MIN_SHORT_WHOLE_CHARS chars and >= 2 words.
- * @returns {{ text: string, at: number } | null}
- */
-function findHumanPromptContaining(claudeSessionId, quote, now = Date.now(), opts = {}) {
-  try {
-    if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
-    const q = normalize(quote);
-    const short = q.length < MIN_QUOTE_CHARS;
-    if (short && !(opts && opts.allowShortWhole === true
-      && q.length >= MIN_SHORT_WHOLE_CHARS && q.split(' ').length >= 2)) return null;
     const rec = ledger.get(claudeSessionId);
     if (!rec) return null;
     const live = rec.prompts.filter((e) => now - e.at <= TTL_MS);
@@ -231,9 +182,7 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now(), opt
     rec.questions = rec.questions.filter((e) => now - e.at <= TTL_MS);
     if (live.length === 0 && rec.questions.length === 0) ledger.delete(claudeSessionId);
     for (let i = live.length - 1; i >= 0; i--) {
-      const n = live[i].norm;
-      const hit = short ? (n === q || n.replace(/[.!?\s]+$/, '') === q) : n.includes(q);
-      if (hit) return { text: live[i].text, at: live[i].at };
+      if (live[i].norm.includes(q)) return { text: live[i].text, at: live[i].at };
     }
     return null;
   } catch {
@@ -329,46 +278,6 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
   }
 }
 
-const CONSENT_MAX_CHARS = 200;
-const CONSENT_RE = /^(?:you do it|do it|go ahead|please do|approved|okay|ok|yes|sure)(?![a-z0-9'])/;
-
-/**
- * A consent reply: a live human prompt with a replyTo, at most 200 chars,
- * starting on a word boundary with a consent phrase and carrying no
- * negation/deferral token anywhere. The quote must be the whole normalized
- * prompt, or a >= MIN_QUOTE_CHARS substring of its first sentence.
- * @param {unknown} claudeSessionId
- * @param {unknown} quote
- * @param {number} [now]
- * @returns {{ text: string, replyTo: string, at: number } | null}
- */
-function findConsentReply(claudeSessionId, quote, now = Date.now()) {
-  try {
-    if (typeof claudeSessionId !== 'string' || typeof quote !== 'string') return null;
-    const q = normalize(quote);
-    if (!q) return null;
-    const rec = ledger.get(claudeSessionId);
-    if (!rec) return null;
-    const { NEGATION_RE, sentenceSpans } = require('./humanQuoteSentences.cjs');
-    for (let i = rec.prompts.length - 1; i >= 0; i--) {
-      const e = rec.prompts[i];
-      if (now - e.at > TTL_MS || !e.replyTo || e.text.length > CONSENT_MAX_CHARS) continue;
-      const p = e.norm.replace(/[’‘`]/g, "'");
-      if (!CONSENT_RE.test(p) || NEGATION_RE.test(p)) continue;
-      const whole = q === e.norm || q === e.norm.replace(/[.!\s]+$/, '');
-      let ok = whole;
-      if (!ok && q.length >= MIN_QUOTE_CHARS) {
-        const first = sentenceSpans(e.text)[0];
-        ok = !!first && first.body.includes(q);
-      }
-      if (ok) return { text: e.text, replyTo: e.replyTo, at: e.at };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The renderer removed a queued (undelivered) prompt: clear its queued flag so
  * a later fresh send of the same text records a new entry. The entry itself
@@ -404,12 +313,8 @@ module.exports = {
   isBareRefusal,
   CHOICE_TEXT,
   recordQuestionReply,
-  findAffirmedQuestion,
-  isAffirmativeAnswer,
-  findConsentReply,
   normalize,
   MIN_QUOTE_CHARS,
-  MIN_SHORT_WHOLE_CHARS,
   MAX_TEXT_CHARS,
   removeQueuedPrompt,
   __entryCountForTest,

@@ -1,5 +1,6 @@
 'use strict';
-// fb_mxtcnf36_lld8msfx: agentOps human-quote check against the REAL ledger.
+// agentOps human-words check against the REAL ledger: any wording counts, each
+// human message runs an op once.
 const { EventEmitter } = require('events');
 const { z } = require('zod');
 const { defineOp, registerAgentOpsRoutes, HUMAN_REQUEST_UNVERIFIED_REASON } = require('../agentOps.cjs');
@@ -19,52 +20,103 @@ function mkRes() {
 }
 function setup() {
   const routes = {};
+  const runs = [];
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
-    ops: [defineOp({ name: 'demo.write', kind: 'set', summary: 'w', args: z.object({}), run: () => 'done' })],
+    ops: [defineOp({ name: 'demo.write', kind: 'set', summary: 'w', args: z.object({}), run: () => { runs.push(1); return 'done'; } })],
     resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
-    findAffirmedQuestion: () => null,
     appendAuditEvent: () => {},
     now: () => 5000,
   });
-  return async (quote) => {
+  const call = async (quote) => {
     const res = mkRes();
     await routes['/admin/ops/set'](mkReq(JSON.stringify({ op: 'demo.write', args: {}, originClaudeSessionId: 'sess', humanRequestQuote: quote })), res);
     return res;
   };
+  return { call, runs };
 }
 
 beforeEach(() => ledger._resetForTests());
 
-test('whole 13-char human message accepted; second use 409', async () => {
+const Q = 'Should I raise the usage limit for all of the projects now?';
+const reply = (answer, at) => ledger.recordQuestionReply('sess', { questions: [Q], answers: [answer] }, at);
+
+/** First quote runs the op; every later quote of the same human message is 409. */
+async function expectRunsOnce(quotes) {
+  const { call, runs } = setup();
+  expect((await call(quotes[0])).status).toBe(200);
+  for (const q of quotes) {
+    const again = await call(q);
+    expect([q, again.status, again.body.error]).toEqual([q, 409, 'request_already_used']);
+  }
+  expect(runs).toHaveLength(1);
+}
+
+async function expectUnverified(quotes) {
+  const { call, runs } = setup();
+  for (const q of quotes) {
+    const r = await call(q);
+    expect([q, r.status, r.body.error]).toEqual([q, 403, 'human_request_unverified']);
+  }
+  expect(runs).toHaveLength(0);
+}
+
+test("a card answered 'yes' runs the op once, however it is quoted", async () => {
+  reply({ kind: 'answer', text: 'yes' }, 4000);
+  await expectRunsOnce(['yes', 'Yes.', Q, 'raise the usage limit for all']);
+});
+
+test('an Approve click runs the op once, however it is quoted', async () => {
+  reply({ kind: 'approve' }, 4000);
+  await expectRunsOnce([ledger.CHOICE_TEXT.approve, Q]);
+});
+
+test.each([[0, 1], [1, 0]])('an Approve with a note runs the op once (note/button order %i,%i)', async (a, b) => {
+  reply({ kind: 'approve', note: 'only for Self' }, 4000);
+  const quotes = ['only for Self', ledger.CHOICE_TEXT.approve];
+  await expectRunsOnce([quotes[a], quotes[b], `${ledger.CHOICE_TEXT.approve} My note: only for Self`, Q]);
+});
+
+test('a short typed message runs the op once', async () => {
   ledger.recordHumanPrompt('sess', 'and setup all', 4000);
-  const call = setup();
-  expect((await call('and setup all')).status).toBe(200);
-  const again = await call('and setup all');
-  expect(again.status).toBe(409);
-  expect(again.body.error).toBe('request_already_used');
+  await expectRunsOnce(['and setup all', '"And setup  all."']);
 });
 
-test('3-char whole message refused', async () => {
+test('parts of one long message are one request', async () => {
+  ledger.recordHumanPrompt('sess', 'please raise the limit for Self and then restart the queue', 4000);
+  await expectRunsOnce(['please raise the limit for Self', 'and then restart the queue']);
+});
+
+test("a second, newer 'yes' is a new request", async () => {
+  const { call, runs } = setup();
+  ledger.recordHumanPrompt('sess', 'yes', 1000);
+  expect((await call('yes')).status).toBe(200);
+  expect((await call('yes')).status).toBe(409);
   ledger.recordHumanPrompt('sess', 'yes', 4000);
-  const r = await setup()('yes');
-  expect(r.status).toBe(403);
-  expect(r.body.error).toBe('human_request_unverified');
+  expect((await call('yes')).status).toBe(200);
+  expect((await call('yes')).status).toBe(409);
+  expect(runs).toHaveLength(2);
 });
 
-test('short substring of a longer prompt refused', async () => {
+test("a 'no' never runs the op", async () => {
+  reply({ kind: 'answer', text: 'no' }, 4000);
+  await expectUnverified(['no', Q, 'yes', ledger.CHOICE_TEXT.approve]);
+});
+
+test('agent-only words never run the op', async () => {
+  ledger.recordHumanPrompt('sess', 'something else entirely typed', 4000, 'Shall I run the task setup now for you?');
+  await expectUnverified(['run the task setup now', 'yes', Q]);
+});
+
+test('a short part of a longer message is refused', async () => {
   ledger.recordHumanPrompt('sess', 'please and setup all of the projects', 4000);
-  expect((await setup()('and setup all')).status).toBe(403);
+  await expectUnverified(['and setup all']);
 });
 
-test('agent-written text refused', async () => {
-  ledger.recordHumanPrompt('sess', 'something else entirely typed', 4000);
-  expect((await setup()('run the task setup now')).status).toBe(403);
-});
-
-test('unverified reason names whole message, 20 chars, and restart', async () => {
-  const r = await setup()('not typed at all by anyone');
+test('the unverified reason names the session, 24 hours and restart, and no phrase or length', async () => {
+  const r = await setup().call('not typed at all by anyone');
   expect(r.body.reason).toBe(HUMAN_REQUEST_UNVERIFIED_REASON);
-  expect(r.body.reason).toMatch(/exact whole message/);
-  expect(r.body.reason).toMatch(/at least 20 characters/);
+  expect(r.body.reason).toMatch(/this session in the last 24 hours/);
+  expect(r.body.reason).toMatch(/any wording counts/i);
   expect(r.body.reason).toMatch(/restart/);
+  expect(r.body.reason).not.toMatch(/characters|exact/);
 });

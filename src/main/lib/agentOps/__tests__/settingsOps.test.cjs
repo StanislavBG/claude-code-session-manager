@@ -54,8 +54,7 @@ function setup() {
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops: settingsOps,
     resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
-    findHumanPromptContaining: (s, q) => (q === 'yes' ? { text: q, at: 1 } : null),
-    findAffirmedQuestion: () => null,
+    findHumanWords: (s, q) => (q === 'yes' ? { text: q, at: 1, via: 'prompt', key: `${s}|1|${q}` } : null),
     appendAuditEvent: () => {},
     sendToRenderer: (ch, payload) => sent.push([ch, payload]),
     settingsImpl,
@@ -159,7 +158,7 @@ test('a set without a verified human quote is refused', async () => {
   const routes = {};
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops: settingsOps, resolveProjectContext: () => ({ epicId: 'E1' }),
-    findHumanPromptContaining: () => null, findAffirmedQuestion: () => null, appendAuditEvent: () => {},
+    findHumanWords: () => null, appendAuditEvent: () => {},
   });
   const res = mkRes();
   await routes['/admin/ops/set'](mkReq(JSON.stringify({ op: 'scheduler.config_set', args: {}, originClaudeSessionId: 's' })), res);

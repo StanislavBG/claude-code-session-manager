@@ -47,8 +47,7 @@ function setup(over = {}) {
     ops: epicOps,
     resolveProjectContext: ({ originClaudeSessionId }) => (originClaudeSessionId === 'own'
       ? { epicId: 'own', cwd: '/p' } : originClaudeSessionId === 'prop' ? { epicId: 'prop', cwd: '/p' } : { epicId: null, cwd: null }),
-    findHumanPromptContaining: (s, q) => (q.startsWith('yes') ? { text: q, at: 1 } : null),
-    findAffirmedQuestion: () => null,
+    findHumanWords: (s, q) => (q.startsWith('yes') ? { text: q, at: 1, via: 'prompt', key: `${s}|1|${q}` } : null),
     appendAuditEvent: () => {},
     sendToRenderer: over.sendToRenderer || ((ch, p) => { sent.push([ch, p]); return true; }),
     epicImpl,

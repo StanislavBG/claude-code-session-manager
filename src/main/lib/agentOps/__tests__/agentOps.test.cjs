@@ -37,8 +37,8 @@ function setup(extra = {}) {
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops,
     resolveProjectContext: ({ originClaudeSessionId }) => (originClaudeSessionId === 'epic-sess' ? { epicId: 'E1', cwd: '/p', epicCwd: '/p/wt' } : { cwd: '/p' }),
-    findHumanPromptContaining: (s, q) => (q === 'please do the write thing' || q === 'a second request' ? { text: q, at: 1 } : null),
-    findAffirmedQuestion: (s, q) => (q === 'affirmed question text' ? { question: q, answer: 'yes', at: 1 } : null),
+    findHumanWords: (s, q) => (['please do the write thing', 'a second request', 'affirmed question text'].includes(q)
+      ? { text: q, at: 1, via: 'prompt', key: `${s}|1|${q}` } : null),
     appendAuditEvent: (k, f) => audits.push([k, f]),
     sentinel: 'dep',
     ...extra,

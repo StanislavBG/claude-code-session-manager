@@ -28,8 +28,7 @@ function setup() {
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops: mediaOps,
     resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
-    findHumanPromptContaining: (s, q) => (q === 'yes' ? { text: q, at: 1 } : null),
-    findAffirmedQuestion: () => null,
+    findHumanWords: (s, q) => (q === 'yes' ? { text: q, at: 1, via: 'prompt', key: `${s}|1|${q}` } : null),
     appendAuditEvent: () => {},
     mediaImpl,
   });

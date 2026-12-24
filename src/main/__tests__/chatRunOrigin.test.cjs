@@ -127,17 +127,17 @@ test("origin 'question-reply' records the answer, never the agent's question tex
     sessionId: 's4', prompt: 'x', origin: 'question-reply',
     questionReply: { questions: [question], answers: [{ kind: 'answer', text: 'yes' }] },
   });
-  expect(ledger.findAffirmedQuestion('s4', question)).not.toBeNull();
+  expect(ledger.findHumanWords('s4', question)).toMatchObject({ via: 'answer', text: 'yes' });
 });
 
-test('an Approve click passes the chatRun schema and affirms the question', () => {
+test('an Approve click passes the chatRun schema and counts as the human\'s words', () => {
   const question = 'Should I turn on the Tasks switch for this project now?';
   const parsed = schemas.chatRun.parse({
     tabId: 't', sessionId: 's5', prompt: 'x', cwd: '/tmp', origin: 'question-reply',
     questionReply: { questions: [question], answers: [{ kind: 'approve' }] },
   });
   cr.noteChatRunOrigin(parsed);
-  expect(ledger.findAffirmedQuestion('s5', question)).not.toBeNull();
+  expect(ledger.findHumanWords('s5', question)).toMatchObject({ via: 'approve' });
 });
 
 test('chatRun schema: question-reply needs a matching questionReply', () => {
@@ -154,7 +154,7 @@ describe('replyTo: the last finished turn', () => {
   beforeEach(() => cr.__resetLastTurnForTests());
   const replyToOf = (sid, prompt) => {
     cr.noteChatRunOrigin({ sessionId: sid, prompt, origin: 'human' });
-    const r = ledger.findConsentReply(sid, prompt);
+    const r = ledger.findHumanWords(sid, prompt);
     return r ? r.replyTo : null;
   };
 
@@ -185,6 +185,6 @@ describe('replyTo: the last finished turn', () => {
   test.each(['external', 'question-reply', undefined])('origin %s records no replyTo', (origin) => {
     cr.noteTurnResult({ sessionId: 'r4', subtype: 'success', text: ASK });
     cr.noteChatRunOrigin({ sessionId: 'r4', prompt: 'do it', origin });
-    expect(ledger.findConsentReply('r4', 'do it')).toBeNull();
+    expect(ledger.findHumanWords('r4', 'do it')).toBeNull();
   });
 });

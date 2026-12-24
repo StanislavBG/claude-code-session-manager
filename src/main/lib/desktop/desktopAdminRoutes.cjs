@@ -16,7 +16,7 @@
  * Every run-task call appends one audit line (desktopSettings.appendDesktopAudit);
  * the task text itself is never logged, only its length.
  *
- * Only /install downloads. deps (tests): { runtime, install, readSettings, audit, now, readPin }.
+ * Only /install downloads. deps (tests): { runtime, install, readSettings, audit, now, isInstalled, platform, arch, osRelease, readPin }.
  */
 
 const { readBody, sendJson: rawSendJson } = require('../feedback-remote/localAdminHttp.cjs');
@@ -34,7 +34,7 @@ const { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck 
 let runtime = null;
 
 /**
- * Build the production runtime. o (tests): { home, platform, arch, fetchImpl, spawnImpl, settings }.
+ * Build the production runtime. o (tests): { home, platform, arch, osRelease, fetchImpl, spawnImpl, settings }.
  * install() may download (start/run-task, after the isInstalled pre-check); isInstalled() never does.
  */
 function buildDesktopRuntime(o = {}) {
@@ -43,7 +43,7 @@ function buildDesktopRuntime(o = {}) {
   const net = require('node:net');
   const fsp = require('node:fs/promises');
   const path = require('node:path');
-  const where = { home: o.home, platform: o.platform, arch: o.arch };
+  const where = { home: o.home, platform: o.platform, arch: o.arch, osRelease: o.osRelease };
   return createFreefallRuntime({
       platform: o.platform,
       ...(o.probeRemoteInput ? { probeRemoteInput: o.probeRemoteInput } : {}),
@@ -176,6 +176,8 @@ function depsOf(deps) {
     now: deps.now || (() => new Date().toISOString()),
     isInstalled: contract.defaultIsInstalled(deps),
     platform: deps.platform,
+    arch: deps.arch,
+    osRelease: deps.osRelease,
     readPin: deps.readPin || (() => require('./freefallPin.cjs').readPin()),
   };
 }

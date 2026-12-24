@@ -21,7 +21,7 @@ function mkRes() {
 
 const ARGS = { text: 'Open the Downloads folder', mode: 'dry-run', seconds: 30 };
 
-function setup({ enabled = true, installed = true, platform = 'linux', runtimeStatus = { running: false } } = {}) {
+function setup({ enabled = true, installed = true, platform = 'linux', arch, osRelease, runtimeStatus = { running: false } } = {}) {
   const routes = {};
   const audits = [];
   const runs = [];
@@ -31,7 +31,7 @@ function setup({ enabled = true, installed = true, platform = 'linux', runtimeSt
     audit: (l) => audits.push(l),
     now: () => 'T',
     isInstalled: () => ({ installed }),
-    platform,
+    platform, arch, osRelease,
     readPin: () => ({ tag: 'v1' }),
   };
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
@@ -110,7 +110,7 @@ test('ops.list shows the RunTaskSchema fields, closed', () => {
 });
 
 test('darwin: run_task answers mac-embedded-kernel-pending, never runs', async () => {
-  const { call, runs } = setup({ installed: true, platform: 'darwin' });
+  const { call, runs } = setup({ installed: true, platform: 'darwin', arch: 'arm64', osRelease: '23.0.0' });
   const r = await call('set', 'desktop.run_task', ARGS);
   expect(r.body.result).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect(runs).toHaveLength(0);

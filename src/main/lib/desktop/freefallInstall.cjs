@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const childProcess = require('node:child_process');
-const { readPin, assetFor, kernelSourceOf } = require('./freefallPin.cjs');
+const { readPin, assetFor, kernelSourceOf, macRefusalFromLock } = require('./freefallPin.cjs');
 const { layoutFor, binsFor } = require('./smArchiveLayout.cjs');
 
 /** Install dir for the pin's active kernelSource. */
@@ -181,20 +181,6 @@ async function extract({ platform, arch, artifact, dir, spawnImpl, fsImpl, sourc
     const r = await run(spawnImpl, 'msiexec', ['/a', artifact, '/qn', `TARGETDIR=${dir}`]);
     return r.code === 0 ? { ok: true, entry: dir } : { ok: false, error: `msiexec exit ${r.code}` };
   }
-  if (platform === 'darwin') {
-    const mount = path.join(dir, '.mnt');
-    fsImpl.mkdirSync(mount, { recursive: true });
-    const a = await run(spawnImpl, 'hdiutil', ['attach', artifact, '-nobrowse', '-readonly', '-mountpoint', mount]);
-    if (a.code !== 0) return { ok: false, error: `hdiutil attach exit ${a.code}` };
-    const app = path.join(dir, 'Freefall.app');
-    const c = await run(spawnImpl, 'cp', ['-R', path.join(mount, 'Freefall.app'), app]);
-    await run(spawnImpl, 'hdiutil', ['detach', mount, '-quiet']);
-    if (c.code !== 0) return { ok: false, error: `cp exit ${c.code}` };
-    // Not notarized: trust comes from the pinned SHA-256 verified above.
-    const x = await run(spawnImpl, 'xattr', ['-dr', 'com.apple.quarantine', app]);
-    if (x.code !== 0) return { ok: false, error: `xattr exit ${x.code}` };
-    return { ok: true, entry: app };
-  }
   return { ok: false, error: `no extractor for ${platform}` };
 }
 
@@ -255,12 +241,23 @@ async function install(o) {
   return { ok: true, tag, dir, entry: ex.entry, ...(source === 'sm' ? { kernelSource: 'sm' } : {}) };
 }
 
+/** macRefusal for these install opts (platform, arch, osRelease, pin; defaults: this host, the lock file). */
+function refusalFor(opts) {
+  return macRefusalFromLock({
+    platform: opts.platform || process.platform,
+    arch: opts.arch || process.arch,
+    osRelease: opts.osRelease,
+    readPin: () => opts.pin || readPin(),
+  });
+}
+
 /**
+ * A refused Mac (freefallPin.macRefusal) answers its reason and never downloads.
  * @returns {Promise<{ok:true, tag:string, dir:string, entry:string} | {ok:false, reason:string}>}
  */
 async function ensureInstalled(opts = {}) {
-  // Mac: the Freefall.app bridge is retired until the embedded kernel ships.
-  if ((opts.platform || process.platform) === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
+  const refused = refusalFor(opts);
+  if (refused) return { ok: false, reason: refused };
   try {
     const o = {
       platform: opts.platform || process.platform,
@@ -283,7 +280,7 @@ async function ensureInstalled(opts = {}) {
 
 function entryOf(platform, dir, assetName, source) {
   if (source === 'sm') return dir;
-  return platform === 'win32' ? dir : platform === 'darwin' ? path.join(dir, 'Freefall.app') : path.join(dir, assetName);
+  return platform === 'win32' ? dir : path.join(dir, assetName);
 }
 
 /**
@@ -295,7 +292,7 @@ function isInstalled(opts = {}) {
   let tag = null;
   try {
     const platform = opts.platform || process.platform;
-    if (platform === 'darwin') return { installed: false, tag: null };
+    if (refusalFor(opts)) return { installed: false, tag: null };
     const arch = opts.arch || process.arch;
     const home = opts.home || os.homedir();
     const fsImpl = opts.fsImpl || nodeFs;

@@ -142,7 +142,7 @@ function describeDesktopDeps() {
     return get({ ...rest, desktopDeps }).desktop.status();
   };
   test('desktopDeps darwin -> mac-embedded-kernel-pending', async () => {
-    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'darwin', isInstalled: async () => ({ installed: true }) });
+    const r = await status({ readSettings: () => ({ enabled: true }), platform: 'darwin', arch: 'arm64', osRelease: '23.0.0', readPin: () => ({ tag: 'v1' }), isInstalled: async () => ({ installed: true }) });
     expect(r).toEqual({ ready: false, reason: refusalText('mac-embedded-kernel-pending') });
   });
   test('desktopDeps nothing installed -> not-installed', async () => {

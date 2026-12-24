@@ -6,6 +6,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { z } = require('zod');
 const { assetName } = require('./smArchiveLayout.cjs');
@@ -116,4 +117,27 @@ function smUinputInputOf(pin) {
   return !!pin && kernelSourceOf(pin) === 'sm' && pin.smUinputInput === true;
 }
 
-module.exports = { kernelSourceOf, smSupervisedDriveOf, smUinputInputOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };
+/** First Darwin kernel major the Mac kernel supports (macOS 14). */
+const MIN_DARWIN_MAJOR = 23;
+
+/**
+ * Why this Mac cannot use desktop control, or null (allowed, or not a Mac). Pure.
+ * A null pin counts as one that lists no Mac kernel.
+ * @returns {'mac-intel-unsupported'|'mac-os-too-old'|'mac-embedded-kernel-pending'|null}
+ */
+function macRefusal({ platform, arch, osRelease = os.release(), pin }) {
+  if (platform !== 'darwin') return null;
+  if (arch !== 'arm64') return 'mac-intel-unsupported';
+  if (Number.parseInt(osRelease, 10) < MIN_DARWIN_MAJOR) return 'mac-os-too-old';
+  return smSupervisedDriveOf(pin) && assetFor(pin, platform, arch) ? null : 'mac-embedded-kernel-pending';
+}
+
+/** macRefusal with the pin read only on a Mac; an unreadable pin counts as null. Never throws. */
+function macRefusalFromLock({ platform, arch, osRelease, readPin: read = readPin }) {
+  if (platform !== 'darwin') return null;
+  let pin = null;
+  try { pin = read(); } catch { /* unreadable: lists no Mac kernel */ }
+  return macRefusal({ platform, arch, osRelease, pin });
+}
+
+module.exports = { macRefusal, macRefusalFromLock, kernelSourceOf, smSupervisedDriveOf, smUinputInputOf, smAssetName, SM_SUPPORTED, readPin, validatePin, assetFor, PinSchema, DEFAULT_LOCK_PATH };

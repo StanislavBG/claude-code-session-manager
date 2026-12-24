@@ -135,23 +135,84 @@ test('isInstalled: marker-only, read-only, never throws', async () => {
   expect(isInstalled({ ...base, fsImpl: { readFileSync: () => { throw new Error('EACCES'); } } })).toEqual({ installed: false, tag: 'v9.9.9' });
   fs.mkdirSync(path.join(home, '.claude/session-manager/freefall/v9.9.9'), { recursive: true });
   fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
-  expect(isInstalled({ ...base, platform: 'darwin', arch: 'arm64' })).toEqual({ installed: false, tag: null });
+  expect(isInstalled({ ...base, platform: 'darwin', arch: 'arm64', osRelease: '23.0.0' })).toEqual({ installed: false, tag: null });
 });
 
-test('darwin: ensureInstalled never downloads, mounts or copies; mac-embedded-kernel-pending', async () => {
+test('darwin with a pin that lists no Mac kernel: ensureInstalled never downloads, mounts or copies; mac-embedded-kernel-pending', async () => {
   const fetchImpl = okFetch();
   const spawnImpl = fakeSpawn();
-  const r = await ensureInstalled(opts({ platform: 'darwin', arch: 'arm64', fetchImpl, spawnImpl }));
+  const r = await ensureInstalled(opts({ platform: 'darwin', arch: 'arm64', osRelease: '23.0.0', fetchImpl, spawnImpl }));
   expect(r).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect(fetchImpl).not.toHaveBeenCalled();
   expect(spawnImpl).not.toHaveBeenCalled();
   expect(fs.existsSync(path.join(home, '.claude'))).toBe(false);
 });
 
-test('darwin: isInstalled is false even with a pre-seeded .verified marker', () => {
+test('darwin with a pin that lists no Mac kernel: isInstalled is false even with a pre-seeded .verified marker', () => {
   fs.mkdirSync(dirOf(), { recursive: true });
   fs.writeFileSync(path.join(dirOf(), '.verified'), SHA);
-  expect(isInstalled({ pin: PIN, home, platform: 'darwin', arch: 'arm64' })).toEqual({ installed: false, tag: null });
+  expect(isInstalled({ pin: PIN, home, platform: 'darwin', arch: 'arm64', osRelease: '23.0.0' })).toEqual({ installed: false, tag: null });
+});
+
+describe('darwin with a pin that lists the Mac kernel', () => {
+  const { layoutFor } = require('../smArchiveLayout.cjs');
+  const MAC = layoutFor('darwin-arm64');
+  const MAC_PIN = {
+    ...PIN, kernelSource: 'sm', smRepo: 'acme/sm', smReleaseTag: 'sm-mac', smSupervisedDrive: true,
+    smAssets: { 'darwin-arm64': { name: MAC.asset, sha256: SHA } },
+  };
+  const macDir = () => path.join(home, '.claude/session-manager/desktop/sm-mac');
+  const macOpts = (o) => opts({ pin: MAC_PIN, platform: 'darwin', arch: 'arm64', osRelease: '23.0.0', ...o });
+  /** Fake tar: -xf writes every contract entry under the -C dir. */
+  const macTar = () => fakeSpawn((_cmd, args) => {
+    if (args[0] === '-xf') {
+      for (const e of MAC.entries) {
+        const f = path.join(args[3], e);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, 'bin');
+      }
+    }
+    return 0;
+  });
+
+  test('downloads, verifies, extracts with tar, then reports installed with kernelSource sm', async () => {
+    const fetchImpl = okFetch();
+    const spawnImpl = macTar();
+    expect(isInstalled(macOpts())).toEqual({ installed: false, tag: 'sm-mac' });
+    const r = await ensureInstalled(macOpts({ fetchImpl, spawnImpl }));
+    expect(r).toEqual({ ok: true, tag: 'sm-mac', dir: macDir(), entry: macDir(), kernelSource: 'sm' });
+    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual(['https://github.com/acme/sm/releases/download/sm-mac/sm-desktop-darwin-arm64.tar.gz']);
+    const art = path.join(macDir(), 'sm-desktop-darwin-arm64.tar.gz');
+    expect(spawnImpl.calls.map((c) => [c.cmd, c.args])).toEqual([['tar', ['-tf', art]], ['tar', ['-xf', art, '-C', macDir()]]]);
+    expect(isInstalled(macOpts())).toEqual({ installed: true, tag: 'sm-mac', dir: macDir(), entry: macDir(), kernelSource: 'sm' });
+  });
+
+  test('checksum mismatch: nothing extracted, not installed', async () => {
+    const spawnImpl = macTar();
+    expect(await ensureInstalled(macOpts({ spawnImpl, fetchImpl: okFetch(Buffer.from('evil')) }))).toEqual({ ok: false, reason: 'checksum-mismatch' });
+    expect(spawnImpl).not.toHaveBeenCalled();
+    expect(fs.readdirSync(macDir())).toEqual([]);
+    expect(isInstalled(macOpts()).installed).toBe(false);
+  });
+
+  test.each([
+    ['mac-intel-unsupported', { arch: 'x64' }],
+    ['mac-os-too-old', { osRelease: '22.6.0' }],
+    ['mac-embedded-kernel-pending', { pin: { ...MAC_PIN, smSupervisedDrive: false } }],
+  ])('refused Mac never downloads: %s', async (reason, over) => {
+    fs.mkdirSync(macDir(), { recursive: true });
+    fs.writeFileSync(path.join(macDir(), '.verified'), SHA);
+    const fetchImpl = okFetch();
+    expect(await ensureInstalled(macOpts({ fetchImpl, ...over }))).toEqual({ ok: false, reason });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(isInstalled(macOpts(over))).toEqual({ installed: false, tag: null });
+  });
+
+  test('the shipped lock file still answers mac-embedded-kernel-pending on darwin-arm64', async () => {
+    const fetchImpl = okFetch();
+    expect(await ensureInstalled(macOpts({ pin: undefined, fetchImpl }))).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
 
 describe('walkSafeLinks', () => {

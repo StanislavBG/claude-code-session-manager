@@ -8,7 +8,7 @@ import { test, expect, describe, beforeAll, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readPin, assetFor, validatePin, smUinputInputOf } = require('../freefallPin.cjs');
+const { readPin, assetFor, validatePin, smUinputInputOf, macRefusal } = require('../freefallPin.cjs');
 
 const TOOLS = ['freefall_observe', 'freefall_run_task', 'freefall_task_status', 'freefall_tasks',
   'freefall_act', 'freefall_point', 'freefall_decide', 'freefall_stop', 'freefall_set_mode'];
@@ -129,5 +129,34 @@ describe('smUinputInputOf', () => {
     expect(smUinputInputOf({ kernelSource: 'sm' })).toBe(false);
     expect(smUinputInputOf({ kernelSource: 'upstream', smUinputInput: true })).toBe(false);
     expect(smUinputInputOf(null)).toBe(false);
+  });
+});
+
+describe('macRefusal', () => {
+  const PIN = { kernelSource: 'sm', smSupervisedDrive: true, smAssets: { 'darwin-arm64': { name: 'sm-desktop-darwin-arm64.tar.gz', sha256: 'd'.repeat(64) } } };
+  const mac = (o) => macRefusal({ platform: 'darwin', arch: 'arm64', osRelease: '23.0.0', pin: PIN, ...o });
+  test('null off darwin, whatever the rest says', () => {
+    for (const platform of ['linux', 'win32']) expect(macRefusal({ platform, arch: 'x64', osRelease: '5.0.0', pin: null })).toBeNull();
+  });
+  test('Intel Mac refused, whatever the OS and pin', () => {
+    expect(mac({ arch: 'x64' })).toBe('mac-intel-unsupported');
+    expect(mac({ arch: 'x64', osRelease: '20.0.0', pin: null })).toBe('mac-intel-unsupported');
+  });
+  test('Darwin major below 23 (macOS 14) refused; 23 and later allowed', () => {
+    expect(mac({ osRelease: '22.6.0' })).toBe('mac-os-too-old');
+    expect(mac({ osRelease: '9.8.0' })).toBe('mac-os-too-old');
+    expect(mac()).toBeNull();
+    expect(mac({ osRelease: '25.1.0' })).toBeNull();
+  });
+  test('pending unless an sm pin lists darwin-arm64 with supervised drive', () => {
+    const pending = 'mac-embedded-kernel-pending';
+    expect(mac({ pin: null })).toBe(pending);
+    expect(mac({ pin: { ...PIN, kernelSource: 'upstream' } })).toBe(pending);
+    expect(mac({ pin: { ...PIN, smAssets: {} } })).toBe(pending);
+    expect(mac({ pin: { ...PIN, smAssets: undefined } })).toBe(pending);
+    expect(mac({ pin: { ...PIN, smSupervisedDrive: false } })).toBe(pending);
+  });
+  test('the shipped lock file still answers mac-embedded-kernel-pending on darwin-arm64', () => {
+    expect(mac({ pin: readPin() })).toBe('mac-embedded-kernel-pending');
   });
 });

@@ -11,11 +11,11 @@ const contract = require('../desktopContract.cjs');
 const { registerDesktopIpc } = require('../desktopIpc.cjs');
 const { registerAdminRoute } = require('../desktopAdminRoutes.cjs');
 
-function both({ isInstalled, platform } = {}) {
+function both({ isInstalled, ...host } = {}) {
   const audits = [];
   const rt = { status: async () => ({}), runTask: vi.fn(async () => ({ ok: true, outcome: 'done' })), stopTask: async () => ({}), start: async () => ({}), stop: async () => ({}) };
   const install = vi.fn(async () => ({ ok: true }));
-  const common = { runtime: rt, install, readSettings: () => ({ enabled: true }), audit: (l) => audits.push(l), now: () => 'T', isInstalled, platform };
+  const common = { runtime: rt, install, readSettings: () => ({ enabled: true }), audit: (l) => audits.push(l), now: () => 'T', isInstalled, ...host };
   const ipc = {};
   registerDesktopIpc({ handle: (c, f) => { ipc[c] = f; } }, { schemas, ...common });
   const routes = new Map();
@@ -59,17 +59,53 @@ test('not installed: both paths answer not-installed without downloading or runn
   expect(h.audits.map((l) => l.outcome)).toEqual(['not-installed', 'not-installed']);
 });
 
-test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without probing the install', async () => {
-  const yes = () => ({ installed: true });
-  expect(await contract.notInstalledCheck({ isInstalled: yes, platform: 'darwin' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
-  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), platform: 'linux' })).toEqual({ ok: false, reason: 'not-installed' });
-  expect(await contract.notInstalledCheck({ isInstalled: yes, platform: 'linux' })).toBeNull();
-  const h = both({ isInstalled: yes, platform: 'darwin' });
+const MAC_PIN = { tag: 'v9.9.9', kernelSource: 'sm', smSupervisedDrive: true, smAssets: { 'darwin-arm64': { name: 'x', sha256: 'a' } } };
+const MAC = { platform: 'darwin', arch: 'arm64', osRelease: '23.0.0', readPin: () => MAC_PIN };
+const throwingPin = () => { throw new Error('bad lock'); };
+const REFUSED_MACS = [
+  ['mac-intel-unsupported', { arch: 'x64' }],
+  ['mac-intel-unsupported', { arch: 'x64', readPin: throwingPin }],
+  ['mac-os-too-old', { osRelease: '22.6.0' }],
+  ['mac-embedded-kernel-pending', { readPin: () => ({ ...MAC_PIN, smAssets: {} }) }],
+  ['mac-embedded-kernel-pending', { readPin: throwingPin }],
+  ['mac-embedded-kernel-pending', { readPin: undefined }], // the shipped lock
+];
+
+test('notInstalledCheck off darwin: the installed check alone, never the pin', async () => {
+  const readPin = vi.fn(throwingPin);
+  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), platform: 'linux', readPin })).toEqual({ ok: false, reason: 'not-installed' });
+  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: true }), platform: 'linux', readPin })).toBeNull();
+  expect(readPin).not.toHaveBeenCalled();
+});
+
+test.each(REFUSED_MACS)('refused Mac: %s %o on the check and both entry points, without probing or running', async (reason, over) => {
+  const isInstalled = vi.fn(() => ({ installed: true }));
+  expect(await contract.notInstalledCheck({ isInstalled, ...MAC, ...over })).toEqual({ ok: false, reason });
+  const h = both({ isInstalled, ...MAC, ...over });
   const ok = { text: 'x', mode: 'guide' };
-  const want = { ok: false, reason: 'mac-embedded-kernel-pending', message: contract.refusalText('mac-embedded-kernel-pending') };
+  const want = { ok: false, reason, message: contract.refusalText(reason) };
   expect(await h.viaIpc(ok)).toEqual(want);
   expect(await h.viaHttp(ok)).toEqual(want);
+  expect(isInstalled).not.toHaveBeenCalled();
   expect(h.rt.runTask).not.toHaveBeenCalled();
+});
+
+test('allowed darwin-arm64 through both depsOf: same installed check as other platforms', async () => {
+  const ok = { text: 'x', mode: 'guide' };
+  const no = both({ isInstalled: () => ({ installed: false }), ...MAC });
+  const want = { ok: false, reason: 'not-installed', message: refusalText('not-installed') };
+  expect(await no.viaIpc(ok)).toEqual(want);
+  expect(await no.viaHttp(ok)).toEqual(want);
+  expect(no.rt.runTask).not.toHaveBeenCalled();
+  const yes = both({ isInstalled: () => ({ installed: true }), ...MAC });
+  expect(await yes.viaIpc(ok)).toMatchObject({ ok: true });
+  expect(await yes.viaHttp(ok)).toMatchObject({ ok: true });
+  expect(yes.rt.runTask).toHaveBeenCalledTimes(2);
+});
+
+test('Mac refusals name what the Mac needs', () => {
+  expect(refusalText('mac-intel-unsupported')).toMatch(/Apple Silicon/);
+  expect(refusalText('mac-os-too-old')).toMatch(/macOS 14 or later/);
 });
 
 test('RunTaskSchema: strict, no supervised, 900 for drive only', () => {

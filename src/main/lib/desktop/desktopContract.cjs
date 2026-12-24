@@ -52,11 +52,12 @@ const NOT_INSTALLED = { ok: false, reason: 'not-installed' };
 
 /**
  * Not-installed pre-check; never downloads. Returns NOT_INSTALLED or null (go on).
- * darwin: Mac desktop control is pending the embedded kernel; never probes anything.
- * o: { isInstalled, platform? }
+ * A refused Mac (freefallPin.macRefusal) answers its own reason without probing the install.
+ * o: { isInstalled, platform?, arch?, osRelease?, readPin? } (defaults: this host, the lock file)
  */
-async function notInstalledCheck({ isInstalled, platform = process.platform } = {}) {
-  if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
+async function notInstalledCheck({ isInstalled, platform = process.platform, arch = process.arch, osRelease, readPin } = {}) {
+  const refused = require('./freefallPin.cjs').macRefusalFromLock({ platform, arch, osRelease, readPin });
+  if (refused) return { ok: false, reason: refused };
   let installed = false;
   try {
     const r = await isInstalled();

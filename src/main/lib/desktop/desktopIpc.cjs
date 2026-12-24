@@ -19,7 +19,7 @@
  * a throw -> {ok:false, reason:'internal-error'}.
  *
  * deps: { schemas } plus optional test overrides { runtime, install, readSettings, writeSettings, audit, now,
- *   isInstalled, platform, readPin }. run-task answers not-installed (desktopContract) without downloading.
+ *   isInstalled, platform, arch, osRelease, readPin }. run-task answers not-installed (desktopContract) without downloading.
  */
 
 const desktopSettings = require('./desktopSettings.cjs');
@@ -43,6 +43,8 @@ function depsOf(deps) {
     isInstalled: contract.defaultIsInstalled(deps),
     remove: deps.remove || (() => require('./desktopCleanup.cjs').removeDesktopControl()),
     platform: deps.platform,
+    arch: deps.arch,
+    osRelease: deps.osRelease,
     readPin: deps.readPin,
     confirm: () => deps.confirmBroker || admin.getConfirmBroker(),
   };

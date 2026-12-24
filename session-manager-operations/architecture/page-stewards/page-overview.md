@@ -35,6 +35,7 @@ Writes (answers and the one control only):
 
 - The board is plain DOM with no animation loop; each AgentSprite draws once. The canvas world (`WorldView.tsx`, `worldScene.ts`) is no longer rendered here; never bring back a per-frame loop on this page.
 - Cards come only from `buildGuildBoard()` over `guildRooms()` and slot holders; an unresolved holder shows as Unassigned in 'Other projects', never dropped or guessed.
+- Each card's mission tag comes from `ownerMission` in `src/renderer/lib/missionTag.ts`: a job's `agentType`, otherwise the Epic's `tag`. An unknown mission id still gets a readable label and is never hidden.
 - Visual changes are checked by `tests/web-ui/guild-hall-shots.spec.ts` (real Chromium) against the mock's `renders/full-1600.png`.
 - The page stays mounted, so every re-read goes through `src/renderer/lib/useDashboardRefresh.ts`; its visit, gap and re-list rules live in [code-map.md's `lib/useDashboardRefresh.ts` entry](../../session-manager-operations/architecture/code-map.md). A new data source joins that hook rather than adding its own reload.
 - No control that belongs to another page lands here (Start agent only opens the New Session card): the session-slot cap and terminal appearance each live on their own page. Quest board rows open the page that owns each action.

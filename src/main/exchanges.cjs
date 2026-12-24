@@ -79,16 +79,16 @@ const DEFAULT_LIMIT = 100;
 
 /**
  * Parse the last MAX_TAIL_BYTES of the project's exchanges.jsonl into records,
- * oldest-first. Missing/unreadable file → []. Malformed lines are skipped.
+ * oldest-first. Missing/unreadable file → null. Malformed lines are skipped.
  *
  * @param {string} cwd
- * @returns {Promise<object[]>}
+ * @returns {Promise<object[] | null>}
  */
 async function readTailRecords(cwd) {
   const filePath = exchangesFilePath(cwd);
 
   let stat;
-  try { stat = await fsp.stat(filePath); } catch { return []; }
+  try { stat = await fsp.stat(filePath); } catch { return null; }
 
   // Tail up to MAX_TAIL_BYTES from the end of the file.
   const readLen = Math.min(stat.size, MAX_TAIL_BYTES);
@@ -104,7 +104,7 @@ async function readTailRecords(cwd) {
     } finally {
       await fd.close();
     }
-  } catch { return []; }
+  } catch { return null; }
 
   // If we started mid-file, skip the (possibly incomplete) first line.
   let text = raw;
@@ -133,7 +133,7 @@ async function readTailRecords(cwd) {
  * @returns {Promise<object[]>}
  */
 async function listExchanges({ cwd, sessionId, limit = DEFAULT_LIMIT, offset = 0 }) {
-  const records = await readTailRecords(cwd);
+  const records = (await readTailRecords(cwd)) ?? [];
 
   // Newest-first
   records.reverse();
@@ -176,20 +176,67 @@ function resultAwaitsInput(result) {
 }
 
 /**
- * Sessions (Claude session ids) whose newest exchange in this project is still
- * waiting for the human's answer. Reads at most MAX_TAIL_BYTES of the log.
+ * Read the log and work out which sessions are waiting. Returns only the ids, so
+ * the parsed records are freed. Unreadable log → null.
  *
  * @param {string} cwd
- * @returns {Promise<Set<string>>}
+ * @returns {Promise<Set<string> | null>}
  */
-async function awaitingInputSessions(cwd) {
+async function readAwaitingIds(cwd) {
+  const records = await readTailRecords(cwd);
+  if (!records) return null;
   const waiting = new Set();
-  for (const rec of await readTailRecords(cwd)) {
+  for (const rec of records) {
     if (typeof rec.sessionId !== 'string' || !rec.sessionId) continue;
     if (resultAwaitsInput(rec.result)) waiting.add(rec.sessionId);
     else waiting.delete(rec.sessionId);
   }
   return waiting;
+}
+
+// Parsing a multi-MB log blocks the main thread, and an outside app asks about
+// dozens of Epics in a row. Least recently used log dropped first.
+const MAX_AWAITING_LOGS = 50;
+/** filePath -> { key, idsPromise: Promise<Set<string> | null> } — a pending promise is shared by parallel callers. */
+const awaitingByLog = new Map();
+
+/**
+ * Sessions (Claude session ids) whose newest exchange in this project is still
+ * waiting for the human's answer. Reads at most MAX_TAIL_BYTES of the log, and
+ * only when the file changed since the last call. The key is taken before the
+ * read, so a row added mid-read forces a fresh read next time.
+ *
+ * @param {string} cwd
+ * @returns {Promise<Set<string>>} the caller's own copy
+ */
+async function awaitingInputSessions(cwd) {
+  const filePath = exchangesFilePath(cwd);
+  let key;
+  try {
+    const st = await fsp.stat(filePath);
+    key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  } catch {
+    awaitingByLog.delete(filePath);
+    return new Set();
+  }
+
+  let entry = awaitingByLog.get(filePath);
+  if (!entry || entry.key !== key) entry = { key, idsPromise: readAwaitingIds(cwd) };
+  awaitingByLog.delete(filePath);
+  awaitingByLog.set(filePath, entry);
+  if (awaitingByLog.size > MAX_AWAITING_LOGS) awaitingByLog.delete(awaitingByLog.keys().next().value);
+
+  const ids = await entry.idsPromise;
+  if (!ids) {
+    if (awaitingByLog.get(filePath) === entry) awaitingByLog.delete(filePath);
+    return new Set();
+  }
+  return new Set(ids);
+}
+
+/** Test-only: forget every kept answer. */
+function _resetAwaitingInputCache() {
+  awaitingByLog.clear();
 }
 
 module.exports = {
@@ -198,4 +245,5 @@ module.exports = {
   formatAskedResult,
   resultAwaitsInput,
   awaitingInputSessions,
+  _resetAwaitingInputCache,
 };

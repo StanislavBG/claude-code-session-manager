@@ -9,6 +9,8 @@ const reveal = vi.fn()
 vi.mock('../../../lib/revealInFileExplorer', () => ({ revealInFileExplorer: (p: string) => reveal(p) }))
 
 import { ArtifactReadyCard } from '../ArtifactReadyCard'
+import { ChatPanelProvider } from '../../chat/ChatPanel'
+import { ARTIFACTS_TAB, useChatPanelStore } from '../../../state/chatPanel'
 
 /** The 'artifact-ready' notice card (lib/epic/artifactNotice.cjs posts the event). */
 
@@ -29,6 +31,8 @@ afterEach(() => {
   root = null
   container = null
   reveal.mockReset()
+  useChatPanelStore.setState(useChatPanelStore.getInitialState(), true)
+  delete (window as unknown as { api?: unknown }).api
 })
 
 function event(overrides: Partial<PromptSessionEvent>): PromptSessionEvent {
@@ -74,11 +78,52 @@ describe('ArtifactReadyCard', () => {
     expect(el.querySelector('[data-testid="artifact-ready-more"]')?.textContent).toContain('+4 more')
   })
 
-  it('clicking a row reveals <cwd>/<path> in the File Explorer', () => {
-    const el = mount(createElement(ArtifactReadyCard, { event: event({}), cwd: '/home/me/proj' }))
-    const row = el.querySelector('[data-testid="artifact-ready-row"]') as HTMLElement
+  const STORE = 'session-manager-operations/artifacts'
+
+  /** Mounts a one-row card, inside a session's panel provider or bare, and returns the row. */
+  function mountRow(path: string, { provider }: { provider: boolean }): HTMLElement {
+    const card = createElement(ArtifactReadyCard, {
+      event: event({ artifacts: [{ title: 'Tour', kind: 'video', path, size: 2048 }] }),
+      cwd: '/home/me/proj',
+    })
+    const el = mount(provider
+      ? createElement(ChatPanelProvider, { scopeId: 'epic-1', sessionId: 'epic-1', cwd: '/home/me/proj' }, card)
+      : card)
+    return el.querySelector('[data-testid="artifact-ready-row"]') as HTMLElement
+  }
+
+  /** Clicks the row and reports what it said and did. */
+  function press(row: HTMLElement) {
     act(() => row.click())
-    expect(reveal).toHaveBeenCalledTimes(1)
-    expect(reveal).toHaveBeenCalledWith('/home/me/proj/artifacts/epic-1/tour.mp4')
+    return { title: row.title, revealed: reveal.mock.calls.map(([p]) => p), panelOpen: useChatPanelStore.getState().open }
+  }
+  const revealOf = (path: string) => ({
+    title: `Reveal ${path} in the File Explorer`,
+    revealed: [`/home/me/proj/${path}`],
+    panelOpen: false,
+  })
+
+  it.each([
+    ['a session artifact', 'epic-1/tour.mp4'],
+    ['a Task artifact', '_tasks/t1/tour.mp4'],
+  ])('clicking %s opens it in the right panel, not the File Explorer', (_what, key) => {
+    const row = mountRow(`${STORE}/${key}`, { provider: true })
+    expect(press(row)).toEqual({ title: 'Open tour.mp4 in the right panel', revealed: [], panelOpen: true })
+    expect(useChatPanelStore.getState().scopes['epic-1']).toMatchObject({ activeId: ARTIFACTS_TAB, selectedArtifact: key })
+  })
+
+  it('a path outside the store reveals in the File Explorer', () => {
+    expect(press(mountRow('docs/tour.mp4', { provider: true }))).toEqual(revealOf('docs/tour.mp4'))
+  })
+
+  it('without a panel provider the row reveals in the File Explorer', () => {
+    const path = `${STORE}/epic-1/tour.mp4`
+    expect(press(mountRow(path, { provider: false }))).toEqual(revealOf(path))
+  })
+
+  it('on the web remote the row reveals in the File Explorer', () => {
+    ;(window as unknown as { api: unknown }).api = { __remote: true }
+    const path = `${STORE}/epic-1/tour.mp4`
+    expect(press(mountRow(path, { provider: true }))).toEqual(revealOf(path))
   })
 })

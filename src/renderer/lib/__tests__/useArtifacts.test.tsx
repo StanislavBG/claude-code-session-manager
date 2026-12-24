@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { artifactPath, artifactsDir, groupArtifacts, useArtifacts, type ArtifactsState } from '../useArtifacts'
+import { artifactPath, artifactsDir, groupArtifacts, parseArtifactPath, useArtifacts, type ArtifactsState } from '../useArtifacts'
 import { useToast } from '../../state/toast'
 import type { ArtifactEntry, ArtifactsListResult } from '../../../preload/api'
 
@@ -77,6 +77,27 @@ describe('helpers', () => {
     expect(artifactsDir(`${A}/`)).toBe(`${A}/session-manager-operations/artifacts`)
     expect(artifactPath(A, { ownerId: '_tasks/t1', name: 'x.json' }))
       .toBe(`${A}/session-manager-operations/artifacts/_tasks/t1/x.json`)
+  })
+
+  it('parses a project-relative store path back to owner and name', () => {
+    const store = 'session-manager-operations/artifacts'
+    expect(parseArtifactPath(`${store}/e1/a b.md`)).toEqual({ ownerId: 'e1', name: 'a b.md' })
+    expect(parseArtifactPath(`${store}/_tasks/t1/x.json`)).toEqual({ ownerId: '_tasks/t1', name: 'x.json' })
+  })
+
+  it.each([
+    'docs/tour.md',
+    'session-manager-operations/artifacts-old/e1/a.md',
+    'session-manager-operations/artifacts',
+    'session-manager-operations/artifacts/a.md',
+    'session-manager-operations/artifacts/e1/',
+    'session-manager-operations/artifacts/_tasks/t1',
+    'session-manager-operations/artifacts/e1/sub/a.md',
+    'session-manager-operations/artifacts/../secret.md',
+    '/abs/session-manager-operations/artifacts/e1/a.md',
+    '',
+  ])('parses %j as not a store file', (path) => {
+    expect(parseArtifactPath(path)).toBeNull()
   })
 
   it('groups by owner, newest group and newest row first', () => {

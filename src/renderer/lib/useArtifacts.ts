@@ -21,6 +21,19 @@ export function artifactPath(cwd: string, a: Pick<ArtifactEntry, 'ownerId' | 'na
   return `${artifactsDir(cwd)}/${a.ownerId}/${a.name}`
 }
 
+/**
+ * The reverse of `artifactPath` for a project-relative path: its owner (an Epic
+ * id, or `_tasks/<id>`) and file name. Null when it isn't a file in the store.
+ */
+export function parseArtifactPath(relPath: string): Pick<ArtifactEntry, 'ownerId' | 'name'> | null {
+  if (!relPath.startsWith(`${OPS_ARTIFACTS}/`)) return null
+  const parts = relPath.slice(OPS_ARTIFACTS.length + 1).split('/')
+  if (parts.length !== (parts[0] === '_tasks' ? 3 : 2)) return null
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) return null
+  const name = parts[parts.length - 1]
+  return { ownerId: parts.slice(0, -1).join('/'), name }
+}
+
 function createdMs(a: ArtifactEntry): number {
   const v = a.createdAt ? Date.parse(a.createdAt) : NaN
   return Number.isFinite(v) ? v : 0

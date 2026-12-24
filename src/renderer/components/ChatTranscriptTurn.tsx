@@ -1484,7 +1484,7 @@ function TurnComponent({
     const shownText = hasPreamble && !preambleOpen ? split!.body : turn.text
     if (level === 'brief') {
       return (
-        <div className="grid justify-items-end gap-1" data-testid="chat-turn-user-brief">
+        <div className="grid grid-cols-1 justify-items-end gap-1" data-testid="chat-turn-user-brief">
           <div
             data-testid="chat-turn-user-card"
             title={split?.body ?? turn.text ?? ''}

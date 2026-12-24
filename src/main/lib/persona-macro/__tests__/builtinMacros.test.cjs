@@ -405,10 +405,39 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   expect(out.macros.find((m) => m.id === 'review-md-network-d38ffd')).toBeUndefined();
 });
 
+test('builtin-fix-md-network is a job-less, input-less project-home macro that fixes only the listed findings', () => {
+  const { MacroSchema, renderMacroPrompt } = require('../macroLibrary.cjs');
+  const b = BUILTIN_MACROS.find((m) => m.id === 'builtin-fix-md-network');
+  expect(b).toBeTruthy();
+  expect(Object.isFrozen(b)).toBe(true);
+  expect(Object.isFrozen(b.priorPrompts)).toBe(true);
+  const { prompt, ...rest } = b;
+  // Exact fields: no job, no inputs, no supersedes.
+  expect(rest).toEqual({
+    id: 'builtin-fix-md-network', label: 'Fix MD network', agentName: 'sm', tag: 'bug',
+    surface: 'project-home', projects: ['*'], builtinVersion: 1, priorPrompts: [],
+  });
+  for (const key of ['job', 'inputs', 'supersedes']) expect(key in b).toBe(false);
+
+  expect(prompt.length).toBeLessThanOrEqual(1200);
+  for (const t of [
+    'session-manager-dev:maintaining-md-network skill in Fix findings mode',
+    'The owner pressed Fix', 'approved to change now', 'do not report first',
+    'only the findings listed in the additional instructions', "An owner's note on a finding wins",
+    'If no findings are listed, change no files', 'press Fix or Fix all on the MD network fix list',
+  ]) expect(prompt).toContain(t);
+
+  const stamp = '2026-01-01T00:00:00.000Z';
+  expect(MacroSchema.safeParse({ ...b, builtin: true, createdAt: stamp, updatedAt: stamp }).success).toBe(true);
+  const r = renderMacroPrompt(prompt, b.inputs, {});
+  expect(r.ok).toBe(true);
+  expect(r.prompt).toBe(prompt);
+});
+
 test('builtin-competitor-matrix is a v2 project-home background job run by sm on the competitive-analyst mission', () => {
   expect(BUILTIN_MACROS.map((m) => m.id)).toEqual([
-    'builtin-project-home', 'builtin-demo-video', 'builtin-review-md-network', 'builtin-competitor-matrix',
-    'builtin-cpu-audit',
+    'builtin-project-home', 'builtin-demo-video', 'builtin-review-md-network', 'builtin-fix-md-network',
+    'builtin-competitor-matrix', 'builtin-cpu-audit',
   ]);
   const c = BUILTIN_MACROS.find((m) => m.id === 'builtin-competitor-matrix');
   expect(Object.isFrozen(c)).toBe(true);

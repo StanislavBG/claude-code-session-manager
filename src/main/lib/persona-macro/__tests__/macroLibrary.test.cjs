@@ -483,7 +483,7 @@ test('setMacroProject on a built-in keeps the wildcard behaviour', async () => {
 test('real BUILTIN_MACROS seed as expected', async () => {
   const o = { filePath, listPersonas: async () => [] };
   const listed = await lib.listMacros(o);
-  expect(listed.map((m) => m.id).sort()).toEqual(['builtin-competitor-matrix', 'builtin-cpu-audit', 'builtin-demo-video', 'builtin-project-home', 'builtin-review-md-network']);
+  expect(listed.map((m) => m.id).sort()).toEqual(['builtin-competitor-matrix', 'builtin-cpu-audit', 'builtin-demo-video', 'builtin-fix-md-network', 'builtin-project-home', 'builtin-review-md-network']);
   const projectHome = listed.find((m) => m.id === 'builtin-project-home');
   expect(projectHome).toMatchObject({ label: 'Project Home', agentName: 'sm', mission: 'project-home-builder', tag: 'project-home-builder', surface: 'project-home' });
 });

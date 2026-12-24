@@ -106,6 +106,20 @@ const BUILTIN_MACROS = Object.freeze([
     prompt:
       "Use the session-manager-dev:maintaining-md-network skill to review this project's markdown network. Scope: {{scope}}. Mode: {{mode}}. Modes: Full review, Drift check, Weekly consolidation.",
   }),
+  // The Tools list shows this as a plain row until the fix list's wiring (md-fix-wire-tools)
+  // hides it, so cut no release between the two. md-fix-wire-tools removes this comment.
+  Object.freeze({
+    id: 'builtin-fix-md-network',
+    label: 'Fix MD network',
+    agentName: 'sm',
+    tag: 'bug',
+    surface: 'project-home',
+    projects: ['*'],
+    builtinVersion: 1,
+    priorPrompts: Object.freeze([]),
+    prompt:
+      "Use the session-manager-dev:maintaining-md-network skill in Fix findings mode to fix this project's markdown network. The owner pressed Fix, so the listed findings are approved to change now: make the changes, do not report first and do not ask again. Fix only the findings listed in the additional instructions. An owner's note on a finding wins over the suggested fix. If no findings are listed, change no files: tell the owner to press Fix or Fix all on the MD network fix list, then stop.",
+  }),
   Object.freeze({
     id: 'builtin-competitor-matrix',
     label: 'Competitor matrix',

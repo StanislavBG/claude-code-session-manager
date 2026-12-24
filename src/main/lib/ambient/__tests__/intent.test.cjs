@@ -221,10 +221,10 @@ describe('offers carry their action', () => {
 describe('unsure dictation', () => {
   const { IntentSchema } = require('../intent.cjs');
   const ok = (extra) => IntentSchema.safeParse({ say: 'ok', action: { kind: 'dictate', epicId: 'e1', text: 'hi', ...extra } }).success;
-  test('schema accepts only unsure: true', () => {
+  test('schema accepts unsure as a boolean only; false means sure', () => {
     expect(ok({})).toBe(true);
-    expect(ok({ unsure: true })).toBe(true);
-    for (const unsure of [false, 'true', 1, null]) expect(ok({ unsure })).toBe(false);
+    for (const unsure of [true, false]) expect(ok({ unsure })).toBe(true);
+    for (const unsure of ['true', 1, null]) expect(ok({ unsure })).toBe(false);
   });
   test('prompt lists the field and says when to set it', () => {
     const lines = buildPrompt({ text: 'hi' }).split('\n');

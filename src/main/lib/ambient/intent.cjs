@@ -29,7 +29,7 @@ const ActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ignore') }).strict(),
   z.object({ kind: z.literal('op'), op: nonEmpty, args: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ kind: z.literal('focus'), epicId: nonEmpty }).strict(),
-  z.object({ kind: z.literal('dictate'), epicId: nonEmpty, text: z.string().min(1).max(2000), unsure: z.literal(true).optional() }).strict(),
+  z.object({ kind: z.literal('dictate'), epicId: nonEmpty, text: z.string().min(1).max(2000), unsure: z.boolean().optional() }).strict(),
   z.object({
     kind: z.literal('new_session'), cwd: nonEmpty,
     agentType: z.string().optional(), tag: z.string().optional(), prompt: z.string().optional(),

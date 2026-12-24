@@ -101,20 +101,62 @@ describe('chatPrefs', () => {
     expect(useChatPrefs.getState().perProject).toEqual({})
   })
 
-  it('setProjectVerbosity reverts the optimistic update and toasts when the write rejects', async () => {
-    installApi({ uiPrefs: {} })
-    await useChatPrefs.getState().hydrate(CWD)
-    useToast.setState({ toasts: [], history: [], unreadCount: 0 })
-    ;(window as unknown as { api: { config: { writeJson: unknown } } }).api.config.writeJson =
-      vi.fn(async () => { throw new Error('boom') })
+  describe('when the project write is refused', () => {
+    // The last failed reason is remembered per cwd for the app run, so each test uses its own project.
+    const RAW = "Error invoking remote method 'config:write-json': Error: path not allowed"
 
-    useChatPrefs.getState().setProjectVerbosity(CWD, 'raw')
-    expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: 'raw' })
+    function setWrite(impl: () => Promise<unknown>) {
+      const writeJson = vi.fn(impl)
+      ;(window as unknown as { api: { config: { writeJson: unknown } } }).api.config.writeJson = writeJson
+      return writeJson
+    }
+    const refuse = (message = RAW) => setWrite(async () => { throw new Error(message) })
+    const errors = () => useToast.getState().history.filter((t) => t.kind === 'error').map((t) => t.message)
+    const settle = () => new Promise((r) => setTimeout(r, 0))
 
-    await vi.waitFor(() => {
-      expect(useChatPrefs.getState().perProject).toEqual({})
+    async function pick(cwd: string, level: 'detail' | 'raw', writeJson: ReturnType<typeof setWrite>) {
+      const before = writeJson.mock.calls.length
+      useChatPrefs.getState().setProjectVerbosity(cwd, level)
+      await vi.waitFor(() => expect(writeJson.mock.calls.length).toBeGreaterThan(before))
+      await settle()
+    }
+
+    beforeEach(() => {
+      installApi()
+      useToast.setState({ toasts: [], history: [], unreadCount: 0 })
     })
-    expect(useToast.getState().toasts.some((t) => t.kind === 'error' && /chat verbosity/.test(t.message))).toBe(true)
+
+    it('keeps the picked level', async () => {
+      await pick('/refused-keep', 'raw', refuse())
+      expect(errors()).toHaveLength(1)
+      expect(useChatPrefs.getState().perProject).toEqual({ '/refused-keep': 'raw' })
+    })
+
+    it('toasts the reason without the IPC wrapper', async () => {
+      await pick('/refused-text', 'raw', refuse())
+      expect(errors()).toEqual([
+        "Couldn't save the chat detail level. It stays until the app restarts. Reason: path not allowed",
+      ])
+    })
+
+    it('does not repeat the toast for the same reason, but shows a new reason', async () => {
+      const writeJson = refuse()
+      await pick('/refused-repeat', 'raw', writeJson)
+      await pick('/refused-repeat', 'detail', writeJson)
+      expect(errors()).toHaveLength(1)
+      expect(useChatPrefs.getState().perProject).toEqual({ '/refused-repeat': 'detail' })
+
+      await pick('/refused-repeat', 'raw', refuse('disk full'))
+      expect(errors()).toHaveLength(2)
+    })
+
+    it('toasts again after an intervening successful save', async () => {
+      await pick('/refused-again', 'raw', refuse())
+      await pick('/refused-again', 'detail', setWrite(async () => ({ ok: true })))
+      expect(errors()).toHaveLength(1)
+      await pick('/refused-again', 'raw', refuse())
+      expect(errors()).toHaveLength(2)
+    })
   })
 
   it('resolveProjectVerbosity prefers the override, else the global default', () => {

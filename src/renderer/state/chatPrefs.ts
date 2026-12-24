@@ -51,6 +51,15 @@ function persist(get: () => ChatPrefsState): void {
   appSettingsFile<PersistedChatPrefs>(CHAT_PREFS_FILE).patch(payload).catch(() => {})
 }
 
+/** cwd → reason of its last failed save, so one cause toasts once. Cleared by a successful save. */
+const lastSaveFailure = new Map<string, string>()
+
+/** The rejection's message without Electron's IPC wrapper. */
+function saveFailureReason(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err)
+  return message.replace(/^Error invoking remote method '[^']*': /, '').replace(/^Error: /, '')
+}
+
 export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
   verbosity: CHAT_VERBOSITY_DEFAULT,
   perProject: {},
@@ -87,12 +96,16 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
     if (level === verbosity) delete next[cwd]
     else next[cwd] = level
     set({ perProject: next })
-    writeUiPrefsPatch(cwd, { chatVerbosity: next[cwd] }).catch(() => {
-      // A later write may already have moved perProject on; don't stomp it.
-      if (get().perProject !== next) return
-      set({ perProject })
-      toast.error("Couldn't save chat verbosity — reverted.")
-    })
+    writeUiPrefsPatch(cwd, { chatVerbosity: next[cwd] }).then(
+      () => { lastSaveFailure.delete(cwd) },
+      (err: unknown) => {
+        // Keep the picked level for this app run; only the save failed.
+        const reason = saveFailureReason(err)
+        if (lastSaveFailure.get(cwd) === reason) return
+        lastSaveFailure.set(cwd, reason)
+        toast.error(`Couldn't save the chat detail level. It stays until the app restarts. Reason: ${reason}`)
+      },
+    )
   },
 }))
 

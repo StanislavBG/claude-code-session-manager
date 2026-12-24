@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { missionTagFor, ownerMission } from '../missionTag'
+import { isAgentName, missionTagFor, ownerMission } from '../missionTag'
 import { TAG_LIBRARY, missionLabel } from '../tagLibrary'
 import { ticketTagTone } from '../ticketDisplay'
 
@@ -104,6 +104,21 @@ describe('missionTagFor', () => {
     expect(tag.id).toBe(id)
     expect(tag.label).toEqual(expect.any(String))
     expect(tag.tone).toEqual({ bg: expect.stringMatching(/^bg-/), text: expect.stringMatching(/^text-/) })
+  })
+})
+
+describe('isAgentName', () => {
+  it.each([
+    ['sm', true],
+    ['claude', true],
+    ['architect', true],
+    ['dev-lead', false],
+    ['validator', false],
+    ['unknown', false],
+    ['constructor', false],
+    ['', false],
+  ])('%j -> %s', (id, expected) => {
+    expect(isAgentName(id)).toBe(expected)
   })
 })
 

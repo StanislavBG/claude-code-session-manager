@@ -32,6 +32,7 @@ import { Pager } from '../ui/Pager'
 import { AgentSprite } from './home/AgentSprite'
 import { GuildHoldBanner, GuildStatCards } from './home/GuildUsageRow'
 import { buildGuildBoard, filterGuildBoard, type GuildBoardFilter, type BoardAgent } from '../../lib/guildBoard'
+import { isAgentName } from '../../lib/missionTag'
 import { toast } from '../../state/toast'
 import type { ScheduleJob } from '../../../preload/api'
 
@@ -193,7 +194,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
             </div>
           ) : empty ? (
             <div className="rounded-xl border border-line bg-bg-hi px-4 py-6 text-center text-[13px] text-fg-faint">
-              No agents or projects match
+              No missions, agents or projects match
             </div>
           ) : (
             <div className="grid items-start gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -296,8 +297,10 @@ const STATUS_CHIP: Record<BoardAgent['status'], { label: string; cls: string; do
 function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void }) {
   const chip = STATUS_CHIP[agent.status]
   const { mission } = agent
-  // A job's mission tag already names its role, so the line below just says it is a job.
-  const name = agent.owner.startsWith('scheduler:') ? 'job' : agent.role
+  // A job's mission tag usually names its role, so the line below just says it is a job. A job run
+  // by a named agent (sm, claude, architect) shows its Epic's mission instead, so name the agent here.
+  const jobName = isAgentName(agent.role) ? `${agent.role} job` : 'job'
+  const name = agent.owner.startsWith('scheduler:') ? jobName : agent.role
   return (
     <div data-testid="guild-agent-card" data-status={agent.status} className={`flex flex-col ${SURFACE}`}>
       <div className="overflow-hidden rounded-t-guild">

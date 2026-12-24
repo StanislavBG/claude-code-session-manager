@@ -34,6 +34,11 @@ const HASHED_TONES: readonly Tone[] = [
 /** Job agentTypes that name an agent, not a mission: the Epic's tag says what they are on. */
 const AGENT_NAMES: readonly string[] = ['sm', 'claude', 'architect']
 
+/** True when an agentType names an agent (sm, claude, architect), so a mission tag never shows it. */
+export function isAgentName(agentType: string): boolean {
+  return AGENT_NAMES.includes(agentType)
+}
+
 function hashedTone(id: string): Tone {
   let hash = 0
   for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
@@ -65,7 +70,7 @@ export function ownerMission(owner: string, src: OwnerMissionSource): MissionTag
     const job = src.jobs.find((j) => j.slug === slug)
     if (!job) return null
     const agentType = job.agentType || 'dev-lead'
-    if (!AGENT_NAMES.includes(agentType)) return missionTagFor(agentType)
+    if (!isAgentName(agentType)) return missionTagFor(agentType)
     return missionTagFor(epicById(job.sourcePromptId || job.epic || '')?.tag)
   }
   if (owner.startsWith('chat:')) {

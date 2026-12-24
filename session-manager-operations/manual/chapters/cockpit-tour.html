@@ -20,7 +20,11 @@ pause-above control. Three cards follow: <strong>Agent slots</strong> (how many 
 <p>Below them is the <strong>Guild board</strong>: one room per project, and in each room a card for
 every active agent — a scheduler job, a chat run, or a Terminal session whose log was written in the
 last 30 seconds. Agents whose project has no room of its own gather in the <strong>Other
-projects</strong> room, marked <strong>Unassigned</strong>. A card leads with a coloured mission tag, which says what the agent is working on. Below it are the agent's name and its current step, and the card shows its status (Working or Needs me). A session started without a mission shows <code>No mission</code>. The search box also finds missions.
+projects</strong> room, marked <strong>Unassigned</strong>. A card leads with a coloured mission tag, which says what the agent is working on. A filled
+tag is a background role. A lightly tinted tag is a session's mission. The line below the tag shows the
+agent's name, then its current step. For background work it shows the word <code>job</code>, with the
+agent's name in front (<code>sm job</code>) when the tag does not name it. The card also shows its
+status (Working or Needs me). A session started without a mission shows <code>No mission</code>. The search box also finds missions.
 <strong>Open</strong> takes you to it. Filter the board with <strong>All</strong>,
 <strong>Working</strong> or <strong>Needs me</strong>, or narrow it with the search box. Open projects
 with no agent running are listed under <strong>Idle projects</strong>, each with its own

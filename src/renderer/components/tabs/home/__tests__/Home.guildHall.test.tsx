@@ -229,6 +229,7 @@ describe('Home — Guild Hall page', () => {
     })
     expect(all(el, 'guild-agent-card')).toHaveLength(0)
     expect(q(el, 'guild-idle')).toBeNull()
+    expect(q(el, 'guild-board')!.textContent).toContain('No missions, agents or projects match')
   })
 
   it('Open on a job navigates to the scheduler', async () => {
@@ -441,6 +442,26 @@ describe('Home — Guild Hall mission tag', () => {
     expect(tag.parentElement!.firstElementChild).toBe(tag)
     expect(tag.parentElement!.lastElementChild).toBe(q(el, 'guild-agent-status'))
     expect(q(el, 'guild-agent-role')!.textContent).toBe('job')
+  })
+
+  it('a dev-lead job shows Dev lead, with "job" below', async () => {
+    seed()
+    const el = await mount()
+    expect(q(el, 'guild-agent-mission')!.textContent).toBe('Dev lead')
+    expect(q(el, 'guild-agent-role')!.textContent).toBe('job')
+  })
+
+  it('a job run by a named agent shows its Epic mission, with "sm job" below', async () => {
+    seed()
+    seededSnap = { config: {}, jobs: [{ slug: 'a', cwd: '/p/b', status: 'running', agentType: 'sm', sourcePromptId: 'e1' }] }
+    const { usePromptSessions } = await import('../../../../state/promptSessions')
+    usePromptSessions.setState({ sessions: { e1: { id: 'e1', cwd: '/p/b', status: 'active', goalText: 'g', agentType: 'sm', tag: 'bug' } } } as any)
+    const el = await mount()
+    expect(q(el, 'guild-agent-mission')!.textContent).toBe('Bug')
+    const role = q(el, 'guild-agent-role')!
+    expect(role.textContent).toBe('sm job')
+    expect(role.getAttribute('title')).toBe('sm job')
+    usePromptSessions.setState({ sessions: {} } as any)
   })
 
   it('a chat shows its Epic tag with the agent below, and follows a tag change with no remount', async () => {

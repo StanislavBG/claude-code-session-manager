@@ -1070,3 +1070,69 @@ describe('darwin', () => {
     expect(execFile).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('stopTask while the brain is installing or starting', () => {
+  const PIN = { kernelSource: 'sm', smSupervisedDrive: true, smRepo: 'o/r', smReleaseTag: 'vT', smAssets: { 'darwin-arm64': { name: 'x.tar.gz', sha256: 'a' } } };
+  /** Holds the first await at `point` open until release(); brain and client are fakes. */
+  function held(platform, point) {
+    const mac = platform === 'darwin';
+    const inst = mac ? { ...INST, kernelSource: 'sm' } : INST;
+    const spawns = [];
+    const h = { spawns, release: null, failBrain: () => spawns[0].child.emit('exit', 1) };
+    let used = false;
+    const gate = (at) => {
+      if (at !== point || used) return Promise.resolve();
+      used = true;
+      return new Promise((r) => { h.release = r; });
+    };
+    h.rt = createFreefallRuntime({
+      log: vi.fn(), platform, arch: mac ? 'arm64' : 'x64', osRelease: '24.1.0', home: '/h', env: {},
+      ...(mac ? { readPin: () => PIN } : {}),
+      install: async () => { await gate('install'); return inst; },
+      isInstalled: () => ({ installed: true, tag: inst.tag, dir: inst.dir }),
+      findFile: async (dir, name) => { if (name === 'freefall-windows.exe') await gate('findFile'); return `${dir}/x/${name}`; },
+      connectProbe: async () => { await gate('start'); return true; },
+      spawnImpl: (cmd, args) => {
+        const child = fakeChild();
+        const isClient = args.includes('--text') || args.includes('--text=a');
+        spawns.push({ child, isClient });
+        if (isClient) setTimeout(() => child.emit('exit', 0), 0);
+        return child;
+      },
+      settings: () => ({ provider: 'ollama:m' }), isPortFree: async () => true,
+      kill: () => {}, execFile: () => {}, sleep: async () => {}, now: () => 0,
+      macPermissions: { read: async () => ({ ok: true, screenRecording: true, accessibility: true, inputMonitoring: true }), request: async () => {} },
+    });
+    h.clients = () => spawns.filter((s) => s.isClient).length;
+    return h;
+  }
+  const TASK = { text: 'a', mode: 'guide' };
+  const STOPPED = { ok: false, outcome: 'stopped', output: '' };
+
+  test.each([
+    ['linux', 'install'], ['linux', 'start'],
+    ['win32', 'install'], ['win32', 'start'], ['win32', 'findFile'],
+    ['darwin', 'install'], ['darwin', 'start'],
+  ])('%s, stop during %s: stopped, no client, next run works', async (platform, point) => {
+    const h = held(platform, point);
+    const p = h.rt.runTask(TASK);
+    while (!h.release) await tick();
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+    h.release();
+    expect(await p).toEqual(STOPPED);
+    expect(h.clients()).toBe(0);
+    expect(await h.rt.runTask(TASK)).toMatchObject({ ok: true, outcome: 'done' });
+    expect(h.clients()).toBe(1);
+  });
+
+  test('a brain that exits after the stop still reads as stopped', async () => {
+    const h = held('linux', 'start');
+    const p = h.rt.runTask(TASK);
+    while (!h.release) await tick();
+    await h.rt.stop();
+    h.failBrain();
+    h.release();
+    expect(await p).toEqual(STOPPED);
+    expect(h.clients()).toBe(0);
+  });
+});

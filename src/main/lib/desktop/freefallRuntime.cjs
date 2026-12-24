@@ -445,21 +445,26 @@ function createFreefallRuntime(opts = {}) {
     if (!yes) return { ok: false, reason: 'hosted-provider-needs-consent' };
     const slot = { child: null };
     task = slot;
+    // Before the client exists stopTask can only mark the slot, so every await below checks it, ahead of
+    // the step's own failure: stop() also kills the brain, which would otherwise read as 'brain-exited'.
+    const stoppedEarly = () => ({ ok: false, outcome: 'stopped', output: '' });
     try {
       const found = await checkInstalled();
       if (!found.installed) return { ok: false, reason: 'not-installed' };
       if (platform === 'darwin') {
         const problems = await macProblems(found.dir, v.mode);
         // Stopped while the read ran: ask macOS nothing and start nothing.
-        if (slot.stopped) return { ok: false, outcome: 'stopped', output: '' };
+        if (slot.stopped) return stoppedEarly();
         if (problems.length) {
           requestMacPermissions(found.dir, problems);
           return { ok: false, reason: problems[0] };
         }
       }
       const inst = await doInstall();
+      if (slot.stopped) return stoppedEarly();
       if (!inst) return { ok: false, reason: 'not-installed' };
       const st = await start();
+      if (slot.stopped) return stoppedEarly();
       if (!st.ok) return { ok: false, reason: st.reason };
       let cmd; let pre;
       if (inst.kernelSource === 'sm') {
@@ -467,6 +472,7 @@ function createFreefallRuntime(opts = {}) {
         pre = [];
       } else if (platform === 'win32') {
         cmd = await findFile(inst.dir, 'freefall-windows.exe');
+        if (slot.stopped) return stoppedEarly();
         if (!cmd) return { ok: false, reason: 'not-installed' };
         pre = [];
       } else {

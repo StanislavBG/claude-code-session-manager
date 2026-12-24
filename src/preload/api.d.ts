@@ -2596,7 +2596,7 @@ export interface DesktopApi {
   status: () => Promise<DesktopStatusResult>;
   getSettings: () => Promise<{ ok: true; settings: DesktopSettings } | DesktopFailure>;
   /** Partial patch; unknown keys and provider > 100 chars are 'invalid-input'. */
-  setSettings: (patch: Partial<DesktopSettings>) => Promise<{ ok: true; settings: DesktopSettings; restartNeeded?: false } | DesktopFailure>;
+  setSettings: (patch: Partial<DesktopSettings>) => Promise<{ ok: true; settings: DesktopSettings } | DesktopFailure>;
   /** Install the pinned FreeFall release; allowed while desktop control is off. */
   install: () => Promise<{ ok: boolean; [k: string]: unknown }>;
   /** 'desktop-control-off' while disabled; every call is audited (origin 'ipc'). */

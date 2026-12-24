@@ -10,7 +10,7 @@ Main-process helpers (`.cjs`). `scripts/lib-layout.json` maps top-level lib modu
 - `app-preview/` — Epic dev-server preview processes (spawn, URL detect, stop, orphan sweep).
 - `claude/` — claude CLI binary, caps, model/effort resolution.
 - `demo-video-kit/` — demo-video build tools (capture, sound, frames, checks).
-- `desktop/` — FreeFall: pin, runtime, installer, control socket, admin routes, IPC, settings.
+- `desktop/` — FreeFall: pin, runtime, installer, admin routes, IPC, settings.
 - `voice/` — Parakeet model/runtime fetch, STT engine, engine IPC.
 - `epic/` — Epic mint, worktrees, active index, spawn plan/cwd, transcripts.
 - `feedback-remote/` — cross-project and customer feedback conduits.

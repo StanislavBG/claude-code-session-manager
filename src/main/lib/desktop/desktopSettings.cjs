@@ -65,7 +65,7 @@ function writeDesktopSettings(patch, home) {
 
 /**
  * The ONE settings-apply path (desktop:set-settings IPC and desktop.set_settings op), same on every
- * platform: write desktop.json. -> { ok, settings, restartNeeded: false } | { ok:false, reason }.
+ * platform: write desktop.json. -> { ok, settings } | { ok:false, reason }.
  */
 async function applyDesktopSettings(patch, opts = {}) {
   const w = writeDesktopSettings(patch, opts.home);
@@ -75,7 +75,7 @@ async function applyDesktopSettings(patch, opts = {}) {
     const stopAll = opts.stopAll || (() => require('./desktopAdminRoutes.cjs').getDesktopRuntime().stopAll());
     try { await stopAll(); } catch { /* still ok */ }
   }
-  return { ok: true, settings: w.settings, restartNeeded: false };
+  return { ok: true, settings: w.settings };
 }
 
 function appendDesktopAudit(entry, home) {

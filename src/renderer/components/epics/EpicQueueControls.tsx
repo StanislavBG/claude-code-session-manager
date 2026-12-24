@@ -132,6 +132,10 @@ function isCommandPaletteOpen(): boolean {
   return document.querySelector('[data-testid="command-palette-backdrop"]') !== null
 }
 
+function isModalOpen(): boolean {
+  return document.querySelector('[data-testid="modal-backdrop"]') !== null
+}
+
 export interface EpicQueueControlsProps {
   /** Active project's cwd — scopes which project's `ui-prefs/prefs.json` pins persist to. */
   cwd: string
@@ -221,7 +225,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   useEffect(() => {
     if (!keyboardActive) return
     const handler = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || isCommandPaletteOpen()) return
+      if (isTypingTarget(e.target) || isCommandPaletteOpen() || isModalOpen()) return
       if (e.key !== 'j' && e.key !== 'k' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (flatOrder.length === 0) return
       e.preventDefault()

@@ -183,6 +183,25 @@ describe('EpicQueueControls', () => {
     expect(onSelect).toHaveBeenCalledWith('e-second')
   })
 
+  it('ignores j/k and the arrows while a modal is open', () => {
+    const epics = [makeEpic({ id: 'e-a' }), makeEpic({ id: 'e-b' })]
+    const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
+    const onSelect = vi.fn()
+    mount(<EpicQueueControls {...baseProps(epics, snapshots, { selectedId: 'e-a', onSelect })} />)
+    const backdrop = document.createElement('div')
+    backdrop.setAttribute('data-testid', 'modal-backdrop')
+    document.body.appendChild(backdrop)
+    for (const key of ['j', 'k', 'ArrowDown', 'ArrowUp']) {
+      const ev = new KeyboardEvent('keydown', { key, cancelable: true })
+      act(() => { window.dispatchEvent(ev) })
+      expect(ev.defaultPrevented).toBe(false)
+    }
+    expect(onSelect).not.toHaveBeenCalled()
+    backdrop.remove()
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' })) })
+    expect(onSelect).toHaveBeenCalledWith('e-b')
+  })
+
   it('ignores j/k and the arrows while keyboardActive is false', () => {
     const epics = [makeEpic({ id: 'e-a' }), makeEpic({ id: 'e-b' })]
     const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })

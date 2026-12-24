@@ -271,6 +271,7 @@ const heldSchedulerTurns = require('./lib/scheduler/heldSchedulerTurns.cjs');
 const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs');
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
 const { missionDir } = require('./lib/scheduler/missionStore.cjs');
+const { buildFirstRoundSection } = require('./lib/scheduler/missionPrompts.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
 
@@ -7277,6 +7278,48 @@ async function parkPersonaRefusal(job, refusal) {
 }
 
 /**
+ * Moves a finished mission round's <slug>.log and <slug>.meta.json to
+ * <slug>.round-<n>.* in the same run folder. The log is opened in append mode
+ * and the watchdogs read its tail: a leftover result event would stop the next
+ * round. A taken name is never overwritten (a round that ran twice gets
+ * round-<n>.2). A missing file is skipped; any other rename error throws.
+ * @param {string} runDir
+ * @param {string} slug
+ * @param {number} n
+ * @returns {string[]} the new paths
+ */
+function rotateMissionRoundFiles(runDir, slug, n) {
+  const exts = ['.log', '.meta.json'];
+  let base = `${slug}.round-${n}`;
+  for (let k = 2; exts.some((ext) => fs.existsSync(path.join(runDir, base + ext))); k += 1) base = `${slug}.round-${n}.${k}`;
+  const moved = [];
+  for (const ext of exts) {
+    const to = path.join(runDir, base + ext);
+    try {
+      fs.renameSync(path.join(runDir, slug + ext), to);
+      moved.push(to);
+    } catch (e) {
+      if (!e || e.code !== 'ENOENT') throw e;
+    }
+  }
+  return moved;
+}
+
+/**
+ * Creates <checkoutTop>/.sm-mission/evidence, self-ignored so git status stays
+ * clean. It lives in the worktree because the run's temp folder dies with each round.
+ * @param {string} checkoutTop
+ * @returns {string} the evidence folder
+ */
+function prepareMissionEvidenceDir(checkoutTop) {
+  const root = path.join(checkoutTop, '.sm-mission');
+  const evidenceDir = path.join(root, 'evidence');
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  fs.writeFileSync(path.join(root, '.gitignore'), '*\n');
+  return evidenceDir;
+}
+
+/**
  * Execute a single PRD job. Writes stdout/stderr to a log file and a meta
  * JSON sidecar. Accepts an optional onPid(pid) callback called synchronously
  * after spawn so callers can persist the pid before the job finishes, and an
@@ -7292,6 +7335,12 @@ async function parkPersonaRefusal(job, refusal) {
  * its worktree (they differ for a project in a subfolder of its repo). The
  * sandbox and the supervisor record's worktreeDir use the top, so the job can
  * write and commit anywhere in its own checkout.
+ *
+ * Mission rounds (a job with a `mission` brief) use `resumeTarget` two ways:
+ *   { missionRound: n, sessionId, prompt }            round n resumes the session; `prompt` is the whole prompt
+ *   { missionRestart: true, missionRound: n, prompt } round n is a fresh session; `prompt`
+ *                                                     (buildRestartPrompt's text) follows the full first-run prompt
+ * Both first move the earlier round's log and meta aside (rotateMissionRoundFiles).
  */
 async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget = null, foreignWip = null, launchEnv = null, onPhase = null, reviewInRun = true, worktreeSetup = null, worktreeTop = execCwd) {
   // First statement — stamps the 'exec-entered' dispatch-phase breadcrumb
@@ -7309,6 +7358,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   const spawnCwd = execCwd || cwd;
   const checkoutTop = worktreeTop || spawnCwd;
   const startedAt = Date.now();
+  const missionTarget = resumeTarget && (resumeTarget.missionRestart || resumeTarget.missionRound) ? resumeTarget : null;
+  // A mission restart is a fresh run in every respect, so nothing below may see a resume target.
+  const missionRestart = missionTarget && missionTarget.missionRestart ? missionTarget : null;
+  if (missionRestart) resumeTarget = null;
   // Resume mode (PRD 1111) reconnects to the SAME session that left the
   // uncommitted work — reusing its id via `--resume` instead of minting a
   // fresh one via `--session-id` is the entire point of the recovery.
@@ -7319,6 +7372,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // this far. recursive:true makes it safe if a sibling job in the same
   // batch dir already created it.
   fs.mkdirSync(runDir, { recursive: true });
+  if (missionTarget) rotateMissionRoundFiles(runDir, job.slug, Math.max(1, (Number(missionTarget.missionRound) || 1) - 1));
 
   // Phase 1: open log fd so we can emit pre-spawn diagnostics (early-exit
   // error paths) before the child is created. withChildAndLog takes ownership
@@ -7349,6 +7403,20 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     return { exitCode: -1, durationMs: 0, error: errMsg, sessionId };
   }
 
+  /** @type {string|null} */
+  let missionEvidenceDir = null;
+  if (job.mission) {
+    try {
+      missionEvidenceDir = prepareMissionEvidenceDir(checkoutTop);
+    } catch (e) {
+      const errMsg = `mission evidence folder not created: ${e?.message ?? e}`;
+      safeLog(`[scheduler] ${errMsg}\n`);
+      closeFd();
+      config.writeJsonSync(metaPath, { slug: job.slug, cwd, sessionId, exitCode: -1, error: errMsg, startedAt, finishedAt: Date.now(), durationMs: 0, ...SCHEDULER_META_IDENTITY, ...setupMeta });
+      return { exitCode: -1, durationMs: 0, error: errMsg, sessionId };
+    }
+  }
+
   let prompt;
   let prdPath = null;
   // Captured on a successful parsePrd() so the raw, untruncated PRD body can
@@ -7367,7 +7435,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     // session already has that in its own conversation history via
     // --resume, and re-embedding it here would just contradict whatever
     // state the session actually left on disk.
-    prompt = resumeTarget.confirmation
+    // A later mission round brings its own whole prompt (the judge's notes).
+    prompt = resumeTarget.missionRound
+      ? String(resumeTarget.prompt ?? '')
+      : resumeTarget.confirmation
       ? buildConfirmationResumePreamble(resumeTarget.confirmation)
       : resumeTarget.interrupt
         ? buildInterruptContinuePreamble({ dirtyPaths: resumeTarget.dirtyPaths, salvagePatch: resumeTarget.salvagePatch, message: resumeTarget.message })
@@ -7564,6 +7635,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   if (foreignWipSection) {
     prompt = `${prompt}\n\n${foreignWipSection}`;
   }
+  if (missionEvidenceDir) {
+    prompt = `${prompt}\n\n${buildFirstRoundSection({ brief: job.mission, evidenceDir: missionEvidenceDir })}`;
+  }
+  if (missionRestart) prompt = `${prompt}\n\n${String(missionRestart.prompt ?? '')}`;
   } // end !resumeTarget digest/finish-protocol composition
 
   const promptCheck = validatePromptForSpawn(prompt, resumeTarget ? `<resume recovery preamble for ${job.slug}>` : prdPath);
@@ -7802,6 +7877,9 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     });
     // cleanChildEnv inherits process.env; a job without a valid voiceId must never carry one.
     if (!jobVoiceId) delete childEnv.SM_VOICE_ID;
+    // Same for a mission's evidence folder.
+    if (missionEvidenceDir) childEnv.SM_MISSION_EVIDENCE_DIR = missionEvidenceDir;
+    else delete childEnv.SM_MISSION_EVIDENCE_DIR;
     // Set AFTER cleanChildEnv returns, never inside the object passed to it:
     // cleanChildEnv strips every CLAUDE_CODE_*-prefixed key from its own
     // merged result (see cleanEnv.cjs), so setting it there would delete its
@@ -17725,6 +17803,7 @@ module.exports = {
   shouldDropMissionProgress,
   resetRefusalMessage,
   executeJob,
+  rotateMissionRoundFiles,
   applyPersonaRefusalPark,
   killOrphanClaudePid,
   prdArchivedSkipResult,

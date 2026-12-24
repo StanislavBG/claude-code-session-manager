@@ -1856,6 +1856,75 @@ describe('approveProposed persist failure keeps a started Epic active (PRD 2735)
     expect(api.promptSessions.mergeActiveIndex).not.toHaveBeenCalled()
     expect(toastErrorSpy).not.toHaveBeenCalled()
   })
+
+  it('toasts once and stays active when hydrates return the still-proposed record between attempts', async () => {
+    const { api, usePromptSessions, proposed, toastErrorSpy } = await setup()
+    api.promptSessions.loadActiveIndex.mockResolvedValue({
+      exists: true,
+      data: { sessions: { [proposed.id]: { ...proposed } }, events: {} },
+    })
+    // An archive pass that started BEFORE the approval and finishes between attempts.
+    const old = { ...proposed, id: 'epic-old', claudeSessionId: 'claude-old', status: 'completed' }
+    let resolveArchive!: (v: unknown) => void
+    api.promptSessions.listArchived.mockResolvedValue({ ok: true, ids: ['epic-old'] })
+    api.promptSessions.readArchived.mockReturnValueOnce(new Promise((resolve) => { resolveArchive = resolve }))
+    const archivedPass = usePromptSessions.getState().hydrateArchived('/proj')
+    await vi.advanceTimersByTimeAsync(0)
+
+    api.promptSessions.mergeActiveIndex.mockRejectedValue(new Error('stall'))
+    usePromptSessions.getState().approveProposed(proposed.id)
+    await vi.advanceTimersByTimeAsync(500)
+    resolveArchive({ exists: true, data: { session: old, events: [] } })
+    await archivedPass
+    await usePromptSessions.getState().hydrate('/proj')
+    expect(usePromptSessions.getState().sessions['epic-old']?.status).toBe('completed')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(toastErrorSpy).toHaveBeenCalledTimes(1)
+    expect(toastErrorSpy.mock.calls[0][0]).toContain('running but its approval was not saved')
+    expect(api.promptSessions.mergeActiveIndex).toHaveBeenCalledTimes(3)
+    expect(usePromptSessions.getState().sessions[proposed.id].status).toBe('active')
+  })
+
+  it("retries the web remote's opaque refusal only once, then toasts", async () => {
+    const { api, usePromptSessions, proposed, toastErrorSpy } = await setup()
+    api.promptSessions.mergeActiveIndex.mockRejectedValue(new Error('rejected'))
+    usePromptSessions.getState().approveProposed(proposed.id)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(api.promptSessions.mergeActiveIndex).toHaveBeenCalledTimes(2)
+    expect(toastErrorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('a hydrate that finds the approval on disk ends the chain with no toast', async () => {
+    const { api, usePromptSessions, proposed, toastErrorSpy } = await setup()
+    api.promptSessions.mergeActiveIndex.mockRejectedValue(new Error('reply lost'))
+    usePromptSessions.getState().approveProposed(proposed.id)
+    await vi.advanceTimersByTimeAsync(500)
+    api.promptSessions.loadActiveIndex.mockResolvedValue({
+      exists: true,
+      data: { sessions: { [proposed.id]: { ...proposed, status: 'active' } }, events: {} },
+    })
+    await usePromptSessions.getState().hydrate('/proj')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(api.promptSessions.mergeActiveIndex).toHaveBeenCalledTimes(1)
+    expect(toastErrorSpy).not.toHaveBeenCalled()
+  })
+
+  it.each(['completed', 'deleted'])('no toast when the Epic is %s while the last attempt is in flight', async (how) => {
+    const { api, usePromptSessions, proposed, toastErrorSpy } = await setup()
+    let rejectLast!: (e: Error) => void
+    api.promptSessions.mergeActiveIndex
+      .mockRejectedValueOnce(new Error('stall'))
+      .mockRejectedValueOnce(new Error('stall'))
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectLast = reject }))
+    usePromptSessions.getState().approveProposed(proposed.id)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.promptSessions.mergeActiveIndex).toHaveBeenCalledTimes(3)
+    if (how === 'completed') await usePromptSessions.getState().markCompleted(proposed.id)
+    else await usePromptSessions.getState().deleteEpic(proposed.id)
+    rejectLast(new Error('stall'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(toastErrorSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe('awaitApprovePersisted', () => {

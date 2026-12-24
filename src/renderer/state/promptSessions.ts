@@ -668,6 +668,15 @@ function persistActiveIndex(
  *  Entries delete themselves on settle so the map never grows. */
 const approvePersists = new Map<string, Promise<void>>()
 
+/** Per pending approve persist: settles it as saved. hydrate() calls this when
+ *  it reads the approval on disk (a write that landed but whose reply failed).
+ *  Same lifetime as the approvePersists entry. */
+const confirmApproveSaved = new Map<string, () => void>()
+
+/** The one opaque error the web remote returns for a refused call
+ *  (webRemote.cjs dispatchIpcInvoke; the reason stays in main's audit log). */
+const REMOTE_REFUSAL = 'rejected'
+
 /** Resolves once approveProposed's persist of this Epic has landed on disk
  *  (any attempt succeeded, or retries stopped because the Epic is no longer
  *  'active'); rejects with the last error when every attempt failed. Resolves
@@ -739,23 +748,30 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
     // ~1 s then ~3 s backoff, against the CURRENT store state) and, if every
     // attempt fails, surfaced in one toast — never rolled back (rollback
     // re-opened a live Epic for a second approve that re-sent its opening
-    // prompt). Retries stop silently if the Epic is no longer 'active'.
+    // prompt). Retries stop silently if the Epic is no longer 'active' or a
+    // hydrate finds the approval on disk. A web-remote refusal is retried only
+    // once: each reply waits behind the relay's 1 message/s queue (4-8 s
+    // measured), so a third attempt held the toast back past 20 s.
     const { title } = splitTitleAndGoal(session.goalText)
     const retryDelaysMs = [1000, 3000]
     // Settles once the attempt chain below does — exposed to callers via
     // awaitApprovePersisted(promptSessionId).
     const persisted = new Promise<void>((resolve, reject) => {
+      let saved = false
+      confirmApproveSaved.set(promptSessionId, () => { saved = true; resolve() })
+      const isOver = (): boolean => saved || get().sessions[promptSessionId]?.status !== 'active'
       const attemptPersist = (attempt: number, nextSessions: Parameters<typeof persistActiveIndex>[1], nextEvents: Parameters<typeof persistActiveIndex>[2]): void => {
         persistActiveIndex(session.cwd, nextSessions, nextEvents, [], [promptSessionId]).then(resolve, (err: unknown) => {
-          if (attempt >= retryDelaysMs.length) {
-            const msg = err instanceof Error ? err.message : String(err)
+          if (isOver()) { resolve(); return }
+          const msg = err instanceof Error ? err.message : String(err)
+          const maxRetries = msg === REMOTE_REFUSAL ? 1 : retryDelaysMs.length
+          if (attempt >= maxRetries) {
             toast.error(`"${title}" is running but its approval was not saved: ${msg}`)
             reject(err instanceof Error ? err : new Error(msg))
             return
           }
           setTimeout(() => {
-            const current = get().sessions[promptSessionId]
-            if (!current || current.status !== 'active') { resolve(); return }
+            if (isOver()) { resolve(); return }
             attemptPersist(attempt + 1, get().sessions, get().events)
           }, retryDelaysMs[attempt])
         })
@@ -766,7 +782,9 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
     persisted
       .catch(() => {})
       .finally(() => {
-        if (approvePersists.get(promptSessionId) === persisted) approvePersists.delete(promptSessionId)
+        if (approvePersists.get(promptSessionId) !== persisted) return
+        approvePersists.delete(promptSessionId)
+        confirmApproveSaved.delete(promptSessionId)
       })
     emitAuditEvent('epic_approve', { cwd: session.cwd, epicId: promptSessionId, source: source ?? 'unknown' })
     // Fire-and-forget: creates this Epic's isolated git worktree (main-side
@@ -1110,6 +1128,9 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       const disk = (result.exists && result.data ? result.data : {}) as Partial<PromptSessionActiveIndex>
       const diskSessions = disk.sessions ?? {}
       const diskEvents = disk.events ?? {}
+      for (const [id, confirmSaved] of confirmApproveSaved) {
+        if (diskSessions[id]?.status === 'active') confirmSaved()
+      }
       // In-memory state always wins over disk on id collision — disk is only
       // there to backfill sessions this app instance hasn't loaded yet. Only
       // touch the store (and thus only re-render subscribers) when there's a
@@ -1188,9 +1209,7 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       if (!result.ok) return
       refusedCwds.delete(cwd)
       const existingSessions = get().sessions
-      const sessions = { ...existingSessions }
-      const events = { ...get().events }
-      let changed = false
+      const loaded: Pick<PromptSessionArchive, 'session' | 'events'>[] = []
       // Ids reconciled this pass: a stale row that hydrate() loaded from
       // active-index.json (indexBackedIds) but which an archive file on disk
       // proves was actually already completed — a partially-failed
@@ -1200,7 +1219,7 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       // leaving the Epic stuck showing "Open" forever.
       const staleReconciled: string[] = []
       for (const id of result.ids) {
-        const inMemory = sessions[id]
+        const inMemory = existingSessions[id]
         const isStaleActiveIndexRow = !!inMemory && inMemory.status !== 'completed' && indexBackedIds.has(id)
         // In-memory state always wins over disk on id collision, same as
         // hydrate() — UNLESS it's a stale active-index leftover (above),
@@ -1210,10 +1229,23 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
         if (!fileResult.exists || !fileResult.data) continue
         const archive = fileResult.data as Partial<PromptSessionArchive>
         if (!archive.session || archive.session.id !== id) continue
+        loaded.push({ session: archive.session, events: archive.events ?? [] })
+      }
+      // Merge into the CURRENT store, not the snapshot from before the reads:
+      // writing that snapshot back undid whatever changed meanwhile, e.g. it
+      // turned a just-approved Epic 'proposed' again and so ended its save
+      // retries with no toast. A row that changed during the reads is left
+      // for the next pass.
+      const sessions = { ...get().sessions }
+      const events = { ...get().events }
+      let changed = false
+      for (const archive of loaded) {
+        const id = archive.session.id
+        if (sessions[id] !== existingSessions[id]) continue
+        if (sessions[id]) staleReconciled.push(id)
         sessions[id] = { ...archive.session, status: 'completed' }
-        events[id] = archive.events ?? []
+        events[id] = archive.events
         changed = true
-        if (isStaleActiveIndexRow) staleReconciled.push(id)
       }
       if (!changed) return
       set({ sessions, events })

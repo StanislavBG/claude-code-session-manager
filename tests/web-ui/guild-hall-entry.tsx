@@ -2,11 +2,11 @@
 // stub window.api (claude-config-entry pattern). location.hash picks the world:
 //   #empty      no slot holders, no hold, no usage -> "No agents on the board".
 //   #populated  the DESIGN_SPEC sample (design-mocks/guild-hall-modern/mock-logic.js): 7 holders in
-//               4 rooms — Self (bilko-outreach, validator), session-manager (architect chat,
+//               4 rooms — Self (bilko-outreach, validator), session-manager (sm chat on a feature Epic,
 //               plan-reviewer), burrow (dev-lead, validator), Other projects (1 unknown) — plus idle
 //               projects Bilko, 3PMahjong, starry-night-2, Hatch-Day; slots 7/10; weekly 36% held at
 //               threshold 27; session 27.2%; 48 outside quest rows + 1 needs-input chat
-//               ticket on the architect Epic (49 quest rows; 'Needs me · 1').
+//               ticket on that Epic (49 quest rows; 'Needs me · 1').
 import { createRoot } from 'react-dom/client'
 import { Home } from '../../src/renderer/components/tabs/Home'
 import { useScheduleState } from '../../src/renderer/state/scheduleState'
@@ -20,7 +20,7 @@ const P = (name: string) => `/home/user/Projects/${name}`
 const CWD = P('Self')
 // Tab order = room order; rooms with no agents become the idle row in this order.
 const PROJECTS = ['Self', 'session-manager', 'burrow', 'Bilko', '3PMahjong', 'starry-night-2', 'Hatch-Day']
-const EPIC = 'epic-architect-1'
+const EPIC = 'epic-sm-1'
 const at = new Date().toISOString()
 const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
 
@@ -124,7 +124,7 @@ if (populated) {
     })) as any,
   })
   usePromptSessions.setState({
-    sessions: { [EPIC]: { id: EPIC, cwd: P('session-manager'), goalText: 'Plan the next release', status: 'active', agentType: 'architect' } as any },
+    sessions: { [EPIC]: { id: EPIC, cwd: P('session-manager'), goalText: 'Plan the next release', status: 'active', agentType: 'sm', tag: 'feature' } as any },
   })
   useChat.setState({
     chats: { [EPIC]: { turns: [], running: true, queuedPosition: 0, started: true, stream: '', liveToolUses: [], queued: [],

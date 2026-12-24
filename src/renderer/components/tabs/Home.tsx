@@ -87,8 +87,8 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
     [owners, jobs, liveStore, chats],
   )
   const board = useMemo(
-    () => buildGuildBoard({ rooms, holders, needsRows, jobs, epics: sessions, steps }),
-    [rooms, holders, needsRows, jobs, sessions, steps],
+    () => buildGuildBoard({ rooms, holders, needsRows, jobs, epics: sessions, liveTabs, steps }),
+    [rooms, holders, needsRows, jobs, sessions, liveTabs, steps],
   )
   const shown = useMemo(() => filterGuildBoard(board, { filter, query }), [board, filter, query])
   const segmentColors = useMemo(() => {
@@ -295,6 +295,9 @@ const STATUS_CHIP: Record<BoardAgent['status'], { label: string; cls: string; do
 
 function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void }) {
   const chip = STATUS_CHIP[agent.status]
+  const { mission } = agent
+  // A job's mission tag already names its role, so the line below just says it is a job.
+  const name = agent.owner.startsWith('scheduler:') ? 'job' : agent.role
   return (
     <div data-testid="guild-agent-card" data-status={agent.status} className={`flex flex-col ${SURFACE}`}>
       <div className="overflow-hidden rounded-t-guild">
@@ -302,13 +305,20 @@ function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void })
       </div>
       <div className="flex flex-col gap-2 pt-[12px] px-[14px] pb-[14px]">
         <div className="flex items-center gap-2">
-          <span data-testid="guild-agent-role" className="truncate text-[15px] font-semibold">{agent.role}</span>
-          <span data-testid="guild-agent-status" className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-semibold ${chip.cls}`}>
+          {mission ? (
+            <span data-testid="guild-agent-mission" title={mission.label} className={`min-w-0 truncate rounded-full px-2.5 py-0.5 text-[14px] font-semibold ${mission.tone.bg} ${mission.tone.text}`}>{mission.label}</span>
+          ) : (
+            <span data-testid="guild-agent-role" className="truncate text-[15px] font-semibold">{agent.role}</span>
+          )}
+          <span data-testid="guild-agent-status" className={`ml-auto flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-semibold ${chip.cls}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${chip.dot}`} />
             {chip.label}
           </span>
         </div>
-        <div className="truncate text-[13px] text-fg-dim">{agent.step}</div>
+        <div className="flex min-w-0 items-baseline gap-2 text-[13px] text-fg-dim">
+          {mission && <span data-testid="guild-agent-role" title={name} className="max-w-[50%] shrink-0 truncate text-[13px] font-medium text-fg">{name}</span>}
+          <span data-testid="guild-agent-step" className="min-w-0 truncate">{agent.step}</span>
+        </div>
         {agent.status !== 'unassigned' && (
           <button
             type="button"
@@ -412,7 +422,7 @@ function GuildHeader({ inUse, total, agentCount, idleCount, questCount, onToggle
           <input
             type="search"
             data-testid="guild-search"
-            placeholder="Search agents or projects"
+            placeholder="Mission, agent, project"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
             className="min-h-[40px] min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-faint"

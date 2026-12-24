@@ -83,6 +83,19 @@ test('Guild Hall screenshots: empty, populated, quest board, light + dark, at 15
           await expect(page.getByTestId('guild-filter-needs')).toHaveText('Needs me · 1')
           await expect(page.locator('[data-testid="guild-agent-status"]', { hasText: 'Needs me' })).toHaveCount(1)
           await expect(page.locator('[data-testid="guild-agent-card"][data-status="needs"]')).toHaveCount(1)
+          // The mission is the headline of every linked card; the unassigned card has none.
+          const linked = page.locator('[data-testid="guild-agent-card"]:not([data-status="unassigned"])')
+          await expect(linked).toHaveCount(6)
+          for (const card of await linked.all()) {
+            const tag = card.getByTestId('guild-agent-mission')
+            await expect(tag).toBeVisible()
+            expect(await tag.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14)
+            expect((await card.boundingBox())!.height).toBeLessThanOrEqual(226)
+          }
+          await expect(page.locator('[data-testid="guild-agent-card"][data-status="unassigned"]').getByTestId('guild-agent-mission')).toHaveCount(0)
+          const chatCard = page.locator('[data-testid="guild-agent-card"][data-status="needs"]')
+          await expect(chatCard.getByTestId('guild-agent-mission')).toHaveText('Feature')
+          await expect(chatCard.getByTestId('guild-agent-role')).toHaveText('sm')
           // Pixel-free layout checks.
           const rooms = await page.getByTestId('guild-room').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))
           for (const r of rooms) {

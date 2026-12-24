@@ -167,7 +167,10 @@ describe('Home — Guild Hall page', () => {
     }
     const h1 = el.querySelector('h1')!
     for (const c of ['text-[28px]', 'font-bold', 'leading-[1.2]']) expect(h1.classList.contains(c)).toBe(true)
-    for (const r of all(el, 'guild-agent-role')) for (const c of ['text-[15px]', 'font-semibold']) expect(r.classList.contains(c)).toBe(true)
+    const missions = all(el, 'guild-agent-mission')
+    expect(missions.length).toBeGreaterThan(0)
+    for (const m of missions) for (const c of ['text-[14px]', 'font-semibold', 'rounded-full', 'truncate']) expect(m.classList.contains(c)).toBe(true)
+    for (const r of all(el, 'guild-agent-role')) expect(r.classList.contains('text-[13px]')).toBe(true)
     const opens = all(el, 'guild-agent-open')
     expect(opens.length).toBeGreaterThan(0)
     for (const o of opens) for (const c of ['text-[13px]', 'font-medium', 'min-h-[36px]', 'px-3', 'rounded-lg', 'self-end']) expect(o.classList.contains(c)).toBe(true)
@@ -179,7 +182,7 @@ describe('Home — Guild Hall page', () => {
     expect(el.querySelector('h1')?.textContent).toBe('Guild Hall')
     expect(q(el, 'world-canvas')).toBeNull()
     expect(q(el, 'guild-subtitle')?.textContent).toBe('1 agents on the board · 2 projects idle')
-    expect((q(el, 'guild-search') as HTMLInputElement).placeholder).toBe('Search agents or projects')
+    expect((q(el, 'guild-search') as HTMLInputElement).placeholder).toBe('Mission, agent, project')
     expect(q(el, 'guild-card-slots')).toBeTruthy()
     expect(all(el, 'guild-room')).toHaveLength(1)
     expect(all(el, 'guild-agent-card')).toHaveLength(1)
@@ -334,7 +337,7 @@ describe('Home — Guild Hall steps and Open', () => {
     tabId, sessionUuid: `u-${tabId}`, cwd, path: null, todos: [], lastToolUses: [], plans: [], agents: [],
     usage: {}, lastEventAt: Date.now(), activityRing: [], activitySeq: 0, ...extra,
   }) as any
-  const steps = (el: Element) => all(el, 'guild-agent-card').map((c) => c.querySelector('.truncate.text-\\[13px\\]')?.textContent)
+  const steps = (el: Element) => all(el, 'guild-agent-card').map((c) => q(c, 'guild-agent-step')?.textContent)
 
   it('scheduler step = job title', async () => {
     seed()
@@ -410,5 +413,64 @@ describe('Home — Guild Hall steps and Open', () => {
     expect(q(el, 'guild-filter-working')?.textContent).toBe('Working · 1')
     await click(q(el, 'guild-agent-open'))
     expect(onNavigate).toHaveBeenCalledWith('scheduler')
+  })
+})
+
+describe('Home — Guild Hall mission tag', () => {
+  const seedChat = async (epic: Record<string, unknown>) => {
+    seed()
+    useSessions.setState({ tabs: [tab('t1', '/p/a')] })
+    seededSnap = { config: {}, jobs: [] }
+    chatSignals.value = { e1: { running: true } }
+    slotHolders.value = [{ owner: 'chat:e1', at: '2026-08-02T20:00:00.000Z' }]
+    const { usePromptSessions } = await import('../../../../state/promptSessions')
+    const set = (e: Record<string, unknown>) =>
+      usePromptSessions.setState({ sessions: { e1: { id: 'e1', cwd: '/p/a', status: 'active', goalText: 'g', ...e } } } as any)
+    set(epic)
+    return { set, clear: () => usePromptSessions.setState({ sessions: {} } as any) }
+  }
+
+  it('a running validator job shows Validator, with "job" as the name below', async () => {
+    seed()
+    seededSnap = { config: {}, jobs: [{ slug: 'a', cwd: '/p/b', status: 'running', agentType: 'validator' }] }
+    const el = await mount()
+    const tag = q(el, 'guild-agent-mission')!
+    expect(tag.textContent).toBe('Validator')
+    expect(tag.getAttribute('title')).toBe('Validator')
+    for (const c of ['bg-sage/20', 'text-sage']) expect(tag.classList.contains(c)).toBe(true)
+    expect(tag.parentElement!.firstElementChild).toBe(tag)
+    expect(tag.parentElement!.lastElementChild).toBe(q(el, 'guild-agent-status'))
+    expect(q(el, 'guild-agent-role')!.textContent).toBe('job')
+  })
+
+  it('a chat shows its Epic tag with the agent below, and follows a tag change with no remount', async () => {
+    const { set, clear } = await seedChat({ agentType: 'sm', tag: 'bug' })
+    const el = await mount()
+    const card = q(el, 'guild-agent-card')
+    expect(q(el, 'guild-agent-mission')!.textContent).toBe('Bug')
+    expect(q(el, 'guild-agent-role')!.textContent).toBe('sm')
+    expect(q(el, 'guild-agent-role')!.parentElement).toBe(q(el, 'guild-agent-step')!.parentElement)
+    await act(async () => { set({ agentType: 'sm', tag: 'feature' }) })
+    expect(q(el, 'guild-agent-mission')!.textContent).toBe('Feature')
+    expect(q(el, 'guild-agent-card')).toBe(card)
+    clear()
+  })
+
+  it('an Epic with no tag shows No mission', async () => {
+    const { clear } = await seedChat({ agentType: 'sm' })
+    const el = await mount()
+    expect(q(el, 'guild-agent-mission')!.textContent).toBe('No mission')
+    clear()
+  })
+
+  it('an unknown agent keeps its role on top and only the step below', async () => {
+    seed()
+    slotHolders.value = [{ owner: 'scheduler:orphan', at: '2026-08-02T20:00:00.000Z' }]
+    const el = await mount()
+    expect(q(el, 'guild-agent-mission')).toBeNull()
+    const role = q(el, 'guild-agent-role')!
+    expect(role.textContent).toBe('unknown')
+    expect(role.parentElement).toBe(q(el, 'guild-agent-status')!.parentElement)
+    expect(q(el, 'guild-agent-step')!.parentElement!.textContent).toBe('Not linked to a known project')
   })
 })

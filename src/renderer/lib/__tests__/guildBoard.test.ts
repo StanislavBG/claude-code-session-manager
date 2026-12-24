@@ -12,8 +12,9 @@ const input = {
   rooms,
   holders: [{ owner: 'chat:e1' }, { owner: 'scheduler:j1' }, { owner: 'scheduler:j2' }, { owner: 'scheduler:zz' }],
   needsRows: [{ epicId: 'e1' }, { epicId: 'e9' }, { epicId: null }],
-  jobs: [{ slug: 'j1', sourcePromptId: 'e9' }, { slug: 'j2', sourcePromptId: 'e5' }],
-  epics: {},
+  jobs: [{ slug: 'j1', sourcePromptId: 'e9' }, { slug: 'j2', sourcePromptId: 'e5', agentType: 'validator' }, { slug: 'zz' }],
+  epics: { e1: { tag: 'bug' }, e7: { tag: 'feature', claudeSessionId: 's1' } },
+  liveTabs: [{ tabId: 't1', sessionUuid: 's1' }],
   steps: { 'scheduler:j2': 'Running tests' },
 }
 const board = buildGuildBoard(input)
@@ -42,6 +43,16 @@ describe('buildGuildBoard', () => {
     expect(agent('scheduler:j2').status).toBe('working')
     expect(agent('live:t1').status).toBe('working')
     expect(board.needsCount).toBe(2)
+  })
+  it('fills the mission from ownerMission for job, chat and live owners', () => {
+    expect(agent('scheduler:j1').mission?.label).toBe('Dev lead')
+    expect(agent('scheduler:j2').mission?.label).toBe('Validator')
+    expect(agent('chat:e1').mission).toMatchObject({ id: 'bug', label: 'Bug' })
+    expect(agent('live:t1').mission?.label).toBe('Feature')
+  })
+  it('mission is null for the unknown role even when the owner has a job', () => {
+    expect(agent('scheduler:zz').role).toBe('unknown')
+    expect(agent('scheduler:zz').mission).toBeNull()
   })
   it('falls back to Starting… step', () => {
     expect(agent('scheduler:j2').step).toBe('Running tests')
@@ -79,6 +90,12 @@ describe('filterGuildBoard', () => {
   it('query matches role or room label case-insensitively', () => {
     expect(filterGuildBoard(board, { filter: 'all', query: 'ARCHI' }).rooms.flatMap((r) => r.agents).map((a) => a.owner)).toEqual(['chat:e1'])
     expect(filterGuildBoard(board, { filter: 'all', query: 'Alpha' }).rooms.map((r) => r.label)).toEqual(['alpha'])
+  })
+  it('query matches the mission label case-insensitively', () => {
+    const owners = (query: string) => filterGuildBoard(board, { filter: 'all', query }).rooms.flatMap((r) => r.agents).map((a) => a.owner)
+    expect(owners('BUG')).toEqual(['chat:e1'])
+    expect(owners('valid')).toEqual(['scheduler:j2'])
+    expect(owners('feature')).toEqual(['live:t1'])
   })
   it('query filters idle', () => {
     expect(filterGuildBoard(board, { filter: 'all', query: 'gam' }).idle).toHaveLength(1)

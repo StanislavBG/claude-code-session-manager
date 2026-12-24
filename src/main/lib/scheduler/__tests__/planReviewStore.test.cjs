@@ -34,6 +34,14 @@ describe('planReviewStore', () => {
     assert.equal(readPlanReviewFiles(cwd, base.epicId).length, 1);
   });
 
+  it('names the landed slugs on the round', async () => {
+    await save(1);
+    const rec = await savePlanReviewResult({
+      cwd, ...base, round: 2, reviewer: 'r', runId: 'run2', model: 'm', review: {}, landed: ['1-a'],
+    });
+    assert.deepEqual(rec.reviews.map((r) => r.landed), [[], ['1-a']]);
+  });
+
   it('release is idempotent and keeps reviews', async () => {
     await save(1);
     const first = await recordPlanRelease({

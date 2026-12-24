@@ -58,15 +58,18 @@ async function writeRecord(cwd, record) {
   return file;
 }
 
-/** Append one review round; the record's `round` becomes the saved round. */
+/**
+ * Append one review round; the record's `round` becomes the saved round.
+ * `landed` names the slugs in `review.prds` that had already completed.
+ */
 async function savePlanReviewResult({
-  cwd, epicId, validateSlug, round, reviewer, runId, model, review,
+  cwd, epicId, validateSlug, round, reviewer, runId, model, review, landed = [],
 } = {}) {
   assertSafe(epicId, validateSlug);
   const prior = readPlanReview(cwd, epicId, validateSlug);
   const reviews = prior && Array.isArray(prior.reviews) ? prior.reviews.slice() : [];
   const n = Number.isFinite(round) ? round : reviews.length + 1;
-  reviews.push({ round: n, at: new Date().toISOString(), reviewer, runId, model, review });
+  reviews.push({ round: n, at: new Date().toISOString(), reviewer, runId, model, review, landed });
   const record = {
     ...(prior || {}),
     validateSlug,

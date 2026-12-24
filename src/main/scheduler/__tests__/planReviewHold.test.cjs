@@ -164,3 +164,22 @@ describe('env helpers', () => {
     expect(hold.planReviewEnabled()).toBe(true);
   });
 });
+
+describe('plan review harvest helpers', () => {
+  it('openMembers leaves out closed members and says when nothing can still start', () => {
+    const m = (slug, status) => ({ slug, status });
+    expect(hold.openMembers([m('1-a', 'completed'), m('2-b', 'running'), { ...m('3-c', 'failed'), cancelledAt: '2026-01-01T00:00:00Z' }, m('4-d', 'needs_review')]))
+      .toEqual({ expected: ['2-b', '4-d'], running: ['2-b'], nothingPending: false });
+    expect(hold.openMembers([m('1-a', 'completed'), m('2-b', 'running')]).nothingPending).toBe(true);
+    expect(hold.openMembers([])).toEqual({ expected: [], running: [], nothingPending: true });
+  });
+  it('splitDroppedPrds: a live row decides, landedSlugs answers for the rest', () => {
+    const rows = [row('1-a', { status: 'completed', runId: 'r' }), row('2-b', { status: 'completed' }), row('3-c', { cwd: '/other' })];
+    const { landed, removed } = hold.splitDroppedPrds(
+      ['1-a', '2-b', '3-c', '4-d'].map((prd) => ({ prd })),
+      { rows, cwd: '/p', landedSlugs: new Set(['2-b', '3-c']) },
+    );
+    expect(landed.map((p) => p.prd)).toEqual(['1-a', '3-c']);
+    expect(removed.map((p) => p.prd)).toEqual(['2-b', '4-d']);
+  });
+});

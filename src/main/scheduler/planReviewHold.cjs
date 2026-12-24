@@ -20,6 +20,7 @@
  */
 
 const { bareSlug } = require('../lib/prd/depSlugResolve.cjs');
+const { isCancelledRow } = require('../lib/scheduler/cancelledRow.cjs');
 
 const DEFAULT_HOLD_MINUTES = 240;
 const REVIEWER_AGENT = 'plan-reviewer';
@@ -201,6 +202,49 @@ function computePlanReviewHolds(rows, reviewsByValidateSlug, opts = {}) {
   return { held, needsReview, expired };
 }
 
+/** The queue row with exactly this slug in this project (a row with no cwd matches), or null. */
+function liveRowFor(slug, rows, cwd) {
+  return (rows || []).find((r) => r && r.slug === slug && (!r.cwd || !cwd || r.cwd === cwd)) ?? null;
+}
+
+/** A PRD landed when it ran and completed: a manual archive marks the row `completed` with no runId. */
+function isLandedRow(row) {
+  return !!row && row.status === 'completed' && !!row.runId;
+}
+
+const CLOSED_STATUSES = new Set(['completed', 'skipped']);
+
+/**
+ * The plan members a review must still cover: every member that is not closed.
+ * `nothingPending` = none of them can still start (all closed or running).
+ * @param {any[]} members
+ * @returns {{ expected: string[], running: string[], nothingPending: boolean }}
+ */
+function openMembers(members) {
+  const open = (members || []).filter((m) => !CLOSED_STATUSES.has(m.status) && !isCancelledRow(m));
+  const running = open.filter((m) => m.status === 'running').map((m) => m.slug);
+  return { expected: open.map((m) => m.slug), running, nothingPending: running.length === open.length };
+}
+
+/**
+ * Split the review entries that are no longer open plan members: `landed` (ran
+ * and completed) or `removed`. A live row decides; `landedSlugs` answers for
+ * slugs with no row.
+ * @param {any[]} droppedPrds
+ * @param {{ rows: any[], cwd?: string, landedSlugs: { has(slug: string): boolean } }} opts
+ * @returns {{ landed: any[], removed: any[] }}
+ */
+function splitDroppedPrds(droppedPrds, { rows, cwd, landedSlugs }) {
+  const landed = [];
+  const removed = [];
+  for (const p of droppedPrds) {
+    const row = liveRowFor(p.prd, rows, cwd);
+    const didLand = row ? isLandedRow(row) : landedSlugs.has(p.prd);
+    (didLand ? landed : removed).push(p);
+  }
+  return { landed, removed };
+}
+
 const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable'];
 function familyOf(model) {
   const m = String(model ?? '').toLowerCase();
@@ -223,4 +267,5 @@ module.exports = {
   reviewerModelFor,
   planMembers, qualifiesForReview, computePlanReviewHolds, holdMsFromEnv, planReviewEnabled,
   reviewerRowsFor, reviewerRowFor, landedReview, planReviewClockUpdate,
+  liveRowFor, isLandedRow, openMembers, splitDroppedPrds,
 };

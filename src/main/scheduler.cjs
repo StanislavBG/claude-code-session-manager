@@ -151,7 +151,7 @@ const { identity: procIdentityOf, isDifferentProcess } = require('./lib/process/
 const jobLeftovers = require('./lib/scheduler/jobLeftovers.cjs');
 const planReviewHold = require('./scheduler/planReviewHold.cjs');
 const planReviewStore = require('./lib/scheduler/planReviewStore.cjs');
-const { buildPlanReviewInput, clipObjective } = require('./lib/epic/planReviewInput.cjs');
+const { buildPlanReviewInput, planReviewScopeFromPrd, clipObjective } = require('./lib/epic/planReviewInput.cjs');
 const { harvestPlanRecords, saveValidatorVerdicts } = require('./lib/scheduler/planRecordHarvest.cjs');
 const artifactStore = require('./lib/epic/artifactStore.cjs');
 const prdOutcomeRecord = require('./lib/scheduler/prdOutcomeRecord.cjs');
@@ -5419,27 +5419,29 @@ async function notifyOriginatingTab(job, {
   }
 }
 
-/** Digest text for one harvested plan review (pure). */
-function buildPlanReviewDigest({ validateSlug, round, outcome, review, error, dropped, raw, logPath }) {
-  const head = `PLAN REVIEWED${outcome === 'late' ? ' (late)' : ''}: ${validateSlug} (round ${round})`;
-  const droppedLine = Array.isArray(dropped) && dropped.length
-    ? `\nFindings for ${dropped.join(', ')} were dropped: no longer in the plan (archived or unlinked while the review ran).`
-    : '';
-  if (outcome === 'late') {
-    const lines = [head, 'The reviewer was healed after this round was released as review-failed. The plan stays released; apply what still matters with scheduler_update_prd.'];
-    for (const p of review.prds) {
-      lines.push('', `${p.prd}: ${p.decision}`);
-      for (const f of p.findings) {
-        lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
-        if (f.suggestedEdit) lines.push(`    suggested edit: ${f.suggestedEdit}`);
-      }
-    }
-    if (review.planFindings.length) {
-      lines.push('', 'Plan findings:');
-      for (const f of review.planFindings) lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
-    }
-    return lines.join('\n') + droppedLine;
+/** Digest lines for one reviewed PRD: its heading, then each finding (pure). */
+function planReviewPrdLines(p, note = '') {
+  const lines = ['', `${p.prd}: ${p.decision}${note}`];
+  for (const f of p.findings) {
+    lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
+    if (f.suggestedEdit) lines.push(`    suggested edit: ${f.suggestedEdit}`);
   }
+  return lines;
+}
+
+/**
+ * Digest text for one harvested plan review (pure). `review` holds the entries
+ * still in the plan; `landed` the entries of PRDs that already completed;
+ * `running` the slugs in `review` that are running now. `nothingPending`: no
+ * reviewed PRD can still start. `afterRelease`: the plan was released before
+ * this review arrived. `rowGone`: the validate row left the queue.
+ */
+function buildPlanReviewDigest({
+  validateSlug, round, outcome, review, error, dropped, raw, logPath,
+  landed = [], running = [], nothingPending = false, afterRelease = false, rowGone = false,
+}) {
+  const suffix = outcome === 'late' ? ' (late)' : (afterRelease ? ' (after release)' : '');
+  const head = `PLAN REVIEWED${suffix}: ${validateSlug} (round ${round})`;
   if (outcome === 'failed') {
     const text = `${head}\nThe independent review failed (${error || 'no structured output'}) — the plan was released without review (review-failed). Its PRDs are free to dispatch.`;
     if (raw == null) return text;
@@ -5450,22 +5452,55 @@ function buildPlanReviewDigest({ validateSlug, round, outcome, review, error, dr
     if (body.length > cap) body = `${body.slice(0, cap)}\n… (truncated)`;
     return `${text}\nThe reviewer's raw output (unchecked — apply what still matters with scheduler_update_prd)${logPath ? `, full run log: ${logPath}` : ''}:\n${body}`;
   }
+  const droppedLine = Array.isArray(dropped) && dropped.length
+    ? `\nFindings for ${dropped.join(', ')} were dropped: no longer in the plan (archived or unlinked while the review ran).`
+    : '';
+  const withFindings = landed.filter((p) => p.findings.length > 0);
+  const landedLines = withFindings.length
+    ? ['', 'Already landed: these PRDs completed before the review arrived. Their findings need a new fix PRD, because scheduler_update_prd can no longer change them.',
+      ...withFindings.flatMap((p) => planReviewPrdLines(p))]
+    : [];
+  const releasedEarlier = 'The plan was already released before this review arrived, and that release stays as it is.';
+  const allStarted = 'Every reviewed PRD has already started, landed or left the plan, so the plan was released automatically.';
   if (outcome === 'ok') {
-    return `${head}\nEvery PRD is ok and there are no plan findings — the plan was released automatically. Its PRDs are free to dispatch.${droppedLine}`;
-  }
-  const lines = [head, `The reviewer asks for changes before the PRDs dispatch.${droppedLine}`];
-  for (const p of review.prds) {
-    lines.push('', `${p.prd}: ${p.decision}`);
-    for (const f of p.findings) {
-      lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
-      if (f.suggestedEdit) lines.push(`    suggested edit: ${f.suggestedEdit}`);
+    let text;
+    if (afterRelease) {
+      text = `${withFindings.length ? 'Every PRD that has not landed is ok' : 'Every PRD is ok'} and there are no plan findings. ${releasedEarlier}`;
+    } else if (nothingPending) {
+      text = `${allStarted} There are no plan findings.`;
+    } else {
+      text = `${withFindings.length ? 'Every PRD still waiting is ok' : 'Every PRD is ok'} and there are no plan findings — the plan was released automatically. Its PRDs are free to dispatch.`;
     }
+    return [`${head}\n${text}${droppedLine}`, ...landedLines].join('\n');
+  }
+  const applyRest = nothingPending
+    ? 'Queue a fix PRD for what still matters.'
+    : 'Apply what still matters with scheduler_update_prd to the PRDs that have not started.';
+  let intro;
+  let askRelease = false;
+  if (outcome === 'late') {
+    intro = `The reviewer was healed after this round was released as review-failed. The plan stays released. ${applyRest}`;
+  } else if (afterRelease) {
+    intro = `${releasedEarlier} ${applyRest}`;
+  } else if (nothingPending) {
+    intro = `${allStarted} ${applyRest}`;
+  } else if (rowGone) {
+    intro = `The plan's validate row is no longer in the queue, so nothing holds its PRDs. ${applyRest}`;
+  } else {
+    intro = 'The reviewer asks for changes before the PRDs dispatch.';
+    askRelease = true;
+  }
+  const lines = [head, `${intro}${droppedLine}`];
+  for (const p of review.prds) {
+    lines.push(...planReviewPrdLines(p, running.includes(p.prd)
+      ? ' (running: scheduler_update_prd refuses it; queue a fix PRD after it lands)' : ''));
   }
   if (review.planFindings.length) {
-    lines.push('', 'Plan findings:');
+    lines.push('', nothingPending ? 'Plan findings (input for a fix PRD):' : 'Plan findings:');
     for (const f of review.planFindings) lines.push(`  - [${f.severity}] ${f.check}: ${f.text}`);
   }
-  lines.push('', 'Apply the suggested edits with scheduler_update_prd, then call scheduler_release_plan with a one-line reason for each finding you reject.');
+  lines.push(...landedLines);
+  if (askRelease) lines.push('', 'Apply the suggested edits with scheduler_update_prd, then call scheduler_release_plan with a one-line reason for each finding you reject.');
   return lines.join('\n');
 }
 
@@ -5491,18 +5526,81 @@ function resolvePlanReviewTarget(job, rows) {
 
 /**
  * planReviewSchemaForJob — the --json-schema a plan-reviewer spawn passes:
- * PLAN_REVIEW_SCHEMA narrowed to the plan's member slugs, or the base schema
- * (one console.error line) when no validator row resolves.
+ * PLAN_REVIEW_SCHEMA narrowed to the union of the plan's live members and
+ * `prdMembers` (the slugs the job's own PRD asks to review: a member that
+ * completed and left the queue is only there), or the base schema (one
+ * console.error line) when neither resolves.
  * @param {{ slug?: string, cwd?: string }} job
  * @param {any[]} rows
+ * @param {string[]} [prdMembers]
  */
-function planReviewSchemaForJob(job, rows) {
+function planReviewSchemaForJob(job, rows, prdMembers = []) {
   const target = resolvePlanReviewTarget(job, rows);
-  if (!target) {
+  if (!target && prdMembers.length === 0) {
     console.error('[scheduler] plan-reviewer spawn: no validate row for', job && job.slug, '— using base PLAN_REVIEW_SCHEMA');
     return PLAN_REVIEW_SCHEMA;
   }
-  return planReviewSchemaFor(target.members.map((r) => r.slug));
+  return planReviewSchemaFor([...new Set([...(target ? target.members.map((r) => r.slug) : []), ...prdMembers])]);
+}
+
+/**
+ * planReviewSchemaForJob with the members read from the PRD file; an unreadable
+ * file adds none. A resumed job has no prdPath: its PRD is looked up by slug.
+ */
+async function planReviewSchemaForSpawn(job, rows, prdPath) {
+  let text = null;
+  try {
+    text = prdPath
+      ? await fsp.readFile(prdPath, 'utf8')
+      : await readPlanReviewPrdText(job.cwd, job.epicId || job.sourcePromptId, job.slug);
+  } catch { /* live members only */ }
+  return planReviewSchemaForJob(job, rows, planReviewScopeFromPrd(text).members);
+}
+
+/** Text of a review job's own PRD (live or archived), or null. */
+async function readPlanReviewPrdText(cwd, epicId, slug) {
+  return (await prdPaths.readEpicPrdTexts(cwd, epicId, [slug])).get(slug) ?? null;
+}
+
+/**
+ * Which of `slugs` (none has a queue row) ran and completed: the newest history
+ * row is `completed` with a runId, or the PRD file sits directly in
+ * prds-archived/. A PRD archived by hand has no runId and sits in a
+ * timestamped subfolder, so it does not count.
+ * @returns {Promise<Set<string>>}
+ */
+async function landedPlanSlugs(cwd, epicId, slugs) {
+  const newest = new Map();
+  for (const row of queueHistory.readHistoryFileTailSync(queueStore.projectHistoryPath(cwd))) {
+    if (row && !newest.has(row.slug)) newest.set(row.slug, row);
+  }
+  const files = await prdPaths.readEpicPrdFiles(cwd, epicId, slugs);
+  return new Set(slugs.filter((slug) => {
+    if (planReviewHold.isLandedRow(newest.get(slug))) return true;
+    // The file lookup falls back to a bare-slug match: another PRD's file proves nothing.
+    const file = files.get(slug)?.path;
+    return !!file && path.basename(file) === `${slug}.md` && path.basename(path.dirname(file)) === 'prds-archived';
+  }));
+}
+
+/**
+ * The plan a finished review job covers: from its validate row, else (the row
+ * left the queue) from the job's own PRD. null when neither resolves.
+ */
+async function resolveHarvestTarget(job, epicId, rows, readPrdText) {
+  const target = resolvePlanReviewTarget(job, rows);
+  if (target) return { validateSlug: target.validator.slug, round: target.round, members: target.members, rowGone: false };
+  let text = null;
+  try { text = await readPrdText(job.cwd, epicId, job.slug); } catch { text = null; }
+  const scope = planReviewScopeFromPrd(text);
+  if (!scope.validateSlug) return null;
+  const reviewer = planReviewHold.reviewerRowFor({ slug: scope.validateSlug, cwd: job.cwd }, [job]);
+  return {
+    validateSlug: scope.validateSlug,
+    round: reviewer ? reviewer.round : 1,
+    members: scope.members.map((slug) => planReviewHold.liveRowFor(slug, rows, job.cwd)).filter(Boolean),
+    rowGone: true,
+  };
 }
 
 /**
@@ -5545,7 +5643,8 @@ function noStructuredOutputReason(logPath, deps = {}) {
  * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
  * save the round, auto-release an all-ok plan (an unusable review releases as
  * 'review-failed'), and send the planner's Epic ONE digest per (validateSlug,
- * round). Late path: a round whose digest was 'review-failed' may later get a
+ * round). Findings on members that already landed are kept, listed apart in the
+ * digest, and never decide the outcome. Late path: a round whose digest was 'review-failed' may later get a
  * completed run with valid output; that run saves the review and sends ONE
  * second 'PLAN REVIEWED (late)' digest (no release — the plan already released).
  * The sent round + kind is persisted in the record (`digestSent`) so a restart
@@ -5557,13 +5656,12 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     if (!epicId || !job.cwd || !isSafeEpicId(epicId)) return;
     if (!/^plan-review-/.test(bareSlug(job.slug))) return;
     const rows = (deps.rows || (await readQueue()).jobs || []);
-    const target = resolvePlanReviewTarget(job, rows);
+    const target = await resolveHarvestTarget(job, epicId, rows, deps.readPrdText || readPlanReviewPrdText);
     if (!target) {
       console.error('[scheduler] harvestPlanReview: no validate row for', job.slug);
       return;
     }
-    const { validator, round } = target;
-    const validateSlug = validator.slug;
+    const { validateSlug, round, rowGone } = target;
     const prior = store.readPlanReview(job.cwd, epicId, validateSlug);
     // digestSent entries: { round, kind: 'review-failed' | 'reviewed' | 'late' };
     // a bare number (old shape) reads as kind 'reviewed'.
@@ -5574,33 +5672,50 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     if (sentEntry && sentEntry.kind !== 'review-failed') return;
     const late = !!sentEntry;
 
-    const members = target.members.map((r) => r.slug);
+    const { expected, running, nothingPending } = planReviewHold.openMembers(target.members);
     let structured = null;
     try { structured = (deps.readStructured || extractStructuredOutputFromLog)(logPath); } catch { structured = null; }
     // Only a completed reviewer's output is parsed. A failed or needs_review
     // reviewer takes the review-failed branch below, which releases the plan
     // and sends the digest now instead of waiting for the hold timeout.
     const checked = job.status === 'completed' && structured
-      ? parsePlanReview(structured, { expected: members, dropExtra: true })
+      ? parsePlanReview(structured, { expected, dropExtra: true })
       : { ok: false, error: job.status === 'completed' ? noStructuredOutputReason(logPath, deps) : `reviewer ${job.status}` };
 
     // A review-failed round accepts only a later completed run with valid output.
     if (late && !checked.ok) return;
+    let split = { landed: [], removed: [] };
+    if (checked.ok && checked.droppedPrds?.length) {
+      const rowless = checked.droppedPrds.map((p) => p.prd).filter((slug) => !planReviewHold.liveRowFor(slug, rows, job.cwd));
+      let landedSlugs = new Set();
+      if (rowless.length) {
+        try {
+          landedSlugs = new Set(await (deps.landedSlugs || landedPlanSlugs)(job.cwd, epicId, rowless));
+        } catch (e) {
+          // Unknown: list the findings rather than lose them.
+          console.error('[scheduler] harvestPlanReview: landed lookup failed', job.slug, e);
+          landedSlugs = new Set(rowless);
+        }
+      }
+      split = planReviewHold.splitDroppedPrds(checked.droppedPrds, { rows, cwd: job.cwd, landedSlugs });
+    }
     let outcome;
-    if (late || checked.ok) {
-      await store.savePlanReviewResult({
+    let afterRelease = false;
+    if (checked.ok) {
+      const saved = await store.savePlanReviewResult({
         cwd: job.cwd, epicId, validateSlug, round, reviewer: job.slug,
-        runId: job.runId || null, model: resolvePlanReviewModel(job, logPath, deps), review: checked.value,
+        runId: job.runId || null, model: resolvePlanReviewModel(job, logPath, deps),
+        review: { ...checked.value, prds: [...checked.value.prds, ...split.landed] },
+        landed: split.landed.map((p) => p.prd),
       });
+      afterRelease = !late && !!(saved?.release || prior?.release);
     }
     if (late) {
       outcome = 'late';
     } else if (checked.ok) {
-      if (isAllOkPlanReview(checked.value)) {
-        outcome = 'ok';
+      outcome = isAllOkPlanReview(checked.value) ? 'ok' : 'amend';
+      if (!afterRelease && (outcome === 'ok' || nothingPending)) {
         await store.recordPlanRelease({ cwd: job.cwd, epicId, validateSlug, by: 'auto', accepted: 0 });
-      } else {
-        outcome = 'amend';
       }
     } else {
       outcome = 'failed';
@@ -5624,7 +5739,8 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     const text = buildPlanReviewDigest({
       validateSlug, round, outcome,
       review: checked.ok ? checked.value : null, error: checked.ok ? null : checked.error,
-      dropped: checked.ok ? checked.dropped : null,
+      dropped: split.removed.map((p) => p.prd), landed: split.landed,
+      running, nothingPending, afterRelease, rowGone,
       raw: checked.ok ? null : structured, logPath: checked.ok ? null : logPath,
     });
     (deps.sendPrompt || enqueueExternalPrompt)(epicId, text, { origin: 'scheduler', heldKind: 'scheduler-notice' });
@@ -7511,7 +7627,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   if (isPlanReviewer) {
     let queueRows = [];
     try { queueRows = (await readQueue()).jobs || []; } catch (e) { console.error('[scheduler] plan-reviewer spawn: readQueue failed', job.slug, e); }
-    planReviewJsonSchema = planReviewSchemaForJob({ ...job, cwd }, queueRows);
+    planReviewJsonSchema = await planReviewSchemaForSpawn({ ...job, cwd }, queueRows, prdPath);
   }
   const personaToolScope = buildPersonaToolScope(personaResolution.tools, { loadout: personaResolution.loadout, disallowed: HEADLESS_DISALLOWED_TOOLS, structuredOutput: isValidator || isPlanReviewer });
   // Epic context packs (PRD 3154): the job's Epic's selected packs load as
@@ -17584,6 +17700,8 @@ module.exports = {
   buildClaudeSpawnArgs,
   resolvePlanReviewTarget,
   planReviewSchemaForJob,
+  planReviewSchemaForSpawn,
+  harvestPlanReview,
   jobRiskToolsClearance,
   HEADLESS_DISALLOWED_TOOLS,
   spawnResumeRecovery,

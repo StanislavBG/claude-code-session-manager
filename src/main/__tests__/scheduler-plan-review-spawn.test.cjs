@@ -3,6 +3,9 @@
 // Run: timeout 300 npx vitest run src/main/__tests__/scheduler-plan-review-spawn.test.cjs
 
 import { describe, it, expect } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const sched = require('../scheduler.cjs');
 const { PLAN_REVIEW_SCHEMA } = require('../lib/scheduler/planReviewSchema.cjs');
 const { reviewerModelFor } = require('../scheduler/planReviewHold.cjs');
@@ -58,5 +61,45 @@ describe('plan-reviewer spawn args', () => {
     const job = { slug: '9-plan-review-validate-gone-r2', cwd: '/p', agentType: 'plan-reviewer' };
     expect(sched.resolvePlanReviewTarget(job, [job])).toBe(null);
     expect(sched.planReviewSchemaForJob(job, [job])).toBe(PLAN_REVIEW_SCHEMA);
+  });
+
+  describe('members read from the job PRD', () => {
+    const job = { slug: '103-plan-review-validate-x', cwd: '/p', agentType: 'plan-reviewer', status: 'running' };
+    const rows = [
+      { slug: '101-b', cwd: '/p', status: 'pending', dependsOn: ['100-a'] },
+      { slug: '104-new', cwd: '/p', status: 'pending' },
+      { slug: '102-validate-x', cwd: '/p', agentType: 'validator', planReview: 'required', dependsOn: ['101-b', '104-new'] },
+      job,
+    ];
+    const enumOf = (schema) => [...schema.properties.prds.items.properties.prd.enum].sort();
+
+    it('allows exactly the union of live members and PRD slugs', () => {
+      const schema = sched.planReviewSchemaForJob(job, rows, ['100-a', '101-b']);
+      expect(enumOf(schema)).toEqual(['100-a', '101-b', '104-new']);
+      expect(schema.properties.prds.minItems).toBe(3);
+    });
+
+    it('narrows to the PRD members when no validator row resolves', () => {
+      expect(enumOf(sched.planReviewSchemaForJob(job, [job], ['100-a', '101-b']))).toEqual(['100-a', '101-b']);
+    });
+
+    it('planReviewSchemaForSpawn reads the PRD file; an unreadable one adds nothing', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-spawn-'));
+      try {
+        const file = path.join(dir, 'prd.md');
+        fs.writeFileSync(file, '# Acceptance criteria\n\n- [ ] ac-1: Review 100-a\n- [ ] ac-2: Review 101-b\n\n# Gate\n');
+        expect(enumOf(await sched.planReviewSchemaForSpawn(job, rows, file))).toEqual(['100-a', '101-b', '104-new']);
+        expect(enumOf(await sched.planReviewSchemaForSpawn(job, rows, path.join(dir, 'gone.md')))).toEqual(['101-b', '104-new']);
+        expect(enumOf(await sched.planReviewSchemaForSpawn(job, rows, null))).toEqual(['101-b', '104-new']);
+        // A resumed job has no prdPath: the PRD is found by slug in its Epic folder.
+        const prds = path.join(dir, 'session-manager-operations', 'scheduler', 'epics', 'abc123', 'prds');
+        fs.mkdirSync(prds, { recursive: true });
+        fs.copyFileSync(file, path.join(prds, `${job.slug}.md`));
+        const resumed = { ...job, cwd: dir, epicId: 'abc123' };
+        expect(enumOf(await sched.planReviewSchemaForSpawn(resumed, [resumed], null))).toEqual(['100-a', '101-b']);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

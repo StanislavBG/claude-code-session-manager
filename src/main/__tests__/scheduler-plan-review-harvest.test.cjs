@@ -9,12 +9,14 @@ const { clearMainModuleCache } = require('./_helpers/schedulerHarness.cjs');
 
 const EPIC = 'abc123';
 let notifyOriginatingTab;
+let harvestPlanReview;
 let readPlanReview;
+let recordPlanRelease;
 let cwd;
 
 const rows = () => [
-  { slug: '10-a', cwd, status: 'completed' },
-  { slug: '11-b', cwd, status: 'completed' },
+  { slug: '10-a', cwd, status: 'pending' },
+  { slug: '11-b', cwd, status: 'pending' },
   { slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a', '11-b'] },
 ];
 const reviewJob = (over = {}) => ({
@@ -52,8 +54,8 @@ describe('plan review harvest', () => {
   let extractModelFromLog;
   beforeAll(() => {
     clearMainModuleCache();
-    ({ notifyOriginatingTab, extractModelFromLog } = require('../scheduler.cjs'));
-    ({ readPlanReview } = require('../lib/scheduler/planReviewStore.cjs'));
+    ({ notifyOriginatingTab, harvestPlanReview, extractModelFromLog } = require('../scheduler.cjs'));
+    ({ readPlanReview, recordPlanRelease } = require('../lib/scheduler/planReviewStore.cjs'));
   });
   beforeEach(() => {
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-harvest-'));
@@ -202,7 +204,7 @@ describe('plan review harvest', () => {
   test('a PRD archived during the review: remaining findings are kept and gate dispatch', async () => {
     const send = vi.fn();
     const shrunk = [
-      { slug: '10-a', cwd, status: 'completed' },
+      { slug: '10-a', cwd, status: 'pending' },
       { slug: '11-b', cwd, status: 'cancelled', archived: true },
       { slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a'] },
     ];
@@ -228,7 +230,7 @@ describe('plan review harvest', () => {
   test('a PRD archived during an all-ok review still auto-releases', async () => {
     const send = vi.fn();
     const shrunk = [
-      { slug: '10-a', cwd, status: 'completed' },
+      { slug: '10-a', cwd, status: 'pending' },
       { slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a'] },
     ];
     await run(reviewJob(), okReview, send, () => null, shrunk);
@@ -245,5 +247,181 @@ describe('plan review harvest', () => {
     expect(text).toContain('prds: missing 11-b');
     expect(text).toContain('raw finding text');
     expect(text).toContain("reviewer's raw output");
+  });
+
+  describe('members that landed, left the plan or are running', () => {
+    const DROPPED = 'were dropped: no longer in the plan';
+    const validateRow = (over = {}) => ({ slug: '12-validate', cwd, status: 'pending', agentType: 'validator', planReview: 'required', dependsOn: ['10-a', '11-b'], ...over });
+    const row = (slug, status, over = {}) => ({ slug, cwd, status, ...over });
+    const landedA = () => row('10-a', 'completed', { runId: 'x' });
+    const bad = (prd) => ({ prd, decision: 'amend', findings: [{ severity: 'Critical', check: 'edge-case', text: `${prd} finding`, suggestedEdit: `edit ${prd}` }] });
+    const ok = (prd) => ({ prd, decision: 'ok', findings: [] });
+    const review = (...prds) => ({ prds, planFindings: [] });
+    const harvest = async (rowsIn, structured, { job = reviewJob(), ...deps } = {}) => {
+      const send = vi.fn();
+      await harvestPlanReview(job, EPIC, null, { rows: rowsIn, readStructured: () => structured, readModel: () => 'm', sendPrompt: send, ...deps });
+      return { send, text: send.mock.calls[0]?.[1], rec: readPlanReview(cwd, EPIC, '12-validate') };
+    };
+    const epicDir = (...p) => path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', EPIC, ...p);
+    const writePrd = (dir, slug, text = 'x') => {
+      fs.mkdirSync(epicDir(dir), { recursive: true });
+      fs.writeFileSync(epicDir(dir, `${slug}.md`), text);
+    };
+    const writeHistory = (entry) => {
+      const file = require('../lib/scheduler/queueStore.cjs').projectHistoryPath(cwd);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify(entry)}\n`);
+    };
+    const expectLanded = (text, slug) => {
+      const section = text.slice(text.indexOf('\nAlready landed'));
+      expect(section.startsWith('\nAlready landed')).toBe(true);
+      expect(section).toContain('new fix PRD');
+      expect(section).toContain('scheduler_update_prd can no longer change them');
+      expect(section).toContain(`[Critical] edge-case: ${slug} finding`);
+      expect(section).toContain(`suggested edit: edit ${slug}`);
+    };
+
+    test('amend: a completed row with a runId is listed as landed and saved', async () => {
+      const { text, rec } = await harvest([landedA(), row('11-b', 'pending'), validateRow()], review(bad('10-a'), bad('11-b')));
+      expectLanded(text, '10-a');
+      expect(text.indexOf('11-b: amend')).toBeLessThan(text.indexOf('Already landed'));
+      expect(text).toContain('scheduler_release_plan');
+      expect(text).not.toContain(DROPPED);
+      expect(rec.release).toBeNull();
+      expect(rec.reviews[0].review.prds.map((p) => p.prd)).toEqual(['11-b', '10-a']);
+      expect(rec.reviews[0].landed).toEqual(['10-a']);
+    });
+
+    test('ok: landed findings do not stop the auto-release and are still listed', async () => {
+      const { text, rec } = await harvest([landedA(), row('11-b', 'pending'), validateRow()], review(bad('10-a'), ok('11-b')));
+      expect(rec.release.by).toBe('auto');
+      expect(text).toContain('Every PRD still waiting is ok');
+      expectLanded(text, '10-a');
+    });
+
+    test('late: landed findings are listed', async () => {
+      const rowsIn = [landedA(), row('11-b', 'pending'), validateRow()];
+      await harvest(rowsIn, null, { job: reviewJob({ status: 'failed' }) });
+      const { text, rec } = await harvest(rowsIn, review(bad('10-a'), ok('11-b')));
+      expect(text).toContain('PLAN REVIEWED (late): 12-validate (round 1)');
+      expectLanded(text, '10-a');
+      expect(rec.release.by).toBe('timeout');
+    });
+
+    test('no section when the landed member has no findings', async () => {
+      const { text, rec } = await harvest([landedA(), row('11-b', 'pending'), validateRow()], review(ok('10-a'), bad('11-b')));
+      expect(text).not.toContain('Already landed');
+      expect(text).not.toContain(DROPPED);
+      expect(rec.reviews[0].landed).toEqual(['10-a']);
+    });
+
+    test.each([
+      ['a completed history record with a runId', () => writeHistory({ slug: '10-a', status: 'completed', runId: 'x', cwd })],
+      ['a PRD file directly in prds-archived', () => writePrd('prds-archived', '10-a')],
+    ])('no live row, landed by %s', async (_n, seed) => {
+      seed();
+      const { text } = await harvest([row('11-b', 'pending'), validateRow()], review(bad('10-a'), ok('11-b')));
+      expectLanded(text, '10-a');
+      expect(text).not.toContain(DROPPED);
+    });
+
+    const manualArchive = () => writePrd('prds-archived/2026-12-24T00-00-00', '10-a');
+    test.each([
+      ['no row and no trace', () => [], () => {}],
+      ['a cancelled member row', () => [row('10-a', 'failed', { runId: 'x', cancelledAt: '2026-12-24T00:00:00Z' })], () => {}],
+      ['an unlinked pending row', () => [row('10-a', 'pending')], () => {}, ['11-b']],
+      ['a manual archive: completed row, no runId', () => [row('10-a', 'completed')], manualArchive],
+      ['a manual archive: history record without runId', () => [], () => {
+        writeHistory({ slug: '10-a', status: 'completed', runId: null, cwd });
+        manualArchive();
+      }],
+      ['another PRD with the same bare slug in prds-archived', () => [], () => writePrd('prds-archived', '7-a')],
+    ])('did not land: %s', async (_n, extra, seed, dependsOn = ['10-a', '11-b']) => {
+      seed();
+      const { text, rec } = await harvest([...extra(), row('11-b', 'pending'), validateRow({ dependsOn })], review(bad('10-a'), bad('11-b')));
+      expect(text).toContain(`Findings for 10-a ${DROPPED}`);
+      expect(text).not.toContain('Already landed');
+      expect(text).not.toContain('10-a finding');
+      expect(rec.reviews[0].review.prds.map((p) => p.prd)).toEqual(['11-b']);
+    });
+
+    test('a throwing landed lookup lists the entry, never drops it', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { text } = await harvest([row('11-b', 'pending'), validateRow()], review(bad('10-a'), ok('11-b')), { landedSlugs: async () => { throw new Error('boom'); } });
+      err.mockRestore();
+      expectLanded(text, '10-a');
+      expect(text).not.toContain(DROPPED);
+    });
+
+    test('a running member stays in the per-PRD list, marked', async () => {
+      const { text, rec } = await harvest([row('10-a', 'running', { runId: 'x' }), row('11-b', 'pending'), validateRow()], review(bad('10-a'), ok('11-b')));
+      expect(text).toContain('10-a: amend (running: scheduler_update_prd refuses it; queue a fix PRD after it lands)');
+      expect(text).toContain('11-b: ok\n');
+      expect(text).not.toContain('Already landed');
+      expect(rec.release).toBeNull();
+    });
+
+    test.each(['completed', 'running'])('no member is waiting (the other one is %s): auto release, plan findings feed a fix PRD', async (status) => {
+      const { text, rec } = await harvest([landedA(), row('11-b', status, { runId: 'y' }), validateRow()], {
+        prds: [bad('10-a'), bad('11-b')],
+        planFindings: [{ severity: 'Important', check: 'depends-on', text: 'plan level gap' }],
+      });
+      expect(rec.release.by).toBe('auto');
+      expect(text).toContain('Plan findings (input for a fix PRD):\n  - [Important] depends-on: plan level gap');
+      expect(text).toContain('11-b finding');
+      expect(text).not.toContain('scheduler_release_plan');
+      expect(text).not.toContain('before the PRDs dispatch');
+      expect(text).not.toMatch(/wait/i);
+      expectLanded(text, '10-a');
+    });
+
+    const reviewPrd = () => {
+      const { buildPlanReviewInput } = require('../lib/epic/planReviewInput.cjs');
+      const { acceptanceCriteria } = buildPlanReviewInput({ epicId: EPIC, cwd, validateSlug: '12-validate', members: [{ slug: '10-a' }, { slug: '11-b' }] });
+      return `# Goal\n\nreview.\n\n# Acceptance criteria\n\n${acceptanceCriteria.map((c, i) => `- [ ] ac-${i + 1}: ${c}`).join('\n')}\n\n# Gate\n`;
+    };
+
+    test.each(['prds', 'prds-archived'])('validate row gone: harvested from the job PRD in %s', async (dir) => {
+      writePrd(dir, '13-plan-review-validate', reviewPrd());
+      const { send, text, rec } = await harvest([landedA(), row('11-b', 'pending')], review(bad('10-a'), bad('11-b')));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(text.split('\n')[0]).toBe('PLAN REVIEWED: 12-validate (round 1)');
+      expect(text).toContain('11-b: amend');
+      expect(text).not.toContain('scheduler_release_plan');
+      expectLanded(text, '10-a');
+      expect(rec.reviews).toHaveLength(1);
+    });
+
+    test('validate row gone, round 2 comes from the job slug', async () => {
+      const { text, rec } = await harvest([row('11-b', 'pending')], review(ok('11-b')), { job: reviewJob({ slug: '14-plan-review-validate-r2' }), readPrdText: async () => reviewPrd() });
+      expect(text.split('\n')[0]).toBe('PLAN REVIEWED: 12-validate (round 2)');
+      expect(rec.round).toBe(2);
+    });
+
+    test('validate row gone and no readable PRD: console.error, nothing sent', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { send, rec } = await harvest([row('11-b', 'pending')], review(ok('11-b')));
+      const calls = [...err.mock.calls];
+      err.mockRestore();
+      expect(calls).toContainEqual(['[scheduler] harvestPlanReview: no validate row for', '13-plan-review-validate']);
+      expect(send).not.toHaveBeenCalled();
+      expect(rec).toBeNull();
+    });
+
+    test.each([
+      ['amend', () => review(bad('10-a'), bad('11-b'))],
+      ['ok', () => review(bad('10-a'), ok('11-b'))],
+    ])('released earlier, %s review: after-release head, release unchanged', async (_n, make) => {
+      const { release } = await recordPlanRelease({ cwd, epicId: EPIC, validateSlug: '12-validate', by: 'timeout' });
+      const { text, rec } = await harvest([landedA(), row('11-b', 'pending'), validateRow()], make());
+      expect(text.split('\n')[0]).toBe('PLAN REVIEWED (after release): 12-validate (round 1)');
+      expect(text).not.toContain('scheduler_release_plan');
+      expect(text).not.toContain('before the PRDs dispatch');
+      expect(text).not.toMatch(/wait/i);
+      expect(text).not.toContain('released automatically');
+      expectLanded(text, '10-a');
+      expect(rec.release).toEqual(release);
+      expect(rec.reviews).toHaveLength(1);
+    });
   });
 });

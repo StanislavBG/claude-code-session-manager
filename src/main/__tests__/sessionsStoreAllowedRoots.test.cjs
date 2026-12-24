@@ -99,3 +99,23 @@ test('the same refused cwd warns exactly once', async () => {
   expect(hits).toHaveLength(1);
   warn.mockRestore();
 });
+
+test("a repo subfolder outside HOME also registers the repo's git root", () => {
+  const repo = path.join(base, 'mono');
+  const sub = path.join(repo, 'packages', 'app');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(sub, { recursive: true });
+  store.registerTabRoots([{ cwd: sub }]);
+  expect(isRoot(repo)).toBe(true);
+});
+
+test('a HOME that is itself a git repo is never registered through a subfolder', () => {
+  const sub = path.join(home, 'in-home-repo');
+  fs.mkdirSync(path.join(home, '.git'));
+  fs.mkdirSync(sub);
+  const add = vi.spyOn(config, 'addAllowedRoot');
+  store.registerTabRoots([{ cwd: sub }]);
+  expect(add.mock.calls.map((c) => c[0])).toEqual([fs.realpathSync(sub)]);
+  add.mockRestore();
+  fs.rmdirSync(path.join(home, '.git'));
+});

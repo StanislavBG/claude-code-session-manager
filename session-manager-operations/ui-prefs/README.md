@@ -15,7 +15,10 @@ session-manager-operations/ui-prefs/
 ```
 
 Path helper: `uiPrefsPath(cwd)` in `src/renderer/lib/uiPrefs.ts` —
-`<cwd>/session-manager-operations/ui-prefs/prefs.json`.
+`<cwd>/session-manager-operations/ui-prefs/prefs.json`. When the project is a subfolder of a git
+repo (or a linked worktree), the file lives at the git root's (main tree's) operations folder: main's
+`config:read-json` / `config:write-json` handlers map the path there (`resolveUiPrefsPath` in
+`src/main/config.cjs`).
 
 ## Required shape
 

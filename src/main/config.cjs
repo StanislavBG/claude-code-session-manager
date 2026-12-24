@@ -674,6 +674,24 @@ function writeRendererJson(p, data, { writer } = {}) {
   return writeJson(p, data, { writer });
 }
 
+/**
+ * The renderer builds the ui-prefs path from the folder the user opened. When
+ * that folder is a subfolder of a git repo or a linked worktree, the file lives
+ * at the project's one ops root instead, so map it there. Every other path, and
+ * any path whose project root cannot be resolved, is returned unchanged and
+ * meets the usual boundary checks.
+ */
+function resolveUiPrefsPath(p) {
+  try {
+    const segs = path.resolve(expandHome(p)).split(path.sep);
+    const idx = segs.lastIndexOf(OPS_ROOT_DIR);
+    if (idx < 1 || segs[idx + 1] !== 'ui-prefs') return p;
+    return opsPath(segs.slice(0, idx).join(path.sep) || path.sep, ...segs.slice(idx + 1));
+  } catch {
+    return p; // opsPath refuses an ephemeral root
+  }
+}
+
 /** @-imports of one instruction file (config:parse-imports + config.view parse_imports). */
 function parseImports(p) {
   try {
@@ -686,11 +704,11 @@ function parseImports(p) {
 
 function registerConfigHandlers() {
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
-  ipcMain.handle('config:read-json', v(s.configPath, ({ path: p }) => readJson(p)));
+  ipcMain.handle('config:read-json', v(s.configPath, ({ path: p }) => readJson(resolveUiPrefsPath(p))));
   ipcMain.handle('config:read-text', v(s.configReadText, ({ path: p, maxBytes }) => readText(p, { maxBytes })));
   // `writer` is the renderer's declared owner id for the single-writer law
   // (lib/opsOwnership.cjs). Ignored outside the ops root; required inside it.
-  ipcMain.handle('config:write-json', v(s.configWriteJson, ({ path: p, data, writer }) => writeRendererJson(p, data, { writer })));
+  ipcMain.handle('config:write-json', v(s.configWriteJson, ({ path: p, data, writer }) => writeRendererJson(resolveUiPrefsPath(p), data, { writer })));
   ipcMain.handle('config:write-text', v(s.configWriteText, ({ path: p, text, writer, importedBy }) => writeRendererText(p, text, { writer, importedBy })));
   ipcMain.handle('config:list-dir', v(s.configListDir, ({ path: p, opts }) => listDir(p, opts || {})));
   ipcMain.handle('config:can-write', v(s.configCanWrite, ({ path: p, importedBy }) => canWrite(p, { importedBy })));
@@ -712,6 +730,7 @@ module.exports = {
   // exported for tests / direct use
   readJson,
   writeRendererJson,
+  resolveUiPrefsPath,
   readText,
   writeJson,
   writeJsonSync,

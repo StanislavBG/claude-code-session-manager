@@ -16,6 +16,7 @@ const os = require('node:os');
 const { ipcMain } = require('electron');
 const config = require('./config.cjs');
 const { isProjectRoot } = require('./lib/projectRootBound.cjs');
+const { projectRootOf } = require('./lib/activeSessions.cjs');
 
 /**
  * Register every persisted tab's cwd as a config.cjs allowed root. Main learns
@@ -23,6 +24,8 @@ const { isProjectRoot } = require('./lib/projectRootBound.cjs');
  * pty spawn — a chat-only or not-yet-spawned tab otherwise left its project's
  * ops root (e.g. ui-prefs/prefs.json) outside validatePath's boundary. The root
  * comes only from the tab list, never from a requested write path.
+ * A tab opened at a repo subfolder or a linked worktree keeps its ops root at
+ * the project root above it, so that root is registered too (same bound check).
  */
 function registerTabRoots(tabs) {
   if (!Array.isArray(tabs)) return;
@@ -30,6 +33,10 @@ function registerTabRoots(tabs) {
     const cwd = t && typeof t.cwd === 'string' ? t.cwd : '';
     const r = isProjectRoot(cwd);
     if (r.ok && r.realPath) config.addAllowedRoot(r.realPath);
+    const root = projectRootOf(cwd);
+    if (root === cwd) continue;
+    const pr = isProjectRoot(root);
+    if (pr.ok && pr.realPath) config.addAllowedRoot(pr.realPath);
   }
 }
 

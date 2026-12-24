@@ -30,6 +30,8 @@
 const CONFIRM_MS = 30000;
 const MAX_QUEUE = 3;
 const MAX_LAST = 10;
+const QUESTION_MS = 120000;
+const TURN_TEXT_MAX = 2000; // same limit as turnLedger recordTurn
 const STOP_BUDGET_MS = 1200;
 const MAX_NEEDS = 5;
 const DESKTOP_FALLBACK_SAY = 'Desktop control is not available here, so I can start a session for that.';
@@ -139,8 +141,22 @@ function createAmbientService(input) {
     return recentSpoken.map((r) => r.text);
   }
 
+  /**
+   * The model's own question (action 'none'), while it is the last thing said. A yes/no with nothing
+   * pending answers it. Any other speech or a settled confirmation clears it, so a stray 'yes' meant
+   * for a confirmation never reaches the model as an approval.
+   * @type {null | {at: number}}
+   */
+  let openQuestion = null;
+  function takeOpenQuestion() {
+    const q = openQuestion;
+    openQuestion = null;
+    return !!q && deps.now() - q.at <= QUESTION_MS;
+  }
+
   /** @param {{code?: string}} [meta]  code => a kind 'error' transcript entry */
   function speakOut(text, entry, meta) {
+    openQuestion = null;
     if (!text) return;
     recentSpoken.push({ text, startedAt: deps.now() });
     while (recentSpoken.length > MAX_RECENT_SPOKEN) recentSpoken.shift();
@@ -230,6 +246,7 @@ function createAmbientService(input) {
     const i = confirms.findIndex((c) => c.confirmId === confirmId);
     if (i < 0) return false;
     confirms.splice(i, 1);
+    openQuestion = null;
     if (i === 0) showHead();
     return true;
   }
@@ -307,6 +324,7 @@ function createAmbientService(input) {
     gen += 1;
     if (current) safe(() => current.controller.abort());
     queue.length = 0;
+    openQuestion = null;
     const hadConfirm = confirms.length > 0;
     denyPending();
     safe(() => deps.stopSpeaking());
@@ -456,7 +474,10 @@ function createAmbientService(input) {
     const live = sessions();
     const fail = (s, code) => { speakOut(s, entry, { code }); audit(turnId, a.kind, false, s); };
     switch (a.kind) {
-      case 'none': speakOut(res.say, entry); audit(turnId, 'none', true, res.say); return;
+      case 'none':
+        speakOut(res.say, entry);
+        if (typeof res.say === 'string' && res.say.trim().endsWith('?')) openQuestion = { at: deps.now() };
+        audit(turnId, 'none', true, res.say); return;
       case 'ignore':
         // Background speech: silent for voice turns only (no speak, no agent entry, kept out of HISTORY).
         if (entry && entry.source === 'voice') { entry.ignored = true; audit(turnId, 'ignore', true, ''); return; }
@@ -550,27 +571,36 @@ function createAmbientService(input) {
 
   function handleTurn({ source, text } = /** @type {any} */ ({})) {
     if (!enabled || pendingOff) return { ok: false, reason: 'ambient-off' };
-    const turnId = safe(() => deps.ledger.recordTurn({ source, text }));
+    // Strip the agent's own words first: the ledger is the human evidence for set operations.
+    // Empty, over-long or non-string text goes to recordTurn as is, which refuses it.
+    let heard = typeof text === 'string' ? text.trim() : text;
+    if (source === 'voice' && typeof heard === 'string' && heard && heard.length <= TURN_TEXT_MAX) {
+      const raw = heard;
+      const kept = keptSpoken();
+      const stripped = safe(() => turnParse.stripEcho(raw, kept));
+      if (typeof stripped === 'string') heard = stripped;
+      if (!heard) { audit(null, 'echo-dropped', true, ''); return { ok: true }; }
+    }
+    const turnId = safe(() => deps.ledger.recordTurn({ source, text: heard }));
     if (!turnId) return { ok: false, reason: 'invalid-turn' };
-    const entry = { at: deps.now(), source, text: String(text).trim(), say: '' };
+    const entry = { at: deps.now(), source, text: String(heard).trim(), say: '' };
     pushLast(entry);
     emitStatus({ at: entry.at, who: 'you', kind: 'you', text: entry.text, source: source === 'typed' ? 'typed' : 'voice' });
-    let heard = text;
-    if (source === 'voice') {
-      const kept = keptSpoken();
-      const stripped = safe(() => turnParse.stripEcho(String(text), kept));
-      heard = typeof stripped === 'string' ? stripped : String(text);
-      if (!heard) { audit(turnId, 'echo-dropped', true, ''); return { ok: true, turnId }; }
-    }
     let parsed = safe(() => deps.parseTurn(heard)) || { kind: 'empty' };
     if (source === 'voice' && parsed.kind === 'agent' && confirms.length) {
       const tail = safe(() => turnParse.answerTail(heard));
       if (tail === 'confirm' || tail === 'deny') parsed = { kind: tail };
     }
+    // A yes to the agent's own question goes to the model as a normal turn; the confirm gate still applies.
+    let declined = false;
+    if ((parsed.kind === 'confirm' || parsed.kind === 'deny') && !confirms.length && takeOpenQuestion()) {
+      if (parsed.kind === 'confirm') parsed = { kind: 'agent', text: entry.text };
+      else declined = true;
+    }
     switch (parsed.kind) {
       case 'stop': stop(); audit(turnId, 'stop', true, ''); break;
       case 'confirm': case 'deny':
-        if (confirms.length) { answer({ confirmId: confirms[0].confirmId, approved: parsed.kind === 'confirm' }); audit(turnId, parsed.kind, true, ''); } else speakOut('Nothing to confirm.', entry);
+        if (confirms.length) { answer({ confirmId: confirms[0].confirmId, approved: parsed.kind === 'confirm' }); audit(turnId, parsed.kind, true, ''); } else if (declined) { speakOut("Okay, I won't.", entry); audit(turnId, 'deny', true, "Okay, I won't."); } else speakOut('Nothing to confirm.', entry);
         break;
       case 'agent': case 'dictate':
         if (parsed.kind === 'agent') denyWhere((c) => !c.external);

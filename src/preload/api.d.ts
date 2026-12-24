@@ -3150,7 +3150,7 @@ export interface AmbientStatus {
 /** @deprecated alias kept for pushes — same shape as AmbientStatus. */
 export type AmbientState = AmbientStatus;
 export type AmbientStatusReply = { ok: true; status: AmbientStatus } | { ok: false; reason: string };
-export type AmbientTurnReply = { ok: true; turnId: string } | { ok: false; reason: string };
+export type AmbientTurnReply = { ok: true; turnId?: string } | { ok: false; reason: string };
 export interface AmbientResult { ok: boolean; reason?: string }
 export interface AmbientTurnPayload { source: string; text: string }
 export interface AmbientAnswerPayload { confirmId: string; approved: boolean }

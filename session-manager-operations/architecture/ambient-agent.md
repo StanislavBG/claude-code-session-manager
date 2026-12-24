@@ -35,6 +35,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
 ## Turn pipeline (`ambientService.handleTurn`)
 
 1. **Record** the human turn: `{ turnId, at, source: 'voice'|'typed', text }` → turn ledger.
+   On a voice turn the agent's own words heard back by the mic are stripped first (`turnParse.stripEcho`), so the ledger, `lastTurns` and the "you" line hold only the owner's words. A turn that is all echo is not recorded or shown; it only writes one `echo-dropped` audit line.
 2. **Fast path (plain code, `turnParse.parseTurn`)**, no model:
 
    | utterance (case/punctuation-insensitive) | result |
@@ -45,6 +46,8 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | starts with `prompt` + words | `{ kind:'dictate', text }` into the **target session** |
    | starts with `prompt to <name>` + words | `{ kind:'dictate', target:<name>, text }` |
    | anything else | `{ kind:'agent' }` → step 3 |
+
+   A confirm or deny with nothing pending answers the model's own question when its last reply (action `none`) ended with `?`, was the last thing said, and is at most 120 s old. Confirm goes to step 3 as an agent turn with its own text, and any action it returns still passes the confirm gate. Deny says "Okay, I won't." without a model call. Otherwise both say "Nothing to confirm.". Any other speech, a settled confirmation or stop closes the question.
 3. **Intent (model judges, `intent.judgeTurn`)**: framed as a voice agent that operates the owner's *whole machine* (Session Manager is one driver). Routing rule: apps, browser, websites, web lookups, files and windows are `desktop` — `drive` to act, `guide` to look up or answer, never `background` (needs an app name); `desktop.text` ≤ 500 chars; ops only for SM's own state. Web fallback: when desktop is not ready or lacks `drive` but the `session` driver is ready, web lookups, research and browser tasks go to `new_session` (cwd from PROJECTS, prompt = the task, `fallbackFor: 'desktop'`); the service then prefixes the confirm question with "Desktop control is not available here, so I can start a session for that." and keeps the gate. With the session driver not ready, the plain desktop refusal stays. Drivers are passed with titles and action summaries. Input = the turn text, the last 6 turns/replies, the
    ops catalog subset the agent may use (names, summaries, args JSON schema), open sessions
    (`{epicId, title, project}` ≤ 40), `PROJECTS` (known project `{name, cwd}` list, ≤ 60 — `new_session.cwd` must be copied from it, else `none` + ask which project) and driver list. Output (zod-validated, else fail-safe `none`):
@@ -147,7 +150,7 @@ schema (or a non-empty payload on a no-arg channel) → `invalid-input`; a throw
 | channel | dir | payload → reply |
 | --- | --- | --- |
 | `ambient:set-enabled` | invoke | `{ enabled: boolean }` → `{ ok:true, status }` (writes `ambient.json`, then the runtime enable path; write failure → `{ ok:false, reason:'settings-write-failed' }`) |
-| `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok:true, turnId }` \| `{ ok:false, reason:'ambient-off'|'invalid-turn' }` |
+| `ambient:turn` | invoke | `{ source:'voice'|'typed', text ≤ 2000 }` → `{ ok:true, turnId }` (an all-echo voice turn returns `{ ok:true }` without `turnId`) \| `{ ok:false, reason:'ambient-off'|'invalid-turn' }` |
 | `ambient:stop` | invoke | `{}` → `{ ok:true }` |
 | `ambient:answer` | invoke | `{ confirmId, approved }` → `{ ok:true }` \| `{ ok:false, reason:'no-pending' }` (button equivalent of spoken confirm/deny) |
 | `ambient:status` | invoke | `{}` → `{ ok:true, status }` where `status` = the service `status()` (below; the widget seeds itself with it on mount) |

@@ -1073,3 +1073,126 @@ describe('ac-5: desktop fallback prefix on new_session', () => {
     expect(b.m.runs.map((r) => r.action.name)).toEqual(['new_session']);
   });
 });
+
+describe('6360: heard words only, and answers to a spoken question', () => {
+  const QUESTION = 'Should I open the weather page for you?';
+  const setup = (over = {}) => {
+    let t = 1000;
+    const judgeTurn = vi.fn()
+      .mockResolvedValueOnce({ say: over.say || QUESTION, action: { kind: 'none' } })
+      .mockResolvedValue({ say: 'Done talking.', action: { kind: 'none' } });
+    const m = mk({ judgeTurn, now: () => t });
+    m.svc.setEnabled(true, { silent: true });
+    return { ...m, judgeTurn, tick: (ms) => { t += ms; } };
+  };
+  const ask = async (over) => {
+    const m = setup(over);
+    m.svc.handleTurn({ source: 'typed', text: 'weather' });
+    await m.svc.idle();
+    expect(m.judgeTurn).toHaveBeenCalledTimes(1);
+    return m;
+  };
+  const expectNothing = async (m, text = 'yes') => {
+    const calls = m.judgeTurn.mock.calls.length;
+    m.svc.handleTurn({ source: 'typed', text });
+    await m.svc.idle();
+    expect(m.spoken.at(-1)).toBe('Nothing to confirm.');
+    expect(m.judgeTurn).toHaveBeenCalledTimes(calls);
+  };
+  const you = (deps) => deps.emit.mock.calls.map((c) => c[1].entry).filter((e) => e && e.who === 'you');
+
+  test('echo plus question is recorded, listed and shown without the echo', async () => {
+    const m = setup();
+    m.svc.say('I can open apps and browse the web for you.');
+    m.svc.handleTurn({ source: 'voice', text: 'I can open apps and browse the web for you. What time is it?' });
+    await m.svc.idle();
+    expect(m.deps.ledger.recordTurn.mock.calls).toEqual([[{ source: 'voice', text: 'What time is it?' }]]);
+    expect(m.svc.status().lastTurns.filter((x) => x.source === 'voice').map((x) => x.text)).toEqual(['What time is it?']);
+    expect(you(m.deps).map((e) => e.text)).toEqual(['What time is it?']);
+    expect(m.judgeTurn.mock.calls[0][0].text).toBe('What time is it?');
+  });
+
+  test('all-echo turn leaves only one audit line', async () => {
+    const m = setup();
+    m.svc.say('I can open apps and browse the web for you.');
+    const before = m.svc.status().lastTurns;
+    expect(m.svc.handleTurn({ source: 'voice', text: 'I can open apps and browse the web for you.' })).toEqual({ ok: true });
+    await m.svc.idle();
+    expect(m.deps.ledger.recordTurn).not.toHaveBeenCalled();
+    expect(m.svc.status().lastTurns).toEqual(before);
+    expect(you(m.deps)).toEqual([]);
+    expect(m.audits).toEqual([{ kind: 'action', turnId: null, action: 'echo-dropped', ok: true, say: '' }]);
+    expect(m.judgeTurn).not.toHaveBeenCalled();
+  });
+
+  test('non-string, empty and over-long voice turns stay invalid', () => {
+    const { createTurnLedger } = require('../turnLedger.cjs');
+    const real = createTurnLedger({ auditPath: require('path').join(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'amb-')), 'a.jsonl') });
+    const { svc } = mk({ ledger: real });
+    svc.setEnabled(true, { silent: true });
+    for (const text of [undefined, 5, '', '   ', 'word '.repeat(2000)]) {
+      expect(svc.handleTurn({ source: 'voice', text })).toEqual({ ok: false, reason: 'invalid-turn' });
+    }
+  });
+
+  test.each(['typed', 'voice'])('%s yes after a question reaches the model once, with it in history', async (source) => {
+    const m = await ask();
+    m.tick(120000);
+    m.svc.handleTurn({ source, text: 'Yes.' });
+    await m.svc.idle();
+    expect(m.judgeTurn).toHaveBeenCalledTimes(2);
+    const input = m.judgeTurn.mock.calls[1][0];
+    expect(input.text).toBe('Yes.');
+    expect(input.history.at(-1).say).toBe(QUESTION);
+    expect(m.spoken).not.toContain('Nothing to confirm.');
+    await expectNothing(m);
+  });
+
+  test('an action returned for that yes still waits for a confirmation', async () => {
+    const m = await ask();
+    m.judgeTurn.mockResolvedValueOnce({ say: 'Opening it', action: { kind: 'desktop', text: 'open weather', mode: 'drive' } });
+    m.svc.handleTurn({ source: 'typed', text: 'yes' });
+    await vi.waitFor(() => expect(m.svc.status().pending).toBeTruthy());
+    expect(m.runs).toEqual([]);
+    // a real pending confirmation is what the next yes answers
+    m.svc.handleTurn({ source: 'typed', text: 'yes' });
+    await m.svc.idle();
+    expect(m.runs.map((r) => r.id)).toEqual(['desktop']);
+    expect(m.judgeTurn).toHaveBeenCalledTimes(2);
+  });
+
+  test('yes with a confirmation pending answers it even when a question is open', async () => {
+    const m = setup();
+    const onAnswer = vi.fn();
+    m.svc.addExternalConfirm({ confirmId: 'x', summary: 'Click Send?', countdownS: 30, onAnswer });
+    m.svc.handleTurn({ source: 'typed', text: 'weather' });
+    await m.svc.idle();
+    expect(m.spoken.at(-1)).toBe(QUESTION);
+    m.svc.handleTurn({ source: 'typed', text: 'yes' });
+    await flush();
+    expect(onAnswer).toHaveBeenCalledWith(true);
+    expect(m.judgeTurn).toHaveBeenCalledTimes(1);
+    await expectNothing(m); // the stray second yes
+  });
+
+  test('deny after a question is acknowledged without the model', async () => {
+    const m = await ask();
+    m.svc.handleTurn({ source: 'typed', text: 'no' });
+    await m.svc.idle();
+    expect(m.spoken.at(-1)).toBe("Okay, I won't.");
+    expect(m.judgeTurn).toHaveBeenCalledTimes(1);
+    await expectNothing(m, 'no');
+  });
+
+  test('yes after 121 s', async () => { const m = await ask(); m.tick(121000); await expectNothing(m); });
+  test('yes after a non-question reply', async () => { await expectNothing(await ask({ say: 'It is sunny.' })); });
+  test('yes after stop()', async () => { const m = await ask(); m.svc.stop(); await expectNothing(m); });
+  test("yes after say('Delete it?')", async () => { const m = await ask(); m.svc.say('Delete it?'); await expectNothing(m); });
+  test.each(['answered', 'cancelled'])('yes after an external desktop confirm was %s', async (how) => {
+    const m = await ask();
+    m.svc.addExternalConfirm({ confirmId: 'x', summary: 'Click Send \u2014 confirm?', countdownS: 30, onAnswer: () => {} });
+    if (how === 'answered') m.svc.answer({ confirmId: 'x', approved: true }); else m.svc.cancelExternalConfirm('x');
+    await flush();
+    await expectNothing(m);
+  });
+});

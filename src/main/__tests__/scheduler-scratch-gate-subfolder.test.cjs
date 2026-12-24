@@ -187,11 +187,13 @@ describe.each(CHECKS)('$name', (check) => {
     vi.spyOn(gitWorktree, 'projectFolderInRepo')
       .mockResolvedValue({ inRepo: false, hasCommit: false, prefix: '', committed: false });
     await assertUnavailable(t, /not found in its repo/);
+    assert.equal(t.scratchRuns().length, 0, 'no gate run in the scratch');
   });
 
   test('subfolder absent from the scratch checkout: unavailable, nothing linked or run', async () => {
     const t = setup(`${id}-absent`, { sub: SUB, row: check.row, code: check.code, ...check.absent });
     if (check.absent.subInHead === false) assert.equal(fs.existsSync(path.join(t.cwd, 'gate.cjs')), false);
     await assertUnavailable(t, /not in the scratch checkout: packages\/app/);
+    assert.equal(t.scratchRuns().length, 0, 'no gate run in the scratch');
   });
 });

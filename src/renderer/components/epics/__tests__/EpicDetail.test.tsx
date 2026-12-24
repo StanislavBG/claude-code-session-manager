@@ -28,6 +28,7 @@ let useScheduleState: typeof import('../../../state/scheduleState').useScheduleS
 let EpicDetail: typeof import('../EpicDetail').EpicDetail
 let headerStatePhrase: typeof import('../EpicDetail').headerStatePhrase
 let epicKindLabel: typeof import('../epic-primitives').epicKindLabel
+let useChatPanelStore: typeof import('../../../state/chatPanel').useChatPanelStore
 let useEpicUsage: typeof import('../../../state/epicUsage').useEpicUsage
 
 function installWindowApiMock(opts: {
@@ -145,6 +146,7 @@ describe('EpicDetail (PRD 827)', () => {
     ;({ useScheduleState } = await import('../../../state/scheduleState'))
     ;({ EpicDetail, headerStatePhrase } = await import('../EpicDetail'))
     ;({ epicKindLabel } = await import('../epic-primitives'))
+    ;({ useChatPanelStore } = await import('../../../state/chatPanel'))
     ;({ useEpicUsage } = await import('../../../state/epicUsage'))
     // The dynamic imports of large state modules can exceed vitest's 10 s
     // default hook timeout under full-suite load.
@@ -155,6 +157,7 @@ describe('EpicDetail (PRD 827)', () => {
     useChat.setState({ chats: {} })
     useScheduleState.setState({ snapshot: null, loaded: false })
     useEpicUsage.setState({ usage: {} })
+    useChatPanelStore.setState(useChatPanelStore.getInitialState(), true)
   })
 
   afterEach(() => {
@@ -1584,6 +1587,24 @@ describe('EpicDetail (PRD 827)', () => {
       expect(el.querySelector('[data-testid="chat-activity"]')).not.toBeNull()
       act(() => (el.querySelector('[data-testid="side-panel-close"]') as HTMLButtonElement).click())
       expect(el.querySelector('[data-testid="side-panel"]')).toBeNull()
+    })
+
+    it('each session keeps its own panel tabs when another one is opened and back', async () => {
+      installWindowApiMock()
+      const make = async (goal: string) => {
+        const p = await usePromptSessions.getState().createPromptSession('/tmp/proj', goal, 'feature')
+        return usePromptSessions.getState().approveProposed(p.id)!
+      }
+      const a = await make('First one')
+      const b = { ...(await make('Second one')), id: 'other-session' }
+      const el = mount(createElement(EpicDetail, { promptSession: a }))
+      act(() => useChatPanelStore.getState().openItem(a.id, { id: '/x.png', label: 'x.png', kind: 'image', path: '/x.png' }))
+      expect(el.querySelector('[data-testid="chat-panel-image"]')).not.toBeNull()
+      act(() => root!.render(createElement(EpicDetail, { promptSession: b })))
+      expect(el.querySelector('[data-testid="side-panel-tab-/x.png"]')).toBeNull()
+      expect(el.querySelector('[data-testid="side-panel-tab-artifacts"]')!.getAttribute('aria-selected')).toBe('true')
+      act(() => root!.render(createElement(EpicDetail, { promptSession: a })))
+      expect(el.querySelector('[data-testid="chat-panel-image"]')).not.toBeNull()
     })
 
     it('About this session holds the agent, develop-loop, branch, worktree and context chips (not the header)', async () => {

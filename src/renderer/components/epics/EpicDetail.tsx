@@ -744,9 +744,11 @@ function EpicAboutChips({ promptSession, context, contextLarge }: { promptSessio
 }
 
 export function EpicDetail(props: Props) {
-  // Keyed by Epic: panel state (open tabs, active tab) resets on Epic change.
+  // Keyed by Epic so the detail view's own state resets on Epic change; the
+  // panel's tabs are kept per scope in state/chatPanel.ts.
+  const { id, cwd } = props.promptSession
   return (
-    <ChatPanelProvider key={props.promptSession.id}>
+    <ChatPanelProvider key={id} scopeId={id} sessionId={id} cwd={cwd}>
       <EpicDetailInner {...props} />
     </ChatPanelProvider>
   )

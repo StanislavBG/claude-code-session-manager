@@ -19,6 +19,8 @@ import {
 export interface SidePanelTab {
   id: string
   label: string
+  /** Shows a close button on the tab; needs `onCloseTab`. */
+  closable?: boolean
 }
 
 interface Props {
@@ -26,6 +28,7 @@ interface Props {
   activeId: string
   onSelect: (id: string) => void
   onClose: () => void
+  onCloseTab?: (id: string) => void
   children?: ReactNode
   /** Width used until the saved width is loaded. */
   width?: number
@@ -75,7 +78,7 @@ function useParentWidth(ref: RefObject<HTMLElement | null>): number {
 }
 
 export function SidePanel({
-  tabs, activeId, onSelect, onClose, children,
+  tabs, activeId, onSelect, onClose, onCloseTab, children,
   width = RIGHT_PANEL_WIDTH_DEFAULT, expanded = false, onExpandedChange, flushBody = false,
 }: Props) {
   const narrow = useNarrow()
@@ -171,19 +174,31 @@ export function SidePanel({
           {tabs.map((t) => {
             const on = t.id === activeId
             return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                data-testid={`side-panel-tab-${t.id}`}
-                onClick={() => onSelect(t.id)}
-                className={`px-3 py-1 rounded-lg text-[13px] font-medium whitespace-nowrap ${
-                  on ? 'bg-fg text-bg' : 'text-fg-dim hover:text-fg'
-                }`}
-              >
-                {t.label}
-              </button>
+              <div key={t.id} role="presentation" className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  data-testid={`side-panel-tab-${t.id}`}
+                  onClick={() => onSelect(t.id)}
+                  className={`px-3 py-1 rounded-lg text-[13px] font-medium whitespace-nowrap ${
+                    on ? 'bg-fg text-bg' : 'text-fg-dim hover:text-fg'
+                  }`}
+                >
+                  {t.label}
+                </button>
+                {t.closable && onCloseTab && (
+                  <button
+                    type="button"
+                    aria-label={`Close ${t.label}`}
+                    data-testid={`side-panel-tab-close-${t.id}`}
+                    onClick={() => onCloseTab(t.id)}
+                    className="px-1.5 py-1 rounded-lg text-[13px] text-fg-dim hover:text-fg"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             )
           })}
         </div>

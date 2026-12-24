@@ -1,11 +1,18 @@
 /**
- * Chat side panel: a context for opening media/docs/Activity beside the Epic
- * Discussion, and the host that renders them inside the reusable SidePanel.
+ * Chat side panel: a context for opening media/docs/Activity/Artifacts beside
+ * the Epic Discussion, and the host that renders them inside the reusable
+ * SidePanel. Panel state lives in state/chatPanel.ts, keyed by scope; the
+ * context carries only the scope and its controls, so consumers don't
+ * re-render when tabs change.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArtifactExplorer } from '../artifacts/ArtifactExplorer'
+import { artifactKey } from '../artifacts/ArtifactList'
 import { SidePanel, type SidePanelTab } from '../ui/SidePanel'
 import { ToolTable, toolRowsFromTraces } from './ToolTable'
+import { ACTIVITY_TAB, ARTIFACTS_TAB, selectPanelScope, useChatPanelStore, type ChatPanelItem } from '../../state/chatPanel'
 import { smfileUrl } from '../../state/editor'
+import { isWebRemote } from '../../state/epicTerminal'
 import { readLinkifiedFileText } from '../../lib/handleChatLinkClick'
 import { renderChatMarkdown } from '../../lib/renderChatMarkdown'
 import { copyText } from '../../lib/clipboard'
@@ -13,51 +20,55 @@ import type { ChatTurn, ToolUseTrace } from '../../state/chat'
 
 const NO_TRACES: ToolUseTrace[] = []
 
-export interface ChatPanelItem {
-  id: string
-  label: string
-  kind: 'image' | 'video' | 'doc'
-  path: string
-}
-
 export interface ChatPanelApi {
   openItem: (item: ChatPanelItem) => void
+  /** Shows Artifacts instead when no session is selected. */
   openActivity: () => void
+  openArtifacts: () => void
+  openArtifact: (ownerId: string, name: string) => void
   close: () => void
 }
 
-interface ChatPanelState {
-  open: boolean
-  items: ChatPanelItem[]
-  activeId: string
+interface PanelScope {
+  /** The session id, or `project:<cwd>` when none is selected. */
+  scopeId: string
+  sessionId: string | null
+  cwd: string
 }
 
-const ACTIVITY_ID = 'activity'
-
-interface Ctx {
+interface Ctx extends PanelScope {
   api: ChatPanelApi
-  state: ChatPanelState
-  setActive: (id: string) => void
 }
 
 const ChatPanelContext = createContext<Ctx | null>(null)
 
-export function ChatPanelProvider({ children }: { children?: ReactNode }) {
-  const [state, setState] = useState<ChatPanelState>({ open: false, items: [], activeId: ACTIVITY_ID })
-  const openItem = useCallback((item: ChatPanelItem) => {
-    setState((s) => ({
-      open: true,
-      items: s.items.some((i) => i.id === item.id) ? s.items : [...s.items, item],
-      activeId: item.id,
-    }))
-  }, [])
-  const openActivity = useCallback(() => setState((s) => ({ ...s, open: true, activeId: ACTIVITY_ID })), [])
-  const close = useCallback(() => setState({ open: false, items: [], activeId: ACTIVITY_ID }), [])
-  const setActive = useCallback((id: string) => setState((s) => ({ ...s, activeId: id })), [])
-  const value = useMemo<Ctx>(
-    () => ({ api: { openItem, openActivity, close }, state, setActive }),
-    [openItem, openActivity, close, state, setActive],
-  )
+/** The tabs that are always there, in order; the first is a new scope's default. */
+function fixedTabs(sessionId: string | null): SidePanelTab[] {
+  const tabs: SidePanelTab[] = []
+  if (!isWebRemote()) tabs.push({ id: ARTIFACTS_TAB, label: 'Artifacts' })
+  if (sessionId) tabs.push({ id: ACTIVITY_TAB, label: 'Activity' })
+  return tabs
+}
+
+export function ChatPanelProvider({ scopeId, sessionId, cwd, children }: PanelScope & { children?: ReactNode }) {
+  const value = useMemo<Ctx>(() => {
+    const store = useChatPanelStore.getState
+    return {
+      scopeId,
+      sessionId,
+      cwd,
+      api: {
+        openItem: (item) => store().openItem(scopeId, item),
+        openActivity: () => store().openTab(scopeId, sessionId ? ACTIVITY_TAB : ARTIFACTS_TAB),
+        openArtifacts: () => store().openTab(scopeId, ARTIFACTS_TAB),
+        openArtifact: (ownerId, name) => {
+          store().selectArtifact(scopeId, artifactKey({ ownerId, name }))
+          store().openTab(scopeId, ARTIFACTS_TAB)
+        },
+        close: () => store().close(),
+      },
+    }
+  }, [scopeId, sessionId, cwd])
   return <ChatPanelContext.Provider value={value}>{children}</ChatPanelContext.Provider>
 }
 
@@ -66,9 +77,12 @@ export function useChatPanel(): ChatPanelApi | null {
   return useContext(ChatPanelContext)?.api ?? null
 }
 
-/** True while the panel is open (false outside a provider). */
+/** True while the panel is showing: open, inside a provider, with at least one tab. */
 export function useChatPanelOpen(): boolean {
-  return useContext(ChatPanelContext)?.state.open ?? false
+  const ctx = useContext(ChatPanelContext)
+  const open = useChatPanelStore((s) => s.open)
+  const hasFiles = useChatPanelStore((s) => !!ctx && selectPanelScope(ctx.scopeId)(s).items.length > 0)
+  return !!ctx && open && (hasFiles || fixedTabs(ctx.sessionId).length > 0)
 }
 
 function basename(p: string): string {
@@ -212,32 +226,62 @@ function ActivityBody({ turns, about, liveToolUses, running }: { turns: readonly
   )
 }
 
-/** Renders the panel when open; nothing otherwise (or outside a provider). */
-export function ChatPanelHost({
-  turns,
-  about,
-  linkRoot,
-  fallbacks = [],
-  liveToolUses,
-  running,
-}: {
+interface HostProps {
   turns: readonly ChatTurn[]
   liveToolUses?: ToolUseTrace[]
   running?: boolean
   about?: ReactNode
   linkRoot: string
   fallbacks?: string[]
-}) {
+}
+
+/** Renders the panel when open; nothing otherwise (or outside a provider). */
+export function ChatPanelHost(props: HostProps) {
   const ctx = useContext(ChatPanelContext)
-  if (!ctx || !ctx.state.open) return null
-  const { state, api, setActive } = ctx
-  const tabs: SidePanelTab[] = [...state.items.map((i) => ({ id: i.id, label: i.label })), { id: ACTIVITY_ID, label: 'Activity' }]
-  const item = state.items.find((i) => i.id === state.activeId)
+  const open = useChatPanelOpen()
+  return ctx && open ? <OpenPanel {...props} ctx={ctx} /> : null
+}
+
+function OpenPanel({ ctx, turns, about, linkRoot, fallbacks = [], liveToolUses, running }: HostProps & { ctx: Ctx }) {
+  const { scopeId, sessionId, cwd, api } = ctx
+  const { items, activeId: pickedId, selectedArtifact } = useChatPanelStore(selectPanelScope(scopeId))
+  const expanded = useChatPanelStore((s) => s.expanded)
+  const { openTab, closeItem, selectArtifact, setExpanded } = useChatPanelStore.getState()
+
+  const fixed = fixedTabs(sessionId)
+  const tabs: SidePanelTab[] = [...fixed, ...items.map((i) => ({ id: i.id, label: i.label, closable: true }))]
+  // Nothing picked yet, or a tab this surface doesn't have: the first one.
+  const activeId = (tabs.find((t) => t.id === pickedId) ?? tabs[0]).id
+  const item = items.find((i) => i.id === activeId)
+  const onArtifacts = activeId === ARTIFACTS_TAB
   return (
-    <SidePanel tabs={tabs} activeId={state.activeId} onSelect={setActive} onClose={api.close}>
-      {!item ? (
-        <ActivityBody turns={turns} about={about} liveToolUses={liveToolUses} running={running} />
-      ) : item.kind === 'image' ? (
+    <SidePanel
+      tabs={tabs}
+      activeId={activeId}
+      onSelect={(id) => openTab(scopeId, id)}
+      onCloseTab={(id) => closeItem(scopeId, id, fixed[fixed.length - 1]?.id ?? null)}
+      onClose={api.close}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      flushBody={onArtifacts}
+    >
+      {/* Stays mounted behind the other tabs, so search and the open file survive. */}
+      {fixed.some((t) => t.id === ARTIFACTS_TAB) && (
+        <div className={onArtifacts ? 'h-full min-h-0' : 'hidden'}>
+          <ArtifactExplorer
+            key={scopeId}
+            cwd={cwd}
+            sessionId={sessionId}
+            selectedKey={selectedArtifact}
+            onSelect={(key) => selectArtifact(scopeId, key)}
+            expanded={expanded}
+            live={onArtifacts}
+          />
+        </div>
+      )}
+      {activeId === ACTIVITY_TAB ? (
+        <ActivityBody key={scopeId} turns={turns} about={about} liveToolUses={liveToolUses} running={running} />
+      ) : !item ? null : item.kind === 'image' ? (
         <ImageBody key={item.id} path={item.path} label={item.label} />
       ) : item.kind === 'video' ? (
         <VideoBody key={item.id} path={item.path} />

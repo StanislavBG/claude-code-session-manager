@@ -717,6 +717,8 @@ describe('ChatTranscriptTurn artifact cards', () => {
   async function render(text: string, opts: { provider?: boolean; role?: string; origin?: string } = {}) {
     const { Turn } = await import('../ChatTranscriptTurn')
     const panelMod = await import('../chat/ChatPanel')
+    const { useChatPanelStore } = await import('../../state/chatPanel')
+    useChatPanelStore.setState(useChatPanelStore.getInitialState(), true)
     const real = panelMod.ChatPanelProvider
     let api: any = null
     function Spy() {
@@ -727,7 +729,7 @@ describe('ChatTranscriptTurn artifact cards', () => {
       turn: { id: 't', role: opts.role ?? 'assistant', text, at, origin: opts.origin } as any,
       cwd: '/tmp/proj', tabId: 'tab', sessionId: 's',
     })
-    const el = mount(opts.provider === false ? turn : createElement(real, null, createElement(Spy), turn))
+    const el = mount(opts.provider === false ? turn : createElement(real, { scopeId: 's', sessionId: 's', cwd: '/tmp/proj' }, createElement(Spy), turn))
     if (api) { const orig = api.openItem; api.openItem = (i: any) => { openItem(i); orig(i) } }
     for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     return el
@@ -741,6 +743,8 @@ describe('ChatTranscriptTurn artifact cards', () => {
     expect(el.textContent).toContain('shot.png')
     act(() => (q(el, 'chat-artifact-open-in-panel')[0] as HTMLElement).click())
     expect(openItem).toHaveBeenCalledWith(expect.objectContaining({ kind: 'image', path: '/tmp/proj/shot.png' }))
+    const { useChatPanelStore } = await import('../../state/chatPanel')
+    expect(useChatPanelStore.getState().scopes.s).toMatchObject({ activeId: '/tmp/proj/shot.png' })
   })
 
   it('.md renders a doc card titled with the basename', async () => {

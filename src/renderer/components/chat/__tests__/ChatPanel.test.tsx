@@ -5,18 +5,32 @@ import { act } from 'react-dom/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../lib/handleChatLinkClick', () => ({ readLinkifiedFileText: vi.fn() }))
+const explorer = vi.hoisted(() => ({ props: null as null | Record<string, unknown>, mounts: 0 }))
+vi.mock('../../artifacts/ArtifactExplorer', async () => {
+  const { createElement: h, useEffect } = await import('react')
+  return {
+    ArtifactExplorer: (p: Record<string, unknown>) => {
+      explorer.props = p
+      useEffect(() => { explorer.mounts += 1 }, [])
+      return h('div', { 'data-testid': 'explorer' })
+    },
+  }
+})
 import { readLinkifiedFileText } from '../../../lib/handleChatLinkClick'
-import { ChatPanelProvider, ChatPanelHost, useChatPanel, type ChatPanelApi } from '../ChatPanel'
+import { ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen, type ChatPanelApi } from '../ChatPanel'
+import { useChatPanelStore } from '../../../state/chatPanel'
 import type { ChatTurn } from '../../../state/chat'
 
 let container: HTMLDivElement
 let root: Root
 let api: ChatPanelApi | null = null
+let panelOpen = false
 const readRef = vi.fn()
 const writeText = vi.fn().mockResolvedValue({ ok: true })
 
 function Grab() {
   api = useChatPanel()
+  panelOpen = useChatPanelOpen()
   return null
 }
 
@@ -32,10 +46,11 @@ const TURNS: ChatTurn[] = [
   } as ChatTurn,
 ]
 
-function render(extra?: ReactNode, props: Record<string, unknown> = {}) {
+const SESSION_A = { scopeId: 'a', sessionId: 'a', cwd: '/proj' }
+function render(extra?: ReactNode, props: Record<string, unknown> = {}, scope: { scopeId: string; sessionId: string | null; cwd: string; key?: string } = SESSION_A) {
   act(() => {
     root.render(
-      createElement(ChatPanelProvider, null, createElement(Grab), createElement(ChatPanelHost, { turns: TURNS, linkRoot: '/proj', about: extra, ...props })),
+      createElement(ChatPanelProvider, scope, createElement(Grab), createElement(ChatPanelHost, { turns: TURNS, linkRoot: '/proj', about: extra, ...props })),
     )
   })
 }
@@ -48,6 +63,9 @@ const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
 beforeEach(() => {
+  useChatPanelStore.setState(useChatPanelStore.getInitialState(), true)
+  explorer.props = null
+  explorer.mounts = 0
   ;(window as unknown as { api: unknown }).api = { transcripts: { readRef }, clipboard: { writeText } }
   readRef.mockReset()
   writeText.mockClear()
@@ -187,5 +205,130 @@ describe('ChatPanelHost', () => {
     expect(q('chat-activity-output')!.textContent).toBe('live one')
     expect(rowEls()).toHaveLength(3)
     expect(q('chat-activity')!.textContent).toContain('Glob')
+  })
+})
+
+describe('ChatPanel scopes', () => {
+  const doc = (id: string) => ({ id, label: id, kind: 'image' as const, path: `/p/${id}` })
+  const SESSION_B = { scopeId: 'b', sessionId: 'b', cwd: '/proj' }
+  const PROJECT = { scopeId: 'project:/proj', sessionId: null, cwd: '/proj' }
+  const tabIds = () => [...container.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute('data-testid')!.replace('side-panel-tab-', ''))
+  const active = () => container.querySelector('[role="tab"][aria-selected="true"]')!.getAttribute('data-testid')!.replace('side-panel-tab-', '')
+  const click = (id: string) => act(() => { (q(id) as HTMLButtonElement).click() })
+  const web = () => { (window.api as unknown as { __remote: boolean }).__remote = true }
+
+  it.each([false, true])('A to B to A brings back tabs, active tab and artifact (remounted provider: %s)', (remount) => {
+    const at = (s: typeof SESSION_A) => render(undefined, {}, remount ? { ...s, key: s.scopeId } : s)
+    at(SESSION_A)
+    act(() => api!.openArtifact('e1', 'x.md'))
+    act(() => { api!.openItem(doc('1')); api!.openItem(doc('2')) })
+    click('side-panel-tab-1')
+    at(SESSION_B)
+    expect(tabIds()).toEqual(['artifacts', 'activity'])
+    expect(active()).toBe('artifacts')
+    expect(explorer.props).toMatchObject({ sessionId: 'b', selectedKey: null })
+    at(SESSION_A)
+    expect(tabIds()).toEqual(['artifacts', 'activity', '1', '2'])
+    expect(active()).toBe('1')
+    expect(explorer.props).toMatchObject({ sessionId: 'a', selectedKey: 'e1/x.md' })
+  })
+
+  it('openArtifacts and openArtifact open the Artifacts tab for the cwd', () => {
+    render()
+    act(() => api!.openArtifacts())
+    expect(active()).toBe('artifacts')
+    expect(explorer.props).toMatchObject({ cwd: '/proj', sessionId: 'a', selectedKey: null, live: true })
+    expect(q('side-panel-body')!.className).not.toContain('p-5')
+    act(() => api!.openActivity())
+    expect(q('side-panel-body')!.className).toContain('p-5')
+    act(() => api!.openArtifact('e1', 'x.md'))
+    expect(active()).toBe('artifacts')
+    expect(explorer.props!.selectedKey).toBe('e1/x.md')
+    act(() => (explorer.props!.onSelect as (k: string | null) => void)(null))
+    expect(explorer.props!.selectedKey).toBeNull()
+  })
+
+  it('the explorer stays mounted, hidden and not live behind another tab; a new scope remounts it', () => {
+    render()
+    act(() => api!.openArtifacts())
+    act(() => api!.openActivity())
+    expect(q('explorer')!.parentElement!.className).toContain('hidden')
+    expect(explorer.props!.live).toBe(false)
+    act(() => api!.openArtifacts())
+    expect(q('explorer')!.parentElement!.className).not.toContain('hidden')
+    expect(explorer.props!.live).toBe(true)
+    expect(explorer.mounts).toBe(1)
+    render(undefined, {}, SESSION_B)
+    expect(explorer.mounts).toBe(2)
+  })
+
+  it('no session: only Artifacts, and openActivity shows it', () => {
+    render(undefined, {}, PROJECT)
+    act(() => api!.openActivity())
+    expect(tabIds()).toEqual(['artifacts'])
+    expect(active()).toBe('artifacts')
+    expect(q('chat-activity')).toBeNull()
+  })
+
+  it('file tabs close one by one; fixed tabs have no close button', () => {
+    render()
+    act(() => { api!.openItem(doc('1')); api!.openItem(doc('2')) })
+    expect(q('side-panel-tab-close-artifacts')).toBeNull()
+    expect(q('side-panel-tab-close-activity')).toBeNull()
+    click('side-panel-tab-close-2')
+    expect(active()).toBe('1')
+    click('side-panel-tab-close-1')
+    expect(tabIds()).toEqual(['artifacts', 'activity'])
+    expect(active()).toBe('activity')
+  })
+
+  it('closing the panel keeps the tabs and clears expanded', () => {
+    render()
+    act(() => api!.openItem(doc('1')))
+    expect(explorer.props!.expanded).toBe(false)
+    click('side-panel-expand')
+    expect(q('side-panel-expand')!.getAttribute('aria-label')).toBe('Restore panel')
+    expect(explorer.props!.expanded).toBe(true)
+    click('side-panel-close')
+    expect(panelOpen).toBe(false)
+    act(() => api!.openArtifacts())
+    expect(tabIds()).toContain('1')
+    expect(explorer.props!.expanded).toBe(false)
+    expect(q('side-panel-expand')!.getAttribute('aria-label')).toBe('Expand panel')
+  })
+
+  it('a thirteenth file tab drops the oldest', () => {
+    render()
+    act(() => { for (let i = 1; i <= 13; i++) api!.openItem(doc(String(i))) })
+    expect(tabIds()).toHaveLength(2 + 12)
+    expect(tabIds()).not.toContain('1')
+    expect(active()).toBe('13')
+  })
+
+  it('web remote: no Artifacts tab, Activity by default, same close, keep and cap rules', () => {
+    web()
+    render(undefined, {}, SESSION_B)
+    act(() => useChatPanelStore.setState({ open: true }))
+    expect(tabIds()).toEqual(['activity'])
+    expect(active()).toBe('activity')
+    expect(q('explorer')).toBeNull()
+    act(() => { for (let i = 1; i <= 13; i++) api!.openItem(doc(String(i))) })
+    expect(tabIds()).toHaveLength(1 + 12)
+    click('side-panel-tab-close-13')
+    expect(active()).toBe('12')
+    click('side-panel-close')
+    act(() => api!.openActivity())
+    expect(tabIds()).toHaveLength(1 + 11)
+  })
+
+  it('web remote with no session and no files has nothing to show, so it is not open', () => {
+    web()
+    render(undefined, {}, PROJECT)
+    act(() => api!.openArtifacts())
+    expect(q('side-panel')).toBeNull()
+    expect(panelOpen).toBe(false)
+    act(() => api!.openItem(doc('1')))
+    expect(tabIds()).toEqual(['1'])
+    expect(panelOpen).toBe(true)
   })
 })

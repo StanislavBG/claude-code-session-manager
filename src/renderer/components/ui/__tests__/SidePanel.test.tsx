@@ -56,6 +56,16 @@ describe('SidePanel', () => {
     act(() => (c.querySelector('[data-testid="side-panel-tab-act"]') as HTMLElement).click())
     expect(onSelect).toHaveBeenCalledWith('act')
   })
+  it('only a closable tab has a close button, and it does not select', () => {
+    const onSelect = vi.fn(); const onCloseTab = vi.fn()
+    mount({ tabs: [{ id: 'rec', label: 'Recording' }, { id: 'f', label: 'a.md', closable: true }], onSelect, onCloseTab })
+    expect(q('side-panel-tab-close-rec')).toBeNull()
+    const b = q('side-panel-tab-close-f')!
+    expect(b.getAttribute('aria-label')).toBe('Close a.md')
+    act(() => b.click())
+    expect(onCloseTab).toHaveBeenCalledWith('f')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
   it('close button calls onClose', () => {
     const onClose = vi.fn(); mount({ onClose })
     const b = c.querySelector('[data-testid="side-panel-close"]') as HTMLElement

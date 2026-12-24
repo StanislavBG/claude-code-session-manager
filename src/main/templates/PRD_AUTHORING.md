@@ -1,4 +1,4 @@
-<!-- PRD_AUTHORING.md v41 -->
+<!-- PRD_AUTHORING.md v42 -->
 # PRD Authoring Guide — Scheduler Safety Rules
 
 Rule: every PRD you queue follows the rules below.
@@ -69,7 +69,7 @@ if (!found) {
 Rule: every PRD needs these fields.
 1. `title` — one line, plain English.
 2. `cwd` — the Epic's project root, as an absolute path or `~/…`. The API always sets it to the Epic's project, whatever you pass. To work in another project, open an Epic in that project. The folder must exist when you queue.
-3. `estimateMinutes` — optional; omit it. A run without one gets its persona's `defaultEstimateMinutes`, else the 45-minute floor. Pass one only if the run legitimately needs longer. A validator with no estimate is sized from the gates it must re-run. Most PRDs take 5–10 minutes (§8).
+3. `estimateMinutes` — optional; omit it. A run without one gets its mission's `defaultEstimateMinutes`, else the 45-minute floor. Pass one only if the run legitimately needs longer. `dev-lead` and `validator` are missions that ship with the app; a project may add its own in `.claude/missions/`. A validator with no estimate is sized from the gates it must re-run. Most PRDs take 5–10 minutes (§8).
 
 `parallelGroup` is deprecated and ignored. `dependsOn: [<slug>, ...]` is the only ordering primitive.
 
@@ -156,7 +156,7 @@ Why: finished jobs left dev servers running for days, holding memory and ports.
 
 ### Job sandbox limits
 
-Rule: jobs under the OS sandbox (dev-lead, validator, any `osSandboxRequired` environment) must not depend on any of these:
+Rule: jobs under the OS sandbox (missions dev-lead and validator, any `osSandboxRequired` environment) must not depend on any of these:
 - Bash writes under `.claude/` are refused (no `git mv`, `git rm` or `rm` there). **Any** write to `.claude/agents/`, `.claude/commands/`, `.claude/skills/`, `.claude/hooks/` or `.claude/settings*.json` is refused too, including by the Edit and Write tools (CLI mandatory write protections). A PRD must not list those paths in `# Files`; the Epic's lead session (sm) edits them inline, outside the job sandbox. Why: PRD 4704 (2026-11-26) asked for an Edit on `.claude/agents/` and all three calls were denied.
 - AF_UNIX socket bind/connect is refused (`Operation not permitted`).
 - `/tmp` is read-only; only `$TMPDIR` (the job's private dir) is writable.

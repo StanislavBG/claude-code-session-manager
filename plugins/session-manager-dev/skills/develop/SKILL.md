@@ -184,13 +184,13 @@ three failure modes have different fixes:
 | --- | --- |
 | `title`, `goal`, `acceptanceCriteria`, `implementationNotes`, `outOfScope` | Steps 6–9. Goal: 2–4 sentences. |
 | `gate`, `files` | **REQUIRED.** Rules below. The tool refuses a call without them. |
-| `estimateMinutes` | Omit (a persona's `defaultEstimateMinutes` applies). Pass one only for a run needing more than the 45-minute floor. |
+| `estimateMinutes` | Omit (the mission's `defaultEstimateMinutes` applies). Pass one only for a run needing more than the 45-minute floor. |
 | `sourcePromptId` | Always `<epic-id>`. Never rely on the server's fallback. |
 | `cwd` | The Epic's project root; see PRD_AUTHORING.md §5. |
 | `dependsOn` | Slugs that must finish first. The only ordering tool. |
 | `disposition` | Only when the API asks. `append` waits behind the Epic's unfinished PRDs; `new-head` may run now, so only when no files are shared. |
 | `slug` | Optional kebab-case without an `NN-` prefix. The API picks the number. |
-| `tag`, `agentType` | Omit (`dev-lead` default), except on the validate PRD. |
+| `tag`, `agentType` | Omit (mission `dev-lead` default), except on the validate PRD (`validator`). |
 | `quietMachine` | Only for timing measurements. |
 
 Never pass `parallelGroup`; it is ignored. The API writes the frontmatter, `# Files` and
@@ -224,7 +224,7 @@ need none of this and leave no decision open.
 
 ### How a PRD runs
 
-The dev-lead persona runs orient (read `# Files`) → red (a failing test) → build → finish
+A PRD runs as `sm` on the mission named by `agentType` (default `dev-lead`; the validate PRD uses `validator`). The dev-lead mission runs orient (read `# Files`) → red (a failing test) → build → finish
 protocol, which the scheduler appends: review → verify the `# Gate` commands → commit exact
 paths → verdict line.
 
@@ -245,7 +245,7 @@ End every plan with exactly one validate PRD:
    `session-manager-operations/plan-records/<epic-id>/<validate-slug>.md`, relative to the repository root
    (`git rev-parse --show-toplevel`), not to any subdirectory you `cd`'d into to run a gate. Never
    commit it; the scheduler copies it to the main checkout.
-5. Notes: "Work as the validator persona — the procedure is your system prompt." and a line
+5. Notes: "Work as the validator mission — the procedure is your system prompt." and a line
    `Base: <sha>`, the SHA from step 11.
 6. `gate: ["none"]`; `files`: the record path
    `session-manager-operations/plan-records/<epic-id>/<validate-slug>.md`. It is never committed:
@@ -263,9 +263,7 @@ scheduler sends no per-PRD validation prompt. When the Epic has no pending or ru
 PRDs no validator checked (a large sweep becomes several sweeps in turn), then sends one PLAN SETTLED digest. PRDs held on a precondition, PRDs waiting on another Epic's unfinished PRD, and validators waiting only on those, do not hold back the digest, which lists them. Several validators in one Epic
 are fine: each runs headless.
 
-If the API rejects `agentType: "validator"`, the persona is not installed: keep the plan
-queued, say so, ask the human to restart the app, and validate the digest's Not validated list
-here. Never write the record yourself.
+Missions ship with the app, so `agentType: "validator"` is always accepted. The validator never edits code and never checks its own work; never write the record yourself.
 
 ## Phase 2 — track to done
 

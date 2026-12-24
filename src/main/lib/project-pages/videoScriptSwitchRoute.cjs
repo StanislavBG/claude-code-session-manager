@@ -3,26 +3,24 @@
  *
  *   POST /admin/project-home/videos/script-switch  (body ≤ 64 KiB)
  *     { enabled, humanRequestQuote, originClaudeSessionId, cwd?, originProjectRoot? }
- *     Sets ONE project's switch on or off, and only on a verbatim quote of what
- *     the human typed in the calling chat session (humanPromptLedger). Checks,
- *     in order, each refusal writing and auditing nothing:
- *       1. 403 human_request_unverified — the quote is not in a prompt the
- *          human typed in originClaudeSessionId (the ledger is the only proof);
- *       2. 403 quote_does_not_name_switch — the quote does not say
- *          'Scripts may run Demo Video' (quoteNamesVideoScriptSwitch);
- *       3. 403 quote_does_not_name_project — the target is not the calling
- *          session's own project and the quote does not name it
- *          (crossProjectFeedback.quoteNamesTarget);
- *       4. 409 request_older_than_switch — the matched prompt is not later
- *          than the switch's last change: one human instruction authorizes one
- *          write, and never undoes a later click.
+ *     Sets ONE project's switch on or off, only on words the human said in the
+ *     calling chat (humanPromptLedger.findHumanWords). The app proves WHO spoke
+ *     and records it; the agent interprets WHAT they meant, so no wording is
+ *     required. Checks, each refusal writing and auditing nothing:
+ *       403 human_request_unverified — not found there (or a bare 'no');
+ *       409 request_older_than_switch — the words are not later than the switch's
+ *           last change, so an instruction never undoes a later click;
+ *       409 request_already_used — one human message changes one project
+ *           (in-memory, 24 h).
  *     Success: videoScriptPress.setVideoScriptSwitch(target, enabled, { via:'agent',
- *     claudeSessionId, quote, promptAt }), one video_script_switch_changed audit
- *     event, 200 { ok, cwd, enabled, changedAt, by, previous }.
+ *     claudeSessionId, quote, promptAt }) with quote '<words>' or
+ *     '<question> — Answer: <words>', one video_script_switch_changed audit event
+ *     (humanText, humanVia = how the human said it, question; `via` stays the
+ *     writer, 'agent'), 200 { ok, cwd, enabled, changedAt, by, previous }.
  *     Setting the value the switch already has re-stamps the attribution.
  *
  * Same shape as lib/tasks/taskSwitchRoute.cjs, minus the held-slot resync
- * (that is Task-only). Scripts, scheduled jobs and Tasks cannot reach this:
+ * and Needs-you path (Task-only). Scripts, scheduled jobs and Tasks cannot reach this:
  * their prompts are never recorded in humanPromptLedger (only the Chat view
  * records them). Registered by adminRouteRegistry.cjs.
  */
@@ -43,27 +41,17 @@ const switchBodySchema = z.object({
   originProjectRoot: z.string().min(1).optional(),
 }).strict();
 
-const SWITCH_RE = /(^|[^a-z0-9])scripts?\s+(may|can)\s+run\s+demo\s+videos?($|[^a-z0-9])/;
-
-/** True when the quote names the 'Scripts may run Demo Video' switch (case, quote-mark, hyphen variants; 'can' for 'may'). */
-function quoteNamesVideoScriptSwitch(quote) {
-  if (typeof quote !== 'string') return false;
-  const q = quote
-    .toLowerCase()
-    .replace(/[-_'"‘’‚‛“”„‟′″`]/g, ' ')
-    .replace(/\s+/g, ' ');
-  return SWITCH_RE.test(q);
-}
+const USED_WORDS_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ findHumanPromptContaining?: Function, resolveProjectContext?: Function,
+ * @param {{ findHumanWords?: Function, resolveProjectContext?: Function,
  *   resolveProjectRoot?: Function, videoScriptPress?: any, appendAuditEvent?: Function,
- *   quoteNamesTarget?: Function, now?: () => number }} [deps]
+ *   now?: () => number }} [deps]
  */
 function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
-  const findPrompt = deps.findHumanPromptContaining
-    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanPromptContaining(s, q, n));
+  const findWords = deps.findHumanWords
+    || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanWords(s, q, n));
   const resolveContext = deps.resolveProjectContext
     || ((/** @type {any} */ o) => require('../projectRootResolve.cjs').resolveProjectContext(o));
   const projectRoot = deps.resolveProjectRoot
@@ -71,9 +59,9 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
   const store = () => deps.videoScriptPress || require('./videoScriptPress.cjs');
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
-  const namesTarget = deps.quoteNamesTarget
-    || ((/** @type {string} */ q, /** @type {string} */ c) => require('../feedback-remote/crossProjectFeedback.cjs').quoteNamesTarget(q, c));
   const now = deps.now || Date.now;
+  /** findHumanWords key -> when it was used: one human message changes one project. @type {Map<string, number>} */
+  const usedWords = new Map();
 
   adminHttp.registerRoute('POST', ROUTE_PATH, async (/** @type {any} */ req, /** @type {any} */ res) => {
     const bad = (/** @type {any} */ details) => sendJson(res, 400, { ok: false, error: 'invalid_request', details });
@@ -123,17 +111,10 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
       return;
     }
 
-    const found = findPrompt(originClaudeSessionId, quote, now());
+    const t = now();
+    const found = findWords(originClaudeSessionId, quote, t);
     if (!found) {
-      refuse(403, 'human_request_unverified', 'humanRequestQuote was not found in a prompt the human typed in this chat session');
-      return;
-    }
-    if (!quoteNamesVideoScriptSwitch(quote)) {
-      refuse(403, 'quote_does_not_name_switch', "the human's quote does not name the 'Scripts may run Demo Video' switch");
-      return;
-    }
-    if (target !== origin && !namesTarget(quote, target)) {
-      refuse(403, 'quote_does_not_name_project', `the target is not this session's project and the human's quote does not name it (${path.basename(target)})`);
+      refuse(403, 'human_request_unverified', 'humanRequestQuote was not found in what the human said in this chat session (a plain no never counts). Any wording counts; an app restart clears the record. Ask the human again, then quote the reply');
       return;
     }
     const current = store().getVideoScriptSwitch(target);
@@ -144,16 +125,32 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
       return;
     }
 
+    const wordsKey = found.key;
+    if (wordsKey) {
+      for (const [k, at] of usedWords) if (t - at > USED_WORDS_TTL_MS) usedWords.delete(k);
+      if (usedWords.has(wordsKey)) {
+        refuse(409, 'request_already_used', 'these words already authorized a change of this switch; ask the human one question per project on a single card');
+        return;
+      }
+      // Reserved synchronously: there is no await between this check and the write.
+      usedWords.set(wordsKey, t);
+    }
+
     const promptAt = new Date(promptMs).toISOString();
     let saved;
     try {
-      saved = store().setVideoScriptSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote, promptAt });
+      const storedQuote = (found.question ? `${found.question} — Answer: ${found.text}` : found.text).slice(0, 2000);
+      saved = store().setVideoScriptSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote: storedQuote, promptAt });
     } catch (e) {
+      if (wordsKey) usedWords.delete(wordsKey);
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
     try {
-      audit('video_script_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote });
+      audit('video_script_switch_changed', {
+        cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote,
+        humanText: found.text.slice(0, 2000), humanVia: found.via, question: found.question || null,
+      });
     } catch { /* audit is best-effort, like the Task switch route */ }
 
     sendJson(res, 200, {
@@ -170,4 +167,4 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
   });
 }
 
-module.exports = { registerVideoScriptSwitchRoute, quoteNamesVideoScriptSwitch, MAX_SWITCH_BODY_BYTES, ROUTE_PATH };
+module.exports = { registerVideoScriptSwitchRoute, MAX_SWITCH_BODY_BYTES, ROUTE_PATH };

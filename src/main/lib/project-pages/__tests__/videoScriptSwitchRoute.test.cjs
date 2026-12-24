@@ -15,7 +15,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const videoScriptPress = require('../videoScriptPress.cjs');
 const humanPromptLedger = require('../../feedback-remote/humanPromptLedger.cjs');
-const { registerVideoScriptSwitchRoute, quoteNamesVideoScriptSwitch } = require('../videoScriptSwitchRoute.cjs');
+const { registerVideoScriptSwitchRoute } = require('../videoScriptSwitchRoute.cjs');
 const { registerAppAdminRoutes } = require('../../../adminRouteRegistry.cjs');
 
 const ROUTE = 'POST /admin/project-home/videos/script-switch';
@@ -105,32 +105,6 @@ function expectNoWrite() {
   expect(audit).not.toHaveBeenCalled();
 }
 
-describe('quoteNamesVideoScriptSwitch', () => {
-  test.each([
-    'Scripts may run Demo Video',
-    'turn on scripts may run demo video',
-    "'Script may Run Demo Videos' that is",
-    'scripts can run demo video',
-    '“Scripts-may-run-Demo-Video”',
-    'SCRIPTS_MAY_RUN_DEMO_VIDEO please',
-    'enable "scripts   may run   demo video"',
-    'enable ‘Scripts may run Demo Video’ now',
-  ])('true for %s', (q) => { expect(quoteNamesVideoScriptSwitch(q)).toBe(true); });
-
-  test.each([
-    'Scripts may run Tasks',
-    'scripts can run tasks',
-    'run the demo video',
-    'scripts may run video',
-    'scripts may run demo',
-    'myscripts may run demo video',
-    'scripts may run demo videofoo',
-    '',
-  ])('false for %s', (q) => { expect(quoteNamesVideoScriptSwitch(q)).toBe(false); });
-
-  test('false for a non-string', () => { expect(quoteNamesVideoScriptSwitch(null)).toBe(false); });
-});
-
 describe('POST /admin/project-home/videos/script-switch', () => {
   test('is registered by adminRouteRegistry.registerAppAdminRoutes', () => {
     const routes = [];
@@ -191,50 +165,14 @@ describe('POST /admin/project-home/videos/script-switch', () => {
     expectNoWrite();
   });
 
-  test('human_request_unverified is checked before the switch name', async () => {
-    const q = 'please run the demo video';
-    const res = await call({ enabled: true, humanRequestQuote: q, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('human_request_unverified');
-    expectNoWrite();
-  });
-
-  test('403 quote_does_not_name_switch', async () => {
-    const q = 'please go ahead and run the demo video for this project';
-    seed(q, clock - 1000);
-    const res = await call({ enabled: true, humanRequestQuote: q, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({ ok: false, error: 'quote_does_not_name_switch' });
-    expect(typeof res.body.reason).toBe('string');
-    expectNoWrite();
-  });
-
-  test("403 quote_does_not_name_switch for the Tasks switch's name", async () => {
-    const q = "turn on 'Scripts may run Tasks'";
-    seed(q, clock - 1000);
-    const res = await call({ enabled: true, humanRequestQuote: q, originClaudeSessionId: SID });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toBe('quote_does_not_name_switch');
-    expectNoWrite();
-  });
-
-  test('403 quote_does_not_name_project for another project the quote does not name', async () => {
-    seed(QUOTE, clock - 1000);
-    const res = await call({ enabled: true, humanRequestQuote: QUOTE, originClaudeSessionId: SID, cwd: other });
-    expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({ ok: false, error: 'quote_does_not_name_project' });
-    expect(typeof res.body.reason).toBe('string');
-    expectNoWrite();
-  });
-
-  test('another project is allowed when the quote names it', async () => {
-    const q = "turn on 'Scripts may run Demo Video' for burrow-app";
+  test('words that name neither the switch nor the project are accepted for the requested project', async () => {
+    const q = 'please go ahead and set this up over there too';
     seed(q, clock - 1000);
     const res = await call({ enabled: true, humanRequestQuote: q, originClaudeSessionId: SID, cwd: other });
     expect(res.status).toBe(200);
     expect(res.body.cwd).toBe(path.resolve(other));
-    expect(videoScriptPress.isVideoScriptSwitchOn(other)).toBe(true);
-    expect(videoScriptPress.isVideoScriptSwitchOn(own)).toBe(false);
+    expect(videoScriptPress.getVideoScriptSwitch(other).enabled).toBe(true);
+    expect(videoScriptPress.getVideoScriptSwitch(own).changedAt).toBe(null);
   });
 
   test('200: writes with agent attribution and audits once', async () => {
@@ -243,7 +181,8 @@ describe('POST /admin/project-home/videos/script-switch', () => {
     const setSpy = vi.spyOn(videoScriptPress, 'setVideoScriptSwitch');
     const res = await call({ enabled: true, humanRequestQuote: QUOTE, originClaudeSessionId: SID });
     expect(res.status).toBe(200);
-    const by = { via: 'agent', claudeSessionId: SID, quote: QUOTE, promptAt: new Date(at).toISOString() };
+    const words = `hey, ${QUOTE}, thanks`;
+    const by = { via: 'agent', claudeSessionId: SID, quote: words, promptAt: new Date(at).toISOString() };
     expect(setSpy).toHaveBeenCalledTimes(1);
     expect(setSpy).toHaveBeenCalledWith(path.resolve(own), true, by);
     const entry = videoScriptPress.getVideoScriptSwitch(own);
@@ -258,7 +197,7 @@ describe('POST /admin/project-home/videos/script-switch', () => {
       previous: { enabled: false, by: null },
     });
     expect(audit).toHaveBeenCalledTimes(1);
-    expect(audit).toHaveBeenCalledWith('video_script_switch_changed', { cwd: path.resolve(own), enabled: true, via: 'agent', claudeSessionId: SID, quote: QUOTE });
+    expect(audit).toHaveBeenCalledWith('video_script_switch_changed', { cwd: path.resolve(own), enabled: true, via: 'agent', claudeSessionId: SID, quote: QUOTE, humanText: words, humanVia: 'prompt', question: null });
   });
 
   test('a second call with the same quote is refused 409 and writes nothing', async () => {
@@ -312,5 +251,88 @@ describe('POST /admin/project-home/videos/script-switch', () => {
     const res = await call({ enabled: true, humanRequestQuote: QUOTE, originClaudeSessionId: SID, originProjectRoot: own });
     expect(res.status).toBe(200);
     expect(seen[0]).toEqual({ originClaudeSessionId: SID, originProjectRoot: own });
+  });
+});
+
+describe('any words the human said (question card, typed replies)', () => {
+  const Q = 'Shall I let the scripts of burrow-app start work on their own?';
+  const card = (a, at = clock - 1000, q = Q) => humanPromptLedger.recordQuestionReply(SID, { questions: [q], answers: [a] }, at);
+  const body = (quote, extra = {}) => ({ enabled: true, humanRequestQuote: quote, originClaudeSessionId: SID, cwd: other, ...extra });
+  const { approve, delegate } = humanPromptLedger.CHOICE_TEXT;
+
+  describe.each([true, false])('enabled=%s', (enabled) => {
+    test.each([
+      ['yes', { kind: 'answer', text: 'yes' }, 'yes', 'answer'],
+      ['yes, all of them', { kind: 'answer', text: 'yes, all of them' }, 'yes, all of them', 'answer'],
+      ['Approve', { kind: 'approve' }, approve, 'approve'],
+      ['You decide', { kind: 'delegate' }, delegate, 'delegate'],
+    ])('%s on a card sets the requested value for the requested project', async (_n, a, words, humanVia) => {
+      card(a);
+      const res = await call(body(words, { enabled }));
+      expect(res.status).toBe(200);
+      const entry = videoScriptPress.getVideoScriptSwitch(other);
+      expect(entry.enabled).toBe(enabled);
+      expect(entry.by).toEqual({ via: 'agent', claudeSessionId: SID, quote: `${Q} — Answer: ${words}`, promptAt: new Date(clock - 1000).toISOString() });
+      expect(videoScriptPress.getVideoScriptSwitch(own).changedAt).toBe(null);
+      expect(audit).toHaveBeenCalledTimes(1);
+      expect(audit).toHaveBeenCalledWith('video_script_switch_changed', expect.objectContaining({ enabled, via: 'agent', humanText: words, humanVia, question: Q }));
+    });
+  });
+
+  test('quoting the question instead of the answer records the human words', async () => {
+    card({ kind: 'answer', text: 'yes' });
+    expect((await call(body(Q))).status).toBe(200);
+    expect(audit).toHaveBeenCalledWith('video_script_switch_changed', expect.objectContaining({ humanText: 'yes', question: Q }));
+  });
+
+  test.each([
+    ['a no answer, quoted', () => card({ kind: 'answer', text: 'no' }), 'no'],
+    ['a no answer, question quoted', () => card({ kind: 'answer', text: 'no' }), Q],
+    ['an unanswered question', () => {}, Q],
+    ['words only the agent wrote', () => humanPromptLedger.recordHumanPrompt(SID, 'what is the status?', clock - 1000, Q), Q],
+  ])('%s => 403 human_request_unverified, no write, no audit', async (_n, setup, quote) => {
+    setup();
+    const res = await call(body(quote));
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('human_request_unverified');
+    expectNoWrite();
+  });
+
+  test('words older than the last change => 409 request_older_than_switch', async () => {
+    card({ kind: 'answer', text: 'yes' }, Date.now() - 60_000);
+    videoScriptPress.setVideoScriptSwitch(other, false, { via: 'ui' });
+    const res = await call(body('yes'));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_older_than_switch');
+    expect(videoScriptPress.getVideoScriptSwitch(other).by).toEqual({ via: 'ui' });
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test.each(['yes', Q])('the same yes cannot set a second project (second quote: %s)', async (second) => {
+    card({ kind: 'answer', text: 'yes' });
+    expect((await call(body('yes'))).status).toBe(200);
+    audit.mockClear();
+    const res = await call(body(second, { cwd: own }));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('request_already_used');
+    expect(videoScriptPress.getVideoScriptSwitch(own).changedAt).toBe(null);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  test('one question per project on a single card sets each project', async () => {
+    const q2 = 'Shall I let the scripts of the own project start work too?';
+    humanPromptLedger.recordQuestionReply(SID, { questions: [Q, q2], answers: [{ kind: 'answer', text: 'yes' }, { kind: 'answer', text: 'yes' }] }, clock - 1000);
+    expect((await call(body(Q))).status).toBe(200);
+    expect((await call(body(q2, { cwd: own }))).status).toBe(200);
+  });
+
+  test('a failed write answers 500 and releases the words for a retry', async () => {
+    card({ kind: 'answer', text: 'yes' });
+    vi.spyOn(videoScriptPress, 'setVideoScriptSwitch').mockImplementationOnce(() => { throw new Error('disk full'); });
+    const res = await call(body('yes'));
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('switch_write_failed');
+    expectNoWrite();
+    expect((await call(body('yes'))).status).toBe(200);
   });
 });

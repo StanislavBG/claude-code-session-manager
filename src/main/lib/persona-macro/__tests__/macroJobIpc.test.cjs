@@ -349,7 +349,7 @@ describe('runToolJob — project-video runnable check', () => {
     const { deps } = setup({ checkProjectVideoToolRunnable: check, appendResponseEventWithReason, listMacros: vi.fn(async () => [tool({ job: { estimateMinutes: 10, review: true } })]) });
     const r = await runToolJob(deps, { cwd: '/p', macroId: 'tool-v', epicId: 'e1', inputValues: { topic: 'cats' } });
     expect(r).toEqual({ ok: false, error: 'persona cannot save its video' });
-    expect(check).toHaveBeenCalledWith({ cwd: '/p', agentName: 'sm', job: { estimateMinutes: 10, review: true } });
+    expect(check).toHaveBeenCalledWith({ cwd: '/p', agentName: 'sm', mission: 'demo-video-builder', job: { estimateMinutes: 10, review: true } });
     expect(deps.createPrd).not.toHaveBeenCalled();
     expect(deps.videoReview.recordDispatch).not.toHaveBeenCalled();
     expect(appendResponseEventWithReason).toHaveBeenCalledTimes(1);
@@ -366,6 +366,28 @@ describe('runToolJob — project-video runnable check', () => {
     const { deps } = setup({ checkProjectVideoToolRunnable: check, dispatchMacroJob, listMacros: vi.fn(async () => [tool()]) });
     expect(await runToolJob(deps, { cwd: '/p', macroId: 'tool-v', epicId: 'e1' })).toEqual({ ok: true, slug: 's' });
     expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('with the real check: sm runs on a mission that lists the save tools, and is refused without one', async () => {
+    const { checkProjectVideoToolRunnable: real } = require('../projectVideoToolCheck.cjs');
+    const tools = {
+      sm: ['Read'],
+      'demo-video-builder': ['mcp__session-manager-scheduler__project_video_write', 'mcp__session-manager-scheduler__project_video_review_write'],
+    };
+    const check = (input) => real(input, {
+      assertAgentTypeWritable: async () => {},
+      resolvePrdPersonaForSpawn: async ({ agentType }) => ({ personaPath: `/${agentType}.md`, tools: tools[agentType], refusal: null }),
+    });
+    const job = { estimateMinutes: 10, review: true };
+    const run = (over) => {
+      const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));
+      const { deps } = setup({ checkProjectVideoToolRunnable: check, dispatchMacroJob, listMacros: vi.fn(async () => [tool({ job, ...over })]) });
+      return runToolJob(deps, { cwd: '/p', macroId: 'tool-v', epicId: 'e1' });
+    };
+    expect(await run({})).toEqual({ ok: true, slug: 's' });
+    const refused = await run({ mission: undefined });
+    expect(refused.ok).toBe(false);
+    expect(refused.error).toContain('Set `mission` to a mission that lists');
   });
 
   it('never checks a built-in macro', async () => {

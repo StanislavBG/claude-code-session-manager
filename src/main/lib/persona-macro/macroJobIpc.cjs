@@ -145,7 +145,7 @@ async function projectVideoRefusal(deps, macros, cwd, macroId) {
   const tool = findById(macros, macroId);
   if (!tool || tool.builtin || tool.surface !== 'project-video' || !tool.job || typeof tool.job !== 'object') return null;
   const check = deps.checkProjectVideoToolRunnable || defaultCheckRunnable();
-  const verdict = await check({ cwd, agentName: tool.agentName, job: tool.job });
+  const verdict = await check({ cwd, agentName: tool.agentName, mission: tool.mission, job: tool.job });
   return verdict && verdict.ok === false ? verdict.error : null;
 }
 

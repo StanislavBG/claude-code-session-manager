@@ -3,7 +3,7 @@
  * the scheduler MCP) can list, create/update and delete a HOT KEYS macro
  * for its own project, through the existing macroLibrary.cjs store:
  *   GET  /admin/macros?cwd=…                          -> { ok, macros }
- *   POST /admin/macros/save  {cwd, id?, label, agentName, tag, prompt, inputs?, surface?, job?, voiceId?}
+ *   POST /admin/macros/save  {cwd, id?, label, agentName, tag, prompt, inputs?, surface?, job?, voiceId?, mission?}
  *   POST /admin/macros/delete {cwd, id, originClaudeSessionId?}
  *                                                     -> { ok, deleted, macro }
  * delete removes the macro from THIS project through
@@ -38,7 +38,9 @@
  * Before the write, a save whose resulting macro is surface 'project-video'
  * with a job (the sent job, or the stored one an update keeps) runs
  * projectVideoToolCheck's checkProjectVideoToolRunnable (deps-injectable) for
- * the resolved cwd and persona; a refusal is a 400 with the helper's error.
+ * the resolved cwd and the mission the macro will have (else its persona); a
+ * refusal is a 400 with the helper's error. `mission` (string, or null to
+ * remove; omitted keeps the stored one while the agent is sm) goes to saveMacro.
  *
  * Every successful save appends one `admin_macro_save` audit event and calls
  * `onChanged()` exactly once so the Sessions HOT KEYS strip updates live,
@@ -187,6 +189,7 @@ function saveHandler(onChanged, libOpts, deps = {}) {
         surface: body.surface,
         job: body.job,
         voiceId: body.voiceId,
+        mission: body.mission,
       });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e?.issues?.[0]?.message ?? e?.message ?? 'invalid payload' });
@@ -236,9 +239,14 @@ function saveHandler(onChanged, libOpts, deps = {}) {
     }
     const resultJob = input.job !== undefined ? input.job : existing?.job;
     if (projectVideo && resultJob && typeof resultJob === 'object') {
-      const check = deps.checkProjectVideoToolRunnable
-        || require('../persona-macro/projectVideoToolCheck.cjs').checkProjectVideoToolRunnable;
-      const verdict = await check({ cwd: resolved.cwd, agentName: input.agentName ?? existing?.agentName, job: resultJob });
+      const toolCheck = require('../persona-macro/projectVideoToolCheck.cjs');
+      const check = deps.checkProjectVideoToolRunnable || toolCheck.checkProjectVideoToolRunnable;
+      const verdict = await check({
+        cwd: resolved.cwd,
+        agentName: input.agentName ?? existing?.agentName,
+        mission: toolCheck.missionAfterSave(input, existing),
+        job: resultJob,
+      });
       if (!verdict || verdict.ok === false) {
         sendJson(res, 400, { ok: false, error: verdict?.error ?? 'project-video tool check failed' });
         return;
@@ -618,7 +626,7 @@ async function runWithExternalRef({ deps, req, res, caller, cwd, macro, prompt, 
  *   isTabBusy?: (tabId: string) => boolean, listPersonas?: () => Promise<Array<{name: string}>>,
  *   usageHold?: () => any,
  *   noteHeld?: (args: any) => void,
- *   checkProjectVideoToolRunnable?: (i: { cwd: string, agentName: string, job: object }) => Promise<{ ok: boolean, error?: string }> }} deps
+ *   checkProjectVideoToolRunnable?: (i: { cwd: string, agentName: string, mission?: string|null, job: object }) => Promise<{ ok: boolean, error?: string }> }} deps
  */
 function registerAdminRoute(adminHttp, deps = {}, opts = {}) {
   const { onChanged } = deps;

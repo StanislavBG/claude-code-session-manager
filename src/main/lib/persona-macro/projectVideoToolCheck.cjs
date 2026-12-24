@@ -5,9 +5,10 @@
  * run, with an actionable reason when it cannot.
  *
  * A Project Video tool runs as a headless scheduled job, so:
- *   1. its persona must resolve as a PRD agentType (a file in
+ *   1. what it runs on — its mission, else its agent — must resolve as a PRD
+ *      agentType (a shipped mission, or a file in <cwd>/.claude/missions/,
  *      <cwd>/.claude/agents/ or ~/.claude/agents/), and
- *   2. when the persona declares a tools list, the job is scoped to it, so
+ *   2. when that file declares a tools list, the job is scoped to it, so
  *      that list must include the SM MCP save tools the run calls.
  *
  * The MCP name rule mirrors scripts/scheduler-mcp-server.cjs jobToolScope
@@ -21,8 +22,11 @@ const MCP_SERVER = 'session-manager-scheduler';
 const PROJECT_VIDEO_WRITE_ID = `mcp__${MCP_SERVER}__project_video_write`;
 const PROJECT_VIDEO_REVIEW_WRITE_ID = `mcp__${MCP_SERVER}__project_video_review_write`;
 
-const PERSONA_PREFIX = 'A Project Video tool runs as a scheduled job, so its persona must be a file in '
-  + '<cwd>/.claude/agents/ or ~/.claude/agents/:';
+/** The one agent that runs missions. */
+const MISSION_AGENT = 'sm';
+
+const PERSONA_PREFIX = 'A Project Video tool runs as a scheduled job, so its mission or persona must be '
+  + 'a shipped mission or a file in <cwd>/.claude/missions/, <cwd>/.claude/agents/ or ~/.claude/agents/:';
 
 /**
  * MCP tool names a scope admits, derived exactly as jobToolScope does:
@@ -41,21 +45,37 @@ function mcpToolNamesFromScope(scope) {
 }
 
 /**
- * @param {{ cwd: string, agentName: string, job?: { review?: boolean }|null }} input
+ * The mission a macro will have once `input` is saved over `existing`, as
+ * macroLibrary.saveMacro decides it: a sent value wins (null removes), an
+ * omitted one keeps the stored mission only while the agent is still sm.
+ * @param {{ agentName?: string, mission?: string|null }} input
+ * @param {{ agentName?: string, mission?: string|null }|null} [existing]
+ * @returns {string|null|undefined}
+ */
+function missionAfterSave(input, existing) {
+  if (input.mission !== undefined) return input.mission;
+  return (input.agentName ?? existing?.agentName) === MISSION_AGENT ? existing?.mission : undefined;
+}
+
+/**
+ * Checks `mission || agentName`, the agentType macroJobDispatch.cjs queues.
+ * @param {{ cwd: string, agentName: string, mission?: string|null, job?: { review?: boolean }|null }} input
  * @param {{ assertAgentTypeWritable?: Function, resolvePrdPersonaForSpawn?: Function }} [deps]
  * @returns {Promise<{ ok: true }|{ ok: false, error: string }>}
  */
-async function checkProjectVideoToolRunnable({ cwd, agentName, job } = /** @type {any} */ ({}), deps = {}) {
+async function checkProjectVideoToolRunnable({ cwd, agentName, mission, job } = /** @type {any} */ ({}), deps = {}) {
   const assertWritable = deps.assertAgentTypeWritable
     || require('../prd/prdAgentType.cjs').assertAgentTypeWritable;
   const resolvePersona = deps.resolvePrdPersonaForSpawn
     || require('../claude/agentModelResolve.cjs').resolvePrdPersonaForSpawn;
 
-  if (!agentName || typeof agentName !== 'string') {
-    return { ok: false, error: `${PERSONA_PREFIX} no persona (agentName) is set.` };
+  const runsOn = mission || agentName;
+  const kind = mission ? 'mission' : 'persona';
+  if (!runsOn || typeof runsOn !== 'string') {
+    return { ok: false, error: `${PERSONA_PREFIX} no mission or persona (agentName) is set.` };
   }
   try {
-    await assertWritable(cwd, agentName);
+    await assertWritable(cwd, runsOn);
   } catch (err) {
     const msg = err && /** @type {Error} */ (err).message ? /** @type {Error} */ (err).message : String(err);
     return { ok: false, error: `${PERSONA_PREFIX} ${msg}` };
@@ -63,7 +83,7 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, job } = /** @type
 
   let persona;
   try {
-    persona = await resolvePersona({ cwd, agentType: agentName });
+    persona = await resolvePersona({ cwd, agentType: runsOn });
   } catch (err) {
     const msg = err && /** @type {Error} */ (err).message ? /** @type {Error} */ (err).message : String(err);
     return { ok: false, error: `${PERSONA_PREFIX} ${msg}` };
@@ -72,7 +92,7 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, job } = /** @type
     return { ok: false, error: `${PERSONA_PREFIX} ${persona.refusal.code}: ${persona.refusal.detail}` };
   }
   if (!persona || !persona.personaPath) {
-    return { ok: false, error: `${PERSONA_PREFIX} persona '${agentName}' could not be read.` };
+    return { ok: false, error: `${PERSONA_PREFIX} ${kind} '${runsOn}' could not be read.` };
   }
 
   const scope = buildPersonaToolScope(persona.tools, { loadout: persona.loadout });
@@ -84,15 +104,19 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, job } = /** @type
   const missing = needed.filter(([name]) => !names.has(name)).map(([, id]) => id);
   if (missing.length === 0) return { ok: true };
 
+  const fix = !mission && agentName === MISSION_AGENT
+    ? `Set \`mission\` to a mission that lists ${missing.join(', ')} (a shipped mission or a file in <cwd>/.claude/missions/)`
+    : `Add ${missing.join(', ')} to the tools: line of ${persona.personaPath}`;
   return {
     ok: false,
-    error: `Persona '${agentName}' lists its tools, and a scheduled job can call only the MCP tools its persona lists. `
-      + `Add ${missing.join(', ')} to the tools: line of ${persona.personaPath}, or the run cannot save its video.`,
+    error: `${mission ? 'Mission' : 'Persona'} '${runsOn}' lists its tools, and a scheduled job can call only the MCP tools its ${kind} lists. `
+      + `${fix}, or the run cannot save its video.`,
   };
 }
 
 module.exports = {
   checkProjectVideoToolRunnable,
+  missionAfterSave,
   mcpToolNamesFromScope,
   PROJECT_VIDEO_WRITE_ID,
   PROJECT_VIDEO_REVIEW_WRITE_ID,

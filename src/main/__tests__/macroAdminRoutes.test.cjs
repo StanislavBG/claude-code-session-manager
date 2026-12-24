@@ -1275,6 +1275,63 @@ test('project-video save succeeds when the persona can run it; an update keeping
   humanLedger._resetForTests();
 });
 
+test('project-video save by sm is checked on its mission; an update keeps, replaces or drops the stored one', async () => {
+  humanLedger._resetForTests();
+  const calls = [];
+  const check = async (input) => { calls.push(input); return realRunnableCheck(input); };
+  const { cwd, adminHttp, getChangedCount } = await setupDelete({ checkProjectVideoToolRunnable: check });
+  const origin = 'sess-pv-mission';
+  humanLedger.recordHumanPrompt(origin, PH_TEXT);
+  const WRITE = 'mcp__session-manager-scheduler__project_video_write';
+  const REVIEW = 'mcp__session-manager-scheduler__project_video_review_write';
+  // Same tools as the shipped sm; used only where ~/.claude/agents has no sm.md.
+  writePersona(cwd, 'sm', 'Read, Bash');
+  writePersona(cwd, 'pv-scoped', 'Read');
+  const missions = path.join(cwd, '.claude', 'missions');
+  fs.mkdirSync(missions, { recursive: true });
+  const writeMission = (id, tools) => fs.writeFileSync(path.join(missions, `${id}.md`),
+    `---\nname: ${id}\ndescription: test mission\ntools: ${tools}\n---\nBody.\n`);
+  writeMission('pv-both-zz', `Read, ${WRITE}, ${REVIEW}`);
+  writeMission('pv-write-zz', `Read, ${WRITE}`);
+  const save = (extra) => pvSave(adminHttp, cwd, origin, { label: 'PvMission', agentName: 'sm', ...extra });
+
+  const none = await save({});
+  expect(none.status).toBe(400);
+  expect(none.body.error).toContain('Set `mission` to a mission that lists');
+  expect(none.body.error).toContain(WRITE);
+  const noReview = await save({ mission: 'pv-write-zz' });
+  expect(noReview.status).toBe(400);
+  expect(noReview.body.error).toContain(REVIEW);
+  expect((await save({ mission: 'Not Valid' })).status).toBe(400);
+  expect(getChangedCount()).toBe(0);
+
+  const plain = await save({ label: 'PvWrite', mission: 'pv-write-zz', job: { ...VIDEO_JOB, review: false } });
+  expect(plain.status).toBe(200);
+  const ok = await save({ mission: 'pv-both-zz' });
+  expect(ok.status).toBe(200);
+  expect(ok.body.macro).toMatchObject({ agentName: 'sm', mission: 'pv-both-zz' });
+  const id = ok.body.macro.id;
+
+  const kept = await save({ id, label: 'PvRenamed' });
+  expect(kept.status).toBe(200);
+  expect(kept.body.macro).toMatchObject({ label: 'PvRenamed', mission: 'pv-both-zz' });
+  expect(calls[calls.length - 1]).toMatchObject({ agentName: 'sm', mission: 'pv-both-zz' });
+
+  expect((await save({ id, mission: null })).status).toBe(400);
+
+  // Another agent drops the stored mission, so the new agent itself is checked.
+  const swapped = await save({ id, agentName: 'pv-scoped' });
+  expect(swapped.status).toBe(400);
+  expect(swapped.body.error).toContain("Persona 'pv-scoped'");
+  expect(calls[calls.length - 1].mission).toBeUndefined();
+
+  writePersona(cwd, 'pv-good', `Read, ${WRITE}, ${REVIEW}`);
+  const good = await save({ id, agentName: 'pv-good' });
+  expect(good.status).toBe(200);
+  expect(good.body.macro.mission).toBeUndefined();
+  humanLedger._resetForTests();
+});
+
 test('a non-project-video save never runs the project-video check', async () => {
   let called = 0;
   const { cwd, adminHttp } = await setupDelete({ checkProjectVideoToolRunnable: async () => { called += 1; return { ok: false, error: 'no' }; } });

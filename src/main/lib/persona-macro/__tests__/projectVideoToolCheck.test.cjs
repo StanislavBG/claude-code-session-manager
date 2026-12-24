@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   checkProjectVideoToolRunnable,
+  missionAfterSave,
   mcpToolNamesFromScope,
   PROJECT_VIDEO_WRITE_ID,
   PROJECT_VIDEO_REVIEW_WRITE_ID,
@@ -39,7 +40,7 @@ describe('checkProjectVideoToolRunnable', () => {
   it('rejects a persona that does not resolve, with the available personas', async () => {
     const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'claude', job: {} }, depsFor({ exists: false }));
     expect(r.ok).toBe(false);
-    expect(r.error.startsWith('A Project Video tool runs as a scheduled job, so its persona must be a file in <cwd>/.claude/agents/ or ~/.claude/agents/:')).toBe(true);
+    expect(r.error.startsWith('A Project Video tool runs as a scheduled job, so its mission or persona must be a shipped mission or a file in <cwd>/.claude/missions/, <cwd>/.claude/agents/ or ~/.claude/agents/:')).toBe(true);
     expect(r.error).toContain("agentType 'claude' does not resolve");
     expect(r.error).toContain('Available personas: demo-video-builder, dev-lead');
   });
@@ -105,6 +106,65 @@ describe('checkProjectVideoToolRunnable', () => {
   it('an unscoped persona (no tools list, or *) is ok', async () => {
     expect(await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'a', job: { review: true } }, depsFor({ tools: null }))).toEqual({ ok: true });
     expect(await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'a', job: { review: true } }, depsFor({ tools: ['*'] }))).toEqual({ ok: true });
+  });
+});
+
+describe('checkProjectVideoToolRunnable with a mission', () => {
+  /** Resolves each name to its own tools list and records the names asked for. */
+  function namedDeps(toolsByName) {
+    const asked = [];
+    return {
+      asked,
+      assertAgentTypeWritable: async (_cwd, name) => {
+        asked.push(name);
+        if (!(name in toolsByName)) throw new Error(`agentType '${name}' does not resolve`);
+      },
+      resolvePrdPersonaForSpawn: async ({ agentType }) => {
+        asked.push(agentType);
+        return { model: 'x', systemPrompt: 's', personaPath: `/${agentType}.md`, tools: toolsByName[agentType], refusal: null };
+      },
+    };
+  }
+
+  it("checks the mission's tools, not the agent's", async () => {
+    const deps = namedDeps({ sm: ['Read'], 'my-video': ['Read', PROJECT_VIDEO_WRITE_ID] });
+    expect(await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission: 'my-video', job: {} }, deps)).toEqual({ ok: true });
+    expect(deps.asked).toEqual(['my-video', 'my-video']);
+  });
+
+  it('with review, a mission without the review tool is refused and its file is named', async () => {
+    const deps = namedDeps({ sm: ['Read'], 'my-video': ['Read', PROJECT_VIDEO_WRITE_ID] });
+    const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission: 'my-video', job: { review: true } }, deps);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("Mission 'my-video'");
+    expect(r.error).toContain(`Add ${PROJECT_VIDEO_REVIEW_WRITE_ID} to the tools: line of /my-video.md`);
+  });
+
+  it('refuses a mission that does not resolve', async () => {
+    const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission: 'gone', job: {} }, namedDeps({ sm: ['Read'] }));
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/^A Project Video tool runs as a scheduled job/);
+    expect(r.error).toContain("agentType 'gone' does not resolve");
+  });
+
+  it('sm with no mission is told to set one, never to edit sm', async () => {
+    for (const mission of [undefined, null]) {
+      const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission, job: { review: true } }, namedDeps({ sm: ['Read'] }));
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain(`Set \`mission\` to a mission that lists ${PROJECT_VIDEO_WRITE_ID}, ${PROJECT_VIDEO_REVIEW_WRITE_ID}`);
+      expect(r.error).not.toContain('/sm.md');
+    }
+  });
+});
+
+describe('missionAfterSave', () => {
+  const stored = { agentName: 'sm', mission: 'stored' };
+  it('sent wins, null removes, omitted keeps the stored one only while the agent is sm', () => {
+    expect(missionAfterSave({ agentName: 'sm', mission: 'sent' }, stored)).toBe('sent');
+    expect(missionAfterSave({ agentName: 'sm', mission: null }, stored)).toBe(null);
+    expect(missionAfterSave({ agentName: 'sm' }, stored)).toBe('stored');
+    expect(missionAfterSave({ agentName: 'other' }, stored)).toBeUndefined();
+    expect(missionAfterSave({ agentName: 'sm' }, undefined)).toBeUndefined();
   });
 });
 

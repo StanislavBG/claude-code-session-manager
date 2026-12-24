@@ -41,6 +41,47 @@ describe('MacroEditor', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  describe('starting agent', () => {
+    const picked = () => (q('new-epic-agent-select') as HTMLSelectElement).value
+    const zed = [agent('aaa-mine', ['build']), agent('sm', ['feature', 'bug'])]
+    const rerender = (list: AgentPersona[], macro?: Macro) =>
+      act(() => root.render(<MacroEditor cwd={CWD} agents={list} macro={macro} onClose={onClose} />))
+
+    it('a new macro starts on sm even when another agent sorts first', async () => {
+      mount({ agents: zed })
+      expect(picked()).toBe('sm')
+      act(() => { setValue(q('macro-label') as HTMLInputElement, 'a'); setValue(q('macro-prompt') as HTMLTextAreaElement, 'b') })
+      await act(async () => { q('macro-save').click() })
+      expect(save.mock.calls[0][0]).toEqual(expect.objectContaining({ agentName: 'sm', tag: 'feature' }))
+    })
+
+    it('starts on sm when the list arrives after the editor opens', () => {
+      mount({ agents: [] })
+      rerender(zed)
+      expect(picked()).toBe('sm')
+    })
+
+    it('falls back to the first agent without sm, also when the list arrives late', () => {
+      const noSm = [agent('aaa-mine', ['build']), agent('builder', ['build'])]
+      mount({ agents: noSm })
+      expect(picked()).toBe('aaa-mine')
+      act(() => root.unmount()); container.remove()
+      mount({ agents: [] })
+      rerender(noSm)
+      expect(picked()).toBe('aaa-mine')
+    })
+
+    it("editing keeps the macro's own agent, also when the list arrives late or the agent is hidden", () => {
+      mount({ agents: zed, macro: mac({ agentName: 'aaa-mine', tag: 'build' }) })
+      expect(picked()).toBe('aaa-mine')
+      act(() => root.unmount()); container.remove()
+      const own = mac({ agentName: 'forma-artist', tag: 'build' })
+      mount({ agents: [], macro: own })
+      rerender([...zed, agent('forma-artist', ['build'])], own)
+      expect(picked()).toBe('forma-artist')
+    })
+  })
+
   it('"Show in every project" saves projects ["*"]', async () => {
     mount()
     act(() => { setValue(q('macro-label') as HTMLInputElement, 'a'); setValue(q('macro-prompt') as HTMLTextAreaElement, 'b'); q('macro-everywhere').click() })

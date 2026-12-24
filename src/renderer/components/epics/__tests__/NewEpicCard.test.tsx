@@ -410,12 +410,12 @@ describe('NewEpicCard', () => {
   it('still renders the agent line (not blank) when the runtime-effective IPC rejects', async () => {
     resolveModelInfoSpy.mockRejectedValue(new Error('IPC unavailable'))
     listPersonasSpy.mockResolvedValue([
-      { name: 'architect', description: 'Owns overall plan and decomposition.', tools: ['Read', 'Edit'], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'planner', description: 'Owns overall plan and decomposition.', tools: ['Read', 'Edit'], model: 'opus', effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     // Flush both the persona load and the rejected resolveModelInfo round-trip.
     await act(async () => {})
-    pickAgent(el, 'architect')
+    pickAgent(el, 'planner')
     await act(async () => {})
     await act(async () => {})
 
@@ -482,9 +482,9 @@ describe('NewEpicCard', () => {
 
   it('derives the Mission pills from the selected persona\'s own tags, and re-derives them when the agent changes', async () => {
     listPersonasSpy.mockResolvedValue([
-      { name: 'architect', description: 'Plans.', tools: [], model: 'opus', effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'planner', description: 'Plans.', tools: [], model: 'opus', effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
       { name: 'builder', description: 'Ships releases.', tools: [], model: null, effort: null, color: null, tags: ['build'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
-      { name: 'project-home-builder', description: 'Generates pages.', tools: [], model: null, effort: null, color: null, tags: ['project-home-builder'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
+      { name: 'page-writer', description: 'Generates pages.', tools: [], model: null, effort: null, color: null, tags: ['project-home-builder'], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] },
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
@@ -498,7 +498,7 @@ describe('NewEpicCard', () => {
     // The invalidated 'feature' pick snaps to the new agent's only mission.
     expect(el.textContent).toContain(agentTagDef('build').description)
 
-    pickAgent(el, 'project-home-builder')
+    pickAgent(el, 'page-writer')
     expect(el.querySelector('[data-testid="new-epic-kind-project-home-builder"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="new-epic-kind-build"]')).toBeNull()
   })
@@ -594,7 +594,7 @@ describe('NewEpicCard', () => {
     // layout out sideways in the actual app.
     listPersonasSpy.mockResolvedValue([
       {
-        name: 'project-home-builder',
+        name: 'page-writer',
         description:
           "Generates a project's static Project Home/Project Pages from that project's own saved component library and a computed project summary, if that pipeline exists in this repo yet.",
         tools: [],
@@ -608,7 +608,7 @@ describe('NewEpicCard', () => {
     ])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
-    pickAgent(el, 'project-home-builder')
+    pickAgent(el, 'page-writer')
 
     const picker = el.querySelector('[data-testid="new-epic-agent-picker"]') as HTMLElement
     const roleSpan = Array.from(picker.querySelectorAll('span')).find((s) => s.textContent?.includes('Generates a project'))
@@ -1092,7 +1092,7 @@ describe('NewEpicCard per-Epic model / effort override', () => {
     click(btn!)
   }
   async function mountWithGoal() {
-    listPersonasSpy.mockResolvedValue([persona('architect', 'opus', 'high'), persona('builder', 'sonnet', null)])
+    listPersonasSpy.mockResolvedValue([persona('planner', 'opus', 'high'), persona('builder', 'sonnet', null)])
     const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
     await act(async () => {})
     act(() => setNativeValue(el.querySelector('[data-testid="new-epic-goal"]') as HTMLTextAreaElement, 'Do the thing'))
@@ -1106,7 +1106,7 @@ describe('NewEpicCard per-Epic model / effort override', () => {
 
   it('a default (no override) creation carries no model/effort in the IPC payload', async () => {
     const el = await mountWithGoal()
-    pickAgent(el, 'architect')
+    pickAgent(el, 'planner')
     expect(el.querySelector('[data-testid="new-epic-model-override"]')!.textContent).toContain('agent: opus')
     await submit(el)
     const payload = createPayload()
@@ -1800,7 +1800,7 @@ describe('NewEpicCard restore an earlier session', () => {
 
 describe('NewEpicCard agent CLI choice', () => {
   const ALPHA = '/home/bilko/Projects/alpha'
-  const architect: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
+  const planner: AgentPersona = { name: 'planner', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
   const click = (n: Element) => act(() => { n.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const detectSpy = vi.fn(async () => [
@@ -1814,7 +1814,7 @@ describe('NewEpicCard agent CLI choice', () => {
     detectSpy.mockClear()
     approveSpy.mockClear()
     usePromptSessions.setState({ approveProposed: approveSpy } as never)
-    listPersonasSpy.mockResolvedValue([architect])
+    listPersonasSpy.mockResolvedValue([planner])
   })
 
   async function mountReady(props: Partial<React.ComponentProps<typeof NewEpicCard>> = {}) {
@@ -1946,7 +1946,7 @@ describe('NewEpicCard agent CLI choice', () => {
 
   it('codex (loop off) disables loop-requiring missions, snaps a selected one to None, disables delegation and warns', async () => {
     const el = await mountReady()
-    pickAgent(el, 'architect')
+    pickAgent(el, 'planner')
     expect(q(el, 'new-epic-kind-feature')!.getAttribute('aria-pressed')).toBe('true')
     await openAdvanced(el)
     click(q(el, 'new-epic-agent-cli-option-codex')!)
@@ -1954,7 +1954,7 @@ describe('NewEpicCard agent CLI choice', () => {
     expect(feature.disabled).toBe(true)
     expect(feature.title).toBe('Needs the develop loop')
     expect(q(el, 'new-epic-kind-none')!.getAttribute('aria-pressed')).toBe('true')
-    expect(q(el, 'new-epic-develop-loop-warning')!.textContent).toContain('architect plans through /develop')
+    expect(q(el, 'new-epic-develop-loop-warning')!.textContent).toContain('planner plans through /develop')
     const deleg = q(el, 'context-injection-toggle-delegate-implementation') as HTMLInputElement
     expect(deleg.disabled).toBe(true)
     expect(deleg.checked).toBe(false)
@@ -2013,7 +2013,7 @@ describe('NewEpicCard agent CLI choice', () => {
 
 describe('NewEpicCard CLI follows the Actor default', () => {
   const ALPHA = '/home/bilko/Projects/alpha'
-  const base: AgentPersona = { name: 'architect', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
+  const base: AgentPersona = { name: 'planner', description: 'plans', tools: [], model: null, effort: null, color: null, tags: ['feature', 'bug', 'discussion'], projects: [], action: null, actionLabel: null, path: '/a.md', body: '', shadowedIn: [] }
   const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
   const click = (n: Element) => act(() => { n.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   const detectSpy = vi.fn(async () => [
@@ -2049,7 +2049,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
     expect(detectSpy).toHaveBeenCalled()
     expect(q(el, 'new-epic-agent-cli-option-codex')).toBeNull()
     const summary = q(q(el, 'new-epic-front')!, 'new-epic-agent-cli-summary')!
-    expect(summary.textContent).toContain("Runs on Codex · o3 — from architect's config")
+    expect(summary.textContent).toContain("Runs on Codex · o3 — from planner's config")
     expect(q(el, 'new-epic-agent-cli-missing')).toBeNull()
     const runtime = await create(el)
     expect(runtime).toMatchObject({ agentCli: 'codex', agentCliModel: 'o3', developLoop: false })
@@ -2059,7 +2059,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
     const el = await mountReady([{ ...base, agentCli: 'gemini', agentCliModel: 'g2' }])
     const warn = q(q(el, 'new-epic-front')!, 'new-epic-agent-cli-missing')!
     expect(warn.getAttribute('data-tone')).toBe('warn')
-    expect(warn.textContent).toContain("architect is set to run on Gemini CLI, which isn't installed here — this session runs on Claude Code. Open advanced to install it or pick another CLI.")
+    expect(warn.textContent).toContain("planner is set to run on Gemini CLI, which isn't installed here — this session runs on Claude Code. Open advanced to install it or pick another CLI.")
     expect(q(el, 'new-epic-agent-cli-summary')).toBeNull()
     const runtime = await create(el)
     expect('agentCli' in runtime).toBe(false)
@@ -2091,7 +2091,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
     const el = await mountReady([{ ...base, agentCli: 'codex', agentCliModel: 'o3' }])
     click(q(el, 'new-epic-flip-to-grounding')!)
     await act(async () => {})
-    expect(q(el, 'new-epic-agent-cli-source')!.textContent).toBe("From architect's config (Home → Agents)")
+    expect(q(el, 'new-epic-agent-cli-source')!.textContent).toBe("From planner's config (Home → Agents)")
     expect(q(el, 'new-epic-agent-cli-option-codex')!.getAttribute('aria-checked')).toBe('true')
     expect(q(el, 'new-epic-agent-cli-use-default')).toBeNull()
     click(q(el, 'new-epic-agent-cli-option-claude')!)

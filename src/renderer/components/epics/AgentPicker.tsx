@@ -42,8 +42,20 @@ export { NO_AGENT }
 const NONE_DOT = '#8a7a60'
 const NONE_ROLE = 'Plain Claude — no persona'
 
-/** Develop-loop workers and subagent-only personas: never offered as a session Actor. */
-export const HIDDEN_FROM_PICKER = ['dev-lead', 'validator', 'plan-reviewer', 'competitive-researcher']
+/** Former shipped agents, now missions of `sm`. A copy the user edited stays on disk but is never offered. */
+export const HIDDEN_FROM_PICKER = [
+  'architect',
+  'blender-artist',
+  'competitive-analyst',
+  'competitive-researcher',
+  'demo-video-builder',
+  'dev-lead',
+  'forma-artist',
+  'md-network-curator',
+  'plan-reviewer',
+  'project-home-builder',
+  'validator',
+]
 const PINNED = OPERATOR_ACTOR
 
 function roleOf(agent: AgentPersona): string | null {
@@ -69,8 +81,7 @@ export function AgentPicker({
   allowNone?: boolean
 }) {
   const pinned = agents.find((a) => a.name === PINNED) ?? null
-  // architect is superseded by sm; hide it only when sm is installed.
-  const isHidden = (name: string) => HIDDEN_FROM_PICKER.includes(name) || (pinned !== null && name === 'architect')
+  const isHidden = (name: string) => HIDDEN_FROM_PICKER.includes(name)
   const visible = agents.filter((a) => !isHidden(a.name))
   const matched = agents.find((a) => a.name === value) ?? null
   const fallback = visible[0] ?? null

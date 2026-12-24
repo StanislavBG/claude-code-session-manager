@@ -17,6 +17,7 @@ import { toast } from '../../state/toast'
 import { missionTagsForAgent } from '../../lib/missionTags'
 import { tagLibraryEntry } from '../../lib/tagLibrary'
 import { macroPlaceholders } from '../../lib/macroPrompt'
+import { OPERATOR_ACTOR } from '../../lib/epicAgentDefault'
 import { basename } from '../../lib/basename'
 import { normalizeCwd } from '../../lib/knownProjectAggregate'
 import { useSessions } from '../../state/sessions'
@@ -44,9 +45,14 @@ export interface MacroEditorProps {
   onClose: () => void
 }
 
+/** A new macro starts on the operator agent; without it, on the first one. */
+function startingAgent(agents: AgentPersona[]): string {
+  return (agents.find((a) => a.name === OPERATOR_ACTOR) ?? agents[0])?.name ?? ''
+}
+
 export function MacroEditor({ cwd, agents, macro, latest, defaultSurface, onClose }: MacroEditorProps) {
   const [label, setLabel] = useState(macro?.label ?? '')
-  const [agentName, setAgentName] = useState(macro?.agentName ?? agents[0]?.name ?? '')
+  const [agentName, setAgentName] = useState(macro?.agentName ?? startingAgent(agents))
   const [tag, setTag] = useState<string>(macro?.tag ?? '')
   const [prompt, setPrompt] = useState(macro?.prompt ?? '')
   const initialEverywhere = macro ? macro.projects.includes('*') : false
@@ -84,9 +90,9 @@ export function MacroEditor({ cwd, agents, macro, latest, defaultSurface, onClos
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Agents load asynchronously — adopt the first once they arrive.
+  // Agents load asynchronously — adopt the starting agent once they arrive.
   useEffect(() => {
-    if (!agentName && agents[0]) setAgentName(agents[0].name)
+    if (!agentName && agents.length > 0) setAgentName(startingAgent(agents))
   }, [agents, agentName])
 
   const agent = agents.find((a) => a.name === agentName) ?? null

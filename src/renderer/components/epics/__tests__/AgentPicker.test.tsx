@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { AgentPicker, NO_AGENT } from '../AgentPicker'
+import { AgentPicker, HIDDEN_FROM_PICKER, NO_AGENT } from '../AgentPicker'
 import type { AgentPersona } from '../../../../preload/api'
 
 function makeAgent(overrides: Partial<AgentPersona>): AgentPersona {
@@ -97,16 +97,23 @@ describe('AgentPicker', () => {
     expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.textContent).toBe('claude — no persona')
   })
 
-  it('hides architect when sm is installed', () => {
-    const el = mount(<AgentPicker agents={[...AGENTS, ARCHITECT]} value="sm" onChange={() => {}} allowNone />)
-    expect(opts(el)).not.toContain('new-epic-agent-architect')
+  it('lists architect and the ten former shipped agents as hidden', () => {
+    expect([...HIDDEN_FROM_PICKER].sort()).toEqual([
+      'architect', 'blender-artist', 'competitive-analyst', 'competitive-researcher', 'demo-video-builder', 'dev-lead',
+      'forma-artist', 'md-network-curator', 'plan-reviewer', 'project-home-builder', 'validator',
+    ])
   })
 
-  it('groups architect like any persona when no sm is installed', () => {
-    const el = mount(<AgentPicker agents={[ARCHITECT, ...AGENTS.slice(1)]} value="architect" onChange={() => {}} allowNone />)
-    expect(opts(el)).toEqual(['new-epic-agent-none', 'new-epic-agent-architect', 'new-epic-agent-builder', 'new-epic-agent-designer'])
-    const eng = sel(el).querySelector('optgroup[label="Engineering"]')!
-    expect(eng.querySelector('[data-testid="new-epic-agent-architect"]')).not.toBeNull()
+  it('offers no former shipped agent but still offers an agent the user wrote', () => {
+    const former = HIDDEN_FROM_PICKER.map((name) => makeAgent({ name }))
+    const mine = makeAgent({ name: 'my-agent' })
+    const el = mount(<AgentPicker agents={[...former, AGENTS[0], mine]} value="sm" onChange={() => {}} />)
+    expect(opts(el)).toEqual(['new-epic-agent-sm', 'new-epic-agent-my-agent'])
+  })
+
+  it('hides architect with or without sm installed', () => {
+    const el = mount(<AgentPicker agents={[ARCHITECT, ...AGENTS.slice(1)]} value="builder" onChange={() => {}} allowNone />)
+    expect(opts(el)).toEqual(['new-epic-agent-none', 'new-epic-agent-builder', 'new-epic-agent-designer'])
   })
 
   it('a hidden current value still renders as a selected option', () => {

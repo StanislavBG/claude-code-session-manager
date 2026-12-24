@@ -37,8 +37,9 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   Session press and is still 1:1 (`epicMint.cjs`'s restore gate; candidates from `restorableSessions.cjs`).
 - **Each active Epic gets a private `git worktree`** (branch `sm-epic/<id>`, `gitWorktree.cjs`'s
   `createEpicWorktree`, created at `proposed → active`) so concurrent Epics on one project don't clobber each
-  other's uncommitted edits; Terminal PTY and headless Chat both resolve their spawn cwd to it
-  (`epicSpawnCwd.cjs`). Isolation folds back at exactly one checkpoint, `markCompleted`'s merge-before-archive
+  other's uncommitted edits; Terminal PTY and headless Chat both resolve their spawn cwd to it, or to the
+  project's own subfolder inside it when the project is a subfolder of its repo (`epicSpawnCwd.cjs`). A project
+  folder with nothing committed gets no worktree: its sessions work in the folder itself. Isolation folds back at exactly one checkpoint, `markCompleted`'s merge-before-archive
   step (`epicWorktreeMerge.cjs`'s `integrateEpicBranch`: ff-only → linear replay → merge-commit fallback → abort-and-flag;
   [when a merge commit still lands](scheduler-operations.md#5a-landing--linear-by-default-and-every-case-that-can-still-write-a-merge-commit)). A real
   conflict sets `worktree.status` to `needs_merge_resolution` (EpicDetail's banner, "Resolve in Terminal")

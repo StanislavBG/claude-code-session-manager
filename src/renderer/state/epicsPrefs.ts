@@ -102,7 +102,7 @@ export const useEpicsPrefs = create<EpicsPrefsState>((set, get) => ({
     set({ pins: next })
     writeUiPrefsPatch(cwd, { epicPins: next }).catch(() => {
       // Only revert if nothing else has moved pins on since this call
-      // (writeUiPrefsPatch serializes per-cwd, so a later toggle's write can
+      // (writeUiPrefsPatch runs all writes in one queue, so a later toggle's write can
       // settle and persist successfully before this one's failure is caught
       // here) — otherwise this stale failure would stomp that later,
       // already-persisted change.

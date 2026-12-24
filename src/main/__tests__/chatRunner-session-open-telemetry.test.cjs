@@ -91,7 +91,7 @@ test('a new-session turn (--session-id) fires trackSessionOpen({surface:"chat"})
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ surface: 'chat' });
   } finally {
-    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
@@ -111,6 +111,6 @@ test('a --resume turn never fires trackSessionOpen', async () => {
     expect(spawns(logFile)[0]).not.toContain('--session-id');
     expect(spy).not.toHaveBeenCalled();
   } finally {
-    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

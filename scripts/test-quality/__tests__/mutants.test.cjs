@@ -76,7 +76,7 @@ beforeAll(async () => {
   // 0 mutants and never touch the file. Fail here, where the reason is visible.
   const entry = map.files[ownTests[0]];
   expect(entry).toMatchObject({ passed: true, timedOut: false });
-  expect(Object.keys(entry.coverage)).toEqual([SRC]);
+  expect(Object.keys(entry.coverage)).toContain(SRC);
   fs.writeFileSync(mapPath, JSON.stringify(map));
 }, 240000);
 

@@ -243,7 +243,7 @@ export const ERD_ENTITIES: ErdEntity[] = [
       { name: 'sections', type: 'EpicIntakeSection[]', optional: true },
       {
         name: 'worktree',
-        type: '{ dir, branch, baseCwd, status, conflictReason? }',
+        type: '{ dir, branch, baseCwd, status, subdir?, carriedPaths?, conflictReason? }',
         optional: true,
         note: "own git worktree on branch 'sm-epic/<id>' when Active",
       },

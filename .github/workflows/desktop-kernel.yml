@@ -331,7 +331,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --repo "$REPO" --prerelease --title "$RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" --repo "$REPO" --target "$GITHUB_SHA" --prerelease --title "$RELEASE_TAG" \
               --notes "SM desktop kernel built from upstream Freefall $TAG"
           fi
           gh release upload "$RELEASE_TAG" --repo "$REPO" --clobber dist/sm-desktop-* dist/SHA256SUMS

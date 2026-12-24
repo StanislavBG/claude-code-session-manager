@@ -187,6 +187,13 @@ describe('null CLI version key', () => {
 });
 
 describe('effort auto is never a flag value', () => {
+  it("keeps `ultracode [on|off]` as one level, and drops a torn one from an old cache", async () => {
+    const out = 'Usage: /effort <low|medium|high|xhigh|max|auto|ultracode [on|off]>';
+    expect(parseEffortLevels(out)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'ultracode']);
+    const t = mk({ files: { [CACHE]: cacheEntry({ effortLevels: ['max', 'ultracode [on', 'off]'] }) } });
+    const c = await resolveModelCatalog({ cwd: '/p', deps: t.deps || t });
+    expect(c.effortLevels).toEqual(['max']);
+  });
   it('drops `auto` from live and cached effort levels', async () => {
     const t = mk({ files: { [CACHE]: cacheEntry({ effortLevels: ['low', 'auto'], probedAt: new Date(NOW - 48 * 3600e3).toISOString() }) }, deps: { runClaudeP: vi.fn(async () => ({ ok: false })) } });
     const c = await resolveModelCatalog({ deps: t.deps });

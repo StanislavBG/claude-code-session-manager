@@ -51,17 +51,23 @@ function parseAliases(out) {
   return list.length ? list : null;
 }
 
-/** `Usage: /effort <low|medium|…>` → ['low','medium',…] (or null). */
+/**
+ * `Usage: /effort <low|medium|…|ultracode [on|off]>` → ['low','medium',…,'ultracode'] (or null).
+ * A level's own `[on|off]` argument is dropped before the split, else its `|` tears the level in two.
+ */
 function parseEffortLevels(out) {
   const m = /\/effort\s*<([^>]+)>/.exec(String(out || ''));
   if (!m) return null;
-  const list = m[1].split('|').map((s) => s.trim()).filter(Boolean);
+  const list = m[1].replace(/\[[^\]]*\]/g, '').split('|').map((s) => s.trim()).filter(Boolean);
   return list.length ? list : null;
 }
 
-/** `auto` is a `/effort` RESET verb, never a `--effort` value — keep it out of the selectable list. */
+/**
+ * `auto` is a `/effort` RESET verb, never a `--effort` value — keep it out of the selectable list.
+ * A non-word entry (`ultracode [on`, from a cache written before the parser fix) is no level either.
+ */
 function selectableEffort(list) {
-  const l = list ? list.filter((x) => x !== 'auto') : null;
+  const l = list ? list.filter((x) => x !== 'auto' && /^[a-z]+$/.test(x)) : null;
   return l && l.length ? l : null;
 }
 

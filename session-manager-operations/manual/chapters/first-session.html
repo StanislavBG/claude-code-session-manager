@@ -81,6 +81,18 @@ the scheduler.</p>
 <p>Clicking "Start Session" sends your goal as the agent's very first instruction, and the session
 starts working right away.</p>
 
+<p>If your project uses git, a new session works in its own copy of the project, kept in a hidden
+folder. That's why the folder a session shows is not the one you opened. It also keeps sessions from
+stepping on each other's changes. Your own folder changes only when the session's work is merged,
+which means folded back in. That happens when you press "Mark completed" on the session. If you
+opened a folder inside a larger repo, the session starts in that same folder inside the copy.</p>
+
+<p>A session works directly in your folder when the project has no git, when the folder hasn't been
+committed yet, or when you restore an earlier Claude Code session. It also does so when you turn the
+copy off. To do that for one project, open its <strong>Claude config</strong>, then
+<strong>Settings</strong>, then <strong>Epic isolation</strong>. Turn on the disable switch there and
+save.</p>
+
 <aside class="manual-tip"><strong>Try this:</strong> describe the result you want, not the steps to
 get there. "Add a dark mode toggle to Settings" gives it room to plan; "open this file
 and change line 40" doesn't leave it any planning to do. Naming a real constraint — a deadline, a

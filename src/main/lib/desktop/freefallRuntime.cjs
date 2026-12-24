@@ -265,6 +265,7 @@ function createFreefallRuntime(opts = {}) {
   let task = null; // { child }
   let lastInstall = null;
   let starting = null;
+  let stopGen = 0; // bumped by every stop; a start begun under an older value is cancelled
 
   function readSettings() {
     const s = (typeof settings === 'function' ? settings() : null) || {};
@@ -349,12 +350,21 @@ function createFreefallRuntime(opts = {}) {
       if (brain.provider === provider) return { ok: true };
       killBrain();
     }
-    if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
+    // Checked after every await, ahead of the step's own failure, so a cancelled start never reads as a broken install.
+    const gen = stopGen;
+    const cancelled = () => stopGen !== gen;
+    const CANCELLED = { ok: false, reason: 'stopped' };
+    const found = await checkInstalled();
+    if (cancelled()) return CANCELLED;
+    if (!found.installed) return { ok: false, reason: 'not-installed' };
     const inst = await doInstall();
+    if (cancelled()) return CANCELLED;
     if (!inst) return { ok: false, reason: 'not-installed' };
     const port = await pickPort();
+    if (cancelled()) return CANCELLED;
     if (port === null) return { ok: false, reason: 'port-in-use' };
     const c = await brainCommand(inst, provider, port);
+    if (cancelled()) return CANCELLED;
     if (!c) return { ok: false, reason: 'not-installed' };
     const token = crypto.randomBytes(32).toString('hex');
     let child;
@@ -368,14 +378,14 @@ function createFreefallRuntime(opts = {}) {
     if (child.stderr) child.stderr.on('data', () => {});
     const deadline = now() + readyTimeoutMs;
     for (;;) {
+      if (cancelled()) return CANCELLED; // the stop already killed this brain
       if (b.exited) {
         if (child.pid) kill(child.pid, 'SIGKILL');
         return { ok: false, reason: b.spawnError ? 'spawn-failed' : 'brain-exited' };
       }
-      if (await probe(port)) {
-        if (b.exited) continue;
-        return { ok: true };
-      }
+      const up = await probe(port);
+      if (b.exited || cancelled()) continue;
+      if (up) return { ok: true };
       if (now() >= deadline) {
         if (child.pid) kill(child.pid, 'SIGKILL');
         if (brain === b) brain = null;
@@ -386,8 +396,16 @@ function createFreefallRuntime(opts = {}) {
   }
 
   function start() {
-    if (!starting) starting = startInner().finally(() => { starting = null; });
-    return starting;
+    if (starting) return starting;
+    const p = startInner().finally(() => { if (starting === p) starting = null; });
+    starting = p;
+    return p;
+  }
+
+  /** Cancel a start in progress; the next start() begins a new one instead of joining it. */
+  function cancelStart() {
+    stopGen += 1;
+    starting = null;
   }
 
   function stopTask() {
@@ -400,13 +418,18 @@ function createFreefallRuntime(opts = {}) {
 
   async function stop() {
     stopTask();
+    cancelStart();
     killBrain('SIGTERM');
     return { ok: true };
   }
 
   function stopAllSync() {
-    if (task && task.child && task.child.pid) kill(task.child.pid, 'SIGKILL');
+    if (task) {
+      if (task.child && task.child.pid) kill(task.child.pid, 'SIGKILL');
+      task.stopped = true; // a task still installing must not start a brain afterwards
+    }
     task = null;
+    cancelStart();
     killBrain('SIGKILL');
   }
 

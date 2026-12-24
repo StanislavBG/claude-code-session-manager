@@ -1136,3 +1136,127 @@ describe('stopTask while the brain is installing or starting', () => {
     expect(h.clients()).toBe(0);
   });
 });
+
+describe('stop cancels a brain start in progress', () => {
+  const PIN = { kernelSource: 'sm', smSupervisedDrive: true, smRepo: 'o/r', smReleaseTag: 'vT', smAssets: { 'darwin-arm64': { name: 'x.tar.gz', sha256: 'a' } } };
+  const CANCELLED = { ok: false, reason: 'stopped' };
+  /** Holds the first call at `point` open until release(); o.fail makes that held step fail. */
+  function held(platform, point, o = {}) {
+    const mac = platform === 'darwin';
+    const inst = mac ? { ...INST, kernelSource: 'sm' } : INST;
+    const spawns = []; const kills = [];
+    const h = { spawns, kills, release: null, up: true };
+    let used = false;
+    const gate = async (at, value, failed) => {
+      if (at !== point || used) return value;
+      used = true;
+      await new Promise((r) => { h.release = r; });
+      return o.fail ? failed : value;
+    };
+    h.rt = createFreefallRuntime({
+      log: vi.fn(), platform, arch: mac ? 'arm64' : 'x64', osRelease: '24.1.0', home: '/h', env: {},
+      ...(mac ? { readPin: () => PIN } : {}),
+      isInstalled: () => gate('checkInstalled', { installed: true, tag: inst.tag, dir: inst.dir }, { installed: false }),
+      install: () => gate('install', inst, { ok: false }),
+      isPortFree: () => gate('pickPort', true, false),
+      findFile: (dir, name) => gate('findFile', `${dir}/x/${name}`, null),
+      connectProbe: async () => { await gate('probe'); return h.up; },
+      spawnImpl: (cmd, args) => {
+        const child = fakeChild();
+        const isClient = args.includes('--text') || args.includes('--text=a');
+        spawns.push({ child, isClient });
+        return child;
+      },
+      settings: () => ({ provider: 'ollama:m' }),
+      kill: (pid, sig) => { kills.push({ pid: Math.abs(pid), sig }); },
+      execFile: (f, a, op, cb) => { kills.push({ pid: Number(a[1]), sig: 'taskkill' }); cb(null); },
+      // Frozen clock: only a cancel can end the ready loop, never its timeout.
+      sleep: async () => { await gate('sleep'); await tick(); }, now: () => 0,
+      macPermissions: { read: async () => ({ ok: true, screenRecording: true, accessibility: true, inputMonitoring: true }), request: async () => {} },
+    });
+    h.reached = async () => { while (!h.release) await tick(); };
+    return h;
+  }
+  const STOPS = [['stop', (rt) => rt.stop()], ['stopAllSync', (rt) => rt.stopAllSync()]];
+  const BEFORE_SPAWN = [
+    ...['linux', 'win32', 'darwin'].flatMap((p) => ['checkInstalled', 'install', 'pickPort'].map((at) => [p, at])),
+    ['win32', 'findFile'],
+  ];
+
+  describe.each(STOPS)('%s', (_name, halt) => {
+    test.each(BEFORE_SPAWN)('%s during %s: stopped, no brain; a start right after is a new one', async (platform, point) => {
+      const h = held(platform, point);
+      const p = h.rt.start();
+      await h.reached();
+      await halt(h.rt);
+      const next = h.rt.start();
+      expect(await next).toEqual({ ok: true });
+      expect(h.spawns).toHaveLength(1);
+      h.release();
+      expect(await p).toEqual(CANCELLED);
+      expect(h.spawns).toHaveLength(1);
+      // The late end of the cancelled start leaves the new brain in place.
+      expect(await h.rt.start()).toEqual({ ok: true });
+      expect(h.spawns).toHaveLength(1);
+      expect(h.kills).toEqual([]);
+    });
+
+    test.each(BEFORE_SPAWN)('%s, %s fails after the stop: still stopped, never an install failure', async (platform, point) => {
+      const h = held(platform, point, { fail: true });
+      const p = h.rt.start();
+      await h.reached();
+      await halt(h.rt);
+      h.release();
+      expect(await p).toEqual(CANCELLED);
+      expect(h.spawns).toHaveLength(0);
+    });
+
+    test.each(['linux', 'win32', 'darwin'].flatMap((p) => [[p, 'probe'], [p, 'sleep']]))('%s, spawned but not ready (%s): killed, stopped, next start is new', async (platform, point) => {
+      const h = held(platform, point);
+      h.up = false;
+      const p = h.rt.start();
+      await h.reached();
+      await halt(h.rt);
+      expect(h.kills.map((k) => k.pid)).toContain(h.spawns[0].child.pid);
+      h.spawns[0].child.emit('exit', null);
+      h.up = true;
+      h.release();
+      expect(await p).toEqual(CANCELLED);
+      expect(await h.rt.start()).toEqual({ ok: true });
+      expect(h.spawns).toHaveLength(2);
+      expect(h.kills.map((k) => k.pid)).not.toContain(h.spawns[1].child.pid);
+    });
+
+    test.each(['install', 'pickPort'])('a task held at %s starts no brain and reads as stopped', async (point) => {
+      const h = held('linux', point);
+      const p = h.rt.runTask({ text: 'a', mode: 'guide' });
+      await h.reached();
+      await halt(h.rt);
+      h.release();
+      expect(await p).toEqual({ ok: false, outcome: 'stopped', output: '' });
+      expect(h.spawns).toHaveLength(0);
+    });
+  });
+
+  test.each(['pickPort', 'probe'])('stopTask during %s does not cancel the brain start', async (point) => {
+    const h = held('linux', point);
+    const p = h.rt.start();
+    await h.reached();
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: false });
+    h.release();
+    expect(await p).toEqual({ ok: true });
+    expect(h.spawns).toHaveLength(1);
+    expect(h.kills).toEqual([]);
+  });
+
+  test('stopTask on a running task leaves its brain start going', async () => {
+    const h = held('linux', 'pickPort');
+    const p = h.rt.runTask({ text: 'a', mode: 'guide' });
+    await h.reached();
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+    h.release();
+    expect((await p).outcome).toBe('stopped');
+    expect(h.spawns.map((s) => s.isClient)).toEqual([false]);
+    expect(h.kills).toEqual([]);
+  });
+});

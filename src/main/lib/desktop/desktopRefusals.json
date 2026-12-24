@@ -20,6 +20,7 @@
   "port-in-use": "Another program is using the port desktop control needs.",
   "brain-not-ready": "Desktop control is still starting. Try again in a moment.",
   "brain-exited": "Desktop control stopped while starting. Check the model provider and try again.",
+  "stopped": "Desktop control was stopped before it finished starting. Start it again when you need it.",
   "spawn-failed": "Desktop control could not start. Reinstall it and try again.",
   "bad-response": "Desktop control gave an answer this app could not read. Try again.",
   "timeout": "Desktop control took too long to answer. Try again.",

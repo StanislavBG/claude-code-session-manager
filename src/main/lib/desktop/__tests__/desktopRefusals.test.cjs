@@ -54,3 +54,9 @@ test('Mac permission sentences name the settings page, the app to turn on and th
   }
   expect(REFUSAL_TEXT['screen-recording-off']).toMatch(/quit and reopen Session Manager/);
 });
+
+test('a cancelled start has its own sentence that does not blame the install', () => {
+  expect(REFUSAL_TEXT.stopped).toEqual(expect.any(String));
+  expect(REFUSAL_TEXT.stopped).toMatch(/stopped/);
+  expect(REFUSAL_TEXT.stopped).not.toMatch(/install/i);
+});

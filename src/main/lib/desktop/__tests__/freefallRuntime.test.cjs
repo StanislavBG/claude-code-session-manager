@@ -207,20 +207,6 @@ test('ac-5 refusals, consent, busy, timeout', async () => {
   expect((await p).outcome).toBe('timeout');
 });
 
-function macHarness() {
-  const spawns = [];
-  const rt = createFreefallRuntime({
-    log: vi.fn(),
-    platform: 'darwin',
-    install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
-    spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
-    settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
-    connectProbe: async () => false,
-    isPortFree: async () => true,
-  });
-  return { rt, spawns };
-}
-
 test('ac-6 status, stop, stopAllSync', async () => {
   const h = harness({ readPin: UPSTREAM_PIN });
   const s0 = h.rt.status();
@@ -290,16 +276,6 @@ test('status() never calls install; start/runTask refuse not-installed without i
 });
 
 
-
-test('darwin: start/runTask/status answer mac-embedded-kernel-pending; never spawn', async () => {
-  const h = macHarness();
-  expect(await h.rt.start()).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
-  expect(await h.rt.runTask({ text: 'hi', mode: 'drive' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
-  const st = await h.rt.status();
-  expect(st).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending', platform: 'darwin' });
-  expect(await h.rt.stopTask()).toEqual({ ok: true, stopped: false });
-  expect(h.spawns).toHaveLength(0);
-});
 
 test('client capture-format failure maps to capture-format-unsupported; other errors stay unmapped', async () => {
   const LINE = 'error: pipewire: the capture stream failed (no more output formats)...';
@@ -859,5 +835,237 @@ describe('portal wait line (SM-PORTAL-WAIT)', () => {
     expect(h.kills).toContainEqual({ pid: client.pid, sig: 'SIGKILL' });
     client.emit('exit', null);
     expect(await p).toEqual({ ok: false, outcome: 'timeout', output: '' });
+  });
+});
+
+describe('darwin', () => {
+  const MAC_DIR = '/fx/mac';
+  const MAC_CLIENT = '/fx/mac/sm-desktop-mac';
+  const MAC_INST = { ok: true, tag: 'vMAC', dir: MAC_DIR, entry: MAC_DIR, kernelSource: 'sm' };
+  const MAC_PIN = { kernelSource: 'sm', smSupervisedDrive: true, smRepo: 'o/r', smReleaseTag: 'vMAC', smAssets: { 'darwin-arm64': { name: 'sm-desktop-darwin-arm64.tar.gz', sha256: 'a' } } };
+  const GRANTED = { ok: true, screenRecording: true, accessibility: true, inputMonitoring: true };
+  const URL = 'ws://127.0.0.1:8765/v1/session';
+
+  function mac(o = {}) {
+    const spawns = []; const kills = [];
+    const clock = { t: 0 };
+    let listening = false;
+    let report = o.report || GRANTED;
+    const macPermissions = o.macPermissions || { read: vi.fn(async () => report), request: vi.fn(async () => report) };
+    const install = vi.fn(async () => MAC_INST);
+    const probeRemoteInput = vi.fn(async () => false);
+    const rt = createFreefallRuntime({
+      log: vi.fn(), platform: 'darwin', arch: o.arch || 'arm64', osRelease: o.osRelease || '24.1.0', home: '/h',
+      readPin: () => (o.pin === undefined ? MAC_PIN : o.pin),
+      install, isInstalled: () => (o.notInstalled ? { installed: false, tag: 'vMAC' } : { installed: true, tag: 'vMAC', dir: MAC_DIR }),
+      spawnImpl: (cmd, args, opts) => {
+        const child = fakeChild();
+        spawns.push({ cmd, args, opts, child });
+        if (cmd === MAC_CLIENT) { if (o.onClient) o.onClient(child); } else listening = true;
+        return child;
+      },
+      settings: () => ({ provider: 'ollama:m', hostedConsent: false }),
+      connectProbe: async () => listening, isPortFree: async () => true,
+      kill: (pid, sig) => { kills.push({ pid: Math.abs(pid), sig }); },
+      sleep: async () => {}, now: () => clock.t, env: { WAYLAND_DISPLAY: 'x' }, probeRemoteInput,
+      ownerPresent: o.ownerPresent || (() => true), onConfirm: o.onConfirm, onConfirmAbandon: o.onConfirmAbandon,
+      macPermissions,
+    });
+    const client = () => spawns.find((s) => s.cmd === MAC_CLIENT);
+    return { rt, spawns, kills, clock, macPermissions, install, probeRemoteInput, client, setReport: (r) => { report = r; } };
+  }
+  const exit0 = (c) => setTimeout(() => c.emit('exit', 0), 0);
+  const waitClient = async (h) => { while (!h.client()) await tick(); return h.client().child; };
+
+  test.each([
+    [{ text: 'hi', mode: 'dry-run' }, ['connect', '--brain', URL, '--mode', 'dry-run', '--text=hi', '--once', '60', '--exit-on-task-end']],
+    [{ text: '--drive-consent', mode: 'guide', seconds: 30 }, ['connect', '--brain', URL, '--mode', 'guide', '--text=--drive-consent', '--once', '30', '--exit-on-task-end']],
+    [{ text: 'hi', mode: 'background', app: '--supervised' }, ['connect', '--brain', URL, '--mode', 'background', '--text=hi', '--once', '60', '--exit-on-task-end', '--capture', 'app', '--target-app=--supervised']],
+    [{ text: 'hi', mode: 'drive', supervised: true, seconds: 900 }, ['connect', '--brain', URL, '--mode', 'drive', '--text=hi', '--once', '900', '--exit-on-task-end', '--supervised', '--drive-consent']],
+  ])('client args for %j', async (input, args) => {
+    const h = mac({ onClient: exit0 });
+    expect(await h.rt.runTask(input)).toMatchObject({ ok: true, outcome: 'done' });
+    expect(h.spawns[0].cmd).toBe('/fx/mac/sm-desktop-brain');
+    expect(h.client().args).toEqual(args);
+    expect(h.client().opts.stdio[0]).toBe(input.mode === 'drive' ? 'pipe' : 'ignore');
+    expect(h.client().opts.env.FREEFALL_CLIENT).toBe(MAC_CLIENT);
+    expect(h.probeRemoteInput).not.toHaveBeenCalled();
+    expect(h.macPermissions.request).not.toHaveBeenCalled();
+  });
+
+  test('drive needs supervised input and a present owner', async () => {
+    const h = mac();
+    expect(await h.rt.runTask({ text: 'a', mode: 'drive' })).toEqual({ ok: false, reason: 'drive-needs-owner' });
+    const away = mac({ ownerPresent: () => false });
+    expect(await away.rt.runTask(DRIVE)).toEqual({ ok: false, reason: 'drive-needs-owner' });
+    expect([...h.spawns, ...away.spawns]).toEqual([]);
+  });
+
+  test.each([[true, true], [false, false]])('drive confirm answered %s', async (answer, approved) => {
+    const onConfirm = vi.fn(async () => answer);
+    const h = mac({ onConfirm });
+    const p = h.rt.runTask(DRIVE);
+    const c = await waitClient(h);
+    c.stdout.emit('data', FIXTURE + '\n');
+    await tick();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(c.stdin.writes).toEqual([`{"confirm_id":"c1","approved":${approved}}\n`]);
+    c.emit('exit', 0);
+    expect((await p).ok).toBe(true);
+  });
+
+  test('an expired confirm writes approved false', async () => {
+    vi.useFakeTimers();
+    const h = mac({ onConfirm: () => new Promise(() => {}) });
+    const p = h.rt.runTask(DRIVE);
+    while (!h.client()) await vi.advanceTimersByTimeAsync(1);
+    const c = h.client().child;
+    c.stdout.emit('data', 'SM-CONFIRM {"confirm_id":"b","summary":"s","countdown_s":1}\n');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(c.stdin.writes).toEqual(['{"confirm_id":"b","approved":false}\n']);
+    c.emit('exit', 0);
+    await p;
+  });
+
+  test('stopTask abandons the confirm with approved false and SIGTERMs; stop kills the brain', async () => {
+    const onConfirmAbandon = vi.fn();
+    const h = mac({ onConfirm: () => new Promise(() => {}), onConfirmAbandon });
+    const p = h.rt.runTask(DRIVE);
+    const c = await waitClient(h);
+    c.stdout.emit('data', FIXTURE + '\n');
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+    expect(onConfirmAbandon).toHaveBeenCalledWith('c1');
+    expect(c.stdin.writes).toEqual(['{"confirm_id":"c1","approved":false}\n']);
+    expect(h.kills).toEqual([{ pid: c.pid, sig: 'SIGTERM' }]);
+    c.emit('exit', null);
+    expect((await p).outcome).toBe('stopped');
+    await h.rt.stop();
+    expect(h.kills.at(-1)).toEqual({ pid: h.spawns[0].child.pid, sig: 'SIGTERM' });
+  });
+
+  test('stopTask during the permission read starts no client', async () => {
+    let release;
+    const read = vi.fn(() => new Promise((r) => { release = r; }));
+    const h = mac({ macPermissions: { read, request: vi.fn() } });
+    const p = h.rt.runTask({ text: 'a', mode: 'guide' });
+    while (!release) await tick();
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: true });
+    release(GRANTED);
+    expect(await p).toMatchObject({ ok: false, outcome: 'stopped' });
+    expect(h.spawns).toEqual([]);
+  });
+
+  test('timeout kills the client; a failed run carries its last stderr line', async () => {
+    vi.useFakeTimers();
+    const h = mac();
+    const p = h.rt.runTask({ text: 'a', mode: 'guide', seconds: 5 });
+    while (!h.client()) await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(15000);
+    const c = h.client().child;
+    expect(h.kills).toEqual([{ pid: c.pid, sig: 'SIGKILL' }]);
+    c.emit('exit', null);
+    expect((await p).outcome).toBe('timeout');
+    vi.useRealTimers();
+    const f = mac({ onClient: (k) => setTimeout(() => { k.stderr.emit('data', 'log\ntask failed: x\n'); k.emit('exit', 1); }, 0) });
+    expect(await f.rt.runTask({ text: 'a', mode: 'guide' })).toMatchObject({ ok: false, reason: 'kernel-failed', detail: 'task failed: x' });
+  });
+
+  test.each([
+    ['guide', { ...GRANTED, screenRecording: false }, 'screen-recording-off'],
+    ['background', { ...GRANTED, accessibility: false }, 'accessibility-off'],
+    ['drive', { ...GRANTED, inputMonitoring: false }, 'input-monitoring-off'],
+    ['drive', { ok: true, screenRecording: false, accessibility: false, inputMonitoring: false }, 'screen-recording-off'],
+    ['guide', { ok: false }, 'mac-permissions-unreadable'],
+  ])('%s with %j -> %s, asks macOS once per 60 s', async (mode, report, reason) => {
+    const h = mac({ report });
+    const input = { text: 'a', mode, app: 'Notes', supervised: true };
+    expect(await h.rt.runTask(input)).toEqual({ ok: false, reason });
+    expect(await h.rt.runTask(input)).toEqual({ ok: false, reason });
+    expect(h.macPermissions.request).toHaveBeenCalledTimes(1);
+    h.clock.t = 59999;
+    await h.rt.runTask(input);
+    expect(h.macPermissions.request).toHaveBeenCalledTimes(1);
+    h.clock.t = 60000;
+    await h.rt.runTask(input);
+    expect(h.macPermissions.request).toHaveBeenCalledTimes(2);
+    expect(h.spawns).toEqual([]);
+  });
+
+  test('a different missing set asks again; a throwing reader is unreadable', async () => {
+    const h = mac({ report: { ...GRANTED, screenRecording: false } });
+    await h.rt.runTask({ text: 'a', mode: 'guide' });
+    h.setReport({ ...GRANTED, accessibility: false });
+    await h.rt.runTask(DRIVE);
+    expect(h.macPermissions.request).toHaveBeenCalledTimes(2);
+    const boom = () => { throw new Error('x'); };
+    expect(await mac({ macPermissions: { read: boom, request: boom } }).rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'mac-permissions-unreadable' });
+  });
+
+  test('the permission child gets the installed client path and no owner token', async () => {
+    vi.stubEnv('FREEFALL_OWNER_TOKEN', 'secret');
+    try {
+      const h = mac({ report: { ...GRANTED, screenRecording: false } });
+      await h.rt.runTask({ text: 'a', mode: 'guide' });
+      await h.rt.status();
+      const calls = [...h.macPermissions.read.mock.calls, ...h.macPermissions.request.mock.calls];
+      expect(calls).toHaveLength(3);
+      for (const [a] of calls) {
+        expect(a.clientPath).toBe(MAC_CLIENT);
+        expect(a.env.PATH).toBe(process.env.PATH);
+        expect(a.env).not.toHaveProperty('FREEFALL_OWNER_TOKEN');
+      }
+      expect(h.install).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  test.each([
+    ['mac-intel-unsupported', { arch: 'x64' }],
+    ['mac-os-too-old', { osRelease: '22.6.0' }],
+    ['mac-embedded-kernel-pending', { pin: { ...MAC_PIN, smAssets: {} } }],
+    ['mac-embedded-kernel-pending', { pin: { ...MAC_PIN, smSupervisedDrive: false } }],
+  ])('refused Mac: %s %j', async (reason, o) => {
+    const h = mac(o);
+    expect(await h.rt.start()).toEqual({ ok: false, reason });
+    expect(await h.rt.runTask(DRIVE)).toEqual({ ok: false, reason });
+    expect(await h.rt.status()).toMatchObject({ installed: false, ready: false, modes: [], reason, platform: 'darwin' });
+    expect(h.rt.stopTask()).toEqual({ ok: true, stopped: false });
+    expect(await h.rt.stop()).toEqual({ ok: true });
+    expect(h.spawns).toEqual([]);
+    expect(h.install).not.toHaveBeenCalled();
+    expect(h.macPermissions.read).not.toHaveBeenCalled();
+  });
+
+  test('allowed Mac, not installed: not-installed, no doctor, no download', async () => {
+    const h = mac({ notInstalled: true });
+    expect(await h.rt.status()).toMatchObject({ installed: false, ready: false, reason: 'not-installed' });
+    expect(await h.rt.runTask({ text: 'a', mode: 'guide' })).toEqual({ ok: false, reason: 'not-installed' });
+    expect(h.install).not.toHaveBeenCalled();
+    expect(h.macPermissions.read).not.toHaveBeenCalled();
+  });
+
+  test('status: modes, drive problems and ready; never requests', async () => {
+    const h = mac();
+    expect(await h.rt.status()).toEqual({ installed: true, tag: 'vMAC', brainRunning: false, taskRunning: false, platform: 'darwin', port: null, modes: ['dry-run', 'guide', 'background', 'drive'], readiness: { problems: [] }, ready: true });
+    h.setReport({ ...GRANTED, accessibility: false, inputMonitoring: false });
+    expect(await h.rt.status()).toMatchObject({ ready: false, readiness: { problems: [{ code: 'accessibility-off' }, { code: 'input-monitoring-off' }] } });
+    expect(h.macPermissions.request).not.toHaveBeenCalled();
+  });
+
+  test('status waits at most 1000 ms for a late read, which then serves the next call', async () => {
+    vi.useFakeTimers();
+    let cb; const execFile = vi.fn((_c, _a, _o, done) => { cb = done; });
+    const macPermissions = require('../macPermissions.cjs').createMacPermissions({ execFile, now: () => 0 });
+    const h = mac({ macPermissions });
+    let st = null;
+    h.rt.status().then((r) => { st = r; });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(st).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(st).toMatchObject({ installed: true, ready: false });
+    expect(st).not.toHaveProperty('readiness');
+    cb(null, '{"screen_recording":true,"accessibility":true,"post_events":true,"listen_input":true}\n');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await h.rt.status()).toMatchObject({ ready: true, readiness: { problems: [] } });
+    expect(execFile).toHaveBeenCalledTimes(1);
   });
 });

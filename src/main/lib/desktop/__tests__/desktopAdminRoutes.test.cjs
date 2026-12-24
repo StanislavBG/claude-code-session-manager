@@ -183,7 +183,7 @@ test('audit rolls at 1 MB and never throws', () => {
 
 function realHarness(o = {}) {
   const fetchImpl = vi.fn(async () => { throw new Error('no network in test'); });
-  const rt = buildDesktopRuntime({ home, platform: o.platform || 'linux', arch: 'x64', fetchImpl, settings: () => settings.readDesktopSettings(home), probeRemoteInput: async () => true });
+  const rt = buildDesktopRuntime({ home, platform: o.platform || 'linux', arch: o.arch || 'x64', osRelease: o.osRelease, fetchImpl, settings: () => settings.readDesktopSettings(home), probeRemoteInput: async () => true });
   const install = vi.fn(async () => require('../freefallInstall.cjs').ensureInstalled({ home, platform: 'linux', arch: 'x64', fetchImpl }));
   return { ...harness(rt, install), fetchImpl };
 }
@@ -215,10 +215,14 @@ test('real runtime: uninstalled start + run-task answer not-installed with zero 
 
 test('real runtime darwin: start + run-task answer mac-embedded-kernel-pending; nothing downloaded', async () => {
   enable(true);
-  const h = realHarness({ platform: 'darwin' });
+  const h = realHarness({ platform: 'darwin', arch: 'arm64', osRelease: '24.0.0' });
   expect((await h.call('POST', '/admin/desktop/start')).body).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect((await h.call('GET', '/admin/desktop/status')).body).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending' });
   expect(h.fetchImpl).not.toHaveBeenCalled();
+  const intel = realHarness({ platform: 'darwin', arch: 'x64', osRelease: '24.0.0' });
+  expect((await intel.call('GET', '/admin/desktop/status')).body.reason).toBe('mac-intel-unsupported');
+  const old = realHarness({ platform: 'darwin', arch: 'arm64', osRelease: '22.0.0' });
+  expect((await old.call('GET', '/admin/desktop/status')).body.reason).toBe('mac-os-too-old');
 });
 
 test('status omits pinnedTag when the lock is unreadable', async () => {

@@ -41,3 +41,16 @@ test('pinned kernel texts', () => {
   expect(REFUSAL_TEXT['remote-input-unavailable']).toBe('The desktop screen-sharing portal offers no remote keyboard or mouse (RemoteDesktop), so desktop control can watch but cannot click or type here. Known on Pop!_OS COSMIC.');
   expect(REFUSAL_TEXT['kernel-failed']).toBe('The desktop control kernel stopped with an error.');
 });
+
+test('Mac permission sentences name the settings page, the app to turn on and the next step', () => {
+  const PAGES = { 'screen-recording-off': ['Screen Recording'], 'accessibility-off': ['Accessibility'], 'input-monitoring-off': ['Input Monitoring'], 'mac-permissions-unreadable': ['Screen Recording', 'Accessibility', 'Input Monitoring'] };
+  for (const [code, pages] of Object.entries(PAGES)) {
+    const t = REFUSAL_TEXT[code];
+    expect(t, code).toContain('System Settings > Privacy & Security');
+    for (const page of pages) expect(t, code).toContain(page);
+    expect(t, code).toContain('the app Session Manager was started from (Session Manager, Electron or your terminal)');
+    expect(t, code).toMatch(/ask again/);
+    expect(t, code).not.toMatch(/freefall/i);
+  }
+  expect(REFUSAL_TEXT['screen-recording-off']).toMatch(/quit and reopen Session Manager/);
+});

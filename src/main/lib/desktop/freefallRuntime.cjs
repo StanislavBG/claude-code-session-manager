@@ -6,7 +6,7 @@
  * flags, runs one headless desktop task through the per-OS client, reports
  * status, and stops everything on demand or app quit.
  *
- * All side effects are injected (spawnImpl, install, connectProbe, findFile)
+ * All side effects are injected (spawnImpl, install, connectProbe, findFile, macPermissions)
  * so tests run with fakes. No spawn uses shell:true.
  */
 
@@ -18,6 +18,7 @@ const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const { binsFor } = require('./smArchiveLayout.cjs');
 const { withMessage, TASK_MAX_SECONDS, DRIVE_MAX_SECONDS } = require('./desktopContract.cjs');
 const freefallPin = require('./freefallPin.cjs');
+const { problemsFor } = require('./macPermissions.cjs');
 
 /** Wire prefix of a confirm request from the --supervised client (patch 0008). */
 const CONFIRM_PREFIX = 'SM-CONFIRM ';
@@ -63,8 +64,27 @@ const SM_APP_ID = 'run.bilko.session-manager.desktop';
 const SM_BINS = {
   win32: { ...binsFor('win32'), python: path.join(...binsFor('win32').python.split('/')) },
   linux: { ...binsFor('linux'), python: path.join(...binsFor('linux').python.split('/')) },
+  darwin: { ...binsFor('darwin'), python: path.join(...binsFor('darwin').python.split('/')) },
 };
-const smBins = (platform) => SM_BINS[platform === 'win32' ? 'win32' : 'linux'];
+const smBins = (platform) => SM_BINS[platform === 'win32' || platform === 'darwin' ? platform : 'linux'];
+
+/** Linux/Windows (Rust) client args. v: a validated task. */
+function rustClientArgs(url, v) {
+  const args = ['--brain', url, '--mode', v.mode, '--text', v.text];
+  if (v.app) args.push('--private', v.app);
+  args.push('--seconds', String(v.seconds));
+  if (v.mode === 'drive') args.push('--supervised');
+  args.push('--yes');
+  return args;
+}
+
+/** Mac (Swift) client args. Caller text goes in as --key=value: its parser reads a separate value starting with -- as an option. */
+function swiftClientArgs(url, v) {
+  const args = ['connect', '--brain', url, '--mode', v.mode, `--text=${v.text}`, '--once', String(v.seconds), '--exit-on-task-end'];
+  if (v.app) args.push('--capture', 'app', `--target-app=${v.app}`);
+  if (v.mode === 'drive') args.push('--supervised', '--drive-consent');
+  return args;
+}
 
 /**
  * The doc-listed FREEFALL_* vars (desktop-control-embedded.md § Rename list), set to SM dirs.
@@ -111,6 +131,10 @@ function vendorKeys(provider) {
   return Object.prototype.hasOwnProperty.call(VENDOR_KEYS, v) ? VENDOR_KEYS[v] : [];
 }
 
+/** Longest status() wait for the Mac permission read: below the Ambient readiness budget of 1500 ms. */
+const MAC_STATUS_READ_MS = 1000;
+/** macOS is not asked again for the same missing permissions within this time. */
+const MAC_REQUEST_TTL_MS = 60000;
 const REMOTE_INPUT_PROBE_MS = 1500;
 const REMOTE_INPUT_FALSE_TTL_MS = 60000;
 // busctl stderr that means the portal really lacks the RemoteDesktop interface.
@@ -146,10 +170,13 @@ function createFreefallRuntime(opts = {}) {
   const readPinImpl = opts.readPin || (() => freefallPin.readPin());
   function pinNow() { try { return readPinImpl(); } catch { return null; } }
   function isOwnerPresent() { try { return ownerPresent() === true; } catch { return false; } }
+  /** Why this Mac cannot use desktop control, or null (allowed, or not a Mac). */
+  const macRefusalNow = () => freefallPin.macRefusalFromLock({ platform, arch, osRelease: opts.osRelease, readPin: readPinImpl });
   /** Drive gate reason for the current pin/host, or null when the kernel can drive. */
   function driveKernelRefusal() {
     const pin = pinNow();
-    if (platform !== 'linux' || arch !== 'x64' || freefallPin.kernelSourceOf(pin) !== 'sm') return 'drive-unsupported-headless';
+    const host = (platform === 'linux' && arch === 'x64') || (platform === 'darwin' && macRefusalNow() === null);
+    if (!host || freefallPin.kernelSourceOf(pin) !== 'sm') return 'drive-unsupported-headless';
     if (!freefallPin.smSupervisedDriveOf(pin)) return 'kernel-needs-update';
     return null;
   }
@@ -199,6 +226,36 @@ function createFreefallRuntime(opts = {}) {
     if (!w) return false;
     const inst = await checkInstalled();
     return !!pin && inst.installed && inst.tag === pin.smReleaseTag;
+  }
+  /** read/request arguments: the installed client, and an env that never holds the owner token. */
+  function macPermissionArgs(dir) {
+    const childEnvironment = cleanChildEnv();
+    delete childEnvironment.FREEFALL_OWNER_TOKEN;
+    return { clientPath: path.join(dir, smBins(platform).client), env: childEnvironment };
+  }
+  /** Permission codes blocking `mode` on this Mac; a reader that throws counts as unreadable. */
+  async function macProblems(dir, mode) {
+    let report = null;
+    try { report = await opts.macPermissions.read(macPermissionArgs(dir)); } catch { /* unreadable */ }
+    return problemsFor(report, mode);
+  }
+  const macRequestedAt = new Map(); // missing set -> time macOS was last asked
+  /** Makes macOS ask for what is missing. Not awaited: the owner gets the sentence while the prompts open. */
+  function requestMacPermissions(dir, problems) {
+    const key = problems.join(',');
+    const age = now() - macRequestedAt.get(key);
+    if (age >= 0 && age < MAC_REQUEST_TTL_MS) return;
+    macRequestedAt.set(key, now());
+    Promise.resolve().then(() => opts.macPermissions.request(macPermissionArgs(dir))).catch(() => {});
+  }
+  /** { readiness, ready } for status(); a late read leaves readiness out and fills the reader's cache for the next call. */
+  async function macReadiness(dir) {
+    let t;
+    const late = new Promise((resolve) => { t = setTimeout(() => resolve(null), MAC_STATUS_READ_MS); });
+    const problems = await Promise.race([macProblems(dir, 'drive'), late]);
+    clearTimeout(t);
+    if (!problems) return { ready: false };
+    return { readiness: { problems: problems.map((code) => ({ code })) }, ready: problems.length === 0 };
   }
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
   const isPortFree = opts.isPortFree || defaultIsPortFree;
@@ -252,12 +309,12 @@ function createFreefallRuntime(opts = {}) {
     return lastInstall;
   }
 
-  /** Read-only marker check; never downloads. */
+  /** Read-only marker check; never downloads. dir is null unless installed. */
   async function checkInstalled() {
     try {
       const r = await isInstalledImpl();
-      return r && typeof r === 'object' ? { installed: r.installed === true, tag: r.tag || null } : { installed: false, tag: null };
-    } catch { return { installed: false, tag: null }; }
+      return r && typeof r === 'object' ? { installed: r.installed === true, tag: r.tag || null, dir: r.dir || null } : { installed: false, tag: null, dir: null };
+    } catch { return { installed: false, tag: null, dir: null }; }
   }
 
   async function probe(port) {
@@ -285,7 +342,8 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function startInner() {
-    if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
+    const refused = macRefusalNow();
+    if (refused) return { ok: false, reason: refused };
     const { provider } = readSettings();
     if (brain && !brain.exited) {
       if (brain.provider === provider) return { ok: true };
@@ -333,7 +391,6 @@ function createFreefallRuntime(opts = {}) {
   }
 
   function stopTask() {
-    if (platform === 'darwin') return { ok: true, stopped: false };
     if (!task) return { ok: true, stopped: false };
     if (task.child && task.child.pid) kill(task.child.pid, 'SIGTERM');
     task.stopped = true;
@@ -342,7 +399,6 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function stop() {
-    if (platform === 'darwin') return { ok: true };
     stopTask();
     killBrain('SIGTERM');
     return { ok: true };
@@ -370,7 +426,8 @@ function createFreefallRuntime(opts = {}) {
   async function runTask(input) {
     const v = validate(input);
     if (v.error) return { ok: false, reason: v.error };
-    if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
+    const refused = macRefusalNow();
+    if (refused) return { ok: false, reason: refused };
     const drive = v.mode === 'drive';
     if (drive) {
       const kr = driveKernelRefusal();
@@ -389,7 +446,17 @@ function createFreefallRuntime(opts = {}) {
     const slot = { child: null };
     task = slot;
     try {
-      if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
+      const found = await checkInstalled();
+      if (!found.installed) return { ok: false, reason: 'not-installed' };
+      if (platform === 'darwin') {
+        const problems = await macProblems(found.dir, v.mode);
+        // Stopped while the read ran: ask macOS nothing and start nothing.
+        if (slot.stopped) return { ok: false, outcome: 'stopped', output: '' };
+        if (problems.length) {
+          requestMacPermissions(found.dir, problems);
+          return { ok: false, reason: problems[0] };
+        }
+      }
       const inst = await doInstall();
       if (!inst) return { ok: false, reason: 'not-installed' };
       const st = await start();
@@ -409,11 +476,7 @@ function createFreefallRuntime(opts = {}) {
       const b = brain;
       if (!b || b.exited) return { ok: false, reason: 'brain-exited' };
       const url = brainUrl(b.port);
-      const args = [...pre, '--brain', url, '--mode', v.mode, '--text', v.text];
-      if (v.app) args.push('--private', v.app);
-      args.push('--seconds', String(v.seconds));
-      if (drive) args.push('--supervised');
-      args.push('--yes');
+      const args = platform === 'darwin' ? swiftClientArgs(url, v) : [...pre, ...rustClientArgs(url, v)];
       let child;
       try { child = spawnImpl(cmd, args, spawnOpts(childEnv('client', b.token, b.port, '', inst), drive)); } catch { return { ok: false, reason: 'spawn-failed' }; }
       slot.child = child;
@@ -537,8 +600,9 @@ function createFreefallRuntime(opts = {}) {
   }
 
   async function status() {
-    if (platform === 'darwin') {
-      return { installed: false, tag: null, brainRunning: false, taskRunning: false, platform, port: null, modes: [], tasks: [], ready: false, reason: 'mac-embedded-kernel-pending' };
+    const refused = macRefusalNow();
+    if (refused) {
+      return { installed: false, tag: null, brainRunning: false, taskRunning: false, platform, port: null, modes: [], tasks: [], ready: false, reason: refused };
     }
     const inst = await checkInstalled();
     const base = {
@@ -556,11 +620,14 @@ function createFreefallRuntime(opts = {}) {
       const rr = await remoteInputRefusal();
       if (rr) { base.modes = base.modes.filter((m) => m !== 'drive'); base.driveRefusal = rr; }
     }
-    if (!inst.installed) return { ...base, reason: 'not-installed' };
+    const mac = platform === 'darwin';
+    if (!inst.installed) return { ...base, ...(mac ? { ready: false } : {}), reason: 'not-installed' };
+    // Started before the brain probe, so the two waits do not add up.
+    const readiness = mac ? macReadiness(inst.dir) : null;
     const b = brain && !brain.exited ? brain : null;
     base.port = b ? b.port : null;
     base.brainRunning = !!b && (await probe(b.port));
-    return base;
+    return mac ? { ...base, ...(await readiness) } : base;
   }
 
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };

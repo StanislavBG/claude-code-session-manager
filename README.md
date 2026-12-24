@@ -203,6 +203,18 @@ claude plugin install session-manager-dev@session-manager
 | `sm` | Session Manager's operator: runs the app for you and leads development. |
 <!-- /list:personas -->
 
+The app installs one agent, `sm`. Missions give it a job; none sets a model.
+
+- `dev-lead`: builds one PRD.
+- `validator`: checks a finished plan.
+- `plan-reviewer`: reviews PRDs before they run.
+- `competitive-analyst`: builds the competitor matrix.
+- `demo-video-builder`: makes a demo video.
+- `project-home-builder`: writes a Project Home page.
+- `md-network-curator`: proposes doc cleanups each week.
+- `forma-artist`: makes 3D art.
+- `blender-artist`: older 3D art flow.
+
 ## Install
 
 ### Pick a path

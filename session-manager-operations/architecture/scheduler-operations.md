@@ -662,16 +662,14 @@ bwrap leaves a 0-byte placeholder file for a denyWrite path that does not exist,
 
 ### Personas today and next stage
 
-One row per file in `src/seed/agents/`. Next-stage allowance is read from the persona's `tools:`
+One row per file in `src/seed/missions/`. Next-stage allowance is read from the persona's `tools:`
 line (`WebFetch`/`WebSearch` = web; a release persona = npm registry; else none);
 `validator` and `dev-lead` keep their current profile.
 
 | Persona | Level today | Next-stage network |
 | --- | --- | --- |
-| `architect` | `tool-rules` | none |
 | `blender-artist` | `tool-rules` | none |
 | `competitive-analyst` | `tool-rules` | web |
-| `competitive-researcher` | `tool-rules` | web |
 | `demo-video-builder` | `tool-rules` | none |
 | `dev-lead` | `os-sandbox` when available | npm registry; api.github.com is allowed from the first release after 0.143.0 (commit e4a4bef7) |
 | `forma-artist` | `tool-rules` | none |

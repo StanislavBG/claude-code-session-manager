@@ -11,6 +11,17 @@ that needs a network dependency to satisfy one of these laws is a domain-model c
 
 ## Personas
 
+**One agent, many missions.** `sm` is the one shipped agent (`src/seed/agents/sm.md`). A mission is a markdown
+file holding instructions, tools, servers, packs and environment, and never a model or an effort. The lookup
+order is: shipped mission (`src/seed/missions/<id>.md`), installed agent (`~/.claude/agents`), project mission
+(`<project>/.claude/missions/<id>.md`), project agent. Model and effort come from `sm.md` (the installed copy
+when it sets a real value, else the bundled one), so one edit there changes every mission. The one exception: a
+plan-review job runs on a model that differs from the planning session's (`reviewerModelFor` in
+`src/main/scheduler/planReviewHold.cjs`). Code: `src/main/lib/persona-macro/missionLibrary.cjs`.
+
+A project adds a mission by writing `<project>/.claude/missions/<id>.md`. It is named by a PRD's `agentType`, a
+Task's agentType or a project video tool's `mission`. The ids `sm` and `claude` are reserved.
+
 **Law:** a persona's frontmatter must pass the strict schema (a concrete `model`, no silent fallback), and
 every run pins the exact agent definition it used as an immutable AgentSnapshot.
 

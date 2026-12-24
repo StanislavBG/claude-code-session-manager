@@ -49,7 +49,7 @@ separately. After any `onnxruntime-web` bump: run the refresh script and commit 
 
 ### The built-in Demo Video: language, close, sound
 
-`src/seed/agents/demo-video-builder.md` holds the rules. Decided 2026-10-31, after a Burrow report that its
+`src/seed/missions/demo-video-builder.md` holds the rules. Decided 2026-10-31, after a Burrow report that its
 videos used developer words.
 
 - **Plain language in every video.** Narration and captions target a GED reading level (Flesch-Kincaid grade 8

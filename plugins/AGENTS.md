@@ -50,8 +50,8 @@ for live consumers.
 - Do not confuse this with `.claude/` at the repo root — this repo's own unshipped local dev
   config. SM resolves `~/.claude/agents/*.md`, ignoring a same-name project
   `.claude/agents/*.md` (Claude Code may still use it for subagents);
-  `src/seed/agents/` is the shipped source for the personas
-  `src/main/seedAgentPersonas.cjs` copies into `~/.claude/agents/` (its `PERSONAS` list);
+  `src/seed/agents/` holds only `sm`, which
+  `src/main/seedAgentPersonas.cjs` copies into `~/.claude/agents/`; missions ship from `src/seed/missions/`;
   `builder` has no seed source (`~/.claude/agents/builder.md` is machine-local;
   this repo's copy is ignored). Tracked under `.claude/`:
   `settings.json` (guard hooks), `agents/builder.md`, and the `agents/page-*.md` stewards.

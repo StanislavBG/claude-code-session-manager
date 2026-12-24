@@ -108,7 +108,7 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   falls back to `<cwd>/.claude/agents/<name>.md`). A same-name project file is ignored and flagged on the agent
   sheet (`shadowedProjectPath`). The project adds its own MCP pool and skills to a session, never edits the
   agent. Caveat: the Claude Code CLI's own in-session subagent delegation may still read that project file.
-- **A MACRO is a stored hot key bundling agent, tag and prompt — not a fourth concept.** Stored machine-locally by
+- **A MACRO is a stored hot key: `sm` plus a prompt plus an optional mission, with a tag — not a fourth concept.** The run that checks work is never the run that did it (a validator or plan-review mission, never the executor's). Stored machine-locally by
   `macroLibrary.cjs` (`~/.claude/session-manager/macros.json`; `Macro.projects` = absolute cwds or `'*'`) and
   rendered by `SessionActionsBar.tsx`. Pressing one is the same act as New Session — the one IPC handler
   holding `MINT_AUTHORITY_NEW_EPIC_UI`, `composeEpicIntake`, approve out of `proposed`, send — so the
@@ -225,7 +225,7 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
 - **Where it works:** Chat, Terminal (POSIX shells only), PRD jobs and Tasks. Only PRD jobs are exempt from the
   utilization hold; Chat and Tasks stay held. An unreachable Ollama fails through the normal error paths;
   `ollamaProbe.cjs` only feeds the picker's warnings.
-- **Unsupported / elsewhere:** a validator or plan-reviewer on a local model is unsupported. Codex reaches
+- **Unsupported / elsewhere:** a validator or plan-review mission on a local model is unsupported. Codex reaches
   local models with its own `--oss`; OpenCode needs its own provider config.
 
 ## Settings is substrate, not per-Epic curation

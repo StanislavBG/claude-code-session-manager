@@ -12,7 +12,8 @@ Part of the **DESKTOP HARNESS** partition, except `main/projectPages.cjs`
   `main/lib/scheduler/scheduleJobSchema.cjs` and `main/ipcSchemas.cjs` (zod) mirror it by interface
   NAME (`ScheduleJob`, `AgentPersonaSaveInput`, …) — cite names, never line numbers.
 - `renderer/` — React app; has its own [`AGENTS.md`](renderer/AGENTS.md).
-- `seed/agents/` — the personas `main/seedAgentPersonas.cjs` copies to `~/.claude/agents`.
+- `seed/agents/` — only `sm`, which `main/seedAgentPersonas.cjs` copies to `~/.claude/agents`.
+- `seed/missions/` — the shipped missions (instructions, tools, servers; no model or effort), loaded by `missionLibrary.cjs`; see [Personas](../session-manager-operations/architecture/managed-agents-alignment.md#personas).
 - `../bin/cli.cjs` — the npx launcher.
 
 Per-file rationale:

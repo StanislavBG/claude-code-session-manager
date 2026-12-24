@@ -68,8 +68,8 @@ describe('EpicQueue — Actions toolbar', () => {
     expect(el.querySelector('[data-testid="epic-queue-actions"]')).toBeNull()
     const bar = el.querySelector('[data-testid="session-actions-bar"]') as HTMLDivElement
     expect(bar).not.toBeNull()
-    const labels = Array.from(bar.querySelectorAll('button')).map((b) => b.textContent)
-    expect(labels).toEqual(['+ New Session', 'New Macro'])
+    const labels = Array.from(bar.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') ?? b.textContent)
+    expect(labels).toEqual(['+ New Session', 'Hot keys 0', 'New Macro'])
     expect((el.querySelector('[data-testid="epic-queue-new"]') as HTMLButtonElement).className).toContain('bg-accent')
   })
 

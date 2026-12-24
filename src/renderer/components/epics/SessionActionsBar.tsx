@@ -1,9 +1,13 @@
 /**
- * SessionActionsBar — the Sessions workspace toolbar, one button per hot key.
+ * SessionActionsBar — the Sessions workspace toolbar, one chip per hot key.
  *
- * "+ New Session" is fixed; then one button per Macro shown in the active
- * project (machine-local macro library, `lib/useMacros.ts`), then "New Macro"
- * and a "⋯" manage panel (per-project visibility, edit, delete). A
+ * Built for a column as narrow as 180px; the parent owns the width. Three
+ * stacked parts: "+ New Session" (always visible); the Hot keys line, which
+ * folds the chips and carries the "New Macro" and "⋯" manage icon buttons;
+ * then one chip per Macro shown in the active project (machine-local macro
+ * library, `lib/useMacros.ts`). The manage panel (per-project visibility,
+ * edit, delete) opens inline; the macro editor and the inputs form open in a
+ * Modal, because neither fits the column. A
  * `surface: 'project-video'` macro is one project's own Video tool (Project
  * Home ▸ Video): it is never shown here — not in the strip, not in the manage
  * panel — so no other project can switch it on.
@@ -16,23 +20,39 @@
  * sends that prompt. A shortcut around the New Session card, never a second
  * creation path.
  */
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from '../../state/toast'
 import { useAgentPersonas } from '../../lib/useAgentPersonas'
 import { useMacros, macrosForProject } from '../../lib/useMacros'
 import { useMacroLaunch } from '../../lib/useMacroLaunch'
+import { useUiChromePrefs } from '../../state/uiChromePrefs'
 import { normalizeCwd } from '../../lib/knownProjectAggregate'
 import type { Macro } from '../../../preload/api'
+import { AlmanacIcon } from '../layout/AlmanacIcon'
+import { Modal } from '../ui/Modal'
 import { MacroEditor } from './MacroEditor'
 import { MacroInputsForm } from './MacroInputsForm'
 
-const BTN =
-  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
-const SECONDARY = `${BTN} bg-bg-hi text-fg-dim border-line hover:text-fg`
+/** Id in uiChromePrefs.collapsedColumns that holds the folded state. */
+const FOLD_ID = 'sidebar-hotkeys'
+
+const CHIP =
+  'inline-block h-6 max-w-full truncate rounded-md border border-line bg-bg-hi px-2 text-[11px] font-semibold text-fg-dim transition-colors'
+const ICON_BTN =
+  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fg-dim transition-colors hover:bg-bg-hi hover:text-fg disabled:opacity-40 disabled:cursor-not-allowed'
 
 function macroTooltip(m: Macro): string {
   const first = m.prompt.split('\n').find((l) => l.trim()) ?? ''
-  return `Start a new ${m.tag} session as "${m.agentName}": ${first.trim()}`
+  return `${m.label} — Start a new ${m.tag} session as "${m.agentName}": ${first.trim()}`
+}
+
+/** Modal whose body scrolls, so the form's buttons stay reachable on a short window. */
+function FormModal({ title, size, onClose, children }: { title: string; size: 'sm' | 'md'; onClose: () => void; children: ReactNode }) {
+  return (
+    <Modal open onClose={onClose} title={title} size={size}>
+      <div className="max-h-[80vh] overflow-y-auto">{children}</div>
+    </Modal>
+  )
 }
 
 function ManagePanel({
@@ -80,8 +100,9 @@ function ManagePanel({
         const all = m.projects.includes('*')
         const shown = all || (here !== null && m.projects.some((p) => normalizeCwd(p) === here))
         return (
-          <div key={m.id} data-testid="hotkey-manage-row" data-macro-id={m.id} className="flex items-center gap-1.5 text-[11.5px]">
-            <label className="flex min-w-0 flex-1 items-center gap-1.5 text-fg-dim" title={all ? 'Shown in every project' : 'Shown in this project'}>
+          <div key={m.id} data-testid="hotkey-manage-row" data-macro-id={m.id} className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11.5px]">
+            {/* flex-auto: takes its full label width, so the controls wrap below it in a narrow column. */}
+            <label className="flex min-w-0 max-w-full flex-auto items-center gap-1.5 text-fg-dim" title={all ? 'Shown in every project' : 'Shown in this project'}>
               <input
                 type="checkbox"
                 data-testid="hotkey-manage-toggle"
@@ -90,15 +111,15 @@ function ManagePanel({
                 onChange={(e) => void toggle(m, e.target.checked)}
                 aria-label={`Show ${m.label} in this project`}
               />
-              <span className="truncate text-fg">{m.label}</span>
-              {all && <span className="shrink-0 text-[10px] text-fg-faint">every project</span>}
-              {m.surface === 'project-home' && (
-                <span data-testid="hotkey-manage-surface" className="shrink-0 text-[10px] text-fg-faint">Project Home</span>
-              )}
+              <span className="truncate text-fg" title={m.label}>{m.label}</span>
             </label>
+            {all && <span className="text-[10px] text-fg-faint">every project</span>}
+            {m.surface === 'project-home' && (
+              <span data-testid="hotkey-manage-surface" className="text-[10px] text-fg-faint">Project Home</span>
+            )}
             {confirming === m.id ? (
               <>
-                <span className="text-fg-dim">{all ? 'Delete from every project?' : 'Remove from this project?'}</span>
+                <span className="min-w-0 text-fg-dim">{all ? 'Delete from every project?' : 'Remove from this project?'}</span>
                 <button type="button" data-testid="hotkey-delete-yes" onClick={() => void remove(m, all)} className="font-semibold text-red-500">
                   Yes
                 </button>
@@ -139,53 +160,52 @@ export function SessionActionsBar({ onNew, onSelect }: SessionActionsBarProps) {
   const library = all.filter((m) => m.surface !== 'project-video')
   const macros = macrosForProject(library, cwd)
   const [editor, setEditor] = useState<{ macro: Macro | null } | null>(null)
+  const folded = useUiChromePrefs((s) => s.collapsedColumns.includes(FOLD_ID))
+  const setColumnCollapsed = useUiChromePrefs((s) => s.setColumnCollapsed)
+  const hydrate = useUiChromePrefs((s) => s.hydrate)
   const [managing, setManaging] = useState(false)
   const [pending, setPending] = useState<Macro | null>(null)
 
+  useEffect(() => {
+    void hydrate()
+  }, [hydrate])
+
   return (
-    <div className="flex flex-col gap-2" data-testid="session-actions-bar">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5" data-testid="session-actions-bar">
+      <button
+        type="button"
+        onClick={onNew}
+        data-testid="epic-queue-new"
+        className="w-full truncate rounded-md border border-transparent bg-accent px-2.5 py-1 text-[11.5px] font-semibold text-white shadow-sm transition-colors"
+      >
+        + New Session
+      </button>
+
+      <div className="flex min-w-0 items-center gap-0.5">
         <button
           type="button"
-          onClick={onNew}
-          data-testid="epic-queue-new"
-          className={`${BTN} bg-accent text-white border-transparent shadow-sm`}
+          onClick={() => setColumnCollapsed(FOLD_ID, !folded)}
+          aria-expanded={!folded}
+          title={folded ? 'Show hot keys' : 'Hide hot keys'}
+          data-testid="hotkeys-toggle"
+          className="flex h-6 min-w-0 flex-1 items-center gap-1 rounded-md text-left text-[11px] font-semibold text-fg-dim transition-colors hover:text-fg"
         >
-          + New Session
-        </button>
-
-        {!loaded && (
-          <span data-testid="hotkey-loading" className={`${SECONDARY} opacity-60 cursor-default`}>
-            Loading hot keys…
+          <AlmanacIcon name={folded ? 'chevron' : 'caret'} size={12} className="shrink-0" />
+          <span className="truncate">
+            Hot keys <span className="font-normal text-fg-faint">{macros.length}</span>
           </span>
-        )}
-
-        {macros.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => (m.inputs && m.inputs.length > 0 ? setPending(m) : void launch(m))}
-            disabled={launching !== null}
-            title={macroTooltip(m)}
-            data-testid="hotkey-macro"
-            data-macro-id={m.id}
-            className={SECONDARY}
-          >
-            {launching === m.id ? 'Starting…' : m.label}
-          </button>
-        ))}
-
+        </button>
         <button
           type="button"
           onClick={() => setEditor({ macro: null })}
           disabled={!cwd}
-          title={cwd ? 'Create a hot key that starts a session with a saved agent, tag and prompt' : 'Open a project tab to create a macro'}
+          aria-label="New Macro"
+          title={cwd ? 'New Macro: create a hot key that starts a session with a saved agent, tag and prompt' : 'Open a project tab to create a macro'}
           data-testid="hotkey-new-macro"
-          className={SECONDARY}
+          className={ICON_BTN}
         >
-          New Macro
+          <AlmanacIcon name="plus" size={13} />
         </button>
-
         {library.length > 0 && (
           <button
             type="button"
@@ -194,24 +214,35 @@ export function SessionActionsBar({ onNew, onSelect }: SessionActionsBarProps) {
             aria-expanded={managing}
             title="Manage hot keys"
             data-testid="hotkey-manage"
-            className={`${SECONDARY} px-2`}
+            className={ICON_BTN}
           >
             ⋯
           </button>
         )}
       </div>
 
-      {pending && (
-        <MacroInputsForm
-          key={pending.id}
-          macro={pending}
-          onCancel={() => setPending(null)}
-          onSubmit={(values) => {
-            const m = pending
-            setPending(null)
-            void launch(m, undefined, values)
-          }}
-        />
+      {!folded && (!loaded || macros.length > 0) && (
+        <div className="flex min-w-0 flex-wrap gap-1">
+          {!loaded && (
+            <span data-testid="hotkey-loading" className={`${CHIP} leading-[22px] opacity-60 cursor-default`}>
+              Loading hot keys…
+            </span>
+          )}
+          {macros.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => (m.inputs && m.inputs.length > 0 ? setPending(m) : void launch(m))}
+              disabled={launching !== null}
+              title={macroTooltip(m)}
+              data-testid="hotkey-macro"
+              data-macro-id={m.id}
+              className={`${CHIP} hover:text-fg disabled:opacity-40 disabled:cursor-not-allowed`}
+            >
+              {launching === m.id ? 'Starting…' : m.label}
+            </button>
+          ))}
+        </div>
       )}
 
       {managing && library.length > 0 && (
@@ -224,15 +255,32 @@ export function SessionActionsBar({ onNew, onSelect }: SessionActionsBarProps) {
         />
       )}
 
+      {pending && (
+        <FormModal title="Start hot key" size="sm" onClose={() => setPending(null)}>
+          <MacroInputsForm
+            key={pending.id}
+            macro={pending}
+            onCancel={() => setPending(null)}
+            onSubmit={(values) => {
+              const m = pending
+              setPending(null)
+              void launch(m, undefined, values)
+            }}
+          />
+        </FormModal>
+      )}
+
       {editor && cwd && (
-        <MacroEditor
-          key={editor.macro?.id ?? 'new'}
-          cwd={cwd}
-          agents={personas}
-          macro={editor.macro}
-          latest={editor.macro ? library.find((m) => m.id === editor.macro!.id) ?? null : null}
-          onClose={() => setEditor(null)}
-        />
+        <FormModal title={editor.macro ? 'Edit macro' : 'New macro'} size="md" onClose={() => setEditor(null)}>
+          <MacroEditor
+            key={editor.macro?.id ?? 'new'}
+            cwd={cwd}
+            agents={personas}
+            macro={editor.macro}
+            latest={editor.macro ? library.find((m) => m.id === editor.macro!.id) ?? null : null}
+            onClose={() => setEditor(null)}
+          />
+        </FormModal>
       )}
     </div>
   )

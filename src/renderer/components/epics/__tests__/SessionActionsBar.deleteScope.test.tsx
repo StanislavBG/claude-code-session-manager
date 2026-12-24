@@ -38,7 +38,8 @@ const removeFromProject = vi.fn(async (_p: any): Promise<any> => ({ ok: true, de
 
 let container: HTMLDivElement | null = null
 let root: Root | null = null
-const q = (id: string) => container!.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+// document.body, not the container: MacroEditor opens in a portaled Modal.
+const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
 
 beforeEach(async () => {
   __resetMacrosCacheForTests()

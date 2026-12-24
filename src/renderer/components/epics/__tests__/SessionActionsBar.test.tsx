@@ -12,6 +12,7 @@ import { __resetMacrosCacheForTests } from '../../../lib/useMacros'
 import { usePromptSessions } from '../../../state/promptSessions'
 import { useSessions } from '../../../state/sessions'
 import { useChat } from '../../../state/chat'
+import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 import { toast } from '../../../state/toast'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
 import type { AgentPersona, Macro } from '../../../../preload/api'
@@ -39,6 +40,8 @@ const save = vi.fn(async (i: any) => macro({ ...i, id: i.id ?? 'new1' }))
 const setProject = vi.fn(async () => ({ ok: true as const, macro: macro() }))
 const del = vi.fn(async () => undefined)
 const removeFromProject = vi.fn(async () => ({ ok: true as const, deleted: false, macro: macro() }))
+const readJson = vi.fn(async (): Promise<any> => ({ exists: true, data: {} }))
+const writeJson = vi.fn(async (..._args: any[]) => undefined)
 const createPromptSessionSpy = vi.fn(usePromptSessions.getState().createPromptSession)
 const approveProposedSpy = vi.fn()
 const sendSpy = vi.fn()
@@ -50,6 +53,7 @@ const sendSpy = vi.fn()
     save, setProject, delete: del, removeFromProject,
     onChanged: vi.fn((h: () => void) => { changed = h; return () => { changed = null } }),
   },
+  config: { readJson, writeJson },
   promptSessions: { create: fakePromptSessionsCreate(), onEventAppended: vi.fn() },
 }
 
@@ -64,6 +68,8 @@ async function mount(el: React.ReactElement) {
   return container
 }
 const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+/** The editor and the inputs form open in a Modal, portaled to document.body. */
+const qm = (id: string) => q(document.body, id)
 const qa = (el: HTMLElement, id: string) => Array.from(el.querySelectorAll(`[data-testid="${id}"]`)) as HTMLElement[]
 
 function setValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -75,6 +81,8 @@ function setValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) 
 beforeEach(() => {
   __resetMacrosCacheForTests()
   library = []
+  useUiChromePrefs.setState({ collapsedColumns: [], hydrated: false })
+  readJson.mockClear(); writeJson.mockClear()
   usePromptSessions.setState({ sessions: {}, events: {} })
   usePromptSessions.setState({ createPromptSession: createPromptSessionSpy, approveProposed: approveProposedSpy })
   createPromptSessionSpy.mockClear(); approveProposedSpy.mockClear(); sendSpy.mockClear()
@@ -100,15 +108,16 @@ describe('SessionActionsBar', () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
     expect(q(el, 'hotkey-loading')?.textContent).toBe('Loading hot keys…')
     expect(q(el, 'hotkey-macro')).toBeNull()
+    expect(q(el, 'hotkeys-toggle')!.textContent).toBe('Hot keys 0')
     await act(async () => { release(); await gate })
     expect(qa(el, 'hotkey-macro').length).toBe(1)
     expect(q(el, 'hotkey-loading')).toBeNull()
   })
 
-  it('fresh install: exactly "+ New Session" and "New Macro", no manage button', async () => {
+  it('fresh install: exactly "+ New Session", the empty Hot keys toggle and "New Macro", no manage button', async () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
-    const labels = Array.from(el.querySelectorAll('button')).map((b) => b.textContent)
-    expect(labels).toEqual(['+ New Session', 'New Macro'])
+    const labels = Array.from(el.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') ?? b.textContent)
+    expect(labels).toEqual(['+ New Session', 'Hot keys 0', 'New Macro'])
     expect(q(el, 'hotkey-manage')).toBeNull()
   })
 
@@ -130,7 +139,7 @@ describe('SessionActionsBar', () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
     expect(qa(el, 'hotkey-macro').map((b) => b.textContent)).toEqual(['Everywhere', 'Mine'])
     expect(q(el, 'hotkey-manage')).not.toBeNull()
-    expect(qa(el, 'hotkey-macro')[1].title).toBe('Start a new bug session as "scout": Sweep it.')
+    expect(qa(el, 'hotkey-macro')[1].title).toBe('Mine — Start a new bug session as "scout": Sweep it.')
   })
 
   it('clicking a macro mints + approves + sends with its agent, tag and prompt', async () => {
@@ -155,14 +164,14 @@ describe('SessionActionsBar', () => {
   it('New Macro -> fill -> Save calls macros.save with projects [cwd]; button appears after macros:changed', async () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
     act(() => q(el, 'hotkey-new-macro')!.click())
-    expect(q(el, 'macro-editor')).not.toBeNull()
+    expect(qm('macro-editor')).not.toBeNull()
     act(() => {
-      setValue(q(el, 'macro-label') as HTMLInputElement, 'Scan')
-      setValue(q(el, 'macro-prompt') as HTMLTextAreaElement, 'Scan everything')
+      setValue(qm('macro-label') as HTMLInputElement, 'Scan')
+      setValue(qm('macro-prompt') as HTMLTextAreaElement, 'Scan everything')
     })
-    await act(async () => { q(el, 'macro-save')!.click() })
+    await act(async () => { qm('macro-save')!.click() })
     expect(save).toHaveBeenCalledWith({ label: 'Scan', agentName: 'scout', tag: 'bug', prompt: 'Scan everything', projects: [CWD], surface: 'sessions', autoStartTargets: [], scriptStart: false })
-    expect(q(el, 'macro-editor')).toBeNull()
+    expect(qm('macro-editor')).toBeNull()
 
     library = [macro({ id: 'new1', label: 'Scan' })]
     await act(async () => { changed?.() })
@@ -181,11 +190,11 @@ describe('SessionActionsBar', () => {
   it('blocks Save with empty label or prompt', async () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
     act(() => q(el, 'hotkey-new-macro')!.click())
-    const btn = q(el, 'macro-save') as HTMLButtonElement
+    const btn = qm('macro-save') as HTMLButtonElement
     expect(btn.disabled).toBe(true)
-    act(() => setValue(q(el, 'macro-label') as HTMLInputElement, 'X'))
+    act(() => setValue(qm('macro-label') as HTMLInputElement, 'X'))
     expect(btn.disabled).toBe(true)
-    act(() => setValue(q(el, 'macro-prompt') as HTMLTextAreaElement, 'Y'))
+    act(() => setValue(qm('macro-prompt') as HTMLTextAreaElement, 'Y'))
     expect(btn.disabled).toBe(false)
   })
 
@@ -319,9 +328,9 @@ describe('SessionActionsBar', () => {
     const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
     act(() => q(el, 'hotkey-manage')!.click())
     act(() => q(el, 'hotkey-edit')!.click())
-    expect((q(el, 'macro-label') as HTMLInputElement).value).toBe('Old')
-    act(() => setValue(q(el, 'macro-label') as HTMLInputElement, 'Renamed'))
-    await act(async () => { q(el, 'macro-save')!.click() })
+    expect((qm('macro-label') as HTMLInputElement).value).toBe('Old')
+    act(() => setValue(qm('macro-label') as HTMLInputElement, 'Renamed'))
+    await act(async () => { qm('macro-save')!.click() })
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'keep', label: 'Renamed', projects: [CWD, OTHER] }))
   })
 
@@ -343,13 +352,13 @@ describe('SessionActionsBar', () => {
         inputs: [{ name: 'stream', label: 'Stream', default: 'education-veggies', required: true }],
       } as Partial<Macro>)
     const submit = (el: HTMLElement) =>
-      act(async () => { q(el, 'macro-inputs-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      act(async () => { qm('macro-inputs-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
 
     it('a macro without inputs launches on click with no form', async () => {
       library = [macro()]
       const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
       await act(async () => { qa(el, 'hotkey-macro')[0].click() })
-      expect(q(el, 'macro-inputs-form')).toBeNull()
+      expect(qm('macro-inputs-form')).toBeNull()
       expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
     })
 
@@ -358,18 +367,18 @@ describe('SessionActionsBar', () => {
       const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
       await act(async () => { qa(el, 'hotkey-macro')[0].click() })
       expect(createPromptSessionSpy).not.toHaveBeenCalled()
-      expect((q(el, 'macro-input-stream') as HTMLInputElement).value).toBe('education-veggies')
+      expect((qm('macro-input-stream') as HTMLInputElement).value).toBe('education-veggies')
       await submit(el)
       expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
       expect(createPromptSessionSpy.mock.calls[0][5]).toContain('Work on education-veggies')
-      expect(q(el, 'macro-inputs-form')).toBeNull()
+      expect(qm('macro-inputs-form')).toBeNull()
     })
 
     it('passes an edited value through', async () => {
       library = [withInputs()]
       const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
       await act(async () => { qa(el, 'hotkey-macro')[0].click() })
-      act(() => setValue(q(el, 'macro-input-stream') as HTMLInputElement, 'sales-leads'))
+      act(() => setValue(qm('macro-input-stream') as HTMLInputElement, 'sales-leads'))
       await submit(el)
       expect(createPromptSessionSpy.mock.calls[0][5]).toContain('Work on sales-leads')
     })
@@ -378,9 +387,9 @@ describe('SessionActionsBar', () => {
       library = [withInputs()]
       const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
       await act(async () => { qa(el, 'hotkey-macro')[0].click() })
-      act(() => setValue(q(el, 'macro-input-stream') as HTMLInputElement, ''))
+      act(() => setValue(qm('macro-input-stream') as HTMLInputElement, ''))
       await submit(el)
-      expect(q(el, 'macro-inputs-form')!.textContent).toContain('"Stream" is required')
+      expect(qm('macro-inputs-form')!.textContent).toContain('"Stream" is required')
       expect(createPromptSessionSpy).not.toHaveBeenCalled()
     })
 
@@ -388,8 +397,8 @@ describe('SessionActionsBar', () => {
       library = [withInputs()]
       const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
       await act(async () => { qa(el, 'hotkey-macro')[0].click() })
-      act(() => q(el, 'macro-inputs-cancel')!.click())
-      expect(q(el, 'macro-inputs-form')).toBeNull()
+      act(() => qm('macro-inputs-cancel')!.click())
+      expect(qm('macro-inputs-form')).toBeNull()
       expect(createPromptSessionSpy).not.toHaveBeenCalled()
     })
   })
@@ -402,7 +411,90 @@ describe('SessionActionsBar', () => {
     // Another surface adds OTHER while the editor holds its CWD-only snapshot.
     library = [macro({ id: 'k', projects: [CWD, OTHER] })]
     await act(async () => { changed?.() })
-    await act(async () => { q(el, 'macro-save')!.click() })
+    await act(async () => { qm('macro-save')!.click() })
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'k', projects: [CWD, OTHER] }))
+  })
+
+  describe('compact column', () => {
+    const bar = () => <SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />
+
+    it('orders + New Session (full width), the Hot keys line, then the chips', async () => {
+      library = [macro(), macro({ id: 'm2', label: 'Other' })]
+      const el = await mount(bar())
+      const ids = Array.from(el.querySelectorAll('button')).map((b) => b.dataset.testid)
+      expect(ids).toEqual(['epic-queue-new', 'hotkeys-toggle', 'hotkey-new-macro', 'hotkey-manage', 'hotkey-macro', 'hotkey-macro'])
+      expect(q(el, 'epic-queue-new')!.className).toContain('w-full')
+      expect(q(el, 'hotkeys-toggle')!.textContent).toBe('Hot keys 2')
+      expect(q(el, 'hotkeys-toggle')!.getAttribute('aria-expanded')).toBe('true')
+      expect(q(el, 'hotkey-new-macro')!.getAttribute('aria-label')).toBe('New Macro')
+      expect(q(el, 'hotkey-manage')!.getAttribute('aria-label')).toBe('Manage hot keys')
+    })
+
+    it('chips are 24px tall, wrap, and truncate with the full label in the title', async () => {
+      const label = 'A very long hot key label that cannot fit in a narrow column'
+      library = [macro({ label })]
+      const el = await mount(bar())
+      const chip = q(el, 'hotkey-macro')!
+      for (const c of ['h-6', 'max-w-full', 'truncate']) expect(chip.classList.contains(c)).toBe(true)
+      expect(chip.parentElement!.classList.contains('flex-wrap')).toBe(true)
+      expect(chip.title).toContain(label)
+    })
+
+    it('fold hides the chips, keeps + New Session, persists, and survives a remount', async () => {
+      library = [macro()]
+      let el = await mount(bar())
+      await act(async () => { q(el, 'hotkeys-toggle')!.click() })
+      expect(q(el, 'hotkeys-toggle')!.getAttribute('aria-expanded')).toBe('false')
+      expect(q(el, 'hotkey-macro')).toBeNull()
+      expect(q(el, 'epic-queue-new')).not.toBeNull()
+      expect(q(el, 'hotkeys-toggle')!.textContent).toBe('Hot keys 1')
+      expect(JSON.stringify(writeJson.mock.calls)).toContain('sidebar-hotkeys')
+
+      act(() => root!.unmount())
+      container!.remove()
+      // A fresh app start: the state comes back from the prefs file, not memory.
+      useUiChromePrefs.setState({ collapsedColumns: [], hydrated: false })
+      readJson.mockResolvedValueOnce({ exists: true, data: { collapsedColumns: ['sidebar-hotkeys'] } })
+      el = await mount(bar())
+      expect(q(el, 'hotkey-macro')).toBeNull()
+      expect(q(el, 'epic-queue-new')).not.toBeNull()
+
+      await act(async () => { q(el, 'hotkeys-toggle')!.click() })
+      expect(q(el, 'hotkey-macro')).not.toBeNull()
+      expect(useUiChromePrefs.getState().collapsedColumns).not.toContain('sidebar-hotkeys')
+    })
+
+    const openEditor = (el: HTMLElement) => act(async () => { q(el, 'hotkey-new-macro')!.click() })
+    const openInputs = (el: HTMLElement) => act(async () => { q(el, 'hotkey-macro')!.click() })
+    it.each([
+      ['macro-editor', 'macro-cancel', openEditor],
+      ['macro-inputs-form', 'macro-inputs-cancel', openInputs],
+    ] as const)('%s opens in a scrolling modal; Cancel and Escape close it', async (form, cancel, open) => {
+      library = [macro({ inputs: [{ name: 'stream', label: 'Stream' }] } as Partial<Macro>)]
+      const el = await mount(bar())
+      await open(el)
+      expect(q(el, form)).toBeNull()
+      expect(qm('modal-dialog')!.contains(qm(form))).toBe(true)
+      const scroller = qm(form)!.parentElement!
+      expect(scroller.classList.contains('max-h-[80vh]')).toBe(true)
+      expect(scroller.classList.contains('overflow-y-auto')).toBe(true)
+      act(() => qm(cancel)!.click())
+      expect(qm('modal-dialog')).toBeNull()
+
+      await open(el)
+      expect(qm(form)).not.toBeNull()
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(qm('modal-dialog')).toBeNull()
+      expect(createPromptSessionSpy).not.toHaveBeenCalled()
+    })
+
+    it('the manage panel stays inline, opens while folded, and its rows wrap', async () => {
+      library = [macro()]
+      useUiChromePrefs.setState({ collapsedColumns: ['sidebar-hotkeys'], hydrated: true })
+      const el = await mount(bar())
+      act(() => q(el, 'hotkey-manage')!.click())
+      expect(q(el, 'hotkey-manage-panel')).not.toBeNull()
+      expect(q(el, 'hotkey-manage-row')!.classList.contains('flex-wrap')).toBe(true)
+    })
   })
 })

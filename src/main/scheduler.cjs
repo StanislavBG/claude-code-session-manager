@@ -5545,16 +5545,22 @@ function buildPlanReviewDigest({
  * (`plan-review-<validate>[-r<n>]`), the review round, and the plan's member
  * rows. Shared by the reviewer spawn (its --json-schema) and harvestPlanReview
  * (its `expected` slugs) so the two sides cannot drift. null when the slug is
- * not a plan-review slug or no validator row resolves. Never throws.
- * @param {{ slug?: string, cwd?: string }} job
+ * not a plan-review slug or no validator row resolves. Another Session's row
+ * (both carry a sourcePromptId and they differ) never matches, as in
+ * planReviewHold.reviewerRowsFor; the job's own Session's row wins over a row
+ * that carries none. Never throws.
+ * @param {{ slug?: string, cwd?: string, sourcePromptId?: string|null }} job
  * @param {any[]} rows
  */
 function resolvePlanReviewTarget(job, rows) {
   if (!job || typeof job.slug !== 'string' || !Array.isArray(rows)) return null;
   const m = /^plan-review-(.+?)(?:-r(\d+))?$/.exec(bareSlug(job.slug));
   if (!m) return null;
-  const validator = rows.find((r) => r && r.agentType === 'validator' && r.planReview === 'required'
-    && bareSlug(r.slug) === m[1] && (!r.cwd || r.cwd === job.cwd));
+  const own = job.sourcePromptId;
+  const matches = rows.filter((r) => r && r.agentType === 'validator' && r.planReview === 'required'
+    && bareSlug(r.slug) === m[1] && (!r.cwd || r.cwd === job.cwd)
+    && (!own || !r.sourcePromptId || r.sourcePromptId === own));
+  const validator = (own && matches.find((r) => r.sourcePromptId === own)) || matches[0];
   if (!validator) return null;
   return { validator, round: m[2] ? Number(m[2]) : 1, members: planReviewHold.planMembers(validator, rows) };
 }
@@ -5589,7 +5595,7 @@ async function planReviewSchemaForSpawn(job, rows, prdPath) {
       ? await fsp.readFile(prdPath, 'utf8')
       : await readPlanReviewPrdText(job.cwd, job.epicId || job.sourcePromptId, job.slug);
   } catch { /* live members only */ }
-  return planReviewSchemaForJob(job, rows, planReviewScopeFromPrd(text).members);
+  return planReviewSchemaForJob({ ...job, sourcePromptId: job.sourcePromptId || job.epicId }, rows, planReviewScopeFromPrd(text).members);
 }
 
 /** Text of a review job's own PRD (live or archived), or null. */
@@ -5623,7 +5629,7 @@ async function landedPlanSlugs(cwd, epicId, slugs) {
  * left the queue) from the job's own PRD. null when neither resolves.
  */
 async function resolveHarvestTarget(job, epicId, rows, readPrdText) {
-  const target = resolvePlanReviewTarget(job, rows);
+  const target = resolvePlanReviewTarget({ ...job, sourcePromptId: job.sourcePromptId || epicId }, rows);
   if (target) return { validateSlug: target.validator.slug, round: target.round, members: target.members, rowGone: false };
   let text = null;
   try { text = await readPrdText(job.cwd, epicId, job.slug); } catch { text = null; }

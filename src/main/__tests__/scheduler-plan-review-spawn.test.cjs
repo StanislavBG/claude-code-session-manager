@@ -102,4 +102,35 @@ describe('plan-reviewer spawn args', () => {
       }
     });
   });
+
+  describe('two Sessions with a plan of the same bare name', () => {
+    const row = (slug, sourcePromptId, over = {}) => ({ slug, cwd: '/p', status: 'pending', sourcePromptId, ...over });
+    const validate = (slug, sourcePromptId, dependsOn) => row(slug, sourcePromptId, { agentType: 'validator', planReview: 'required', dependsOn });
+    const rowsFor = (sessionA) => [
+      row('10-a-x', sessionA), row('11-b-x', sessionA), validate('13-validate', sessionA, ['10-a-x', '11-b-x']),
+      row('20-a-y', 'sess-b'), row('21-b-y', 'sess-b'), validate('23-validate', 'sess-b', ['20-a-y', '21-b-y']),
+    ];
+    const job = row('24-plan-review-validate', 'sess-b', { agentType: 'plan-reviewer', status: 'running' });
+    const enumOf = (schema) => [...schema.properties.prds.items.properties.prd.enum].sort();
+
+    it("allows only the job's own Session's members", () => {
+      expect(enumOf(sched.planReviewSchemaForJob(job, rowsFor('sess-a')))).toEqual(['20-a-y', '21-b-y']);
+    });
+
+    it('planReviewSchemaForSpawn uses epicId when the job has no sourcePromptId', async () => {
+      const bare = { ...job, sourcePromptId: undefined, epicId: 'sess-b' };
+      expect(enumOf(await sched.planReviewSchemaForSpawn(bare, rowsFor('sess-a'), '/nonexistent/prd.md'))).toEqual(['20-a-y', '21-b-y']);
+    });
+
+    it('a row of the same Session wins over a row that carries none', () => {
+      expect(sched.resolvePlanReviewTarget(job, rowsFor(undefined)).validator.slug).toBe('23-validate');
+    });
+
+    it("never resolves another Session's row, but a side without an id matches by bare slug", () => {
+      const onlyA = rowsFor('sess-a').slice(0, 3);
+      expect(sched.resolvePlanReviewTarget(job, onlyA)).toBe(null);
+      expect(sched.resolvePlanReviewTarget({ ...job, sourcePromptId: undefined }, onlyA).validator.slug).toBe('13-validate');
+      expect(sched.resolvePlanReviewTarget(job, rowsFor(undefined).slice(0, 3)).validator.slug).toBe('13-validate');
+    });
+  });
 });

@@ -424,4 +424,47 @@ describe('plan review harvest', () => {
       expect(rec.reviews).toHaveLength(1);
     });
   });
+
+  describe('two Sessions with a plan of the same bare name', () => {
+    const OTHER = 'def456';
+    const member = (slug, sourcePromptId) => ({ slug, cwd, status: 'pending', sourcePromptId });
+    const validate = (slug, sourcePromptId, dependsOn) => ({ ...member(slug, sourcePromptId), agentType: 'validator', planReview: 'required', dependsOn });
+    const sessionA = () => [member('10-a-x', OTHER), member('11-b-x', OTHER), validate('13-validate', OTHER, ['10-a-x', '11-b-x'])];
+    const membersB = () => [member('20-a-y', EPIC), member('21-b-y', EPIC)];
+    const okB = { prds: ['20-a-y', '21-b-y'].map((prd) => ({ prd, decision: 'ok', findings: [] })), planFindings: [] };
+    const jobB = (over = {}) => reviewJob({ slug: '24-plan-review-validate', sourcePromptId: EPIC, ...over });
+    const harvestB = async (rowsIn, deps = {}, job = jobB()) => {
+      const send = vi.fn();
+      await harvestPlanReview(job, EPIC, null, { rows: rowsIn, readStructured: () => okB, readModel: () => 'm', sendPrompt: send, ...deps });
+      return send;
+    };
+    const expectOnlyB = (send) => {
+      const rec = readPlanReview(cwd, EPIC, '23-validate');
+      expect(rec.reviews).toHaveLength(1);
+      const { planReviewPath } = require('../lib/scheduler/planReviewStore.cjs');
+      const file = planReviewPath(cwd, EPIC, '23-validate');
+      expect(path.basename(file)).toBe('23-validate.plan-review.json');
+      expect(fs.existsSync(file)).toBe(true);
+      expect(fs.existsSync(planReviewPath(cwd, EPIC, '13-validate'))).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toBe(EPIC);
+      expect(send.mock.calls[0][1].split('\n')[0]).toBe('PLAN REVIEWED: 23-validate (round 1)');
+      return rec;
+    };
+
+    test.each([
+      ['its sourcePromptId', EPIC],
+      ['the harvest epicId when the job has no sourcePromptId', undefined],
+    ])("the job's own plan is harvested, by %s", async (_n, sourcePromptId) => {
+      const send = await harvestB([...sessionA(), ...membersB(), validate('23-validate', EPIC, ['20-a-y', '21-b-y'])], {}, jobB({ sourcePromptId }));
+      expect(expectOnlyB(send).release.by).toBe('auto');
+    });
+
+    test("own validate row gone: the job PRD names the plan, not the other Session's row", async () => {
+      const { buildPlanReviewInput } = require('../lib/epic/planReviewInput.cjs');
+      const { acceptanceCriteria } = buildPlanReviewInput({ epicId: EPIC, cwd, validateSlug: '23-validate', members: [{ slug: '20-a-y' }, { slug: '21-b-y' }] });
+      const prd = `# Acceptance criteria\n\n${acceptanceCriteria.map((c, i) => `- [ ] ac-${i + 1}: ${c}`).join('\n')}\n\n# Gate\n`;
+      expectOnlyB(await harvestB([...sessionA(), ...membersB()], { readPrdText: async () => prd }));
+    });
+  });
 });

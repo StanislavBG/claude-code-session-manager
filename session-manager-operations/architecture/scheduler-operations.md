@@ -165,6 +165,8 @@ CPU busy fraction of a ~1-minute sample (`cpuSample.cjs`; `MOSTLY_IDLE_BUSY = 0.
 
 **Reconcile coverage rule.** `reconcile()` skips PRDs of any project whose queue file the read did not cover, for that pass only: it writes a `reconcile_uncovered_project` audit row (`cwd`, `skippedPrds`) and the next read, which covers the project, mints them. A project missing from a read is never treated as having an empty queue.
 
+**Unreadable runs folder.** When a PRD has no queue row and its finished state cannot be read, `reconcile()` leaves it unqueued for that pass, writes a `reconcile_runs_unreadable` audit row (with a `deferredCount`), and checks it again on the next pass, so no action is lost. This happens when listing the runs root fails with anything but ENOENT, or when a run folder or sidecar read fails with EMFILE, ENFILE, ENOMEM or EAGAIN. A missing runs folder means no runs, and a single folder failing with any other code counts as having no runs, so one permanently unreadable folder does not block new PRDs. Queueing on a failed read would run finished work again, and the dispatch guard would not catch it, because the new row's `queuedAt` is later than the finished run.
+
 **The busy fraction is net of this app's own processes** (PRD 3495). On 2026-11-22 the gate held
 launches at ratios 2.21, 1.86, 1.23 and 1.01 (threshold 0.85, 14 cores) while the app's own renderer
 averaged ~81% CPU and main ~45%: about 1.26 cores, or 9 points of a 14-core box that the gate counted

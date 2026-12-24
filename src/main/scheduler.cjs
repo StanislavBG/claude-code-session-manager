@@ -14334,6 +14334,26 @@ async function gateTreeDirt(cwd) {
 }
 
 /**
+ * Where the project at `cwd` sits inside a scratch worktree of its repo: the
+ * scratch top for a repo-root project, its subfolder otherwise. Not ok when the
+ * folder cannot be located in its repo, or the scratch's commit lacks it — a
+ * gate run anywhere else would answer for the wrong folder.
+ * @param {string} cwd
+ * @param {string} scratch top folder of the scratch worktree
+ * @returns {Promise<{ ok: true, dir: string } | { ok: false, reason: string }>}
+ */
+async function projectDirInScratch(cwd, scratch) {
+  const folder = await gitWorktree.projectFolderInRepo(cwd);
+  if (!folder.inRepo) return { ok: false, reason: 'project folder not found in its repo' };
+  if (!folder.prefix) return { ok: true, dir: scratch };
+  const dir = path.join(scratch, folder.prefix);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    return { ok: false, reason: `project folder not in the scratch checkout: ${folder.prefix}` };
+  }
+  return { ok: true, dir };
+}
+
+/**
  * Shadow gate: run a needs_review row's authored gate at the project's
  * current HEAD and record what it decided as `gateShadow`, on the verdicts
  * sidecar and the row. For every verdict this is observation only — status
@@ -14515,15 +14535,20 @@ async function runGateShadow(job) {
       try {
         await execGitAt(job.cwd, ['worktree', 'add', '--detach', scratch, job.guardHeadBefore], { timeout: 120_000 });
         added = true;
-        const deps = await linkDependencyDirs({ mainCwd: job.cwd, worktreeCwd: scratch });
-        baseSetup = deps && deps.setup ? deps.setup : null;
-        if (!isWorktreeSetupSettled(baseSetup)) {
-          // A declared setup that did not pass can leave a broken cache (cold Godot
-          // import); a base gate failing for that reason must not excuse HEAD's failures.
-          baseOutcome = { status: 'unavailable', reason: `base-setup-${baseSetup?.reason ?? 'error'}`, results: [] };
+        const project = await projectDirInScratch(job.cwd, scratch);
+        if (!project.ok) {
+          baseOutcome = { status: 'unavailable', reason: project.reason, results: [] };
         } else {
-          const r = await runGateSequence(gate.sequence, { cwd: scratch });
-          baseOutcome = r.status === 'busy' ? { status: 'unavailable', reason: 'busy', results: [] } : r;
+          const deps = await linkDependencyDirs({ mainCwd: job.cwd, worktreeCwd: project.dir });
+          baseSetup = deps && deps.setup ? deps.setup : null;
+          if (!isWorktreeSetupSettled(baseSetup)) {
+            // A declared setup that did not pass can leave a broken cache (cold Godot
+            // import); a base gate failing for that reason must not excuse HEAD's failures.
+            baseOutcome = { status: 'unavailable', reason: `base-setup-${baseSetup?.reason ?? 'error'}`, results: [] };
+          } else {
+            const r = await runGateSequence(gate.sequence, { cwd: project.dir });
+            baseOutcome = r.status === 'busy' ? { status: 'unavailable', reason: 'busy', results: [] } : r;
+          }
         }
       } catch (e) {
         baseOutcome = { status: 'unavailable', reason: `base-gate-error: ${e && e.message ? e.message : e}`, results: [] };
@@ -14657,15 +14682,21 @@ async function runFinishReviewKillHeal(job) {
     try {
       await execGitAt(cwd, ['worktree', 'add', '--detach', scratch, head], { timeout: 120_000 });
       added = true;
-      const deps = await linkDependencyDirs({ mainCwd: cwd, worktreeCwd: scratch });
-      const setup = deps && deps.setup ? deps.setup : null;
-      setupOk = setup === null || isWorktreeSetupSettled(setup);
-      if (setupOk) {
-        const r = await runGateSequence(gate.sequence, { cwd: scratch });
-        if (r.status === 'busy') return null; // nothing attempted — leave the row eligible
-        outcome = r;
+      const project = await projectDirInScratch(cwd, scratch);
+      if (!project.ok) {
+        setupOk = true; // no setup ran, so the decision must blame the gate, not the setup
+        outcome = { status: 'unavailable', reason: project.reason, results: [] };
       } else {
-        outcome = { status: 'unavailable', reason: `setup-${setup?.reason ?? 'error'}`, results: [] };
+        const deps = await linkDependencyDirs({ mainCwd: cwd, worktreeCwd: project.dir });
+        const setup = deps && deps.setup ? deps.setup : null;
+        setupOk = setup === null || isWorktreeSetupSettled(setup);
+        if (setupOk) {
+          const r = await runGateSequence(gate.sequence, { cwd: project.dir });
+          if (r.status === 'busy') return null; // nothing attempted — leave the row eligible
+          outcome = r;
+        } else {
+          outcome = { status: 'unavailable', reason: `setup-${setup?.reason ?? 'error'}`, results: [] };
+        }
       }
     } catch (e) {
       outcome = { status: 'unavailable', reason: `gate-error: ${e && e.message ? e.message : e}`, results: [] };

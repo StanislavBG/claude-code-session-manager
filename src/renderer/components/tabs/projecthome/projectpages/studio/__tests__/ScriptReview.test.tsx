@@ -107,8 +107,21 @@ describe('ScriptReview', () => {
     act(() => q('script-review-tab-claims').click())
     const claims = document.querySelectorAll<HTMLElement>('[data-testid="script-claim"]')
     expect(claims).toHaveLength(2)
+    const lit = (id: string) =>
+      document.querySelector(`[data-testid="script-line"][data-line="${id}"]`)!.classList.contains('ring-accent')
+    expect(lit('l1')).toBe(false)
     act(() => claims[0].click())
     expect(claims[0].getAttribute('aria-pressed')).toBe('true')
+    expect(lit('l1')).toBe(true)
+    expect(lit('l2')).toBe(false)
+    act(() => claims[0].click())
+    expect(lit('l1')).toBe(false)
+  })
+
+  it('pads the storyboard pane while it still fills the column', () => {
+    mount()
+    const wrapper = q('script-review-left').querySelector('[role="tablist"]')!.nextElementSibling!
+    expect(Array.from(wrapper.classList)).toEqual(expect.arrayContaining(['min-h-0', 'flex-1', 'p-4']))
   })
 
   it('Escape and the exit button close; a composing Escape does not', () => {

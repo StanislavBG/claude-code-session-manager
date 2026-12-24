@@ -116,7 +116,7 @@ export function ScriptReview(p: ScriptReviewProps) {
             </button>
           </div>
           {storyboard ? (
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 flex-1 p-4">
               <StoryboardViewer images={p.images} />
             </div>
           ) : (

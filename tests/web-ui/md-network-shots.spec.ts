@@ -210,23 +210,28 @@ test('Review MD network fix actions: Fix all, Comment and Fix session open rende
     }
 
     // `fixing=1` seeds one active fix session covering the first row.
-    const page = await openTools(browser, assets, 'light', '&fixing=1')
-    const rows = page.getByTestId('md-fix-row')
-    await expect(rows).toHaveCount(4)
-    await expect(page.getByTestId('md-fix-fixing')).toHaveCount(1)
-    const covered = rows.first()
-    await expect(covered.getByTestId('md-fix-fixing')).toHaveText('Fix session open')
-    await expect(covered.getByRole('button', { name: 'Open session' })).toBeVisible()
-    await expect(covered.getByTestId('md-fix-fix')).toBeEnabled()
-    await expect(page.getByTestId('md-fix-all')).toHaveText('Fix all (3)')
-    await covered.getByTestId('md-fix-comment').click()
-    await expectFixListFits(page)
-    await page.context().close()
+    for (const scheme of ['light', 'dark'] as const) {
+      const page = await openTools(browser, assets, scheme, '&fixing=1')
+      const rows = page.getByTestId('md-fix-row')
+      await expect(rows).toHaveCount(4)
+      await expect(page.getByTestId('md-fix-fixing')).toHaveCount(1)
+      const covered = rows.first()
+      await expect(covered.getByTestId('md-fix-fixing')).toHaveText('Fix session open')
+      await expect(covered.getByRole('button', { name: 'Open session' })).toBeVisible()
+      await expect(covered.getByTestId('md-fix-fix')).toBeEnabled()
+      await expect(page.getByTestId('md-fix-all')).toHaveText('Fix all (3)')
+      await expect(covered.getByTestId('md-fix-fixing')).toBeInViewport()
+      await shoot(page, `md-network-fix-open-${scheme}.png`)
+      await covered.getByTestId('md-fix-comment').click()
+      await expectFixListFits(page)
+      await page.context().close()
+    }
   } finally {
     await browser.close()
   }
   for (const p of shots) expect(fs.statSync(p).size).toBeGreaterThan(10_000)
   expect(shots.map((p) => path.basename(p)).sort()).toEqual([
     'md-network-fix-comment-dark.png', 'md-network-fix-comment-light.png', 'md-network-fix-narrow.png',
+    'md-network-fix-open-dark.png', 'md-network-fix-open-light.png',
   ])
 })

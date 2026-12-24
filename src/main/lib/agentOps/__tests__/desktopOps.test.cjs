@@ -1,7 +1,7 @@
 'use strict';
 const { refusalText } = require('../../desktop/desktopContract.cjs');
 // desktop.status / desktop.run_task ops over the same functions as /admin/desktop/*.
-import { test, expect, vi } from 'vitest';
+import { test, expect } from 'vitest';
 const { EventEmitter } = require('events');
 const { registerAgentOpsRoutes, listOps } = require('../agentOps.cjs');
 const desktopOps = require('../ops/desktop.cjs');
@@ -109,27 +109,11 @@ test('ops.list shows the RunTaskSchema fields, closed', () => {
   expect(js).toContain('"additionalProperties":false');
 });
 
-test('provider-not-local refusal text names the refused provider (op message carries it)', async () => {
-  expect(refusalText('provider-not-local', 'Freefall.app uses OpenAI')).toMatch(/OpenAI/);
-  const r = await desktopOps.find((o) => o.name === 'desktop.run_task').run(ARGS, {
-    originClaudeSessionId: 'S', deps: { desktopDeps: {
-      runtime: { runTask: async () => ({ ok: false, reason: 'provider-not-local', detail: 'Freefall.app uses OpenAI' }) },
-      readSettings: () => ({ enabled: true }), audit: () => {}, now: () => 'T',
-      isInstalled: () => ({ installed: true }), platform: 'linux', readPin: () => ({ tag: 'v1' }),
-    } },
-  });
-  expect(r.message).toMatch(/OpenAI/);
-});
-
-test('darwin: run_task answers mac-embedded-kernel-pending, never touches the control socket', async () => {
-  const sock = require('../../desktop/freefallControlSocket.cjs');
-  const spy = vi.spyOn(sock, 'call');
+test('darwin: run_task answers mac-embedded-kernel-pending, never runs', async () => {
   const { call, runs } = setup({ installed: true, platform: 'darwin' });
   const r = await call('set', 'desktop.run_task', ARGS);
   expect(r.body.result).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect(runs).toHaveLength(0);
-  expect(spy).not.toHaveBeenCalled();
-  spy.mockRestore();
 });
 
 test('desktop.status with driveRefusal remote-input-unavailable yields the cannot-click sentence', async () => {

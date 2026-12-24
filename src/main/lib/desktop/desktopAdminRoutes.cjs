@@ -34,7 +34,7 @@ const { RunTaskSchema, issueText, buildAuditEntry, outcomeOf, notInstalledCheck 
 let runtime = null;
 
 /**
- * Build the production runtime. o (tests): { home, platform, arch, fetchImpl, spawnImpl, settings, controlCall }.
+ * Build the production runtime. o (tests): { home, platform, arch, fetchImpl, spawnImpl, settings }.
  * install() may download (start/run-task, after the isInstalled pre-check); isInstalled() never does.
  */
 function buildDesktopRuntime(o = {}) {
@@ -46,8 +46,6 @@ function buildDesktopRuntime(o = {}) {
   const where = { home: o.home, platform: o.platform, arch: o.arch };
   return createFreefallRuntime({
       platform: o.platform,
-      controlCall: o.controlCall,
-      ...(o.macReadiness ? { macReadiness: o.macReadiness } : {}),
       ...(o.probeRemoteInput ? { probeRemoteInput: o.probeRemoteInput } : {}),
       ...(o.env ? { env: o.env } : {}),
       install: () => ensureInstalled({ ...where, fetchImpl: o.fetchImpl, spawnImpl: o.spawnImpl }),

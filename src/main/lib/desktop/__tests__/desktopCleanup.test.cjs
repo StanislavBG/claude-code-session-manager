@@ -79,7 +79,6 @@ test('present targets are reported removed; real rm deletes them', async () => {
 test('rm failure lands in failed[], others still attempted, desktop.json set enabled:false', async () => {
   const home = mkHome();
   ds.writeDesktopSettings({ enabled: true, provider: 'ollama:m' }, home);
-  ds.setMacPrefsWrittenAt(5, home);
   const bad = path.join(home, '.freefall');
   const f = fakes(bad);
   const r = await removeDesktopControl({ platform: 'linux', home, ...f.opts });
@@ -87,7 +86,15 @@ test('rm failure lands in failed[], others still attempted, desktop.json set ena
   expect(r.failed).toEqual([{ path: bad, error: 'EBUSY' }]);
   expect(f.log.filter((l) => l[0] === 'rm').length).toBe(4);
   expect(ds.readDesktopSettings(home)).toMatchObject({ enabled: false, provider: 'ollama:m' });
-  expect(ds.getMacPrefsWrittenAt(home)).toBe(null);
+});
+
+test.each(['linux', 'win32', 'darwin'])('%s: ok, desktop.json ends enabled:false without the legacy macPrefsWrittenAt key', async (platform) => {
+  const home = mkHome();
+  ds.writeDesktopSettings({ enabled: true, provider: 'ollama:m' }, home);
+  const file = ds.settingsPath(home);
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), macPrefsWrittenAt: 5 }));
+  expect((await removeDesktopControl({ platform, home, ...fakes().opts })).ok).toBe(true);
+  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...ds.DEFAULTS, enabled: false, provider: 'ollama:m' });
 });
 
 test('works while disabled; stopAll throwing does not throw', async () => {

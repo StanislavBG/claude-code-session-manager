@@ -59,9 +59,7 @@ test('not installed: both paths answer not-installed without downloading or runn
   expect(h.audits.map((l) => l.outcome)).toEqual(['not-installed', 'not-installed']);
 });
 
-test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without probing the socket', async () => {
-  const sock = require('../freefallControlSocket.cjs');
-  const spy = vi.spyOn(sock, 'call');
+test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without probing the install', async () => {
   const yes = () => ({ installed: true });
   expect(await contract.notInstalledCheck({ isInstalled: yes, platform: 'darwin' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), platform: 'linux' })).toEqual({ ok: false, reason: 'not-installed' });
@@ -72,8 +70,6 @@ test('notInstalledCheck: darwin answers mac-embedded-kernel-pending without prob
   expect(await h.viaIpc(ok)).toEqual(want);
   expect(await h.viaHttp(ok)).toEqual(want);
   expect(h.rt.runTask).not.toHaveBeenCalled();
-  expect(spy).not.toHaveBeenCalled();
-  spy.mockRestore();
 });
 
 test('RunTaskSchema: strict, no supervised, 900 for drive only', () => {

@@ -3,26 +3,24 @@ import { test, expect } from 'vitest';
 const fs = require('node:fs');
 const path = require('node:path');
 const { REFUSAL_TEXT, refusalText, NOT_INSTALLED } = require('../desktopContract.cjs');
-const { MACOS_REASON } = require('../freefallRuntime.cjs');
 
-const FILES = ['freefallRuntime.cjs', 'desktopAdminRoutes.cjs', 'desktopIpc.cjs', 'desktopContract.cjs', 'desktopSettings.cjs', 'freefallMacReadiness.cjs'];
+const FILES = ['freefallRuntime.cjs', 'desktopAdminRoutes.cjs', 'desktopIpc.cjs', 'desktopContract.cjs', 'desktopSettings.cjs'];
 
 test('every reason/error literal and exported constant has a plain sentence', () => {
-  const codes = new Set([MACOS_REASON, NOT_INSTALLED.reason, 'desktop-control-off']);
+  const codes = new Set([NOT_INSTALLED.reason, 'desktop-control-off']);
   for (const f of FILES) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
     for (const m of src.matchAll(/\b(?:reason|error): '([a-z-]+)'/g)) codes.add(m[1]);
-    for (const m of src.matchAll(/add\('([a-z-]+)'\)/g)) codes.add(m[1]);
   }
-  expect(codes.size).toBeGreaterThan(20);
+  expect(codes.size).toBeGreaterThan(15);
   for (const c of codes) expect(REFUSAL_TEXT[c], c).toEqual(expect.any(String));
 });
 
-test('5843/5844 codes are present', () => {
-  for (const c of ['provider-not-local', 'provider-unknown', 'demo-provider', 'provider-unsupported-on-mac', 'restart-needed', 'accessibility-off', 'app-not-running', 'onboarding-incomplete', 'control-socket-closed', 'mode-unavailable-for-provider']) {
-    expect(REFUSAL_TEXT[c], c).toEqual(expect.any(String));
+test('codes only the retired Freefall.app bridge produced are gone; permission and renderer codes stay', () => {
+  for (const c of ['macos-use-freefall-app', 'app-not-running', 'onboarding-incomplete', 'control-socket-closed', 'readiness-stale', 'readiness-unreadable', 'demo-provider', 'freefall-refused', 'mode-unavailable-for-provider', 'provider-unsupported-on-mac', 'provider-not-local', 'provider-unknown', 'prefs-write-failed']) {
+    expect(Object.hasOwn(REFUSAL_TEXT, c), c).toBe(false);
   }
-  expect(refusalText('mode-unavailable-for-provider')).toMatch(/Demo provider only allows dry-run and guide/);
+  for (const c of ['accessibility-off', 'screen-recording-off', 'restart-needed', 'mac-embedded-kernel-pending']) expect(REFUSAL_TEXT[c], c).toEqual(expect.any(String));
 });
 
 test('unknown code gets a generic sentence, never the raw code', () => {

@@ -117,7 +117,6 @@ async function removeDesktopControl(opts = {}) {
     try {
       const ds = require('./desktopSettings.cjs');
       const w = ds.writeDesktopSettings({ enabled: false }, settingsHome);
-      ds.clearMacPrefsWrittenAt(settingsHome);
       if (!w.ok) failed.push({ path: ds.settingsPath(settingsHome), error: w.reason });
     } catch (e) {
       failed.push({ path: 'desktop.json', error: errText(e) });

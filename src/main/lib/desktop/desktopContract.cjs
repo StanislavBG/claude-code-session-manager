@@ -91,8 +91,6 @@ const UNKNOWN_TEXT = require('./desktopRefusals.json')._unknown;
 function refusalText(code, detail) {
   const known = typeof code === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code);
   if (!known) return UNKNOWN_TEXT;
-  // provider-not-local names the refused provider (detail: "Freefall.app uses <name>").
-  if (code === 'provider-not-local' && typeof detail === 'string' && detail.trim()) return `${REFUSAL_TEXT[code]} (${detail.trim().slice(0, 100)})`;
   // kernel-failed speaks the kernel's last line: home -> '~', one line, <=120 chars.
   if (code === 'kernel-failed' && typeof detail === 'string') {
     const home = require('os').homedir();

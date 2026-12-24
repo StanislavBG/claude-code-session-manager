@@ -135,7 +135,7 @@ test('desktop.set_settings on darwin only writes desktop.json: zero execFile cal
   const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'opsapply-'));
   const execCalls = [];
-  const { call } = setup({}, { desktopApplyOpts: { home, platform: 'darwin', execFile: async (c, a) => { execCalls.push([c, ...a]); return ''; }, macReadiness: async () => ({ running: true }) } });
+  const { call } = setup({}, { desktopApplyOpts: { home, platform: 'darwin', execFile: async (c, a) => { execCalls.push([c, ...a]); return ''; } } });
   const res = await call('desktop.set_settings', { provider: 'ollama:llava:7b' });
   expect(res.status).toBe(200);
   expect(res.body.result).toMatchObject({ ok: true, restartNeeded: false, settings: { provider: 'ollama:llava:7b' } });

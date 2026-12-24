@@ -15,9 +15,6 @@ const net = require('node:net');
 const path = require('node:path');
 const { cleanChildEnv } = require('../process/cleanEnv.cjs');
 const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
-const freefallControlSocket = require('./freefallControlSocket.cjs');
-const { readMacReadiness } = require('./freefallMacReadiness.cjs');
-const desktopSettings = require('./desktopSettings.cjs');
 const { binsFor } = require('./smArchiveLayout.cjs');
 const { withMessage, TASK_MAX_SECONDS, DRIVE_MAX_SECONDS } = require('./desktopContract.cjs');
 const freefallPin = require('./freefallPin.cjs');
@@ -42,7 +39,6 @@ const NO_PIPEWIRE_LINE = /^.*no PipeWire support.*$/m;
 const NO_REMOTE_DESKTOP_LINE = /^.*org\.freedesktop\.portal\.RemoteDesktop.*$/m;
 /** Last non-empty line of s, or ''. */
 const lastLine = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
-const { MAC_PROVIDERS, LOCAL_MAC_PROVIDERS } = desktopSettings;
 
 const HOST = '127.0.0.1';
 const PORT = 8765;
@@ -60,10 +56,7 @@ const READY_TIMEOUT_MS = 15000;
 const PROBE_INTERVAL_MS = 250;
 const OUTPUT_CAP = 8 * 1024;
 const MODES = ['dry-run', 'guide', 'background', 'drive'];
-const MACOS_REASON = 'macos-use-freefall-app';
 const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/;
-const MAC_POLL_MS = 500;
-const MAC_READY_MS = 15000;
 const APP_RE = /^[\w .+-]{1,80}$/;
 const SM_APP_ID = 'run.bilko.session-manager.desktop';
 /** Root names from the archive contract; python as a native path. */
@@ -118,21 +111,6 @@ function vendorKeys(provider) {
   return Object.prototype.hasOwnProperty.call(VENDOR_KEYS, v) ? VENDOR_KEYS[v] : [];
 }
 
-const LOG_TAIL_BYTES = 64 * 1024;
-
-/** Last `bytes` of a file as utf8 text; throws when unreadable. */
-async function defaultReadTail(file, bytes) {
-  const fh = await require('node:fs/promises').open(file, 'r');
-  try {
-    const { size } = await fh.stat();
-    const len = Math.min(size, bytes);
-    const buf = Buffer.alloc(len);
-    await fh.read(buf, 0, len, size - len);
-    return buf.toString('utf8');
-  } finally { await fh.close(); }
-}
-
-const READINESS_CACHE_MS = 2000;
 const REMOTE_INPUT_PROBE_MS = 1500;
 const REMOTE_INPUT_FALSE_TTL_MS = 60000;
 // busctl stderr that means the portal really lacks the RemoteDesktop interface.
@@ -223,24 +201,7 @@ function createFreefallRuntime(opts = {}) {
     return !!pin && inst.installed && inst.tag === pin.smReleaseTag;
   }
   const readyTimeoutMs = opts.readyTimeoutMs || READY_TIMEOUT_MS;
-  const controlCall = opts.controlCall || ((op, args) => freefallControlSocket.call(op, args));
   const isPortFree = opts.isPortFree || defaultIsPortFree;
-  const macReadinessRaw = opts.macReadiness || (() => readMacReadiness({ platform, execFile: opts.execFile }));
-  const settingsGeneration = opts.settingsGeneration || desktopSettings.getSettingsGeneration;
-  // readMacReadiness spawns 5 processes; status() and the run_task guard share one result for 2 s.
-  // A settings write (generation bump) invalidates it.
-  let rdCache = null; // { at, gen, promise }
-  function macReadiness() {
-    const t = now(); const gen = settingsGeneration();
-    if (rdCache && rdCache.gen === gen && t - rdCache.at >= 0 && t - rdCache.at < READINESS_CACHE_MS) return rdCache.promise;
-    const promise = Promise.resolve().then(macReadinessRaw);
-    const entry = { at: t, gen, promise };
-    rdCache = entry;
-    promise.catch(() => { if (rdCache === entry) rdCache = null; });
-    return promise;
-  }
-  const readTail = opts.readTail || defaultReadTail;
-  const brainLogPath = opts.brainLogPath || path.join(require('node:os').homedir(), 'Library', 'Logs', 'Freefall', 'brain.log');
   const kill = (pid, sig) => killTree(pid, sig, { platform, kill: opts.kill, execFile: opts.execFile });
 
   let brain = null; // { child, provider, exited }
@@ -323,99 +284,9 @@ function createFreefallRuntime(opts = {}) {
     brain = null;
   }
 
-  /** Returns the app's task list, or null when the control socket fails. */
-  async function macTasks() {
-    try {
-      const v = await controlCall('tasks', {});
-      return Array.isArray(v) ? v : (v && Array.isArray(v.tasks) ? v.tasks : []);
-    } catch { return null; }
-  }
-
-  function macBusy(tasks) {
-    return !!tasks && tasks.some((t) => t && (t.outcome === null || t.outcome === undefined));
-  }
-
-  const prefsWrittenAt = opts.prefsWrittenAt || (() => desktopSettings.getMacPrefsWrittenAt(opts.home));
-  const clearPrefsWrittenAt = opts.clearPrefsWrittenAt || (() => desktopSettings.clearMacPrefsWrittenAt(opts.home));
-
-  /** Provider guard, in order: unknown/unreadable, Demo, hosted w/o consent, restart pending. */
-  async function macProviderGuard() {
-    let rd = null;
-    try { rd = await macReadiness(); } catch { rd = null; }
-    const name = rd && typeof rd.provider === 'string' && rd.provider ? rd.provider : null;
-    if (!name || !MAC_PROVIDERS.includes(name)) return { ok: false, reason: 'provider-unknown', ...(name ? { detail: name.slice(0, 80) } : {}) };
-    if (name === 'Demo') return { ok: false, reason: 'demo-provider' };
-    if (!LOCAL_MAC_PROVIDERS.includes(name) && !readSettings().hostedConsent) {
-      return { ok: false, reason: 'provider-not-local', detail: `Freefall.app uses ${name}`, provider: name };
-    }
-    const w = prefsWrittenAt();
-    if (w !== null && w !== undefined) {
-      if (rd.running && typeof rd.launchedAt === 'number' && rd.launchedAt > w) clearPrefsWrittenAt();
-      else if (rd.running) return { ok: false, reason: 'restart-needed' };
-    }
-    return null;
-  }
-
-  /** The real reason Freefall.app cannot be reached, in order: not running, onboarding, socket closed. */
-  async function macCause() {
-    let rd = null;
-    try { rd = await macReadiness(); } catch { rd = null; }
-    if (!rd || !rd.running) return 'app-not-running';
-    if (Array.isArray(rd.problems) && rd.problems.some((p) => p && p.code === 'onboarding-incomplete')) return 'onboarding-incomplete';
-    return 'control-socket-closed';
-  }
-
-  /** Cause of a stopped task from the tail of Freefall's brain.log, or null; never throws. */
-  async function stoppedCause() {
-    try {
-      const t = String(await readTail(brainLogPath, LOG_TAIL_BYTES));
-      if (/Accessibility is off|no frames captured/.test(t)) return 'accessibility-off';
-    } catch { /* unreadable: no cause */ }
-    return null;
-  }
-
-  async function macRunTask(v) {
-    const refused = await macProviderGuard();
-    if (refused) return refused;
-    let tasks = await macTasks();
-    if (!tasks) {
-      const st = await start();
-      if (!st.ok) return { ok: false, reason: st.reason };
-      tasks = await macTasks();
-    }
-    if (macBusy(tasks)) return { ok: false, reason: 'busy' };
-    try {
-      const value = await controlCall('run_task', { text: v.text, mode: v.mode });
-      if (!value || typeof value.task_id !== 'string' && typeof value.task_id !== 'number') return { ok: false, reason: 'bad-response' };
-      return { ok: true, outcome: 'started', taskId: value.task_id };
-    } catch (e) {
-      const reason = e && e.reason;
-      if (reason === 'brain-not-running') return { ok: false, reason: await macCause() };
-      const msg = String((e && e.message) || '');
-      if (/mode unavailable on this client/i.test(msg)) return { ok: false, reason: 'mode-unavailable-for-provider' };
-      return { ok: false, reason: 'freefall-refused', detail: String((e && e.message) || reason || 'error').slice(0, 200) };
-    }
-  }
-
   async function startInner() {
     if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
     const { provider } = readSettings();
-    if (platform === 'darwin') {
-      if (await macTasks()) return { ok: true };
-      if (!(await checkInstalled()).installed) return { ok: false, reason: 'not-installed' };
-      const inst = await doInstall();
-      if (!inst) return { ok: false, reason: 'not-installed' };
-      try {
-        const child = spawnImpl('open', ['-a', path.join(inst.dir, 'Freefall.app')], { ...detachedSpawnOpts({ platform }), stdio: 'ignore' });
-        if (child && typeof child.unref === 'function') child.unref();
-      } catch { return { ok: false, reason: 'spawn-failed' }; }
-      const deadline = now() + MAC_READY_MS;
-      for (;;) {
-        await sleep(MAC_POLL_MS);
-        if (await macTasks()) return { ok: true };
-        if (now() >= deadline) return { ok: false, reason: await macCause() };
-      }
-    }
     if (brain && !brain.exited) {
       if (brain.provider === provider) return { ok: true };
       killBrain();
@@ -463,9 +334,6 @@ function createFreefallRuntime(opts = {}) {
 
   function stopTask() {
     if (platform === 'darwin') return { ok: true, stopped: false };
-    if (platform === 'darwin') {
-      return controlCall('stop', {}).then(() => ({ ok: true, stopped: true }), () => ({ ok: true, stopped: false }));
-    }
     if (!task) return { ok: true, stopped: false };
     if (task.child && task.child.pid) kill(task.child.pid, 'SIGTERM');
     task.stopped = true;
@@ -503,9 +371,6 @@ function createFreefallRuntime(opts = {}) {
     const v = validate(input);
     if (v.error) return { ok: false, reason: v.error };
     if (platform === 'darwin') return { ok: false, reason: 'mac-embedded-kernel-pending' };
-    if (platform === 'darwin') {
-      try { return await macRunTask(v); } catch { return { ok: false, reason: await macCause().catch(() => 'app-not-running') }; }
-    }
     const drive = v.mode === 'drive';
     if (drive) {
       const kr = driveKernelRefusal();
@@ -683,38 +548,13 @@ function createFreefallRuntime(opts = {}) {
       taskRunning: !!task,
       platform,
       port: null,
-      modes: platform === 'darwin' ? [] : MODES.filter((m) => m !== 'drive' || driveKernelRefusal() === null),
+      modes: MODES.filter((m) => m !== 'drive' || driveKernelRefusal() === null),
     };
-    if (platform !== 'darwin') {
-      const kr = driveKernelRefusal();
-      if (kr) base.driveRefusal = kr;
-      else if (inst.installed) {
-        const rr = await remoteInputRefusal();
-        if (rr) { base.modes = base.modes.filter((m) => m !== 'drive'); base.driveRefusal = rr; }
-      }
-    }
-    if (platform === 'darwin') {
-      const [tasks, readiness] = await Promise.all([macTasks(), Promise.resolve().then(macReadiness).catch(() => null)]);
-      const rdOk = !!readiness && Array.isArray(readiness.problems) && readiness.problems.length === 0;
-      if (!tasks) {
-        const has = (c) => !!readiness && Array.isArray(readiness.problems) && readiness.problems.some((p) => p && p.code === c);
-        const reason = !readiness || !readiness.running ? 'app-not-running' : has('onboarding-incomplete') ? 'onboarding-incomplete' : 'control-socket-closed';
-        return { ...base, tasks: [], reason, readiness, ready: false };
-      }
-      const mapped = tasks.map((t) => ({ task_id: t && t.task_id, state: t && t.state, outcome: t && t.outcome !== undefined ? t.outcome : null }));
-      if (mapped.some((t) => t.outcome === 'stopped')) {
-        const cause = await stoppedCause();
-        if (cause) for (const t of mapped) if (t.outcome === 'stopped') t.cause = cause;
-      }
-      return {
-        ...base,
-        readiness,
-        ready: rdOk,
-        brainRunning: true,
-        taskRunning: macBusy(tasks),
-        tasks: mapped,
-        modes: MODES.slice(),
-      };
+    const kr = driveKernelRefusal();
+    if (kr) base.driveRefusal = kr;
+    else if (inst.installed) {
+      const rr = await remoteInputRefusal();
+      if (rr) { base.modes = base.modes.filter((m) => m !== 'drive'); base.driveRefusal = rr; }
     }
     if (!inst.installed) return { ...base, reason: 'not-installed' };
     const b = brain && !brain.exited ? brain : null;
@@ -726,4 +566,4 @@ function createFreefallRuntime(opts = {}) {
   return { start, stop, stopAll: stop, stopAllSync, status, runTask, stopTask };
 }
 
-module.exports = { PORTAL_WAIT_LINE, lastLine, DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, MACOS_REASON, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };
+module.exports = { PORTAL_WAIT_LINE, lastLine, DRIVE_MAX_SECONDS, clampCountdown, smKernelEnv, SM_APP_ID, createFreefallRuntime, BRAIN_URL, PORT, defaultIsPortFree, vendorKeys };

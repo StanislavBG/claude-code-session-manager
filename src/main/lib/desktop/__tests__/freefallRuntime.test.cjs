@@ -6,7 +6,7 @@
 
 import { test, expect, vi, afterEach, describe } from 'vitest';
 const { EventEmitter } = require('node:events');
-const { createFreefallRuntime, MACOS_REASON } = require('../freefallRuntime.cjs');
+const { createFreefallRuntime } = require('../freefallRuntime.cjs');
 
 const INST = { ok: true, tag: 'vTEST-fixture', dir: '/fx/ff', entry: '/fx/ff/FreeFall.AppImage' };
 let nextPid = 100;
@@ -47,9 +47,6 @@ function harness(o = {}) {
     platform: o.platform || 'linux',
     install: o.install || vi.fn(async () => (o.notInstalled ? { ok: false, reason: 'download-failed' } : INST)),
     isInstalled: vi.fn(() => (o.notInstalled ? { installed: false, tag: 'vTEST-fixture' } : { installed: true, tag: o.installedTag || INST.tag })),
-    controlCall: o.controlCall,
-    macReadiness: async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] }),
-    prefsWrittenAt: () => null,
     spawnImpl,
     settings,
     connectProbe: vi.fn(async () => listening),
@@ -210,32 +207,18 @@ test('ac-5 refusals, consent, busy, timeout', async () => {
   expect((await p).outcome).toBe('timeout');
 });
 
-function macHarness(o = {}) {
-  const calls = [];
+function macHarness() {
   const spawns = [];
-  let t = 0;
-  const controlCall = vi.fn(async (op, args) => {
-    calls.push({ op, args });
-    return o.answer(op, args, calls);
-  });
   const rt = createFreefallRuntime({
     log: vi.fn(),
     platform: 'darwin',
     install: async () => INST, isInstalled: () => ({ installed: true, tag: INST.tag }),
     spawnImpl: (cmd, args) => { const c = fakeChild(); spawns.push({ cmd, args }); return c; },
-    settings: () => ({ provider: 'anthropic:x', hostedConsent: o.hostedConsent === true }),
+    settings: () => ({ provider: 'anthropic:x', hostedConsent: false }),
     connectProbe: async () => false,
     isPortFree: async () => true,
-    controlCall,
-    macReadiness: o.readiness || (async () => ({ provider: 'Local', running: true, launchedAt: 0, problems: [] })),
-    prefsWrittenAt: o.prefsWrittenAt || (() => null),
-    clearPrefsWrittenAt: o.clearPrefsWrittenAt || (() => {}),
-    ...(o.settingsGeneration ? { settingsGeneration: o.settingsGeneration } : {}),
-    sleep: async (ms) => { t += ms; },
-    now: () => t,
-    ...(o.readTail ? { readTail: o.readTail } : {}),
   });
-  return { rt, calls, spawns };
+  return { rt, spawns };
 }
 
 test('ac-6 status, stop, stopAllSync', async () => {
@@ -308,17 +291,14 @@ test('status() never calls install; start/runTask refuse not-installed without i
 
 
 
-test('darwin: start/runTask/status answer mac-embedded-kernel-pending; never open, socket or readiness', async () => {
-  const readiness = vi.fn(async () => ({ running: true, problems: [] }));
-  const h = macHarness({ answer: () => [], readiness });
+test('darwin: start/runTask/status answer mac-embedded-kernel-pending; never spawn', async () => {
+  const h = macHarness();
   expect(await h.rt.start()).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
   expect(await h.rt.runTask({ text: 'hi', mode: 'drive' })).toEqual({ ok: false, reason: 'mac-embedded-kernel-pending' });
   const st = await h.rt.status();
   expect(st).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending', platform: 'darwin' });
   expect(await h.rt.stopTask()).toEqual({ ok: true, stopped: false });
   expect(h.spawns).toHaveLength(0);
-  expect(h.calls).toHaveLength(0);
-  expect(readiness).not.toHaveBeenCalled();
 });
 
 test('client capture-format failure maps to capture-format-unsupported; other errors stay unmapped', async () => {

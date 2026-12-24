@@ -12,7 +12,8 @@ const validator = (deps, extra = {}) => row('90-validate', {
 });
 const NOW = Date.parse('2026-01-01T01:00:00Z');
 const HOUR = 3600 * 1000;
-const plan3 = () => [row('1-a'), row('2-b'), row('3-c'), validator(['a', 'b', 'c'])];
+const plan3 = (extra = {}) => [row('1-a'), row('2-b'), row('3-c'), validator(['a', 'b', 'c'], extra)];
+const HELD0 = { planReviewHeldAt: '2026-01-01T00:00:00Z' };
 
 describe('planReviewHold rules', () => {
   it('2-PRD independent plan is not held', () => {
@@ -42,37 +43,16 @@ describe('planReviewHold rules', () => {
     const r = hold.computePlanReviewHolds(plan3(), { validate: { release: null } }, { now: NOW, holdMs: HOUR });
     expect(r.held.size).toBe(3);
   });
-  it('expires after holdMs', () => {
-    const r = hold.computePlanReviewHolds(plan3(), {}, { now: NOW + 5 * HOUR, holdMs: 4 * HOUR });
-    expect(r.expired).toEqual(['90-validate']);
-    const fresh = hold.computePlanReviewHolds(plan3(), {}, { now: NOW, holdMs: 4 * HOUR });
-    expect(fresh.expired).toEqual([]);
+  it('expires holdMs after planReviewHeldAt', () => {
+    const at = (now) => hold.computePlanReviewHolds(plan3(HELD0), {}, { now, holdMs: 4 * HOUR }).expired;
+    expect(at(NOW + 5 * HOUR)).toEqual(['90-validate']);
+    expect(at(NOW)).toEqual([]);
   });
-  it('hold starts at the first review at, not the validator createdAt', () => {
-    const now = NOW + 5 * HOUR;
-    const rec = { validate: { reviews: [{ at: new Date(now - HOUR).toISOString() }] } };
-    const r = hold.computePlanReviewHolds(plan3(), rec, { now, holdMs: 4 * HOUR });
+  it('an old queuedAt/createdAt alone never expires an unstamped plan', () => {
+    const r = hold.computePlanReviewHolds(plan3({ createdAt: '2026-01-01T00:00:00Z' }), {}, { now: NOW + 50 * HOUR, holdMs: 4 * HOUR });
     expect(r.expired).toEqual([]);
-    expect(r.needsReview).toEqual([]);
-    const old = hold.computePlanReviewHolds(plan3(), {}, { now, holdMs: 4 * HOUR });
-    expect(old.expired).toEqual(['90-validate']);
-  });
-  it('queuedAt older than holdMs (no createdAt, no review) is expired', () => {
-    const r = hold.computePlanReviewHolds(plan3(), {}, { now: NOW + 5 * HOUR, holdMs: 4 * HOUR });
-    expect(plan3()[3].createdAt).toBeUndefined();
-    expect(r.expired).toEqual(['90-validate']);
-  });
-  it('queuedAt within holdMs is not expired', () => {
-    const r = hold.computePlanReviewHolds(plan3(), {}, { now: NOW + 3 * HOUR, holdMs: 4 * HOUR });
-    expect(r.expired).toEqual([]);
-  });
-  it('planReviewHeldAt alone older than holdMs is expired', () => {
-    const rows = [row('1-a'), row('2-b'), row('3-c'),
-      validator(['a', 'b', 'c'], { queuedAt: undefined, planReviewHeldAt: '2026-01-01T00:00:00Z' })];
-    const r = hold.computePlanReviewHolds(rows, {}, { now: NOW + 5 * HOUR, holdMs: 4 * HOUR });
-    expect(r.expired).toEqual(['90-validate']);
-    const fresh = hold.computePlanReviewHolds(rows, {}, { now: NOW + HOUR, holdMs: 4 * HOUR });
-    expect(fresh.expired).toEqual([]);
+    expect(r.needsReview).toEqual(['90-validate']);
+    expect(r.held.size).toBe(3);
   });
   it('ignores rows from another cwd', () => {
     const rows = [row('1-a'), row('2-b'), row('3-c', { cwd: '/other' }), validator(['a', 'b', 'c'])];
@@ -88,6 +68,58 @@ describe('planReviewHold rules', () => {
     const r = hold.computePlanReviewHolds(rows, {}, { now: NOW, holdMs: 4 * HOUR });
     expect(r.held.has('91-plan-review')).toBe(false);
     expect(r.held.size).toBe(3);
+  });
+});
+
+describe('hold clock', () => {
+  const T = NOW + 100 * HOUR;
+  const ago = (ms) => new Date(T - ms).toISOString();
+  const MIN = 60 * 1000;
+  const reviewer = (extra = {}, slug = '91-plan-review-validate') => row(slug, { agentType: 'plan-reviewer', ...extra });
+  const review = (ms, round = 1) => ({ round, at: ago(ms) });
+  const isExpired = ({ v = {}, rows = [], record, blockedSlugs } = {}) => hold.computePlanReviewHolds(
+    [...plan3({ planReviewHeldAt: ago(9 * HOUR), ...v }), ...rows], record ? { validate: record } : {},
+    { now: T, holdMs: 4 * HOUR, blockedSlugs },
+  ).expired.length > 0;
+  const blocked = new Set(['91-plan-review-validate']);
+
+  it.each([
+    ['pending reviewer waits its turn', { rows: [reviewer()] }, false],
+    ['running, started 1 h ago', { rows: [reviewer({ status: 'running', startedAt: ago(HOUR) })] }, false],
+    ['running, started 5 h ago', { rows: [reviewer({ status: 'running', startedAt: ago(5 * HOUR) })] }, true],
+    ['running without a startedAt', { rows: [reviewer({ status: 'running' })] }, false],
+    ['running with a bad startedAt', { rows: [reviewer({ status: 'running', startedAt: 'nope' })] }, false],
+    ['no row, review 1 min old', { record: { reviews: [review(MIN)] } }, false],
+    ['no row, review 5 h old', { v: { planReviewHeldAt: undefined }, record: { reviews: [review(5 * HOUR)] } }, true],
+    ['the latest review counts, not the first', { record: { reviews: [review(8 * HOUR), review(MIN, 2)] } }, false],
+    ['landed review beats its own completed row', { rows: [reviewer({ status: 'completed', finishedAt: ago(5 * HOUR) })], record: { reviews: [review(MIN)] } }, false],
+    ['landed review is not extended by its re-queued row', { rows: [reviewer()], record: { reviews: [review(5 * HOUR)] } }, true],
+    ['completed row, finished 1 min ago', { rows: [reviewer({ status: 'completed', startedAt: ago(8 * HOUR), finishedAt: ago(MIN) })] }, false],
+    ['failed row, finished 5 h ago', { rows: [reviewer({ status: 'failed', finishedAt: ago(5 * HOUR) })] }, true],
+    ['failed row with only a startedAt', { rows: [reviewer({ status: 'failed', startedAt: ago(HOUR) })] }, false],
+    ['skipped row without timestamps', { rows: [reviewer({ status: 'skipped' })] }, true],
+    ['no row, no review, clock 1 min old', { v: { planReviewClockAt: ago(MIN) } }, false],
+    ['no row, no review, clock 5 h old', { v: { planReviewClockAt: ago(5 * HOUR) } }, true],
+    ['blocked pending, clock 1 min old', { v: { planReviewClockAt: ago(MIN) }, rows: [reviewer()], blockedSlugs: blocked }, false],
+    ['blocked pending, clock 5 h old', { v: { planReviewClockAt: ago(5 * HOUR) }, rows: [reviewer()], blockedSlugs: blocked }, true],
+    ['blocked pending, blockedSlugs as a Map', { rows: [reviewer()], blockedSlugs: new Map([['91-plan-review-validate', 'why']]) }, true],
+    ['round 2 pending, round 1 review 5 h old', { rows: [reviewer({}, '95-plan-review-validate-r2')], record: { reviews: [review(5 * HOUR)] } }, false],
+    ['highest round wins', { rows: [reviewer({ status: 'running', startedAt: ago(HOUR) }, '95-plan-review-validate-r2'), reviewer({ status: 'completed', finishedAt: ago(8 * HOUR) })] }, false],
+    ['a reviewer from another cwd is not ours', { rows: [reviewer({ cwd: '/other' })] }, true],
+    ['a reviewer of a longer-named plan is not ours', { rows: [reviewer({}, '91-plan-review-validate-more')] }, true],
+  ])('%s', (_n, input, want) => { expect(isExpired(input)).toBe(want); });
+
+  it('two Sessions with the same bare validate slug each use their own reviewer and record', () => {
+    const s = (id, n, rev) => [
+      row(`${n}1-a${id}`, { sourcePromptId: id }), row(`${n}2-b${id}`, { sourcePromptId: id }), row(`${n}3-c${id}`, { sourcePromptId: id }),
+      { ...validator([`a${id}`, `b${id}`, `c${id}`], { sourcePromptId: id, planReviewHeldAt: ago(9 * HOUR) }), slug: `${n}9-validate` },
+      reviewer({ sourcePromptId: id, status: 'running', startedAt: ago(rev) }, `${n}8-plan-review-validate`),
+    ];
+    const rows = [...s('x', 1, HOUR), ...s('y', 2, 5 * HOUR)];
+    const run = (list, recs) => hold.computePlanReviewHolds(list, recs, { now: T, holdMs: 4 * HOUR }).expired;
+    expect(run(rows, {})).toEqual(['29-validate']);
+    expect(run([...rows].reverse(), {})).toEqual(['29-validate']);
+    expect(run(rows, { '29-validate': { reviews: [review(MIN)] } })).toEqual([]);
   });
 });
 

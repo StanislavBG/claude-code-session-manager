@@ -67,13 +67,15 @@ describe('applyPlanReviewHolds', () => {
 
   it('timeout releases once and notifies once', async () => {
     const state = { jobs: mk() };
+    state.jobs[3].planReviewHeldAt = '2026-01-01T00:00:00Z';
     const reviews = {};
     const d = deps({ now: T0 + 5 * 3600 * 1000, reviews });
     const held = await sched.applyPlanReviewHolds(state, d);
     expect(held.size).toBe(0);
     expect(d.recordRelease).toHaveBeenCalledWith(expect.objectContaining({ by: 'timeout', validateSlug: '90-validate' }));
     expect(d.notify).toHaveBeenCalledTimes(1);
-    expect(d.notify.mock.calls[0][2]).toMatch(/PLAN REVIEW TIMED OUT — released without review/);
+    expect(d.notify.mock.calls[0][2]).toMatch(/^PLAN REVIEW TIMED OUT — released without review/);
+    expect(d.notify.mock.calls[0][2]).toContain('No review landed');
     expect(d.audit).toHaveBeenCalledWith('plan_review_timeout', expect.any(Object));
     await sched.applyPlanReviewHolds(state, d);
     expect(d.notify).toHaveBeenCalledTimes(1);
@@ -228,7 +230,7 @@ describe('hold stamp and create-failed notice', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   };
 
-  it('stamps planReviewHeldAt once on a validator without queuedAt/createdAt', async () => {
+  it('stamps planReviewHeldAt once on a validator without timestamps', async () => {
     const state = { jobs: noStamp() };
     const d = deps({ mutateRows: async (fn) => { fn(state.jobs); } });
     await sched.applyPlanReviewHolds(state, d);
@@ -270,5 +272,108 @@ describe('hold stamp and create-failed notice', () => {
       expect(calls[0][2]).not.toContain('90-validate');
       expect(calls[0][2]).toContain('boom-y');
     });
+  });
+});
+
+describe('hold clock across ticks', () => {
+  const HOUR = 3600 * 1000;
+  const MIN = 60 * 1000;
+  const iso = (t) => new Date(t).toISOString();
+  /** Each test uses its own Epic: the timeout notice is de-duplicated per process. */
+  const setup = (epic, v = {}, extraRows = [], over = {}) => {
+    const jobs = [...mk(), ...extraRows].map((r) => ({ ...r, sourcePromptId: epic }));
+    Object.assign(jobs[3], { queuedAt: '2025-12-01T00:00:00Z' }, v);
+    const state = { jobs };
+    const mutateRows = vi.fn(async (fn) => { fn(state.jobs); });
+    const d = deps({ mutateRows, ...over });
+    return { state, d, v: jobs[3], tick: (now, more = {}) => sched.applyPlanReviewHolds(state, { ...d, now, ...more }) };
+  };
+  const reviewer = (extra = {}) => row('91-plan-review-validate', { agentType: 'plan-reviewer', ...extra });
+
+  it('an old queuedAt is stamped and reviewed, not expired; the stamp is never overwritten', async () => {
+    const t = setup('clock001');
+    const held = await t.tick(T0);
+    expect(held.size).toBe(3);
+    expect(t.d.recordRelease).not.toHaveBeenCalled();
+    expect(t.d.createPrd).toHaveBeenCalledTimes(1);
+    expect(t.v.planReviewHeldAt).toBe(iso(T0));
+    await t.tick(T0 + HOUR);
+    expect(t.v.planReviewHeldAt).toBe(iso(T0));
+  });
+
+  it('a refused create expires holdMs after the stamp', async () => {
+    const t = setup('clock002', {}, [], { createPrd: vi.fn(async () => ({ ok: false, error: 'no' })), markCreateRefused: async () => false });
+    await t.tick(T0);
+    await t.tick(T0 + 4 * HOUR);
+    expect(t.d.recordRelease).not.toHaveBeenCalled();
+    await t.tick(T0 + 4 * HOUR + 1);
+    expect(t.d.recordRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('records planReviewClockAt while pending, at most every 5 minutes, and an unchanged tick writes nothing', async () => {
+    const t = setup('clock003', {}, [reviewer()]);
+    await t.tick(T0);
+    expect(t.v.planReviewClockAt).toBe(iso(T0));
+    const writes = t.d.mutateRows.mock.calls.length;
+    await t.tick(T0 + 4 * MIN);
+    await t.tick(T0 + 5 * MIN);
+    expect(t.v.planReviewClockAt).toBe(iso(T0));
+    expect(t.d.mutateRows.mock.calls.length).toBe(writes);
+    await t.tick(T0 + 5 * MIN + 1);
+    expect(t.v.planReviewClockAt).toBe(iso(T0 + 5 * MIN + 1));
+  });
+
+  it('records the startedAt while running and survives the reviewer row being dropped', async () => {
+    const t = setup('clock004', { planReviewHeldAt: iso(T0 - 9 * HOUR) }, [reviewer({ status: 'running', startedAt: iso(T0 - MIN) })]);
+    await t.tick(T0);
+    expect(t.v.planReviewClockAt).toBe(iso(T0 - MIN));
+    const writes = t.d.mutateRows.mock.calls.length;
+    await t.tick(T0 + MIN);
+    expect(t.d.mutateRows.mock.calls.length).toBe(writes);
+    t.state.jobs.pop();
+    const held = await t.tick(T0 + 2 * MIN);
+    expect(held.size).toBe(3);
+    expect(t.d.recordRelease).not.toHaveBeenCalled();
+  });
+
+  it('a blocked reviewer keeps the clock and expires from when it could last start', async () => {
+    const t = setup('clock005', { planReviewHeldAt: iso(T0 - 9 * HOUR) }, [reviewer()]);
+    const blockedSlugs = new Map([['91-plan-review-validate', 'launch blocked']]);
+    await t.tick(T0);
+    await t.tick(T0 + HOUR, { blockedSlugs });
+    expect(t.v.planReviewClockAt).toBe(iso(T0));
+    expect(t.d.recordRelease).not.toHaveBeenCalled();
+    await t.tick(T0 + 4 * HOUR + 1, { blockedSlugs });
+    expect(t.d.recordRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('the notice says when a review landed but the plan was not released', async () => {
+    const reviews = { '90-validate': { round: 1, reviews: [{ round: 1, at: iso(T0) }] } };
+    const t = setup('clock006', {}, [], { reviews });
+    await t.tick(T0 + 5 * HOUR);
+    const text = t.d.notify.mock.calls[0][2];
+    expect(text).toMatch(/^PLAN REVIEW TIMED OUT/);
+    expect(text).toContain('review landed, but the planner did not release the plan');
+    expect(text).not.toContain('No review landed');
+  });
+
+  it('the notice names the round when a later round did not land', async () => {
+    const reviews = { '90-validate': { round: 1, reviews: [{ round: 1, at: iso(T0) }] } };
+    const t = setup('clock007', {}, [{ ...reviewer({ status: 'running', startedAt: iso(T0) }), slug: '92-plan-review-validate-r2' }], { reviews });
+    await t.tick(T0 + 5 * HOUR);
+    expect(t.d.notify.mock.calls[0][2]).toContain('No round 2 review landed');
+  });
+
+  it("another Session's reviewer and record do not stand in for this plan's own", async () => {
+    const other = mk().map((r) => ({ ...r, slug: r.slug.replace(/^\d+/, (n) => `1${n}`), sourcePromptId: 'other001' }));
+    const t = setup('clock008');
+    t.state.jobs.push(...other, reviewer({ sourcePromptId: 'other001' }));
+    await t.tick(T0, { readReview: (cwd, e) => (e === 'other001' ? { reviews: [{ round: 1, at: iso(T0) }] } : null) });
+    expect(t.d.createPrd.mock.calls.map((c) => c[0].sourcePromptId)).toEqual(['clock008']);
+  });
+
+  it('tickQueue passes its computed holds as blockedSlugs', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../scheduler.cjs'), 'utf8');
+    expect(src).toContain('applyPlanReviewHolds(state, { blockedSlugs: heldSlugs })');
   });
 });

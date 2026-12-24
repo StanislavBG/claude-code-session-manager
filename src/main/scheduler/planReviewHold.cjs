@@ -5,12 +5,18 @@
  * review, which pending rows are held 'held: plan-review' until it lands, and
  * which holds have timed out. Shaped like computePreflightHolds so the tick can
  * merge `held` into heldSlugs. No fs: the caller passes queue rows and the
- * stored review records ({ [bareValidateSlug]: record }).
+ * stored review records (keyed by validate slug, full or bare).
  *
  * Record fields read (all optional): `release` (non-null object, as planReviewStore.recordPlanRelease writes it = released),
- * `firstReviewAt` / `reviews[0].at` (hold start when a review exists).
- * Hold-start fields, in order: review record, then validator row `queuedAt`
- * (stamped at enqueue), `planReviewHeldAt`, `createdAt`.
+ * `reviews[]` (`round`, `at`).
+ * Hold start (holdStartMs), first match wins:
+ *   1. a review landed and no reviewer row has a higher round: the latest review's `at`;
+ *   2. the reviewer's queue row: `pending` = no timeout (blocked = fallback clock),
+ *      `running` = its `startedAt`, else `finishedAt`, `startedAt`, fallback clock;
+ *   3. the fallback clock on the validator row: `planReviewClockAt` (when the
+ *      reviewer was last seen able to run), else `planReviewHeldAt` (first held tick).
+ * The validator row's `queuedAt`/`createdAt` never start the clock: they would
+ * count the reviewer's own wait in the queue.
  */
 
 const { bareSlug } = require('../lib/prd/depSlugResolve.cjs');
@@ -79,22 +85,93 @@ function isReleased(record) {
   return !!record && record.release != null && typeof record.release === 'object';
 }
 
-function holdStartMs(validateRow, record) {
-  const candidates = [
-    record?.firstReviewAt, record?.reviews?.[0]?.at,
-    validateRow?.queuedAt, validateRow?.planReviewHeldAt, validateRow?.createdAt,
-  ];
-  for (const c of candidates) {
-    const t = Date.parse(c ?? '');
+function firstMs(...values) {
+  for (const value of values) {
+    const t = Date.parse(value ?? '');
     if (Number.isFinite(t)) return t;
   }
   return null;
 }
 
 /**
+ * Every queue row reviewing this validator's plan, highest round first: bare slug
+ * `plan-review-<bare validate slug>[-r<n>]`, same cwd, and the same
+ * sourcePromptId when both rows carry one.
+ * @param {any} validateRow
  * @param {any[]} rows
- * @param {Record<string, any>} reviewsByValidateSlug keyed by bare validate slug
- * @param {{ now?: number, holdMs?: number }} [opts]
+ * @returns {{ row: any, round: number }[]}
+ */
+function reviewerRowsFor(validateRow, rows) {
+  const base = `plan-review-${bareSlug(validateRow.slug)}`;
+  const out = [];
+  for (const row of rows || []) {
+    if (!row || (row.cwd ?? null) !== (validateRow.cwd ?? null)) continue;
+    if (row.sourcePromptId && validateRow.sourcePromptId && row.sourcePromptId !== validateRow.sourcePromptId) continue;
+    const bare = bareSlug(row.slug);
+    if (!bare.startsWith(base)) continue;
+    const m = /^(?:-r(\d+))?$/.exec(bare.slice(base.length));
+    if (m) out.push({ row, round: m[1] ? Number(m[1]) : 1 });
+  }
+  return out.sort((a, b) => b.round - a.round);
+}
+
+/** @returns {{ row: any, round: number } | null} the highest-round reviewer row. */
+function reviewerRowFor(validateRow, rows) {
+  return reviewerRowsFor(validateRow, rows)[0] ?? null;
+}
+
+/** The latest review, unless a queued reviewer row has a higher round; else null. */
+function landedReview(record, reviewer) {
+  const reviews = Array.isArray(record?.reviews) ? record.reviews : [];
+  const latest = reviews[reviews.length - 1];
+  if (!latest) return null;
+  const round = Number.isFinite(latest.round) ? latest.round : reviews.length;
+  return reviewer && reviewer.round > round ? null : latest;
+}
+
+/**
+ * When the hold clock started (see the header), or null = not expired.
+ * @param {any} validateRow
+ * @param {any} record
+ * @param {{ row: any, round: number } | null} reviewer
+ * @param {{ blocked?: boolean }} [opts] blocked: the pending reviewer cannot start
+ * @returns {number | null}
+ */
+function holdStartMs(validateRow, record, reviewer, { blocked = false } = {}) {
+  const reviewMs = firstMs(landedReview(record, reviewer)?.at);
+  if (reviewMs != null) return reviewMs;
+  const row = reviewer?.row;
+  if (row?.status === 'pending' && !blocked) return null;
+  if (row?.status === 'running') return firstMs(row.startedAt);
+  const fallback = [validateRow.planReviewClockAt, validateRow.planReviewHeldAt];
+  if (row && row.status !== 'pending') return firstMs(row.finishedAt, row.startedAt, ...fallback);
+  return firstMs(...fallback);
+}
+
+const CLOCK_REWRITE_MS = 5 * 60 * 1000;
+
+/**
+ * The `planReviewClockAt` to write on the validator row this tick, or null for
+ * no write: the reviewer's startedAt while it runs, now while it is pending and
+ * able to start (rewritten only when the stored value is older than 5 minutes).
+ * @returns {string | null}
+ */
+function planReviewClockUpdate(validateRow, reviewer, { now, blocked = false }) {
+  const row = reviewer?.row;
+  const stored = validateRow.planReviewClockAt;
+  if (row?.status === 'running') {
+    return firstMs(row.startedAt) != null && row.startedAt !== stored ? row.startedAt : null;
+  }
+  if (row?.status !== 'pending' || blocked) return null;
+  const storedMs = firstMs(stored);
+  return storedMs == null || now - storedMs > CLOCK_REWRITE_MS ? new Date(now).toISOString() : null;
+}
+
+/**
+ * @param {any[]} rows
+ * @param {Record<string, any>} reviewsByValidateSlug keyed by validate slug, full (wins) or bare
+ * @param {{ now?: number, holdMs?: number, blockedSlugs?: { has(slug: string): boolean } }} [opts]
+ *   blockedSlugs: Set or Map of slugs that cannot start now (launch / interrupt holds)
  * @returns {{ held: Map<string, string>, needsReview: string[], expired: string[] }}
  */
 function computePlanReviewHolds(rows, reviewsByValidateSlug, opts = {}) {
@@ -108,11 +185,13 @@ function computePlanReviewHolds(rows, reviewsByValidateSlug, opts = {}) {
     if (!v || v.status !== 'pending' || v.agentType !== 'validator' || v.planReview !== 'required') continue;
     const members = planMembers(v, rows);
     if (!qualifiesForReview(members)) continue;
-    const record = reviews[bareSlug(v.slug)];
+    const record = reviews[v.slug] ?? reviews[bareSlug(v.slug)];
     if (isReleased(record)) continue;
-    const hasReview = !!record && (record.firstReviewAt || (Array.isArray(record.reviews) && record.reviews.length > 0));
+    const hasReview = Array.isArray(record?.reviews) && record.reviews.length > 0;
     if (!hasReview) needsReview.push(v.slug);
-    const start = holdStartMs(v, record);
+    const reviewer = reviewerRowFor(v, rows);
+    const blocked = !!reviewer && !!opts.blockedSlugs?.has(reviewer.row.slug);
+    const start = holdStartMs(v, record, reviewer, { blocked });
     if (start != null && now - start > holdMs) expired.push(v.slug);
     const reason = `held: plan-review — waiting on independent review of plan ${bareSlug(v.slug)}`;
     for (const m of members) {
@@ -143,4 +222,5 @@ function reviewerModelFor(personaModel, plannerModel) {
 module.exports = {
   reviewerModelFor,
   planMembers, qualifiesForReview, computePlanReviewHolds, holdMsFromEnv, planReviewEnabled,
+  reviewerRowsFor, reviewerRowFor, landedReview, planReviewClockUpdate,
 };

@@ -9615,7 +9615,9 @@ function planReviewMemberFromPrd(row, text, prdPath) {
  * slug), and releases + notifies on timeout. Pending member rows carry
  * `heldReason` ('held: plan-review …') so epic settle and starvation see a known
  * wait; the field is cleared when the hold ends. Never throws.
- * deps: { now, holdMs, readReview, createPrd, recordRelease, notify, gitHead, readPrdTexts, audit, mutateRows }
+ * deps.blockedSlugs (Set or Map): rows that cannot start now, so a pending
+ * reviewer among them does not stop the hold clock.
+ * deps: { now, holdMs, blockedSlugs, readReview, createPrd, recordRelease, notify, gitHead, readPrdTexts, audit, mutateRows }
  */
 async function applyPlanReviewHolds(state, deps = {}) {
   const held = new Map();
@@ -9657,9 +9659,9 @@ async function applyPlanReviewHolds(state, deps = {}) {
       const epicId = v.sourcePromptId || v.epicId;
       if (!epicId || !v.cwd) continue;
       const rec = readReview(v.cwd, epicId, v.slug);
-      if (rec) reviews[bareSlug(v.slug)] = rec;
+      if (rec) reviews[v.slug] = rec;
     }
-    const { held: holds, needsReview, expired } = planReviewHold.computePlanReviewHolds(rows, reviews, { now, holdMs });
+    const { held: holds, needsReview, expired } = planReviewHold.computePlanReviewHolds(rows, reviews, { now, holdMs, blockedSlugs: deps.blockedSlugs });
     const expiredSet = new Set(expired);
     const byVSlug = new Map(validators.map((v) => [v.slug, v]));
 
@@ -9678,7 +9680,14 @@ async function applyPlanReviewHolds(state, deps = {}) {
           const key = `${epicId}:${v.slug}`;
           if (!planReviewTimeoutNoticesSent.has(key)) {
             planReviewTimeoutNoticesSent.add(key);
-            await notify(v.cwd, epicId, `PLAN REVIEW TIMED OUT — released without review. Plan ${bareSlug(v.slug)} waited ${Math.round(holdMs / 60000)} minutes for its independent review; its PRDs are now free to dispatch.`, { prdSlug: v.slug, validation: 'unvalidated', notice: 'plan-review-timeout', allowInactive: true });
+            const plan = bareSlug(v.slug);
+            const minutes = Math.round(holdMs / 60000);
+            const reviewer = planReviewHold.reviewerRowFor(v, rows);
+            const which = reviewer && reviewer.round > 1 ? `round ${reviewer.round} review` : 'review';
+            const why = planReviewHold.landedReview(reviews[v.slug], reviewer)
+              ? `released without a planner decision. Plan ${plan}'s review landed, but the planner did not release the plan within ${minutes} minutes`
+              : `released without review. No ${which} landed for plan ${plan} within the ${minutes}-minute limit`;
+            await notify(v.cwd, epicId, `PLAN REVIEW TIMED OUT — ${why}; its PRDs are now free to dispatch.`, { prdSlug: v.slug, validation: 'unvalidated', notice: 'plan-review-timeout', allowInactive: true });
           }
         }
       } catch (e) {
@@ -9695,7 +9704,7 @@ async function applyPlanReviewHolds(state, deps = {}) {
     const wanted = [];
     for (const vslug of needsReview) if (!expiredSet.has(vslug)) wanted.push({ vslug, round: 1 });
     for (const v of validators) {
-      const rec = reviews[bareSlug(v.slug)];
+      const rec = reviews[v.slug];
       if (rec && rec.rereviewRequested === true && !rec.release && !expiredSet.has(v.slug)) wanted.push({ vslug: v.slug, round: 2 });
     }
     for (const { vslug, round } of wanted) {
@@ -9703,7 +9712,7 @@ async function applyPlanReviewHolds(state, deps = {}) {
       if (!v) continue;
       const epicId = v.sourcePromptId || v.epicId;
       const reviewSlug = `plan-review-${bareSlug(vslug)}${round >= 2 ? `-r${round}` : ''}`;
-      if (rows.some((r) => r && bareSlug(r.slug) === reviewSlug)) continue;
+      if (planReviewHold.reviewerRowsFor(v, rows).some((r) => r.round === round)) continue;
       try {
         const memberRows = planReviewHold.planMembers(v, rows);
         const texts = await readPrdTexts(v.cwd, epicId, memberRows.map((m) => m.slug));
@@ -9736,18 +9745,25 @@ async function applyPlanReviewHolds(state, deps = {}) {
     // Stamp / clear heldReason on pending rows so settle + starvation see a known wait.
     const mutateRows = deps.mutateRows || ((fn) => mutate((s) => fn(s.jobs)));
     const stampSlugs = new Set();
+    const clockUpdates = new Map();
     for (const v of validators) {
-      if (expiredSet.has(v.slug) || v.queuedAt || v.createdAt || v.planReviewHeldAt) continue;
-      if (needsReview.includes(v.slug) || planReviewHold.planMembers(v, rows).some((m) => held.has(m.slug))) stampSlugs.add(v.slug);
+      if (expiredSet.has(v.slug)) continue;
+      if (!needsReview.includes(v.slug) && !planReviewHold.planMembers(v, rows).some((m) => held.has(m.slug))) continue;
+      if (!v.planReviewHeldAt) stampSlugs.add(v.slug);
+      const reviewer = planReviewHold.reviewerRowFor(v, rows);
+      const blocked = !!reviewer && !!deps.blockedSlugs?.has(reviewer.row.slug);
+      const clockAt = planReviewHold.planReviewClockUpdate(v, reviewer, { now, blocked });
+      if (clockAt) clockUpdates.set(v.slug, clockAt);
     }
-    const dirty = stampSlugs.size > 0 || rows.some((r) => r && r.status === 'pending' && (
+    const dirty = stampSlugs.size > 0 || clockUpdates.size > 0 || rows.some((r) => r && r.status === 'pending' && (
       (heldReasons.has(r.slug) && !r.preflightHold && r.heldReason !== heldReasons.get(r.slug))
       || (!heldReasons.has(r.slug) && typeof r.heldReason === 'string' && r.heldReason.startsWith(PLAN_REVIEW_HELD_PREFIX))));
     if (dirty) {
       await mutateRows((list) => {
         for (const r of list) {
           if (!r || r.status !== 'pending') continue;
-          if (stampSlugs.has(r.slug) && !r.queuedAt && !r.createdAt && !r.planReviewHeldAt) r.planReviewHeldAt = new Date(now).toISOString();
+          if (stampSlugs.has(r.slug) && !r.planReviewHeldAt) r.planReviewHeldAt = new Date(now).toISOString();
+          if (clockUpdates.has(r.slug)) r.planReviewClockAt = clockUpdates.get(r.slug);
           if (heldReasons.has(r.slug) && !r.preflightHold) r.heldReason = heldReasons.get(r.slug);
           else if (typeof r.heldReason === 'string' && r.heldReason.startsWith(PLAN_REVIEW_HELD_PREFIX)) delete r.heldReason;
         }
@@ -12295,7 +12311,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     for (const [slug, why] of computePreflightHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     for (const [slug, why] of computeInterruptHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     if (planReviewHold.planReviewEnabled()) {
-      const prHeld = await applyPlanReviewHolds(state, {});
+      const prHeld = await applyPlanReviewHolds(state, { blockedSlugs: heldSlugs });
       for (const [slug, why] of prHeld) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     }
     if (releasedUnderHold) {

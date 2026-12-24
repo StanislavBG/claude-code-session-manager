@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { buildFixList, chooseKeeper, fixListCount } from '../MdFixList'
+import { MdFixList, buildFixList, chooseKeeper, fixListCount, type MdFixActions, type MdFixRow } from '../MdFixList'
 import { MdNetworkCards } from '../MdLinkMap'
 import type { MdDoc, MdDocRole, MdDuplicatePair, MdNetwork, MdNetworkFinding, MdNetworkNode } from '../../../../../../preload/api'
 
@@ -182,5 +183,150 @@ describe('MdNetworkCards with the fix list', () => {
     ]))
     expect(all('md-fix-open').map((b) => b.textContent)).toEqual(['Open src/CLAUDE.md', 'Open CLAUDE.md'])
     expect(all('md-fix-open').every((b) => b.className.includes('[overflow-wrap:anywhere]'))).toBe(true)
+  })
+})
+
+describe('MdFixList actions', () => {
+  const ROWS = buildFixList(net([BROKEN, LOCAL, ORPHAN], []))
+  const [FIRST, SECOND, THIRD] = ROWS
+
+  function actionsOf(over: Partial<MdFixActions> = {}): MdFixActions {
+    return { onFix: vi.fn(), notes: {}, onNote: vi.fn(), fixing: new Map(), busy: false, ...over }
+  }
+
+  /** Holds the notes, as the owner of the card does. */
+  function Host({ rows, actions }: { rows: readonly MdFixRow[]; actions?: MdFixActions }) {
+    const [notes, setNotes] = useState<Record<string, string>>(actions?.notes ?? {})
+    const live = actions && {
+      ...actions,
+      notes,
+      onNote: (id: string, text: string) => {
+        actions.onNote(id, text)
+        setNotes((n) => ({ ...n, [id]: text }))
+      },
+    }
+    return <MdFixList cwd="/p/alpha" rows={rows} hovered={null} onHover={() => {}} actions={live} />
+  }
+
+  function mountList(actions?: MdFixActions, rows: readonly MdFixRow[] = ROWS) {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root!.render(<Host rows={rows} actions={actions} />))
+  }
+
+  const buttons = (id: string) => all(id) as HTMLButtonElement[]
+  const click = (el: HTMLElement) => act(() => el.click())
+  const type = (el: HTMLElement, text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+  it('offers only Open without the actions prop', () => {
+    mountList()
+    expect(all('md-fix-header')[0].textContent).toBe('FIX LIST3')
+    expect(container!.querySelectorAll('button')).toHaveLength(3)
+    expect(all('md-fix-open')).toHaveLength(3)
+    expect(all('md-fix-fixing')).toHaveLength(0)
+  })
+
+  it('Fix sends only its own row, beside Comment and Open', () => {
+    const actions = actionsOf()
+    mountList(actions)
+    expect(buttons('md-fix-fix').map((b) => b.textContent)).toEqual(['Fix', 'Fix', 'Fix'])
+    expect(all('md-fix-comment')).toHaveLength(3)
+    expect(all('md-fix-open')).toHaveLength(3)
+    click(all('md-fix-fix')[1])
+    expect(actions.onFix).toHaveBeenCalledTimes(1)
+    expect(actions.onFix).toHaveBeenCalledWith([SECOND])
+  })
+
+  it('Comment opens a labelled note that is kept after it is closed and reopened', () => {
+    const actions = actionsOf()
+    mountList(actions)
+    const comment = all('md-fix-comment')[0]
+    expect(comment.textContent).toBe('Comment')
+    expect(comment.getAttribute('aria-expanded')).toBe('false')
+    expect(all('md-fix-note')).toHaveLength(0)
+
+    click(comment)
+    expect(comment.getAttribute('aria-expanded')).toBe('true')
+    expect(all('md-fix-note')).toHaveLength(1)
+    const note = all('md-fix-note')[0] as HTMLTextAreaElement
+    expect(note.maxLength).toBe(500)
+    expect(note.labels![0].textContent).not.toBe('')
+    expect(all('md-fix-row')[0].textContent).toContain('Sent with Fix or Fix all.')
+
+    type(note, '   ')
+    expect(comment.textContent).toBe('Comment')
+    type(note, 'Drop the link')
+    expect(actions.onNote).toHaveBeenLastCalledWith(FIRST.id, 'Drop the link')
+
+    click(comment)
+    expect(all('md-fix-note')).toHaveLength(0)
+    expect(all('md-fix-comment').map((b) => b.textContent)).toEqual(['Comment added', 'Comment', 'Comment'])
+    click(comment)
+    expect((all('md-fix-note')[0] as HTMLTextAreaElement).value).toBe('Drop the link')
+  })
+
+  it('Fix all counts and sends the rows no session is fixing, in list order', () => {
+    const actions = actionsOf({ fixing: new Map([[SECOND.id, 'sess-2']]) })
+    mountList(actions)
+    const fixAll = buttons('md-fix-all')[0]
+    expect(all('md-fix-header')[0].contains(fixAll)).toBe(true)
+    expect(fixAll.textContent).toBe('Fix all (2)')
+    click(fixAll)
+    expect(actions.onFix).toHaveBeenCalledTimes(1)
+    expect(actions.onFix).toHaveBeenCalledWith([FIRST, THIRD])
+  })
+
+  it('has no Fix all without rows', () => {
+    mountList(actionsOf(), [])
+    expect(all('md-fix-all')).toHaveLength(0)
+    expect(all('md-fix-empty')).toHaveLength(1)
+  })
+
+  it('disables Fix all when every row is being fixed, and each Fix still works', () => {
+    const actions = actionsOf({ fixing: new Map(ROWS.map((r) => [r.id, 's'])) })
+    mountList(actions)
+    expect(buttons('md-fix-all')[0].textContent).toBe('Fix all (0)')
+    expect(buttons('md-fix-all')[0].disabled).toBe(true)
+    all('md-fix-fix').forEach(click)
+    expect(vi.mocked(actions.onFix).mock.calls).toEqual(ROWS.map((r) => [[r]]))
+  })
+
+  it('marks a row being fixed and opens its session', () => {
+    const onOpenSession = vi.fn()
+    mountList(actionsOf({ fixing: new Map([[SECOND.id, 'sess-2']]), onOpenSession }))
+    expect(all('md-fix-fixing').map((e) => e.textContent)).toEqual(['Fix session open'])
+    const row = all('md-fix-row')[1]
+    expect(row.contains(all('md-fix-fixing')[0])).toBe(true)
+    expect(all('md-fix-comment')).toHaveLength(3)
+    const open = Array.from(container!.querySelectorAll('button')).filter((b) => b.textContent === 'Open session')
+    expect(open).toHaveLength(1)
+    click(open[0])
+    expect(onOpenSession).toHaveBeenCalledWith('sess-2')
+  })
+
+  it('has no Open session button without onOpenSession', () => {
+    mountList(actionsOf({ fixing: new Map([[SECOND.id, 'sess-2']]) }))
+    expect(all('md-fix-fixing')).toHaveLength(1)
+    expect(container!.textContent).not.toContain('Open session')
+  })
+
+  it('disables every fix button while busy', () => {
+    mountList(actionsOf({ busy: true }))
+    expect(buttons('md-fix-all')[0].textContent).toBe('Starting…')
+    expect([...buttons('md-fix-all'), ...buttons('md-fix-fix')].map((b) => b.disabled)).toEqual([true, true, true, true])
+  })
+
+  it('disables every fix button with the reason as its title when unavailable', () => {
+    mountList(actionsOf({ unavailable: 'Turn on the fix tool first' }))
+    for (const b of [...buttons('md-fix-all'), ...buttons('md-fix-fix')]) {
+      expect(b.disabled).toBe(true)
+      expect(b.title).toBe('Turn on the fix tool first')
+    }
+    expect(buttons('md-fix-comment').every((b) => !b.disabled)).toBe(true)
   })
 })

@@ -1008,6 +1008,13 @@ async function lockEpicWorktree(cwd, dir, key) {
  * name 'HEAD', is what `git worktree add` receives. Integration needs it to
  * replay only the job's own commits after a base rewrite. Omitted on an
  * unborn HEAD and on the Epic reuse result.
+ *
+ * `subdir` (jobs only) is the project's folder inside `dir`, forward slashes,
+ * present only when `cwd` is a subfolder of its repo. `dir` always stays the
+ * worktree top, the folder every git step uses; a launch folder comes from
+ * epicSpawnCwd.cjs's worktreeSpawnDir. A job whose project subfolder HEAD does
+ * not contain is refused before anything is created: that folder would not
+ * exist in the checkout.
  */
 async function createWorktree({ kind, cwd, key, fromRef }) {
   configFor(kind); // throws on an unknown kind before anything else runs
@@ -1016,6 +1023,13 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   if (isWorktreeDisabled(kind, cwd)) return { ok: false, reason: `disabled via ${configFor(kind).disableEnv}=1 or the project's isolation toggle` };
 
   if (!(await isGitRepo(cwd))) return { ok: false, reason: 'not a git repository' };
+
+  const folder = await projectFolderInRepo(cwd);
+  // Must never start with 'worktree cap reached': scheduler.cjs defers on that
+  // reason and runs in place on every other one.
+  if (kind === 'job' && folder.prefix && !folder.committed) {
+    return { ok: false, reason: `project folder is not committed in its repo: ${folder.prefix}` };
+  }
 
   const baseBranch = await getCurrentBranch(cwd);
   const baseWasClean = await isBaseTreeClean(cwd);
@@ -1037,10 +1051,9 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   // start point stays the name 'HEAD' and the result omits forkSha.
   const forkSha = resolvedFromRefSha || await tryResolveCommit(cwd, 'HEAD^{commit}');
 
-  // An Epic of a repo-subfolder project gets its dependency links in that same
-  // subfolder of the worktree. Jobs still link at the worktree top.
-  const depsPrefix = kind === 'epic' ? (await projectFolderInRepo(cwd)).prefix : '';
-  const depsDirIn = (top) => (depsPrefix ? path.join(top, depsPrefix) : top);
+  // A repo-subfolder project gets its dependency links in that same subfolder
+  // of the worktree.
+  const depsDirIn = (top) => (folder.prefix ? path.join(top, folder.prefix) : top);
 
   // Epic mint is idempotent: a live Epic checkout (registered on its own
   // branch) is returned untouched — the leftover teardown below would delete
@@ -1117,6 +1130,7 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   if (kind === 'epic') await lockEpicWorktree(cwd, dir, key);
   registeredCheckouts.set(dir, { kind, branch });
   const result = { ok: true, dir, branch, baseCwd: cwd, carriedPaths, baseBranch, setup };
+  if (kind === 'job' && folder.prefix) result.subdir = folder.prefix;
   if (resolvedFromRefSha) result.forkedFrom = fromRef;
   if (forkSha) result.forkSha = forkSha;
   return result;

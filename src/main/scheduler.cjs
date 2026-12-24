@@ -96,6 +96,7 @@ const {
 } = require('./lib/git/branchSweep.cjs');
 const { detectRateLimitInLog } = require('./lib/claude/rateLimitDetect.cjs');
 const { stripAppOwnedChurn } = require('./lib/scheduler/jobDirtFilter.cjs');
+const { worktreeSpawnDir } = require('./lib/epic/epicSpawnCwd.cjs');
 const { GATE_AUTHORITY_VERDICTS, decideGateAuthority } = require('./lib/scheduler/gateAuthority.cjs');
 const { decideBaselineAuthority } = require('./lib/scheduler/baselineGate.cjs');
 const { formatSetupOutcome: formatWorktreeSetupOutcome, isSetupSettled: isWorktreeSetupSettled } = require('./lib/git/worktreeSetup.cjs');
@@ -519,18 +520,19 @@ async function jobDeclaredArtifactPaths(job) {
 }
 
 /**
- * harvestJobPlanRecords(job, worktreeDir, projectRoot) — copy this run's
+ * harvestJobPlanRecords(job, worktreeDir, projectRoot, launchDir) — copy this run's
  * plan records from its worktree into the main checkout: the job's own
  * plan-records/<epicId>/ folder plus every plan record its PRD declares in
- * frontmatter artifactPaths (which may sit in another Epic's folder).
+ * frontmatter artifactPaths (which may sit in another Epic's folder). Reads
+ * launchDir (the folder the job ran in) first, then the worktree top.
  * Logs, never throws.
  */
-async function harvestJobPlanRecords(job, worktreeDir, projectRoot) {
+async function harvestJobPlanRecords(job, worktreeDir, projectRoot, launchDir = undefined) {
   try {
     const epicId = job.epicId || job.sourcePromptId;
     if (!epicId || !worktreeDir || !projectRoot || path.resolve(worktreeDir) === path.resolve(projectRoot)) return;
     const declaredPaths = await jobDeclaredArtifactPaths(job);
-    const { copied, skipped } = harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths });
+    const { copied, skipped } = harvestPlanRecords({ worktreeDir, launchDir, projectRoot, epicId, declaredPaths });
     if (copied.length) console.log(`[scheduler] ${job.slug}: harvested ${copied.length} plan record(s) into ${projectRoot}`);
     for (const sk of skipped) console.warn(`[scheduler] ${job.slug}: plan record not harvested: ${sk.path} — ${sk.reason}`);
   } catch (e) {
@@ -553,13 +555,14 @@ function jobArtifactRunId(job, runId) {
 }
 
 /**
- * harvestJobArtifacts(job, worktreeDir, projectRoot, { runId }) — copy this
- * job's declared artifactPaths (regular files under worktreeDir; plan records
+ * harvestJobArtifacts(job, worktreeDir, projectRoot, { runId, launchDir }) — copy
+ * this job's declared artifactPaths (regular files, looked up in launchDir — the
+ * folder the job ran in — then in worktreeDir; the first hit wins; plan records
  * excluded — harvestJobPlanRecords owns them) and its SM_ARTIFACTS_DIR staging
  * folder into the project's Artifacts store (artifacts/<epic-id>/, producer
  * prdSlug) before the worktree is removed. Logs, never throws.
  */
-async function harvestJobArtifacts(job, worktreeDir, projectRoot, { runId = job && job.runId } = {}) {
+async function harvestJobArtifacts(job, worktreeDir, projectRoot, { runId = job && job.runId, launchDir = worktreeDir } = {}) {
   const slug = job && job.slug;
   try {
     const epicId = job.epicId || job.sourcePromptId;
@@ -570,6 +573,7 @@ async function harvestJobArtifacts(job, worktreeDir, projectRoot, { runId = job 
     }
     const producer = { epicId, prdSlug: slug || null, sessionId: job.sessionId || null };
     const wtBase = path.resolve(worktreeDir);
+    const bases = [...new Set([path.resolve(launchDir), wtBase])];
     let published = 0;
     /** every publish result of this harvest, for the one 'artifact-ready' notice */
     const landed = [];
@@ -578,15 +582,19 @@ async function harvestJobArtifacts(job, worktreeDir, projectRoot, { runId = job 
       if (typeof p !== 'string' || !p || p.includes('\0')) continue;
       const norm = path.posix.normalize(p.replace(/\\/g, '/'));
       if (norm.startsWith(ARTIFACT_PLAN_RECORDS_PREFIX)) continue;
-      const abs = path.resolve(wtBase, p);
-      const rel = path.relative(wtBase, abs);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-        console.warn(`[scheduler] ${slug}: artifact not harvested: ${p} — outside the worktree`);
-        continue;
+      let abs = null;
+      let miss = 'missing';
+      for (const base of bases) {
+        const candidate = path.resolve(base, p);
+        const rel = path.relative(base, candidate);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) { miss = 'outside the worktree'; continue; }
+        let st;
+        try { st = fs.lstatSync(candidate); } catch { continue; }
+        if (!st.isFile()) { miss = 'not a regular file'; continue; }
+        abs = candidate;
+        break;
       }
-      let st;
-      try { st = fs.lstatSync(abs); } catch { console.warn(`[scheduler] ${slug}: artifact not harvested: ${p} — missing`); continue; }
-      if (!st.isFile()) { console.warn(`[scheduler] ${slug}: artifact not harvested: ${p} — not a regular file`); continue; }
+      if (!abs) { console.warn(`[scheduler] ${slug}: artifact not harvested: ${p} — ${miss}`); continue; }
       const res = await artifactStore.publishArtifact({
         projectRoot, epicId, srcPath: abs, producer, allowedRoots: [wtBase],
       });
@@ -7094,8 +7102,13 @@ async function parkPersonaRefusal(job, refusal) {
  * Uses withChildAndLog for the child lifecycle (fd open/close, watchdog timers).
  * Watchdogs are declared as an array; the result-tailer's exit-code mapping
  * (success+killedBySignal → 0) is scheduler-specific and lives in onExit.
+ *
+ * `execCwd` is the folder the child is launched in; `worktreeTop` is the top of
+ * its worktree (they differ for a project in a subfolder of its repo). The
+ * sandbox and the supervisor record's worktreeDir use the top, so the job can
+ * write and commit anywhere in its own checkout.
  */
-async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget = null, foreignWip = null, launchEnv = null, onPhase = null, reviewInRun = true, worktreeSetup = null) {
+async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget = null, foreignWip = null, launchEnv = null, onPhase = null, reviewInRun = true, worktreeSetup = null, worktreeTop = execCwd) {
   // First statement — stamps the 'exec-entered' dispatch-phase breadcrumb
   // before openLog below, so a hang inside openLog/spawn itself still shows
   // execution reached this function (see spawnJob's dispatchPhase comment).
@@ -7109,6 +7122,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // see jobWorktree.cjs's header comment for why the two must never merge.
   const cwd = job.cwd || defaultCwd;
   const spawnCwd = execCwd || cwd;
+  const checkoutTop = worktreeTop || spawnCwd;
   const startedAt = Date.now();
   // Resume mode (PRD 1111) reconnects to the SAME session that left the
   // uncommitted work — reusing its id via `--resume` instead of minting a
@@ -7794,13 +7808,13 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     const removeSandboxTmp = () => {
       const p = sweepPolicy;
       sweepPolicy = null;
-      cleanupJobSandbox({ tmpDir: sandboxTmpDir, policy: p, cwd, spawnCwd, slug: job.slug, readQueue, defaultProjectCwd: DEFAULT_PROJECT_CWD, log: (m) => safeLog(`${m}\n`) });
+      cleanupJobSandbox({ tmpDir: sandboxTmpDir, policy: p, cwd, spawnCwd: checkoutTop, slug: job.slug, readQueue, defaultProjectCwd: DEFAULT_PROJECT_CWD, log: (m) => safeLog(`${m}\n`) });
       sandboxTmpDir = null;
     };
     const sandboxPolicy = buildJobSandboxSettings({
       agentType: sandboxAgentType,
       environment: jobEnvironment,
-      worktreeDir: spawnCwd,
+      worktreeDir: checkoutTop,
       projectRoot: cwd,
       homeDir: os.homedir(),
       tmpDir: sandboxTmpDir || os.tmpdir(),
@@ -7828,7 +7842,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       resolve({ exitCode: -1, durationMs: 0, error: refusalError, sessionId, personaRefusal: { code, detail } });
       return;
     }
-    prepareJobSandboxDirs({ policy: sandboxPolicy, cwd, spawnCwd, homeDir: os.homedir(), log: (m) => safeLog(`${m}\n`) });
+    prepareJobSandboxDirs({ policy: sandboxPolicy, cwd, spawnCwd: checkoutTop, homeDir: os.homedir(), log: (m) => safeLog(`${m}\n`) });
     sweepPolicy = sandboxPolicy;
     // childEnv was built (and cleanChildEnv already ran) above.
     Object.assign(childEnv, sandboxChildEnv(sandboxPolicy, sandboxTmpDir || os.tmpdir()));
@@ -8056,7 +8070,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         supervisorRecord.writeSupervisorRecord({
           runDir, slug: job.slug, cwd, runId: path.basename(runDir), pid: child.pid, pgid: child.pid,
           identity: procIdentityOf(child.pid), execCwd: spawnCwd,
-          worktreeDir: execCwd || null, worktreeBranch: execCwd ? `sm-job/${job.slug}` : null,
+          worktreeDir: worktreeTop || null, worktreeBranch: worktreeTop ? `sm-job/${job.slug}` : null,
           sessionId, startedAt, budgetMs: budgetExempt ? null : jobBudgetMs, maxDurationMs: null,
           idleKillMs: IDLE_OUTPUT_KILL_MS, schedulerPid: process.pid, codeSha: SCHEDULER_CODE_SHA,
           scopeUnit: scopePlan.unit,
@@ -10304,6 +10318,9 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // raw pre-run dirty snapshot instead. Never both — see
     // buildForeignWipSection.
     const foreignWip = worktree.ok ? { carriedPaths } : { preRunDirtyPaths };
+    // Where the child is launched: the project's own subfolder of the checkout,
+    // else its top. Every git, cleanup and salvage step keeps worktree.dir.
+    const launchDir = worktree.ok ? worktreeSpawnDir(worktree) : undefined;
     try {
       res = await executeJob(job, runDir, defaultCwd, async (pid, sessionId, cwd) => {
         sessionSlots.stampPid(slotToken, pid);
@@ -10320,7 +10337,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           }
         });
         await broadcast({ flush: true });
-      }, worktree.ok ? worktree.dir : undefined, resumeTarget, foreignWip, launchEnv, async (phase) => {
+      }, launchDir, resumeTarget, foreignWip, launchEnv, async (phase) => {
         await mutate((s) => {
           const idx = s.jobs.findIndex((x) => x.slug === job.slug);
           if (idx >= 0) {
@@ -10328,20 +10345,20 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[idx].dispatchPhaseAt = new Date().toISOString();
           }
         });
-      }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] });
+      }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined);
     } finally {
       if (worktree.ok) {
         // Plan records are written in the worktree and never committed; copy
         // them to the main checkout before verify and before the checkout is
         // removed. Never throws (planRecordHarvest.cjs).
-        await harvestJobPlanRecords(job, worktree.dir, job.cwd || defaultCwd);
+        await harvestJobPlanRecords(job, worktree.dir, job.cwd || defaultCwd, launchDir);
         // Capture artifact evidence before the worktree is removed: a
         // git-ignored artifact may live only here. Never breaks teardown.
         try {
           const evidencePrdPath = (await resolveVerifyPrdPath(job)) ?? prdPaths.archivedPrdPathForJob(job);
           artifactEvidence = captureArtifactEvidence({
             prdPath: evidencePrdPath,
-            roots: [job.cwd || defaultCwd, worktree.dir],
+            roots: [...new Set([job.cwd || defaultCwd, launchDir, worktree.dir])],
             startedAt: dispatchStartedAt,
           });
         } catch {
@@ -10349,7 +10366,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         }
         // Same point for the Artifacts store: declared artifactPaths + the
         // job's SM_ARTIFACTS_DIR staging folder. Never throws.
-        await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId });
+        await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId, launchDir });
         ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable } =
           await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths }));
       } else {
@@ -17163,7 +17180,7 @@ function prepareJobSandboxDirs({ policy, cwd, spawnCwd, homeDir, log, prepare = 
 
 /**
  * After an os-sandbox job, sweep the CLI's untracked 0-byte placeholders from
- * the project root (and the worktree when distinct). Fire-and-forget.
+ * the project root (and the worktree top, passed as spawnCwd, when distinct). Fire-and-forget.
  * @param {{ policy: any, cwd: string, spawnCwd?: string, log?: (m: string) => void, isBusy?: () => boolean, sweep?: Function }} a
  */
 function sweepJobPlaceholders({ policy, cwd, spawnCwd, log, isBusy, sweep = sweepSandboxPlaceholders }) {

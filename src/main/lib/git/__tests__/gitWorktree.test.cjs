@@ -3147,18 +3147,32 @@ test('projectFolderInRepo reports where a folder sits in its repo and never thro
   expect(await projectFolderInRepo(undefined)).toEqual(outside);
 });
 
-test('[job] a subfolder project still links its deps at the worktree top', async () => {
-  const app = path.join(repoCwd, 'app');
-  fs.mkdirSync(app);
+test('[job] a committed subfolder project returns subdir and links its deps in that subfolder', async () => {
+  const app = path.join(repoCwd, 'packages', 'app');
+  fs.mkdirSync(app, { recursive: true });
   fs.writeFileSync(path.join(app, 'a.txt'), 'a\n');
   fs.writeFileSync(path.join(repoCwd, '.gitignore'), 'node_modules/\n');
-  git(['add', 'app', '.gitignore'], repoCwd);
+  git(['add', 'packages', '.gitignore'], repoCwd);
   git(['commit', '-q', '-m', 'app'], repoCwd);
   fs.mkdirSync(path.join(app, 'node_modules', 'dep'), { recursive: true });
   const r = await gitWorktree.createJobWorktree({ cwd: app, slug: '1-sub' });
   expect(r.ok).toBe(true);
-  expect(fs.existsSync(path.join(r.dir, 'node_modules', 'dep'))).toBe(true);
-  expect(fs.existsSync(path.join(r.dir, 'app', 'node_modules'))).toBe(false);
+  expect(r.subdir).toBe('packages/app');
+  expect(fs.existsSync(path.join(r.dir, 'packages', 'app', 'node_modules', 'dep'))).toBe(true);
+  expect(fs.existsSync(path.join(r.dir, 'node_modules'))).toBe(false);
   expect(git(['status', '--porcelain'], r.dir)).toBe('');
   await gitWorktree.cleanupJobWorktree({ cwd: app, dir: r.dir, branch: r.branch });
+});
+
+test('[job] a repo-root project has no subdir key and links its deps at the worktree top', async () => {
+  fs.writeFileSync(path.join(repoCwd, '.gitignore'), 'node_modules/\n');
+  git(['add', '.gitignore'], repoCwd);
+  git(['commit', '-q', '-m', 'ignore'], repoCwd);
+  fs.mkdirSync(path.join(repoCwd, 'node_modules', 'dep'), { recursive: true });
+  const r = await gitWorktree.createJobWorktree({ cwd: repoCwd, slug: '1-root' });
+  expect(r.ok).toBe(true);
+  expect(r).not.toHaveProperty('subdir');
+  expect(fs.existsSync(path.join(r.dir, 'node_modules', 'dep'))).toBe(true);
+  expect(git(['status', '--porcelain'], r.dir)).toBe('');
+  await gitWorktree.cleanupJobWorktree({ cwd: repoCwd, dir: r.dir, branch: r.branch });
 });

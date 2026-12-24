@@ -24,8 +24,10 @@
  *
  * See gitWorktree.cjs's own header comment for the full writeup — the rule
  * carries forward unchanged: this module never changes `job.cwd`. It hands
- * back a SEPARATE `execCwd` (the worktree directory) that scheduler.cjs uses
- * ONLY as the spawned child process's `cwd` spawn option. Every PRD-path
+ * back a SEPARATE worktree `dir` (plus `subdir` for a project in a subfolder of
+ * its repo); scheduler.cjs launches the child in worktreeSpawnDir(worktree) and
+ * uses that folder ONLY as the child's `cwd` spawn option, while git steps, the
+ * sandbox and cleanup use `dir`. Every PRD-path
  * resolution, queue read/write, and run-log path in scheduler.cjs keeps using
  * `job.cwd` (the main tree) exactly as before — this module is additive, not
  * a cwd substitution.

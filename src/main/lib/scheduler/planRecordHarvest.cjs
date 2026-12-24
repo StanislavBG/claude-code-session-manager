@@ -27,6 +27,9 @@ function errMsg(e) {
 const DECLARED_PREFIX = `${OPS_ROOT_DIR}/${NAMESPACE}/`;
 const CROSS_EPIC_EXISTS = 'exists in another Epic folder; not overwritten';
 const SYMLINKED_PARENT = 'symlinked parent refused';
+const MISSING_RECORD = 'declared plan record not found in worktree';
+/** copyOne's missingReason while another source folder is still to be read: say nothing. */
+const MISSING_ELSEWHERE = 'missing here; next source folder still to read';
 
 /**
  * refusedParent(chain) → { path, reason } | null
@@ -97,6 +100,23 @@ function createExclusive(dest, text, fsImpl = fs) {
 }
 
 /**
+ * launchChain(wtRoot, launchDir) → { chain, reason? }: every folder from just
+ * below `wtRoot` down to `launchDir`, outermost first. Empty when there is no
+ * separate launch folder; `reason` is set when it is not inside the worktree.
+ * @param {string} wtRoot @param {unknown} launchDir
+ * @returns {{ chain: string[], reason?: string }}
+ */
+function launchChain(wtRoot, launchDir) {
+  if (!launchDir) return { chain: [] };
+  if (typeof launchDir !== 'string' || !path.isAbsolute(launchDir)) return { chain: [], reason: 'launch folder must be an absolute path' };
+  const rel = path.relative(wtRoot, path.resolve(launchDir));
+  if (!rel) return { chain: [] };
+  const segs = rel.split(path.sep);
+  if (path.isAbsolute(rel) || segs[0] === '..') return { chain: [], reason: 'launch folder is outside the worktree' };
+  return { chain: segs.map((_, i) => path.join(wtRoot, ...segs.slice(0, i + 1))) };
+}
+
+/**
  * parseDeclaredPath(p) → { folder, name } | { reason }
  * A declared record must be exactly
  * `session-manager-operations/plan-records/<epic-folder>/<name>.md` (posix,
@@ -119,21 +139,26 @@ function parseDeclaredPath(p) {
 }
 
 /**
- * harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths, fsImpl })
+ * harvestPlanRecords({ worktreeDir, launchDir, projectRoot, epicId, declaredPaths, fsImpl })
  *   → { copied: string[], skipped: { path, reason }[] }
  * Copies every record in the job's own `plan-records/<epicId>/` folder, plus
  * each well-formed `declaredPaths` entry (the PRD's frontmatter
  * artifactPaths), whose folder may be a different Epic's — create-only there:
  * an existing destination in another Epic's folder is never overwritten.
+ * `launchDir` (optional) is the folder inside `worktreeDir` the job ran in, for
+ * a project in a subfolder of its repo: it is harvested first and wins when
+ * both folders hold the same record; the worktree top is still harvested.
  * `copied` holds destination absolute paths.
  */
-function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = [], fsImpl = fs } = {}) {
+function harvestPlanRecords({ worktreeDir, launchDir, projectRoot, epicId, declaredPaths = [], fsImpl = fs } = {}) {
   /** @type {string[]} */
   const copied = [];
   /** @type {{ path: string, reason: string }[]} */
   const skipped = [];
   /** @type {Set<string>} source paths already handled */
   const seen = new Set();
+  /** @type {Set<string>} `<folder>/<name>` records found in an earlier source folder */
+  const taken = new Set();
 
   /**
    * Copy one record `src` to `plan-records/<folder>/<name>` in the main
@@ -146,15 +171,21 @@ function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = 
    */
   function copyOne(src, folder, name, missingReason, createOnly = false) {
     seen.add(src);
+    const key = `${folder}/${name}`;
+    if (taken.has(key)) return;
     try {
       if (!NAME_RE.test(name)) { skipped.push({ path: src, reason: 'name not allowed' }); return; }
       let st;
       try {
         st = fsImpl.lstatSync(src);
       } catch (e) {
-        if (missingReason && e && e.code === 'ENOENT') { skipped.push({ path: src, reason: missingReason }); return; }
+        if (e && e.code === 'ENOENT') {
+          if (missingReason === MISSING_ELSEWHERE) return;
+          if (missingReason) { skipped.push({ path: src, reason: missingReason }); return; }
+        }
         throw e;
       }
+      taken.add(key);
       if (st.isSymbolicLink()) { skipped.push({ path: src, reason: 'symlink' }); return; }
       if (st.isDirectory()) { skipped.push({ path: src, reason: 'directory' }); return; }
       if (!st.isFile()) { skipped.push({ path: src, reason: 'not a regular file' }); return; }
@@ -182,19 +213,16 @@ function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = 
     }
   }
 
-  try {
-    // An unsafe epicId only disqualifies pass 1 (the job's own folder); each
-    // declared path is validated on its own in pass 2.
+  /**
+   * Both passes over one source folder.
+   * @param {string} root @param {string[]} parents folders between the worktree
+   *   top and `root` (inclusive), checked for symlinks like the ops folders
+   * @param {boolean} isLast the last source folder: only it reports a missing
+   *   or malformed declared path, so two folders never report it twice
+   */
+  function harvestFrom(root, parents, isLast) {
     const ownFolderSafe = typeof epicId === 'string' && EPIC_ID_RE.test(epicId);
-    if (!ownFolderSafe) skipped.push({ path: String(epicId), reason: 'unsafe epicId' });
-    if (typeof worktreeDir !== 'string' || !path.isAbsolute(worktreeDir)
-      || typeof projectRoot !== 'string' || !path.isAbsolute(projectRoot)) {
-      skipped.push({ path: String(worktreeDir), reason: 'worktreeDir and projectRoot must be absolute paths' });
-      return { copied, skipped };
-    }
-    if (path.resolve(worktreeDir) === path.resolve(projectRoot)) return { copied, skipped };
-    const wtRoot = path.resolve(worktreeDir);
-    const opsSrc = path.join(wtRoot, OPS_ROOT_DIR);
+    const opsSrc = path.join(root, OPS_ROOT_DIR);
     const recordsSrc = path.join(opsSrc, NAMESPACE);
 
     // Pass 1: everything in the job's own plan-records/<epicId>/ folder.
@@ -211,7 +239,7 @@ function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = 
       if (destDir === srcDir) break folderPass;
       // Never read through a symlinked session-manager-operations/,
       // plan-records/ or epic folder: it could point outside the worktree.
-      const refused = refusedParent([opsSrc, recordsSrc, srcDir], fsImpl);
+      const refused = refusedParent([...parents, opsSrc, recordsSrc, srcDir], fsImpl);
       if (refused) { skipped.push(refused); break folderPass; }
       let srcStat;
       try {
@@ -236,11 +264,11 @@ function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = 
     // Pass 2: records the PRD declared in frontmatter artifactPaths.
     const declared = Array.isArray(declaredPaths) ? declaredPaths : [];
     // The shared parents are checked once; a symlink there refuses the pass.
-    const sharedRefused = declared.length ? refusedParent([opsSrc, recordsSrc], fsImpl) : null;
+    const sharedRefused = declared.length ? refusedParent([...parents, opsSrc, recordsSrc], fsImpl) : null;
     if (sharedRefused) skipped.push(sharedRefused);
     for (const p of sharedRefused ? [] : declared) {
       const parsed = parseDeclaredPath(p);
-      if (!('folder' in parsed)) { skipped.push({ path: String(p), reason: parsed.reason }); continue; }
+      if (!('folder' in parsed)) { if (isLast) skipped.push({ path: String(p), reason: parsed.reason }); continue; }
       const src = path.join(recordsSrc, parsed.folder, parsed.name);
       if (seen.has(src)) continue;
       // Pass 1 refuses a symlinked/non-directory own folder; hold every
@@ -257,8 +285,26 @@ function harvestPlanRecords({ worktreeDir, projectRoot, epicId, declaredPaths = 
       }
       // Another Epic's folder is create-only: a job may add a record there
       // (a validator writing into the Epic it validates) but never overwrite one.
-      copyOne(src, parsed.folder, parsed.name, 'declared plan record not found in worktree', parsed.folder !== epicId);
+      copyOne(src, parsed.folder, parsed.name, isLast ? MISSING_RECORD : MISSING_ELSEWHERE, parsed.folder !== epicId);
     }
+  }
+
+  try {
+    // An unsafe epicId only disqualifies pass 1 (the job's own folder); each
+    // declared path is validated on its own in pass 2.
+    const ownFolderSafe = typeof epicId === 'string' && EPIC_ID_RE.test(epicId);
+    if (!ownFolderSafe) skipped.push({ path: String(epicId), reason: 'unsafe epicId' });
+    if (typeof worktreeDir !== 'string' || !path.isAbsolute(worktreeDir)
+      || typeof projectRoot !== 'string' || !path.isAbsolute(projectRoot)) {
+      skipped.push({ path: String(worktreeDir), reason: 'worktreeDir and projectRoot must be absolute paths' });
+      return { copied, skipped };
+    }
+    if (path.resolve(worktreeDir) === path.resolve(projectRoot)) return { copied, skipped };
+    const wtRoot = path.resolve(worktreeDir);
+    const launch = launchChain(wtRoot, launchDir);
+    if (launch.reason) skipped.push({ path: String(launchDir), reason: launch.reason });
+    if (launch.chain.length) harvestFrom(launch.chain[launch.chain.length - 1], launch.chain, false);
+    harvestFrom(wtRoot, [], true);
   } catch (e) {
     skipped.push({ path: String(worktreeDir), reason: `harvest failed: ${errMsg(e)}` });
   }

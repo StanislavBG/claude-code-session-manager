@@ -197,3 +197,18 @@ test('reconcileWorktreesOnBoot never touches a worktree outside WORKTREE_ROOT', 
   // cleanup so afterEach's rm doesn't leave a dangling worktree registration.
   git(['worktree', 'remove', '--force', humanWorktreeDir], repoCwd);
 });
+
+test('a project subfolder HEAD does not contain is refused: no worktree, no branch, no cap slot', async () => {
+  const app = path.join(repoCwd, 'app');
+  fs.mkdirSync(app);
+  fs.writeFileSync(path.join(app, 'a.txt'), 'a\n');
+  const slug = 'uncommitted-sub';
+  const r = await jobWorktree.createJobWorktree({ cwd: app, slug });
+  expect(r.ok).toBe(false);
+  expect(r.reason).toMatch(/project folder is not committed in its repo/);
+  // scheduler.cjs defers on this prefix; every other reason runs in place.
+  expect(r.reason).not.toMatch(/^worktree cap reached\b/);
+  expect(fs.existsSync(jobWorktree.worktreeDirFor(app, slug))).toBe(false);
+  expect(git(['branch', '--list', `sm-job/${slug}`], repoCwd)).toBe('');
+  expect(jobWorktree._getActiveWorktreeCountForTests()).toBe(0);
+});

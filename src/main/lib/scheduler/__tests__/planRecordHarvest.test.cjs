@@ -362,3 +362,64 @@ describe('harvestPlanRecords symlinked parents', () => {
     assert.ok(calls.includes(opsDir()) && calls.includes(recordsDir()));
   });
 });
+
+describe('harvestPlanRecords with a launch folder inside the worktree', () => {
+  const FOREIGN = 'other-epic';
+  const rel = (epicId, name) => `${OPS_ROOT_DIR}/plan-records/${epicId}/${name}`;
+  let launchDir;
+  function writeAt(root, epicId, name, text) {
+    const file = path.join(root, rel(epicId, name));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+  const read = (epicId, name) => fs.readFileSync(path.join(destDir(epicId), name), 'utf8');
+  beforeEach(() => {
+    launchDir = path.join(worktreeDir, 'packages', 'app');
+    fs.mkdirSync(launchDir, { recursive: true });
+  });
+
+  it('copies records from both folders; the launch folder wins a clash', () => {
+    writeAt(launchDir, EPIC, 'launch.md', 'launch\n');
+    writeAt(worktreeDir, EPIC, 'top.md', 'top\n');
+    writeAt(launchDir, EPIC, 'both.md', 'from launch\n');
+    writeAt(worktreeDir, EPIC, 'both.md', 'from top\n');
+    writeAt(launchDir, FOREIGN, 'f.md', 'from launch\n');
+    writeAt(worktreeDir, FOREIGN, 'f.md', 'from top\n');
+    const res = harvestPlanRecords({ worktreeDir, launchDir, projectRoot, epicId: EPIC, declaredPaths: [rel(FOREIGN, 'f.md')] });
+    assert.deepEqual(res.skipped, []);
+    assert.equal(res.copied.length, 4);
+    assert.equal(read(EPIC, 'launch.md'), 'launch\n');
+    assert.equal(read(EPIC, 'top.md'), 'top\n');
+    assert.equal(read(EPIC, 'both.md'), 'from launch\n');
+    assert.equal(read(FOREIGN, 'f.md'), 'from launch\n');
+  });
+
+  it('reports a declared record missing from both folders once, and not at all when one has it', () => {
+    writeAt(launchDir, FOREIGN, 'a.md', 'a\n');
+    writeAt(worktreeDir, FOREIGN, 'b.md', 'b\n');
+    const declaredPaths = [rel(FOREIGN, 'a.md'), rel(FOREIGN, 'b.md'), rel(FOREIGN, 'gone.md'), 'out/bad.md'];
+    const res = harvestPlanRecords({ worktreeDir, launchDir, projectRoot, epicId: EPIC, declaredPaths });
+    assert.equal(res.copied.length, 2);
+    assert.equal(res.skipped.length, 2);
+    assert.equal(res.skipped.filter((s) => s.reason === 'declared plan record not found in worktree').length, 1);
+    assert.equal(res.skipped.filter((s) => s.path === 'out/bad.md').length, 1);
+  });
+
+  it('a launch folder equal to the worktree top copies each record once', () => {
+    writeAt(worktreeDir, EPIC, 'plan.md', 'x\n');
+    const res = harvestPlanRecords({ worktreeDir, launchDir: worktreeDir, projectRoot, epicId: EPIC });
+    assert.deepEqual(res, { copied: [path.join(destDir(), 'plan.md')], skipped: [] });
+  });
+
+  it('never reads through a symlinked launch folder, nor one outside the worktree', () => {
+    const outside = path.join(tmp, 'outside');
+    writeAt(outside, EPIC, 'secret.md', 'no\n');
+    fs.rmdirSync(launchDir);
+    fs.symlinkSync(outside, launchDir);
+    for (const dir of [launchDir, outside]) {
+      const res = harvestPlanRecords({ worktreeDir, launchDir: dir, projectRoot, epicId: EPIC });
+      assert.deepEqual(res.copied, []);
+      assert.equal(res.skipped.length, 1);
+    }
+  });
+});

@@ -19,6 +19,7 @@
  * - visibleLine(line, state) — one line outside fences, HTML comments removed, inline code kept.
  * - importsOf(text, fromPath) — the `@path.md` imports a doc makes, resolved against its folder.
  * - backtickPaths(text) — the path-shaped inline-code tokens a doc names.
+ * - stripRefSuffix(span) — a backticked path minus the place in the file it names (`:12`, `:name`, `::test`).
  * - toRepoPath(p) — repo-relative POSIX form.
  *
  * For links, ignored: any `scheme:` target, `/absolute` and `//host` targets, and
@@ -288,11 +289,23 @@ function importsOf(text, fromPath) {
   return out;
 }
 
+/**
+ * A backticked path without the place in the file it names: everything from the first `:`
+ * after the first `/` (`a/b.py:12-20`, `a/b.py:7,9`, `a/b.py:run`, `a/t.py::Case::test`).
+ * A `:` before any `/` is a scheme or repo prefix (`Bilko:server/x.ts`) and is kept.
+ * @param {string} span @returns {string}
+ */
+function stripRefSuffix(span) {
+  const colon = span.indexOf(':');
+  const slash = span.indexOf('/');
+  return slash !== -1 && colon > slash ? span.slice(0, colon) : span;
+}
+
 /** The repo-path form of one inline-code token, or null. @param {string} raw @returns {string | null} */
 function pathToken(raw) {
   const t = raw.trim();
   if (t === '' || !t.includes('/') || /\s/.test(t) || BAD_START_RE.test(t)) return null;
-  const bare = t.replace(/:\d+$/, '').replace(/#.*$/, '');
+  const bare = stripRefSuffix(t).replace(/#.*$/, '');
   if (bare === '' || BAD_CHAR_RE.test(bare)) return null;
   if (!bare.endsWith('/') && !EXT_RE.test(bare)) return null;
   return bare;
@@ -337,4 +350,4 @@ function isAgentsStub(text) {
   return first !== undefined && /^@(\.\/)?AGENTS\.md$/.test(first.trim());
 }
 
-module.exports = { linksOf, rawLinksOf, followLink, visibleText, visibleLine, importsOf, backtickPaths, toRepoPath, isAgentsStub };
+module.exports = { linksOf, rawLinksOf, followLink, visibleText, visibleLine, importsOf, backtickPaths, stripRefSuffix, toRepoPath, isAgentsStub };

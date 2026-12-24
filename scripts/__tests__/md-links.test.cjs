@@ -22,9 +22,9 @@ const docRefs = require('../../src/main/lib/mdDocRefs.cjs');
 const targets = (text, p = 'docs/a.md') => linksOf({ path: p, text }).map((l) => l.to);
 
 describe('exports', () => {
-  test('exports exactly the nine convention functions', () => {
+  test('exports exactly the ten convention functions', () => {
     expect(Object.keys(mdLinks).sort()).toEqual(
-      ['backtickPaths', 'followLink', 'importsOf', 'isAgentsStub', 'linksOf', 'rawLinksOf', 'toRepoPath', 'visibleLine', 'visibleText'],
+      ['backtickPaths', 'followLink', 'importsOf', 'isAgentsStub', 'linksOf', 'rawLinksOf', 'stripRefSuffix', 'toRepoPath', 'visibleLine', 'visibleText'],
     );
   });
 
@@ -161,6 +161,12 @@ describe('importsOf', () => {
 });
 
 describe('backtickPaths', () => {
+  test('a line, symbol or test suffix is dropped; a repo prefix is not a path', () => {
+    expect(
+      backtickPaths('`a/b.py:12-20` `a/c.py:7,9` `a/d.py:run` `a/t.py::Case::test_x` `a/e.py:In/Out` `Bilko:server/x.ts`'),
+    ).toEqual(['a/b.py', 'a/c.py', 'a/d.py', 'a/t.py', 'a/e.py']);
+  });
+
   const text = [
     'see `src/main/x.cjs:12` and `docs/a.md#sec` and `lib/`',
     '`not a path` `noslash.md` `/abs/x.md` `~/x.md` `https://x/y.md` `a/*.md` `a/b`',

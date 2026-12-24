@@ -24,7 +24,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 // The link convention (links, imports, backticked paths; code and comments skipped) is written
 // once, in the sibling mdLinks.cjs — same folder, so this script stays dependency-free.
-const { linksOf, rawLinksOf, visibleLine, importsOf, backtickPaths, toRepoPath, isAgentsStub } = require('./mdLinks.cjs');
+const { linksOf, rawLinksOf, visibleLine, importsOf, backtickPaths, stripRefSuffix, toRepoPath, isAgentsStub } = require('./mdLinks.cjs');
 const { findDuplicates, normalize } = require('./mdDuplicates.cjs');
 
 const ALL_CHECKS = ['links', 'paths', 'limits', 'contents', 'pairs', 'orphans', 'duplicates'];
@@ -387,11 +387,12 @@ function runDriftCheck(options) {
       for (const s of parsed.spans) {
         if (parsed.ignoredLines.has(s.line)) continue;
         if (!isRepoPathCandidate(s.span)) continue;
-        const t = s.span.replace(/:\d+(?:-\d+)?$/, '');
+        const t = stripRefSuffix(s.span);
         if (!t || !t.includes('/')) continue;
         const a = path.resolve(root, t);
         const b = path.resolve(docDir, t);
         if (fs.existsSync(a) || fs.existsSync(b)) continue;
+        if (t !== s.span && fs.existsSync(path.resolve(root, s.span))) continue; // a `:` in the file name itself
         const segs = t.split('/').filter(Boolean);
         const last = segs[segs.length - 1] || '';
         const anchored = /\.[A-Za-z0-9]+$/.test(last) || t.endsWith('/') || fs.existsSync(path.join(root, segs[0] || ''));

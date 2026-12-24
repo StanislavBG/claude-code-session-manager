@@ -62,7 +62,7 @@ Links and code spans inside fenced code blocks and HTML comments are ignored.
 
 Rules the script applies:
 
-- Path candidate: a code span is checked only if it has a slash, no spaces or glob/placeholder characters, no leading tilde, slash or at-sign, no URL scheme, and no domain-like first segment. It is then checked only if it is anchored: its last segment has a file extension, it ends in a slash, or its first segment exists at the repo root. A span like foo/bar with none of these is skipped. A trailing line suffix such as :12 or :12-20 is dropped first.
+- Path candidate: a code span is checked only if it has a slash, no spaces or glob/placeholder characters, no leading tilde, slash or at-sign, no URL scheme, and no domain-like first segment. It is then checked only if it is anchored: its last segment has a file extension, it ends in a slash, or its first segment exists at the repo root. A span like foo/bar with none of these is skipped. Everything from the first colon after the first slash is dropped first: a line (:12, :12-20, :7,9), a symbol (:run_claude) or a test name (::test_name). Only the file is checked, never whether the line or symbol exists; a missing file is reported with or without a suffix.
 - Site route: a link starting with a single slash that does not exist under the repo root is treated as a website route and skipped. `--strict-paths` turns that skip off.
 - Ignore marker: a line that contains the marker `<!-- drift-check-ignore -->` is skipped by the link and path checks.
 - Ellipsis rule: a span with a `...` segment, such as src/.../x.ts, is a placeholder and is skipped.

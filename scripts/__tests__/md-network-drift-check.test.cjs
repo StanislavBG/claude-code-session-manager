@@ -87,6 +87,27 @@ test('missing-path with :N suffix; existing and skipped spans are quiet', () => 
   ]);
 });
 
+test('missing-path checks only the file of a file:symbol, file::test or file:line span', () => {
+  const dir = repo({
+    'README.md': [
+      '`app/config.py:PLATFORM_CONFIGS` `app/config.py:run()` `app/config.py:In/Out`',
+      '`tests/test_x.py::test_name` `tests/test_x.py::Case::test_name`',
+      '`app/config.py:12` `app/config.py:12-20` `app/config.py:7,9` `Other:server/x.ts`',
+      '`app/gone.py` `app/gone.py:run` `tests/gone.py::test_name` `app/gone.py:12`',
+      '',
+    ].join('\n'),
+    'app/config.py': '',
+    'tests/test_x.py': '',
+  });
+  const { json } = run(dir, '--checks', 'paths');
+  expect(json.findings.map((f) => [f.kind, f.line, f.target])).toEqual([
+    ['missing-path', 4, 'app/gone.py'],
+    ['missing-path', 4, 'app/gone.py:run'],
+    ['missing-path', 4, 'tests/gone.py::test_name'],
+    ['missing-path', 4, 'app/gone.py:12'],
+  ]);
+});
+
 test('over-line-limit for CLAUDE.md, unscoped rules and the map', () => {
   const dir = repo({
     'CLAUDE.md': '<!-- md-network-map -->\n' + lines(80),

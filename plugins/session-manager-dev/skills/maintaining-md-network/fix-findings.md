@@ -39,7 +39,7 @@ Use this for Fix findings mode. The owner picked findings on the MD network fix 
 **`orphan`**
 1. Still useful on its own: link it from the topic doc that covers its subject, not from the map by default.
 2. Only a few facts still matter: fold them into that topic doc. The emptied doc then falls under step 4.
-3. In a folder of dated records or generated output: add that folder to `mdNetwork.history` in the root `.session-manager.json`.
+3. In a folder of dated records or generated output: add that folder to `mdNetwork.history` in the root `.session-manager.json`, which git must track (see [When a duplicate stays](#when-a-duplicate-stays)).
 4. Delete a doc only when plan.md's DELETE rule allows it. If any part of that rule fails, use steps 1-3 or leave a short pointer.
 
 ## When a duplicate stays
@@ -68,6 +68,8 @@ Record the pair in the root `.session-manager.json` under `mdNetwork.acceptedDup
 - `a` and `b` are the two paths as the finding shows them, in either order.
 - All three fields must be non-empty text, or the scan skips the entry with a warning.
 - Add to the file. Keep its other keys and entries.
+- The app reads this file only when git tracks it. Commit it with the change, including when it is new.
+- If git ignores the file, do not force-add it or edit ignore rules. Report that the findings the entry was meant to clear (a kept pair, or a history folder's docs) will stay on the fix list until the owner tracks the file.
 
 ## How to work
 

@@ -99,7 +99,7 @@ describe('missionJudge', () => {
     const b = await runMissionCompare({ brief, compareDir: mkDir(), projectCwd: '/p', order: ['best', 'new'], deps: deps(f) });
     expect(b.closer).toBe('best');
     expect(f.seen[0].opts).toMatchObject({ tools: 'Read,Grep,Glob', timeoutMs: 900000, ledger: { step: 'mission-compare' } });
-    expect(f.seen[0].prompt).not.toMatch(/\bnew\b|older|newer|\bbest\b|latest|previous/i);
+    expect(f.seen[0].prompt).not.toMatch(/\bnew\b|\bolder\b|\bnewer\b|\bbest\b|latest|previous/i);
     expect(fs.existsSync(f.seen[0].opts.cwd)).toBe(false);
     const bad = fake([{ ok: false, error: 'x' }]);
     const c = await runMissionCompare({ brief, compareDir: mkDir(), projectCwd: '/p', order: ['new', 'best'], deps: deps(bad) });

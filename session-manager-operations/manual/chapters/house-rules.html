@@ -81,11 +81,28 @@ other docs link to it.</p>
 
 <p>The <strong>FIX LIST</strong> card ranks what to repair. Copied text comes first, and each row
 names the doc that should keep it. Broken links come next, then orphans: docs the map never
-reaches. Each row has an Open button.</p>
+reaches. Each row has an Open button, and three more controls help you repair what it found:</p>
 
-<p>To go deeper, pick a Scope and a Mode, Full review or Drift check, and press <strong>Run
-review</strong>. That starts a Session with the MD curator, which installs itself the first time you press it. It reports first and changes no files
-until you approve.</p>
+<ul>
+  <li><strong>Fix</strong> starts a Session that fixes that one finding.</li>
+  <li><strong>Fix all</strong> starts one Session for every finding that has no open fix Session
+  yet. If the list is too long for one Session, a message asks you to press it again.</li>
+  <li><strong>Comment</strong> adds a note to a row. The note goes along with Fix or Fix all, and it
+  wins over the suggested repair.</li>
+</ul>
+
+<p>A row with an open fix Session says <strong>Fix session open</strong>. Its <strong>Open
+session</strong> link takes you there, and you can still press Fix to send the row again.</p>
+
+<p>A fixed row stays on the list until the fix Session's work is merged and you press
+<strong>Refresh</strong>, so prefer one Fix all over many single presses at once.</p>
+
+<p>Some copied text is there on purpose. Say so in a Comment and press Fix. The Session marks that
+pair as kept on purpose, and it then leaves the list the same way.</p>
+
+<p>To go deeper, pick a Scope and a Mode, such as Full review or Drift check, and press <strong>Run
+review</strong>. That starts a Session with sm, the agent that comes with the app. Unlike Fix, it
+reports first and changes no files until you approve.</p>
 
 <h2>Settings: three scopes, one winner</h2>
 
@@ -187,7 +204,7 @@ and Permissions for what should be true no matter which Session runs.</p>
     Home edits User; a project's Claude config edits the other two.</li>
     <li>A project's <code>AGENTS.md</code> is one map for Claude Code, Codex and Gemini;
     <code>CLAUDE.md</code> is a one-line <code>@AGENTS.md</code> stub. Review MD network ranks
-    what to fix.</li>
+    what to fix, and its Fix buttons start a Session that repairs it.</li>
     <li>Permissions, a tab inside Settings, holds Allow, Deny, and Ask rules that stop needless prompts without turning
     off the safety rail.</li>
     <li>A Settings or Permissions change reaches every Session in its scope; per-Session behavior

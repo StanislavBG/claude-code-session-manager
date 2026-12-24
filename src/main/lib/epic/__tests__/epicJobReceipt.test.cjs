@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs/promises');
-const { gatherEpicJobReceipt } = require('../epicJobReceipt.cjs');
+const { gatherEpicJobReceipt, __resetReceiptIndexForTests } = require('../epicJobReceipt.cjs');
 
 let root;
 const CWD = '/p/alpha';
@@ -22,7 +22,7 @@ function addRun(runId, slug, meta) {
   fs.writeFileSync(path.join(dir, `${slug}.meta.json`), JSON.stringify({ slug, cwd: CWD, ...meta }));
 }
 
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'epicreceipt-')); });
+beforeEach(() => { __resetReceiptIndexForTests?.(); root = fs.mkdtempSync(path.join(os.tmpdir(), 'epicreceipt-')); });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 
 test('sums attempts per PRD; ignores other projects, old runs; null cost counted as run only', async () => {
@@ -128,4 +128,117 @@ test('lists each run folder once and opens only the wanted meta files that exist
   ]);
   expect(r.runs).toBe(2);
   expect(r.costUsd).toBeCloseTo(3);
+});
+
+const HOUR = 60 * 60 * 1000;
+const runIdAt = (ms) => new Date(ms).toISOString().replace(/[:.]/g, '-');
+const OLD_BASE = Date.now() - 60 * 24 * HOUR;
+const oldRun = (i) => runIdAt(OLD_BASE + i * HOUR);
+const META = { exitCode: 0, numTurns: 1, outputTokens: 10, totalCostUsd: 1, durationMs: 5 };
+const gather = (slugs, sinceMs = 0) => gatherEpicJobReceipt({ cwd: CWD, slugs, sinceMs, runsRoot: root });
+
+/** Records the basename of each listed folder ('.' = the runs root). */
+function countListings() {
+  const real = fsp.readdir;
+  const listed = [];
+  const failOnce = new Set();
+  vi.spyOn(fsp, 'readdir').mockImplementation(async (p, ...rest) => {
+    const name = path.relative(root, String(p)) || '.';
+    listed.push(name);
+    if (failOnce.delete(name)) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    return real.call(fsp, p, ...rest);
+  });
+  return { take: () => listed.splice(0).sort(), failOnce };
+}
+
+test('a second call lists only the runs root and the young folders, and reads meta files fresh', async () => {
+  const old = Array.from({ length: 20 }, (_, i) => oldRun(i));
+  const young = [runIdAt(Date.now() - 2 * HOUR), runIdAt(Date.now() - HOUR)];
+  for (const id of [...old, ...young]) addRun(id, '100-a', META);
+  const c = countListings();
+  expect((await gather(['100-a'])).runs).toBe(22);
+  expect(c.take()).toEqual(['.', ...old, ...young].sort());
+
+  addRun(young[0], '101-b', META);
+  addRun(old[0], '100-a', { ...META, totalCostUsd: 5 });
+  fs.rmSync(path.join(root, young[1], '100-a.meta.json'));
+  const r = await gather(['100-a', '101-b']);
+  expect(c.take()).toEqual(['.', ...young].sort());
+  expect(r.byPrd.map((p) => [p.slug, p.runs, p.costUsd])).toEqual([['100-a', 21, 25], ['101-b', 1, 1]]);
+});
+
+test('a folder last listed while young is listed once more after it turns 24 hours old', async () => {
+  const start = Date.now();
+  const id = runIdAt(start - HOUR);
+  addRun(id, '100-a', META);
+  const c = countListings();
+  await gather(['100-a']);
+  addRun(id, '101-b', META);
+  c.take();
+  vi.spyOn(Date, 'now').mockReturnValue(start + 25 * HOUR);
+  expect((await gather(['101-b'])).runs).toBe(1);
+  expect(c.take()).toEqual(['.', id]);
+  expect((await gather(['101-b'])).runs).toBe(1);
+  expect(c.take()).toEqual(['.']);
+});
+
+test('a failed old folder is retried; a deleted one is dropped; a failed root listing keeps the cache', async () => {
+  for (const i of [0, 1]) addRun(oldRun(i), '100-a', META);
+  const c = countListings();
+  c.failOnce.add(oldRun(0));
+  expect((await gather(['100-a'])).runs).toBe(1);
+  c.take();
+  expect((await gather(['100-a'])).runs).toBe(2);
+  expect(c.take()).toEqual(['.', oldRun(0)]);
+
+  c.failOnce.add('.');
+  expect(await gather(['100-a'])).toEqual({
+    runs: 0, costUsd: 0, costKnownRuns: 0, outputTokens: 0, numTurns: 0, durationMs: 0, byPrd: [],
+  });
+  c.take();
+  expect((await gather(['100-a'])).runs).toBe(2);
+  expect(c.take()).toEqual(['.']);
+
+  fs.rmSync(path.join(root, oldRun(0)), { recursive: true });
+  expect((await gather(['100-a'])).runs).toBe(1);
+  // Same name again: only a real drop from the cache makes it get listed.
+  addRun(oldRun(0), '100-a', META);
+  c.take();
+  expect((await gather(['100-a'])).runs).toBe(2);
+  expect(c.take()).toEqual(['.', oldRun(0)]);
+});
+
+test('concurrent first calls share each folder listing; later calls list again where required', async () => {
+  const young = runIdAt(Date.now() - HOUR);
+  const ids = [oldRun(0), oldRun(1), oldRun(2), young];
+  for (const id of ids) addRun(id, '100-a', META);
+  const c = countListings();
+  c.failOnce.add(oldRun(1));
+  const [a, b] = await Promise.all([gather(['100-a']), gather(['100-a'])]);
+  expect(a).toEqual(b);
+  expect(a.runs).toBe(3);
+  expect(c.take()).toEqual(['.', '.', ...ids].sort());
+  expect((await gather(['100-a'])).runs).toBe(4);
+  expect(c.take()).toEqual(['.', oldRun(1), young].sort());
+});
+
+test('concurrent cold calls with different windows and slugs match their solo receipts', async () => {
+  const ids = [...Array.from({ length: 8 }, (_, i) => oldRun(i)), runIdAt(Date.now() - 2 * HOUR), runIdAt(Date.now() - HOUR)];
+  ids.forEach((id, i) => {
+    addRun(id, '100-a', { ...META, totalCostUsd: i + 0.1, finishedAt: i });
+    addRun(id, '101-b', { ...META, totalCostUsd: i + 0.2, finishedAt: i });
+  });
+  const narrow = () => gather(['100-a'], OLD_BASE + 5 * HOUR);
+  const wide = () => gather(['101-b'], 0);
+  const soloNarrow = await narrow();
+  __resetReceiptIndexForTests();
+  const soloWide = await wide();
+  __resetReceiptIndexForTests();
+  expect([soloNarrow.runs, soloWide.runs]).toEqual([5, 10]);
+
+  const c = countListings();
+  const [n, w] = await Promise.all([narrow(), wide()]);
+  expect(n).toEqual(soloNarrow);
+  expect(w).toEqual(soloWide);
+  expect(c.take()).toEqual(['.', '.', ...ids].sort());
 });

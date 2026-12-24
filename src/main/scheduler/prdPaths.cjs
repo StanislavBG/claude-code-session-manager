@@ -575,13 +575,70 @@ async function runPrdMigration() {
 // bare `queue.json.bak` single-shot copy some older code paths left behind.
 const QUEUE_BAK_RE = /^queue\.json\.bak-\d+$/;
 const QUEUE_BAK_KEEP = 5;
+// Copies of an unreadable queue.json that scheduler.cjs flagUnreadable leaves
+// beside it, one per app start (GitHub issue 82).
+const QUEUE_CORRUPT_RE = /^queue\.json\.corrupt-(\d+)$/;
+const QUEUE_CORRUPT_KEEP = 2;
 
 /**
- * Sweeps accumulated queue.json.bak-<epoch> files down to the newest
- * QUEUE_BAK_KEEP, deleting the rest. Runs at boot. `entries` comes from
- * fs.readdir(ROOT), so every candidate path is already contained in ROOT.
+ * Boot sweep of old queue file copies: queue.json.bak-<epoch> in the
+ * scheduled-plans folder (newest QUEUE_BAK_KEEP stay) and
+ * queue.json.corrupt-<ms> beside each project's queue.json (newest
+ * QUEUE_CORRUPT_KEEP stay per project). The two are independent: nothing to do
+ * in one never skips the other.
  */
 async function sweepQueueBackups() {
+  await sweepNumberedBackups();
+  // Lazy require: avoids a load-order cycle. stateCwds() is the cached project
+  // list; never use allProjectCwds() here, it scans every transcript folder.
+  const queueStore = require('../lib/scheduler/queueStore.cjs');
+  await module.exports.sweepCorruptQueueCopies(queueStore.stateCwds());
+}
+
+/**
+ * Deletes all but the newest QUEUE_CORRUPT_KEEP queue.json.corrupt-<ms> copies
+ * in each cwd's queue folder. Cwds sharing a folder are swept once; a cwd or
+ * file that fails is skipped. Never throws.
+ */
+async function sweepCorruptQueueCopies(cwds) {
+  const queueStore = require('../lib/scheduler/queueStore.cjs');
+  const dirs = new Set();
+  for (const cwd of cwds) {
+    try { dirs.add(path.dirname(queueStore.projectQueuePath(cwd))); } catch { /* unusable cwd: no queue folder */ }
+  }
+  const stampOf = (f) => Number(QUEUE_CORRUPT_RE.exec(f)[1]);
+  for (const dir of dirs) {
+    let entries;
+    try {
+      entries = await fsp.readdir(dir);
+    } catch {
+      continue; // no state folder yet
+    }
+    const toDelete = entries
+      .filter((f) => QUEUE_CORRUPT_RE.test(f))
+      .sort((a, b) => stampOf(b) - stampOf(a)) // newest first
+      .slice(QUEUE_CORRUPT_KEEP);
+    let removed = 0;
+    let bytes = 0;
+    for (const f of toDelete) {
+      const file = path.join(dir, f);
+      try {
+        const { size } = await fsp.stat(file);
+        await fsp.unlink(file);
+        removed++;
+        bytes += size;
+      } catch (e) {
+        console.warn('[scheduler] corrupt copy sweep: delete failed', file, e?.message);
+      }
+    }
+    if (removed > 0) {
+      console.log(`[scheduler] corrupt copy sweep: removed ${removed} old queue.json.corrupt-* file(s) from ${dir}, freed ${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+    }
+  }
+}
+
+/** The queue.json.bak-<epoch> half of sweepQueueBackups. */
+async function sweepNumberedBackups() {
   let entries;
   try {
     entries = await fsp.readdir(schedulerPaths.scheduledPlansRoot());
@@ -635,4 +692,5 @@ module.exports = {
   consolidateAllFlatPrds,
   runPrdMigration,
   sweepQueueBackups,
+  sweepCorruptQueueCopies,
 };

@@ -539,34 +539,45 @@ async function attemptMergeToMainInternal(
 // happens to share an id" (must never be overridden) — see its own comment.
 const indexBackedIds = new Set<string>()
 
-// A cwd whose hydrate/list IPC main (desktop fence) or the web-remote
-// dispatcher (path_fenced) refused is not re-sent for this long. The renderer's
-// known cwds come from transcript folders (lib/knownProjectAggregate.ts) while
-// main's registered roots drop tmp and worktree prefixes; honoring the refusal
-// covers any such mismatch without copying main's drop rules here.
-const REFUSED_CWD_RETRY_MS = 5 * 60_000
-const refusedCwdUntil = new Map<string, number>()
+// How long a cwd is skipped after its 1st, 2nd, 3rd and every later
+// consecutive refusal by main (desktop fence) or the web-remote dispatcher
+// (path_fenced). The renderer's known cwds come from transcript folders
+// (lib/knownProjectAggregate.ts) while main's registered roots drop tmp and
+// worktree prefixes; honoring the refusal covers any such mismatch without
+// copying main's drop rules here. The first delay is short on purpose: a
+// folder the user has just opened can be polled before main registers it.
+// Accepted limit: a folder registered after repeated refusals is read again
+// only when its current delay ends (at most 60 min) or on window reload.
+const REFUSED_CWD_DELAYS_MS = [30_000, 5 * 60_000, 30 * 60_000, 60 * 60_000]
+const refusedCwds = new Map<string, { until: number; strikes: number }>()
+// Never cleared by a successful read: one log line per cwd per app window.
+const warnedRefusedCwds = new Set<string>()
 
 function isRefusalError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
-  return msg.includes('not a registered project root') || msg.includes('path_fenced')
+  return (
+    msg.includes('not a registered project root') ||
+    msg.includes('refusing ephemeral cwd') ||
+    msg.includes('path_fenced')
+  )
 }
 
 function isRefusedCwd(cwd: string): boolean {
-  const until = refusedCwdUntil.get(cwd)
-  if (until === undefined) return false
-  if (Date.now() < until) return true
-  refusedCwdUntil.delete(cwd)
-  return false
+  const rec = refusedCwds.get(cwd)
+  return rec !== undefined && Date.now() < rec.until
 }
 
-/** Marks the cwd refused; warns only when this creates a new mark. */
-function noteRefusal(cwd: string, what: string): void {
-  const wasMarked = refusedCwdUntil.has(cwd)
-  refusedCwdUntil.set(cwd, Date.now() + REFUSED_CWD_RETRY_MS)
-  if (!wasMarked) {
-    window.api?.logs?.write('promptSessions', 'warn', `${what} refused for ${cwd}: not a registered project; skipping it for 5 min`)
-  }
+/** Records one refusal of the cwd; warns only the first time per app window. */
+function noteRefusal(cwd: string, what: string, reason: string): void {
+  // hydrate and hydrateArchived run concurrently and share this record, so
+  // the pair's second refusal lands inside the window the first one opened.
+  if (isRefusedCwd(cwd)) return
+  const strikes = (refusedCwds.get(cwd)?.strikes ?? 0) + 1
+  const delay = REFUSED_CWD_DELAYS_MS[Math.min(strikes, REFUSED_CWD_DELAYS_MS.length) - 1]
+  refusedCwds.set(cwd, { until: Date.now() + delay, strikes })
+  if (warnedRefusedCwds.has(cwd)) return
+  warnedRefusedCwds.add(cwd)
+  window.api?.logs?.write('promptSessions', 'warn', `${what} refused for ${cwd}: ${reason}; retrying on a growing delay, not logged again`)
 }
 
 /** Persists a cwd's active-session slice — called after every mutation so a
@@ -1088,7 +1099,10 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       // Read-tier IPC (fenced to this project's prompt-sessions dir) — works
       // for the remote web UI, unlike the deny-tier config:readJson.
       const result = await window.api.promptSessions.loadActiveIndex({ cwd })
-      refusedCwdUntil.delete(cwd)
+      // Before anything else: read as data, a refusal looks like an empty
+      // project and would drop this cwd's in-memory sessions.
+      if (result.refused === true) return noteRefusal(cwd, 'hydrate', result.reason ?? 'no reason given')
+      refusedCwds.delete(cwd)
       const disk = (result.exists && result.data ? result.data : {}) as Partial<PromptSessionActiveIndex>
       const diskSessions = disk.sessions ?? {}
       const diskEvents = disk.events ?? {}
@@ -1156,8 +1170,8 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       if (!changed) return
       set({ sessions, events })
     } catch (err) {
-      if (isRefusalError(err)) return noteRefusal(cwd, 'hydrate')
       const msg = err instanceof Error ? err.message : String(err)
+      if (isRefusalError(err)) return noteRefusal(cwd, 'hydrate', msg)
       window.api?.logs?.write('promptSessions', 'warn', `hydrate failed for ${cwd}: ${msg}`)
     }
   },
@@ -1166,7 +1180,9 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
     if (isRefusedCwd(cwd)) return
     try {
       const result = await window.api.promptSessions.listArchived({ cwd })
+      if (result.refused === true) return noteRefusal(cwd, 'hydrateArchived', result.reason ?? 'no reason given')
       if (!result.ok) return
+      refusedCwds.delete(cwd)
       const existingSessions = get().sessions
       const sessions = { ...existingSessions }
       const events = { ...get().events }
@@ -1209,8 +1225,8 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
         persistActiveIndex(cwd, sessions, events, staleReconciled).catch(() => {})
       }
     } catch (err) {
-      if (isRefusalError(err)) return noteRefusal(cwd, 'hydrateArchived')
       const msg = err instanceof Error ? err.message : String(err)
+      if (isRefusalError(err)) return noteRefusal(cwd, 'hydrateArchived', msg)
       window.api?.logs?.write('promptSessions', 'warn', `hydrateArchived failed for ${cwd}: ${msg}`)
     }
   },
@@ -1261,5 +1277,6 @@ if (typeof window !== 'undefined' && window.api?.promptSessions) {
  *  (EpicDetail.test.tsx). */
 export function _resetForTests(): void {
   usePromptSessions.setState({ sessions: {}, events: {}, focusedEpicId: null })
-  refusedCwdUntil.clear()
+  refusedCwds.clear()
+  warnedRefusedCwds.clear()
 }

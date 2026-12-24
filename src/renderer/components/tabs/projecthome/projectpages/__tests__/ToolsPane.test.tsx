@@ -987,16 +987,77 @@ describe('ToolsPane Review MD network fixes', () => {
     expect(all('md-fix-comment')[0].textContent).toBe('Comment added')
   })
 
-  it('toasts how many findings the request holds when some did not fit', async () => {
+  describe('after the launch reports its result', () => {
     const big = (i: number) => ({ ...NET.findings[2], where: `d${i}/`, detail: 'x'.repeat(8000) }) as MdNetwork['findings'][number]
-    mdNetwork.mockResolvedValue({ ...NET, findings: [big(0), big(1), big(2)] })
-    const onLaunch = await mount()
-    act(() => fixAll().click())
-    expect(onLaunch).toHaveBeenCalledTimes(1)
-    expect(findingIds(onLaunch.mock.calls[0][1])).toEqual(['orphan:d0/', 'orphan:d1/'])
-    expect(useToast.getState().toasts.map((t) => [t.kind, t.message])).toEqual([
-      ['info', 'This request holds 2 of 3 findings. Press Fix all again for the rest.'],
-    ])
+    const LEFT_OUT = ['info', 'This request holds 2 of 3 findings. Press Fix all again for the rest.']
+    const toasts = () => useToast.getState().toasts.map((t) => [t.kind, t.message])
+    const notes = () => useMdFixNotes.getState().notes[CWD]
+    const NOTES = { 'orphan:d0/': 'zero', 'orphan:d1/': 'one', 'orphan:d2/': 'two' }
+    /** Three findings of which two fit, each with a comment. */
+    const mountBig = async (onLaunch: Props['onLaunch'], ids = [0, 1, 2]) => {
+      mdNetwork.mockResolvedValue({ ...NET, findings: ids.map(big) })
+      useMdFixNotes.setState({ notes: { [CWD]: { ...NOTES }, '/p/beta': { ...NOTES } } })
+      await mount({ onLaunch })
+    }
+
+    it('true: toasts how many findings the request holds and clears only the included comments', async () => {
+      const launch = deferred<boolean>()
+      const onLaunch = vi.fn(() => launch.promise)
+      await mountBig(onLaunch)
+      act(() => fixAll().click())
+      expect(onLaunch).toHaveBeenCalledTimes(1)
+      expect(findingIds((onLaunch.mock.calls as unknown[][])[0][1] as string)).toEqual(['orphan:d0/', 'orphan:d1/'])
+      await settle()
+      expect(toasts()).toEqual([])
+      expect(notes()).toEqual(NOTES)
+      launch.resolve(true)
+      await settle()
+      expect(toasts()).toEqual([LEFT_OUT])
+      expect(notes()).toEqual({ 'orphan:d2/': 'two' })
+      expect(useMdFixNotes.getState().notes['/p/beta']).toEqual(NOTES)
+    })
+
+    it.each<[string, () => void | Promise<boolean>]>([
+      ['false', () => Promise.resolve(false)],
+      ['nothing', () => undefined],
+      ['a rejection', () => Promise.reject(new Error('boom'))],
+    ])('%s: no toast and every comment kept', async (_label, onLaunch) => {
+      await mountBig(vi.fn(onLaunch))
+      act(() => fixAll().click())
+      await settle()
+      expect(toasts()).toEqual([])
+      expect(notes()).toEqual(NOTES)
+    })
+
+    it('keeps a comment edited while the launch was pending', async () => {
+      const launch = deferred<boolean>()
+      await mountBig(vi.fn(() => launch.promise))
+      act(() => fixAll().click())
+      act(() => useMdFixNotes.getState().setNote(CWD, 'orphan:d0/', 'zero, revised'))
+      launch.resolve(true)
+      await settle()
+      expect(notes()).toEqual({ 'orphan:d0/': 'zero, revised', 'orphan:d2/': 'two' })
+    })
+
+    it('works after the pane unmounted, as a real start navigates away', async () => {
+      const launch = deferred<boolean>()
+      await mountBig(vi.fn(() => launch.promise))
+      act(() => fixAll().click())
+      act(() => root!.unmount())
+      root = null
+      launch.resolve(true)
+      await settle()
+      expect(toasts()).toEqual([LEFT_OUT])
+      expect(notes()).toEqual({ 'orphan:d2/': 'two' })
+    })
+
+    it('clears a sent comment even when a left-out row shares its id', async () => {
+      await mountBig(vi.fn(() => Promise.resolve(true)), [0, 1, 0])
+      act(() => fixAll().click())
+      await settle()
+      expect(toasts()).toEqual([LEFT_OUT])
+      expect(notes()).toEqual({ 'orphan:d2/': 'two' })
+    })
   })
 
   it('the strip names accepted duplicates only when there are some', async () => {

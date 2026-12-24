@@ -21,7 +21,8 @@
  * findings count (fix-list rows), and `onFindingsCount` (ProjectHome's Tools key button).
  *
  * Fix and Fix all on that card launch `builtin-fix-md-network` with the picked findings and the
- * owner's comments (state/mdFixNotes) as its extra instructions.
+ * owner's comments (state/mdFixNotes) as its extra instructions. The sent comments
+ * are cleared, and the findings that did not fit are named, only once that session has started.
  *
  * The one-line review history (MdLastReview) is one `window.api.projectPages.mdReview` read, on the
  * same schedule as the scan (first show per cwd, and `Refresh`; never polled) plus whenever the
@@ -51,13 +52,14 @@ import { useScheduledPrds } from '../../../../lib/useScheduledPrds'
 import { reviewRuns, reviewRunStatus, type ReviewRunStatus } from '../../../../lib/mdReviewRuns'
 import type { ScheduleJob, Macro, MacroJobStatus, MdNetwork, MdNetworkResult, MdReviewResult } from '../../../../../preload/api'
 
-/** `opts.voiceId`: a project Video job tool's picked library voice, sent as the dispatch's `voiceId`. */
+/** `opts.voiceId`: a project Video job tool's picked library voice, sent as the dispatch's `voiceId`.
+ *  Resolves to true when a session or build was started. */
 export type LaunchFn = (
   macro: Macro,
   extraInstructions?: string,
   inputValues?: Record<string, string>,
   opts?: { reviewStage?: boolean; voiceId?: string },
-) => void
+) => void | Promise<boolean>
 /** A finished scan's findings count for `cwd`; null when the scan failed. */
 export type FindingsCountFn = (cwd: string, count: number | null) => void
 
@@ -445,16 +447,26 @@ function ReviewTool({
   )
   const notes = useMdFixNotes((s) => (cwd ? s.notes[cwd] : undefined)) ?? NO_NOTES
   const setNote = useMdFixNotes((s) => s.setNote)
-  const onFix = (rows: MdFixRow[]) => {
+  const onFix = async (rows: MdFixRow[]) => {
     if (!fixMacro) return
     const { text, included, leftOut } = composeFixRequest(rows, notes)
-    onLaunch(fixMacro, text)
+    const sent: Record<string, string> = {}
+    for (const { id } of included) if (notes[id] !== undefined) sent[id] = notes[id]
+    let started = false
+    try {
+      started = (await onLaunch(fixMacro, text)) === true
+    } catch {
+      // Not started; useMacroLaunch already toasts its own failures.
+    }
+    if (!started) return
+    // A start navigates away and unmounts this pane: only the store and the toast from here on.
+    if (cwd) useMdFixNotes.getState().clearSent(cwd, sent)
     if (leftOut.length > 0) {
       toast.info(`This request holds ${included.length} of ${rows.length} findings. Press Fix all again for the rest.`)
     }
   }
   const actions: MdFixActions = {
-    onFix,
+    onFix: (rows) => void onFix(rows),
     notes,
     onNote: (id, text) => {
       if (cwd) setNote(cwd, id, text)

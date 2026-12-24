@@ -170,7 +170,7 @@ function Shell() {
         videos={libraryKeyStats(videos, undefined)}
         findingsCount={findings}
       />
-      <ProjectPagesSection tab={tab} cwd="/fx" knowledge={knowledge as any} videos={videos as any} loaded macros={macros} launching={null} onLaunch={(m, extra) => launches.push({ macroId: m.id, extra })} onOpenSession={() => {}} onFindingsCount={(_cwd, n) => setFindings(n)} />
+      <ProjectPagesSection tab={tab} cwd="/fx" knowledge={knowledge as any} videos={videos as any} loaded macros={macros} launching={null} onLaunch={async (m, extra) => { launches.push({ macroId: m.id, extra }); return true }} onOpenSession={() => {}} onFindingsCount={(_cwd, n) => setFindings(n)} />
     </div>
   )
 }

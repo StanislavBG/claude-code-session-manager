@@ -48,6 +48,9 @@ async function mount(el: React.ReactElement) {
   return container
 }
 
+/** What each press of the Harness button resolved to, in order. */
+const results: boolean[] = []
+
 function Harness({ personas, onSelect, extraInstructions, macroOver, inputValues, reviewStage }: {
   personas: AgentPersona[]
   onSelect: (id: string) => void
@@ -63,6 +66,7 @@ function Harness({ personas, onSelect, extraInstructions, macroOver, inputValues
       disabled={launching !== null}
       onClick={() =>
         void launch(macro(macroOver), extraInstructions, inputValues, reviewStage === undefined ? undefined : { reviewStage })
+          .then((started) => results.push(started))
       }
     >
       Launch
@@ -71,6 +75,7 @@ function Harness({ personas, onSelect, extraInstructions, macroOver, inputValues
 }
 
 beforeEach(() => {
+  results.length = 0
   usePromptSessions.setState({ sessions: {}, events: {} })
   usePromptSessions.setState({ createPromptSession: createPromptSessionSpy, approveProposed: approveProposedSpy })
   createPromptSessionSpy.mockClear()
@@ -634,6 +639,71 @@ describe('useMacroLaunch', () => {
       await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
       expect(dispatchJob).not.toHaveBeenCalled()
       expect(createPromptSessionSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('launch result', () => {
+    const dispatchJob = vi.fn()
+    const press = (el: HTMLElement) => act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
+    const errors = () => useToast.getState().toasts.filter((t) => t.kind === 'error').map((t) => t.message)
+    beforeEach(() => {
+      dispatchJob.mockReset()
+      dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'act1' })
+      ;(globalThis as any).window.api.macros = { dispatchJob }
+      ;(globalThis as any).window.api.agents = { getPersonaBody: vi.fn().mockResolvedValue(null) }
+    })
+    afterEach(() => useMacroCostPrompt.setState({ hostMounted: false, request: null }))
+
+    it('true for a chat press', async () => {
+      await press(await mount(<Harness personas={[persona()]} onSelect={vi.fn()} />))
+      expect(results).toEqual([true])
+    })
+
+    it('true for a job press, minted or joining its active Epic', async () => {
+      const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB }} />)
+      await press(el)
+      usePromptSessions.setState({
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
+      })
+      await press(el)
+      expect(dispatchJob).toHaveBeenCalledTimes(2)
+      expect(results).toEqual([true, true])
+    })
+
+    it('false for a cancelled cost dialog', async () => {
+      useMacroCostPrompt.setState({ hostMounted: true, request: null })
+      await press(await mount(<Harness personas={[persona({ effort: 'max' })]} onSelect={vi.fn()} />))
+      expect(results).toEqual([])
+      await act(async () => { useMacroCostPrompt.getState().answer({ proceed: false }) })
+      expect(results).toEqual([false])
+    })
+
+    it('false for a missing agent', async () => {
+      await press(await mount(<Harness personas={[persona({ name: 'other' })]} onSelect={vi.fn()} />))
+      expect(results).toEqual([false])
+    })
+
+    it('false for a failed launch, which still toasts', async () => {
+      createPromptSessionSpy.mockRejectedValueOnce(new Error('mint refused'))
+      await press(await mount(<Harness personas={[persona()]} onSelect={vi.fn()} />))
+      expect(results).toEqual([false])
+      expect(errors()).toEqual(['mint refused'])
+    })
+
+    it('false for a refused job, a readiness refusal, a prompt error and no project', async () => {
+      dispatchJob.mockResolvedValue({ ok: false, error: 'busy' })
+      const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB }} />)
+      await press(el)
+      ;(globalThis as any).window.api.app.delegationReadiness = vi.fn().mockResolvedValue({ ok: false, checks: [] })
+      await press(el)
+      ;(globalThis as any).window.api.app.delegationReadiness = vi.fn().mockRejectedValue(new Error('timeout'))
+      await press(el)
+      await act(async () => { root!.render(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ prompt: '{{nope}}' }} />) })
+      await press(el)
+      expect(errors()).toHaveLength(4)
+      await act(async () => { useSessions.setState({ tabs: [], activeTabId: null }) })
+      await press(el)
+      expect(results).toEqual([false, false, false, false, false])
     })
   })
 })

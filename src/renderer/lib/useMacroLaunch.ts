@@ -18,6 +18,8 @@
  * A job press may ask for the review stage (`opts.reviewStage`, the Demo Video composer's Review first):
  * the dispatchJob payload then carries `reviewStage: true`; otherwise the field is omitted.
  * A project Video job tool press may carry its picked voice (`opts.voiceId`), sent as dispatchJob `voiceId`.
+ *
+ * `launch` resolves to true when a session or background build was started, false on every other exit.
  */
 import { useState } from 'react'
 import { usePromptSessions } from '../state/promptSessions'
@@ -41,10 +43,10 @@ export function useMacroLaunch(
     extraInstructions?: string,
     inputValues?: Record<string, string>,
     opts?: { reviewStage?: boolean; voiceId?: string },
-  ) => {
+  ): Promise<boolean> => {
     const reviewStage = opts?.reviewStage === true
     const voiceId = opts?.voiceId || undefined
-    if (!activeTabCwd || launching) return
+    if (!activeTabCwd || launching) return false
 
     // A press joins only the active Epic this same macro opened (launchSession stamps source.macroId).
     // Never match on tag + agent: several built-in tools share both.
@@ -67,7 +69,7 @@ export function useMacroLaunch(
     const projectVideoTool = macro.surface === 'project-video'
     if (!persona && !projectVideoTool && (personas.length > 0 || !!macro.job)) {
       toast.error(`Agent ${macro.agentName} not found — edit the macro`)
-      return
+      return false
     }
 
     const notice = macroCostNotice(macro, persona)
@@ -81,14 +83,14 @@ export function useMacroLaunch(
           message: notice.message,
         })
       : null
-    if (choice && !choice.proceed) return
+    if (choice && !choice.proceed) return false
     const effort = choice && choice.proceed && choice.effort ? choice.effort : undefined
 
     const values = inputValues ?? defaultMacroValues(macro.inputs)
     const rendered = renderMacroPrompt(macro.prompt, macro.inputs, values)
     if (!rendered.ok) {
       toast.error(`Cannot start "${macro.label}" — ${rendered.error}`)
-      return
+      return false
     }
 
     setLaunching(macro.id)
@@ -101,7 +103,7 @@ export function useMacroLaunch(
           toast.error(
             `Cannot start "${macro.label}" — could not check delegation readiness: ${err instanceof Error ? err.message : String(err)}`,
           )
-          return
+          return false
         }
         if (!readiness.ok) {
           const reasons = readiness.checks
@@ -109,7 +111,7 @@ export function useMacroLaunch(
             .map((c) => c.label)
             .join('; ')
           toast.error(`Cannot start "${macro.label}" — delegation isn't ready (${reasons || 'unknown reason'}).`)
-          return
+          return false
         }
       }
 
@@ -148,7 +150,7 @@ export function useMacroLaunch(
           })
         }
         toast.success(`${macro.label} is building in the background`)
-        return
+        return true
       }
       const goal = trimmedExtra ? `${rendered.prompt}\n\nAdditional instructions: ${trimmedExtra}` : rendered.prompt
       const result = await launchSession({
@@ -163,8 +165,10 @@ export function useMacroLaunch(
         ...(effort ? { effort } : {}),
       })
       onSelect(result.epicId)
+      return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       setLaunching(null)
     }

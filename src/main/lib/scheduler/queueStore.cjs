@@ -22,6 +22,9 @@
  * read-merge / write-split shim underneath readQueue/writeQueue. Jobs are
  * split by `job.cwd` (fallback: the provided defaultCwd).
  *
+ * One queue FILE is read once and written once, whatever cwds point at it (a repo
+ * root, its subfolders, a symlink); rows are unique by slug + cwd (GitHub issue 82).
+ *
  * Plain Node (no Electron deps) so watchdog scripts can require it; atomic
  * writes are tmp+rename here rather than config.cjs's writeJson because
  * config.cjs requires electron/chokidar and this must load outside the app.
@@ -107,6 +110,30 @@ function projectQueuePath(cwd) {
 
 function projectHistoryPath(cwd) {
   return path.join(projectStateDir(cwd), 'history.jsonl');
+}
+
+/**
+ * queueFileKey(file) → a stable identity for a queue file, so every cwd
+ * spelling that reaches the same file (subfolder, symlink, macOS case variant)
+ * compares equal. Keyed on the state DIRECTORY's inode: an atomic rename gives
+ * the file itself a new inode on every write. A directory that does not exist
+ * yet is keyed by its nearest existing ancestor plus the missing segments.
+ */
+function queueFileKey(file) {
+  const missing = [path.basename(file)];
+  let dir = path.dirname(path.resolve(file));
+  for (;;) {
+    try {
+      const st = fs.statSync(dir, { bigint: true });
+      if (st.ino === 0n) return path.resolve(file);
+      return `${st.dev}:${st.ino}/${missing.join('/')}`;
+    } catch (e) {
+      const parent = path.dirname(dir);
+      if (e?.code !== 'ENOENT' || parent === dir) return path.resolve(file);
+      missing.unshift(path.basename(dir));
+      dir = parent;
+    }
+  }
 }
 
 /**
@@ -472,8 +499,55 @@ async function loadMachineState() {
   }
 }
 
+// ---------- duplicate rows ----------
+
+function activityMs(row) {
+  const history = Array.isArray(row.statusHistory) ? row.statusHistory : [];
+  let newest = 0;
+  for (const at of [history[history.length - 1]?.at, row.finishedAt, row.startedAt, row.queuedAt]) {
+    const ms = typeof at === 'string' ? Date.parse(at) : NaN;
+    if (ms > newest) newest = ms; // NaN never wins
+  }
+  return newest;
+}
+
+function supersedes(candidate, kept) {
+  const a = activityMs(candidate);
+  const b = activityMs(kept);
+  if (a !== b) return a > b;
+  const len = (row) => (Array.isArray(row.statusHistory) ? row.statusHistory.length : 0);
+  return len(candidate) > len(kept);
+}
+
 /**
- * shapeJobs(raw, file) → { jobs, invalid }.
+ * dedupeJobRows(rows) → { rows, dropped }. One row per slug + cwd: the most
+ * recently active one, at the first copy's position. A row with no string slug
+ * passes through untouched so validation still quarantines it.
+ */
+function dedupeJobRows(rows) {
+  const out = [];
+  const indexById = new Map();
+  for (const row of rows) {
+    if (typeof row?.slug !== 'string') { out.push(row); continue; }
+    const id = `${row.slug}\0${row.cwd ?? ''}`;
+    const at = indexById.get(id);
+    if (at === undefined) {
+      indexById.set(id, out.length);
+      out.push(row);
+    } else if (supersedes(row, out[at])) {
+      out[at] = row;
+    }
+  }
+  return { rows: out, dropped: rows.length - out.length };
+}
+
+const warnedDuplicateFiles = new Set();
+
+/**
+ * shapeRows(rows, file, alreadyDropped?) → { jobs, invalid }.
+ *
+ * Duplicates collapse first (`alreadyDropped` counts the copies an oversized
+ * scan skipped), so a file full of copies costs one parse per distinct row.
  *
  * Every row is validated against ScheduleJobSchema (see that module's header
  * for why: a row with e.g. `status: 'queued'` — a value outside
@@ -484,12 +558,16 @@ async function loadMachineState() {
  * the slug, and the failing field. One bad row must not affect the others —
  * this never throws.
  */
-function shapeJobs(raw, file) {
-  const data = JSON.parse(raw);
-  const rows = Array.isArray(data.jobs) ? data.jobs : [];
+function shapeRows(rows, file, alreadyDropped = 0) {
+  const unique = dedupeJobRows(rows);
+  const dropped = unique.dropped + alreadyDropped;
+  if (dropped > 0 && !warnedDuplicateFiles.has(file)) {
+    warnedDuplicateFiles.add(file);
+    console.warn(`[queueStore] ${file || '(unknown)'}: collapsed ${dropped} duplicate row(s) into ${unique.rows.length}`);
+  }
   const jobs = [];
   const invalid = [];
-  for (const row of rows) {
+  for (const row of unique.rows) {
     const result = ScheduleJobSchema.safeParse(row);
     if (result.success) {
       jobs.push(result.data);
@@ -505,6 +583,263 @@ function shapeJobs(raw, file) {
   return { jobs, invalid };
 }
 
+function parseRows(raw) {
+  const data = JSON.parse(raw);
+  return Array.isArray(data.jobs) ? data.jobs : [];
+}
+
+/** shapeJobs(raw, file) → { jobs, invalid } for a whole shard text. Throws on bad JSON. */
+function shapeJobs(raw, file) {
+  return shapeRows(parseRows(raw), file);
+}
+
+// ---------- shard loading ----------
+
+// Above this a shard is streamed instead of parsed whole. The largest healthy
+// shard seen is about 140 KB; a doubled one reached several hundred MB, and
+// re-parsing that every pass ran the main process out of heap.
+const SHARD_PLAIN_PARSE_MAX_BYTES = 8 * 1024 * 1024;
+const SHARD_CHUNK_BYTES = 1024 * 1024;
+
+const isJsonSpace = (c) => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09;
+
+/**
+ * createShardScanner() → { push(chunk), end() }: reads `{ "jobs": [...] }` as a
+ * stream of byte chunks, holding one `jobs` element at a time and parsing each
+ * distinct element text once. Everything outside that array is kept as a small
+ * skeleton (`{"jobs":[]}`) which end() JSON.parses, so any malformed document
+ * throws just as a whole-file parse would — never a half-read shard.
+ */
+function createShardScanner() {
+  let rows = [];
+  let skipped = 0;
+  let seenTexts = new Set();
+  const skeleton = [];
+  let elementParts = [];
+  let state = 'start'; // start → doc ⇄ jobs → closed
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let keyBytes = null; // bytes of the string being read at depth 1, before its ':'
+  let lastString = null;
+  let currentKey = null;
+  let inElement = false;
+  let elementCount = 0;
+
+  const unexpected = (c) => new SyntaxError(`Unexpected token ${JSON.stringify(String.fromCharCode(c))} in queue file`);
+
+  const finishElement = (chunk, from, to) => {
+    let text;
+    if (elementParts.length === 0) {
+      text = chunk.toString('utf8', from, to);
+    } else {
+      elementParts.push(chunk.subarray(from, to));
+      text = Buffer.concat(elementParts).toString('utf8');
+      elementParts = [];
+    }
+    text = text.trimEnd();
+    inElement = false;
+    elementCount++;
+    if (seenTexts.has(text)) { skipped++; return; }
+    seenTexts.add(text);
+    rows.push(JSON.parse(text));
+  };
+
+  function push(chunk) {
+    let mark = 0; // start of the bytes of this chunk not yet handed on
+    for (let i = 0; i < chunk.length; i++) {
+      const c = chunk[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === 0x5c) escaped = true;
+        else if (c === 0x22) {
+          inString = false;
+          if (keyBytes) {
+            try { lastString = JSON.parse(`"${Buffer.from(keyBytes).toString('utf8')}"`); } catch { lastString = null; }
+            keyBytes = null;
+          }
+          continue;
+        }
+        if (keyBytes && keyBytes.length < 64) keyBytes.push(c); // longer is not "jobs"
+        continue;
+      }
+      if (isJsonSpace(c)) continue;
+      if (state === 'closed') throw unexpected(c);
+      if (state === 'start') {
+        if (c !== 0x7b) throw unexpected(c);
+        state = 'doc';
+        depth = 1;
+        continue;
+      }
+      if (state === 'jobs' && depth === 2) {
+        if (c === 0x2c || c === 0x5d) { // , ]
+          if (inElement) finishElement(chunk, mark, i);
+          else if (c === 0x2c || elementCount > 0) throw unexpected(c);
+          if (c === 0x5d) { state = 'doc'; depth = 1; mark = i; }
+          continue;
+        }
+        if (c === 0x7d) throw unexpected(c); // }
+        if (!inElement) { inElement = true; mark = i; }
+      }
+      if (c === 0x22) { // "
+        inString = true;
+        if (state === 'doc' && depth === 1 && currentKey === null) keyBytes = [];
+      } else if (c === 0x7b || c === 0x5b) { // { [
+        if (state === 'doc' && depth === 1 && c === 0x5b && currentKey === 'jobs') {
+          skeleton.push(Buffer.from(chunk.subarray(mark, i + 1)));
+          state = 'jobs';
+          // A repeated key: the last one wins, as in JSON.parse.
+          rows = [];
+          seenTexts = new Set();
+          skipped = 0;
+          elementCount = 0;
+        }
+        depth++;
+      } else if (c === 0x7d || c === 0x5d) { // } ]
+        depth--;
+        if (depth === 0) {
+          skeleton.push(Buffer.from(chunk.subarray(mark, i + 1)));
+          state = 'closed';
+        }
+      } else if (state === 'doc' && depth === 1) {
+        if (c === 0x3a) currentKey = lastString; // :
+        else if (c === 0x2c) { currentKey = null; lastString = null; } // ,
+      }
+    }
+    // Copies, because the caller may reuse its buffer for the next chunk.
+    if (inElement) elementParts.push(Buffer.from(chunk.subarray(mark)));
+    else if (state === 'doc') skeleton.push(Buffer.from(chunk.subarray(mark)));
+  }
+
+  function end() {
+    if (state !== 'closed') throw new SyntaxError('Unexpected end of queue file');
+    const data = JSON.parse(Buffer.concat(skeleton).toString('utf8'));
+    if (!Array.isArray(data.jobs)) return { rows: [], dropped: 0 };
+    const unique = dedupeJobRows(rows);
+    return { rows: unique.rows, dropped: unique.dropped + skipped };
+  }
+
+  return { push, end };
+}
+
+// Outcome of the last oversized scan per file, so an unchanged one is not
+// scanned again every pass: file → { fingerprint, rowsJson, dropped } | { fingerprint, error }.
+const oversizedScans = new Map();
+
+const shardFingerprint = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`;
+
+/** The remembered outcome for an unchanged file (throws a remembered failure), or null. */
+function recallOversizedScan(file, fingerprint) {
+  const hit = oversizedScans.get(file);
+  if (!hit) return null;
+  if (hit.fingerprint !== fingerprint) { oversizedScans.delete(file); return null; }
+  if (hit.error !== undefined) throw new Error(hit.error);
+  // A fresh parse every time: callers mutate the rows they get.
+  return { rows: JSON.parse(hit.rowsJson), dropped: hit.dropped };
+}
+
+function rememberOversizedScan(file, fingerprint, result) {
+  oversizedScans.set(file, { fingerprint, rowsJson: JSON.stringify(result.rows), dropped: result.dropped });
+  return result;
+}
+
+function rememberOversizedFailure(file, fingerprint, e) {
+  // An I/O error says nothing about the content, so it is retried next read.
+  if (!e?.syscall) oversizedScans.set(file, { fingerprint, error: e?.message ?? String(e) });
+}
+
+/** loadShardRowsSync(file) → { rows, dropped }. Throws ENOENT, I/O and parse errors. */
+function loadShardRowsSync(file) {
+  if (fs.statSync(file).size <= SHARD_PLAIN_PARSE_MAX_BYTES) {
+    oversizedScans.delete(file);
+    return { rows: parseRows(fs.readFileSync(file, 'utf8')), dropped: 0 };
+  }
+  const fd = fs.openSync(file, 'r');
+  try {
+    // From the descriptor, so the fingerprint names the bytes actually read.
+    const fingerprint = shardFingerprint(fs.fstatSync(fd, { bigint: true }));
+    const known = recallOversizedScan(file, fingerprint);
+    if (known) return known;
+    try {
+      const scanner = createShardScanner();
+      const buf = Buffer.allocUnsafe(SHARD_CHUNK_BYTES);
+      let n;
+      while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) scanner.push(buf.subarray(0, n));
+      return rememberOversizedScan(file, fingerprint, scanner.end());
+    } catch (e) {
+      rememberOversizedFailure(file, fingerprint, e);
+      throw e;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Async twin of loadShardRowsSync; the event loop runs between chunks. */
+async function loadShardRows(file) {
+  if ((await fsp.stat(file)).size <= SHARD_PLAIN_PARSE_MAX_BYTES) {
+    oversizedScans.delete(file);
+    return { rows: parseRows(await fsp.readFile(file, 'utf8')), dropped: 0 };
+  }
+  const handle = await fsp.open(file, 'r');
+  try {
+    const fingerprint = shardFingerprint(await handle.stat({ bigint: true }));
+    const known = recallOversizedScan(file, fingerprint);
+    if (known) return known;
+    try {
+      const scanner = createShardScanner();
+      const stream = handle.createReadStream({ highWaterMark: SHARD_CHUNK_BYTES, autoClose: false });
+      for await (const chunk of stream) scanner.push(chunk);
+      return rememberOversizedScan(file, fingerprint, scanner.end());
+    } catch (e) {
+      rememberOversizedFailure(file, fingerprint, e);
+      throw e;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * planShardReads(opts) → { entries: [{ cwd, shard }], shards: [{ file, error }] }.
+ * Every usable cwd in stateCwds order, and each queue file behind them once.
+ */
+function planShardReads(opts) {
+  const entries = [];
+  const byKey = new Map();
+  for (const cwd of stateCwds(opts)) {
+    const file = queuePathOrSkip(cwd, 'read');
+    if (!file) continue;
+    const key = queueFileKey(file);
+    if (!byKey.has(key)) byKey.set(key, { file, error: null });
+    entries.push({ cwd, shard: byKey.get(key) });
+  }
+  return { entries, shards: [...byKey.values()] };
+}
+
+function addShardRows(out, shard, { rows, dropped }) {
+  const { jobs, invalid } = shapeRows(rows, shard.file, dropped);
+  // Never push(...jobs): a large array overflows the call stack.
+  for (const job of jobs) out.jobs.push(job);
+  for (const row of invalid) out.invalidJobs.push(row);
+}
+
+// Quarantine this ONE shard; never recover or rewrite it (a job shard is a
+// ledger — a prefix could time-travel a running row back to pending).
+function noteShardError(shard, e) {
+  if (e?.code !== 'ENOENT') shard.error = e?.message ?? String(e);
+}
+
+/** Every cwd is reported, including those sharing a file with an earlier one. */
+function reportShardCwds(out, entries) {
+  const sourceCwds = [];
+  for (const { cwd, shard } of entries) {
+    if (shard.error === null) sourceCwds.push(cwd);
+    else out.unreadableCwds.push({ cwd, file: shard.file, error: shard.error });
+  }
+  defineSources(out, sourceCwds);
+}
+
 /**
  * readMergedSync(opts?) → { config, jobs, lastRunAt, paused,
  * unreadable?, unreadablePath?, unreadableCwds, sourceCwds }.
@@ -518,7 +853,6 @@ function shapeJobs(raw, file) {
  */
 function readMergedSync(opts) {
   const out = { config: {}, jobs: [], lastRunAt: null, lastDispatchAttemptAt: null, lastDispatchAtByCwd: {}, paused: null, drain: null, launchBlocks: {}, launchMitigations: {}, usageHoldReleases: {}, invalidJobs: [], unreadableCwds: [] };
-  const sourceCwds = [];
   const machine = loadMachineStateSync();
   if (machine.shaped) {
     Object.assign(out, machine.shaped);
@@ -530,29 +864,21 @@ function readMergedSync(opts) {
     out.unreadable = machine.unreadable;
     out.unreadablePath = machine.unreadablePath;
   }
-  for (const cwd of stateCwds(opts)) {
-    const file = queuePathOrSkip(cwd, 'read');
-    if (!file) continue;
+  const { entries, shards } = planShardReads(opts);
+  for (const shard of shards) {
     try {
-      const { jobs, invalid } = shapeJobs(fs.readFileSync(file, 'utf8'), file);
-      out.jobs.push(...jobs);
-      out.invalidJobs.push(...invalid);
-      sourceCwds.push(cwd);
+      addShardRows(out, shard, loadShardRowsSync(shard.file));
     } catch (e) {
-      if (e?.code === 'ENOENT') { sourceCwds.push(cwd); continue; }
-      // Quarantine this ONE shard; never recover or rewrite it (a job shard is a
-      // ledger — a prefix could time-travel a running row back to pending).
-      out.unreadableCwds.push({ cwd, file, error: e?.message ?? String(e) });
+      noteShardError(shard, e);
     }
   }
-  defineSources(out, sourceCwds);
+  reportShardCwds(out, entries);
   return out;
 }
 
 /** Async twin of readMergedSync for IPC hot paths. */
 async function readMerged(opts) {
   const out = { config: {}, jobs: [], lastRunAt: null, lastDispatchAttemptAt: null, lastDispatchAtByCwd: {}, paused: null, drain: null, launchBlocks: {}, launchMitigations: {}, usageHoldReleases: {}, invalidJobs: [], unreadableCwds: [] };
-  const sourceCwds = [];
   const machine = await loadMachineState();
   if (machine.shaped) {
     Object.assign(out, machine.shaped);
@@ -564,22 +890,15 @@ async function readMerged(opts) {
     out.unreadable = machine.unreadable;
     out.unreadablePath = machine.unreadablePath;
   }
-  for (const cwd of stateCwds(opts)) {
-    const file = queuePathOrSkip(cwd, 'read');
-    if (!file) continue;
+  const { entries, shards } = planShardReads(opts);
+  for (const shard of shards) {
     try {
-      const { jobs, invalid } = shapeJobs(await fsp.readFile(file, 'utf8'), file);
-      out.jobs.push(...jobs);
-      out.invalidJobs.push(...invalid);
-      sourceCwds.push(cwd);
+      addShardRows(out, shard, await loadShardRows(shard.file));
     } catch (e) {
-      if (e?.code === 'ENOENT') { sourceCwds.push(cwd); continue; }
-      // Quarantine this ONE shard; never recover or rewrite it (a job shard is a
-      // ledger — a prefix could time-travel a running row back to pending).
-      out.unreadableCwds.push({ cwd, file, error: e?.message ?? String(e) });
+      noteShardError(shard, e);
     }
   }
-  defineSources(out, sourceCwds);
+  reportShardCwds(out, entries);
   return out;
 }
 
@@ -593,11 +912,58 @@ function defineSources(state, sourceCwds) {
 // ---------- split write ----------
 
 /**
+ * groupJobsByQueueFile(state, defaultCwd) → [{ file, cwds: Map<cwd, exists>, jobs }],
+ * one per queue file. Files behind an unreadable cwd are left out, whichever
+ * cwd reaches them: a quarantined shard is never re-created or clobbered.
+ */
+function groupJobsByQueueFile(state, defaultCwd) {
+  const quarantinedCwds = new Set();
+  const quarantinedKeys = new Set();
+  for (const { cwd, file } of state.unreadableCwds ?? []) {
+    quarantinedCwds.add(cwd);
+    if (file) quarantinedKeys.add(queueFileKey(file));
+    try { quarantinedKeys.add(queueFileKey(projectQueuePath(cwd))); } catch { /* matched by cwd or file */ }
+  }
+
+  const groups = new Map();
+  const groupByCwd = new Map(); // cwd → its group, or null when it has no writable file
+  const resolveGroup = (cwd) => {
+    if (quarantinedCwds.has(cwd)) return null;
+    const exists = !(typeof cwd === 'string' && path.isAbsolute(cwd)) || fs.existsSync(cwd);
+    let file = null;
+    if (exists) {
+      file = queuePathOrSkip(cwd, 'writeSplit');
+    } else {
+      try { file = projectQueuePath(cwd); } catch { console.warn('[queueStore] skip queue write for missing cwd', cwd); }
+    }
+    if (!file) return null;
+    const key = queueFileKey(file);
+    if (quarantinedKeys.has(key)) return null;
+    if (!groups.has(key)) groups.set(key, { file, cwds: new Map(), jobs: [] });
+    const group = groups.get(key);
+    group.cwds.set(cwd, exists);
+    return group;
+  };
+  const groupFor = (cwd) => {
+    if (!groupByCwd.has(cwd)) groupByCwd.set(cwd, resolveGroup(cwd));
+    return groupByCwd.get(cwd);
+  };
+
+  for (const cwd of state.sourceCwds ?? []) groupFor(cwd);
+  for (const job of state.jobs ?? []) {
+    const cwd = job.cwd || defaultCwd;
+    // No cwd: nowhere to put it; job is dropped from persistence rather than crashing.
+    if (cwd) groupFor(cwd)?.jobs.push(job);
+  }
+  return [...groups.values()];
+}
+
+/**
  * writeSplit(state, defaultCwd) — persist a merged state back to its shards:
  * machine fields → MACHINE_STATE_PATH; jobs grouped by job.cwd (fallback
- * defaultCwd) → each project's state/queue.json. Every cwd the read consulted
- * (state.sourceCwds) is written even when it now holds zero jobs, so
- * deletions stick.
+ * defaultCwd) → each project's state/queue.json, one write per FILE however many
+ * cwds share it. Every cwd the read consulted (state.sourceCwds) is written even
+ * when it now holds zero jobs, so deletions stick.
  */
 async function writeSplit(state, defaultCwd) {
   await writeJsonAtomic(schedulerPaths.machineStatePath(), {
@@ -612,29 +978,18 @@ async function writeSplit(state, defaultCwd) {
     usageHoldReleases: state.usageHoldReleases ?? {},
   });
 
-  // A quarantined shard is left byte-identical: never re-created or clobbered,
-  // even if merged rows carry that cwd.
-  const quarantined = new Set((state.unreadableCwds ?? []).map((u) => u.cwd));
-  const byCwd = new Map();
-  for (const cwd of state.sourceCwds ?? []) if (!quarantined.has(cwd)) byCwd.set(cwd, []);
-  for (const job of state.jobs ?? []) {
-    const cwd = job.cwd || defaultCwd;
-    if (!cwd || quarantined.has(cwd)) continue; // nowhere to put it; job is dropped from persistence rather than crashing
-    if (!byCwd.has(cwd)) byCwd.set(cwd, []);
-    byCwd.get(cwd).push(job);
-  }
-  for (const [cwd, jobs] of byCwd) {
+  // All groups are settled before the first write.
+  for (const { file, cwds, jobs } of groupJobsByQueueFile(state, defaultCwd)) {
     // Never materialize a missing project root: a deleted cwd remembered only
     // as a transcript dir got {"jobs": []} recreated every reconcile pass
-    // (2026-11-22, /tmp/sm-sbx-probe-*/work + ~/.sm-sbx-chk-*/work).
-    if (typeof cwd === 'string' && path.isAbsolute(cwd) && !fs.existsSync(cwd)) {
-      console.warn('[queueStore] skip queue write for missing cwd', cwd);
+    // (2026-11-22, /tmp/sm-sbx-probe-*/work + ~/.sm-sbx-chk-*/work). One living
+    // cwd is enough to keep the file and all of its rows.
+    if (![...cwds.values()].some((exists) => exists)) {
+      for (const cwd of cwds.keys()) console.warn('[queueStore] skip queue write for missing cwd', cwd);
       continue;
     }
-    const file = queuePathOrSkip(cwd, 'writeSplit');
-    if (!file) continue;
     try {
-      await writeJsonAtomic(file, { jobs });
+      await writeJsonAtomic(file, { jobs: dedupeJobRows(jobs).rows });
     } catch (e) {
       // A single unwritable project (deleted repo dir, permissions) must not
       // lose every other project's write.
@@ -649,9 +1004,12 @@ module.exports = {
   projectStateDir,
   projectQueuePath,
   projectHistoryPath,
+  queueFileKey,
   stateCwds,
   openTabCwds,
   bustCwdCache,
+  SHARD_PLAIN_PARSE_MAX_BYTES,
+  dedupeJobRows,
   shapeJobs,
   readMerged,
   readMergedSync,

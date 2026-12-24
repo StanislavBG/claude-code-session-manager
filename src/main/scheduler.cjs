@@ -2786,13 +2786,29 @@ async function reconcilePass(state) {
   // read never covered looks empty, so minting would write a shard holding
   // only fresh rows over the real ones (same danger listPrdFiles guards for
   // quarantined shards). Skip such PRDs and bust the cache for the next read.
-  const covered = Array.isArray(state.sourceCwds) ? new Set(state.sourceCwds) : null;
+  // Compared per queue FILE: a repo root covers its subfolders (GitHub issue 82).
+  const queueFileByCwd = new Map(); // cwd -> { file, key }, or null for an unusable cwd
+  const queueFileOf = (cwd) => {
+    if (!queueFileByCwd.has(cwd)) {
+      let resolved = null;
+      try {
+        const file = queueStore.projectQueuePath(cwd);
+        resolved = { file, key: queueStore.queueFileKey(file) };
+      } catch { /* an unusable cwd must not abort the pass */ }
+      queueFileByCwd.set(cwd, resolved);
+    }
+    return queueFileByCwd.get(cwd);
+  };
+  const covered = Array.isArray(state.sourceCwds)
+    ? new Set(state.sourceCwds.map((cwd) => queueFileOf(cwd)?.key).filter(Boolean))
+    : null;
   const uncovered = new Map();
   for (const [slug, p] of onDisk) {
     if (seen.has(slug)) continue;
     if (covered) {
       const mintCwd = p.cwd ?? deriveProjectCwdFromPrdPath(p.path) ?? null;
-      if (mintCwd && !covered.has(mintCwd) && fs.existsSync(queueStore.projectQueuePath(mintCwd))) {
+      const queueFile = mintCwd ? queueFileOf(mintCwd) : null;
+      if (queueFile && !covered.has(queueFile.key) && fs.existsSync(queueFile.file)) {
         if (!uncovered.has(mintCwd)) uncovered.set(mintCwd, []);
         uncovered.get(mintCwd).push(slug);
         continue;

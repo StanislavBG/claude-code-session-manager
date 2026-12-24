@@ -37,6 +37,8 @@ vi.mock('../../../lib/useKnownProjects', () => ({
 const HOME = '/home/testuser'
 const PROJECT = `${HOME}/work/proj`
 const SKILL = `${HOME}/.claude/skills/foo/SKILL.md`
+const STORE = `${PROJECT}/session-manager-operations/artifacts`
+const ARTIFACT = `${STORE}/e1/tour.md`
 const SETTINGS_PREFS = '~/.claude/session-manager/ui-settings-prefs.json'
 
 // Folder → [name, isDirectory] rows.
@@ -46,7 +48,10 @@ const FS: Record<string, Array<[string, boolean]>> = {
   [`${HOME}/.claude/skills`]: [['foo', true]],
   [`${HOME}/.claude/skills/foo`]: [['SKILL.md', false]],
   [`${HOME}/work`]: [['proj', true]],
-  [PROJECT]: [['src', true], ['README.md', false]],
+  [PROJECT]: [['src', true], ['session-manager-operations', true], ['README.md', false]],
+  [`${PROJECT}/session-manager-operations`]: [['artifacts', true]],
+  [STORE]: [['e1', true]],
+  [`${STORE}/e1`]: [['tour.md', false]],
   [`${PROJECT}/src`]: [['main.ts', false]],
 }
 
@@ -210,6 +215,26 @@ describe('ProjectsWorkspace reveal:<path> hint', () => {
     await until(() => expect(openFile).toHaveBeenCalledWith(`${PROJECT}/src/main.ts`))
     await flushAsync()
     expect(openFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('an artifact path opens in the tree and the editor, with no separate artifacts list', async () => {
+    const listArtifacts = vi.fn().mockResolvedValue({
+      ok: true,
+      artifacts: [{ name: 'tour.md', title: 'Tour', kind: 'doc', ownerId: 'e1', epicTitle: 'Epic One' }],
+    })
+    Object.assign(window.api, {
+      artifacts: { list: listArtifacts, worktrees: vi.fn().mockResolvedValue({ ok: true, worktrees: [] }) },
+    })
+    useSessions.setState({ tabs: [projectTab], activeTabId: 't1' })
+    useLayout.setState({ navFace: 'project' })
+    const c = await mount()
+
+    act(() => revealInFileExplorer(ARTIFACT))
+
+    await until(() => expect(selectedPaths(c)).toEqual([ARTIFACT]))
+    await until(() => expect(openFile).toHaveBeenCalledWith(ARTIFACT))
+    expect(c.querySelectorAll(`[data-path="${ARTIFACT}"]`)).toHaveLength(1)
+    expect(listArtifacts).not.toHaveBeenCalled()
   })
 
   it('a folder reveal selects the folder and opens nothing in the editor', async () => {

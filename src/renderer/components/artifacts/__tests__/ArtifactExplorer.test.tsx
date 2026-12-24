@@ -56,6 +56,12 @@ describe('ArtifactExplorer', () => {
     expect(container.querySelectorAll('[data-testid="artifact-row"]')).toHaveLength(4)
   })
 
+  it('a row click selects that artifact by its owner and name', () => {
+    mount({ sessionId: null })
+    act(() => { container.querySelectorAll<HTMLElement>('[data-testid="artifact-row"]')[3].click() })
+    expect(onSelect).toHaveBeenCalledWith('e2/z.md')
+  })
+
   it('ac-2/3: bar with prev/next walks the shown order and stops at the ends', () => {
     mount({ selectedKey: 'e1/a.md' })
     expect(q('artifact-explorer-position')!.textContent).toBe('1 of 3')
@@ -98,6 +104,9 @@ describe('ArtifactExplorer', () => {
     await act(async () => { q('artifact-explorer-folder')!.click() })
     expect(open).toHaveBeenCalledWith({ as: 'revealPath', path: '/p/session-manager-operations/artifacts/e1/a.md' })
     expect(toastError).toHaveBeenCalledWith(expect.stringContaining('nope'))
+    open.mockRejectedValue(new Error('bridge gone'))
+    await act(async () => { q('artifact-explorer-folder')!.click() })
+    expect(toastError).toHaveBeenLastCalledWith(expect.stringContaining('bridge gone'))
   })
 
   it('ac-6: Back calls onSelect(null) and keeps the list mounted', () => {

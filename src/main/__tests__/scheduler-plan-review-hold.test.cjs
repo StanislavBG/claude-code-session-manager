@@ -371,9 +371,4 @@ describe('hold clock across ticks', () => {
     await t.tick(T0, { readReview: (cwd, e) => (e === 'other001' ? { reviews: [{ round: 1, at: iso(T0) }] } : null) });
     expect(t.d.createPrd.mock.calls.map((c) => c[0].sourcePromptId)).toEqual(['clock008']);
   });
-
-  it('tickQueue passes its computed holds as blockedSlugs', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../scheduler.cjs'), 'utf8');
-    expect(src).toContain('applyPlanReviewHolds(state, { blockedSlugs: heldSlugs })');
-  });
 });

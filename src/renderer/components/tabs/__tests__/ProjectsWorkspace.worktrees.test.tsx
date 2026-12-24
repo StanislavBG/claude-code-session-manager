@@ -37,7 +37,6 @@ vi.mock('../editor/useDocEdit', () => ({
 vi.mock('../../../state/editor', async (orig) => ({ ...(await orig<typeof import('../../../state/editor')>()), hydrateEditorSession: async () => {} }))
 vi.mock('../../layout/FileTabBar', () => ({ FileTabBar: () => null }))
 vi.mock('../editor/TiptapBody', () => ({ TiptapBody: () => null }))
-vi.mock('../ArtifactsSection', () => ({ ArtifactsSection: () => null }))
 vi.mock('../../../lib/useKnownProjects', () => ({
   useKnownProjects: () => ({
     projects: [], rows: [], enriched: {}, loading: false, resolving: false,
@@ -96,7 +95,7 @@ beforeEach(() => {
     files: { list, write, read: vi.fn().mockResolvedValue({ ok: true, text: 'hello', binary: false }) },
     git: { fileStatus: vi.fn().mockResolvedValue({}) },
     shell: { open: vi.fn().mockResolvedValue({ ok: true }) },
-    artifacts: { worktrees, list: vi.fn().mockResolvedValue({ ok: true, artifacts: [] }) },
+    artifacts: { worktrees },
     config: {
       readJson: vi.fn(async () => ({ exists: false, data: null })),
       writeJson: vi.fn().mockResolvedValue(undefined),

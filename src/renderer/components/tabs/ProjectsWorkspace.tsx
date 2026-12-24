@@ -9,7 +9,6 @@ import { FileTree, type FileTreeReveal } from '../layout/FileTree'
 import { EditorView, READ_ONLY_WORKTREE_BANNER } from './EditorView'
 import type { ArtifactWorktree } from '../../../preload/api'
 import { isUnder } from '../../lib/pathSep'
-import { ArtifactsSection } from './ArtifactsSection'
 import { Tooltip } from '../ui/Tooltip'
 import { compactPath } from '../../lib/compactPath'
 import { useHomeDir } from '../../lib/useHomeDir'
@@ -382,8 +381,6 @@ function ProjectsWorkspaceComponent() {
               </div>
             )}
             <div className="flex-1 min-h-0 overflow-auto">
-              {/* Project face only: the project's Artifacts store, above the tree (hidden when empty). */}
-              {navFace === 'project' && !worktreeRoot && <ArtifactsSection cwd={rootCwd} onOpenFile={openInline} />}
               <FileTree
                 cwd={rootCwd}
                 readOnly={!!worktreeRoot}

@@ -2,6 +2,7 @@
  * scheduler-usage-hold-row-tick.test.cjs — tickQueue clears persisted
  * `held: usage` reasons on the first unheld tick (not only on a hold change),
  * and the usage stamp never overwrites a preflight reason.
+ * Also: the tick tells the plan-review hold which rows cannot start.
  * Run: timeout 180 npx vitest run src/main/__tests__/scheduler-usage-hold-row-tick.test.cjs
  */
 'use strict';
@@ -28,9 +29,9 @@ function queueRows(rows) {
   const slugDir = path.join(tmpHome, '.claude', 'projects', `fake-project-slug-row-${seq}`);
   fs.mkdirSync(slugDir, { recursive: true });
   fs.writeFileSync(path.join(slugDir, 'transcript.jsonl'), JSON.stringify({ cwd }) + '\n');
-  const jobs = rows.map((r, i) => {
-    const slug = `9401-row-${process.pid}-${seq}-${i}`;
-    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), PRD_BODY, 'utf8');
+  const jobs = rows.map(({ prdBody = PRD_BODY, ...r }, i) => {
+    const slug = r.slug ?? `9401-row-${process.pid}-${seq}-${i}`;
+    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), prdBody, 'utf8');
     return { slug, title: slug, status: 'pending', cwd, dependsOn: ['never'], createdAt: new Date().toISOString(), ...r };
   });
   const queueFile = path.join(stateDir, 'queue.json');
@@ -95,6 +96,25 @@ test('the first unheld tick after restart clears a persisted held: usage reason'
   const row = rowOnDisk(queueFile, slugs[0]);
   expect(row).toBeTruthy();
   expect(row.heldReason).toBeUndefined();
+});
+
+test.each([
+  // Interrupted last: holds are keyed by slug, and both cases use the same slugs.
+  ['a reviewer that can start moves the plan-review clock', {}, true],
+  ['an interrupted reviewer leaves the plan-review clock alone', { interrupted: { runId: 'r1' } }, false],
+])('%s', async (_name, reviewerExtra, moves) => {
+  const clockAt = new Date(Date.now() - HOUR).toISOString();
+  const plan = { sourcePromptId: 'fixture-epic' };
+  // The tick re-reads planReview from the PRD's frontmatter.
+  const validatorPrd = PRD_BODY.replace('---\n\n', 'agentType: validator\nplanReview: required\ndependsOn: [a, b, c]\n---\n\n');
+  const { queueFile } = queueRows([
+    ...['1-a', '2-b', '3-c'].map((slug) => ({ ...plan, slug, dependsOn: [] })),
+    { ...plan, slug: '90-validate', prdBody: validatorPrd, agentType: 'validator', planReview: 'required', dependsOn: ['a', 'b', 'c'], planReviewHeldAt: clockAt, planReviewClockAt: clockAt },
+    { ...plan, slug: '91-plan-review-validate', agentType: 'plan-reviewer', ...reviewerExtra },
+  ]);
+  await scheduler.tickQueue();
+  expect(rowOnDisk(queueFile, '1-a').heldReason).toMatch(/^held: plan-review/);
+  expect(rowOnDisk(queueFile, '90-validate').planReviewClockAt !== clockAt).toBe(moves);
 });
 
 test('a utilization hold stamps a pending row and leaves a preflight row unchanged', async () => {

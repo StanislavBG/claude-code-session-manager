@@ -275,6 +275,7 @@ describe('state', () => {
     expect(p.now).toMatchObject({ loaded: false, error: null })
     await settle(0, { ok: false, error: 'boom' })
     expect(p.now).toMatchObject({ artifacts: [], loaded: true, error: 'boom' })
+    expect(errorToasts().map((t) => t.message)).toEqual([expect.stringContaining('boom')])
     const q = mount(B)
     expect(q.now.loaded).toBe(false)
     await settle(1, ok())

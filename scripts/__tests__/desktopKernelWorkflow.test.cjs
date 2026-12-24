@@ -286,4 +286,74 @@ describe('desktop-kernel workflow', () => {
       expect(build['continue-on-error']).toBeUndefined();
     });
   });
+
+  describe('PRD 6447: the Linux and Windows legs run the packed client and brain too', () => {
+    const at = (name) => build.steps.findIndex((s) => s.name === name);
+    // Backslash-continued lines joined, so a command's flags are matched as one line.
+    const joined = (name) => String((build.steps[at(name)] || {}).run).replace(/\\\n\s*/g, '');
+    const LINUX = 'Smoke-test packed archive (Linux)';
+    const WINDOWS = 'Smoke-test packed archive (Windows)';
+
+    test.each([[LINUX, 'linux'], [WINDOWS, 'win32']])('%s: condition, order and commands', (name, os) => {
+      const step = build.steps[at(name)];
+      expect(step).toBeDefined();
+      expect(step.if).toBe(`matrix.os == '${os}'`);
+      expect(step['continue-on-error']).toBeUndefined();
+      expect(step['timeout-minutes']).toBeGreaterThan(0);
+      expect(at(name)).toBeGreaterThan(at('Pack archive'));
+      expect(at(name)).toBeLessThan(at('Upload build artifact'));
+
+      const r = joined(name);
+      const lines = r.split('\n');
+      expect(r).toContain('set -euo pipefail');
+      expect(r).toContain('/out/$ASSET"');
+      expect(r).toContain('dir="$(mktemp -d "$tmp/smoke.XXXXXX")"');
+      expect(r).toMatch(/"\$archive"[^\n]*"\$dir"\ncd "\$dir"/);
+
+      const serve = lines.find((l) => l.includes('"./$BRAIN" serve'));
+      expect(serve).toContain('--host 127.0.0.1 --port "$port"');
+      expect(serve).toContain('--provider fake:demo');
+      expect(r).toMatch(/SM_DESKTOP_HOME="\$\(mktemp -d [^\n]*export SM_DESKTOP_HOME/);
+      expect(r.indexOf('export SM_DESKTOP_HOME')).toBeLessThan(r.indexOf(serve));
+
+      const client = lines.find((l) => l.includes('"./$CLIENT" --fake'));
+      expect(client).toContain('--brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --seconds 6 --text ');
+      expect(client).toContain('FREEFALL_OWNER_TOKEN="$token" FREEFALL_OWNER_BRAIN="ws://127.0.0.1:$port/v1/session" ');
+      expect(client).toMatch(/\|\| code=\$\?$/);
+      expect(r.indexOf(client)).toBeGreaterThan(r.indexOf(serve));
+      expect(r).toMatch(/if \[ "\$code" != 0 \] \|\| ! grep -q '\^session ' "\$logs\/client\.log"; then[\s\S]*?exit 1\nfi/);
+
+      // The brain is stopped on every exit path.
+      for (const t of ['trap stop_brain EXIT', "trap 'exit 130' INT", "trap 'exit 143' TERM"]) {
+        expect(r.indexOf(t)).toBeGreaterThan(-1);
+        expect(r.indexOf(t)).toBeLessThan(r.indexOf(serve));
+      }
+    });
+
+    test('the Windows leg ends the launcher and the python it started', () => {
+      const r = joined(WINDOWS);
+      expect(r).toMatch(/taskkill \/\/PID "\$winpid" \/\/T \/\/F/);
+      expect(r).toContain('Stop-Process -Force');
+    });
+
+    test('no smoke step prints the owner token', () => {
+      const smokes = build.steps.filter((s) => /^Smoke-test/.test(s.name || ''));
+      expect(smokes).toHaveLength(3);
+      for (const { run } of smokes) {
+        expect(run).not.toMatch(/set -x|add-mask/);
+        // The token is only made, put in a child's environment, or cut out of a log.
+        const rest = run
+          .replace(/FREEFALL_OWNER_TOKEN="\$token"/g, '')
+          .replace('${text//$token/[token]}', '');
+        expect(rest).not.toMatch(/\$\{?token/);
+        // Logs reach the job output only through show().
+        expect(run.match(/\bcat [^\n]*/g).filter((l) => !/^cat "(\$1|\/proc\/)/.test(l))).toEqual([]);
+      }
+    });
+
+    test('a new release is tagged at the build commit', () => {
+      const create = runOf(publish).replace(/\\\n\s*/g, '').split('\n').find((l) => l.includes('gh release create'));
+      expect(create).toContain('--target "$GITHUB_SHA"');
+    });
+  });
 });

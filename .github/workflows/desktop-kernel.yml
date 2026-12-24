@@ -295,6 +295,135 @@ jobs:
             echo "client-to-brain connect: exit $code (want 1) with session.created in the output"; exit 1
           fi
           echo 'packed client and brain work'
+      - name: Smoke-test packed archive (Linux)
+        if: matrix.os == 'linux'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # --fake: fixture frame and an input recorder, so the runner needs no screen.
+          work="$GITHUB_WORKSPACE"
+          tmp="$RUNNER_TEMP"
+          py="$work/stage/$PYBIN"
+          archive="$work/out/$ASSET"
+          logs="$(mktemp -d "$tmp/smoke-logs.XXXXXX")"
+          dir="$(mktemp -d "$tmp/smoke.XXXXXX")"
+          token="$("$py" -I -c 'import secrets; print(secrets.token_hex(32))')"
+          brain_pid=''
+          stop_brain() {
+            code=$?
+            trap - EXIT
+            if [ -n "$brain_pid" ]; then
+              kill "$brain_pid" 2>/dev/null || true
+              for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$brain_pid" 2>/dev/null || break; sleep 0.5; done
+              kill -9 "$brain_pid" 2>/dev/null || true
+              wait "$brain_pid" 2>/dev/null || true
+            fi
+            exit "$code"
+          }
+          trap stop_brain EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          # Print a log with the owner token cut out.
+          show() {
+            text="$(cat "$1")"
+            printf '%s\n' "--- ${1##*/}" "${text//$token/[token]}"
+          }
+
+          tar -xzf "$archive" -C "$dir"
+          cd "$dir"
+
+          # Like the app, give both an existing desktop folder: the brain creates only data/ inside it.
+          SM_DESKTOP_HOME="$(mktemp -d "$tmp/smoke-home.XXXXXX")"; export SM_DESKTOP_HOME
+          port="$("$py" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          FREEFALL_OWNER_TOKEN="$token" "./$BRAIN" serve --host 127.0.0.1 --port "$port" --only-named-hosted --decider local --provider fake:demo \
+            </dev/null > "$logs/brain.log" 2>&1 &
+          brain_pid=$!
+          up=0
+          for _ in $(seq 1 120); do
+            kill -0 "$brain_pid" 2>/dev/null || break
+            if "$py" -I -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()' "$port" 2>/dev/null; then up=1; break; fi
+            sleep 0.5
+          done
+          if [ "$up" != 1 ]; then show "$logs/brain.log"; echo 'brain did not listen'; exit 1; fi
+
+          # Exit 0 means the scripted demo task finished; a refused, stopped or timed-out task exits 1.
+          code=0
+          # The client proves the token only to the brain FREEFALL_OWNER_BRAIN names; without it the brain refuses the run.
+          FREEFALL_OWNER_TOKEN="$token" FREEFALL_OWNER_BRAIN="ws://127.0.0.1:$port/v1/session" \
+            "./$CLIENT" --fake --brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --seconds 6 \
+            --text 'say hello' </dev/null > "$logs/client.log" 2>&1 || code=$?
+          if [ "$code" != 0 ] || ! grep -q '^session ' "$logs/client.log"; then
+            show "$logs/client.log"; show "$logs/brain.log"
+            echo "client-to-brain run: exit $code (want 0) with a session line in the output"; exit 1
+          fi
+          echo 'packed client and brain work'
+      - name: Smoke-test packed archive (Windows)
+        if: matrix.os == 'win32'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # The Windows client takes --fake (the runner core it shares with Linux), so this leg makes the full run.
+          # Native programs get D:/ style paths. Python on Windows prints CRLF, so its output loses the CR.
+          work="$(cygpath -m "$GITHUB_WORKSPACE")"
+          tmp="$(cygpath -m "$RUNNER_TEMP")"
+          py="$work/stage/$PYBIN"
+          archive="$work/out/$ASSET"
+          logs="$(mktemp -d "$tmp/smoke-logs.XXXXXX")"
+          dir="$(mktemp -d "$tmp/smoke.XXXXXX")"
+          token="$("$py" -I -c 'import secrets; print(secrets.token_hex(32))' | tr -d '\r')"
+          brain_pid=''
+          # The launcher is a .cmd that starts python.exe: end the whole tree, then anything still running from $dir.
+          stop_brain() {
+            code=$?
+            trap - EXIT
+            if [ -n "$brain_pid" ]; then
+              winpid="$(cat "/proc/$brain_pid/winpid" 2>/dev/null || true)"
+              if [ -n "$winpid" ]; then taskkill //PID "$winpid" //T //F >/dev/null 2>&1 || true; fi
+              SMOKE_DIR="$(cygpath -w "$dir")" powershell -NoProfile -NonInteractive -Command \
+                'Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($env:SMOKE_DIR, "OrdinalIgnoreCase") } | Stop-Process -Force' \
+                </dev/null >/dev/null 2>&1 || true
+              kill -9 "$brain_pid" 2>/dev/null || true
+              wait "$brain_pid" 2>/dev/null || true
+            fi
+            exit "$code"
+          }
+          trap stop_brain EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          # Print a log with the owner token cut out.
+          show() {
+            text="$(cat "$1")"
+            printf '%s\n' "--- ${1##*/}" "${text//$token/[token]}"
+          }
+
+          "$py" -I -m zipfile -e "$archive" "$dir"
+          cd "$dir"
+
+          # Like the app, give both an existing desktop folder: the brain creates only data/ inside it.
+          SM_DESKTOP_HOME="$(mktemp -d "$tmp/smoke-home.XXXXXX")"; export SM_DESKTOP_HOME
+          port="$("$py" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' | tr -d '\r')"
+          FREEFALL_OWNER_TOKEN="$token" "./$BRAIN" serve --host 127.0.0.1 --port "$port" --only-named-hosted --decider local --provider fake:demo \
+            </dev/null > "$logs/brain.log" 2>&1 &
+          brain_pid=$!
+          up=0
+          for _ in $(seq 1 120); do
+            kill -0 "$brain_pid" 2>/dev/null || break
+            if "$py" -I -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()' "$port" 2>/dev/null; then up=1; break; fi
+            sleep 0.5
+          done
+          if [ "$up" != 1 ]; then show "$logs/brain.log"; echo 'brain did not listen'; exit 1; fi
+
+          # Exit 0 means the scripted demo task finished; a refused, stopped or timed-out task exits 1.
+          code=0
+          # The client proves the token only to the brain FREEFALL_OWNER_BRAIN names; without it the brain refuses the run.
+          FREEFALL_OWNER_TOKEN="$token" FREEFALL_OWNER_BRAIN="ws://127.0.0.1:$port/v1/session" \
+            "./$CLIENT" --fake --brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --seconds 6 \
+            --text 'say hello' </dev/null > "$logs/client.log" 2>&1 || code=$?
+          if [ "$code" != 0 ] || ! grep -q '^session ' "$logs/client.log"; then
+            show "$logs/client.log"; show "$logs/brain.log"
+            echo "client-to-brain run: exit $code (want 0) with a session line in the output"; exit 1
+          fi
+          echo 'packed client and brain work'
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

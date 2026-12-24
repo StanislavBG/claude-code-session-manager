@@ -26,6 +26,8 @@ import { WORKBENCH_REFIT_EVENT } from '../lib/workbenchRefit'
 interface Props {
   tabId: string
   cwd: string
+  /** Simple mode only: it has no sidebar, so the session list stays on the page. */
+  showSessionList?: boolean
 }
 
 // Main-side zod cap is 64 KiB; 60 KiB leaves headroom for IPC envelope overhead.
@@ -38,7 +40,7 @@ export function writeInChunks(tabId: string, data: string) {
   }
 }
 
-export function Terminal({ tabId, cwd }: Props) {
+export function Terminal({ tabId, cwd, showSessionList = false }: Props) {
   const isDormant = useSessions((s) => s.tabs.find((t) => t.id === tabId)?.status === 'dormant')
   // TerminalStage keeps EVERY tab mounted and toggles visibility, which is
   // right for a live xterm (remounting would re-spawn its PTY) but wrong for
@@ -272,7 +274,7 @@ export function Terminal({ tabId, cwd }: Props) {
   if (isDormant) {
     // Only the visible tab mounts one. A dormant tab has no PTY to preserve,
     // so an inactive one costs nothing to unmount and remount on switch.
-    return isActiveTab ? <EpicsWorkspace cwd={cwd} /> : null
+    return isActiveTab ? <EpicsWorkspace cwd={cwd} showList={showSessionList} /> : null
   }
 
   return (

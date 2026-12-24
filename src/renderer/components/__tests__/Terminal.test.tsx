@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { describe, expect, it, afterEach, vi } from 'vitest'
 import { Terminal } from '../Terminal'
+import { SimpleShell } from '../SimpleShell'
 import { useSessions } from '../../state/sessions'
 
 /**
@@ -14,8 +15,8 @@ import { useSessions } from '../../state/sessions'
  */
 
 vi.mock('../epics/EpicsWorkspace', () => ({
-  EpicsWorkspace: (props: { cwd?: string }) =>
-    createElement('div', { 'data-testid': 'stub-epics-workspace', 'data-cwd': props.cwd ?? '' }),
+  EpicsWorkspace: (props: { cwd?: string; showList?: boolean }) =>
+    createElement('div', { 'data-testid': 'stub-epics-workspace', 'data-cwd': props.cwd ?? '', 'data-show-list': String(!!props.showList) }),
 }))
 
 vi.mock('@xterm/xterm', () => {
@@ -102,6 +103,18 @@ describe('Terminal — dormant tab renders EpicsWorkspace', () => {
     const stub = el.querySelector('[data-testid="stub-epics-workspace"]')
     expect(stub).not.toBeNull()
     expect(stub!.getAttribute('data-cwd')).toBe('/home/bilko/Projects/alpha')
+    // The sidebar owns the session list.
+    expect(stub!.getAttribute('data-show-list')).toBe('false')
+  })
+
+  it('Simple mode, which has no sidebar, keeps the session list on the page', () => {
+    installWindowApiMock()
+    useSessions.setState({
+      tabs: [{ id: 'tab-1', sessionId: 'tab-1', label: 'proj', cwd: '/home/bilko/Projects/alpha', status: 'dormant', generation: 0 } as any],
+      activeTabId: 'tab-1',
+    })
+    const el = mount(createElement(SimpleShell))
+    expect(el.querySelector('[data-testid="stub-epics-workspace"]')!.getAttribute('data-show-list')).toBe('true')
   })
 
   it('a running tab does not render EpicsWorkspace (live PTY view instead)', () => {

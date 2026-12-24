@@ -32,7 +32,7 @@ export function SidebarSessions({ cwd, active, onOpenSessions }: { cwd: string; 
       <div className="shrink-0 px-2 py-2">
         <SessionActionsBar onNew={handleNew} onSelect={handleSelect} />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-testid="tour-sessions">
+      <div className="flex min-h-[160px] flex-1 flex-col" data-testid="tour-sessions">
         <EpicQueueControls
           cwd={cwd}
           epics={epics}

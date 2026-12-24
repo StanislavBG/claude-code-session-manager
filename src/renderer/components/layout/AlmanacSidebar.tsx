@@ -7,7 +7,8 @@
  * the HOME face renders the three collapsible nav groups (Workspace /
  * Claude Code / Session Manager); the PROJECT face — and rail mode on either face —
  * renders one flat list in NAV_ITEMS order, since a handful of rows doesn't
- * warrant three section headers.
+ * warrant three section headers. With a tab open, the expanded PROJECT face
+ * swaps the Sessions row for the session list itself (SidebarSessions).
  *
  * Click handlers come in via props: every row navigates via `onNavigate(NavKey)`
  * (each renders as a full page in MainPane).
@@ -22,6 +23,7 @@ import { useScheduleState } from '../../state/scheduleState'
 import { useBilling } from '../../state/billing'
 import { findPreset } from '../../lib/presets'
 import { AlmanacIcon, type AlmanacIconName } from './AlmanacIcon'
+import { SidebarSessions } from './SidebarSessions'
 import { prettyModel } from '../../lib/prettyModel'
 import { useBranch } from '../../lib/useBranch'
 import { NAV_GROUP_DESCRIPTIONS, getNavItemsForFace, type NavGroupItem, type NavGroupLabel } from '../../lib/navGroups'
@@ -116,6 +118,20 @@ export function AlmanacSidebar({ active, onNavigate, onNewSession }: AlmanacSide
   // short flat list; rail mode has never rendered headers either.
   const sectioned = navFace === 'home' && !rail
 
+  // The session list stands in for the Sessions row. Its highlight and j/k keys
+  // are live only while the workspace is what is on screen: a running tab shows
+  // its raw terminal there instead (see TerminalStage).
+  const epicsWorkspaceOpen = useLayout((s) => s.epicsWorkspaceOpen)
+  const dense = navFace === 'project' && !rail
+  const sessionsTab = dense ? activeTab : null
+  const flatItems = sessionsTab ? items.filter((item) => item.key !== 'terminal') : items
+  const openSessions = useCallback(() => onNavigate('terminal'), [onNavigate])
+  const pressFlatRow = (key: NavKey) => {
+    // The rail has no room for the list, so its Sessions icon unfolds it.
+    if (rail && key === 'terminal') setSidebarCollapsed(false)
+    onNavigate(key)
+  }
+
   // Drag-to-resize. `width` is local component state so per-pixel drag
   // updates stay smooth and don't hit the persisted store on every
   // pointermove — only the final value (on pointerup / reset) is persisted
@@ -168,22 +184,27 @@ export function AlmanacSidebar({ active, onNavigate, onNewSession }: AlmanacSide
     >
       <ProjectCaption tab={activeTab} navFace={navFace} onNewSession={onNewSession} rail={rail} onToggleRail={toggleRail} />
 
-      <div className="flex-1 min-h-0 overflow-auto pb-3" style={{ paddingInline: rail ? '4px' : '8px' }}>
+      <div
+        data-testid="sidebar-body"
+        className={`flex-1 min-h-0 overflow-auto ${sessionsTab ? 'flex flex-col' : 'pb-3'}`}
+        style={{ paddingInline: sessionsTab ? 0 : rail ? '4px' : '8px' }}
+      >
         {!sectioned ? (
           // Flat list — the Project face (and rail mode) render every row in
           // NAV_ITEMS order with no section headers and no per-group collapse.
           // The Project face is down to a handful of rows, so three headers
           // cost more chrome than they buy; grouping still exists in
           // navGroups.ts and still drives the page eyebrow.
-          <div className="pt-2">
-            {items.map((item) => (
+          <div className={`pt-2 ${sessionsTab ? 'shrink-0 px-2' : ''}`} data-testid="sidebar-menu">
+            {flatItems.map((item) => (
               <NavRow
                 key={item.key}
                 item={item}
                 active={active === item.key}
                 live={item.liveKind ? indicators[item.liveKind] : false}
-                onClick={() => onNavigate(item.key)}
+                onClick={() => pressFlatRow(item.key)}
                 rail={rail}
+                dense={dense}
               />
             ))}
           </div>
@@ -244,6 +265,19 @@ export function AlmanacSidebar({ active, onNavigate, onNewSession }: AlmanacSide
                 rail={false}
               />
             ))}
+          </>
+        )}
+        {sessionsTab && (
+          <>
+            <div className="mx-3 mt-1.5 shrink-0 border-t border-line" data-testid="sidebar-sessions-divider" />
+            {/* Keyed by project so a search or open filter never carries over. */}
+            <div key={sessionsTab.cwd} className="flex min-h-[160px] flex-1 flex-col">
+              <SidebarSessions
+                cwd={sessionsTab.cwd}
+                active={active === 'terminal' && (epicsWorkspaceOpen || sessionsTab.status === 'dormant')}
+                onOpenSessions={openSessions}
+              />
+            </div>
           </>
         )}
       </div>
@@ -410,8 +444,16 @@ function NavGroupHeader({
 }
 
 function NavRow({
-  item, active, live, onClick, rail,
-}: { item: NavGroupItem; active: boolean; live: boolean; onClick: () => void; rail: boolean }) {
+  item, active, live, onClick, rail, dense = false,
+}: {
+  item: NavGroupItem
+  active: boolean
+  live: boolean
+  onClick: () => void
+  rail: boolean
+  /** One short line; the hint is the tooltip only. */
+  dense?: boolean
+}) {
   return (
     <button
       onClick={onClick}
@@ -425,7 +467,11 @@ function NavRow({
             : undefined
       }
       className={`relative w-full flex items-center rounded-[10px] text-left mb-0.5 transition-colors ${
-        rail ? 'justify-center px-0 py-[9px]' : 'gap-3 px-3.5 py-[9px] text-[14px]'
+        rail
+          ? 'justify-center px-0 py-[9px]'
+          : dense
+            ? 'h-[30px] gap-2.5 px-3 text-[13px]'
+            : 'gap-3 px-3.5 py-[9px] text-[14px]'
       } ${
         active
           ? 'bg-bg-hi text-fg font-semibold border border-line'
@@ -435,16 +481,16 @@ function NavRow({
       {active && (
         <span
           aria-hidden
-          className={`absolute top-2 bottom-2 w-[3px] rounded-sm bg-accent ${rail ? '-left-[4px]' : '-left-[10px]'}`}
+          className={`absolute ${dense ? 'top-1.5 bottom-1.5' : 'top-2 bottom-2'} w-[3px] rounded-sm bg-accent ${rail ? '-left-[4px]' : '-left-[10px]'}`}
         />
       )}
       <span className={`inline-flex ${active ? 'text-accent' : 'text-fg-faint'}`}>
-        <AlmanacIcon name={item.icon} size={17} stroke={1.6} />
+        <AlmanacIcon name={item.icon} size={dense ? 15 : 17} stroke={1.6} />
       </span>
       {!rail && (
         <span className="flex-1 min-w-0">
           <span className="block truncate">{item.label}</span>
-          {item.hint && (
+          {item.hint && !dense && (
             <span className="block text-[11px] leading-[1.3] text-fg-faint/80 font-normal truncate">
               {item.hint}
             </span>

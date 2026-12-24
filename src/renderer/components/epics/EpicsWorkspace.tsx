@@ -10,8 +10,7 @@ import { useEpicListData, useEpicSync } from '../../lib/useEpicList'
 import { lastActivityMs } from '../../lib/epicQueueControls'
 import { useSessions } from '../../state/sessions'
 import { useSessionSelection } from '../../state/sessionSelection'
-import { EpicQueueControls } from './EpicQueueControls'
-import { SessionActionsBar } from './SessionActionsBar'
+import { SidebarSessions } from '../layout/SidebarSessions'
 import { EpicDetail } from './EpicDetail'
 import { EpicComposer, canCompose } from './EpicComposer'
 import { EpicApprovalBar } from './EpicApprovalBar'
@@ -24,11 +23,12 @@ import { handleIpcSkew } from '../../lib/ipcSkew'
 
 /**
  * Top-level Epics workspace — mounted by TerminalStage in place of the
- * retired ProjectsLanding whenever no SessionTab is active. Composes the
- * left Epic queue (EpicQueueControls -> EpicQueue) with the right detail
- * pane (EpicDetail + EpicComposer, or NewEpicCard while creating), per
- * session-manager-operations/design-mocks/epics/DESIGN_SPEC.md's two-pane
- * layout.
+ * retired ProjectsLanding whenever no SessionTab is active. Renders one
+ * full-width pane: EpicDetail + EpicComposer, NewEpicCard while creating, or
+ * an empty state. The session list lives in the project sidebar
+ * (layout/SidebarSessions) and drives this page through the shared
+ * useSessionSelection store; `showList` puts it back here for Simple mode,
+ * which has no sidebar.
  *
  * Also mounted by Terminal.tsx in place of the retired TerminalChat for a
  * dormant SessionTab — `cwd`, when passed, scopes the visible Epics to that
@@ -44,7 +44,10 @@ import { handleIpcSkew } from '../../lib/ipcSkew'
  */
 const TERMINAL_PANEL_ID: NavKey = 'terminal'
 
-export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
+// With `showList` the list sits on this page, so there is nowhere to navigate.
+const alreadyHere = () => {}
+
+export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showList?: boolean } = {}) {
   const sessions = usePromptSessions((s) => s.sessions)
 
   // TerminalStage's singleton mount (no `cwd` prop) always scopes to the
@@ -258,20 +261,11 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
 
   return (
     <div className="flex h-full min-h-0 w-full" data-testid="epics-workspace">
-      <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
-        <div className="shrink-0 border-b border-line px-2 py-2">
-          <SessionActionsBar onNew={handleNew} onSelect={handleSelect} />
+      {showList && effectiveCwd && (
+        <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
+          <SidebarSessions cwd={effectiveCwd} active onOpenSessions={alreadyHere} />
         </div>
-        <EpicQueueControls
-          cwd={effectiveCwd as string}
-          epics={epics}
-          snapshots={snapshots}
-          events={events}
-          selectedId={selectedId}
-          onSelect={handleSelect}
-          onNew={handleNew}
-        />
-      </div>
+      )}
 
       {showNewEpic ? (
         <NewEpicCard onCreated={handleSelect} onDraftSaved={handleSelect} onCancel={handleCloseNew} />

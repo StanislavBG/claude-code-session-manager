@@ -112,17 +112,13 @@ afterEach(() => {
   delete (window as unknown as { api?: unknown }).api
 })
 
-function selectRow(el: HTMLElement, text: string) {
-  const row = Array.from(el.querySelectorAll('[data-testid="epic-queue-row"]')).find((r) => r.textContent?.includes(text))
-  expect(row).toBeTruthy()
-  act(() => row!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-}
+const select = (id: string) => act(() => useSessionSelection.getState().select(CWD, id))
 
 describe('EpicsWorkspace drafts', () => {
   it('selecting a human draft shows the New Session card prefilled', () => {
     usePromptSessions.setState({ sessions: { d1: epic('d1') } })
     const el = mount(<EpicsWorkspace />)
-    selectRow(el, 'Title d1')
+    select('d1')
     expect(q(el, 'new-epic-card')).not.toBeNull()
     expect((q(el, 'new-epic-title') as HTMLInputElement).value).toBe('Title d1')
     expect(q(el, 'epic-approval-bar')).toBeNull()
@@ -135,7 +131,7 @@ describe('EpicsWorkspace drafts', () => {
       },
     })
     const el = mount(<EpicsWorkspace />)
-    selectRow(el, 'Title x1')
+    select('x1')
     expect(q(el, 'epic-approval-bar')).not.toBeNull()
     expect(q(el, 'new-epic-card')).toBeNull()
   })

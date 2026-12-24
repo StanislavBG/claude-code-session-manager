@@ -141,38 +141,43 @@ afterEach(() => {
 })
 
 describe('EpicsWorkspace', () => {
-  it('stacks the hot keys bar above the session list in one bordered 280px column', async () => {
+  it('has no session list or hot keys: the page is only the detail, the card or the empty state', async () => {
     installWindowApiMock()
+    const e = await createStartedEpic('/home/bilko/Projects/alpha', 'ship the widget')
     const el = mount(<EpicsWorkspace />)
     await act(async () => {})
-    const col = el.querySelector('[data-testid="epics-session-column"]') as HTMLElement
-    expect(col.className.split(' ')).toEqual(expect.arrayContaining(['w-[280px]', 'border-r', 'shrink-0']))
-    const bars = el.querySelectorAll('[data-testid="session-actions-bar"]')
-    expect(bars).toHaveLength(1)
-    const list = col.querySelector('[data-testid="epic-queue-widget"]')!
-    expect(col.contains(bars[0])).toBe(true)
-    expect(bars[0].compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    act(() => (col.querySelector('[data-testid="epic-queue-new"]') as HTMLButtonElement).click())
+    const root = el.querySelector('[data-testid="epics-workspace"]')!
+    const expectNoList = () => {
+      expect(root.children).toHaveLength(1)
+      for (const id of ['epic-queue-widget', 'session-actions-bar', 'epic-queue-row', 'sidebar-sessions']) {
+        expect(el.querySelector(`[data-testid="${id}"]`)).toBeNull()
+      }
+    }
+    expectNoList()
+    expect(el.textContent).toContain('No session selected')
+
+    act(() => useSessionSelection.getState().select(e.cwd, e.id))
+    expect(el.querySelector('[data-testid="epic-detail"]')).not.toBeNull()
+    expectNoList()
+
+    act(() => useSessionSelection.getState().openNew(e.cwd))
     expect(el.querySelector('[data-testid="new-epic-card"]')).not.toBeNull()
+    expectNoList()
   })
 
-  it('renders queue rows for known epics and opens the detail pane on select', async () => {
+  it('showList (Simple mode) keeps the list in a fixed-width column, and a row opens its session', async () => {
     installWindowApiMock()
-    await act(async () => {
-      await createStartedEpic('/home/bilko/Projects/alpha', 'ship the widget')
-      await createStartedEpic('/home/bilko/Projects/alpha', 'fix the flaky test')
-    })
-
-    const el = mount(<EpicsWorkspace />)
-    const rows = el.querySelectorAll('[data-testid="epic-queue-row"]')
+    await createStartedEpic('/home/bilko/Projects/alpha', 'ship the widget')
+    await createStartedEpic('/home/bilko/Projects/alpha', 'fix the flaky test')
+    const el = mount(<EpicsWorkspace showList />)
+    await act(async () => {})
+    const col = el.querySelector('[data-testid="epics-session-column"]') as HTMLElement
+    expect(col.className.split(' ')).toEqual(expect.arrayContaining(['w-[280px]', 'shrink-0']))
+    expect(col.querySelectorAll('[data-testid="session-actions-bar"]')).toHaveLength(1)
+    const rows = col.querySelectorAll<HTMLButtonElement>('[data-testid="epic-queue-row"]')
     expect(rows).toHaveLength(2)
-    expect(el.textContent).toContain('ship the widget')
-    expect(el.textContent).toContain('fix the flaky test')
-
     expect(el.querySelector('[data-testid="epic-detail"]')).toBeNull()
-    act(() => {
-      ;(rows[0] as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    act(() => rows[0].click())
     expect(el.querySelector('[data-testid="epic-detail"]')).not.toBeNull()
   })
 
@@ -230,16 +235,13 @@ describe('EpicsWorkspace', () => {
     })
 
     const el = mount(<EpicsWorkspace />)
-    const row = el.querySelector('[data-testid="epic-queue-row"]') as HTMLButtonElement
-    act(() => {
-      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    act(() => useSessionSelection.getState().select(session!.cwd, session!.id))
 
     const markBtn = el.querySelector('[data-testid="epic-mark-completed"]') as HTMLButtonElement
     await act(async () => {
       markBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    await vi.waitFor(() => expect(api.config.writeJson).toHaveBeenCalled())
+    await vi.waitFor(() => expect(api.promptSessions.writeArchive).toHaveBeenCalled())
 
     expect(api.chat.cancel).toHaveBeenCalledWith(session!.id)
     expect(api.pty.kill).toHaveBeenCalledWith(session!.claudeSessionId)
@@ -257,9 +259,7 @@ describe('EpicsWorkspace', () => {
     })
     void api
 
-    // The default "Open" queue filter excludes completed Epics — select it
-    // the same way a deep link (Scheduler job row, dispatched-ticket chip)
-    // would, rather than a queue row click.
+    // Select it the way a deep link (Scheduler job row, dispatched-ticket chip) would.
     const el = mount(<EpicsWorkspace />)
     act(() => {
       window.dispatchEvent(new CustomEvent('sm:select-prompt-session', { detail: session!.id }))
@@ -351,7 +351,7 @@ describe('EpicsWorkspace', () => {
         await usePromptSessions.getState().createPromptSession('/home/bilko/Projects/beta', 'beta epic')
       })
 
-      const el = mount(<EpicsWorkspace cwd="/home/bilko/Projects/alpha" />)
+      const el = mount(<EpicsWorkspace cwd="/home/bilko/Projects/alpha" showList />)
       const rows = el.querySelectorAll('[data-testid="epic-queue-row"]')
       expect(rows).toHaveLength(1)
       expect(el.textContent).toContain('alpha epic')
@@ -365,7 +365,7 @@ describe('EpicsWorkspace', () => {
         await usePromptSessions.getState().createPromptSession('/home/bilko/Projects/beta', 'beta epic')
       })
 
-      const el = mount(<EpicsWorkspace />)
+      const el = mount(<EpicsWorkspace showList />)
       const rows = el.querySelectorAll('[data-testid="epic-queue-row"]')
       expect(rows).toHaveLength(1)
       expect(el.textContent).toContain('alpha epic')

@@ -31,7 +31,7 @@ export function SimpleShell() {
       </div>
       <div className="flex-1 min-h-0 relative">
         {activeTab ? (
-          <Terminal key={`${activeTab.id}-${activeTab.generation}`} tabId={activeTab.id} cwd={activeTab.cwd} />
+          <Terminal key={`${activeTab.id}-${activeTab.generation}`} tabId={activeTab.id} cwd={activeTab.cwd} showSessionList />
         ) : (
           <div className="absolute inset-0 grid place-items-center text-fg/40">Starting claude…</div>
         )}

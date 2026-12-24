@@ -116,11 +116,7 @@ afterEach(() => {
   delete (window as unknown as { api?: unknown }).api
 })
 
-function selectRow(el: HTMLElement, text: string) {
-  const row = Array.from(el.querySelectorAll('[data-testid="epic-queue-row"]')).find((r) => r.textContent?.includes(text))
-  expect(row).toBeTruthy()
-  act(() => row!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-}
+const select = (id: string) => act(() => useSessionSelection.getState().select(CWD, id))
 
 const restart = () => useToast.getState().toasts.filter((t) => t.message === RESTART_REQUIRED_MESSAGE).length
 
@@ -130,10 +126,10 @@ describe('EpicsWorkspace focus report IPC skew', () => {
     focusErr = new Error('No handler registered for ambient:focus-report')
     installApi()
     usePromptSessions.setState({ sessions: { d1: epic('d1'), d2: epic('d2') } })
-    const el = mount(<EpicsWorkspace />)
-    selectRow(el, 'Title d1')
+    mount(<EpicsWorkspace />)
+    select('d1')
     await act(async () => { await flushAsync() })
-    selectRow(el, 'Title d2')
+    select('d2')
     await act(async () => { await flushAsync() })
     expect((window as any).api.ambient.reportFocus).toHaveBeenCalled()
     expect(restart()).toBe(1)
@@ -142,8 +138,8 @@ describe('EpicsWorkspace focus report IPC skew', () => {
     focusErr = new Error('boom')
     installApi()
     usePromptSessions.setState({ sessions: { d1: epic('d1') } })
-    const el = mount(<EpicsWorkspace />)
-    selectRow(el, 'Title d1')
+    mount(<EpicsWorkspace />)
+    select('d1')
     await act(async () => { await flushAsync() })
     expect((window as any).api.ambient.reportFocus).toHaveBeenCalled()
     expect(restart()).toBe(0)

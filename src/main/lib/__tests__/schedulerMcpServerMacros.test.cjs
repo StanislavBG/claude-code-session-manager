@@ -481,6 +481,25 @@ test('macro_save forwards voiceId (string or null) and drops any other type', as
   expect(Object.prototype.hasOwnProperty.call(requests[2].body, 'voiceId')).toBe(false);
 });
 
+test('macro_save forwards mission (string or null) and does not send an omitted one', async () => {
+  setDeleteEnv({ chat: 'chat-123' });
+  const { handleCallTool, TOOLS, requests } = await deleteHarness({ ok: true, macro: { id: 'm1' } });
+  const { inputSchema } = TOOLS.find((t) => t.name === 'macro_save');
+  expect(inputSchema.properties.mission.type).toEqual(['string', 'null']);
+  expect(inputSchema.required).not.toContain('mission');
+  const base = { ...SAVE_ARGS, agentName: 'sm', id: 'm1', surface: 'project-video', humanRequestQuote: 'q' };
+  await callTool(handleCallTool, 'macro_save', { ...base, mission: 'demo-video-builder' });
+  await callTool(handleCallTool, 'macro_save', { ...base, mission: null });
+  await callTool(handleCallTool, 'macro_save', base);
+  await callTool(handleCallTool, 'macro_save', { ...base, mission: 7 });
+  expect(requests).toHaveLength(4);
+  expect(requests[0].body.mission).toBe('demo-video-builder');
+  expect(requests[1].body.mission).toBeNull();
+  for (const r of requests.slice(2)) {
+    expect(Object.prototype.hasOwnProperty.call(r.body, 'mission')).toBe(false);
+  }
+});
+
 test('macro_save with surface project-video refuses in a job or outside a session, without HTTP', async () => {
   const { handleCallTool, requests } = await deleteHarness({ ok: true });
   setDeleteEnv({ chat: 'chat-123', slug: 'some-job' });

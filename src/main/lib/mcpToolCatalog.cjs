@@ -103,9 +103,10 @@ const MCP_TOOL_CATALOG = [
       + 'the real project from the calling session\'s sourcePromptId/originClaudeSessionId, '
       + 'never from a worktree\'s own possibly-stale active-index.json snapshot. '
       + '`tag` and `agentType` are two DIFFERENT, independent fields — `tag` is WHAT KIND '
-      + 'of work this PRD is (feature/bug/build/...); `agentType` is WHO executes it (a '
-      + 'persona name, e.g. "dev-lead"). `agentType` defaults to "dev-lead" when omitted, '
-      + 'and is rejected at write time if it does not name a real persona file. '
+      + 'of work this PRD is (feature/bug/build/...); `agentType` is WHO executes it: a '
+      + 'mission id (shipped, e.g. "dev-lead", or from the project\'s .claude/missions/) or an agent name. '
+      + '`agentType` defaults to "dev-lead" when omitted, '
+      + 'and is rejected at write time if it does not name a real mission or agent file. '
       + 'If this PRD has no dependsOn of its own AND the target Epic already has incomplete PRDs, '
       + '`disposition` ("append" or "new-head") is REQUIRED — the write is refused without it (a '
       + 'headless job caller instead gets a logged "append" default, since no human is present to ask). '
@@ -888,8 +889,9 @@ const MCP_TOOL_CATALOG = [
       + 'Project Home ▸ Tools, the phone remote or other projects); it carries `job` { estimateMinutes 5-60 (the run budget is 3x, capped at 180 minutes), '
       + 'repoPaths (optional: a committing run that must land a commit under those paths), review (optional: a review stage a human approves first) }. '
       + 'A project-video save always needs `humanRequestQuote`, the human\'s words naming Project Home. '
-      + 'A project-video save is refused unless its agentName is a persona file in this project\'s .claude/agents/ or ~/.claude/agents/ '
-      + 'and, when that persona lists `tools`, the list includes mcp__session-manager-scheduler__project_video_write '
+      + 'agentName is normally `sm`, the one agent; a mission carries the instructions and tools. '
+      + 'A project-video tool names a `mission`: a shipped one, or a file in this project\'s .claude/missions/. '
+      + 'The save is refused unless that mission exists and its `tools` include mcp__session-manager-scheduler__project_video_write '
       + '(plus mcp__session-manager-scheduler__project_video_review_write for a review tool) — the run is a headless job scoped to those tools.',
     summary: 'Create or change a saved one-click macro (agent, mission, prompt).',
     whenToUse: 'Pass `id` to update an existing macro already visible to this project; omit `id` to create a new '
@@ -909,7 +911,7 @@ const MCP_TOOL_CATALOG = [
     exampleArgs: {
       cwd: '/home/bilko/Projects/session-manager',
       label: 'Publish git + npm',
-      agentName: 'builder',
+      agentName: 'sm',
       tag: 'feature',
       prompt: 'Run the full publish flow for the {{stream}} stream: commit, bump version, gate, npm publish, push.',
       inputs: [{ name: 'stream', label: 'Stream', default: 'education-veggies' }],
@@ -930,7 +932,9 @@ const MCP_TOOL_CATALOG = [
       + "`voiceId` is optional and only on surface 'project-home' or 'project-video': the tool's default library voice "
       + '(a voice library id matching /^[a-z0-9][a-z0-9_-]{0,63}$/), so one character sounds the same in every video tool. '
       + 'A Project Video job gets it as SM_VOICE_ID unless the press picks another voice. Refused on a \'sessions\' macro '
-      + 'and on built-ins; omit it on update to keep it, pass null to remove it.',
+      + 'and on built-ins; omit it on update to keep it, pass null to remove it. '
+      + "`mission` is optional and only on surface 'project-video' with agentName `sm`: the id of the mission the job runs on. "
+      + 'Refused on any other macro and on built-ins; omit it on update to keep it, pass null to remove it.',
   },
   {
     name: 'macro_delete',
@@ -1293,9 +1297,9 @@ const MCP_RECIPES = [
     id: 'add-project-video-tool',
     title: 'Add a project video tool',
     steps: [
-      'First the persona — a project-video macro_save is refused unless both hold: (1) agentName is a persona file in this project\'s .claude/agents/<name>.md or ~/.claude/agents/<name>.md (project-local resolves first); (2) when that persona lists `tools`, the list includes mcp__session-manager-scheduler__project_video_write, plus mcp__session-manager-scheduler__project_video_review_write for a review tool, because a headless job may call only the MCP tools its persona lists. Write or fix that persona file before macro_save.',
+      'First the mission — it carries the tool\'s instructions and tools, and agentName `sm` runs it. A project-video macro_save is refused unless both hold: (1) `mission` is a shipped mission or a file in this project\'s .claude/missions/<id>.md (a shipped id wins, so give yours a new one); (2) its `tools` include mcp__session-manager-scheduler__project_video_write, plus mcp__session-manager-scheduler__project_video_review_write for a review tool, because a headless job may call only the MCP tools its mission lists. Write or fix that mission file before macro_save.',
       'Only when the human asked in this chat for a video tool in Project Home. It shows in this project\'s Project Home ▸ Video only, beside Demo Video — never in Sessions HOT KEYS, Tools, the phone remote or other projects.',
-      'Call macro_save with surface \'project-video\', agentName (that persona), tag, prompt, job { estimateMinutes 5-60 (budget 3x, capped at 180 minutes), repoPaths (optional: a committing run), review (optional: a review stage) } and humanRequestQuote — the human\'s words naming Project Home.',
+      'Call macro_save with surface \'project-video\', agentName `sm`, `mission` (that mission\'s id), tag, prompt, job { estimateMinutes 5-60 (budget 3x, capped at 180 minutes), repoPaths (optional: a committing run), review (optional: a review stage) } and humanRequestQuote — the human\'s words naming Project Home.',
       'Each press runs as a scheduled job. The run saves its video with project_video_write (kind e.g. \'episode\'; 9:16 via <meta name="sm-demo-aspect" content="9:16">) using the videoId from the PRD\'s \'Entry id\' line — never a new id.',
       'A review tool\'s first run calls project_video_review_write (text up to 32000 characters — a whole script fits — plus 1-6 images) and ends. The next run carries \'Review: approved…\' (build the final video) or \'Review: changes requested…\' (redo the review material with that note).',
       'If an approved final run fails, the owner presses Retry in Project Home ▸ Video; the next run carries the same \'Review: approved by the owner at <time>\' and \'Replace entry: <id>\' lines, so the final stage must start from the approved material (files its review stage committed, or the saved review material), not from the review run\'s context. No agent, script or MCP call can retry.',

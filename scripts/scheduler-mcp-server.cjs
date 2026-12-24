@@ -25,7 +25,7 @@
  *   project_video_outcome_write({ cwd?, videoId, outcome, text }) -> POST /admin/project-home/videos/outcome/write
  *
  *   macro_list({ cwd? }) -> GET  /admin/macros?cwd=<encoded>
- *   macro_save({ cwd?, id?, label, agentName, tag, prompt, inputs?, surface?, job?, voiceId?, projects?, humanRequestQuote? }) -> POST /admin/macros/save
+ *   macro_save({ cwd?, id?, label, agentName, tag, prompt, inputs?, surface?, job?, voiceId?, mission?, projects?, humanRequestQuote? }) -> POST /admin/macros/save
  *   macro_delete({ id }) -> POST /admin/macros/delete
  *   customer_feedback_list({ pull?, includeHidden?, source?, cwd? }) -> GET  /admin/customer-feedback/inbox
  *       (source 'site': GET /admin/site-feedback/inbox?cwd=<encoded>)
@@ -623,7 +623,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
     },
     agentType: {
       type: 'string',
-      description: 'Optional: WHO executes this PRD — the persona name (a file at ~/.claude/agents/<name>.md, e.g. "dev-lead") the executor should adopt. Distinct from `tag` (what kind of work); this is who does it. Defaults to "dev-lead" when omitted. Rejected at write time if the name does not resolve to a readable persona file.',
+      description: 'Optional: WHO executes this PRD — a mission id (shipped with the app, e.g. "dev-lead", or a file in the project\'s .claude/missions/<id>.md) or an agent name (~/.claude/agents/<name>.md). A mission carries the instructions and tools the run gets. Distinct from `tag` (what kind of work). Defaults to "dev-lead" when omitted. Rejected at write time if it does not resolve to a readable mission or agent file.',
     },
     deliverable: {
       type: 'string',
@@ -1291,7 +1291,7 @@ const TOOLS = [
         cwd: { type: 'string', description: "Optional: absolute path to the target project. Defaults to the calling session's own project root (SM_PROJECT_ROOT or process.cwd()) when omitted." },
         id: { type: 'string', description: 'Optional: id of an existing macro (already visible to this project) to update. Omit to create a new macro.' },
         label: { type: 'string', description: 'Short label shown on the HOT KEYS button.' },
-        agentName: { type: 'string', description: 'Persona to run the macro as (e.g. "builder").' },
+        agentName: { type: 'string', description: 'Agent that runs the macro: normally `sm`, the one agent. What makes a run special is its instructions and tools, which a mission carries (see `mission`).' },
         tag: { type: 'string', description: 'Mission tag for the macro.' },
         prompt: { type: 'string', description: 'The opening prompt the macro sends. Write input placeholders as {{name}}; each is filled from the matching entry in `inputs` when the macro is pressed.' },
         surface: { type: 'string', enum: ['sessions', 'project-home', 'project-video'], description: "Where the macro shows: 'sessions' = Sessions HOT KEYS strip; 'project-home' = a tool in Project Home ▸ Tools, shown in every project (only what it generates is per project); 'project-video' = a tool in THIS project's Project Home ▸ Video only, beside Demo Video, that may carry job. A 'project-home' or 'project-video' save needs humanRequestQuote naming Project Home and a Session Manager chat session." },
@@ -1306,6 +1306,7 @@ const TOOLS = [
           required: ['estimateMinutes'],
         },
         voiceId: { type: ['string', 'null'], description: "Optional, only with surface 'project-home' or 'project-video': the tool's default library voice id (e.g. \"narrator-1\", /^[a-z0-9][a-z0-9_-]{0,63}$/), so one character sounds the same in every video tool. A Project Video job gets it as SM_VOICE_ID unless the press picks another voice. Omit on update to keep it; pass null to remove it." },
+        mission: { type: ['string', 'null'], description: "Optional, only with surface 'project-video' and agentName `sm`: the id of the mission that carries the job's instructions and tools — a shipped one (e.g. \"demo-video-builder\") or a file in the project's .claude/missions/<id>.md. Its tools must include mcp__session-manager-scheduler__project_video_write. Omit on update to keep it; pass null to remove it." },
         projects: { type: 'array', items: { type: 'string' }, description: 'Optional: only ["*"] is accepted, to show the macro in every project. Needs humanRequestQuote and a Session Manager chat session.' },
         humanRequestQuote: { type: 'string', description: "With projects [\"*\"] or surface 'project-home' / 'project-video': the exact words the human typed in this chat asking for every project or naming Project Home." },
         inputs: {
@@ -2633,6 +2634,7 @@ async function handleCallTool(request) {
       if (typeof args.surface === 'string') payload.surface = args.surface;
       if (Array.isArray(args.projects)) payload.projects = args.projects;
       if (args.voiceId === null || typeof args.voiceId === 'string') payload.voiceId = args.voiceId;
+      if (args.mission === null || typeof args.mission === 'string') payload.mission = args.mission;
       if (args.job === null || (args.job && typeof args.job === 'object' && !Array.isArray(args.job))) payload.job = args.job;
       if (typeof args.humanRequestQuote === 'string') payload.humanRequestQuote = args.humanRequestQuote;
       payload.originClaudeSessionId = process.env.SM_CHAT_SESSION_ID;

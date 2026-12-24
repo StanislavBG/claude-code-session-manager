@@ -206,7 +206,8 @@ test('project video tool contract: macro purposes name project-video, project_vi
   expect(recipe.title).toBe('Add a project video tool');
   const steps = recipe.steps.join(' ');
   for (const s of [
-    '.claude/agents/',
+    '.claude/missions/',
+    'agentName `sm`',
     'mcp__session-manager-scheduler__project_video_write',
     'mcp__session-manager-scheduler__project_video_review_write',
     "surface 'project-video'",
@@ -223,18 +224,30 @@ test('project video tool contract: macro purposes name project-video, project_vi
   ]) expect(steps).toContain(s);
 });
 
-test('project video tool persona requirements: macro_save purpose and the recipe\'s first step name them', () => {
+test('project video tool mission requirements: macro_save purpose and the recipe\'s first step name them', () => {
   const save = MCP_TOOL_CATALOG.find((e) => e.name === 'macro_save');
-  for (const s of ['.claude/agents', 'mcp__session-manager-scheduler__project_video_write', 'project_video_review_write', 'refused']) {
+  for (const s of ['`sm`', '`mission`', '.claude/missions/', 'mcp__session-manager-scheduler__project_video_write', 'project_video_review_write', 'refused']) {
     expect(save.purpose).toContain(s);
   }
   const recipe = MCP_RECIPES.find((r) => r.id === 'add-project-video-tool');
   const first = recipe.steps[0];
-  for (const s of ['.claude/agents', 'mcp__session-manager-scheduler__project_video_write', 'project_video_review_write', 'refused']) {
+  for (const s of ['`sm`', '`mission`', '.claude/missions/', 'mcp__session-manager-scheduler__project_video_write', 'project_video_review_write', 'refused']) {
     expect(first).toContain(s);
   }
   const saveStep = recipe.steps.findIndex((st) => st.includes('Call macro_save'));
   expect(saveStep).toBeGreaterThan(0);
+});
+
+test('macro_save schema names sm as the agent and documents mission; scheduler_create_prd agentType takes a mission id', () => {
+  const props = (n) => TOOLS.find((t) => t.name === n).inputSchema.properties;
+  expect(props('macro_save').agentName.description).toContain('`sm`');
+  for (const s of ['shipped', '.claude/missions/', 'project_video_write']) {
+    expect(props('macro_save').mission.description).toContain(s);
+  }
+  const create = MCP_TOOL_CATALOG.find((e) => e.name === 'scheduler_create_prd');
+  for (const text of [props('scheduler_create_prd').agentType.description, composeDescription(create)]) {
+    for (const s of ['mission id', '.claude/missions/', 'agent name', 'efaults to "dev-lead"']) expect(text).toContain(s);
+  }
 });
 
 test('macro_save takes voiceId, documented as the tool\'s default library voice', () => {

@@ -130,6 +130,31 @@ describe('release-plan', () => {
       }
       expect((await call({ rereview: true })).status).toBe(200);
     });
+
+    test('refused when the only blocked PRD was auto-archived after the review was saved', async () => {
+      writePrd('1-a.md', 'prds-archived');
+      await saveLanded([block('1-a')], []);
+      const res = await call({ rereview: true });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('rereview_refused');
+      expect(res.body.reason).toBe('the latest review has no block decision');
+      expect(readPlanReview(cwd, IDS.epicId, IDS.validateSlug).rereviewRequested).toBeUndefined();
+    });
+
+    test.each([
+      ['the file is only in a timestamped archive folder', ['1-a'], [['1-a.md', 'prds-archived/2026-01-01T00-00-00Z']]],
+      ['the file is in both prds/ and prds-archived/', ['1-a'], [['1-a.md', 'prds'], ['1-a.md', 'prds-archived']]],
+      ['the archive holds only another number with the same bare name', ['1-a'], [['9-a.md', 'prds-archived']]],
+      ['a second blocked PRD has not landed', ['1-a', '2-b'], [['1-a.md', 'prds-archived'], ['2-b.md', 'prds']]],
+      // prds-archived/../x.md exists, so a path built from the raw value would match it.
+      ['the blocked prd value is an unsafe path', ['../x'], [['../x.md', 'prds-archived']]],
+      ['the blocked prd value is not a string', [7], [['7.md', 'prds-archived']]],
+    ])('accepted when %s', async (_name, blocked, files) => {
+      for (const [name, sub] of files) writePrd(name, sub);
+      await saveLanded(blocked.map(block), []);
+      expect((await call({ rereview: true })).status).toBe(200);
+      expect(readPlanReview(cwd, IDS.epicId, IDS.validateSlug).rereviewRequested).toBe(true);
+    });
   });
 
   test('rereview refused when no review exists', async () => {

@@ -9,9 +9,11 @@
  *     { by: 'planner', rejected, accepted }. A second call → 200 alreadyReleased.
  *     Every rejected entry needs a non-empty one-line reason (400 otherwise).
  *   - rereview: true instead asks for ONE more review after a block. Accepted
- *     only when the latest review has a `block` decision on a PRD not named in
- *     that round's `landed` array (nobody can change a landed PRD), round is 1
- *     and the plan is not released; writes rereviewRequested: true, else 400 + reason.
+ *     only when the latest review has a `block` decision on a PRD that has not
+ *     landed, round is 1 and the plan is not released; writes
+ *     rereviewRequested: true, else 400 + reason. A landed PRD (nobody can change
+ *     it) is one in that round's `landed` array or auto-archived since: its file
+ *     sits directly in prds-archived/ and in no prds/.
  *   - cwd must be an existing absolute project root outside session-manager-operations/ → else 400 bad_cwd.
  *   - unsafe epicId / validateSlug → 400.
  */
@@ -39,13 +41,49 @@ const bodySchema = z.object({
   rereview: z.boolean().optional(),
 });
 
-/** True when the latest round blocks a PRD that has not landed. @param {any} record */
-function latestHasBlock(record) {
+/**
+ * True when the latest round blocks a PRD that has not landed.
+ * @param {any} record @param {(slug: unknown) => boolean} isLanded landed since the review was saved
+ */
+function latestHasBlock(record, isLanded) {
   const reviews = record && Array.isArray(record.reviews) ? record.reviews : [];
   const last = reviews[reviews.length - 1];
   const prds = last && last.review && Array.isArray(last.review.prds) ? last.review.prds : [];
   const landed = last && Array.isArray(last.landed) ? last.landed : [];
-  return prds.some((/** @type {any} */ p) => p && p.decision === 'block' && !landed.includes(p.prd));
+  return prds.some((/** @type {any} */ p) => p && p.decision === 'block' && !landed.includes(p.prd) && !isLanded(p.prd));
+}
+
+/**
+ * The Epic's PRD folders, own and ancestor Epics.
+ * @param {string} cwd @param {string} epicId
+ * @returns {{ live: string[], archived: string[] }}
+ */
+function epicPrdFolders(cwd, epicId) {
+  /** @type {string[]} */
+  const live = [];
+  /** @type {string[]} */
+  const archived = [];
+  try {
+    const own = path.join(resolveEpicsRoot(cwd), epicId);
+    live.push(path.join(own, 'prds'));
+    archived.push(path.join(own, 'prds-archived'));
+  } catch { /* no ops root */ }
+  live.push(...ancestorEpicPrdDirs(cwd, epicId));
+  archived.push(...ancestorEpicArchivedPrdDirs(cwd, epicId));
+  return { live, archived };
+}
+
+/**
+ * True when a completed run moved the PRD to the top level of prds-archived/.
+ * An archive by hand lands in a timestamped subfolder and does not count.
+ * @param {{ live: string[], archived: string[] }} dirs @param {unknown} slug
+ */
+function autoArchived(dirs, slug) {
+  if (typeof slug !== 'string' || !SLUG_RE.test(slug) || slug.includes('..')) return false;
+  const inDir = (/** @type {string} */ dir) => {
+    try { return fs.statSync(path.join(dir, `${slug}.md`)).isFile(); } catch { return false; }
+  };
+  return dirs.archived.some(inDir) && !dirs.live.some(inDir);
 }
 
 /**
@@ -57,16 +95,10 @@ function latestHasBlock(record) {
  * @returns {{ slug: string } | { error: 'unknown_plan' } | { error: 'ambiguous_plan', candidates: string[] }}
  */
 function resolveValidateSlug(cwd, epicId, slug) {
-  /** @type {string[]} */
-  const dirs = [];
-  try {
-    const own = path.join(resolveEpicsRoot(cwd), epicId);
-    dirs.push(path.join(own, 'prds'), path.join(own, 'prds-archived'));
-  } catch { /* no ops root */ }
-  dirs.push(...ancestorEpicPrdDirs(cwd, epicId), ...ancestorEpicArchivedPrdDirs(cwd, epicId));
+  const { live, archived } = epicPrdFolders(cwd, epicId);
   /** @type {Set<string>} */
   const names = new Set();
-  for (const dir of dirs) {
+  for (const dir of [...live, ...archived]) {
     /** @type {fs.Dirent[]} */
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
@@ -126,9 +158,10 @@ function registerPlanReleaseRoute(adminHttp) {
 
       if (rereview) {
         let reason = null;
+        const dirs = epicPrdFolders(cwd, epicId);
         if (!prior || !Array.isArray(prior.reviews) || prior.reviews.length === 0) reason = 'no review on record for this plan';
         else if (prior.release) reason = 'the plan is already released';
-        else if (!latestHasBlock(prior)) reason = 'the latest review has no block decision';
+        else if (!latestHasBlock(prior, (slug) => autoArchived(dirs, slug))) reason = 'the latest review has no block decision';
         else if (prior.round !== 1) reason = `a re-review is allowed once per plan; the plan is at round ${prior.round}`;
         else if (prior.rereviewRequested) reason = 're-review was already requested';
         if (reason) { sendJson(res, 400, { ok: false, error: 'rereview_refused', reason }); return; }

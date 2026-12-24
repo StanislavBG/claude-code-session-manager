@@ -1201,6 +1201,27 @@ export interface ScheduleJobRuntime {
   cwd?: string;
 }
 
+/** The brief of a mission PRD; limits and defaults live in main's lib/scheduler/missionBrief.cjs. */
+export interface ScheduleMissionBrief {
+  outcome: string;
+  references?: string[];
+  limits?: string[];
+  tools?: string[];
+  qualities: { id: string; name: string; guide: string; pass: number }[];
+  maxRounds?: number;
+  noGainRounds?: number;
+}
+
+export interface ScheduleMissionProgress {
+  status: 'running' | 'passed' | 'stopped' | 'failed';
+  round: number;
+  maxRounds: number;
+  bestRound: number | null;
+  stopReason: string | null;
+  /** total, passed and scores (by quality id) are absent on a round that was never scored. */
+  rounds: { n: number; total?: number; passed?: boolean; scores?: Record<string, number> }[];
+}
+
 export interface ScheduleJob {
   /**
    * True when a human cancelled this row. Set only by main in the schedule:state
@@ -1218,6 +1239,10 @@ export interface ScheduleJob {
   artifactPaths?: string[] | null;
   /** PRD frontmatter library voice (in-process only); handed to the job as SM_VOICE_ID. */
   voiceId?: string | null;
+  /** PRD frontmatter mission brief; null on an ordinary PRD. */
+  mission?: ScheduleMissionBrief | null;
+  /** Where the mission's rounds stand; survives a reset while its mission record exists. */
+  missionProgress?: ScheduleMissionProgress;
   /** PRD frontmatter persona (queue rows carry it; absent = dev-lead). */
   agentType?: string | null;
   slug: string;

@@ -53,6 +53,23 @@ const ScheduleJobStatusHistoryEntrySchema = z
   })
   .passthrough();
 
+// Where a mission row's rounds stand. Rows end up in history.jsonl, so this
+// holds numbers only; the judge's fixes stay in the mission record.
+const ScheduleJobMissionProgressSchema = z.object({
+  status: z.enum(['running', 'passed', 'stopped', 'failed']),
+  round: z.number(),
+  maxRounds: z.number(),
+  bestRound: z.number().nullable(),
+  stopReason: z.string().nullable(),
+  // total/passed/scores are absent on a round that was never scored.
+  rounds: z.array(z.object({
+    n: z.number(),
+    total: z.number().optional(),
+    passed: z.boolean().optional(),
+    scores: z.record(z.string(), z.number()).optional(),
+  })),
+});
+
 // Only `slug` and `status` are required. Every other ScheduleJob field
 // (`ScheduleJob` in src/preload/api.d.ts) is declared here for documentation and type
 // checking when present, but kept optional: a job row moves through several
@@ -102,6 +119,10 @@ const ScheduleJobSchema = z
     effort: z.string().nullable().optional(),
     // PRD frontmatter `voiceId` — a per-run library voice; executeJob sets SM_VOICE_ID from it.
     voiceId: z.string().nullable().optional(),
+    // PRD frontmatter `mission` — the brief. Only "an object" is checked here
+    // (missionBrief.cjs owns its rules), so a bad brief never quarantines the row.
+    mission: z.record(z.string(), z.unknown()).nullable().optional(),
+    missionProgress: ScheduleJobMissionProgressSchema.optional(),
     statusHistory: z.array(ScheduleJobStatusHistoryEntrySchema).optional(),
     // PRD frontmatter `fixes` — the earlier PRDs this one repairs, copied onto
     // the row at discovery by reconcile() (validationQuality.cjs reads it).

@@ -270,6 +270,7 @@ const { appendAuditEvent } = auditLogModule;
 const heldSchedulerTurns = require('./lib/scheduler/heldSchedulerTurns.cjs');
 const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs');
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
+const { missionDir } = require('./lib/scheduler/missionStore.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
 
@@ -2587,6 +2588,7 @@ async function reconcilePass(state) {
       effort: p.effort ?? job.effort ?? null,
       voiceId: p.voiceId ?? job.voiceId ?? null,
       preflight: p.preflight ?? null,
+      mission: p.mission ?? null,
       planReview: p.planReview ?? null,
     };
     // Fill a fix-plan row minted before its parent was known (5443).
@@ -2737,6 +2739,7 @@ async function reconcilePass(state) {
       effort: p.effort ?? inv.row?.effort ?? null,
       voiceId: p.voiceId ?? inv.row?.voiceId ?? null,
       preflight: p.preflight ?? null,
+      mission: p.mission ?? null,
       planReview: p.planReview ?? null,
     };
     const reason = `reconcile: repaired invalid status ${JSON.stringify(oldStatus)}`;
@@ -2916,6 +2919,7 @@ async function reconcilePass(state) {
       effort: p.effort ?? null,
       voiceId: p.voiceId ?? null,
       preflight: p.preflight ?? null,
+      mission: p.mission ?? null,
       planReview: p.planReview ?? null,
       status: 'pending',
       // Enqueue time (PRD 1086/1087): the cross-project fairness tiebreak and
@@ -4260,6 +4264,22 @@ async function clearPause(source) {
   if (wasPaused) await broadcast({ flush: true });
 }
 
+/** True when the row's mission.json is on disk. A row whose ids cannot name a record has none. */
+function missionRecordExists(job) {
+  try {
+    return fs.existsSync(path.join(missionDir(job.cwd || DEFAULT_PROJECT_CWD, job.epicId, job.slug), 'mission.json'));
+  } catch { return false; }
+}
+
+/**
+ * Whether a reset must drop the row's missionProgress: only when its mission
+ * record is gone. While the record exists the next run continues its rounds.
+ * Pure: `recordExists(job)` does the disk check.
+ */
+function shouldDropMissionProgress(job, recordExists) {
+  return job.missionProgress !== undefined && !recordExists(job);
+}
+
 /**
  * Mutate a job in place to "pending" with cleared run metadata.
  *
@@ -4371,6 +4391,7 @@ function resetJobFields(job, errorMsg, opts = {}) {
   // park re-scans fresh once this run's own startedAt is set.
   delete job.looksDone;
   delete job.evidenceScannedAt;
+  if (shouldDropMissionProgress(job, missionRecordExists)) delete job.missionProgress;
   // Deliberately NOT deleting job.landedCommit: it must outlive a reset so a
   // re-fired run of this same slug can pass it to verifyRun as
   // priorLandedCommit (pass_no_commit_prior_run_verified exemption).
@@ -17701,6 +17722,7 @@ module.exports = {
   SCHEDULER_BOOTED_AT,
   SCHEDULER_CODE_SHA,
   resetJobFields,
+  shouldDropMissionProgress,
   resetRefusalMessage,
   executeJob,
   applyPersonaRefusalPark,

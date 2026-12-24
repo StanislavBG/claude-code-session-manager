@@ -54,7 +54,7 @@ test('stripEcho: no match / bad input', () => {
   expect(stripEcho(42, ['a b c'])).toBe('');
 });
 test('stripEcho: echo then owner words', () => {
-  expect(stripEcho('now say confirm or deny. Now go ahead', ['Opening the browser now, say confirm or deny.'])).toBe('go ahead');
+  expect(stripEcho('now say confirm or deny. Now go ahead', ['Opening the browser now, say confirm or deny.'])).toBe('Now go ahead');
 });
 test('answerTail', () => {
   expect(answerTail("But rather the chance you'll have to encounter out, say confirm or deny. Confirm")).toBe('confirm');
@@ -88,5 +88,32 @@ describe('6293 stripEcho answer tail', () => {
   });
   test('unpunctuated tail (pinned landed outcome)', () => {
     expect(stripEcho('say confirm or deny confirm', sp)).toBe('');
+  });
+});
+
+describe('6359 stripEcho strips exactly the echo', () => {
+  const A =
+    'Yes, here. Desktop control not ready yet, being rebuilt inside Session Manager. Can start web sessions, manage sessions, check scheduler. What you need?';
+  const B = 'Desktop control not ready. Web lookup possible. Start web session for Woodenville weather?';
+  const C = 'Nothing to confirm.';
+  const garbledB = 'Desktop control not ready, web lookup possible. Start web session for wood and build weather';
+  test('long echo then a real question keeps the question', () => {
+    const turn =
+      'Yes, here desktop control not ready yet. Being rebuilt inside session manager can start web sessions manage sessions check scheduler what you need how many sessions are open right now';
+    expect(stripEcho(turn, [A])).toBe('how many sessions are open right now');
+  });
+  test('echo of two replies in a row is all echo', () => {
+    expect(stripEcho(`${garbledB} nothing to confirm.`, [A, B, C])).toBe('');
+  });
+  test('unpunctuated yes after an echo is the owner answer', () => {
+    expect(stripEcho(`${garbledB} yes`, [B])).toBe('yes');
+  });
+  test('a yes found only in a different recent reply is kept', () => {
+    expect(stripEcho(`${garbledB} yes`, [A, B])).toBe('yes');
+    expect(stripEcho(`${garbledB} yes`, [B, A])).toBe('yes');
+  });
+  test('the answer word must be a whole word of the stripped reply to be echo', () => {
+    expect(stripEcho('nothing new to report no', ['Nothing new to report.'])).toBe('no');
+    expect(stripEcho('say yes or no no', ['Please say yes or no.'])).toBe('');
   });
 });

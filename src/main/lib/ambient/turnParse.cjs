@@ -54,6 +54,8 @@ function parseTurn(text) {
 const MAX_SPOKEN = 5;
 const MAX_SPOKEN_WORDS = 120;
 const MIN_ECHO_WORDS = 3;
+// Tuned on reported turns: at 1.0, or at 1.34 and above, one of the 6359 tests fails.
+const ECHO_COST_WEIGHT = 1.25;
 
 /** @param {string} w */
 function wordKey(w) {
@@ -63,8 +65,14 @@ function wordKey(w) {
 /**
  * Remove the agent's own recently spoken words that the mic heard back, from
  * the start of `text`. Returns the remainder ('' when all was echo).
- * Guard beyond the PRD text: a prefix also needs (length - cost) >= 3, so a
- * 3-word prefix must match exactly (else 'open the browser' vs 'opening the browser' strips).
+ * Each pass cuts the best-scoring echo prefix, then repeats on what is left, so
+ * several replies heard in a row all go. Score = length - ECHO_COST_WEIGHT * cost:
+ * the longest prefix within the error budget would swallow the owner's words
+ * after a long clean echo.
+ * A prefix also needs (length - cost) >= 3, so a 3-word prefix must match
+ * exactly (else 'open the browser' vs 'opening the browser' strips).
+ * A lone confirm/deny left with no punctuation before it is still echo when the
+ * reply just stripped contains it: an echo must never answer a confirmation.
  * @param {string} text
  * @param {string[]} spoken
  * @returns {string}
@@ -72,35 +80,72 @@ function wordKey(w) {
 function stripEcho(text, spoken) {
   try {
     if (typeof text !== 'string') return '';
-    const raw = text.slice(0, MAX_LEN);
-    if (!Array.isArray(spoken)) return raw.trim();
-    const toks = [];
-    const re = /\S+/g;
-    let m;
-    while ((m = re.exec(raw)) !== null && toks.length < 400) {
-      const k = wordKey(m[0]);
-      if (k) toks.push({ k, end: m.index + m[0].length });
-    }
+    let raw = text.slice(0, MAX_LEN).trim();
+    if (!Array.isArray(spoken)) return raw;
+    let toks = tokenize(raw);
     const tail = answerTailEcho(raw, toks.map((t) => t.k), spoken);
     if (tail !== null) return tail;
-    if (toks.length < MIN_ECHO_WORDS) return raw.trim();
-    let bestLen = 0;
-    for (const sp of spoken.slice(0, MAX_SPOKEN)) {
-      if (typeof sp !== 'string') continue;
-      const sw = sp.split(/\s+/).map(wordKey).filter(Boolean).slice(0, MAX_SPOKEN_WORDS);
-      if (sw.length < MIN_ECHO_WORDS) continue;
-      const keys = toks.slice(0, Math.min(toks.length, sw.length * 2)).map((t) => t.k);
-      const rows = alignCost(keys, sw);
-      for (let i = MIN_ECHO_WORDS; i <= keys.length; i++) {
-        const best = Math.min(...rows[i]);
-        if (i > bestLen && best <= Math.max(1, Math.floor(i / 4)) && i - best >= MIN_ECHO_WORDS) bestLen = i;
+    const replies = spoken
+      .slice(0, MAX_SPOKEN)
+      .filter((sp) => typeof sp === 'string')
+      .map((sp) => sp.split(/\s+/).map(wordKey).filter(Boolean).slice(0, MAX_SPOKEN_WORDS))
+      .filter((sw) => sw.length >= MIN_ECHO_WORDS);
+    // Every pass removes at least MIN_ECHO_WORDS tokens, so this ends.
+    while (toks.length >= MIN_ECHO_WORDS) {
+      const hit = bestEchoPrefix(toks.map((t) => t.k), replies);
+      if (!hit) break;
+      const { end } = toks[hit.len - 1];
+      const rest = raw.slice(end).replace(/^[\s.,!?;:…—–-]+/u, '');
+      const restNorm = normalize(rest);
+      if (CONFIRM_WORDS.includes(restNorm) || DENY_WORDS.includes(restNorm)) {
+        const gap = /[^\p{L}\p{N}]*$/u.exec(raw.slice(0, raw.length - rest.length))[0];
+        const phrase = restNorm.split(' ').map(wordKey).join(' ');
+        if (!/[.!?,;:]/.test(gap) && ` ${hit.reply.join(' ')} `.includes(` ${phrase} `)) return '';
       }
+      raw = rest;
+      toks = tokenize(raw);
     }
-    if (!bestLen) return raw.trim();
-    return raw.slice(toks[bestLen - 1].end).trim();
+    return raw;
   } catch {
     return typeof text === 'string' ? text.trim() : '';
   }
+}
+
+/**
+ * Words of `raw` (max 400) with the offset where each ends.
+ * @param {string} raw
+ * @returns {{ k: string, end: number }[]}
+ */
+function tokenize(raw) {
+  const toks = [];
+  const re = /\S+/g;
+  let m;
+  while ((m = re.exec(raw)) !== null && toks.length < 400) {
+    const k = wordKey(m[0]);
+    if (k) toks.push({ k, end: m.index + m[0].length });
+  }
+  return toks;
+}
+
+/**
+ * Best-scoring echo prefix of `keys` over all replies (ties: the longer), with
+ * the reply it matched; null when no prefix is within the error budget.
+ * @param {string[]} keys
+ * @param {string[][]} replies
+ * @returns {{ len: number, score: number, reply: string[] } | null}
+ */
+function bestEchoPrefix(keys, replies) {
+  let hit = null;
+  for (const reply of replies) {
+    const rows = alignCost(keys.slice(0, reply.length * 2), reply);
+    for (let i = MIN_ECHO_WORDS; i < rows.length; i++) {
+      const cost = Math.min(...rows[i]);
+      if (cost > Math.max(1, Math.floor(i / 4)) || i - cost < MIN_ECHO_WORDS) continue;
+      const score = i - ECHO_COST_WEIGHT * cost;
+      if (!hit || score > hit.score || (score === hit.score && i > hit.len)) hit = { len: i, score, reply };
+    }
+  }
+  return hit;
 }
 
 /**

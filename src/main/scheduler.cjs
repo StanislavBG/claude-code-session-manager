@@ -71,6 +71,7 @@ const headlessPromptCache = require('./lib/claude/headlessPromptCache.cjs');
 // as the authoritative guarantee.
 ensureCliCapsProbed().catch(() => {});
 const launchFailure = require('./lib/scheduler/launchFailure.cjs');
+const { createTurnTracker } = require('./lib/scheduler/pendingBackgroundTasks.cjs');
 const { isProtectedClaudePath, sandboxWarnings } = require('./lib/prd/prdSandboxWarnings.cjs');
 const { sandboxLimitFromStreamJson, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
 const { sandboxEnvironmentPaths, describeSandboxWiden } = require('./lib/scheduler/sandboxWidenGuard.cjs');
@@ -354,6 +355,14 @@ const MAX_INVESTIGATION_DURATION_MS = 30 * 60_000;
 const POST_RESULT_GRACE_MS = 90_000;
 const POST_RESULT_KILL_MS = 30_000;
 const RESULT_TAIL_POLL_MS = 5_000;
+// Tests shorten the two times above through the environment; read once per job.
+function resultTailTimings(env = process.env) {
+  const ms = (raw, fallback) => (Number(raw) > 0 ? Number(raw) : fallback);
+  return {
+    graceMs: ms(env.SM_POST_RESULT_GRACE_MS, POST_RESULT_GRACE_MS),
+    pollMs: ms(env.SM_RESULT_TAIL_POLL_MS, RESULT_TAIL_POLL_MS),
+  };
+}
 // Budget-kill context scan (describeBudgetKillContext) reads at most this much run log.
 const BUDGET_KILL_LOG_TAIL_BYTES = 2 * 1024 * 1024;
 
@@ -7805,43 +7814,50 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     // Secondary timers created inside action() are registered via ctx.addTimer()
     // so they are cleared on child exit even if fired after the primary watchdog.
 
-    // Result-tailer: scan the log tail for a {"type":"result"} event. On
-    // detection, start a grace timer — the agent declared done, so it should
-    // exit promptly. If it doesn't, SIGTERM the process group (the
-    // cellar-publish failure mode: unbounded background bashes kept the parent
-    // alive 22 min after the agent emitted result=success).
-    // Note: killedByWatchdog is set inside the cascade timer, NOT when the
-    // result is first detected, so a clean exit during the grace period leaves
-    // killedByWatchdog null (not misattributed to this watchdog).
+    // Result-tailer: a {"type":"result"} event that really ends the run starts
+    // a grace timer — the agent declared done, so it should exit promptly. If
+    // it doesn't, SIGTERM the process group (the cellar-publish failure mode:
+    // unbounded background bashes kept the parent alive 22 min after the agent
+    // emitted result=success).
+    // `claude -p` also prints a result while a workflow it started still runs,
+    // then takes a second turn. So the timer waits for pending tasks, and a
+    // newer system/init or task_started cancels it. The wait is counted across
+    // polls inside shouldFire, which fires once and then stops watching.
+    // killedByWatchdog is set only when the grace expires, so a clean exit
+    // during it is not misattributed to this watchdog.
+    const { graceMs: resultGraceMs, pollMs: resultPollMs } = resultTailTimings();
+    const turnTracker = createTurnTracker(logPath);
+    let grace = null; // { since, activity } while the exit-grace timer runs
     const resultTailWatchdog = {
       label: 'result-tail',
-      intervalMs: RESULT_TAIL_POLL_MS,
+      intervalMs: resultPollMs,
       shouldFire(ctx) {
-        try {
-          // Parse by `type`: the CLI's key order is not fixed.
-          const ev = launchFailure.readResultSubtype(ctx.logPath);
-          if (!ev) return false;
-          agentResultSubtype = ev.subtype;
-          return true;
-        } catch { return false; }
+        const turn = turnTracker.poll();
+        if (grace && (!turn.settled || turn.activity !== grace.activity)) {
+          ctx.safeLog('\n[scheduler] a newer turn or background task started; exit-grace timer cancelled\n');
+          grace = null;
+        }
+        // An unfinished turn has no result to map a later kill onto.
+        agentResultSubtype = turn.settled ? turn.resultSubtype : null;
+        if (!turn.settled) return false;
+        if (!grace) {
+          grace = { since: Date.now(), activity: turn.activity };
+          ctx.safeLog(`\n[scheduler] result event detected (subtype=${agentResultSubtype}); ` +
+            `starting ${Math.round(resultGraceMs/1000)}s exit-grace timer\n`);
+        }
+        return Date.now() - grace.since >= resultGraceMs;
       },
       action(ctx) {
-        ctx.safeLog(`\n[scheduler] result event detected (subtype=${agentResultSubtype}); ` +
-          `starting ${Math.round(POST_RESULT_GRACE_MS/1000)}s exit-grace timer\n`);
-        const postResultTimer = setTimeout(() => {
-          ctx.safeLog(`\n[scheduler] post-result grace expired (${Math.round(POST_RESULT_GRACE_MS/1000)}s); ` +
-            `child still alive — SIGTERM process group\n`);
-          ctx.killedByWatchdog = 'result-tail';
-          ctx.killTree('SIGTERM');
-          const postResultKillTimer = setTimeout(() => {
-            ctx.safeLog(`\n[scheduler] still alive ${Math.round(POST_RESULT_KILL_MS/1000)}s after SIGTERM — SIGKILL\n`);
-            ctx.killTree('SIGKILL');
-          }, POST_RESULT_KILL_MS);
-          if (postResultKillTimer.unref) postResultKillTimer.unref();
-          ctx.addTimer(postResultKillTimer);
-        }, POST_RESULT_GRACE_MS);
-        if (postResultTimer.unref) postResultTimer.unref();
-        ctx.addTimer(postResultTimer);
+        ctx.safeLog(`\n[scheduler] post-result grace expired (${Math.round(resultGraceMs/1000)}s); ` +
+          `child still alive — SIGTERM process group\n`);
+        ctx.killedByWatchdog = 'result-tail';
+        ctx.killTree('SIGTERM');
+        const postResultKillTimer = setTimeout(() => {
+          ctx.safeLog(`\n[scheduler] still alive ${Math.round(POST_RESULT_KILL_MS/1000)}s after SIGTERM — SIGKILL\n`);
+          ctx.killTree('SIGKILL');
+        }, POST_RESULT_KILL_MS);
+        if (postResultKillTimer.unref) postResultKillTimer.unref();
+        ctx.addTimer(postResultKillTimer);
       },
     };
 
@@ -8144,6 +8160,10 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         // and 137 (128+SIGKILL) in case the process exited via signal-as-code.
         let effectiveCode = exitCode;
         const killedBySignal = signal === 'SIGTERM' || signal === 'SIGKILL' || exitCode === 143 || exitCode === 137 || exitCode === null;
+        // A run that ended by itself reports its last result, even one printed
+        // after the last poll. A killed run keeps what the watchdog last saw:
+        // a dying child may print one more result.
+        if (!killedBySignal) agentResultSubtype = turnTracker.finish().resultSubtype;
         // A budget kill must NEVER be laundered into a clean exit=0, even when
         // the agent had already emitted result=success before it fired — the
         // AC requires it always park needs_review, never silently 'completed'.

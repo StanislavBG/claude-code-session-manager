@@ -9,7 +9,7 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -30,6 +30,8 @@ let port;
 let token;
 let root;
 let worktree;
+/** @type {string | undefined} */
+let subdir;
 let allowedTmp;
 let outside;
 /** @type {any[]} */
@@ -46,7 +48,7 @@ beforeAll(async () => {
   registerAdminRoute(admin, {
     resolveProjectContext: (args) => { resolveCalls.push(args); return ctxResult; },
     readActiveIndex: (cwd) => (cwd === root
-      ? { sessions: { [EPIC]: { id: EPIC, claudeSessionId: SESSION, worktree: { dir: worktree } } } }
+      ? { sessions: { [EPIC]: { id: EPIC, claudeSessionId: SESSION, worktree: { dir: worktree, subdir } } } }
       : { sessions: {} }),
     stagingBase: () => null,
     tmpdir: () => allowedTmp,
@@ -68,6 +70,7 @@ beforeEach(() => {
   worktree = mk('sm-art-wt-');
   allowedTmp = mk('sm-art-tmp-');
   outside = mk('sm-art-outside-');
+  subdir = undefined;
   resolveCalls = [];
   noticeCalls = [];
   ctxResult = { cwd: root, epicId: EPIC, epicCwd: root, source: 'epic-index' };
@@ -256,4 +259,58 @@ test('publish into a fresh git repo project returns ok and its storedPath is git
   let ignored = true;
   try { execFileSync('git', ['check-ignore', '-q', r.json.storedPath], { cwd: root }); } catch { ignored = false; }
   expect(ignored).toBe(true);
+});
+
+describe('a subfolder project: real repo, session working in <worktree>/packages/app', () => {
+  const { execFileSync } = require('node:child_process');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore' });
+  const SUB = path.join('packages', 'app');
+  let sessionDir;
+
+  beforeEach(() => {
+    fs.mkdirSync(path.join(root, SUB), { recursive: true });
+    fs.writeFileSync(path.join(root, SUB, 'a.txt'), 'a');
+    git(root, 'init', '-q');
+    git(root, 'add', 'packages/app/a.txt');
+    git(root, 'commit', '-q', '-m', 'init');
+    git(root, 'worktree', 'add', '-q', '-b', 'sm-epic/art1', worktree);
+    subdir = SUB;
+    sessionDir = path.join(worktree, SUB);
+  });
+
+  test('a relative path resolves from the session folder, ahead of the worktree top', async () => {
+    fs.writeFileSync(path.join(sessionDir, 'report.md'), 'session');
+    fs.writeFileSync(path.join(worktree, 'report.md'), 'top');
+    const r = await publish({ path: 'report.md', originClaudeSessionId: SESSION });
+    expect(r.status).toBe(200);
+    expect(fs.readFileSync(r.json.storedPath, 'utf8')).toBe('session');
+  });
+
+  test('a file only under the worktree top is still found, also when the session folder has a directory of that name', async () => {
+    fs.writeFileSync(path.join(worktree, 'report.md'), 'top');
+    const r = await publish({ path: 'report.md', originClaudeSessionId: SESSION });
+    expect(r.status).toBe(200);
+    expect(fs.readFileSync(r.json.storedPath, 'utf8')).toBe('top');
+    fs.mkdirSync(path.join(sessionDir, 'report.md'));
+    expect((await publish({ path: 'report.md', originClaudeSessionId: SESSION })).status).toBe(200);
+  });
+
+  test('found in neither folder: 404 not_found naming the session-folder path', async () => {
+    const r = await publish({ path: 'gone.md', originClaudeSessionId: SESSION });
+    expect(r.status).toBe(404);
+    expect(r.json.error).toBe('not_found');
+    expect(r.json.message).toContain(path.join(sessionDir, 'gone.md'));
+  });
+
+  test('the whole worktree stays an allowed root; nothing outside it is', async () => {
+    fs.writeFileSync(path.join(worktree, 'top.txt'), 'top');
+    expect((await publish({ path: '../../top.txt', originClaudeSessionId: SESSION })).status).toBe(200);
+    expect((await publish({ path: path.join(worktree, 'top.txt'), originClaudeSessionId: SESSION })).status).toBe(200);
+    fs.writeFileSync(path.join(outside, 'x.txt'), 'x');
+    // Relative to either folder, a path that leaves the worktree is never published.
+    const fromSession = await publish({ path: path.relative(sessionDir, path.join(outside, 'x.txt')), originClaudeSessionId: SESSION });
+    expect(fromSession.json.error).toBe('outside_root');
+    const fromTop = await publish({ path: path.relative(worktree, path.join(outside, 'x.txt')), originClaudeSessionId: SESSION });
+    expect(fromTop.json.error).toBe('not_found');
+  });
 });

@@ -202,6 +202,46 @@ describe('readEpicIsolation', () => {
     expect(await m.readEpicIsolation(repo)).toEqual({ disabled: true, isolatable: false });
   });
 
+  describe('at the Epic worktree cap', () => {
+    const gitWorktree = require('../../git/gitWorktree.cjs');
+    const saved = {};
+    beforeEach(() => {
+      for (const k of ['SM_WORKTREE_ROOT', 'SM_EPIC_WORKTREE_MAX']) saved[k] = process.env[k];
+      process.env.SM_WORKTREE_ROOT = path.join(tmpRoot, 'worktrees');
+      process.env.SM_EPIC_WORKTREE_MAX = '1';
+      gitWorktree._resetActiveWorktreeCountForTests('epic', 0);
+      gitWorktree._resetObservedWorktreeCountCacheForTests('epic');
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      gitWorktree._resetActiveWorktreeCountForTests('epic', 0);
+      gitWorktree._resetObservedWorktreeCountCacheForTests('epic');
+    });
+
+    test('is not isolatable, and is again once a slot frees up', async () => {
+      const m = freshModule();
+      const repo = mkRepo('cap');
+      expect(await m.readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: true });
+      const wt = await gitWorktree.createEpicWorktree({ cwd: repo, epicId: 'cap-1' });
+      expect(wt.ok).toBe(true);
+      expect(await m.readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: false });
+      await gitWorktree.cleanupEpicWorktree({ cwd: repo, dir: wt.dir, branch: wt.branch });
+      expect(await m.readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: true });
+    });
+
+    test('an error in the cap check answers isolatable false', async () => {
+      const spy = vi.spyOn(gitWorktree, 'isEpicWorktreeCapReached').mockRejectedValue(new Error('boom'));
+      try {
+        expect(await freshModule().readEpicIsolation(mkRepo('cap-err'))).toEqual({ disabled: false, isolatable: false });
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   test('an error in the git check answers isolatable false', async () => {
     const gitWorktree = require('../../git/gitWorktree.cjs');
     const spy = vi.spyOn(gitWorktree, 'projectFolderInRepo').mockRejectedValue(new Error('boom'));

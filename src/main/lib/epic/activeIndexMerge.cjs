@@ -93,8 +93,15 @@ async function mergeActiveIndex(cwd, { sessions: rawMemorySessions = {}, events:
   // this, every active-index.json write for such a project fails with
   // "Write outside allowed write boundaries".
   // Refused roots ('/', HOME, marker-less outside HOME) are skipped; the write below then fails as before.
-  const bound = require('../projectRootBound.cjs').isProjectRoot(path.resolve(cwd));
-  if (bound.ok && bound.realPath) config.addAllowedRoot(bound.realPath);
+  // A subfolder project's index sits at its repo top (projectRootOf, as opsPath resolves it), so
+  // that folder is registered as well, under the same bound.
+  const { isProjectRoot } = require('../projectRootBound.cjs');
+  const { projectRootOf } = require('../activeSessions.cjs');
+  const absCwd = path.resolve(cwd);
+  for (const dir of new Set([absCwd, projectRootOf(absCwd)])) {
+    const bound = isProjectRoot(dir);
+    if (bound.ok && bound.realPath) config.addAllowedRoot(bound.realPath);
+  }
   const filePath = activeIndexPath(cwd);
   // Null-prototype copies of the CALLER'S OWN payload too: an Epic id equal
   // to "__proto__" is a plain string key from the caller's perspective, but

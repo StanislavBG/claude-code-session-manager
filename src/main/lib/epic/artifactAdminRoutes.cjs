@@ -11,7 +11,9 @@
  * by every admin route. The calling project + Epic come from resolveProjectContext
  * (projectRootResolve.cjs), so a caller inside an Epic worktree, or one that only knows
  * its claude session id, still lands on the main project and its Epic. A relative
- * `path` resolves against that Epic's worktree when known, else the project root.
+ * `path` resolves against the folder the Epic's session works in (worktreeSpawnDir:
+ * `<worktree>/<subfolder>` for a subfolder project), then the worktree top; with no
+ * worktree, against the project root.
  * Allowed source roots: project root, the Epic worktree, the artifact staging base,
  * os.tmpdir().
  *
@@ -21,9 +23,11 @@
  */
 'use strict';
 
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { worktreeSpawnDir } = require('./epicSpawnCwd.cjs');
 
 const MAX_PATH = 4096;
 const MAX_TITLE = 500;
@@ -103,20 +107,47 @@ function defaultStagingBase() {
 }
 
 /**
- * The Epic's own worktree dir from its PromptSession (`worktree.dir`), or null.
+ * The Epic's own worktree record from its PromptSession, or null without an absolute `dir`.
  * @param {(cwd: string) => { sessions: Record<string, any> }} readActiveIndexFn
  * @param {string} projectCwd
  * @param {string} epicId
- * @returns {string | null}
+ * @returns {{ dir: string, subdir?: string } | null}
  */
-function epicWorktreeDir(readActiveIndexFn, projectCwd, epicId) {
+function epicWorktree(readActiveIndexFn, projectCwd, epicId) {
   try {
     const { sessions } = readActiveIndexFn(projectCwd);
-    const dir = sessions && sessions[epicId] && sessions[epicId].worktree && sessions[epicId].worktree.dir;
-    return typeof dir === 'string' && path.isAbsolute(dir) ? dir : null;
+    const worktree = sessions && sessions[epicId] && sessions[epicId].worktree;
+    return worktree && typeof worktree.dir === 'string' && path.isAbsolute(worktree.dir) ? worktree : null;
   } catch {
     return null;
   }
+}
+
+/** @param {string} p @returns {fs.Stats | null} */
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a relative `path` points for a session in `worktree`: its session folder, or the same
+ * path under the worktree top when only that one is a file. A symlink in the session folder is
+ * kept, so the store refuses it instead of a different file being published. Found in neither
+ * (or the top path would leave the worktree): the session-folder path, which the store reports.
+ * @param {{ dir: string, subdir?: string }} worktree
+ * @param {string} relPath
+ * @returns {string}
+ */
+function resolveInWorktree(worktree, relPath) {
+  const inSession = path.resolve(worktreeSpawnDir(worktree), relPath);
+  const st = lstatOrNull(inSession);
+  if (st && (st.isFile() || st.isSymbolicLink())) return inSession;
+  const top = path.resolve(worktree.dir);
+  const inTop = path.resolve(top, relPath);
+  return inTop.startsWith(top + path.sep) && lstatOrNull(inTop)?.isFile() ? inTop : inSession;
 }
 
 /**
@@ -177,9 +208,11 @@ function registerAdminRoute(adminHttp, deps = {}) {
     const epicId = typeof ctx.epicId === 'string' && ctx.epicId ? ctx.epicId : null;
     if (!epicId) throw new RouteError(400, 'no_epic', 'no Epic resolved for this caller: give originClaudeSessionId or sourcePromptId of an Epic in this project');
 
-    const worktreeDir = epicWorktreeDir(readIndex, ctx.epicCwd || projectRoot, epicId);
-    const srcPath = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(worktreeDir || projectRoot, rawPath);
-    const allowedRoots = [projectRoot, worktreeDir, stagingBase(), tmpdir()]
+    const worktree = epicWorktree(readIndex, ctx.epicCwd || projectRoot, epicId);
+    const srcPath = worktree && !path.isAbsolute(rawPath)
+      ? resolveInWorktree(worktree, rawPath)
+      : path.resolve(projectRoot, rawPath);
+    const allowedRoots = [projectRoot, worktree && worktree.dir, stagingBase(), tmpdir()]
       .filter((r) => typeof r === 'string' && path.isAbsolute(r));
 
     const result = await store().publishArtifact({

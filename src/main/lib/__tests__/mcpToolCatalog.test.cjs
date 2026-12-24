@@ -48,6 +48,14 @@ test.each(MCP_TOOL_CATALOG)('$name has all required catalog fields', (entry) => 
   expect(entry.exampleArgs).toBeTruthy();
 });
 
+test('artifact_publish says a relative path is relative to the folder the session works in', () => {
+  const tool = TOOLS.find((t) => t.name === 'artifact_publish');
+  for (const text of [tool.description, tool.inputSchema.properties.path.description]) {
+    expect(text).toContain('relative to the folder your session works in');
+    expect(text).not.toMatch(/relative to your Epic/);
+  }
+});
+
 test('a catalog entry missing a required field fails schema validation', () => {
   const broken = {
     name: 'some_tool',

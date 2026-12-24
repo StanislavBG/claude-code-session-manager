@@ -1178,7 +1178,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Path of the file to publish: absolute (worktree, project or /tmp), or relative to your Epic worktree.' },
+        path: { type: 'string', description: 'Path of the file to publish: absolute (worktree, project or /tmp), or relative to the folder your session works in.' },
         title: { type: 'string', description: 'Optional: human label shown in File Explorer > Artifacts.' },
         // Derived from the store so the schema cannot drift from what it accepts.
         kind: {

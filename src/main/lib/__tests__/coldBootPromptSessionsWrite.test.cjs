@@ -26,6 +26,7 @@ import { test, expect, afterEach } from 'vitest';
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { mergeActiveIndex } = require('../epic/activeIndexMerge.cjs');
 const { readActiveIndex } = require('../epic/epicMint.cjs');
 const config = require('../../config.cjs');
@@ -84,4 +85,30 @@ test('an Epic archive write succeeds on a cold boot with only the homedir regist
   const result = await config.readJson(archivePath);
   expect(result.exists).toBe(true);
   expect(result.data).toEqual(archive);
+});
+
+// A subfolder project's index lives at the repo top (projectRootOf), so that folder must be
+// registered too. Outside HOME on purpose: only the .git marker lets the bound accept the top.
+test('mergeActiveIndex for a subfolder project registers the repo top and writes with no tab registered', async () => {
+  const repo = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-test-subfolder-coldboot-')));
+  tmpDirs.push(repo);
+  execFileSync('git', ['init', '-q'], { cwd: repo });
+  const cwd = path.join(repo, 'packages', 'app');
+  await fsp.mkdir(cwd, { recursive: true });
+  expect(config.getAllowedRoots()).not.toContain(repo);
+
+  const s = session('psess-subfolder-1', { cwd });
+  await mergeActiveIndex(cwd, { sessions: { [s.id]: s }, events: {} });
+
+  expect(config.getAllowedRoots()).toContain(repo);
+  const onDisk = JSON.parse(await fsp.readFile(path.join(repo, 'session-manager-operations', 'prompt-sessions', 'active-index.json'), 'utf8'));
+  expect(onDisk.sessions[s.id]).toEqual(s);
+});
+
+test('a refused root stays refused: a marker-less folder outside HOME is not registered', async () => {
+  const cwd = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-test-nomarker-coldboot-')));
+  tmpDirs.push(cwd);
+  const before = config.getAllowedRoots();
+  await expect(mergeActiveIndex(cwd, { sessions: {}, events: {} })).rejects.toThrow();
+  expect(config.getAllowedRoots()).toEqual(before);
 });

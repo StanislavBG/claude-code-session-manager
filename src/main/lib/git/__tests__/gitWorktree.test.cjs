@@ -1024,6 +1024,27 @@ test('[epic] SM_EPIC_WORKTREE_MAX raises/lowers the epic cap independently of th
   await gitWorktree.cleanupJobWorktree({ cwd: repoCwd, dir: job1.dir, branch: job1.branch });
 });
 
+test('[epic] isEpicWorktreeCapReached agrees with the reservation but writes neither count', async () => {
+  process.env.SM_EPIC_WORKTREE_MAX = '1';
+  // A leaked counter: at the cap in memory, nothing on disk. A create would go ahead.
+  gitWorktree._resetActiveWorktreeCountForTests('epic', 3);
+  expect(await gitWorktree.isEpicWorktreeCapReached()).toBe(false);
+  expect(gitWorktree._getActiveWorktreeCountForTests('epic')).toBe(3);
+
+  gitWorktree._resetActiveWorktreeCountForTests('epic', 0);
+  const first = await gitWorktree.createEpicWorktree({ cwd: repoCwd, epicId: 'epic-cap-read' });
+  expect(first.ok).toBe(true);
+  // The check above cached no on-disk count, so a long TTL still observes the new checkout.
+  expect(await gitWorktree.getObservedWorktreeCount('epic', 60_000)).toBe(1);
+  expect(await gitWorktree.isEpicWorktreeCapReached()).toBe(true);
+  expect(gitWorktree._getActiveWorktreeCountForTests('epic')).toBe(1);
+
+  process.env.SM_EPIC_WORKTREE_MAX = '2';
+  expect(await gitWorktree.isEpicWorktreeCapReached()).toBe(false);
+  expect(gitWorktree._getActiveWorktreeCountForTests('epic')).toBe(1);
+  await gitWorktree.cleanupEpicWorktree({ cwd: repoCwd, dir: first.dir, branch: first.branch });
+});
+
 test('[epic] SM_EPIC_WORKTREE_DISABLE=1 restores in-place behaviour independently of the job kill-switch', async () => {
   process.env.SM_EPIC_WORKTREE_DISABLE = '1';
   const epicResult = await gitWorktree.createEpicWorktree({ cwd: repoCwd, epicId: 'x' });

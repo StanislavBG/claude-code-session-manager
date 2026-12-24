@@ -117,7 +117,8 @@ function setEpicWorktreeDisabledForProject(cwd, disabled, writer = 'epics') {
 /**
  * Answers promptSessions:get-worktree-disabled. `disabled` is this project's
  * own toggle; `isolatable` is whether a new Epic here would really get its own
- * worktree — the same two checks the mint path makes (epicWorktreeMint.cjs).
+ * worktree — the checks the mint path makes (epicWorktreeMint.cjs), plus the
+ * Epic worktree cap createWorktree applies.
  * Any error answers `isolatable: false`: never promise a copy we can't confirm.
  */
 async function readEpicIsolation(cwd) {
@@ -127,7 +128,8 @@ async function readEpicIsolation(cwd) {
     const gitWorktree = require('../git/gitWorktree.cjs');
     if (disabled || gitWorktree.isWorktreeDisabled('epic', cwd)) return { disabled, isolatable: false };
     const folder = await gitWorktree.projectFolderInRepo(cwd);
-    return { disabled, isolatable: folder.inRepo && folder.hasCommit && folder.committed };
+    if (!(folder.inRepo && folder.hasCommit && folder.committed)) return { disabled, isolatable: false };
+    return { disabled, isolatable: !(await gitWorktree.isEpicWorktreeCapReached()) };
   } catch {
     return { disabled, isolatable: false };
   }

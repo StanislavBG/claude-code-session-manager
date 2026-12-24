@@ -914,6 +914,21 @@ async function reserveWorktreeSlot(kind) {
 }
 
 /**
+ * True when `reserveWorktreeSlot('epic')` would refuse right now. Read-only: it
+ * reserves no slot, never corrects the in-memory counter, and never fills the
+ * observed-count cache (a still-fresh cached count is used, as a reservation would).
+ * @returns {Promise<boolean>}
+ */
+async function isEpicWorktreeCapReached() {
+  const cap = getMaxConcurrentWorktrees('epic');
+  if (activeWorktreeCount.epic < cap) return false;
+  const { count, at } = observedWorktreeCountCache.epic;
+  const fresh = count !== null && Date.now() - at < OBSERVED_WORKTREE_COUNT_TTL_MS;
+  const observed = fresh ? count : await computeObservedWorktreeCount('epic');
+  return Math.min(activeWorktreeCount.epic, observed) >= cap;
+}
+
+/**
  * True when `dir` is a registered worktree of `cwd`'s repo checked out on
  * `branch` (bare name, no refs/heads/). Any error → false, so callers fall
  * back to the destructive-leftover path they had before.
@@ -3844,6 +3859,7 @@ module.exports = {
   mainTreeFromWorktreeGitFile,
   getObservedWorktreeCount,
   reserveWorktreeSlot,
+  isEpicWorktreeCapReached,
   expireDeadWorktreeRegistrations,
   reclaimTerminalJobOrphans,
   // Checkout-free integration primitives — land a branch onto a ref without

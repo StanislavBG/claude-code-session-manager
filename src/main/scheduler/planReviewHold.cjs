@@ -8,9 +8,11 @@
  * stored review records (keyed by validate slug, full or bare).
  *
  * Record fields read (all optional): `release` (non-null object, as planReviewStore.recordPlanRelease writes it = released),
- * `reviews[]` (`round`, `at`).
+ * `reviews[]` (`round`, `at`), `rereviewRequested` (true = a round 2 review is expected and not yet saved).
  * Hold start (holdStartMs), first match wins:
- *   1. a review landed and no reviewer row has a higher round: the latest review's `at`;
+ *   1. a review landed and no reviewer row has a higher round: the latest review's `at`,
+ *      or `planReviewClockAt` when that is later and `rereviewRequested` is true (the round 2
+ *      row can be dropped before its review is saved);
  *   2. the reviewer's queue row: `pending` = no timeout (blocked = fallback clock),
  *      `running` = its `startedAt`, else `finishedAt`, `startedAt`, fallback clock;
  *   3. the fallback clock on the validator row: `planReviewClockAt` (when the
@@ -140,7 +142,10 @@ function landedReview(record, reviewer) {
  */
 function holdStartMs(validateRow, record, reviewer, { blocked = false } = {}) {
   const reviewMs = firstMs(landedReview(record, reviewer)?.at);
-  if (reviewMs != null) return reviewMs;
+  if (reviewMs != null) {
+    if (record.rereviewRequested !== true) return reviewMs;
+    return Math.max(reviewMs, firstMs(validateRow.planReviewClockAt) ?? reviewMs);
+  }
   const row = reviewer?.row;
   if (row?.status === 'pending' && !blocked) return null;
   if (row?.status === 'running') return firstMs(row.startedAt);

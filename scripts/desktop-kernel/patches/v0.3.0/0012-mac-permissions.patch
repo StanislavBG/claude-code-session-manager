@@ -1,0 +1,157 @@
+# SM feature (not a rename): doctor --json prints one JSON line with
+# screen_recording, accessibility, post_events and listen_input, and prompts
+# for nothing. permissions --request triggers the system prompt of each one
+# that is missing (never the microphone), then prints the same line.
+
+diff --git a/app/Sources/FreefallCore/SMPermissions.swift b/app/Sources/FreefallCore/SMPermissions.swift
+new file mode 100644
+index 0000000..1095adf
+--- /dev/null
++++ b/app/Sources/FreefallCore/SMPermissions.swift
+@@ -0,0 +1,25 @@
++import Foundation
++
++/// SM patch, not upstream: the macOS permissions a desktop run needs, as the one
++/// JSON line Session Manager reads from doctor --json and permissions --request.
++/// The property names are the JSON keys.
++public struct SMPermissions: Codable, Equatable, Sendable {
++    public var screen_recording: Bool
++    public var accessibility: Bool
++    public var post_events: Bool
++    public var listen_input: Bool
++
++    public init(screenRecording: Bool, accessibility: Bool, postEvents: Bool, listenInput: Bool) {
++        self.screen_recording = screenRecording
++        self.accessibility = accessibility
++        self.post_events = postEvents
++        self.listen_input = listenInput
++    }
++
++    /// One line, without the newline.
++    public func jsonLine() throws -> String {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.sortedKeys]
++        return String(decoding: try encoder.encode(self), as: UTF8.self)
++    }
++}
+diff --git a/app/Sources/freefall-client/Connect.swift b/app/Sources/freefall-client/Connect.swift
+index c8e3b48..227014b 100644
+--- a/app/Sources/freefall-client/Connect.swift
++++ b/app/Sources/freefall-client/Connect.swift
+@@ -216,7 +216,11 @@ enum Connect {
+ 
+ /// `freefall-client doctor`: permissions, displays, keyboard layout. Prompts for nothing.
+ enum Doctor {
+-    static func run() {
++    static func run(json: Bool = false) {
++        if json {
++            Permissions.printReport()
++            return
++        }
+         func line(_ k: String, _ ok: Bool, _ note: String = "") { print("\(ok ? "ok  " : "MISS") \(k)\(note.isEmpty ? "" : "  (\(note))")") }
+         line("Screen Recording", CGPreflightScreenCaptureAccess())
+         line("Accessibility", AXPermission.trusted)
+@@ -231,3 +235,29 @@ enum Doctor {
+         print("     keyboard layout: \(KeyboardLayout.shared.currentLayoutID)  'a' -> key \(KeyboardLayout.shared.keyCode(for: "a").map(String.init) ?? "?")")
+     }
+ }
++
++/// SM patch: sm-desktop-mac permissions. With --request macOS asks for each missing
++/// permission. The microphone is never asked for: Session Manager does not use it.
++enum Permissions {
++    static func run(request: Bool) {
++        if request {
++            if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
++            if !AXPermission.trusted { _ = AXPermission.check(prompt: true) }
++            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
++            if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
++        }
++        printReport()
++    }
++
++    /// The state right now, as one JSON line. Prompts for nothing.
++    static func printReport() {
++        let now = SMPermissions(
++            screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXPermission.trusted,
++            postEvents: CGPreflightPostEventAccess(), listenInput: CGPreflightListenEventAccess())
++        do {
++            print(try now.jsonLine())
++        } catch {
++            fail("permissions: \(error)")
++        }
++    }
++}
+diff --git a/app/Sources/freefall-client/main.swift b/app/Sources/freefall-client/main.swift
+index b50449d..2856e85 100644
+--- a/app/Sources/freefall-client/main.swift
++++ b/app/Sources/freefall-client/main.swift
+@@ -17,7 +17,8 @@ import FreefallCore
+ //   freefall-client elements --app NAME [--mode ...] [LINE...]        the element table; run `press #N` lines on it
+ //   freefall-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
+ //   freefall-client draw-shots --fixture PNG [--fixture-dark PNG] --out DIR   render every drawing offscreen
+-//   freefall-client doctor                                            permissions and displays
++//   freefall-client doctor [--json]                                   permissions and displays (--json: permissions only, one line)
++//   freefall-client permissions [--request]                           the --json line; --request first asks macOS for what is missing
+ //   freefall-client update check|install|brain|rollback --app APP [--profile DIR] [--python PY]   built-in updates, no UI
+ 
+ struct Args {
+@@ -27,7 +28,7 @@ struct Args {
+ 
+     init(_ argv: [String]) {
+         var i = 0
+-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "supervised", "exit-on-task-end"]
++        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "supervised", "exit-on-task-end", "request"]
+         while i < argv.count {
+             let a = argv[i]
+             if a.hasPrefix("--") {
+@@ -68,7 +69,8 @@ usage: freefall-client <command> [options]
+   elements      print the element table the client sends; act on it by id
+   overlay-demo  show the overlay states (companion, bubble, pill, ink)
+   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
+-  doctor       check permissions and displays
++  doctor       check permissions and displays (--json: permissions as one JSON line)
++  permissions  print permissions as one JSON line (--request: ask macOS for the missing ones first)
+   update       check, download, install or roll back an update
+ """
+ 
+@@ -122,7 +124,9 @@ case "elements":
+     if mode == .drive { fail("elements refuses drive mode") }
+     Probe.elements(app: app, lines: args.positional, mode: mode)
+ case "doctor":
+-    Doctor.run()
++    Doctor.run(json: args.flags.contains("json"))
++case "permissions":
++    Permissions.run(request: args.flags.contains("request"))
+ case "connect":
+     Connect.run(args)
+ case "overlay-demo":
+diff --git a/app/Tests/FreefallCoreTests/SMPermissionsTests.swift b/app/Tests/FreefallCoreTests/SMPermissionsTests.swift
+new file mode 100644
+index 0000000..a957e5b
+--- /dev/null
++++ b/app/Tests/FreefallCoreTests/SMPermissionsTests.swift
+@@ -0,0 +1,24 @@
++import Foundation
++import Testing
++
++@testable import FreefallCore
++
++@Suite struct SMPermissionsTests {
++    @Test func theReportIsOneLineWithTheExactKeys() throws {
++        let p = SMPermissions(screenRecording: true, accessibility: false, postEvents: false, listenInput: true)
++        let line = try p.jsonLine()
++        #expect(line == #"{"accessibility":false,"listen_input":true,"post_events":false,"screen_recording":true}"#)
++        #expect(!line.utf8.contains(0x0A) && !line.utf8.contains(0x0D))
++    }
++
++    @Test func eachValueLandsUnderItsOwnKey() throws {
++        for key in ["screen_recording", "accessibility", "post_events", "listen_input"] {
++            let p = SMPermissions(
++                screenRecording: key == "screen_recording", accessibility: key == "accessibility",
++                postEvents: key == "post_events", listenInput: key == "listen_input")
++            let got = try JSONDecoder().decode([String: Bool].self, from: Data(try p.jsonLine().utf8))
++            #expect(got.count == 4, "\(key)")
++            #expect(got.filter { $0.value }.map { $0.key } == [key], "\(key)")
++        }
++    }
++}

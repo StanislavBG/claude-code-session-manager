@@ -1823,6 +1823,61 @@ import Testing
 }
 `;
 
+/** 0012: the permissions report. */
+const SM_PERMISSIONS_SWIFT = String.raw`import Foundation
+
+/// SM patch, not upstream: the macOS permissions a desktop run needs, as the one
+/// JSON line Session Manager reads from doctor --json and permissions --request.
+/// The property names are the JSON keys.
+public struct SMPermissions: Codable, Equatable, Sendable {
+    public var screen_recording: Bool
+    public var accessibility: Bool
+    public var post_events: Bool
+    public var listen_input: Bool
+
+    public init(screenRecording: Bool, accessibility: Bool, postEvents: Bool, listenInput: Bool) {
+        self.screen_recording = screenRecording
+        self.accessibility = accessibility
+        self.post_events = postEvents
+        self.listen_input = listenInput
+    }
+
+    /// One line, without the newline.
+    public func jsonLine() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
+    }
+}
+`;
+
+/** 0012: its Swift tests. */
+const SM_PERMISSIONS_TESTS_SWIFT = String.raw`import Foundation
+import Testing
+
+@testable import FreefallCore
+
+@Suite struct SMPermissionsTests {
+    @Test func theReportIsOneLineWithTheExactKeys() throws {
+        let p = SMPermissions(screenRecording: true, accessibility: false, postEvents: false, listenInput: true)
+        let line = try p.jsonLine()
+        #expect(line == #"{"accessibility":false,"listen_input":true,"post_events":false,"screen_recording":true}"#)
+        #expect(!line.utf8.contains(0x0A) && !line.utf8.contains(0x0D))
+    }
+
+    @Test func eachValueLandsUnderItsOwnKey() throws {
+        for key in ["screen_recording", "accessibility", "post_events", "listen_input"] {
+            let p = SMPermissions(
+                screenRecording: key == "screen_recording", accessibility: key == "accessibility",
+                postEvents: key == "post_events", listenInput: key == "listen_input")
+            let got = try JSONDecoder().decode([String: Bool].self, from: Data(try p.jsonLine().utf8))
+            #expect(got.count == 4, "\(key)")
+            #expect(got.filter { $0.value }.map { $0.key } == [key], "\(key)")
+        }
+    }
+}
+`;
+
 const PATCHES = {
   '0001-process-names.patch': {
     rows: ['processes freefall-brain/-linux/-windows/-client -> sm-desktop-*'],
@@ -2377,6 +2432,101 @@ const PATCHES = {
     }
 
     static func fmt(_ v: Double?) -> String {`,
+      },
+    ],
+  },
+  '0012-mac-permissions.patch': {
+    rows: ['SM feature: sm-desktop-mac doctor --json reports the macOS permissions as one JSON line; permissions --request makes macOS ask for the missing ones'],
+    header: [
+      'SM feature (not a rename): doctor --json prints one JSON line with',
+      'screen_recording, accessibility, post_events and listen_input, and prompts',
+      'for nothing. permissions --request triggers the system prompt of each one',
+      'that is missing (never the microphone), then prints the same line.',
+    ],
+    newFiles: {
+      'app/Sources/FreefallCore/SMPermissions.swift': SM_PERMISSIONS_SWIFT,
+      'app/Tests/FreefallCoreTests/SMPermissionsTests.swift': SM_PERMISSIONS_TESTS_SWIFT,
+    },
+    edits: [
+      {
+        file: 'app/Sources/freefall-client/main.swift',
+        from: String.raw`"supervised", "exit-on-task-end"]`,
+        to: String.raw`"supervised", "exit-on-task-end", "request"]`,
+      },
+      {
+        file: 'app/Sources/freefall-client/main.swift',
+        from: String.raw`//   freefall-client doctor                                            permissions and displays
+`,
+        to: String.raw`//   freefall-client doctor [--json]                                   permissions and displays (--json: permissions only, one line)
+//   freefall-client permissions [--request]                           the --json line; --request first asks macOS for what is missing
+`,
+      },
+      {
+        file: 'app/Sources/freefall-client/main.swift',
+        from: String.raw`  doctor       check permissions and displays
+`,
+        to: String.raw`  doctor       check permissions and displays (--json: permissions as one JSON line)
+  permissions  print permissions as one JSON line (--request: ask macOS for the missing ones first)
+`,
+      },
+      {
+        file: 'app/Sources/freefall-client/main.swift',
+        from: String.raw`    Doctor.run()
+`,
+        to: String.raw`    Doctor.run(json: args.flags.contains("json"))
+case "permissions":
+    Permissions.run(request: args.flags.contains("request"))
+`,
+      },
+      {
+        file: 'app/Sources/freefall-client/Connect.swift',
+        from: String.raw`enum Doctor {
+    static func run() {
+`,
+        to: String.raw`enum Doctor {
+    static func run(json: Bool = false) {
+        if json {
+            Permissions.printReport()
+            return
+        }
+`,
+      },
+      {
+        file: 'app/Sources/freefall-client/Connect.swift',
+        from: String.raw`KeyboardLayout.shared.keyCode(for: "a").map(String.init) ?? "?")")
+    }
+}
+`,
+        to: String.raw`KeyboardLayout.shared.keyCode(for: "a").map(String.init) ?? "?")")
+    }
+}
+
+/// SM patch: sm-desktop-mac permissions. With --request macOS asks for each missing
+/// permission. The microphone is never asked for: Session Manager does not use it.
+enum Permissions {
+    static func run(request: Bool) {
+        if request {
+            if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+            if !AXPermission.trusted { _ = AXPermission.check(prompt: true) }
+            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+            if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
+        }
+        printReport()
+    }
+
+    /// The state right now, as one JSON line. Prompts for nothing.
+    static func printReport() {
+        let now = SMPermissions(
+            screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXPermission.trusted,
+            postEvents: CGPreflightPostEventAccess(), listenInput: CGPreflightListenEventAccess())
+        do {
+            print(try now.jsonLine())
+        } catch {
+            fail("permissions: \(error)")
+        }
+    }
+}
+`,
       },
     ],
   },

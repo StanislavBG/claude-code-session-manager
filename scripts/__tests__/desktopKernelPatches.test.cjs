@@ -297,6 +297,43 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(confirm.indexOf('config.confirmRelay')).toBeLessThan(confirm.indexOf('config.autoConfirm'));
     expect(confirm).toContain('approved: approved && !self.stopped');
   });
+
+  test('0012-mac-permissions adds doctor --json and permissions --request', () => {
+    const out = path.join(tmp, 'real-mac-permissions');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const read = (rel) => fs.readFileSync(path.join(out, rel), 'utf8');
+
+    const core = read('app/Sources/FreefallCore/SMPermissions.swift');
+    const keys = [...core.matchAll(/^ {4}public var (\w+): Bool$/gm)].map((m) => m[1]);
+    expect(keys.sort()).toEqual(['accessibility', 'listen_input', 'post_events', 'screen_recording']);
+    expect(core).toContain('encoder.outputFormatting = [.sortedKeys]');
+    expect(core).not.toMatch(/import (AppKit|FreefallClient)/);
+    const swiftTest = read('app/Tests/FreefallCoreTests/SMPermissionsTests.swift');
+    expect(swiftTest).toContain('@Suite struct SMPermissionsTests');
+    for (const k of keys) expect(swiftTest).toContain(`"${k}":`);
+
+    const main = read('app/Sources/freefall-client/main.swift');
+    expect(main).toMatch(/let flagNames: Set<String> = \[[^\]]*"json"[^\]]*"request"[^\]]*\]/);
+    expect(main).toContain('case "doctor":\n    Doctor.run(json: args.flags.contains("json"))');
+    expect(main).toContain('case "permissions":\n    Permissions.run(request: args.flags.contains("request"))');
+    expect(main).toMatch(/^ {2}permissions {2}/m);
+
+    const connect = read('app/Sources/freefall-client/Connect.swift');
+    const doctor = connect.slice(connect.indexOf('enum Doctor {'), connect.indexOf('enum Permissions {'));
+    const permissions = connect.slice(connect.indexOf('enum Permissions {'));
+    // doctor asks for nothing, and --json returns before the text report.
+    expect(doctor).not.toMatch(/CGRequest|prompt: true/);
+    expect(doctor.indexOf('if json {')).toBeGreaterThan(0);
+    expect(doctor.indexOf('if json {')).toBeLessThan(doctor.indexOf('line("Screen Recording"'));
+    // Each request runs only when its own check says it is missing.
+    expect(permissions).toContain('if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }');
+    expect(permissions).toContain('if !AXPermission.trusted { _ = AXPermission.check(prompt: true) }');
+    expect(permissions).toContain('if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }');
+    expect(permissions).toContain('if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }');
+    expect(permissions).not.toMatch(/AVCaptureDevice|AVAudio/);
+    expect(read('app/Sources/FreefallClient/AX.swift')).toContain('AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)');
+  });
 });
 
 test('run() --out moves the patched copy into place and leaves no temp copy', () => {

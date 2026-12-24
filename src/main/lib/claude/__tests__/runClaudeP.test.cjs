@@ -264,3 +264,95 @@ test("env: 'clean' does not inherit process.env", async () => {
     expect(env.PATH).toBeTruthy();
   } finally { delete process.env.RUNCLAUDEP_PROBE_TOKEN; }
 });
+
+function schemaStub(argvFile, answer) {
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+require('node:fs').writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));
+readPrompt();
+process.stdout.write(${JSON.stringify(answer)});
+process.exit(0);
+`,
+  });
+}
+const SCHEMA = { type: 'object', properties: { a: { type: 'string' } } };
+
+test('no cwd/jsonSchema: full argv is today\'s and no structured key', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const f = path.join(dir, 'a.json');
+  schemaStub(f, 'plain');
+  const res = await runClaudeP('p', { model: 'sonnet', timeoutMs: 60_000 });
+  expect(res).not.toHaveProperty('structured');
+  const { argv, cwd } = JSON.parse(fs.readFileSync(f, 'utf8'));
+  expect(argv.slice(0, 2)).toEqual(['-p', '--model']);
+  expect(argv.slice(-4)).toEqual(['--tools=', '--strict-mcp-config', '--output-format', 'text']);
+  expect(argv).not.toContain('--json-schema');
+  expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(process.cwd()));
+});
+
+test('jsonSchema: argv flags, structured object, StructuredOutput granted to a tools string', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const f = path.join(dir, 'a.json');
+  schemaStub(f, JSON.stringify({ type: 'result', result: 'r', structured_output: { a: 'x' } }));
+  const res = await runClaudeP('p', { timeoutMs: 60_000, jsonSchema: SCHEMA, tools: 'Read' });
+  expect(res.structured).toEqual({ a: 'x' });
+  expect(res.out).toBe('r');
+  const { argv } = JSON.parse(fs.readFileSync(f, 'utf8'));
+  expect(argv[argv.indexOf('--json-schema') + 1]).toBe(JSON.stringify(SCHEMA));
+  expect(argv[argv.indexOf('--output-format') + 1]).toBe('json');
+  expect(argv).toContain('--tools=Read,StructuredOutput');
+});
+
+test('jsonSchema: absent / non-object structured_output → null; non-JSON answer keeps ok', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const f = path.join(dir, 'a.json');
+  schemaStub(f, JSON.stringify({ type: 'result', result: 'r', structured_output: 'str' }));
+  expect((await runClaudeP('p', { timeoutMs: 60_000, jsonSchema: SCHEMA })).structured).toBeNull();
+  schemaStub(f, JSON.stringify({ type: 'result', result: 'r' }));
+  expect((await runClaudeP('p', { timeoutMs: 60_000, jsonSchema: SCHEMA })).structured).toBeNull();
+  schemaStub(f, 'not json at all');
+  const res = await runClaudeP('p', { timeoutMs: 60_000, jsonSchema: SCHEMA });
+  expect(res.ok).toBe(true);
+  expect(res.structured).toBeNull();
+  expect(res.out).toBe('not json at all');
+});
+
+test('jsonSchema with ledger records the row and returns structured', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  schemaStub(path.join(dir, 'a.json'), JSON.stringify({ type: 'result', result: 'r', total_cost_usd: 0.5, structured_output: { a: 'y' } }));
+  const tl = stubLedger();
+  const res = await runClaudeP('p', { timeoutMs: 60_000, jsonSchema: SCHEMA, ledger: { cwd: opsProject(), step: 's' }, deps: { taskLedger: tl } });
+  expect(res.structured).toEqual({ a: 'y' });
+  expect(res.costUsd).toBe(0.5);
+  expect(tl.calls.end).toHaveLength(1);
+});
+
+test('jsonSchema + timeout → ok false, structured null', async () => {
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+setTimeout(() => process.exit(0), 30000);
+`,
+  });
+  const res = await runClaudeP('p', { timeoutMs: 1500, jsonSchema: SCHEMA });
+  expect(res.ok).toBe(false);
+  expect(res.error).toBe('timeout');
+  expect(res.structured).toBeNull();
+}, 30_000);
+
+test('cwd: child runs there; relative or missing cwd resolves ok:false and spawns nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const f = path.join(dir, 'a.json');
+  schemaStub(f, 'ok');
+  const res = await runClaudeP('p', { timeoutMs: 60_000, cwd: dir });
+  expect(res.ok).toBe(true);
+  expect(fs.realpathSync(JSON.parse(fs.readFileSync(f, 'utf8')).cwd)).toBe(fs.realpathSync(dir));
+  fs.rmSync(f);
+  for (const bad of ['relative/dir', path.join(dir, 'missing')]) {
+    const r = await runClaudeP('p', { timeoutMs: 60_000, cwd: bad });
+    expect(r.ok).toBe(false);
+    expect(typeof r.error).toBe('string');
+    expect(fs.existsSync(f)).toBe(false);
+  }
+});

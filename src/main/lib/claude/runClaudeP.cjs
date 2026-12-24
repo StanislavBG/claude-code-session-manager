@@ -17,6 +17,8 @@
 
 const { spawn } = require('node:child_process');
 const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveClaudeBin, claudeSpawnTarget } = require('./claudeBin.cjs');
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('./claudeCliCaps.cjs');
 const { buildJobSandboxSettings } = require('./jobSandboxPolicy.cjs');
@@ -67,7 +69,12 @@ function endStatusOf(res) {
  * - deps.taskLedger: test seam (default ../tasks/taskLedger.cjs).
  * - deps.smOwnLedgerCwd: test seam () => string|null (default ./smOwnLedger.cjs).
  */
-async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, deps = {} } = {}) {
+async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, cwd = null, jsonSchema = null, deps = {} } = {}) {
+  if (cwd != null) {
+    let okDir = false;
+    try { okDir = typeof cwd === 'string' && path.isAbsolute(cwd) && fs.statSync(cwd).isDirectory(); } catch { okDir = false; }
+    if (!okDir) return { ok: false, error: `cwd must be an existing absolute directory: ${String(cwd)}` };
+  }
   await ensureCliCapsProbed();
   let ledgerCwd = null;
   let ownMod = null;
@@ -77,7 +84,8 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
     try { ledgerCwd = own() || null; } catch { ledgerCwd = null; }
     if (!ledgerCwd) warnUnresolvedOnce();
   }
-  const json = !!ledgerCwd;
+  const hasSchema = jsonSchema != null;
+  const json = !!ledgerCwd || hasSchema;
   let taskLedger = null;
   let taskId = null;
   let startedAt = null;
@@ -93,13 +101,16 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       if (!row) taskLedger = null;
     } catch (e) { warnLedgerOnce(e); taskLedger = null; }
   }
-  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env });
+  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema: hasSchema ? jsonSchema : null });
+  if (hasSchema) res.structured = null;
   if (json && typeof res.out === 'string') {
     try {
       const parsed = JSON.parse(res.out);
       if (parsed && typeof parsed === 'object') {
         res.costUsd = typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : null;
         res.usage = parsed.usage ?? null;
+        const so = parsed.structured_output;
+        if (hasSchema) res.structured = so && typeof so === 'object' && !Array.isArray(so) ? so : null;
         res.out = typeof parsed.result === 'string' ? parsed.result : '';
       }
     } catch { /* leave raw */ }
@@ -113,28 +124,30 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       });
     } catch (e) { warnLedgerOnce(e); }
   }
-  const { costUsd, usage, spawnFailed, ...pub } = res;
+  const { costUsd, usage, spawnFailed, structured, ...pub } = res;
   void spawnFailed;
-  return json ? { ...pub, costUsd: costUsd ?? null, usage: usage ?? null } : pub;
+  const extra = hasSchema ? { structured: structured ?? null } : {};
+  return json ? { ...pub, costUsd: costUsd ?? null, usage: usage ?? null, ...extra } : { ...pub, ...extra };
 }
 
-function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env }) {
+function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema }) {
   return new Promise((resolve) => {
     let bin;
     try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}`, spawnFailed: true }); return; }
     // No spawn cwd is set, so the child inherits process.cwd() — the sandbox roots there.
-    const sandboxDir = process.cwd();
+    const sandboxDir = cwd || process.cwd();
     const sandbox = buildJobSandboxSettings({ agentType: 'aux', worktreeDir: sandboxDir, projectRoot: sandboxDir, homeDir: os.homedir(), tmpDir: os.tmpdir(), deps: { available: false, missing: [] } });
     const args = [
       '-p',
       '--model', model,
       ...sandbox.argv,
       ...headlessPermissionArgs(),
-      ...(typeof tools === 'string' ? [`--tools=${tools}`] : []),
+      ...(typeof tools === 'string' ? [`--tools=${jsonSchema && tools && !tools.split(',').map((t) => t.trim()).includes('StructuredOutput') ? `${tools},StructuredOutput` : tools}`] : []),
       '--strict-mcp-config',
       '--output-format', json ? 'json' : 'text',
     ];
     if (systemPrompt) args.push('--append-system-prompt', systemPrompt);
+    if (jsonSchema) args.push('--json-schema', JSON.stringify(jsonSchema));
     const target = claudeSpawnTarget('aux', 'runclaudep', bin);
     const baseEnv = env === 'clean' ? cleanChildEnv({ PATH: pathWithUserBins() }) : process.env;
     const childEnv = withProcRole({ ...baseEnv, SM_KG_INTERNAL: '1' }, 'aux');
@@ -143,7 +156,7 @@ function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env })
     const done = (r) => { if (settled) return; settled = true; resolve(r); };
     let child;
     try {
-      child = spawn(target.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
+      child = spawn(target.command, args, { env: childEnv, ...(cwd ? { cwd } : {}), stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
     } catch (e) { done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); return; }
     feedChildStdin(child, prompt);
     let out = '';

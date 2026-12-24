@@ -6,7 +6,7 @@
  * instead of re-deriving it.
  *
  * Job macros (Project Home background builds) are gated on delegation readiness and a
- * strict missing-persona check, and reuse their active Epic. Job-less macros behave
+ * strict missing-persona check, and reuse the active Epic that same macro opened. Job-less macros behave
  * identically on every surface — the same act as New Session (SINGLE-CREATOR LAW: born
  * proposed, approved by the press), always minting a new Epic.
  *
@@ -46,16 +46,14 @@ export function useMacroLaunch(
     const voiceId = opts?.voiceId || undefined
     if (!activeTabCwd || launching) return
 
-    // A project Video tool joins only its own Epic (stamped macroId); built-ins keep the tag + agent match.
-    const projectVideoTool = macro.surface === 'project-video'
+    // A press joins only the active Epic this same macro opened (launchSession stamps source.macroId).
+    // Never match on tag + agent: several built-in tools share both.
     const findActive = () =>
       Object.values(usePromptSessions.getState().sessions).find(
         (s) =>
           s.cwd === activeTabCwd &&
           s.status === 'active' &&
-          (projectVideoTool
-            ? s.source?.macroId === macro.id
-            : s.tag === macro.tag && s.agentType === macro.agentName),
+          s.source?.macroId === macro.id,
       )
 
     const persona = personas.find((p) => p.name === macro.agentName)
@@ -66,6 +64,7 @@ export function useMacroLaunch(
     // A project Video tool is exempt: its persona may live in <cwd>/.claude/agents/
     // (absent from the global list); main's PRD write validates it and a refusal
     // surfaces as the dispatch error toast.
+    const projectVideoTool = macro.surface === 'project-video'
     if (!persona && !projectVideoTool && (personas.length > 0 || !!macro.job)) {
       toast.error(`Agent ${macro.agentName} not found — edit the macro`)
       return

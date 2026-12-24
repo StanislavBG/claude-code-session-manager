@@ -387,7 +387,7 @@ describe('useMacroLaunch', () => {
 
     it("job macro, reuse active Epic: dispatchJob gets effort 'medium'", async () => {
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const el = await mount(
         <Harness personas={[persona({ effort: 'max' })]} onSelect={vi.fn()} macroOver={{ job: JOB }} />,
@@ -402,7 +402,7 @@ describe('useMacroLaunch', () => {
 
     it('job macro, reuse active Epic, run as-is: payload has no effort key', async () => {
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const el = await mount(
         <Harness personas={[persona({ effort: 'max' })]} onSelect={vi.fn()} macroOver={{ job: JOB }} />,
@@ -447,7 +447,7 @@ describe('useMacroLaunch', () => {
     it('reuses an active Epic: no mint, no select, no chat turn, success toast', async () => {
       dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'act1' })
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const onSelect = vi.fn()
       const el = await mount(<Harness personas={[persona()]} onSelect={onSelect} macroOver={{ job: JOB }} extraInstructions="more" />)
@@ -479,7 +479,7 @@ describe('useMacroLaunch', () => {
     it('existing Epic: the press values reach dispatchJob', async () => {
       dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'act1' })
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const el = await mount(
         <Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB, prompt: 'Do {{topic}}', inputs: INPUTS }} inputValues={{ topic: 'cats' }} />,
@@ -510,7 +510,7 @@ describe('useMacroLaunch', () => {
     it('review press, existing Epic: dispatchJob gets reviewStage: true', async () => {
       dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'act1' })
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB }} extraInstructions="more" reviewStage />)
       await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
@@ -534,7 +534,7 @@ describe('useMacroLaunch', () => {
       act(() => root?.unmount())
       container?.remove()
       usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active' } as any },
+        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'm1' } } as any },
       })
       const el2 = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB }} />)
       await act(async () => { (el2.querySelector('button') as HTMLButtonElement).click() })
@@ -542,15 +542,42 @@ describe('useMacroLaunch', () => {
       expect(dispatchJob.mock.calls[0][0]).not.toHaveProperty('reviewStage')
     })
 
-    it('a built-in job macro still joins an active Epic by tag + agent', async () => {
-      dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'act1' })
-      usePromptSessions.setState({
-        sessions: { act1: { id: 'act1', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'other' } } as any },
+    describe('built-in tools sharing one agent and tag', () => {
+      const SHARED = { agentName: 'sm', tag: 'project-home-builder', surface: 'project-home', job: JOB } as Partial<Macro>
+      const active = (source?: object) =>
+        ({ id: 'home', cwd: CWD, tag: 'project-home-builder', agentType: 'sm', status: 'active', ...(source ? { source } : {}) }) as any
+      async function press(id: string) {
+        dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'e' })
+        const el = await mount(<Harness personas={[persona({ name: 'sm' })]} onSelect={vi.fn()} macroOver={{ ...SHARED, id }} />)
+        await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
+        expect(dispatchJob).toHaveBeenCalledTimes(1)
+        return dispatchJob.mock.calls[0][0]
+      }
+
+      it("pressing another tool opens a new session instead of joining Project Home's", async () => {
+        usePromptSessions.setState({ sessions: { home: active({ producer: 'new-epic-ui', macroId: 'builtin-project-home' }) } })
+        const payload = await press('builtin-demo-video')
+        expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+        const created = Object.values(usePromptSessions.getState().sessions).find((s) => s.id !== 'home')!
+        expect(payload).toMatchObject({ macroId: 'builtin-demo-video', epicId: created.id })
       })
-      const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={{ job: JOB }} />)
-      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
-      expect(createPromptSessionSpy).not.toHaveBeenCalled()
-      expect(dispatchJob.mock.calls[0][0]).toMatchObject({ epicId: 'act1' })
+
+      it('pressing the same tool again reuses its own session', async () => {
+        usePromptSessions.setState({ sessions: { home: active({ producer: 'new-epic-ui', macroId: 'builtin-project-home' }) } })
+        const payload = await press('builtin-project-home')
+        expect(createPromptSessionSpy).not.toHaveBeenCalled()
+        expect(payload).toMatchObject({ macroId: 'builtin-project-home', epicId: 'home' })
+      })
+
+      it.each([
+        ['no source', undefined],
+        ['a source without macroId', { producer: 'new-epic-ui' }],
+      ])('never reuses an active session with %s', async (_label, source) => {
+        usePromptSessions.setState({ sessions: { home: active(source) } })
+        const payload = await press('builtin-project-home')
+        expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+        expect(payload.epicId).not.toBe('home')
+      })
     })
 
     it("a project-video tool joins only its own active Epic (by macroId), never another tool's or Demo Video's", async () => {

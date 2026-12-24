@@ -4,10 +4,9 @@
  * Mirrors `uiSettingsPrefs.ts`'s shared-file pattern (read-modify-write, writes
  * serialized so independent field-owners can't interleave and drop each
  * other's change) but keyed PER CWD instead of one machine-wide file — each
- * project gets its own file and therefore its own write queue, so two
- * projects can never collide on the same field the way a single global
- * `localStorage` key used to (PRD 1398: `sm.scheduler.hiddenCompletedSlugs`
- * hid one project's completed rows because another project happened to reuse
+ * project gets its own file, so two projects can never collide on the same
+ * field the way a single global `localStorage` key used to (PRD 1398:
+ * `sm.scheduler.hiddenCompletedSlugs` hid one project's completed rows because another project happened to reuse
  * the same PRD slug).
  */
 /** state/editor.ts — the Editor scene's STRUCTURAL session only (which paths
@@ -55,25 +54,23 @@ export async function readUiPrefs(cwd: string): Promise<UiPrefs> {
   return {}
 }
 
-// Serializes writes PER CWD (not one shared queue) so unrelated projects
-// never wait on each other, while independent field-owners writing the SAME
-// project's file (FileTree's fileTreeExpanded, SchedulePanel's
-// hiddenCompletedSlugs/queueFilterStatus) still can't race: an overlapping
-// write's own read could otherwise complete before an earlier write's read
-// lands its file update, and `{ ...current, ...patch }` would spread a
-// now-stale `current`, silently dropping the other field's change.
-const writeQueues = new Map<string, Promise<void>>()
+// One queue for ALL writes, not one per cwd: main maps a subfolder's prefs path
+// to the project root's file, so two different cwds can read-modify-write the
+// same file and the renderer cannot tell which ones do. Without the queue, an
+// overlapping write could read before an earlier write lands, and
+// `{ ...current, ...patch }` would drop the earlier write's field. Saves are
+// rare and small, so projects waiting on each other costs nothing noticeable.
+let writeQueue: Promise<void> = Promise.resolve()
 
 export function writeUiPrefsPatch(cwd: string, patch: UiPrefs): Promise<void> {
   if (!cwd) return Promise.resolve()
-  const prev = writeQueues.get(cwd) ?? Promise.resolve()
-  const run = prev.then(async () => {
+  const run = writeQueue.then(async () => {
     if (typeof window === 'undefined' || !window.api?.config?.writeJson) return
     const current = await readUiPrefs(cwd)
     await window.api.config.writeJson(uiPrefsPath(cwd), { ...current, ...patch }, 'ui-prefs')
   })
   // Chain the queue through a swallowed copy so one write's rejection never
   // stalls the next caller's turn; `run` itself still rejects for its own caller.
-  writeQueues.set(cwd, run.catch(() => {}))
+  writeQueue = run.catch(() => {})
   return run
 }

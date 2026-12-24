@@ -23,7 +23,8 @@ interface PersistedChatPrefs {
 interface ChatPrefsState extends PersistedChatPrefs {
   perProject: Record<string, ChatVerbosity>
   hydrated: boolean
-  /** cwds whose override has been read from ui-prefs. */
+  /** cwds whose override is settled: read from ui-prefs, or picked by the user
+   *  (a pick is newer than any read still in flight, so hydrate must not replace it). */
   loadedCwds: Record<string, true>
   hydrate: (cwd: string) => Promise<void>
   setVerbosity: (level: ChatVerbosity) => void
@@ -77,6 +78,8 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
 
     if (!get().loadedCwds[cwd]) {
       const prefs = await readUiPrefs(cwd)
+      // A level picked during the read wins, including a pick that cleared the override.
+      if (get().loadedCwds[cwd]) return
       const level = readLevel(prefs.chatVerbosity)
       const perProject = { ...get().perProject }
       if (level) perProject[cwd] = level
@@ -91,11 +94,11 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
   },
 
   setProjectVerbosity: (cwd, level) => {
-    const { verbosity, perProject } = get()
+    const { verbosity, perProject, loadedCwds } = get()
     const next = { ...perProject }
     if (level === verbosity) delete next[cwd]
     else next[cwd] = level
-    set({ perProject: next })
+    set({ perProject: next, loadedCwds: { ...loadedCwds, [cwd]: true } })
     writeUiPrefsPatch(cwd, { chatVerbosity: next[cwd] }).then(
       () => { lastSaveFailure.delete(cwd) },
       (err: unknown) => {

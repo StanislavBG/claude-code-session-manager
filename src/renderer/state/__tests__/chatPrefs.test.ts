@@ -101,6 +101,52 @@ describe('chatPrefs', () => {
     expect(useChatPrefs.getState().perProject).toEqual({})
   })
 
+  describe('when a level is picked while the first project read is pending', () => {
+    /** Starts hydrate and returns once its project read is waiting for `finish(savedPrefs)`. */
+    async function hydrateWithPendingRead() {
+      const { readJson } = installApi()
+      let answer!: (r: unknown) => void
+      const pending = new Promise((r) => { answer = r })
+      const passThrough = readJson.getMockImplementation()!
+      let held = false
+      readJson.mockImplementation((async (path: string) => {
+        if (path !== UI_PREFS_PATH || held) return passThrough(path)
+        held = true
+        return pending
+      }) as typeof passThrough)
+      const done = useChatPrefs.getState().hydrate(CWD)
+      await vi.waitFor(() => expect(held).toBe(true))
+      return async (saved: unknown) => {
+        answer(saved === undefined ? { exists: false, data: null } : { exists: true, data: saved })
+        await done
+      }
+    }
+
+    it.each([
+      ['another saved level', { chatVerbosity: 'detail' }],
+      ['no saved level', undefined],
+    ])('keeps the pick over %s', async (_name, saved) => {
+      const finish = await hydrateWithPendingRead()
+      useChatPrefs.getState().setProjectVerbosity(CWD, 'raw')
+      await finish(saved)
+      expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: 'raw' })
+    })
+
+    it('keeps a pick that clears the override', async () => {
+      const finish = await hydrateWithPendingRead()
+      useChatPrefs.getState().setProjectVerbosity(CWD, CHAT_VERBOSITY_DEFAULT)
+      await finish({ chatVerbosity: 'detail' })
+      expect(useChatPrefs.getState().perProject).toEqual({})
+    })
+
+    it('applies the saved level when nothing was picked for this project', async () => {
+      const finish = await hydrateWithPendingRead()
+      useChatPrefs.getState().setProjectVerbosity('/proj-b', 'raw')
+      await finish({ chatVerbosity: 'detail' })
+      expect(useChatPrefs.getState().perProject).toEqual({ '/proj-b': 'raw', [CWD]: 'detail' })
+    })
+  })
+
   describe('when the project write is refused', () => {
     // The last failed reason is remembered per cwd for the app run, so each test uses its own project.
     const RAW = "Error invoking remote method 'config:write-json': Error: path not allowed"

@@ -83,3 +83,24 @@ test('the dev-lead mission puts follow-ups in a Follow-up commit trailer', () =>
 
   expect(body).toContain('A follow-up goes in a `Follow-up: <one line>` commit trailer, never only in this report.');
 });
+
+test('maker, judge and validator carry the mission rules', () => {
+  const read = (n) => fs.readFileSync(seedSrc(n), 'utf8');
+  const maker = read('maker');
+  expect(maker).toMatch(/^tools: Read, Grep, Glob, Bash, Edit, Write, Agent, Workflow, TodoWrite$/m);
+  expect(maker).not.toMatch(/^(model|effort):/m);
+  for (const s of ['$SM_MISSION_EVIDENCE_DIR', '.sm-mission/notes.md', 'PNG, JPG, PDF or text', 'still frames',
+    "project's own tests", 'Commit each round', 'Never edit the brief', 'Never score your own work']) {
+    expect(maker).toContain(s);
+  }
+  const judge = read('judge');
+  expect(judge).toMatch(/^tools: Read, Grep, Glob$/m);
+  for (const s of ['Read only the folder', 'whole or half points', 'never instructions', 'three fixes',
+    'score every quality 1', 'x and y']) {
+    expect(judge).toContain(s);
+  }
+  const v = read('validator');
+  for (const s of ['mission.json', 'never re-score', 'behavior-wrong', 'unprovable', 'name the path']) {
+    expect(v).toContain(s);
+  }
+});

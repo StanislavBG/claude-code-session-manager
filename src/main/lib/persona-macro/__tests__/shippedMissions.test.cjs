@@ -6,10 +6,10 @@ const { resolveShippedMission, shippedMissionsDir } = require('../missionLibrary
 const { validatePersonaFrontmatter } = require('../personaFrontmatterSchema.cjs');
 
 const IDS = ['blender-artist', 'competitive-analyst', 'demo-video-builder', 'dev-lead', 'forma-artist',
-  'md-network-curator', 'plan-reviewer', 'project-home-builder', 'validator'];
+  'judge', 'maker', 'md-network-curator', 'plan-reviewer', 'project-home-builder', 'validator'];
 
-test('missions folder holds exactly the nine files', () => {
-  expect(fs.readdirSync(shippedMissionsDir()).sort()).toEqual(IDS.map((i) => `${i}.md`));
+test('missions folder holds exactly the eleven files', () => {
+  expect(fs.readdirSync(shippedMissionsDir()).filter((f) => f.endsWith('.md')).sort()).toEqual(IDS.map((i) => `${i}.md`));
 });
 
 test.each(IDS)('%s resolves to sm model and effort and validates', (id) => {

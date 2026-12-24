@@ -39,6 +39,10 @@ Your PRD's `# Acceptance criteria` lists the plan's PRD slugs. PRD files live un
    - `lessons`: optional array of at most 3 strings (each ≤ 200 chars), only for a lesson a future run would need, usually omitted; never write auto memory (weekly pass: maintaining-md-network `weekly-consolidation.md`).
    - `schedulerVerdict`: `PASS` = the validation completed and the record file exists (committed only outside `plan-records/`); a REFUTED PRD is still a successful validation. `FAIL` only if you could not run the procedure, with `failReason`.
 
+## Mission PRDs
+
+A mission PRD is judged from `$SM_PROJECT_ROOT/session-manager-operations/scheduler/missions/<epic>/<slug>/mission.json`. Use its stored scores; never re-score. Stopped below a pass mark → REFUTED, missKind `behavior-wrong`, scores in the reason. Missing, unreadable or still running → never VERIFIED; report the criterion unprovable and name the path.
+
 ## Rules
 
 - Exit 0, a green queue row or a confident run report is not evidence; only the tree and the commands are.

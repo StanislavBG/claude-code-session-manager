@@ -96,7 +96,7 @@ const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}
 beforeEach(() => {
   usePromptSessions.setState({ sessions: {}, events: {} })
   useSessionSelection.setState({ selectedByCwd: {}, newOpenByCwd: {} })
-  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: true, pinsCwd: null })
+  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', hydrated: true, pinsCwd: null })
   useChat.setState({ chats: {}, hydratedTabs: {} })
   useScheduleState.setState({ snapshot: null })
   useEpicUsage.setState({ usage: {} })

@@ -6,7 +6,6 @@ import { EpicQueue } from '../EpicQueue'
 import { usePromptSessions } from '../../../state/promptSessions'
 import { useSessions } from '../../../state/sessions'
 import { useChat } from '../../../state/chat'
-import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 import type { EpicSnapshots } from '../../../lib/epicDerive'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
 
@@ -15,7 +14,6 @@ const approveProposedSpy = vi.fn()
 const sendSpy = vi.fn()
 
 ;(globalThis as any).window.api = {
-  agents: { listPersonas: vi.fn().mockResolvedValue([]) },
   promptSessions: { create: fakePromptSessionsCreate(), onEventAppended: vi.fn() },
 }
 
@@ -54,48 +52,37 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useUiChromePrefs.setState({ collapsedColumns: [] })
   act(() => root?.unmount())
   container?.remove()
   container = null
   root = null
 })
 
-describe('EpicQueue — Actions toolbar', () => {
-  it('renders "+ New Session" as a button in the hot keys bar — no dropdown trigger', async () => {
+describe('EpicQueue — owns only the list', () => {
+  it('renders no hot keys bar, no collapsible rail and no fixed width', async () => {
     const el = mount(<EpicQueue {...baseProps()} />)
     await act(async () => {})
-    expect(el.querySelector('[data-testid="epic-queue-actions"]')).toBeNull()
-    const bar = el.querySelector('[data-testid="session-actions-bar"]') as HTMLDivElement
-    expect(bar).not.toBeNull()
-    const labels = Array.from(bar.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') ?? b.textContent)
-    expect(labels).toEqual(['+ New Session', 'Hot keys 0', 'New Macro'])
-    expect((el.querySelector('[data-testid="epic-queue-new"]') as HTMLButtonElement).className).toContain('bg-accent')
+    for (const id of ['session-actions-bar', 'epic-queue-new', 'epic-queue-hotkeys', 'sessions-rail', 'sessions-rail-collapse', 'epic-queue-build']) {
+      expect(el.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    }
+    expect(el.innerHTML).not.toMatch(/w-\[\d+px\]/)
   })
 
-  it('renders no Build button in any state', async () => {
-    const el = mount(<EpicQueue {...baseProps()} />)
-    await act(async () => {})
-    expect(el.querySelector('[data-testid="epic-queue-build"]')).toBeNull()
-    expect(el.textContent).not.toMatch(/Set Up Build|Run Build|Open Build/)
-    expect(el.querySelector('[data-testid="epic-queue-new"]')).not.toBeNull()
-  })
-
-  it('New Session button calls onNew', async () => {
+  it('the empty state New Session button calls onNew', async () => {
     const onNew = vi.fn()
     const el = mount(<EpicQueue {...baseProps()} onNew={onNew} />)
     await act(async () => {})
-    const btn = el.querySelector('[data-testid="epic-queue-new"]') as HTMLButtonElement
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '+ New Session')!
     act(() => btn.click())
     expect(onNew).toHaveBeenCalledTimes(1)
   })
 })
 
-describe('EpicQueue — agent CLI chip (PRD 3017)', () => {
+describe('EpicQueue — row tooltip', () => {
   function epic(id: string, extra: Record<string, unknown> = {}) {
     return {
       id,
-      goalText: `Epic ${id}`,
+      goalText: `Epic ${id}\n\nthe goal`,
       cwd: '/home/bilko/Projects/alpha',
       claudeSessionId: `sess-${id}`,
       status: 'active',
@@ -105,17 +92,91 @@ describe('EpicQueue — agent CLI chip (PRD 3017)', () => {
       ...extra,
     } as any
   }
+  const tip = (el: HTMLElement, id: string) => (el.querySelector(`[data-epic-id="${id}"]`) as HTMLElement).title.split('\n')
 
-  it('shows the CLI chip on a codex Epic row and none on a Claude Epic row', async () => {
+  it('names the agent CLI on a codex Epic row and nothing on a Claude Epic row (PRD 3017)', async () => {
     const el = mount(<EpicQueue {...baseProps()} epics={[epic('codex-1', { agentCli: 'codex' }), epic('claude-1')]} />)
     await act(async () => {})
-    const rows = Array.from(el.querySelectorAll('[data-testid="epic-queue-row"]'))
-    const codexRow = rows.find((r) => r.getAttribute('data-epic-id') === 'codex-1')!
-    const claudeRow = rows.find((r) => r.getAttribute('data-epic-id') === 'claude-1')!
-    expect(codexRow).toBeDefined()
-    expect(claudeRow).toBeDefined()
-    expect(codexRow.querySelector('[data-testid="epic-agent-cli-chip"]')?.textContent).toBe('Codex')
-    expect(claudeRow.querySelector('[data-testid="epic-agent-cli-chip"]')).toBeNull()
+    expect(tip(el, 'codex-1')).toContain('Agent CLI: Codex')
+    expect(tip(el, 'claude-1').join('\n')).not.toContain('Agent CLI')
+  })
+
+  it('carries title, status with queued detail, mission, worktree, PRDs, turns and tokens', async () => {
+    const a = epic('a', { worktree: { dir: '/wt', branch: 'sm-epic/a', baseCwd: '/p', status: 'active' } })
+    const prd = (slug: string) => ({ slug, title: slug, cwd: '/p', sourcePromptId: 'a' })
+    const snaps = {
+      sessions: { a },
+      chats: { a: { turns: [{}, {}], running: true, queuedPosition: 2 } },
+      jobs: [],
+      prds: [prd('p1'), prd('p2')],
+      usage: { a: { inputTokens: 1000, outputTokens: 500 } },
+    } as any
+    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[a]} />)
+    await act(async () => {})
+    expect(tip(el, 'a')).toEqual([
+      'Epic a',
+      'queued — waiting on a session slot (position 2)',
+      'Mission: Feature',
+      'Worktree: isolated · sm-epic/a',
+      '2 PRDs · 2 turns · 2k tok',
+    ])
+  })
+
+  it('omits every absent value', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[epic('a', { tag: undefined })]} />)
+    await act(async () => {})
+    expect(tip(el, 'a')).toEqual(['Epic a', 'active', 'Worktree: shared tree'])
+  })
+})
+
+describe('EpicQueue — hover actions', () => {
+  const mk = (id: string) => ({
+    id, goalText: `Epic ${id}`, cwd: '/home/bilko/Projects/alpha', claudeSessionId: `sess-${id}`,
+    status: 'active', createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
+  }) as any
+  const cls = (n: Element) => n.className.split(' ')
+
+  it('pin and menu replace the age on hover or focus, and stay in the DOM and focusable', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[mk('a')]} onPin={vi.fn()} />)
+    await act(async () => {})
+    const row = el.querySelector('[data-testid="epic-queue-row"]')!
+    expect(cls(row.parentElement!)).toContain('group')
+    for (const id of ['epic-queue-row-pin', 'epic-queue-row-menu-trigger']) {
+      const btn = el.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement
+      expect(cls(btn)).toEqual(expect.arrayContaining(['opacity-0', 'group-hover:opacity-100', 'group-focus-within:opacity-100']))
+      expect(btn.tabIndex).toBe(0)
+      act(() => btn.focus())
+      expect(document.activeElement).toBe(btn)
+    }
+    const age = el.querySelector('[data-testid="epic-queue-row-age"]')!
+    expect(cls(age)).toEqual(expect.arrayContaining(['group-hover:invisible', 'group-focus-within:invisible']))
+    expect(cls(age)).not.toContain('invisible')
+  })
+
+  it('stay shown, and the age hidden, while the menu is open', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[mk('a')]} onPin={vi.fn()} />)
+    await act(async () => {})
+    const menu = el.querySelector('[data-testid="epic-queue-row-menu-trigger"]') as HTMLButtonElement
+    const pin = el.querySelector('[data-testid="epic-queue-row-pin"]')!
+    const age = el.querySelector('[data-testid="epic-queue-row-age"]')!
+    act(() => menu.click())
+    expect(menu.getAttribute('aria-expanded')).toBe('true')
+    for (const b of [menu, pin]) {
+      expect(cls(b)).toContain('opacity-100')
+      expect(cls(b)).not.toContain('opacity-0')
+    }
+    expect(cls(age)).toContain('invisible')
+    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(cls(menu)).toContain('opacity-0')
+    expect(cls(age)).not.toContain('invisible')
+  })
+
+  it('a pinned row always shows its pin, next to its age', async () => {
+    const el = mount(<EpicQueue {...baseProps()} pinnedEpics={[mk('a')]} onPin={vi.fn()} />)
+    await act(async () => {})
+    expect(cls(el.querySelector('[data-testid="epic-queue-row-pin"]')!)).not.toContain('opacity-0')
+    expect(cls(el.querySelector('[data-testid="epic-queue-row-menu-trigger"]')!)).toContain('opacity-0')
+    expect(cls(el.querySelector('[data-testid="epic-queue-row-age"]')!)).not.toContain('invisible')
   })
 })
 
@@ -143,9 +204,9 @@ describe('EpicQueue — started-by-script tag', () => {
       Array.from(el.querySelectorAll('[data-testid="epic-queue-row"]'))
         .find((r) => r.getAttribute('data-epic-id') === id)!
         .querySelector('[data-testid="epic-started-by"]')
-    expect(tagOf('a')?.textContent).toBe('Started by script: blog_publish')
+    expect(tagOf('a')?.getAttribute('aria-label')).toBe('Started by script: blog_publish')
     expect(tagOf('a')?.getAttribute('title')).toContain('r1')
-    expect(tagOf('b')?.textContent).toBe('Started by script')
+    expect(tagOf('b')?.getAttribute('aria-label')).toBe('Started by script')
     expect(tagOf('c')).toBeNull()
   })
   it('uses its own sky tone and keeps the full long label in the tooltip', async () => {
@@ -160,14 +221,14 @@ describe('EpicQueue — started-by-script tag', () => {
   })
 })
 
-describe('EpicQueue — compact rows render tags icon-only', () => {
+describe('EpicQueue — rows render tags icon-only', () => {
   const both = {
     id: 'x', goalText: 'Both tags', cwd: '/home/bilko/Projects/alpha', claudeSessionId: 'sess-x', status: 'proposed',
     createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'bug',
     source: { producer: 'cross-project-feedback', fromCwd: '/home/bilko/Projects/beta', fromEpicId: 'e1', startedBy: { kind: 'script', route: 'macro_press', caller: { pipeline: 'blog_publish' } } },
   } as any
-  it('compact: glyph-only chips with aria-label + full title', async () => {
-    const el = mount(<EpicQueue {...baseProps()} compact epics={[both]} />)
+  it('glyph-only chips with aria-label + full title', async () => {
+    const el = mount(<EpicQueue {...baseProps()} epics={[both]} />)
     await act(async () => {})
     const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
     const sb = el.querySelector('[data-testid="epic-started-by"]')!
@@ -179,29 +240,19 @@ describe('EpicQueue — compact rows render tags icon-only', () => {
     expect(sb.getAttribute('title')).toContain('Started by script: blog_publish')
     expect(sb.textContent).toBe('⚙')
   })
-  it('comfortable: text labels stay', async () => {
+  it('chips use dark readable tones', async () => {
     const el = mount(<EpicQueue {...baseProps()} epics={[both]} />)
     await act(async () => {})
-    expect(el.querySelector('[data-testid="epic-started-by"]')!.textContent).toBe('Started by script: blog_publish')
     const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
-    expect(inb.textContent!.length).toBeGreaterThan(1)
-    expect(inb.hasAttribute('aria-label')).toBe(false)
+    const sb = el.querySelector('[data-testid="epic-started-by"]')!
+    expect(inb.className.split(' ')).toContain('text-honey-dark')
+    expect(sb.className.split(' ')).toContain('text-sky-700')
+    for (const c of [inb, sb]) expect(c.className).not.toMatch(/text-[a-z]+-300/)
   })
-  for (const compact of [true, false]) {
-    it(`${compact ? 'compact' : 'comfortable'}: chips use dark readable tones`, async () => {
-      const el = mount(<EpicQueue {...baseProps()} compact={compact} epics={[both]} />)
-      await act(async () => {})
-      const inb = el.querySelector('[data-testid="epic-inbound-tag"]')!
-      const sb = el.querySelector('[data-testid="epic-started-by"]')!
-      expect(inb.className.split(' ')).toContain('text-honey-dark')
-      expect(sb.className.split(' ')).toContain('text-sky-700')
-      for (const c of [inb, sb]) expect(c.className).not.toMatch(/text-[a-z]+-300/)
-    })
-  }
 })
 
-describe('EpicQueue — rail fits its width (no side scroll)', () => {
-  const longTitle = 'A very long session title that would never fit inside a 352px rail without truncation'
+describe('EpicQueue — list fits its width (no side scroll)', () => {
+  const longTitle = 'A very long session title that would never fit inside a 180px list without truncation'
   function epic(id: string, extra: Record<string, unknown> = {}) {
     return {
       id,
@@ -216,30 +267,16 @@ describe('EpicQueue — rail fits its width (no side scroll)', () => {
     } as any
   }
 
-  it('scroller hides horizontal overflow; comfortable chip row wraps and reserves the buttons', async () => {
+  it('scroller hides horizontal overflow; the title truncates and its full text is in the tooltip', async () => {
     const el = mount(<EpicQueue {...baseProps()} epics={[epic('a')]} />)
     await act(async () => {})
-    const row = el.querySelector('[data-testid="epic-queue-row"]')!
-    expect(row.className).toContain('grid-cols-[minmax(0,1fr)]')
-    let p: HTMLElement | null = row.parentElement
-    while (p && !p.className.includes('overflow-y-auto')) p = p.parentElement
-    expect(p!.className).toContain('overflow-x-hidden')
-    const chips = row.querySelector('[data-testid="epic-queue-row-chips"]')!
-    for (const c of ['flex-wrap', 'min-w-0', 'pr-9']) expect(chips.className.split(' ')).toContain(c)
-    const titleSpan = row.querySelector(`span[title="${longTitle}"]`)!
-    expect(titleSpan.className).toContain('truncate')
-    const kind = row.querySelector('span[title="PROJECT HOME BUILDER"]')!
-    expect(kind.className).toContain('min-w-0')
-    expect(kind.querySelector('.truncate')!.textContent).toBe('PROJECT HOME BUILDER')
-  })
-
-  it('compact row title carries the full title', async () => {
-    const el = mount(<EpicQueue {...baseProps()} compact epics={[epic('a')]} />)
-    await act(async () => {})
-    const row = el.querySelector('[data-testid="epic-queue-row"]')!
-    const titleSpan = row.querySelector(`span[title="${longTitle}"]`)!
-    expect(titleSpan.className).toContain('truncate')
-    expect(titleSpan.parentElement!.className).toContain('overflow-hidden')
+    const row = el.querySelector('[data-testid="epic-queue-row"]') as HTMLElement
+    expect(row.className).toContain('grid-cols-[8px_minmax(0,1fr)_auto]')
+    expect(el.querySelector('[data-testid="epic-queue-scroller"]')!.className).toContain('overflow-x-hidden')
+    expect(row.title.split('\n')[0]).toBe(longTitle)
+    const titleSpan = Array.from(row.querySelectorAll('span.truncate')).find((n) => n.textContent === longTitle)!
+    expect(titleSpan.className.split(' ')).toContain('min-w-0')
+    expect(titleSpan.hasAttribute('title')).toBe(false)
   })
 })
 
@@ -264,34 +301,20 @@ describe('EpicStatusChip / EpicKindTag small titles', () => {
   })
 })
 
-describe('EpicQueue — Sessions rail collapse', () => {
-  it('collapses to a rail and expands with rows and section state intact', async () => {
-    const mk = (id: string, status: string) => ({
-      id, goalText: `Epic ${id}`, cwd: '/home/bilko/Projects/alpha', claudeSessionId: `sess-${id}`,
-      status, createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
-    }) as any
-    const c = mk('c', 'completed')
-    const snaps = { ...emptySnapshots, sessions: { c } } as any
-    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[mk('a', 'active'), c]} />)
+describe('EpicQueue — section headers', () => {
+  it('are one 22px sticky line that opens and closes the section', async () => {
+    const c = {
+      id: 'c', goalText: 'Epic c', cwd: '/home/bilko/Projects/alpha', claudeSessionId: 'sess-c',
+      status: 'completed', createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
+    } as any
+    const el = mount(<EpicQueue {...baseProps()} snapshots={{ ...emptySnapshots, sessions: { c } }} epics={[c]} />)
     await act(async () => {})
-    const row = el.querySelector('[data-testid="epic-queue-row"]')!
-    expect(row).not.toBeNull()
-    const completedHeader = el.querySelector('[data-section-key="completed"] button') as HTMLButtonElement
+    const header = el.querySelector('[data-section-key="completed"] button') as HTMLButtonElement
+    expect(header.className.split(' ')).toEqual(expect.arrayContaining(['sticky', 'h-[22px]']))
+    expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(el.querySelector('[data-epic-id="c"]')).toBeNull()
-    act(() => completedHeader.click())
+    act(() => header.click())
     expect(el.querySelector('[data-epic-id="c"]')).not.toBeNull()
-
-    const railWrap = el.querySelector('[data-testid="sessions-rail"]') as HTMLElement
-    expect(railWrap.className).toContain('border-r')
-    expect((el.querySelector('[data-testid="sessions-rail-body"] > aside') as HTMLElement).className).not.toContain('border-r')
-    act(() => (el.querySelector('[data-testid="sessions-rail-collapse"]') as HTMLButtonElement).click())
-    expect(el.querySelector('[data-testid="sessions-rail-expand"]')).not.toBeNull()
-    expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).not.toBeNull()
-
-    act(() => (el.querySelector('[data-testid="sessions-rail-expand"]') as HTMLButtonElement).click())
-    expect(el.querySelector('[data-testid="epic-queue-row"]')).toBe(row)
-    expect(el.querySelector('[data-epic-id="c"]')).not.toBeNull()
-    expect(el.querySelector('[data-testid="epic-queue-widget"]')!.closest('.hidden')).toBeNull()
   })
 })
 

@@ -107,27 +107,20 @@ describe('EpicQueue', () => {
     expect(onSelect).toHaveBeenCalledWith('e-b')
   })
 
-  it('renders compact single-line rows when compact is true, and fuller rows when false', () => {
+  it('renders every row as one h-7 line: status dot, title, age; the PRD count lives in the tooltip', () => {
     const epics = [makeEpic({ id: 'e-a' })]
     const snapshots = emptySnapshots({
       sessions: Object.fromEntries(epics.map((e) => [e.id, e])),
       prds: [{ slug: 'p1', title: 'PRD one', cwd: '/proj', mtimeMs: 0, estimateMinutes: null, parallelGroup: 0, sourcePromptId: 'e-a' } as PrdListItem],
     })
-
-    const compactEl = mount(
-      <EpicQueue epics={epics} snapshots={snapshots} events={{}} selectedId={null} onSelect={() => {}} onNew={() => {}} compact now={NOW} />,
-    )
-    expect(compactEl.querySelector('[data-epic-id="e-a"]')?.textContent).not.toContain('PRD')
-
-    act(() => root?.unmount())
-    container?.remove()
-    container = null
-    root = null
-
-    const comfortableEl = mount(
+    const el = mount(
       <EpicQueue epics={epics} snapshots={snapshots} events={{}} selectedId={null} onSelect={() => {}} onNew={() => {}} now={NOW} />,
     )
-    expect(comfortableEl.querySelector('[data-epic-id="e-a"]')?.textContent).toContain('PRD')
+    const row = el.querySelector('[data-epic-id="e-a"]') as HTMLElement
+    expect(row.className.split(' ')).toContain('h-7')
+    expect(row.textContent).toBe('A test epic1m ago')
+    expect(row.querySelector('.rounded-full')).not.toBeNull()
+    expect(row.title.split('\n')).toContain('1 PRD')
   })
 
   it('renders an empty state with a New Epic affordance when there are zero epics', () => {

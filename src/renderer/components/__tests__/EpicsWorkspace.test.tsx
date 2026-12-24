@@ -122,7 +122,7 @@ beforeEach(() => {
   useSessionSelection.setState({ selectedByCwd: {}, newOpenByCwd: {} })
   usePromptSessions.setState({ createPromptSession: createPromptSessionSpy })
   createPromptSessionSpy.mockClear()
-  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: true, pinsCwd: null })
+  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', hydrated: true, pinsCwd: null })
   useChat.setState({ chats: {}, hydratedTabs: {} })
   useScheduleState.setState({ snapshot: null })
   useEpicUsage.setState({ usage: {} })
@@ -141,6 +141,21 @@ afterEach(() => {
 })
 
 describe('EpicsWorkspace', () => {
+  it('stacks the hot keys bar above the session list in one bordered 280px column', async () => {
+    installWindowApiMock()
+    const el = mount(<EpicsWorkspace />)
+    await act(async () => {})
+    const col = el.querySelector('[data-testid="epics-session-column"]') as HTMLElement
+    expect(col.className.split(' ')).toEqual(expect.arrayContaining(['w-[280px]', 'border-r', 'shrink-0']))
+    const bars = el.querySelectorAll('[data-testid="session-actions-bar"]')
+    expect(bars).toHaveLength(1)
+    const list = col.querySelector('[data-testid="epic-queue-widget"]')!
+    expect(col.contains(bars[0])).toBe(true)
+    expect(bars[0].compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    act(() => (col.querySelector('[data-testid="epic-queue-new"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="new-epic-card"]')).not.toBeNull()
+  })
+
   it('renders queue rows for known epics and opens the detail pane on select', async () => {
     installWindowApiMock()
     await act(async () => {

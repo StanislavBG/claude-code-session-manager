@@ -11,6 +11,7 @@ import { lastActivityMs } from '../../lib/epicQueueControls'
 import { useSessions } from '../../state/sessions'
 import { useSessionSelection } from '../../state/sessionSelection'
 import { EpicQueueControls } from './EpicQueueControls'
+import { SessionActionsBar } from './SessionActionsBar'
 import { EpicDetail } from './EpicDetail'
 import { EpicComposer, canCompose } from './EpicComposer'
 import { EpicApprovalBar } from './EpicApprovalBar'
@@ -257,7 +258,10 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
 
   return (
     <div className="flex h-full min-h-0 w-full" data-testid="epics-workspace">
-      <div className="flex min-h-0 shrink-0 flex-col">
+      <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
+        <div className="shrink-0 border-b border-line px-2 py-2">
+          <SessionActionsBar onNew={handleNew} onSelect={handleSelect} />
+        </div>
         <EpicQueueControls
           cwd={effectiveCwd as string}
           epics={epics}

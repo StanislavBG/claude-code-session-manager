@@ -24,7 +24,7 @@ function installWindowApiMock() {
 
 beforeEach(() => {
   installWindowApiMock()
-  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: true, pinsCwd: '/proj' })
+  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', hydrated: true, pinsCwd: '/proj' })
 })
 
 afterEach(() => {
@@ -81,13 +81,15 @@ function baseProps(epics: PromptSession[], snapshots: EpicSnapshots, extra: Part
   }
 }
 
-/** The filter strip is minimized by default (Actions own the header space) —
- *  the search box is behind its own toggle. */
+/** The search box is behind its own toggle. */
 function openSearch(el: HTMLElement): HTMLInputElement {
   const toggle = el.querySelector('[data-testid="epic-queue-search-toggle"]') as HTMLButtonElement
   act(() => toggle.click())
   return el.querySelector('input[aria-label="Search sessions"]') as HTMLInputElement
 }
+
+const filterToggle = (el: HTMLElement) => el.querySelector('[data-testid="epic-queue-filter-toggle"]') as HTMLButtonElement
+const openFilters = (el: HTMLElement) => act(() => filterToggle(el).click())
 
 describe('EpicQueueControls', () => {
   it('renders chip counts derived from the full epic list', () => {
@@ -102,6 +104,8 @@ describe('EpicQueueControls', () => {
     }
     const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])), chats })
     const el = mount(<EpicQueueControls {...baseProps(epics, snapshots)} />)
+    expect(el.querySelector('[data-testid="epic-queue-needs-count"]')?.textContent).toBe('1 need you')
+    openFilters(el)
 
     expect(el.textContent).toContain('Open 2')
     expect(el.textContent).toContain('Needs you 1')
@@ -161,18 +165,6 @@ describe('EpicQueueControls', () => {
     expect(useEpicsPrefs.getState().pins['e-b']).toBe(false)
   })
 
-  it('pin button is also reachable in compact mode', () => {
-    useEpicsPrefs.setState({ compact: true })
-    const epics = [makeEpic({ id: 'e-a' }), makeEpic({ id: 'e-b' })]
-    const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
-    const el = mount(<EpicQueueControls {...baseProps(epics, snapshots)} />)
-
-    const pinBtn = el.querySelector('[data-epic-id="e-b"] ~ [data-testid="epic-queue-row-pin"]') as HTMLButtonElement
-    expect(pinBtn).not.toBeNull()
-    act(() => pinBtn.click())
-    expect(useEpicsPrefs.getState().pins['e-b']).toBe(true)
-  })
-
   it('j/k keyboard nav follows pinned-first order and skips collapsed sections', () => {
     const epics = [
       makeEpic({ id: 'e-completed', status: 'completed' }),
@@ -191,24 +183,68 @@ describe('EpicQueueControls', () => {
     expect(onSelect).toHaveBeenCalledWith('e-second')
   })
 
-  it('renders exactly one 352px container holding TWO sections: Hot keys, then the sessions widget', () => {
+  it('ignores j/k and the arrows while keyboardActive is false', () => {
+    const epics = [makeEpic({ id: 'e-a' }), makeEpic({ id: 'e-b' })]
+    const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
+    const onSelect = vi.fn()
+    const props = baseProps(epics, snapshots, { selectedId: 'e-a', onSelect })
+    mount(<EpicQueueControls {...props} keyboardActive={false} />)
+    const press = (key: string) => {
+      const ev = new KeyboardEvent('keydown', { key, cancelable: true })
+      act(() => { window.dispatchEvent(ev) })
+      return ev
+    }
+    for (const key of ['j', 'k', 'ArrowDown', 'ArrowUp']) expect(press(key).defaultPrevented).toBe(false)
+    expect(onSelect).not.toHaveBeenCalled()
+
+    act(() => root!.render(<EpicQueueControls {...props} keyboardActive />))
+    press('ArrowDown')
+    expect(onSelect).toHaveBeenCalledWith('e-b')
+  })
+
+  it('head bar is one row: Sessions button (calls onOpen), count, search, filter', () => {
+    const epics = [makeEpic({ id: 'e-a' })]
+    const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
+    const onOpen = vi.fn()
+    const el = mount(<EpicQueueControls {...baseProps(epics, snapshots, { onOpen })} />)
+    const heading = el.querySelector('[data-testid="epic-queue-heading"]') as HTMLButtonElement
+    expect(heading.tagName).toBe('BUTTON')
+    expect(heading.textContent).toBe('Sessions')
+    act(() => heading.click())
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    const bar = heading.parentElement!
+    expect(bar.textContent).toBe('Sessions1')
+    expect(Array.from(bar.querySelectorAll('button')).map((b) => b.dataset.testid)).toEqual([
+      'epic-queue-heading', 'epic-queue-search-toggle', 'epic-queue-filter-toggle',
+    ])
+    // No "need you" count at zero, no density toggle, no hot keys, no width of its own.
+    for (const id of ['epic-queue-needs-count', 'epic-queue-density-toggle', 'session-actions-bar']) {
+      expect(el.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    }
+    expect(el.innerHTML).not.toContain('w-[352px]')
+  })
+
+  it('the filter button hides and reveals show/group/sort, and is active whenever show is not Open', () => {
     const epics = [makeEpic({ id: 'e-a' })]
     const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
     const el = mount(<EpicQueueControls {...baseProps(epics, snapshots)} />)
+    expect(el.querySelectorAll('select')).toHaveLength(0)
+    expect(filterToggle(el).getAttribute('aria-expanded')).toBe('false')
+    expect(filterToggle(el).dataset.active).toBeUndefined()
 
-    const containers = Array.from(el.querySelectorAll('*')).filter((node) => node.className?.toString().includes('w-[352px]'))
-    expect(containers).toHaveLength(1)
-
-    const hotkeys = el.querySelector('[data-testid="epic-queue-hotkeys"]')
-    const widget = el.querySelector('[data-testid="epic-queue-widget"]')
-    expect(hotkeys).not.toBeNull()
-    expect(widget).not.toBeNull()
-    // Hot keys first, the widget after it — the pane's only two sections.
-    expect(hotkeys!.compareDocumentPosition(widget!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(hotkeys!.textContent).toContain('Hot keys')
-    // The hot keys bar lives in the Hot keys section, not loose in the pane.
-    expect(hotkeys!.querySelector('[data-testid="session-actions-bar"]')).not.toBeNull()
-    expect(hotkeys!.querySelector('[data-testid="epic-queue-build"]')).toBeNull()
+    openFilters(el)
+    expect(filterToggle(el).getAttribute('aria-expanded')).toBe('true')
+    expect(filterToggle(el).dataset.active).toBeUndefined()
+    const show = el.querySelector('select')!
+    act(() => {
+      show.value = 'all'
+      show.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    openFilters(el) // closes the panel; the active state must survive it
+    expect(el.querySelectorAll('select')).toHaveLength(0)
+    expect(filterToggle(el).dataset.active).toBe('true')
+    expect(filterToggle(el).className).toContain('text-accent')
+    expect(filterToggle(el).title).toContain('All')
   })
 
   it('makes the filter strip the widget\'s head bar — inside it, above the tiles', () => {
@@ -218,13 +254,10 @@ describe('EpicQueueControls', () => {
 
     const widget = el.querySelector('[data-testid="epic-queue-widget"]') as HTMLElement
     const filters = el.querySelector('[data-testid="epic-queue-filters"]') as HTMLElement
-    // The head bar belongs to the widget, not to the pane header above it.
     expect(widget.contains(filters)).toBe(true)
-    expect((el.querySelector('[data-testid="epic-queue-hotkeys"]') as HTMLElement).contains(filters)).toBe(false)
     // ...and it precedes the tiles it governs.
     const firstRow = el.querySelector('[data-testid="epic-queue-row"]') as HTMLElement
     expect(filters.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // The pane's title + count moved onto that head bar.
     expect(filters.textContent).toContain('Sessions')
   })
 
@@ -232,6 +265,7 @@ describe('EpicQueueControls', () => {
     const epics = [makeEpic({ id: 'e-a' }), makeEpic({ id: 'e-done', status: 'completed' })]
     const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
     const el = mount(<EpicQueueControls {...baseProps(epics, snapshots)} />)
+    openFilters(el)
 
     const filters = el.querySelector('[data-testid="epic-queue-filters"]') as HTMLElement
     const selects = Array.from(filters.querySelectorAll('select')) as HTMLSelectElement[]
@@ -256,17 +290,6 @@ describe('EpicQueueControls', () => {
       status.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(completedSection()).not.toBeNull()
-  })
-
-  it('keeps row density reachable without a second options menu', () => {
-    const epics = [makeEpic({ id: 'e-a' })]
-    const snapshots = emptySnapshots({ sessions: Object.fromEntries(epics.map((e) => [e.id, e])) })
-    const el = mount(<EpicQueueControls {...baseProps(epics, snapshots)} />)
-
-    expect(el.querySelector('[data-testid="epic-queue-options-toggle"]')).toBeNull()
-    const density = el.querySelector('[data-testid="epic-queue-density-toggle"]') as HTMLButtonElement
-    act(() => density.click())
-    expect(useEpicsPrefs.getState().compact).toBe(true)
   })
 
   it('suppresses j/k when focus is inside a text input', () => {

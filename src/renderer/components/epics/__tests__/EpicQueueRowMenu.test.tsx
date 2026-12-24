@@ -7,7 +7,6 @@ import { EpicQueue } from '../EpicQueue'
 import { usePromptSessions, type PromptSession, type PromptSessionEvent } from '../../../state/promptSessions'
 import { useEpicTerminal } from '../../../state/epicTerminal'
 import { toast } from '../../../state/toast'
-import { useUiChromePrefs } from '../../../state/uiChromePrefs'
 import type { EpicSnapshots } from '../../../lib/epicDerive'
 import { flushAsync } from '../../../testUtils/domFlush'
 
@@ -98,7 +97,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useUiChromePrefs.setState({ collapsedColumns: [] })
   act(() => root?.unmount())
   container?.remove()
   container = null
@@ -344,22 +342,19 @@ describe('EpicQueue row menu', () => {
   })
 
   describe('Epic worktree isolation (PRD 1035)', () => {
-    it('shows a "shared tree" chip on the row for an Epic with no worktree', () => {
-      const epic = makeEpic()
-      const el = mount(createElement(EpicQueue, baseProps(epic)))
-      const chip = el.querySelector('[data-testid="epic-worktree-chip"]')
-      expect(chip).not.toBeNull()
-      expect(chip!.textContent).toBe('shared tree')
+    const tooltip = (el: HTMLElement) => (el.querySelector('[data-testid="epic-queue-row"]') as HTMLElement).title
+
+    it('says "shared tree" in the row tooltip for an Epic with no worktree', () => {
+      const el = mount(createElement(EpicQueue, baseProps(makeEpic())))
+      expect(tooltip(el)).toContain('Worktree: shared tree')
     })
 
-    it('shows the isolated branch chip for an Epic with an active worktree', () => {
+    it('names the isolated branch in the row tooltip for an Epic with an active worktree', () => {
       const epic = makeEpic({
         worktree: { dir: '/tmp/wt', branch: 'sm-epic/epic-1', baseCwd: '/proj', status: 'active' },
       })
       const el = mount(createElement(EpicQueue, baseProps(epic)))
-      const chip = el.querySelector('[data-testid="epic-worktree-chip"]')
-      expect(chip!.textContent).toBe('isolated')
-      expect(chip!.getAttribute('title')).toContain('sm-epic/epic-1')
+      expect(tooltip(el)).toContain('Worktree: isolated · sm-epic/epic-1')
     })
   })
 })

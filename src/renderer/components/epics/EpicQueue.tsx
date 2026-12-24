@@ -1,14 +1,12 @@
 /**
- * Left pane of the redesigned Epics workspace — grouped, collapsible,
- * selectable Epic rows. Built from session-manager-operations/design-mocks/
- * epics/DESIGN_SPEC.md ("Left pane") + epics-mock.jsx's QueueRow/EpicQueue,
- * translated from inline styles to Tailwind Almanac tokens.
+ * The session list — grouped, collapsible, selectable, one line per session.
+ * It sets no width of its own (it must work from 180px) and owns only the
+ * list: the hot keys bar and the surrounding column belong to the caller.
+ * Everything a row has no room for lives in its tooltip (`rowTooltip`).
  *
- * Search/filter/sort/pin/paging/keyboard controls are PRD 828's job, wired
- * in via `EpicQueueControls.tsx`. This component's own default (status-only,
- * unpaged) grouping still runs when the `sections` prop is omitted, so PRD
- * 827's original contract keeps working for any caller that only needs the
- * plain grouped list.
+ * Search/filter/sort/pin/paging/keyboard controls are wired in by
+ * `EpicQueueControls.tsx`. The default (status-only, unpaged) grouping runs
+ * when the `sections` prop is omitted.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Z } from '../../lib/zLayers'
@@ -18,19 +16,17 @@ import { useEpicTerminal } from '../../state/epicTerminal'
 import { toast } from '../../state/toast'
 import {
   epicDisplayStatus,
-  epicPrds,
   epicQueuedDetail,
-  epicStats,
   splitTitleAndGoal,
   type EpicDisplayStatus,
   type EpicSnapshots,
 } from '../../lib/epicDerive'
-import { EpicStatusChip, EpicKindTag, EpicAgentCliChip, EpicInboundTag, EpicStartedByTag, EpicWorktreeChip, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
+import { EpicInboundTag, EpicStartedByTag, WORKTREE_TONE, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { EmptyState } from '../ui/EmptyState'
 import { formatAgo } from '../../lib/formatTime'
-import { SessionActionsBar } from './SessionActionsBar'
-import { CollapsibleColumn } from '../layout/CollapsibleColumn'
+import { formatCompactCount } from '../../lib/formatCompactCount'
+import { agentCliLabel } from '../../lib/agentCliCatalog'
 
 const STATUS_ORDER: EpicDisplayStatus[] = ['proposed', 'refuted', 'failed', 'attention', 'running', 'needs', 'queued', 'active', 'completed']
 
@@ -260,13 +256,57 @@ function activityAgeLabel(epicId: string, epic: PromptSession, events: Record<st
   return formatAgo(ms, now)
 }
 
+function worktreeLine(worktree: PromptSession['worktree']): string {
+  if (!worktree) return 'shared tree'
+  const parts = [WORKTREE_TONE[worktree.status].label, worktree.branch]
+  if (worktree.status === 'needs_merge_resolution') parts.push(worktree.conflictReason ?? '')
+  return parts.filter(Boolean).join(' · ')
+}
+
+/** Everything the one-line row has no room for; absent values are left out.
+ *  Reads only counters already in `snapshots`, so it is cheap per row. */
+function rowTooltip(
+  epic: PromptSession,
+  title: string,
+  status: EpicDisplayStatus,
+  prdCount: number,
+  snapshots: EpicSnapshots,
+): string {
+  const label = epicStatusLabel(status)
+  const detail =
+    status === 'queued' || status === 'failed' || status === 'attention'
+      ? epicQueuedDetail(epic.id, snapshots)
+      : undefined
+  const cli = agentCliLabel(epic.agentCli)
+  const chat = snapshots.chats[epic.id]
+  const usage = snapshots.usage?.[epic.id]
+  const tokens = usage ? usage.inputTokens + usage.outputTokens : 0
+  const counts = [
+    prdCount > 0 && `${prdCount} ${prdCount === 1 ? 'PRD' : 'PRDs'}`,
+    chat && `${chat.turns.length} ${chat.turns.length === 1 ? 'turn' : 'turns'}`,
+    tokens > 0 && `${formatCompactCount(tokens)} tok`,
+  ].filter(Boolean)
+  return [
+    title,
+    // Most details already open with the status word ("queued — waiting…").
+    !detail ? label : detail.startsWith(label) ? detail : `${label} — ${detail}`,
+    epic.tag && `Mission: ${epicKindLabel(epic.tag)}`,
+    cli && `Agent CLI: ${cli}`,
+    status !== 'completed' && `Worktree: ${worktreeLine(epic.worktree)}`,
+    counts.join(' · '),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 interface QueueRowProps {
   epic: PromptSession
   snapshots: EpicSnapshots
   events: Record<string, PromptSessionEvent[]>
   status: EpicDisplayStatus
   selected: boolean
-  compact: boolean
+  /** PRDs filed under this session — counted once for the whole list. */
+  prdCount: number
   now: number
   onSelect: (id: string) => void
   pinned?: boolean
@@ -361,15 +401,19 @@ function RowMenuButton({
   status,
   onSelect,
   onEdit,
+  open,
+  setOpen,
   className,
 }: {
   epic: PromptSession
   status: EpicDisplayStatus
   onSelect: (id: string) => void
   onEdit: () => void
+  /** Held by the row, which keeps its hover actions shown while the menu is open. */
+  open: boolean
+  setOpen: (open: boolean) => void
   className: string
 }) {
-  const [open, setOpen] = useState(false)
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const items = useRowMenuItems(epic, status, onSelect, onEdit)
   return (
@@ -379,8 +423,9 @@ function RowMenuButton({
         type="button"
         onClick={(e) => {
           e.stopPropagation()
-          setOpen((v) => !v)
+          setOpen(!open)
         }}
+        aria-expanded={open}
         title="Session actions"
         aria-label={`Actions for ${splitTitleAndGoal(epic.goalText).title}`}
         data-testid="epic-queue-row-menu-trigger"
@@ -393,111 +438,60 @@ function RowMenuButton({
   )
 }
 
-function QueueRow({ epic, snapshots, events, status, selected, compact, now, onSelect, pinned = false, onPin }: QueueRowProps) {
+function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, onSelect, pinned = false, onPin }: QueueRowProps) {
   const [editing, setEditing] = useState(false)
-  const age = activityAgeLabel(epic.id, epic, events, now)
-  // The card shows the TITLE only. goalText is `${title}\n\n${goal}` and the
-  // goal half is the session's whole first prompt — several sentences of it
-  // spilling into a 352px rail is noise, and it's read in full in EpicDetail.
+  const [menuOpen, setMenuOpen] = useState(false)
+  // The row shows the TITLE only. goalText is `${title}\n\n${goal}` and the
+  // goal half is the session's whole first prompt, read in full in EpicDetail.
   const { title } = splitTitleAndGoal(epic.goalText)
-  // Non-null only for an Epic another project proposed into this queue — the
-  // receiving human should see that before pressing Approve & start.
-  const inbound = inboundFeedbackOrigin(epic)
-  const queuedDetail =
-    status === 'queued' || status === 'failed' || status === 'attention'
-      ? epicQueuedDetail(epic.id, snapshots)
-      : undefined
 
   if (editing) {
     return <RowEditor epic={epic} onCancel={() => setEditing(false)} />
   }
 
-  if (compact) {
-    return (
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => onSelect(epic.id)}
-          data-testid="epic-queue-row"
-          data-epic-id={epic.id}
-          title={queuedDetail}
-          className={`w-full grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-2 rounded-md py-1.5 px-2 text-left border-l-2 ${
-            selected ? 'bg-bg-hi border-l-accent' : 'border-l-transparent hover:bg-bg-hi/60'
-          } ${onPin ? 'pr-12' : 'pr-6'}`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
-          <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">
-            {pinned && <span className="text-accent shrink-0" aria-hidden="true"><PinIcon filled /></span>}
-            {/* Title keeps >=96px; tags are icon-only fixed-width chips (full text in title + aria-label). */}
-            <span title={title} className={`min-w-[96px] truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
-            <EpicInboundTag origin={inbound} small iconOnly />
-            <EpicStartedByTag epic={epic} small iconOnly />
-          </span>
-          <span className="font-mono text-[10px] text-fg-faint shrink-0">{age}</span>
-        </button>
-        {onPin && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onPin(epic.id)
-            }}
-            title={pinned ? 'Unpin' : 'Pin to top'}
-            aria-label={pinned ? `Unpin ${title}` : `Pin ${title} to top`}
-            data-testid="epic-queue-row-pin"
-            className={`absolute top-1/2 -translate-y-1/2 right-6 p-0.5 ${pinned ? 'text-accent' : 'text-fg-faint opacity-40 hover:opacity-100'}`}
-          >
-            <PinIcon filled={pinned} />
-          </button>
-        )}
-        <RowMenuButton
-          epic={epic}
-          status={status}
-          onSelect={onSelect}
-          onEdit={() => setEditing(true)}
-          className="absolute top-1/2 -translate-y-1/2 right-1 p-0.5 text-fg-faint opacity-60 hover:opacity-100 hover:text-fg"
-        />
-      </div>
-    )
-  }
-
-  const prds = epicPrds(epic.id, snapshots)
-  const stats = epicStats(epic.id, snapshots)
+  // Opacity, not display: the buttons must stay reachable by Tab.
+  const reveal = menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+  const action = 'absolute top-1/2 -translate-y-1/2 p-0.5'
 
   return (
-    <div className="relative">
+    <div className="group relative">
       <button
         type="button"
         onClick={() => onSelect(epic.id)}
         data-testid="epic-queue-row"
         data-epic-id={epic.id}
-        className={`relative w-full text-left rounded-lg p-2.5 grid grid-cols-[minmax(0,1fr)] gap-1.5 ${
-          selected ? 'bg-bg-hi shadow-sm ring-1 ring-line' : 'hover:bg-bg-hi/50'
-        }`}
+        title={rowTooltip(epic, title, status, prdCount, snapshots)}
+        className={`w-full h-7 grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-md pl-1.5 text-left border-l-2 ${
+          selected ? 'bg-bg-hi border-l-accent' : 'border-l-transparent hover:bg-bg-hi/60'
+        } ${pinned && onPin ? 'pr-6' : 'pr-2'}`}
       >
-        {selected && (
-          <span className={`absolute inset-y-0 left-0 w-[3px] rounded-l-lg ${epicStatusDotClass(status)}`} aria-hidden="true" />
-        )}
-        <span className="flex flex-wrap items-center gap-1.5 min-w-0 pr-9" data-testid="epic-queue-row-chips">
-          <EpicStatusChip status={status} small detail={queuedDetail} />
-          <EpicKindTag kind={epic.tag} small />
-          <EpicAgentCliChip cli={epic.agentCli} small />
-          <EpicInboundTag origin={inbound} small />
-          <EpicStartedByTag epic={epic} small />
-          {status !== 'completed' && <EpicWorktreeChip worktree={epic.worktree} small />}
-          <span className="ml-auto shrink-0 font-mono text-[10.5px] text-fg-faint">{age}</span>
+        <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
+        <span className="min-w-0 flex items-center gap-1 overflow-hidden">
+          <span className={`min-w-0 truncate text-[12.5px] ${selected ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{title}</span>
+          {/* Inbound: another project proposed this — worth seeing before Approve & start. */}
+          <EpicInboundTag origin={inboundFeedbackOrigin(epic)} small iconOnly />
+          <EpicStartedByTag epic={epic} small iconOnly />
         </span>
-        <span className="text-[13px] font-semibold text-fg leading-snug truncate" title={title}>{title}</span>
-        <span className="flex items-center gap-3 font-mono text-[10.5px] text-fg-faint">
-          {prds.length > 0 && (
-            <span>
-              {prds.length} {prds.length === 1 ? 'PRD' : 'PRDs'}
-            </span>
-          )}
-          {stats !== null && <span>{stats.turns} turns</span>}
-          {stats?.tokens && <span>{stats.tokens} tok</span>}
+        {/* Wide enough for the two hover actions that take its place. */}
+        <span
+          data-testid="epic-queue-row-age"
+          className={`min-w-[36px] text-right whitespace-nowrap font-mono text-[10px] text-fg-faint ${
+            menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible'
+          }`}
+        >
+          {activityAgeLabel(epic.id, epic, events, now)}
         </span>
       </button>
+      <RowMenuButton
+        epic={epic}
+        status={status}
+        onSelect={onSelect}
+        onEdit={() => setEditing(true)}
+        open={menuOpen}
+        setOpen={setMenuOpen}
+        className={`${action} ${onPin ? 'right-6' : 'right-1'} text-fg-faint hover:text-fg ${reveal}`}
+      />
+      {/* Right-most, so a pinned row's pin sits beside its age and never moves. */}
       {onPin && (
         <button
           type="button"
@@ -508,18 +502,11 @@ function QueueRow({ epic, snapshots, events, status, selected, compact, now, onS
           title={pinned ? 'Unpin' : 'Pin to top'}
           aria-label={pinned ? `Unpin ${title}` : `Pin ${title} to top`}
           data-testid="epic-queue-row-pin"
-          className={`absolute top-2 right-7 p-0.5 ${pinned ? 'text-accent' : 'text-fg-faint opacity-40 hover:opacity-100'}`}
+          className={`${action} right-1 ${pinned ? 'text-accent' : `text-fg-faint hover:text-fg ${reveal}`}`}
         >
           <PinIcon filled={pinned} />
         </button>
       )}
-      <RowMenuButton
-        epic={epic}
-        status={status}
-        onSelect={onSelect}
-        onEdit={() => setEditing(true)}
-        className="absolute top-2 right-2 p-0.5 text-fg-faint opacity-60 hover:opacity-100 hover:text-fg"
-      />
     </div>
   )
 }
@@ -543,7 +530,6 @@ export interface EpicQueueProps {
   selectedId: string | null
   onSelect: (id: string) => void
   onNew: () => void
-  compact?: boolean
   /** Injectable for tests; defaults to Date.now(). */
   now?: number
   /** Precomputed grouped+paged sections, overriding the default status-only grouping. */
@@ -558,16 +544,8 @@ export interface EpicQueueProps {
   /** Controlled collapse state, keyed by section key — lets a caller (e.g. keyboard nav) read it. Falls back to internal state when omitted. */
   closedKeys?: ReadonlySet<string>
   onToggleSection?: (key: string) => void
-  /** The sessions widget's HEAD BAR — its title/count and the search + filter
-   *  controls. Rendered as the top row of the widget itself (inside the same
-   *  flex column as the scrolling tiles), not as a third slab of pane chrome:
-   *  the left pane is deliberately two sections only, Hot keys and this
-   *  widget. Kept as a prop so the 352px/border-r container stays
-   *  single-owned instead of a caller nesting a second one around this
-   *  component. */
+  /** The list's head bar (title, count, search, filters), drawn above the rows. */
   filters?: ReactNode
-  /** Rendered below the scrollable list, inside this component's own container. */
-  footer?: ReactNode
 }
 
 export function EpicQueue({
@@ -577,7 +555,6 @@ export function EpicQueue({
   selectedId,
   onSelect,
   onNew,
-  compact = false,
   now,
   sections: sectionsProp,
   pinnedEpics = [],
@@ -587,7 +564,6 @@ export function EpicQueue({
   closedKeys,
   onToggleSection,
   filters,
-  footer,
 }: EpicQueueProps) {
   const [internalClosed, setInternalClosed] = useState<Set<string>>(() => new Set(['completed']))
   const closedSections = closedKeys ?? internalClosed
@@ -608,6 +584,14 @@ export function EpicQueue({
 
   const sections = sectionsProp ?? defaultSections
 
+  const prdCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { sourcePromptId: id } of snapshots.prds) {
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    return counts
+  }, [snapshots.prds])
+
   const toggleSection = (key: string) => {
     if (onToggleSection) {
       onToggleSection(key)
@@ -626,34 +610,10 @@ export function EpicQueue({
     : epics.length === 0 && pinnedEpics.length === 0
 
   return (
-    <CollapsibleColumn id="sessions-rail" label="Sessions" widthClass="w-[352px]" testId="sessions-rail" surfaceClass="bg-bg-elev border-r border-line">
-    <aside className="flex-1 min-w-0 h-full flex flex-col min-h-0">
-      {/* ── Section 1 · HOT KEYS ──────────────────────────────────────────
-          One button per hot key, the whole width: "+ New Session" plus the
-          project's Macros (macro library, rendered by `SessionActionsBar`).
-          "Per project" is literal — a project customizes its hot keys by
-          editing its macros, not a pane-local list. */}
-      <div className="px-3.5 pt-3 pb-2.5 flex flex-col gap-2 border-b border-line" data-testid="epic-queue-hotkeys">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[10.5px] font-semibold tracking-[1.1px] uppercase text-fg-faint">Hot keys</span>
-          <span
-            className="font-mono text-[10px] text-fg-faint"
-            title="Per project: hot keys are + New Session plus this project's Macros (macro library). Delete removes a hot key from this project only; editing a macro changes it on every project that shows it."
-          >
-            per project · edits apply on every project
-          </span>
-        </div>
-        <SessionActionsBar onNew={onNew} onSelect={onSelect} />
-      </div>
-
-      {/* ── Section 2 · THE SESSIONS WIDGET ───────────────────────────────
-          Its own head bar (title/count + filters, passed in) sitting on the
-          tiles it governs, in one flex column — NOT a third band of pane
-          chrome. The pane is two sections; that's the whole point. */}
-      <div className="flex-1 min-h-0 flex flex-col" data-testid="epic-queue-widget">
+    <aside className="flex-1 min-w-0 min-h-0 flex flex-col bg-bg-elev" data-testid="epic-queue-widget">
       {filters}
 
-      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-2 py-1.5" data-testid="epic-queue-scroller">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-1.5 pb-1.5" data-testid="epic-queue-scroller">
         {isEmpty ? (
           <EmptyState
             title={emptyState?.title ?? 'No sessions yet'}
@@ -668,15 +628,15 @@ export function EpicQueue({
         ) : (
           <>
             {pinnedEpics.length > 0 && (
-              <div className="mb-2">
-                <div className="sticky top-0 z-10 flex items-center gap-1.5 bg-bg-elev py-1.5 px-1.5">
+              <div className="mb-1">
+                <div className="sticky top-0 z-10 flex h-[22px] items-center gap-1.5 bg-bg-elev px-1.5">
                   <span className="text-accent" aria-hidden="true">
                     <PinIcon filled />
                   </span>
                   <span className="font-mono text-[10px] font-semibold tracking-[0.9px] uppercase text-fg-dim">pinned</span>
                   <span className="font-mono text-[10px] text-fg-faint">{pinnedEpics.length}</span>
                 </div>
-                <div className={`grid ${compact ? 'gap-px' : 'gap-1.5'}`}>
+                <div className="grid gap-px">
                   {pinnedEpics.map((epic) => (
                     <QueueRow
                       key={epic.id}
@@ -685,7 +645,7 @@ export function EpicQueue({
                       events={events}
                       status={epicDisplayStatus(epic.id, snapshots)}
                       selected={epic.id === selectedId}
-                      compact={compact}
+                      prdCount={prdCounts.get(epic.id) ?? 0}
                       now={nowMs}
                       onSelect={onSelect}
                       pinned
@@ -700,22 +660,23 @@ export function EpicQueue({
               const closed = closedSections.has(section.key)
               const hidden = section.total - section.items.length
               return (
-                <div key={section.key} data-section-key={section.key} className="mb-1.5">
+                <div key={section.key} data-section-key={section.key} className="mb-1">
                   <button
                     type="button"
                     onClick={() => toggleSection(section.key)}
-                    className="sticky top-0 z-10 w-full flex items-center gap-1.5 bg-bg-elev py-1.5 px-1.5 text-left"
+                    aria-expanded={!closed}
+                    className="sticky top-0 z-10 w-full h-[22px] flex items-center gap-1.5 bg-bg-elev px-1.5 text-left"
                   >
                     <ChevronIcon open={!closed} />
-                    <span className={`w-1.5 h-1.5 rounded-full ${section.dotClass}`} aria-hidden="true" />
-                    <span className="font-mono text-[10px] font-semibold tracking-[0.9px] uppercase text-fg-dim">
+                    <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${section.dotClass}`} aria-hidden="true" />
+                    <span className="min-w-0 truncate font-mono text-[10px] font-semibold tracking-[0.9px] uppercase text-fg-dim">
                       {section.label}
                     </span>
                     <span className="font-mono text-[10px] text-fg-faint">{section.total}</span>
                     <span className="ml-auto h-px flex-1 bg-rule opacity-70" />
                   </button>
                   {!closed && (
-                    <div className={`grid ${compact ? 'gap-px' : 'gap-1.5'}`}>
+                    <div className="grid gap-px">
                       {section.items.map((epic) => (
                         <QueueRow
                           key={epic.id}
@@ -724,7 +685,7 @@ export function EpicQueue({
                           events={events}
                           status={epicDisplayStatus(epic.id, snapshots)}
                           selected={epic.id === selectedId}
-                          compact={compact}
+                          prdCount={prdCounts.get(epic.id) ?? 0}
                           now={nowMs}
                           onSelect={onSelect}
                           onPin={onPin}
@@ -748,10 +709,6 @@ export function EpicQueue({
           </>
         )}
       </div>
-      </div>
-
-      {footer}
     </aside>
-    </CollapsibleColumn>
   )
 }

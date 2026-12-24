@@ -1,23 +1,13 @@
 /**
- * Control layer on top of PRD 827's `EpicQueue` — search, the three filter
- * dropdowns, per-section paging, pin-to-top, row density, and j/k keyboard
- * navigation. Filtering/sorting/paging/grouping logic itself lives in
- * `lib/epicQueueControls.ts` (pure, unit-testable); this component is the thin
- * wiring layer + persistence (`state/epicsPrefs.ts`).
+ * Control layer on top of `EpicQueue` — search, the show/group/sort dropdowns,
+ * per-section paging, pin-to-top, and j/k keyboard navigation. The
+ * filtering/sorting/paging/grouping logic lives in `lib/epicQueueControls.ts`
+ * (pure, unit-testable); this is the thin wiring layer + persistence
+ * (`state/epicsPrefs.ts`).
  *
- * What it renders is the sessions widget's **head bar**, handed to EpicQueue as
- * `filters` and drawn as the top row of the widget itself. The left pane is
- * deliberately two sections — Hot keys, then this widget — so filtering is
- * chrome belonging to the tiles, not a third band of pane furniture above them.
- *
- * Status/group/sort are three PEER dropdowns ("show / group / sort"). Status
- * used to be five counted pills that wrapped to two lines in a 352px pane for a
- * control that only ever holds one value; the counts moved into the option
- * labels so nothing was lost. Only search (input) and density (icon) stay
- * behind toggles.
- *
- * Built from session-manager-operations/design-mocks/epics/DESIGN_SPEC.md
- * ("Left pane") + epics-mock.jsx's EpicQueue state machine.
+ * It renders the list's one-row head bar, handed to EpicQueue as `filters`.
+ * Search and the three dropdowns each sit behind their own icon button, so the
+ * list keeps its height in a narrow column.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { PromptSession, PromptSessionEvent } from '../../state/promptSessions'
@@ -89,12 +79,12 @@ function MiniSelect<T extends string>({
   options: ReadonlyArray<{ value: T; label: string }>
 }) {
   return (
-    <label className="inline-flex items-center gap-1.5 bg-bg-hi border border-line rounded-md pl-2 pr-1 py-1">
+    <label className="inline-flex min-w-0 max-w-full items-center gap-1.5 bg-bg-hi border border-line rounded-md pl-2 pr-1 py-1">
       <span className="font-mono text-[10px] uppercase tracking-wide text-fg-faint">{label}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
-        className="bg-transparent outline-none cursor-pointer text-[11.5px] font-semibold text-fg pr-0.5"
+        className="min-w-0 bg-transparent outline-none cursor-pointer text-[11.5px] font-semibold text-fg pr-0.5"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -106,10 +96,10 @@ function MiniSelect<T extends string>({
   )
 }
 
-function CompactToggleIcon() {
+function FilterIcon() {
   return (
     <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true">
-      <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" fill="none" />
+      <path d="M2 4h12M4.5 8h7M6.5 12h3" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" fill="none" />
     </svg>
   )
 }
@@ -153,9 +143,14 @@ export interface EpicQueueControlsProps {
   onNew: () => void
   /** Injectable for tests; defaults to Date.now(). */
   now?: number
+  /** Called when the "Sessions" heading is pressed. */
+  onOpen?: () => void
+  /** Whether j/k and the arrows move the selection. Off when the list is on
+   *  screen beside a page that needs those keys itself. */
+  keyboardActive?: boolean
 }
 
-export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, onSelect, onNew, now }: EpicQueueControlsProps) {
+export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, onSelect, onNew, now, onOpen, keyboardActive = true }: EpicQueueControlsProps) {
   // A per-render Date.now() in the grouping memo's deps would defeat every
   // memo below on every render (PRD 833 I6) — recency buckets only need
   // ~30s resolution, so tick a stable timestamp instead.
@@ -167,6 +162,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   const nowMs = now ?? autoNow
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [filter, setFilter] = useState<EpicFilterKey>('open')
   const [closedKeys, setClosedKeys] = useState<Set<string>>(() => new Set(['completed']))
   const [limits, setLimits] = useState<Record<string, number>>({})
@@ -178,8 +174,6 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   const setGroup = useEpicsPrefs((s) => s.setGroup)
   const sort = useEpicsPrefs((s) => s.sort)
   const setSort = useEpicsPrefs((s) => s.setSort)
-  const compact = useEpicsPrefs((s) => s.compact)
-  const setCompact = useEpicsPrefs((s) => s.setCompact)
 
   useEffect(() => {
     void hydrate(cwd)
@@ -225,6 +219,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   )
 
   useEffect(() => {
+    if (!keyboardActive) return
     const handler = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || isCommandPaletteOpen()) return
       if (e.key !== 'j' && e.key !== 'k' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -238,7 +233,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [flatOrder, selectedId, onSelect])
+  }, [flatOrder, selectedId, onSelect, keyboardActive])
 
   const clearFilters = () => {
     setSearch('')
@@ -260,18 +255,8 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
       }
     : undefined
 
-  // The HEAD BAR of the sessions widget (EpicQueue renders it as the widget's
-  // top row, above the tiles). The pane above it is Hot keys and nothing else.
-  //
-  // Status is ONE dropdown, defaulting to Open — it used to be five counted
-  // pills that wrapped onto two lines inside a 352px pane and pushed the tiles
-  // down by a whole row for a control that only ever holds one value at a
-  // time. Counts ride in the option labels, so nothing is lost, and it now
-  // matches group and sort instead of being a third kind of control: three
-  // peer dropdowns reading "show / group / sort".
-  //
-  // `searchOpen` is forced open while a query is active so a filtered list can
-  // never look unfiltered.
+  // `showSearch` is forced on while a query is active, and the filter button
+  // stays lit while `show` is not Open, so a narrowed list never looks whole.
   const showSearch = searchOpen || !!search
   const filterOptionsWithCounts = FILTER_OPTIONS.map((o) => ({
     value: o.value,
@@ -283,12 +268,29 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
       : counts.all
     }`,
   }))
+  const filterActive = filter !== 'open'
+  const filterLabel = FILTER_OPTIONS.find((o) => o.value === filter)!.label
   const filters = (
-    <div className="px-3 pb-2 pt-2 border-b border-line bg-bg-elev flex flex-col gap-1.5" data-testid="epic-queue-filters">
-      <div className="flex items-center gap-2">
-        <span className="font-mono text-[10.5px] font-semibold tracking-[1.1px] uppercase text-fg-faint">Sessions</span>
-        <span className="font-mono text-[10.5px] text-fg-faint">{epics.length}</span>
-        <div className="flex-1" />
+    <div className="px-2 py-1 border-b border-line bg-bg-elev flex flex-col gap-1.5" data-testid="epic-queue-filters">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onOpen?.()}
+          data-testid="epic-queue-heading"
+          className={`shrink-0 text-[11.5px] font-semibold text-fg-dim ${onOpen ? 'hover:text-fg' : 'cursor-default'}`}
+        >
+          Sessions
+        </button>
+        <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">{epics.length}</span>
+        {counts.needs > 0 && (
+          <span
+            title={`${counts.needs} need you`}
+            data-testid="epic-queue-needs-count"
+            className="min-w-0 truncate font-mono text-[10.5px] text-delta-bad"
+          >
+            {counts.needs} need you
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setSearchOpen((v) => !v)}
@@ -296,7 +298,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
           aria-label="Search sessions"
           aria-pressed={showSearch}
           data-testid="epic-queue-search-toggle"
-          className={`shrink-0 w-6 h-6 grid place-items-center rounded border ${
+          className={`ml-auto shrink-0 w-6 h-6 grid place-items-center rounded border ${
             showSearch ? 'border-line bg-bg-hi text-accent' : 'border-transparent text-fg-faint hover:text-fg'
           }`}
         >
@@ -304,24 +306,31 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
         </button>
         <button
           type="button"
-          onClick={() => setCompact(!compact)}
-          title={compact ? 'Comfortable rows' : 'Compact rows'}
-          aria-label="Row density"
-          aria-pressed={compact}
-          data-testid="epic-queue-density-toggle"
+          onClick={() => setFiltersOpen((v) => !v)}
+          title={filterActive ? `Filter, group and sort (showing ${filterLabel})` : 'Filter, group and sort'}
+          aria-label="Filter, group and sort"
+          aria-expanded={filtersOpen}
+          data-active={filterActive || undefined}
+          data-testid="epic-queue-filter-toggle"
           className={`shrink-0 w-6 h-6 grid place-items-center rounded border ${
-            compact ? 'border-line bg-bg-hi text-accent' : 'border-transparent text-fg-faint hover:text-fg'
+            filterActive
+              ? 'border-line bg-bg-hi text-accent'
+              : filtersOpen
+                ? 'border-line bg-bg-hi text-fg'
+                : 'border-transparent text-fg-faint hover:text-fg'
           }`}
         >
-          <CompactToggleIcon />
+          <FilterIcon />
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <MiniSelect label="show" value={filter} onChange={setFilter} options={filterOptionsWithCounts} />
-        <MiniSelect label="group" value={group} onChange={setGroup} options={GROUP_OPTIONS} />
-        <MiniSelect label="sort" value={sort} onChange={setSort} options={SORT_OPTIONS} />
-      </div>
+      {filtersOpen && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <MiniSelect label="show" value={filter} onChange={setFilter} options={filterOptionsWithCounts} />
+          <MiniSelect label="group" value={group} onChange={setGroup} options={GROUP_OPTIONS} />
+          <MiniSelect label="sort" value={sort} onChange={setSort} options={SORT_OPTIONS} />
+        </div>
+      )}
 
       {showSearch && (
         <div className="relative">
@@ -349,16 +358,6 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
           )}
         </div>
       )}
-
-    </div>
-  )
-
-  const footer = (
-    <div className="border-t border-line px-3 py-1.5 flex items-center gap-2.5 bg-bg-elev">
-      <span className="font-mono text-[10.5px] text-fg-faint">
-        {sorted.length} shown · {counts.needs} need you
-      </span>
-      <span className="ml-auto font-mono text-[10px] text-fg-faint">j / k to move</span>
     </div>
   )
 
@@ -370,7 +369,6 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
       selectedId={selectedId}
       onSelect={onSelect}
       onNew={onNew}
-      compact={compact}
       now={nowMs}
       sections={sections}
       pinnedEpics={pinnedRows}
@@ -387,7 +385,6 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
         })
       }
       filters={filters}
-      footer={footer}
     />
   )
 }

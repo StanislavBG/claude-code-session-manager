@@ -95,20 +95,14 @@ test('take-new backs up the installed file byte-for-byte, even when it is not va
 });
 
 // ---- retire / reset-to-default ----
-const { execFileSync } = require('node:child_process');
 const agentsDir = () => path.join(tmpHome, '.claude', 'agents');
 const seedFile = (n) => fs.readFileSync(path.join(__dirname, '../../../../seed/agents', `${n}.md`), 'utf8');
+// A real shipped architect text, kept as a file: CI's shallow checkout has no git history to read it from.
 function shippedArchitect() {
   const { SHIPPED_PERSONA_SEEDS } = require('../shippedPersonaSeeds.cjs');
-  const seeds = require('../../../seedAgentPersonas.cjs');
-  const root = path.join(__dirname, '../../../../..');
-  for (const e of SHIPPED_PERSONA_SEEDS.architect) {
-    try {
-      const t = execFileSync('git', ['show', `${e.commit}:src/seed/agents/architect.md`], { cwd: root, encoding: 'utf8' });
-      if (seeds.personaBodyHash(t) === e.bodySha256) return t;
-    } catch { /* try next */ }
-  }
-  throw new Error('no shipped architect text reachable');
+  const t = fs.readFileSync(path.join(__dirname, 'fixtures', 'architect-shipped.txt'), 'utf8');
+  expect(SHIPPED_PERSONA_SEEDS.architect.map((e) => e.bodySha256)).toContain(sha(t));
+  return t;
 }
 // An injected shipped forma-artist version, so these tests never depend on a file the app no longer ships.
 const FORMA = '---\nname: forma-artist\nmodel: opus\neffort: high\nmcpServers: forma, jolteon, bonedry\nseedVersion: 1\n---\n\nforma body\n';

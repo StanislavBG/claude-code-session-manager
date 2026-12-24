@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { ArtifactEntry } from '../../../preload/api'
 import { formatBytes } from '../../lib/formatBytes'
+import { artifactPath, artifactsDir, groupArtifacts, useArtifacts } from '../../lib/useArtifacts'
 import { toast } from '../../state/toast'
 
 /**
@@ -11,48 +12,10 @@ import { toast } from '../../state/toast'
  * through the same open-file callback FileTree gets.
  */
 
-const POLL_MS = 5000
-const OPS_ARTIFACTS = 'session-manager-operations/artifacts'
-
-/** `<cwd>/session-manager-operations/artifacts` — the store folder. */
-export function artifactsDir(cwd: string): string {
-  return `${cwd.replace(/\/+$/, '')}/${OPS_ARTIFACTS}`
-}
-
-/** Absolute path of one stored artifact: `<store>/<ownerId>/<name>`. */
-export function artifactPath(cwd: string, a: Pick<ArtifactEntry, 'ownerId' | 'name'>): string {
-  return `${artifactsDir(cwd)}/${a.ownerId}/${a.name}`
-}
-
-function createdMs(a: ArtifactEntry): number {
-  const v = a.createdAt ? Date.parse(a.createdAt) : NaN
-  return Number.isFinite(v) ? v : 0
-}
-
-function groupLabel(a: ArtifactEntry): string {
-  if (a.epicTitle) return a.epicTitle
-  if (a.ownerId.startsWith('_tasks/')) return `Task ${a.ownerId.slice('_tasks/'.length)}`
-  return a.ownerId
-}
-
 function producerLabel(a: ArtifactEntry): string | null {
   const p = a.producer
   if (!p) return null
   return p.prdSlug ?? (p.taskId ? `task ${p.taskId}` : null) ?? (p.sessionId ? `session ${p.sessionId.slice(0, 8)}` : null) ?? p.epicId
-}
-
-interface Group { ownerId: string; label: string; rows: ArtifactEntry[] }
-
-/** Groups by owner; groups ordered by their newest artifact, rows newest first. */
-export function groupArtifacts(list: ArtifactEntry[]): Group[] {
-  const sorted = [...list].sort((a, b) => createdMs(b) - createdMs(a))
-  const byOwner = new Map<string, Group>()
-  for (const a of sorted) {
-    let g = byOwner.get(a.ownerId)
-    if (!g) { g = { ownerId: a.ownerId, label: groupLabel(a), rows: [] }; byOwner.set(a.ownerId, g) }
-    g.rows.push(a)
-  }
-  return [...byOwner.values()]
 }
 
 interface Props {
@@ -61,48 +24,8 @@ interface Props {
 }
 
 function ArtifactsSectionComponent({ cwd, onOpenFile }: Props) {
-  const [artifacts, setArtifacts] = useState<ArtifactEntry[]>([])
+  const { artifacts } = useArtifacts(cwd, { live: true })
   const [collapsed, setCollapsed] = useState(false)
-  // One toast per failure streak, not one every 5 s.
-  const failingRef = useRef(false)
-  const cwdRef = useRef(cwd)
-  cwdRef.current = cwd
-
-  const refresh = useCallback(() => {
-    const api = window.api?.artifacts
-    if (!api) return
-    const forCwd = cwd
-    const fail = (msg: string) => {
-      if (cwdRef.current !== forCwd) return
-      if (!failingRef.current) toast.error(`Couldn't list artifacts: ${msg}`)
-      failingRef.current = true
-    }
-    void api.list({ cwd: forCwd }).then(
-      (r) => {
-        if (cwdRef.current !== forCwd) return
-        if (!r.ok) { fail(r.error ?? 'unknown error'); return }
-        failingRef.current = false
-        setArtifacts(Array.isArray(r.artifacts) ? r.artifacts : [])
-      },
-      (e: unknown) => fail(e instanceof Error ? e.message : String(e)),
-    )
-  }, [cwd])
-
-  useEffect(() => {
-    setArtifacts([])
-    failingRef.current = false
-    refresh()
-    const tick = () => { if (document.visibilityState === 'visible') refresh() }
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
-    const timer = setInterval(tick, POLL_MS)
-    window.addEventListener('focus', refresh)
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [refresh])
 
   const openFolder = useCallback(() => {
     const path = artifactsDir(cwd)

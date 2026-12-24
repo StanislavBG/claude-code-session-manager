@@ -10,7 +10,7 @@
  *
  * Files an agent makes for human review (videos, images, docs, data) are
  * copied out of the job/Epic worktree into the MAIN project's ops root so they
- * survive worktree teardown and show in the File Explorer without a merge.
+ * survive worktree teardown and show in the Artifacts panel on the right of Sessions without a merge.
  *
  * Layout:
  *   artifacts/<epic-id>/<name>            Epic-owned artifacts

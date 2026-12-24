@@ -106,7 +106,7 @@ test('artifact_publish and artifact_list are registered with their input schemas
     const entry = MCP_TOOL_CATALOG.find((e) => e.name === t.name);
     expect(entry.group).toBe('artifacts');
     expect(t.description).toBe(composeDescription(entry));
-    expect(entry.notes).toContain('File Explorer > Artifacts');
+    expect(entry.notes).toContain('the Artifacts panel on the right of Sessions');
   }
   for (const s of ['every file a human should review', 'renders', 'audio takes', 'reports', 'contact sheets']) {
     expect(publish.description).toContain(s);

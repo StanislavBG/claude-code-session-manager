@@ -1179,7 +1179,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Path of the file to publish: absolute (worktree, project or /tmp), or relative to the folder your session works in.' },
-        title: { type: 'string', description: 'Optional: human label shown in File Explorer > Artifacts.' },
+        title: { type: 'string', description: 'Optional: human label shown in the Artifacts panel on the right of Sessions.' },
         // Derived from the store so the schema cannot drift from what it accepts.
         kind: {
           type: 'string',

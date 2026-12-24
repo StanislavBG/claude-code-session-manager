@@ -878,7 +878,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // projectRootResolve.cjs.
     // SM_ARTIFACTS_DIR: a per-session staging folder OUTSIDE the repo (artifactStore.stagingDirFor);
     // whatever the agent writes there is ingested into the Artifacts store when the turn closes
-    // (ingestChatArtifacts below), so it shows in the File Explorer with no merge. runId = sessionId,
+    // (ingestChatArtifacts below), so it shows in the Artifacts panel on the right of Sessions with no merge. runId = sessionId,
     // the same folder the Epic's Terminal view gets (pty.cjs) — EPIC : CLI session = 1:1.
     const artifactsDir = chatArtifactsDir(sessionId);
     const artifactsEnv = artifactsDir ? { SM_ARTIFACTS_DIR: artifactsDir } : {};

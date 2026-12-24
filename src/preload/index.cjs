@@ -337,7 +337,7 @@ contextBridge.exposeInMainWorld('api', {
     inboxRemove: (p) => ipcRenderer.invoke('siteFeedback:inbox-remove', p),
     drainNow: () => ipcRenderer.invoke('siteFeedback:drain-now'),
   },
-  // File Explorer reads (lib/epic/artifactIpc.cjs): the Artifacts store and unmerged Epic worktrees.
+  // Artifacts-panel reads (lib/epic/artifactIpc.cjs): the Artifacts store and unmerged Epic worktrees.
   artifacts: {
     list: (p) => ipcRenderer.invoke('artifacts:list', p),
     worktrees: (p) => ipcRenderer.invoke('artifacts:worktrees', p),

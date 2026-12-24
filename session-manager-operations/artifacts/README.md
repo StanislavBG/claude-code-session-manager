@@ -2,7 +2,7 @@
 
 Per-project **Artifacts store**: files an agent makes for a human to review (videos, audio,
 images, docs, data). They are copied out of the job or Epic worktree into the main checkout, so
-they outlive the worktree and show in File Explorer ▸ Artifacts with no merge. Machine-local
+they outlive the worktree and show in the Artifacts panel on the right of Sessions with no merge. Machine-local
 runtime state: git-ignored except this README, and never committed.
 
 **Single writer:** `src/main/lib/epic/artifactStore.cjs` (writer id `artifacts` in
@@ -48,7 +48,7 @@ A name is never overwritten: a collision gets a `-2`, `-3`, … suffix. `index.j
 
 ## Who reads
 
-File Explorer ▸ Artifacts (grouped by Epic) and the `artifact_list` MCP tool. Agents read via
+the Artifacts panel on the right of Sessions (grouped by Epic) and the `artifact_list` MCP tool. Agents read via
 `artifact_list`, never from disk.
 
 ## Retention

@@ -1234,7 +1234,7 @@ const MCP_TOOL_CATALOG = [
       + 'project_page_write / project_video_write), or to move source code — commit that instead. Refused inside a scheduled job '
       + 'with no Epic session: a job writes to SM_ARTIFACTS_DIR and is harvested for you.',
     exampleArgs: { path: '/tmp/renders/hero-v3.png', title: 'Hero render v3' },
-    notes: 'The stored file appears in File Explorer > Artifacts, grouped under this Epic — review outputs for a human go here, '
+    notes: 'The stored file appears in the Artifacts panel on the right of Sessions, grouped under this Epic — review outputs for a human go here, '
       + 'not only in a worktree a human cannot browse. The calling session (SM_CHAT_SESSION_ID) and project root (SM_PROJECT_ROOT) '
       + 'are sent for you; they cannot be passed in. Publishing never moves or deletes the source file.',
   },
@@ -1247,7 +1247,7 @@ const MCP_TOOL_CATALOG = [
     whenNotToUse: 'Do not use to publish — use artifact_publish. Do not read the artifacts folder from disk yourself.',
     exampleArgs: { cwd: '/home/bilko/Projects/session-manager' },
     notes: "cwd is optional — defaults to the calling session's own project root (SM_PROJECT_ROOT or process.cwd()) when omitted. "
-      + 'These are the same files a human sees in File Explorer > Artifacts; review outputs for a human go there via artifact_publish.',
+      + 'These are the same files a human sees in the Artifacts panel on the right of Sessions; review outputs for a human go there via artifact_publish.',
   },
 ];
 

@@ -3707,7 +3707,7 @@ export interface SessionManagerAPI {
       { ok: true; dataUrl: string } | { ok: false; error: string }
     >;
   };
-  /** File Explorer reads of a project's Artifacts store and unmerged Epic worktrees (lib/epic/artifactIpc.cjs). Read-only. */
+  /** Artifacts-panel reads of a project's Artifacts store and unmerged Epic worktrees (lib/epic/artifactIpc.cjs). Read-only. */
   artifacts: {
     /** Ledger entries of every owner, newest first, each joined with its Epic's title (null for Tasks / unknown). */
     list: (p: { cwd: string }) => Promise<ArtifactsListResult>;

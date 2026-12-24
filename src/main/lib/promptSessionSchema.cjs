@@ -88,6 +88,12 @@ const EpicWorktreeSchema = z.object({
   // Project folder inside `dir` when the project is a subfolder of its repo.
   // Plain optional string: a refinement that fails would drop the whole Epic.
   subdir: z.string().optional(),
+  // Base-tree WIP paths carried in at creation; the merge needs them to skip
+  // a carried-only branch. `.catch`: a malformed value loses only this field,
+  // never the whole Epic (dropInvalidSessions in ipcSchemas.cjs).
+  carriedPaths: z.array(z.string()).optional().catch(undefined),
+  // Why the last merge conflicted, shown with 'needs_merge_resolution'.
+  conflictReason: z.string().optional().catch(undefined),
 });
 
 // Mirrors PromptSession (src/renderer/state/promptSessions.ts:29-76).

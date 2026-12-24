@@ -4408,6 +4408,8 @@ export interface PromptSessionsCreateWorktreeResult {
   branch: string;
   baseCwd: string;
   status: 'active' | 'needs_merge_resolution' | 'merged' | 'disabled';
+  /** The project's folder inside `dir` when the project is a subfolder of its repo. */
+  subdir?: string;
   carriedPaths?: string[];
 }
 

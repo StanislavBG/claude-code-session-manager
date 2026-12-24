@@ -81,6 +81,12 @@ describe('buildFixList', () => {
     expect(fixListCount(net([ORPHAN, BROKEN, LOCAL], [DUP, COPY]))).toBe(5)
   })
 
+  it('gives each row a stable id without a line number, and orphan rows their paths', () => {
+    const rows = buildFixList(net([ORPHAN, BROKEN], [DUP]))
+    expect(rows.map((r) => r.id)).toEqual(['duplicate:CLAUDE.md|docs/topic.md', 'broken-link:README.md -> docs/missing.md', 'orphan:notes/'])
+    expect(rows.map((r) => r.paths)).toEqual([undefined, undefined, ['notes/a.md', 'notes/b.md']])
+  })
+
   it('says where duplicated text should live; a copy pair says keep one', () => {
     const [dup, copy] = buildFixList(net([], [DUP, COPY]))
     expect(dup.where).toBe('Same text in CLAUDE.md and docs/topic.md (5 shared runs)')

@@ -17,6 +17,8 @@ export type MdFixKind = 'duplicate' | 'broken-link' | 'orphan'
 /** One fix-list row. */
 export interface MdFixRow {
   kind: MdFixKind
+  /** Stable across scans: no line number, so edits above a broken link keep it. Two rows may share one. */
+  id: string
   key: string
   /** The headline: the duplicate pair, the broken link's `where`, or the orphan folder. */
   where: string
@@ -28,6 +30,8 @@ export interface MdFixRow {
   findingIndex: number | null
   /** Doc paths the row is about (a duplicate's pair), for lighting map nodes. */
   docs: string[]
+  /** Orphan rows only: every doc in the group. */
+  paths?: string[]
 }
 
 const KIND_RANK: Record<MdFixKind, number> = { duplicate: 0, 'broken-link': 1, orphan: 2 }
@@ -51,6 +55,7 @@ function findingRow(f: MdNetworkFinding, i: number): MdFixRow {
   if (f.type === 'broken-link') {
     return {
       kind: 'broken-link',
+      id: `broken-link:${f.file} -> ${f.target}`,
       key: `broken-link ${f.where}`,
       where: f.where,
       detail: f.localOnly ? `Works only on this machine: ${f.target} is not tracked in git.` : f.detail,
@@ -59,7 +64,17 @@ function findingRow(f: MdNetworkFinding, i: number): MdFixRow {
       docs: [f.file],
     }
   }
-  return { kind: 'orphan', key: `orphan ${f.where}`, where: f.where, detail: f.detail, open: f.where, findingIndex: i, docs: [] }
+  return {
+    kind: 'orphan',
+    id: `orphan:${f.where}`,
+    key: `orphan ${f.where}`,
+    where: f.where,
+    detail: f.detail,
+    open: f.where,
+    findingIndex: i,
+    docs: [],
+    paths: f.paths,
+  }
 }
 
 /** The ranked rows: duplicates, then broken links, then orphans; each kind keeps the scan's order. */
@@ -73,6 +88,7 @@ export function buildFixList(net: MdNetwork): MdFixRow[] {
       : `Keep it in ${keeper}; link to it from ${other}`
     return {
       kind: 'duplicate',
+      id: `duplicate:${pair.a}|${pair.b}`,
       key: `duplicate ${pair.a}\0${pair.b}`,
       where: `Same text in ${pair.a} and ${pair.b} (${plural(pair.sharedRuns, 'shared run')})`,
       detail: pair.copy ? `Full copy: keep one. ${action}` : action,

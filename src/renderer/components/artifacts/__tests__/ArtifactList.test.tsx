@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { ArtifactList, artifactKey, type ArtifactScope } from '../ArtifactList'
+import { ArtifactList, artifactKey, type ArtifactScope, type KindPick } from '../ArtifactList'
 import { formatTurnTimeFull } from '../../../lib/formatTime'
 import type { ArtifactEntry } from '../../../../preload/api'
 
@@ -39,6 +39,8 @@ interface MountOpts { artifacts: ArtifactEntry[]; sessionId?: string | null; sco
 
 function Host({ artifacts, sessionId = 'e1', scope: initial = 'session', selectedKey = null }: MountOpts) {
   const [scope, setScope] = useState<ArtifactScope>(initial)
+  const [query, setQuery] = useState('')
+  const [pickedKind, setPickedKind] = useState<KindPick>('all')
   return (
     <ArtifactList
       artifacts={artifacts}
@@ -47,6 +49,10 @@ function Host({ artifacts, sessionId = 'e1', scope: initial = 'session', selecte
       onScopeChange={(s) => { onScopeChange(s); setScope(s) }}
       selectedKey={selectedKey}
       onOpen={onOpen}
+      query={query}
+      onQueryChange={setQuery}
+      pickedKind={pickedKind}
+      onPickedKindChange={setPickedKind}
     />
   )
 }

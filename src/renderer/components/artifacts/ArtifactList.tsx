@@ -70,6 +70,36 @@ function takeRows(groups: ArtifactGroup[], limit: number): ArtifactGroup[] {
   return out
 }
 
+export type KindPick = ArtifactKind | 'all'
+
+function inScope(artifacts: ArtifactEntry[], sessionId: string | null, scope: ArtifactScope): ArtifactEntry[] {
+  return sessionId !== null && scope === 'session' ? artifacts.filter((a) => a.ownerId === sessionId) : artifacts
+}
+
+/** A picked kind with no rows in this scope has no chip to undo it, so it is ignored. */
+function effectiveKind(scoped: ArtifactEntry[], picked: KindPick): KindPick {
+  return picked === 'all' || scoped.some((a) => kindOf(a).kind === picked) ? picked : 'all'
+}
+
+function matchRows(scoped: ArtifactEntry[], kind: KindPick, needle: string): ArtifactEntry[] {
+  return scoped.filter((a) =>
+    (kind === 'all' || kindOf(a).kind === kind) &&
+    (!needle || a.name.toLowerCase().includes(needle) || !!a.title?.toLowerCase().includes(needle)))
+}
+
+/** The rows the list shows, flat, in the order it shows them (scope, chip and search applied). */
+export function visibleArtifacts(
+  artifacts: ArtifactEntry[],
+  sessionId: string | null,
+  scope: ArtifactScope,
+  pickedKind: KindPick,
+  query: string,
+): ArtifactEntry[] {
+  const scoped = inScope(artifacts, sessionId, scope)
+  const matches = matchRows(scoped, effectiveKind(scoped, pickedKind), query.trim().toLowerCase())
+  return groupArtifacts(matches).flatMap((g) => g.rows)
+}
+
 interface RowProps {
   artifact: ArtifactEntry
   age: string
@@ -112,21 +142,24 @@ interface Props {
   /** `artifactKey` of the open artifact. */
   selectedKey: string | null
   onOpen: (artifact: ArtifactEntry) => void
+  query: string
+  onQueryChange: (query: string) => void
+  pickedKind: KindPick
+  onPickedKindChange: (kind: KindPick) => void
 }
 
-export function ArtifactList({ artifacts, sessionId, scope, onScopeChange, selectedKey, onOpen }: Props) {
-  const [query, setQuery] = useState('')
-  const [pickedKind, setPickedKind] = useState<ArtifactKind | 'all'>('all')
+export function ArtifactList({
+  artifacts, sessionId, scope, onScopeChange, selectedKey, onOpen, query, onQueryChange, pickedKind, onPickedKindChange,
+}: Props) {
+  const setQuery = onQueryChange
+  const setPickedKind = onPickedKindChange
   const [page, setPage] = useState({ view: '', limit: PAGE })
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
   const inSession = sessionId !== null && scope === 'session'
 
-  const scoped = useMemo(
-    () => (inSession ? artifacts.filter((a) => a.ownerId === sessionId) : artifacts),
-    [artifacts, inSession, sessionId],
-  )
+  const scoped = useMemo(() => inScope(artifacts, sessionId, scope), [artifacts, sessionId, scope])
 
   const kindOptions = useMemo(() => {
     const counts = new Map<ArtifactKind, number>()
@@ -143,14 +176,11 @@ export function ArtifactList({ artifacts, sessionId, scope, onScopeChange, selec
     ]
   }, [scoped])
 
-  // A picked kind with no rows in this scope has no chip to undo it, so it is ignored.
-  const kind = kindOptions.some((o) => o.value === pickedKind) ? pickedKind : 'all'
+  const kind = effectiveKind(scoped, pickedKind)
   const needle = query.trim().toLowerCase()
 
   const { groups, total } = useMemo(() => {
-    const matches = scoped.filter((a) =>
-      (kind === 'all' || kindOf(a).kind === kind) &&
-      (!needle || a.name.toLowerCase().includes(needle) || !!a.title?.toLowerCase().includes(needle)))
+    const matches = matchRows(scoped, kind, needle)
     return { groups: groupArtifacts(matches), total: matches.length }
   }, [scoped, kind, needle])
 

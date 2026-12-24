@@ -70,6 +70,8 @@ interface Entry {
   inflight: boolean
   /** One more read is owed once the in-flight one settles. */
   queued: boolean
+  /** refresh() callers waiting for a read that starts after their call. */
+  pending: Array<() => void>
   onFocus: () => void
   onVisible: () => void
 }
@@ -90,6 +92,16 @@ function publish(e: Entry, next: ArtifactsState): void {
 }
 
 async function read(e: Entry): Promise<void> {
+  const mine = e.pending
+  e.pending = []
+  try {
+    await readOnce(e)
+  } finally {
+    for (const done of mine) done()
+  }
+}
+
+async function readOnce(e: Entry): Promise<void> {
   e.inflight = true
   let next: ArtifactsState
   let rowsKey = e.rowsKey
@@ -136,6 +148,7 @@ function subscribe(cwd: string, notify: () => void): () => void {
       timer: null,
       inflight: false,
       queued: false,
+      pending: [],
       onFocus: () => requestRead(created),
       onVisible: () => { if (created.liveCount > 0) tick(created) },
     }
@@ -152,6 +165,7 @@ function subscribe(cwd: string, notify: () => void): () => void {
     if (entry.subscribers.size > 0) return
     entries.delete(cwd)
     stopTimer(entry)
+    for (const done of entry.pending.splice(0)) done()
     window.removeEventListener('focus', entry.onFocus)
     document.removeEventListener('visibilitychange', entry.onVisible)
   }
@@ -183,7 +197,7 @@ function goLive(e: Entry): () => void {
 export function useArtifacts(
   cwd: string | null,
   { live }: { live: boolean },
-): ArtifactsState & { refresh: () => void } {
+): ArtifactsState & { refresh: (onSettled?: () => void) => void } {
   const key = cwd && window.api?.artifacts ? cwd : null
 
   const state = useSyncExternalStore(
@@ -197,9 +211,12 @@ export function useArtifacts(
     return e ? goLive(e) : undefined
   }, [key, live])
 
-  const refresh = useCallback(() => {
+  /** `onSettled` runs once a read started after this call has settled. */
+  const refresh = useCallback((onSettled?: () => void) => {
     const e = key ? entries.get(key) : undefined
-    if (e) requestRead(e)
+    if (!e) { onSettled?.(); return }
+    if (onSettled) e.pending.push(onSettled)
+    requestRead(e)
   }, [key])
 
   return { ...state, refresh }

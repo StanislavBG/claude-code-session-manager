@@ -1184,15 +1184,16 @@ describe('6360: heard words only, and answers to a spoken question', () => {
     await expectNothing(m, 'no');
   });
 
-  test('yes after 121 s', async () => { const m = await ask(); m.tick(121000); await expectNothing(m); });
-  test('yes after a non-question reply', async () => { await expectNothing(await ask({ say: 'It is sunny.' })); });
-  test('yes after stop()', async () => { const m = await ask(); m.svc.stop(); await expectNothing(m); });
-  test("yes after say('Delete it?')", async () => { const m = await ask(); m.svc.say('Delete it?'); await expectNothing(m); });
+  test('yes after 121 s', async () => { const m = await ask(); m.tick(121000); await expectNothing(m); expect(m.runs).toEqual([]); });
+  test('yes after a non-question reply', async () => { const m = await ask({ say: 'It is sunny.' }); await expectNothing(m); expect(m.runs).toEqual([]); });
+  test('yes after stop()', async () => { const m = await ask(); m.svc.stop(); await expectNothing(m); expect(m.runs).toEqual([]); });
+  test("yes after say('Delete it?')", async () => { const m = await ask(); m.svc.say('Delete it?'); await expectNothing(m); expect(m.runs).toEqual([]); });
   test.each(['answered', 'cancelled'])('yes after an external desktop confirm was %s', async (how) => {
     const m = await ask();
     m.svc.addExternalConfirm({ confirmId: 'x', summary: 'Click Send \u2014 confirm?', countdownS: 30, onAnswer: () => {} });
     if (how === 'answered') m.svc.answer({ confirmId: 'x', approved: true }); else m.svc.cancelExternalConfirm('x');
     await flush();
     await expectNothing(m);
+    expect(m.runs).toEqual([]);
   });
 });

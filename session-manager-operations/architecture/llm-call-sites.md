@@ -18,6 +18,7 @@ Read from the code on 2026-12-05. Cite identifiers, never line numbers. A new `c
 | `lib/classifyPromptTicket.cjs` → `runClaudeP` | judges a queued ticket: `inline` / `develop` | `sonnet` | none; `env: 'clean'` (credential-free) | yes | yes (step `classify-ticket`) |
 | `supervisor.cjs` `runProbe` | judges a stale job `ok` / `stuck` + action; code applies it behind a descendant-pid check | `claude-haiku-5-5` | none | yes | yes (step `supervisor-probe`) |
 | `lib/ambient/intent.cjs` `judgeTurn` → `runClaudeP` | judges one Ambient Agent turn into a validated intent JSON; code validates and executes it | `claude-haiku-5-5` (caller may override) | none; `env: 'clean'` | yes | yes (step `ambient-intent`) |
+| `lib/scheduler/missionJudge.cjs` → `runClaudeP` | judges one mission round into scores + fixes, or says which of two evidence folders is closer to the brief; runs in a neutral temp copy | the `judge` mission's model (sm's) | `Read,Grep,Glob`; `env: 'clean'` | no own slot (caller holds the job's) | yes (steps `mission-judge`, `mission-compare`) |
 
 **Ownership (RULE-17): a call counts under the project whose code makes it.** Every internal row above
 (`runClaudeP`'s `ledger` option and the supervisor probe) lands in Session Manager's OWN Tasks ledger, with

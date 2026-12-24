@@ -1,21 +1,30 @@
 'use strict';
 
 /**
- * personaResolve.cjs — resolves an agentType to ONE persona file (no field
- * merge with a same-name project file; the global persona wins).
+ * personaResolve.cjs — resolves an agentType to ONE mission or persona file (no
+ * field merge between files of the same name; the first match wins).
+ *
+ * ORDER
+ *   1. shipped mission       `src/seed/missions/<name>.md`
+ *   2. installed global agent `~/.claude/agents/<name>.md`
+ *   3. project mission       `<cwd>/.claude/missions/<name>.md`
+ *   4. project-only agent    `<cwd>/.claude/agents/<name>.md`
  *
  * RULES
+ *   - A shipped mission runs with sm's model and effort (missionLibrary.cjs); an
+ *     old installed copy of the same name is never read.
  *   - An agent IS its global `~/.claude/agents/<name>.md`; a project can never
  *     change it. A same-name `<cwd>/.claude/agents/<name>.md` next to a global
  *     file is ignored (`shadowedProjectPath`) and reported once.
- *   - A project-only agent (no global twin) resolves from the project file.
- *   - Only ENOENT on the global path allows that fallback: a global file that
+ *   - A project mission or project-only agent resolves only when no global twin
+ *     exists. Only ENOENT on the global path allows that fallback: a global file that
  *     exists but is unreadable, rejected by validatePath, or malformed
  *     (unclosed `---` fence) resolves to null and is reported once.
  *   - Never throws.
  *
- * SECURITY: only the two paths `epicMint.cjs`'s `resolvePersonaPaths` yields
- * are ever read, each through `validatePath`, and `PERSONA_NAME_RE` gates the
+ * SECURITY: only the mission files missionLibrary.cjs reads and the two paths
+ * `epicMint.cjs`'s `resolvePersonaPaths` yields are ever read; every path outside
+ * the app package goes through `validatePath`, and `PERSONA_NAME_RE` gates the
  * agentType before any path is built.
  *
  * Sync fs on purpose: `readPersonaModel` must stay synchronous.
@@ -26,6 +35,7 @@ const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
 const { resolvePersonaPaths } = require('../epic/epicMint.cjs');
 const configMgr = require('../../config.cjs');
 const { loadoutState } = require('./personaLoadout.cjs');
+const { resolveShippedMission, resolveProjectMission } = require('./missionLibrary.cjs');
 
 /** Filename-safe persona name: lowercase, hyphenated, matches the `.md` files on disk. */
 const PERSONA_NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -86,13 +96,15 @@ function build(raw, source, shadowedProjectPath) {
 /**
  * @param {string} cwd
  * @param {string} agentType
- * @param {{ validatePath?: Function, resolvePersonaPaths?: Function, globalDir?: string, projectDir?: string, appendError?: Function }} [deps]
+ * @param {{ validatePath?: Function, resolvePersonaPaths?: Function, globalDir?: string, projectDir?: string, missionsDir?: string, appendError?: Function }} [deps]
  * @returns {null | { fm: Record<string,string>, body: string, text: string, path: string,
- *   source: 'global'|'project', loadout: 'undecided'|'bare'|'equipped'|'unbound', shadowedProjectPath: string|null }}
+ *   source: 'mission'|'global'|'project-mission'|'project', loadout: 'undecided'|'bare'|'equipped'|'unbound', shadowedProjectPath: string|null }}
  */
 function resolvePersona(cwd, agentType, deps = {}) {
   try {
     if (!agentType || typeof agentType !== 'string' || !PERSONA_NAME_RE.test(agentType)) return null;
+    const shipped = resolveShippedMission(agentType, deps);
+    if (shipped) return shipped;
     const validatePath = deps.validatePath || configMgr.validatePath;
     const resolvePaths = deps.resolvePersonaPaths || resolvePersonaPaths;
     const { projectPath, globalPath } = resolvePaths(cwd, agentType, deps);
@@ -117,6 +129,8 @@ function resolvePersona(cwd, agentType, deps = {}) {
       }
       return build(g, 'global', shadowed);
     }
+    const projectMission = resolveProjectMission(cwd, agentType, deps);
+    if (projectMission) return projectMission;
     if (!projectPath) return null;
     const p = readFile(projectPath, validatePath);
     if (p.status === 'error') {

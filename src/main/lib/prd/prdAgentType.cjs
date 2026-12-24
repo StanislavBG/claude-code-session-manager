@@ -5,9 +5,8 @@
  * agentModelResolve.cjs's/epicMint.cjs's established convention for the
  * Epic-level `agentType` FK: THROW ON WRITE, REPORT ON READ.
  *
- * A PRD's `agentType` names the persona (`~/.claude/agents/<name>.md`, or a
- * project-only agent at `<cwd>/.claude/agents/<name>.md`) that should execute
- * it — distinct from `tag` (workTypeLibrary.cjs), which is the WORK TYPE.
+ * A PRD's `agentType` names the mission or persona (lookup order:
+ * personaResolve.cjs) that should execute it — distinct from `tag` (workTypeLibrary.cjs), which is the WORK TYPE.
  * Reuses epicMint.cjs's personaFileExists/resolvePersonaPaths rather than a
  * second persona-file reader, and agentLibrary.cjs's listPersonas() for the
  * "available personas" name list surfaced in the write-time rejection error.
@@ -16,6 +15,9 @@
 const { personaFileExists, resolvePersonaPaths } = require('../epic/epicMint.cjs');
 const { listPersonas, installBundledOnMiss } = require('../../agentLibrary.cjs');
 const { splitFrontmatter } = require('./prdFrontmatter.cjs');
+const {
+  listShippedMissions, resolveShippedMission, resolveProjectMission,
+} = require('../persona-macro/missionLibrary.cjs');
 const fs = require('node:fs');
 
 /** PRD execution's documented default persona (dev-lead.md's own frontmatter role). */
@@ -85,38 +87,47 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
     available = (await load()).map((p) => p.name).filter(Boolean).sort();
   } catch { /* best-effort — still throw below even if listing failed */ }
 
+  const missions = listShippedMissions(deps);
+
   const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
   throw new Error(
     `agentType '${agentType}' does not resolve to a readable persona file (persona_missing) — checked ${projectPath} and `
-    + `${globalPath}. Available personas: ${available.length ? available.join(', ') : '(none found)'}`,
+    + `${globalPath}. Available personas: ${available.length ? available.join(', ') : '(none found)'}. `
+    + `Shipped missions: ${missions.length ? missions.join(', ') : '(none found)'}`,
   );
 }
 
+/** Frontmatter `agentType` resolves to, in personaResolve.cjs's order, or null. */
+function readDefaultsFm(cwd, agentType, deps) {
+  const shipped = resolveShippedMission(agentType, deps);
+  if (shipped) return shipped.fm;
+  const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
+  let file = globalPath;
+  try {
+    if (!fs.statSync(globalPath).isFile()) return null;
+  } catch (e) {
+    // ENOENT-only fallback (mirrors personaResolve.cjs): a global path that
+    // exists but is unusable (directory, ELOOP, unreadable) never lets a
+    // project file win.
+    if (!e || /** @type {any} */ (e).code !== 'ENOENT') return null;
+    const mission = resolveProjectMission(cwd, agentType, deps);
+    if (mission) return mission.fm;
+    file = projectPath;
+  }
+  return splitFrontmatter(fs.readFileSync(file, 'utf8')).fm;
+}
+
 /**
- * resolvePersonaDefaultEstimate(cwd, agentType, deps) — the persona's
- * optional `defaultEstimateMinutes` frontmatter (integer 1..60). Global
- * first: when the global persona is readable only it is consulted; the
- * project file is read only when the global path does not exist (ENOENT). Returns a number or null; never throws (missing,
- * malformed or out-of-range → null). Uncached sync read: called once per
- * job spawn.
+ * resolvePersonaDefaultEstimate(cwd, agentType, deps) — the mission's or
+ * persona's optional `defaultEstimateMinutes` frontmatter (integer 1..60),
+ * read from the one file that wins the lookup. Returns a number or null; never
+ * throws (missing, malformed or out-of-range → null). Uncached sync read:
+ * called once per job spawn.
  */
 function resolvePersonaDefaultEstimate(cwd, agentType, deps = {}) {
   try {
     if (!cwd || typeof agentType !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(agentType)) return null;
-    const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
-    let text = null;
-    // ENOENT-only fallback (mirrors personaResolve.cjs): a global path that
-    // exists but is unusable (directory, ELOOP, unreadable) never lets the
-    // project file win.
-    let file = null;
-    try {
-      file = fs.statSync(globalPath).isFile() ? globalPath : null;
-    } catch (e) {
-      file = e && /** @type {any} */ (e).code === 'ENOENT' ? projectPath : null;
-    }
-    if (file) { try { text = fs.readFileSync(file, 'utf8'); } catch { text = null; } }
-    if (text === null) return null;
-    const raw = splitFrontmatter(text).fm.defaultEstimateMinutes;
+    const raw = readDefaultsFm(cwd, agentType, deps)?.defaultEstimateMinutes;
     if (raw === undefined) return null;
     const str = String(raw).trim();
     if (!/^\d+$/.test(str)) return null;

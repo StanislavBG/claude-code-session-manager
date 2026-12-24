@@ -207,12 +207,16 @@ function resolvePersonaPaths(cwd, agentType, deps = {}) {
 
 /**
  * personaFileExists(cwd, agentType, deps) — true iff `agentType` resolves to
- * a readable `.md` persona file, checking the global agents dir first and
- * the project dir only when the global path does not exist (ENOENT). Never throws (a traversal attempt or missing file is
+ * a shipped mission or a readable `.md` persona file, in personaResolve.cjs's
+ * order: shipped mission, global agent, then project mission and project agent
+ * only when the global path does not exist (ENOENT). Never throws (a traversal attempt or missing file is
  * treated as "doesn't exist", same fail-closed spirit as
  * agentModelResolve.cjs's readPersonaModel).
  */
 function personaFileExists(cwd, agentType, deps = {}) {
+  // Lazy: a top-level require would risk a load cycle.
+  const { resolveShippedMission, resolveProjectMission } = require('../persona-macro/missionLibrary.cjs');
+  if (resolveShippedMission(agentType, deps)) return true;
   const projectDir = deps.projectDir || path.join(cwd, '.claude', 'agents');
   const globalDir = deps.globalDir || path.join(os.homedir(), '.claude', 'agents');
   // ENOENT-only fallback (mirrors personaResolve.cjs): a global path that
@@ -227,6 +231,7 @@ function personaFileExists(cwd, agentType, deps = {}) {
     } catch (e) {
       if (!e || /** @type {any} */ (e).code !== 'ENOENT') return false;
     }
+    if (baseDir === globalDir && resolveProjectMission(cwd, agentType, deps)) return true;
   }
   return false;
 }

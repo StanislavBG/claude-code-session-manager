@@ -35,7 +35,7 @@ beforeAll(() => {
   realCompose = packSpawnArgs.composePackSpawnArgs;
   const agentsDir = path.join(tmpHome, '.claude', 'agents');
   fs.mkdirSync(agentsDir, { recursive: true });
-  fs.writeFileSync(path.join(agentsDir, 'dev-lead.md'), '---\nname: dev-lead\nmodel: opus\n---\nYou are dev-lead.');
+  fs.writeFileSync(path.join(agentsDir, 'fixture-exec.md'), '---\nname: fixture-exec\nmodel: sonnet\n---\nYou are fixture-exec.');
 });
 
 afterAll(() => {
@@ -48,13 +48,24 @@ afterEach(() => {
   packSpawnArgs.composePackSpawnArgs = realCompose;
 });
 
+/** The shipped dev-lead mission: what a job with no agentType runs. */
+function shippedDevLead() {
+  const { resolveShippedMission } = require('../lib/persona-macro/missionLibrary.cjs');
+  const mission = resolveShippedMission('dev-lead');
+  expect(mission.fm.model).toBeTruthy();
+  return { mission, body: mission.body.trim() };
+}
+
 /** Test catalog in place of the shipped (platform-gated) packs. */
 function stubCatalog(calls) {
   packSpawnArgs.composePackSpawnArgs = (opts) => {
     calls.push(opts);
     return realCompose({
       ...opts,
-      catalog: [{ id: 'test-pack', label: 'Test', dir: '/abs/packs/test-pack', laws: 'Always test.' }],
+      catalog: [
+        { id: 'test-pack', label: 'Test', dir: '/abs/packs/test-pack', laws: 'Always test.' },
+        { id: 'session-manager-dev', label: 'Dev', dir: '/abs/packs/session-manager-dev' }, // declared by the dev-lead mission
+      ],
     });
   };
 }
@@ -69,7 +80,7 @@ function writeClaudeStub() {
   ` });
 }
 
-async function runJob({ agentType = 'dev-lead', epic, jobEpic = 'epic-1', resumeTarget = null, rawIndex }) {
+async function runJob({ agentType = 'fixture-exec', epic, jobEpic = 'epic-1', resumeTarget = null, rawIndex }) {
   const mainCwd = fs.mkdtempSync(path.join(tmpHome, 'sm-packs-main-'));
   const psDir = path.join(mainCwd, 'session-manager-operations', 'prompt-sessions');
   fs.mkdirSync(psDir, { recursive: true });
@@ -146,10 +157,10 @@ test('executeJob: an Epic with packs adds --plugin-dir and appends laws after th
   expect(argv.indexOf('--plugin-dir')).toBeGreaterThanOrEqual(0);
   expect(argv.indexOf('--plugin-dir')).toBeLessThan(permissionBlockStart(argv));
   expect(argv.filter((a) => a === '--append-system-prompt')).toHaveLength(1);
-  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`You are dev-lead.\n\n${LAWS}`);
+  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`You are fixture-exec.\n\n${LAWS}`);
 });
 
-test("executeJob: Epic found via sourcePromptId; a job with no agentType runs as 'dev-lead' with the laws after its body", async () => {
+test("executeJob: Epic found via sourcePromptId; a job with no agentType runs the shipped dev-lead mission with the laws after its body", async () => {
   stubCatalog([]);
   const mainEpic = { id: 'epic-src', packs: ['test-pack'] };
   const mainCwd = fs.mkdtempSync(path.join(tmpHome, 'sm-packs-src-'));
@@ -166,8 +177,10 @@ test("executeJob: Epic found via sourcePromptId; a job with no agentType runs as
     const result = await executeJob({ slug, cwd: mainCwd, agentType: null, sourcePromptId: 'epic-src' }, runDir, mainCwd, () => Promise.resolve());
     const argv = JSON.parse(fs.readFileSync(path.join(mainCwd, 'argv.marker'), 'utf8'));
     expect(result.exitCode).toBe(0);
-    expect(pluginDirs(argv)).toEqual(['/abs/packs/test-pack']);
-    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`You are dev-lead.\n\n${LAWS}`);
+    expect(pluginDirs(argv)).toEqual(['/abs/packs/test-pack', '/abs/packs/session-manager-dev']);
+    const { mission, body } = shippedDevLead();
+    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`${body}\n\n${LAWS}`);
+    expect(argv[argv.indexOf('--model') + 1]).toBe(mission.fm.model);
   } finally {
     fs.rmSync(mainCwd, { recursive: true, force: true });
     fs.rmSync(runDir, { recursive: true, force: true });
@@ -179,7 +192,7 @@ test('executeJob: the persona cap applies to the persona body only, never to law
   packSpawnArgs.composePackSpawnArgs = () => ({ pluginDirArgs: ['--plugin-dir', '/abs/p'], laws: bigLaws, unknown: [] });
   const { argv } = await runJob({ epic: { id: 'epic-1', packs: ['p'] } });
   const sp = argv[argv.indexOf('--append-system-prompt') + 1];
-  expect(sp).toBe(`You are dev-lead.\n\n${bigLaws}`);
+  expect(sp).toBe(`You are fixture-exec.\n\n${bigLaws}`);
   expect(sp).not.toContain('[Truncated');
 });
 
@@ -193,7 +206,7 @@ test('executeJob: a resume spawn keeps the packs', async () => {
   expect(argv).toContain('--resume');
   expect(calls).toHaveLength(1);
   expect(pluginDirs(argv)).toEqual(['/abs/packs/test-pack']);
-  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`You are dev-lead.\n\n${LAWS}`);
+  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(`You are fixture-exec.\n\n${LAWS}`);
 });
 
 test('executeJob: no Epic, an Epic without packs, or an unreadable index spawns with today\'s argv', async () => {
@@ -208,7 +221,7 @@ test('executeJob: no Epic, an Epic without packs, or an unreadable index spawns 
     const { result, argv } = await runJob(opts);
     expect(result.exitCode).toBe(0);
     expect(argv).not.toContain('--plugin-dir');
-    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are dev-lead.');
+    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are fixture-exec.');
   }
 });
 
@@ -217,5 +230,5 @@ test('executeJob: a pack lookup error spawns with today\'s argv', async () => {
   const { result, argv } = await runJob({ epic: { id: 'epic-1', packs: ['test-pack'] } });
   expect(result.exitCode).toBe(0);
   expect(argv).not.toContain('--plugin-dir');
-  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are dev-lead.');
+  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are fixture-exec.');
 });

@@ -62,6 +62,23 @@ test('assertAgentTypeWritable rejects an unknown persona name, naming available 
   }
 });
 
+test('assertAgentTypeWritable accepts a shipped mission and lists the missions next to the agents when it refuses', async () => {
+  const root = await mkTmpDir('sm-prd-agenttype-mission-');
+  try {
+    const missionsDir = path.join(root, 'missions');
+    await fsp.mkdir(missionsDir);
+    for (const id of ['paint', 'build']) {
+      await fsp.writeFile(path.join(missionsDir, `${id}.md`), `---\nname: ${id}\ntools: Read\n---\nbody\n`);
+    }
+    const deps = { missionsDir, globalDir: path.join(root, 'agents'), listPersonas: async () => [{ name: 'sm' }] };
+    await expect(assertAgentTypeWritable(root, 'paint', deps)).resolves.toBeUndefined();
+    await expect(assertAgentTypeWritable(root, 'nope', deps))
+      .rejects.toThrow('Available personas: sm. Shipped missions: build, paint');
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
 // READ side of the FK, mirroring agentModelResolve.test.cjs's sibling test
 // for the Epic-level FK: verify against the REAL opsErrorLog write path
 // (todayFile), not a mock — a plain mkdtemp() cwd is not "ephemeral"
@@ -219,12 +236,12 @@ describe('assertAgentTypeWritable first-use bundled install', () => {
     }
   }
 
-  test('accepts forma-artist on a home without it and installs the file', async () => {
+  test('accepts competitive-researcher on a home without it and installs the file', async () => {
     await withTempHome(async (home, mod) => {
       const cwd = await mkTmpDir('sm-prd-agenttype-cwd-');
       try {
-        await expect(mod.assertAgentTypeWritable(cwd, 'forma-artist')).resolves.toBeUndefined();
-        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'forma-artist.md'))).toBe(true);
+        await expect(mod.assertAgentTypeWritable(cwd, 'competitive-researcher')).resolves.toBeUndefined();
+        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'competitive-researcher.md'))).toBe(true);
       } finally { await fsp.rm(cwd, { recursive: true, force: true }); }
     });
   });

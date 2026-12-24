@@ -132,17 +132,25 @@ async function runJobWithAgentType({ agentType, overlay, effort }) {
 
 test('executeJob: a resolvable agentType reaches the spawned child as --append-system-prompt + --model', async () => {
   const globalAgentsDir = path.join(tmpHome, '.claude', 'agents');
-  writePersona(globalAgentsDir, 'dev-lead', ['model: opus'], 'You are dev-lead. Ship it.');
+  writePersona(globalAgentsDir, 'fixture-exec', ['model: opus'], 'You are fixture-exec. Ship it.');
 
-  const { result, argv } = await runJobWithAgentType({ agentType: 'dev-lead' });
+  const { result, argv } = await runJobWithAgentType({ agentType: 'fixture-exec' });
 
   expect(result.exitCode).toBe(0);
   const spIdx = argv.indexOf('--append-system-prompt');
   expect(spIdx).toBeGreaterThanOrEqual(0);
-  expect(argv[spIdx + 1]).toBe('You are dev-lead. Ship it.');
+  expect(argv[spIdx + 1]).toBe('You are fixture-exec. Ship it.');
   const modelIdx = argv.indexOf('--model');
   expect(argv[modelIdx + 1]).toBe('opus');
 });
+
+/** The shipped dev-lead mission: what a job with no agentType runs. */
+function shippedDevLead() {
+  const { resolveShippedMission } = require('../lib/persona-macro/missionLibrary.cjs');
+  const mission = resolveShippedMission('dev-lead');
+  expect(mission.fm.model).toBeTruthy();
+  return { mission, body: mission.body.trim() };
+}
 
 async function runRefusedJob(agentType) {
   const mainCwd = fs.mkdtempSync(path.join(tmpHome, 'sm-prd-persona-refuse-'));
@@ -182,13 +190,14 @@ test('executeJob: a persona whose frontmatter fails the schema (no model) is ref
   expect(result.error).toMatch(/^persona_invalid: .*model/);
 });
 
-test("executeJob: a job with no agentType runs as 'dev-lead' with the headless lockdown", async () => {
-  writePersona(path.join(tmpHome, '.claude', 'agents'), 'dev-lead', ['model: opus'], 'You are dev-lead. Ship it.');
+test("executeJob: a job with no agentType runs the shipped dev-lead mission on sm's model with the headless lockdown", async () => {
+  writePersona(path.join(tmpHome, '.claude', 'agents'), 'dev-lead', ['model: haiku'], 'Old installed copy.');
   const { result, argv } = await runJobWithAgentType({ agentType: null });
 
   expect(result.exitCode).toBe(0);
-  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are dev-lead. Ship it.');
-  expect(argv[argv.indexOf('--model') + 1]).toBe('opus');
+  const { mission, body } = shippedDevLead();
+  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe(body);
+  expect(argv[argv.indexOf('--model') + 1]).toBe(mission.fm.model);
   // The headless lockdown applies to every job, not just persona-driven ones.
   const dtIdx = argv.indexOf('--disallowedTools');
   expect(dtIdx).toBeGreaterThanOrEqual(0);
@@ -232,17 +241,17 @@ test('executeJob: a PRD-level job.effort outranks the persona effort in the chil
 
 test('executeJob: a frontmatter-only project file is ignored — --model/--effort and the body come from the global persona', async () => {
   const globalAgentsDir = path.join(tmpHome, '.claude', 'agents');
-  writePersona(globalAgentsDir, 'dev-lead', ['model: sonnet', 'effort: low'], 'You are dev-lead. Global body.');
+  writePersona(globalAgentsDir, 'fixture-exec', ['model: sonnet', 'effort: low'], 'You are fixture-exec. Global body.');
 
   const { result, argv } = await runJobWithAgentType({
-    agentType: 'dev-lead',
-    overlay: { name: 'dev-lead', frontmatter: ['model: claude-opus-4-6', 'effort: high'], body: '' },
+    agentType: 'fixture-exec',
+    overlay: { name: 'fixture-exec', frontmatter: ['model: claude-opus-4-6', 'effort: high'], body: '' },
   });
 
   expect(result.exitCode).toBe(0);
   expect(argv[argv.indexOf('--model') + 1]).toBe('sonnet');
   expect(argv[argv.indexOf('--effort') + 1]).toBe('low');
-  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are dev-lead. Global body.');
+  expect(argv[argv.indexOf('--append-system-prompt') + 1]).toBe('You are fixture-exec. Global body.');
 });
 
 // ---------- persona defaultEstimateMinutes → armed wall-clock budget ----------
@@ -276,6 +285,7 @@ test('executeJob: a persona system prompt over 131072 bytes is never spawned and
   agentModelResolve.resolvePrdPersonaForSpawn = async (...a) => ({
     ...(await real(...a)), systemPrompt: 'x'.repeat(131072), model: 'opus',
   });
+  writePersona(path.join(tmpHome, '.claude', 'agents'), 'big-persona', ['model: opus'], 'body');
   const mainCwd = fs.mkdtempSync(path.join(tmpHome, 'sm-prd-persona-big-'));
   fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
   const runDir = fs.mkdtempSync(path.join(tmpHome, '.claude', 'sm-prd-persona-bigrun-'));
@@ -285,7 +295,7 @@ test('executeJob: a persona system prompt over 131072 bytes is never spawned and
   fs.writeFileSync(path.join(prdsDir, `${slug}.md`), 'Do the thing.', 'utf8');
   process.env.SM_CLAUDE_BIN = writeClaudeStub();
   try {
-    const result = await executeJob({ slug, cwd: mainCwd, agentType: 'dev-lead' }, runDir, mainCwd, () => Promise.resolve());
+    const result = await executeJob({ slug, cwd: mainCwd, agentType: 'big-persona' }, runDir, mainCwd, () => Promise.resolve());
     expect(result.exitCode).toBe(-1);
     expect(result.launchError).toBe('argv_too_large');
     expect(fs.existsSync(path.join(mainCwd, 'argv.marker'))).toBe(false);

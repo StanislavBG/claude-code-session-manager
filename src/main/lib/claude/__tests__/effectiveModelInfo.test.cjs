@@ -358,22 +358,22 @@ test('dev-lead: a run log whose scheduler line holds the alias resolves to the i
 });
 
 test('an alias-only run log gives no evidence and the next newest job is tried', async () => {
-  writeGlobalPersona('validator', ['model: sonnet']);
+  writeGlobalPersona('alias-agent', ['model: sonnet']);
   writeQueueJobs([
-    { slug: 'old', runId: 'run-old', agentType: 'validator', finishedAt: '2026-11-01T00:00:00.000Z' },
-    { slug: 'new', runId: 'run-new', agentType: 'validator', finishedAt: '2026-11-20T00:00:00.000Z' },
+    { slug: 'old', runId: 'run-old', agentType: 'alias-agent', finishedAt: '2026-11-01T00:00:00.000Z' },
+    { slug: 'new', runId: 'run-new', agentType: 'alias-agent', finishedAt: '2026-11-20T00:00:00.000Z' },
   ]);
-  writeRunLog('run-new', 'new', '[scheduler] agentType=validator persona=/p/validator.md model=sonnet\n');
-  writeRunLog('run-old', 'old', '[scheduler] agentType=validator persona=/p/validator.md model=sonnet\n{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}\n');
-  const info = await resolveEffectiveModelInfo({ cwd, agentType: 'validator' });
+  writeRunLog('run-new', 'new', '[scheduler] agentType=alias-agent persona=/p/alias-agent.md model=sonnet\n');
+  writeRunLog('run-old', 'old', '[scheduler] agentType=alias-agent persona=/p/alias-agent.md model=sonnet\n{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}\n');
+  const info = await resolveEffectiveModelInfo({ cwd, agentType: 'alias-agent' });
   expect(info.resolvedModelId).toBe('claude-sonnet-5-5');
 });
 
 test('an alias-only run log with no other evidence leaves resolvedModelId null, never the alias', async () => {
-  writeGlobalPersona('validator', ['model: sonnet']);
-  writeQueueJobs([{ slug: 'new', runId: 'run-new', agentType: 'validator', finishedAt: '2026-11-20T00:00:00.000Z' }]);
-  writeRunLog('run-new', 'new', '[scheduler] agentType=validator persona=/p/validator.md model=sonnet\n');
-  const info = await resolveEffectiveModelInfo({ cwd, agentType: 'validator' });
+  writeGlobalPersona('alias-agent', ['model: sonnet']);
+  writeQueueJobs([{ slug: 'new', runId: 'run-new', agentType: 'alias-agent', finishedAt: '2026-11-20T00:00:00.000Z' }]);
+  writeRunLog('run-new', 'new', '[scheduler] agentType=alias-agent persona=/p/alias-agent.md model=sonnet\n');
+  const info = await resolveEffectiveModelInfo({ cwd, agentType: 'alias-agent' });
   expect(info.resolvedModelId).toBeNull();
   expect(info.resolvedFrom).toBeNull();
 });

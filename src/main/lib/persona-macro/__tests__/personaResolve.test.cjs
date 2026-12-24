@@ -130,3 +130,58 @@ test('nothing on disk returns null', () => {
   const { cwd, deps } = setup();
   expect(resolvePersona(cwd, 'dev-lead', deps)).toBeNull();
 });
+
+// ---------- missions ----------
+
+const MISSION_TEXT = '---\nname: dev-lead\ntools: Read\nmodel: haiku\n---\nMission body.\n';
+const SM_TEXT = '---\nname: sm\nmodel: fable\neffort: high\n---\nsm\n';
+
+/** setup() plus a shipped missions folder (`shipped`), a project mission and an installed sm. */
+function setupMissions({ shipped, projectMission, ...rest } = {}) {
+  const ctx = setup(rest);
+  const missionsDir = mk('sm-pr-missions-');
+  const projectMissions = path.join(ctx.cwd, '.claude', 'missions');
+  fs.mkdirSync(projectMissions);
+  if (shipped !== undefined) fs.writeFileSync(path.join(missionsDir, 'dev-lead.md'), shipped);
+  if (projectMission !== undefined) fs.writeFileSync(path.join(projectMissions, 'dev-lead.md'), projectMission);
+  fs.writeFileSync(path.join(ctx.globalDir, 'sm.md'), SM_TEXT);
+  return { ...ctx, deps: { ...ctx.deps, missionsDir } };
+}
+
+test('a shipped mission wins over an installed agent with another model, on sm\'s model and effort', () => {
+  const { cwd, deps, calls } = setupMissions({
+    shipped: MISSION_TEXT, global: GLOBAL_TEXT, projectMission: MISSION_TEXT, project: PROJECT_TEXT,
+  });
+  const r = resolvePersona(cwd, 'dev-lead', deps);
+  expect(r.source).toBe('mission');
+  expect(r.path).toBe(path.join(deps.missionsDir, 'dev-lead.md'));
+  expect(r.fm.model).toBe('fable');
+  expect(r.fm.effort).toBe('high');
+  expect(r.body).toContain('Mission body.');
+  expect(calls).toHaveLength(0);
+});
+
+test('a malformed or unreadable installed copy cannot break a shipped mission', () => {
+  const { cwd, deps } = setupMissions({ shipped: MISSION_TEXT, global: MALFORMED });
+  expect(resolvePersona(cwd, 'dev-lead', deps).source).toBe('mission');
+});
+
+test('a project mission never replaces an installed global agent', () => {
+  const { cwd, deps } = setupMissions({ global: GLOBAL_TEXT, projectMission: MISSION_TEXT });
+  const r = resolvePersona(cwd, 'dev-lead', deps);
+  expect(r.source).toBe('global');
+  expect(r.fm.model).toBe('sonnet');
+});
+
+test('a project mission wins over a project-only agent, on sm\'s model', () => {
+  const { cwd, deps } = setupMissions({ projectMission: MISSION_TEXT, project: PROJECT_TEXT });
+  const r = resolvePersona(cwd, 'dev-lead', deps);
+  expect(r.source).toBe('project-mission');
+  expect(r.fm.model).toBe('fable');
+});
+
+test('an unreadable global agent resolves to null even with a project mission', () => {
+  const ctx = setupMissions({ projectMission: MISSION_TEXT });
+  fs.mkdirSync(path.join(ctx.globalDir, 'dev-lead.md'));
+  expect(resolvePersona(ctx.cwd, 'dev-lead', ctx.deps)).toBeNull();
+});

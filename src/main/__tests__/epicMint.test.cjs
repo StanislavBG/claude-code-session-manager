@@ -646,6 +646,23 @@ test.each([['directory'], ['ELOOP symlink']])('personaFileExists is false for an
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('personaFileExists: a shipped mission always counts; a project mission only when no global agent path exists', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-pfe-mission-'));
+  const missionsDir = path.join(root, 'm'); const globalDir = path.join(root, 'g');
+  const projectMissions = path.join(root, '.claude', 'missions');
+  for (const d of [missionsDir, globalDir, projectMissions]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(missionsDir, 'shipped.md'), '---\nname: shipped\n---\nbody\n');
+  fs.writeFileSync(path.join(projectMissions, 'local.md'), '---\nname: local\n---\nbody\n');
+  const deps = { missionsDir, globalDir, validatePath: (p) => p };
+  fs.mkdirSync(path.join(globalDir, 'shipped.md'));
+  expect(personaFileExists(root, 'shipped', deps)).toBe(true);
+  expect(personaFileExists(root, 'local', deps)).toBe(true);
+  expect(personaFileExists(root, 'absent', deps)).toBe(false);
+  fs.mkdirSync(path.join(globalDir, 'local.md')); // exists but unusable: never falls back
+  expect(personaFileExists(root, 'local', deps)).toBe(false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 // ─── FIRST-USE INSTALL of an opt-in bundled persona ─────────────────────────
 
 async function withTempHome(fn) {
@@ -664,7 +681,7 @@ async function withTempHome(fn) {
 test('a mint naming a bundled persona not yet installed installs it via the real ensureBundledPersona and pins it', async () => {
   const cwd = await mkCwd();
   await withTempHome(async (home) => {
-    const dest = path.join(home, '.claude', 'agents', 'demo-video-builder.md');
+    const dest = path.join(home, '.claude', 'agents', 'competitive-researcher.md');
     expect(fs.existsSync(dest)).toBe(false);
     // config.cjs fixes its write boundary (~/.claude) at load time, so load a fresh
     // config + seeder under the temp HOME and hand the REAL ensureBundledPersona in.
@@ -680,11 +697,11 @@ test('a mint naming a bundled persona not yet installed installs it via the real
       require.cache[cfgPath] = saved[0]; require.cache[seedPath] = saved[1];
     }
     require('../config.cjs').addAllowedRoot(home);
-    const minted = await mint(cwd, { goalText: 'first-use install', agentType: 'demo-video-builder' }, { ensureBundledPersona });
+    const minted = await mint(cwd, { goalText: 'first-use install', agentType: 'competitive-researcher' }, { ensureBundledPersona });
     expect(minted.created).toBe(true);
     expect(fs.existsSync(dest)).toBe(true);
     const s = readActiveIndex(cwd).sessions[minted.epicId];
-    expect(s.agentType).toBe('demo-video-builder');
+    expect(s.agentType).toBe('competitive-researcher');
     expect(s.agentSnapshotId).toMatch(/^[0-9a-f]{64}$/);
   });
 });

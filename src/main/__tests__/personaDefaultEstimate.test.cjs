@@ -62,3 +62,25 @@ test('schema accepts 1..60 integer only', () => {
   expect(AgentPersonaSaveSchema.safeParse({ ...base, defaultEstimateMinutes: 61 }).success).toBe(false);
   expect(AgentPersonaSaveSchema.safeParse({ ...base, defaultEstimateMinutes: 1.5 }).success).toBe(false);
 });
+
+function writeMission(dir, minutes) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'art.md'), `---\nname: art\ndefaultEstimateMinutes: ${minutes}\n---\nbody\n`);
+}
+
+test('a shipped mission\'s default wins over the installed agent', () => {
+  const f = fixture('defaultEstimateMinutes: 15', 'defaultEstimateMinutes: 30');
+  const missionsDir = path.join(f.cwd, 'm');
+  writeMission(missionsDir, 45);
+  expect(resolvePersonaDefaultEstimate(f.cwd, 'art', { ...f.deps, missionsDir })).toBe(45);
+});
+
+test('a project mission\'s default is used only when no global agent exists', () => {
+  const validatePath = (p) => p;
+  const f = fixture(undefined, 'defaultEstimateMinutes: 30');
+  writeMission(path.join(f.cwd, '.claude', 'missions'), 25);
+  expect(resolvePersonaDefaultEstimate(f.cwd, 'art', { ...f.deps, validatePath })).toBe(25);
+  const g = fixture('defaultEstimateMinutes: 15');
+  writeMission(path.join(g.cwd, '.claude', 'missions'), 25);
+  expect(resolvePersonaDefaultEstimate(g.cwd, 'art', { ...g.deps, validatePath })).toBe(15);
+});

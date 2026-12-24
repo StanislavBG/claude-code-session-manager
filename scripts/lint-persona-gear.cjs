@@ -28,20 +28,35 @@ function driftOf(text) {
   return mcpServersFromTools(list(fm.tools)).filter((s) => !declared.has(s))
 }
 
-function scanDir(dir) {
+/** Frontmatter keys of one file's text. */
+function fmKeys(text) {
+  const lines = text.split('\n')
+  if (lines[0].trim() !== '---') return []
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---')
+  if (end === -1) return []
+  return lines.slice(1, end).map((l) => /^([A-Za-z_-]+):/.exec(l)).filter(Boolean).map((m) => m[1])
+}
+
+function scanDir(dir, { noModelEffort = false } = {}) {
   const out = []
   let names = []
   try { names = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort() } catch { return out }
   for (const f of names) {
-    const missing = driftOf(fs.readFileSync(path.join(dir, f), 'utf8'))
+    const text = fs.readFileSync(path.join(dir, f), 'utf8')
+    if (noModelEffort) {
+      for (const key of fmKeys(text).filter((k) => k === 'model' || k === 'effort')) {
+        out.push({ file: path.join(dir, f), message: `a mission must not set \`${key}:\` (both come from sm)` })
+      }
+    }
+    const missing = driftOf(text)
     if (missing.length) out.push({ file: path.join(dir, f), message: `mcp__ tools name server(s) missing from mcpServers: ${missing.join(', ')}` })
   }
   return out
 }
 
 /** @returns {{ failures: object[], warnings: object[] }} */
-function run({ seedDir = path.join(__dirname, '..', 'src', 'seed', 'agents'), homeDir = path.join(os.homedir(), '.claude', 'agents') } = {}) {
-  return { failures: scanDir(seedDir), warnings: scanDir(homeDir) }
+function run({ seedDir = path.join(__dirname, '..', 'src', 'seed', 'agents'), missionsDir = path.join(__dirname, '..', 'src', 'seed', 'missions'), homeDir = path.join(os.homedir(), '.claude', 'agents') } = {}) {
+  return { failures: [...scanDir(seedDir), ...scanDir(missionsDir, { noModelEffort: true })], warnings: scanDir(homeDir) }
 }
 
 if (require.main === module) {

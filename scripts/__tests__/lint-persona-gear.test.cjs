@@ -31,3 +31,15 @@ test('home-dir drift is a warning only', () => {
   expect(r.failures).toEqual([]);
   expect(r.warnings).toHaveLength(1);
 });
+
+test('missions: mcp drift fails', () => {
+  const missionsDir = mk({ 'a.md': persona('mcp__blender__x') });
+  const r = run({ seedDir: mk({}), missionsDir, homeDir: path.join(missionsDir, 'none') });
+  expect(r.failures).toHaveLength(1);
+});
+
+test('missions: model and effort lines fail', () => {
+  const missionsDir = mk({ 'a.md': '---\nname: a\nmodel: opus\neffort: low\n---\nbody\n' });
+  const r = run({ seedDir: mk({}), missionsDir, homeDir: path.join(missionsDir, 'none') });
+  expect(r.failures).toHaveLength(2);
+});

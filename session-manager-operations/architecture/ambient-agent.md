@@ -257,7 +257,7 @@ Named `new_session` / `new_project` refusals (spoken):
 - "I could not understand that session request." · "The new session did not start." · "I don't know a project called <name>." · "There is no agent called <x>." · "There is no tag called <x>." · "I could not check the project list."
 - "I can't use that name: <error>" · "I don't know where to put new projects." · "A folder named <name> already exists, so I did not create it." · "I could not create <name>: <error>" · "I created <name> but the session did not start."
 
-Driver readiness reasons (e.g. `mac-embedded-kernel-pending`, rendered as its `desktopRefusals.json` sentence, which says Mac desktop control is not available yet and is not a setting) appear in `drivers[].reason`. When desktop is unavailable and the session driver is ready, the judge routes web tasks to `new_session` instead of only speaking that reason.
+Driver readiness reasons (e.g. `mac-intel-unsupported` or `mac-os-too-old`, rendered as its `desktopRefusals.json` sentence) appear in `drivers[].reason`. When desktop is unavailable and the session driver is ready, the judge routes web tasks to `new_session` instead of only speaking that reason.
 
 ## Delivery plans
 
@@ -267,5 +267,13 @@ Driver readiness reasons (e.g. `mac-embedded-kernel-pending`, rendered as its `d
 | Ambient widget + voice | widget window + Vite entry, widget UI, voice routing, speech out, stop hotkey, Field Manual chapter |
 | Ambient sessions | spoken New Epic card + confirm, spoken Needs-you announcements |
 
-Mac pointer movement arrives with the embedded desktop kernel ([desktop-control-embedded.md](desktop-control-embedded.md));
-until then the `desktop` driver reports not ready on Mac and every SM operation runs through the API.
+## Mac driver status
+
+The `desktop` driver works on Apple Silicon Macs with macOS 14 or later; which Macs are refused, and how the
+permissions are read: [desktop-control.md § macOS](desktop-control.md#macos).
+
+- Refused Mac, not installed, or desktop control off: `ready: false` with that sentence as `reason`.
+- Installed with a permission missing: still `ready: true`, plus `permissionNote` (the first missing
+  permission's sentence). The judge still returns the `desktop` action, because only a run that reaches the
+  runtime makes macOS ask. That run is refused and the sentence is spoken.
+- Every SM operation runs through the API, so it works on any Mac.

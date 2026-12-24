@@ -6,10 +6,8 @@ settings and readiness are the only ones. This doc **supersedes the recommendati
 [desktop-control-macos.md](desktop-control-macos.md). That doc keeps the TCC and signing facts, with
 their labels; they are linked from here and not restated.
 
-State this doc starts from (after PRDs 5919 + 5920): on darwin, `ensureInstalled` and the desktop
-contract answer `mac-embedded-kernel-pending` (`src/main/lib/desktop/freefallInstall.cjs:165`,
-`desktopContract.cjs:51`), and a `desktop.remove` action exists. Linux and Windows still install the
-pinned upstream AppImage / MSI ([desktop-control.md](desktop-control.md)).
+**Status: built and pinned for linux-x64, win32-x64 and darwin-arm64** (`desktop-kernel-v0.3.0-sd4`). This doc
+keeps the design and its reasons; current behaviour is in [desktop-control.md](desktop-control.md).
 
 Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe --tags` in
 `~/Projects/freefall` = `v0.3.0`). Paths below are in that tag.
@@ -33,7 +31,7 @@ Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe
 | linux-arm64 | built-from-source | same crates cross-build; no upstream artefact exists. Until the CI job is green: "Desktop control is not available on Linux ARM yet." |
 | win32-x64 | built-from-source | Rust `freefall-windows` + embeddable Python (upstream `build-msi.ps1` recipe, minus the MSI) |
 | win32-arm64 | unsupported | upstream builds and tests only x64; the Windows backends are unverified on ARM. User sees: "Desktop control is not available on Windows on ARM." |
-| darwin-arm64 | built-from-source | Swift `freefall-client` + brain, signed with SM's identity; TCC behaviour per [TCC under npx](#tcc-under-npx) |
+| darwin-arm64 | built-from-source | Swift client (`sm-desktop-mac`) + brain, macOS 14+, no Apple Developer ID; TCC behaviour per [TCC under npx](#tcc-under-npx) |
 | darwin-x64 | **dropped** | no cryptography 51 wheel for Intel Macs; re-add the workflow row once upstream ships one. |
 
 ## Per piece: CI build and delivery
@@ -43,7 +41,7 @@ Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe
 | brain runtime (per OS/arch) | python-build-standalone (Linux/mac) or python.org embeddable (Windows) + `pip install --require-hashes` from the upstream locks | same OS as target | 40–60 MB compressed (estimate, to measure in PRD 1) | GitHub Release asset on **SM's** repo, SHA-256 pinned in SM's lock |
 | Rust client linux-x64 / arm64 | Rust `1.98.1` (upstream `RUST_TOOLCHAIN`), `libpipewire-0.3-dev` | `ubuntu-latest` / `ubuntu-24.04-arm` | ~10 MB | GitHub Release asset, SHA-256 pinned |
 | Rust client win32-x64 | Rust `1.98.1`, msvc target | `windows-latest` | ~8 MB | GitHub Release asset, SHA-256 pinned |
-| Swift client darwin-arm64 | Swift via Command Line Tools (`app/Package.swift`) | `macos-latest` | ~5 MB | inside the electron-builder `.app` (`extraResources`) for DMG/zip users; GitHub Release asset for npx users |
+| Swift client darwin-arm64 | Swift via Command Line Tools (`app/Package.swift`) | `macos-latest` | ~5 MB | GitHub Release asset for every user, SHA-256 pinned |
 | protocol json | none | any | <100 KB | inside the npm tarball (pinned with the lock) |
 
 Why not the npm tarball for binaries: one tarball serves every OS, so carrying ~60 MB × 6 arches
@@ -53,9 +51,9 @@ would bloat every install. Release assets are fetched on first use, per arch, li
 
 On macOS an npx run launches Electron's stock `Electron.app`; the facts and their labels are in
 [desktop-control-macos.md § TCC](desktop-control-macos.md#tcc-who-gets-the-accessibility-and-screen-recording-grant).
-New here: the Swift helper is **downloaded** under npx, so SM must sign it before publishing the asset;
-an unsigned or ad-hoc helper under npx is the worst case (prompt may name Electron, grant may drop on
-each update). Unverified-needs-Mac-test. The electron-builder `.app` path is the one SM can promise.
+The Swift helper is **downloaded** and has no Apple Developer ID signature, so the entry may be named
+Session Manager, Electron or the terminal app, and macOS may ask again after an update.
+Unverified-needs-Mac-test. The refusal sentences name all three.
 
 ### Failure path
 
@@ -79,6 +77,17 @@ unavailable with that sentence in SM's readiness, and **SM still starts**. Same 
 
 Env vars that upstream reads but cannot be overridden from outside become a small patch set in SM's
 build job (one `sed`/patch file per tag, failing the build if a hunk no longer applies).
+
+## Mac patches
+
+Both are entries in `scripts/desktop-kernel/rename-rules.cjs`, shipped in `desktop-kernel-v0.3.0-sd4`.
+
+| patch | adds to `sm-desktop-mac` |
+| --- | --- |
+| `0011-mac-supervised-run.patch` | the supervised contract of 0008: `connect --supervised` allows `drive` and relays each risky step over stdout/stdin (no answer = deny); proves `FREEFALL_OWNER_TOKEN` to the brain without sending it; `--exit-on-task-end` exits with its task; `--once` bounds a run |
+| `0012-mac-permissions.patch` | `doctor --json` prints the permissions as one JSON line and prompts for nothing; `permissions --request` makes macOS ask for the missing ones (never the microphone) |
+
+How SM calls them, and what CI tests on a Mac: [desktop-control.md § macOS](desktop-control.md#macos).
 
 ## License
 
@@ -115,15 +124,14 @@ Today `npm run freefall:bump` checks the upstream release's tools, protocol and 
 
 Build the kernel from source in SM's CI for every supported arch, rename it, ship it as SM-owned
 pinned assets, and retire every upstream artefact and the Freefall.app bridge. Linux and Windows need
-no owner action. **The single owner decision is the Apple Developer ID.** Without it, Linux and
-Windows work fully, and macOS works ad-hoc signed from the `.app`, with grants that may need
-re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays best effort.
+no owner action. **The single owner decision is the Apple Developer ID.** Without it, macOS grants may
+need re-approving after an update (Unverified-needs-Mac-test).
 
 ### PRD outline (in order)
 
 1. **Build pipeline** — kernel-build workflow (brain runtime + Rust/Swift clients per arch), rename
-   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure. — **built, not yet run** (5935-5939, layout fixed by 5947);
-   done after the architect's first real `desktop-kernel.yml` run. Archive contract (asset names,
+   patch set, MIT notice, assets + SHA-256 on SM releases; `freefall:bump` HOLD on build failure. — **done**, all three
+   pinned arches. Archive contract (asset names,
    format, required root entries: client, `sm-desktop-brain` launcher, bundled `python/`,
    `brain/site-packages/freefall`, protocol, notice) lives only in
    [`smArchiveLayout.cjs`](../../src/main/lib/desktop/smArchiveLayout.cjs); the workflow, pin,
@@ -132,11 +140,13 @@ re-approving after each update (Unverified-needs-Mac-test); npx-on-Mac stays bes
    the workflow refuses any non-hex `pySha256`. Upstream's own AppImage pins 3.12.16
    (`build-appimage.sh:28`).
 2. **Runtime per OS** — `freefallRuntime.cjs` spawns `sm-desktop-*` from SM dirs on linux/win32/darwin;
-   drops `mac-embedded-kernel-pending` once green. linux/win32 — **done 2026-12-18 (5935-5939)**; darwin open.
+   `mac-embedded-kernel-pending` now only answers a pin with no usable Mac kernel. — **done**: linux/win32
+   2026-12-18 (5935-5939), darwin-arm64 with sd4.
 3. **Readiness from the embedded kernel** — permission checks from the helper, no Freefall
-   `readiness.json`.
+   `readiness.json`. — **done** (patch 0012, `macPermissions.cjs`).
 4. **Settings applied on macOS** — SM settings passed to the helper/brain via env and flags; no
-   `defaults write`.
-5. **Remove the Freefall.app bridge and DMG pin** — control socket, prefs, `darwin-arm64` DMG lock entry.
+   `defaults write`. — **done** (`freefallRuntime.cjs`).
+5. **Remove the Freefall.app bridge and DMG pin** — control socket, prefs. — **done**. The DMG
+   stays listed only in the lock's unused upstream `assets`; `desktop.remove` still cleans an old Freefall.app.
 6. **Docs** — [desktop-control.md](desktop-control.md) and the manual chapter, including
-   `desktop.remove`. — **done 2026-12-18 (5935-5939)** (linux/win32 part).
+   `desktop.remove`. — **done**, Mac included.

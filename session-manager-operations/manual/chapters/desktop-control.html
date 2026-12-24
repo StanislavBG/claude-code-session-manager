@@ -54,7 +54,8 @@ one named app, and <strong>drive</strong> takes over the mouse and keyboard.</p>
     <tr><td>Windows (x64)</td><td>dry-run, guide, background</td><td>Drive is not available.</td></tr>
     <tr><td>Linux ARM</td><td colspan="2">Desktop control is not available on Linux ARM yet.</td></tr>
     <tr><td>Windows on ARM</td><td colspan="2">Desktop control is not available on Windows on ARM.</td></tr>
-    <tr><td>Mac</td><td colspan="2">Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet.</td></tr>
+    <tr><td>Mac with Apple Silicon (M1 or later), macOS 14 or later</td><td>dry-run, guide, background, drive</td><td>Needs macOS permissions. See <a href="#mac">On a Mac</a>.</td></tr>
+    <tr><td>Intel Mac, or macOS 13 and older</td><td colspan="2">Desktop control is not available on these Macs.</td></tr>
     <tr><td>Anything else</td><td colspan="2">This computer's system is not supported by desktop control.</td></tr>
   </tbody>
 </table>
@@ -65,10 +66,39 @@ mid-task, so they are always answered no. If FreeFall is not installed, the answ
 
 <p>Every refusal is one plain sentence that says what to do next.</p>
 
-<h2>Supervised drive (Linux)</h2>
+<h2 id="mac">On a Mac</h2>
 
-<p>On a desktop with no remote keyboard or mouse (e.g. Pop!_OS COSMIC), drive works through <code>/dev/uinput</code> when the kernel Session Manager pins (installed automatically; the installed version must equal the pin exactly) is installed and <code>/dev/uinput</code> is writable; otherwise it is refused with "cannot click or type here". See <a href="ambient-agent.html#desktop-unavailable">When the desktop cannot be driven</a>.</p>
-<p>The first run that shares the screen, in any mode, shows your desktop's screen-share dialog. While it waits, Ambient says "Choose the screen to share in the dialog on your screen." The choice is usually remembered, but the desktop may ask again (for example after the choice is cleared or after an update). <strong>Remove desktop control</strong> forgets it. If the dialog is not answered, the run ends with: "The screen-share dialog was not answered, so desktop control did not start. Choose a screen in the dialog and ask again."</p>
+<p>Desktop control works on Macs with Apple Silicon (M1 or later) and macOS 14 or later. macOS makes
+you turn on three permissions first. Open <strong>System Settings &#9656; Privacy &amp; Security</strong>
+and turn them on there:</p>
+
+<ul>
+  <li><strong>Screen Recording</strong> lets it see your screen. Every mode needs this one. Newer
+  macOS versions call it Screen &amp; System Audio Recording.</li>
+  <li><strong>Accessibility</strong> lets it click and type. Background and drive need it.</li>
+  <li><strong>Input Monitoring</strong> lets it notice your own keys, such as the emergency stop. Drive
+  needs it.</li>
+</ul>
+
+<p>In each list, look for the app you started Session Manager from. The entry may be named
+<strong>Session Manager</strong>, <strong>Electron</strong> or your <strong>terminal app</strong>.</p>
+
+<p>If a permission is missing when you start a task, the task does not run. Session Manager tells you
+which permission to turn on, and macOS may show its own prompt. Turn it on, then ask again. If the
+same message comes back, quit and reopen Session Manager.</p>
+
+<p><strong>After an update, macOS may ask again.</strong> The desktop control download is not signed
+with an Apple Developer ID, so macOS can treat a new version as a new app. Turn the permissions on
+again if that happens.</p>
+
+<p>Each new Mac version is built and tested on a Mac by our automatic checks. Those checks do not
+click in real apps, so start with a dry run.</p>
+
+<h2>Supervised drive</h2>
+
+<p>Drive works on Linux (x64) and on supported Macs.</p>
+<p>On a Linux desktop with no remote keyboard or mouse (e.g. Pop!_OS COSMIC), drive works through <code>/dev/uinput</code> when the kernel Session Manager pins (installed automatically; the installed version must equal the pin exactly) is installed and <code>/dev/uinput</code> is writable; otherwise it is refused with "cannot click or type here". See <a href="ambient-agent.html#desktop-unavailable">When the desktop cannot be driven</a>.</p>
+<p>On Linux, the first run that shares the screen, in any mode, shows your desktop's screen-share dialog. While it waits, Ambient says "Choose the screen to share in the dialog on your screen." The choice is usually remembered, but the desktop may ask again (for example after the choice is cleared or after an update). <strong>Remove desktop control</strong> forgets it. If the dialog is not answered, the run ends with: "The screen-share dialog was not answered, so desktop control did not start. Choose a screen in the dialog and ask again."</p>
 
 <p>In <strong>drive</strong> mode the agent moves your mouse and keyboard, so you must be at the
 computer. Start it yourself: the Run a task row, a typed "computer, ..." in a chat, or by voice, with the Default mode set to drive; or ask an agent
@@ -106,7 +136,7 @@ custom shortcut to the launcher with <code>--voice-toggle</code> (for example
 focus. Or start Session Manager with <code>SM_OZONE_PLATFORM=wayland</code> so the hotkey goes
 through the desktop portal; the desktop may ask you once to allow the shortcut.</p>
 
-<p>Each task asks you to share your screen. When desktop control is off, a voice task falls back to
+<p>On Linux with Wayland, a task may ask you to share your screen. When desktop control is off, a voice task falls back to
 the terminal as plain text.</p>
 
 <p>To stop a voice task, press <strong>Stop</strong> in Settings or have the agent call

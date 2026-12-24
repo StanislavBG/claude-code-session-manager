@@ -1,10 +1,11 @@
-# Desktop control on macOS: running Freefall's kernel from Session Manager
+# Desktop control on macOS: permission and signing facts
 
-> **Superseded recommendation.** [desktop-control-embedded.md](desktop-control-embedded.md) replaces the Recommendation and PRD outline below; the TCC and signing facts here still stand.
+> **Option A shipped.** SM runs its own embedded kernel on Apple Silicon Macs; the Freefall.app bridge is gone.
+> Current behaviour: [desktop-control.md § macOS](desktop-control.md#macos). Design: [desktop-control-embedded.md](desktop-control-embedded.md).
+> This doc keeps the TCC and signing facts and why option B was rejected.
 
-Design + decision for feedback item `fb_mxtcnf36_lld8msfx`: users should see **Session Manager**,
-not a separately branded Freefall app. Today (see [desktop-control.md](desktop-control.md)) SM drives
-Freefall.app over its control socket. Two options:
+Background, feedback item `fb_mxtcnf36_lld8msfx`: users should see **Session Manager**,
+not a separately branded Freefall app. The two options were:
 
 - **A — embed:** SM spawns the Python brain and a capture/input helper itself, so permission prompts
   name Session Manager.
@@ -29,7 +30,7 @@ Voice-driving desktop control on a Mac also needs the global talk key and the Mi
 | input | `app/Sources/FreefallClient/EventPoster.swift`, `InjectedInput.swift`, `Executor.swift`, `AX.swift`, `InputTap.swift` | clicks, keys, Accessibility tree, kill switch |
 | brain connection | `app/Sources/FreefallClient/BrainConnection.swift`, `BrainProcess.swift`, `ClientSession.swift` | client ↔ brain |
 | headless CLI | product `freefall-client` (`app/Package.swift`), signed alone at `app/scripts/bundle.sh:138` | a non-UI executable that already links FreefallClient |
-| readiness | `app/Sources/FreefallCore/InputReadiness.swift:178` writes `~/Library/Application Support/Freefall/readiness.json` | what SM's readiness reads today |
+| readiness | `app/Sources/FreefallCore/InputReadiness.swift:178` writes `~/Library/Application Support/Freefall/readiness.json` | not used by SM; it asks its own client (patch 0012) |
 
 Everything in `app/Sources/FreefallApp/` (onboarding, popover, settings) is UI and is **not** needed
 for option A. Verified (directory listing at v0.3.0).
@@ -41,7 +42,7 @@ for option A. Verified (directory listing at v0.3.0).
   "responsible process"; this is observed behavior, e.g. Terminal is the one asked for its shells).
 - So a helper spawned by SM's Electron app should show "Session Manager" in the Accessibility and
   Screen Recording prompts and lists. Unverified-needs-Mac-test.
-- Today the grant names Freefall because Freefall.app (`CFBundleIdentifier ai.freefall.app`,
+- With upstream's own app the grant names Freefall, because Freefall.app (`CFBundleIdentifier ai.freefall.app`,
   `app/Resources/Freefall-Info.plist:13-14`) launches the brain and owns capture/input. Verified
   (upstream file:line).
 - Screen Recording is gated per app and the user turns it on in System Settings > Privacy & Security.
@@ -51,8 +52,8 @@ for option A. Verified (directory listing at v0.3.0).
 - A grant is tied to the code signature's designated requirement; re-signing with a different identity
   (or ad-hoc) loses it. Verified: https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements
 - If SM runs under `npx` / Electron's default bundle, the responsible app is **Electron.app**, not
-  "Session Manager", unless SM ships its own signed `.app`. Unverified-needs-Mac-test. This is the
-  biggest risk for option A.
+  "Session Manager", unless SM ships its own signed `.app`. Unverified-needs-Mac-test. So SM's
+  permission sentences name Session Manager, Electron and the terminal app.
 
 ## Signing and notarization of a bundled helper
 
@@ -61,20 +62,21 @@ for option A. Verified (directory listing at v0.3.0).
 - Upstream already signs the brain inside out then the app (`scripts/dmg_brain.py sign`), hardened
   runtime with no extra entitlements (`app/Resources/Brain.entitlements:5-10`), and the client alone
   (`app/scripts/bundle.sh:124`, `:138`). Verified (upstream file:line).
-- SM would have to re-sign the brain runtime and helper with **its own** Developer ID and notarize
-  them, because a downloaded, Freefall-signed helper runs under Freefall's team ID and may be
-  attributed to Freefall. Unverified-needs-Mac-test.
+- SM builds the brain runtime and helper itself, so neither carries Freefall's team ID. Verified (repo,
+  `.github/workflows/desktop-kernel.yml`).
 - Ad-hoc builds need `com.apple.security.cs.disable-library-validation` for the brain
   (`app/Resources/Brain.entitlements:8-10`). Verified (upstream file:line).
-- SM has no Apple Developer ID today; it trusts the macOS asset by SHA-256 only
-  ([desktop-control.md#macos-trust](desktop-control.md#macos-trust)). Verified (repo).
+- The kernel build has no Apple Developer ID signature; SM trusts the macOS asset by its pinned SHA-256
+  ([desktop-control.md](desktop-control.md#pinned-release-artifacts-not-vendored-source)). Verified (repo). Because the
+  signature is not tied to a stable identity, macOS may ask for the permissions again after an update.
+  Unverified-needs-Mac-test.
 
 ## Can Freefall.app run without Dock or menu bar (option B)
 
 - `LSUIElement = true` hides the Dock icon and app menu. Verified:
   https://developer.apple.com/documentation/bundleresources/information-property-list/lsuielement
 - Freefall.app **already** sets `LSUIElement` true (`app/Resources/Freefall-Info.plist:29-30`), so it
-  has no Dock icon today; what users see is its **menu bar status item** and onboarding windows.
+  has no Dock icon; what users see is its **menu bar status item** and onboarding windows.
   Verified (upstream file:line).
 - Editing `Info.plist` to change `LSUIElement` (or anything else) invalidates the signature: the app
   needs a re-sign, which changes its identity and drops existing TCC grants. Verified (TN3127 above).
@@ -83,31 +85,8 @@ for option A. Verified (directory listing at v0.3.0).
 - Even hidden, prompts and the Privacy lists still say "Freefall". So option B does **not** meet the
   goal. Verified by the TCC attribution above (prompt names the app bundle).
 
-## What to ask upstream
+## Still unproven on a real Mac
 
-1. A documented headless entry: `freefall-client --serve` (or similar) that owns capture + input and
-   talks to a brain on loopback, no UI, with a stable JSON readiness file.
-2. Brain runtime as a standalone signed artifact (tarball) per release, not only inside the DMG.
-3. A pref to hide the menu bar item (for option B as a fallback).
-4. Permission checks exposed by the helper (`CGPreflightScreenCaptureAccess`, `AXIsProcessTrusted`)
-   so SM can show readiness without Freefall.app.
-
-## Recommendation
-
-**Option A**, gated on a Mac test. Option B cannot rename the prompts, so it fails the goal. Option A
-does if SM's responsible app is a signed Session Manager bundle. Until it is proven, keep the current
-Freefall.app bridge (readiness, provider guard, refusal sentences).
-
-### PRD outline (option A)
-
-1. **Mac test of the Unverified items** (owner on a Mac, no product code): spawn `freefall-client` and
-   the bundled brain from SM (npx run, and a packaged SM `.app`); record which name the Accessibility
-   and Screen Recording prompts show, whether grants survive SM updates, and whether a Freefall-signed
-   helper is attributed to SM. Write results into this doc, flipping each label.
-2. **Signing path decision**: if step 1 needs SM's own Developer ID, decide the account + notarize
-   pipeline (`notarytool`), or stop here and keep the bridge.
-3. **Upstream asks** sent as issues (list above); pin the release that ships them.
-4. **Runtime**: `freefallRuntime.cjs` darwin path spawns brain + helper like Linux (loopback, owner
-   token, `--yes` only per the provider guard); readiness from the helper's permission checks.
-5. **Remove** the Freefall.app bridge (control socket, `defaults write` prefs) and its refusals once
-   step 4 is green; update [desktop-control.md](desktop-control.md) and the manual chapter.
+CI builds and tests the kernel on a Mac runner that holds no permissions
+([what is tested](desktop-control.md#macos)). Not tested yet: a real click, the name the prompts show (npx run
+and packaged `.app`), and whether grants survive an update.

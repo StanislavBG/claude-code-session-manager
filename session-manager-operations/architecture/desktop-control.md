@@ -20,7 +20,7 @@ strict live dependency), and a bad download can never execute.
 
 `freefall.lock.json` (schema `PinSchema` in `freefallPin.cjs`) has an optional `kernelSource`:
 `upstream` (default) or `sm`. With `sm`, `smRepo` (`owner/name`), `smReleaseTag` and `smAssets`
-are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win32-x64`). Each entry's
+are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win32-x64`, `darwin-arm64`). Each entry's
 `name` must equal `smAssetName(key)`, and the download URL is
 `https://github.com/<smRepo>/releases/download/<smReleaseTag>/<name>`. The SM asset names are:
 
@@ -28,10 +28,11 @@ are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win3
 | --- | --- |
 | linux-x64 | `sm-desktop-linux-x64.tar.gz` |
 | win32-x64 | `sm-desktop-windows-x64.zip` |
+| darwin-arm64 | `sm-desktop-darwin-arm64.tar.gz` |
 
-**Shipped pin:** the tracked lock is `kernelSource: sm`, the SM kernel release `desktop-kernel-v0.3.0-sd3`
-(GitHub run 50520498271, 2026-12-19), the first release carrying patch 0008 (client `--supervised`), so
-`smSupervisedDrive: true` and linux-x64 offers drive. The upstream fields stay in the lock. An existing
+**Shipped pin:** the tracked lock is `kernelSource: sm`, the SM kernel release `desktop-kernel-v0.3.0-sd4`
+(GitHub run 51522880585) with the three assets above. It is the first release with a pinned Mac asset
+(patches 0011 and 0012). `smSupervisedDrive: true`, so linux-x64 and darwin-arm64 offer drive. The upstream fields stay in the lock. An existing
 upstream install is not replaced on its own: press Install again to fetch the SM kernel.
 
 `.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,
@@ -49,13 +50,13 @@ The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a 
 
 `freefallRuntime.cjs` is the single owner of FreeFall processes in the main process.
 
-- Linux and Windows: it starts the FreeFall **brain** on loopback (`ws://127.0.0.1:<port>/v1/session`)
+- Every OS: it starts the FreeFall **brain** on loopback (`ws://127.0.0.1:<port>/v1/session`)
   with a fresh owner token. The port is 8765, or the first free one in 18765-18800 when 8765 is taken
   (`port-in-use` if none is free). It then runs **one headless task** through the per-OS client
-  (`client --brain … --mode … --text … --seconds … --yes`). One task at a time (`busy` otherwise).
+  (Linux and Windows: `client --brain … --mode … --text … --seconds … --yes`; Mac arguments: [macOS](#macos)). One task at a time (`busy` otherwise).
   No spawn uses `shell: true`.
-- **Supervised drive** (linux-x64, SM kernel): `drive` adds `--supervised` to the client, a flag
-  from SM patch 0008 (`0008-supervised-drive.patch`, an entry in `scripts/desktop-kernel/rename-rules.cjs`).
+- **Supervised drive** (linux-x64 and darwin-arm64, SM kernel): `drive` adds `--supervised` to the client, a flag
+  from SM patch 0008 (`0008-supervised-drive.patch`; 0011 for the Mac client; both are entries in `scripts/desktop-kernel/rename-rules.cjs`).
   On each risky step the client prints one stdout line `SM-CONFIRM {"confirm_id","summary","countdown_s"}`;
   SM writes one stdin answer line `{"confirm_id":"…","approved":true|false}`. No answer, EOF or a bad
   line is a deny. Who may start drive: renderer IPC / voice (a human pressed or spoke), or the
@@ -68,21 +69,57 @@ The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a 
   the check always passes there; supervision rests on a human start (IPC press/voice or a
   human-quoted op) plus an explicit Approve per risky step (silence = deny). A session that reports
   `unknown` or throws counts as absent and drive is refused (`ownerPresentFrom`).
-- Drive needs a pinned SM kernel release built with 0008 **and** `smSupervisedDrive: true` in
+- Drive needs a pinned SM kernel release built with 0008 (0011 on a Mac) **and** `smSupervisedDrive: true` in
   `freefall.lock.json`; an SM pin without the flag answers `kernel-needs-update`.
-- macOS: **pending**. The Freefall.app bridge is retired while the embedded kernel is rebuilt;
-  install, start and run-task answer `mac-embedded-kernel-pending` ("Desktop control on Mac is being
-  rebuilt to run inside Session Manager; it is not available on Mac yet.").
 - `start` and `run-task` **never download**: with nothing installed they answer `not-installed`
-  until the owner presses Install (on macOS too — no app opened).
+  until the owner presses Install.
 - The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes
   (`desktopAdminRoutes.cjs`, `/admin/desktop/*`) the agent ops (`agentOps/ops/desktop.cjs`) and the `desktop_stop` MCP tool.
 
-### macOS (pending)
+### macOS
 
-Every darwin path refuses with `mac-embedded-kernel-pending`; nothing opens or talks to an app. The
-plan: [desktop-control-embedded.md](desktop-control-embedded.md) (older notes:
-[desktop-control-macos.md](desktop-control-macos.md)).
+The same embedded kernel runs on Apple Silicon with macOS 14 or later; no Freefall.app is opened.
+
+**Refused Macs.** `macRefusal` (`freefallPin.cjs`) is the one gate; install, start, run-task and status
+all answer its reason, checked in this order:
+
+| reason | when |
+| --- | --- |
+| `mac-intel-unsupported` | arch is not `arm64` |
+| `mac-os-too-old` | Darwin kernel major below 23 (macOS 14) |
+| `mac-embedded-kernel-pending` | the pin is unreadable, has no `darwin-arm64` asset, or lacks `smSupervisedDrive`; not the case with the shipped pin |
+
+**Client arguments** (`swiftClientArgs`, `freefallRuntime.cjs`):
+`sm-desktop-mac connect --brain <url> --mode <mode> --text=<text> --once <seconds> --exit-on-task-end`,
+plus `--capture app --target-app=<app>` with an `app`, plus `--supervised --drive-consent` for `drive`.
+Caller text is passed as `--key=value`, because the Swift parser reads a separate value that starts with
+`--` as an option. There is no `--yes`; the hosted-provider check below still runs first.
+
+**Permission check** (`macPermissions.cjs`). The installed client is asked, because the grant is not this
+process's own state: `sm-desktop-mac doctor --json` prints one JSON line and prompts for nothing (5 s limit,
+cached 5 s). `problemsFor` turns it into codes, in the order to fix them:
+
+| code | client fields | needed by |
+| --- | --- | --- |
+| `screen-recording-off` | `screen_recording` | every mode |
+| `accessibility-off` | `accessibility` and `post_events` | background, drive |
+| `input-monitoring-off` | `listen_input` | drive |
+| `mac-permissions-unreadable` | no valid answer | every mode |
+
+A run with a problem is refused with the first code. It also starts `sm-desktop-mac permissions --request`
+without waiting, so macOS shows its prompts (at most once per 60 s for the same missing set). The entry in
+the Privacy lists may be Session Manager, Electron or the terminal app.
+
+**Status.** An installed Mac also reports `ready` and `readiness.problems` (codes for `drive`). The read is
+capped at 1 s; a late read answers `ready: false` with no `readiness`. How Ambient uses it:
+[ambient-agent.md § Mac driver status](ambient-agent.md#mac-driver-status).
+
+**What is tested.** CI builds the client on a Mac runner, runs the Swift tests of patches 0011 and 0012, and
+smoke-tests the packed archive: the permission report, the refusal of unsupervised drive, and a client-to-brain
+connection. The runner holds no permissions, so no real click has been tested on a Mac.
+
+**Signing.** The build has no Apple Developer ID, so macOS may ask for the permissions again after an
+update. Facts and labels: [desktop-control-macos.md](desktop-control-macos.md).
 
 ## Agent ops, the stop tool, and refusals
 
@@ -103,7 +140,7 @@ Refusals come back as `{ok:false, reason}`, never a throw: `desktop-control-off`
 (and `invalid-text`/`invalid-mode`/`invalid-app`/`invalid-seconds`/`app-required` — `background`
 needs an `app`), `busy`, `drive-unsupported-headless`, `drive-needs-owner`, `kernel-needs-update`, `hosted-provider-needs-consent`,
 `not-installed`, `checksum-mismatch`, `port-in-use`, `spawn-failed`, `brain-not-ready`,
-`mac-embedded-kernel-pending`, `unsupported-windows-arm`, `unsupported-linux-arm`,
+the [macOS](#macos) refusals and permission codes, `unsupported-windows-arm`, `unsupported-linux-arm`,
 `capture-backend-missing` (the kernel build cannot capture a Wayland screen; it needs the PipeWire-enabled kernel) and
 `kernel-failed` (the kernel stopped with an error; check the log line or reinstall it).
 
@@ -170,7 +207,8 @@ synchronously. Quit always proceeds, even if that fails.
 | win32-x64 | dry-run, guide, background | `drive` refused (`drive-unsupported-headless`) |
 | linux-arm64 | unsupported | `unsupported-linux-arm`: "Desktop control is not available on Linux ARM yet." |
 | win32-arm64 | unsupported | `unsupported-windows-arm`: "Desktop control is not available on Windows on ARM." |
-| darwin (any) | pending | `mac-embedded-kernel-pending`: "Desktop control on Mac is being rebuilt to run inside Session Manager; it is not available on Mac yet." |
+| darwin-arm64, macOS 14+ | dry-run, guide, background, drive | needs macOS permissions; `drive` supervised only ([macOS](#macos)) |
+| other darwin | unsupported | `mac-intel-unsupported` / `mac-os-too-old` |
 | anything else | unsupported | `unsupported-platform`: "This computer's system is not supported by desktop control." |
 
 - In-task risk confirmations: in supervised drive the owner gets an approve/deny dialog (countdown clamped 1-120 s, 60 by default; no answer = deny). Every other mode still **denies** them (no one to ask).

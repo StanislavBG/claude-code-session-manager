@@ -1,4 +1,4 @@
-import { test, expect, chromium } from '@playwright/test'
+import { test, expect, chromium, type Browser, type Page } from '@playwright/test'
 import { build } from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,26 +19,51 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // with the pointer moved off the canvas so no hover dims the graph.
 const root = path.resolve(__dirname, '../..')
 
-test('Review MD network screenshots: pane light + dark, explorer Graph view', async ({}, testInfo) => {
+type Scheme = 'light' | 'dark'
+interface Assets { css: string; bundle: string }
+
+async function buildAssets(): Promise<Assets> {
   const css = ensureWebCss(root)
   const bundle = (await build({
     entryPoints: [path.join(__dirname, 'project-home-entry.tsx')],
     bundle: true, write: false, format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: '"0.0.0"' },
   })).outputFiles[0].text
+  return { css, bundle }
+}
 
+/** The Tools tab in its own 1440px-wide context; `query` adds entry flags such as `&fixing=1`. */
+async function openTools(browser: Browser, { css, bundle }: Assets, scheme: Scheme, query = ''): Promise<Page> {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, colorScheme: scheme })
+  const page = await ctx.newPage()
+  await page.route('http://fx.test/**', (r) =>
+    r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
+  )
+  await page.goto(`http://fx.test/?tab=tools${query}`)
+  await page.addScriptTag({ content: bundle })
+  if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
+  return page
+}
+
+/** No fix row and no card header is wider than its box, at 1440px and 1024px. Leaves the page at 1024px. */
+async function expectFixListFits(page: Page) {
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1100 })
+    const boxes = await page.locator('[data-testid="md-fix-row"], [data-testid="md-fix-header"]').evaluateAll((els) =>
+      els.map((el) => ({ id: el.getAttribute('data-testid'), scroll: el.scrollWidth, client: el.clientWidth })),
+    )
+    expect(boxes.map((b) => b.id)).toEqual(['md-fix-header', 'md-fix-row', 'md-fix-row', 'md-fix-row', 'md-fix-row'])
+    for (const b of boxes) expect(b.scroll, `${b.id} at ${width}px`).toBeLessThanOrEqual(b.client + 1)
+  }
+}
+
+test('Review MD network screenshots: pane light + dark, explorer Graph view', async ({}, testInfo) => {
+  const assets = await buildAssets()
   const shots: string[] = []
   const browser = await chromium.launch() // never Electron
   try {
     for (const scheme of ['light', 'dark'] as const) {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, colorScheme: scheme })
-      const page = await ctx.newPage()
-      await page.route('http://fx.test/**', (r) =>
-        r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` }),
-      )
-      await page.goto('http://fx.test/?tab=tools')
-      await page.addScriptTag({ content: bundle })
-      if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
+      const page = await openTools(browser, assets, scheme)
 
       await expect(page.getByTestId('project-home-tool-content')).toHaveAttribute('data-macro-id', 'builtin-review-md-network')
       await expect(page.locator('[data-testid="project-home-tool"][aria-current="true"]')).toHaveAttribute('data-macro-id', 'builtin-review-md-network')
@@ -121,7 +146,7 @@ test('Review MD network screenshots: pane light + dark, explorer Graph view', as
         await page.screenshot({ path: graph })
         shots.push(graph)
       }
-      await ctx.close()
+      await page.context().close()
     }
   } finally {
     await browser.close()
@@ -130,5 +155,78 @@ test('Review MD network screenshots: pane light + dark, explorer Graph view', as
   expect(shots.map((p) => path.basename(p)).sort()).toEqual([
     'review-md-network-dark.png', 'review-md-network-explorer-graph.png', 'review-md-network-light.png',
     'review-md-network-map-dark.png', 'review-md-network-map-light.png',
+  ])
+})
+
+test('Review MD network fix actions: Fix all, Comment and Fix session open render and fit', async ({}, testInfo) => {
+  const assets = await buildAssets()
+  const comment = 'Keep the short rule in the map and move the reasoning to conventions.'
+  const shots: string[] = []
+  const shoot = async (page: Page, name: string) => {
+    await page.mouse.move(1, 1) // no hovered row
+    await page.waitForTimeout(300)
+    const file = testInfo.outputPath(name)
+    await page.screenshot({ path: file, fullPage: true })
+    shots.push(file)
+  }
+  const launches = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __launches: { macroId: string; extra?: string }[] }).__launches)
+
+  const browser = await chromium.launch() // never Electron
+  try {
+    for (const scheme of ['light', 'dark'] as const) {
+      const page = await openTools(browser, assets, scheme)
+      const rows = page.getByTestId('md-fix-row')
+      await expect(rows).toHaveCount(4)
+      // The fix macro is reached from the card only, never as a tool of its own.
+      await expect(page.locator('[data-testid="project-home-tool"][data-macro-id="builtin-review-md-network"]')).toHaveCount(1)
+      await expect(page.locator('[data-testid="project-home-tool"][data-macro-id="builtin-fix-md-network"]')).toHaveCount(0)
+      await expect(page.getByTestId('project-home-tools')).not.toContainText('Fix MD network')
+
+      const fixAll = page.getByTestId('md-fix-all')
+      await expect(fixAll).toHaveText('Fix all (4)')
+      await expect(fixAll).toBeEnabled()
+      await expect(page.getByTestId('md-fix-fixing')).toHaveCount(0)
+      await rows.first().getByTestId('md-fix-comment').click()
+      await rows.first().getByTestId('md-fix-note').fill(comment)
+      await expect(rows.first().getByTestId('md-fix-comment')).toHaveText('Comment added')
+      await shoot(page, `md-network-fix-comment-${scheme}.png`)
+
+      expect(await launches(page)).toEqual([])
+      await fixAll.click()
+      const calls = await launches(page)
+      expect(calls.map((c) => c.macroId)).toEqual(['builtin-fix-md-network'])
+      expect(calls[0].extra!.split('\n').filter((l) => l.startsWith('Finding: '))).toEqual([
+        'Finding: duplicate:CLAUDE.md|docs/conventions.md',
+        'Finding: duplicate:src/CLAUDE.md|docs/architecture.md',
+        'Finding: broken-link:docs/conventions.md -> local-notes.md',
+        'Finding: orphan:notes/',
+      ])
+      expect(calls[0].extra).toContain(comment)
+
+      await expectFixListFits(page)
+      if (scheme === 'light') await shoot(page, 'md-network-fix-narrow.png')
+      await page.context().close()
+    }
+
+    // `fixing=1` seeds one active fix session covering the first row.
+    const page = await openTools(browser, assets, 'light', '&fixing=1')
+    const rows = page.getByTestId('md-fix-row')
+    await expect(rows).toHaveCount(4)
+    await expect(page.getByTestId('md-fix-fixing')).toHaveCount(1)
+    const covered = rows.first()
+    await expect(covered.getByTestId('md-fix-fixing')).toHaveText('Fix session open')
+    await expect(covered.getByRole('button', { name: 'Open session' })).toBeVisible()
+    await expect(covered.getByTestId('md-fix-fix')).toBeEnabled()
+    await expect(page.getByTestId('md-fix-all')).toHaveText('Fix all (3)')
+    await covered.getByTestId('md-fix-comment').click()
+    await expectFixListFits(page)
+    await page.context().close()
+  } finally {
+    await browser.close()
+  }
+  for (const p of shots) expect(fs.statSync(p).size).toBeGreaterThan(10_000)
+  expect(shots.map((p) => path.basename(p)).sort()).toEqual([
+    'md-network-fix-comment-dark.png', 'md-network-fix-comment-light.png', 'md-network-fix-narrow.png',
   ])
 })

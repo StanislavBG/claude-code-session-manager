@@ -2,7 +2,8 @@
 // key buttons + ProjectPagesSection (the whole Project Home document, laid out as
 // ProjectHome lays it out) with a stub window.api. `?tab=tools` opens the Tools tab
 // (md-network-shots.spec.ts); the stub mdNetwork scan holds 2 duplicate pairs,
-// 1 localOnly broken link and 1 orphan group.
+// 1 localOnly broken link and 1 orphan group. `&fixing=1` also seeds one active fix session
+// covering the first fix row. Every onLaunch call is recorded on `window.__launches`.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ProjectPagesSection } from '../../src/renderer/components/tabs/projecthome/projectpages/ProjectPagesSection'
@@ -11,6 +12,9 @@ import {
   libraryKeyStats,
   type ProjectHomeTab,
 } from '../../src/renderer/components/tabs/projecthome/projectpages/ProjectHomeKeyButtons'
+import { buildFixList } from '../../src/renderer/components/tabs/projecthome/projectpages/MdFixList'
+import { FIX_MD_NETWORK_MACRO_ID, composeFixRequest } from '../../src/renderer/components/tabs/projecthome/projectpages/mdFixRequest'
+import { usePromptSessions } from '../../src/renderer/state/promptSessions'
 
 const now = Date.now()
 const iso = (agoMin: number) => new Date(now - agoMin * 60_000).toISOString()
@@ -134,8 +138,25 @@ const reviewMacro = {
     { name: 'mode', label: 'Mode', options: ['Full review', 'Drift check'], default: 'Full review', required: true },
   ],
 }
-const macros = [macro('builtin-project-home', 'Project Home'), macro('builtin-demo-video', 'Demo Video'), reviewMacro] as any
-const initialTab: ProjectHomeTab = new URLSearchParams(location.search).get('tab') === 'tools' ? 'tools' : 'pages'
+const macros = [macro('builtin-project-home', 'Project Home'), macro('builtin-demo-video', 'Demo Video'), reviewMacro, macro(FIX_MD_NETWORK_MACRO_ID, 'Fix MD network')] as any
+const params = new URLSearchParams(location.search)
+const initialTab: ProjectHomeTab = params.get('tab') === 'tools' ? 'tools' : 'pages'
+
+const launches: { macroId: string; extra?: string }[] = []
+;(window as any).__launches = launches
+
+if (params.get('fixing') === '1') {
+  const id = 'fix-session'
+  usePromptSessions.setState({
+    sessions: {
+      [id]: {
+        id, cwd: '/fx', claudeSessionId: id, status: 'active', createdAt: iso(3), completedAt: null, tag: 'bug',
+        goalText: composeFixRequest(buildFixList(mdNetwork as any).slice(0, 1), {}).text,
+        source: { producer: 'new-epic-ui', macroId: FIX_MD_NETWORK_MACRO_ID },
+      },
+    },
+  })
+}
 
 function Shell() {
   const [tab, setTab] = useState<ProjectHomeTab>(initialTab)
@@ -149,7 +170,7 @@ function Shell() {
         videos={libraryKeyStats(videos, undefined)}
         findingsCount={findings}
       />
-      <ProjectPagesSection tab={tab} cwd="/fx" knowledge={knowledge as any} videos={videos as any} loaded macros={macros} launching={null} onLaunch={() => {}} onFindingsCount={(_cwd, n) => setFindings(n)} />
+      <ProjectPagesSection tab={tab} cwd="/fx" knowledge={knowledge as any} videos={videos as any} loaded macros={macros} launching={null} onLaunch={(m, extra) => launches.push({ macroId: m.id, extra })} onOpenSession={() => {}} onFindingsCount={(_cwd, n) => setFindings(n)} />
     </div>
   )
 }

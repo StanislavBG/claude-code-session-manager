@@ -257,5 +257,57 @@ describe('environmentDirs export', () => {
       '/p/.claude/environments', '/w/.claude/environments', '/h/.claude/session-manager/environments',
     ]);
     assert.deepEqual(environmentDirs({ projectRoot: '/p', worktreeDir: '/p' }), ['/p/.claude/environments']);
+    assert.deepEqual(environmentDirs({ projectRoot: '/p', worktreeDir: '/w', launchDir: '/w/app' }), [
+      '/p/.claude/environments', '/w/.claude/environments', '/w/app/.claude/environments',
+    ]);
+  });
+});
+
+describe('launchDir', () => {
+  it('protects the launch folder environments dir in the deny rules and denyWrite', () => {
+    const r = buildJobSandboxSettings({ ...BASE, launchDir: '/home/u/wt/job-1/app', agentType: 'dev-lead', environment: envFor('dev-lead'), deps: OK_DEPS });
+    const dir = '/home/u/wt/job-1/app/.claude/environments';
+    assert.ok(r.settings.sandbox.filesystem.denyWrite.includes(dir));
+    for (const t of ['Edit', 'Write']) assert.ok(r.settings.permissions.deny.includes(`${t}(/${dir}/**)`));
+  });
+});
+
+describe('gitCommonDir', () => {
+  /** @param {Record<string, unknown>} extra @param {string[]} [writeRoots] */
+  const build = (extra, writeRoots) => {
+    const environment = envFor('dev-lead');
+    return buildJobSandboxSettings({
+      ...BASE, agentType: 'dev-lead', deps: OK_DEPS, ...extra,
+      environment: writeRoots ? { ...environment, profile: { ...environment.profile, writeRoots } } : environment,
+    }).settings;
+  };
+  const gitRules = (/** @type {string} */ d) => [
+    `Edit(/${d}/hooks/**)`, `Write(/${d}/hooks/**)`, `Edit(/${d}/hooks)`, `Write(/${d}/hooks)`, `Edit(/${d}/config)`, `Write(/${d}/config)`,
+  ];
+  const protectedDirs = (/** @type {any} */ s, /** @type {string} */ d) => {
+    for (const p of [`${d}/hooks`, `${d}/config`]) assert.ok(s.sandbox.filesystem.denyWrite.includes(p));
+    for (const rule of gitRules(d)) assert.ok(s.permissions.deny.includes(rule), rule);
+  };
+
+  it('grants a git dir outside the project and protects its hooks and config', () => {
+    const before = build({});
+    const s = build({ gitCommonDir: '/home/u/.git' });
+    assert.deepEqual(s.sandbox.filesystem.allowWrite, [...before.sandbox.filesystem.allowWrite, '/home/u/.git']);
+    protectedDirs(s, '/home/u/.git');
+  });
+
+  it('repo root: same allowWrite, hooks and config protected', () => {
+    const s = build({ gitCommonDir: '/home/u/proj/.git' });
+    assert.deepEqual(s.sandbox.filesystem.allowWrite, build({}).sandbox.filesystem.allowWrite);
+    protectedDirs(s, '/home/u/proj/.git');
+  });
+
+  it('a profile without {projectRoot}/.git gains no write access', () => {
+    assert.deepEqual(build({ gitCommonDir: '/home/u/.git' }, ['{worktree}', '{tmp}']), build({}, ['{worktree}', '{tmp}']));
+  });
+
+  it('null or relative leaves the policy as before', () => {
+    assert.deepEqual(build({ gitCommonDir: null }), build({}));
+    assert.deepEqual(build({ gitCommonDir: '.git' }), build({}));
   });
 });

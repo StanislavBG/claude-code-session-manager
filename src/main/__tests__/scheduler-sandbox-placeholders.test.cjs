@@ -22,6 +22,15 @@ describe('prepareJobSandboxDirs', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('prepares the launch folder too, and the hooks folder only when the policy protects it', () => {
+    const dirs = [];
+    const args = { cwd: '/r/app', spawnCwd: '/w', launchCwd: '/w/app', homeDir: '/h', gitCommonDir: '/r/.git', prepare: (d) => dirs.push(d) };
+    const env = ['/r/app/.claude/environments', '/w/.claude/environments', '/w/app/.claude/environments', '/h/.claude/session-manager/environments'];
+    prepareJobSandboxDirs({ ...args, policy: { level: 'os-sandbox', settings: { sandbox: { filesystem: { denyWrite: ['/r/.git/hooks'] } } } } });
+    prepareJobSandboxDirs({ ...args, policy: OS });
+    assert.deepEqual(dirs, [[...env, '/r/.git/hooks'], env]);
+  });
+
   it('does nothing for a tool-rules policy', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-prep-'));
     const env = path.join(root, '.claude', 'environments');
@@ -52,6 +61,13 @@ describe('sweepJobPlaceholders', () => {
     const r = rec();
     sweepJobPlaceholders({ policy: OS, cwd: '/p', spawnCwd: '/w', sweep: r.sweep });
     assert.deepEqual(r.calls.map((c) => c.root), ['/p', '/w']);
+  });
+
+  it('also sweeps a distinct launch folder, once', () => {
+    const r = rec();
+    sweepJobPlaceholders({ policy: OS, cwd: '/p', spawnCwd: '/w', launchCwd: '/w/app', sweep: r.sweep });
+    sweepJobPlaceholders({ policy: OS, cwd: '/p', spawnCwd: '/p', launchCwd: '/p', sweep: r.sweep });
+    assert.deepEqual(r.calls.map((c) => c.root), ['/p', '/w', '/w/app', '/p']);
   });
 
   it('never sweeps for a non-os-sandbox policy', () => {
@@ -91,6 +107,13 @@ describe('cleanupJobSandbox', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].policy, OS);
     assert.equal(calls[0].isBusy(), false);
+  });
+
+  it('passes the launch folder on to the sweep', async () => {
+    const calls = [];
+    cleanupJobSandbox(base({ tmpDir: null, launchCwd: '/w/app', policy: OS, readQueue: async () => ({ jobs: [] }), sweep: (a) => calls.push(a) }));
+    await flush();
+    assert.equal(calls[0].launchCwd, '/w/app');
   });
 
   it('null policy never sweeps but removes tmpDir', async () => {

@@ -173,13 +173,16 @@ function denyRulesFor(abs) {
 
 /**
  * Environment-profile dirs a job must never write (its own sandbox boundary is the architect's call).
- * @param {{ projectRoot?: string, worktreeDir?: string, homeDir?: string }} dirs
+ * `worktreeDir` is the top of the checkout; `launchDir` the folder the job starts in (a subfolder
+ * of it when the project is a subfolder of its repo).
+ * @param {{ projectRoot?: string, worktreeDir?: string, launchDir?: string|null, homeDir?: string }} dirs
  * @returns {string[]}
  */
-function environmentDirs({ projectRoot, worktreeDir, homeDir }) {
+function environmentDirs({ projectRoot, worktreeDir, launchDir, homeDir }) {
   const out = [];
   if (projectRoot) out.push(path.join(projectRoot, '.claude', 'environments'));
   if (worktreeDir) out.push(path.join(worktreeDir, '.claude', 'environments'));
+  if (launchDir) out.push(path.join(launchDir, '.claude', 'environments'));
   if (homeDir) out.push(path.join(homeDir, '.claude', 'session-manager', 'environments'));
   return [...new Set(out)];
 }
@@ -188,6 +191,12 @@ function environmentDirs({ projectRoot, worktreeDir, homeDir }) {
 function envWriteDenyRulesFor(abs) {
   const p = `/${abs.replace(/^\/+/, '')}`;
   return [`Edit(/${p}/**)`, `Write(/${p}/**)`];
+}
+
+/** @param {string} abs */
+function gitPathDenyRulesFor(abs) {
+  const p = `/${abs.replace(/^\/+/, '')}`;
+  return [`Edit(/${p})`, `Write(/${p})`, ...envWriteDenyRulesFor(abs)];
 }
 
 /**
@@ -225,6 +234,10 @@ function requireAbs(args, field) {
  * missing deps } and no argv — the caller parks the job, never spawns it; in
  * 'report' mode tool rules plus a `wouldBlock` entry.
  *
+ * `gitCommonDir` (absolute, resolved by the caller; null when unknown) is the
+ * git dir the job commits into. It counts only when the profile grants
+ * `{projectRoot}/.git`: then it is writable too, except its hooks and config.
+ *
  * @param {{
  *   agentType?: string|null,
  *   environment?: ResolvedEnvironment|null,
@@ -233,6 +246,8 @@ function requireAbs(args, field) {
  *   homeDir: string,
  *   tmpDir: string,
  *   artifactsDir?: string|null,
+ *   launchDir?: string|null,
+ *   gitCommonDir?: string|null,
  *   deps?: { available: boolean, missing?: string[] }|null,
  *   mode?: 'report'|'enforce'|string|null,
  * }} args
@@ -247,6 +262,8 @@ function buildJobSandboxSettings(args) {
   // The run's SM_ARTIFACTS_DIR staging folder (outside the worktree): writable
   // so a job's own copy there succeeds; harvestJobArtifacts ingests it.
   const artifactsDir = typeof raw.artifactsDir === 'string' && path.isAbsolute(raw.artifactsDir) ? raw.artifactsDir : null;
+  const launchDir = typeof raw.launchDir === 'string' && path.isAbsolute(raw.launchDir) ? raw.launchDir : null;
+  const gitCommonDir = typeof raw.gitCommonDir === 'string' && path.isAbsolute(raw.gitCommonDir) ? raw.gitCommonDir : null;
   const agentType = typeof args.agentType === 'string' && args.agentType ? args.agentType : null;
   const deps = args.deps;
   const mode = normalizeMode(args.mode);
@@ -259,7 +276,7 @@ function buildJobSandboxSettings(args) {
   // built-ins already deny every VAULT_FILE_ROOTS entry via SANDBOX_SECRET_PATHS).
   const secretRel = [...new Set([...baseRel, ...credentialFilePaths(profile)])];
   const secretAbs = secretRel.map((p) => path.join(homeDir, p));
-  const envDirs = environmentDirs({ projectRoot, worktreeDir, homeDir });
+  const envDirs = environmentDirs({ projectRoot, worktreeDir, launchDir, homeDir });
   const deny = [...secretAbs.flatMap(denyRulesFor), ...envDirs.flatMap(envWriteDenyRulesFor)];
 
   /** @type {WouldBlock[]} */
@@ -300,10 +317,18 @@ function buildJobSandboxSettings(args) {
 
   const hosts = networkHosts(profile.network);
   const denyTools = [...(profile.webFetch ? [] : ['WebFetch']), ...(profile.webSearch ? [] : ['WebSearch'])];
+  const writeRoots = expandRoots(profile.writeRoots, { worktreeDir, projectRoot, homeDir, tmpDir });
+  // A project in a subfolder of its repo has no {projectRoot}/.git: git writes
+  // into the repo's common dir, so the grant follows it there.
+  const projectGit = path.join(projectRoot, '.git');
+  const gitDir = gitCommonDir && writeRoots.some((r) => path.resolve(r) === projectGit) ? gitCommonDir : null;
+  // Stated here because the CLI's own protection of hooks and config is only
+  // known to cover the start folder's .git.
+  const gitProtected = gitDir ? [path.join(gitDir, 'hooks'), path.join(gitDir, 'config')] : [];
   const settings = {
     permissions: {
       allow: ['Read(//**)', 'Glob', 'Grep', 'Bash', 'Skill', 'Agent', 'ToolSearch', 'TodoWrite'],
-      deny: [...deny, ...denyTools],
+      deny: [...deny, ...gitProtected.flatMap(gitPathDenyRulesFor), ...denyTools],
     },
     sandbox: {
       enabled: true,
@@ -312,16 +337,17 @@ function buildJobSandboxSettings(args) {
       autoAllowBashIfSandboxed: true,
       filesystem: {
         // .git: a job worktree commits into the main checkout's .git (objects,
-        // refs, worktrees/<name>); the CLI sandbox keeps .git/hooks and
-        // .git/config read-only itself. The roots come from the profile.
+        // refs, worktrees/<name>); denyWrite below keeps its hooks and config
+        // read-only. The roots come from the profile.
         allowWrite: [
-          ...expandRoots(profile.writeRoots, { worktreeDir, projectRoot, homeDir, tmpDir }),
+          ...writeRoots,
           ...(artifactsDir ? [artifactsDir] : []),
+          ...(gitDir && gitDir !== projectGit ? [gitDir] : []),
         ],
         denyRead: secretAbs,
         // Bash writes into the environment-profile dirs: `sandbox.filesystem.denyWrite`
         // (confirmed in the native binary of Claude Code 2.1.332 next to allowWrite/denyRead).
-        denyWrite: envDirs,
+        denyWrite: [...envDirs, ...gitProtected],
       },
       credentials: { files: secretAbs.map((p) => ({ path: p, mode: 'deny' })) },
       // 'open' network: no allow-list at all.

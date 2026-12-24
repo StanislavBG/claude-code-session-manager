@@ -6877,6 +6877,29 @@ function resolveJobSandboxDeps() {
   return jobSandboxDeps;
 }
 
+/**
+ * The git common dir of the repo `cwd` is in, for the job sandbox policy, or
+ * null (no repo, or the lookup failed). When it is `<cwd>/.git` itself, that
+ * spelling is returned, so the policy sees the root it already grants. Never throws.
+ * @param {string} cwd
+ * @param {(cwd: string, args: string[], opts?: any) => Promise<string>} [git]
+ * @returns {Promise<string|null>}
+ */
+async function resolveJobGitCommonDir(cwd, git = execGitAt) {
+  try {
+    const out = (await git(cwd, ['rev-parse', '--git-common-dir'], { timeout: 10_000 })).trim();
+    if (!out) return null;
+    // git answers relative to the real cwd (see worktreeDeps.addExcludeLines).
+    const commonDir = path.resolve(fs.realpathSync(cwd), out);
+    const ownGit = path.join(cwd, '.git');
+    let same = false;
+    try { same = fs.realpathSync(ownGit) === fs.realpathSync(commonDir); } catch { /* no <cwd>/.git */ }
+    return same ? ownGit : commonDir;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- execution ----------
 
 // Allocates the runId/dir pair at dispatch time WITHOUT creating the
@@ -7562,6 +7585,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   await ensureTimeoutShimOnce();
 
   const validatorEstimate = await resolveValidatorEstimate(job);
+  // Only an os-sandbox policy uses it.
+  const gitCommonDir = resolveJobSandboxDeps().available ? await resolveJobGitCommonDir(cwd) : null;
 
   return await new Promise((resolve) => {
     const claudeBin = resolveClaudeBin();
@@ -7808,14 +7833,16 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     const removeSandboxTmp = () => {
       const p = sweepPolicy;
       sweepPolicy = null;
-      cleanupJobSandbox({ tmpDir: sandboxTmpDir, policy: p, cwd, spawnCwd: checkoutTop, slug: job.slug, readQueue, defaultProjectCwd: DEFAULT_PROJECT_CWD, log: (m) => safeLog(`${m}\n`) });
+      cleanupJobSandbox({ tmpDir: sandboxTmpDir, policy: p, cwd, spawnCwd: checkoutTop, launchCwd: spawnCwd, slug: job.slug, readQueue, defaultProjectCwd: DEFAULT_PROJECT_CWD, log: (m) => safeLog(`${m}\n`) });
       sandboxTmpDir = null;
     };
     const sandboxPolicy = buildJobSandboxSettings({
       agentType: sandboxAgentType,
       environment: jobEnvironment,
       worktreeDir: checkoutTop,
+      launchDir: spawnCwd,
       projectRoot: cwd,
+      gitCommonDir,
       homeDir: os.homedir(),
       tmpDir: sandboxTmpDir || os.tmpdir(),
       artifactsDir: childEnv.SM_ARTIFACTS_DIR || null,
@@ -7842,7 +7869,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       resolve({ exitCode: -1, durationMs: 0, error: refusalError, sessionId, personaRefusal: { code, detail } });
       return;
     }
-    prepareJobSandboxDirs({ policy: sandboxPolicy, cwd, spawnCwd: checkoutTop, homeDir: os.homedir(), log: (m) => safeLog(`${m}\n`) });
+    prepareJobSandboxDirs({ policy: sandboxPolicy, cwd, spawnCwd: checkoutTop, launchCwd: spawnCwd, gitCommonDir, homeDir: os.homedir(), log: (m) => safeLog(`${m}\n`) });
     sweepPolicy = sandboxPolicy;
     // childEnv was built (and cleanChildEnv already ran) above.
     Object.assign(childEnv, sandboxChildEnv(sandboxPolicy, sandboxTmpDir || os.tmpdir()));
@@ -17167,27 +17194,30 @@ queueOps.bindQueueAccess({
 });
 
 /**
- * Before an os-sandbox spawn, make the environment denyWrite dirs real
- * directories so bwrap binds over a dir instead of leaving a 0-byte file.
- * @param {{ policy: any, cwd: string, spawnCwd: string, homeDir: string, log?: (m: string) => void, prepare?: Function }} a
+ * Before an os-sandbox spawn, make the denyWrite dirs (environment profiles, and
+ * the git hooks folder when the policy protects it) real directories so bwrap
+ * binds over a dir instead of leaving a 0-byte file. `spawnCwd` is the worktree
+ * top, `launchCwd` the folder the job starts in.
+ * @param {{ policy: any, cwd: string, spawnCwd: string, launchCwd?: string, gitCommonDir?: string|null, homeDir: string, log?: (m: string) => void, prepare?: Function }} a
  */
-function prepareJobSandboxDirs({ policy, cwd, spawnCwd, homeDir, log, prepare = prepareDenyWriteDirs }) {
+function prepareJobSandboxDirs({ policy, cwd, spawnCwd, launchCwd, gitCommonDir, homeDir, log, prepare = prepareDenyWriteDirs }) {
   if (!policy || policy.level !== 'os-sandbox') return;
   try {
-    prepare(environmentDirs({ projectRoot: cwd, worktreeDir: spawnCwd, homeDir }), { log });
+    const dirs = environmentDirs({ projectRoot: cwd, worktreeDir: spawnCwd, launchDir: launchCwd, homeDir });
+    const hooksDir = gitCommonDir ? path.join(gitCommonDir, 'hooks') : null;
+    if (hooksDir && policy.settings?.sandbox?.filesystem?.denyWrite?.includes(hooksDir)) dirs.push(hooksDir);
+    prepare(dirs, { log });
   } catch { /* never blocks dispatch */ }
 }
 
 /**
  * After an os-sandbox job, sweep the CLI's untracked 0-byte placeholders from
- * the project root (and the worktree top, passed as spawnCwd, when distinct). Fire-and-forget.
- * @param {{ policy: any, cwd: string, spawnCwd?: string, log?: (m: string) => void, isBusy?: () => boolean, sweep?: Function }} a
+ * the project root, the worktree top (passed as spawnCwd) and the launch folder, each once. Fire-and-forget.
+ * @param {{ policy: any, cwd: string, spawnCwd?: string, launchCwd?: string, log?: (m: string) => void, isBusy?: () => boolean, sweep?: Function }} a
  */
-function sweepJobPlaceholders({ policy, cwd, spawnCwd, log, isBusy, sweep = sweepSandboxPlaceholders }) {
+function sweepJobPlaceholders({ policy, cwd, spawnCwd, launchCwd, log, isBusy, sweep = sweepSandboxPlaceholders }) {
   if (!policy || policy.level !== 'os-sandbox') return;
-  const roots = [cwd];
-  if (spawnCwd && spawnCwd !== cwd) roots.push(spawnCwd);
-  for (const root of roots) {
+  for (const root of new Set([cwd, spawnCwd, launchCwd])) {
     if (!root) continue;
     try {
       const p = sweep(root, { log, isBusy });
@@ -17201,7 +17231,7 @@ function sweepJobPlaceholders({ policy, cwd, spawnCwd, log, isBusy, sweep = swee
  * fire-and-forget a placeholder sweep gated on no sibling job running in cwd.
  * Never throws; returns undefined.
  */
-function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, slug, readQueue, defaultProjectCwd, log, rm, sweep = sweepJobPlaceholders }) {
+function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, launchCwd, slug, readQueue, defaultProjectCwd, log, rm, sweep = sweepJobPlaceholders }) {
   const remove = rm || ((p) => fs.rmSync(p, { recursive: true, force: true }));
   if (tmpDir) {
     try { remove(tmpDir); } catch { /* never throws */ }
@@ -17212,7 +17242,7 @@ function cleanupJobSandbox({ tmpDir, policy, cwd, spawnCwd, slug, readQueue, def
       const queueCwd = (q && q.config && q.config.defaultCwd) || defaultProjectCwd;
       const running = (Array.isArray(q && q.jobs) ? q.jobs : []).filter((j) => j && j.slug !== slug && j.status === 'running');
       try {
-        sweep({ policy, cwd, spawnCwd, log, isBusy: () => running.some((j) => (j.cwd || queueCwd) === cwd) });
+        sweep({ policy, cwd, spawnCwd, launchCwd, log, isBusy: () => running.some((j) => (j.cwd || queueCwd) === cwd) });
       } catch { /* never throws */ }
     }).catch(() => {});
   } catch { /* never throws */ }
@@ -17282,6 +17312,7 @@ module.exports = {
   readScheduleHealth,
   readRunLog,
   readScheduleHistory,
+  resolveJobGitCommonDir,
   prepareJobSandboxDirs,
   sweepJobPlaceholders,
   cleanupJobSandbox,

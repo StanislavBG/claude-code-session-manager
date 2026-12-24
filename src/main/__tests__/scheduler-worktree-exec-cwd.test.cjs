@@ -19,20 +19,33 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { BUILTIN_ENVIRONMENTS } = require('../lib/claude/environmentProfiles.cjs');
 const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
 
 let tmpHome;
 let originalHome;
 let executeJob;
 let scheduler;
+let stubBin;
+const savedEnv = {};
 
 beforeAll(() => {
   originalHome = process.env.HOME;
+  // The scheduler probes its OS-sandbox binaries once per process, so stubs go on PATH before the
+  // first spawn: every job here gets an os-sandbox policy whatever the host has installed.
+  for (const k of ['PATH', 'SM_ENVIRONMENT_ENFORCEMENT', 'SM_JOB_SANDBOX']) savedEnv[k] = process.env[k];
+  stubBin = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sandbox-bins-'));
+  for (const name of ['bwrap', 'socat', 'sandbox-exec']) {
+    fs.writeFileSync(path.join(stubBin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  process.env.PATH = `${stubBin}${path.delimiter}${process.env.PATH}`;
+  process.env.SM_ENVIRONMENT_ENFORCEMENT = 'enforce';
+  delete process.env.SM_JOB_SANDBOX;
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-worktree-execcwd-'));
   process.env.HOME = tmpHome;
   scheduler = require('../scheduler.cjs');
@@ -41,6 +54,11 @@ beforeAll(() => {
 
 afterAll(() => {
   process.env.HOME = originalHome;
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  fs.rmSync(stubBin, { recursive: true, force: true });
   fs.rmSync(tmpHome, { recursive: true, force: true });
 });
 
@@ -138,6 +156,7 @@ function writeJobStub(cwdFile) {
     const path = require('path');
     const here = process.cwd();
     fs.writeFileSync(${JSON.stringify(cwdFile)}, here, 'utf8');
+    fs.writeFileSync(${JSON.stringify(`${cwdFile}.argv`)}, JSON.stringify(process.argv), 'utf8');
     if (here.includes('session-manager-job-worktrees')) {
       const top = runGit(['rev-parse', '--show-toplevel']).trim();
       const put = (root, rel, text) => {
@@ -177,6 +196,9 @@ async function runProjectJob({ sub, commitProject = true }) {
   git(['commit', '-q', '-m', 'initial'], repo);
   if (!commitProject) fs.writeFileSync(path.join(project, 'a.txt'), 'a\n');
 
+  // A repo without a hooks folder: the prepare step must create it.
+  fs.rmSync(path.join(repo, '.git', 'hooks'), { recursive: true, force: true });
+
   const transcripts = path.join(tmpHome, '.claude', 'projects', `fake-${path.basename(repo)}`);
   fs.mkdirSync(transcripts, { recursive: true });
   fs.writeFileSync(path.join(transcripts, 't.jsonl'), JSON.stringify({ cwd: project }) + '\n');
@@ -198,6 +220,8 @@ async function runProjectJob({ sub, commitProject = true }) {
   fs.mkdirSync(runDir, { recursive: true });
   await scheduler.spawnJob({ slug, cwd: project, epicId: EPIC, artifactPaths }, `run-${slug}`, runDir, project);
 
+  const argv = JSON.parse(fs.readFileSync(`${cwdFile}.argv`, 'utf8'));
+  const settings = argv.map((a) => { try { return JSON.parse(a); } catch { return null; } }).find((v) => v && v.sandbox);
   const json = (name) => JSON.parse(fs.readFileSync(path.join(runDir, `${slug}.${name}.json`), 'utf8'));
   const history = path.join(stateDir, 'history.jsonl');
   const rows = [
@@ -205,7 +229,7 @@ async function runProjectJob({ sub, commitProject = true }) {
     ...(fs.existsSync(history) ? fs.readFileSync(history, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
   ];
   return {
-    repo, project, slug, runDir,
+    repo, project, slug, runDir, settings,
     ranIn: fs.readFileSync(cwdFile, 'utf8'),
     meta: json('meta'), supervisor: json('supervisor'),
     row: rows.find((r) => r.slug === slug),
@@ -213,6 +237,16 @@ async function runProjectJob({ sub, commitProject = true }) {
     artifacts: path.join(ops, 'artifacts', EPIC),
     cleanup: () => { for (const d of [repo, runDir]) fs.rmSync(d, { recursive: true, force: true }); },
   };
+}
+
+// The policy protects the hooks and config of the git dir it lets the job write to.
+function expectGitDirProtected(settings, gitDir) {
+  const { denyWrite } = settings.sandbox.filesystem;
+  expect(denyWrite).toEqual(expect.arrayContaining([`${gitDir}/hooks`, `${gitDir}/config`]));
+  expect(settings.permissions.deny).toEqual(expect.arrayContaining([
+    `Edit(/${gitDir}/hooks/**)`, `Write(/${gitDir}/hooks/**)`, `Edit(/${gitDir}/config)`, `Write(/${gitDir}/config)`,
+  ]));
+  expect(fs.statSync(path.join(gitDir, 'hooks')).isDirectory()).toBe(true);
 }
 
 test('a committed subfolder project: the job runs in <dir>/<subdir>, git steps keep the top, both folders are harvested', async () => {
@@ -235,6 +269,14 @@ test('a committed subfolder project: the job runs in <dir>/<subdir>, git steps k
     expect(['launch.md', 'top.md', 'both.md'].map(r.record)).toEqual(['launch', 'top', 'from launch']);
     expect(fs.readdirSync(r.artifacts).filter((n) => n.endsWith('.txt')).sort()).toEqual(['both.txt', 'launch.txt', 'top.txt']);
     expect(fs.readFileSync(path.join(r.artifacts, 'both.txt'), 'utf8')).toBe('from launch');
+    // The repo's real git folder is writable, its hooks and config are not.
+    const { allowWrite, denyWrite } = r.settings.sandbox.filesystem;
+    expect(allowWrite).toContain(path.join(r.repo, '.git'));
+    expectGitDirProtected(r.settings, path.join(r.repo, '.git'));
+    // Nothing is listed (so nothing is created) under the project's own, absent .git.
+    expect(denyWrite.filter((d) => d.startsWith(path.join(r.project, '.git')))).toEqual([]);
+    expect(fs.existsSync(path.join(r.project, '.git'))).toBe(false);
+    for (const d of [top, path.join(top, 'packages/app')]) expect(denyWrite).toContain(path.join(d, '.claude/environments'));
   } finally { r.cleanup(); }
 }, 60_000);
 
@@ -245,6 +287,11 @@ test('a repo-root project still runs at the worktree top and publishes each file
     expect(r.supervisor.execCwd).toBe(r.supervisor.worktreeDir);
     expect(r.row.status).toBe('completed');
     expect(fs.readdirSync(r.artifacts).filter((n) => n.endsWith('.txt')).sort()).toEqual(['both.txt', 'launch.txt', 'top.txt']);
+    const { allowWrite } = r.settings.sandbox.filesystem;
+    expect(allowWrite.filter((d) => /\.git$/.test(d))).toEqual([path.join(r.repo, '.git')]);
+    // The profile's roots plus the run's artifacts folder: no extra entry.
+    expect(allowWrite).toHaveLength(BUILTIN_ENVIRONMENTS['headless-default'].writeRoots.length + 1);
+    expectGitDirProtected(r.settings, path.join(r.repo, '.git'));
   } finally { r.cleanup(); }
 }, 60_000);
 
@@ -259,7 +306,7 @@ test('an uncommitted subfolder project runs in place and is never deferred', asy
   } finally { r.cleanup(); }
 }, 60_000);
 
-test('the sandbox and its setup/cleanup get the worktree top, not the launch folder', async () => {
+test('the sandbox gets the worktree top and protects the environments folder of both the top and the launch folder', async () => {
   const main = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-top-main-'));
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-top-wt-'));
   const launch = path.join(top, 'app');
@@ -277,13 +324,60 @@ test('the sandbox and its setup/cleanup get the worktree top, not the launch fol
       process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }) + '\\n');
     ` });
     await executeJob({ slug, cwd: main }, runDir, main, () => Promise.resolve(), launch, null, null, null, null, true, null, top);
-    // Tool rules and the OS sandbox both deny writes to <worktreeDir>/.claude/environments.
     const argv = fs.readFileSync(argvFile, 'utf8');
-    expect(argv).toContain(`${top}/.claude/environments`);
-    expect(argv).not.toContain(`${launch}/.claude/environments`);
+    for (const dir of [`${top}/.claude/environments`, `${launch}/.claude/environments`]) {
+      expect(argv).toContain(`Write(/${dir}/**)`);
+      expect(fs.statSync(dir).isDirectory()).toBe(true);
+    }
+    // `main` is in no repo: the policy keeps its profile roots and names no hooks folder.
+    expect(argv).toContain(`${main}/.git`);
+    expect(argv).not.toContain('.git/hooks');
     const rec = JSON.parse(fs.readFileSync(path.join(runDir, `${slug}.supervisor.json`), 'utf8'));
     expect(rec).toMatchObject({ execCwd: launch, worktreeDir: top });
   } finally {
     for (const d of [main, top, runDir]) fs.rmSync(d, { recursive: true, force: true });
   }
+});
+
+describe('resolveJobGitCommonDir', () => {
+  let dir;
+  beforeEach(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-common-dir-'))); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+  const initRepo = () => {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(repo, 'packages/app'), { recursive: true });
+    git(['init', '-q'], repo);
+    return repo;
+  };
+
+  test('repo root, plain or through a symlink: the project\'s own .git spelling', async () => {
+    const repo = initRepo();
+    const link = path.join(dir, 'link');
+    fs.symlinkSync(repo, link);
+    expect(await scheduler.resolveJobGitCommonDir(repo)).toBe(path.join(repo, '.git'));
+    expect(await scheduler.resolveJobGitCommonDir(link)).toBe(path.join(link, '.git'));
+  });
+
+  test('a subfolder, plain or through a symlink: the repo\'s real .git', async () => {
+    const repo = initRepo();
+    const link = path.join(dir, 'app-link');
+    fs.symlinkSync(path.join(repo, 'packages/app'), link);
+    expect(await scheduler.resolveJobGitCommonDir(path.join(repo, 'packages/app'))).toBe(path.join(repo, '.git'));
+    expect(await scheduler.resolveJobGitCommonDir(link)).toBe(path.join(repo, '.git'));
+  });
+
+  test('a linked worktree: the common dir of its main checkout', async () => {
+    const repo = initRepo();
+    git(['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], repo);
+    const wt = path.join(dir, 'wt');
+    git(['worktree', 'add', '-q', '--detach', wt], repo);
+    expect(await scheduler.resolveJobGitCommonDir(wt)).toBe(path.join(repo, '.git'));
+  });
+
+  test('no repo, a missing folder or a failing git: null, never a throw', async () => {
+    expect(await scheduler.resolveJobGitCommonDir(dir)).toBe(null);
+    expect(await scheduler.resolveJobGitCommonDir(path.join(dir, 'nope'))).toBe(null);
+    expect(await scheduler.resolveJobGitCommonDir(initRepo(), async () => { throw new Error('git'); })).toBe(null);
+    expect(await scheduler.resolveJobGitCommonDir(dir, async () => '\n')).toBe(null);
+  });
 });

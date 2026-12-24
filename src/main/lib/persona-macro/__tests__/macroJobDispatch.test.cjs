@@ -310,7 +310,7 @@ test('built-in press input is unchanged and the result adds entryId/stage', asyn
   expect(r).toEqual({ ok: true, slug: r.slug, epicId: 'epic-1', entryId: 'vid-x1', stage: null });
   const p = 'session-manager-operations/project-pages/videos/vid-x1/index.html';
   expect(d.createPrd.mock.calls[0][0]).toEqual({
-    title: 'Demo Video: background build', slug: r.slug, cwd: '/tmp/proj', agentType: macro.agentName, tag: macro.tag,
+    title: 'Demo Video: background build', slug: r.slug, cwd: '/tmp/proj', agentType: 'demo-video-builder', tag: macro.tag,
     deliverable: 'artifact', artifactPaths: [p], files: [p], estimateMinutes: macro.job.estimateMinutes,
     macroId: 'builtin-demo-video', sourcePromptId: 'epic-1', disposition: 'new-head',
     goal: `${macro.prompt}\n\nAdditional instructions: Video style: Fun\nReplace entry: vid-x1\n\nEntry id: vid-x1. Save with videoId = vid-x1.`,
@@ -320,7 +320,7 @@ test('built-in press input is unchanged and the result adds entryId/stage', asyn
       `A saved outcome is a passing result with no video: when a kind playbook says to stop with an outcome, ${OUT('vid-x1')} written during this run by project_video_outcome_write passes the gate in place of ${p}; save no video or review material and end with SCHEDULER_VERDICT: PASS.`,
     ],
     implementationNotes:
-      `Work as the ${macro.agentName} persona (your system prompt) end to end. This build was started from Project Home and no one is watching: never stop to ask. `
+      'Work on the demo-video-builder mission (your system prompt) end to end. This build was started from Project Home and no one is watching: never stop to ask. '
       + 'Build outside the repository (mktemp -d under ~/.cache). SM_PROJECT_ROOT is the project main checkout; the save tool writes there, so omit its cwd. '
       + 'This build is artifact-only (deliverable: artifact) and lands no commit by design: a green gate with no commit means SCHEDULER_VERDICT: PASS.',
     gate: [`timeout 60 node -e 'const f=require("fs");process.exit(${JSON.stringify([path.join('/tmp/proj', p), path.join('/tmp/proj', OUT('vid-x1'))])}.some((p)=>{try{const s=f.statSync(p);return s.size>0&&s.mtimeMs>1700000000000}catch{return false}})?0:1)'`],
@@ -598,4 +598,15 @@ test('ignoreActiveSlug matches the numbered queue row of an unnumbered dispatch 
   const other = mk({ listRows: async () => [row('3453-demo-video-build-other')] });
   const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, other);
   expect(r).toMatchObject({ ok: false, activeSlug: '3453-demo-video-build-other' });
+});
+
+test('agentType is the mission when one is set, else the agent; the notes name it the same way', async () => {
+  for (const job of [{}, { repoPaths: ['videos'] }]) {
+    const withMission = (await runTool(tool(job, { agentName: 'sm', mission: 'demo-video-builder' }))).i;
+    expect(withMission.agentType).toBe('demo-video-builder');
+    expect(withMission.implementationNotes).toContain('Work on the demo-video-builder mission (your system prompt)');
+    const without = (await runTool(tool(job))).i;
+    expect(without.agentType).toBe('video-maker');
+    expect(without.implementationNotes).toContain('Work as the video-maker persona (your system prompt)');
+  }
 });

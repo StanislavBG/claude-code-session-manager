@@ -2,8 +2,10 @@
 
 /**
  * macroJobDispatch.cjs — turn a built-in macro press into ONE artifact-only
- * scheduler PRD inside an existing Epic, so the build runs headless as the
- * macro's persona under the scheduler's budget instead of a chat turn.
+ * scheduler PRD inside an existing Epic, so the build runs headless under the
+ * scheduler's budget instead of a chat turn. The PRD's agentType is the macro's
+ * `mission` when it has one (the job runs on the mission's instructions and
+ * tools, with sm's model and effort), else its agentName.
  * Never mints an Epic (single-creator law): the caller supplies epicId.
  * A press may carry a lower per-run effort, written as the PRD's `effort` frontmatter.
  * A project's own Video tool (library macro, surface 'project-video', projects
@@ -188,11 +190,14 @@ async function dispatchMacroJob(
   }
 
   const saveTool = stage === 'review' ? 'the project_video_review_write tool' : 'the save tool your persona names';
+  const workAs = macro.mission
+    ? `Work on the ${macro.mission} mission (your system prompt)`
+    : `Work as the ${macro.agentName} persona (your system prompt)`;
   const input = {
     title: `${macro.label}: ${stage === 'review' ? 'review material' : 'background build'}`,
     slug,
     cwd,
-    agentType: macro.agentName,
+    agentType: macro.mission || macro.agentName,
     tag: macro.tag,
     estimateMinutes: macro.job.estimateMinutes,
     macroId,
@@ -209,7 +214,7 @@ async function dispatchMacroJob(
         `This run must commit its changes under ${repoPaths.join(', ')} (stage only those paths). With nothing to commit it fails like any PRD.`,
       ],
       implementationNotes:
-        `Work as the ${macro.agentName} persona (your system prompt) end to end. This build was started from Project Home and no one is watching: never stop to ask. `
+        `${workAs} end to end. This build was started from Project Home and no one is watching: never stop to ask. `
         + 'SM_PROJECT_ROOT is the project main checkout; the save tool writes there, so omit its cwd. '
         + `This build lands a commit: change files only under ${repoPaths.join(', ')}, commit them, and never commit the saved entry.`,
     });
@@ -224,7 +229,7 @@ async function dispatchMacroJob(
         ...(outcomeRel ? [`A saved outcome is a passing result with no video: when a kind playbook says to stop with an outcome, ${outcomeRel} written during this run by project_video_outcome_write passes the gate in place of ${artifactPaths[0]}; save no video or review material and end with SCHEDULER_VERDICT: PASS.`] : []),
       ],
       implementationNotes:
-        `Work as the ${macro.agentName} persona (your system prompt) end to end. This build was started from Project Home and no one is watching: never stop to ask. `
+        `${workAs} end to end. This build was started from Project Home and no one is watching: never stop to ask. `
         + 'Build outside the repository (mktemp -d under ~/.cache). SM_PROJECT_ROOT is the project main checkout; the save tool writes there, so omit its cwd. '
         + 'This build is artifact-only (deliverable: artifact) and lands no commit by design: a green gate with no commit means SCHEDULER_VERDICT: PASS.',
     });

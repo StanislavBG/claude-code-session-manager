@@ -356,7 +356,9 @@ test('every built-in macro keeps builtinVersion === priorPrompts.length + 1', ()
 test('builtin-review-md-network is a job-less project-home macro with scope + mode inputs', () => {
   const crypto = require('node:crypto');
   const { MacroSchema, renderMacroPrompt, defaultMacroValues, ensureBuiltins } = require('../macroLibrary.cjs');
-  const sha = (id) => crypto.createHash('sha256').update(JSON.stringify(BUILTIN_MACROS.find((m) => m.id === id))).digest('hex');
+  // The pins predate missions: hashed with the mission as the agent again, they prove nothing else changed.
+  const beforeMissions = ({ mission, ...m }) => ({ ...m, agentName: mission || m.agentName });
+  const sha = (id) => crypto.createHash('sha256').update(JSON.stringify(beforeMissions(BUILTIN_MACROS.find((m) => m.id === id)))).digest('hex');
   expect(sha('builtin-project-home')).toBe('86684a527edca103fb7ae9612d412b86d5d4f546b122e6cc900fa9e6d2492113');
   expect(sha('builtin-demo-video')).toBe('ef7f5860334089504189f31b5c2ca51065a76d25943a9897c94bdff9de313afd');
   expect(sha('builtin-review-md-network')).toBe('f1397877706d2d40ca388e38ab3eb42470fa171e979801db2af654bc6d1ef26d');
@@ -403,19 +405,24 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   expect(out.macros.find((m) => m.id === 'review-md-network-d38ffd')).toBeUndefined();
 });
 
-test('builtin-competitor-matrix is a v1 project-home background job run by competitive-analyst', () => {
+test('builtin-competitor-matrix is a v2 project-home background job run by sm on the competitive-analyst mission', () => {
   expect(BUILTIN_MACROS.map((m) => m.id)).toEqual([
     'builtin-project-home', 'builtin-demo-video', 'builtin-review-md-network', 'builtin-competitor-matrix',
     'builtin-cpu-audit',
   ]);
   const c = BUILTIN_MACROS.find((m) => m.id === 'builtin-competitor-matrix');
   expect(Object.isFrozen(c)).toBe(true);
-  const { prompt, ...rest } = c;
+  const { prompt, priorPrompts, ...rest } = c;
   expect(rest).toEqual({
-    id: 'builtin-competitor-matrix', label: 'Competitor matrix', agentName: 'competitive-analyst',
-    tag: 'project-home-builder', surface: 'project-home', projects: ['*'], builtinVersion: 1, priorPrompts: [],
+    id: 'builtin-competitor-matrix', label: 'Competitor matrix', agentName: 'sm', mission: 'competitive-analyst',
+    tag: 'project-home-builder', surface: 'project-home', projects: ['*'], builtinVersion: 2,
     job: { estimateMinutes: 90, artifactPaths: ['session-manager-operations/project-pages/matrix/matrix.json'] },
   });
+  // v2 is v1 with only the subagent clause changed
+  const v2Clause = "general-purpose subagents (model haiku), each given the mission's Collector brief, one per competitor";
+  expect(prompt).toContain(v2Clause);
+  expect(priorPrompts).toEqual([prompt.replace(v2Clause, 'Haiku competitive-researcher subagents, one per competitor')]);
+  expect(prompt).not.toContain('competitive-researcher');
   expect('entryKind' in c.job).toBe(false);
   expect('inputs' in c).toBe(false);
   expect(Object.isFrozen(c.job)).toBe(true);
@@ -423,7 +430,7 @@ test('builtin-competitor-matrix is a v1 project-home background job run by compe
   expect(c.builtinVersion).toBe(c.priorPrompts.length + 1);
   for (const t of [
     "'Competitors:'", 'up to 4', 'semicolon-separated', "'auto'", 'saved matrix', '4 auto picks',
-    'project_matrix_read', 'competitive-researcher', 'Haiku', 'official announcements', 'dev blogs',
+    'project_matrix_read', 'general-purpose subagents', 'model haiku', 'Collector brief', 'official announcements', 'dev blogs',
     'changelogs', 'docs', 'rave about', 'ask for', "this repository's real features", 'groups',
     'sessionGoal', 'one project_matrix_write call',
   ]) expect(prompt).toContain(t);
@@ -601,4 +608,16 @@ test('persona makes every saved video play standalone: own-clock reduced motion,
   const kit = body.slice(body.indexOf('<kit>'), body.indexOf('</kit>'));
   expect(kit).toContain('node <kit>/standalone.cjs <built.html>');
   expect(body).toMatch(/7\. Self-check before saving:[^\n]*standalone\.cjs/);
+});
+
+test('the three background-job built-ins run on sm with a shipped mission; no other built-in has one', () => {
+  const { resolveShippedMission } = require('../missionLibrary.cjs');
+  const missions = Object.fromEntries(BUILTIN_MACROS.filter((m) => m.mission).map((m) => [m.id, m.mission]));
+  expect(missions).toEqual({
+    'builtin-project-home': 'project-home-builder',
+    'builtin-demo-video': 'demo-video-builder',
+    'builtin-competitor-matrix': 'competitive-analyst',
+  });
+  for (const m of BUILTIN_MACROS) expect(m.agentName).toBe('sm');
+  for (const id of Object.values(missions)) expect(resolveShippedMission(id)).toBeTruthy();
 });

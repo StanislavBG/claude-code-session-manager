@@ -175,7 +175,7 @@ describe('macros:job-status', () => {
 
 const tool = (over = {}) => ({
   id: 'tool-v', label: 'Short video', surface: 'project-video', projects: ['/p'],
-  agentName: 'demo-video-builder', tag: 'feature', prompt: 'Make {{topic}}',
+  agentName: 'sm', mission: 'demo-video-builder', tag: 'feature', prompt: 'Make {{topic}}',
   inputs: [{ name: 'topic', label: 'Topic', required: true }],
   job: { estimateMinutes: 10 }, ...over,
 });
@@ -349,7 +349,7 @@ describe('runToolJob — project-video runnable check', () => {
     const { deps } = setup({ checkProjectVideoToolRunnable: check, appendResponseEventWithReason, listMacros: vi.fn(async () => [tool({ job: { estimateMinutes: 10, review: true } })]) });
     const r = await runToolJob(deps, { cwd: '/p', macroId: 'tool-v', epicId: 'e1', inputValues: { topic: 'cats' } });
     expect(r).toEqual({ ok: false, error: 'persona cannot save its video' });
-    expect(check).toHaveBeenCalledWith({ cwd: '/p', agentName: 'demo-video-builder', job: { estimateMinutes: 10, review: true } });
+    expect(check).toHaveBeenCalledWith({ cwd: '/p', agentName: 'sm', job: { estimateMinutes: 10, review: true } });
     expect(deps.createPrd).not.toHaveBeenCalled();
     expect(deps.videoReview.recordDispatch).not.toHaveBeenCalled();
     expect(appendResponseEventWithReason).toHaveBeenCalledTimes(1);

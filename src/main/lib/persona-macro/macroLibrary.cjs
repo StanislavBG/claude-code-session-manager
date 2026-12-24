@@ -48,6 +48,12 @@
  * refuses it on a 'sessions' macro (VOICE_SURFACE_ONLY) and on a built-in
  * (VOICE_NOT_ON_BUILTIN); a read drops such a stale key.
  *
+ * A non-built-in 'project-video' macro run by `sm` may carry `mission`, the id of
+ * the mission its background job runs on (macroJobDispatch.cjs writes it as the
+ * PRD's agentType). saveMacro refuses it anywhere else, a save that moves the
+ * macro to another agent removes it, and a read drops a stale key. A built-in's
+ * mission is read live from BUILTIN_MACROS by withBuiltinJobs, never stored.
+ *
  * Plain Node, no Electron imports.
  */
 
@@ -59,6 +65,7 @@ const { writeJsonAtomic } = require('../util/atomicFs.cjs');
 const { EpicTagSchema } = require('../promptSessionSchema.cjs');
 const { WORK_TYPES } = require('../prd/workTypeLibrary.cjs');
 const { PERSONA_NAME_RE } = require('./personaResolve.cjs');
+const { MISSION_ID_RE } = require('./missionLibrary.cjs');
 const { schedulerHome } = require('../scheduler/schedulerPaths.cjs');
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
 
@@ -85,6 +92,34 @@ const VOICE_NOT_ON_BUILTIN = 'a built-in macro voiceId cannot be set';
 const { VOICE_ID_RE } = require('../demo-video-kit/voiceLibrary.cjs');
 const MacroVoiceIdSchema = z.string().regex(VOICE_ID_RE, 'invalid voiceId');
 const VOICE_SURFACES = new Set(['project-home', 'project-video']);
+
+const MISSION_AGENT = 'sm';
+const MISSION_SURFACE_ONLY = 'mission is allowed only on a Project Video tool';
+const MISSION_NOT_ON_BUILTIN = 'a built-in macro mission cannot be set';
+const MISSION_AGENT_ONLY = `mission is allowed only when the agent is ${MISSION_AGENT}`;
+const MacroMissionSchema = z.string().regex(MISSION_ID_RE, 'invalid mission');
+
+/** Agents the app used to ship; each one's work is now a mission run by sm. */
+const FORMER_SHIPPED_AGENTS = Object.freeze([
+  'blender-artist',
+  'competitive-analyst',
+  'competitive-researcher',
+  'demo-video-builder',
+  'dev-lead',
+  'forma-artist',
+  'md-network-curator',
+  'plan-reviewer',
+  'project-home-builder',
+  'validator',
+]);
+
+/** Why this macro cannot carry a mission, or null when it can. */
+function missionRefusal(macro) {
+  if (macro.builtin) return MISSION_NOT_ON_BUILTIN;
+  if (macro.surface !== 'project-video') return MISSION_SURFACE_ONLY;
+  if (macro.agentName !== MISSION_AGENT) return MISSION_AGENT_ONLY;
+  return null;
+}
 
 /** Repo-relative path a Project Video job may write: '/'-separated, inside the repo, outside ops/git state. */
 const JobRepoPathSchema = z.string().min(1).max(200).superRefine((v, ctx) => {
@@ -197,8 +232,9 @@ function renderMacroPrompt(prompt, inputs, values) {
 
 /**
  * A job outside a custom Project Video tool is stale (e.g. a stored or live
- * built-in job of a different shape): drop the key, keep the macro. saveMacro
- * refuses such a job outright; reads stay tolerant.
+ * built-in job of a different shape): drop the key, keep the macro. Same for a
+ * voiceId or mission the macro cannot carry. saveMacro refuses these outright;
+ * reads stay tolerant.
  */
 function stripForeignJob(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
@@ -209,6 +245,10 @@ function stripForeignJob(entry) {
   }
   if ('voiceId' in out && !(VOICE_SURFACES.has(out.surface) && !out.builtin)) {
     const { voiceId: _staleVoice, ...rest } = out;
+    out = rest;
+  }
+  if ('mission' in out && missionRefusal(out)) {
+    const { mission: _staleMission, ...rest } = out;
     out = rest;
   }
   return out;
@@ -235,6 +275,8 @@ const MacroObjectSchema = z.object({
   job: MacroJobSchema.optional(),
   // Default library voice; only on a non-built-in 'project-home' / 'project-video' macro.
   voiceId: MacroVoiceIdSchema.optional(),
+  // Mission the background job runs on; only on a non-built-in 'project-video' macro run by sm.
+  mission: MacroMissionSchema.optional(),
 }).superRefine((value, ctx) => {
   refineInputs(value, ctx);
   if (value.surface === 'project-video' && !isSingleProject(value.projects)) {
@@ -243,6 +285,10 @@ const MacroObjectSchema = z.object({
   if (value.voiceId !== undefined) {
     if (value.builtin) ctx.addIssue({ code: 'custom', path: ['voiceId'], message: VOICE_NOT_ON_BUILTIN });
     else if (!VOICE_SURFACES.has(value.surface)) ctx.addIssue({ code: 'custom', path: ['voiceId'], message: VOICE_SURFACE_ONLY });
+  }
+  if (value.mission !== undefined) {
+    const refusal = missionRefusal(value);
+    if (refusal) ctx.addIssue({ code: 'custom', path: ['mission'], message: refusal });
   }
 });
 const MacroSchema = z.preprocess(stripForeignJob, MacroObjectSchema);
@@ -268,6 +314,8 @@ const MacroSaveSchema = z.object({
   job: MacroJobSchema.nullable().optional(),
   // Omitted keeps the stored voiceId on update; `null` removes it. Only on a 'project-home' / 'project-video' macro.
   voiceId: MacroVoiceIdSchema.nullable().optional(),
+  // Omitted keeps the stored mission on update; `null` removes it. Only on a 'project-video' macro run by sm.
+  mission: MacroMissionSchema.nullable().optional(),
 }).superRefine(refineInputs);
 
 const MacroDeleteSchema = z.object({ id: MacroIdSchema });
@@ -501,9 +549,11 @@ function widenProjectHomeScope(macros) {
 }
 
 /**
- * Pure. The 'architect' persona was retired in favor of 'sm': any stored macro
- * with agentName 'architect' comes back with 'sm' (updatedAt untouched, same
- * reason as widenProjectHomeScope). The rewrite is unconditional — it never
+ * Pure. 'architect' and the FORMER_SHIPPED_AGENTS were retired in favor of 'sm':
+ * any stored macro naming one comes back with 'sm' (updatedAt untouched, same
+ * reason as widenProjectHomeScope). A 'project-video' macro with no mission also
+ * keeps a former shipped agent's name as its mission, so its job still runs on
+ * those instructions ('architect' was sm itself, so it has no mission). The rewrite is unconditional — it never
  * checks that sm.md is installed; a missing persona is installed at press time
  * by epicMint's first-use ensureBundledPersona (sm is bundled).
  * Returns `{ macros, changed }`.
@@ -511,9 +561,12 @@ function widenProjectHomeScope(macros) {
 function rewriteRetiredAgentNames(macros) {
   let changed = false;
   const next = macros.map((m) => {
-    if (m.agentName !== 'architect') return m;
+    const former = FORMER_SHIPPED_AGENTS.includes(m.agentName);
+    if (!former && m.agentName !== 'architect') return m;
     changed = true;
-    return { ...m, agentName: 'sm' };
+    const next = { ...m, agentName: MISSION_AGENT };
+    if (former && !m.mission && !missionRefusal(next)) next.mission = m.agentName;
+    return next;
   });
   return { macros: changed ? next : macros, changed };
 }
@@ -633,16 +686,19 @@ async function loadStore(filePath, opts) {
 // --- public API -------------------------------------------------------------
 
 /**
- * Decorate built-in entries with their live `job` declaration from BUILTIN_MACROS.
- * Never persisted: `job` is read at list time so a stored copy cannot freeze it.
+ * Decorate built-in entries with their live `job` and `mission` from BUILTIN_MACROS
+ * (`mission` only while the stored agentName is sm). Never persisted: both are read
+ * at list time so a stored copy cannot freeze them.
  * A non-built-in macro's stored job (a Project Video tool's) is returned unchanged.
  */
 function withBuiltinJobs(macros) {
   return macros.map((m) => {
     const b = BUILTIN_MACROS.find((x) => x.id === m.id);
     if (!b) return m;
-    const { job: _stale, ...rest } = m;
-    return b.job ? { ...rest, job: b.job } : rest;
+    const { job: _stale, mission: _staleMission, ...rest } = m;
+    if (b.job) rest.job = b.job;
+    if (b.mission && m.agentName === MISSION_AGENT) rest.mission = b.mission;
+    return rest;
   });
 }
 
@@ -654,8 +710,8 @@ function isProjectVideoTool(macro, cwd) {
   return isSingleProject(projects) && typeof cwd === 'string' && projects[0] === normalizeCwd(cwd);
 }
 
-/** Throws unless the merged save's surface/projects/job combination is allowed. */
-function assertSurfaceRules(saved, parsedJob, parsedVoiceId) {
+/** Throws unless the merged save's surface/projects/job/voiceId/mission combination is allowed. */
+function assertSurfaceRules(saved, parsedJob, parsedVoiceId, parsedMission) {
   if (saved.surface === 'project-video' && !isSingleProject(saved.projects)) {
     throw new Error(PROJECT_VIDEO_ONE_PROJECT);
   }
@@ -667,6 +723,10 @@ function assertSurfaceRules(saved, parsedJob, parsedVoiceId) {
     if (saved.builtin) throw new Error(VOICE_NOT_ON_BUILTIN);
     if (!VOICE_SURFACES.has(saved.surface)) throw new Error(VOICE_SURFACE_ONLY);
   }
+  if (parsedMission !== undefined && parsedMission !== null) {
+    const refusal = missionRefusal(saved);
+    if (refusal) throw new Error(refusal);
+  }
 }
 
 /** Apply the save's `voiceId` (omitted = keep, null = remove) and drop any voiceId the surface cannot carry. */
@@ -674,6 +734,13 @@ function applyVoiceId(saved, parsedVoiceId) {
   if (parsedVoiceId === null) delete saved.voiceId;
   else if (parsedVoiceId !== undefined) saved.voiceId = parsedVoiceId;
   if (!VOICE_SURFACES.has(saved.surface) || saved.builtin) delete saved.voiceId;
+}
+
+/** Apply the save's `mission` (omitted = keep, null = remove) and drop any mission the macro cannot carry. */
+function applyMission(saved, parsedMission) {
+  if (parsedMission === null) delete saved.mission;
+  else if (parsedMission !== undefined) saved.mission = parsedMission;
+  if (missionRefusal(saved)) delete saved.mission;
 }
 
 /** Apply the save's `job` (omitted = keep, null = remove) and drop any job the surface cannot carry. */
@@ -762,9 +829,10 @@ async function saveMacro(input, opts = {}) {
       }
       if (parsed.scriptStart === true) saved.scriptStart = true;
       else if (parsed.scriptStart === false) delete saved.scriptStart;
-      assertSurfaceRules(saved, parsed.job, parsed.voiceId);
+      assertSurfaceRules(saved, parsed.job, parsed.voiceId, parsed.mission);
       applyJob(saved, parsed.job);
       applyVoiceId(saved, parsed.voiceId);
+      applyMission(saved, parsed.mission);
       assertPlaceholdersDeclared(saved);
       macros[idx] = saved;
     } else {
@@ -788,9 +856,10 @@ async function saveMacro(input, opts = {}) {
         saved.autoStartTargets = normalizeProjects(parsed.autoStartTargets);
       }
       if (parsed.scriptStart === true) saved.scriptStart = true;
-      assertSurfaceRules(saved, parsed.job, parsed.voiceId);
+      assertSurfaceRules(saved, parsed.job, parsed.voiceId, parsed.mission);
       applyJob(saved, parsed.job);
       applyVoiceId(saved, parsed.voiceId);
+      applyMission(saved, parsed.mission);
       assertPlaceholdersDeclared(saved);
       macros.push(saved);
     }
@@ -884,6 +953,10 @@ module.exports = {
   VOICE_ID_RE,
   VOICE_SURFACE_ONLY,
   VOICE_NOT_ON_BUILTIN,
+  MISSION_SURFACE_ONLY,
+  MISSION_NOT_ON_BUILTIN,
+  MISSION_AGENT_ONLY,
+  FORMER_SHIPPED_AGENTS,
   MACRO_INPUT_MAX_LEN,
   MACRO_PLACEHOLDER_RE,
   MacroInputSchema,

@@ -485,7 +485,7 @@ test('real BUILTIN_MACROS seed as expected', async () => {
   const listed = await lib.listMacros(o);
   expect(listed.map((m) => m.id).sort()).toEqual(['builtin-competitor-matrix', 'builtin-cpu-audit', 'builtin-demo-video', 'builtin-project-home', 'builtin-review-md-network']);
   const projectHome = listed.find((m) => m.id === 'builtin-project-home');
-  expect(projectHome).toMatchObject({ label: 'Project Home', agentName: 'project-home-builder', tag: 'project-home-builder', surface: 'project-home' });
+  expect(projectHome).toMatchObject({ label: 'Project Home', agentName: 'sm', mission: 'project-home-builder', tag: 'project-home-builder', surface: 'project-home' });
 });
 
 test('builtin-cpu-audit retires the custom cpu-audit-fixes-8bd5d1 copy: one CPU audit button, shown everywhere', async () => {
@@ -1263,4 +1263,108 @@ test('list rewrites stored architect macros to sm once and persists it; sm macro
   await lib.listMacros(opts);
   expect(fs.statSync(filePath).mtimeMs).toBe(mtime);
   expect(spy).not.toHaveBeenCalled();
+});
+
+// --- mission: what a Project Video tool's background job runs on, only under sm ----
+
+const STAMP = '2026-01-01T00:00:00.000Z';
+const mv = (o = {}) => pv({ agentName: 'sm', ...o });
+const diskMacros = () => JSON.parse(fs.readFileSync(filePath, 'utf8')).macros;
+const writeMacros = (macros) => fs.writeFileSync(filePath, JSON.stringify({ version: 1, macros }));
+const realOpts = () => ({ filePath, listPersonas: async () => [] });
+
+test('mission: stored on a project-video sm tool; omitted keeps it, null removes it, a new one replaces it', async () => {
+  const saved = await lib.saveMacro(mv({ mission: 'demo-video-builder' }), opts);
+  expect(saved.mission).toBe('demo-video-builder');
+  expect((await lib.listMacros(opts))[0].mission).toBe('demo-video-builder');
+  expect(diskMacros()[0].mission).toBe('demo-video-builder');
+  expect((await lib.saveMacro(mv({ id: saved.id, label: 'Renamed' }), opts)).mission).toBe('demo-video-builder');
+  expect((await lib.saveMacro(mv({ id: saved.id, mission: 'my-mission' }), opts)).mission).toBe('my-mission');
+  expect('mission' in (await lib.saveMacro(mv({ id: saved.id, mission: null }), opts))).toBe(false);
+  expect('mission' in diskMacros()[0]).toBe(false);
+});
+
+test('mission: refused on another surface, another agent, a built-in, and when malformed', async () => {
+  const m = { mission: 'demo-video-builder' };
+  await expect(lib.saveMacro(base({ agentName: 'sm', ...m }), opts)).rejects.toThrow(lib.MISSION_SURFACE_ONLY);
+  await expect(lib.saveMacro(base({ agentName: 'sm', surface: 'project-home', ...m }), opts)).rejects.toThrow(lib.MISSION_SURFACE_ONLY);
+  await expect(lib.saveMacro(pv(m), opts)).rejects.toThrow(lib.MISSION_AGENT_ONLY);
+  for (const bad of ['Demo', '1x', '-x', 'a b', 'a/b', '']) {
+    await expect(lib.saveMacro(mv({ mission: bad }), opts)).rejects.toThrow();
+  }
+  const demo = (await lib.listMacros(realOpts())).find((x) => x.id === 'builtin-demo-video');
+  const { id, label, agentName, tag, prompt } = demo;
+  await expect(lib.saveMacro({ id, label, agentName, tag, prompt, ...m }, realOpts())).rejects.toThrow(lib.MISSION_NOT_ON_BUILTIN);
+});
+
+test('mission: a save that moves the tool to another agent or surface removes it; carrying one throws', async () => {
+  const saved = await lib.saveMacro(mv({ mission: 'demo-video-builder' }), opts);
+  await expect(lib.saveMacro(pv({ id: saved.id, mission: 'demo-video-builder' }), opts)).rejects.toThrow(lib.MISSION_AGENT_ONLY);
+  expect('mission' in (await lib.saveMacro(pv({ id: saved.id }), opts))).toBe(false);
+  // going back to sm does not bring it back
+  expect('mission' in (await lib.saveMacro(mv({ id: saved.id }), opts))).toBe(false);
+  await lib.saveMacro(mv({ id: saved.id, mission: 'demo-video-builder' }), opts);
+  expect('mission' in (await lib.saveMacro(base({ id: saved.id, agentName: 'sm', surface: 'sessions' }), opts))).toBe(false);
+  expect('mission' in diskMacros()[0]).toBe(false);
+});
+
+test('mission: a stale stored mission is dropped on read, the macro stays', async () => {
+  const at = { createdAt: STAMP, updatedAt: STAMP, mission: 'demo-video-builder' };
+  writeMacros([{ ...base({ agentName: 'sm' }), id: 'sess', ...at }, { ...pv(), id: 'other-agent', ...at }, { ...mv(), id: 'ok', ...at }]);
+  const list = await lib.listMacros(opts);
+  expect(list.map((m) => [m.id, m.mission])).toEqual([['sess', undefined], ['other-agent', undefined], ['ok', 'demo-video-builder']]);
+});
+
+test("mission: a built-in's is live while its agent is sm, and never stored", async () => {
+  const o = realOpts();
+  const get = async () => (await lib.listMacros(o)).find((m) => m.id === 'builtin-demo-video');
+  const { id, label, tag, prompt, mission } = await get();
+  expect(mission).toBe('demo-video-builder');
+  await lib.saveMacro({ id, label, tag, prompt, agentName: 'builder' }, o);
+  expect('mission' in (await get())).toBe(false);
+  await lib.saveMacro({ id, label, tag, prompt, agentName: 'sm' }, o);
+  expect((await get()).mission).toBe('demo-video-builder');
+  expect(diskMacros().some((m) => 'mission' in m)).toBe(false);
+});
+
+test('former shipped agents become sm; only a project-video tool keeps the old name as its mission', async () => {
+  expect(lib.FORMER_SHIPPED_AGENTS).toHaveLength(10);
+  expect(Object.isFrozen(lib.FORMER_SHIPPED_AGENTS)).toBe(true);
+  const at = { createdAt: STAMP, updatedAt: STAMP };
+  const names = [...lib.FORMER_SHIPPED_AGENTS, 'architect', 'builder'];
+  writeMacros(names.flatMap((n) => [
+    { ...pv({ agentName: n }), id: `v-${n}`, ...at },
+    { ...base({ agentName: n }), id: `s-${n}`, ...at },
+  ]));
+  const list = await lib.listMacros(opts);
+  expect(diskMacros()).toEqual(list);
+  for (const n of names) {
+    const v = list.find((m) => m.id === `v-${n}`);
+    const s = list.find((m) => m.id === `s-${n}`);
+    const agent = n === 'builder' ? 'builder' : 'sm';
+    expect([v.agentName, s.agentName]).toEqual([agent, agent]);
+    expect(v.mission).toBe(lib.FORMER_SHIPPED_AGENTS.includes(n) ? n : undefined);
+    expect('mission' in s).toBe(false);
+    expect(v.updatedAt).toBe(STAMP);
+  }
+  const kept = lib.rewriteRetiredAgentNames([{ ...pv({ agentName: 'dev-lead' }), mission: 'my-mission' }]);
+  expect(kept.macros[0]).toMatchObject({ agentName: 'sm', mission: 'my-mission' });
+});
+
+test('stored built-ins from before missions move to sm, and the matrix prompt upgrades to v2', async () => {
+  const { BUILTIN_MACROS } = require('../builtinMacros.cjs');
+  const find = (l, id) => l.find((m) => m.id === id);
+  const old = (id, agentName, o = {}) => {
+    const { label, tag, prompt, surface, builtinVersion } = find(BUILTIN_MACROS, id);
+    return { id, label, agentName, tag, prompt, projects: ['*'], surface, builtin: true, builtinVersion, createdAt: STAMP, updatedAt: '2026-02-01T00:00:00.000Z', ...o };
+  };
+  const matrix = find(BUILTIN_MACROS, 'builtin-competitor-matrix');
+  writeMacros([
+    old('builtin-demo-video', 'demo-video-builder'),
+    old(matrix.id, 'competitive-analyst', { prompt: matrix.priorPrompts[0], builtinVersion: 1 }),
+  ]);
+  const list = await lib.listMacros(realOpts());
+  expect(find(list, 'builtin-demo-video')).toMatchObject({ agentName: 'sm', mission: 'demo-video-builder' });
+  expect(find(list, matrix.id)).toMatchObject({ agentName: 'sm', mission: 'competitive-analyst', prompt: matrix.prompt, builtinVersion: 2 });
+  expect(diskMacros().some((m) => 'mission' in m)).toBe(false);
 });

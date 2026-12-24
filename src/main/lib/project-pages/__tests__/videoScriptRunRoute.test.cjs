@@ -180,7 +180,7 @@ describe(ROUTE, () => {
     const cfg = parseScriptPress(body).cfg;
     expect(launches).toEqual([{
       cwd,
-      agentName: 'demo-video-builder',
+      agentName: 'sm',
       tag: DEMO.tag,
       title: DEMO.label,
       prompt: `${DEMO.prompt}\n\nAdditional instructions: ${[...pressLines(cfg), 'Script format: video-script/v1'].join('\n')}`,

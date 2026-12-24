@@ -35,6 +35,7 @@ const ScheduleJobRuntimeSchema = z
     pid: z.number().optional(),
     runId: z.string().optional(),
     startedAt: z.string().nullable().optional(),
+    roundStartedAt: z.string().optional(),
     sessionId: z.string().optional(),
     cwd: z.string().optional(),
   })

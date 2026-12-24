@@ -464,7 +464,8 @@ describe('plan review harvest', () => {
       const { buildPlanReviewInput } = require('../lib/epic/planReviewInput.cjs');
       const { acceptanceCriteria } = buildPlanReviewInput({ epicId: EPIC, cwd, validateSlug: '23-validate', members: [{ slug: '20-a-y' }, { slug: '21-b-y' }] });
       const prd = `# Acceptance criteria\n\n${acceptanceCriteria.map((c, i) => `- [ ] ac-${i + 1}: ${c}`).join('\n')}\n\n# Gate\n`;
-      expectOnlyB(await harvestB([...sessionA(), ...membersB()], { readPrdText: async () => prd }));
+      const send = await harvestB([...sessionA(), ...membersB()], { readPrdText: async () => prd });
+      expect(expectOnlyB(send).reviews).toHaveLength(1);
     });
   });
 });

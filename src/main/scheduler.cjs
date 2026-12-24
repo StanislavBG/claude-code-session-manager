@@ -84,7 +84,7 @@ const { readTail } = require('./lib/util/fileTail.cjs');
 const {
   claudePidAlive, classifyRunOutcome, resolveReapGateOutcome, ORPHAN_REQUEUE_CAP, selectReapableJobs,
   findLiveProcessForJob, logHasOutput, resolvePidlessGateOutcome, resolveCommitGuardOutcome, fixParentSlug,
-  readSpawnedPidFromLog, readLogMtimeMs, isClaudeArgv,
+  readSpawnedPidFromLog, readLogMtimeMs, isClaudeArgv, isUnfinishedMission,
 } = require('./lib/scheduler/reaperHelpers.cjs');
 const { resolveProjectRoot, ensureRuntimeIgnores, RUNTIME_NAMESPACES, opsPath, assertOpsWrite } = require('./lib/opsOwnership.cjs');
 const { BUILTIN_MACROS } = require('./lib/persona-macro/builtinMacros.cjs');
@@ -4404,6 +4404,32 @@ function resetJobFields(job, errorMsg, opts = {}) {
 }
 
 /**
+ * Sends an unfinished mission row back to the queue: the next dispatch runs its
+ * loop in a worktree. Leaves orphanRetries alone, since no run of the mission failed.
+ * @returns {boolean} false when the row may not be reset (cancelled, ended).
+ */
+function requeueMissionRow(job, reason, source) {
+  if (!resetJobFields(job, reason, { source })) return false;
+  for (const k of ['adoptedAtBoot', 'supervisedAt', 'adoptedKill', 'dispatchPhase', 'dispatchPhaseAt']) delete job[k];
+  return true;
+}
+
+/** requeueMissionRow on the live queue row, then a tick. `after(row)` stamps it in the same write. */
+async function requeueMission(job, reason, source, after = null) {
+  let done = false;
+  await mutate((s) => {
+    const row = s.jobs.find((x) => x.slug === job.slug && x.cwd === job.cwd);
+    if (!row || row.status !== job.status || !isUnfinishedMission(row)) return;
+    done = requeueMissionRow(row, reason, source);
+    if (done && after) after(row);
+  });
+  if (!done) return false;
+  await broadcast({ flush: true });
+  tickQueue().catch(() => {});
+  return true;
+}
+
+/**
  * Plain-word refusal message for a reset that resetJobFields' terminal-
  * status guard blocked. One branch per status that guard can refuse, plus a
  * generic fallback for any other status a caller might pass in (defensive —
@@ -4537,6 +4563,10 @@ function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit =
 }
 
 function applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now) {
+  if (isUnfinishedMission(job)) {
+    requeueMissionRow(job, `app restarted during a mission round, re-queued${killNote}`, 'applyOrphanOutcome:mission');
+    return;
+  }
   // A reported 'success' completes only on landed-commit evidence, or for a
   // DECLARED artifact-only PRD (`deliverable: artifact` + artifactPaths — the
   // shared isArtifactOnlyDeclaration predicate) where no commit is legitimate.
@@ -8688,6 +8718,10 @@ const INVESTIGATION_LAUNCH_KEY = 'investigation';
 function spawnInvestigation(failedJob, runDir, opts) { return trackInFlight(spawnInvestigationUntracked(failedJob, runDir, opts)); }
 
 async function spawnInvestigationUntracked(failedJob, runDir, { deadChild = null } = {}) {
+  if (isUnfinishedMission(failedJob)) {
+    console.log(`[scheduler] skip investigation: ${failedJob.slug} is a mission; the ladder re-queues it`);
+    return { deferred: false };
+  }
   // Auto-dispatch hold first — before anything below can spawn a process
   // (probeClaudeVersion included). A held needs_review row stays eligible for
   // the periodic auto-fix pass; a plain 'failed' row (never a
@@ -10192,6 +10226,9 @@ function spawnJob(...args) { return trackInFlight(spawnJobUntracked(...args)); }
 const MISSION_WORKTREE_RETRY_MS = 60_000;
 const missionWorktreeHolds = new Map();
 
+// Missions whose loop runs in this process right now. Empty after a restart.
+const missionsInFlight = new Set();
+
 /** @returns {Map<string, string>} slug → heldReason, for holds that are not yet due. */
 function computeMissionWorktreeHolds(now = Date.now()) {
   const held = new Map();
@@ -10317,7 +10354,17 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   const launch = async (n, target) => {
     round = n;
     await stampProgress();
-    lastRun = await launchRun(target);
+    try {
+      lastRun = await launchRun(target);
+    } finally {
+      // The round is judged from here on, so it no longer has a running time.
+      await mutate((s) => {
+        const row = s.jobs.find((x) => x.slug === slug);
+        if (!row?.runtime || (row.runId ?? null) !== (runId ?? null)) return;
+        delete row.runtime.roundStartedAt;
+        delete row.overrun;
+      });
+    }
     return lastRun;
   };
   const pinRounds = async () => {
@@ -10861,6 +10908,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             if (job.validatorCriteriaExpected) s.jobs[idx].validatorCriteriaExpected = job.validatorCriteriaExpected;
             if (job.criteriaChecks) s.jobs[idx].criteriaChecks = job.criteriaChecks;
             s.jobs[idx].runtime = { pid, runId, startedAt: s.jobs[idx].startedAt, sessionId, cwd };
+            if (job.mission) s.jobs[idx].runtime.roundStartedAt = new Date().toISOString();
             s.jobs[idx].dispatchPhase = 'spawned';
             s.jobs[idx].dispatchPhaseAt = new Date().toISOString();
           }
@@ -10878,7 +10926,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         });
       }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined);
       if (job.mission) {
-        ({ res, land: missionLand, halted: missionHalted } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+        missionsInFlight.add(job.slug);
+        try {
+          ({ res, land: missionLand, halted: missionHalted } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+        } finally { missionsInFlight.delete(job.slug); }
       } else {
         res = await launchRun(resumeTarget);
       }
@@ -11606,6 +11657,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             // reverifyNeedsReview's or runVerify.cjs's unrelated healing
             // decisions, which consult that Set for a different purpose.
             || verifyResult.verdict === 'already_satisfied_on_main'
+            // A mission that stopped below a pass mark: its loop kept and landed the
+            // best round, so that maker's own FAIL line does not park it. The plan's
+            // validator judges it, with the scores in missionProgress.
+            || (missionLand && s.jobs[i2].missionProgress?.status === 'stopped' && verifyResult.verdict === 'sentinel_fail')
           ) {
             effectiveStatus = 'completed';
           } else if (verifyResult.downgradeTo === 'pending') {
@@ -12257,6 +12312,11 @@ async function reclaimTerminalJobOrphansThrottled(state) {
 function spawnResumeRecovery(job, resumeTarget) { return trackInFlight(spawnResumeRecoveryUntracked(job, resumeTarget)); }
 
 async function spawnResumeRecoveryUntracked(job, resumeTarget) {
+  // A resume runs in place, where a mission may never run. Still one attempt per park.
+  if (isUnfinishedMission(job)) {
+    await requeueMission(job, 'mission left uncommitted work, re-queued', 'spawnResumeRecovery:mission', (row) => { row.resumeRecoveryAttempted = true; });
+    return;
+  }
   // No queue rows in scope here (unlike tickQueue's own dispatch loop) — read
   // once, before delegating to spawnJob, so hasDownstreamValidator still
   // never runs inside executeJob itself. Its config also feeds the hold below.
@@ -12511,6 +12571,11 @@ async function applyToolConfirmationAnswer(request, approved, row) {
     return;
   }
   if (!resume) return;
+  if (row.mission) {
+    // Never resumed in place. An ended mission stays ended.
+    if (isUnfinishedMission(row)) await requeueMission(row, 'tool confirmation approved, mission re-queued', 'processToolConfirmationAnswers:mission');
+    return;
+  }
   const priorStatus = row.status;
   // needs_review and pending dispatch straight to 'running'; a finished row
   // takes the legal edge back to 'pending' first.
@@ -13666,6 +13731,7 @@ async function reapDeadRunningJobs() {
       getLogMtimeMs: (j) => readLogMtimeMs(logPathForJob(j)),
       logFreshWindowMs: IDLE_OUTPUT_KILL_MS,
       finalizeOwned: (j) => spawnJobStillFinalizing(j.slug, Date.now()),
+      loopInFlight: (j) => missionsInFlight.has(j.slug),
     });
     for (const slug of finalizeOwnedSince.keys()) {
       if (!runningSet.has(slug)) finalizeOwnedSince.delete(slug);
@@ -13693,12 +13759,18 @@ async function reapDeadRunningJobs() {
     }
 
     const dead = [];
+    const deadMissions = [];
     for (const { slug, pid, pidless, reason, failureOverride } of reapable) {
       const j = state.jobs.find((x) => x.slug === slug);
       const logPath = logPathForJob(j);
       // Absent/empty run dir → classifyRunOutcome finds no result event →
       // 'no_result' → non-success below → filed as failed, never completed.
       const outcome = logPath ? classifyRunOutcome(logPath) : 'unknown';
+      // A rate-limited maker takes the path below: it pauses the queue, then resets the row.
+      if (isUnfinishedMission(j) && outcome !== 'rate_limited') {
+        deadMissions.push({ slug, runId: j.runId ?? null, outcome });
+        continue;
+      }
       // A pidless reap means the spawn never got far enough to record a
       // pid — the gate could not possibly have run. But `never_ran` is only
       // a true claim when the run dir produced no log output at all; a log
@@ -13724,6 +13796,24 @@ async function reapDeadRunningJobs() {
     }
 
     runJobLeftoverSweep().catch((e) => console.warn('[scheduler] job leftover sweep error', e?.message));
+
+    if (deadMissions.length) {
+      await mutate((s) => {
+        for (const { slug, runId, outcome } of deadMissions) {
+          const row = s.jobs.find((x) => x.slug === slug);
+          if (!row || row.status !== 'running' || (row.runId ?? null) !== runId) continue;
+          if (!requeueMissionRow(row, `reaped: the mission's maker is gone (outcome=${outcome}), re-queued`, 'reapDeadRunningJobs:mission')) continue;
+          runningSet.delete(slug);
+          if (row.quietMachine === true) quietMachineLease.release(slug);
+          console.log(`[scheduler] reaped mission slug=${slug} outcome=${outcome} — back to pending, nothing landed`);
+          appendAuditEvent('mission_requeued_by_reaper', { slug, cwd: row.cwd ?? null, outcome });
+        }
+      });
+      if (dead.length === 0) {
+        await broadcast({ flush: true });
+        tickQueue().catch(() => {});
+      }
+    }
 
     if (dead.length === 0) return;
 
@@ -14583,6 +14673,8 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
     const reason = originIsGuardParked
       ? `needs_review auto-resolve: guard verdict '${j.verifierVerdict}' with no completion evidence yet — `
         + `requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
+      : isUnfinishedMission(j)
+      ? `needs_review auto-resolve: mission parked on '${j.verifierVerdict ?? 'unknown'}', no fix PRD — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
       : `needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`;
     transitionJob(j, 'pending', { reason, source: 'needsReviewAutoResolve' });
     appendAuditEvent('needs_review_auto_resolved', { slug: j.slug, cwd: j.cwd ?? null, outcome: 'requeued', attempt });
@@ -15315,7 +15407,8 @@ async function reverifyNeedsReview() {
   // guard-verdict auto-resolve gap this PRD closes. Handled in its own
   // branch below (no transcript rescan — there is no transcript verdict to
   // rescan) rather than through the isRescanCandidate machinery.
-  const candidates = snap.jobs.filter((j) => reviewLadder.isRescanCandidate(j) || reviewLadder.isGuardParkedWithoutAutoFix(j) || reviewLadder.isStaleSharedTreeRevertedPark(j));
+  // A failed mission landed nothing, so no evidence scan may lift it towards completed.
+  const candidates = snap.jobs.filter((j) => !(j.status === 'failed' && isUnfinishedMission(j))).filter((j) => reviewLadder.isRescanCandidate(j) || reviewLadder.isGuardParkedWithoutAutoFix(j) || reviewLadder.isStaleSharedTreeRevertedPark(j));
   const healed = [];
   const transcriptHealed = new Map();
   const leftForReview = [];
@@ -17608,6 +17701,17 @@ const remote = {
     const sessionId = job.interrupted.sessionId || job.sessionId || null;
     if (!sessionId) return { ok: false, error: 'interrupted job has no session id to resume' };
     if (runningSet.has(slug)) return { ok: false, error: 'the interrupted run is still shutting down — try again in a moment' };
+    // Its loop needs a worktree, so it goes through the ordinary queue, which applies the slot and hold checks.
+    if (isUnfinishedMission(job)) {
+      if (!await requeueMission(job, 'continued after an interrupt', 'remote:continueJob:mission')) {
+        return { ok: false, error: 'job changed state while continuing — re-read it and try again' };
+      }
+      appendAuditEvent('job_continued', { slug, cwd: job.cwd ?? null, requeued: true });
+      return {
+        ok: true, slug, sessionId, resume: false,
+        ...(typeof opts.message === 'string' && opts.message ? { note: 'a mission is queued again, not resumed: the message was not passed on' } : {}),
+      };
+    }
     if (sessionSlots.availableFor('job') < 1) return { ok: false, error: 'no session slot free right now — try again when a job finishes' };
     const hold = currentProRatedHold(state.config);
     if (hold) {
@@ -17955,6 +18059,7 @@ module.exports = {
   _setPeriodicReverifyEnabledForTests,
   _setLoadGateForTests,
   _setSpawnJobForTests,
+  _applyToolConfirmationAnswerForTests: applyToolConfirmationAnswer,
   _setSpawnInvestigationForTests,
   _mutateForTests: mutate, // mutate() has no other exported call site; test-only seam.
   reconcile,

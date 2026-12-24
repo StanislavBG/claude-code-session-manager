@@ -9,7 +9,7 @@
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { claudePidAlive } = require('../lib/scheduler/reaperHelpers.cjs');
+const { claudePidAlive, isUnfinishedMission } = require('../lib/scheduler/reaperHelpers.cjs');
 const queueHistory = require('../lib/scheduler/queueHistory.cjs');
 const { listArchivedPrdDirs } = require('../lib/prd/prdLocations.cjs');
 const { LEGAL_TRANSITIONS } = require('../lib/scheduler/scheduleJobTransitions.cjs');
@@ -367,6 +367,9 @@ function findStaleQuarantinedJobs(jobs, now, thresholdMs) {
  *
  * Escalation only — see JOB_OVERRUN_FACTOR's note on why this must not kill.
  * A job with no usable estimate is skipped rather than guessed at.
+ *
+ * A mission is many maker runs, so its row is measured from the current one
+ * (runtime.roundStartedAt). The field is gone while a round is judged: no overrun then.
  */
 function findOverrunningJobs(jobs, now, { factor, floorMs } = {}) {
   const f = typeof factor === 'number' && factor > 0 ? factor : JOB_OVERRUN_FACTOR;
@@ -376,7 +379,7 @@ function findOverrunningJobs(jobs, now, { factor, floorMs } = {}) {
     if (j.status !== 'running') continue;
     const est = Number(j.estimateMinutes);
     if (!Number.isFinite(est) || est <= 0) continue; // no estimate to overrun
-    const startedAt = Date.parse(j.startedAt ?? '');
+    const startedAt = Date.parse((isUnfinishedMission(j) ? j.runtime?.roundStartedAt : j.startedAt) ?? '');
     if (Number.isNaN(startedAt)) continue;
     const ranMs = now - startedAt;
     if (ranMs <= 0) continue;
@@ -899,6 +902,8 @@ function selectLeftoverQuarantineTarget(job) {
   if (process.env.SM_LEFTOVER_QUARANTINE_DISABLE === '1') return null;
   if (!job || job.status !== 'needs_review') return null;
   if (job.verifierVerdict !== 'uncommitted_changes') return null;
+  // A mission only ever ran in its own worktree: the same paths dirty here are someone else's.
+  if (isUnfinishedMission(job)) return null;
   if (job.resumeRecoveryAttempted !== true) return null;
   if (job.leftoverQuarantineAttempted === true) return null;
   const uncommittedPaths = Array.isArray(job.uncommittedPaths)

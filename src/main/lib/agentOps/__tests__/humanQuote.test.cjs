@@ -40,7 +40,7 @@ beforeEach(() => ledger._resetForTests());
 const Q = 'Should I raise the usage limit for all of the projects now?';
 const reply = (answer, at) => ledger.recordQuestionReply('sess', { questions: [Q], answers: [answer] }, at);
 
-/** First quote runs the op; every later quote of the same human message is 409. */
+/** First quote runs the op; every later quote of the same human message is 409. Returns how often the op ran. */
 async function expectRunsOnce(quotes) {
   const { call, runs } = setup();
   expect((await call(quotes[0])).status).toBe(200);
@@ -48,42 +48,43 @@ async function expectRunsOnce(quotes) {
     const again = await call(q);
     expect([q, again.status, again.body.error]).toEqual([q, 409, 'request_already_used']);
   }
-  expect(runs).toHaveLength(1);
+  return runs.length;
 }
 
+/** Every quote is refused; returns how often the op ran. */
 async function expectUnverified(quotes) {
   const { call, runs } = setup();
   for (const q of quotes) {
     const r = await call(q);
     expect([q, r.status, r.body.error]).toEqual([q, 403, 'human_request_unverified']);
   }
-  expect(runs).toHaveLength(0);
+  return runs.length;
 }
 
 test("a card answered 'yes' runs the op once, however it is quoted", async () => {
   reply({ kind: 'answer', text: 'yes' }, 4000);
-  await expectRunsOnce(['yes', 'Yes.', Q, 'raise the usage limit for all']);
+  expect(await expectRunsOnce(['yes', 'Yes.', Q, 'raise the usage limit for all'])).toBe(1);
 });
 
 test('an Approve click runs the op once, however it is quoted', async () => {
   reply({ kind: 'approve' }, 4000);
-  await expectRunsOnce([ledger.CHOICE_TEXT.approve, Q]);
+  expect(await expectRunsOnce([ledger.CHOICE_TEXT.approve, Q])).toBe(1);
 });
 
 test.each([[0, 1], [1, 0]])('an Approve with a note runs the op once (note/button order %i,%i)', async (a, b) => {
   reply({ kind: 'approve', note: 'only for Self' }, 4000);
   const quotes = ['only for Self', ledger.CHOICE_TEXT.approve];
-  await expectRunsOnce([quotes[a], quotes[b], `${ledger.CHOICE_TEXT.approve} My note: only for Self`, Q]);
+  expect(await expectRunsOnce([quotes[a], quotes[b], `${ledger.CHOICE_TEXT.approve} My note: only for Self`, Q])).toBe(1);
 });
 
 test('a short typed message runs the op once', async () => {
   ledger.recordHumanPrompt('sess', 'and setup all', 4000);
-  await expectRunsOnce(['and setup all', '"And setup  all."']);
+  expect(await expectRunsOnce(['and setup all', '"And setup  all."'])).toBe(1);
 });
 
 test('parts of one long message are one request', async () => {
   ledger.recordHumanPrompt('sess', 'please raise the limit for Self and then restart the queue', 4000);
-  await expectRunsOnce(['please raise the limit for Self', 'and then restart the queue']);
+  expect(await expectRunsOnce(['please raise the limit for Self', 'and then restart the queue'])).toBe(1);
 });
 
 test("a second, newer 'yes' is a new request", async () => {
@@ -99,17 +100,17 @@ test("a second, newer 'yes' is a new request", async () => {
 
 test("a 'no' never runs the op", async () => {
   reply({ kind: 'answer', text: 'no' }, 4000);
-  await expectUnverified(['no', Q, 'yes', ledger.CHOICE_TEXT.approve]);
+  expect(await expectUnverified(['no', Q, 'yes', ledger.CHOICE_TEXT.approve])).toBe(0);
 });
 
 test('agent-only words never run the op', async () => {
   ledger.recordHumanPrompt('sess', 'something else entirely typed', 4000, 'Shall I run the task setup now for you?');
-  await expectUnverified(['run the task setup now', 'yes', Q]);
+  expect(await expectUnverified(['run the task setup now', 'yes', Q])).toBe(0);
 });
 
 test('a short part of a longer message is refused', async () => {
   ledger.recordHumanPrompt('sess', 'please and setup all of the projects', 4000);
-  await expectUnverified(['and setup all']);
+  expect(await expectUnverified(['and setup all'])).toBe(0);
 });
 
 test('the unverified reason names the session, 24 hours and restart, and no phrase or length', async () => {

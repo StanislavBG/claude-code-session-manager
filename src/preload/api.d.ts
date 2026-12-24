@@ -1195,6 +1195,8 @@ export interface ScheduleJobRuntime {
   pid: number;
   runId: string;
   startedAt: string | null;
+  /** Mission rows only: when the current maker run was spawned; absent while its round is judged. */
+  roundStartedAt?: string;
   /** Claude session UUID for the `--session-id` arg — populated when the job spawns. */
   sessionId?: string;
   /** Resolved cwd the job was launched in (may differ from job.cwd if defaultCwd was applied). */

@@ -450,8 +450,20 @@ function resolvePidlessFailureOverride(job) {
   };
 }
 
+/**
+ * True for a mission row whose mission has not ended. The one rule for every path
+ * that ends or resumes a job: only the mission loop's own result, written by
+ * spawnJob, may complete such a row or land its branch. One maker run says nothing
+ * about the mission, so each path sends the row back to the queue instead.
+ * The row's status decides, never missionProgress: progress survives a reset and
+ * is written before the branch lands.
+ */
+function isUnfinishedMission(job) {
+  return Boolean(job?.mission) && job.status !== 'completed' && job.status !== 'skipped';
+}
+
 function selectReapableJobs(jobs, now, {
-  pidAlive, grace, findLiveProcess, getLogMtimeMs, getLogPid, logFreshWindowMs, finalizeOwned,
+  pidAlive, grace, findLiveProcess, getLogMtimeMs, getLogPid, logFreshWindowMs, finalizeOwned, loopInFlight,
 } = {}) {
   const reapable = [];
   const warnings = [];
@@ -463,6 +475,8 @@ function selectReapableJobs(jobs, now, {
   }
   for (const j of jobs ?? []) {
     if (j.status !== 'running') continue;
+    // Between a mission's maker runs there is no live pid, for as long as judging takes.
+    if (typeof loopInFlight === 'function' && loopInFlight(j)) continue;
     const pid = j.runtime?.pid;
     if (pid) {
       if (pidAlive(pid)) continue;
@@ -642,6 +656,7 @@ module.exports = {
   mapOutcomeToGateOutcome,
   resolveReapGateOutcome,
   ORPHAN_REQUEUE_CAP,
+  isUnfinishedMission,
   selectReapableJobs,
   findLiveProcessForJob,
   logHasOutput,

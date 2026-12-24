@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 const jobWorktree = require('../lib/git/jobWorktree.cjs');
-const { classifyRunOutcome } = require('../lib/scheduler/reaperHelpers.cjs');
+const { classifyRunOutcome, isUnfinishedMission } = require('../lib/scheduler/reaperHelpers.cjs');
 const { COMPLETED_EQUIVALENT_VERDICTS } = require('../lib/scheduler/terminalRunOutcome.cjs');
 const { resolveIsFixPlan } = require('../lib/scheduler/fixPlanSlug.cjs');
 const { GATE_AUTHORITY_VERDICTS } = require('../lib/scheduler/gateAuthority.cjs');
@@ -506,7 +506,8 @@ function isFixPlanParkWithoutAutoFix(job) {
  * never entered auto-fix in the first place (isGuardParkedWithoutAutoFix),
  * because its auto-fix investigation ran but was stranded before
  * recording any outcome (isStrandedAutoFixPark), or because it is a fix plan
- * that auto-fix never admits (isFixPlanParkWithoutAutoFix). All four classes share ONE
+ * that auto-fix never admits (isFixPlanParkWithoutAutoFix), or a mission
+ * (isUnfinishedMission). All classes share ONE
  * ladder (applyNeedsReviewAutoResolve) rather than a duplicated one — the
  * ladder itself doesn't care which door a row came through, only whether it
  * now carries completion evidence (job.looksDone). `jobsInProject` is only
@@ -518,7 +519,9 @@ function isEligibleForNeedsReviewAutoResolve(job, jobsInProject = []) {
   if (isRefireCapped(job)) return false;
   // A refused sandbox-widen park is released only by an architect reset.
   if (isSandboxWidenPark(job)) return false;
-  return isExhaustedAutoFix(job)
+  // Auto-fix never takes a mission, so this ladder is its only way out of a park.
+  return isUnfinishedMission(job)
+    || isExhaustedAutoFix(job)
     || isGuardParkedWithoutAutoFix(job)
     || isStrandedAutoFixPark(job, jobsInProject)
     || isFixPlanParkWithoutAutoFix(job);
@@ -983,6 +986,8 @@ function selectAutoFixTargets(jobs, { fixSlugExists, resolveJobRunId = resolveRu
     if (isCancelledRow(job)) return false;
     if (isRefireCapped(job)) return false;
     if (job.status !== 'needs_review') return false;
+    // A fix PRD would do the mission's work outside its loop, with no judge.
+    if (isUnfinishedMission(job)) return false;
     // A job parked here because it was blocked by a sibling's foreign WIP
     // three times in a row (never its own regression) has nothing for a
     // fix-plan investigation to diagnose — there is no code defect to

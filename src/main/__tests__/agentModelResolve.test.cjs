@@ -375,3 +375,42 @@ test('a 7000-char persona with no manifest entry stays capped', async () => {
 test('shippedBodyHash is the same digest as personaBodyHash', () => {
   expect(shippedBodyHash(demoBody())).toBe(personaBodyHash(demoText()));
 });
+
+// A mission is the app's own text only when it shipped with the app.
+const personaRecord = (source, body) => ({
+  fm: { model: 'opus' }, body, text: `---\nmodel: opus\n---\n${body}`, path: `/x/${source}/some-work.md`,
+  source, loadout: 'undecided', shadowedProjectPath: null,
+});
+const spawnRecord = (agentType, record) => resolvePrdPersonaForSpawn({
+  cwd: '/irrelevant', agentType, deps: { getPersonaBody: async () => record },
+});
+
+test('a shipped mission is passed whole, whatever its length or hash', async () => {
+  const body = 'm'.repeat(27000);
+  const result = await spawnRecord('some-work', personaRecord('mission', body));
+  expect(result.refusal).toBeNull();
+  expect(result.systemPrompt).toBe(body);
+});
+
+test.each(['project-mission', 'global', 'project'])('a long body with source %s is capped with the notice', async (source) => {
+  const result = await spawnRecord('some-work', personaRecord(source, 'm'.repeat(27000)));
+  expect(result.systemPrompt.startsWith('m'.repeat(AGENT_BODY_CHAR_CAP))).toBe(true);
+  expect(result.systemPrompt).toContain(`Truncated — /x/${source}/some-work.md`);
+  expect(result.systemPrompt.length).toBeLessThan(AGENT_BODY_CHAR_CAP + 300);
+});
+
+test.each(['project-mission', 'global', 'project'])('a shipped-hash body with source %s is passed whole', async (source) => {
+  const result = await spawnRecord('demo-video-builder', personaRecord(source, demoBody()));
+  expect(result.systemPrompt).toBe(demoBody());
+});
+
+test.each([
+  ['resolves to nothing', async () => null],
+  ['cannot be read', async () => { throw new Error('EACCES'); }],
+])('the persona_missing detail says where it looked when the persona %s', async (_label, getPersonaBody) => {
+  const cwd = await mkTmpDir('sm-agentmodel-cwd-');
+  const { refusal } = await resolvePrdPersonaForSpawn({ cwd, agentType: 'ghost-work', deps: { getPersonaBody } });
+  expect(refusal.code).toBe('persona_missing');
+  expect(refusal.detail).toContain("'ghost-work'");
+  expect(refusal.detail).toContain("looked in the shipped missions, ~/.claude/agents, and the project's .claude/missions and .claude/agents");
+});

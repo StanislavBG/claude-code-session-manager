@@ -185,8 +185,12 @@ function resolveEpicModel({ cwd, claudeSessionId, fallbackModel = FALLBACK_MODEL
  *  (SHIPPED_PERSONA_SEEDS) is passed whole — an unedited app-shipped body
  *  cannot be a runaway file, and demo-video-builder's style and palette rules
  *  sit past 6000 chars, so capping it silently drops them. Every other body
- *  (edited, project-changed, no manifest entry) stays capped. */
+ *  (edited, project-changed, no manifest entry) stays capped.
+ *  A shipped mission (`source: 'mission'`) is app text too, so always whole; a project mission is not. */
 const AGENT_BODY_CHAR_CAP = 6000;
+
+/** Where a persona is looked up, for the persona_missing refusal text. */
+const PERSONA_LOOKUP_PLACES = "looked in the shipped missions, ~/.claude/agents, and the project's .claude/missions and .claude/agents";
 
 /** sha256 hex of a body (newlines normalized, trimmed). MUST stay the same
  *  digest as seedAgentPersonas.cjs's personaBodyHash (not required here: it
@@ -243,14 +247,14 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     persona = await getBody({ cwd, name });
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    return refuse('persona_missing', `agentType '${name}' persona could not be read: ${msg}`);
+    return refuse('persona_missing', `agentType '${name}' persona could not be read (${PERSONA_LOOKUP_PLACES}): ${msg}`);
   }
   if (!persona) {
     try {
       const reportOnce = deps.reportDanglingAgentTypeOnce || require('../prd/prdAgentType.cjs').reportDanglingAgentTypeOnce;
       reportOnce(cwd, name, deps);
     } catch { /* the read-time log must never change the result */ }
-    return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file`);
+    return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file — ${PERSONA_LOOKUP_PLACES}`);
   }
   try {
     // getPersonaBody returns resolvePersona's result (fm + body); a bare `{ path, text }`
@@ -264,7 +268,8 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     }
     const model = String(fm.model).trim();
     const digest = shippedBodyHash(body);
-    const uncapped = (SHIPPED_PERSONA_SEEDS[name] || []).some((e) => e.bodySha256 === digest);
+    const uncapped = persona.source === 'mission'
+      || (SHIPPED_PERSONA_SEEDS[name] || []).some((e) => e.bodySha256 === digest);
     const systemPrompt = buildPersonaBodyText(body, persona.path, { uncapped });
     const parseTools = deps.parseTools || require('../../agentLibrary.cjs').parseTools;
     const list = parseTools(typeof fm.tools === 'string' ? fm.tools : '');

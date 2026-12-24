@@ -271,6 +271,8 @@ jobs:
           fi
 
           # The packed client must reach the packed brain. fake:demo needs no key and no network.
+          # Like the app, give both an existing desktop folder: the brain creates only data/ inside it.
+          SM_DESKTOP_HOME="$(mktemp -d "$RUNNER_TEMP/smoke-home.XXXXXX")"; export SM_DESKTOP_HOME
           port="$("$py" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
           FREEFALL_OWNER_TOKEN="$token" "./$BRAIN" serve --host 127.0.0.1 --port "$port" --only-named-hosted --decider local --provider fake:demo \
             </dev/null > "$logs/brain.log" 2>&1 &

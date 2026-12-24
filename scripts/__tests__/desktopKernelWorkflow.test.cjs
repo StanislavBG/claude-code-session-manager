@@ -264,6 +264,8 @@ describe('desktop-kernel workflow', () => {
       expect(serve).toContain('FREEFALL_OWNER_TOKEN="$token"');
       expect(serve).toContain('--host 127.0.0.1 --port "$port"');
       expect(serve).toContain('--provider fake:demo');
+      expect(r.indexOf('export SM_DESKTOP_HOME')).toBeGreaterThan(0);
+      expect(r.indexOf('export SM_DESKTOP_HOME')).toBeLessThan(r.indexOf(serve));
       const connect = lines.find((l) => l.includes('connect --brain'));
       expect(connect).toContain('FREEFALL_OWNER_TOKEN="$token"');
       expect(connect).toContain(

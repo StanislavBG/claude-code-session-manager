@@ -201,16 +201,6 @@ claude plugin install session-manager-dev@session-manager
 | Persona | Role |
 | --- | --- |
 | `sm` | Session Manager's operator: runs the app for you and leads development. |
-| `dev-lead` | Runs one PRD, start to finish, with no one watching. |
-| `validator` | Checks a finished plan, one PRD at a time. |
-| `project-home-builder` | Writes one page for Project Home. |
-| `demo-video-builder` | Makes a short demo video for Project Home. |
-| `competitive-analyst` | Builds the competitor matrix. |
-| `competitive-researcher` | Looks up one rival product for the matrix. |
-| `blender-artist` | Makes 3D game art in Blender (legacy; new work uses forma-artist). |
-| `forma-artist` | Makes 3D game art with Forma, Jolteon and BoneDry. |
-| `plan-reviewer` | Checks a queued plan's PRDs before they run. |
-| `md-network-curator` | Keeps a project's markdown docs short and free of drift. |
 <!-- /list:personas -->
 
 ## Install

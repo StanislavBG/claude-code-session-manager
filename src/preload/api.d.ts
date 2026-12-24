@@ -655,7 +655,7 @@ export interface AgentPersona {
   seedVersion?: number | null;
   /** Set when a newer bundled version exists that was not applied (edited file or unseen). Null/absent otherwise. */
   upgrade?: { installedVersion: number; bundledVersion: number; edited: boolean; bundledBody: string } | null;
-  retire?: { kind: 'retired' | 'optional'; replacedBy?: string; edited: boolean } | null;
+  retire?: { kind: 'retired'; replacedBy?: string; edited: boolean } | null;
   /** `executorOnly: true` frontmatter — persona only executes a scoped PRD; New Epic warns when it is picked as Actor. */
   executorOnly?: boolean;
   path: string;

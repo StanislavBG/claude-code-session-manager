@@ -48,8 +48,10 @@ function mapAgentType(agentType) {
   if (typeof agentType !== 'string' || !agentType) return null;
   try {
     const { PERSONAS } = require('../../seedAgentPersonas.cjs');
+    const { listShippedMissions } = require('../persona-macro/missionLibrary.cjs');
     // 'architect' is a legacy agentType (the persona was replaced by 'sm') still carried by old Epics.
-    return PERSONAS.includes(agentType) || agentType === 'architect' ? agentType : 'custom';
+    const shipped = PERSONAS.includes(agentType) || agentType === 'architect' || listShippedMissions().includes(agentType);
+    return shipped ? agentType : 'custom';
   } catch { return 'custom'; }
 }
 

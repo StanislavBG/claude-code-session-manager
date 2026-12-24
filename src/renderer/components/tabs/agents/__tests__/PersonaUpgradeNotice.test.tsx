@@ -100,9 +100,10 @@ describe('PersonaUpgradeNotice', () => {
     expect(dismissRetire).toHaveBeenCalledWith({ name: 'architect' })
     expect(onDone).toHaveBeenCalledTimes(2)
   })
-  it('optional explains first-use reinstall; edited copy has Keep mine but no Remove', async () => {
-    await mount(ret({ kind: 'optional', replacedBy: undefined, edited: true }))
-    expect(host.textContent).toContain('first use')
+  it('an edited copy says sm replaced it and that it is kept; it has Keep mine but no Remove', async () => {
+    await mount(ret({ edited: true }))
+    expect(host.textContent).toContain('replaced by sm')
+    expect(host.textContent).toContain('it is kept')
     expect(host.querySelector('[data-testid="persona-retire-remove"]')).toBeNull()
     expect(host.querySelector('[data-testid="persona-retire-keep"]')).toBeTruthy()
   })

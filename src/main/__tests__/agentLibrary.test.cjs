@@ -464,7 +464,7 @@ test('getPersonaBody returns resolvePersona\'s result: a same-name project file 
   expect(p).not.toHaveProperty('bodySource');
 });
 
-// ── First-use install of bundled opt-in personas (real ensureBundledPersona, temp HOME) ──
+// ── First-use install of bundled personas (real ensureBundledPersona, temp HOME) ──
 async function withTempHome(fn) {
   const home = await mkTmp('sm-agentlib-home-');
   const realHome = process.env.HOME;
@@ -484,12 +484,12 @@ async function withTempHome(fn) {
   }
 }
 
-test('getPersonaBody installs a bundled opt-in persona on first use', async () => {
+test('getPersonaBody installs a bundled persona on first use', async () => {
   await withTempHome(async (home, lib) => {
     const cwd = await mkTmp('sm-agentlib-cwd-');
-    const file = path.join(home, '.claude', 'agents', 'competitive-researcher.md');
+    const file = path.join(home, '.claude', 'agents', 'sm.md');
     expect(fs.existsSync(file)).toBe(false);
-    const r = await lib.getPersonaBody({ cwd, name: 'competitive-researcher', validatePath: identityValidatePath });
+    const r = await lib.getPersonaBody({ cwd, name: 'sm', validatePath: identityValidatePath });
     expect(r && r.body).toBeTruthy();
     expect(fs.existsSync(file)).toBe(true);
   });
@@ -508,9 +508,9 @@ test('getPersonaBody returns null when bundled install is disabled', async () =>
   await withTempHome(async (home, lib) => {
     process.env.SM_SEED_AGENT_PERSONAS_DISABLE = '1';
     const cwd = await mkTmp('sm-agentlib-cwd-');
-    const r = await lib.getPersonaBody({ cwd, name: 'competitive-researcher', validatePath: identityValidatePath });
+    const r = await lib.getPersonaBody({ cwd, name: 'sm', validatePath: identityValidatePath });
     expect(r).toBeNull();
-    expect(fs.existsSync(path.join(home, '.claude', 'agents', 'competitive-researcher.md'))).toBe(false);
+    expect(fs.existsSync(path.join(home, '.claude', 'agents', 'sm.md'))).toBe(false);
   });
 });
 

@@ -110,6 +110,9 @@ function shippedArchitect() {
   }
   throw new Error('no shipped architect text reachable');
 }
+// An injected shipped forma-artist version, so these tests never depend on a file the app no longer ships.
+const FORMA = '---\nname: forma-artist\nmodel: opus\neffort: high\nmcpServers: forma, jolteon, bonedry\nseedVersion: 1\n---\n\nforma body\n';
+const formaSeeds = () => ({ shippedSeeds: { 'forma-artist': [{ bodySha256: sha(FORMA), fm: { model: 'opus', effort: 'high', mcpServers: 'forma, jolteon, bonedry' } }] } });
 const put = (n, t) => { fs.mkdirSync(agentsDir(), { recursive: true }); fs.writeFileSync(path.join(agentsDir(), `${n}.md`), t); };
 const has = (n) => fs.existsSync(path.join(agentsDir(), `${n}.md`));
 const withSm = () => put('sm', seedFile('sm'));
@@ -131,25 +134,22 @@ test('edited architect body is kept', async () => {
 });
 
 test('changed frontmatter counts as edited', async () => {
-  for (const [n, t] of [['architect', shippedArchitect().replace(/^model: .*$/m, 'model: haiku')], ['forma-artist', seedFile('forma-artist').replace(/^model: .*$/m, 'model: haiku')]]) {
-    put(n, t); withSm();
-    expect(mod.personaRetireFor(n, t).edited).toBe(true);
-    await expect(mod.retirePersona(n)).rejects.toThrow('edited_kept');
-  }
+  const t = shippedArchitect().replace(/^model: .*$/m, 'model: haiku');
+  put('architect', t); withSm();
+  expect(mod.personaRetireFor('architect', t).edited).toBe(true);
+  await expect(mod.retirePersona('architect')).rejects.toThrow('edited_kept');
 });
 
 test.each([
   ['effort', /^effort: .*$/m, 'effort: low'],
   ['mcpServers', /^mcpServers: .*$/m, 'mcpServers: forma'],
 ])('changed %s frontmatter counts as edited and is kept', async (_f, re, line) => {
-  const orig = seedFile('forma-artist');
-  expect(orig).toMatch(re);
-  const t = orig.replace(re, line);
-  expect(t).not.toBe(orig);
+  const t = FORMA.replace(re, line);
+  expect(t).not.toBe(FORMA);
   put('forma-artist', t); withSm();
-  expect(mod.personaRetireFor('forma-artist', t).edited).toBe(true);
-  await expect(mod.retirePersona('forma-artist')).rejects.toThrow('edited_kept');
-  expect((await mod.resetToDefaultConfiguration()).kept).toContainEqual({ name: 'forma-artist', reason: 'edited' });
+  expect(mod.personaRetireFor('forma-artist', t, formaSeeds()).edited).toBe(true);
+  await expect(mod.retirePersona('forma-artist', formaSeeds())).rejects.toThrow('edited_kept');
+  expect((await mod.resetToDefaultConfiguration(formaSeeds())).kept).toContainEqual({ name: 'forma-artist', reason: 'edited' });
   expect(has('forma-artist')).toBe(true);
 });
 
@@ -163,28 +163,33 @@ test('sm absent and seeder disabled -> replacement_missing', async () => {
   } finally { delete process.env.SM_SEED_AGENT_PERSONAS_DISABLE; }
 });
 
-test('unedited forma-artist is optional, removed, and reinstallable', async () => {
-  const t = seedFile('forma-artist'); put('forma-artist', t);
-  expect(mod.personaRetireFor('forma-artist', t)).toEqual({ kind: 'optional', edited: false });
-  const res = await mod.resetToDefaultConfiguration();
-  expect(res.removed).toContain('forma-artist');
-  expect(has('forma-artist')).toBe(false);
-  expect(require('../../../seedAgentPersonas.cjs').ensureBundledPersona('forma-artist').reason).toBe('installed');
+test('architect and the ten former shipped agents are all replaced by sm', () => {
+  expect(mod.RETIRED_PERSONAS).toEqual(Object.fromEntries([
+    'architect', 'blender-artist', 'competitive-analyst', 'competitive-researcher', 'demo-video-builder', 'dev-lead',
+    'forma-artist', 'md-network-curator', 'plan-reviewer', 'project-home-builder', 'validator',
+  ].map((n) => [n, { replacedBy: 'sm' }])));
 });
 
-test('core and user personas are never touched', async () => {
-  withSm(); put('dev-lead', seedFile('dev-lead')); put('my-agent', '---\nname: my-agent\n---\nhi\n');
+test('unedited forma-artist is retired, removed, and never reinstalled', async () => {
+  put('forma-artist', FORMA); withSm();
+  expect(mod.personaRetireFor('forma-artist', FORMA, formaSeeds())).toEqual({ kind: 'retired', replacedBy: 'sm', edited: false });
+  expect((await mod.resetToDefaultConfiguration(formaSeeds())).removed).toEqual(['forma-artist']);
+  expect(has('forma-artist')).toBe(false);
+  expect(require('../../../seedAgentPersonas.cjs').ensureBundledPersona('forma-artist').reason).toBe('not_bundled');
+});
+
+test('sm and user personas are never touched', async () => {
+  withSm(); put('my-agent', '---\nname: my-agent\n---\nhi\n');
   expect(mod.personaRetireFor('sm', seedFile('sm'))).toBeNull();
-  expect(mod.personaRetireFor('dev-lead', seedFile('dev-lead'))).toBeNull();
   expect(mod.personaRetireFor('my-agent', 'x')).toBeNull();
+  expect(mod.personaRetireFor('constructor', 'x')).toBeNull();
   await expect(mod.retirePersona('my-agent')).rejects.toThrow('not_retirable');
-  const res = await mod.resetToDefaultConfiguration();
-  expect(res).toEqual({ removed: [], kept: [] });
-  expect(has('my-agent') && has('sm') && has('dev-lead')).toBe(true);
+  expect(await mod.resetToDefaultConfiguration()).toEqual({ removed: [], kept: [] });
+  expect(has('my-agent') && has('sm')).toBe(true);
 });
 
 test('dismiss / undismiss retire; upgrade dismissal preserves retire keys', async () => {
-  const t = seedFile('forma-artist'); put('forma-artist', t);
+  const t = FORMA; put('forma-artist', t); withSm();
   await mod.dismissPersonaRetire('forma-artist');
   expect(mod.personaRetireFor('forma-artist', t)).toBeNull();
   await mod.dismissPersonaUpgrade('sm', 2);
@@ -195,12 +200,12 @@ test('dismiss / undismiss retire; upgrade dismissal preserves retire keys', asyn
 });
 
 test('doomed validateWrite deletes nothing and leaves no backup; missing file -> not_installed', async () => {
-  const t = seedFile('forma-artist'); put('forma-artist', t);
+  const t = FORMA; put('forma-artist', t); withSm();
   purge();
   const cfg = require('../../../config.cjs');
   const spy = vi.spyOn(cfg, 'validateWrite').mockImplementation(() => { throw new Error('nope'); });
   mod = require('../personaUpgrade.cjs');
-  await expect(mod.retirePersona('forma-artist')).rejects.toThrow('nope');
+  await expect(mod.retirePersona('forma-artist', formaSeeds())).rejects.toThrow('nope');
   spy.mockRestore();
   expect(has('forma-artist')).toBe(true);
   expect(fs.existsSync(path.join(tmpHome, '.claude', 'session-manager', 'persona-backups'))).toBe(false);

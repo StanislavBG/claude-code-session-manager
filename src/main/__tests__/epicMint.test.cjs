@@ -663,7 +663,7 @@ test('personaFileExists: a shipped mission always counts; a project mission only
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-// ─── FIRST-USE INSTALL of an opt-in bundled persona ─────────────────────────
+// ─── FIRST-USE INSTALL of a bundled persona ─────────────────────────
 
 async function withTempHome(fn) {
   const home = await mkHome();
@@ -681,7 +681,7 @@ async function withTempHome(fn) {
 test('a mint naming a bundled persona not yet installed installs it via the real ensureBundledPersona and pins it', async () => {
   const cwd = await mkCwd();
   await withTempHome(async (home) => {
-    const dest = path.join(home, '.claude', 'agents', 'competitive-researcher.md');
+    const dest = path.join(home, '.claude', 'agents', 'sm.md');
     expect(fs.existsSync(dest)).toBe(false);
     // config.cjs fixes its write boundary (~/.claude) at load time, so load a fresh
     // config + seeder under the temp HOME and hand the REAL ensureBundledPersona in.
@@ -697,11 +697,11 @@ test('a mint naming a bundled persona not yet installed installs it via the real
       require.cache[cfgPath] = saved[0]; require.cache[seedPath] = saved[1];
     }
     require('../config.cjs').addAllowedRoot(home);
-    const minted = await mint(cwd, { goalText: 'first-use install', agentType: 'competitive-researcher' }, { ensureBundledPersona });
+    const minted = await mint(cwd, { goalText: 'first-use install', agentType: 'sm' }, { ensureBundledPersona });
     expect(minted.created).toBe(true);
     expect(fs.existsSync(dest)).toBe(true);
     const s = readActiveIndex(cwd).sessions[minted.epicId];
-    expect(s.agentType).toBe('competitive-researcher');
+    expect(s.agentType).toBe('sm');
     expect(s.agentSnapshotId).toMatch(/^[0-9a-f]{64}$/);
   });
 });

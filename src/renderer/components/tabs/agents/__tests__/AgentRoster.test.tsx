@@ -110,15 +110,13 @@ describe('AgentRoster', () => {
   })
   const rt = (name: string, retire: object, extra: object = {}) => ({ ...mk(name, 'equipped'), retire, ...extra }) as AgentPersona
   const q = (id: string) => container.querySelector(`[data-testid="${id}"]`)
-  it('retire chips per kind; upgrade wins', async () => {
+  it('retire chips: replaced or edited; upgrade wins', async () => {
     await mount([
       rt('a', { kind: 'retired', replacedBy: 'sm', edited: false }),
-      rt('b', { kind: 'optional', edited: false }),
       rt('c', { kind: 'retired', replacedBy: 'sm', edited: true }),
       rt('d', { kind: 'retired', edited: false }, { upgrade: { installedVersion: 1, bundledVersion: 2, edited: false, bundledBody: '' } }),
     ])
     expect(q('agent-roster-retire-a')!.textContent).toBe('replaced by sm')
-    expect(q('agent-roster-retire-b')!.textContent).toBe('installs on first use')
     expect(q('agent-roster-retire-c')!.textContent).toBe('edited — kept')
     expect(q('agent-roster-retire-d')).toBeNull()
     expect(q('agent-roster-upgrade-d')).toBeTruthy()
@@ -130,7 +128,7 @@ describe('AgentRoster', () => {
   it('confirm lists remove/keep and calls resetDefaultConfig', async () => {
     reset.mockReset().mockResolvedValue({ removed: ['a', 'b'], kept: ['c'] })
     const sp = vi.spyOn(useToast.getState(), 'show')
-    await mount([rt('a', { kind: 'retired', edited: false }), rt('b', { kind: 'optional', edited: false }), rt('c', { kind: 'retired', edited: true })])
+    await mount([rt('a', { kind: 'retired', edited: false }), rt('b', { kind: 'retired', edited: false }), rt('c', { kind: 'retired', edited: true })])
     await click(q('agent-roster-default-config'))
     expect(q('agent-roster-default-config-remove-list')!.textContent).toBe('a, b')
     expect(q('agent-roster-default-config-keep-list')!.textContent).toBe('c')

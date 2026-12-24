@@ -23,6 +23,7 @@ const MODULES_TO_RELOAD = [
   '../seedDevPlugin.cjs',
   '../seedSchedulerMcp.cjs',
   '../seedAgentPersonas.cjs',
+  '../lib/persona-macro/personaUpgrade.cjs',
   '../config.cjs',
 ];
 
@@ -120,6 +121,7 @@ test('agent-personas: every PERSONAS name seeded, attempts 1 → done', () => {
 test('agent-personas: fix text mentions the Agent Library, not the old skip wording', () => {
   const { fix } = getSeedStatus()['agent-personas'];
   expect(fix).toContain('Agent Library');
+  expect(fix.match(/src\/seed\/agents\/[a-z-]+\.md/g)).toEqual(['src/seed/agents/sm.md']);
   expect(fix).not.toContain('skip any that already exist there');
 });
 

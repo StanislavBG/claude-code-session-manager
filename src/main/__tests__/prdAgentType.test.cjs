@@ -217,7 +217,7 @@ describe('resolvePersonaDefaultEstimate global-first', () => {
   });
 });
 
-// ── First-use install of bundled opt-in personas (real ensureBundledPersona, temp HOME) ──
+// ── First-use install of bundled personas (real ensureBundledPersona, temp HOME) ──
 describe('assertAgentTypeWritable first-use bundled install', () => {
   async function withTempHome(fn) {
     const home = await mkTmpDir('sm-prd-agenttype-home-');
@@ -236,12 +236,12 @@ describe('assertAgentTypeWritable first-use bundled install', () => {
     }
   }
 
-  test('accepts competitive-researcher on a home without it and installs the file', async () => {
+  test('accepts sm on a home without it and installs the file', async () => {
     await withTempHome(async (home, mod) => {
       const cwd = await mkTmpDir('sm-prd-agenttype-cwd-');
       try {
-        await expect(mod.assertAgentTypeWritable(cwd, 'competitive-researcher')).resolves.toBeUndefined();
-        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'competitive-researcher.md'))).toBe(true);
+        await expect(mod.assertAgentTypeWritable(cwd, 'sm')).resolves.toBeUndefined();
+        expect(fs.existsSync(path.join(home, '.claude', 'agents', 'sm.md'))).toBe(true);
       } finally { await fsp.rm(cwd, { recursive: true, force: true }); }
     });
   });

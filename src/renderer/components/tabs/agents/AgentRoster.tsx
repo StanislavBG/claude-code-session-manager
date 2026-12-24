@@ -321,7 +321,7 @@ const note = bad.length ? `${bad[0]} is failing — check it in MCP` : null
                     <span
                       data-testid={`agent-roster-retire-${p.name}`}
                       className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-line text-fg-dim"
-                    >{p.retire.edited ? 'edited — kept' : p.retire.kind === 'retired' ? `replaced by ${p.retire.replacedBy ?? 'sm'}` : 'installs on first use'}</span>
+                    >{p.retire.edited ? 'edited — kept' : `replaced by ${p.retire.replacedBy ?? 'sm'}`}</span>
                   </div>
                 )}
                 {state === 'equipped' && (

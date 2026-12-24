@@ -25,13 +25,10 @@ export function PersonaUpgradeNotice({ persona, onDone }: { persona: AgentPerson
         setBusy(false)
       }
     }
-    const why = retire.kind === 'retired'
-      ? `${persona.name} has been replaced by ${retire.replacedBy ?? 'sm'}.`
-      : `${persona.name} is no longer installed by default; it reinstalls on first use.`
     return (
       <div data-testid="persona-retire-notice" className="m-2 rounded border border-line bg-bg-hi p-3 text-xs text-fg flex flex-col gap-2">
         <div>
-          {why} Removing it keeps a backup copy.
+          {persona.name} has been replaced by {retire.replacedBy ?? 'sm'}. Removing it keeps a backup copy.
           {retire.edited ? ' You edited this agent, so it is kept.' : ''}
         </div>
         <div className="flex gap-2">

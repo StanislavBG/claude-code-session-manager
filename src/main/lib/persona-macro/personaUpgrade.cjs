@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   PERSONAS, readSeedVersion, personaBodyHash, normalizeNewlines, buildUpgradedPersona,
-  backupPathFor, bundledSourceDir, destAgentsDir, CORE_PERSONAS, OPTIONAL_PERSONAS, sameFmValue,
+  backupPathFor, bundledSourceDir, destAgentsDir, sameFmValue,
   ensureBundledPersona,
 } = require('../../seedAgentPersonas.cjs');
 const { schedulerHome } = require('../scheduler/schedulerPaths.cjs');
@@ -95,8 +95,13 @@ async function takeBundledPersona(name, { shippedSeeds = SHIPPED_PERSONA_SEEDS, 
 }
 
 
-/** Shipped copies the default no longer seeds: retired names are removed for good, optional ones reinstall on first use. */
-const RETIRED_PERSONAS = { architect: { replacedBy: 'sm' } };
+/** Agents this app used to ship. `sm` runs their work now, most of them as a mission of the same name. */
+const RETIRED_PERSONAS = Object.fromEntries([
+  'architect', 'blender-artist', 'competitive-analyst', 'competitive-researcher', 'demo-video-builder', 'dev-lead',
+  'forma-artist', 'md-network-curator', 'plan-reviewer', 'project-home-builder', 'validator',
+].map((name) => [name, { replacedBy: 'sm' }]));
+
+const isRetired = (name) => Object.prototype.hasOwnProperty.call(RETIRED_PERSONAS, name);
 
 /** True when the installed copy differs from every shipped version it could be (body hash, then frontmatter except name/seedVersion). */
 function isEditedCopy(name, installedText, shippedSeeds) {
@@ -114,20 +119,15 @@ function isEditedCopy(name, installedText, shippedSeeds) {
 /** Retire status for an installed persona, else null. Never throws. */
 function personaRetireFor(name, installedText, { shippedSeeds = SHIPPED_PERSONA_SEEDS, dismissals = readDismissals() } = {}) {
   try {
-    if (CORE_PERSONAS.includes(name)) return null;
-    const retired = Object.prototype.hasOwnProperty.call(RETIRED_PERSONAS, name);
-    if (!retired && !OPTIONAL_PERSONAS.includes(name)) return null;
+    if (!isRetired(name)) return null;
     if ((dismissals[`retire:${name}`] ?? 0) >= 1) return null;
-    const edited = isEditedCopy(name, installedText, shippedSeeds);
-    return retired
-      ? { kind: 'retired', replacedBy: RETIRED_PERSONAS[name].replacedBy, edited }
-      : { kind: 'optional', edited };
+    return { kind: 'retired', replacedBy: RETIRED_PERSONAS[name].replacedBy, edited: isEditedCopy(name, installedText, shippedSeeds) };
   } catch {
     return null;
   }
 }
 
-/** Back up then remove an unedited retired/optional persona. Returns { backupPath }. */
+/** Back up then remove an unedited retired persona. Returns { backupPath }. */
 async function retirePersona(name, { shippedSeeds = SHIPPED_PERSONA_SEEDS, destDir = destAgentsDir() } = {}) {
   const destPath = path.join(destDir, `${name}.md`);
   if (!fs.existsSync(destPath)) throw new Error('not_installed');
@@ -135,7 +135,7 @@ async function retirePersona(name, { shippedSeeds = SHIPPED_PERSONA_SEEDS, destD
   const status = personaRetireFor(name, installedBytes.toString('utf8'), { shippedSeeds });
   if (!status) throw new Error('not_retirable');
   if (status.edited) throw new Error('edited_kept');
-  if (status.replacedBy && !fs.existsSync(path.join(destDir, `${status.replacedBy}.md`))) {
+  if (!fs.existsSync(path.join(destDir, `${status.replacedBy}.md`))) {
     const r = ensureBundledPersona(status.replacedBy);
     if (r.reason !== 'installed' && r.reason !== 'already_present') throw new Error('replacement_missing');
   }
@@ -149,12 +149,12 @@ async function retirePersona(name, { shippedSeeds = SHIPPED_PERSONA_SEEDS, destD
   return { backupPath };
 }
 
-/** Walk installed personas; retire every unedited retired/optional copy. Never throws per persona. */
+/** Walk installed personas; retire every unedited retired copy. Never throws per persona. */
 async function resetToDefaultConfiguration({ shippedSeeds = SHIPPED_PERSONA_SEEDS, destDir = destAgentsDir() } = {}) {
   const removed = [];
   const kept = [];
   const dismissals = readDismissals();
-  for (const name of [...Object.keys(RETIRED_PERSONAS), ...OPTIONAL_PERSONAS]) {
+  for (const name of Object.keys(RETIRED_PERSONAS)) {
     try {
       const file = path.join(destDir, `${name}.md`);
       if (!fs.existsSync(file)) continue;
@@ -171,7 +171,7 @@ async function resetToDefaultConfiguration({ shippedSeeds = SHIPPED_PERSONA_SEED
 
 /** Keep mine for a retire: remembered under `retire:<name>`. */
 async function dismissPersonaRetire(name) {
-  if (!Object.prototype.hasOwnProperty.call(RETIRED_PERSONAS, name) && !OPTIONAL_PERSONAS.includes(name)) throw new Error(`not a retirable persona: ${name}`);
+  if (!isRetired(name)) throw new Error(`not a retirable persona: ${name}`);
   const file = dismissalsPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await writeTextAtomic(file, JSON.stringify({ ...readDismissals(), [`retire:${name}`]: 1 }, null, 2));

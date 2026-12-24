@@ -93,7 +93,7 @@ function decodeLine(s) {
  * ignores all three; only this app reads them.
  *
  * `seedVersion` is seedAgentPersonas.cjs's bundled-persona stamp — an
- * integer, present only on the four bundled personas. Written through
+ * integer, present only on an app-shipped persona. Written through
  * unchanged (not Claude-Code-visible either) so a save from the Agent
  * Library editor never erases the stamp a hand-edit should keep intact.
  *
@@ -454,7 +454,7 @@ async function getPersonaBody({
 }
 
 /**
- * First-use install of a bundled opt-in persona (seedAgentPersonas.cjs
+ * First-use install of a bundled persona (seedAgentPersonas.cjs
  * ensureBundledPersona) on a persona-file miss. Synchronous; never throws.
  * Skipped when the caller injected its own globalDir (the install always
  * targets the real ~/.claude/agents). Returns true when a re-read is worth it.

@@ -13,6 +13,8 @@ const { reopenEpic } = require('../epicReopen.cjs');
 const { activeIndexPath } = require('../epicMint.cjs');
 const { epicMirrorPath } = require('../epicStatusMirror.cjs');
 const { __resetCacheForTests } = require('../epicTranscriptPath.cjs');
+const { planEpicSpawn } = require('../epicSpawnPlan.cjs');
+const { writeSidecar } = require('../archivedTranscript.cjs');
 const { encodeCwd } = require('../../util/encodeCwd.cjs');
 
 const tmpDirs = [];
@@ -117,4 +119,43 @@ test('concurrent calls share one in-flight promise', async () => {
   const [x, y] = await Promise.all([reopenEpic({ cwd, epicId: EPIC, deps }), reopenEpic({ cwd, epicId: EPIC, deps })]);
   expect(x.ok && y.ok).toBe(true);
   expect(calls).toBe(1);
+});
+
+// ─── project in a subfolder of its repo: the transcript must land where the next turn launches ───
+
+async function subfolderWorktree(cwd) {
+  const wtDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-reopen-wt-'));
+  tmpDirs.push(wtDir);
+  const sub = path.join(wtDir, 'packages/app');
+  fs.mkdirSync(sub, { recursive: true });
+  return { sub, fresh: { dir: wtDir, subdir: 'packages/app', branch: 'sm-epic/epic-1', baseCwd: cwd, status: 'active' } };
+}
+const jsonlUnder = (homeDir, dir) => path.join(homeDir, '.claude', 'projects', encodeCwd(dir), `${SID}.jsonl`);
+
+function expectResumesIn({ cwd, homeDir, sub }) {
+  expect(fs.readFileSync(jsonlUnder(homeDir, sub), 'utf8')).toBe('{"a":1}\n');
+  expect(planEpicSpawn({ cwd, claudeSessionId: SID, deps: { homeDir } })).toMatchObject({ ok: true, execCwd: sub, useResume: true });
+}
+
+test('subfolder project: merged Epic archived without subdir, transcript under the old <dir>, resumes in the subfolder', async () => {
+  const old = '/gone/session-manager-epic-worktrees/x/epic-1';
+  const { cwd, homeDir } = await setup({ withTranscript: false, worktree: { dir: old, branch: 'sm-epic/epic-1', baseCwd: '/b', status: 'merged' } });
+  const f = jsonlUnder(homeDir, old);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '{"a":1}\n');
+  const { sub, fresh } = await subfolderWorktree(cwd);
+  const r = await reopenEpic({ cwd, epicId: EPIC, deps: { homeDir, createWorktree: async () => fresh } });
+  expect(r.ok).toBe(true);
+  expect(r.session.worktree).toEqual(fresh);
+  expectResumesIn({ cwd, homeDir, sub });
+});
+
+test('subfolder project: sidecar-only restore lands in the subfolder encoding', async () => {
+  const { cwd, homeDir } = await setup({ withTranscript: false, worktree: { dir: '/gone', branch: 'sm-epic/epic-1', baseCwd: '/b', status: 'merged' } });
+  writeSidecar(cwd, EPIC, '{"a":1}\n');
+  const { sub, fresh } = await subfolderWorktree(cwd);
+  const r = await reopenEpic({ cwd, epicId: EPIC, deps: { homeDir, createWorktree: async () => fresh } });
+  expect(r.ok).toBe(true);
+  expect(fs.existsSync(jsonlUnder(homeDir, fresh.dir))).toBe(false);
+  expectResumesIn({ cwd, homeDir, sub });
 });

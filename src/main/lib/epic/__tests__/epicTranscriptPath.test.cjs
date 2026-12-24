@@ -161,3 +161,52 @@ test('index read once across N calls when unchanged; re-read after a touch', () 
   resolve(deps);
   expect(reads).toBe(2);
 });
+
+// ─── project in a subfolder of its repo ───
+
+const subEpic = (subdir) => epic({ worktree: { dir: wtDir, subdir, branch: 'b', baseCwd: cwd, status: 'active' } });
+const archive = (session) => {
+  writeIndex({});
+  fs.writeFileSync(path.join(promptDir(), 'done-epic.json'), JSON.stringify({ session, events: [] }));
+};
+
+test('subdir: both folders are candidates with the checkout present', () => {
+  const sub = path.join(wtDir, 'packages/app');
+  fs.mkdirSync(sub, { recursive: true });
+  writeIndex({ e: subEpic('packages/app') });
+  expect(resolve().candidates).toEqual([projFile(sub), projFile(wtDir), projFile(cwd)]);
+  put(projFile(wtDir));
+  expect(resolve().path).toBe(projFile(wtDir));
+});
+
+test('subdir missing on disk or checkout gone: candidates are still built lexically', () => {
+  const sub = path.join(wtDir, 'packages/app');
+  writeIndex({ e: subEpic('packages/app') });
+  put(projFile(sub));
+  expect(resolve().path).toBe(projFile(sub)); // checkout gone
+  fs.mkdirSync(wtDir, { recursive: true }); // checkout back, folder missing
+  const r = resolve();
+  expect(r.path).toBe(projFile(sub));
+  expect(r.candidates).toContain(projFile(wtDir));
+});
+
+test('subdir absolute or containing .. adds no candidate', () => {
+  for (const bad of ['/etc', '../other', 'a/../../b']) {
+    __resetCacheForTests();
+    writeIndex({ e: subEpic(bad) });
+    expect(resolve().candidates.sort()).toEqual([projFile(wtDir), projFile(cwd)].sort());
+    __resetCacheForTests();
+    archive(subEpic(bad));
+    expect(resolve().candidates.sort()).toEqual([projFile(wtDir), projFile(cwd)].sort());
+    fs.rmSync(promptDir(), { recursive: true });
+  }
+});
+
+test('archived Epic with subdir: both folders are candidates after the checkout is gone', () => {
+  const sub = path.join(wtDir, 'packages/app');
+  archive(subEpic('packages/app'));
+  put(projFile(sub));
+  const r = resolve();
+  expect(r.path).toBe(projFile(sub));
+  expect(r.candidates).toEqual(expect.arrayContaining([projFile(sub), projFile(wtDir)]));
+});

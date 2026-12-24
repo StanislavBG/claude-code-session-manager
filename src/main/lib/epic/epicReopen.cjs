@@ -14,7 +14,7 @@ const { epicMirrorPath } = require('./epicStatusMirror.cjs');
 const { assertOpsWrite } = require('../opsOwnership.cjs');
 const atomicFs = require('../util/atomicFs.cjs');
 const { hasTranscriptSource, ensureEpicTranscriptReachable } = require('./epicTranscriptRestore.cjs');
-const { restoreEpicWorktree } = require('./epicSpawnCwd.cjs');
+const { restoreEpicWorktree, worktreeSpawnDir } = require('./epicSpawnCwd.cjs');
 const { isNonClaudeAgentCli } = require('../agent-cli/agentCliEvents.cjs');
 const { transitionEpic } = require('./epicTransitions.cjs');
 
@@ -57,8 +57,10 @@ async function provisionWorktree({ cwd, epicId, archived, deps }) {
   return { worktree: wt, created: false };
 }
 
+/** The folder the next turn launches from, so the transcript is placed where the CLI will look. */
 function usableDir(worktree, deps) {
-  return worktree && worktree.dir && worktree.status === 'active' && isDir(worktree.dir, deps) ? worktree.dir : null;
+  if (!worktree || !worktree.dir || worktree.status !== 'active' || !isDir(worktree.dir, deps)) return null;
+  return worktreeSpawnDir(worktree, deps.statSync);
 }
 
 async function doReopen({ cwd, epicId, deps }) {

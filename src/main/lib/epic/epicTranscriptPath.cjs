@@ -11,7 +11,8 @@
  * project encoding (the worktree mint is fire-and-forget), and the worktree dir
  * itself is routinely swept from /tmp while its transcript survives under
  * ~/.claude/projects. So candidates are built from the recorded `worktree.dir`
- * even when that directory no longer exists.
+ * (and its `subdir`, for a project in a subfolder of its repo) even when that
+ * directory no longer exists.
  *
  * Bounded: never enumerates ~/.claude/projects, only stats its candidate list.
  * The active-index.json read and the archive scan are memoised per cwd on
@@ -28,11 +29,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { encodeCwd } = require('../util/encodeCwd.cjs');
 const { readActiveIndex } = require('./epicMint.cjs');
-const { resolveEpicSpawnCwd } = require('./epicSpawnCwd.cjs');
+const { resolveEpicSpawnCwd, worktreeProjectPath } = require('./epicSpawnCwd.cjs');
 
 /** Map<cwd, { key, sessions }> — active-index.json parse, keyed on keyOf(stat). */
 const indexCache = new Map();
-/** Map<cwd, { dirKey, files: Map<name,{key,sid,dir}>, byId: Map<sid,string[]> }> */
+/** Map<cwd, { dirKey, files: Map<name,{key,sid,dirs}>, byId: Map<sid,string[]> }> */
 const archiveCache = new Map();
 
 function __resetCacheForTests() {
@@ -73,7 +74,16 @@ function cachedSessions(cwd, deps, statSync) {
   return sessions;
 }
 
-/** Worktree dirs recorded for `sid` across archived per-Epic JSON files. */
+/**
+ * Every folder a session of this worktree record may have launched from: the project's subfolder
+ * and the checkout top. Lexical, because a transcript outlives its checkout.
+ */
+function launchDirsOf(worktree) {
+  if (typeof worktree?.dir !== 'string' || !worktree.dir) return [];
+  return [...new Set([worktreeProjectPath(worktree), worktree.dir])];
+}
+
+/** Launch folders recorded for `sid` across archived per-Epic JSON files. */
 function archivedWorktreeDirs(cwd, sid, statSync) {
   let dirPath;
   try {
@@ -101,11 +111,11 @@ function archivedWorktreeDirs(cwd, sid, statSync) {
       files.set(name, prev);
       continue;
     }
-    let rec = { key, sid: null, dir: null };
+    let rec = { key, sid: null, dirs: [] };
     try {
       const s = JSON.parse(fs.readFileSync(file, 'utf8'))?.session;
-      if (s && typeof s.claudeSessionId === 'string' && typeof s.worktree?.dir === 'string') {
-        rec = { key, sid: s.claudeSessionId, dir: s.worktree.dir };
+      if (s && typeof s.claudeSessionId === 'string') {
+        rec = { key, sid: s.claudeSessionId, dirs: launchDirsOf(s.worktree) };
       }
     } catch {
       // malformed archive → no hint
@@ -114,9 +124,9 @@ function archivedWorktreeDirs(cwd, sid, statSync) {
   }
   const byId = new Map();
   for (const rec of files.values()) {
-    if (!rec.sid || !rec.dir) continue;
+    if (!rec.sid || !rec.dirs.length) continue;
     const list = byId.get(rec.sid) || [];
-    list.push(rec.dir);
+    list.push(...rec.dirs);
     byId.set(rec.sid, list);
   }
   entry = { dirKey, files, byId };
@@ -151,7 +161,7 @@ function resolveEpicTranscriptPath({ cwd, claudeSessionId, deps = {} } = {}) {
       if (s && s.claudeSessionId === claudeSessionId) {
         inIndex = true;
         if (typeof s.cwd === 'string' && s.cwd) recordedCwds.push(s.cwd);
-        if (typeof s.worktree?.dir === 'string' && s.worktree.dir) worktreeDirs.push(s.worktree.dir);
+        worktreeDirs.push(...launchDirsOf(s.worktree));
       }
     }
     if (!inIndex) worktreeDirs.push(...archivedWorktreeDirs(cwd, claudeSessionId, statSync));

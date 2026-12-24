@@ -11,7 +11,7 @@
 'use strict';
 
 import { test, expect, vi } from 'vitest';
-const { resolveEpicSpawnCwd } = require('../epicSpawnCwd.cjs');
+const { resolveEpicSpawnCwd, worktreeSpawnDir } = require('../epicSpawnCwd.cjs');
 
 function stubReadActiveIndex(sessions) {
   return () => ({ sessions });
@@ -339,4 +339,47 @@ test('restoreEpicWorktree re-attaches a locked worktree whose dir was rm -rf\'d,
   } finally {
     fsx.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// ─── project in a subfolder of its repo: launch in <dir>/<subdir> ───
+
+const WT_DIR = '/tmp/session-manager-epic-worktrees/deadbeef/epic-1';
+const resolveSub = (subdir, deps) => resolveEpicSpawnCwd({
+  cwd: '/projects/foo',
+  claudeSessionId: 'sess-1',
+  deps: {
+    readActiveIndex: stubReadActiveIndex({
+      'epic-1': { id: 'epic-1', claudeSessionId: 'sess-1', worktree: { ...WORKTREE_SESSIONS['epic-1'].worktree, ...(subdir === undefined ? {} : { subdir }) } },
+    }),
+    ...deps,
+  },
+});
+
+test('subdir present: returns the project folder inside the worktree', () => {
+  expect(resolveSub('packages/app', { statSync: statOk })).toBe(`${WT_DIR}/packages/app`);
+});
+
+test('subdir absent, or missing on disk: returns the worktree top', () => {
+  expect(resolveSub(undefined, { statSync: statOk })).toBe(WT_DIR);
+  expect(resolveSub('packages/app', { statSync: (p) => (p === WT_DIR ? statOk() : statGone()) })).toBe(WT_DIR);
+});
+
+test('worktreeSpawnDir: a subdir that is empty, absolute, contains .. or is not a string falls back to dir', () => {
+  for (const subdir of ['', '/etc', '..', '../x', 'a/../../x', 'a/..', 'a\\..\\b', 7, null]) {
+    expect(worktreeSpawnDir({ dir: WT_DIR, subdir }, statOk)).toBe(WT_DIR);
+  }
+  // '..' only counts as a whole segment.
+  expect(worktreeSpawnDir({ dir: WT_DIR, subdir: 'a..b' }, statOk)).toBe(`${WT_DIR}/a..b`);
+});
+
+test('restore: re-attaches at worktree.dir and launches in the subdir', () => {
+  const live = new Set();
+  const calls = [];
+  const result = resolveSub('packages/app', {
+    statSync: (p) => (live.has(p) ? statOk() : statGone()),
+    restore: true,
+    restoreWorktree: (a) => { calls.push(a.dir); live.add(WT_DIR); live.add(`${WT_DIR}/packages/app`); return true; },
+  });
+  expect(calls).toEqual([WT_DIR]);
+  expect(result).toBe(`${WT_DIR}/packages/app`);
 });

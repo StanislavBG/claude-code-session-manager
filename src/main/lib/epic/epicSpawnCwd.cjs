@@ -3,7 +3,8 @@
 /**
  * epicSpawnCwd.cjs — resolves the cwd a child process spawned FOR an Epic's
  * session should actually launch in: the Epic's isolated `git worktree`
- * checkout (`worktree.dir`) when one was created for it, else the Epic's
+ * checkout (`worktree.dir`, or the project's `worktree.subdir` inside it)
+ * when one was created for it, else the Epic's
  * real project cwd unchanged (PRD 1033, wiring the primitives PRD 1032
  * built).
  *
@@ -64,6 +65,30 @@ function isUsableDir(dir, statImpl) {
 }
 
 /**
+ * The project's folder inside a worktree record, built lexically (no disk access): `<dir>/<subdir>`
+ * for a project that is a subfolder of its repo, else `dir`. A subdir that is not a plain relative
+ * path is ignored — the record is a git-tracked file, so it must not be able to name a folder
+ * outside the checkout.
+ */
+function worktreeProjectPath(worktree) {
+  const { dir, subdir } = worktree;
+  if (typeof subdir !== 'string' || !subdir || path.isAbsolute(subdir)) return dir;
+  if (subdir.split(/[\\/]/).includes('..')) return dir;
+  return path.join(dir, subdir);
+}
+
+/**
+ * The folder a session launches from inside its worktree: worktreeProjectPath when it exists on
+ * disk, else the worktree top. `worktree.dir` itself stays the folder git commands use.
+ * @param {{ dir: string, subdir?: string }} worktree
+ * @returns {string}
+ */
+function worktreeSpawnDir(worktree, statSync = fs.statSync) {
+  const target = worktreeProjectPath(worktree);
+  return target !== worktree.dir && isUsableDir(target, statSync) ? target : worktree.dir;
+}
+
+/**
  * Re-attach `branch` at `dir` (`git worktree add`). Sync + bounded; never throws. `dir` comes from
  * a git-tracked file, so it is only honoured when it sits in a `session-manager-epic-worktrees`
  * segment and the branch is an `sm-epic/` one — nothing else may be materialised from that record.
@@ -90,7 +115,7 @@ function restoreEpicWorktree({ dir, branch, baseCwd }) {
 
 /**
  * @param {{ cwd: string, claudeSessionId: string, deps?: object }} opts
- * @returns {string} `worktree.dir` when it exists (or was just restored), else `cwd`.
+ * @returns {string} worktreeSpawnDir() when `worktree.dir` exists (or was just restored), else `cwd`.
  *   Never a nonexistent path. The transcript-split hazard is guarded by
  *   epicSpawnPlan.cjs's reachability check, not by returning a dead path.
  */
@@ -116,7 +141,7 @@ function resolveEpicSpawnCwd({ cwd, claudeSessionId, deps = {} } = {}) {
             const restored = (deps.restoreWorktree || restoreEpicWorktree)({ dir, branch: session.worktree?.branch, baseCwd: cwd });
             if (restored) {
               console.log(`[epicSpawnCwd] worktree dir gone (${dir}) — restored at same path`);
-              return dir;
+              return worktreeSpawnDir(session.worktree, statSync);
             }
             console.log(`[epicSpawnCwd] worktree dir gone (${dir}) — restore failed; falling back to ${cwd}`);
           } else if (deps.restore) {
@@ -128,7 +153,7 @@ function resolveEpicSpawnCwd({ cwd, claudeSessionId, deps = {} } = {}) {
           // visible from this cwd, so this cannot silently fork a transcript.
           return cwd;
         }
-        return dir;
+        return worktreeSpawnDir(session.worktree, statSync);
       }
     }
   } catch {
@@ -137,4 +162,4 @@ function resolveEpicSpawnCwd({ cwd, claudeSessionId, deps = {} } = {}) {
   return cwd;
 }
 
-module.exports = { resolveEpicSpawnCwd, restoreEpicWorktree };
+module.exports = { resolveEpicSpawnCwd, restoreEpicWorktree, worktreeProjectPath, worktreeSpawnDir };

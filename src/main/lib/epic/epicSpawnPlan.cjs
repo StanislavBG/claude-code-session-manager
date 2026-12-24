@@ -193,7 +193,8 @@ function planEpicSpawn({ cwd, claudeSessionId, fallbackResume = false, worktreeD
 
   if (resolved && resolved.existsAnywhere) {
     const projectsDir = path.join(deps.homeDir || os.homedir(), '.claude', 'projects');
-    // O(candidates × existingPaths); both are tiny. Candidate order: chosen execCwd, then project cwd.
+    // O(candidates × existingPaths); both are tiny. Candidate order: chosen execCwd, the worktree
+    // top (a session may have started there before its record had a subdir), then project cwd.
     const findReachable = (dir) => {
       if (!isDir(dir, statSync)) return null;
       const home = path.join(projectsDir, encodeCwd(dir));
@@ -206,7 +207,7 @@ function planEpicSpawn({ cwd, claudeSessionId, fallbackResume = false, worktreeD
     // is already a candidate, so they could never change an outcome.
     let projectRoot = null;
     try { projectRoot = projectRootOf(cwd); } catch { /* unresolvable → skip */ }
-    const candidates = [...new Set([execCwd, cwd, projectRoot].filter((d) => typeof d === 'string' && d))];
+    const candidates = [...new Set([execCwd, brokenDir, cwd, projectRoot].filter((d) => typeof d === 'string' && d))];
     let reachableDir = null;
     for (const dir of candidates) {
       if (findReachable(dir)) { reachableDir = dir; break; }

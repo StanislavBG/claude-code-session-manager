@@ -291,3 +291,28 @@ test('session_unreachable: branch deleted => says so and recreates the branch fi
   expect(plan.message).toMatch(/new Epic/);
   expect(seen[0]).toEqual([PROJECT, 'sm-epic/e1']);
 });
+
+// ─── project in a subfolder of its repo ───
+
+function withSubWorktree(fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-sub-'));
+  try {
+    const proj = path.join(root, 'proj');
+    const wt = path.join(root, 'wt');
+    const sub = path.join(wt, 'packages/app');
+    fs.mkdirSync(proj);
+    fs.mkdirSync(sub, { recursive: true });
+    const sessions = epic({ worktree: { dir: wt, subdir: 'packages/app', branch: 'sm-epic/e1', baseCwd: proj, status: 'active' } });
+    fn({ wt, sub, plan: () => planEpicSpawn({ cwd: proj, claudeSessionId: SID, deps: { homeDir: home, readActiveIndex: () => ({ sessions }) } }) });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+test('subdir: transcript under <dir>/<subdir> => resume from the subfolder', () => withSubWorktree(({ sub, plan }) => {
+  const transcriptPath = transcriptUnder(sub);
+  expect(plan()).toMatchObject({ ok: true, execCwd: sub, useResume: true, transcriptPath });
+}));
+
+test('subdir: only transcript is under <dir> => resume from the worktree top', () => withSubWorktree(({ wt, plan }) => {
+  const transcriptPath = transcriptUnder(wt);
+  expect(plan()).toMatchObject({ ok: true, execCwd: wt, useResume: true, transcriptPath });
+}));

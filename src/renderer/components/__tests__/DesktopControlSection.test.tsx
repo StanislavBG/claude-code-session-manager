@@ -140,21 +140,55 @@ describe('DesktopControlSection', () => {
     expect(sel.getAttribute('aria-disabled')).toBe('true')
     expect(sel.textContent).toContain('Not available on this computer')
   })
-  it('darwin: no Install, no Freefall app line, no restart hint; status says mac-embedded-kernel-pending; Stop stays', async () => {
-    const api = mkApi({
-      setSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, provider: 'ollama:m' }, restartNeeded: true }),
-    }, { platform: 'darwin', installed: false, ready: false, reason: 'mac-embedded-kernel-pending', readiness: { problems: [{ code: 'accessibility-off', fix: 'x' }] } })
-    await mountOpen()
-    const input = q('desktop-control-provider') as HTMLInputElement
-    act(() => { input.value = 'ollama:m'; input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    await flush()
-    expect(api.setSettings).toHaveBeenCalledWith({ provider: 'ollama:m' })
-    expect(q('desktop-control-install')).toBeNull()
-    expect(q('desktop-control-darwin')).toBeNull()
-    expect(q('desktop-control-restart-needed')).toBeNull()
-    expect(q('desktop-control-problems')).toBeNull()
-    expect(q('desktop-control-stop')).not.toBeNull()
-    expect(q('desktop-control-status')!.textContent).toBe('Desktop control on Mac is not available yet: it is being rebuilt to run inside Session Manager. This is not a setting you can change.')
+  describe('on a Mac', () => {
+    const on = { getSettings: vi.fn().mockResolvedValue({ ok: true, settings: { ...settings, enabled: true } }) }
+    const button = (id: string) => q(id) as HTMLButtonElement
+    const typeTask = () => act(() => {
+      const el = q('desktop-control-run-text') as HTMLInputElement
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, 'open the calculator')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    it('not installed: Install works, Run waits for it', async () => {
+      const api = mkApi(on, { platform: 'darwin', tag: null, ready: false, reason: 'not-installed' })
+      await mountOpen(); typeTask()
+      expect(q('desktop-control-status')!.textContent).toContain('Not installed')
+      expect(q('desktop-control-problems')).toBeNull()
+      expect(button('desktop-control-run').disabled).toBe(true)
+      expect(q('desktop-control-run-disabled')!.textContent).toBe('Install first')
+      expect(button('desktop-control-install').disabled).toBe(false)
+      act(() => button('desktop-control-install').click())
+      await flush()
+      expect(api.install).toHaveBeenCalledTimes(1)
+    })
+    it('installed with two missing permissions: lists both sentences', async () => {
+      mkApi(on, { platform: 'darwin', installed: true, ready: false, readiness: { problems: [{ code: 'screen-recording-off' }, { code: 'accessibility-off' }] } })
+      await mountOpen(); typeTask()
+      expect(Array.from(q('desktop-control-problems')!.querySelectorAll('li')).map((li) => li.textContent))
+        .toEqual([reasonText('screen-recording-off'), reasonText('accessibility-off')])
+      expect(q('desktop-control-problem-accessibility-off')!.textContent).toContain('Privacy & Security > Accessibility')
+      // Run stays on: a refused run is what makes macOS show its permission prompts.
+      expect(button('desktop-control-run').disabled).toBe(false)
+    })
+    it('installed and ready: Run starts the task, no problems listed', async () => {
+      const api = mkApi({ ...on, runTask: vi.fn().mockResolvedValue({ ok: true, outcome: 'done' }) }, { platform: 'darwin', installed: true, ready: true, readiness: { problems: [] } })
+      await mountOpen(); typeTask()
+      expect(q('desktop-control-status')!.textContent).toBe('Installed · Idle')
+      expect(q('desktop-control-problems')).toBeNull()
+      expect(q('desktop-control-run-disabled')).toBeNull()
+      act(() => button('desktop-control-run').click())
+      await flush()
+      expect(api.runTask).toHaveBeenCalledWith({ text: 'open the calculator', mode: 'dry-run' })
+    })
+    it.each(['mac-embedded-kernel-pending', 'mac-intel-unsupported', 'mac-os-too-old'])('unsupported (%s): says why, Install and Run disabled, Stop stays', async (reason) => {
+      mkApi(on, { platform: 'darwin', installed: false, tag: null, ready: false, modes: [], reason })
+      await mountOpen(); typeTask()
+      expect(q('desktop-control-status')!.textContent).toBe(reasonText(reason))
+      expect(button('desktop-control-install').disabled).toBe(true)
+      expect(button('desktop-control-run').disabled).toBe(true)
+      expect(q('desktop-control-run-disabled')).toBeNull()
+      expect(button('desktop-control-stop').disabled).toBe(false)
+    })
   })
   it('unknown codes never leak', () => {
     expect(reasonText('macos-use-freefall-app')).not.toContain('macos-use')
@@ -242,12 +276,6 @@ describe('DesktopControlSection', () => {
       await mountOpen(); type('x')
       expect(btn().disabled).toBe(true)
       expect(q('desktop-control-run-disabled')!.textContent).toBe('Install first')
-    })
-    it('no reason line on darwin', async () => {
-      mkRun(vi.fn(), {}, { platform: 'darwin' })
-      await mountOpen(); type('x')
-      expect(btn().disabled).toBe(true)
-      expect(q('desktop-control-run-disabled')).toBeNull()
     })
     it('failure keeps text and toasts error', async () => {
       mkRun(vi.fn().mockResolvedValue({ ok: false, reason: 'busy' }))

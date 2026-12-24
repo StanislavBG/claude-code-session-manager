@@ -13,7 +13,6 @@
   "screen-recording-off": "Open System Settings > Privacy & Security > Screen Recording (named Screen & System Audio Recording on newer macOS) and turn on the entry for the app Session Manager was started from (Session Manager, Electron or your terminal), then ask again. If macOS asks, or if this message repeats, quit and reopen Session Manager.",
   "input-monitoring-off": "Open System Settings > Privacy & Security > Input Monitoring and turn on the entry for the app Session Manager was started from (Session Manager, Electron or your terminal), then ask again.",
   "mac-permissions-unreadable": "Desktop control could not read its macOS permissions. Open System Settings > Privacy & Security, turn on the entry for the app Session Manager was started from (Session Manager, Electron or your terminal) under Screen Recording, Accessibility and Input Monitoring, then ask again.",
-  "restart-needed": "Quit and reopen Freefall to apply.",
   "capture-format-unsupported": "Screen capture failed: this desktop offers a screen format the desktop-control kernel does not accept yet (known on Pop!_OS COSMIC). Session Manager's own kernel build fixes it.",
   "capture-backend-missing": "This desktop kernel build cannot capture a Wayland screen; it needs the PipeWire-enabled kernel.",
   "kernel-failed": "The desktop control kernel stopped with an error.",

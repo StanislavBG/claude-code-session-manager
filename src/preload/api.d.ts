@@ -2575,33 +2575,14 @@ export type DesktopStatusResult =
       reason?: string;
       /** Plain sentence for reason. */
       message?: string;
-      /** macOS only: Freefall.app's tasks; a stopped one may carry a cause read from brain.log. */
-      tasks?: { task_id: unknown; state: unknown; outcome: string | null; cause?: string }[];
       /** Tag pinned in freefall.lock.json, known before install. */
       pinnedTag?: string;
-      /** macOS only: Freefall.app's real readiness (null when unreadable). */
-      readiness?: FreefallMacReadiness | null;
-      /** macOS only: control socket answers AND readiness has no problems. */
+      /** macOS only: what blocks drive mode, as desktopRefusals.json codes. Absent when not installed or when the permission read ran late. */
+      readiness?: { problems: { code: string }[] };
+      /** macOS only: installed AND readiness was read AND has no problems. */
       ready?: boolean;
     }
   | DesktopFailure;
-
-export type FreefallReadinessCode =
-  | 'app-not-running' | 'onboarding-incomplete' | 'accessibility-off' | 'screen-recording-off'
-  | 'demo-provider' | 'readiness-stale' | 'readiness-unreadable';
-
-export interface FreefallMacReadiness {
-  ready: boolean;
-  running: boolean;
-  onboarded: boolean | null;
-  accessibility: boolean | null;
-  screenRecording: boolean | null;
-  provider: string | null;
-  providerLocal: boolean;
-  model: string | null;
-  launchedAt: number | null;
-  problems: { code: FreefallReadinessCode; fix: string }[];
-}
 
 export interface DesktopRunTaskPayload {
   text: string;
@@ -2615,7 +2596,7 @@ export interface DesktopApi {
   status: () => Promise<DesktopStatusResult>;
   getSettings: () => Promise<{ ok: true; settings: DesktopSettings } | DesktopFailure>;
   /** Partial patch; unknown keys and provider > 100 chars are 'invalid-input'. */
-  setSettings: (patch: Partial<DesktopSettings>) => Promise<{ ok: true; settings: DesktopSettings; restartNeeded?: boolean } | DesktopFailure>;
+  setSettings: (patch: Partial<DesktopSettings>) => Promise<{ ok: true; settings: DesktopSettings; restartNeeded?: false } | DesktopFailure>;
   /** Install the pinned FreeFall release; allowed while desktop control is off. */
   install: () => Promise<{ ok: boolean; [k: string]: unknown }>;
   /** 'desktop-control-off' while disabled; every call is audited (origin 'ipc'). */

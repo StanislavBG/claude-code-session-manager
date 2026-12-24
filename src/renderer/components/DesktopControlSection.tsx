@@ -9,6 +9,8 @@ import type { DesktopMode, DesktopSettings, DesktopStatusResult } from '../../pr
 
 type Status = Extract<DesktopStatusResult, { ok: true }>
 
+/** Status reasons that installing cannot fix: the runtime refuses this computer. */
+const BLOCKED_REASONS = new Set(['mac-embedded-kernel-pending', 'mac-intel-unsupported', 'mac-os-too-old'])
 
 /** Mirrors main's LOCAL_PROVIDER_RE (src/main/lib/desktop/freefallRuntime.cjs). */
 const LOCAL_PROVIDER_RE = /^(ollama|lmstudio|vllm):/
@@ -33,7 +35,6 @@ export function DesktopControlSection() {
   const [settings, setSettings] = useState<DesktopSettings | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [restartNeeded, setRestartNeeded] = useState(false)
   const [runText, setRunText] = useState('')
   const [running, setRunning] = useState(false)
   const toasted = useRef(false)
@@ -69,7 +70,7 @@ export function DesktopControlSection() {
       const r = await window.api?.desktop?.setSettings(p)
       if (!r) throw new Error('Desktop control unavailable')
       if (!r.ok) toastReason(r.reason)
-      else { setSettings(r.settings); setRestartNeeded(r.restartNeeded === true) }
+      else setSettings(r.settings)
     } catch (e) {
       toastError(e instanceof Error ? e.message : String(e))
     }
@@ -108,10 +109,10 @@ export function DesktopControlSection() {
     }
   }
 
-  const darwin = status?.platform === 'darwin'
+  const blocked = BLOCKED_REASONS.has(status?.reason ?? '')
   const modes: DesktopMode[] = status?.modes ?? []
-  const runDisabled = !runText.trim() || running || !status || !settings?.enabled || !status.installed || darwin
-  const runReason = !status || darwin ? null : !settings?.enabled ? 'Turn on desktop control first' : !status.installed ? 'Install first' : null
+  const runDisabled = !runText.trim() || running || !status || !settings?.enabled || !status.installed || blocked
+  const runReason = !status || blocked ? null : !settings?.enabled ? 'Turn on desktop control first' : !status.installed ? 'Install first' : null
 
   const runTask = async () => {
     if (runDisabled) return
@@ -150,19 +151,19 @@ export function DesktopControlSection() {
             <>
               <div className="flex flex-wrap items-center gap-2 py-2.5">
                 <span data-testid="desktop-control-status" className="text-fg-dim">
-                  {darwin ? reasonText('mac-embedded-kernel-pending') : !status ? 'Loading…' : !status.installed ? 'Not installed' : status.taskRunning ? 'Running a task' : 'Installed · Idle'}
-                  {!darwin && status?.reason ? ` — ${reasonText(status.reason)}` : ''}
+                  {!status ? 'Loading…' : blocked ? reasonText(status.reason ?? '') : !status.installed ? 'Not installed' : status.taskRunning ? 'Running a task' : 'Installed · Idle'}
+                  {!blocked && status?.reason ? ` — ${reasonText(status.reason)}` : ''}
                 </span>
                 {status?.installed && status.tag && <span className={PILL} data-testid="desktop-control-installed">Installed {status.tag}</span>}
                 {status?.pinnedTag && <span className={PILL} data-testid="desktop-control-tag">Pinned release {status.pinnedTag}</span>}
               </div>
-              {!darwin && status && status.ready === false && (status.readiness?.problems?.length ?? 0) > 0 && (
+              {status && status.ready === false && (status.readiness?.problems?.length ?? 0) > 0 && (
                 <ul className="pb-2.5 list-disc pl-5 text-fg-dim" data-testid="desktop-control-problems">
                   {status.readiness!.problems.map((p) => <li key={p.code} data-testid={`desktop-control-problem-${p.code}`}>{refusalText(p.code)}</li>)}
                 </ul>
               )}
               <Row label="Install" hint="Download the pinned release, or stop the task that is running.">
-                {!darwin && <button type="button" disabled={busy} onClick={() => void call('install')} data-testid="desktop-control-install" className={BTN}>Install</button>}
+                <button type="button" disabled={busy || blocked} onClick={() => void call('install')} data-testid="desktop-control-install" className={BTN}>Install</button>
                 <button type="button" disabled={busy} onClick={() => void call('stopTask')} data-testid="desktop-control-stop" className={BTN}>Stop</button>
               </Row>
               <Row label="Enable desktop control" hint="Off by default. Runs on this computer only; agents in scheduled jobs can never use it.">
@@ -198,7 +199,6 @@ export function DesktopControlSection() {
                   placeholder="ollama:qwen3-vl:4b-instruct"
                   className="w-56 bg-bg border border-line rounded px-2 py-1 font-mono text-fg disabled:opacity-40"
                 />
-                {!darwin && restartNeeded && <span className="ml-2 text-fg-dim" data-testid="desktop-control-restart-needed">{refusalText('restart-needed')}</span>}
               </Row>
               {settings && !isLocalProvider(settings.provider ?? '') && (
                 <Row label="Hosted provider" hint="Allow a hosted provider to receive screen images">

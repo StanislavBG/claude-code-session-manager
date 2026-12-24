@@ -20,7 +20,7 @@ test('codes only the retired Freefall.app bridge produced are gone; permission a
   for (const c of ['macos-use-freefall-app', 'app-not-running', 'onboarding-incomplete', 'control-socket-closed', 'readiness-stale', 'readiness-unreadable', 'demo-provider', 'freefall-refused', 'mode-unavailable-for-provider', 'provider-unsupported-on-mac', 'provider-not-local', 'provider-unknown', 'prefs-write-failed']) {
     expect(Object.hasOwn(REFUSAL_TEXT, c), c).toBe(false);
   }
-  for (const c of ['accessibility-off', 'screen-recording-off', 'restart-needed', 'mac-embedded-kernel-pending']) expect(REFUSAL_TEXT[c], c).toEqual(expect.any(String));
+  for (const c of ['accessibility-off', 'screen-recording-off', 'mac-embedded-kernel-pending']) expect(REFUSAL_TEXT[c], c).toEqual(expect.any(String));
 });
 
 test('unknown code gets a generic sentence, never the raw code', () => {

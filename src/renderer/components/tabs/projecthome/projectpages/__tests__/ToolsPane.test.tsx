@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { ToolsPane } from '../ToolsPane'
 import { useToast } from '../../../../../state/toast'
 import { usePromptSessions } from '../../../../../state/promptSessions'
+import { useMdFixNotes } from '../../../../../state/mdFixNotes'
 import { useChat } from '../../../../../state/chat'
 import { useScheduleState } from '../../../../../state/scheduleState'
 import { __resetScheduledPrdsForTests } from '../../../../../lib/useScheduledPrds'
@@ -43,6 +44,7 @@ const REVIEW = macro({
     { name: 'mode', label: 'Mode', options: ['Full review', 'Drift check'], default: 'Full review', required: true },
   ],
 })
+const FIX = macro({ id: 'builtin-fix-md-network', label: 'Fix MD network', builtin: true, tag: 'bug', prompt: 'Fix.' })
 const HOME = macro({ id: 'builtin-project-home', label: 'Project Home', builtin: true, agentName: 'project-home-builder', tag: 'project-home-builder' })
 const DEMO = macro({ id: 'builtin-demo-video', label: 'Demo Video', builtin: true, agentName: 'demo-video-builder', tag: 'project-home-builder' })
 const SWEEP = macro({ id: 'sweep', label: 'Sweep', agentName: 'dev-lead', tag: 'bug' })
@@ -98,7 +100,7 @@ const NET: MdNetwork = {
   scopes: ['src/', 'plugins/'],
   census: census(),
 }
-const NOTE = 'A review opens an sm session that reports first and changes no files until you approve.'
+const NOTE = 'A review reports first and changes no files until you approve. Fix starts a session that makes the change.'
 const INFO = `60 tracked docs · 58 in the network · 2 unlinked · 20 links · 3 findings. ${NOTE}`
 
 function deferred<T>() {
@@ -144,6 +146,7 @@ beforeEach(() => {
   mdReview.mockReset()
   mdReview.mockReturnValue(new Promise<MdReviewResult>(() => {}))
   usePromptSessions.setState({ sessions: {}, events: {} })
+  useMdFixNotes.setState({ notes: {} })
   useChat.setState({ chats: {} })
   useScheduleState.setState({ snapshot: null, loaded: false })
   __resetScheduledPrdsForTests()
@@ -861,5 +864,147 @@ describe('ToolsPane Review MD network review runs', () => {
     act(() => usePromptSessions.setState({ sessions: { ...usePromptSessions.getState().sessions } }))
     await settle()
     expect(mdReview).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ToolsPane Review MD network fixes', () => {
+  /** Three findings with distinct ids: two broken links and an orphan group. */
+  const FIXABLE: MdNetwork = {
+    ...NET,
+    findings: [
+      NET.findings[0],
+      { type: 'broken-link', file: 'plugins/CLAUDE.md', line: 2, target: 'lost.md', to: 'plugins/lost.md', where: 'plugins/CLAUDE.md:2 → lost.md', detail: 'The link target doesn’t exist.' },
+      NET.findings[2],
+    ],
+  }
+  const GONE = 'broken-link:src/CLAUDE.md -> gone.md'
+  const LOST = 'broken-link:plugins/CLAUDE.md -> lost.md'
+  const ORPHAN = 'orphan:notes/'
+  const MISSING = 'The Fix MD network hot key is missing. Restart Session Manager to restore it.'
+  const all = (id: string) => Array.from(container!.querySelectorAll(`[data-testid="${id}"]`)) as HTMLButtonElement[]
+  const fixAll = () => q('md-fix-all') as HTMLButtonElement
+  const findingIds = (text: string) => text.split('\n').filter((l) => l.startsWith('Finding: ')).map((l) => l.slice('Finding: '.length))
+  const mount = async (over: Partial<Props> = {}) => {
+    const onLaunch = vi.fn()
+    render({ macros: [REVIEW, FIX, SWEEP], onLaunch, ...over })
+    await settle()
+    return onLaunch
+  }
+  const comment = (i: number, text: string) => {
+    act(() => all('md-fix-comment')[i].click())
+    setText(q('md-fix-note') as unknown as HTMLTextAreaElement, text)
+  }
+  const fixSession = (id: string, finding: string, over: Record<string, unknown> = {}) =>
+    ({
+      id, cwd: CWD, status: 'active', createdAt: '2026-11-14T18:00:00.000Z', goalText: `Fix.\n\nFinding: ${finding}\nDetail`,
+      source: { producer: 'new-epic-ui', macroId: FIX.id }, ...over,
+    }) as never
+
+  beforeEach(() => {
+    mdNetwork.mockResolvedValue(FIXABLE)
+  })
+
+  it('never lists or counts the fix macro as a tool', async () => {
+    await mount()
+    expect(rowIds()).toEqual([REVIEW.id, 'sweep'])
+    expect(q('project-home-tools-count')!.textContent).toBe('2')
+  })
+
+  it('Fix launches the live fix macro once with that one finding', async () => {
+    const onLaunch = await mount()
+    act(() => all('md-fix-fix')[1].click())
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    expect(onLaunch.mock.calls[0]).toHaveLength(2)
+    expect(onLaunch.mock.calls[0][0]).toBe(FIX)
+    expect(findingIds(onLaunch.mock.calls[0][1])).toEqual([LOST])
+    expect(useToast.getState().toasts).toEqual([])
+  })
+
+  it('Fix all launches once with every finding and the typed comment', async () => {
+    const onLaunch = await mount()
+    comment(0, 'Point it at docs/new.md')
+    act(() => fixAll().click())
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    const [m, text] = onLaunch.mock.calls[0]
+    expect(m).toBe(FIX)
+    expect(findingIds(text)).toEqual([GONE, LOST, ORPHAN])
+    expect(text.split(`Finding: ${LOST}`)[0]).toContain("Owner's note: Point it at docs/new.md")
+  })
+
+  it('leaves rows with an open fix session out of Fix all, keeps their own Fix, and opens that session', async () => {
+    usePromptSessions.setState({
+      sessions: {
+        'epic-fix': fixSession('epic-fix', GONE),
+        'epic-done': fixSession('epic-done', LOST, { status: 'completed' }),
+        'epic-beta': fixSession('epic-beta', ORPHAN, { cwd: '/p/beta' }),
+      },
+    })
+    const onOpenSession = vi.fn()
+    const onLaunch = await mount({ onOpenSession })
+    expect(all('md-fix-fixing').map((e) => e.textContent)).toEqual(['Fix session open'])
+    const covered = all('md-fix-row')[0]
+    act(() => Array.from(covered.querySelectorAll('button')).find((x) => x.textContent === 'Open session')!.click())
+    expect(onOpenSession.mock.calls).toEqual([['epic-fix']])
+    expect(fixAll().textContent).toBe('Fix all (2)')
+    act(() => fixAll().click())
+    expect(findingIds(onLaunch.mock.calls[0][1])).toEqual([LOST, ORPHAN])
+    act(() => all('md-fix-fix')[0].click())
+    expect(onLaunch).toHaveBeenCalledTimes(2)
+    expect(findingIds(onLaunch.mock.calls[1][1])).toEqual([GONE])
+  })
+
+  it('without the fix macro the buttons are disabled and say why', async () => {
+    const onLaunch = await mount({ macros: [REVIEW, SWEEP] })
+    const buttons = [fixAll(), ...all('md-fix-fix')]
+    expect(buttons).toHaveLength(4)
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      expect(button.title).toBe(MISSING)
+      act(() => button.click())
+    }
+    expect(onLaunch).not.toHaveBeenCalled()
+  })
+
+  it('disables the fix buttons while any macro launches', async () => {
+    await mount({ launching: 'sweep' })
+    expect([fixAll(), ...all('md-fix-fix')].every((x) => x.disabled)).toBe(true)
+  })
+
+  it('keeps comments across a tool switch and apart per project', async () => {
+    const onLaunch = await mount()
+    comment(0, 'alpha note')
+    act(() => row('sweep').click())
+    act(() => row(REVIEW.id).click())
+    await settle()
+    expect(all('md-fix-comment').map((e) => e.textContent)).toEqual(['Comment added', 'Comment', 'Comment'])
+    render({ macros: [REVIEW, FIX, SWEEP], onLaunch, cwd: '/p/beta' })
+    await settle()
+    expect(all('md-fix-comment').map((e) => e.textContent)).toEqual(['Comment', 'Comment', 'Comment'])
+    act(() => fixAll().click())
+    expect(onLaunch.mock.calls[0][1]).not.toContain('alpha note')
+    render({ macros: [REVIEW, FIX, SWEEP], onLaunch })
+    await settle()
+    expect(all('md-fix-comment')[0].textContent).toBe('Comment added')
+  })
+
+  it('toasts how many findings the request holds when some did not fit', async () => {
+    const big = (i: number) => ({ ...NET.findings[2], where: `d${i}/`, detail: 'x'.repeat(8000) }) as MdNetwork['findings'][number]
+    mdNetwork.mockResolvedValue({ ...NET, findings: [big(0), big(1), big(2)] })
+    const onLaunch = await mount()
+    act(() => fixAll().click())
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    expect(findingIds(onLaunch.mock.calls[0][1])).toEqual(['orphan:d0/', 'orphan:d1/'])
+    expect(useToast.getState().toasts.map((t) => [t.kind, t.message])).toEqual([
+      ['info', 'This request holds 2 of 3 findings. Press Fix all again for the rest.'],
+    ])
+  })
+
+  it('the strip names accepted duplicates only when there are some', async () => {
+    mdNetwork.mockResolvedValueOnce({ ...FIXABLE, acceptedDuplicates: 2 }).mockResolvedValueOnce({ ...FIXABLE, acceptedDuplicates: 0 })
+    await mount()
+    expect(q('project-home-review-info-text')!.textContent).toBe(INFO.replace('3 findings', '3 findings · 2 kept on purpose'))
+    act(() => q('project-home-review-refresh')!.click())
+    await settle()
+    expect(q('project-home-review-info-text')!.textContent).toBe(INFO)
   })
 })

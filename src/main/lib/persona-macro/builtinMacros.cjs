@@ -106,8 +106,6 @@ const BUILTIN_MACROS = Object.freeze([
     prompt:
       "Use the session-manager-dev:maintaining-md-network skill to review this project's markdown network. Scope: {{scope}}. Mode: {{mode}}. Modes: Full review, Drift check, Weekly consolidation.",
   }),
-  // The Tools list shows this as a plain row until the fix list's wiring (md-fix-wire-tools)
-  // hides it, so cut no release between the two. md-fix-wire-tools removes this comment.
   Object.freeze({
     id: 'builtin-fix-md-network',
     label: 'Fix MD network',

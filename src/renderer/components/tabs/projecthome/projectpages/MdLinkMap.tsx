@@ -19,7 +19,7 @@
  */
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import type { MdDocRole, MdNetwork } from '../../../../../preload/api'
-import { MdFixList, buildFixList } from './MdFixList'
+import { MdFixList, buildFixList, type MdFixActions } from './MdFixList'
 
 const COLUMN_X = [44, 232, 470, 650] as const
 const LAST_COLUMN = COLUMN_X.length - 1
@@ -558,16 +558,18 @@ export function MdLinkMap({
 
 /**
  * The fix list stacked above the link map, each full width so the 760-wide map is never scaled
- * below 1:1 beside it; a hovered fix row lights its nodes on the map.
+ * below 1:1 beside it; a hovered fix row lights its nodes on the map. `actions` goes to MdFixList.
  */
 export function MdNetworkCards({
   cwd,
   network,
   onExplore,
+  actions,
 }: {
   cwd?: string | null
   network: MdNetwork
   onExplore?: (id: string | null) => void
+  actions?: MdFixActions
 }) {
   const layout = useMemo(() => layoutMdNetwork(network), [network])
   const rows = useMemo(() => buildFixList(network), [network])
@@ -583,7 +585,7 @@ export function MdNetworkCards({
   }
   return (
     <div className="flex flex-none flex-col gap-4">
-      <MdFixList cwd={cwd} rows={rows} hovered={hoverRow} onHover={setHoverRow} />
+      <MdFixList cwd={cwd} rows={rows} hovered={hoverRow} onHover={setHoverRow} actions={actions} />
       <MdLinkMap layout={layout} focusFinding={focusFinding} onExplore={onExplore} />
     </div>
   )

@@ -3,8 +3,8 @@
  * 252px list | content layout as Pages and Videos. List column: `Add a tool`
  * (the existing MacroEditor with Surface preset to Project Home), `TOOLS` +
  * count, one row per tool — `builtin-review-md-network` first, then every
- * other `surface: 'project-home'` macro except the two library builtins — and
- * a footnote. Content column, for the selected tool (first row by default):
+ * other `surface: 'project-home'` macro except the two library builtins and
+ * `builtin-fix-md-network` (its buttons are on the FIX LIST card) — and a footnote. Content column, for the selected tool (first row by default):
  * Review MD network gets its Scope select, Mode segmented control and
  * `Run review`; any other macro gets a title bar plus its MacroInputsForm when
  * it declares inputs, else a primary `Run`. Competitor matrix gets
@@ -20,6 +20,9 @@
  * (MdFixList) cards, the Scope options after the input's default, the row and title
  * findings count (fix-list rows), and `onFindingsCount` (ProjectHome's Tools key button).
  *
+ * Fix and Fix all on that card launch `builtin-fix-md-network` with the picked findings and the
+ * owner's comments (state/mdFixNotes) as its extra instructions.
+ *
  * The one-line review history (MdLastReview) is one `window.api.projectPages.mdReview` read, on the
  * same schedule as the scan (first show per cwd, and `Refresh`; never polled) plus whenever the
  * listed review-run id list changes: the newest review record plus the validation records of this
@@ -33,13 +36,15 @@ import { MacroInputsForm } from '../../../epics/MacroInputsForm'
 import { useAgentPersonas } from '../../../../lib/useAgentPersonas'
 import { toast } from '../../../../state/toast'
 import { MdNetworkCards } from './MdLinkMap'
-import { fixListCount } from './MdFixList'
+import { fixListCount, type MdFixActions, type MdFixRow } from './MdFixList'
+import { FIX_MD_NETWORK_MACRO_ID, composeFixRequest, fixingSessions } from './mdFixRequest'
 import { MdNetworkExplorer } from './MdNetworkExplorer'
 import { MdDocPreview } from './MdDocPreview'
 import { MdDocTable } from './MdDocTable'
 import { CompetitorMatrixView } from './CompetitorMatrixView'
 import { MdLastReview, localDate, pickValidationPath, type MdReviewState, type ReviewSessionLike } from './MdLastReview'
 import { usePromptSessions, type PromptSession } from '../../../../state/promptSessions'
+import { useMdFixNotes } from '../../../../state/mdFixNotes'
 import { useChat } from '../../../../state/chat'
 import { useScheduleState } from '../../../../state/scheduleState'
 import { useScheduledPrds } from '../../../../lib/useScheduledPrds'
@@ -58,14 +63,16 @@ export type FindingsCountFn = (cwd: string, count: number | null) => void
 
 const REVIEW_MD_NETWORK_ID = 'builtin-review-md-network'
 const COMPETITOR_MATRIX_ID = 'builtin-competitor-matrix'
-/** Pages / Videos launch these from their own tabs. */
-const LIBRARY_MACRO_IDS: readonly string[] = ['builtin-project-home', 'builtin-demo-video']
+/** Launched elsewhere, so not tool rows: Pages and Videos have their own tabs; Fix MD network's buttons are on the fix list. */
+const HIDDEN_MACRO_IDS: readonly string[] = ['builtin-project-home', 'builtin-demo-video', FIX_MD_NETWORK_MACRO_ID]
 const NO_SCOPES: readonly string[] = []
 const EMPTY_JOBS: ScheduleJob[] = []
+const NO_NOTES: Record<string, string> = {}
 
 const REVIEW_DESCRIPTION =
   'Maps CLAUDE.md and every doc it leads to, so agents start from one short entry map and find each fact in exactly one place — with nothing stale.'
-const REVIEW_NOTE = 'A review opens an sm session that reports first and changes no files until you approve.'
+const REVIEW_NOTE = 'A review reports first and changes no files until you approve. Fix starts a session that makes the change.'
+const FIX_MACRO_MISSING = 'The Fix MD network hot key is missing. Restart Session Manager to restore it.'
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
@@ -203,7 +210,7 @@ const PRIMARY_CLASS =
 /** Review MD network first, then the other project-home macros in the given order.
  *  Only `surface: 'project-home'` qualifies — a 'project-video' tool belongs to Project Home ▸ Video. */
 function toolMacros(macros: readonly Macro[]): Macro[] {
-  const tools = macros.filter((m) => m.surface === 'project-home' && !LIBRARY_MACRO_IDS.includes(m.id))
+  const tools = macros.filter((m) => m.surface === 'project-home' && !HIDDEN_MACRO_IDS.includes(m.id))
   return [...tools.filter((m) => m.id === REVIEW_MD_NETWORK_ID), ...tools.filter((m) => m.id !== REVIEW_MD_NETWORK_ID)]
 }
 
@@ -302,16 +309,17 @@ function ReviewInfo({ cwd, scan, onRefresh }: { cwd?: string | null; scan: MdNet
     text = `Could not map docs: ${scan.error}`
   } else if (scan?.status === 'ready') {
     const { docs, links } = scan.result
-    const fixes = fixListCount(scan.result)
+    const accepted = scan.result.acceptedDuplicates ?? 0
+    const findings = `${plural(fixListCount(scan.result), 'finding')}${accepted > 0 ? ` · ${accepted} kept on purpose` : ''}`
     // The census says what the tracked docs are; an older scan without one keeps the bare count.
     const counts = scan.result.census?.counts
     if (counts) {
       const parts = [plural(counts.tracked, 'tracked doc'), `${counts.network} in the network`]
       if (counts.records > 0) parts.push(plural(counts.records, 'record'))
-      parts.push(`${counts.unlinked} unlinked`, plural(links, 'link'), plural(fixes, 'finding'))
+      parts.push(`${counts.unlinked} unlinked`, plural(links, 'link'), findings)
       text = `${parts.join(' · ')}. ${REVIEW_NOTE}`
     } else {
-      text = `${plural(docs, 'doc')} · ${plural(links, 'link')} · ${plural(fixes, 'finding')}. ${REVIEW_NOTE}`
+      text = `${plural(docs, 'doc')} · ${plural(links, 'link')} · ${findings}. ${REVIEW_NOTE}`
     }
   }
   return (
@@ -382,6 +390,8 @@ function SelectionSync({ id, onChange }: { id: string | null; onChange: (id: str
 
 function ReviewTool({
   macro,
+  fixMacro,
+  fixing,
   cwd,
   scan,
   onRefresh,
@@ -393,6 +403,10 @@ function ReviewTool({
   onOpenSession,
 }: {
   macro: Macro
+  /** The live `builtin-fix-md-network` macro; undefined when the library has none. */
+  fixMacro: Macro | undefined
+  /** Finding id → the open session already fixing it. */
+  fixing: ReadonlyMap<string, string>
   cwd?: string | null
   scan: MdNetworkScan | null
   onRefresh: () => void
@@ -429,6 +443,27 @@ function ReviewTool({
     () => (reviewResult ? pickValidationPath(reviewResult.record, reviewResult.validation, reviewSessions) : null),
     [reviewResult, reviewSessions],
   )
+  const notes = useMdFixNotes((s) => (cwd ? s.notes[cwd] : undefined)) ?? NO_NOTES
+  const setNote = useMdFixNotes((s) => s.setNote)
+  const onFix = (rows: MdFixRow[]) => {
+    if (!fixMacro) return
+    const { text, included, leftOut } = composeFixRequest(rows, notes)
+    onLaunch(fixMacro, text)
+    if (leftOut.length > 0) {
+      toast.info(`This request holds ${included.length} of ${rows.length} findings. Press Fix all again for the rest.`)
+    }
+  }
+  const actions: MdFixActions = {
+    onFix,
+    notes,
+    onNote: (id, text) => {
+      if (cwd) setNote(cwd, id, text)
+    },
+    fixing,
+    onOpenSession,
+    busy: launching !== null,
+    unavailable: fixMacro ? undefined : FIX_MACRO_MISSING,
+  }
   const closeExplorer = () => {
     setExplore({ open: false, id: null })
     setExplorerSel(null)
@@ -506,7 +541,7 @@ function ReviewTool({
         newestRunId={runs[0]?.epic.id ?? null}
         onOpenRun={onOpenSession}
       />
-      {network && <MdNetworkCards cwd={cwd} network={network} onExplore={(id) => setExplore({ open: true, id })} />}
+      {network && <MdNetworkCards cwd={cwd} network={network} onExplore={(id) => setExplore({ open: true, id })} actions={actions} />}
       {network && explore.open && (
         <MdNetworkExplorer
           network={network}
@@ -593,6 +628,7 @@ export function ToolsPane({
   const [adding, setAdding] = useState(false)
   const editing = adding && !!cwd
   const tools = toolMacros(macros)
+  const fixMacro = macros.find((m) => m.id === FIX_MD_NETWORK_MACRO_ID)
   // First row by default; a pick survives list refreshes while its macro is still listed.
   const selected = editing ? null : (tools.find((m) => m.id === selectedId) ?? tools[0] ?? null)
   const reviewActive = selected?.id === REVIEW_MD_NETWORK_ID
@@ -604,6 +640,7 @@ export function ToolsPane({
   const jobs = useScheduleState((s) => s.snapshot?.jobs) ?? EMPTY_JOBS
   const prds = useScheduledPrds(cwd)
   const reviewSessions = useMemo(() => reviewRuns(sessions, cwd), [sessions, cwd])
+  const fixing = useMemo(() => fixingSessions(sessions, cwd), [sessions, cwd])
   const reviewEpicIds = useMemo(
     () => reviewSessions.map((s) => s.id).filter((id) => EPIC_ID_RE.test(id)).slice(0, MD_REVIEW_MAX_IDS),
     [reviewSessions],
@@ -639,6 +676,8 @@ export function ToolsPane({
       <ReviewTool
         key={selected.id}
         macro={selected}
+        fixMacro={fixMacro}
+        fixing={fixing}
         cwd={cwd}
         scan={scan}
         onRefresh={refreshAll}

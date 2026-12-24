@@ -79,9 +79,8 @@ Every Session Manager feature is reachable by an agent in a chat through two MCP
   `POST /admin/ops/set` — changes.
 - **Discovery:** `sm_get({ op: 'ops.list' })` returns every op with its kind, summary, args JSON Schema and
   `humanQuote` flag. Ask it; never guess an op name.
-- **Sets need the human's words by default.** A `set` op requires `humanRequestQuote` — text the human typed (or
-  affirmed) in the calling session — and each quote is single-use per (session, op, args hash); reuse is
-  `409 request_already_used`, a quote not found is `403 human_request_unverified`. Opt-outs are declared per op with
+- **Sets need the human's words by default.** A `set` op requires `humanRequestQuote` — words the human said in the calling session (typed, or an answer to a question; any wording, the agent interprets it) — and each quote is single-use per (session, op, args hash); reuse is
+  `409 request_already_used` (the full rule: [tasks.md](tasks.md)), a quote not found is `403 human_request_unverified`. Opt-outs are declared per op with
   `humanQuote: false` and listed in `ops.list` (e.g. `brief.update`, `brief.refresh`, `page.md_review`).
 - **Only interactive chats can change anything.** A set with no Epic behind it — scheduler jobs, Tasks, internal
   runs — is refused with `403 caller_not_interactive`. They may still `sm_get`.

@@ -343,8 +343,8 @@ has exactly two writers, each recorded in `by`:
   (`ScriptPressSwitch.tsx` → `videos:script-switch-set`) — `by.via: 'ui'`;
 - an agent quoting the human: `video_script_switch_set` →
   `POST /admin/project-home/videos/script-switch` (`videoScriptSwitchRoute.cjs`), only on a
-  verbatim quote from a prompt the human typed in the calling session (`humanPromptLedger`)
-  that names the switch and, for another project, that project; a prompt older than the
+  quote of words the human said in the calling session (`humanPromptLedger.findHumanWords`; any wording, the agent
+  interprets it, one human message authorizes one change); words older than the
   switch's last change is 409 `request_older_than_switch` — `by.via: 'agent'`.
 
 Scripts, scheduled jobs and Tasks cannot set it: their prompts are never in the ledger.

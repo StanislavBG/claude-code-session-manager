@@ -26,10 +26,8 @@ To run or import a Task, a human must turn on **'Scripts may run Tasks'** for th
 Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactly two writers (the agent writer has four evidence paths): the human's click
 (`tasks:set-switch` IPC), and an agent in a human's chat session carrying the human's verified words through
 [`POST /admin/tasks/switch`](#post-admintasksswitch--set-the-switch-on-the-humans-words) (MCP `task_switch_set`).
-The agent's evidence is one of four: words the human typed, the human's affirmative answer in the Needs-you form
-to the agent's question naming the switch, the project and the direction (the answered-question path), or an
-app's Needs-you item the human answered in Session Manager (the Needs-you path), or the human's short consent
-reply ('do it', 'yes') to the agent's message asking to change the switch (the consent-reply path). All four are below.
+The agent's evidence is one of two: words the human said in that chat (any wording; the app proves who spoke, the agent
+interprets what they meant), or an app's Needs-you item the human answered in Session Manager (the Needs-you path). Both are below.
 A script, a scheduled job or a Task cannot change it. Why: [domain-model.md#tasks](domain-model.md#tasks).
 
 While the switch is off, `POST /admin/tasks` and `POST /admin/tasks/import` answer `403 tasks_disabled` with
@@ -107,58 +105,31 @@ re-syncs the held interactive slot, and answers `200`:
 `previous.by` is `null` when the project had no entry. Setting the value the switch already has still
 re-stamps `changedAt` and `by`.
 
-**Answered-question path.** When the quote is in no typed prompt, it may instead be contained in a Needs-you
-question in the same session that the human answered affirmatively (`humanPromptLedger.findAffirmedQuestion`;
-a delegated, 'no' or unanswered question never matches, so the result is `human_request_unverified`). The
-question must name the switch, must name the project even when it is the session's own (else
-`quote_does_not_name_project`), must state the direction matching `enabled` (turn on/enable/switch on vs turn
-off/disable/switch off; else `403 question_does_not_state_direction`, also when it states both on and off words), and the answer must be newer than the
-switch's last change (else `request_older_than_switch`, judged on the answer's time). The stored quote is
-`<question> — Answer: <answer>` and the audit event carries `evidence: 'answered-question'`. The agent's
-question text alone is never evidence.
+**The human's-words rule.** `humanRequestQuote` must be found among what the human said in `originClaudeSessionId`'s chat
+in the last 24 hours (`humanPromptLedger.findHumanWords`): a typed prompt, or their answer to a question card. The app proves
+WHO spoke; the agent interprets WHAT they meant, so no wording is required and no phrase is checked (a bare 'no' never counts;
+an app restart clears the record: `human_request_unverified`). The words must be newer than the switch's last change (else
+`409 request_older_than_switch`), and one human message changes one project once (`409 request_already_used`; ask one question per
+project). A question answer is stored as `<question> — Answer: <answer>`; the audit event carries `humanText`, `humanVia` and
+`question` so a human can check it.
 
-**Consent-reply path.** When the quote is in no typed prompt that names the switch and in no answered
-question, it may be a consent reply (`humanPromptLedger.findConsentReply`). The evidence is two things: the
-human's typed reply, at most 200 chars, that starts on a word boundary with a consent phrase (yes, ok, okay,
-sure, approved, please do, go ahead, do it, you do it) and carries no negation/deferral token; and the agent's
-message right before it (the final text of the prior turn, kept only to locate what was consented to, never
-searched as the human's words). The quote must be the whole reply or a ≥20-char piece of its first sentence.
-The agent message's sentences naming the switch are the `askSentence`; they must name the switch (else
-`403 quote_does_not_name_switch`), the project even when it is the session's own (else
-`403 quote_does_not_name_project`), and exactly one direction matching `enabled`, with no negation token (else
-`403 question_does_not_state_direction`; 'switch on <Capitalized place>' is a location, not an ON word). The
-reply must be under 24 h old (the ledger's window; an app restart empties it, giving `human_request_unverified`)
-and newer than the switch's last change (else `409 request_older_than_switch`). Single use: one reply changes one
-project; if any project's `by.consentReply` already holds this prompt and `promptAt`, `409 request_already_used`.
-`by.consentReply { prompt, askSentence }` records it, the stored quote is `<askSentence> — Reply: <prompt>`, and
-the audit event carries `evidence: 'consent-reply'`.
-
-**Needs-you path.** The body cites `needsYou: { app, id }` instead of `humanRequestQuote`. The item counts as the
-human's words only when the human answered it in Session Manager; an answer given on the app's own page does not
-count (missing, not `answered`, or no `answeredAt` = `human_request_unverified`; a lookup that throws fails closed
-the same way). The caller must be an interactive chat session: a session with no Epic (a job or a Task) gets
-`403 caller_not_interactive`. The item's title must name the switch, and its title (or title plus answer) must
-name the project, even the session's own; the item's `cwd`/`epicId` fields are never used. The direction rule
-fails closed: either the answer is a bare yes and the title states only the `enabled` direction, or the answer
-itself states only that direction with no negation or deferral word (no, not, never, later, wait, hold, cancel,
-pause, instead, unless, but, only, after); else `question_does_not_state_direction`. A refusal never reads as
-consent. One answer allows one change across all projects: if any project's `by.needsYou` already names this
-item, `409 request_already_used`. The answer must be at most 7 days old and newer than the switch's last change
-(else `request_older_than_switch`). The stored quote is `<title> — Answer: <answer>`, `by` and the audit event
-carry `needsYou`, the audit carries `evidence: 'needs-you'`, and the response adds `evidence`.
+**Needs-you path.** The body cites `needsYou: { app, id }` instead of `humanRequestQuote`. The item counts only when the human
+answered it in Session Manager (missing, unanswered or blank = `human_request_unverified`; a bare refusal too). The caller must be an
+interactive chat (no Epic = `403 caller_not_interactive`). The app-written title must name the switch and the project (else
+`quote_does_not_name_switch` / `quote_does_not_name_project`); the item's `cwd`/`epicId` are never used. One answer allows one change
+(`409 request_already_used`), at most 7 days old (else `request_older_than_switch`). `by` and the audit carry `needsYou`.
 
 Errors (`{ ok: false, error, reason }`; `400` carries `details` instead of `reason`):
 
 | HTTP | `error` | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | Body unreadable or over 64 KiB, invalid JSON, schema failure, `cwd` not a project root, or no target (no `cwd` and the calling session's project cannot be resolved) |
-| 403 | `human_request_unverified` | The quote is neither in a prompt the human typed in `originClaudeSessionId` nor in a Needs-you question there that the human answered affirmatively (`humanPromptLedger` is the only proof) |
-| 403 | `quote_does_not_name_switch` | The quote does not say 'Scripts may run Tasks' (case, quote-mark and hyphen variants allowed). A prompt of 20+ chars that is not a consent reply and does not name the switch also gets this code (the more actionable one), not `human_request_unverified` |
-| 403 | `quote_does_not_name_project` | The target is not the calling session's project and the quote does not name it. On the consent-reply path the agent message must name the project even when it is the session's own |
+| 403 | `human_request_unverified` | The words are not found among what the human said in `originClaudeSessionId`'s chat (or a bare 'no'); on the Needs-you path, an item that is missing, unanswered, blank or refused |
+| 403 | `quote_does_not_name_switch` | Needs-you path only: the item's title does not name 'Scripts may run Tasks' |
+| 403 | `quote_does_not_name_project` | Needs-you path only: the item's title (or title plus answer) does not name the target project |
 | 403 | `caller_not_interactive` | Needs-you path only: the calling session has no Epic (a scheduled job or a Task) |
-| 403 | `question_does_not_state_direction` | Answered-question, Needs-you and consent-reply paths: the question (or answer, or the agent message the consent reply answered) has no direction matching `enabled`, or states both |
-| 409 | `request_already_used` | Needs-you path: a project's `by.needsYou` already names this item; consent-reply path: a project's `by.consentReply` already holds this reply. One answer allows one change |
-| 409 | `request_older_than_switch` | The quoted prompt is not newer than the switch's last change: one instruction authorizes one write and never undoes a later click. On the Needs-you path, also when the answer is over 7 days old; on the consent-reply path, judged on the reply's time. Ask the human again. |
+| 409 | `request_already_used` | One human message (or Needs-you answer) already changed one project; ask again |
+| 409 | `request_older_than_switch` | The words are not newer than the switch's last change, or the Needs-you answer is over 7 days old. Ask the human again |
 | 500 | `switch_write_failed` | Writing the switch file threw (`details`) |
 
 ## `POST /admin/tasks` — run one Task

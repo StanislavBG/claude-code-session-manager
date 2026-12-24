@@ -919,15 +919,15 @@ threshold or lift the hold.
 
 `POST /admin/usage-hold` saves 'pause above' and/or the pro-rate switch (`scheduler.setUtilizationThreshold`),
 audits `usage_threshold_set`, and answers the saved values plus the fresh holds. `quote` is the human's own
-words, checked against a prompt the human typed in this chat session; it must name the change in a
-non-question sentence. The MCP tool fills `originClaudeSessionId` (and `callerJobSlug` in a job) itself.
+words in this chat session (typed, or their answer to a question card); the app proves the human said them and the agent
+interprets them, so no fixed phrase is needed. One human message authorizes one change. The MCP tool fills `originClaudeSessionId` (and `callerJobSlug` in a job) itself.
 
 | Status | `error` | When |
 | --- | --- | --- |
 | `403` | `called_from_headless_job` | Checked first, before body validation: the call came from a headless scheduled job. |
 | `400` | `invalid_request` | Non-JSON or oversized body, blank `quote`, neither field given, or `threshold` not an integer 1..99. |
-| `403` | `human_request_unverified` | No chat session identity, or the quote is not found in a prompt the human typed in this chat. |
-| `403` | `quote_does_not_name_usage_hold` | The quote (or its prompt sentence) does not ask for this change. |
+| `403` | `human_request_unverified` | No chat session identity, or the quote is not found among what the human said in this chat in the last 24 hours. |
+| `409` | `request_already_used` | This human message already authorized one change; ask a new question. |
 | `500` | `usage_hold_write_failed` | Saving the setting failed (`details`). |
 | `503` | `usage_hold_error` | The save landed but re-reading the holds failed (`details`). |
 

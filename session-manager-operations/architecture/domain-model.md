@@ -377,11 +377,7 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
 - **Only a script starts one**, via `POST /admin/tasks`, and only while a human has **'Scripts may run Tasks'**
   on for that project (`lib/tasks/taskSwitch.cjs`). Switch off = the route refuses. The switch has **exactly two
   writers** (owner decision, 2026-11-23): a human clicking the Scheduler → Tasks pill, or an agent in a human's
-  chat session calling `task_switch_set` (`POST /admin/tasks/switch`) carrying either the human's verified typed
-  words or the human's affirmative Needs-you answer to the agent's question naming the switch and the project
-  (the agent's question text alone is never human evidence). The agent
-  write is accepted only when the quote is found in `humanPromptLedger` for that session, names the switch, is
-  newer than the switch's last change, and the target is the session's own project or one the quote names.
+  chat session calling `task_switch_set` (`POST /admin/tasks/switch`) carrying either words the human said in that chat (any wording; the app proves who spoke, the agent interprets) or the human's answered Needs-you item whose title names the switch and the project. One human answer changes one project once, and must be newer than the switch's last change. The agent's question text alone is never human evidence. Full rule: [tasks.md](tasks.md).
   Scripts, scheduled jobs and Tasks are refused — their prompts are never in the ledger, and the switch is the
   human's consent to scripts, so a script must not grant it to itself. Any other write (a direct
   `setTaskSwitch` call, a hand edit) is outside the law and shows as "Changed outside Session Manager".

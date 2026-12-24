@@ -38,6 +38,36 @@ const STATES = [
   ['11-build-full-screen', 'building', ['video-studio-open', ['stage', 'build'], 'studio-full-screen']],
 ]
 
+// States whose storyboard must show real pictures, and the fixture's picture count.
+const STORYBOARD_STATES = new Set(['09-script-full-screen', '11-build-full-screen'])
+const STORYBOARD_PICTURES = 3
+
+/** Why the storyboard is not showing the fixture's pictures, or null when it is. */
+async function storyboardProblem(page) {
+  const waitError = await page
+    .waitForFunction(
+      () => {
+        if (document.querySelector('[data-testid="storyboard-empty"]')) return true
+        const main = document.querySelector('[data-testid="storyboard-main"]')
+        const thumbs = [...document.querySelectorAll('[data-testid="storyboard-thumb"] img')]
+        return main !== null && [main, ...thumbs].every((img) => img.complete)
+      },
+      undefined,
+      { timeout: WAIT },
+    )
+    .then(() => null, (e) => e.message)
+  if (waitError) return `storyboard pictures did not finish loading: ${waitError}`
+  const seen = await page.evaluate(() => ({
+    empty: document.querySelector('[data-testid="storyboard-empty"]') !== null,
+    mainWidth: document.querySelector('[data-testid="storyboard-main"]')?.naturalWidth ?? 0,
+    thumbs: document.querySelectorAll('[data-testid="storyboard-thumb"]').length,
+  }))
+  if (seen.empty) return 'storyboard-empty is showing'
+  if (seen.mainWidth === 0) return 'storyboard-main did not load (naturalWidth 0)'
+  if (seen.thumbs < STORYBOARD_PICTURES) return `${seen.thumbs} storyboard-thumb buttons, expected ${STORYBOARD_PICTURES}`
+  return null
+}
+
 try {
   for (const [name, review, steps] of STATES) {
     const page = await browser.newPage({ viewport: { width: 1320, height: 860 }, deviceScaleFactor: 2 })
@@ -59,6 +89,11 @@ try {
       await page.waitForTimeout(250)
     }
     await page.waitForTimeout(400)
+    const problem = STORYBOARD_STATES.has(name) ? await storyboardProblem(page) : null
+    if (problem) {
+      failed = true
+      console.error(`[${name}] ${problem}`)
+    }
     const file = path.join(outDir, `${name}.png`)
     await page.screenshot({ path: file })
     console.log('wrote', file)

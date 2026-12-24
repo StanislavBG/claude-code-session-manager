@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom/client'
 import { VideosPane } from '../components/tabs/projecthome/projectpages/VideosPane'
 import type { ProjectVideoEntry } from '../lib/projectPages/useProjectPagesOutput'
 import type { Macro, MacroJobStatus, VideoReview, VoiceLibraryEntry } from '../../preload/api'
+import { installSmfileUnwrap } from './unwrapSmfile'
 import '../styles.css'
 
 const CWD = '/home/dev/Projects/session-manager'
@@ -131,13 +132,7 @@ const job: MacroJobStatus | undefined =
     ? { macroId: MACRO.id, epicId: 'epic-123', slug: 'demo-video-2', state: 'running', status: 'running', startedAt: iso(2), finishedAt: null }
     : undefined
 
-// The studio loads pictures through smfile://, which only Electron serves; unwrap the fixture's data: URLs.
-const SMFILE_DATA = 'smfile://local/data'
-const setAttribute = Element.prototype.setAttribute
-Element.prototype.setAttribute = function (name: string, value: string) {
-  const wrapped = name === 'src' && String(value).startsWith(SMFILE_DATA)
-  setAttribute.call(this, name, wrapped ? decodeURIComponent(value.slice('smfile://local/'.length)) : value)
-}
+installSmfileUnwrap()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <div style={{ width: 1320, height: 860, display: 'flex', flexDirection: 'column', gap: 12, padding: 16, boxSizing: 'border-box' }}>

@@ -6,8 +6,13 @@
  * exist yet — see PRD 812-689-fix-fix-distribute-adminserver-routes).
  *
  * Pure-ish: takes an injectable runsDir + fsImpl so tests can point it at a
- * temp directory. Fails safe to null on any fs/JSON error so callers treat
- * "unknown" the same as "no history match" (resurrect as pending).
+ * temp directory.
+ *
+ * "Could not read the runs" is not "this PRD has no finished run":
+ * createTerminalOutcomeLookup answers { status: 'unknown' } for the first and
+ * null for the second. Its callers must handle 'unknown' and must not queue a
+ * PRD on it, or finished work runs again. latestTerminalOutcomeForSlug never
+ * returns 'unknown'; it answers null for both.
  */
 
 'use strict';
@@ -37,6 +42,13 @@ const indexes = new Map();
 const IMMUTABLE_AFTER_MS = 24 * 60 * 60 * 1000;
 const META_SUFFIX = '.meta.json';
 
+// Errors that say the process or machine is short on resources right now, not
+// that the path is bad. Only these make a single folder or sidecar "unknown":
+// one permanently unreadable folder (EACCES) must not hold every new PRD forever.
+const TRANSIENT_READ_CODES = new Set(['EMFILE', 'ENFILE', 'ENOMEM', 'EAGAIN']);
+
+const isTransientReadError = (err) => TRANSIENT_READ_CODES.has(err?.code);
+
 /** Run-dir name (ISO with ':'/'.' -> '-') to epoch ms, or NaN. */
 function runDirTime(name) {
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(name);
@@ -49,8 +61,13 @@ function isYoung(name, now) {
   return Number.isNaN(t) || now - t < IMMUTABLE_AFTER_MS;
 }
 
-function refreshIndex(runsDir, fsImpl) {
-  const names = fsImpl.readdirSync(runsDir); // throws -> caller returns null
+/**
+ * Refreshes and returns the dirName -> slugs map. Throws when the runs root
+ * cannot be listed. Sets `report.transientFailure` when a run folder could not
+ * be listed for a transient reason; that folder is left out of the cache.
+ */
+function refreshIndex(runsDir, fsImpl, report = {}) {
+  const names = fsImpl.readdirSync(runsDir);
   if (!Array.isArray(names)) return new Map();
   let idx = indexes.get(runsDir);
   if (!idx) {
@@ -69,7 +86,12 @@ function refreshIndex(runsDir, fsImpl) {
       for (const f of fsImpl.readdirSync(path.join(runsDir, name))) {
         if (typeof f === 'string' && f.endsWith(META_SUFFIX)) slugs.add(f.slice(0, -META_SUFFIX.length));
       }
-    } catch {
+    } catch (err) {
+      if (isTransientReadError(err)) {
+        idx.dirFiles.delete(name);
+        report.transientFailure = true;
+        continue;
+      }
       // unlistable dir (e.g. a stray file) — treat as having no runs
     }
     idx.dirFiles.set(name, slugs);
@@ -106,37 +128,49 @@ function latestTerminalOutcomeForSlug(slug, { runsDir, fsImpl = fs } = {}) {
 }
 
 /**
- * Returns a (slug) => outcome function equal to latestTerminalOutcomeForSlug,
- * but refreshing the run-folder index once, lazily, on the first call.
+ * Returns a (slug) => outcome function that finds the same outcomes as
+ * latestTerminalOutcomeForSlug, but refreshes the run-folder index once,
+ * lazily, on the first call.
+ *
+ * When no outcome is found, the answer is { status: 'unknown' } instead of null
+ * if the runs could not be fully read: the runs root failed to list (any error
+ * but ENOENT, which means no runs yet), or a run folder or one of this slug's
+ * sidecars failed with a transient code. Callers must handle 'unknown' and must
+ * not queue the PRD on it; ask again with a new lookup on the next pass.
+ *
  * A lookup is a snapshot for a single synchronous pass and must not be kept
  * across passes: a stale snapshot would let an already finished PRD be queued
  * again.
  */
 function createTerminalOutcomeLookup({ runsDir, fsImpl = fs } = {}) {
   let bySlug = null;
-  let failed = false;
+  let rootUnreadable = false;
+  const indexReport = {};
   return function lookup(slug) {
     if (!slug || !runsDir) return null;
-    if (!bySlug && !failed) {
+    if (!bySlug) {
+      bySlug = new Map();
       try {
-        bySlug = new Map();
-        for (const [name, slugs] of refreshIndex(runsDir, fsImpl)) {
+        for (const [name, slugs] of refreshIndex(runsDir, fsImpl, indexReport)) {
           for (const s of slugs) {
             const list = bySlug.get(s);
             if (list) list.push(name); else bySlug.set(s, [name]);
           }
         }
-      } catch {
-        bySlug = null;
-        failed = true;
+      } catch (err) {
+        rootUnreadable = err?.code !== 'ENOENT';
       }
     }
-    if (failed || !bySlug) return null;
-    return evaluateMatches((bySlug.get(slug) || []).slice(), slug, runsDir, fsImpl);
+    if (rootUnreadable) return { status: 'unknown' };
+    const slugReport = {};
+    const outcome = evaluateMatches((bySlug.get(slug) || []).slice(), slug, runsDir, fsImpl, slugReport);
+    if (outcome) return outcome;
+    return indexReport.transientFailure || slugReport.transientFailure ? { status: 'unknown' } : null;
   };
 }
 
-function evaluateMatches(matches, slug, runsDir, fsImpl) {
+/** Newest terminal outcome among `matches`, or null; sets `report.transientFailure` on a transient sidecar read error. */
+function evaluateMatches(matches, slug, runsDir, fsImpl, report = {}) {
   if (!matches.length) return null;
 
   // Dir names are ISO timestamps with `:`/`.` replaced by `-` — lexical
@@ -150,7 +184,8 @@ function evaluateMatches(matches, slug, runsDir, fsImpl) {
     let meta;
     try {
       meta = JSON.parse(fsImpl.readFileSync(metaPath, 'utf8'));
-    } catch {
+    } catch (err) {
+      if (isTransientReadError(err)) report.transientFailure = true;
       // An unreadable/half-written sidecar in THIS dir says nothing about the
       // older ones — fall through to the next-newest candidate rather than
       // abandoning the scan. Returning null here made the caller treat the
@@ -178,7 +213,8 @@ function evaluateMatches(matches, slug, runsDir, fsImpl) {
     let verdicts;
     try {
       verdicts = JSON.parse(fsImpl.readFileSync(verdictsPath, 'utf8'));
-    } catch {
+    } catch (err) {
+      if (isTransientReadError(err)) report.transientFailure = true;
       // Same reasoning as the meta read above: a run whose verdicts sidecar
       // never landed (killed between the two writes) must not erase an older,
       // complete terminal record for this slug.

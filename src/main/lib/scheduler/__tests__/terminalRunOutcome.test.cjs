@@ -275,7 +275,7 @@ test('one lookup answers 50 slugs with a single runs-folder listing and matches 
   expect(runsListings).toBe(1);
 });
 
-test('lookup returns null for an unreadable runs folder and a missing slug or runsDir', () => {
+test('lookup returns null for a missing runs folder and a missing slug or runsDir', () => {
   const lookup = createTerminalOutcomeLookup({ runsDir: '/nonexistent/path/xyz' });
   expect(lookup('a')).toBeNull();
   expect(lookup('b')).toBeNull();
@@ -290,4 +290,84 @@ test('a NEW lookup sees a run folder created after an earlier lookup was used', 
   writeRun(runsDir, new Date().toISOString().replace(/[:.]/g, '-'), 'late', { exitCode: 1, finishedAt: 3 });
   expect(first('late')).toBeNull();
   expect(createTerminalOutcomeLookup({ runsDir })('late').status).toBe('failed');
+});
+
+// ─── unreadable runs: 'unknown' is not 'no finished run' ────────────────────
+
+const errWith = (code) => Object.assign(new Error(`${code}: injected`), { code });
+
+/** Real fs, except calls for a path in `failures` throw that error code. Mutable by the test. */
+function failingFs(failures) {
+  const wrap = (fn) => (p, ...rest) => {
+    if (failures.has(p)) throw errWith(failures.get(p));
+    return fn(p, ...rest);
+  };
+  return { readdirSync: wrap(fs.readdirSync), readFileSync: wrap(fs.readFileSync) };
+}
+
+const RUN_A = '2025-01-01T00-00-00-000Z';
+const RUN_B = '2025-01-02T00-00-00-000Z';
+
+test('root EIO: the lookup answers unknown for every slug and lists the root once', () => {
+  let listings = 0;
+  const fsImpl = { ...fs, readdirSync: () => { listings++; throw errWith('EIO'); } };
+  const lookup = createTerminalOutcomeLookup({ runsDir: RUNS, fsImpl });
+  expect(lookup('a')).toEqual({ status: 'unknown' });
+  expect(lookup('b')).toEqual({ status: 'unknown' });
+  expect(listings).toBe(1);
+  expect(latestTerminalOutcomeForSlug('a', { runsDir: RUNS, fsImpl })).toBeNull();
+});
+
+test('root ENOENT: the lookup answers null and lists the root once', () => {
+  let listings = 0;
+  const fsImpl = { ...fs, readdirSync: () => { listings++; throw errWith('ENOENT'); } };
+  const lookup = createTerminalOutcomeLookup({ runsDir: RUNS, fsImpl });
+  expect(lookup('a')).toBeNull();
+  expect(lookup('b')).toBeNull();
+  expect(listings).toBe(1);
+});
+
+test.each(['EMFILE', 'ENFILE', 'ENOMEM', 'EAGAIN'])('a run folder failing with %s gives unknown, is not cached, and the next lookup finds the run', (code) => {
+  const runsDir = mkTmpRunsDir();
+  writeRun(runsDir, RUN_A, 'done', { exitCode: 0, finishedAt: 1 }, { verdict: 'clean' });
+  writeRun(runsDir, RUN_B, 'other', { exitCode: 1, finishedAt: 2 });
+  const failures = new Map([[path.join(runsDir, RUN_A), code]]);
+  const fsImpl = failingFs(failures);
+
+  const lookup = createTerminalOutcomeLookup({ runsDir, fsImpl });
+  expect(lookup('done')).toEqual({ status: 'unknown' });
+  expect(lookup('missing')).toEqual({ status: 'unknown' });
+  expect(lookup('other')).toMatchObject({ status: 'failed', runId: RUN_B });
+  expect(latestTerminalOutcomeForSlug('done', { runsDir, fsImpl })).toBeNull();
+
+  failures.clear();
+  const next = createTerminalOutcomeLookup({ runsDir, fsImpl });
+  expect(next('done')).toMatchObject({ status: 'completed', runId: RUN_A });
+  expect(next('missing')).toBeNull();
+});
+
+test('a run folder failing with EACCES is cached as no runs, not unknown', () => {
+  const runsDir = mkTmpRunsDir();
+  writeRun(runsDir, RUN_A, 'done', { exitCode: 1, finishedAt: 1 });
+  const failures = new Map([[path.join(runsDir, RUN_A), 'EACCES']]);
+  const fsImpl = failingFs(failures);
+  expect(createTerminalOutcomeLookup({ runsDir, fsImpl })('done')).toBeNull();
+  failures.clear();
+  expect(createTerminalOutcomeLookup({ runsDir, fsImpl })('done')).toBeNull();
+});
+
+test.each(['meta', 'verdicts'])('a transient %s sidecar read failure gives unknown for that slug only', (kind) => {
+  const runsDir = mkTmpRunsDir();
+  writeRun(runsDir, RUN_B, 'done', { exitCode: 0, finishedAt: 1 }, { verdict: 'clean' });
+  const fsImpl = failingFs(new Map([[path.join(runsDir, RUN_B, `done.${kind}.json`), 'EMFILE']]));
+  const lookup = createTerminalOutcomeLookup({ runsDir, fsImpl });
+  expect(lookup('done')).toEqual({ status: 'unknown' });
+  expect(lookup('missing')).toBeNull();
+  expect(latestTerminalOutcomeForSlug('done', { runsDir, fsImpl })).toBeNull();
+
+  // An older readable run is still an outcome, returned unchanged.
+  writeRun(runsDir, RUN_A, 'done', { exitCode: 1, finishedAt: 5 });
+  __resetRunIndexForTests();
+  expect(createTerminalOutcomeLookup({ runsDir, fsImpl })('done'))
+    .toEqual({ status: 'failed', runId: RUN_A, finishedAt: new Date(5).toISOString() });
 });

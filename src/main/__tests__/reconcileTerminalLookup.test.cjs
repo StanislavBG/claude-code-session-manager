@@ -53,11 +53,12 @@ afterEach(() => {
   while (tmpDirs.length) fs.rmSync(tmpDirs.pop(), { recursive: true, force: true });
 });
 
+const prdPath = (slug) => path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', EPIC, 'prds', `${slug}.md`);
+
 function writePrd(slug) {
-  const dir = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', EPIC, 'prds');
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(prdPath(slug)), { recursive: true });
   fs.writeFileSync(
-    path.join(dir, `${slug}.md`),
+    prdPath(slug),
     `---\ntitle: Lookup fixture\ncwd: ${cwd}\nestimateMinutes: 10\nsourcePromptId: ${EPIC}\ncreatedVia: scheduler-api\nissuedAt: 2026-08-07T00:00:00.000Z\n---\n\n# Goal\n\nSomething.\n`,
   );
 }
@@ -130,12 +131,60 @@ test('a pass with no unmatched PRD and no invalid row does not list the runs fol
   expect(listings()).toBe(0);
 });
 
-test('when listing the runs folder throws, the pass completes and queues unmatched PRDs', async () => {
-  const slugs = writePrds(3);
+const invalidRow = (slug) => ({ slug, row: { slug, cwd, status: 'queued' }, issues: 'bad status' });
+
+test('when listing the runs folder throws, nothing is queued; the next working pass queues only PRDs with no finished run', async () => {
+  const [done, ...fresh] = writePrds(3);
+  writeRun('2026-12-02T00-00-00-000Z', done, { exitCode: 0, verdict: 'clean' });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const listings = spyRunsListing({ fail: true });
+  const { auditLogPath } = require('../lib/telemetry/auditLog.cjs');
+  expect(auditLogPath().startsWith(tmpHome)).toBe(true);
+  const auditRows = () => (fs.existsSync(auditLogPath()) ? fs.readFileSync(auditLogPath(), 'utf8') : '')
+    .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === 'reconcile_runs_unreadable');
+  const auditedBefore = auditRows().length;
+  const first = newState();
+  await scheduler.reconcile(first);
+
+  expect(auditRows().slice(auditedBefore)).toEqual([expect.objectContaining({ deferredCount: 3 })]);
+  expect(listings()).toBe(1);
+  expect(first.jobs).toEqual([]);
+  const warnings = warn.mock.calls.filter(([m]) => /runs folder unreadable/.test(String(m)));
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0][0]).toContain('3 PRD(s)');
+  // The PRD that did finish must not have been swept as an archive candidate.
+  expect(fs.existsSync(prdPath(done))).toBe(true);
+
+  vi.restoreAllMocks();
+  const second = newState();
+  await scheduler.reconcile(second);
+  expect(second.jobs.map((j) => [j.slug, j.status]).sort()).toEqual(fresh.map((s) => [s, 'pending']));
+});
+
+test('an invalid row is neither repaired nor called terminal while the runs folder is unreadable', async () => {
+  const [done, fresh] = writePrds(2);
+  writeRun('2026-12-02T00-00-00-000Z', done, { exitCode: 0, verdict: 'clean' });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  spyRunsListing({ fail: true });
+  const first = newState({ invalidJobs: [invalidRow(done), invalidRow(fresh)] });
+  await scheduler.reconcile(first);
+
+  expect(first.jobs).toEqual([]);
+  const messages = warn.mock.calls.map(([m]) => String(m));
+  expect(messages.filter((m) => /already terminal|repaired/.test(m))).toEqual([]);
+  // Each PRD is counted once although both loops deferred it.
+  expect(messages.filter((m) => /runs folder unreadable/.test(m))).toEqual([expect.stringContaining('2 PRD(s)')]);
+
+  vi.restoreAllMocks();
+  const second = newState({ invalidJobs: [invalidRow(done), invalidRow(fresh)] });
+  await scheduler.reconcile(second);
+  expect(second.jobs.map((j) => [j.slug, j.status])).toEqual([[fresh, 'pending']]);
+});
+
+test('a missing runs folder still queues new PRDs as pending', async () => {
+  const slugs = writePrds(3);
+  fs.rmSync(runsDir, { recursive: true, force: true });
   const state = newState();
   await scheduler.reconcile(state);
-
-  expect(listings()).toBeGreaterThan(0);
   expect(state.jobs.map((j) => [j.slug, j.status]).sort()).toEqual(slugs.map((s) => [s, 'pending']));
 });

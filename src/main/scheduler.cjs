@@ -2658,11 +2658,20 @@ async function reconcilePass(state) {
   // below. Neither loop awaits, so it cannot go stale; add an await between
   // here and the end of discovery and you need a fresh lookup after it.
   const terminalOutcomeFor = createTerminalOutcomeLookup({ runsDir: schedulerPaths.runsDir() });
+  // On-disk PRDs left unqueued this pass because the runs could not be read; a
+  // Set because an invalid row's slug reaches both loops.
+  const runsUnreadableDeferred = new Set();
   let repairedInvalidCount = 0;
   for (const inv of invalidJobs) {
     if (seen.has(inv.slug)) continue; // a valid row for this slug already exists
     const oldStatus = inv.row?.status;
     const hist = historyBySlug.get(inv.slug) ?? terminalOutcomeFor(inv.slug);
+    if (hist?.status === 'unknown') {
+      // The runs could not be read, so this row may already have finished.
+      // Drop it for this pass; its PRD file is rediscovered on the next one.
+      if (onDisk.has(inv.slug)) runsUnreadableDeferred.add(inv.slug);
+      continue;
+    }
     if (hist) {
       // Never resurrect: this slug already has a durable terminal record
       // elsewhere (history.jsonl or a run sidecar) — repairing its corrupted
@@ -2829,6 +2838,11 @@ async function reconcilePass(state) {
     // sidecars straight off disk — same "don't resurrect an already-terminal
     // slug" intent, independent of history.jsonl's existence.
     const fallback = terminalOutcomeFor(slug);
+    if (fallback?.status === 'unknown') {
+      // Not "no finished run": queuing here would re-run finished work.
+      runsUnreadableDeferred.add(slug);
+      continue;
+    }
     if (fallback) {
       if (fallback.status === 'completed') {
         historyArchiveCandidates.push({ slug, status: fallback.status, finishedAt: fallback.finishedAt });
@@ -2992,6 +3006,10 @@ async function reconcilePass(state) {
     queueStore.bustCwdCache();
     console.warn(`[scheduler] reconcile: skipped minting PRDs for project(s) whose queue file this read did not cover: ${[...uncovered.keys()].join(', ')}`);
     for (const [cwd, skippedPrds] of uncovered) appendAuditEvent('reconcile_uncovered_project', { cwd, skippedPrds });
+  }
+  if (runsUnreadableDeferred.size > 0) {
+    console.warn(`[scheduler] reconcile: runs folder unreadable — left ${runsUnreadableDeferred.size} PRD(s) unqueued this pass, will look again on the next one`);
+    appendAuditEvent('reconcile_runs_unreadable', { deferredCount: runsUnreadableDeferred.size });
   }
   if (staleNewDiscoveryCount > 0) {
     console.warn(`[scheduler] reconcile: ${staleNewDiscoveryCount} PRD(s) discovered this pass were already older than one poll interval with no prior queue row`);

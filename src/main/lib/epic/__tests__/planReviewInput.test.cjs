@@ -48,8 +48,8 @@ describe('planReviewInput', () => {
     expect(buildPlanReviewInput({ ...fx, cwd: '/p', round: 2 }).slug).toBe('plan-review-validate-launcher-r2');
   });
 
-  it('persona names the checks covering (a) and (b)', () => {
-    const p = fs.readFileSync(path.join(__dirname, '../../../../seed/agents/plan-reviewer.md'), 'utf8');
+  it('mission names the checks covering (a) and (b)', () => {
+    const p = fs.readFileSync(path.join(__dirname, '../../../../seed/missions/plan-reviewer.md'), 'utf8');
     expect(p).toContain('vacuous-by-sibling');
     expect(p).toContain('failure-path');
   });

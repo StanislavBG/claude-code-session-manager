@@ -1,19 +1,20 @@
 /**
  * taskRun-strict.test.cjs — a Task always runs under --strict-mcp-config and
  * loads exactly the persona's declared MCP servers (never the ambient
- * user/project MCP config), and every seed persona that names an mcp__ tool
+ * user/project MCP config), and every shipped mission (and sm) that names an mcp__ tool
  * declares the matching `mcpServers:` so strict mode does not strip it.
  *
  * Run: timeout 300 npx vitest run src/main/lib/tasks/__tests__/taskRun-strict.test.cjs
  */
 'use strict';
 
-import { test, expect, describe } from 'vitest';
+import { test, expect, describe, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { buildTaskArgs } = require('../taskRun.cjs');
 const { splitFrontmatter } = require('../../prd/prdFrontmatter.cjs');
+const { resolveShippedMission, shippedMissionsDir } = require('../../persona-macro/missionLibrary.cjs');
 const { parseCapabilityList } = require('../../../agentLibrary.cjs');
 const { registerAdminRoute } = require('../taskAdminRoutes.cjs');
 
@@ -172,11 +173,17 @@ describe('Task route resolves user-scope servers', () => {
   });
 });
 
-describe('seed personas declare the MCP servers their tools name', () => {
-  const dir = path.resolve(__dirname, '../../../../seed/agents');
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+describe('sm and the shipped missions declare the MCP servers their tools name', () => {
+  const missionsDir = shippedMissionsDir();
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-taskrun-strict-agents-'));
+  afterAll(() => fs.rmSync(globalDir, { recursive: true, force: true }));
+  const smPath = path.resolve(__dirname, '../../../../seed/agents/sm.md');
+  const files = ['sm.md', ...fs.readdirSync(missionsDir).filter((f) => f.endsWith('.md'))];
+  for (const file of files) {
     test(file, () => {
-      const { fm } = splitFrontmatter(fs.readFileSync(path.join(dir, file), 'utf8'));
+      const { fm } = file === 'sm.md'
+        ? splitFrontmatter(fs.readFileSync(smPath, 'utf8'))
+        : resolveShippedMission(file.slice(0, -'.md'.length), { globalDir, missionsDir });
       const tools = parseCapabilityList(fm.tools);
       const needed = [...new Set(tools.filter((t) => t.startsWith('mcp__')).map((t) => t.slice(5).split('__')[0]))].sort();
       const declared = parseCapabilityList(fm.mcpServers);

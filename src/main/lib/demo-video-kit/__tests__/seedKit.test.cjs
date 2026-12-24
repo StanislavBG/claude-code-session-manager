@@ -108,11 +108,11 @@ test('an installed v47 kit with a stale frames.cjs is refreshed by the default s
   expect(copied.toString('utf8')).toContain('function defaultStep');
 });
 
-test('the playbook path both personas name is where the kit installs it by default', () => {
+test('the playbook path both missions name is where the kit installs it by default', () => {
   const POINTER = '~/.claude/session-manager/demo-video-kit/project-home-html.md';
-  const agentsDir = path.join(__dirname, '..', '..', '..', '..', 'seed', 'agents');
-  expect(fs.readFileSync(path.join(agentsDir, 'demo-video-builder.md'), 'utf8')).toContain(POINTER);
-  expect(fs.readFileSync(path.join(agentsDir, 'project-home-builder.md'), 'utf8')).toContain(POINTER);
+  const missionsDir = path.join(__dirname, '..', '..', '..', '..', 'seed', 'missions');
+  expect(fs.readFileSync(path.join(missionsDir, 'demo-video-builder.md'), 'utf8')).toContain(POINTER);
+  expect(fs.readFileSync(path.join(missionsDir, 'project-home-builder.md'), 'utf8')).toContain(POINTER);
   expect(kitFiles()).toContain('project-home-html.md');
   // Default destination: SM_SCHEDULER_HOME unset. HOME points at a temp dir so the
   // live-root guard (schedulerPaths.cjs) allows the resolve under vitest.

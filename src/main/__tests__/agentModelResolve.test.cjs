@@ -9,10 +9,26 @@
 'use strict';
 
 import { test, expect, afterEach } from 'vitest';
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+
+// One made-up seed longer than the cap, added to the shipped-hash list before
+// the resolver loads it, so the hash rule is tested without a real seed file.
+const SEED_NAME = 'fixture-seed';
+const SEED_BODY = 's'.repeat(7000);
+const seedsModule = require.resolve('../lib/persona-macro/shippedPersonaSeeds.cjs');
+const realSeeds = require(seedsModule);
+require.cache[seedsModule].exports = {
+  ...realSeeds,
+  SHIPPED_PERSONA_SEEDS: {
+    ...realSeeds.SHIPPED_PERSONA_SEEDS,
+    [SEED_NAME]: [{ bodySha256: createHash('sha256').update(SEED_BODY).digest('hex') }],
+  },
+};
+
 const {
   FALLBACK_MODEL,
   resolveEpicModel,
@@ -340,29 +356,32 @@ test('an Epic-level model override beats the persona model; an Epic without the 
   expect(resolveEpicModel({ cwd, claudeSessionId: 's-inh', deps })).toBe('haiku');
 });
 
-// Shipped-seed exemption: an unedited app-shipped persona body is passed whole.
+// Shipped-text exemption: the app's own text is passed whole — a shipped
+// mission by its source, an installed copy of an old seed by its body hash.
 const { AGENT_BODY_CHAR_CAP, shippedBodyHash } = require('../lib/claude/agentModelResolve.cjs');
 const { personaBodyHash } = require('../seedAgentPersonas.cjs');
 const { splitFrontmatter } = require('../lib/prd/prdFrontmatter.cjs');
-const DEMO_PATH = path.join(__dirname, '..', '..', 'seed', 'agents', 'demo-video-builder.md');
+const { resolveShippedMission, shippedMissionsDir } = require('../lib/persona-macro/missionLibrary.cjs');
+const DEMO_PATH = path.join(shippedMissionsDir(), 'demo-video-builder.md');
 const demoText = () => fs.readFileSync(DEMO_PATH, 'utf8');
-const demoBody = () => splitFrontmatter(demoText().replace(/\r\n/g, '\n')).body.trim();
 const spawnWith = (agentType, text) => resolvePrdPersonaForSpawn({
   cwd: '/irrelevant',
   agentType,
   deps: { getPersonaBody: async () => ({ path: `/x/${agentType}.md`, text }) },
 });
 
-test('a shipped persona body (demo-video-builder) is passed whole, uncapped', async () => {
-  const result = await spawnWith('demo-video-builder', demoText());
-  expect(result.systemPrompt).toBe(demoBody());
+test('a real shipped mission (demo-video-builder) is passed whole, uncapped', async () => {
+  const globalDir = await mkTmpDir('sm-agentmodel-agents-');
+  const mission = resolveShippedMission('demo-video-builder', { globalDir, missionsDir: shippedMissionsDir() });
+  const result = await spawnRecord('demo-video-builder', mission);
+  expect(result.systemPrompt).toBe(mission.body.trim());
   expect(result.systemPrompt.length).toBeGreaterThan(AGENT_BODY_CHAR_CAP);
   expect(result.systemPrompt).not.toContain('Truncated —');
 });
 
-test('a shipped body plus one appended line is capped with the notice', async () => {
-  const result = await spawnWith('demo-video-builder', `${demoText()}\nextra line\n`);
-  expect(result.systemPrompt.startsWith(demoBody().slice(0, AGENT_BODY_CHAR_CAP))).toBe(true);
+test('a shipped-hash body plus one appended line is capped with the notice', async () => {
+  const result = await spawnWith(SEED_NAME, `---\nmodel: opus\n---\n${SEED_BODY}\nextra line\n`);
+  expect(result.systemPrompt.startsWith(SEED_BODY.slice(0, AGENT_BODY_CHAR_CAP))).toBe(true);
   expect(result.systemPrompt).toContain('Truncated —');
   expect(result.systemPrompt.length).toBeLessThan(AGENT_BODY_CHAR_CAP + 300);
 });
@@ -373,7 +392,8 @@ test('a 7000-char persona with no manifest entry stays capped', async () => {
 });
 
 test('shippedBodyHash is the same digest as personaBodyHash', () => {
-  expect(shippedBodyHash(demoBody())).toBe(personaBodyHash(demoText()));
+  const body = splitFrontmatter(demoText().replace(/\r\n/g, '\n')).body.trim();
+  expect(shippedBodyHash(body)).toBe(personaBodyHash(demoText()));
 });
 
 // A mission is the app's own text only when it shipped with the app.
@@ -400,8 +420,8 @@ test.each(['project-mission', 'global', 'project'])('a long body with source %s 
 });
 
 test.each(['project-mission', 'global', 'project'])('a shipped-hash body with source %s is passed whole', async (source) => {
-  const result = await spawnRecord('demo-video-builder', personaRecord(source, demoBody()));
-  expect(result.systemPrompt).toBe(demoBody());
+  const result = await spawnRecord(SEED_NAME, personaRecord(source, SEED_BODY));
+  expect(result.systemPrompt).toBe(SEED_BODY);
 });
 
 test.each([

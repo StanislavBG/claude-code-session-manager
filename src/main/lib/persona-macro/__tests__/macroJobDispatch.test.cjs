@@ -380,7 +380,7 @@ test('a non-reviewable built-in ignores reviewStage and review', async () => {
 
 test('every review line the Demo Video dispatch writes is one the demo-video-builder persona acts on', async () => {
   const fs = require('node:fs');
-  const persona = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'seed', 'agents', 'demo-video-builder.md'), 'utf8');
+  const persona = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'seed', 'missions', 'demo-video-builder.md'), 'utf8');
   const goals = [];
   for (const args of [
     { reviewStage: true },
@@ -477,7 +477,7 @@ test('other built-ins keep their gates: no outcome alternative', async () => {
 });
 
 test('the persona carries the outcome stop rule and the outcome tool', () => {
-  const persona = fsx.readFileSync(path.join(__dirname, '../../../../seed/agents/demo-video-builder.md'), 'utf8');
+  const persona = fsx.readFileSync(path.join(__dirname, '../../../../seed/missions/demo-video-builder.md'), 'utf8');
   expect(persona).toContain('mcp__session-manager-scheduler__project_video_outcome_write');
   expect(persona).toContain('when a kind playbook says to stop with an outcome');
   expect(persona).toContain('save no video\n   or review material, and end PASS');

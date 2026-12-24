@@ -46,8 +46,7 @@ test('plan-review input is created (not refused) while the Epic has pending PRDs
   const outDir = path.join(cwd, 'out');
   await fsp.mkdir(outDir, { recursive: true });
   config.addAllowedRoot(cwd);
-  await fsp.mkdir(path.join(cwd, '.claude', 'agents'), { recursive: true });
-  fs.copyFileSync(path.join(__dirname, '../../../../seed/agents/plan-reviewer.md'), path.join(cwd, '.claude', 'agents', 'plan-reviewer.md'));
+  // No installed plan-reviewer: the shipped mission resolves on its own.
   const rows = [
     { slug: '10-a', epicId: 'epic-x', sourcePromptId: 'epic-x', status: 'pending' },
     { slug: '11-validate', epicId: 'epic-x', sourcePromptId: 'epic-x', status: 'pending' },

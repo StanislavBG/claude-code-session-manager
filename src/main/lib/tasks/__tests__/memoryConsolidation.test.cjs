@@ -88,11 +88,10 @@ test('runtime tools are read-only: no Bash, Edit or Write', () => {
   for (const bad of ['Bash', 'Edit', 'Write']) expect(mc.READ_ONLY_TOOLS).not.toContain(bad);
 });
 
-test('a consolidation Task row resolves to Fable at max effort through the real route + persona resolution, with read-only tools and strict MCP', async () => {
+test('a consolidation Task row resolves to the model and effort of sm through the real route + the shipped mission, with read-only tools and strict MCP', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-mc-home-'));
   const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-mc-proj-'));
-  fs.mkdirSync(path.join(home, '.claude', 'agents'), { recursive: true });
-  fs.copyFileSync(path.join(__dirname, '../../../../seed/agents', mc.AGENT + '.md'), path.join(home, '.claude', 'agents', mc.AGENT + '.md'));
+  // Nothing installed in this home: the mission and sm both come from the app.
   const prevHome = process.env.HOME;
   process.env.HOME = home;
   try {
@@ -133,8 +132,8 @@ test('a consolidation Task row resolves to Fable at max effort through the real 
     const out = await r.done;
     expect(out.ok).toBe(true);
     expect(starts).toHaveLength(1);
-    expect(starts[0].model).toMatch(/fable/i);
-    expect(starts[0].effort).toBe('max');
+    expect(starts[0].model).toMatch(/opus/i);
+    expect(starts[0].effort).toBe('medium');
     // ac-3: the runtime reaching buildTaskArgs carries exactly the read-only tools; args force strict MCP
     expect(argCalls[0].runtime.tools).toEqual(['Read', 'Grep', 'Glob', 'Agent']);
     expect(argCalls[0].runtime.allowedTools).toEqual(['Read', 'Grep', 'Glob', 'Agent']);

@@ -6,13 +6,14 @@
  * sandbox-required environment without its OS sandbox is refused (never
  * downgraded to tool rules) and the scheduler parks it
  * 'environment_unavailable: <missing deps>'; the guard hook denies
- * WebFetch/WebSearch the environment disallows; open-web personas declare it;
+ * WebFetch/WebSearch the environment disallows; open-web missions declare it;
  * the readiness banner names the packages to install.
  *
  * Run: timeout 300 npx vitest run src/main/lib/claude/__tests__/environmentEnforce.test.cjs
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const policy = require('../jobSandboxPolicy.cjs');
 const { BUILTIN_ENVIRONMENTS } = require('../environmentProfiles.cjs');
@@ -167,23 +168,24 @@ describe('web tools denied/allowed by environment (guard-tool-risk)', () => {
   });
 });
 
-describe('seed personas with web tools declare environment: open-web', () => {
+describe('shipped missions and sm with web tools declare environment: open-web', () => {
   const { splitFrontmatter } = require('../../prd/prdFrontmatter.cjs');
-  const dir = path.join(__dirname, '..', '..', '..', '..', 'seed', 'agents');
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
+  const { listShippedMissions, resolveShippedMission, shippedMissionsDir } = require('../../persona-macro/missionLibrary.cjs');
+  const missionsDir = shippedMissionsDir();
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-env-agents-'));
+  afterAll(() => fs.rmSync(globalDir, { recursive: true, force: true }));
+  const missionFm = (id) => resolveShippedMission(id, { globalDir, missionsDir }).fm;
 
-  it('competitive-researcher and competitive-analyst declare open-web', () => {
-    for (const name of ['competitive-researcher', 'competitive-analyst']) {
-      const { fm } = splitFrontmatter(fs.readFileSync(path.join(dir, `${name}.md`), 'utf8'));
-      expect(fm.environment).toBe('open-web');
-    }
+  it('competitive-analyst declares open-web', () => {
+    expect(missionFm('competitive-analyst').environment).toBe('open-web');
   });
 
-  it('every seed persona whose tools include WebFetch/WebSearch declares open-web', () => {
-    for (const f of files) {
-      const { fm } = splitFrontmatter(fs.readFileSync(path.join(dir, f), 'utf8'));
-      if (/\bWeb(Fetch|Search)\b/.test(String(fm.tools || ''))) expect([f, fm.environment]).toEqual([f, 'open-web']);
-    }
+  it('sm and every shipped mission whose tools include WebFetch/WebSearch declare open-web', () => {
+    const sm = splitFrontmatter(fs.readFileSync(path.join(__dirname, '../../../../seed/agents/sm.md'), 'utf8')).fm;
+    const all = [['sm', sm], ...listShippedMissions({ globalDir, missionsDir }).map((id) => [id, missionFm(id)])];
+    const web = all.filter(([, fm]) => /\bWeb(Fetch|Search)\b/.test(String(fm.tools || '')));
+    expect(web.map(([id]) => id)).toEqual(expect.arrayContaining(['sm', 'competitive-analyst']));
+    for (const [id, fm] of web) expect([id, fm.environment]).toEqual([id, 'open-web']);
   });
 });
 

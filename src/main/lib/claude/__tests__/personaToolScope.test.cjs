@@ -138,18 +138,20 @@ describe('personaToolScope', () => {
   });
 });
 
-describe('seed personas that save through an MCP tool', () => {
+describe('shipped missions that save through an MCP tool', () => {
   const fs = require('node:fs');
+  const os = require('node:os');
   const path = require('node:path');
-  const { splitFrontmatter } = require('../../prd/prdFrontmatter.cjs');
+  const { resolveShippedMission, shippedMissionsDir } = require('../../persona-macro/missionLibrary.cjs');
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-tool-scope-agents-'));
+  afterAll(() => fs.rmSync(globalDir, { recursive: true, force: true }));
   const cases = [
     ['demo-video-builder', 'mcp__session-manager-scheduler__project_demo_video_write'],
     ['project-home-builder', 'mcp__session-manager-scheduler__project_home_write'],
   ];
   for (const [name, tool] of cases) {
     it(`${name} scope contains its save tool and boots MCP`, () => {
-      const raw = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'seed', 'agents', `${name}.md`), 'utf8');
-      const tools = splitFrontmatter(raw).fm.tools.split(',').map((t) => t.trim());
+      const tools = resolveShippedMission(name, { globalDir, missionsDir: shippedMissionsDir() }).fm.tools.split(',').map((t) => t.trim());
       const scope = buildPersonaToolScope(tools);
       assert.ok(scope.tools.includes(tool));
       const { SERVER_NAME } = require('../../../seedSchedulerMcp.cjs');

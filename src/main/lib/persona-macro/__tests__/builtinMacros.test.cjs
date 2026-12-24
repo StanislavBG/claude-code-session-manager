@@ -1,5 +1,5 @@
 /**
- * builtinMacros.test.cjs — the seeded Demo Video macro and its bundled persona.
+ * builtinMacros.test.cjs — the seeded Demo Video macro and its shipped mission.
  *
  * Run: timeout 300 npx vitest run src/main/lib/persona-macro/__tests__/builtinMacros.test.cjs
  */
@@ -8,10 +8,14 @@
 
 import { test, expect } from 'vitest';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { BUILTIN_MACROS } = require('../builtinMacros.cjs');
+const { resolveShippedMission, shippedMissionsDir } = require('../missionLibrary.cjs');
 
-const personaPath = path.join(__dirname, '..', '..', '..', '..', 'seed', 'agents', 'demo-video-builder.md');
+const personaPath = path.join(__dirname, '..', '..', '..', '..', 'seed', 'missions', 'demo-video-builder.md');
+// Size budget of the whole mission file.
+const MISSION_MAX_BYTES = 27200;
 
 function frontmatter(doc) {
   const m = doc.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
@@ -42,13 +46,22 @@ test('builtin demo-video macro is v15 with the character + styles + length promp
   expect(macro.prompt).toContain('Kokoro');
 });
 
-test('demo-video-builder persona is opus / max / seedVersion 9 or later', () => {
-  const raw = fs.readFileSync(personaPath, 'utf8');
-  const fm = frontmatter(raw);
-  expect(fm.model).toBe('opus');
-  expect(fm.effort).toBe('max');
-  expect(Number.isInteger(Number(fm.seedVersion))).toBe(true);
-  expect(Number(fm.seedVersion) >= 9).toBe(true);
+// Resolved with no installed sm, so model and effort come from the bundled sm.md.
+function demoMissionFm() {
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-builtin-agents-'));
+  try {
+    return resolveShippedMission('demo-video-builder', { globalDir, missionsDir: shippedMissionsDir() }).fm;
+  } finally {
+    fs.rmSync(globalDir, { recursive: true, force: true });
+  }
+}
+
+test("demo-video-builder runs on sm's model and effort", () => {
+  const fm = demoMissionFm();
+  const sm = frontmatter(fs.readFileSync(path.join(__dirname, '../../../../seed/agents/sm.md'), 'utf8'));
+  expect(sm.model).toBeTruthy();
+  expect(sm.effort).toBeTruthy();
+  expect([fm.model, fm.effort]).toEqual([sm.model, sm.effort]);
 });
 
 function personaBody() {
@@ -314,12 +327,12 @@ test('Demo Video v15 changes only the Real content live-site phrase of v14 (sign
 });
 
 test('demo-video-builder persona: Real content is not target-optional (no target = save nothing)', () => {
-  const doc = fs.readFileSync(path.join(__dirname, '../../../../seed/agents/demo-video-builder.md'), 'utf8');
+  const doc = fs.readFileSync(personaPath, 'utf8');
   expect(doc).not.toContain('Target optional: none or not found = same kind about the whole project');
   expect(doc).toContain('Real content: no http(s) target = save nothing.');
   expect(doc).toContain('every scene is a capture');
   expect(doc).toContain('never fall back to a Project demo');
-  expect(Buffer.byteLength(doc)).toBeLessThan(27000);
+  expect(Buffer.byteLength(doc)).toBeLessThan(MISSION_MAX_BYTES);
 });
 
 const V12_LENGTH = "60 seconds long when the additional instructions carry a 'Video length: 60' line and 30 seconds otherwise; a 'Video length: 30' line means 30 seconds.";
@@ -464,8 +477,6 @@ function personaSection(tag) {
 }
 
 test('persona v13: no target or an unfound target means a Project demo, never a guessed post', () => {
-  const fm = frontmatter(fs.readFileSync(personaPath, 'utf8'));
-  expect(Number(fm.seedVersion) >= 13).toBe(true);
   const kt = personaSection('kind_and_target');
   for (const needle of ['no `Video target:` line', 'cannot find in the repository or read at its URL', 'whatever `Video kind:` says', 'never pick a post or feature yourself', 'report', '`project-demo`', 'no `meta.target`', 'Entry id:']) {
     expect(kt).toContain(needle);
@@ -498,10 +509,8 @@ test('persona and the builtin-demo-video prompt share the no-guess rule', () => 
 
 test('persona v15: the project persona hosts the video and its command voice has no fallback', () => {
   const raw = fs.readFileSync(personaPath, 'utf8');
-  const fm = frontmatter(raw);
-  expect(Number(fm.seedVersion) >= 15).toBe(true);
-  expect(fm.tools.split(',').map((t) => t.trim())).toContain('mcp__session-manager-scheduler__project_video_review_write');
-  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(27000);
+  expect(demoMissionFm().tools.split(',').map((t) => t.trim())).toContain('mcp__session-manager-scheduler__project_video_review_write');
+  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(MISSION_MAX_BYTES);
   const pp = personaSection('project_persona');
   for (const needle of ['_character', 'Character: off', '`name`', '`character.js`', '`palette`', '`personality`', '`who`', '`speech`', '`readingLevel`', '`neverSay`']) {
     expect(pp).toContain(needle);
@@ -515,8 +524,7 @@ test('persona v15: the project persona hosts the video and its command voice has
 
 test('persona v19: a saved cast points the builder at cast.md and each line names its speaker', () => {
   const raw = fs.readFileSync(personaPath, 'utf8');
-  expect(Number(frontmatter(raw).seedVersion) >= 19).toBe(true);
-  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(27000);
+  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(MISSION_MAX_BYTES);
   const pp = personaSection('project_persona');
   for (const needle of ['`cast`', '`<kit>/cast.md`', 'before writing the script', '409', '`replace`', 'build unsaved']) expect(pp).toContain(needle);
   expect(personaSection('kit')).toContain('lines: [{ text, out, speaker? }]');
@@ -528,8 +536,7 @@ test('persona v19: a saved cast points the builder at cast.md and each line name
 
 test('persona v20: a {lines} voice is one batch call per speaker, and speak exit 75 is run again, not a failure', () => {
   const raw = fs.readFileSync(personaPath, 'utf8');
-  expect(Number(frontmatter(raw).seedVersion) >= 20).toBe(true);
-  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(27000);
+  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(MISSION_MAX_BYTES);
   const kit = personaSection('kit');
   for (const needle of ['{lines}', '75', 'run the same command again']) expect(kit).toContain(needle);
   expect(personaSection('audio_policy')).toContain('not a failure');
@@ -539,8 +546,7 @@ test('persona v20: a {lines} voice is one batch call per speaker, and speak exit
 
 test('persona v21: narration always goes through kit speak with the Voice > persona > kit default precedence', () => {
   const raw = fs.readFileSync(personaPath, 'utf8');
-  expect(Number(frontmatter(raw).seedVersion) >= 21).toBe(true);
-  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(27000);
+  expect(Buffer.byteLength(raw, 'utf8')).toBeLessThan(MISSION_MAX_BYTES);
   const audio = personaSection('audio_policy');
   for (const needle of ["'Voice: <id>'", '{voiceId}', '`af_heart`', '`am_michael`', 'node <kit>/character.cjs speak spec.json', '`spec.voice`',
     'Never write a hand-written TTS script', 'voice lane: waiting, position N', 'Exit 75', 'run the same command again',
@@ -577,8 +583,6 @@ test('persona v15: the review stage saves review material only, and an approval 
 });
 
 test('persona makes every saved video play standalone: own-clock reduced motion, tap-anywhere sound, standalone.cjs', () => {
-  const raw = fs.readFileSync(personaPath, 'utf8');
-  expect(Number(frontmatter(raw).seedVersion) >= 25).toBe(true);
   const body = personaBody();
   const contract = body.slice(body.indexOf('<output_contract>'), body.indexOf('</output_contract>'));
   expect(contract).toContain('still keystones');

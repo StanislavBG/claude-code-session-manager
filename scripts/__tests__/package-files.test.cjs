@@ -33,9 +33,9 @@ const REQUIRED_PATHS = [
   // Portable ops sweeps the ops-sweep skill tells npm-installed users to run.
   'scripts/ops-sweep.cjs',
   'scripts/audit-ops-hygiene.cjs',
-  // The seeded persona itself (PRD 1091) — without this, a foreign machine
-  // never gets a project-home-builder agent to run in the first place.
-  'src/seed/agents/project-home-builder.md',
+  // The shipped mission itself (PRD 1091) — without this, a foreign machine
+  // has no project-home-builder instructions to run in the first place.
+  'src/seed/missions/project-home-builder.md',
   // guard-destructive-git.cjs's pure decision logic (PRD 1412) — the CLI
   // `require()`s this at load time, so a missing file here throws
   // MODULE_NOT_FOUND at require time, before the guard's own fail-open

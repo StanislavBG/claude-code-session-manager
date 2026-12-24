@@ -41,6 +41,6 @@ Writes:
 
 ## Boundaries
 
-The shared steward rules apply, with `<key>` = `projects`: [page-stewards.md#boundaries](../../session-manager-operations/architecture/page-stewards.md#boundaries).
+The shared steward rules apply, with `<key>` = `projects`: [page-stewards.md#boundaries](../page-stewards.md#boundaries).
 - Re-run `node scripts/page-surface.cjs projects` each time; the owned-file list is not kept here.
 - Shared files on this page include the Editor screen, `knownProjectAggregate.ts`, stores and UI primitives.

@@ -37,11 +37,11 @@ Writes (answers and the one control only):
 - Cards come only from `buildGuildBoard()` over `guildRooms()` and slot holders; an unresolved holder shows as Unassigned in 'Other projects', never dropped or guessed.
 - Each card's mission tag comes from `ownerMission` in `src/renderer/lib/missionTag.ts`: a job's `agentType`, otherwise the Epic's `tag`. An unknown mission id still gets a readable label and is never hidden.
 - Visual changes are checked by `tests/web-ui/guild-hall-shots.spec.ts` (real Chromium) against the mock's `renders/full-1600.png`.
-- The page stays mounted, so every re-read goes through `src/renderer/lib/useDashboardRefresh.ts`; its visit, gap and re-list rules live in [code-map.md's `lib/useDashboardRefresh.ts` entry](../../session-manager-operations/architecture/code-map.md). A new data source joins that hook rather than adding its own reload.
+- The page stays mounted, so every re-read goes through `src/renderer/lib/useDashboardRefresh.ts`; its visit, gap and re-list rules live in [code-map.md's `lib/useDashboardRefresh.ts` entry](../code-map.md). A new data source joins that hook rather than adding its own reload.
 - No control that belongs to another page lands here (Start agent only opens the New Session card): the session-slot cap and terminal appearance each live on their own page. Quest board rows open the page that owns each action.
 - "Needs you" rows are real signals only, built by `src/renderer/lib/homeNeedsYou.ts` (`buildNeedsYouRows`). Outside-app items are real signals too: an app posts them through the admin API, and the page only lists them, answers them, or opens their link. Nothing on the page is mocked.
 - The Guild Hall appears on the Home face only and stays distinct from Project Home (header comment in `src/renderer/lib/navGroups.ts`, `NAV_ITEMS`).
 
 ## Boundaries
 
-The shared steward rules apply, with `<key>` = `overview`: [page-stewards.md#boundaries](../../session-manager-operations/architecture/page-stewards.md#boundaries).
+The shared steward rules apply, with `<key>` = `overview`: [page-stewards.md#boundaries](../page-stewards.md#boundaries).

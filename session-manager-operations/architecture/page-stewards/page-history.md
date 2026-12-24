@@ -44,4 +44,4 @@ The page never writes transcripts.
 
 ## Boundaries
 
-The shared steward rules apply, with `<key>` = `history`: [page-stewards.md#boundaries](../../session-manager-operations/architecture/page-stewards.md#boundaries).
+The shared steward rules apply, with `<key>` = `history`: [page-stewards.md#boundaries](../page-stewards.md#boundaries).

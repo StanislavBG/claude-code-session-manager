@@ -38,4 +38,4 @@ Reads and writes Session Manager's own files, never Claude Code's `settings.json
 
 ## Boundaries
 
-The shared steward rules apply, with `<key>` = `app-settings`: [page-stewards.md#boundaries](../../session-manager-operations/architecture/page-stewards.md#boundaries).
+The shared steward rules apply, with `<key>` = `app-settings`: [page-stewards.md#boundaries](../page-stewards.md#boundaries).

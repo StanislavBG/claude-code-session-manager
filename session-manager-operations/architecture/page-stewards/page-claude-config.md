@@ -83,5 +83,5 @@ Reads (and writes, through the same paths):
 
 ## Boundaries
 
-The shared steward rules apply, with `<key>` = `claude-config`: [page-stewards.md#boundaries](../../session-manager-operations/architecture/page-stewards.md#boundaries).
+The shared steward rules apply, with `<key>` = `claude-config`: [page-stewards.md#boundaries](../page-stewards.md#boundaries).
 - On the Project face, the files `node scripts/page-surface.cjs memory` reports as owned are yours too.

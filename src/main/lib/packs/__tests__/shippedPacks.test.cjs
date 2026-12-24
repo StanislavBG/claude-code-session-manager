@@ -17,7 +17,8 @@ function frontmatter(text) {
   return out;
 }
 
-const { packs, errors } = listPacks();
+const { packs: allPacks, errors } = listPacks();
+const packs = allPacks.filter((p) => p.source === 'shipped');
 
 test('every shipped pack validates', () => {
   expect(errors).toEqual([]);

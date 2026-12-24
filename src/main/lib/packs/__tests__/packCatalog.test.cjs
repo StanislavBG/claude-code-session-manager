@@ -242,3 +242,54 @@ test('listUnpackedSkills lists ~/.claude/skills folders with a SKILL.md', () => 
   expect(listUnpackedSkills({ home })).toEqual(['mine']);
   expect(listUnpackedSkills({ home: path.join(root, 'nohome') })).toEqual([]);
 });
+
+const OWN_ID = 'session-manager-dev';
+const ownPluginDir = path.join(bundledPacksDir(), '..', OWN_ID);
+
+/** Run `fn` with HOME pointing at a fresh folder under `root`. */
+function withHome(fn) {
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const prev = process.env.HOME;
+  process.env.HOME = home;
+  try { return fn(home); } finally {
+    if (prev === undefined) delete process.env.HOME; else process.env.HOME = prev;
+  }
+}
+
+test("the app's own plugin is listed when it is not installed", () => {
+  withHome((home) => {
+    const own = listPacks().packs.filter((p) => p.id === OWN_ID);
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ dir: ownPluginDir, source: 'plugin', pluginName: OWN_ID });
+    expect(own[0].skills).toContain(`${OWN_ID}:develop`);
+    expect(getPack(OWN_ID).dir).toBe(ownPluginDir);
+    // A call that names its own sources never gets the fallback.
+    expect(getPack(OWN_ID, { home })).toBeNull();
+    expect(getPack(OWN_ID, { packsDir: root })).toBeNull();
+  });
+});
+
+test("an installed copy wins over the app's own plugin", () => {
+  withHome((home) => {
+    const d = writePlugin(home, OWN_ID);
+    writeInstalled(home, { plugins: { [`${OWN_ID}@mk`]: [{ installPath: d }] } });
+    const r = listPacks();
+    expect(r.packs.filter((p) => p.id === OWN_ID).map((p) => p.dir)).toEqual([d]);
+    expect(r.errors).toEqual([]);
+  });
+});
+
+test("a missing folder for the app's own plugin adds nothing", () => {
+  const realExists = fs.existsSync;
+  fs.existsSync = (p) => (p === ownPluginDir ? false : realExists(p));
+  try {
+    withHome(() => {
+      const r = listPacks();
+      expect(r.packs.some((p) => p.id === OWN_ID)).toBe(false);
+      expect(r.errors).toEqual([]);
+    });
+  } finally {
+    fs.existsSync = realExists;
+  }
+});

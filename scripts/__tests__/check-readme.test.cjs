@@ -394,7 +394,7 @@ function writeFakeRepo(dir, packs) {
 test('pack source: real repo packs equal listPacks() ids', () => {
   const { listPacks } = require('../../src/main/lib/packs/packCatalog.cjs');
   const names = loadListNames(REPO_ROOT);
-  expect(names.packs).toEqual(listPacks().packs.map((p) => p.id).sort());
+  expect(names.packs).toEqual(listPacks().packs.filter((p) => p.source === 'shipped').map((p) => p.id).sort());
   expect(names.packs.length).toBeGreaterThan(0);
   expect(names.errors).toEqual([]);
 });

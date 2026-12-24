@@ -16,6 +16,7 @@ const path = require('path');
 const { z } = require('zod');
 
 const PACK_LAWS_CHAR_CAP = 2000;
+const OWN_PLUGIN_ID = 'session-manager-dev';
 
 const PackManifestSchema = z.object({
   id: z.string().max(40).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'id must be kebab-case'),
@@ -157,6 +158,8 @@ function listPluginPacks(file) {
  * List every pack under `packsDir`. Never throws.
  * Installed plugins are added unless `packsDir` is given without `home`/`pluginsFile`
  * (a fixture-only call must not read the real ~/.claude).
+ * A call with no options also gets the app's own session-manager-dev plugin
+ * when it is not installed: shipped agents ask for it, so it must always load.
  * @param {{ packsDir?: string, home?: string, pluginsFile?: string }} [opts]
  * @returns {{ packs: Pack[], errors: PackError[] }}
  */
@@ -171,8 +174,20 @@ function listPacks({ packsDir, home, pluginsFile } = {}) {
     else r.packs.push(p);
   }
   r.errors.push(...pl.errors);
+  if (packsDir === undefined && home === undefined && pluginsFile === undefined) addOwnPlugin(r);
   r.packs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return r;
+}
+
+/** Add the app's own plugin unless an installed copy is listed; a missing folder adds nothing.
+ *  @param {{ packs: Pack[], errors: PackError[] }} r */
+function addOwnPlugin(r) {
+  if (r.packs.some((p) => p.id === OWN_PLUGIN_ID)) return;
+  const dir = path.join(bundledPacksDir(), '..', OWN_PLUGIN_ID);
+  if (!fs.existsSync(dir)) return;
+  try { r.packs.push(readPluginPack(dir, OWN_PLUGIN_ID)); } catch (e) {
+    r.errors.push({ dir, error: String((e && /** @type {Error} */ (e).message) || e) });
+  }
 }
 
 /** @param {string} packsDir @returns {{ packs: Pack[], errors: PackError[] }} */

@@ -2,7 +2,8 @@
 
 /**
  * missionLoop.cjs — drives a mission's rounds in order. Everything that touches
- * a process, git or the queue is passed in, so the loop runs without a session.
+ * a process, git or the queue is passed in, so the loop runs without a session;
+ * git, isCancelled and onProgress may be async.
  * The record is written before the next maker round starts, so a crash loses at
  * most the round in progress. Round statuses: 'scored', 'judge-failed',
  * 'no-evidence', 'judge-pending' (kept for the next dispatch after a rate limit).
@@ -23,7 +24,7 @@ async function runMissionLoop(opts) {
   const { job, brief, projectCwd, evidenceDir, notesPath, state, store, git, judge } = opts;
   const log = typeof opts.log === 'function' ? opts.log : () => {};
   const progress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
-  const cancelled = () => (typeof opts.isCancelled === 'function' ? Boolean(opts.isCancelled()) : false);
+  const cancelled = async () => (typeof opts.isCancelled === 'function' ? Boolean(await opts.isCancelled()) : false);
   const rounds = Array.isArray(state?.rounds) ? state.rounds.map((r) => ({ ...r })) : [];
   let sessionId = state?.sessionId ?? null;
   let lastRun = null;
@@ -52,20 +53,20 @@ async function runMissionLoop(opts) {
     let error;
     if (best) {
       let head = null;
-      try { head = git.head(); } catch (e) { error = `cannot read HEAD: ${errText(e)}`; }
+      try { head = await git.head(); } catch (e) { error = `cannot read HEAD: ${errText(e)}`; }
       if (!error && head !== best.sha) {
         for (const r of rounds) {
           if (r.sha && r.n !== best.n) {
-            try { git.pin(`refs/sm-mission/${job.slug}/round-${r.n}`, r.sha); } catch (e) { log(`pin of round ${r.n} failed: ${errText(e)}`); }
+            try { await git.pin(`refs/sm-mission/${job.slug}/round-${r.n}`, r.sha); } catch (e) { log(`pin of round ${r.n} failed: ${errText(e)}`); }
           }
         }
         let clean = false;
-        try { clean = Boolean(git.isClean()); } catch { clean = false; }
+        try { clean = Boolean(await git.isClean()); } catch { clean = false; }
         if (!clean) {
           error = 'work tree has uncommitted changes; left as it is, not reset to the best round';
           log(error);
         } else {
-          try { git.resetTo(best.sha); } catch (e) { error = `reset to best round failed: ${errText(e)}`; }
+          try { await git.resetTo(best.sha); } catch (e) { error = `reset to best round failed: ${errText(e)}`; }
         }
       }
       land = !error;
@@ -108,7 +109,7 @@ async function runMissionLoop(opts) {
       } catch (e) { log(`comparison failed: ${errText(e)}`); }
     }
     save('running');
-    progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: bestRound(rounds)?.n ?? null });
+    await progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: bestRound(rounds)?.n ?? null });
     return null;
   }
 
@@ -123,7 +124,7 @@ async function runMissionLoop(opts) {
   }
 
   for (;;) {
-    if (cancelled()) return pause('cancelled', 'cancelled');
+    if (await cancelled()) return pause('cancelled', 'cancelled');
     const n = (rounds.at(-1)?.n ?? 0) + 1;
     let headBefore = rounds.at(-1)?.sha ?? state?.forkSha ?? null;
     let run;
@@ -132,7 +133,7 @@ async function runMissionLoop(opts) {
       headBefore = state?.forkSha ?? null;
     } else {
       try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
-      try { headBefore = git.head(); } catch { /* keep the stored value */ }
+      try { headBefore = await git.head(); } catch { /* keep the stored value */ }
       try {
         run = await opts.runMaker({ round: n, rounds: rounds.map((r) => ({ ...r })), best: bestRound(rounds) });
       } catch (e) { run = { exitCode: 1, error: errText(e) }; }
@@ -141,7 +142,7 @@ async function runMissionLoop(opts) {
     lastRun = run;
     if (run?.sessionId) sessionId = run.sessionId;
     if (run?.rateLimited) return pause('rate-limited', 'rate limited');
-    if (cancelled()) return pause('cancelled', 'cancelled');
+    if (await cancelled()) return pause('cancelled', 'cancelled');
     if (!run || run.exitCode !== 0 || run.error) {
       return finish('maker-failed', `maker run failed: ${run?.error || `exit ${run?.exitCode}`}`);
     }
@@ -149,7 +150,7 @@ async function runMissionLoop(opts) {
     try { store.saveNotes({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, notesFile: notesPath }); } catch (e) { log(`notes not saved: ${errText(e)}`); }
 
     let sha = null;
-    try { sha = git.head(); } catch { /* none */ }
+    try { sha = await git.head(); } catch { /* none */ }
     const committed = Boolean(sha) && sha !== headBefore;
     let files = 0;
     if (committed) {
@@ -160,7 +161,7 @@ async function runMissionLoop(opts) {
       const twice = rounds.at(-1)?.status === 'no-evidence';
       rounds.push(round);
       save('running');
-      progress({ round: n, rounds: rounds.length, total: null, passed: false, best: bestRound(rounds)?.n ?? null });
+      await progress({ round: n, rounds: rounds.length, total: null, passed: false, best: bestRound(rounds)?.n ?? null });
       if (twice) return finish('no-evidence', 'two rounds in a row left no commit or no evidence');
     } else {
       const round = { n, status: 'judge-pending', sha };
@@ -171,7 +172,7 @@ async function runMissionLoop(opts) {
     }
     const step = nextStep(brief, rounds);
     if (step.action === 'stop') return finish(step.reason);
-    if (cancelled()) return pause('cancelled', 'cancelled');
+    if (await cancelled()) return pause('cancelled', 'cancelled');
   }
 }
 

@@ -270,8 +270,12 @@ const { appendAuditEvent } = auditLogModule;
 const heldSchedulerTurns = require('./lib/scheduler/heldSchedulerTurns.cjs');
 const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs');
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
-const { missionDir } = require('./lib/scheduler/missionStore.cjs');
-const { buildFirstRoundSection } = require('./lib/scheduler/missionPrompts.cjs');
+const missionStore = require('./lib/scheduler/missionStore.cjs');
+const { missionDir } = missionStore;
+const { buildFirstRoundSection, buildNextRoundPrompt } = require('./lib/scheduler/missionPrompts.cjs');
+const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
+const { runMissionLoop } = require('./lib/scheduler/missionLoop.cjs');
+const { runMissionJudge, runMissionCompare } = require('./lib/scheduler/missionJudge.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
 
@@ -9423,7 +9427,8 @@ function applySandboxWidenRefusal(fixRow, jobs, paths, now = Date.now(), opts = 
   return orig;
 }
 
-async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardCwd, carriedPaths, deps = {} }) {
+/** `land: false` (a mission that has no result to land) keeps the branch and integrates nothing. */
+async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardCwd, carriedPaths, land = true, deps = {} }) {
   const jw = deps.jobWorktree || jobWorktree;
   const uncommitted = deps.uncommittedChanges || gitTreeGuard.uncommittedChanges;
   const report = deps.reportSchedulerError || reportSchedulerError;
@@ -9497,6 +9502,12 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
       // what it left uncommitted so the continue prompt can name it.
       await recordInterruptLeftovers(job.slug, runId, { dirtyPaths: worktreeLeftoverDirty, salvagePatch });
       return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: true, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
+    }
+    if (!land) {
+      appendAuditEvent('mission_integration_skipped', { slug: job.slug, runId, branch: worktree.branch });
+      await pinUnlanded();
+      await cleanup({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, keepBranch: true });
+      return { worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha: null, cancelled: false, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable };
     }
     if (worktreeHead.action === 'diverged') {
       console.error(`[scheduler] ${job.slug}: worktree HEAD diverged from ${worktree.branch} — not integrating; commit pinned`);
@@ -10170,6 +10181,213 @@ async function whenIdle() {
 
 function spawnJob(...args) { return trackInFlight(spawnJobUntracked(...args)); }
 
+// Missions whose worktree could not be made: slug → { reason, until }. Holds the
+// picker off for a while, since a finished dispatch ticks the queue at once.
+const MISSION_WORKTREE_RETRY_MS = 60_000;
+const missionWorktreeHolds = new Map();
+
+/** @returns {Map<string, string>} slug → heldReason, for holds that are not yet due. */
+function computeMissionWorktreeHolds(now = Date.now()) {
+  const held = new Map();
+  for (const [slug, h] of missionWorktreeHolds) if (h.until > now) held.set(slug, h.reason);
+  return held;
+}
+
+async function holdMissionWithoutWorktree(job, why) {
+  const reason = `mission not started: it needs its own worktree and could not get one (${why || 'unknown reason'})`;
+  console.log(`[scheduler] ${job.slug}: deferring — ${reason}`);
+  missionWorktreeHolds.set(job.slug, { reason, until: Date.now() + MISSION_WORKTREE_RETRY_MS });
+  await mutate((s) => {
+    const row = s.jobs.find((x) => x.slug === job.slug);
+    if (row) row.heldReason = reason;
+  });
+  await broadcast({ flush: true });
+}
+
+/**
+ * The branch sweep lands any leftover sm-job branch of an ended row. A mission's
+ * branch may only be landed by its own loop, so the sweep is told to leave it.
+ */
+async function keepMissionBranchFromSweep(cwd, branch, slug) {
+  const file = branchSweepBackoffFile(cwd);
+  const state = file ? await loadBranchSweepBackoff(file) : (branchSweepBackoffFallback.get(cwd) ?? emptyBranchSweepBackoffState());
+  state.branches[branch] = { failures: 0, gaveUp: true, gaveUpAt: Date.now(), gaveUpReason: 'mission-branch', slug, reported: true };
+  if (file) await saveBranchSweepBackoff(file, state);
+  else branchSweepBackoffFallback.set(cwd, state);
+}
+
+/** The queue row's view of a mission record (numbers only; see ScheduleJobMissionProgressSchema). */
+function missionProgressFrom(record, { maxRounds, round, status = record.status }) {
+  return {
+    status,
+    round,
+    maxRounds,
+    bestRound: record.bestRound ?? null,
+    stopReason: record.stopReason ?? null,
+    rounds: record.rounds.map((r) => (r.status === 'scored' ? { n: r.n, total: r.total, passed: Boolean(r.passed), scores: r.scores } : { n: r.n })),
+  };
+}
+
+/** Git steps of a mission, all in its worktree. */
+function missionGit({ worktree, projectCwd, carriedPaths }) {
+  const run = (args) => execGitAt(worktree.dir, args, { timeout: 60_000 });
+  return {
+    head: async () => String(await run(['rev-parse', 'HEAD'])).trim(),
+    pin: (ref, sha) => run(['update-ref', ref, sha]),
+    // Carried base WIP the maker did not touch is not the maker's work.
+    isClean: async () => {
+      const dirty = await gitTreeGuard.uncommittedChanges(worktree.dir);
+      if (!dirty) return false;
+      const same = new Set(dirty.length && carriedPaths.length
+        ? await jobWorktree.unchangedCarriedPaths({ cwd: projectCwd, dir: worktree.dir, paths: carriedPaths }) : []);
+      return dirty.every((p) => same.has(p));
+    },
+    // The branch is what gets integrated, so it follows even a detached HEAD.
+    resetTo: async (sha) => {
+      await run(['reset', '--hard', sha]);
+      await run(['checkout', '-q', '-B', worktree.branch]);
+    },
+  };
+}
+
+/**
+ * Makes <slug>.log and <slug>.meta.json those of the best round, so verifyRun and
+ * every later reader of the run judge the work that landed. The last round's
+ * files move to <slug>.round-<last>.*, the best round's own copies stay.
+ */
+function showBestMissionRound(runDir, slug, best, last) {
+  if (best === last || !fs.existsSync(path.join(runDir, `${slug}.round-${best}.log`))) return;
+  rotateMissionRoundFiles(runDir, slug, last);
+  for (const ext of ['.log', '.meta.json']) {
+    const from = path.join(runDir, `${slug}.round-${best}${ext}`);
+    if (fs.existsSync(from)) fs.copyFileSync(from, path.join(runDir, slug + ext));
+  }
+}
+
+/**
+ * The run result the rest of spawnJob sees for a mission. The last maker run
+ * speaks for the mission only when it was rate limited; its own exit code,
+ * watchdog kill or refusal says nothing about the round that is kept.
+ */
+function missionRunResult(result, lastRun, { cancelled, halted }) {
+  const run = lastRun || {};
+  const base = {
+    exitCode: 1, durationMs: run.durationMs ?? 0, sessionId: run.sessionId, resultStats: run.resultStats ?? null,
+    leakedDescendants: run.leakedDescendants ?? [], sandboxLimit: run.sandboxLimit ?? null,
+  };
+  if (cancelled || halted) return { ...base, error: cancelled ? 'cancelled' : 'queue halted' };
+  if (result.stopReason === 'rate-limited') return { ...base, exitCode: run.exitCode || 1, rateLimited: true };
+  if (result.ok) return { ...base, exitCode: 0, sandboxLimit: null };
+  return { ...base, error: result.error || 'mission failed', networkError: run.networkError === true };
+}
+
+/**
+ * Runs a mission in the job's worktree: maker, judge, maker again, until the loop
+ * ends it. Holds no slot of its own: the maker has ended while a judge runs, so
+ * the job's one slot covers both. Never throws.
+ * @returns {Promise<{ res: any, land: boolean, halted: boolean }>} `land` = the
+ *   branch stands on the best round and may be integrated.
+ */
+async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun }) {
+  const { slug, epicId } = job;
+  const log = (m) => console.log(`[scheduler] ${slug}: mission: ${m}`);
+  const git = missionGit({ worktree, projectCwd, carriedPaths });
+  const missionFiles = path.join(worktree.dir, '.sm-mission');
+  const isCancelled = () => isRunCancelled(slug, runId);
+  let record = { status: 'running', stopReason: null, bestRound: null, rounds: [] };
+  let maxRounds = 0;
+  let round = 0;
+  /** @type {any} */
+  let lastRun = null;
+
+  const stampProgress = async (status) => {
+    const progress = missionProgressFrom(record, { maxRounds, round, status });
+    await mutate((s) => {
+      const row = s.jobs.find((x) => x.slug === slug);
+      if (row && (row.runId ?? null) === (runId ?? null)) row.missionProgress = progress;
+    });
+    await broadcast({ flush: true });
+  };
+  const launch = async (n, target) => {
+    round = n;
+    await stampProgress();
+    lastRun = await launchRun(target);
+    return lastRun;
+  };
+  const pinRounds = async () => {
+    for (const r of record.rounds) if (r.sha) await git.pin(`refs/sm-mission/${slug}/round-${r.n}`, r.sha);
+    const head = await git.head();
+    if (head !== worktree.forkSha && !record.rounds.some((r) => r.sha === head)) await git.pin(`refs/sm-mission/${slug}/head`, head);
+  };
+
+  let result;
+  try {
+    const normalized = normalizeMissionBrief(job.mission);
+    if (!normalized.ok) throw new Error(`mission brief not valid: ${normalized.error}`);
+    const brief = { ...normalized.value, text: renderMissionBrief(normalized.value) };
+    maxRounds = brief.maxRounds;
+    const dir = missionDir(projectCwd, epicId, slug);
+    await keepMissionBranchFromSweep(projectCwd, worktree.branch, slug);
+    // Starting over: an earlier dispatch's evidence must not reach this one's judge.
+    const oldRounds = path.join(dir, 'rounds');
+    if (fs.existsSync(oldRounds)) fs.renameSync(oldRounds, path.join(dir, `rounds-before-${Date.now()}`));
+    const store = {
+      ...missionStore,
+      writeMission: (cwd, rec) => {
+        record = rec;
+        return missionStore.writeMission(cwd, rec);
+      },
+    };
+    const state = { brief, sessionId: null, forkSha: worktree.forkSha || await git.head(), rounds: [] };
+    store.writeMission(projectCwd, { slug, epicId, ...state, status: 'running', stopReason: null, bestRound: null });
+    const refs = missionStore.copyReferences({ cwd: projectCwd, epicId, slug, references: brief.references });
+    if (refs.error) throw new Error(refs.error);
+
+    const firstRun = await launch(1, null);
+    // Never started, or nothing left to do: the ordinary paths handle these.
+    if (firstRun.personaRefusal || firstRun.launchFailure || firstRun.skipped) return { res: firstRun, land: false, halted: false };
+
+    result = await runMissionLoop({
+      job, brief, projectCwd, state, firstRun, store, git, log, isCancelled,
+      evidenceDir: path.join(missionFiles, 'evidence'),
+      notesPath: path.join(missionFiles, 'notes.md'),
+      onProgress: () => stampProgress(),
+      runMaker: ({ round: n, rounds, best }) => launch(n, {
+        missionRound: n,
+        sessionId: lastRun.sessionId,
+        prompt: buildNextRoundPrompt({
+          brief: normalized.value,
+          rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.scores ?? null })),
+          best: best ? { total: best.total, round: best.n } : null,
+          evidenceDir: path.join(missionFiles, 'evidence'),
+        }),
+      }),
+      judge: ({ n }) => runMissionJudge({ brief, judgeDir: path.join(dir, 'rounds', String(n), 'judge'), projectCwd }),
+      compare: ({ n, newRound, bestRound, order }) => {
+        const [roundX, roundY] = order.map((o) => (o === 'new' ? newRound : bestRound));
+        const compareDir = missionStore.buildCompareDir({ cwd: projectCwd, epicId, slug, brief, n, roundX, roundY });
+        return runMissionCompare({ brief, compareDir, projectCwd, order });
+      },
+    });
+    if (result.ok) showBestMissionRound(runDir, slug, result.bestRound.n, round);
+  } catch (e) {
+    log(`failed: ${e?.stack || e}`);
+    result = { ok: false, status: 'failed', stopReason: 'error', error: `mission loop failed: ${e?.message ?? e}`, land: false };
+  }
+
+  const cancelled = await isCancelled();
+  const queue = await readQueue().catch(() => null);
+  const halted = !cancelled && queue?.paused?.reason === 'rate_limit';
+  const land = result.land === true && !cancelled && !halted;
+  try {
+    await stampProgress(result.status);
+  } catch (e) { log(`progress not stamped: ${e?.message ?? e}`); }
+  if (!land) {
+    try { await pinRounds(); } catch (e) { log(`rounds not pinned: ${e?.message ?? e}`); }
+  }
+  return { res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted };
+}
+
 async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = null, siblingJobs = null) {
   // PRD 1408: the queue rows in scope at dispatch (tickQueue's own
   // state.jobs, threaded straight down — never re-read here or inside
@@ -10253,6 +10471,13 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       await broadcast({ flush: true });
       return;
     }
+    // A mission commits, resets and resumes in its own checkout, so it never
+    // falls back to the shared folder.
+    if (job.mission && !preflightWorktree.ok) {
+      await holdMissionWithoutWorktree(job, preflightWorktree.reason);
+      return;
+    }
+    missionWorktreeHolds.delete(job.slug);
     // Early returns after the preflight worktree exists must not leak the
     // checkout or its cap count (retries would also re-run the whole setup).
     const releasePreflightWorktree = async () => {
@@ -10615,12 +10840,16 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // Where the child is launched: the project's own subfolder of the checkout,
     // else its top. Every git, cleanup and salvage step keeps worktree.dir.
     const launchDir = worktree.ok ? worktreeSpawnDir(worktree) : undefined;
+    // A mission's branch lands only on its loop's word; an unexpected throw lands nothing.
+    let missionLand = false;
+    let missionHalted = false;
     try {
-      res = await executeJob(job, runDir, defaultCwd, async (pid, sessionId, cwd) => {
+      const launchRun = (target) => executeJob(job, runDir, defaultCwd, async (pid, sessionId, cwd) => {
         sessionSlots.stampPid(slotToken, pid);
         await mutate((s) => {
           const idx = s.jobs.findIndex((x) => x.slug === job.slug);
-          if (idx >= 0) {
+          // A mission cancelled while its next round was starting has ended.
+          if (idx >= 0 && !(job.mission && s.jobs[idx].status !== 'running')) {
             s.jobs[idx].sessionId = sessionId;
             if (job.agentSnapshotId) s.jobs[idx].agentSnapshotId = job.agentSnapshotId;
             if (job.validatorCriteriaExpected) s.jobs[idx].validatorCriteriaExpected = job.validatorCriteriaExpected;
@@ -10630,8 +10859,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[idx].dispatchPhaseAt = new Date().toISOString();
           }
         });
+        // That cancel saw no live process to stop, so the round is stopped here.
+        if (job.mission && await isRunCancelled(job.slug, runId)) killOrphanClaudePid(pid);
         await broadcast({ flush: true });
-      }, launchDir, resumeTarget, foreignWip, launchEnv, async (phase) => {
+      }, launchDir, target, foreignWip, launchEnv, async (phase) => {
         await mutate((s) => {
           const idx = s.jobs.findIndex((x) => x.slug === job.slug);
           if (idx >= 0) {
@@ -10640,6 +10871,11 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           }
         });
       }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined);
+      if (job.mission) {
+        ({ res, land: missionLand, halted: missionHalted } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+      } else {
+        res = await launchRun(resumeTarget);
+      }
     } finally {
       if (worktree.ok) {
         // Plan records are written in the worktree and never committed; copy
@@ -10662,7 +10898,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         // job's SM_ARTIFACTS_DIR staging folder. Never throws.
         await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId, launchDir });
         ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable } =
-          await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths }));
+          await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths, land: !job.mission || missionLand }));
       } else {
         // In-place run (non-git cwd, cap reached, env-disabled, or a carry-over
         // failure) — there is no throwaway checkout to diff, so salvage only
@@ -11124,7 +11360,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // mutate(), against the LIVE row's preRunDirtyPaths/carriedPaths, so a
     // stale local `job` snapshot can never be the source of truth for it.
     let foreignWipClaimedPaths = null;
-    if (res.exitCode !== 0 && !res.rateLimited) {
+    if (res.exitCode !== 0 && !res.rateLimited && !job.mission) {
       try {
         const { resultEvent, events } = parseLog(path.join(runDir, `${job.slug}.log`));
         if (scanSentinel(resultEvent, events) === 'blocked_by_foreign_wip') {
@@ -11148,7 +11384,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // recurs here, one call site over. Computed outside mutate() (I/O) like
     // every other pre-finalize git check above.
     let plainExitLandedCommitEvidence = null;
-    if (res.exitCode !== 0 && res.exitCode !== 143 && !res.rateLimited) {
+    // A mission that failed landed nothing: a moved HEAD is another job's.
+    if (res.exitCode !== 0 && res.exitCode !== 143 && !res.rateLimited && !job.mission) {
       const headAtPlainExit = await gitTreeGuard.gitHead(guardCwd);
       if (guardHeadBefore && headAtPlainExit && headAtPlainExit !== guardHeadBefore) {
         const verified = await resolveLandedCommitEvidence(guardCwd, headAtPlainExit, dispatchStartedAt);
@@ -11268,7 +11505,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         return;
       }
       if (i2 >= 0) {
-        const treatAsPending = res.rateLimited || (s.paused && s.paused.reason === 'rate_limit');
+        // A landed mission is finished even if the queue halted meanwhile: re-queuing would start it over.
+        const treatAsPending = res.rateLimited || missionHalted || (s.paused && s.paused.reason === 'rate_limit' && !missionLand);
         if (treatAsPending) {
           resetJobFields(s.jobs[i2], res.rateLimited ? 'paused: rate limit' : 'paused: queue halted', { source: 'spawnJob:halt-reset' });
         } else {
@@ -12545,6 +12783,7 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     const heldSlugs = await computeLaunchHolds(state);
     for (const [slug, why] of computePreflightHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     for (const [slug, why] of computeInterruptHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
+    for (const [slug, why] of computeMissionWorktreeHolds()) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     if (planReviewHold.planReviewEnabled()) {
       const prHeld = await applyPlanReviewHolds(state, { blockedSlugs: heldSlugs });
       for (const [slug, why] of prHeld) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
@@ -12885,7 +13124,7 @@ async function runQueueStarvationWatchdog(state, {
   // never fire. Rows held by an open launch breaker or the quietMachine lease
   // can't launch however often we tick, so they're passed in as `heldSlugs`
   // and read as 'blocked' (needs a human) rather than a false 'starved'.
-  const heldSlugs = new Set((await computeLaunchHolds(state)).keys());
+  const heldSlugs = new Set([...(await computeLaunchHolds(state)).keys(), ...computeMissionWorktreeHolds().keys()]);
   if (quietMachineLease.isHeld()) {
     for (const j of state?.jobs ?? []) if (j?.status === 'pending' && j.quietMachine === true) heldSlugs.add(j.slug);
   }
@@ -17804,6 +18043,8 @@ module.exports = {
   resetRefusalMessage,
   executeJob,
   rotateMissionRoundFiles,
+  runMissionRounds,
+  computeMissionWorktreeHolds,
   applyPersonaRefusalPark,
   killOrphanClaudePid,
   prdArchivedSkipResult,

@@ -1,0 +1,247 @@
+/**
+ * prdMissionCreate.test.cjs — the optional `mission` brief on a PRD create,
+ * driven through the registered /admin/scheduler/create-prd and create-prds
+ * route handlers. Every case runs for one PRD and for a batch.
+ *
+ * Run: timeout 120 npx vitest run src/main/lib/prd/__tests__/prdMissionCreate.test.cjs
+ */
+
+'use strict';
+
+import { test, expect, beforeEach, afterEach, describe } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { Readable } = require('node:stream');
+const config = require('../../../config.cjs');
+const { registerAdminRoute, createPrd, STANDARDS_PATH } = require('../prdCreate.cjs');
+const { parsePrdFile } = require('../prdFrontmatter.cjs');
+const { normalizeMissionBrief } = require('../../scheduler/missionBrief.cjs');
+const gitWorktree = require('../../git/gitWorktree.cjs');
+const { markProjectDir } = require('../../../../../tests/helpers/projectMarker.cjs');
+
+let tmp;
+let cwd;
+let outDir;
+let allocations;
+let routes;
+let remote;
+let savedDisable;
+
+const git = (dir, ...args) => execFileSync('git', [
+  '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args,
+], { cwd: dir, stdio: 'pipe' });
+
+function makeProject(dir) {
+  fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+  markProjectDir(dir);
+  fs.writeFileSync(path.join(dir, 'docs', 'look.md'), 'look');
+  config.addAllowedRoot(dir);
+  return dir;
+}
+
+beforeEach(() => {
+  savedDisable = process.env.SM_JOB_WORKTREE_DISABLE;
+  delete process.env.SM_JOB_WORKTREE_DISABLE;
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-prd-mission-create-')));
+  outDir = path.join(tmp, 'out');
+  fs.mkdirSync(outDir);
+  cwd = makeProject(path.join(tmp, 'project'));
+  git(cwd, 'init', '-q');
+  git(cwd, 'add', 'docs/look.md');
+  git(cwd, 'commit', '-q', '-m', 'init');
+  allocations = 0;
+  remote = {
+    async allocateParallelGroup() { return 900 + allocations++; },
+    async readPrd() { return { ok: false }; },
+    async writePrd(slug, body) {
+      const p = path.join(outDir, `${slug}.md`);
+      fs.writeFileSync(p, body);
+      return { ok: true, path: p };
+    },
+    async listPrds() { return { prds: [], total: 0, limit: 0, offset: 0, hasMore: false }; },
+  };
+  routes = new Map();
+  registerAdminRoute({ registerRoute: (method, url, handler) => routes.set(`${method} ${url}`, handler) }, remote);
+});
+
+afterEach(() => {
+  if (savedDisable === undefined) delete process.env.SM_JOB_WORKTREE_DISABLE;
+  else process.env.SM_JOB_WORKTREE_DISABLE = savedDisable;
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+const QUALITY = { id: 'feel', name: 'Feel', guide: 'Reads well.\nNo filler.', pass: 7 };
+const brief = (o = {}) => ({ outcome: '  A "good": page  ', references: ['docs/look.md'], qualities: [QUALITY], ...o });
+const prd = (slug, o = {}) => ({
+  title: `T ${slug}`, slug, goal: 'g', acceptanceCriteria: ['a'], implementationNotes: 'n',
+  gate: ['test -f a.txt'], files: ['a.txt'], cwd, ...o,
+});
+const written = () => fs.readdirSync(outDir).sort();
+const read = (f) => fs.readFileSync(path.join(outDir, f), 'utf8');
+
+async function call(route, payload) {
+  let status = 0;
+  let out = '';
+  await routes.get(`POST /admin/scheduler/${route}`)(
+    Readable.from([Buffer.from(JSON.stringify(payload))]),
+    { writeHead(s) { status = s; }, end(b) { out = b; } },
+  );
+  return { status, body: JSON.parse(out) };
+}
+
+// Both shapes answer as { status, error, rows }: a batch puts a good PRD first,
+// so a refusal also proves nothing else was written.
+const WAYS = [
+  ['one PRD', async (p) => {
+    const { status, body } = await call('create-prd', p);
+    return { status, error: body.error, row: body };
+  }],
+  ['a batch', async (p) => {
+    const { status, body } = await call('create-prds', { prds: [prd('plain-first'), p] });
+    if (body.errors) expect(body.errors.map((e) => e.index)).toEqual([1]);
+    if (body.prds) expect(body.prds[0].mission).toBe(false);
+    return { status, error: body.errors?.[0].error, row: body.prds?.[1] };
+  }],
+];
+
+describe.each(WAYS)('mission on %s', (_name, create) => {
+  const refused = async (p) => {
+    const r = await create(p);
+    expect(r.status).toBe(400);
+    expect(written()).toEqual([]);
+    expect(allocations).toBe(0);
+    return r.error;
+  };
+
+  test('the normalized brief is written and the PRD runs on maker', async () => {
+    const r = await create(prd('m', { mission: brief() }));
+    expect(r.status).toBe(200);
+    expect(r.row.mission).toBe(true);
+    const text = read(r.row.filename);
+    expect(text.match(/^mission: /gm)).toHaveLength(1);
+    const { frontmatter } = parsePrdFile(text);
+    expect(frontmatter.mission).toEqual(normalizeMissionBrief(brief()).value);
+    expect(frontmatter.mission).toMatchObject({ outcome: 'A "good": page', maxRounds: 4, noGainRounds: 2 });
+    expect(frontmatter.agentType).toBe('maker');
+  });
+
+  test('another named mission is kept', async () => {
+    const r = await create(prd('m', { mission: brief(), agentType: 'forma-artist' }));
+    expect(r.status).toBe(200);
+    expect(parsePrdFile(read(r.row.filename)).frontmatter.agentType).toBe('forma-artist');
+  });
+
+  test.each([
+    ['unknown key', { extra: 1 }],
+    ['no qualities', { qualities: [] }],
+    ['path outside the project', { references: ['../secret'] }],
+  ])('a bad brief is refused with the brief error: %s', async (_n, o) => {
+    const want = normalizeMissionBrief(brief(o));
+    expect(want.ok).toBe(false);
+    expect(await refused(prd('m', { mission: brief(o) }))).toContain(want.error);
+  });
+
+  test.each(['validator', 'plan-reviewer', 'judge'])('agentType %s is refused', async (agentType) => {
+    const extra = agentType === 'validator' ? { gate: ['none'] } : {};
+    const error = await refused(prd('m', { mission: brief(), agentType, ...extra }));
+    expect(error).toMatch(/mission/);
+    expect(error).toContain(agentType);
+  });
+
+  test('deliverable artifact is refused, declared or derived from the files', async () => {
+    expect(await refused(prd('m', { mission: brief(), deliverable: 'artifact', artifactPaths: ['x.md'] })))
+      .toMatch(/mission.*artifact/);
+    const files = ['session-manager-operations/plan-records/abc/note.md'];
+    expect(await refused(prd('m', { mission: brief(), files }))).toMatch(/mission.*artifact/);
+  });
+
+  test('a missing reference is refused by path', async () => {
+    const error = await refused(prd('m', { mission: brief({ references: ['docs/look.md', 'docs/gone.md'] }) }));
+    expect(error).toContain('docs/gone.md');
+    expect(error).not.toContain('docs/look.md');
+  });
+
+  describe('no job worktree', () => {
+    // The refusal must carry the reason createWorktree itself gives.
+    const refusedLikeWorktree = async (dir, reason) => {
+      const wt = await gitWorktree.createJobWorktree({ cwd: dir, slug: 'probe' });
+      expect(wt.ok).toBe(false);
+      expect(wt.reason).toMatch(reason);
+      cwd = dir;
+      expect(await refused(prd('m', { mission: brief() }))).toContain(wt.reason);
+    };
+
+    test('not a git repository', async () => {
+      await refusedLikeWorktree(makeProject(path.join(tmp, 'no-git')), /not a git repository/);
+    });
+
+    test('isolation off', async () => {
+      process.env.SM_JOB_WORKTREE_DISABLE = '1';
+      await refusedLikeWorktree(cwd, /SM_JOB_WORKTREE_DISABLE/);
+    });
+
+    test('project folder not committed', async () => {
+      // A plain subfolder cwd resolves to the repo top; a link to it stays the project.
+      const repo = path.join(tmp, 'mono');
+      fs.mkdirSync(repo);
+      git(repo, 'init', '-q');
+      git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+      const link = path.join(tmp, 'link');
+      fs.symlinkSync(makeProject(path.join(repo, 'sub')), link);
+      await refusedLikeWorktree(link, /not committed in its repo: sub/);
+    });
+
+    test('a repository without a commit', async () => {
+      const dir = makeProject(path.join(tmp, 'unborn'));
+      git(dir, 'init', '-q');
+      await refusedLikeWorktree(dir, /no commit/);
+    });
+
+    test('a PRD without mission is still accepted', async () => {
+      process.env.SM_JOB_WORKTREE_DISABLE = '1';
+      expect((await create(prd('m'))).status).toBe(200);
+    });
+  });
+
+  test('sizing warnings are for PRDs without mission only', async () => {
+    const big = { acceptanceCriteria: Array.from({ length: 9 }, (_, i) => `c${i}`) };
+    const sized = (row) => row.warnings.filter((w) => /sizing limit/.test(w));
+    expect(sized((await create(prd('p', big))).row)).toHaveLength(1);
+    expect(sized((await create(prd('m', { ...big, mission: brief() }))).row)).toEqual([]);
+  });
+
+  test('without mission the file is byte for byte what it was', async () => {
+    const r = await create(prd('p'));
+    expect(r.row.mission).toBe(false);
+    const text = read(r.row.filename);
+    const pick = (key) => text.match(new RegExp(`^${key}: .*$`, 'm'))[0];
+    expect(text).toBe([
+      '---', 'title: T p', `cwd: ${cwd}`, 'createdVia: scheduler-api', pick('issuedAt'), 'agentType: dev-lead', pick('planId'),
+      'criteria: [{"id":"ac-1","statement":"a","check":{"kind":"manual"}}]', '---',
+      '# Goal', '', 'g', '', '# Acceptance criteria', '', '- [ ] ac-1: a', '',
+      '# Files', '', 'Change only these files. If the work needs another file, change it and say why in your report.', '', '- a.txt', '',
+      '# Implementation notes', '', 'n', '', '# Out of scope', '', '- (none)', '',
+      '# Gate', '', 'Run these commands last, in order. Each must exit 0.', '', '```gate', 'test -f a.txt', '```', '',
+      '## Engineering standards', '', 'Your system prompt carries the ordered run contract.',
+      `\`${STANDARDS_PATH}\` holds the reasoning behind each contract line (Performance, Debugging,`,
+      'API reuse, TDD, Execution discipline) — read the section a line points at when it is unclear;',
+      'do not re-read the whole file every run.', '',
+    ].join('\n'));
+  });
+});
+
+test('a repeated create answers for the file already there, not for the new input', async () => {
+  const sourcePromptId = 'epic-1';
+  const dir = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', sourcePromptId, 'prds');
+  fs.mkdirSync(dir, { recursive: true });
+  const first = await createPrd(prd('held', { mission: brief() }), remote);
+  fs.copyFileSync(first.prdPath, path.join(dir, first.filename));
+  fs.writeFileSync(path.join(dir, '5-plain.md'), '---\ntitle: T plain\n---\nb\n');
+
+  const held = await call('create-prd', prd('held', { mission: brief(), sourcePromptId }));
+  expect(held.body).toMatchObject({ alreadyExisted: true, mission: true });
+  const plain = await call('create-prd', prd('plain', { mission: brief(), sourcePromptId }));
+  expect(plain.body).toMatchObject({ alreadyExisted: true, mission: false });
+});

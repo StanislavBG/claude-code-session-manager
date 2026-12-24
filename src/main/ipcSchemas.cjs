@@ -529,6 +529,9 @@ const schedulerCreatePrd = z.object({
   // preflight-api-schemas). Passed through unchanged; prdCreate.cjs owns the
   // grammar check and writes it as `preflight` frontmatter.
   preflight: PreflightSchema.optional(),
+  // The mission brief: a loose object here; lib/scheduler/missionBrief.cjs owns
+  // its rules, applied by prdCreate.cjs. Create only, never patchable.
+  mission: z.record(z.string(), z.unknown()).optional(),
   // An EXISTING Epic's promptSessionId (PRD 748) — NOT a PromptTicket.id.
   // ensureEpic() (epicMint.cjs) joins the Epic whose active-index.json
   // sessions key literally equals this value; the renderer only ever sends

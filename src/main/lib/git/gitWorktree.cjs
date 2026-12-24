@@ -977,6 +977,31 @@ async function lockEpicWorktree(cwd, dir, key) {
 }
 
 /**
+ * Why `cwd` can never get a `kind` worktree, or null when it can. The one check
+ * createWorktree runs first; PRD create asks it before accepting a mission,
+ * which has no in-place fallback. Covers lasting reasons only: a reached cap or
+ * a failed `git worktree add` is not known here. `folder` is projectFolderInRepo's
+ * answer, null when refused before it was read. Never throws for a known kind.
+ * @returns {Promise<{ reason: string | null, folder: Awaited<ReturnType<typeof projectFolderInRepo>> | null }>}
+ */
+async function worktreeRefusal({ kind, cwd }) {
+  if (isWorktreeDisabled(kind, cwd)) {
+    return { reason: `disabled via ${configFor(kind).disableEnv}=1 or the project's isolation toggle`, folder: null };
+  }
+  if (!(await isGitRepo(cwd))) return { reason: 'not a git repository', folder: null };
+  const folder = await projectFolderInRepo(cwd);
+  // Must never start with 'worktree cap reached': scheduler.cjs defers on that
+  // reason and runs in place on every other one.
+  if (kind === 'job' && !folder.committed) {
+    const reason = folder.prefix
+      ? `project folder is not committed in its repo: ${folder.prefix}`
+      : 'the repository has no commit to check out';
+    return { reason, folder };
+  }
+  return { reason: null, folder };
+}
+
+/**
  * Create a linked worktree on a fresh branch checked out from the main
  * tree's current HEAD. Returns `{ ok: true, dir, branch, baseCwd,
  * carriedPaths, baseBranch }` on success (`baseBranch` is `cwd`'s branch at
@@ -1035,16 +1060,8 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   configFor(kind); // throws on an unknown kind before anything else runs
   if (!cwd || typeof cwd !== 'string') return { ok: false, reason: 'no cwd provided' };
   if (!key || typeof key !== 'string') return { ok: false, reason: 'no key provided' };
-  if (isWorktreeDisabled(kind, cwd)) return { ok: false, reason: `disabled via ${configFor(kind).disableEnv}=1 or the project's isolation toggle` };
-
-  if (!(await isGitRepo(cwd))) return { ok: false, reason: 'not a git repository' };
-
-  const folder = await projectFolderInRepo(cwd);
-  // Must never start with 'worktree cap reached': scheduler.cjs defers on that
-  // reason and runs in place on every other one.
-  if (kind === 'job' && folder.prefix && !folder.committed) {
-    return { ok: false, reason: `project folder is not committed in its repo: ${folder.prefix}` };
-  }
+  const { reason: refusal, folder } = await worktreeRefusal({ kind, cwd });
+  if (refusal) return { ok: false, reason: refusal };
 
   const baseBranch = await getCurrentBranch(cwd);
   const baseWasClean = await isBaseTreeClean(cwd);
@@ -3830,6 +3847,7 @@ module.exports = {
   worktreeDirFor,
   branchNameFor,
   keyFromBranch,
+  worktreeRefusal,
   createWorktree,
   captureAndCarryBaseDiff,
   pathsIdenticalToBranch,

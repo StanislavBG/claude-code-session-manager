@@ -33,9 +33,11 @@ const { bareSlug, resolveDepSlug, findNearMatches, epicOf } = require('./depSlug
 const { resolveEpicPrdWriteDir } = require('./prdLocations.cjs');
 const { isFixPlanSlug } = require('../scheduler/fixPlanSlug.cjs');
 const { isIncomplete, resolveChainTerminals, isValidPlanId, mintPlanId, resolveInheritedPlanId } = require('./prdDisposition.cjs');
-const { splitFrontmatter, PRD_EFFORT_LEVELS, formatQuotedInlineList } = require('./prdFrontmatter.cjs');
+const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineList, formatMission } = require('./prdFrontmatter.cjs');
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
+const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
+const { worktreeRefusal } = require('../git/gitWorktree.cjs');
 const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
 const { qualifiesForReview, planReviewEnabled } = require('../../scheduler/planReviewHold.cjs');
 
@@ -55,6 +57,43 @@ function normalizePreflightField(value) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
 }
+
+const MISSION_DEFAULT_AGENT_TYPE = 'maker';
+// These judge or check work; a mission needs an agent that makes something.
+const MISSION_REFUSED_AGENT_TYPES = new Set(['validator', 'plan-reviewer', 'judge']);
+
+/**
+ * Check a PRD's `mission` brief against the project at `cwd`, and normalize it.
+ * `agentType` in the answer is the one the PRD runs on.
+ * @returns {Promise<{ ok: true, value: object, agentType: string } | { ok: false, error: string }>}
+ */
+async function checkMission({ mission, agentType, deliverable }, cwd) {
+  const brief = normalizeMissionBrief(mission);
+  if (!brief.ok) return { ok: false, error: `mission: ${brief.error}` };
+  if (MISSION_REFUSED_AGENT_TYPES.has(agentType)) {
+    return { ok: false, error: `mission cannot run on agentType "${agentType}": it judges work instead of making it — omit agentType to use "${MISSION_DEFAULT_AGENT_TYPE}"` };
+  }
+  if (deliverable === 'artifact') {
+    return { ok: false, error: 'mission cannot be combined with deliverable "artifact" (also set when every files entry is a plan record): its rounds are judged on committed work' };
+  }
+  const missing = [];
+  for (const ref of brief.value.references) {
+    try { await fsp.stat(path.join(cwd, ref)); } catch { missing.push(ref); }
+  }
+  if (missing.length) {
+    return { ok: false, error: `mission: references not found in the project folder: ${missing.join(', ')}` };
+  }
+  const { reason } = await worktreeRefusal({ kind: 'job', cwd });
+  if (reason) return { ok: false, error: `mission needs its own job worktree, and this project cannot get one: ${reason}` };
+  return { ok: true, value: brief.value, agentType: agentType || MISSION_DEFAULT_AGENT_TYPE };
+}
+
+/** A validated mission must reach the file; a PRD without it would run as a plain one. */
+const missionLost = (input, body) => Boolean(input.mission) && !/^mission: /m.test(body);
+const MISSION_LOST_ERROR = 'mission was not written to the PRD frontmatter';
+
+/** Sizing rules are for one-pass PRDs; a mission works in rounds. */
+const sizingWarningsFor = (input) => (input.mission ? [] : sizingWarnings(input));
 
 /**
  * Validate + normalize a `riskTools` value — the ONE check shared by
@@ -160,7 +199,7 @@ function buildPrdBody(input) {
   const {
     title, cwd, estimateMinutes, goal, acceptanceCriteria,
     implementationNotes, outOfScope, sourcePromptId, sourceTabId, tag, agentType, dependsOn, quietMachine, disposition, deliverable, artifactPaths, planId, macroId, effort, voiceId, riskTools, preflight, planReview,
-    gate, files, budgetExempt, fixes,
+    gate, files, budgetExempt, fixes, mission,
   } = input;
   // Structured criteria (prdCriteria.cjs): createPrd() normalizes once and
   // passes `criteria`; a direct caller with only string criteria gets the
@@ -235,6 +274,8 @@ function buildPrdBody(input) {
   if (budgetExempt === true && agentType === 'validator' && isSweepValidatorSlug(input.slug)) fmLines.push('budgetExempt: true');
   // Normalized criteria as one-line JSON — [{ id, statement, check: { kind, spec? } }].
   fmLines.push(`criteria: ${serializeCriteria(criteria)}`);
+  // Normalized brief as one-line JSON — validated by createPrd() via checkMission.
+  if (mission) fmLines.push(`mission: ${formatMission(mission)}`);
   fmLines.push('---', '');
 
   const acLines = renderCriteriaLines(criteria).join('\n');
@@ -750,6 +791,12 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     if (!pf.ok) return { ok: false, applied: false, status: 400, error: pf.error };
     input = { ...input, preflight: pf.value || undefined };
   }
+  // mission: before the gate check and NN allocation, since it settles agentType.
+  if (input.mission !== undefined) {
+    const m = await checkMission(input, cwd);
+    if (!m.ok) return { ok: false, applied: false, status: 400, error: m.error };
+    input = { ...input, mission: m.value, agentType: m.agentType };
+  }
 
   // Structured criteria (prdCriteria.cjs): strings become manual ac-<n>
   // criteria; objects are checked per kind. Refused before NN allocation.
@@ -854,8 +901,11 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
       const dup = names.find((n) => n.endsWith('.md') && n.slice(0, -3).replace(/^\d+-/, '') === slug);
       if (dup) {
         let existingTitle = null;
+        let existingMission = false;
         try {
-          existingTitle = splitFrontmatter(await fsp.readFile(path.join(dir, dup), 'utf8')).fm.title ?? null;
+          const text = await fsp.readFile(path.join(dir, dup), 'utf8');
+          existingTitle = splitFrontmatter(text).fm.title ?? null;
+          existingMission = Boolean(parsePrdFile(text).frontmatter.mission);
         } catch { /* unreadable — treat as different */ }
         if (existingTitle !== null && String(existingTitle).trim() === String(input.title ?? '').trim()) {
           const existingSlug = dup.slice(0, -3);
@@ -873,6 +923,8 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
             epicId: input.sourcePromptId,
             enqueued: enqueuedExisting,
             note: 'PRD was not written again: this Epic already has that file with the same title, which usually means an earlier call\'s response was lost, so treat it as created.',
+            // What the file on disk holds, not what this call sent.
+            mission: existingMission,
             warnings: [],
           };
         }
@@ -1134,10 +1186,11 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     if (opts.dryRun) {
       return {
         ok: true, dryRun: true, slug, input, gateCommands, filesList,
-        inheritedPlanId, duplicateAllowed, warnings: [...extraWarnings, ...sizingWarnings(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
+        inheritedPlanId, duplicateAllowed, warnings: [...extraWarnings, ...sizingWarningsFor(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
       };
     }
 
+    if (missionLost(input, body)) return { ok: false, applied: false, status: 500, error: MISSION_LOST_ERROR };
     writeResult = await remote.writePrd(filenameSlug, body, input.cwd);
     if (!writeResult?.ok) {
       return { ok: false, applied: false, status: 500, error: writeResult?.error ?? 'write failed' };
@@ -1223,10 +1276,11 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     // The preflight actually written (null = no key) — the MCP server checks
     // it against what the caller sent, so a dropped key is never silent.
     preflight: input.preflight || null,
+    mission: Boolean(input.mission),
     // Advisory only (PRD 1403 sizing warnings + gate-and-files-in-PRD-body
     // absent/none-gate warnings) — never blocks the write. See prdSizing.cjs
     // and prdGateFiles.cjs.
-    warnings: [...extraWarnings, ...sizingWarnings(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
+    warnings: [...extraWarnings, ...sizingWarningsFor(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
   };
 }
 
@@ -1429,10 +1483,11 @@ async function createPrdBatch(inputs, remote, opts = {}) {
         // A validated preflight must reach the file (PRD 3805 ran unheld when one
         // was lost); a body without the line rolls the whole batch back.
         if (p.input.preflight && !/^preflight: /m.test(body)) throw new Error('preflight was not written to the PRD frontmatter');
+        if (missionLost(p.input, body)) throw new Error(MISSION_LOST_ERROR);
         const w = await remote.writePrd(filenameSlug, body, p.input.cwd);
         if (!w?.ok) throw new Error(w?.error ?? 'write failed');
         written.push({ filenameSlug, path: w.path ?? null, cwd: p.input.cwd });
-        results.push({ slug: p.slug, nn, filename: `${filenameSlug}.md`, preflight: p.input.preflight || null,
+        results.push({ slug: p.slug, nn, filename: `${filenameSlug}.md`, preflight: p.input.preflight || null, mission: Boolean(p.input.mission),
           ...(stampReview.has(i) ? { planReview: 'required' } : {}),
           warnings: [...p.warnings, ...overlapWarnings[i], ...(stampReview.has(i) ? ['plan held for plan review before dispatch'] : [])] });
       } catch (e) {
@@ -1523,6 +1578,7 @@ function registerAdminRoute(adminHttp, remote) {
       gate: result.gate,
       files: result.files,
       preflight: result.preflight ?? null,
+      mission: result.mission === true,
       warnings: result.warnings,
     });
   });

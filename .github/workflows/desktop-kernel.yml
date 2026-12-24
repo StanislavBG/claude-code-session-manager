@@ -108,6 +108,16 @@ jobs:
           rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
           rustup run "$RUST_TOOLCHAIN" cargo build --locked --release --manifest-path src/clients/Cargo.toml -p "$CRATE" --target x86_64-pc-windows-msvc
           mkdir -p stage && cp "src/clients/target/x86_64-pc-windows-msvc/release/$CLIENT" stage/
+      - name: Test client (macOS)
+        if: matrix.os == 'darwin'
+        run: |
+          set -euo pipefail
+          # The only place the Mac client is compiled and tested. Builds every target, FreefallApp included.
+          # The filter matches the suites patches 0011 and 0012 add: SMSupervisedTests, SMPermissionsTests.
+          log="$RUNNER_TEMP/swift-test.log"
+          swift test --package-path src/app --filter SM 2>&1 | tee "$log"
+          # swift test exits 0 when the filter matches nothing.
+          grep -Eq 'Test run with [1-9][0-9]* tests?( in [0-9]+ suites?)? passed' "$log" || { echo 'no Session Manager Swift test ran'; exit 1; }
       - name: Build client (macOS)
         if: matrix.os == 'darwin'
         run: |
@@ -207,6 +217,82 @@ jobs:
           else
             tar -czf "out/$ASSET" -C stage .
           fi
+      - name: Smoke-test packed archive (macOS)
+        if: matrix.os == 'darwin'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          py="$GITHUB_WORKSPACE/stage/$PYBIN"
+          archive="$GITHUB_WORKSPACE/out/$ASSET"
+          logs="$(mktemp -d "$RUNNER_TEMP/smoke-logs.XXXXXX")"
+          dir="$(mktemp -d "$RUNNER_TEMP/smoke.XXXXXX")"
+          token="$("$py" -I -c 'import secrets; print(secrets.token_hex(32))')"
+          brain_pid=''
+          stop_brain() {
+            code=$?
+            trap - EXIT
+            if [ -n "$brain_pid" ]; then
+              kill "$brain_pid" 2>/dev/null || true
+              for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$brain_pid" 2>/dev/null || break; sleep 0.5; done
+              kill -9 "$brain_pid" 2>/dev/null || true
+              wait "$brain_pid" 2>/dev/null || true
+            fi
+            exit "$code"
+          }
+          trap stop_brain EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          # Print a log with the owner token cut out.
+          show() {
+            text="$(cat "$1")"
+            printf '%s\n' "--- ${1##*/}" "${text//$token/[token]}"
+          }
+
+          tar -xzf "$archive" -C "$dir"
+          cd "$dir"
+          "./$BRAIN" --help >/dev/null
+          codesign --verify "./$CLIENT"
+
+          # The runner grants no permission: check the types, not the values.
+          "./$CLIENT" doctor --json > "$logs/doctor.json"
+          "$py" -I -c '
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          keys = ("screen_recording", "accessibility", "post_events", "listen_input")
+          bad = [k for k in keys if type(report.get(k)) is not bool]
+          sys.exit("doctor --json: not boolean: " + ", ".join(bad) if bad else 0)
+          ' "$logs/doctor.json"
+
+          # Drive without --supervised is refused before any network use; a failed connection must not pass for it.
+          code=0
+          "./$CLIENT" connect --mode drive </dev/null > "$logs/drive.log" 2>&1 || code=$?
+          if [ "$code" = 0 ] || ! grep -q 'drive mode needs' "$logs/drive.log"; then
+            show "$logs/drive.log"; echo "drive without --supervised was not refused (exit $code)"; exit 1
+          fi
+
+          # The packed client must reach the packed brain. fake:demo needs no key and no network.
+          port="$("$py" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          FREEFALL_OWNER_TOKEN="$token" "./$BRAIN" serve --host 127.0.0.1 --port "$port" --only-named-hosted --decider local --provider fake:demo \
+            </dev/null > "$logs/brain.log" 2>&1 &
+          brain_pid=$!
+          up=0
+          for _ in $(seq 1 120); do
+            kill -0 "$brain_pid" 2>/dev/null || break
+            if "$py" -I -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()' "$port" 2>/dev/null; then up=1; break; fi
+            sleep 0.5
+          done
+          if [ "$up" != 1 ]; then show "$logs/brain.log"; echo 'brain did not listen'; exit 1; fi
+
+          # No task is sent, so the patched client times out with exit 1; the unpatched one exits 0.
+          # Patch 0011 must accept --exit-on-task-end without --text here: while it refuses, no session is created and this fails.
+          code=0
+          FREEFALL_OWNER_TOKEN="$token" "./$CLIENT" connect --brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --no-capture \
+            --supervised --exit-on-task-end --once 10 </dev/null > "$logs/connect.log" 2>&1 || code=$?
+          if [ "$code" != 1 ] || ! grep -q 'session\.created' "$logs/connect.log"; then
+            show "$logs/connect.log"; show "$logs/brain.log"
+            echo "client-to-brain connect: exit $code (want 1) with session.created in the output"; exit 1
+          fi
+          echo 'packed client and brain work'
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

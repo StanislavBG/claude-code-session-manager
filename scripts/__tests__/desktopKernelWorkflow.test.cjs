@@ -207,4 +207,81 @@ describe('desktop-kernel workflow', () => {
     expect(win).toContain('if command -v python3 >/dev/null 2>&1; then HOST_PY=python3; else HOST_PY=python; fi');
     expect(win).toContain('"$HOST_PY" -m zipfile -e dl/python-archive stage/python');
   });
+
+  describe('PRD 6370: the darwin leg proves the Mac client before anything is published', () => {
+    const named = (name) => build.steps.find((s) => s.name === name) || {};
+    const at = (name) => build.steps.findIndex((s) => s.name === name);
+    const TESTS = 'Test client (macOS)';
+    const SMOKE = 'Smoke-test packed archive (macOS)';
+    // Backslash-continued lines joined, so a command's flags are matched as one line.
+    const joined = (name) => String(named(name).run).replace(/\\\n\s*/g, '');
+
+    test('swift tests run on darwin before the release build and fail on zero tests', () => {
+      const step = named(TESTS);
+      expect(step.if).toBe("matrix.os == 'darwin'");
+      expect(step['continue-on-error']).toBeUndefined();
+      expect(step.run).toContain('set -euo pipefail');
+      expect(step.run).toMatch(/^swift test --package-path src\/app --filter SM 2>&1 \| tee "\$log"$/m);
+      expect(at(TESTS)).toBeGreaterThan(-1);
+      expect(at(TESTS)).toBeLessThan(at('Build client (macOS)'));
+      const guard = step.run.match(/grep -Eq '([^']+)' "\$log" \|\| \{[^\n]*exit 1; \}/);
+      expect(guard).not.toBeNull();
+      const re = new RegExp(guard[1]);
+      expect(re.test('Test run with 17 tests in 2 suites passed after 0.1 seconds.')).toBe(true);
+      expect(re.test('Test run with 1 test passed after 0.1 seconds.')).toBe(true);
+      expect(re.test('Test run with 0 tests in 0 suites passed after 0.0 seconds.')).toBe(false);
+      expect(re.test('Test run with 17 tests in 2 suites failed after 0.1 seconds.')).toBe(false);
+    });
+
+    test('smoke step runs the extracted archive on darwin, after pack and before upload', () => {
+      const step = named(SMOKE);
+      expect(step.if).toBe("matrix.os == 'darwin'");
+      expect(step['continue-on-error']).toBeUndefined();
+      expect(step['timeout-minutes']).toBeGreaterThan(0);
+      expect(at(SMOKE)).toBeGreaterThan(at('Pack archive'));
+      expect(at(SMOKE)).toBeLessThan(at('Upload build artifact'));
+      const r = joined(SMOKE);
+      expect(r).toContain('set -euo pipefail');
+      expect(r).toContain('archive="$GITHUB_WORKSPACE/out/$ASSET"');
+      expect(r).toMatch(/dir="\$\(mktemp -d [^\n]*\n[\s\S]*tar -xzf "\$archive" -C "\$dir"\ncd "\$dir"/);
+      expect(r).toContain('"./$BRAIN" --help');
+      expect(r).toContain('codesign --verify "./$CLIENT"');
+      expect(r).toContain('"./$CLIENT" doctor --json');
+      expect(r).toContain('("screen_recording", "accessibility", "post_events", "listen_input")');
+      expect(r).toContain('is not bool');
+    });
+
+    test('drive without --supervised must be refused', () => {
+      const r = joined(SMOKE);
+      expect(r).toMatch(/^"\.\/\$CLIENT" connect --mode drive <\/dev\/null [^\n]*\|\| code=\$\?$/m);
+      expect(r).toMatch(/if \[ "\$code" = 0 \][^\n]*drive mode needs[^\n]*\n[^\n]*exit 1/);
+    });
+
+    test('packed client connects to the packed brain: flags, exit 1, session.created, cleanup', () => {
+      const r = joined(SMOKE);
+      const lines = r.split('\n');
+      const serve = lines.find((l) => l.includes('"./$BRAIN" serve'));
+      expect(serve).toContain('FREEFALL_OWNER_TOKEN="$token"');
+      expect(serve).toContain('--host 127.0.0.1 --port "$port"');
+      expect(serve).toContain('--provider fake:demo');
+      const connect = lines.find((l) => l.includes('connect --brain'));
+      expect(connect).toContain('FREEFALL_OWNER_TOKEN="$token"');
+      expect(connect).toContain(
+        '--brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --no-capture --supervised --exit-on-task-end --once 10 ',
+      );
+      expect(connect).not.toContain('--text');
+      expect(r).toMatch(/if \[ "\$code" != 1 \] \|\| ! grep -q 'session\\\.created'[\s\S]*exit 1/);
+      expect(r).toMatch(/for _ in \$\(seq 1 \d+\); do/);
+      expect(r).toContain('secrets.token_hex(32)');
+      expect(r.indexOf('trap stop_brain EXIT')).toBeGreaterThan(-1);
+      expect(r.indexOf('trap stop_brain EXIT')).toBeLessThan(r.indexOf('"./$BRAIN" serve'));
+      expect(r).not.toMatch(/set -x|(echo|printf)[^\n]*"\$token"/);
+    });
+
+    test('publish waits for the whole matrix', () => {
+      expect([].concat(publish.needs)).toEqual(['validate', 'build']);
+      expect(publish.if).toBeUndefined();
+      expect(build['continue-on-error']).toBeUndefined();
+    });
+  });
 });

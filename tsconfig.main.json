@@ -18,6 +18,7 @@
     "src/main/tokenAttributionHandlers.cjs",
     "src/main/lib/claude/sandboxPlaceholders.cjs",
     "src/main/lib/claude/headlessPromptCache.cjs",
+    "src/main/lib/scheduler/missionBrief.cjs",
     "src/main/lib/scheduler/modelTrialArm.cjs",
     "src/main/lib/promptSessionSchema.cjs",
     "src/main/lib/persona-macro/agentPersonaSchema.cjs",

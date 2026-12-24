@@ -14,6 +14,7 @@ const DEFAULTS = {
   tourCompletedAt: null,
   density: 'roomy',
   collapsedColumns: [],
+  rightPanelWidth: 560,
 }
 
 afterEach(() => {
@@ -136,6 +137,38 @@ describe('uiChromePrefs', () => {
       '~/.claude/session-manager/ui-chrome-prefs.json',
       expect.objectContaining({ collapsedGroups: ['Tools'], density: 'compact' }),
     )
+  })
+
+  describe('rightPanelWidth', () => {
+    it.each([
+      [{}, 560], [{ rightPanelWidth: 700 }, 700], [{ rightPanelWidth: 50 }, 320],
+      [{ rightPanelWidth: 5000 }, 960], [{ rightPanelWidth: 'wide' }, 560],
+    ])('hydrates %j as %i', async (extra, want) => {
+      installApi({ readJson: vi.fn().mockResolvedValue({ exists: true, data: { density: 'compact', ...extra } }), writeJson: vi.fn() })
+      await useUiChromePrefs.getState().hydrate()
+      expect(useUiChromePrefs.getState().rightPanelWidth).toBe(want)
+    })
+
+    it('setRightPanelWidth clamps and persists', async () => {
+      const writeJson = vi.fn().mockResolvedValue(undefined)
+      installApi({ readJson: vi.fn(), writeJson })
+      useUiChromePrefs.getState().setRightPanelWidth(2000)
+      expect(useUiChromePrefs.getState().rightPanelWidth).toBe(960)
+      await vi.waitFor(() => expect(writeJson).toHaveBeenCalledWith(
+        '~/.claude/session-manager/ui-chrome-prefs.json',
+        expect.objectContaining({ rightPanelWidth: 960 }),
+      ))
+    })
+
+    it('a change made before hydration wins over disk', async () => {
+      let resolveRead: (v: unknown) => void = () => {}
+      installApi({ readJson: vi.fn().mockReturnValue(new Promise((r) => { resolveRead = r })), writeJson: vi.fn().mockResolvedValue(undefined) })
+      const h = useUiChromePrefs.getState().hydrate()
+      useUiChromePrefs.getState().setRightPanelWidth(800)
+      resolveRead({ exists: true, data: { rightPanelWidth: 400 } })
+      await h
+      expect(useUiChromePrefs.getState().rightPanelWidth).toBe(800)
+    })
   })
 
   describe('collapsedColumns', () => {

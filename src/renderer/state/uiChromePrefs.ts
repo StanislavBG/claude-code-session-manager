@@ -3,6 +3,7 @@ import { appSettingsFile } from '../lib/appSettingsFile'
 
 /**
  * Persisted renderer-only chrome/navigation prefs — sidebar width/collapse,
+ * right panel width,
  * nav-group fold state, learning-panel collapse, tour completion, density.
  * Follows the `epicsPrefs.ts` pattern: zustand store + tmp+rename JSON file
  * via `window.api.config.writeJson`, hydrated once on mount.
@@ -17,6 +18,7 @@ interface PersistedUiChromePrefs {
   tourCompletedAt: number | null
   density: Density
   collapsedColumns: string[]
+  rightPanelWidth: number
 }
 
 interface UiChromePrefsState extends PersistedUiChromePrefs {
@@ -29,6 +31,7 @@ interface UiChromePrefsState extends PersistedUiChromePrefs {
   setTourCompletedAt: (ts: number | null) => void
   setDensity: (density: Density) => void
   setColumnCollapsed: (id: string, collapsed: boolean) => void
+  setRightPanelWidth: (width: number) => void
 }
 
 const FILE = '~/.claude/session-manager/ui-chrome-prefs.json'
@@ -38,6 +41,10 @@ export const SIDEBAR_WIDTH_MIN = 180
 export const SIDEBAR_WIDTH_MAX = 480
 export const SIDEBAR_WIDTH_DEFAULT = 252
 
+export const RIGHT_PANEL_WIDTH_MIN = 320
+export const RIGHT_PANEL_WIDTH_MAX = 960
+export const RIGHT_PANEL_WIDTH_DEFAULT = 560
+
 const DEFAULTS: PersistedUiChromePrefs = {
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   sidebarCollapsed: false,
@@ -46,13 +53,18 @@ const DEFAULTS: PersistedUiChromePrefs = {
   tourCompletedAt: null,
   density: 'roomy',
   collapsedColumns: [],
+  rightPanelWidth: RIGHT_PANEL_WIDTH_DEFAULT,
 }
 
 export function clampWidth(v: number): number {
   return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, v))
 }
 
-// Every consumer (AlmanacSidebar, LearningPanel, useDensity, hasCompletedTour)
+export function clampRightPanelWidth(v: number): number {
+  return Math.min(RIGHT_PANEL_WIDTH_MAX, Math.max(RIGHT_PANEL_WIDTH_MIN, Math.round(v)))
+}
+
+// Every consumer (AlmanacSidebar, LearningPanel, SidePanel, useDensity, hasCompletedTour)
 // calls hydrate() independently on mount; sharing one in-flight promise
 // collapses those into a single readJson() round trip instead of N racing
 // reads, and lets a caller that needs the resolved value (hasCompletedTour)
@@ -92,6 +104,7 @@ function persist(get: () => UiChromePrefsState): void {
       tourCompletedAt: s.tourCompletedAt,
       density: s.density,
       collapsedColumns: s.collapsedColumns,
+      rightPanelWidth: s.rightPanelWidth,
     }
     file.patch(payload).catch(() => {})
   }
@@ -133,6 +146,7 @@ export const useUiChromePrefs = create<UiChromePrefsState>((set, get) => ({
             learningPanelCollapsed: d.learningPanelCollapsed ?? DEFAULTS.learningPanelCollapsed,
             tourCompletedAt: typeof d.tourCompletedAt === 'number' ? d.tourCompletedAt : DEFAULTS.tourCompletedAt,
             density: d.density === 'compact' ? 'compact' : DEFAULTS.density,
+            rightPanelWidth: typeof d.rightPanelWidth === 'number' ? clampRightPanelWidth(d.rightPanelWidth) : DEFAULTS.rightPanelWidth,
             // Anything set locally while this read was in flight wins over
             // the disk snapshot for that field.
             ...pendingOverrides,
@@ -161,6 +175,7 @@ export const useUiChromePrefs = create<UiChromePrefsState>((set, get) => ({
   setLearningPanelCollapsed: (collapsed) => setAndPersist(set, get, { learningPanelCollapsed: collapsed }),
   setTourCompletedAt: (ts) => setAndPersist(set, get, { tourCompletedAt: ts }),
   setDensity: (density) => setAndPersist(set, get, { density }),
+  setRightPanelWidth: (width) => setAndPersist(set, get, { rightPanelWidth: clampRightPanelWidth(width) }),
   setColumnCollapsed: (id, collapsed) => {
     const prev = get().collapsedColumns
     const next = applyColumn(prev, id, collapsed)

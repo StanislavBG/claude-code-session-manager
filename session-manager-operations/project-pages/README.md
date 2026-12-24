@@ -149,20 +149,27 @@ builder to save under that id.
 
 ### Tools
 
-`ToolsPane.tsx` lists `builtin-review-md-network` (agent `architect`) first, then every other
+`ToolsPane.tsx` lists `builtin-review-md-network` (agent `sm`) first, then every other
 macro saved with Surface: Project Home (the macro editor's `Shown on: Project Home`, i.e.
-`surface: 'project-home'`) that `macrosForProject` returns for this project — except the two
-library macros above, which Pages and Videos launch. `Add a tool` opens `MacroEditor` with that
-surface preset. Review MD network shows a Scope select, a Mode control (`Full review` |
-`Drift check`) and `Run review`, over one `project-pages:md-network` scan
-(`src/main/lib/mdNetworkScan.cjs`, drawn by `MdLinkMap.tsx`) fetched when its view first shows
-and again on `Refresh`, never polled. The link map's `Expand` opens `MdNetworkExplorer.tsx`, a
-full-screen map + doc preview + Docs table whose curation tray launches the review on the picked
-docs; curation lives in ui-prefs `mdCuration` (`src/renderer/lib/useMdCuration.ts`) —
-machine-local, gitignored in this repo. Any other tool shows its inputs form, or a plain `Run`.
-No Tools macro has a `job` (`lib/persona-macro/macroLibrary.cjs` attaches `job` only to the
-built-ins that declare one), so each press mints a new Epic and opens it — the same act as New
-Session.
+`surface: 'project-home'`) that `macrosForProject` returns for this project. It leaves out the
+two library macros above, which Pages and Videos launch, and `builtin-fix-md-network`, whose
+buttons sit on the fix list. `Add a tool` opens `MacroEditor` with that surface preset.
+
+Review MD network shows a Scope select, a Mode control (`Full review` | `Drift check` |
+`Weekly consolidation`) and `Run review`, over one `project-pages:md-network` scan
+(`src/main/lib/mdNetworkScan.cjs`) fetched when its view first shows and again on `Refresh`,
+never polled. `MdFixList.tsx` lists what to fix and `MdLinkMap.tsx` draws the map. The map's
+`Expand` opens `MdNetworkExplorer.tsx`, a full-screen map, doc preview and docs table.
+
+`Fix` (one row) and `Fix all` (every row with no open fix session) launch
+`builtin-fix-md-network`. `mdFixRequest.ts` builds the request from the picked rows and the
+owner's comments, and finds the rows an open fix session already covers.
+
+Any other tool shows its inputs form, or a plain `Run`; Competitor matrix has its own view
+(see [Competitor matrix](#competitor-matrix)). A press on a tool without a `job` mints a new
+Epic and opens it, the same act as New Session. Competitor matrix is the one listed tool with a
+`job`: its press queues a background build and stays on the page. `withBuiltinJobs`
+(`lib/persona-macro/macroLibrary.cjs`) attaches a `job` only to the built-ins that declare one.
 
 Every Tools entry is shown in every project — a Project Home tool is part of Session Manager,
 and only what it generates is per project ([domain-model.md](../architecture/domain-model.md)).
@@ -173,9 +180,11 @@ The pane's footnote (`project-home-tools-footnote`) says so:
 The macro editor locks `Show in every project` on for a Project Home tool and shows the
 `macro-everywhere-note` beneath it. Built-in tools:
 
-- `builtin-review-md-network` — agent `architect`, described above.
-- `builtin-cpu-audit` (`CPU audit & fixes`) — agent `architect`, inputs `Scope` and `Run
-  scenario`; opens an architect Epic that measures the project's CPU use, ranks the findings
+- `builtin-review-md-network` — agent `sm`, described above.
+- `builtin-fix-md-network` — agent `sm`; not a row in the list, launched from the fix list.
+- `builtin-competitor-matrix` — agent `sm`, a background job.
+- `builtin-cpu-audit` (`CPU audit & fixes`) — agent `sm`, inputs `Scope` and `Run
+  scenario`; opens an Epic that measures the project's CPU use, ranks the findings
   and builds the fixes through `/develop`.
 
 Per-file notes: [`code-map.md`](../architecture/code-map.md).

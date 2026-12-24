@@ -89,6 +89,10 @@ function defaultDeps(desktopDeps = {}) {
         out.modes = st.modes.filter((m) => typeof m === 'string');
         if (typeof st.driveRefusal === 'string' && st.driveRefusal) out.driveRefusal = st.driveRefusal;
       }
+      // Mac only: the runtime lists missing permissions in the order the owner should fix them.
+      const problems = st && st.readiness && st.readiness.problems;
+      const first = Array.isArray(problems) ? problems[0] : null;
+      if (first && typeof first.code === 'string') out.permissionProblem = first.code;
       return out;
     },
     desktopStop: () => require('../desktop/desktopAdminRoutes.cjs').getDesktopRuntime().stopTask(),
@@ -292,8 +296,11 @@ function createDesktopDriver(deps) {
       let r;
       try { r = await deps.desktopReadiness(); } catch { r = { reason: 'status-failed' }; }
       if (r && r.reason) return { ready: false, reason: contract().refusalText(r.reason) };
-      if (!r || !Array.isArray(r.modes)) return { ready: true };
-      const out = { ready: true, modes: r.modes };
+      const out = { ready: true };
+      // Still ready: only a request that reaches the runtime makes macOS ask for the permission.
+      if (r && r.permissionProblem) out.permissionNote = contract().refusalText(r.permissionProblem);
+      if (!r || !Array.isArray(r.modes)) return out;
+      out.modes = r.modes;
       if (r.driveRefusal) {
         out.driveRefusal = r.driveRefusal;
         out.driveNote = contract().refusalText(r.driveRefusal);

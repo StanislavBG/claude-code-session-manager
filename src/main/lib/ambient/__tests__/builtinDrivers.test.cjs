@@ -1,5 +1,5 @@
 'use strict';
-import { test, expect, vi } from 'vitest';
+import { test, expect, vi, describe } from 'vitest';
 const { createBuiltinDrivers } = require('../builtinDrivers.cjs');
 const { createDriverRegistry } = require('../drivers.cjs');
 const { refusalText } = require('../../desktop/desktopContract.cjs');
@@ -304,4 +304,177 @@ test('desktop task: portal wait cue spoken once via ctx.say', async () => {
   await get(f).desktop.run({ name: 'task', args: { text: 'open x', mode: 'drive' } }, ctx({ say }));
   expect(say).toHaveBeenCalledTimes(1);
   expect(say).toHaveBeenCalledWith('Choose the screen to share in the dialog on your screen.');
+});
+
+describe('desktop driver on a Mac', () => {
+  const { EventEmitter } = require('node:events');
+  const { createFreefallRuntime } = require('../../desktop/freefallRuntime.cjs');
+  const { createAmbientService } = require('../ambientService.cjs');
+  const { buildPrompt } = require('../intent.cjs');
+  const REFUSALS = require('../../desktop/desktopRefusals.json');
+  const MODES = ['dry-run', 'guide', 'background', 'drive'];
+  const DIR = '/fx/mac';
+  const CLIENT = '/fx/mac/sm-desktop-mac';
+  const PIN = { tag: 'v9.9.9', kernelSource: 'sm', smSupervisedDrive: true, smRepo: 'o/r', smReleaseTag: 'vMAC', smAssets: { 'darwin-arm64': { name: 'sm-desktop-darwin-arm64.tar.gz', sha256: 'a' } } };
+  const GRANTED = { ok: true, screenRecording: true, accessibility: true, inputMonitoring: true };
+  const HOST = { platform: 'darwin', arch: 'arm64', osRelease: '24.1.0', readPin: () => PIN };
+  const TASK = { name: 'task', args: { text: 'open Safari', mode: 'drive' } };
+  const tick = () => new Promise((r) => { setTimeout(r, 0); });
+
+  // Real defaultDeps readiness and run path: only runtime, settings, audit and pin are injected.
+  const driversFor = (runtime, over = {}) => {
+    const { desktopReadiness, runDesktopTask, ...rest } = fakes();
+    return createBuiltinDrivers({ ...rest, desktopDeps: { ...HOST, readSettings: () => ({ enabled: true }), audit: () => {}, runtime, ...over } });
+  };
+  const desktopOf = (...a) => driversFor(...a).find((d) => d.id === 'desktop');
+  const withProblems = (...codes) => ({ status: async () => ({ modes: MODES, readiness: { problems: codes.map((code) => ({ code })) }, ready: codes.length === 0 }) });
+
+  /** The real runtime with a fake child, permission reader and brain port. */
+  function realRuntime(o = {}) {
+    const spawns = [];
+    let listening = false;
+    const macPermissions = { read: vi.fn(o.read || (async () => o.report || GRANTED)), request: vi.fn(async () => GRANTED) };
+    const runtime = createFreefallRuntime({
+      ...HOST, log: () => {}, home: '/h', env: {}, macPermissions,
+      install: async () => ({ ok: true, tag: 'vMAC', dir: DIR, entry: DIR, kernelSource: 'sm' }),
+      isInstalled: () => ({ installed: true, tag: 'vMAC', dir: DIR }),
+      spawnImpl: (cmd, args) => {
+        const child = new EventEmitter();
+        Object.assign(child, { pid: 4242, stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: new EventEmitter() });
+        child.stdin.writes = [];
+        child.stdin.write = (d) => { child.stdin.writes.push(JSON.parse(d)); return true; };
+        spawns.push({ cmd, args, child });
+        if (cmd !== CLIENT) listening = true;
+        return child;
+      },
+      settings: () => ({ provider: 'ollama:m', hostedConsent: false }),
+      connectProbe: async () => listening, isPortFree: async () => true,
+      kill: () => {}, sleep: async () => {}, ownerPresent: () => true, onConfirm: o.onConfirm,
+    });
+    const client = async () => {
+      await vi.waitFor(() => expect(spawns.some((s) => s.cmd === CLIENT)).toBe(true));
+      return spawns.find((s) => s.cmd === CLIENT);
+    };
+    return { runtime, spawns, macPermissions, client };
+  }
+
+  /** Ambient service over the real registry and drivers; the owner says yes to every ask. */
+  function serviceFor(runtime) {
+    const registry = createDriverRegistry();
+    for (const d of driversFor(runtime)) registry.registerDriver(d);
+    const spoken = [];
+    const judgeTurn = vi.fn(async () => ({ say: 'Open Safari?', action: { kind: 'desktop', text: 'open Safari', mode: 'drive' } }));
+    let n = 0;
+    const svc = createAmbientService({
+      registry, judgeTurn, parseTurn: require('../turnParse.cjs').parseTurn,
+      ledger: { recordTurn: () => `t${++n}`, audit: () => {} },
+      listSessions: () => [], knownProjectCwds: () => [], listOps: () => [], isAmbientAllowed: () => false,
+      readSettings: () => ({ model: 'm' }), emit: () => {}, speak: (t) => spoken.push(t), stopSpeaking: () => {},
+      now: () => 1000, setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t),
+    });
+    const ask = async () => {
+      svc.setEnabled(true, { silent: true });
+      await vi.waitFor(() => expect(svc.status().drivers).toHaveLength(3));
+      svc.handleTurn({ source: 'voice', text: 'open Safari' });
+      await vi.waitFor(() => expect(svc.status().pending).toBeTruthy());
+    };
+    return { svc, spoken, judgeTurn, ask };
+  }
+
+  test('ac-1: installed kernel, all permissions -> ready with every mode', async () => {
+    expect(await desktopOf(realRuntime().runtime).status()).toEqual({ ready: true, modes: MODES });
+  });
+
+  test('ac-2: still ready, permissionNote is the first problem only', async () => {
+    const s = await desktopOf(withProblems('accessibility-off', 'input-monitoring-off')).status();
+    expect(s).toEqual({ ready: true, modes: MODES, permissionNote: REFUSALS['accessibility-off'] });
+  });
+
+  test.each(['screen-recording-off', 'accessibility-off', 'input-monitoring-off', 'mac-permissions-unreadable'])('ac-2: %s reaches the judge prompt whole, driver to registry to service', async (code) => {
+    const { judgeTurn, ask, svc } = serviceFor(withProblems(code));
+    await ask();
+    const input = judgeTurn.mock.calls[0][0];
+    expect(input.drivers.find((d) => d.id === 'desktop')).toMatchObject({ ready: true, modes: MODES, permissionNote: REFUSALS[code] });
+    const line = buildPrompt(input).split('\n').find((l) => l.startsWith('PERMISSION MISSING:'));
+    expect(line).toContain(REFUSALS[code]);
+    svc.setEnabled(false, { silent: true });
+  });
+
+  test('ac-3: a task refused for a missing permission speaks that sentence and starts nothing', async () => {
+    const h = realRuntime({ report: { ...GRANTED, screenRecording: false } });
+    const { svc, spoken, ask } = serviceFor(h.runtime);
+    await ask();
+    svc.handleTurn({ source: 'voice', text: 'yes' });
+    await svc.idle();
+    expect(spoken).toContain(REFUSALS['screen-recording-off']);
+    expect(h.macPermissions.request).toHaveBeenCalledTimes(1);
+    expect(h.spawns).toEqual([]);
+    svc.setEnabled(false, { silent: true });
+  });
+
+  test.each([
+    ['mac-intel-unsupported', { arch: 'x64' }],
+    ['mac-os-too-old', { osRelease: '22.6.0' }],
+    ['mac-embedded-kernel-pending', { readPin: () => ({ tag: 'v1.0.0' }) }],
+  ])('ac-4: %s -> not ready with its own sentence', async (code, over) => {
+    const status = vi.fn();
+    expect(await desktopOf({ status }, over).status()).toEqual({ ready: false, reason: REFUSALS[code] });
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  test('ac-5: supervised is passed to the runtime; stop calls desktopStop', async () => {
+    const runTask = vi.fn(async () => ({ ok: true, output: 'ok' }));
+    await desktopOf({ runTask }).run(TASK, ctx());
+    expect(runTask).toHaveBeenCalledWith(expect.objectContaining({ text: 'open Safari', mode: 'drive', supervised: true }));
+    const f = fakes();
+    await get({ ...f, desktopDeps: HOST }).desktop.stop();
+    expect(f.desktopStop).toHaveBeenCalledTimes(1);
+  });
+
+  test("ac-5: every kernel confirm waits for the owner's own answer", async () => {
+    const asked = [];
+    const h = realRuntime({ onConfirm: (r) => new Promise((resolve) => { asked.push({ ...r, resolve }); }) });
+    const done = desktopOf(h.runtime).run(TASK, ctx());
+    const { child } = await h.client();
+    for (const id of ['c1', 'c2']) child.stdout.emit('data', `SM-CONFIRM {"confirm_id":"${id}","summary":"Click","countdown_s":30}\n`);
+    await tick();
+    expect(asked.map((a) => a.confirmId)).toEqual(['c1', 'c2']);
+    expect(child.stdin.writes).toEqual([]);
+    asked[0].resolve(true);
+    asked[1].resolve(false);
+    await tick();
+    expect(child.stdin.writes).toEqual([{ confirm_id: 'c1', approved: true }, { confirm_id: 'c2', approved: false }]);
+    child.emit('exit', 0);
+    expect((await done).ok).toBe(true);
+  });
+
+  test('ac-6: status() over budget -> ready without a note', async () => {
+    expect(await desktopOf({ status: () => new Promise(() => {}) }).status()).toEqual({ ready: true });
+  });
+
+  test('ac-6: readiness left out (slow permission read) -> no note; the task still speaks the refusal', async () => {
+    let answer;
+    const h = realRuntime({ read: () => new Promise((resolve) => { answer = () => resolve({ ...GRANTED, accessibility: false }); }) });
+    const d = desktopOf(h.runtime);
+    expect(await d.status()).toEqual({ ready: true, modes: MODES });
+    const done = d.run(TASK, ctx());
+    await vi.waitFor(() => expect(h.macPermissions.read).toHaveBeenCalledTimes(2));
+    answer();
+    expect(await done).toMatchObject({ ok: false, say: REFUSALS['accessibility-off'] });
+  });
+
+  test("ac-7: spoken 'open Safari' reaches the Mac client's arguments", async () => {
+    const h = realRuntime();
+    const { svc, spoken, ask } = serviceFor(h.runtime);
+    await ask();
+    expect(h.spawns).toEqual([]);
+    svc.handleTurn({ source: 'voice', text: 'yes' });
+    const { args, child } = await h.client();
+    expect(args).toEqual(['connect', '--brain', 'ws://127.0.0.1:8765/v1/session', '--mode', 'drive', '--text=open Safari', '--once', '60', '--exit-on-task-end', '--supervised', '--drive-consent']);
+    child.stdout.emit('data', 'Opened Safari.\n');
+    child.emit('exit', 0);
+    await svc.idle();
+    expect(spoken).toContain('Opened Safari.');
+    svc.setEnabled(false, { silent: true });
+  });
 });

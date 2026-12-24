@@ -204,6 +204,7 @@ function createAmbientService(input) {
       if (d.reason !== undefined) out.reason = d.reason;
       if (Array.isArray(d.modes)) out.modes = d.modes.filter((m) => typeof m === 'string');
       if (typeof d.driveNote === 'string') out.driveNote = d.driveNote;
+      if (typeof d.permissionNote === 'string') out.permissionNote = d.permissionNote;
       const acts = safe(() => {
         const drv = typeof deps.registry.getDriver === 'function' ? deps.registry.getDriver(d.id) : null;
         if (!drv || typeof drv.actions !== 'function') return undefined;

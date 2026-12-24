@@ -22,7 +22,7 @@
  * @property {string} id  matches /^[a-z][a-z0-9-]{0,31}$/
  * @property {string} title
  * @property {() => AmbientDriverAction[]} actions
- * @property {() => Promise<{ready: boolean, reason?: string}>} status
+ * @property {() => Promise<{ready: boolean, reason?: string, modes?: string[], driveNote?: string, permissionNote?: string}>} status
  * @property {(action: {name: string, args: any}, ctx: AmbientRunContext) => Promise<{ok: boolean, say: string, detail?: any}>} run
  * @property {() => Promise<void>} stop
  */
@@ -30,6 +30,8 @@
 const ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const STATUS_TIMEOUT_MS = 2000;
 const STOP_TIMEOUT_MS = 1000;
+/** Fits the longest permission sentence in desktopRefusals.json, whose last words matter. */
+const PERMISSION_NOTE_MAX = 500;
 
 function withTimeout(fn, ms) {
   return new Promise((resolve, reject) => {
@@ -68,6 +70,7 @@ function createDriverRegistry() {
         if (s && s.reason !== undefined) out.reason = s.reason;
         if (s && Array.isArray(s.modes)) out.modes = s.modes.filter((m) => typeof m === 'string').slice(0, 5);
         if (s && typeof s.driveNote === 'string') out.driveNote = s.driveNote.slice(0, 200);
+        if (s && typeof s.permissionNote === 'string') out.permissionNote = s.permissionNote.slice(0, PERMISSION_NOTE_MAX);
         return out;
       } catch {
         return { id: d.id, title: d.title, ready: false, reason: 'status-failed' };

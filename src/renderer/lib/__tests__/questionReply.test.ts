@@ -36,6 +36,19 @@ describe('composeQuestionReply', () => {
     )
   })
 
+  it('says the human approved the proposal, with an optional note', () => {
+    const approved = 'Answer: Approved. Go ahead with what you proposed.'
+    expect(
+      composeQuestionReply(['Ship it?', 'Tag it?', 'Name?'], [
+        { kind: 'approve' },
+        { kind: 'approve', note: ' after lunch ' },
+        { kind: 'answer', text: 'v2' },
+      ]),
+    ).toBe(
+      `Answers to your questions:\n\n1. Ship it?\n${approved}\n\n2. Tag it?\n${approved} My note: after lunch\n\n3. Name?\nAnswer: v2`,
+    )
+  })
+
   it('keeps internal newlines of a multi-line answer', () => {
     expect(
       composeQuestionReply(['Steps?', 'Ok?'], [

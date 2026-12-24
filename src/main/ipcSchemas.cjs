@@ -1445,6 +1445,7 @@ const chatRun = z.object({
     answers: z.array(z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('answer'), text: z.string().min(1).max(4000) }).strict(),
       z.object({ kind: z.literal('delegate'), note: z.string().max(4000).optional() }).strict(),
+      z.object({ kind: z.literal('approve'), note: z.string().max(4000).optional() }).strict(),
     ])),
   }).strict().optional(),
 }).refine(

@@ -22,7 +22,8 @@
  * replies ({ question, answer }) recorded by recordQuestionReply: the question
  * text is AGENT-written, so it is never put in `prompts`; only the human's
  * answer texts / delegate notes are. findAffirmedQuestion searches `questions`
- * for a question the human answered affirmatively (isAffirmativeAnswer).
+ * for a question the human answered affirmatively (isAffirmativeAnswer) or
+ * approved with the card's Approve button and no note (a note may qualify the yes).
  *
  * Bounds (each list): 10 entries per session, 24h TTL, 200 sessions (least-recently-
  * recorded evicted), 20000 chars per stored prompt. Pure Node, no Electron.
@@ -38,7 +39,7 @@ const MIN_SHORT_WHOLE_CHARS = 8;
 const DEDUPE_MS = 1000;
 
 /** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
-/** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string }, norm: string, at: number }} QuestionEntry */
+/** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string } | { kind: 'approve', note?: string }, norm: string, at: number }} QuestionEntry */
 /** @type {Map<string, { prompts: PromptEntry[], questions: QuestionEntry[] }>} */
 const ledger = new Map();
 
@@ -116,7 +117,7 @@ function recordHumanPrompt(claudeSessionId, text, now = Date.now(), replyTo = un
 
 /**
  * Record a Needs-you question-card reply. answers[i] answers questions[i]:
- * { kind:'answer', text } or { kind:'delegate', note? }. Malformed input is
+ * { kind:'answer', text }, { kind:'delegate', note? } or { kind:'approve', note? }. Malformed input is
  * ignored whole; never throws.
  * @param {unknown} claudeSessionId
  * @param {unknown} reply
@@ -138,11 +139,11 @@ function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
       if (a.kind === 'answer') {
         if (typeof a.text !== 'string') return;
         pairs.push({ question: q.slice(0, MAX_TEXT_CHARS), answer: { kind: 'answer', text: a.text.slice(0, MAX_TEXT_CHARS) } });
-      } else if (a.kind === 'delegate') {
+      } else if (a.kind === 'delegate' || a.kind === 'approve') {
         if (a.note !== undefined && typeof a.note !== 'string') return;
         pairs.push({
           question: q.slice(0, MAX_TEXT_CHARS),
-          answer: a.note === undefined ? { kind: 'delegate' } : { kind: 'delegate', note: a.note.slice(0, MAX_TEXT_CHARS) },
+          answer: a.note === undefined ? { kind: a.kind } : { kind: a.kind, note: a.note.slice(0, MAX_TEXT_CHARS) },
         });
       } else return;
     }
@@ -190,6 +191,9 @@ function findAffirmedQuestion(claudeSessionId, quote, now = Date.now()) {
       if (now - e.at > TTL_MS || !e.norm.includes(q)) continue;
       if (e.answer.kind === 'answer' && isAffirmativeAnswer(e.answer.text)) {
         return { question: e.question, answer: e.answer.text, at: e.at };
+      }
+      if (e.answer.kind === 'approve' && !(e.answer.note || '').trim()) {
+        return { question: e.question, answer: 'Approved', at: e.at };
       }
     }
     return null;

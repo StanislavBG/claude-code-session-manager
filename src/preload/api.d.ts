@@ -3003,7 +3003,7 @@ export interface ChatRunPayload {
   /** Structured Needs-you reply; required when origin is 'question-reply'. answers.length === questions.length. */
   questionReply?: {
     questions: string[];
-    answers: Array<{ kind: 'answer'; text: string } | { kind: 'delegate'; note?: string }>;
+    answers: Array<{ kind: 'answer'; text: string } | { kind: 'delegate'; note?: string } | { kind: 'approve'; note?: string }>;
   };
 }
 

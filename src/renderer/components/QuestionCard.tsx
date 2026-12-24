@@ -1,21 +1,20 @@
 import { useChat, type ChatTurn } from '../state/chat'
 import { useQuestionDrafts, questionCardKey, type QuestionDraft } from '../state/questionDrafts'
 import { normalizeQuestions } from '../lib/stopSignal'
-import { composeQuestionReply, type QuestionResolution } from '../lib/questionReply'
+import { choiceReply, composeQuestionReply, type QuestionResolution } from '../lib/questionReply'
 import type { QuestionCardState } from '../lib/questionCardState'
 import { NeedsYouCard, NeedsYouAction, DecidedNotice } from './chat/NeedsYouCard'
 
 /**
  * QuestionCard — the body of a needs-input question turn. Each question gets
- * its own answer box plus "You decide"; resolving the last open question sends
- * ONE combined reply (lib/questionReply.ts) through the same useChat.send path
+ * its own answer box plus "You decide" and "Approve"; resolving the last open
+ * question sends ONE combined reply (lib/questionReply.ts) through the same useChat.send path
  * the Epic composer uses. Drafts live in state/questionDrafts.ts so they
  * survive unmount. Never imports ChatTranscriptTurn.tsx (circular) — tint
  * classes arrive as props.
  */
 
 const FREE_FORM_LABEL = 'Your reply'
-const FREE_FORM_DELEGATE = 'You decide — make the call you judge best and tell me what you chose.'
 const EMPTY_TEXT: Record<number, string> = {}
 const EMPTY_RESOLVED: Record<number, QuestionResolution> = {}
 
@@ -34,9 +33,7 @@ function composePrompt(questions: string[], freeForm: boolean, resolved: Record<
   const resolutions = questions.map((_, i) => resolved[i])
   if (freeForm) {
     const r = resolutions[0]
-    if (r.kind === 'answer') return r.text.trim()
-    const note = (r.note ?? '').trim()
-    return note ? `${FREE_FORM_DELEGATE} My note: ${note}` : FREE_FORM_DELEGATE
+    return r.kind === 'answer' ? r.text.trim() : choiceReply(r)
   }
   return composeQuestionReply(questions, resolutions)
 }
@@ -102,9 +99,9 @@ export function QuestionCard({
     resolveAndMaybeSend(index, { kind: 'answer', text })
   }
 
-  const delegate = (index: number) => {
+  const choose = (index: number, kind: 'delegate' | 'approve') => {
     const note = (texts[index] ?? '').trim()
-    resolveAndMaybeSend(index, note ? { kind: 'delegate', note } : { kind: 'delegate' })
+    resolveAndMaybeSend(index, note ? { kind, note } : { kind })
   }
 
   const readOnly = cardState !== 'open' || submitted !== undefined
@@ -116,7 +113,7 @@ export function QuestionCard({
       <span className="whitespace-pre-wrap">{r.text}</span>
     ) : (
       <span>
-        <span className="font-semibold">You decide</span>
+        <span className="font-semibold">{r.kind === 'approve' ? 'Approved' : 'You decide'}</span>
         {r.note ? <span className="whitespace-pre-wrap"> — {r.note}</span> : null}
       </span>
     )
@@ -214,11 +211,20 @@ export function QuestionCard({
                     <button
                       type="button"
                       data-testid="question-delegate"
-                      onClick={() => delegate(i)}
+                      onClick={() => choose(i, 'delegate')}
                       title="Let the agent decide — any text typed above is sent as a note"
                       className={openButtonClass}
                     >
                       You decide
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="question-approve"
+                      onClick={() => choose(i, 'approve')}
+                      title="Approve what the agent proposed — any text typed above is sent as a note"
+                      className={openButtonClass}
+                    >
+                      Approve
                     </button>
                   </div>
                 </div>
@@ -230,7 +236,7 @@ export function QuestionCard({
       {questions.length > 1 ? (
         <div className="mt-2 border-t border-line pt-2 text-xs">
           <span data-testid="question-progress">
-            {resolvedCount} of {questions.length} answered · your reply sends when every question has an answer or “You decide”.
+            {resolvedCount} of {questions.length} answered · your reply sends when every question has an answer, “You decide” or “Approve”.
           </span>
         </div>
       ) : null}

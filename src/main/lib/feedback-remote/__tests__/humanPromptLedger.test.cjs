@@ -117,6 +117,17 @@ test('findAffirmedQuestion finds affirmed questions and rejects others', () => {
   expect(ledger.findAffirmedQuestion('s4', 'turn on the Scripts may run Tasks', 2000)).toBeNull();
 });
 
+test('Approve affirms the question only without a note; the note is the human\'s words', () => {
+  ledger.recordQuestionReply('a1', { questions: [Q], answers: [{ kind: 'approve' }] }, 1000);
+  const hit = ledger.findAffirmedQuestion('a1', Q, 2000);
+  expect(hit).toEqual({ question: Q, answer: 'Approved', at: 1000 });
+  expect(ledger.isAffirmativeAnswer(hit.answer)).toBe(true);
+  expect(ledger.findHumanPromptContaining('a1', Q, 2000)).toBeNull();
+  ledger.recordQuestionReply('a2', { questions: [Q], answers: [{ kind: 'approve', note: 'but only after the next release' }] }, 1000);
+  expect(ledger.findAffirmedQuestion('a2', Q, 2000)).toBeNull();
+  expect(ledger.findHumanPromptContaining('a2', 'only after the next release', 2000)).not.toBeNull();
+});
+
 test('isAffirmativeAnswer is conservative', () => {
   for (const t of ['yes', 'Yes.', 'y', 'yep', 'yeah', 'ok', 'okay', 'sure', 'approved', 'do it', 'go ahead', 'yes please', 'yes, turn it on'])
     expect(ledger.isAffirmativeAnswer(t)).toBe(true);

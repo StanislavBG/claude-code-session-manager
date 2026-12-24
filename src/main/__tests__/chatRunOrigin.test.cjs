@@ -130,6 +130,16 @@ test("origin 'question-reply' records the answer, never the agent's question tex
   expect(ledger.findAffirmedQuestion('s4', question)).not.toBeNull();
 });
 
+test('an Approve click passes the chatRun schema and affirms the question', () => {
+  const question = 'Should I turn on the Tasks switch for this project now?';
+  const parsed = schemas.chatRun.parse({
+    tabId: 't', sessionId: 's5', prompt: 'x', cwd: '/tmp', origin: 'question-reply',
+    questionReply: { questions: [question], answers: [{ kind: 'approve' }] },
+  });
+  cr.noteChatRunOrigin(parsed);
+  expect(ledger.findAffirmedQuestion('s5', question)).not.toBeNull();
+});
+
 test('chatRun schema: question-reply needs a matching questionReply', () => {
   const base = { tabId: 't', sessionId: 's', prompt: 'hi', cwd: '/tmp' };
   const qr = { questions: ['q1?', 'q2?'], answers: [{ kind: 'answer', text: 'yes' }, { kind: 'delegate' }] };

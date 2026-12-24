@@ -1796,7 +1796,7 @@ function noteNeedsInput({ sessionId, cwd, silent, origin, subtype, text }) {
  * explicitly declared origin === 'human'. Absent/other origins are not-human
  * (fail-closed). Never throws.
  * Origin 'question-reply' records only the structured questionReply.
- * @param {{ sessionId: string, prompt: string, origin?: string, queued?: boolean, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string }> } }} args
+ * @param {{ sessionId: string, prompt: string, origin?: string, queued?: boolean, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string } | { kind: 'approve', note?: string }> } }} args
  */
 function noteChatRunOrigin({ sessionId, prompt, origin, questionReply, queued = false }) {
   try {

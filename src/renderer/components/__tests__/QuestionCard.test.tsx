@@ -91,6 +91,7 @@ function row(index: number) {
     input: r.querySelector<HTMLTextAreaElement>('[data-testid="question-answer-input"]'),
     submit: r.querySelector<HTMLButtonElement>('[data-testid="question-answer-submit"]'),
     delegate: r.querySelector<HTMLButtonElement>('[data-testid="question-delegate"]'),
+    approve: r.querySelector<HTMLButtonElement>('[data-testid="question-approve"]'),
     edit: r.querySelector<HTMLButtonElement>('[data-testid="question-edit"]'),
   }
 }
@@ -277,5 +278,38 @@ describe('QuestionCard', () => {
     const args = send.mock.calls[0][0]
     expect(args.origin).toBe('question-reply')
     expect(args.questionReply).toEqual({ questions: ['Which branch?'], answers: [{ kind: 'delegate' }] })
+  })
+
+  it('CORE: one click on Approve resolves a 1-question card', () => {
+    render('open', turn(['Ship it?']))
+    expect([row(0).submit, row(0).delegate, row(0).approve].map((b) => b!.textContent)).toEqual(['Answer', 'You decide', 'Approve'])
+    click(row(0).approve!)
+    expect(send).toHaveBeenCalledTimes(1)
+    const args = send.mock.calls[0][0]
+    expect(args.prompt).toContain('Answer: Approved. Go ahead with what you proposed.')
+    expect(args.origin).toBe('question-reply')
+    expect(args.questionReply).toEqual({ questions: ['Ship it?'], answers: [{ kind: 'approve' }] })
+    expect(row(0).el.textContent).toContain('Approved')
+  })
+
+  it('CORE: Approve mixes with the other answers in one reply and keeps a note', () => {
+    render()
+    type(row(0).input!, 'only on main')
+    click(row(0).approve!)
+    expect(container!.textContent).toContain('1 of 3 answered')
+    click(row(1).delegate!)
+    expect(send).not.toHaveBeenCalled()
+    type(row(2).input!, 'Yes')
+    click(row(2).submit!)
+    expect(send).toHaveBeenCalledTimes(1)
+    const answers = [{ kind: 'approve', note: 'only on main' }, { kind: 'delegate' }, { kind: 'answer', text: 'Yes' }] as const
+    expect(send.mock.calls[0][0].questionReply.answers).toEqual(answers)
+    expect(send.mock.calls[0][0].prompt).toBe(composeQuestionReply(QUESTIONS, [...answers]))
+  })
+
+  it('EDGE: Approve on a free-form card sends the bare approval', () => {
+    render('open', { id: 'q-3', role: 'question', text: '', at: Date.now() })
+    click(row(0).approve!)
+    expect(send.mock.calls[0][0].prompt).toBe('Approved. Go ahead with what you proposed.')
   })
 })

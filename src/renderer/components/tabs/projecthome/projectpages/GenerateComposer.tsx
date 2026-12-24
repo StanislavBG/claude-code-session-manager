@@ -137,7 +137,7 @@ function withFocus(form: Form, focus: string): Form {
 }
 
 /** Keep Tab / Shift+Tab inside the panel (it is aria-modal): wrap at either end. */
-function trapTab(e: KeyboardEvent, panel: HTMLElement | null) {
+export function trapTab(e: KeyboardEvent, panel: HTMLElement | null) {
   const items = panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : []
   if (!panel || items.length === 0) return
   const active = document.activeElement

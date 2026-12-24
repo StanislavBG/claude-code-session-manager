@@ -6,7 +6,7 @@ import { act } from 'react-dom/test-utils'
 import { ScriptLineList } from '../ScriptParts'
 import type { VideoScript } from '../videoScript'
 
-const LONG = 'A long line that would once have asked for several rows. '.repeat(6)
+const LONG = 'A long line that would once have asked for several rows. '.repeat(8)
 const SCRIPT: VideoScript = {
   contract: 'video-script/v1',
   claims: [{ id: 'c1', text: 'It runs sessions', source: 'README.md', ref: '' }],

@@ -1,8 +1,8 @@
 /**
- * MacroInputsForm — the small inline form a HOT KEYS macro with declared inputs opens
+ * MacroInputsForm — the small form a HOT KEYS macro with declared inputs opens in a dialog
  * instead of launching on click. Prefilled from each input's default, so a macro whose
  * inputs all have defaults is one press plus Enter. Validation is `renderMacroPrompt`'s,
- * the same check the launch path runs — an error shows inline and nothing is submitted.
+ * the same check the launch path runs — an error shows in the form and nothing is submitted.
  */
 import { useState } from 'react'
 import type { Macro } from '../../../preload/api'

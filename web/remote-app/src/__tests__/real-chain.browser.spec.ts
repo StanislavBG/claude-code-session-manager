@@ -465,7 +465,7 @@ errors: ${frameErrors.join(' | ')}`).toBe(true);
       const before = fs.readFileSync(indexPath(h));
       await row('Chain Inbound Proposal').click({ timeout: 10_000 });
       await frame.getByTestId('epic-approve').click({ timeout: 15_000 });
-      // approveProposed retries the refused persist (~1 s, then ~3 s) before its one toast (b098fd12).
+      // approveProposed retries a remote refusal once (after ~1 s) before its one toast (b098fd12).
       const refusal = frame.getByTestId('toast').filter({ hasText: 'approval was not saved' }).first();
       await refusal.waitFor({ state: 'visible', timeout: 20_000 });
       expect(await refusal.innerText()).toMatch(/"Chain Inbound Proposal" is running but its approval was not saved/);

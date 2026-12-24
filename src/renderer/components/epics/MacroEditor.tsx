@@ -1,7 +1,6 @@
 /**
- * MacroEditor — inline create/edit card for one hot-key Macro (label, agent,
- * tag, initial prompt). Rendered below the strip buttons in the narrow sidebar
- * rail, so every field stacks vertically. Saves through `window.api.macros`.
+ * MacroEditor — create/edit form for one hot-key Macro (label, agent, tag,
+ * initial prompt). The sidebar's hot keys open it in a dialog. Saves through `window.api.macros`.
  * Project Home's Tools pane mounts it for "Add a tool" with `defaultSurface`
  * 'project-home'.
  *

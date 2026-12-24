@@ -75,7 +75,9 @@ describe('useEpicSync', () => {
     expect(hydrate).toHaveBeenCalledTimes(2) // 2 cwds, one poll
     act(() => r1.unmount())
     expect(off).not.toHaveBeenCalled()
+    hydrate.mockClear()
     await act(async () => { handler?.({ cwd: '/a' }) })
+    expect(hydrate).toHaveBeenCalledWith('/a')
     hydrate.mockClear()
     act(() => r2.unmount())
     expect(off).toHaveBeenCalledTimes(1)

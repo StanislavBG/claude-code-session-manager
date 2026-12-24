@@ -3,7 +3,8 @@
 
 /**
  * artifactIpc.cjs — read-only renderer IPC for a project's Artifacts store and its
- * unmerged Epic worktrees, so the Artifacts panel on the right of Sessions can show work that has not landed yet.
+ * unmerged Epic worktrees. The Artifacts panel on the right of Sessions lists the store;
+ * the File Explorer lists the worktrees, so work that has not landed yet can be browsed.
  *
  *   artifacts:list       { cwd } → { ok, artifacts: [...listArtifacts entry, epicTitle] }
  *   artifacts:worktrees  { cwd } → { ok, worktrees: [{ epicId, title, path, branch, aheadOfBase, uncommitted }] }

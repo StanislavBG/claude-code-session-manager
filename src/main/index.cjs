@@ -1157,7 +1157,7 @@ ownerComment.registerOwnerCommentHandlers();
 require('./lib/epic/archivedTranscript.cjs').registerIpc(ipcMain);
 customerFeedbackIpc.registerCustomerFeedbackHandlers();
 siteFeedbackIpc.registerSiteFeedbackHandlers();
-// Artifacts panel (right of Sessions): the project's Artifacts store + unmerged active-Epic worktrees (read-only).
+// Read-only: the Artifacts store (the Artifacts panel on the right of Sessions) + unmerged active-Epic worktrees (File Explorer).
 artifactIpc.registerArtifactHandlers();
 // Website-feedback widgets: drain sealed reports from bilko.run into project inboxes once ready.
 app.whenReady().then(() => {

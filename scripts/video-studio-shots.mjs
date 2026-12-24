@@ -33,6 +33,9 @@ const STATES = [
   ['06-voice', 'waiting', ['video-studio-open', ['stage', 'voice']]],
   ['07-build-running', 'building', ['video-studio-open', ['stage', 'build']]],
   ['08-build-failed', 'failed', ['video-studio-open']],
+  ['09-script-full-screen', 'waiting', ['video-studio-open', 'studio-full-screen']],
+  ['10-script-full-screen-claims', 'waiting', ['video-studio-open', 'studio-full-screen', 'script-review-tab-claims']],
+  ['11-build-full-screen', 'building', ['video-studio-open', ['stage', 'build'], 'studio-full-screen']],
 ]
 
 try {

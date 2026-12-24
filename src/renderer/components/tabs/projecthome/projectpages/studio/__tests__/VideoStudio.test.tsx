@@ -49,10 +49,10 @@ function type(el: HTMLElement, value: string) {
 }
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
-async function mount(over: Partial<VideoStudioProps> = {}) {
+async function mount(over: Partial<VideoStudioProps> = {}, review: VideoReview = REVIEW) {
   const reviewDecide = vi.fn(async (_payload: Record<string, unknown>) => ({ ok: true }))
   ;(window as { api?: unknown }).api = {
-    projectPages: { reviewList: vi.fn(async () => [REVIEW]), reviewDecide, reviewRetry: vi.fn() },
+    projectPages: { reviewList: vi.fn(async () => [review]), reviewDecide, reviewRetry: vi.fn() },
     voices: { list: vi.fn(async () => ({ voices: [], errors: [], lane: {} })), preview: vi.fn() },
   }
   container = document.createElement('div')
@@ -204,5 +204,207 @@ describe('VideoStudio saved styles', () => {
     await flush()
     expect(onDeleteStyle).toHaveBeenCalledWith('abc')
     expect(document.querySelector('[data-testid="look-style"][data-style="Fun"]')?.getAttribute('aria-checked')).toBe('true')
+  })
+})
+
+describe('VideoStudio full screen', () => {
+  const OLD = '2026-12-01T10:00:00.000Z'
+  const NEW = '2026-12-01T11:00:00.000Z'
+  const savedScript = (savedAt: string) => ({
+    contract: 'video-script/v1' as const,
+    claims: SCRIPT.claims,
+    lines: [{ id: 'l1', text: 'The approved line.', claimId: 'c1', keystone: 'Hook', seconds: 1 }],
+    savedAt,
+  })
+  const approvedReview = (over: Partial<VideoReview> = {}): VideoReview => ({
+    ...REVIEW,
+    status: 'approved',
+    decision: { entryId: 'e1', decision: 'approve', at: '2026-12-01 03:00 PST', decidedAt: NEW },
+    ...over,
+  })
+  const onBuild = { stage: 'build' as const, entryId: 'e1', cfg: videoDefaults('demo') }
+  const REBUILD_SCRIPT = { contract: 'video-script/v1' as const, claims: SCRIPT.claims, lines: [SCRIPT.lines[0]] }
+  const rebuildOpen = { stage: 'script' as const, entryId: 'e1', cfg: videoDefaults('demo'), script: REBUILD_SCRIPT }
+
+  // The Script stage stays mounted behind full screen, so these queries are scoped to the overlay.
+  const panel = () => document.querySelector<HTMLElement>('[data-testid="script-review"]')
+  const inFull = (id: string) => panel()!.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  const allInFull = (id: string) => Array.from(panel()!.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`))
+  const fullLines = () => allInFull('script-line-text').map((t) => (t as HTMLTextAreaElement).value)
+  const footer = () => panel()!.querySelector('footer')!
+  const buttonsOf = (el: Element) => Array.from(el.querySelectorAll('button')).map((b) => [b.dataset.testid, b.textContent, b.disabled])
+  const openFull = () => {
+    click(tid('studio-full-screen'))
+    expect(panel()).not.toBeNull()
+  }
+  const pages = () => (window as unknown as { api: { projectPages: Record<string, unknown> } }).api.projectPages
+  const errors = () => useToast.getState().toasts.filter((t) => t.kind === 'error').map((t) => t.message)
+  const EDIT_ONLY = ['studio-approve', 'studio-redraft', 'studio-redraft-send', 'script-line-up', 'script-line-down', 'script-line-delete', 'script-line-add']
+
+  it('offers the button on the Script stage only when a script exists, and never on Look', async () => {
+    await mount()
+    expect(tid('studio-full-screen')?.textContent).toBe('Full screen')
+    click(document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="look"]'))
+    expect(tid('studio-full-screen')).toBeNull()
+  })
+
+  it('has no button without a script', async () => {
+    await mount({}, { ...REVIEW, status: 'building', material: null })
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('drafting')
+    expect(tid('studio-full-screen')).toBeNull()
+  })
+
+  it('is absent on Build while the script is waiting', async () => {
+    await mount({ open: onBuild })
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('build')
+    expect(tid('studio-full-screen')).toBeNull()
+  })
+
+  it('opens the approved script read-only from Build', async () => {
+    await mount({ open: onBuild }, approvedReview())
+    openFull()
+    expect(fullLines()).toEqual(['One window.', 'Every session in it.'])
+    expect(allInFull('script-line-text').every((t) => (t as HTMLTextAreaElement).readOnly)).toBe(true)
+    for (const id of EDIT_ONLY) expect(inFull(id), id).toBeNull()
+    expect(buttonsOf(footer())).toEqual([])
+    click(inFull('script-review-close'))
+    expect(panel()).toBeNull()
+  })
+
+  it('shows the Script stage footer, and the studio drops its own actions', async () => {
+    await mount()
+    const own = tid('studio-status')!.parentElement!
+    const ownButtons = buttonsOf(own)
+    const ownStatus = tid('studio-status')!.textContent!
+    expect(ownButtons.map((b) => b[0])).toEqual(['studio-redraft', 'studio-approve'])
+    openFull()
+    expect(buttonsOf(footer())).toEqual(ownButtons)
+    expect(footer().textContent).toContain(ownStatus)
+    expect(document.querySelectorAll('[data-testid="studio-approve"]')).toHaveLength(1)
+    expect(inFull('studio-approve')).not.toBeNull()
+  })
+
+  it('keeps an edit after closing, and approving there sends it and shows Build', async () => {
+    const { reviewDecide } = await mount()
+    openFull()
+    type(allInFull('script-line-text')[1], 'Edited in full screen.')
+    click(inFull('script-review-close'))
+    expect(tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)).toEqual(['One window.', 'Edited in full screen.'])
+    openFull()
+    expect(fullLines()[1]).toBe('Edited in full screen.')
+    click(inFull('studio-approve'))
+    await flush()
+    const payload = reviewDecide.mock.calls[0][0] as { decision: string; script: string }
+    expect(payload.decision).toBe('approve')
+    expect(JSON.parse(payload.script).lines[1].text).toBe('Edited in full screen.')
+    expect(panel()).toBeNull()
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('build')
+  })
+
+  it('in rebuild mode, approving sends the edit through rebuildWithScript and shows Build', async () => {
+    const { reviewDecide } = await mount({ open: rebuildOpen })
+    const rebuildWithScript = vi.fn(async (_p: { script: string }) => ({ ok: true }))
+    pages().rebuildWithScript = rebuildWithScript
+    openFull()
+    type(allInFull('script-line-text')[0], 'Rebuilt line.')
+    click(inFull('studio-approve'))
+    await flush()
+    expect(reviewDecide).not.toHaveBeenCalled()
+    expect(JSON.parse(rebuildWithScript.mock.calls[0][0].script).lines[0].text).toBe('Rebuilt line.')
+    expect(panel()).toBeNull()
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('build')
+  })
+
+  it('a failed approve keeps full screen open with the edit and shows the error', async () => {
+    useToast.setState({ toasts: [] } as never)
+    await mount()
+    pages().reviewDecide = vi.fn(async () => ({ ok: false, error: 'approve refused' }))
+    openFull()
+    type(allInFull('script-line-text')[0], 'Keep me.')
+    click(inFull('studio-approve'))
+    await flush()
+    expect(fullLines()[0]).toBe('Keep me.')
+    expect(errors()).toEqual(['approve refused'])
+  })
+
+  it('a failed rebuild keeps full screen open with the edit and shows the error', async () => {
+    useToast.setState({ toasts: [] } as never)
+    await mount({ open: rebuildOpen })
+    pages().rebuildWithScript = vi.fn(async () => ({ ok: false, error: 'rebuild refused' }))
+    openFull()
+    type(allInFull('script-line-text')[0], 'Keep me.')
+    click(inFull('studio-approve'))
+    await flush()
+    expect(fullLines()).toEqual(['Keep me.'])
+    expect(errors()).toEqual(['rebuild refused'])
+  })
+
+  it('a failed redraft send keeps the edit and the note; a successful one stays open read-only', async () => {
+    useToast.setState({ toasts: [] } as never)
+    await mount()
+    pages().reviewDecide = vi.fn(async () => ({ ok: false, error: 'redraft refused' }))
+    openFull()
+    type(allInFull('script-line-text')[0], 'Keep me.')
+    click(inFull('studio-redraft'))
+    type(inFull('script-redraft-note')!, 'Shorter please')
+    click(inFull('studio-redraft-send'))
+    await flush()
+    expect(fullLines()[0]).toBe('Keep me.')
+    expect((inFull('script-redraft-note') as HTMLTextAreaElement).value).toBe('Shorter please')
+    expect(errors()).toEqual(['redraft refused'])
+
+    const reviewDecide = vi.fn(async (_p: Record<string, unknown>) => ({ ok: true }))
+    pages().reviewDecide = reviewDecide
+    pages().reviewList = vi.fn(async () => [{ ...REVIEW, status: 'changes-requested' }])
+    click(inFull('studio-redraft-send'))
+    await flush()
+    expect(reviewDecide).toHaveBeenCalledWith({ cwd: '/proj', entryId: 'e1', decision: 'changes', note: 'Shorter please' })
+    expect(allInFull('script-line-text').every((t) => (t as HTMLTextAreaElement).readOnly)).toBe(true)
+    expect(inFull('script-line-add')).toBeNull()
+    expect(inFull('script-redraft-note')).toBeNull()
+  })
+
+  it('does not reopen by itself after the script goes away and a new draft lands', async () => {
+    const { props } = await mount()
+    openFull()
+    const show = async (review: VideoReview, reloadKey: string) => {
+      pages().reviewList = vi.fn(async () => [review])
+      act(() => root!.render(<VideoStudio {...props} reloadKey={reloadKey} />))
+      await flush()
+    }
+    await show({ ...REVIEW, status: 'building', material: null }, 'k1')
+    expect(panel()).toBeNull()
+    await show(REVIEW, 'k2')
+    expect(tid('studio-full-screen')).not.toBeNull()
+    expect(panel()).toBeNull()
+  })
+
+  it.each([
+    ['a newer saved script shows the saved lines', approvedReview({ material: { ...REVIEW.material!, savedAt: OLD }, script: savedScript(NEW) }), ['The approved line.']],
+    ['a saved script with no material shows the saved lines', approvedReview({ material: null, script: savedScript(NEW) }), ['The approved line.']],
+    ['an older saved script is ignored', approvedReview({ material: { ...REVIEW.material!, savedAt: NEW }, script: savedScript(OLD) }), ['One window.', 'Every session in it.']],
+  ])('approved: %s', async (_name, review, expected) => {
+    await mount({ open: onBuild }, review)
+    openFull()
+    expect(fullLines()).toEqual(expected)
+  })
+
+  it('a waiting review shows the draft even when a newer saved script exists', async () => {
+    await mount({}, { ...REVIEW, material: { ...REVIEW.material!, savedAt: OLD }, script: savedScript(NEW) })
+    openFull()
+    expect(fullLines()).toEqual(['One window.', 'Every session in it.'])
+  })
+
+  it('names a scripted approval in the state text', async () => {
+    const by = (pipeline?: string) => ({ ...approvedReview().decision!, by: { via: 'script' as const, caller: pipeline ? { pipeline } : undefined } })
+    await mount({ open: onBuild }, approvedReview({ decision: by('nightly') }))
+    openFull()
+    const header = () => panel()!.querySelector('header')!.textContent
+    expect(header()).toContain('Approved by script (nightly). No one reviewed it by hand.')
+    act(() => root?.unmount())
+    container?.remove()
+    await mount({ open: onBuild }, approvedReview({ decision: by() }))
+    openFull()
+    expect(header()).toContain('Approved by script. No one reviewed it by hand.')
   })
 })

@@ -10,6 +10,8 @@
  *   5 Build  → storyboard + build progress (shown, not a gate)
  *   Library  → back to the list (VideosPane)
  *
+ * Script and Build can open the script in the full-screen ScriptReview (read-only once approved).
+ *
  * Stages are a stepper you can move back through; changing the Brief after a draft marks the script
  * stale (redraft or keep). One video in progress per studio view.
  *
@@ -34,6 +36,7 @@ import type { Macro, MacroJobStatus, VideoReview, VoiceLibraryEntry } from '../.
 import { StudioShell, STUDIO_PRIMARY, STUDIO_SECONDARY, STUDIO_LABEL, type StageMark, type StudioStage } from './StudioShell'
 import { BriefStage, lengthLabel } from './BriefStage'
 import { ScriptStage } from './ScriptStage'
+import { ScriptReview } from './ScriptReview'
 import { LookStage, type SavedStyle } from './LookStage'
 import { VoiceStage } from './VoiceStage'
 import { BuildStage } from './BuildStage'
@@ -42,6 +45,7 @@ import {
   SCRIPT_STATE_LABEL,
   VIDEO_SCRIPT_CONTRACT,
   budgetReading,
+  coerceScript,
   flaggedLineCount,
   kindHasCaption,
   parseMaterialScript,
@@ -182,6 +186,7 @@ export function VideoStudio({
   const [redraftOpen, setRedraftOpen] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [full, setFull] = useState(false)
   // Edit script & rebuild mode: the editable saved script until Approve hands it to rebuildWithScript.
   const [rebuild, setRebuild] = useState<VideoScript | null>(open.script ?? null)
   const [hearingId, setHearingId] = useState<string | null>(null)
@@ -199,13 +204,25 @@ export function VideoStudio({
   const savedAt = review?.material?.savedAt ?? ''
   // Local edits belong to one draft: a newer draft (or another entry) drops them.
   const localScript = edit && review && edit.entryId === review.entryId && edit.savedAt === savedAt ? edit.script : null
-  const script = rebuild ?? localScript ?? parsed?.script ?? null
   const edited = rebuild ? !sameScript(rebuild, open.script ?? null) : localScript !== null && !sameScript(localScript, parsed?.script ?? null)
   const stale = draftBrief !== null && review?.status === 'waiting' && draftBrief !== briefKey(cfg)
   const pending = draftAt !== null && !review
   const sState = rebuild
     ? edited ? 'edited' : 'ready'
     : scriptState({ review, pending: pending || (draftAt !== null && launching !== null), edited, stale })
+  // An approved script reads as the approved text, unless a later draft replaced it.
+  const savedScript = useMemo(() => {
+    const saved = review?.script
+    if (!saved) return null
+    const current = !review.material || Date.parse(saved.savedAt ?? '') >= Date.parse(review.material.savedAt)
+    return current ? coerceScript(saved) : null
+  }, [review])
+  const script = rebuild ?? (sState === 'approved' ? savedScript : null) ?? localScript ?? parsed?.script ?? null
+  const hasScript = script !== null
+  // A script that goes away closes full screen for good: a later draft must not reopen it.
+  useEffect(() => {
+    if (!hasScript) setFull(false)
+  }, [hasScript])
   const phase = buildPhase(review, jobStatus, entries)
   const images = (review?.material?.images ?? []).map((i) => ({ name: i.name, src: smfileUrl(i.path) }))
   const approval = scriptApproval(review)
@@ -254,6 +271,7 @@ export function VideoStudio({
     const replace = review && (sState === 'stale' || open.entryId) ? review.entryId : open.entryId
     if (!review || sState === 'stale') setEntryId(open.entryId ?? null)
     onDraft(lines, replace ?? undefined)
+    setFull(false)
     setStage('script')
   }
 
@@ -269,6 +287,7 @@ export function VideoStudio({
       if (res && res.ok) {
         setRebuild(null)
         setEntryId(entry)
+        setFull(false)
         setStage('build')
         await reload()
       } else {
@@ -305,7 +324,10 @@ export function VideoStudio({
       if (res && res.ok) {
         setRedraftOpen(false)
         setNote('')
-        if (decision === 'approve') setStage('build')
+        if (decision === 'approve') {
+          setFull(false)
+          setStage('build')
+        }
         await reload()
       } else {
         showToast('error', res && !res.ok ? res.error : 'Script decision failed')
@@ -406,6 +428,52 @@ export function VideoStudio({
     </button>
   )
 
+  const approved = sState === 'approved'
+  // Same rule as ScriptStage; a started build also locks the text unless this is a rebuild.
+  const scriptReadOnly = approved || sState === 'drafting' || sState === 'redraft' || (phase !== 'idle' && !rebuild)
+  const flagged = script ? flaggedLineCount(script) : 0
+  const budget = script ? budgetReading(script, cfg.length) : null
+  /** One footer for the Script stage and for full screen. */
+  const scriptFooter: { status: ReactNode; actions: ReactNode } = {
+    status: script
+      ? `${script.lines.length} lines · ${budget?.words}/${budget?.budget} words${flagged ? ` · ${flagged} flagged` : ''}${edited ? ' · edited' : ''}`
+      : SCRIPT_STATE_LABEL[sState],
+    actions:
+      sState === 'none' ? (
+        <button type="button" onClick={() => setStage('brief')} className={STUDIO_SECONDARY}>
+          ← Go to the Brief
+        </button>
+      ) : approved ? (
+        next('build', 'See the build')
+      ) : (
+        <>
+          {sState === 'stale' && draftButton}
+          {redraftOpen ? (
+            <button
+              type="button"
+              data-testid="studio-redraft-send"
+              disabled={!decidable || !!rebuild || !note.trim()}
+              onClick={() => void decide('changes')}
+              className={STUDIO_SECONDARY}
+            >
+              Send redraft note
+            </button>
+          ) : (
+            <button type="button" data-testid="studio-redraft" disabled={!decidable || !!rebuild} onClick={() => setRedraftOpen(true)} className={STUDIO_SECONDARY}>
+              Ask for a redraft
+            </button>
+          )}
+          <button type="button" data-testid="studio-approve" disabled={!(decidable || (rebuild && !busy)) || !script} onClick={() => void decide('approve')} className={STUDIO_PRIMARY}>
+            {rebuild ? 'Approve & rebuild' : edited ? 'Approve my edits' : sState === 'stale' ? 'Keep & approve' : 'Approve script'}
+          </button>
+        </>
+      ),
+  }
+  const reviewStateText = approvedByScript
+    ? `Approved by script${approvedByScript.pipeline ? ` (${approvedByScript.pipeline})` : ''}. No one reviewed it by hand.`
+    : SCRIPT_STATE_LABEL[sState]
+  const canFull = script !== null && (stage === 'script' || (stage === 'build' && approved))
+
   let status: ReactNode = null
   let actions: ReactNode = null
   switch (stage) {
@@ -418,44 +486,10 @@ export function VideoStudio({
         </>
       )
       break
-    case 'script': {
-      const flagged = script ? flaggedLineCount(script) : 0
-      const b = script ? budgetReading(script, cfg.length) : null
-      status = script
-        ? `${script.lines.length} lines · ${b?.words}/${b?.budget} words${flagged ? ` · ${flagged} flagged` : ''}${edited ? ' · edited' : ''}`
-        : SCRIPT_STATE_LABEL[sState]
-      actions =
-        sState === 'none' ? (
-          <button type="button" onClick={() => setStage('brief')} className={STUDIO_SECONDARY}>
-            ← Go to the Brief
-          </button>
-        ) : sState === 'approved' ? (
-          next('build', 'See the build')
-        ) : (
-          <>
-            {sState === 'stale' && draftButton}
-            {redraftOpen ? (
-              <button
-                type="button"
-                data-testid="studio-redraft-send"
-                disabled={!decidable || !!rebuild || !note.trim()}
-                onClick={() => void decide('changes')}
-                className={STUDIO_SECONDARY}
-              >
-                Send redraft note
-              </button>
-            ) : (
-              <button type="button" data-testid="studio-redraft" disabled={!decidable || !!rebuild} onClick={() => setRedraftOpen(true)} className={STUDIO_SECONDARY}>
-                Ask for a redraft
-              </button>
-            )}
-            <button type="button" data-testid="studio-approve" disabled={!(decidable || (rebuild && !busy)) || !script} onClick={() => void decide('approve')} className={STUDIO_PRIMARY}>
-              {rebuild ? 'Approve & rebuild' : edited ? 'Approve my edits' : sState === 'stale' ? 'Keep & approve' : 'Approve script'}
-            </button>
-          </>
-        )
+    case 'script':
+      status = scriptFooter.status
+      actions = scriptFooter.actions
       break
-    }
     case 'look':
       status = `Style: ${cfg.style}`
       actions = next('voice', 'Voice & sound')
@@ -513,75 +547,106 @@ export function VideoStudio({
   )
 
   return (
-    <StudioShell
-      testId="video-studio"
-      title={title}
-      sub={sub}
-      pill={pill}
-      stages={stages}
-      current={stage}
-      onStage={onStage}
-      onClose={onClose}
-      rail={rail}
-      status={status}
-      actions={actions}
-    >
-      {stage === 'brief' && <BriefStage cfg={cfg} onKind={pickKind} onChange={patch} personaName={personaName} locked={!!open.entryId} />}
-      {stage === 'script' && (
-        <ScriptStage
-          state={sState}
+    <>
+      <StudioShell
+        testId="video-studio"
+        title={title}
+        sub={sub}
+        pill={pill}
+        stages={stages}
+        current={stage}
+        onStage={onStage}
+        onClose={onClose}
+        rail={rail}
+        status={status}
+        actions={full && script ? null : actions}
+        tools={
+          canFull && (
+            <button type="button" data-testid="studio-full-screen" onClick={() => setFull(true)} className={`${STUDIO_SECONDARY} flex-none`}>
+              Full screen
+            </button>
+          )
+        }
+      >
+        {stage === 'brief' && <BriefStage cfg={cfg} onKind={pickKind} onChange={patch} personaName={personaName} locked={!!open.entryId} />}
+        {stage === 'script' && (
+          <ScriptStage
+            state={sState}
+            script={script}
+            legacy={parsed?.legacy ?? false}
+            lengthS={cfg.length}
+            showCaption={kindHasCaption(cfg.kind)}
+            approvedBy={approvedBy}
+            approvedByScript={approvedByScript}
+            onChange={setScript}
+            onHear={(id, text) => void hear(id, text)}
+            hearingId={hearingId}
+            canHear={!!voices && voices.length > 0}
+            redraftOpen={redraftOpen}
+            onRedraftOpen={setRedraftOpen}
+            note={note}
+            onNote={setNote}
+            images={images}
+          />
+        )}
+        {stage === 'look' && (
+          <LookStage
+            kind={cfg.kind}
+            style={cfg.style}
+            onStyle={(style) => patch({ style })}
+            entries={entries}
+            savedStyles={savedStyles}
+            onDeleteStyle={onDeleteStyle ? deleteStyle : undefined}
+            personaName={personaName}
+            mascot={cfg.mascot}
+          />
+        )}
+        {stage === 'voice' && (
+          <VoiceStage
+            voices={voices}
+            voice={cfg.voice ?? ''}
+            onVoice={(voice) => patch({ voice })}
+            personaName={personaName}
+            script={script}
+            hearingId={hearingId}
+            onHear={(key, text, voiceId) => void hear(key, text, voiceId)}
+          />
+        )}
+        {stage === 'build' && (
+          <BuildStage
+            phase={phase}
+            reason={review?.job?.reason ?? (jobStatus?.state === 'failed' ? (jobStatus.reason ?? null) : null)}
+            images={images}
+            epicId={review?.dispatch?.epicId ?? jobStatus?.epicId ?? null}
+            onOpenSession={onOpenSession}
+            onRetry={review?.canRetry ? () => void retry() : undefined}
+            onOpenVideo={review && onOpenEntry ? () => onOpenEntry(review.entryId) : undefined}
+            approvedBy={approvedBy}
+          />
+        )}
+      </StudioShell>
+      {full && script && (
+        <ScriptReview
+          title={title}
+          stateText={reviewStateText}
           script={script}
-          legacy={parsed?.legacy ?? false}
+          readOnly={scriptReadOnly}
           lengthS={cfg.length}
           showCaption={kindHasCaption(cfg.kind)}
-          approvedBy={approvedBy}
-          approvedByScript={approvedByScript}
+          images={images}
           onChange={setScript}
           onHear={(id, text) => void hear(id, text)}
           hearingId={hearingId}
           canHear={!!voices && voices.length > 0}
-          redraftOpen={redraftOpen}
+          redraftOpen={redraftOpen && !scriptReadOnly}
           onRedraftOpen={setRedraftOpen}
           note={note}
           onNote={setNote}
-          images={images}
+          status={scriptFooter.status}
+          actions={approved ? null : scriptFooter.actions}
+          onClose={() => setFull(false)}
         />
       )}
-      {stage === 'look' && (
-        <LookStage
-          kind={cfg.kind}
-          style={cfg.style}
-          onStyle={(style) => patch({ style })}
-          entries={entries}
-          savedStyles={savedStyles}
-          onDeleteStyle={onDeleteStyle ? deleteStyle : undefined}
-          personaName={personaName}
-          mascot={cfg.mascot}
-        />
-      )}
-      {stage === 'voice' && (
-        <VoiceStage
-          voices={voices}
-          voice={cfg.voice ?? ''}
-          onVoice={(voice) => patch({ voice })}
-          personaName={personaName}
-          script={script}
-          hearingId={hearingId}
-          onHear={(key, text, voiceId) => void hear(key, text, voiceId)}
-        />
-      )}
-      {stage === 'build' && (
-        <BuildStage
-          phase={phase}
-          reason={review?.job?.reason ?? (jobStatus?.state === 'failed' ? (jobStatus.reason ?? null) : null)}
-          images={images}
-          epicId={review?.dispatch?.epicId ?? jobStatus?.epicId ?? null}
-          onOpenSession={onOpenSession}
-          onRetry={review?.canRetry ? () => void retry() : undefined}
-          onOpenVideo={review && onOpenEntry ? () => onOpenEntry(review.entryId) : undefined}
-          approvedBy={approvedBy}
-        />
-      )}
-    </StudioShell>
+    </>
   )
 }

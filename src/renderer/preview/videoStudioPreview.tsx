@@ -36,6 +36,16 @@ const svg = (bg: string, fg: string, text: string, font = 'Georgia') =>
     `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="${bg}"/><text x="320" y="190" font-family="${font}" font-size="40" text-anchor="middle" fill="${fg}">${text}</text></svg>`,
   )}`
 
+/** A tall contact sheet like the builder's: a 3-column grid of labelled frames. */
+const contactSheet = () => {
+  const frames = Array.from({ length: 15 }, (_, i) => {
+    const x = 30 + (i % 3) * 950
+    const y = 30 + Math.floor(i / 3) * 564
+    return `<rect x="${x}" y="${y}" width="920" height="534" fill="${i % 2 ? '#fbf6ec' : '#1c1612'}"/><text x="${x + 460}" y="${y + 285}" font-family="Georgia" font-size="56" text-anchor="middle" fill="${i % 2 ? '#1c1612' : '#fbf6ec'}">Frame ${i + 1}</text>`
+  }).join('')
+  return `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="2850"><rect width="2880" height="2850" fill="#d9cfbd"/>${frames}</svg>`)}`
+}
+
 function entry(id: string, title: string, style: string, kind: 'project-demo' | 'tiktok' | 'feature', lengthS: number, ago: number): ProjectVideoEntry {
   return {
     id,
@@ -70,6 +80,7 @@ function review(): VideoReview[] {
     entryId: ENTRY_ID,
     text: JSON.stringify(SCRIPT),
     images: [
+      { name: 'contact-sheet.png', path: contactSheet() },
       { name: 'image-1.png', path: svg('#1c1612', '#fbf6ec', 'Ten sessions.') },
       { name: 'image-2.png', path: svg('#fbf6ec', '#1c1612', 'One window.') },
     ],
@@ -119,6 +130,14 @@ const job: MacroJobStatus | undefined =
   reviewMode === 'building'
     ? { macroId: MACRO.id, epicId: 'epic-123', slug: 'demo-video-2', state: 'running', status: 'running', startedAt: iso(2), finishedAt: null }
     : undefined
+
+// The studio loads pictures through smfile://, which only Electron serves; unwrap the fixture's data: URLs.
+const SMFILE_DATA = 'smfile://local/data'
+const setAttribute = Element.prototype.setAttribute
+Element.prototype.setAttribute = function (name: string, value: string) {
+  const wrapped = name === 'src' && String(value).startsWith(SMFILE_DATA)
+  setAttribute.call(this, name, wrapped ? decodeURIComponent(value.slice('smfile://local/'.length)) : value)
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <div style={{ width: 1320, height: 860, display: 'flex', flexDirection: 'column', gap: 12, padding: 16, boxSizing: 'border-box' }}>

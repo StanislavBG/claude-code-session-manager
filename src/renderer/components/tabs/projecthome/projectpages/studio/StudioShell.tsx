@@ -38,6 +38,8 @@ export interface StudioShellProps<Id extends string> {
   onStage: (id: Id) => void
   onClose: () => void
   closeLabel?: string
+  /** Extra header controls, before the pill (e.g. Full screen). */
+  tools?: ReactNode
   /** The summary rail beside the stage body. */
   rail?: ReactNode
   status?: ReactNode
@@ -131,6 +133,7 @@ export function StudioShell<Id extends string>({
   onStage,
   onClose,
   closeLabel = 'Library',
+  tools,
   rail,
   status,
   actions,
@@ -164,6 +167,7 @@ export function StudioShell<Id extends string>({
             </span>
           )}
         </div>
+        {tools}
         {pill && (
           <span data-testid="studio-pill" data-tone={pill.tone} className={`flex-none rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${PILL_CLASS[pill.tone]}`}>
             {pill.text}

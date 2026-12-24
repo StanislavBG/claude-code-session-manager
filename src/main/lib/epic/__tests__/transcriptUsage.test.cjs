@@ -8,7 +8,8 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,6 +17,7 @@ const { summarizeTranscriptUsage, summarizeTranscriptFile } = require('../transc
 
 const tmpDirs = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (tmpDirs.length) await fsp.rm(tmpDirs.pop(), { recursive: true, force: true });
 });
 
@@ -99,4 +101,52 @@ test('summarizeTranscriptFile streams a file and matches the in-memory summary',
 
 test('summarizeTranscriptFile resolves null for a missing file', async () => {
   expect(await summarizeTranscriptFile(path.join(os.tmpdir(), 'sm-tu-does-not-exist.jsonl'))).toBeNull();
+});
+
+async function fixtureFile() {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-tu-'));
+  tmpDirs.push(dir);
+  const file = path.join(dir, 't.jsonl');
+  await fsp.writeFile(file, fixture().join('\n') + '\n');
+  return file;
+}
+
+test('an unchanged transcript is parsed once, and a caller cannot corrupt the kept summary', async () => {
+  const file = await fixtureFile();
+  const open = vi.spyOn(fs, 'createReadStream');
+  const first = await summarizeTranscriptFile(file);
+  first.models.corrupted = 1;
+  first.bySource.length = 0;
+  expect(await summarizeTranscriptFile(file)).toEqual(summarizeTranscriptUsage(fixture()));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+test('parallel reads of one transcript share a single parse', async () => {
+  const file = await fixtureFile();
+  const open = vi.spyOn(fs, 'createReadStream');
+  const all = await Promise.all(Array.from({ length: 8 }, () => summarizeTranscriptFile(file)));
+  for (const r of all) expect(r).toEqual(summarizeTranscriptUsage(fixture()));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+test('a transcript that gained a line is parsed again', async () => {
+  const file = await fixtureFile();
+  await summarizeTranscriptFile(file);
+  const extra = asst('later-call', u(7, 0, 0, 9), []);
+  await fsp.appendFile(file, extra + '\n');
+  expect(await summarizeTranscriptFile(file)).toEqual(summarizeTranscriptUsage([...fixture(), extra]));
+});
+
+test('a failed read is not kept: the next read tries again', async () => {
+  const file = await fixtureFile();
+  vi.spyOn(fs, 'createReadStream').mockImplementationOnce(() => { throw new Error('EIO'); });
+  expect(await summarizeTranscriptFile(file)).toBeNull();
+  expect(await summarizeTranscriptFile(file)).toEqual(summarizeTranscriptUsage(fixture()));
+});
+
+test('a deleted transcript reads as null even after it was summarized', async () => {
+  const file = await fixtureFile();
+  await summarizeTranscriptFile(file);
+  await fsp.rm(file);
+  expect(await summarizeTranscriptFile(file)).toBeNull();
 });

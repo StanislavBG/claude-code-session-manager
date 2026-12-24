@@ -167,17 +167,8 @@ function summarizeTranscriptUsage(lines) {
   return acc.finish();
 }
 
-/**
- * Stream a transcript file line by line.
- * @param {string} filePath
- * @returns {Promise<ReturnType<typeof summarizeTranscriptUsage> | null>}
- */
-async function summarizeTranscriptFile(filePath) {
-  try {
-    await fs.promises.access(filePath, fs.constants.R_OK);
-  } catch {
-    return null;
-  }
+/** Read and parse the whole file; null on failure. */
+async function parseTranscriptFile(filePath) {
   const acc = createAccumulator();
   try {
     const stream = fs.createReadStream(filePath, { encoding: 'utf8' });
@@ -192,6 +183,41 @@ async function summarizeTranscriptFile(filePath) {
     return null;
   }
   return acc.finish();
+}
+
+// Transcripts are append-only and run to many MB, and an outside app asks about dozens of
+// sessions in one go. Holds only the small summaries, least recently used dropped first.
+const MAX_SUMMARIES = 500;
+/** filePath -> { stamp, summary: Promise<summary | null> } — a pending promise is shared by parallel readers. */
+const summaries = new Map();
+
+/**
+ * Summarize a transcript file, re-parsing it only when its identity, size or mtime changed.
+ * The stamp is taken before the read, so a line added mid-read forces a re-parse next time.
+ * @param {string} filePath
+ * @returns {Promise<ReturnType<typeof summarizeTranscriptUsage> | null>}
+ */
+async function summarizeTranscriptFile(filePath) {
+  let stamp;
+  try {
+    const st = await fs.promises.stat(filePath);
+    stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    summaries.delete(filePath);
+    return null;
+  }
+  let entry = summaries.get(filePath);
+  if (!entry || entry.stamp !== stamp) entry = { stamp, summary: parseTranscriptFile(filePath) };
+  summaries.delete(filePath);
+  summaries.set(filePath, entry);
+  if (summaries.size > MAX_SUMMARIES) summaries.delete(summaries.keys().next().value);
+
+  const summary = await entry.summary;
+  if (!summary) {
+    if (summaries.get(filePath) === entry) summaries.delete(filePath);
+    return null;
+  }
+  return structuredClone(summary);
 }
 
 module.exports = { summarizeTranscriptUsage, summarizeTranscriptFile };

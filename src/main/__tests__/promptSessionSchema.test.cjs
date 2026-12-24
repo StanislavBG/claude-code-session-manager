@@ -220,3 +220,22 @@ test('packs: bounded string ids (unknown ids kept) round-trip; 17 entries or a 6
   expect(PromptSessionSchema.safeParse({ ...base, packs: ['p'.repeat(65)] }).success).toBe(false);
   expect(PromptSessionSchema.safeParse({ ...base, packs: ['p'.repeat(64)] }).success).toBe(true);
 });
+
+test('worktree.subdir is optional and survives parsing', () => {
+  const worktree = { dir: '/w/epic', branch: 'sm-epic/e', baseCwd: '/repo/packages/app', status: 'active' };
+  const record = {
+    id: 'epic-abc12345',
+    cwd: '/repo/packages/app',
+    goalText: 'do the thing',
+    claudeSessionId: 'c1b2a3d4-0000-0000-0000-000000000000',
+    status: 'active',
+    createdAt: '2026-08-02T00:00:00.000Z',
+    completedAt: null,
+  };
+  const withSubdir = PromptSessionSchema.safeParse({ ...record, worktree: { ...worktree, subdir: 'packages/app' } });
+  expect(withSubdir.success).toBe(true);
+  expect(withSubdir.data.worktree.subdir).toBe('packages/app');
+  const without = PromptSessionSchema.safeParse({ ...record, worktree });
+  expect(without.success).toBe(true);
+  expect(without.data.worktree).not.toHaveProperty('subdir');
+});

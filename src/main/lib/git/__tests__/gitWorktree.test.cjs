@@ -3120,3 +3120,45 @@ test('[epic lock] a job worktree is not locked', async () => {
   expect(res.ok).toBe(true);
   expect(porcelainBlockFor(res.dir)).not.toMatch(/^locked/m);
 });
+
+test('projectFolderInRepo reports where a folder sits in its repo and never throws', async () => {
+  const { projectFolderInRepo } = gitWorktree;
+  const outside = { inRepo: false, hasCommit: false, prefix: '', committed: false };
+  expect(await projectFolderInRepo(repoCwd)).toEqual({ inRepo: true, hasCommit: true, prefix: '', committed: true });
+
+  const app = path.join(repoCwd, 'packages', 'app');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'a.txt'), 'a\n');
+  expect(await projectFolderInRepo(app)).toEqual({ inRepo: true, hasCommit: true, prefix: 'packages/app', committed: false });
+  git(['add', 'packages'], repoCwd);
+  git(['commit', '-q', '-m', 'app'], repoCwd);
+  expect(await projectFolderInRepo(app)).toEqual({ inRepo: true, hasCommit: true, prefix: 'packages/app', committed: true });
+
+  const unborn = path.join(tmpRoot, 'unborn');
+  fs.mkdirSync(path.join(unborn, 'sub'), { recursive: true });
+  git(['init', '-q'], unborn);
+  expect(await projectFolderInRepo(unborn)).toEqual({ inRepo: true, hasCommit: false, prefix: '', committed: false });
+  expect(await projectFolderInRepo(path.join(unborn, 'sub'))).toEqual({ inRepo: true, hasCommit: false, prefix: 'sub', committed: false });
+
+  const plain = path.join(tmpRoot, 'plain');
+  fs.mkdirSync(plain);
+  expect(await projectFolderInRepo(plain)).toEqual(outside);
+  expect(await projectFolderInRepo(path.join(tmpRoot, 'missing'))).toEqual(outside);
+  expect(await projectFolderInRepo(undefined)).toEqual(outside);
+});
+
+test('[job] a subfolder project still links its deps at the worktree top', async () => {
+  const app = path.join(repoCwd, 'app');
+  fs.mkdirSync(app);
+  fs.writeFileSync(path.join(app, 'a.txt'), 'a\n');
+  fs.writeFileSync(path.join(repoCwd, '.gitignore'), 'node_modules/\n');
+  git(['add', 'app', '.gitignore'], repoCwd);
+  git(['commit', '-q', '-m', 'app'], repoCwd);
+  fs.mkdirSync(path.join(app, 'node_modules', 'dep'), { recursive: true });
+  const r = await gitWorktree.createJobWorktree({ cwd: app, slug: '1-sub' });
+  expect(r.ok).toBe(true);
+  expect(fs.existsSync(path.join(r.dir, 'node_modules', 'dep'))).toBe(true);
+  expect(fs.existsSync(path.join(r.dir, 'app', 'node_modules'))).toBe(false);
+  expect(git(['status', '--porcelain'], r.dir)).toBe('');
+  await gitWorktree.cleanupJobWorktree({ cwd: app, dir: r.dir, branch: r.branch });
+});

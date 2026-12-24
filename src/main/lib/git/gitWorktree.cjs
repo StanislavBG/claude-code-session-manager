@@ -289,6 +289,35 @@ async function isGitRepo(cwd) {
 }
 
 /**
+ * Where `cwd` sits inside its git repo. The single home of the rule "a project
+ * folder can be isolated only when its repo's HEAD contains it" — a worktree
+ * checks out HEAD, so an uncommitted folder would not exist in it.
+ * `prefix` is the path from the repo's top level: forward slashes, no trailing
+ * slash, '' at the top; git resolves symlinks in `cwd`. Any git failure reads
+ * as "not in a repo" / "not committed". Never throws.
+ * @param {string} cwd
+ * @returns {Promise<{ inRepo: boolean, hasCommit: boolean, prefix: string, committed: boolean }>}
+ */
+async function projectFolderInRepo(cwd) {
+  const out = { inRepo: false, hasCommit: false, prefix: '', committed: false };
+  if (!cwd || typeof cwd !== 'string') return out;
+  try {
+    const raw = await execGit(['rev-parse', '--show-prefix'], { cwd, timeout: 10_000 });
+    out.prefix = raw.replace(/\r?\n$/, '').replace(/\/$/, '');
+    out.inRepo = true;
+  } catch { return out; }
+  const resolves = async (spec) => {
+    try {
+      await execGit(['rev-parse', '--verify', '--quiet', spec], { cwd, timeout: 10_000 });
+      return true;
+    } catch { return false; }
+  };
+  out.hasCommit = await resolves('HEAD');
+  if (out.hasCommit) out.committed = !out.prefix || await resolves(`HEAD:${out.prefix}`);
+  return out;
+}
+
+/**
  * True when `cwd`'s own working tree (not any worktree) has zero pending
  * changes to TRACKED files (modified or staged). Untracked files are
  * deliberately excluded (`--untracked-files=no`): an untracked file is never
@@ -1008,6 +1037,11 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   // start point stays the name 'HEAD' and the result omits forkSha.
   const forkSha = resolvedFromRefSha || await tryResolveCommit(cwd, 'HEAD^{commit}');
 
+  // An Epic of a repo-subfolder project gets its dependency links in that same
+  // subfolder of the worktree. Jobs still link at the worktree top.
+  const depsPrefix = kind === 'epic' ? (await projectFolderInRepo(cwd)).prefix : '';
+  const depsDirIn = (top) => (depsPrefix ? path.join(top, depsPrefix) : top);
+
   // Epic mint is idempotent: a live Epic checkout (registered on its own
   // branch) is returned untouched — the leftover teardown below would delete
   // a running session's worktree. Runs before the slot reservation so a
@@ -1019,7 +1053,7 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
       // node_modules links are a snapshot from mint time: pick up packages main gained
       // since (and drop links main lost). Best-effort — never fails the reuse.
       try {
-        const sync = await require('./worktreeDeps.cjs').syncNodeModulesLinks({ mainCwd: cwd, worktreeCwd: epicDir });
+        const sync = await require('./worktreeDeps.cjs').syncNodeModulesLinks({ mainCwd: cwd, worktreeCwd: depsDirIn(epicDir) });
         if (sync && (sync.added || sync.removed || sync.kept)) console.log(`[gitWorktree] synced dep links: +${sync.added} -${sync.removed} kept=${sync.kept} -> ${epicDir}`);
       } catch (err) {
         console.warn(`[gitWorktree] dep link sync failed for ${epicDir}: ${(err && err.message) || err}`);
@@ -1070,7 +1104,7 @@ async function createWorktree({ kind, cwd, key, fromRef }) {
   let setup = { ran: false, ok: false, reason: 'dep-link-disabled', waitedMs: 0, ms: 0, commands: [] };
   if (process.env.SM_WORKTREE_DEP_LINK_DISABLE !== '1') {
     try {
-      const deps = await require('./worktreeDeps.cjs').linkDependencyDirs({ mainCwd: cwd, worktreeCwd: dir });
+      const deps = await require('./worktreeDeps.cjs').linkDependencyDirs({ mainCwd: cwd, worktreeCwd: depsDirIn(dir) });
       setup = deps.setup;
       if (deps.linked.length) console.log(`[gitWorktree] linked deps: ${deps.linked.join(', ')} -> ${dir}`);
     } catch (err) {
@@ -3761,6 +3795,7 @@ module.exports = {
   getMaxConcurrentWorktrees,
   getStaleSweepAgeMs,
   isGitRepo,
+  projectFolderInRepo,
   unquotePorcelainPath,
   isBaseTreeClean,
   worktreeDirFor,

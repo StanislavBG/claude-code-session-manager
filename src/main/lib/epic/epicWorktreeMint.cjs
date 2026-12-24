@@ -42,8 +42,9 @@ const { validatePath } = require('../../config.cjs');
  * createEpicWorktreeViaIpc(cwd, epicId) → Promise<EpicWorktree | null>
  *
  * Returns the `worktree` field shape (`{ dir, branch, baseCwd, status,
- * carriedPaths }`) ready to persist onto the Epic record on success, or
- * `null` for a restored Epic or on any failure — createEpicWorktree/
+ * carriedPaths, subdir }`) ready to persist onto the Epic record on success
+ * (`subdir` only when the project is a subfolder of its repo), or `null` for a
+ * restored Epic, a project folder not committed in its repo, or any failure — createEpicWorktree/
  * createWorktree never throw, and neither does isRestoredEpic, so this
  * never does either.
  */
@@ -125,6 +126,14 @@ async function mintEpicWorktree(cwd, epicId) {
     console.log(`[epicWorktreeMint] ${epicId}: not isolated (restored-session)`);
     return null;
   }
+  // A worktree holds HEAD's content, so a project folder HEAD lacks would be
+  // missing from it: run in the project folder instead. A non-repo or an unborn
+  // HEAD falls through — createEpicWorktree reports those itself.
+  const folder = await gitWorktree.projectFolderInRepo(cwd);
+  if (folder.hasCommit && !folder.committed) {
+    console.log(`[epicWorktreeMint] ${epicId}: not isolated (project folder is not committed in its repo)`);
+    return null;
+  }
   const result = await gitWorktree.createEpicWorktree({ cwd, epicId });
   if (!result.ok) {
     console.log(`[epicWorktreeMint] ${epicId}: not isolated (${result.reason})`);
@@ -141,6 +150,8 @@ async function mintEpicWorktree(cwd, epicId) {
     branch: result.branch,
     baseCwd: result.baseCwd,
     status: 'active',
+    // dir stays the worktree top; subdir is the project's folder inside it.
+    ...(folder.prefix ? { subdir: folder.prefix } : {}),
     ...(Array.isArray(result.carriedPaths) && result.carriedPaths.length ? { carriedPaths: result.carriedPaths } : {}),
   };
 }

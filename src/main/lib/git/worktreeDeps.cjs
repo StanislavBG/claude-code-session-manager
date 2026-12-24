@@ -21,7 +21,8 @@
  * dependencies and executors park needs_review. A gitignore pattern like
  * `node_modules/` (trailing slash) matches directories only and a symlink is
  * not a directory, so each linked name is also written to the repo's shared
- * `info/exclude` as `/<name>` — otherwise the link shows as untracked and the
+ * `info/exclude` as `/<name>` (`/<subfolder>/<name>` when
+ * worktreeCwd is a subfolder of the worktree) — otherwise the link shows as untracked and the
  * job parks as `uncommitted_changes`.
  *
  * pnpm projects are the exception for node_modules: `pnpm install` purges and
@@ -287,7 +288,8 @@ function installPnpmModules(worktreeCwd) {
 
 async function addExcludeLines(mainCwd, lines) {
   const out = (await execGit(mainCwd, ['rev-parse', '--git-common-dir'], { timeout: 10_000 })).trim();
-  const commonDir = path.resolve(mainCwd, out);
+  // git answers relative to the real cwd, so a symlinked mainCwd must be resolved first.
+  const commonDir = path.resolve(fs.realpathSync(mainCwd), out);
   const file = path.join(commonDir, 'info', 'exclude');
   let existing = '';
   try { existing = fs.readFileSync(file, 'utf8'); } catch { /* absent */ }
@@ -299,8 +301,15 @@ async function addExcludeLines(mainCwd, lines) {
   fs.appendFileSync(file, `${sep}${missing.join('\n')}\n`);
 }
 
-function addExcludes(mainCwd, names) {
-  return addExcludeLines(mainCwd, names.map((n) => `/${n}`));
+/**
+ * Exclude `names` (relative to worktreeCwd). info/exclude patterns are anchored at the repo
+ * top, so when worktreeCwd is a subfolder of its worktree the line is `/<prefix>/<name>`,
+ * with the prefix's glob characters escaped. Rejects when worktreeCwd is missing.
+ */
+async function addExcludes(mainCwd, worktreeCwd, names) {
+  const raw = await execGit(worktreeCwd, ['rev-parse', '--show-prefix'], { timeout: 10_000 });
+  const prefix = raw.replace(/\r?\n$/, '').replace(/[\\*?[\]]/g, '\\$&'); // '' or 'a/b/'
+  await addExcludeLines(mainCwd, names.map((n) => `/${prefix}${n}`));
 }
 
 /**
@@ -356,7 +365,7 @@ async function linkNestedNodeModules(mainCwd, worktreeCwd, linked, skipped) {
         continue;
       }
       try {
-        await addExcludes(mainCwd, [rel]);
+        await addExcludes(mainCwd, worktreeCwd, [rel]);
         linked.push(rel);
       } catch (err) {
         try { fs.rmSync(dest, { recursive: true, force: true }); } catch { /* best-effort */ }
@@ -389,12 +398,12 @@ async function linkDependencyDirs({ mainCwd, worktreeCwd, names = DEFAULT_DEP_DI
         continue;
       }
       if ((name === '.venv' || name === 'venv') && isUvProject(mainCwd)) {
-        await addExcludes(mainCwd, [name]);
+        await addExcludes(mainCwd, worktreeCwd, [name]);
         (await installUvEnv(worktreeCwd, name) ? installed : skipped).push(name);
         continue;
       }
       // Exclude first: a link without its exclude line would dirty status.
-      await addExcludes(mainCwd, [name]);
+      await addExcludes(mainCwd, worktreeCwd, [name]);
       if (name === 'node_modules') linkModulesEntries(src, dest);
       else fs.symlinkSync(src, dest, 'dir');
       linked.push(name);

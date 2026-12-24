@@ -164,6 +164,10 @@ export interface PromptSession {
     branch: string
     baseCwd: string
     status: 'active' | 'needs_merge_resolution' | 'merged' | 'disabled'
+    /** The project's folder inside `dir` (forward slashes, no trailing slash)
+     *  when the project is a subfolder of a larger repo; `dir` is always the
+     *  top of the repo's copy. Absent when the project is the repo's top. */
+    subdir?: string
     /** Set alongside `status: 'needs_merge_resolution'` — the reason
      *  gitWorktree.cjs's `integrateEpicBranch` returned for the real
      *  conflict (PRD 1034/lib/epic/epicWorktreeMerge.cjs), so a conflict banner

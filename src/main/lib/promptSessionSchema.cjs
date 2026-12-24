@@ -85,6 +85,9 @@ const EpicWorktreeSchema = z.object({
   branch: z.string(),
   baseCwd: z.string(),
   status: z.enum(['active', 'needs_merge_resolution', 'merged', 'disabled']),
+  // Project folder inside `dir` when the project is a subfolder of its repo.
+  // Plain optional string: a refinement that fails would drop the whole Epic.
+  subdir: z.string().optional(),
 });
 
 // Mirrors PromptSession (src/renderer/state/promptSessions.ts:29-76).

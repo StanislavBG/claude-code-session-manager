@@ -625,3 +625,22 @@ test('sync is a no-op under SM_WORKTREE_DEP_LINK_DISABLE=1 and never throws on a
 });
 
 function exists(p) { try { fs.lstatSync(p); return true; } catch { return false; } }
+
+test('links into a repo subfolder are excluded at that folder, glob characters escaped', async () => {
+  const rel = 'packages/app [x]';
+  for (const d of [rel, `${rel}/web`]) {
+    fs.mkdirSync(path.join(main, d), { recursive: true });
+    fs.writeFileSync(path.join(main, d, 'package.json'), '{}');
+  }
+  git(main, 'add', 'packages');
+  git(main, 'commit', '-q', '-m', 'app');
+  git(wt, 'merge', '-q', '--ff-only', 'main');
+  for (const d of [`${rel}/node_modules/dep`, `${rel}/.venv`, `${rel}/web/node_modules/dep`]) fs.mkdirSync(path.join(main, d), { recursive: true });
+
+  const r = await linkDependencyDirs({ mainCwd: path.join(main, rel), worktreeCwd: path.join(wt, rel) });
+  expect(r.linked).toEqual(['node_modules', '.venv', 'web/node_modules']);
+  expect(git(wt, 'status', '--porcelain')).toBe('');
+  const exclude = fs.readFileSync(path.join(main, '.git', 'info', 'exclude'), 'utf8').split('\n');
+  expect(exclude).toContain('/packages/app \\[x\\]/.venv');
+  expect(exclude).not.toContain('/.venv');
+});

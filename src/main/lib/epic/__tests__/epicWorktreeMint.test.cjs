@@ -227,3 +227,97 @@ describe('restored-session Epics stay in the project checkout', () => {
     expect(git(['branch', '--list', `sm-epic/${epicId}`], cwd).trim()).toBe('');
   });
 });
+
+describe('a project that is a subfolder of a larger repo', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const NOT_COMMITTED = 'not isolated (project folder is not committed in its repo)';
+
+  /** Repo with a committed packages/app holding an ignored node_modules and .venv. */
+  async function mkSubfolderRepo() {
+    const repo = await mkRepoCwd();
+    const app = path.join(repo, 'packages', 'app');
+    fs.mkdirSync(app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'app.txt'), 'app\n');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.venv/\n');
+    git(['add', 'packages', '.gitignore'], repo);
+    git(['commit', '-q', '-m', 'app'], repo);
+    fs.mkdirSync(path.join(app, 'node_modules', 'dep'), { recursive: true });
+    fs.mkdirSync(path.join(app, '.venv'));
+    return { repo, app };
+  }
+
+  test('committed subfolder: subdir is recorded, deps are linked there, status stays clean, reuse syncs there', async () => {
+    const { app } = await mkSubfolderRepo();
+    const result = await handler(null, { cwd: app, epicId: 'epic-sub-1' });
+    expect(result.subdir).toBe('packages/app');
+    expect(result.baseCwd).toBe(app);
+    // dir stays the top of the repo's copy.
+    expect(fs.existsSync(path.join(result.dir, 'README.md'))).toBe(true);
+    const wtApp = path.join(result.dir, 'packages', 'app');
+    expect(fs.readlinkSync(path.join(wtApp, 'node_modules', 'dep'))).toBe(path.join(app, 'node_modules', 'dep'));
+    expect(fs.readlinkSync(path.join(wtApp, '.venv'))).toBe(path.join(app, '.venv'));
+    expect(fs.existsSync(path.join(result.dir, 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(result.dir, '.venv'))).toBe(false);
+    expect(git(['status', '--porcelain'], result.dir)).toBe('');
+
+    fs.mkdirSync(path.join(app, 'node_modules', 'later'));
+    const again = await handler(null, { cwd: app, epicId: 'epic-sub-1' });
+    expect(again.dir).toBe(result.dir);
+    expect(again.subdir).toBe('packages/app');
+    expect(fs.readlinkSync(path.join(wtApp, 'node_modules', 'later'))).toBe(path.join(app, 'node_modules', 'later'));
+    expect(git(['status', '--porcelain'], result.dir)).toBe('');
+  });
+
+  test('repo root: no subdir key, deps linked at the worktree top', async () => {
+    const { repo } = await mkSubfolderRepo();
+    fs.mkdirSync(path.join(repo, 'node_modules', 'dep'), { recursive: true });
+    const result = await handler(null, { cwd: repo, epicId: 'epic-sub-root' });
+    expect(result).not.toBeNull();
+    expect(result).not.toHaveProperty('subdir');
+    expect(fs.readlinkSync(path.join(result.dir, 'node_modules', 'dep'))).toBe(path.join(repo, 'node_modules', 'dep'));
+    expect(git(['status', '--porcelain'], result.dir)).toBe('');
+  });
+
+  test('uncommitted subfolder: null, no worktree, no branch, one log line', async () => {
+    const repo = await mkRepoCwd();
+    const cwd = path.join(repo, 'packages', 'new');
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'x.txt'), 'x\n');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await handler(null, { cwd, epicId: 'epic-sub-2' })).toBeNull();
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('epic-sub-2'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0].endsWith(NOT_COMMITTED)).toBe(true);
+    expect(git(['worktree', 'list', '--porcelain'], repo).match(/^worktree /gm)).toHaveLength(1);
+    expect(git(['branch', '--list', 'sm-epic/*'], repo).trim()).toBe('');
+  });
+
+  test('a subfolder reached through a symlink records its path in the repo', async () => {
+    const { app } = await mkSubfolderRepo();
+    const linkRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-epicworktreemint-link-'));
+    config.addAllowedRoot(linkRoot);
+    const link = path.join(linkRoot, 'my-app');
+    fs.symlinkSync(app, link, 'dir');
+    try {
+      const result = await handler(null, { cwd: link, epicId: 'epic-sub-3' });
+      expect(result.subdir).toBe('packages/app');
+      expect(result.baseCwd).toBe(link);
+      expect(fs.existsSync(path.join(result.dir, 'packages', 'app', 'node_modules', 'dep'))).toBe(true);
+      expect(git(['status', '--porcelain'], result.dir)).toBe('');
+    } finally {
+      await fsp.rm(linkRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('a repo with no commits resolves to null without the not-committed line', async () => {
+    const repo = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-epicworktreemint-unborn-'));
+    config.addAllowedRoot(repo);
+    tmpDirs.push(repo);
+    git(['init', '-q'], repo);
+    const cwd = path.join(repo, 'packages', 'app');
+    fs.mkdirSync(cwd, { recursive: true });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await handler(null, { cwd, epicId: 'epic-sub-4' })).toBeNull();
+    expect(log.mock.calls.some((c) => String(c[0]).includes(NOT_COMMITTED))).toBe(false);
+  });
+});

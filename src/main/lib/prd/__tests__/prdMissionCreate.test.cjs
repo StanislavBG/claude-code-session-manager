@@ -18,6 +18,7 @@ const config = require('../../../config.cjs');
 const { registerAdminRoute, createPrd, STANDARDS_PATH } = require('../prdCreate.cjs');
 const { parsePrdFile } = require('../prdFrontmatter.cjs');
 const { normalizeMissionBrief } = require('../../scheduler/missionBrief.cjs');
+const { setMissionLoopReadyForTest, MISSION_LOOP_NOT_READY_ERROR } = require('../../scheduler/missionLoopSwitch.cjs');
 const gitWorktree = require('../../git/gitWorktree.cjs');
 const { markProjectDir } = require('../../../../../tests/helpers/projectMarker.cjs');
 
@@ -42,6 +43,7 @@ function makeProject(dir) {
 }
 
 beforeEach(() => {
+  setMissionLoopReadyForTest(true);
   savedDisable = process.env.SM_JOB_WORKTREE_DISABLE;
   delete process.env.SM_JOB_WORKTREE_DISABLE;
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-prd-mission-create-')));
@@ -67,6 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setMissionLoopReadyForTest(null);
   if (savedDisable === undefined) delete process.env.SM_JOB_WORKTREE_DISABLE;
   else process.env.SM_JOB_WORKTREE_DISABLE = savedDisable;
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -127,6 +130,12 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
     expect(frontmatter.agentType).toBe('maker');
   });
 
+  test('a build that cannot run the loop refuses a mission and still takes a plain PRD', async () => {
+    setMissionLoopReadyForTest(false);
+    expect(await refused(prd('m', { mission: brief() }))).toContain(MISSION_LOOP_NOT_READY_ERROR);
+    expect((await create(prd('p'))).status).toBe(200);
+  });
+
   test('another named mission is kept', async () => {
     const r = await create(prd('m', { mission: brief(), agentType: 'forma-artist' }));
     expect(r.status).toBe(200);
@@ -165,21 +174,24 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
 
   describe('no job worktree', () => {
     // The refusal must carry the reason createWorktree itself gives.
-    const refusedLikeWorktree = async (dir, reason) => {
+    const refusalsAt = async (dir) => {
       const wt = await gitWorktree.createJobWorktree({ cwd: dir, slug: 'probe' });
       expect(wt.ok).toBe(false);
-      expect(wt.reason).toMatch(reason);
       cwd = dir;
-      expect(await refused(prd('m', { mission: brief() }))).toContain(wt.reason);
+      return { worktree: wt.reason, create: await refused(prd('m', { mission: brief() })) };
     };
 
     test('not a git repository', async () => {
-      await refusedLikeWorktree(makeProject(path.join(tmp, 'no-git')), /not a git repository/);
+      const r = await refusalsAt(makeProject(path.join(tmp, 'no-git')));
+      expect(r.worktree).toMatch(/not a git repository/);
+      expect(r.create).toContain(r.worktree);
     });
 
     test('isolation off', async () => {
       process.env.SM_JOB_WORKTREE_DISABLE = '1';
-      await refusedLikeWorktree(cwd, /SM_JOB_WORKTREE_DISABLE/);
+      const r = await refusalsAt(cwd);
+      expect(r.worktree).toMatch(/SM_JOB_WORKTREE_DISABLE/);
+      expect(r.create).toContain(r.worktree);
     });
 
     test('project folder not committed', async () => {
@@ -190,13 +202,17 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
       git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
       const link = path.join(tmp, 'link');
       fs.symlinkSync(makeProject(path.join(repo, 'sub')), link);
-      await refusedLikeWorktree(link, /not committed in its repo: sub/);
+      const r = await refusalsAt(link);
+      expect(r.worktree).toMatch(/not committed in its repo: sub/);
+      expect(r.create).toContain(r.worktree);
     });
 
     test('a repository without a commit', async () => {
       const dir = makeProject(path.join(tmp, 'unborn'));
       git(dir, 'init', '-q');
-      await refusedLikeWorktree(dir, /no commit/);
+      const r = await refusalsAt(dir);
+      expect(r.worktree).toMatch(/no commit/);
+      expect(r.create).toContain(r.worktree);
     });
 
     test('a PRD without mission is still accepted', async () => {

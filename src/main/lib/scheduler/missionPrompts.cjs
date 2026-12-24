@@ -82,7 +82,7 @@ function lastRoundSection(last, best, qualities) {
   if (!isScored(last)) {
     return `Round ${last ? last.round : '?'} was not scored: it had no commit and no evidence for the judge to read. Commit your work and put evidence in the evidence folder this time.`;
   }
-  const fixes = (Array.isArray(last.fixes) ? last.fixes : []).map((f, i) => `${i + 1}. ${neutralize(f)}`).join('\n');
+  const fixes = (Array.isArray(last.fixes) ? last.fixes : []).map((/** @type {string} */ f, /** @type {number} */ i) => `${i + 1}. ${neutralize(f)}`).join('\n');
   return [
     `Round ${last.round} scores (total ${roundTotal(last)}):`,
     scoreLines(last, qualities),

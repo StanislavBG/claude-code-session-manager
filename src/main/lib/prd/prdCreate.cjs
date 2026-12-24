@@ -37,6 +37,7 @@ const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineLis
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
 const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
+const { missionLoopReady, MISSION_LOOP_NOT_READY_ERROR } = require('../scheduler/missionLoopSwitch.cjs');
 const { worktreeRefusal } = require('../git/gitWorktree.cjs');
 const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
 const { qualifiesForReview, planReviewEnabled } = require('../../scheduler/planReviewHold.cjs');
@@ -68,6 +69,7 @@ const MISSION_REFUSED_AGENT_TYPES = new Set(['validator', 'plan-reviewer', 'judg
  * @returns {Promise<{ ok: true, value: object, agentType: string } | { ok: false, error: string }>}
  */
 async function checkMission({ mission, agentType, deliverable }, cwd) {
+  if (!missionLoopReady()) return { ok: false, error: MISSION_LOOP_NOT_READY_ERROR };
   const brief = normalizeMissionBrief(mission);
   if (!brief.ok) return { ok: false, error: `mission: ${brief.error}` };
   if (MISSION_REFUSED_AGENT_TYPES.has(agentType)) {

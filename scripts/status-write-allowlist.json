@@ -12,6 +12,7 @@
     { "file": "src/main/lib/feedback-remote/needsYouStore.cjs", "match": "it.status = 'answered';", "reason": "Needs-you inbox item state, not a job/Epic/Task" },
     { "file": "src/main/lib/feedback-remote/customerFeedbackInbox.cjs", "match": "it.status = status;", "reason": "customer-feedback inbox item state, not a job/Epic/Task" },
     { "file": "src/main/lib/epic/epicOutsideState.cjs", "match": "k.status = k.row", "reason": "read-only derived summary object built from queue rows/check-in events; nothing persisted" },
-    { "file": "src/main/lib/persona-macro/macroJobStatus.cjs", "match": "st.status = AWAITING_REVIEW;", "reason": "derived macro display status object returned to the UI; the queue row is untouched" }
+    { "file": "src/main/lib/persona-macro/macroJobStatus.cjs", "match": "st.status = AWAITING_REVIEW;", "reason": "derived macro display status object returned to the UI; the queue row is untouched" },
+    { "file": "src/main/lib/scheduler/missionLoop.cjs", "match": "round.status = 'judge-failed';", "reason": "state of one round inside a mission loop record (mission.json), not a job/Epic/Task" }
   ]
 }

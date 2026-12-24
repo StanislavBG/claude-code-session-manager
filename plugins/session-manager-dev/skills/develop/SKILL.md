@@ -123,7 +123,7 @@ three failure modes have different fixes:
    validation (for UI: which screenshot, light and dark, proves which criterion).
 4. **Plans of 3+ PRDs, or any chain, are held for an independent plan review before dispatch**
    (`held: plan-review`). `SM_PLAN_REVIEW=0` is off;
-   `SM_PLAN_REVIEW_HOLD_MINUTES` is the timeout.
+   `SM_PLAN_REVIEW_HOLD_MINUTES` is the timeout, counted from the review's start.
 5. **Tests and security go inside the feature's own PRD** as criteria (security when it
    touches input, auth or data), never as follow-ups. Why: TDD needs the test with the code;
    security is decided while writing it. Also check quality (performance, error handling).
@@ -313,7 +313,8 @@ Rules:
       `VERIFIED` with nothing open means Done: write the final report.
    3. **A PLAN REVIEWED digest.** Apply amendments via `scheduler_update_prd`, give a one-line
       reason per rejected finding, then release with one `scheduler_release_plan` call
-      (`rereview` only after a block, once).
+      (`rereview` only after a block, once). Each finding under `Already landed` becomes a fix
+      PRD or a one-line close reason.
    4. **A `PRECONDITION HOLD` notice** is not a park and not a fix-wave trigger. Do nothing — no
       reset, no edit, no fix PRD; the scheduler re-checks the preflight on its own. State the
       missing precondition in the report. Why: only a person can supply it.

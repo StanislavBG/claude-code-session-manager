@@ -129,6 +129,10 @@ REVIEWED:</code>. It lists each work order's decision, its findings, and the edi
 suggests. The planning session then applies the edits it agrees with. For any finding it rejects, it gives a
 one-line reason, and a rejection with no reason is refused.</p>
 
+<p>Some work orders may finish before the review lands, for example after a timeout. Their findings
+are not lost. The message lists them under <strong>Already landed</strong>. A finished work order
+can no longer be edited, so the planning session can queue a fix instead.</p>
+
 <h3>Release</h3>
 
 <ol class="manual-steps">
@@ -143,8 +147,11 @@ one-line reason, and a rejection with no reason is refused.</p>
   is released or times out.</li>
   <li><strong>A block can be re-checked once.</strong> After a <code>block</code>, the planning session may
   ask for one more review of the revised plan, and no more than one.</li>
-  <li><strong>A timeout releases it.</strong> A hold never lasts forever. If nobody releases the
-  plan within 4 hours of the hold starting, the Scheduler releases it. Set <code>SM_PLAN_REVIEW_HOLD_MINUTES</code> to
+  <li><strong>A timeout releases it.</strong> A review starts before the project's other
+  waiting work. The 4-hour limit does not run while the review waits its turn. It counts from the
+  moment the review starts. When the review lands, the 4 hours start again from that moment. If
+  nobody releases the plan in that time, the Scheduler does. If the review cannot start at all, the
+  limit still runs, so a broken review never holds a plan forever. Set <code>SM_PLAN_REVIEW_HOLD_MINUTES</code> to
   change the length.</li>
 </ol>
 

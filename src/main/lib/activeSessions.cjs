@@ -19,10 +19,15 @@ const { worktreeMainRootOf } = cwdClassify;
 
 const HOME = os.homedir();
 const TMPDIR = os.tmpdir();
+// Both spellings of the temp folder: on macOS os.tmpdir() is /var/… while
+// transcripts record its realpath, /private/var/….
+const TMPDIR_SPELLINGS = (() => {
+  try { return [...new Set([TMPDIR, fs.realpathSync(TMPDIR)])]; } catch { return [TMPDIR]; }
+})();
 
 // The last-resort drop targets for addCwd's tmp guard.
 //   - exactDropCwds: dropped only on an EXACT match — os.tmpdir() itself
-//     (e.g. `/tmp`). NOT a prefix match: this codebase's own test suite
+//     (e.g. `/tmp`), in either spelling. NOT a prefix match: this codebase's own test suite
 //     routinely stubs HOME to a tmp dir and nests a fake project cwd
 //     underneath it, a legitimate, unrelated use of os.tmpdir() that a
 //     blanket prefix match would wrongly drop.
@@ -34,7 +39,7 @@ const TMPDIR = os.tmpdir();
 //     worktreeMainRootOf above; this guard only catches what that resolution
 //     could not — e.g. a bare, .git-less worktree-root directory.
 const TMP_DROP_ROOTS = {
-  exactDropCwds: [TMPDIR],
+  exactDropCwds: TMPDIR_SPELLINGS,
   get prefixDropRoots() { return [WORKTREE_KIND_CONFIG.job.root, WORKTREE_KIND_CONFIG.epic.root]; },
 };
 
@@ -44,9 +49,11 @@ const TMP_DROP_ROOTS = {
 // `sst-` first segment is matched, so test-stubbed HOMEs that are not sst-*
 // dirs (see the exactDropCwds note above) are still kept.
 function isSstHarnessCwd(cwd) {
-  const rel = path.relative(TMPDIR, cwd);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false;
-  return rel.split(path.sep)[0].startsWith('sst-');
+  return TMPDIR_SPELLINGS.some((tmp) => {
+    const rel = path.relative(tmp, cwd);
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    return rel.split(path.sep)[0].startsWith('sst-');
+  });
 }
 
 // Transcript reads only need the last line with a `cwd` field — a few dozen

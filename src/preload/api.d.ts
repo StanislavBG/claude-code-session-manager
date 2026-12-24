@@ -4200,10 +4200,11 @@ export interface SessionManagerAPI {
      *  in-memory contribution for the cwd; disk stays main's truth, merged
      *  inside the same lock epicMint.cjs's ensureEpic serializes through. */
     /** Read-tier (remote-safe) Sessions reads, fenced to a registered project's
-     *  prompt-sessions ops dir (main/promptSessionsIpc.cjs). Reject on a cwd
-     *  that is not a registered project root. */
-    loadActiveIndex: (payload: { cwd: string }) => Promise<{ exists: boolean; data: unknown; error?: string }>;
-    listArchived: (payload: { cwd: string }) => Promise<{ ok: boolean; ids: string[]; error?: string }>;
+     *  prompt-sessions ops dir (main/promptSessionsIpc.cjs). loadActiveIndex and
+     *  listArchived resolve `{ refused: true, reason }` on an unregistered or ephemeral
+     *  cwd; readArchived, readSessionTranscript and writeArchive reject. */
+    loadActiveIndex: (payload: { cwd: string }) => Promise<{ exists: boolean; data: unknown; error?: string; refused?: true; reason?: 'not-registered' | 'ephemeral' }>;
+    listArchived: (payload: { cwd: string }) => Promise<{ ok: boolean; ids: string[]; error?: string; refused?: true; reason?: 'not-registered' | 'ephemeral' }>;
     /** This project's earlier Claude Code sessions no Epic owns yet, newest first (restore-as-new-Epic picker). */
     listRestorable: (payload: { cwd: string }) => Promise<PromptSessionsListRestorableResult>;
     /** Interactive (non-headless) restorable sessions across every known project, newest first.

@@ -166,7 +166,10 @@ function registerAdminRoute(adminHttp, deps = {}) {
     const { listArchived, defaultProjectRoots } = require('./promptSessionsIpc.cjs');
     const projectRoots = deps.projectRoots || defaultProjectRoots;
     try {
-      listArchived(root, { projectRoots });
+      if (listArchived(root, { projectRoots }).refused) {
+        sendJson(res, 404, { ok: false, error: 'not a registered project' });
+        return;
+      }
     } catch {
       sendJson(res, 404, { ok: false, error: 'not a registered project' });
       return;

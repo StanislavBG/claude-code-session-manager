@@ -8,7 +8,8 @@
  * dedicated, fenced replacement: every handler reads ONLY under
  * `<cwd>/session-manager-operations/prompt-sessions` (via opsPath()) — except
  * read-session-transcript, which resolves the project's own Claude JSONL via
- * transcripts.cjs — and refuses a cwd that is not a registered project root.
+ * transcripts.cjs — and refuses a cwd that is not a registered project root
+ * (the two polled reads return `{ refused: true, reason }`, the rest throw).
  * Reads only: the single-writer law (opsOwnership.cjs) is untouched.
  */
 
@@ -69,6 +70,17 @@ function makeRegisteredRootsCache(source, { ttlMs = 10000, missRefreshMs = 1000,
 let defaultRootsCache = null;
 function __resetRegisteredRootsCacheForTests() { defaultRootsCache = null; }
 
+function notRegisteredError() {
+  return Object.assign(new Error('cwd is not a registered project root'), { notRegistered: true });
+}
+
+/** Why a cwd was refused, or null when `err` is not a refusal. */
+function refusalOf(err) {
+  if (err && err.notRegistered === true) return 'not-registered';
+  if (err && err.ephemeral === true) return 'ephemeral';
+  return null;
+}
+
 function assertRegistered(cwd, projectRoots) {
   if (typeof cwd !== 'string' || !cwd || !path.isAbsolute(cwd)) throw new Error('cwd must be an absolute project path');
   const { projectRootOf } = require('./lib/activeSessions.cjs');
@@ -76,22 +88,39 @@ function assertRegistered(cwd, projectRoots) {
   if (projectRoots === defaultProjectRoots) {
     if (!defaultRootsCache) defaultRootsCache = makeRegisteredRootsCache(defaultProjectRoots);
     if (defaultRootsCache.has(want)) return;
-    throw new Error('cwd is not a registered project root');
+    throw notRegisteredError();
   }
   for (const r of projectRoots() || []) {
     if (typeof r !== 'string' || !r) continue;
     if (norm(r) === want || norm(projectRootOf(r) || r) === want) return;
   }
-  throw new Error('cwd is not a registered project root');
+  throw notRegisteredError();
 }
 
 function promptSessionsDir(cwd) {
   return require('./lib/opsOwnership.cjs').opsPath(cwd, 'prompt-sessions');
 }
 
+/**
+ * Fenced prompt-sessions dir for the two POLLED reads: a refusal is returned,
+ * not thrown, because ipcMain.handle prints a full stack for every throw.
+ * Any other error is rethrown.
+ */
+function resolveDirOrRefusal(cwd, projectRoots) {
+  try {
+    assertRegistered(cwd, projectRoots);
+    return { dir: promptSessionsDir(cwd), reason: null };
+  } catch (err) {
+    const reason = refusalOf(err);
+    if (!reason) throw err;
+    return { dir: null, reason };
+  }
+}
+
 function loadActiveIndex(cwd, { projectRoots = defaultProjectRoots } = {}) {
-  assertRegistered(cwd, projectRoots);
-  const file = path.join(promptSessionsDir(cwd), 'active-index.json');
+  const { dir, reason } = resolveDirOrRefusal(cwd, projectRoots);
+  if (reason) return { exists: false, data: null, refused: true, reason };
+  const file = path.join(dir, 'active-index.json');
   try {
     return { exists: true, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
   } catch (err) {
@@ -101,9 +130,10 @@ function loadActiveIndex(cwd, { projectRoots = defaultProjectRoots } = {}) {
 }
 
 function listArchived(cwd, { projectRoots = defaultProjectRoots } = {}) {
-  assertRegistered(cwd, projectRoots);
+  const { dir, reason } = resolveDirOrRefusal(cwd, projectRoots);
+  if (reason) return { ok: false, ids: [], refused: true, reason };
   try {
-    const ids = fs.readdirSync(promptSessionsDir(cwd), { withFileTypes: true })
+    const ids = fs.readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.endsWith('.json') && e.name !== 'active-index.json')
       .map((e) => e.name.slice(0, -'.json'.length))
       .filter((id) => ID_RE.test(id));

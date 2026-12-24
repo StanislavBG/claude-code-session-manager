@@ -27,10 +27,26 @@ describe('promptSessionsIpc read tier', () => {
 
   it('refuses a cwd that is not a registered project root', () => {
     const other = path.join(os.tmpdir(), 'not-a-project');
-    expect(() => ipc.loadActiveIndex(other, roots)).toThrow(/not a registered project/);
-    expect(() => ipc.listArchived(other, roots)).toThrow(/not a registered project/);
+    expect(ipc.loadActiveIndex(other, roots)).toEqual({ exists: false, data: null, refused: true, reason: 'not-registered' });
+    expect(ipc.listArchived(other, roots)).toEqual({ ok: false, ids: [], refused: true, reason: 'not-registered' });
     expect(() => ipc.readArchived(other, 'x', roots)).toThrow(/not a registered project/);
     expect(() => ipc.readSessionTranscript(other, 's1', roots)).toThrow(/not a registered project/);
+  });
+
+  it('answers an ephemeral cwd with a refused result', () => {
+    const tmp = os.tmpdir();
+    const tmpRoots = { projectRoots: () => [tmp] };
+    expect(ipc.loadActiveIndex(tmp, tmpRoots)).toEqual({ exists: false, data: null, refused: true, reason: 'ephemeral' });
+    expect(ipc.listArchived(tmp, tmpRoots)).toEqual({ ok: false, ids: [], refused: true, reason: 'ephemeral' });
+  });
+
+  it('still throws on a non-string or relative cwd, and on an unrelated failure', () => {
+    for (const read of [ipc.loadActiveIndex, ipc.listArchived]) {
+      for (const bad of [undefined, 42, '', 'relative/dir']) {
+        expect(() => read(bad, roots)).toThrow(/absolute project path/);
+      }
+      expect(() => read(root, { projectRoots: () => { throw new Error('boom'); } })).toThrow(/boom/);
+    }
   });
 
   it('rejects path-traversal ids', () => {

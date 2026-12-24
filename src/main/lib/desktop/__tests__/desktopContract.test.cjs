@@ -68,7 +68,6 @@ const REFUSED_MACS = [
   ['mac-os-too-old', { osRelease: '22.6.0' }],
   ['mac-embedded-kernel-pending', { readPin: () => ({ ...MAC_PIN, smAssets: {} }) }],
   ['mac-embedded-kernel-pending', { readPin: throwingPin }],
-  ['mac-embedded-kernel-pending', { readPin: undefined }], // the shipped lock
 ];
 
 test('notInstalledCheck off darwin: the installed check alone, never the pin', async () => {
@@ -76,6 +75,12 @@ test('notInstalledCheck off darwin: the installed check alone, never the pin', a
   expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), platform: 'linux', readPin })).toEqual({ ok: false, reason: 'not-installed' });
   expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: true }), platform: 'linux', readPin })).toBeNull();
   expect(readPin).not.toHaveBeenCalled();
+});
+
+test('the shipped lock allows darwin-arm64: only the installed check decides', async () => {
+  const shipped = { ...MAC, readPin: undefined };
+  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: true }), ...shipped })).toBeNull();
+  expect(await contract.notInstalledCheck({ isInstalled: () => ({ installed: false }), ...shipped })).toEqual({ ok: false, reason: 'not-installed' });
 });
 
 test.each(REFUSED_MACS)('refused Mac: %s %o on the check and both entry points, without probing or running', async (reason, over) => {

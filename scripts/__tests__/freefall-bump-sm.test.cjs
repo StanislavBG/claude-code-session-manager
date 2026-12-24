@@ -31,6 +31,7 @@ beforeEach(() => {
     smAssets: {
       'linux-x64': { name: 'sm-desktop-linux-x64.tar.gz', sha256: h('1') },
       'win32-x64': { name: 'sm-desktop-windows-x64.zip', sha256: h('2') },
+      'darwin-arm64': { name: 'sm-desktop-darwin-arm64.tar.gz', sha256: h('3') },
     },
   };
   fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2));
@@ -54,7 +55,7 @@ function fakeFetch() {
 }
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
-const SM_SUMS = `${h('c')}  sm-desktop-linux-x64.tar.gz\n${h('d')}  sm-desktop-windows-x64.zip\n${h('e')}  sm-desktop-linux-arm64.tar.gz\n`;
+const SM_SUMS = `${h('c')}  sm-desktop-linux-x64.tar.gz\n${h('d')}  sm-desktop-windows-x64.zip\n${h('e')}  sm-desktop-linux-arm64.tar.gz\n${h('f')}  sm-desktop-darwin-arm64.tar.gz\n`;
 
 function fakeGh(over = {}) {
   const calls = [];
@@ -95,12 +96,21 @@ test('all green -> PINNED, writes smAssets + smReleaseTag', async () => {
   expect(p.smReleaseTag).toBe(`desktop-kernel-${TAG}`);
   expect(p.smAssets['linux-x64'].sha256).toBe(h('c'));
   expect(p.smAssets['win32-x64'].sha256).toBe(h('d'));
+  expect(p.smAssets['darwin-arm64'].sha256).toBe(h('f'));
   const dispatch = gh.calls.find((c) => c.args[0] === 'workflow');
   expect(dispatch.args).toContain(`tag=${TAG}`);
   expect(dispatch.args).toContain(`release_tag=desktop-kernel-${TAG}`);
   const watch = gh.calls.find((c) => c.args[1] === 'watch');
   expect(watch.args).toContain('42');
   expect(watch.opts.timeoutMs).toBeLessThanOrEqual(60 * 60 * 1000);
+});
+
+test('SHA256SUMS without the Mac archive -> not pinned, no write', async () => {
+  const sums = SM_SUMS.split('\n').filter((l) => !l.includes('darwin')).join('\n');
+  const r = await run({ ghRunner: fakeGh({ 'release download': async () => ok(sums) }) });
+  expect(r.status).not.toBe('PINNED');
+  expect(r.line).toContain('sm-desktop-darwin-arm64.tar.gz');
+  unchanged();
 });
 
 test('patches-stale -> HOLD, no write', async () => {

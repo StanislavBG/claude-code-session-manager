@@ -14,7 +14,7 @@ const { assetName } = require('./smArchiveLayout.cjs');
 const DEFAULT_LOCK_PATH = path.join(__dirname, 'freefall.lock.json');
 
 /** Platform-arch keys SM builds its own kernel for. */
-const SM_SUPPORTED = ['linux-x64', 'win32-x64'];
+const SM_SUPPORTED = ['linux-x64', 'win32-x64', 'darwin-arm64'];
 
 /** Asset name from the archive contract (smArchiveLayout.cjs). @param {string} key */
 function smAssetName(key) {

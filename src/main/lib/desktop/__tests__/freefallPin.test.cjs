@@ -44,9 +44,9 @@ describe('readPin', () => {
     expect(Object.keys(pin).sort()).toEqual(['assets', 'kernelSource', 'mcpTools', 'protocol', 'publishedAt', 'repo', 'smAssets', 'smReleaseTag', 'smRepo', 'smSupervisedDrive', 'smUinputInput', 'tag']);
     expect(pin.mcpTools).toEqual(TOOLS);
     expect(Object.keys(pin.assets).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64']);
-    expect(Object.keys(pin.smAssets).sort()).toEqual(['linux-x64', 'win32-x64']);
-    expect(pin).toMatchObject({ kernelSource: 'sm', smRepo: 'StanislavBG/claude-code-session-manager', smReleaseTag: 'desktop-kernel-v0.3.0-sd3', smSupervisedDrive: true, smUinputInput: true });
-    expect(assetFor(pin, 'linux', 'x64').url).toBe('https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd3/sm-desktop-linux-x64.tar.gz');
+    expect(Object.keys(pin.smAssets).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64']);
+    expect(pin).toMatchObject({ kernelSource: 'sm', smRepo: 'StanislavBG/claude-code-session-manager', smReleaseTag: 'desktop-kernel-v0.3.0-sd4', smSupervisedDrive: true, smUinputInput: true });
+    expect(assetFor(pin, 'linux', 'x64').url).toBe('https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd4/sm-desktop-linux-x64.tar.gz');
     // upstream path, on an explicit upstream fixture pin built from the shipped upstream fields
     const { kernelSource, smRepo, smReleaseTag, smAssets, smSupervisedDrive, smUinputInput, ...up } = pin;
     const a = assetFor(up, 'linux', 'x64');
@@ -104,6 +104,12 @@ describe('validatePin', () => {
   test('accepts the shipped lock', () => {
     expect(validatePin(good).ok).toBe(true);
   });
+  test('rejects an sm lock without the Mac asset', () => {
+    const { 'darwin-arm64': _mac, ...smAssets } = good.smAssets;
+    const r = validatePin({ ...good, smAssets });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/smAssets\.darwin-arm64/);
+  });
   test('rejects empty publishedAt with a field message', () => {
     const r = validatePin({ ...good, publishedAt: '' });
     expect(r.ok).toBe(false);
@@ -156,7 +162,8 @@ describe('macRefusal', () => {
     expect(mac({ pin: { ...PIN, smAssets: undefined } })).toBe(pending);
     expect(mac({ pin: { ...PIN, smSupervisedDrive: false } })).toBe(pending);
   });
-  test('the shipped lock file still answers mac-embedded-kernel-pending on darwin-arm64', () => {
-    expect(mac({ pin: readPin() })).toBe('mac-embedded-kernel-pending');
+  test('the shipped lock file allows darwin-arm64 on macOS 14 and still refuses Intel', () => {
+    expect(mac({ pin: readPin() })).toBeNull();
+    expect(mac({ pin: readPin(), arch: 'x64' })).toBe('mac-intel-unsupported');
   });
 });

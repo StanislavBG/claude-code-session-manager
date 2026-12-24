@@ -195,7 +195,7 @@ test('real runtime: GET status never downloads or creates the freefall dir; repo
   const r = await h.call('GET', '/admin/desktop/status');
   expect(r.status).toBe(200);
   expect(r.body).toMatchObject({ ok: true, installed: false, reason: 'not-installed', pinnedTag: readPin().tag, tag: readPin().smReleaseTag });
-  expect(readPin()).toMatchObject({ kernelSource: 'sm', smReleaseTag: 'desktop-kernel-v0.3.0-sd3', smSupervisedDrive: true });
+  expect(readPin()).toMatchObject({ kernelSource: 'sm', smReleaseTag: 'desktop-kernel-v0.3.0-sd4', smSupervisedDrive: true });
   expect(fs.existsSync(ffDir())).toBe(false);
   expect(h.fetchImpl).not.toHaveBeenCalled();
 });
@@ -213,11 +213,11 @@ test('real runtime: uninstalled start + run-task answer not-installed with zero 
   expect(h.fetchImpl).toHaveBeenCalledTimes(1);
 });
 
-test('real runtime darwin: start + run-task answer mac-embedded-kernel-pending; nothing downloaded', async () => {
+test('real runtime darwin: the shipped lock lists the Mac kernel, so an allowed Mac answers not-installed; nothing downloaded', async () => {
   enable(true);
   const h = realHarness({ platform: 'darwin', arch: 'arm64', osRelease: '24.0.0' });
-  expect((await h.call('POST', '/admin/desktop/start')).body).toMatchObject({ ok: false, reason: 'mac-embedded-kernel-pending' });
-  expect((await h.call('GET', '/admin/desktop/status')).body).toMatchObject({ installed: false, ready: false, reason: 'mac-embedded-kernel-pending' });
+  expect((await h.call('POST', '/admin/desktop/start')).body).toMatchObject({ ok: false, reason: 'not-installed' });
+  expect((await h.call('GET', '/admin/desktop/status')).body).toMatchObject({ installed: false, ready: false, reason: 'not-installed' });
   expect(h.fetchImpl).not.toHaveBeenCalled();
   const intel = realHarness({ platform: 'darwin', arch: 'x64', osRelease: '24.0.0' });
   expect((await intel.call('GET', '/admin/desktop/status')).body.reason).toBe('mac-intel-unsupported');

@@ -29,6 +29,7 @@ const SM = {
   smAssets: {
     'linux-x64': { name: 'sm-desktop-linux-x64.tar.gz', sha256: SHA },
     'win32-x64': { name: 'sm-desktop-windows-x64.zip', sha256: SHA },
+    'darwin-arm64': { name: 'sm-desktop-darwin-arm64.tar.gz', sha256: SHA },
   },
 };
 const { layoutFor } = require('../smArchiveLayout.cjs');
@@ -76,7 +77,7 @@ test('ac-1 schema: upstream default unchanged; sm requires repo, tag, every asse
   expect(validatePin({ ...SM, kernelSource: 'other' }).ok).toBe(false);
   const shipped = readPin();
   expect(shipped.kernelSource).toBe('sm');
-  expect(shipped.smReleaseTag).toBe('desktop-kernel-v0.3.0-sd3');
+  expect(shipped.smReleaseTag).toBe('desktop-kernel-v0.3.0-sd4');
   expect(shipped.smSupervisedDrive).toBe(true);
 });
 

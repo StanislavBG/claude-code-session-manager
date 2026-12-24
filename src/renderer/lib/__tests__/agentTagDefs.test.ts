@@ -28,7 +28,7 @@ const FORBIDDEN_REPO_PATH_SUBSTRINGS = [
 ]
 
 describe('AGENT_TAG_DEFS project-home-builder template', () => {
-  it('no repo-relative paths, never falls back to /develop, and defers the artifact and write tool to the persona', () => {
+  it('no repo-relative paths, never falls back to /develop, and defers the artifact and write tool to the mission', () => {
     const template = AGENT_TAG_DEFS['project-home-builder'].initialPromptTemplate
     for (const forbidden of FORBIDDEN_REPO_PATH_SUBSTRINGS) {
       expect(template).not.toContain(forbidden)
@@ -36,11 +36,12 @@ describe('AGENT_TAG_DEFS project-home-builder template', () => {
     expect(template).not.toContain('/develop')
   })
 
-  it('is artifact-agnostic: defers the exact artifact and write tool to the Actor persona', () => {
+  it('is artifact-agnostic: defers the exact artifact and write tool to the mission', () => {
     const template = AGENT_TAG_DEFS['project-home-builder'].initialPromptTemplate
     expect(template).not.toContain('project_home_write')
     expect(template).not.toContain('home.html')
-    expect(template).toContain('persona')
+    expect(template).toContain('mission')
+    expect(template).not.toContain('persona')
   })
 })
 
@@ -52,6 +53,9 @@ describe('AGENT_TAG_DEFS art template', () => {
     expect(template).toContain('blender-artist')
     expect(template).toContain('.blend')
     expect(template).toContain('legacy')
+    expect(template).toContain('with agentType forma-artist')
+    expect(template).toContain('forma-artist mission')
+    expect(AGENT_TAG_DEFS.art.description).not.toContain('persona')
   })
 })
 

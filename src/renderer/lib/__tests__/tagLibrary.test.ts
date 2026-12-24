@@ -28,6 +28,13 @@ describe('tagLibrary', () => {
     expect(art.developsVia).toContain('blender-artist')
     expect(art.description).not.toContain('whose source of truth is a .blend file')
   })
+  it('calls the Project Home and art roles missions, not agents or personas', () => {
+    for (const t of ['project-home-builder', 'art'] as const) {
+      const { description, developsVia } = tagLibraryEntry(t)
+      expect(`${description} ${developsVia}`).toContain('mission')
+      expect(`${description} ${developsVia}`).not.toMatch(/persona|\bagent\b/)
+    }
+  })
   it('keeps 7 tags', () => {
     expect(TAG_GROUP_ORDER).toHaveLength(7)
   })

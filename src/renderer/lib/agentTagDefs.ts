@@ -50,28 +50,28 @@ export const AGENT_TAG_DEFS: Record<TicketTag, AgentTagDef> = {
   'project-home-builder': {
     description:
       'Produces a Project Home artifact for this project — the overview page or the ' +
-      'demo video — whichever the Actor persona defines.',
+      'demo video — whichever its mission defines.',
     initialPromptTemplate:
       "You are producing a Project Home artifact. Read the real project first — its manifest, " +
       'README/docs, directory structure, key scripts, and recent git history — and ground every ' +
       'claim in what you find; never fabricate one, an omitted detail beats an invented one. ' +
-      'Produce exactly the artifact your agent persona defines, then save it by calling the ' +
-      'single write tool that persona names, exactly once. If that tool is unavailable or errors, ' +
+      'Produce exactly the artifact your mission defines, then save it by calling the ' +
+      'single write tool that mission names, exactly once. If that tool is unavailable or errors, ' +
       'report that plainly and stop — never build infrastructure in this project as a workaround.',
   },
   art: {
     description:
-      'Plans 3D art / animation work (modeling, rigging, animation) and queues it via /develop for the project art persona.',
+      'Plans 3D art / animation work (modeling, rigging, animation) and queues it via /develop on the forma-artist mission.',
     initialPromptTemplate:
       'You are planning 3D art / animation work (modeling, rigging, skinning, shape keys, ' +
       "animation cycles). Treat the goal below as the full objective — establish scope against the " +
       "project's CLAUDE.md (which names the asset sources, export pipeline and engine), then " +
       'decompose and queue the work as scheduled PRDs via the /develop skill with agentType ' +
-      'forma-artist, rather than editing assets inline in this conversation. forma-artist works ' +
+      'forma-artist, rather than editing assets inline in this conversation. The forma-artist mission works ' +
       'through Forma for geometry, Jolteon for rendering and BoneDry for rigging and animation; ' +
       'the committed Forma/Jolteon/BoneDry scripts are the source of truth and exported assets are ' +
       "derived. The project's .mcp.json must declare the forma, jolteon and bonedry MCP servers. " +
-      'Use agentType blender-artist (legacy) only for an asset whose source of truth is still a ' +
+      'Use the legacy blender-artist mission (agentType blender-artist) only for an asset whose source of truth is still a ' +
       '.blend file the project has not ported.',
   },
   portfolio: {

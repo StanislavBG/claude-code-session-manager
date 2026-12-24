@@ -536,7 +536,7 @@ export function GenerateComposer({ kind, regen, initialTplId, onClose, onGenerat
         <footer className="flex-none flex flex-wrap items-center gap-3 px-5 py-3 border-t border-rule-structural bg-bg-elev">
           <div className="flex-1 min-w-[220px] flex flex-col gap-0.5">
             <span data-testid="composer-agent" className="text-[11px] text-fg-faint">
-              Sent to {isPage ? 'project-home-builder' : 'demo-video-builder'} as
+              Sent to sm as
             </span>
             <span data-testid="composer-lines" title={promptLine} className="font-mono text-[11px] text-fg truncate">
               {promptLine}

@@ -142,9 +142,6 @@ export function BuildingMeta({ status }: { status: MacroJobStatus }) {
   )
 }
 
-/** Builder named in the explanation when the macro gives none. */
-const DEFAULT_AGENT = { page: 'project-home-builder', video: 'demo-video-builder' } as const
-
 /** DESIGN_SPEC §4's builder explanation; a video's length word comes from its sent `Video length`. */
 function explanation(kind: 'page' | 'video', agent: string, lines: readonly string[] | undefined): string {
   if (kind === 'page') {
@@ -160,7 +157,7 @@ export interface BuildingPanelProps {
   title: string
   /** The lines this window sent the builder. Unknown after an app reload — then the box is left out. */
   lines?: readonly string[]
-  /** The macro's agent, named in the explanation; defaults to the built-in builder. */
+  /** The macro's agent, named in the explanation; defaults to `sm`. */
   agentName?: string
   /** The macro's queued or running job. */
   jobStatus: MacroJobStatus
@@ -204,7 +201,7 @@ export function BuildingPanel({ kind, title, lines, agentName, jobStatus, onOpen
           {title}
         </span>
         <p data-testid="project-home-building-text" className="m-0 text-[13.5px] leading-[1.6] text-fg-dim">
-          {explanation(kind, agentName || DEFAULT_AGENT[kind], lines)}
+          {explanation(kind, agentName || 'sm', lines)}
         </p>
         <IndeterminateBar size="panel" />
         {lines && lines.length > 0 && (

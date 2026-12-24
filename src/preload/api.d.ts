@@ -478,6 +478,8 @@ export interface Macro {
   job?: MacroJob;
   /** A project Home / Video tool's default library voice (macroLibrary); its press preselects it. */
   voiceId?: string;
+  /** Id of the mission a Project Video tool's background job runs on; only when the agent is `sm`. */
+  mission?: string;
 }
 
 /** Omit `id` to create; set it to update an existing macro. */

@@ -96,7 +96,7 @@ describe('GenerateComposer — Generate mode', () => {
     ).toEqual(['overview', 'how', 'faq', 'start', 'recent', 'custom'])
     expect(pickedTemplate()).toBe('overview')
     expect(eyebrow()).toBe('TEMPLATE · OVERVIEW')
-    expect($('[data-testid="composer-agent"]').textContent).toBe('Sent to project-home-builder as')
+    expect($('[data-testid="composer-agent"]').textContent).toBe('Sent to sm as')
     expect(document.querySelector('[data-testid="composer-topic"]')).toBeNull()
 
     click(option('Written for', 'Contributors'))
@@ -121,7 +121,7 @@ describe('GenerateComposer — Generate mode', () => {
     mount(<GenerateComposer kind="video" onClose={vi.fn()} onGenerate={vi.fn<OnGenerate>()} />)
     expect($('[data-testid="composer-title"]').textContent).toBe('Generate video')
     expect(pickedTemplate()).toBe('demo')
-    expect($('[data-testid="composer-agent"]').textContent).toBe('Sent to demo-video-builder as')
+    expect($('[data-testid="composer-agent"]').textContent).toBe('Sent to sm as')
     expect(document.querySelector('[data-testid="composer-target"]')).toBeNull()
 
     click(option('Kind', 'Feature'))

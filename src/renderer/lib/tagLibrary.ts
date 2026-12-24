@@ -74,18 +74,18 @@ export const TAG_LIBRARY: TagLibraryEntry[] = [
     tag: 'project-home-builder',
     label: 'Project Home Builder',
     description:
-      'Reads a project and writes Knowledge Pages for its Project Home via the project-home-builder local agent and the project_page_write tool (project_home_write for the Overview). Decomposition into PRDs is the expected next step, same as feature/bug/build.',
+      'Reads a project and writes Knowledge Pages for its Project Home on the project-home-builder mission, with the project_page_write tool (project_home_write for the Overview). Decomposition into PRDs is the expected next step, same as feature/bug/build.',
     developEagerness: 'expected-default',
-    developsVia: 'project-home-builder agent protocol (not /develop)',
+    developsVia: 'the project-home-builder mission (not /develop)',
     requiresDevelopLoop: false,
   },
   {
     tag: 'art',
     label: '3D Art',
     description:
-      '3D modeling, rigging and animation work (Forma, Jolteon, BoneDry; legacy Blender assets too). Decomposition into PRDs executed by an art persona is the expected next step, same as feature/bug.',
+      '3D modeling, rigging and animation work (Forma, Jolteon, BoneDry; legacy Blender assets too). Decomposition into PRDs run on an art mission is the expected next step, same as feature/bug.',
     developEagerness: 'expected-default',
-    developsVia: '/develop (PRDs executed by an art persona: agentType forma-artist, or blender-artist for legacy .blend assets)',
+    developsVia: '/develop (PRDs run on an art mission: agentType forma-artist, or blender-artist for legacy .blend assets)',
     requiresDevelopLoop: true,
   },
   {

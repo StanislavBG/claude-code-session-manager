@@ -50,9 +50,9 @@ const VIDEO_LINES = [
 const PAGE_LINES = ['Page: Overview', 'Audience: Newcomers', 'Length: Standard', 'Read from: README & docs']
 
 const PAGE_TEXT =
-  "The project-home-builder agent is reading the project. It saves the page with one project_page_write call, and it shows up here when it's done — you can keep working meanwhile."
+  "The sm agent is reading the project. It saves the page with one project_page_write call, and it shows up here when it's done — you can keep working meanwhile."
 const videoText = (len: string) =>
-  `The demo-video-builder agent is writing ${len} animation. Before it’s saved it is checked for length, loudness and any network access.`
+  `The sm agent is writing ${len} animation. Before it’s saved it is checked for length, loudness and any network access.`
 
 function panel(over: Partial<BuildingPanelProps> = {}) {
   return <BuildingPanel kind="video" title="How it works, on a whiteboard" lines={VIDEO_LINES} jobStatus={job()} {...over} />
@@ -110,7 +110,7 @@ describe('BuildingPanel', () => {
 
   it('names the macro agent when given one', () => {
     mount(<BuildingPanel kind="page" title="FAQ" agentName="docs-builder" jobStatus={job()} />)
-    expect(tid('project-home-building-text')?.textContent).toBe(PAGE_TEXT.replace('project-home-builder', 'docs-builder'))
+    expect(tid('project-home-building-text')?.textContent).toBe(PAGE_TEXT.replace('The sm agent', 'The docs-builder agent'))
   })
 
   it('shows no Open session without an Epic or a handler', () => {

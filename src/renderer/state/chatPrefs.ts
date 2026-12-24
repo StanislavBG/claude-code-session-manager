@@ -28,7 +28,8 @@ interface ChatPrefsState extends PersistedChatPrefs {
   loadedCwds: Record<string, true>
   hydrate: (cwd: string) => Promise<void>
   setVerbosity: (level: ChatVerbosity) => void
-  /** Passing the current global level CLEARS the override. */
+  /** Passing the current global level CLEARS the override, but only once that
+   *  level is loaded: before then `verbosity` is just the built-in default. */
   setProjectVerbosity: (cwd: string, level: ChatVerbosity) => void
 }
 
@@ -94,9 +95,9 @@ export const useChatPrefs = create<ChatPrefsState>((set, get) => ({
   },
 
   setProjectVerbosity: (cwd, level) => {
-    const { verbosity, perProject, loadedCwds } = get()
+    const { verbosity, hydrated, perProject, loadedCwds } = get()
     const next = { ...perProject }
-    if (level === verbosity) delete next[cwd]
+    if (hydrated && level === verbosity) delete next[cwd]
     else next[cwd] = level
     set({ perProject: next, loadedCwds: { ...loadedCwds, [cwd]: true } })
     writeUiPrefsPatch(cwd, { chatVerbosity: next[cwd] }).then(

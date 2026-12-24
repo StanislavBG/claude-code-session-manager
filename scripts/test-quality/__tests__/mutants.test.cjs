@@ -15,13 +15,14 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const { findMutationSites, testsMentioning } = require('../mutants.cjs');
 const { buildMap } = require('../coverage-map.cjs');
+const { writeHangingScript, pathWithFakeNpx, recordedPids, waitFor, survivorsOf, killAll } = require('./procFixtures.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const SRC = 'src/main/lib/util/atomicFs.cjs';
@@ -152,3 +153,102 @@ test('SIGTERM mid-run leaves atomicFs.cjs byte-identical, and the live checkout 
   expect(fs.readFileSync(SRC_ABS).equals(before)).toBe(true);
   expect(fs.readFileSync(LIVE_SRC).equals(live)).toBe(true);
 }, 240000);
+
+test('SIGTERM mid-run restores the source and leaves no test process', async () => {
+  const before = fs.readFileSync(SRC_ABS);
+  const work = fs.mkdtempSync(path.join(dir, 'sigterm-'));
+  const { script, pidDir } = writeHangingScript(work);
+  try {
+    const child = spawn('node', [CLI_COPY, SRC, '--map', mapPath, '--max', '1', '--out', path.join(work, 'out.json')], {
+      cwd: copyRoot,
+      env: { ...cleanEnv(), PATH: pathWithFakeNpx(work, script) },
+      stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => child.on('close', resolve));
+    await waitFor(() => recordedPids(pidDir).length === 2, 30000);
+    const pids = recordedPids(pidDir);
+    const mutated = !fs.readFileSync(SRC_ABS).equals(before);
+    child.kill('SIGTERM');
+    expect(await exited).toBe(143);
+    expect(mutated).toBe(true);
+    expect(pids).toHaveLength(2);
+    expect(await survivorsOf(pids)).toEqual([]);
+    expect(fs.readFileSync(SRC_ABS).equals(before)).toBe(true);
+  } finally {
+    killAll(pidDir);
+  }
+}, 60000);
+
+describe('coverage entries the CLI needs', () => {
+  const OWN = 'src/main/lib/util/__tests__/atomicFs.test.cjs';
+  const MENTIONS = 'src/main/lib/__tests__/mdDocRefs.test.cjs';
+  const OTHER = 'src/main/lib/__tests__/noSuchOther.test.cjs';
+  const healthy = () => JSON.parse(fs.readFileSync(mapPath, 'utf8')).files[OWN];
+  const failed = (extra) => ({ ...healthy(), passed: false, ...extra });
+
+  /** Runs the CLI with an `npx` that logs the test file it was given and exits `npxExit`. */
+  function runCli({ files, src = SRC, npxExit = 0 }) {
+    const work = fs.mkdtempSync(path.join(dir, 'needed-'));
+    const log = path.join(work, 'ran.log');
+    const script = path.join(work, 'npx.cjs');
+    fs.writeFileSync(script, `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv[4] + '\\n');process.exit(${npxExit});`);
+    const out = path.join(work, 'out.json');
+    const args = [CLI_COPY, src, '--max', '1', '--out', out];
+    if (files) {
+      fs.writeFileSync(path.join(work, 'map.json'), JSON.stringify({ files }));
+      args.push('--map', path.join(work, 'map.json'));
+    }
+    const r = spawnSync('node', args, {
+      cwd: copyRoot,
+      env: { ...cleanEnv(), PATH: pathWithFakeNpx(work, script) },
+      encoding: 'utf8',
+    });
+    const ran = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    return { ...r, ran, out };
+  }
+
+  const expectRefused = (r) => {
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe('');
+    expect(fs.existsSync(r.out)).toBe(false);
+  };
+
+  test('names each timed-out or failed test file and mutates nothing', () => {
+    expect(testsMentioning(SRC)).toEqual(expect.arrayContaining([OWN, MENTIONS]));
+    const r = runCli({ files: { [OWN]: failed({ timedOut: true, coverage: {} }), [MENTIONS]: failed(), [OTHER]: failed() } });
+    expectRefused(r);
+    expect(r.stderr).toMatch(new RegExp(`${OWN}.*timed out`));
+    expect(r.stderr).toMatch(new RegExp(`${MENTIONS}.*failed`));
+    expect(r.stderr).not.toContain(OTHER);
+    expect(r.ran).toEqual([]);
+  });
+
+  test('one failed entry among healthy ones still stops the run', () => {
+    const r = runCli({ files: { [OWN]: healthy(), [MENTIONS]: failed() } });
+    expectRefused(r);
+    expect(r.stderr).toContain(MENTIONS);
+    expect(r.stderr).not.toContain(OWN);
+    expect(r.ran).toEqual([]);
+  });
+
+  test('a coverage run of its own that fails is reported the same way', () => {
+    const r = runCli({ src: 'src/renderer/lib/compactPath.ts', npxExit: 1 });
+    expectRefused(r);
+    expect(r.stderr).toContain('src/renderer/lib/__tests__/compactPath.test.ts');
+  });
+
+  test('says no test covers the file when only other entries exist', () => {
+    const r = runCli({ files: { [OTHER]: healthy() } });
+    expectRefused(r);
+    expect(r.stderr).toContain(`no test covers ${SRC}`);
+    expect(r.ran).toEqual([]);
+  });
+
+  test('ignores failed entries for other test files', () => {
+    const r = runCli({ files: { [OWN]: healthy(), [OTHER]: failed() } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('1 mutants, 1 survived');
+    expect(JSON.parse(fs.readFileSync(r.out, 'utf8')).mutants).toHaveLength(1);
+    expect(r.ran).toEqual([OWN]);
+  });
+});

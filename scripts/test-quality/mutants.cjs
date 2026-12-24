@@ -219,6 +219,22 @@ function testsMentioning(srcRel) {
     .sort();
 }
 
+/**
+ * Why this map cannot be used for `srcRel`, as printable lines; [] when it can.
+ * A test file whose coverage run failed has partial or no coverage, so its
+ * mutants would be skipped or counted as killed.
+ */
+function mapProblems(map, srcRel, needed) {
+  const entries = needed.filter((f) => map.files[f]).map((f) => [f, map.files[f]]);
+  if (!entries.length) return [`mutants: no test covers ${srcRel}`];
+  const bad = entries.filter(([, e]) => e.timedOut || !e.passed);
+  if (!bad.length) return [];
+  return [
+    `mutants: the coverage run did not pass for ${bad.length} test file(s) of ${srcRel}; nothing was mutated`,
+    ...bad.map(([f, e]) => `  ${f}: ${e.timedOut ? 'timed out' : 'failed'}`),
+  ];
+}
+
 async function main(argv) {
   let src;
   let mapPath;
@@ -244,9 +260,16 @@ async function main(argv) {
     console.error(`mutants: ${srcRel} has uncommitted changes; commit or stash first`);
     process.exit(2);
   }
-  const map = mapPath
-    ? JSON.parse(fs.readFileSync(mapPath, 'utf8'))
-    : await buildMap(testsMentioning(srcRel), { jobs });
+  const needed = testsMentioning(srcRel);
+  const map = mapPath ? JSON.parse(fs.readFileSync(mapPath, 'utf8')) : await buildMap(needed, { jobs });
+  const problems = mapProblems(map, srcRel, needed);
+  if (problems.length) {
+    console.error(problems.join('\n'));
+    process.exit(1);
+  }
+  // Only entries of unrelated test files can still be failed here. Such a file
+  // fails without any mutant, so it would be credited with killing every one.
+  map.files = Object.fromEntries(Object.entries(map.files).filter(([, e]) => e.passed));
   const result = await runMutants(srcRel, { map, max, seed, jobs });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(result));

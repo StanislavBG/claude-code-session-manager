@@ -101,6 +101,24 @@ describe('chatPrefs', () => {
     expect(useChatPrefs.getState().perProject).toEqual({})
   })
 
+  it('keeps a level picked before the global level loads, even when it equals the built-in default', async () => {
+    const { writeJson } = installApi({ global: { verbosity: 'raw' } })
+    useChatPrefs.getState().setProjectVerbosity(CWD, CHAT_VERBOSITY_DEFAULT)
+    expect(useChatPrefs.getState().perProject).toEqual({ [CWD]: CHAT_VERBOSITY_DEFAULT })
+    await vi.waitFor(() => {
+      expect(writeJson).toHaveBeenCalledWith(
+        UI_PREFS_PATH, expect.objectContaining({ chatVerbosity: CHAT_VERBOSITY_DEFAULT }), 'ui-prefs',
+      )
+    })
+
+    await useChatPrefs.getState().hydrate(CWD)
+    const { verbosity, perProject } = useChatPrefs.getState()
+    expect(resolveProjectVerbosity(verbosity, perProject, CWD)).toBe(CHAT_VERBOSITY_DEFAULT)
+
+    useChatPrefs.getState().setProjectVerbosity(CWD, 'raw')
+    expect(useChatPrefs.getState().perProject).toEqual({})
+  })
+
   describe('when a level is picked while the first project read is pending', () => {
     /** Starts hydrate and returns once its project read is waiting for `finish(savedPrefs)`. */
     async function hydrateWithPendingRead() {

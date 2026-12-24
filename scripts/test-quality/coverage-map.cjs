@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const { killTree, detachedSpawnOpts } = require('../../src/main/lib/process/killTree.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_TIMEOUT_MS = 120000;
@@ -55,6 +56,41 @@ function parseCoverage(reportsDir) {
   return out;
 }
 
+/** Pids of the test runs in progress; each leads its own process group. */
+const running = new Set();
+
+function killRunning() {
+  for (const pid of running) killTree(pid, 'SIGKILL');
+}
+
+// A detached child does not get the terminal's Ctrl+C, so its parent must kill it.
+// The 'exit' listener covers a caller whose own signal handler ends the process
+// (mutants.cjs, which first restores the source file).
+function onSignal(signal) {
+  killRunning();
+  if (process.listenerCount(signal) <= 1) process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+function track(pid) {
+  if (running.size === 0) {
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+    process.on('exit', killRunning);
+  }
+  running.add(pid);
+}
+
+function untrack(pid) {
+  if (!running.delete(pid) || running.size > 0) return;
+  process.removeListener('SIGINT', onSignal);
+  process.removeListener('SIGTERM', onSignal);
+  process.removeListener('exit', killRunning);
+}
+
+/**
+ * Run one test file. `opts.command` / `opts.args` replace the default
+ * `npx vitest run <file> …` command line (used by this tool's own tests).
+ */
 function runTestFile(file, opts = {}) {
   const coverage = opts.coverage !== false;
   const timeoutMs = opts.timeoutMs || DEFAULT_TIMEOUT_MS;
@@ -82,10 +118,17 @@ function runTestFile(file, opts = {}) {
   return new Promise((resolve) => {
     let timedOut = false;
     let settled = false;
-    const child = spawn('npx', args, { cwd: ROOT, env, stdio: 'ignore' });
+    const child = spawn(opts.command || 'npx', opts.args || args, {
+      cwd: ROOT,
+      env,
+      stdio: 'ignore',
+      ...detachedSpawnOpts(),
+    });
+    if (child.pid) track(child.pid);
     const finish = (code) => {
       if (settled) return;
       settled = true;
+      untrack(child.pid);
       clearTimeout(timer);
       let cov = {};
       if (coverage && !timedOut) {
@@ -107,7 +150,7 @@ function runTestFile(file, opts = {}) {
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      killTree(child.pid, 'SIGKILL');
     }, timeoutMs);
     child.on('error', () => finish(1));
     child.on('close', (code) => finish(code));

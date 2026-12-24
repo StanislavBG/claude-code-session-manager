@@ -18,6 +18,7 @@ const { projectJobCap, quietMachineWaitMs } = require('./schedulerConfig.cjs');
 const { isSatisfiedDepRow, makeDepResolver } = require('../prd/depSlugResolve.cjs');
 
 const DEFAULT_PROJECT_CWD = path.join(os.homedir(), 'Projects', 'session-manager');
+const REVIEWER_AGENT = 'plan-reviewer';
 
 /**
  * Sentinel passed as `satisfiedSlugs` when the caller's history/archive
@@ -387,11 +388,14 @@ function pickForProject(projectJobs, runningSlugsInProject, slots, heldSlugs = n
   // parallelGroup is a PRIORITY HINT, not a barrier: when there are more
   // eligible jobs than slots, the lower (earlier-authored) PRD numbers go
   // first. Everything else about the number is display-only.
+  // Plan reviews go before all: numbered after their plan, they would start last.
   // files-overlap: mutual exclusion only. An eligible job is skipped while a
   // running job (or one picked earlier in this call) shares a path with it.
   const inFlight = projectJobs.filter((j) => j.status === 'running' || runningSlugsInProject.has(j.slug));
   const batch = [];
-  for (const j of pending.slice().sort((a, b) => (a.parallelGroup ?? 99) - (b.parallelGroup ?? 99))) {
+  const kindRank = (j) => (j.agentType === REVIEWER_AGENT ? 0 : 1);
+  const byPriority = (a, b) => (kindRank(a) - kindRank(b)) || ((a.parallelGroup ?? 99) - (b.parallelGroup ?? 99));
+  for (const j of pending.slice().sort(byPriority)) {
     if (batch.length >= effectiveSlots) break;
     const other = [...inFlight, ...batch].find((o) => o.slug !== j.slug && filesOverlap(j.files, o.files));
     if (other) {
@@ -470,6 +474,8 @@ function enqueueTimestamp(job) {
  * `running` rows from the rows it is handed, each pass hands it a per-tick
  * view in which the jobs already picked THIS tick are marked running — so the
  * cap holds across passes and a project is never offered a slot past it.
+ * Eligible plan-reviewer rows go first WITHIN their project (a review is numbered
+ * after its plan, so it would start last); they never move a project ahead.
  *
  * O(N · passes) where passes ≤ freeSlots.
  *

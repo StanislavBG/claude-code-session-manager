@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * SessionActionsBar "Purge" — shown only for a completed Epic; the purge IPC
+ * EpicSessionActions "Purge" — shown only for a completed Epic; the purge IPC
  * (epic:purge) fires only after the human types the Epic id; toasts the result.
  * Opening the confirm runs a read-only dry run (dryRun: true) whose artifact
  * count is shown, and confirm stays disabled until that count arrives.
@@ -8,10 +8,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { SessionActionsBar } from '../SessionActionsBar'
-import { __resetMacrosCacheForTests } from '../../../lib/useMacros'
+import { EpicSessionActions } from '../EpicSessionActions'
 import { usePromptSessions } from '../../../state/promptSessions'
-import { useSessions } from '../../../state/sessions'
 import { useToast } from '../../../state/toast'
 
 const CWD = '/home/bilko/Projects/alpha'
@@ -33,8 +31,6 @@ function answer(real: unknown, dry: unknown = DRY) {
 }
 const realCalls = () => purge.mock.calls.filter(([p]) => !p.dryRun)
 ;(globalThis as any).window.api = {
-  agents: { listPersonas: vi.fn(async () => []), onChanged: vi.fn(() => () => {}) },
-  macros: { list: vi.fn(async () => []), onChanged: vi.fn(() => () => {}) },
   promptSessions: { purge, refreshAgentSnapshot: vi.fn(), onEventAppended: vi.fn() },
 }
 
@@ -67,12 +63,10 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 beforeEach(() => {
-  __resetMacrosCacheForTests()
   purge.mockReset()
   answer({ ok: true, dryRun: false, removed: ['/x'], artifacts: [], counts: {}, total: 1 })
   showSpy.mockReset()
   useToast.setState({ show: showSpy } as any)
-  useSessions.setState({ tabs: [{ id: 'tab-1', cwd: CWD } as any], activeTabId: 'tab-1' })
   setStatus('completed')
 })
 
@@ -83,22 +77,22 @@ afterEach(() => {
   root = null
 })
 
-describe('SessionActionsBar — Purge', () => {
+describe('EpicSessionActions — Purge', () => {
   it('is absent for active and proposed Epics, and with no Epic selected', async () => {
     for (const status of ['active', 'proposed']) {
       setStatus(status)
-      const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+      const el = await mount(<EpicSessionActions epicId={EPIC} />)
       expect(q(el, 'epic-purge')).toBeNull()
       act(() => root?.unmount())
       container?.remove()
     }
     setStatus('completed')
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
+    const el = await mount(<EpicSessionActions epicId={null} />)
     expect(q(el, 'epic-purge')).toBeNull()
   })
 
   it('requires typing the exact Epic id before the IPC can fire', async () => {
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     const btn = q(el, 'epic-purge') as HTMLButtonElement
     expect(btn.textContent).toBe('Purge')
     await act(async () => { btn.click() })
@@ -116,7 +110,7 @@ describe('SessionActionsBar — Purge', () => {
   })
 
   it('cancel closes the confirm without purging', async () => {
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     await act(async () => { (q(el, 'epic-purge-cancel') as HTMLButtonElement).click() })
     expect(q(el, 'epic-purge-input')).toBeNull()
@@ -124,7 +118,7 @@ describe('SessionActionsBar — Purge', () => {
   })
 
   it('calls epic:purge with cwd + id, toasts success and drops the Epic from the store', async () => {
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     typeInto(q(el, 'epic-purge-input') as HTMLInputElement, EPIC)
     await act(async () => { (q(el, 'epic-purge-confirm') as HTMLButtonElement).click() })
@@ -135,7 +129,7 @@ describe('SessionActionsBar — Purge', () => {
 
   it('toasts a refusal and keeps the Epic', async () => {
     answer({ ok: false, code: 'epic_running', error: 'has a running job' })
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     typeInto(q(el, 'epic-purge-input') as HTMLInputElement, EPIC)
     await act(async () => { (q(el, 'epic-purge-confirm') as HTMLButtonElement).click() })
@@ -145,7 +139,7 @@ describe('SessionActionsBar — Purge', () => {
 
   it('toasts a thrown IPC error', async () => {
     answer(new Error('ipc exploded'))
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     typeInto(q(el, 'epic-purge-input') as HTMLInputElement, EPIC)
     await act(async () => { (q(el, 'epic-purge-confirm') as HTMLButtonElement).click() })
@@ -153,7 +147,7 @@ describe('SessionActionsBar — Purge', () => {
   })
 
   it('shows the dry-run artifact count in the confirm before the human confirms', async () => {
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     const count = q(el, 'epic-purge-count')!
     expect(count.textContent).toBe('4 artifacts will be deleted (2 transcripts, 1 run log, 1 session file).')
@@ -164,7 +158,7 @@ describe('SessionActionsBar — Purge', () => {
     let release: (v: unknown) => void = () => {}
     purge.mockImplementation((p: { dryRun?: boolean }) =>
       p.dryRun ? new Promise((r) => { release = r }) : Promise.resolve({ ok: true, dryRun: false, removed: [], artifacts: [], counts: {}, total: 0 }))
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     typeInto(q(el, 'epic-purge-input') as HTMLInputElement, EPIC)
     expect(q(el, 'epic-purge-count')!.textContent).toMatch(/counting/i)
@@ -175,7 +169,7 @@ describe('SessionActionsBar — Purge', () => {
 
   it('a refused dry run shows the error, toasts it and keeps confirm disabled', async () => {
     answer({ ok: true }, { ok: false, code: 'epic_running', error: 'has a running job' })
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
     typeInto(q(el, 'epic-purge-input') as HTMLInputElement, EPIC)
     expect(q(el, 'epic-purge-count')!.textContent).toMatch(/has a running job/)

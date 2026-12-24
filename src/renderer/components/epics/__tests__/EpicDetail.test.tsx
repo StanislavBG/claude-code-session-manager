@@ -200,6 +200,34 @@ describe('EpicDetail (PRD 827)', () => {
     expect(done.querySelector('[data-testid="epic-preview-run"]')).toBeNull()
   })
 
+  it('shows Update agent in the header actions, and Purge only once completed, with its confirm on a separate header row', async () => {
+    const { api } = installWindowApiMock()
+    const purge = vi.fn().mockResolvedValue({ ok: true, dryRun: true, removed: [], artifacts: [], counts: {}, total: 0 })
+    Object.assign(api.promptSessions, { purge })
+    const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Purge me\n\nPlease.', 'feature')
+    const active = usePromptSessions.getState().approveProposed(proposed.id)!
+    const q = (host: Element, id: string) => host.querySelector(`[data-testid="${id}"]`)
+
+    const el = mount(createElement(EpicDetail, { promptSession: active }))
+    expect(q(q(el, 'epic-detail-actions')!, 'epic-refresh-agent')).not.toBeNull()
+    expect(q(el, 'epic-purge')).toBeNull()
+    act(() => root?.unmount())
+    container?.remove()
+
+    const completed = { ...active, status: 'completed' as const, completedAt: new Date().toISOString() }
+    usePromptSessions.setState({ sessions: { [active.id]: completed } })
+    const done = mount(createElement(EpicDetail, { promptSession: completed }))
+    const actions = q(done, 'epic-detail-actions')!
+    await act(async () => (q(actions, 'epic-purge') as HTMLButtonElement).click())
+    expect(purge).toHaveBeenCalledWith({ cwd: '/tmp/proj', epicId: active.id, dryRun: true })
+    const panel = q(done, 'epic-purge-confirm-panel')!
+    expect(actions.contains(panel)).toBe(false)
+    const headerRow = q(done, 'epic-detail-header-row')!
+    expect(headerRow.contains(panel)).toBe(false)
+    expect(headerRow.nextElementSibling!.contains(panel)).toBe(true)
+    expect(headerRow.parentElement!.tagName).toBe('HEADER')
+  })
+
   describe('editable title (full view)', () => {
     async function mountEpic() {
       installWindowApiMock()

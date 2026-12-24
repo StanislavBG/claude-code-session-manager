@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 /**
- * SessionActionsBar "Update agent" — re-pins the selected Epic's persona
+ * EpicSessionActions "Update agent" — re-pins the selected Epic's persona
  * snapshot via epic:refresh-agent-snapshot and toasts the outcome.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { SessionActionsBar } from '../SessionActionsBar'
-import { __resetMacrosCacheForTests } from '../../../lib/useMacros'
+import { EpicSessionActions } from '../EpicSessionActions'
 import { usePromptSessions } from '../../../state/promptSessions'
-import { useSessions } from '../../../state/sessions'
 import { useToast } from '../../../state/toast'
 
 const CWD = '/home/bilko/Projects/alpha'
@@ -17,8 +15,6 @@ const EPIC = 'epic-1'
 
 const refreshAgentSnapshot = vi.fn()
 ;(globalThis as any).window.api = {
-  agents: { listPersonas: vi.fn(async () => []), onChanged: vi.fn(() => () => {}) },
-  macros: { list: vi.fn(async () => []), onChanged: vi.fn(() => () => {}) },
   promptSessions: { refreshAgentSnapshot, onEventAppended: vi.fn() },
 }
 
@@ -36,11 +32,9 @@ async function mount(el: React.ReactElement) {
 const btn = (el: HTMLElement) => el.querySelector('[data-testid="epic-refresh-agent"]') as HTMLButtonElement | null
 
 beforeEach(() => {
-  __resetMacrosCacheForTests()
   refreshAgentSnapshot.mockReset()
   showSpy.mockReset()
   useToast.setState({ show: showSpy } as any)
-  useSessions.setState({ tabs: [{ id: 'tab-1', cwd: CWD } as any], activeTabId: 'tab-1' })
   usePromptSessions.setState({
     sessions: { [EPIC]: { id: EPIC, cwd: CWD, agentSnapshotId: 'old' } as any },
     events: {},
@@ -54,9 +48,9 @@ afterEach(() => {
   root = null
 })
 
-describe('SessionActionsBar — Update agent', () => {
+describe('EpicSessionActions — Update agent', () => {
   it('is absent when no Epic is selected', async () => {
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} />)
+    const el = await mount(<EpicSessionActions epicId={null} />)
     expect(btn(el)).toBeNull()
   })
 
@@ -64,7 +58,7 @@ describe('SessionActionsBar — Update agent', () => {
     refreshAgentSnapshot.mockResolvedValue({
       ok: true, changed: true, from: 'old', to: 'new', session: { id: EPIC, cwd: CWD, agentSnapshotId: 'new' },
     })
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     expect(btn(el)?.textContent).toBe('Update agent')
     await act(async () => { btn(el)!.click() })
     expect(refreshAgentSnapshot).toHaveBeenCalledWith({ cwd: CWD, epicId: EPIC })
@@ -74,7 +68,7 @@ describe('SessionActionsBar — Update agent', () => {
 
   it('toasts the error message on failure', async () => {
     refreshAgentSnapshot.mockResolvedValue({ ok: false, code: 'not_found', message: 'Epic epic-1 is gone.' })
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { btn(el)!.click() })
     expect(refreshAgentSnapshot).toHaveBeenCalledWith({ cwd: CWD, epicId: EPIC })
     expect(showSpy).toHaveBeenCalledWith('error', 'Epic epic-1 is gone.')
@@ -83,7 +77,7 @@ describe('SessionActionsBar — Update agent', () => {
 
   it('toasts a thrown IPC error', async () => {
     refreshAgentSnapshot.mockRejectedValue(new Error('ipc exploded'))
-    const el = await mount(<SessionActionsBar onNew={vi.fn()} onSelect={vi.fn()} epicId={EPIC} />)
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
     await act(async () => { btn(el)!.click() })
     expect(showSpy).toHaveBeenCalledWith('error', 'ipc exploded')
   })

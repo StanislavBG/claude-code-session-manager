@@ -9,6 +9,7 @@ import { useEpicUsage } from '../../state/epicUsage'
 import { useEpicTerminal, isWebRemote, WEB_TERMINAL_TOOLTIP, type EpicTerminalMode } from '../../state/epicTerminal'
 import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
+import { EpicSessionActions } from './EpicSessionActions'
 import { EpicChangesView } from './EpicChangesView'
 import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
 import { epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
@@ -819,6 +820,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   const prds = useScheduledPrds(cwd)
   const [markingCompleted, setMarkingCompleted] = useState(false)
   const [goalExpanded, setGoalExpanded] = useState(false)
+  // Header row the Purge confirm panel is portaled into (state, not a ref, so the portal re-renders once it mounts).
+  const [purgeConfirmSlot, setPurgeConfirmSlot] = useState<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -1175,7 +1178,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
               </div>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="epic-detail-actions">
+          <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5" data-testid="epic-detail-actions">
             {onOpenActivity && (
               <button
                 type="button"
@@ -1248,9 +1251,11 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 </button>
               </>
             )}
+            <EpicSessionActions epicId={epicId} confirmSlot={purgeConfirmSlot} />
             <DetailMenu value={verbosity} onChange={(level) => setProjectVerbosity(cwd, level)} />
           </div>
         </div>
+        <div ref={setPurgeConfirmSlot} data-testid="epic-purge-confirm-slot" />
 
         {promptSession.worktree?.status === 'needs_merge_resolution' && (
           <div

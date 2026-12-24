@@ -14978,9 +14978,7 @@ async function reverifyNeedsReview() {
   // All three classes are annotated, never looped on — a needs_review job
   // must not exit this pass both un-retried and un-annotated.
   const afterHealForAnnotate = await readQueue();
-  const unresolvable = afterHealForAnnotate.jobs.filter(
-    (j) => reviewLadder.isUnresolvableNeedsReview(j, { hasRunDir: !!reviewLadder.resolveRunId(j) }) && j.verifierVerdict !== 'no_run_artifacts',
-  );
+  const unresolvable = reviewLadder.selectUnresolvableNeedsReview(afterHealForAnnotate.jobs);
   const exhaustedAutoFix = afterHealForAnnotate.jobs.filter(
     (j) => reviewLadder.isExhaustedAutoFix(j) && j.verifierVerdict !== 'autofix_no_plan',
   );

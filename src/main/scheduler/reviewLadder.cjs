@@ -291,6 +291,16 @@ function isFixPlanBeyondDepthCap(slug, investigationDepth, isFixPlan) {
   return investigationDepth >= MAX_INVESTIGATION_DEPTH + 1;
 }
 
+// resolveRunId's short-lived answers, keyed by runs folder + slug. One review
+// pass asks about the same row several times; each scan reads every run folder.
+const RUN_ID_MEMO_TTL_MS = 5_000;
+const RUN_ID_MEMO_MAX = 500;
+const runIdMemo = new Map(); // key -> { at, runId }
+
+function __resetRunIdMemoForTests() {
+  runIdMemo.clear();
+}
+
 /**
  * Backfill a job's missing runId by scanning RUNS_DIR for a run directory
  * whose contents reference this job's slug (a '<slug>.log' file inside it).
@@ -298,11 +308,20 @@ function isFixPlanBeyondDepthCap(slug, investigationDepth, isFixPlan) {
  * become invisible to every auto-resolution path that requires job.runId
  * truthy. O(number of run dirs) — a single readdir + per-dir existsSync
  * check, no nested loop over user-scaled data. Dir names are ISO timestamps,
- * so lexical-descending sort picks the newest match. Exported for tests.
+ * so lexical-descending sort picks the newest match. The answer (found or
+ * null) is reused for RUN_ID_MEMO_TTL_MS; an unreadable runs folder is not
+ * remembered. Still a costly scan: check status before calling. Exported for tests.
  */
 function resolveRunId(job, { runsDir = schedulerPaths.runsDir() } = {}) {
   if (!job || job.runId) return job?.runId || null;
   if (!job.slug) return null;
+  const key = `${runsDir}\0${job.slug}`;
+  const hit = runIdMemo.get(key);
+  if (hit) {
+    const age = Date.now() - hit.at;
+    if (age >= 0 && age < RUN_ID_MEMO_TTL_MS) return hit.runId;
+    runIdMemo.delete(key);
+  }
   let dirs;
   try {
     dirs = fs.readdirSync(runsDir);
@@ -316,9 +335,11 @@ function resolveRunId(job, { runsDir = schedulerPaths.runsDir() } = {}) {
       return false;
     }
   });
-  if (!matches.length) return null;
   matches.sort().reverse();
-  return matches[0];
+  const runId = matches[0] ?? null;
+  if (runIdMemo.size >= RUN_ID_MEMO_MAX) runIdMemo.delete(runIdMemo.keys().next().value);
+  runIdMemo.set(key, { at: Date.now(), runId });
+  return runId;
 }
 
 /**
@@ -329,6 +350,17 @@ function resolveRunId(job, { runsDir = schedulerPaths.runsDir() } = {}) {
  */
 function isUnresolvableNeedsReview(job, { hasRunDir }) {
   return !!job && job.status === 'needs_review' && !job.runId && !hasRunDir;
+}
+
+/**
+ * The rows reverifyNeedsReview parks as no_run_artifacts. The cheap field
+ * checks come first so the run-folder lookup runs only for undecided rows.
+ */
+function selectUnresolvableNeedsReview(jobs) {
+  return jobs.filter(
+    (j) => j.status === 'needs_review' && !j.runId && j.verifierVerdict !== 'no_run_artifacts'
+      && isUnresolvableNeedsReview(j, { hasRunDir: !!resolveRunId(j) }),
+  );
 }
 
 /**
@@ -626,9 +658,10 @@ function isRescanCandidate(job) {
   // verdict is in RESCAN_EXCLUDED_VERDICTS. No runId requirement here — a row
   // without one still gets the evidence rung and the unresolvable annotation.
   if (job.status === 'needs_review') return !RESCAN_EXCLUDED_VERDICTS.has(job.verifierVerdict);
+  // Status before the lookup: resolveRunId reads every run folder.
+  if (job.status !== 'failed') return false;
   if (!(job.runId || resolveRunId(job))) return false;
-  if (job.status === 'failed') return isFailedUnverifiedShaped(job);
-  return false;
+  return isFailedUnverifiedShaped(job);
 }
 
 /**
@@ -1133,7 +1166,9 @@ module.exports = {
   MAX_INVESTIGATION_DEPTH,
   isFixPlanBeyondDepthCap,
   resolveRunId,
+  __resetRunIdMemoForTests,
   isUnresolvableNeedsReview,
+  selectUnresolvableNeedsReview,
   isExhaustedAutoFix,
   GUARD_VERDICT_EVIDENCE_ELIGIBLE,
   isGuardParkedWithoutAutoFix,

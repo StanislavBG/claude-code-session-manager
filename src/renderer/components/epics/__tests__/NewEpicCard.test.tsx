@@ -2465,3 +2465,143 @@ describe('NewEpicCard explicit project default Agent', () => {
     expect(cfg().writeJson).not.toHaveBeenCalled()
   })
 })
+
+describe('NewEpicCard own-copy note', () => {
+  const ALPHA = '/home/bilko/Projects/alpha'
+  const BETA = '/home/bilko/Projects/beta'
+  const [RESTORE] = RESTORABLE_FIXTURE
+  type Answer = { disabled: boolean; isolatable?: boolean }
+  const ISOLATED: Answer = { disabled: false, isolatable: true }
+  const noteText = (name: string) =>
+    `This session works in its own copy of ${name}. Your folder changes only when the session's work is merged. To work in the folder itself, turn that off in Claude config, Settings, Epic isolation.`
+  const note = (el: HTMLElement) => el.querySelector('[data-testid="new-epic-own-copy-note"]')
+  const clickId = (el: HTMLElement, id: string) =>
+    act(() => { el.querySelector(`[data-testid="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+  function stubLookup(impl: (payload: { cwd: string }) => Promise<Answer>) {
+    const spy = vi.fn(impl)
+    ;(window.api.promptSessions as unknown as { getWorktreeDisabled: unknown }).getWorktreeDisabled = spy
+    return spy
+  }
+  /** One hand-settled answer per cwd. */
+  function stubDeferred() {
+    const settle: Record<string, (a: Answer) => void> = {}
+    stubLookup(({ cwd }) => new Promise((resolve) => { settle[cwd] = resolve }))
+    return settle
+  }
+  async function mountCard(props: Partial<React.ComponentProps<typeof NewEpicCard>> = {}) {
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} {...props} />)
+    await act(async () => {})
+    return el
+  }
+  async function pickProject(el: HTMLElement, cwd: string) {
+    const select = el.querySelector('[data-testid="new-prompt-cwd"]') as HTMLSelectElement
+    act(() => {
+      select.value = cwd
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {})
+  }
+
+  afterEach(() => { usePendingRestore.setState({ pick: null }) })
+
+  it('shows the line when the session will be isolated', async () => {
+    const spy = stubLookup(async () => ISOLATED)
+    const el = await mountCard()
+    expect(spy).toHaveBeenCalledWith({ cwd: ALPHA })
+    expect(note(el)?.textContent).toBe(noteText('alpha'))
+  })
+
+  it.each<[string, Answer]>([
+    ['isolation is switched off', { disabled: true, isolatable: true }],
+    ['the folder is not isolatable', { disabled: false, isolatable: false }],
+    ['main does not answer isolatable', { disabled: false }],
+  ])('is absent when %s', async (_name, answer) => {
+    const spy = stubLookup(async () => answer)
+    const el = await mountCard()
+    expect(spy).toHaveBeenCalled()
+    expect(note(el)).toBeNull()
+  })
+
+  it('is absent when the call fails or the API method is missing', async () => {
+    const spy = stubLookup(async () => { throw new Error('boom') })
+    const failed = await mountCard()
+    expect(spy).toHaveBeenCalled()
+    expect(note(failed)).toBeNull()
+    act(() => root!.unmount())
+    container!.remove()
+
+    delete (window.api.promptSessions as unknown as { getWorktreeDisabled?: unknown }).getWorktreeDisabled
+    expect(note(await mountCard())).toBeNull()
+  })
+
+  it('is absent while restoring an earlier session and back once the pick is cleared', async () => {
+    stubLookup(async () => ISOLATED)
+    usePendingRestore.getState().set({ cwd: ALPHA, session: RESTORE })
+    const el = await mountCard()
+    expect(el.querySelector('[data-testid="new-epic-restore-chip"]')).not.toBeNull()
+    expect(note(el)).toBeNull()
+    clickId(el, 'new-epic-restore-clear')
+    expect(note(el)).not.toBeNull()
+  })
+
+  it('is absent for a saved draft that already adopted an earlier session', async () => {
+    stubLookup(async () => ISOLATED)
+    const draft = { id: 'draft-own', cwd: ALPHA, goalText: 'G', claudeSessionId: RESTORE.sessionId, status: 'proposed', createdAt: new Date().toISOString(), completedAt: null, source: 'NewEpicCard' }
+    const restored = await mountCard({ draftEpic: { ...draft, restoredSession: true } as never })
+    expect(note(restored)).toBeNull()
+    act(() => root!.unmount())
+    container!.remove()
+
+    expect(note(await mountCard({ draftEpic: draft as never }))).not.toBeNull()
+  })
+
+  it('stays when a restore pick is ignored by a non-Claude CLI', async () => {
+    stubLookup(async () => ISOLATED)
+    ;(window.api as unknown as { agentCli: unknown }).agentCli = {
+      detect: vi.fn().mockResolvedValue([
+        { id: 'codex', label: 'Codex', installed: true, path: '/usr/bin/codex', version: '1', install: null, docs: 'https://x/codex', login: null },
+      ]),
+    }
+    usePendingRestore.getState().set({ cwd: ALPHA, session: RESTORE })
+    const el = await mountCard()
+    expect(note(el)).toBeNull()
+    clickId(el, 'new-epic-flip-to-grounding')
+    await act(async () => {})
+    clickId(el, 'new-epic-agent-cli-option-codex')
+    expect(note(el)?.textContent).toBe(noteText('alpha'))
+  })
+
+  it('re-evaluates on a project change', async () => {
+    const spy = stubLookup(async ({ cwd }) => ({ disabled: false, isolatable: cwd === BETA }))
+    const el = await mountCard()
+    expect(note(el)).toBeNull()
+    await pickProject(el, BETA)
+    expect(spy).toHaveBeenLastCalledWith({ cwd: BETA })
+    expect(note(el)?.textContent).toBe(noteText('beta'))
+    await pickProject(el, ALPHA)
+    expect(note(el)).toBeNull()
+  })
+
+  it('is hidden while the answer for the current project is pending, also on returning to an earlier one', async () => {
+    const settle = stubDeferred()
+    const el = await mountCard()
+    expect(note(el)).toBeNull()
+    await act(async () => settle[ALPHA](ISOLATED))
+    expect(note(el)).not.toBeNull()
+
+    await pickProject(el, BETA)
+    expect(note(el)).toBeNull()
+    await pickProject(el, ALPHA)
+    expect(note(el)).toBeNull()
+  })
+
+  it('ignores a late answer for the previous project', async () => {
+    const settle = stubDeferred()
+    const el = await mountCard()
+    await pickProject(el, BETA)
+    await act(async () => settle[BETA]({ disabled: true, isolatable: false }))
+    await act(async () => settle[ALPHA](ISOLATED))
+    expect(note(el)).toBeNull()
+  })
+})

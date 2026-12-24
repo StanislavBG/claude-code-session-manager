@@ -4223,7 +4223,7 @@ export interface SessionManagerAPI {
      *  where PRD 1033's per-Epic isolation resolves back into the shared
      *  tree. Never rejects. */
     mergeToMain: (payload: PromptSessionsMergeToMainPayload) => Promise<PromptSessionsMergeToMainResult>;
-    /** Reads the per-project "disable Epic worktree isolation" UI toggle. */
+    /** Reads the per-project "disable Epic worktree isolation" UI toggle, and whether a new Epic here can be isolated at all. */
     getWorktreeDisabled: (payload: PromptSessionsGetWorktreeDisabledPayload) => Promise<PromptSessionsGetWorktreeDisabledResult>;
     /** Writes the per-project "disable Epic worktree isolation" UI toggle. */
     setWorktreeDisabled: (payload: PromptSessionsSetWorktreeDisabledPayload) => Promise<PromptSessionsSetWorktreeDisabledResult>;
@@ -4434,6 +4434,8 @@ export interface PromptSessionsGetWorktreeDisabledPayload {
 
 export interface PromptSessionsGetWorktreeDisabledResult {
   disabled: boolean;
+  /** True only when a new Epic in this folder would really get its own worktree. */
+  isolatable: boolean;
 }
 
 export interface PromptSessionsSetWorktreeDisabledPayload {

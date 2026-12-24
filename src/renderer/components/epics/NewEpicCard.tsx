@@ -3,6 +3,7 @@ import { usePromptSessions, type PromptSession } from '../../state/promptSession
 import { useSessions } from '../../state/sessions'
 import { useKnownProjects } from '../../lib/useKnownProjects'
 import { compactPath } from '../../lib/compactPath'
+import { basename } from '../../lib/basename'
 import { useHomeDir } from '../../lib/useHomeDir'
 import { resolveEpicProject } from '../../lib/epicProjectScope'
 import { AttachButton, AttachTray, attachPastedFiles, resolveAttachmentPaths, useAttachments } from './attachments'
@@ -384,6 +385,24 @@ export function NewEpicCard({
     // and clears any prior project's result before the new probe lands so a
     // stale reading can never be shown against the wrong project.
   }, [effectiveCwd])
+
+  // Whether a session started here will run in its own copy of the folder. Main
+  // answers (a branch name is no proof of isolation); no answer = no line. The
+  // cwd is stored with the answer so it can never render against another project.
+  const [ownCopy, setOwnCopy] = useState<{ cwd: string; show: boolean } | null>(null)
+  useEffect(() => {
+    setOwnCopy(null)
+    if (!effectiveCwd) return
+    let cancelled = false
+    Promise.resolve(window.api.promptSessions?.getWorktreeDisabled?.({ cwd: effectiveCwd })).then(
+      (r) => { if (!cancelled && r) setOwnCopy({ cwd: effectiveCwd, show: !r.disabled && r.isolatable === true }) },
+      () => { /* unknown: the line stays hidden */ },
+    )
+    return () => { cancelled = true }
+  }, [effectiveCwd])
+  // A restored session (picked now, or already adopted by this draft) is never isolated.
+  const restoring = Boolean((restoreSession && !nonClaudeCli) || editDraft?.restoredSession)
+  const showOwnCopyNote = ownCopy !== null && ownCopy.cwd === effectiveCwd && ownCopy.show && !restoring
 
   // One-press install for the readiness checks Session Manager can close
   // itself. The main process owns WHICH approach gets installed (reference,
@@ -825,6 +844,12 @@ export function NewEpicCard({
                 </select>
               </label>
             ) : null}
+
+            {showOwnCopyNote && (
+              <p className="mb-3.5 text-[12.5px] leading-[1.5] text-fg-dim" data-testid="new-epic-own-copy-note">
+                {`This session works in its own copy of ${basename(effectiveCwd)}. Your folder changes only when the session's work is merged. To work in the folder itself, turn that off in Claude config, Settings, Epic isolation.`}
+              </p>
+            )}
 
             {selectedAgent?.executorOnly && (
               <div

@@ -114,6 +114,25 @@ function setEpicWorktreeDisabledForProject(cwd, disabled, writer = 'epics') {
   return value;
 }
 
+/**
+ * Answers promptSessions:get-worktree-disabled. `disabled` is this project's
+ * own toggle; `isolatable` is whether a new Epic here would really get its own
+ * worktree — the same two checks the mint path makes (epicWorktreeMint.cjs).
+ * Any error answers `isolatable: false`: never promise a copy we can't confirm.
+ */
+async function readEpicIsolation(cwd) {
+  const disabled = isEpicWorktreeDisabledForProject(cwd);
+  try {
+    // Lazy: gitWorktree.cjs requires this module, so a load-time require is a cycle.
+    const gitWorktree = require('../git/gitWorktree.cjs');
+    if (disabled || gitWorktree.isWorktreeDisabled('epic', cwd)) return { disabled, isolatable: false };
+    const folder = await gitWorktree.projectFolderInRepo(cwd);
+    return { disabled, isolatable: folder.inRepo && folder.hasCommit && folder.committed };
+  } catch {
+    return { disabled, isolatable: false };
+  }
+}
+
 function registerEpicWorktreeProjectConfigHandlers() {
   const { ipcMain } = require('electron');
   const { schemas: s, validated: v } = require('../../ipcSchemas.cjs');
@@ -122,7 +141,7 @@ function registerEpicWorktreeProjectConfigHandlers() {
     'promptSessions:get-worktree-disabled',
     v(s.promptSessionsGetWorktreeDisabled, ({ cwd }) => {
       validatePath(cwd);
-      return { disabled: isEpicWorktreeDisabledForProject(cwd) };
+      return readEpicIsolation(cwd);
     }),
   );
   ipcMain.handle(
@@ -140,5 +159,6 @@ module.exports = {
   perProjectConfigPath,
   isEpicWorktreeDisabledForProject,
   setEpicWorktreeDisabledForProject,
+  readEpicIsolation,
   registerEpicWorktreeProjectConfigHandlers,
 };

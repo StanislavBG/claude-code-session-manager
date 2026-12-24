@@ -14,10 +14,11 @@
 
 'use strict';
 
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, describe, vi, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 let tmpRoot;
 let legacyConfigFile;
@@ -134,4 +135,81 @@ test('a project with no legacy entry migrates to disabled:false without throwing
   const cwd = mkProjectCwd('a');
   fs.writeFileSync(legacyConfigFile, JSON.stringify({ '/some/other/project': true }));
   expect(m.isEpicWorktreeDisabledForProject(cwd)).toBe(false);
+});
+
+// ── readEpicIsolation: the get-worktree-disabled answer, against real git repos ──
+
+function git(cwd, ...args) {
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore' });
+}
+
+function mkRepo(name, { commit = true } = {}) {
+  const dir = mkProjectCwd(name);
+  git(dir, 'init', '-q');
+  if (commit) {
+    fs.mkdirSync(path.join(dir, 'packages', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'packages', 'app', 'a.txt'), 'a');
+    git(dir, 'add', 'packages/app/a.txt');
+    git(dir, 'commit', '-q', '-m', 'init');
+  }
+  return dir;
+}
+
+describe('readEpicIsolation', () => {
+  let originalDisable;
+  beforeEach(() => {
+    originalDisable = process.env.SM_EPIC_WORKTREE_DISABLE;
+    delete process.env.SM_EPIC_WORKTREE_DISABLE;
+  });
+  afterEach(() => {
+    if (originalDisable === undefined) delete process.env.SM_EPIC_WORKTREE_DISABLE;
+    else process.env.SM_EPIC_WORKTREE_DISABLE = originalDisable;
+  });
+
+  test('repo root and a committed subfolder are isolatable', async () => {
+    const repo = mkRepo('root');
+    expect(await freshModule().readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: true });
+    expect(await freshModule().readEpicIsolation(path.join(repo, 'packages', 'app'))).toEqual({ disabled: false, isolatable: true });
+  });
+
+  test('an uncommitted subfolder is not isolatable', async () => {
+    const sub = path.join(mkRepo('sub'), 'new-app');
+    fs.mkdirSync(sub);
+    expect(await freshModule().readEpicIsolation(sub)).toEqual({ disabled: false, isolatable: false });
+  });
+
+  test('a repo with no commits is not isolatable', async () => {
+    expect(await freshModule().readEpicIsolation(mkRepo('unborn', { commit: false }))).toEqual({ disabled: false, isolatable: false });
+  });
+
+  test('a detached HEAD is isolatable', async () => {
+    const repo = mkRepo('detached');
+    git(repo, 'checkout', '-q', '--detach');
+    expect(await freshModule().readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: true });
+  });
+
+  test('a folder outside any repo is not isolatable', async () => {
+    expect(await freshModule().readEpicIsolation(mkProjectCwd('plain'))).toEqual({ disabled: false, isolatable: false });
+  });
+
+  test('switched off for the project or by the env var is not isolatable', async () => {
+    const m = freshModule();
+    const repo = mkRepo('off');
+    process.env.SM_EPIC_WORKTREE_DISABLE = '1';
+    expect(await m.readEpicIsolation(repo)).toEqual({ disabled: false, isolatable: false });
+    delete process.env.SM_EPIC_WORKTREE_DISABLE;
+    m.setEpicWorktreeDisabledForProject(repo, true);
+    expect(await m.readEpicIsolation(repo)).toEqual({ disabled: true, isolatable: false });
+  });
+
+  test('an error in the git check answers isolatable false', async () => {
+    const gitWorktree = require('../../git/gitWorktree.cjs');
+    const spy = vi.spyOn(gitWorktree, 'projectFolderInRepo').mockRejectedValue(new Error('boom'));
+    try {
+      expect(await freshModule().readEpicIsolation(mkRepo('err'))).toEqual({ disabled: false, isolatable: false });
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

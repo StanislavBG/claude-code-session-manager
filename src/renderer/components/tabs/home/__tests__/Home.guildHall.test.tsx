@@ -437,7 +437,7 @@ describe('Home — Guild Hall mission tag', () => {
     const tag = q(el, 'guild-agent-mission')!
     expect(tag.textContent).toBe('Validator')
     expect(tag.getAttribute('title')).toBe('Validator')
-    for (const c of ['bg-sage/20', 'text-sage']) expect(tag.classList.contains(c)).toBe(true)
+    for (const c of ['bg-sage-dark', 'text-white']) expect(tag.classList.contains(c)).toBe(true)
     expect(tag.parentElement!.firstElementChild).toBe(tag)
     expect(tag.parentElement!.lastElementChild).toBe(q(el, 'guild-agent-status'))
     expect(q(el, 'guild-agent-role')!.textContent).toBe('job')

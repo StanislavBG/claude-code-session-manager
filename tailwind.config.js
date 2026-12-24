@@ -68,6 +68,9 @@ export default {
         // into unrelated accent-colored UI.
         'accent-dark': '#814024',
         'hive-teal': '#4f7d72',
+        // hive-teal-dark = readable text shade on a hive-teal tint, and a
+        // filled tag background for white text (mirrors sage-dark above).
+        'hive-teal-dark': '#35574f',
         // History analytics dashboard — single source for delta/band tones so
         // no component hardcodes these hexes (see HistoryDashboard analytics/).
         delta: {

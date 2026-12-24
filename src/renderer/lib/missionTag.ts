@@ -16,18 +16,19 @@ export interface OwnerMissionSource {
 // Full literal class names only: Tailwind JIT cannot see interpolated ones.
 const NEUTRAL_TONE: Tone = { bg: 'bg-bg-elev', text: 'text-fg-dim' }
 
+// Session missions (TAG_LIBRARY) are a light tint with dark text; every other id is a filled
+// dark tag with white text, so the two kinds can never look the same.
 const FIXED_TONES: Record<string, Tone> = {
-  'dev-lead': { bg: 'bg-hive-teal/20', text: 'text-hive-teal' },
-  validator: { bg: 'bg-sage/20', text: 'text-sage' },
-  'plan-reviewer': { bg: 'bg-honey/20', text: 'text-honey-dark' },
+  'dev-lead': { bg: 'bg-hive-teal-dark', text: 'text-white' },
+  validator: { bg: 'bg-sage-dark', text: 'text-white' },
+  'plan-reviewer': { bg: 'bg-honey-dark', text: 'text-white' },
 }
 
 const HASHED_TONES: readonly Tone[] = [
-  { bg: 'bg-hive-teal/20', text: 'text-hive-teal' },
-  { bg: 'bg-honey/20', text: 'text-honey-dark' },
-  { bg: 'bg-sage/20', text: 'text-sage' },
-  { bg: 'bg-accent/15', text: 'text-accent' },
-  { bg: 'bg-butter/25', text: 'text-honey-dark' },
+  { bg: 'bg-hive-teal-dark', text: 'text-white' },
+  { bg: 'bg-honey-dark', text: 'text-white' },
+  { bg: 'bg-sage-dark', text: 'text-white' },
+  { bg: 'bg-accent-dark', text: 'text-white' },
 ]
 
 /** Job agentTypes that name an agent, not a mission: the Epic's tag says what they are on. */

@@ -41,10 +41,10 @@ export type TicketTag = EpicTag
  * color system.
  */
 const TAG_TONE: Record<TicketTag, { bg: string; text: string; border: boolean; label: string }> = {
-  feature: { bg: 'bg-sage/20', text: 'text-sage', border: true, label: 'Feature' },
-  bug: { bg: 'bg-accent/15', text: 'text-accent', border: true, label: 'Bug' },
+  feature: { bg: 'bg-sage/20', text: 'text-sage-dark', border: true, label: 'Feature' },
+  bug: { bg: 'bg-accent/15', text: 'text-accent-dark', border: true, label: 'Bug' },
   discussion: { bg: 'bg-butter/25', text: 'text-fg-dim', border: true, label: 'Discussion' },
-  build: { bg: 'bg-hive-teal/20', text: 'text-hive-teal', border: true, label: 'Build' },
+  build: { bg: 'bg-hive-teal/20', text: 'text-hive-teal-dark', border: true, label: 'Build' },
   'project-home-builder': { bg: 'bg-honey/20', text: 'text-honey-dark', border: true, label: 'Project Home Builder' },
   portfolio: { bg: 'bg-butter/25', text: 'text-fg-dim', border: true, label: 'Portfolio' },
   art: { bg: 'bg-butter/25', text: 'text-honey-dark', border: true, label: '3D Art' },

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { missionTagFor, ownerMission } from '../missionTag'
 import { TAG_LIBRARY, missionLabel } from '../tagLibrary'
@@ -5,6 +7,30 @@ import { ticketTagTone } from '../ticketDisplay'
 
 const NEUTRAL = { bg: 'bg-bg-elev', text: 'text-fg-dim' }
 const NONE = { id: 'none', label: 'No mission', tone: NEUTRAL }
+
+// Read as text: a static import of the untyped tailwind config fails typecheck (TS7016).
+const TAILWIND = readFileSync(path.resolve(process.cwd(), 'tailwind.config.js'), 'utf8')
+
+function hexOf(token: string): string {
+  const hex = TAILWIND.match(new RegExp(`^\\s*'?${token}'?:\\s*(?:\\{\\s*DEFAULT:\\s*)?'(#[0-9a-fA-F]{6})'`, 'm'))?.[1]
+  if (!hex) throw new Error(`colour token "${token}" not found in tailwind.config.js`)
+  return hex
+}
+
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+
+function luminance(channels: number[]): number {
+  const [r, g, b] = channels.map((c) => {
+    const v = c / 255
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(a: number[], b: number[]): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
 
 describe('missionTagFor', () => {
   it('uses the library label and ticket tone for every known tag', () => {
@@ -45,6 +71,32 @@ describe('missionTagFor', () => {
       tones.add(JSON.stringify(tone))
     }
     expect(tones.size).toBeGreaterThan(1)
+  })
+
+  it('gives background roles their fixed filled tones', () => {
+    expect(missionTagFor('dev-lead').tone).toEqual({ bg: 'bg-hive-teal-dark', text: 'text-white' })
+    expect(missionTagFor('validator').tone).toEqual({ bg: 'bg-sage-dark', text: 'text-white' })
+    expect(missionTagFor('plan-reviewer').tone).toEqual({ bg: 'bg-honey-dark', text: 'text-white' })
+  })
+
+  it('never gives a background role or unseen id the tone of a session mission', () => {
+    const sessionTones = TAG_LIBRARY.map(({ tag }) => missionTagFor(tag).tone)
+    const ids = ['dev-lead', 'validator', 'plan-reviewer', ...Array.from({ length: 50 }, (_, i) => `unseen-${i}`)]
+    const filled = new Set<string>()
+    for (const id of ids) {
+      const { tone } = missionTagFor(id)
+      expect(tone.text).toBe('text-white')
+      expect(sessionTones).not.toContainEqual(tone)
+      filled.add(tone.bg)
+    }
+    expect([...filled].sort()).toEqual(['bg-accent-dark', 'bg-hive-teal-dark', 'bg-honey-dark', 'bg-sage-dark'])
+    for (const bg of filled) {
+      expect(contrast(rgb('#ffffff'), rgb(hexOf(bg.slice('bg-'.length)))), bg).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('fails on a colour token that is not in the config', () => {
+    expect(() => hexOf('no-such-colour')).toThrow('not found')
   })
 
   it.each(['constructor', 'toString', '__proto__'])('treats the prototype name %s as an unseen id', (id) => {

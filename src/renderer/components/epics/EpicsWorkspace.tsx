@@ -11,7 +11,8 @@ import { lastActivityMs } from '../../lib/epicQueueControls'
 import { useSessions } from '../../state/sessions'
 import { useSessionSelection } from '../../state/sessionSelection'
 import { SidebarSessions } from '../layout/SidebarSessions'
-import { EpicDetail } from './EpicDetail'
+import { ChatPanelFrame, ChatPanelHost, ChatPanelProvider } from '../chat/ChatPanel'
+import { EpicDetail, liveWorktreeDir } from './EpicDetail'
 import { EpicComposer, canCompose } from './EpicComposer'
 import { EpicApprovalBar } from './EpicApprovalBar'
 import { NewEpicCard } from './NewEpicCard'
@@ -29,6 +30,9 @@ import { handleIpcSkew } from '../../lib/ipcSkew'
  * (layout/SidebarSessions) and drives this page through the shared
  * useSessionSelection store; `showList` puts it back here for Simple mode,
  * which has no sidebar.
+ *
+ * It also owns the right-hand panel (chat/ChatPanel), at the page's right edge
+ * whatever the page shows: a session in chat or Terminal, or none.
  *
  * Also mounted by Terminal.tsx in place of the retired TerminalChat for a
  * dormant SessionTab — `cwd`, when passed, scopes the visible Epics to that
@@ -163,14 +167,14 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
   // PanelFocusProvider — resolve against the panel id explicitly.
   const panelFocused = usePanelFocus(TERMINAL_PANEL_ID)
   const docVisible = useDocumentVisible()
-  const usageActive = panelFocused && docVisible
+  const onScreen = panelFocused && docVisible
   useEffect(() => {
-    if (!usageActive || !epics.length) return
+    if (!onScreen || !epics.length) return
     const rows = epics.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId }))
     void fetchUsage(rows)
     const t = setInterval(() => void fetchUsage(rows), 30_000)
     return () => clearInterval(t)
-  }, [epicUsageKey, selectedId, usageActive])
+  }, [epicUsageKey, selectedId, onScreen])
   const selectedEpic = selectedId ? (sessions[selectedId] ?? null) : null
 
   // Start Project dialog's "Continue a session" parks a pick for a project; when
@@ -251,6 +255,12 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
     if (effectiveCwd) useSessionSelection.getState().select(effectiveCwd, null)
   }
 
+  // The session EpicDetail shows. The New Session card has none, so the panel
+  // falls back to the project there, as it does with nothing selected.
+  const detailEpic = !showNewEpic && selectedEpic && !isEditableDraft(selectedEpic) ? selectedEpic : null
+  const panelCwd = detailEpic?.cwd ?? effectiveCwd ?? ''
+  const worktreeDir = detailEpic ? liveWorktreeDir(detailEpic) : undefined
+
   if (cwd === undefined && !activeTab) {
     return (
       <div className="flex h-full min-h-0 w-full" data-testid="epics-workspace">
@@ -261,50 +271,61 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
 
   return (
     <div className="flex h-full min-h-0 w-full" data-testid="epics-workspace">
-      {showList && effectiveCwd && (
-        <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
-          <SidebarSessions cwd={effectiveCwd} active onOpenSessions={alreadyHere} />
-        </div>
-      )}
-
-      {showNewEpic ? (
-        <NewEpicCard onCreated={handleSelect} onDraftSaved={handleSelect} onCancel={handleCloseNew} />
-      ) : selectedEpic && isEditableDraft(selectedEpic) ? (
-        <NewEpicCard
-          key={selectedEpic.id}
-          draftEpic={selectedEpic}
-          onCreated={handleSelect}
-          onDraftSaved={handleSelect}
-          onCancel={handleDeselect}
-        />
-      ) : selectedEpic ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <EpicDetail promptSession={selectedEpic} onQuote={setQuote} />
-          {selectedEpic.status === 'proposed' ? (
-            <EpicApprovalBar epic={selectedEpic} />
-          ) : (
-            selectedMode === 'chat' && canCompose(selectedEpic) && (
-              <EpicComposer
-                epic={selectedEpic}
-                snapshots={snapshots}
-                quote={quote}
-                onClearQuote={() => setQuote(undefined)}
-              />
-            )
+      <ChatPanelProvider scopeId={detailEpic?.id ?? `project:${panelCwd}`} sessionId={detailEpic?.id ?? null} cwd={panelCwd}>
+        <ChatPanelFrame
+          list={showList && effectiveCwd && (
+            <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
+              <SidebarSessions cwd={effectiveCwd} active onOpenSessions={alreadyHere} />
+            </div>
           )}
-        </div>
-      ) : (
-        <div className="min-h-0 min-w-0 flex-1">
-          <EmptyState
-            title="No session selected"
-            hint={
-              <button type="button" onClick={handleNew} className="mt-2 text-accent font-semibold text-xs">
-                + New Session
-              </button>
-            }
-          />
-        </div>
-      )}
+          panel={
+            <ChatPanelHost
+              linkRoot={worktreeDir || panelCwd}
+              fallbacks={worktreeDir && worktreeDir !== panelCwd ? [panelCwd] : []}
+              live={onScreen}
+            />
+          }
+        >
+          {showNewEpic ? (
+            <NewEpicCard onCreated={handleSelect} onDraftSaved={handleSelect} onCancel={handleCloseNew} />
+          ) : selectedEpic && isEditableDraft(selectedEpic) ? (
+            <NewEpicCard
+              key={selectedEpic.id}
+              draftEpic={selectedEpic}
+              onCreated={handleSelect}
+              onDraftSaved={handleSelect}
+              onCancel={handleDeselect}
+            />
+          ) : detailEpic ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <EpicDetail promptSession={detailEpic} onQuote={setQuote} />
+              {detailEpic.status === 'proposed' ? (
+                <EpicApprovalBar epic={detailEpic} />
+              ) : (
+                selectedMode === 'chat' && canCompose(detailEpic) && (
+                  <EpicComposer
+                    epic={detailEpic}
+                    snapshots={snapshots}
+                    quote={quote}
+                    onClearQuote={() => setQuote(undefined)}
+                  />
+                )
+              )}
+            </div>
+          ) : (
+            <div className="min-h-0 min-w-0 flex-1">
+              <EmptyState
+                title="No session selected"
+                hint={
+                  <button type="button" onClick={handleNew} className="mt-2 text-accent font-semibold text-xs">
+                    + New Session
+                  </button>
+                }
+              />
+            </div>
+          )}
+        </ChatPanelFrame>
+      </ChatPanelProvider>
     </div>
   )
 }

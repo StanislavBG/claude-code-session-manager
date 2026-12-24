@@ -1,7 +1,8 @@
-// Bundle entry for chat-redesign-shots.spec.ts. Mounts the REAL EpicDetail + EpicComposer for a sample
+// Bundle entry for chat-redesign-shots.spec.ts. Mounts the REAL EpicDetail + EpicComposer, inside the workspace's panel frame, for a sample
 // Epic shaped like the chat-redesign design scenarios (design-mocks/chat-redesign/renders/02–10), with
 // useChat / usePromptSessions seeded before render and window.api stubbed (every on* = no-op unsubscribe).
 import { createRoot } from 'react-dom/client'
+import { ChatPanelFrame, ChatPanelHost, ChatPanelProvider } from '../../src/renderer/components/chat/ChatPanel'
 import { EpicDetail } from '../../src/renderer/components/epics/EpicDetail'
 import { EpicComposer } from '../../src/renderer/components/epics/EpicComposer'
 import { useChat, type ChatTurn, type PromptTicket, type TabChat } from '../../src/renderer/state/chat'
@@ -31,6 +32,7 @@ function fallback(target: any, path: string): any {
 }
 ;(window as any).api = fallback({
   shell: { open: async () => ({ ok: true }) },
+  artifacts: { list: async () => ({ ok: true, artifacts: ['plan.md', 'notes.md'].map((name) => ({ name, ownerId: EPIC, epicTitle: TITLE, kind: 'doc', size: 2048, createdAt: iso(9) })) }) },
   schedule: { listPrds: async () => [] },
   config: { readJson: async () => ({ ok: true, exists: false, raw: '', data: null, mtimeMs: 0 }) },
   transcripts: {
@@ -121,11 +123,15 @@ const snapshots: EpicSnapshots = { sessions: { [EPIC]: epic }, chats: { [EPIC]: 
 
 createRoot(document.getElementById('root')!).render(
   <div style={{ height: '100vh', display: 'flex' }}>
-    <div className="flex min-w-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 flex flex-col">
-        <EpicDetail promptSession={epic} onQuote={() => {}} />
-      </div>
-      <EpicComposer epic={epic} snapshots={snapshots} />
-    </div>
+    <ChatPanelProvider scopeId={EPIC} sessionId={EPIC} cwd={CWD}>
+      <ChatPanelFrame panel={<ChatPanelHost linkRoot={CWD} />}>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 flex flex-col">
+            <EpicDetail promptSession={epic} onQuote={() => {}} />
+          </div>
+          <EpicComposer epic={epic} snapshots={snapshots} />
+        </div>
+      </ChatPanelFrame>
+    </ChatPanelProvider>
   </div>,
 )

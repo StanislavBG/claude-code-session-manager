@@ -17,7 +17,7 @@ vi.mock('../../artifacts/ArtifactExplorer', async () => {
   }
 })
 import { readLinkifiedFileText } from '../../../lib/handleChatLinkClick'
-import { ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen, type ChatPanelApi } from '../ChatPanel'
+import { ChatPanelActivity, ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen, type ChatPanelApi } from '../ChatPanel'
 import { useChatPanelStore } from '../../../state/chatPanel'
 import type { ChatTurn } from '../../../state/chat'
 
@@ -47,10 +47,11 @@ const TURNS: ChatTurn[] = [
 ]
 
 const SESSION_A = { scopeId: 'a', sessionId: 'a', cwd: '/proj' }
-function render(extra?: ReactNode, props: Record<string, unknown> = {}, scope: { scopeId: string; sessionId: string | null; cwd: string; key?: string } = SESSION_A) {
+// `live` goes to the host; everything else is Activity data, which the session detail supplies.
+function render(extra?: ReactNode, { live, ...props }: Record<string, unknown> = {}, scope: { scopeId: string; sessionId: string | null; cwd: string; key?: string } = SESSION_A) {
   act(() => {
     root.render(
-      createElement(ChatPanelProvider, scope, createElement(Grab), createElement(ChatPanelHost, { turns: TURNS, linkRoot: '/proj', about: extra, ...props })),
+      createElement(ChatPanelProvider, scope, createElement(Grab), createElement(ChatPanelActivity, { turns: TURNS, about: extra, ...props }), createElement(ChatPanelHost, { linkRoot: '/proj', live: live as boolean | undefined })),
     )
   })
 }
@@ -188,6 +189,18 @@ describe('ChatPanelHost', () => {
     expect(q('chat-activity-empty')).toBeNull()
   })
 
+  it('Activity: renders only in the slot the panel offers, and Escape there closes the panel', () => {
+    render()
+    expect(q('chat-activity')).toBeNull()
+    act(() => api!.openActivity())
+    expect(q('side-panel-body')!.contains(q('chat-activity'))).toBe(true)
+    act(() => api!.openArtifacts())
+    expect(q('chat-activity')).toBeNull()
+    act(() => api!.openActivity())
+    act(() => { rowEls()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(q('side-panel')).toBeNull()
+  })
+
   it('Activity: turns=[] shows the empty state', () => {
     render(undefined, { turns: [] })
     act(() => api!.openActivity())
@@ -260,6 +273,15 @@ describe('ChatPanel scopes', () => {
     expect(explorer.mounts).toBe(1)
     render(undefined, {}, SESSION_B)
     expect(explorer.mounts).toBe(2)
+  })
+
+  it('live=false stops the poll even on the Artifacts tab', () => {
+    render(undefined, { live: false })
+    act(() => api!.openArtifacts())
+    expect(explorer.props!.live).toBe(false)
+    render(undefined, { live: true })
+    expect(explorer.props!.live).toBe(true)
+    expect(explorer.mounts).toBe(1)
   })
 
   it('no session: only Artifacts, and openActivity shows it', () => {

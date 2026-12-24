@@ -1,18 +1,25 @@
 /**
- * Chat side panel: a context for opening media/docs/Activity/Artifacts beside
- * the Epic Discussion, and the host that renders them inside the reusable
- * SidePanel. Panel state lives in state/chatPanel.ts, keyed by scope; the
- * context carries only the scope and its controls, so consumers don't
- * re-render when tabs change.
+ * The Sessions workspace's right-hand panel: a context for opening
+ * media/docs/Activity/Artifacts, the host that renders them inside the reusable
+ * SidePanel, and the frame that lays the panel out beside the session. Panel
+ * state lives in state/chatPanel.ts, keyed by scope; the context carries only
+ * the scope and its controls, so consumers don't re-render when tabs change.
+ *
+ * Activity's data belongs to the session detail, not the host: the host offers
+ * an empty slot element and the detail fills it with <ChatPanelActivity>.
  */
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ArtifactExplorer } from '../artifacts/ArtifactExplorer'
 import { artifactKey } from '../artifacts/ArtifactList'
+import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { SidePanel, type SidePanelTab } from '../ui/SidePanel'
 import { ToolTable, toolRowsFromTraces } from './ToolTable'
 import { ACTIVITY_TAB, ARTIFACTS_TAB, selectPanelScope, useChatPanelStore, type ChatPanelItem } from '../../state/chatPanel'
+import { usePromptSessions } from '../../state/promptSessions'
 import { smfileUrl } from '../../state/editor'
 import { isWebRemote } from '../../state/epicTerminal'
+import { useArtifacts } from '../../lib/useArtifacts'
 import { readLinkifiedFileText } from '../../lib/handleChatLinkClick'
 import { renderChatMarkdown } from '../../lib/renderChatMarkdown'
 import { copyText } from '../../lib/clipboard'
@@ -38,9 +45,13 @@ interface PanelScope {
 
 interface Ctx extends PanelScope {
   api: ChatPanelApi
+  setActivitySlot: (el: HTMLElement | null) => void
 }
 
 const ChatPanelContext = createContext<Ctx | null>(null)
+/** Where Activity goes; null while that tab isn't showing. Apart from the main
+ *  context, so only ChatPanelActivity re-renders when it changes. */
+const ActivitySlotContext = createContext<HTMLElement | null>(null)
 
 /** The tabs that are always there, in order; the first is a new scope's default. */
 function fixedTabs(sessionId: string | null): SidePanelTab[] {
@@ -51,12 +62,14 @@ function fixedTabs(sessionId: string | null): SidePanelTab[] {
 }
 
 export function ChatPanelProvider({ scopeId, sessionId, cwd, children }: PanelScope & { children?: ReactNode }) {
+  const [activitySlot, setActivitySlot] = useState<HTMLElement | null>(null)
   const value = useMemo<Ctx>(() => {
     const store = useChatPanelStore.getState
     return {
       scopeId,
       sessionId,
       cwd,
+      setActivitySlot,
       api: {
         openItem: (item) => store().openItem(scopeId, item),
         openActivity: () => store().openTab(scopeId, sessionId ? ACTIVITY_TAB : ARTIFACTS_TAB),
@@ -69,7 +82,11 @@ export function ChatPanelProvider({ scopeId, sessionId, cwd, children }: PanelSc
       },
     }
   }, [scopeId, sessionId, cwd])
-  return <ChatPanelContext.Provider value={value}>{children}</ChatPanelContext.Provider>
+  return (
+    <ChatPanelContext.Provider value={value}>
+      <ActivitySlotContext.Provider value={activitySlot}>{children}</ActivitySlotContext.Provider>
+    </ChatPanelContext.Provider>
+  )
 }
 
 /** Panel controls, or null outside a ChatPanelProvider. */
@@ -169,7 +186,14 @@ function DocBody({ path, linkRoot, fallbacks }: { path: string; linkRoot: string
   )
 }
 
-function ActivityBody({ turns, about, liveToolUses, running }: { turns: readonly ChatTurn[]; about?: ReactNode; liveToolUses?: ToolUseTrace[]; running?: boolean }) {
+interface ActivityProps {
+  turns: readonly ChatTurn[]
+  liveToolUses?: ToolUseTrace[]
+  running?: boolean
+  about?: ReactNode
+}
+
+function ActivityBody({ turns, about, liveToolUses, running }: ActivityProps) {
   const traces = useMemo(() => {
     if (running) return liveToolUses ?? NO_TRACES
     for (let i = turns.length - 1; i >= 0; i--) {
@@ -226,13 +250,29 @@ function ActivityBody({ turns, about, liveToolUses, running }: { turns: readonly
   )
 }
 
+/**
+ * The Activity tab's content, rendered by the session detail that owns the
+ * data into the slot the panel offers. Nothing while that tab isn't showing.
+ */
+export function ChatPanelActivity(props: ActivityProps) {
+  const slot = useContext(ActivitySlotContext)
+  const panel = useChatPanel()
+  if (!slot) return null
+  // React bubbles portal events to the detail, not to the SidePanel around the
+  // slot, so its Escape-to-close is repeated here.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    e.stopPropagation()
+    panel?.close()
+  }
+  return createPortal(<div onKeyDown={onKeyDown}><ActivityBody {...props} /></div>, slot)
+}
+
 interface HostProps {
-  turns: readonly ChatTurn[]
-  liveToolUses?: ToolUseTrace[]
-  running?: boolean
-  about?: ReactNode
   linkRoot: string
   fallbacks?: string[]
+  /** False stops the artifact poll, e.g. while the workspace is out of sight. */
+  live?: boolean
 }
 
 /** Renders the panel when open; nothing otherwise (or outside a provider). */
@@ -242,8 +282,8 @@ export function ChatPanelHost(props: HostProps) {
   return ctx && open ? <OpenPanel {...props} ctx={ctx} /> : null
 }
 
-function OpenPanel({ ctx, turns, about, linkRoot, fallbacks = [], liveToolUses, running }: HostProps & { ctx: Ctx }) {
-  const { scopeId, sessionId, cwd, api } = ctx
+function OpenPanel({ ctx, linkRoot, fallbacks = [], live = true }: HostProps & { ctx: Ctx }) {
+  const { scopeId, sessionId, cwd, api, setActivitySlot } = ctx
   const { items, activeId: pickedId, selectedArtifact } = useChatPanelStore(selectPanelScope(scopeId))
   const expanded = useChatPanelStore((s) => s.expanded)
   const { openTab, closeItem, selectArtifact, setExpanded } = useChatPanelStore.getState()
@@ -275,12 +315,12 @@ function OpenPanel({ ctx, turns, about, linkRoot, fallbacks = [], liveToolUses, 
             selectedKey={selectedArtifact}
             onSelect={(key) => selectArtifact(scopeId, key)}
             expanded={expanded}
-            live={onArtifacts}
+            live={live && onArtifacts}
           />
         </div>
       )}
       {activeId === ACTIVITY_TAB ? (
-        <ActivityBody key={scopeId} turns={turns} about={about} liveToolUses={liveToolUses} running={running} />
+        <div ref={setActivitySlot} />
       ) : !item ? null : item.kind === 'image' ? (
         <ImageBody key={item.id} path={item.path} label={item.label} />
       ) : item.kind === 'video' ? (
@@ -289,5 +329,96 @@ function OpenPanel({ ctx, turns, about, linkRoot, fallbacks = [], liveToolUses, 
         <DocBody key={item.id} path={item.path} linkRoot={linkRoot} fallbacks={fallbacks} />
       )}
     </SidePanel>
+  )
+}
+
+const NARROW_QUERY = '(max-width: 1099px)'
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY).matches : false,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(NARROW_QUERY)
+    const onChange = () => setNarrow(mql.matches)
+    onChange()
+    mql.addEventListener?.('change', onChange)
+    return () => mql.removeEventListener?.('change', onChange)
+  }, [])
+  return narrow
+}
+
+/** The closed panel: a slim strip on the right edge with the session's artifact count. */
+function ArtifactStrip({ ctx, panelOpen }: { ctx: Ctx; panelOpen: boolean }) {
+  const { cwd, sessionId, api } = ctx
+  const webRemote = isWebRemote()
+  // Subscribed while the panel is open too, so the list is already there on open.
+  const { artifacts, loaded, refresh } = useArtifacts(webRemote ? null : cwd, { live: false })
+  const lastEventId = usePromptSessions((s) => (sessionId ? s.events[sessionId]?.at(-1)?.id : undefined))
+  const seenEventId = useRef(lastEventId)
+  useEffect(() => {
+    if (seenEventId.current === lastEventId) return
+    seenEventId.current = lastEventId
+    refresh()
+  }, [lastEventId, refresh])
+  const count = useMemo(
+    () => (loaded && sessionId ? artifacts.filter((a) => a.ownerId === sessionId).length : 0),
+    [artifacts, loaded, sessionId],
+  )
+  if (webRemote || panelOpen) return null
+  return (
+    <button
+      type="button"
+      data-testid="artifact-strip"
+      aria-label={count > 0 ? `Open artifacts (${count} in this session)` : 'Open artifacts'}
+      title="Open artifacts"
+      onClick={api.openArtifacts}
+      className="flex w-7 shrink-0 flex-col items-center gap-1.5 border-l border-line bg-hi pt-3 text-fg-dim hover:text-fg"
+    >
+      <AlmanacIcon name="file" size={16} />
+      {count > 0 && <span data-testid="artifact-strip-count" className="font-mono text-[10px] leading-none">{count}</span>}
+    </button>
+  )
+}
+
+/**
+ * The session, and the panel (or its strip) at its right edge, full height.
+ * Expanded, or below 1100px, the open panel covers the session; the session is
+ * only hidden, never unmounted, so its draft and terminal survive.
+ */
+export function ChatPanelFrame({ list, panel, children }: {
+  /** A column left of the session; it goes away while the panel is expanded. */
+  list?: ReactNode
+  /** The ChatPanelHost. */
+  panel: ReactNode
+  children: ReactNode
+}) {
+  const ctx = useContext(ChatPanelContext)
+  const open = useChatPanelOpen()
+  const expanded = useChatPanelStore((s) => s.expanded)
+  const narrow = useNarrowViewport()
+  return (
+    <>
+      {list && <div className={open && expanded && !narrow ? 'hidden' : 'contents'}>{list}</div>}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {open && narrow && (
+          <button
+            type="button"
+            onClick={ctx?.api.close}
+            data-testid="chat-panel-back"
+            className="shrink-0 border-b border-line px-4 py-2 text-left text-[13px] text-fg-dim hover:text-fg"
+          >
+            ← Back to session
+          </button>
+        )}
+        {/* SidePanel caps its width from this row's, so it must be a direct child. */}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div className={open && (expanded || narrow) ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>{children}</div>
+          {panel}
+          {ctx && <ArtifactStrip ctx={ctx} panelOpen={open} />}
+        </div>
+      </div>
+    </>
   )
 }

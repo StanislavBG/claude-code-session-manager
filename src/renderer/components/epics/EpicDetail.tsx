@@ -17,7 +17,7 @@ import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
 import { formatEffectiveRuntimeLine, formatCompactRuntime } from './EffectiveRuntimeLine'
 import { useBranch } from '../../lib/useBranch'
-import { ChatPanelProvider, ChatPanelHost, useChatPanel, useChatPanelOpen } from '../chat/ChatPanel'
+import { ChatPanelActivity, useChatPanel } from '../chat/ChatPanel'
 import { inboundFeedbackOrigin, inboundSeriesSiblings } from '../../lib/epicOrigin'
 import { EpicQueuePanel } from './EpicQueuePanel'
 import { PrdStatusPill, SchBadge, verdictLabel, prdStatusFor, resolveValidatedStatus, STATUS_TONE, type PrdDisplayStatus } from '../tabs/scheduler/sched-primitives'
@@ -670,23 +670,6 @@ function DetailTabs({
   )
 }
 
-const NARROW_QUERY = '(max-width: 1099px)'
-
-function useNarrowViewport(): boolean {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY).matches : false,
-  )
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const mql = window.matchMedia(NARROW_QUERY)
-    const onChange = () => setNarrow(mql.matches)
-    onChange()
-    mql.addEventListener?.('change', onChange)
-    return () => mql.removeEventListener?.('change', onChange)
-  }, [])
-  return narrow
-}
-
 /** Session facts moved out of the header into Activity ▸ About this session. */
 function EpicAboutChips({ promptSession, context, contextLarge }: { promptSession: PromptSession; context?: string | null; contextLarge?: boolean }) {
   const { cwd } = promptSession
@@ -743,32 +726,25 @@ function EpicAboutChips({ promptSession, context, contextLarge }: { promptSessio
   )
 }
 
+/** The session's checkout while it has unmerged files; chat file links resolve
+ *  there first, then in the project folder. */
+export function liveWorktreeDir({ worktree }: PromptSession): string | undefined {
+  return worktree && (worktree.status === 'active' || worktree.status === 'needs_merge_resolution') ? worktree.dir : undefined
+}
+
 export function EpicDetail(props: Props) {
   // Keyed by Epic so the detail view's own state resets on Epic change; the
-  // panel's tabs are kept per scope in state/chatPanel.ts.
-  const { id, cwd } = props.promptSession
-  return (
-    <ChatPanelProvider key={id} scopeId={id} sessionId={id} cwd={cwd}>
-      <EpicDetailInner {...props} />
-    </ChatPanelProvider>
-  )
+  // side panel lives in EpicsWorkspace and keeps its tabs per session.
+  return <EpicDetailInner key={props.promptSession.id} {...props} />
 }
 
 function EpicDetailInner({ promptSession, onQuote }: Props) {
   const panel = useChatPanel()
-  const panelOpen = useChatPanelOpen()
-  const narrow = useNarrowViewport()
   const onOpenActivity = panel?.openActivity
   const epicId = promptSession.id
   const { cwd, claudeSessionId: sessionId } = promptSession
   const isCompleted = promptSession.status === 'completed'
-  // Chat file links resolve against the Epic's live worktree first (files it
-  // created but hasn't merged), falling back to the main checkout (`cwd`).
-  const liveWorktree = promptSession.worktree
-  const linkCwd =
-    liveWorktree && (liveWorktree.status === 'active' || liveWorktree.status === 'needs_merge_resolution')
-      ? liveWorktree.dir
-      : undefined
+  const linkCwd = liveWorktreeDir(promptSession)
 
   const chat = useChat((s) => s.chats[epicId])
   const hydrate = useChat((s) => s.hydrate)
@@ -1299,8 +1275,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           <EpicTerminalPane key={sessionId} epicId={epicId} cwd={cwd} sessionId={sessionId} onReturnToChat={returnToChat} />
         </div>
       ) : (
-      <div className="flex min-h-0 flex-1 min-w-0">
-      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-3 ${view === 'discussion' && panelOpen && narrow ? 'hidden' : ''}`} data-testid="epic-detail-body">
+      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-3" data-testid="epic-detail-body">
         {view === 'discussion' && (
           <div className="mx-auto w-full max-w-[1200px]" data-testid="epic-feed-wrap">
           <div className={EPIC_FEED_COLUMN_CLASS}>
@@ -1661,32 +1636,13 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           <EpicChangesView promptSession={promptSession} onSent={() => setView('discussion')} />
         )}
       </div>
-      {view === 'discussion' && (
-        <div className={`flex min-h-0 flex-col ${panelOpen && narrow ? 'flex-1' : ''}`}>
-          {panelOpen && narrow && (
-            <button
-              type="button"
-              onClick={() => panel?.close()}
-              data-testid="chat-panel-back"
-              className="shrink-0 border-b border-line px-4 py-2 text-left text-[13px] text-fg-dim hover:text-fg"
-            >
-              ← Back to conversation
-            </button>
-          )}
-          <div className="min-h-0 flex-1 flex">
-            <ChatPanelHost
-              turns={turns}
-              liveToolUses={chat?.liveToolUses}
-              running={chat?.running}
-              linkRoot={linkCwd || cwd}
-              fallbacks={linkCwd && linkCwd !== cwd ? [cwd] : []}
-              about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextLarge={stats?.contextLarge} />}
-            />
-          </div>
-        </div>
       )}
-      </div>
-      )}
+      <ChatPanelActivity
+        turns={turns}
+        liveToolUses={chat?.liveToolUses}
+        running={chat?.running}
+        about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextLarge={stats?.contextLarge} />}
+      />
     </section>
   )
 }

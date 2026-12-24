@@ -120,9 +120,14 @@ test('header at 880x900: title keeps the row, actions wrap under it', async () =
   expect(errors).toEqual([])
 })
 
-const MANDATORY: { name: string; hash: string; testid: string }[] = [
+const MANDATORY: { name: string; hash: string; testid: string; act?: (p: Page) => Promise<void> }[] = [
   { name: 'open-question', hash: '#open-question', testid: 'chat-needs-you-card' },
   { name: 'streaming-turn', hash: '#streaming', testid: 'chat-live-step' },
+  { name: 'side-panel-activity', hash: '', testid: 'epic-activity-open', act: async (p) => {
+    await p.getByTestId('epic-activity-open').click()
+    await expect(p.getByTestId('side-panel')).toBeVisible()
+    await expect(p.getByTestId('chat-activity-about')).toBeVisible()
+  } },
 ]
 
 for (const scene of MANDATORY) {
@@ -131,7 +136,8 @@ for (const scene of MANDATORY) {
     for (const scheme of SCHEMES) {
       const { ctx, page } = await open(WIDE, scheme, errors, scene.hash)
       expect(await page.getByTestId(scene.testid).count(), `${scene.name}: ${scene.testid} present`).toBeGreaterThan(0)
-      await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
+      if (scene.act) await scene.act(page)
+      else await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
       await shoot(page, scheme, `scene-${scene.name}-${WIDE.width}-${scheme}`)
       await ctx.close()
     }
@@ -139,11 +145,7 @@ for (const scene of MANDATORY) {
   })
 }
 
-const SCENES: { name: string; testid: string; act?: (p: Page) => Promise<void> }[] = [
-  { name: 'side-panel-activity', testid: 'epic-activity-open', act: async (p) => {
-    await p.getByTestId('epic-activity-open').first().click()
-    await expect(p.getByTestId('side-panel').first()).toBeVisible()
-  } },
+const SCENES: { name: string; testid: string }[] = [
   { name: 'queued-ticket', testid: 'epic-queue-panel-item' },
 ]
 
@@ -157,12 +159,48 @@ test('optional scenes: 1440x1000 light + dark (skip with a note when absent)', a
         await ctx.close()
         break
       }
-      if (scene.act) await scene.act(page)
-      else await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
+      await page.getByTestId(scene.testid).first().scrollIntoViewIfNeeded()
       await shoot(page, scheme, `scene-${scene.name}-${WIDE.width}-${scheme}`)
       await ctx.close()
     }
   }
+  expect(errors).toEqual([])
+})
+
+test('panel frame: 28px strip, full height beside the session, expanded and narrow cover it, draft kept', async () => {
+  const errors: string[] = []
+  const { ctx, page } = await open(WIDE, 'light', errors)
+  const box = async (id: string) => (await page.getByTestId(id).boundingBox())!
+  const draft = page.getByTestId('epic-composer-textarea')
+  await draft.fill('half a thought')
+  await expect(page.getByTestId('artifact-strip-count')).toHaveText('2')
+  expect(await box('artifact-strip')).toEqual({ x: WIDE.width - 28, y: 0, width: 28, height: WIDE.height })
+  await page.screenshot({ path: path.join(OUT, 'scene-panel-strip-1440-light.png') })
+
+  await page.getByTestId('artifact-strip').click()
+  await expect(page.getByTestId('artifact-explorer')).toBeVisible()
+  const beside = await box('side-panel')
+  expect(beside.height).toBe(WIDE.height)
+  expect(beside.x + beside.width).toBe(WIDE.width)
+  expect((await box('epic-detail')).width).toBe(beside.x)
+  await page.screenshot({ path: path.join(OUT, 'scene-panel-artifacts-1440-light.png') })
+
+  await page.getByTestId('side-panel-expand').click()
+  await expect(draft).toBeHidden()
+  expect((await box('side-panel')).width).toBe(WIDE.width)
+  await page.getByTestId('side-panel-expand').click()
+  await expect(draft).toHaveValue('half a thought')
+  expect(await box('side-panel')).toEqual(beside)
+
+  await page.setViewportSize({ width: 880, height: 900 })
+  await expect(page.getByTestId('epic-detail')).toBeHidden()
+  expect((await box('side-panel')).width).toBe(880)
+  await page.screenshot({ path: path.join(OUT, 'scene-panel-narrow-880-light.png') })
+  await page.getByTestId('chat-panel-back').click()
+  await expect(page.getByTestId('side-panel')).toHaveCount(0)
+  await expect(draft).toBeVisible()
+  await expect(draft).toHaveValue('half a thought')
+  await ctx.close()
   expect(errors).toEqual([])
 })
 

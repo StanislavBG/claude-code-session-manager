@@ -209,6 +209,38 @@ describe('Epic worktree isolation UI (PRD 1035)', () => {
     })
     expect(el.querySelector('[data-testid="epic-terminal-pane-wrap"]')).not.toBeNull()
   })
+
+  it.each([
+    ['active', '/tmp/worktrees/epic-x', ['/tmp/proj']],
+    ['needs_merge_resolution', '/tmp/worktrees/epic-x', ['/tmp/proj']],
+    ['merged', '/tmp/proj', []],
+  ] as const)('the workspace panel opens a doc against a worktree that is %s, in Terminal view too', async (status, linkRoot, fallbacks) => {
+    installWindowApiMock()
+    const links = await import('../../../lib/handleChatLinkClick')
+    const readDoc = vi.spyOn(links, 'readLinkifiedFileText').mockResolvedValue('# Hi')
+    const { usePromptSessions } = await import('../../../state/promptSessions')
+    const { useSessionSelection } = await import('../../../state/sessionSelection')
+    const { useChatPanelStore } = await import('../../../state/chatPanel')
+    const { useEpicTerminal } = await import('../../../state/epicTerminal')
+    const { EpicsWorkspace } = await import('../EpicsWorkspace')
+    const p = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+    const epic = usePromptSessions.getState().approveProposed(p.id)!
+    const worktree = { dir: '/tmp/worktrees/epic-x', branch: 'sm-epic/epic-x', baseCwd: '/tmp/proj', status }
+    usePromptSessions.setState({
+      sessions: { [epic.id]: { ...epic, worktree } as typeof epic },
+      hydrate: vi.fn().mockResolvedValue(undefined), hydrateArchived: vi.fn().mockResolvedValue(undefined),
+    })
+    useSessionSelection.getState().select('/tmp/proj', epic.id)
+    useEpicTerminal.getState().setMode(epic.id, 'terminal')
+    const el = mount(createElement(EpicsWorkspace as React.FC<{ cwd: string }>, { cwd: '/tmp/proj' }))
+    await act(async () => { await flushAsync() })
+    const host = el.querySelector('[data-testid="epic-terminal-host"]')
+    expect(host).not.toBeNull()
+    act(() => useChatPanelStore.getState().openItem(epic.id, { id: 'd', label: 'a.md', kind: 'doc', path: 'docs/a.md' }))
+    await act(async () => { await flushAsync() })
+    expect(readDoc).toHaveBeenCalledWith('docs/a.md', linkRoot, fallbacks)
+    expect(el.querySelector('[data-testid="epic-terminal-host"]')).toBe(host)
+  })
 })
 
 describe('EpicWorktreeChip label: small vs full', () => {

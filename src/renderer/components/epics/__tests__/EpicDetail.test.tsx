@@ -28,6 +28,7 @@ let useScheduleState: typeof import('../../../state/scheduleState').useScheduleS
 let EpicDetail: typeof import('../EpicDetail').EpicDetail
 let headerStatePhrase: typeof import('../EpicDetail').headerStatePhrase
 let epicKindLabel: typeof import('../epic-primitives').epicKindLabel
+let chatPanel: typeof import('../../chat/ChatPanel')
 let useChatPanelStore: typeof import('../../../state/chatPanel').useChatPanelStore
 let useEpicUsage: typeof import('../../../state/epicUsage').useEpicUsage
 
@@ -138,6 +139,19 @@ function mount(el: React.ReactElement, opts: { expandUpdates?: boolean } = {}) {
   return container
 }
 
+/** EpicDetail beside its panel, the way EpicsWorkspace mounts them. */
+function withPanel(session: import('../../../state/promptSessions').PromptSession) {
+  const { ChatPanelProvider, ChatPanelFrame, ChatPanelHost } = chatPanel
+  return createElement(
+    ChatPanelProvider,
+    { scopeId: session.id, sessionId: session.id, cwd: session.cwd },
+    createElement(ChatPanelFrame, {
+      panel: createElement(ChatPanelHost, { linkRoot: session.cwd }),
+      children: createElement(EpicDetail, { promptSession: session }),
+    }),
+  )
+}
+
 describe('EpicDetail (PRD 827)', () => {
   beforeAll(async () => {
     installWindowApiMock()
@@ -146,6 +160,7 @@ describe('EpicDetail (PRD 827)', () => {
     ;({ useScheduleState } = await import('../../../state/scheduleState'))
     ;({ EpicDetail, headerStatePhrase } = await import('../EpicDetail'))
     ;({ epicKindLabel } = await import('../epic-primitives'))
+    chatPanel = await import('../../chat/ChatPanel')
     ;({ useChatPanelStore } = await import('../../../state/chatPanel'))
     ;({ useEpicUsage } = await import('../../../state/epicUsage'))
     // The dynamic imports of large state modules can exceed vitest's 10 s
@@ -1576,7 +1591,7 @@ describe('EpicDetail (PRD 827)', () => {
       installWindowApiMock()
       const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
       const session = usePromptSessions.getState().approveProposed(proposed.id)!
-      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      const el = mount(withPanel(session))
       expect(el.querySelector('[data-testid="side-panel"]')).toBeNull()
       const btn = el.querySelector('[data-testid="epic-activity-open"]') as HTMLButtonElement
       expect(btn).not.toBeNull()
@@ -1597,14 +1612,30 @@ describe('EpicDetail (PRD 827)', () => {
       }
       const a = await make('First one')
       const b = { ...(await make('Second one')), id: 'other-session' }
-      const el = mount(createElement(EpicDetail, { promptSession: a }))
+      const el = mount(withPanel(a))
       act(() => useChatPanelStore.getState().openItem(a.id, { id: '/x.png', label: 'x.png', kind: 'image', path: '/x.png' }))
       expect(el.querySelector('[data-testid="chat-panel-image"]')).not.toBeNull()
-      act(() => root!.render(createElement(EpicDetail, { promptSession: b })))
+      act(() => root!.render(withPanel(b)))
       expect(el.querySelector('[data-testid="side-panel-tab-/x.png"]')).toBeNull()
       expect(el.querySelector('[data-testid="side-panel-tab-artifacts"]')!.getAttribute('aria-selected')).toBe('true')
-      act(() => root!.render(createElement(EpicDetail, { promptSession: a })))
+      act(() => root!.render(withPanel(a)))
       expect(el.querySelector('[data-testid="chat-panel-image"]')).not.toBeNull()
+    })
+
+    it('on its own it renders no panel, and a new session id remounts the detail', async () => {
+      installWindowApiMock()
+      const p = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      const a = usePromptSessions.getState().approveProposed(p.id)!
+      const el = mount(createElement(EpicDetail, { promptSession: a }))
+      act(() => useChatPanelStore.getState().openTab(a.id, 'activity'))
+      for (const id of ['side-panel', 'chat-activity', 'epic-activity-open']) {
+        expect(el.querySelector(`[data-testid="${id}"]`)).toBeNull()
+      }
+      const node = el.querySelector('[data-testid="epic-detail"]')
+      act(() => root!.render(createElement(EpicDetail, { promptSession: { ...a } })))
+      expect(el.querySelector('[data-testid="epic-detail"]')).toBe(node)
+      act(() => root!.render(createElement(EpicDetail, { promptSession: { ...a, id: 'other-session' } })))
+      expect(el.querySelector('[data-testid="epic-detail"]')).not.toBe(node)
     })
 
     it('About this session holds the agent, develop-loop, branch, worktree and context chips (not the header)', async () => {
@@ -1612,7 +1643,7 @@ describe('EpicDetail (PRD 827)', () => {
       const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
       const approved = usePromptSessions.getState().approveProposed(proposed.id)!
       const session = { ...approved, agentType: 'dev-lead', developLoop: false } as typeof approved
-      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      const el = mount(withPanel(session))
       await act(async () => { await flushAsync() })
       const header = el.querySelector('header')!
       for (const id of ['epic-agent-tag', 'epic-develop-loop-off-chip', 'epic-worktree-chip']) {

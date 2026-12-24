@@ -59,7 +59,7 @@ function buildPrompt({ text, history, ops, sessions, drivers, projects } = {}) {
   const sessionReady = drv.some((d) => d.id === 'session' && d.ready === true);
   const webFallback = sessionReady && !!desk && (desk.ready === false || noDrive);
   const fallbackNote = webFallback
-    ? 'WEB FALLBACK: desktop control is unavailable, but a Claude session can do web work. For web lookups, research and browser tasks (e.g. a weather check, looking something up, reading a website) use kind "new_session" with cwd copied from PROJECTS, prompt = the task as asked, and "fallbackFor":"desktop"; in "say" ask to start a session for it. If PROJECTS is empty, use kind "none" and ask which project.'
+    ? 'WEB FALLBACK: desktop control is unavailable, but a Claude session can do web work. For web lookups, research and browser tasks (e.g. a weather check, looking something up, reading a website) use kind "new_session" with cwd copied from PROJECTS, prompt = the task as asked, and "fallbackFor":"desktop"; return the new_session action straight away. If PROJECTS is empty, use kind "none" and ask which project.'
     : null;
   const deskNote = desk && desk.ready === false
     ? (webFallback
@@ -90,7 +90,9 @@ function buildPrompt({ text, history, ops, sessions, drivers, projects } = {}) {
     '  {"kind":"desktop","text":string (<=500),"mode":"guide"|"drive"} }',
     'Use new_project when the human asks to create/open a NEW project (a folder that is not in PROJECTS); name is the name as spoken, keep spaces.',
     projNote,
-    'SILENCE: the mic hears the whole room. Use kind "ignore" (say "") for fragments, background chatter, TV/radio, or speech clearly not addressed to you. Do NOT use ignore for a short request addressed to you (e.g. "weather in Paris", "open Firefox", "check the scheduler"): route those normally. When unsure whether it was a request, prefer routing or kind "none" with a question.',
+    'OFFERS: never offer or ask permission to do something with kind "none"; return the action, and the app asks the owner to confirm before it runs. Kind "none" questions are only for missing information, such as which project.',
+    'YES: when the TURN is a yes and the last HISTORY reply asked to do something, return that action with its details taken from HISTORY.',
+    'SILENCE: the mic hears the whole room. Use kind "ignore" (say "") for fragments, background chatter, TV/radio, or speech clearly not addressed to you. Do NOT use ignore for a short request addressed to you (e.g. "weather in Paris", "open Firefox", "check the scheduler"): route those normally. When unsure whether it was a request, prefer returning the action (the app asks before anything that changes things); use kind "none" only to ask for missing information.',
     'Never invent an epicId or op name: use only ids from SESSIONS and names from OPS; otherwise use kind "none" and ask in "say".',
     '',
     `OPS: ${JSON.stringify(catalog)}`,

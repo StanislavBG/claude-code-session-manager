@@ -197,3 +197,23 @@ test('buildPrompt: fallbackFor is advertised only on new_session, never on new_p
   expect(proj).not.toContain('fallbackFor');
   expect(sess).toContain('fallbackFor');
 });
+
+describe('offers carry their action', () => {
+  const p = buildPrompt({ text: 'yes', projects: [{ cwd: '/p/a', name: 'a' }], drivers: [{ id: 'desktop', ready: false, reason: 'off' }, { id: 'session', ready: true }] });
+  const lineOf = (prefix) => p.split('\n').find((l) => l.startsWith(prefix));
+  test('ac-1/ac-2: never offer with kind none; none questions are only for missing information', () => {
+    expect(lineOf('OFFERS:')).toMatch(/never offer or ask permission to do something with kind "none"; return the action, and the app asks the owner to confirm before it runs/);
+    expect(lineOf('OFFERS:')).toMatch(/kind "none" questions are only for missing information, such as which project/i);
+  });
+  test('ac-3: a yes to the last HISTORY question returns that action', () => {
+    expect(lineOf('YES:')).toMatch(/TURN is a yes and the last HISTORY reply asked to do something, return that action with its details taken from HISTORY/);
+  });
+  test('ac-4: web fallback returns new_session straight away', () => {
+    expect(lineOf('WEB FALLBACK:')).toContain('return the new_session action straight away');
+    expect(p).not.toContain('ask to start a session for it');
+  });
+  test('ac-6: when unsure, SILENCE prefers returning the action', () => {
+    expect(lineOf('SILENCE:')).toContain('When unsure whether it was a request, prefer returning the action (the app asks before anything that changes things); use kind "none" only to ask for missing information.');
+    expect(p).not.toContain('prefer routing or kind "none" with a question');
+  });
+});

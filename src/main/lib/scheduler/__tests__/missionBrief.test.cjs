@@ -5,13 +5,6 @@ const { normalizeMissionBrief, renderMissionBrief, MISSION_LIMITS } = require('.
 const quality = (over = {}) => ({ id: 'clear-copy', name: 'Clear copy', guide: 'Reads well aloud.', pass: 8, ...over });
 const brief = (over = {}) => ({ outcome: 'A landing page that sells.', qualities: [quality()], ...over });
 
-/** Assert a refusal whose error names the field. */
-function refused(input, field) {
-  const r = normalizeMissionBrief(input);
-  expect(r.ok).toBe(false);
-  expect(r.error).toContain(field);
-}
-
 describe('normalizeMissionBrief', () => {
   test('fills the defaults and trims', () => {
     expect(normalizeMissionBrief(brief({ outcome: '  Win.\nTwice.  ', limits: [' no new deps '] }))).toEqual({
@@ -69,7 +62,11 @@ describe('normalizeMissionBrief', () => {
     ['control character in outcome', brief({ outcome: 'a\u0007b' }), 'outcome'],
     ['newline in a quality name', brief({ qualities: [quality({ name: 'a\nb' })] }), 'qualities[0].name'],
     ['newline in a limit', brief({ limits: ['a\nb'] }), 'limits[0]'],
-  ])('refuses %s', (_name, input, field) => refused(input, field));
+  ])('refuses %s', (_name, input, field) => {
+    const r = normalizeMissionBrief(input);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain(field);
+  });
 
   test('a file name that merely contains two dots is fine', () => {
     expect(normalizeMissionBrief(brief({ references: ['docs/a..b.md'] })).ok).toBe(true);

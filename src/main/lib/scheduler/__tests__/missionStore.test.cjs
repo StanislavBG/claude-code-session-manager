@@ -63,6 +63,18 @@ describe('missionStore', () => {
     expect(r.skipped).toHaveLength(3);
     expect(r.skipped[0].reason).toMatch(/cap/);
   });
+  it('caps bytes per round', () => {
+    const big = Math.floor(s.MAX_BYTES * 0.6);
+    for (const name of ['a.bin', 'b.bin']) {
+      mk(path.join(ext, 'ev', name), '');
+      fs.truncateSync(path.join(ext, 'ev', name), big);
+    }
+    mk(path.join(ext, 'ev', 'c.txt'), 'x');
+    const r = s.collectEvidence({ ...A(), n: 1, evidenceDir: path.join(ext, 'ev') });
+    expect(r.files).toBe(2);
+    expect(r.bytes).toBe(big + 1);
+    expect(r.skipped).toEqual([{ path: path.join(ext, 'ev', 'b.bin'), reason: expect.stringMatching(/size cap/) }]);
+  });
   it('copies references; refuses outside and missing', () => {
     mk(path.join(cwd, 'docs', 'ref.md'), 'R');
     mk(path.join(ext, 'out.md'), 'O');

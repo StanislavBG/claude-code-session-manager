@@ -260,6 +260,43 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(fs.readFileSync(path.join(out, 'clients/linux/src/lib.rs'), 'utf8')).toContain('pub mod restore_token;');
     expect(fs.readFileSync(path.join(out, 'clients/linux/src/uinput.rs'), 'utf8')).toContain('fn uinput_unshifted_key_releases_implicit_shift()');
   });
+
+  test('0011-mac-supervised-run gives the Swift connect command the supervised contract', () => {
+    const out = path.join(tmp, 'real-mac');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const read = (rel) => fs.readFileSync(path.join(out, rel), 'utf8');
+    const core = read('app/Sources/FreefallCore/SMSupervised.swift');
+    expect(core).toContain('public static let prefix = "SM-CONFIRM "');
+    expect(core).not.toMatch(/import (AppKit|FreefallClient)/);
+    expect(read('app/Tests/FreefallCoreTests/SMSupervisedTests.swift')).toContain('@Suite struct SMSupervisedTests');
+
+    const main = read('app/Sources/freefall-client/main.swift');
+    expect(main).toMatch(/let flagNames: Set<String> = \[[^\]]*"supervised"[^\]]*"exit-on-task-end"[^\]]*\]/);
+
+    const connect = read('app/Sources/freefall-client/Connect.swift');
+    // The confirm line is flushed right after it is printed.
+    expect(connect).toMatch(/SMConfirmRelay\(\s*emit: \{ line in\s*print\(line\)\s*fflush\(stdout\)\s*\}/);
+    expect(connect).toContain('environment["FREEFALL_OWNER_TOKEN"], !token.isEmpty { cfg.ownerToken = token }');
+    // The token is only ever assigned, never logged.
+    expect(connect.match(/\btoken\b/g)).toHaveLength(3);
+    expect(connect).toContain('args.flags.contains("supervised")');
+    expect(connect).toContain('args.flags.contains("exit-on-task-end")');
+    expect(connect).toContain('if cfg.mode == .drive && !cfg.driveConsent { fail(');
+    expect(connect).toContain('print(stamp + (supervised ? SMSupervised.oneLine(m) : m))');
+    // --supervised never approves by itself: autoConfirm still comes from --confirm only.
+    expect(connect.match(/autoConfirm/g)).toHaveLength(1);
+    expect(connect).toContain('if let c = args.options["confirm"] { cfg.autoConfirm = (c == "yes") }');
+    // Without --exit-on-task-end a disconnect exits as upstream does.
+    expect(connect).toContain('exit(why.contains("1000") ? 0 : 3)');
+
+    // The relay is asked before the overlay and the autoConfirm policy.
+    const session = read('app/Sources/FreefallClient/ClientSession.swift');
+    const confirm = session.slice(session.indexOf('func confirm(_ r: ConfirmRequest)'));
+    expect(confirm.indexOf('config.confirmRelay')).toBeGreaterThan(0);
+    expect(confirm.indexOf('config.confirmRelay')).toBeLessThan(confirm.indexOf('config.autoConfirm'));
+    expect(confirm).toContain('approved: approved && !self.stopped');
+  });
 });
 
 test('run() --out moves the patched copy into place and leaves no temp copy', () => {

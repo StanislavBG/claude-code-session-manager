@@ -1,0 +1,667 @@
+# SM feature (not a rename): the supervised contract of 0008 for the Mac client.
+# connect --supervised allows --mode drive, prints each confirm.request as one
+# SM-CONFIRM {json} stdout line and reads the answer line from stdin. No answer,
+# EOF, a bad line or Esc twice denies. Every other stdout message has CR and LF
+# escaped. FREEFALL_OWNER_TOKEN, when set, is proved to the brain (never sent).
+# --exit-on-task-end exits 0 when the task is done or the user stops it, else 1
+# with the reason as the last stderr line.
+
+diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index 0a77dad..cb4473d 100644
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -30,6 +30,9 @@ public struct SessionConfig {
+     public var captureEnabled = true
+     /// Without an overlay (freefall-client), confirmations are answered by this policy.
+     public var autoConfirm: Bool? = nil
++    /// SM patch: ask Session Manager instead. Set only by connect --supervised;
++    /// it goes before the overlay's pill and autoConfirm. Call the reply once.
++    public var confirmRelay: ((ConfirmRequest, @escaping (Bool) -> Void) -> Void)? = nil
+     public var staleMs: Double = 1500
+     /// The companion flies to each pointer or element action. It flies
+     /// alongside the action: the action never waits for it to land.
+@@ -96,6 +99,8 @@ public struct SessionEvents {
+     public var log: (String) -> Void = { _ in }
+     public var connected: (SessionCreated) -> Void = { _ in }
+     public var disconnected: (String) -> Void = { _ in }
++    /// SM patch: the user stopped the session (Esc twice, or the overlay's Stop).
++    public var userStopped: () -> Void = {}
+     public var label: (LabelUpdated) -> Void = { _ in }
+     public var task: (TaskUpdated) -> Void = { _ in }
+     public var clock: (ClockReport) -> Void = { _ in }
+@@ -1017,7 +1022,21 @@ public final class ClientSession {
+     }
+ 
+     func confirm(_ r: ConfirmRequest) {
+-        if let o = overlay {
++        if let relay = config.confirmRelay {
++            // SM patch: a stopped session is a no, also when the answer
++            // arrives after the stop.
++            let answer: (Bool) -> Void = { [weak self] approved in
++                guard let self else { return }
++                self.send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: approved && !self.stopped))
++            }
++            guard !stopped else {
++                answer(false)
++                return
++            }
++            relay(r) { approved in
++                if Thread.isMainThread { answer(approved) } else { DispatchQueue.main.async { answer(approved) } }
++            }
++        } else if let o = overlay {
+             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
+                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+         } else {
+@@ -1353,12 +1372,14 @@ public final class ClientSession {
+             halt(nack: .escape)
+             stopped = true
+             overlay?.model.set(state: .paused, text: "Stopped")
++            events.userStopped()
+         }
+     }
+ 
+     public func userStop() {
+         stopped = true
+         halt(nack: .escape)
++        events.userStopped()
+     }
+ 
+     /// Cancel pending work, release held input, tell the brain.
+diff --git a/app/Sources/FreefallCore/Protocol.swift b/app/Sources/FreefallCore/Protocol.swift
+index f5a89bc..a721bef 100644
+--- a/app/Sources/FreefallCore/Protocol.swift
++++ b/app/Sources/FreefallCore/Protocol.swift
+@@ -596,6 +596,16 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
+         self.summary = summary
+         self.countdown_s = countdown
+     }
++
++    /// SM patch: a request without a usable countdown_s still gets an answer.
++    /// 0 means missing; whoever waits picks the default.
++    public init(from decoder: Decoder) throws {
++        let c = try decoder.container(keyedBy: CodingKeys.self)
++        confirm_id = try c.decode(String.self, forKey: .confirm_id)
++        cmd_id = try c.decodeIfPresent(String.self, forKey: .cmd_id)
++        summary = try c.decode(String.self, forKey: .summary)
++        countdown_s = (try? c.decode(Double.self, forKey: .countdown_s)) ?? 0
++    }
+ }
+ 
+ public struct InkDraw: Codable, Equatable, Sendable {
+diff --git a/app/Sources/FreefallCore/SMSupervised.swift b/app/Sources/FreefallCore/SMSupervised.swift
+new file mode 100644
+index 0000000..04bfa2b
+--- /dev/null
++++ b/app/Sources/FreefallCore/SMSupervised.swift
+@@ -0,0 +1,201 @@
++import Foundation
++
++// Supervised run (SM patch, not upstream): the same contract with Session
++// Manager as clients/core/src/sm_confirm.rs. On confirm.request the client
++// prints one stdout line,
++//
++//     SM-CONFIRM {"confirm_id":"c1","summary":"...","countdown_s":60}
++//
++// and SM answers with one JSON line on stdin:
++//
++//     {"confirm_id":"c1","approved":true}
++//
++// Pure logic only: Connect.swift owns stdout, stdin and the timers.
++
++public enum SMSupervised {
++    public static let prefix = "SM-CONFIRM "
++    public static let defaultCountdown = 60
++    public static let maxCountdown = 120
++
++    /// The brain's countdown in whole seconds within 1...120. A missing,
++    /// non-finite or non-positive value uses the default.
++    public static func clampCountdown(_ s: Double?) -> Int {
++        guard let s, s.isFinite, s > 0 else { return defaultCountdown }
++        return Int(min(max(s.rounded(), 1), Double(maxCountdown)))
++    }
++
++    /// The one stdout line for a confirmation (JSON escapes CR, LF and quotes).
++    /// nil when a value cannot be encoded.
++    public static func requestLine(id: String, summary: String, countdown: Int) -> String? {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.withoutEscapingSlashes]
++        guard let idData = try? encoder.encode(id), let summaryData = try? encoder.encode(summary) else { return nil }
++        let idJSON = String(decoding: idData, as: UTF8.self)
++        let summaryJSON = String(decoding: summaryData, as: UTF8.self)
++        return "\(prefix){\"confirm_id\":\(idJSON),\"summary\":\(summaryJSON),\"countdown_s\":\(countdown)}"
++    }
++
++    /// Any other message as one line: CR and LF are escaped, so its text can
++    /// never start a line of its own. Works on scalars, because Swift treats
++    /// CR LF as one Character.
++    public static func oneLine(_ message: String) -> String {
++        var out = String.UnicodeScalarView()
++        for u in message.unicodeScalars {
++            switch u {
++            case "\n": out.append(contentsOf: "\\n".unicodeScalars)
++            case "\r": out.append(contentsOf: "\\r".unicodeScalars)
++            default: out.append(u)
++            }
++        }
++        return String(out)
++    }
++
++    public enum Answer: Equatable, Sendable {
++        case reply(id: String, approved: Bool)
++        /// No confirm_id can be read from the line.
++        case malformed
++    }
++
++    private struct AnswerID: Decodable { var confirm_id: String }
++    private struct AnswerValue: Decodable { var approved: Bool }
++
++    /// One stdin line. Only a JSON true approves; 1 and "true" do not.
++    public static func parseAnswer(_ line: String) -> Answer {
++        let data = Data(line.utf8)
++        guard let id = try? JSONDecoder().decode(AnswerID.self, from: data) else { return .malformed }
++        let value = try? JSONDecoder().decode(AnswerValue.self, from: data)
++        return .reply(id: id.confirm_id, approved: value?.approved == true)
++    }
++}
++
++/// Splits stdin bytes into lines. An unterminated rest is never a line.
++public struct SMLineSplitter {
++    private var rest: [UInt8] = []
++    public init() {}
++
++    public mutating func add(_ bytes: some Sequence<UInt8>) -> [String] {
++        var lines: [String] = []
++        for b in bytes {
++            if b == 0x0A {
++                lines.append(String(decoding: rest, as: UTF8.self))
++                rest.removeAll()
++            } else {
++                rest.append(b)
++            }
++        }
++        return lines
++    }
++}
++
++/// The confirmations waiting for Session Manager. Each id is answered once.
++/// Not thread safe: Connect.swift uses it on the main queue only.
++public final class SMConfirmRelay {
++    private let emit: (String) -> Void
++    private let after: (Int, @escaping () -> Void) -> Void
++    private var pending: [String: (Bool) -> Void] = [:]
++    private var seen: Set<String> = []
++    private var ended = false
++
++    /// emit prints one line; after runs a block once that many seconds passed.
++    public init(emit: @escaping (String) -> Void, after: @escaping (Int, @escaping () -> Void) -> Void) {
++        self.emit = emit
++        self.after = after
++    }
++
++    /// Print the request and wait. A repeated id is ignored. After stdin
++    /// ended nobody can answer, so the request is denied at once.
++    public func ask(id: String, summary: String, countdown: Double?, reply: @escaping (Bool) -> Void) {
++        guard seen.insert(id).inserted else { return }
++        let seconds = SMSupervised.clampCountdown(countdown)
++        guard let line = SMSupervised.requestLine(id: id, summary: summary, countdown: seconds) else {
++            reply(false)
++            return
++        }
++        pending[id] = reply
++        emit(line)
++        if ended {
++            answer(id, false)
++        } else {
++            after(seconds) { [weak self] in self?.answer(id, false) }
++        }
++    }
++
++    /// One stdin line. An unknown or already answered id is ignored; a line
++    /// without a readable id denies everything that waits.
++    public func receive(_ line: String) {
++        switch SMSupervised.parseAnswer(line) {
++        case .reply(let id, let approved): answer(id, approved)
++        case .malformed: denyAll()
++        }
++    }
++
++    /// Stdin ended: deny what waits and every later request.
++    public func inputEnded() {
++        ended = true
++        denyAll()
++    }
++
++    /// Esc twice, a bad line or EOF: no to everything that waits.
++    public func denyAll() {
++        for id in pending.keys.sorted() { answer(id, false) }
++    }
++
++    private func answer(_ id: String, _ approved: Bool) {
++        pending.removeValue(forKey: id)?(approved)
++    }
++}
++
++/// How a run with --exit-on-task-end ends.
++public struct SMRunEnd: Equatable, Sendable {
++    public var code: Int32
++    /// The last stderr line; nil on success.
++    public var reason: String?
++
++    public static let ok = SMRunEnd(code: 0, reason: nil)
++    public static func failed(_ reason: String) -> SMRunEnd { SMRunEnd(code: 1, reason: reason) }
++}
++
++/// Follows the task this run started, with the rules of wait_for_task in
++/// clients/core/src/runner.rs. The first end wins; later events return nil.
++public final class SMTaskWatch {
++    /// Error codes that mean the brain refused the request: no task will follow.
++    public static let refusedRequest: Set<String> = ["missing_key", "dry_run_only"]
++    public private(set) var ended = false
++    private var sent = false
++    private var taskID: String?
++
++    public init() {}
++
++    /// The run's request goes out: the next task the brain names is ours.
++    public func textSent() { sent = true }
++
++    public func task(id: String, state: String) -> SMRunEnd? {
++        guard sent else { return nil }
++        if taskID == nil { taskID = id }
++        guard taskID == id else { return nil }
++        switch state {
++        case "done": return end(.ok)
++        case "stopped": return end(.failed("task stopped by the brain"))
++        default: return nil
++        }
++    }
++
++    public func error(code: String, message: String) -> SMRunEnd? {
++        guard taskID == nil, Self.refusedRequest.contains(code) else { return nil }
++        return end(.failed("request refused (\(code)): \(message)"))
++    }
++
++    public func userStopped() -> SMRunEnd? { end(.ok) }
++
++    public func timedOut() -> SMRunEnd? { end(.failed("timed out before the task ended")) }
++
++    public func disconnected(_ why: String) -> SMRunEnd? {
++        end(.failed("brain disconnected before the task ended: \(why)"))
++    }
++
++    private func end(_ e: SMRunEnd) -> SMRunEnd? {
++        guard !ended else { return nil }
++        ended = true
++        return e
++    }
++}
+diff --git a/app/Sources/freefall-client/Connect.swift b/app/Sources/freefall-client/Connect.swift
+index 764bcb0..c8e3b48 100644
+--- a/app/Sources/freefall-client/Connect.swift
++++ b/app/Sources/freefall-client/Connect.swift
+@@ -18,8 +18,17 @@ enum Connect {
+             cfg.brainURL = u
+         }
+         cfg.mode = args.mode(default: .background)
+-        cfg.driveConsent = args.flags.contains("drive-consent")
+-        if cfg.mode == .drive && !cfg.driveConsent { fail("drive mode needs --drive-consent (it moves your real pointer)") }
++        // SM patch: Session Manager supervises the run. It has the owner's
++        // consent for drive and answers each confirmation; it never sets autoConfirm.
++        let supervised = args.flags.contains("supervised")
++        cfg.driveConsent = args.flags.contains("drive-consent") || (supervised && cfg.mode == .drive)
++        if cfg.mode == .drive && !cfg.driveConsent { fail("drive mode needs --drive-consent or --supervised (it moves your real pointer)") }
++        // SM patch: the brain honors consent only from a client that proves it holds this.
++        if let token = ProcessInfo.processInfo.environment["FREEFALL_OWNER_TOKEN"], !token.isEmpty { cfg.ownerToken = token }
++        let watch = args.flags.contains("exit-on-task-end") ? SMTaskWatch() : nil
++        if watch != nil, (args.options["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
++            fail("--exit-on-task-end needs --text")
++        }
+         cfg.targetApp = args.app
+         guard let capture = CaptureMode.resolve(args.options["capture"], targetApp: args.app) else {
+             fail("unknown capture '\(args.options["capture"] ?? "")' (screen|app)")
+@@ -53,9 +62,37 @@ enum Connect {
+             o.show()
+             overlay = o
+         }
++        var relay: SMConfirmRelay?
++        if supervised {
++            let r = SMConfirmRelay(
++                emit: { line in
++                    print(line)
++                    fflush(stdout)
++                },
++                after: { seconds, block in
++                    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { block() }
++                })
++            cfg.confirmRelay = { ask, reply in r.ask(id: ask.confirm_id, summary: ask.summary, countdown: ask.countdown_s, reply: reply) }
++            relay = r
++        }
+         let s = ClientSession(config: cfg, overlay: overlay)
+         let t0 = Date()
+-        func log(_ m: String) { print(String(format: "[%6.2f] ", Date().timeIntervalSince(t0)) + m); fflush(stdout) }
++        func log(_ m: String) {
++            let stamp = String(format: "[%6.2f] ", Date().timeIntervalSince(t0))
++            // SM patch: supervised, only the confirm relay may start a line with SM-CONFIRM.
++            print(stamp + (supervised ? SMSupervised.oneLine(m) : m))
++            fflush(stdout)
++        }
++        /// SM patch: --exit-on-task-end. The reason is the last stderr line.
++        func finish(_ end: SMRunEnd?) {
++            guard let end else { return }
++            s.close()
++            fflush(stdout)
++            if let reason = end.reason {
++                FileHandle.standardError.write(Data(("sm-desktop-mac: " + SMSupervised.oneLine(reason) + "\n").utf8))
++            }
++            exit(end.code)
++        }
+         var frames = 0
+         s.events.log = log
+         if cfg.captureEnabled {
+@@ -67,7 +104,14 @@ enum Connect {
+             log("session.created \(c.session) brain=\(c.brain ?? "?") provider=\(c.provider ?? "?") decider=\(c.decider ?? "?") stt=\(c.stt ?? "?")")
+             if let text = args.options["text"] {
+                 // Give capture a moment so the brain has a frame to plan on.
+-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { log("input.text.append \"\(text)\""); s.sendText(text) }
++                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                    if let w = watch {
++                        if w.ended { return }  // stopped already: start nothing
++                        w.textSent()
++                    }
++                    log("input.text.append \"\(text)\"")
++                    s.sendText(text)
++                }
+             }
+             if args.flags.contains("live") || args.options["live-provider"] != nil {
+                 log("live.start \(args.options["live-provider"] ?? "(brain default)")")
+@@ -78,7 +122,21 @@ enum Connect {
+         s.events.liveState = { l in log("live \(l.on ? "on" : "off") \(l.provider ?? "")\(l.fps.map { " fps=\($0)" } ?? "")\(l.error.map { " error=\($0)" } ?? "")") }
+         s.events.liveTranscript = { t in if t.final == true { log("\(t.role): \"\(t.text)\"") } }
+         s.events.axQuery = { _, n, ms in log(String(format: "ax.query -> %d elements in %.0f ms", n, ms)) }
+-        s.events.disconnected = { why in log("disconnected: \(why)"); exit(why.contains("1000") ? 0 : 3) }
++        s.events.disconnected = { why in
++            log("disconnected: \(why)")
++            if let w = watch {
++                finish(w.disconnected(why))
++                return
++            }
++            exit(why.contains("1000") ? 0 : 3)
++        }
++        s.events.userStopped = {
++            relay?.denyAll()
++            guard let w = watch, let end = w.userStopped() else { return }
++            log("stopped by the user")
++            // Give the stop and the denied confirmations time to reach the brain.
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { finish(end) }
++        }
+         s.events.label = { l in log("label \(l.label)\(l.detail.map { " (\($0))" } ?? "")") }
+         s.events.say = { log("say \"\($0)\"") }
+         s.events.guide = { m in
+@@ -97,8 +155,14 @@ enum Connect {
+                 }
+             }
+         }
+-        s.events.task = { t in log("task \(t.task_id) \(t.state) \"\(t.title)\"") }
+-        s.events.error = { e in log("error \(e.code): \(e.message)") }
++        s.events.task = { t in
++            log("task \(t.task_id) \(t.state) \"\(t.title)\"")
++            finish(watch?.task(id: t.task_id, state: t.state))
++        }
++        s.events.error = { e in
++            log("error \(e.code): \(e.message)")
++            finish(watch?.error(code: e.code, message: e.message))
++        }
+         s.events.clock = { c in
+             log("clock \(c.cmd_id) obs=\(fmt(c.obs)) net=\(fmt(c.net)) inf=\(fmt(c.inf)) disp=\(fmt(c.disp)) app=\(fmt(c.app)) fb=\(fmt(c.fb))")
+         }
+@@ -112,9 +176,14 @@ enum Connect {
+             log("cmd \(c.cmd_id) \(out.ok ? "ok" : "FAIL") \(c.line)  via=\(out.via)\(out.error.map { " error=\($0)" } ?? "") \(obs)")
+         }
+         session = s
++        if let r = relay { readAnswers(r) }
+         s.start()
+         if let once = args.options["once"].flatMap(Double.init) {
+             DispatchQueue.main.asyncAfter(deadline: .now() + once) {
++                if let w = watch {
++                    finish(w.timedOut())
++                    return
++                }
+                 log("done after \(once) s; frames sent \(s.connection.sentFrames), events sent \(s.connection.sentEvents)")
+                 s.close()
+                 exit(0)
+@@ -123,6 +192,25 @@ enum Connect {
+         app.run()
+     }
+ 
++    /// SM patch: SM's answers, one JSON line each, handed to the main queue.
++    /// read(2) and not readLine: a thread blocked in stdio holds the stdin
++    /// lock, and exit() can then hang on it.
++    static func readAnswers(_ relay: SMConfirmRelay) {
++        Thread.detachNewThread {
++            var splitter = SMLineSplitter()
++            var buffer = [UInt8](repeating: 0, count: 4096)
++            while true {
++                let n = read(STDIN_FILENO, &buffer, 4096)
++                if n < 0 && errno == EINTR { continue }
++                if n <= 0 { break }
++                for line in splitter.add(buffer[0..<n]) {
++                    DispatchQueue.main.async { relay.receive(line) }
++                }
++            }
++            DispatchQueue.main.async { relay.inputEnded() }
++        }
++    }
++
+     static func fmt(_ v: Double?) -> String { v.map { String(format: "%.0f", $0) } ?? "-" }
+ }
+ 
+diff --git a/app/Sources/freefall-client/main.swift b/app/Sources/freefall-client/main.swift
+index c11f22a..b50449d 100644
+--- a/app/Sources/freefall-client/main.swift
++++ b/app/Sources/freefall-client/main.swift
+@@ -7,6 +7,8 @@ import FreefallCore
+ //   freefall-client connect [--brain URL] [--mode background|dry-run|drive|guide] [--target-app NAME] [--capture screen|app]
+ //               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--drive-consent] [--once SECONDS]
+ //               [--tts system|openai|off]
++//               [--supervised] (Session Manager answers confirmations: SM-CONFIRM lines on stdout, JSON lines on stdin)
++//               [--exit-on-task-end] (needs --text: exit 0 when its task is done or Esc twice stopped it, else 1)
+ //               [--live [--live-provider gemini-live:gemini-4-live] [--speak]]
+ //   freefall-client act [--mode ...] [--target-app NAME] LINE...      run lines locally (no brain)
+ //   freefall-client ax --app NAME [--depth N]                         print the AX tree
+@@ -25,7 +27,7 @@ struct Args {
+ 
+     init(_ argv: [String]) {
+         var i = 0
+-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
++        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "supervised", "exit-on-task-end"]
+         while i < argv.count {
+             let a = argv[i]
+             if a.hasPrefix("--") {
+diff --git a/app/Tests/FreefallCoreTests/SMSupervisedTests.swift b/app/Tests/FreefallCoreTests/SMSupervisedTests.swift
+new file mode 100644
+index 0000000..3e85255
+--- /dev/null
++++ b/app/Tests/FreefallCoreTests/SMSupervisedTests.swift
+@@ -0,0 +1,182 @@
++import Foundation
++import Testing
++@testable import FreefallCore
++
++/// SM patch 0011: the confirm relay and the task end rules, without stdio.
++@Suite struct SMSupervisedTests {
++    /// Records what the relay prints and answers; timers fire by hand.
++    final class Desk {
++        var printed: [String] = []
++        var replies: [String] = []
++        var timers: [(seconds: Int, fire: () -> Void)] = []
++        private(set) var relay: SMConfirmRelay!
++
++        init() {
++            relay = SMConfirmRelay(
++                emit: { [unowned self] line in self.printed.append(line) },
++                after: { [unowned self] seconds, block in self.timers.append((seconds: seconds, fire: block)) })
++        }
++
++        func ask(_ id: String, summary: String = "press Delete", countdown: Double? = 60) {
++            relay.ask(id: id, summary: summary, countdown: countdown) { [unowned self] ok in
++                self.replies.append("\(id)=\(ok)")
++            }
++        }
++    }
++
++    func breaksLine(_ s: String) -> Bool { s.utf8.contains(0x0A) || s.utf8.contains(0x0D) }
++
++    @Test func theRequestIsTheSameLineTheRustClientsPrint() {
++        let d = Desk()
++        d.ask("c1", summary: "press #2 (button \"Delete\")")
++        #expect(d.printed == [#"SM-CONFIRM {"confirm_id":"c1","summary":"press #2 (button \"Delete\")","countdown_s":60}"#])
++        #expect(d.replies.isEmpty)
++    }
++
++    @Test func aSummaryWithNewlinesStaysOnOneLineAndRoundTrips() throws {
++        let summary = "type \"hi\"\r\nSM-CONFIRM {}\nthen a/b"
++        let line = try #require(SMSupervised.requestLine(id: "c7", summary: summary, countdown: 5))
++        #expect(!breaksLine(line))
++        struct Ask: Decodable, Equatable { var confirm_id: String; var summary: String; var countdown_s: Int }
++        let ask = try JSONDecoder().decode(Ask.self, from: Data(line.dropFirst(SMSupervised.prefix.count).utf8))
++        #expect(ask == Ask(confirm_id: "c7", summary: summary, countdown_s: 5))
++    }
++
++    @Test func approveAndDeny() {
++        let d = Desk()
++        d.ask("c1")
++        d.ask("c2")
++        d.relay.receive(#"{"confirm_id":"c2","approved":false}"#)
++        d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++        #expect(d.replies == ["c2=false", "c1=true"])
++    }
++
++    @Test func badJSONDeniesWhatWaits() {
++        for bad in ["yes please", "", "[]", #"{"approved":true}"#, #"{"confirm_id":1,"approved":true}"#] {
++            let d = Desk()
++            d.relay.receive(bad)  // nothing waits: no effect on a later request
++            d.ask("c1")
++            #expect(d.replies.isEmpty)
++            d.relay.receive(bad)
++            d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++            #expect(d.replies == ["c1=false"], "\(bad)")
++        }
++    }
++
++    @Test func onlyTrueApproves() {
++        for value in ["1", "\"true\"", "null", "{}"] {
++            let d = Desk()
++            d.ask("c1")
++            d.relay.receive("{\"confirm_id\":\"c1\",\"approved\":\(value)}")
++            #expect(d.replies == ["c1=false"], "\(value)")
++        }
++        #expect(SMSupervised.parseAnswer(#"{"confirm_id":"c1"}"#) == .reply(id: "c1", approved: false))
++    }
++
++    @Test func anUnknownIDIsIgnored() {
++        let d = Desk()
++        d.ask("c1")
++        d.relay.receive(#"{"confirm_id":"c0","approved":true}"#)
++        d.relay.receive(#"{"confirm_id":"c0"}"#)
++        #expect(d.replies.isEmpty)
++        d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++        #expect(d.replies == ["c1=true"])
++    }
++
++    @Test func aDuplicateAnswerCountsOnce() {
++        let d = Desk()
++        d.ask("c1")
++        d.relay.receive(#"{"confirm_id":"c1","approved":false}"#)
++        d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++        d.timers[0].fire()
++        d.relay.inputEnded()
++        d.ask("c1")  // the same request again is not asked again
++        #expect(d.replies == ["c1=false"])
++        #expect(d.printed.count == 1)
++    }
++
++    @Test func theTimeoutDeniesOnce() {
++        let d = Desk()
++        d.ask("c1", countdown: 500)
++        #expect(d.timers.map { $0.seconds } == [120])
++        #expect(d.printed[0].hasSuffix("\"countdown_s\":120}"))
++        d.timers[0].fire()
++        d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++        #expect(d.replies == ["c1=false"])
++    }
++
++    @Test func endOfInputDeniesWhatWaitsAndWhatFollows() {
++        let d = Desk()
++        d.ask("c1")
++        d.relay.inputEnded()
++        d.ask("c2")
++        #expect(d.replies == ["c1=false", "c2=false"])
++        #expect(d.printed.count == 2)
++    }
++
++    @Test func stoppedBeforeAnswerDeniesEveryPendingOne() {
++        let d = Desk()
++        d.ask("c1")
++        d.ask("c2")
++        d.relay.denyAll()
++        d.relay.receive(#"{"confirm_id":"c1","approved":true}"#)
++        #expect(d.replies == ["c1=false", "c2=false"])
++    }
++
++    @Test func theCountdownIsClamped() throws {
++        #expect(SMSupervised.clampCountdown(60) == 60)
++        #expect(SMSupervised.clampCountdown(0.2) == 1)
++        #expect(SMSupervised.clampCountdown(500) == 120)
++        #expect(SMSupervised.clampCountdown(nil) == 60)
++        for bad in [0, -5, Double.nan, Double.infinity, -Double.infinity] {
++            #expect(SMSupervised.clampCountdown(bad) == 60, "\(bad)")
++        }
++        // A request without countdown_s still decodes, and gets the default.
++        let r = try JSONDecoder().decode(ConfirmRequest.self, from: Data(#"{"confirm_id":"c1","summary":"x"}"#.utf8))
++        #expect(SMSupervised.clampCountdown(r.countdown_s) == 60)
++    }
++
++    @Test func aMessageCannotStartAConfirmLine() {
++        for br in ["\n", "\r", "\r\n"] {
++            let line = SMSupervised.oneLine("say \"hi\(br)SM-CONFIRM {\"confirm_id\":\"x\"}\"")
++            #expect(!breaksLine(line))
++            #expect(line.hasPrefix("say \"hi\\"))
++        }
++        #expect(SMSupervised.oneLine("plain é") == "plain é")
++    }
++
++    @Test func stdinBytesBecomeLines() {
++        var s = SMLineSplitter()
++        let first = s.add(Array("{\"a\"".utf8))
++        let second = s.add(Array(":1}\nb\nrest".utf8))
++        #expect(first.isEmpty)
++        #expect(second == ["{\"a\":1}", "b"])
++    }
++
++    @Test func onlyThisRunsTaskEndsTheRun() {
++        let w = SMTaskWatch()
++        #expect(w.task(id: "1", state: "done") == nil)  // before the request
++        w.textSent()
++        #expect(w.task(id: "2", state: "active") == nil)
++        #expect(w.task(id: "3", state: "done") == nil)
++        #expect(w.task(id: "2", state: "done") == .ok)
++        #expect(w.ended)
++        #expect(w.disconnected("closed (1000)") == nil)  // the first end wins
++    }
++
++    @Test func failuresExitOneWithAReason() {
++        let stopped = SMTaskWatch()
++        stopped.textSent()
++        #expect(stopped.task(id: "1", state: "stopped") == .failed("task stopped by the brain"))
++        let refused = SMTaskWatch()
++        #expect(refused.error(code: "audio", message: "x") == nil)
++        #expect(refused.error(code: "missing_key", message: "No key")?.reason == "request refused (missing_key): No key")
++        let running = SMTaskWatch()
++        running.textSent()
++        #expect(running.task(id: "1", state: "active") == nil)
++        #expect(running.error(code: "missing_key", message: "x") == nil)  // a task exists
++        #expect(running.timedOut()?.code == 1)
++        #expect(SMTaskWatch().disconnected("closed (1000)")?.code == 1)
++        #expect(SMTaskWatch().userStopped() == .ok)
++    }
++}

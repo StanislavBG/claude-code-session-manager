@@ -6,8 +6,9 @@ description: >-
   agents start from one short entry map and find each fact in exactly one
   place, with nothing stale. Use when the user asks to review, audit, clean up,
   restructure or drift-check a project's CLAUDE.md or docs, when the Review MD
-  network macro runs, or says "/maintaining-md-network". Takes a Scope and a
-  Mode (Full review, Drift check or Weekly consolidation).
+  network macro runs, when the MD network Fix button passes findings, or says
+  "/maintaining-md-network". Takes a Scope and a Mode (Full review, Drift check,
+  Weekly consolidation or Fix findings).
 ---
 
 # maintaining-md-network
@@ -17,11 +18,14 @@ description: >-
 ## Inputs
 
 - **Scope:** a folder, or the whole project (default).
-- **Mode:** Full review, Drift check or Weekly consolidation.
+- **Mode:** Full review, Drift check, Weekly consolidation or Fix findings.
+- **Findings:** Fix findings mode only. The findings the owner picked, each with an optional note.
 
 ## Rule
 
 Research and report in the first turn. Change no files until the human approves, then plan the work with `/develop`.
+
+Fix findings mode is exempt: the owner's press already approved the listed findings, and only those. Fix them in the first turn as fix-findings.md says. With no findings listed, change no files.
 
 ## What counts as a link
 
@@ -41,6 +45,7 @@ Each is one level deep; none links another, except audit.md's census step, which
 - [plan.md](plan.md): read for the report contents, verdicts, history and runtime state, the `/develop` order and cross-repo routing.
 - [drift-check.md](drift-check.md): read for Drift check mode, running the script and the review record.
 - [weekly-consolidation.md](weekly-consolidation.md): read for Weekly consolidation mode: inputs, change kinds, caps, the record and apply.
+- [fix-findings.md](fix-findings.md): read for Fix findings mode: the fix rule per kind, duplicates kept on purpose, and the outcome list.
 - [migrate-to-agents-md.md](migrate-to-agents-md.md): read when moving a project's CLAUDE.md text into AGENTS.md.
 
 The script is `<skill base dir>/scripts/drift-check.cjs`.
@@ -83,4 +88,17 @@ Weekly consolidation
 - [ ] Subagents find patterns; keep those seen in 2+ sessions
 - [ ] Write the record: verify, organize, enrich, procedure changes plus housekeeping
 - [ ] Owner accepts or rejects each change; apply only accepted ones, commit the record
+```
+
+## Fix findings
+
+Copy this checklist and tick it off:
+
+```
+Fix findings
+- [ ] No findings listed: change no files, say how to pick them, stop (fix-findings.md)
+- [ ] Re-check each listed finding against the tree; close the ones already gone
+- [ ] Fix each by its kind's rule, the owner's note first; record duplicates kept on purpose
+- [ ] Small doc edits inline and committed; larger rewrites or files read by code through /develop
+- [ ] Run the project's doc checks; end with one outcome per finding
 ```

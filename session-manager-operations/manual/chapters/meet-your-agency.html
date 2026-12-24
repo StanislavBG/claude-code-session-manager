@@ -1,8 +1,8 @@
 <h1>Meet your agency — the team that works for you</h1>
 
-<p class="lede">Session Manager isn't one assistant. It's a small agency of AI agents, and you're
-the client who hires them. This chapter introduces the team, what each member actually does, and
-why splitting the work up beats handing it all to one assistant.</p>
+<p class="lede">Session Manager works like a small agency, and you're the client. One agent, called
+sm, does the work. It takes on a different Mission for each step. This chapter shows you those
+Missions, and why splitting the work up beats doing it all in one go.</p>
 
 <h2>Your own small agency</h2>
 
@@ -10,66 +10,67 @@ why splitting the work up beats handing it all to one assistant.</p>
 plan and hands out pieces of it. Builders each take one piece and finish it. Someone else checks
 the finished work before it ships.</p>
 
-<p>Session Manager runs the same way, except every role on the team is an AI agent. You describe
-what you want. One agent plans it. Other agents build the pieces. One more checks the result. You
-approve the plan, and you get the final say on whether the work is actually done.</p>
+<p>Session Manager works the same way, but one agent fills every role. You describe what you want.
+sm takes on one Mission to build each piece, and another to check the result. Each Mission is a
+separate run with a fresh start. You approve the plan, and you get the final say on whether the work is
+actually done.</p>
 
 <aside class="manual-analogy"><strong>Think of it like this:</strong> you're the client and the
 director of your own agency. You don't write the plan yourself, and you don't do the typing — you
 say what you want, and you sign off on what comes back.</aside>
 
-<h2>Meet the team</h2>
+<h2>Meet sm and its Missions</h2>
 
 <table class="manual-table">
-  <thead><tr><th>Role</th><th>What they do</th><th>When you meet them</th></tr></thead>
+  <thead><tr><th>Who, or which Mission</th><th>What happens</th><th>When you meet it</th></tr></thead>
   <tbody>
-    <tr><td>sm</td><td>The operator for Session Manager's own work: the Scheduler, releases and
-    its hot keys.</td><td>When you pick it for a Session about the app itself.</td></tr>
+    <tr><td>sm</td><td>The one agent that comes with Session Manager. It runs the app's own work,
+    and it takes on the Missions below.</td><td>When you pick it for a Session, and behind every
+    work order the Scheduler runs.</td></tr>
     <tr><td>claude</td><td>Plain Claude with no agent. The default for new sessions and
     incoming proposals.</td><td>Every new Session, unless you pick another Agent.</td></tr>
-    <tr><td>Dev-lead</td><td>Builds one work order at a time, in the background.</td><td>While the
+    <tr><td>Building</td><td>sm builds one work order at a time, in the background.</td><td>While the
     Scheduler is running your work orders, usually without you watching.</td></tr>
-    <tr><td>Plan-reviewer</td><td>Reads a plan's work orders before any of them run.</td><td>Right
+    <tr><td>Plan review</td><td>sm reads a plan's work orders before any of them run.</td><td>Right
     after a plan is queued.</td></tr>
-    <tr><td>Validator</td><td>Checks a finished plan once and gives a verdict on each work
-    order.</td><td>After the last work order in a plan lands.</td></tr>
-    <tr><td>Specialists</td><td>Project Home, Demo Video, Competitor matrix, 3D art and MD
-    curator. Each does one kind of job.</td><td>The first time you press their Project Home tool
-    or hot key, or a work order names them.</td></tr>
+    <tr><td>Checking</td><td>A separate run of sm checks a finished plan once and gives a verdict on
+    each work order.</td><td>After the last work order in a plan lands.</td></tr>
+    <tr><td>Special jobs</td><td>Project Home pages, demo videos, the Competitor matrix, 3D art and
+    tidying a project's docs. Each is its own Mission.</td><td>When you press their Project Home
+    tool or hot key, or a work order names them.</td></tr>
   </tbody>
 </table>
 
-<p>When you start a Session, new sessions start on claude, which is plain
-Claude with no agent. It is the default for new sessions and incoming proposals. claude shows in the
-New Session picker but not in the Agent Library, because it has no agent file. sm is the operator
-for Session Manager's own work: the Scheduler, releases and its hot keys. To plan a big idea, run
-<code>/develop</code> in any session. It turns the idea into small, well-defined work orders, and
-each one goes to a dev-lead.</p>
+<p>New sessions start on claude, which is plain Claude with no agent. It is also the default for
+incoming proposals. claude shows in the New Session picker but not in the Agent Library, because it
+has no agent file. Pick sm when you want help with the app itself: the Scheduler, releases and hot
+keys. To plan a big idea, run <code>/develop</code> in any session. It turns the idea into small,
+well-defined work orders, and sm builds each one.</p>
 
-<p>Four agents come with Session Manager on install: sm, dev-lead, plan-reviewer and validator.
-The last three are the workers of the develop loop. You never pick them; the Scheduler hires
-them for each work order.</p>
+<p>sm is the only agent that gets installed. You never pick the building, plan review or checking
+Missions yourself. The Scheduler gives them to sm when they are needed.</p>
 
-<p>A dev-lead does exactly one work order, start to finish, with no view of the bigger plan.
-It reads the work order, makes the change, runs the checks it was given, and reports back. A
-dev-lead never decides what gets built or in what order — the plan already made that call before the
-work order reached it. Since a work order is already small and clearly
-scoped, a dev-lead runs on a faster, lighter model built for focused building rather than open
-planning.</p>
+<aside class="manual-note"><strong>Good to know:</strong> elsewhere in this manual you'll see the
+names 'dev-lead' and 'validator'. They mean sm on that Mission: 'dev-lead' is sm building, and
+'validator' is sm checking.</aside>
 
-<p>The plan-reviewer reads a new plan's work orders before any of them run, and flags one that
-is unclear or too big.</p>
+<p><strong>Building.</strong> On this Mission, sm does exactly one work order, start to finish, with
+no view of the bigger plan. It reads the work order, makes the change, runs the checks it was given,
+and reports back. It never decides what gets built or in what order. The plan already made that call
+before the work order was started.</p>
 
-<p>The validator only appears once, at the end of a plan, after every one of its work orders has
-landed. It re-runs each one's own checks, compares the real result against what was promised, and
-gives a pass-or-fail verdict for each work order in the plan. It never edits your project and
-never adds new work orders of its own — it only reports what it found. Like a dev-lead, it runs on
-a fast model, because checking finished work is also a small, clear job.</p>
+<p><strong>Plan review.</strong> Here sm reads a new plan's work orders before any of them run, and
+flags one that is unclear or too big.</p>
 
-<p>Specialists, like the Project Home builder, Demo Video, Competitor matrix, 3D art and the MD
-curator, are not installed up front. You start one from its own Project Home tool or hot key, or
-a work order names it as its agent, and it installs itself the first time. Until then it isn't in
-the New Session picker.</p>
+<p><strong>Checking.</strong> This happens once, at the end of a plan, after every one of its work
+orders has landed. A separate run always checks the work. The run that built something never checks
+itself. The checking run does each work order's own checks again, compares the real result against
+what was promised, and gives a pass-or-fail verdict for each one. It never edits your project and
+never adds new work orders of its own — it only reports what it found.</p>
+
+<p><strong>Special jobs.</strong> Project Home pages, demo videos, the Competitor matrix, 3D art and
+doc tidying are Missions too. There is nothing extra to install. You start one from its own Project
+Home tool or hot key, or a work order names it.</p>
 
 <p>A Task, a single background run for a project, doesn't need an agent at all. It can run with
 just a model and an effort level, and no persona.</p>
@@ -82,8 +83,8 @@ just a model and an effort level, and no persona.</p>
   <li><strong>You describe</strong> what you want, in your own words.</li>
   <li><strong>/develop plans</strong> the work and breaks it into small work orders.</li>
   <li><strong>Work orders queued</strong> — each one waits its turn, ready to run.</li>
-  <li><strong>Dev-leads build</strong> them, one work order at a time, in the background.</li>
-  <li><strong>Validator checks</strong> every finished work order against what was promised.</li>
+  <li><strong>sm builds</strong> them, one work order at a time, in the background.</li>
+  <li><strong>A separate run of sm checks</strong> every finished work order against what was promised.</li>
   <li><strong>You review</strong> the result and decide what happens next.</li>
 </ol>
 
@@ -91,20 +92,18 @@ just a model and an effort level, and no persona.</p>
 work order queue and the Scheduler that runs it get their own chapter — this one is about who's
 doing the work, not how the calendar behind it works.</p>
 
-<h2>Why a team beats one assistant</h2>
+<h2>Why separate Missions beat one long run</h2>
 
-<p>A single assistant that plans, builds, and checks its own work has three problems a small team
-doesn't.</p>
+<p>One long run that plans, builds, and checks its own work has three problems that separate Missions
+don't.</p>
 
-<p>First, thinking is expensive, and typing shouldn't be. A careful plan is worth a slower, more
-capable model. Once that plan is broken into small, clear work orders, building each one doesn't
-need that same level of thought — a faster, lighter model finishes it just as well, for less. One
-assistant using its most capable setting for every step pays the planning price for typing work
-too.</p>
+<p>First, too much at once gets muddled. A run that has planned, built and fixed ten things is carrying
+all of it in its head. A run on one Mission starts fresh. It has only the instructions, the tools and
+the facts that job needs.</p>
 
-<p>Second, one assistant grading its own homework misses its own mistakes. The validator wasn't in
-the room while the work got built, so it checks with fresh eyes — the same reason a second person
-proofreads your writing better than you can.</p>
+<p>Second, anyone grading their own homework misses their own mistakes. The checking run wasn't in the
+room while the work got built, so it checks with fresh eyes — the same reason a second person proofreads
+your writing better than you can.</p>
 
 <p>Third, small tasks succeed more often than big ones. A work order with one clear goal is easy
 to check and easy to get right. A single sprawling task, done in one long pass, has more places to
@@ -115,9 +114,9 @@ quietly go wrong — and no natural point to stop and check the result before mo
 <p>None of this runs without you. You still describe the goal, approve the plan before any work
 order runs, and read what comes back. The agency does the typing; you stay the director.</p>
 
-<p>The core four are the ones Session Manager ships with, but they aren't the only agents
-you can have. You can write your own, with their own job description and their own rules, and add
-them to your team. <a href="#agents-and-missions">Shaping your team</a> covers how.</p>
+<p>sm is the one agent Session Manager comes with, and it's all most people need. You can also write
+an agent of your own, with its own job description and its own rules.
+<a href="#agents-and-missions">Shaping your team</a> covers how.</p>
 
 <aside class="manual-tip"><strong>Try this:</strong> next time /develop hands you a plan,
 read the list of work orders before you approve it. That's the moment you're actually
@@ -127,14 +126,18 @@ directing.</aside>
   <h2>What you learned</h2>
   <ul>
     <li>Session Manager works like a small agency: you're the client and director, not the typist.</li>
-    <li>New sessions start on claude (no agent); sm is the operator for Session Manager's own work. Running /develop in any session plans work into small work orders; dev-lead, plan-reviewer and validator do the rest.</li>
-    <li>Specialists install themselves the first time you start one; a Task can run with just a model and effort.</li>
-    <li>A dev-lead builds exactly one work order at a time, in the background, with no view of the
+    <li>There is one agent, sm. Building, plan review and checking are Missions it takes on, not
+    separate agents.</li>
+    <li>New sessions start on claude (no agent). Running /develop in any session plans work into small
+    work orders, and the Scheduler runs them on sm.</li>
+    <li>Special jobs, like a demo video, are Missions too; a Task can run with just a model and
+    effort.</li>
+    <li>A building run does exactly one work order at a time, in the background, with no view of the
     bigger plan.</li>
-    <li>The validator checks a finished plan once, gives a pass-or-fail verdict per work order,
-    and never edits your project.</li>
-    <li>A team beats one assistant: it saves thinking for planning, checks work with fresh eyes,
-    and succeeds more often because each task stays small.</li>
+    <li>A separate run always checks the work. It gives a pass-or-fail verdict per work order, and
+    never edits your project.</li>
+    <li>Separate Missions beat one long run: each starts fresh, the work is checked with fresh eyes,
+    and small tasks succeed more often.</li>
   </ul>
 </div>
 

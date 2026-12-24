@@ -1,20 +1,53 @@
 <h1>Shaping your team — Agents, Missions and one-click Actions</h1>
 
-<p class="lede">Every agent in your agency is just a plain text file — no coding needed to write
-one. This chapter shows you how to write your own, pick a Mission for it, and turn your favorite
-setup into a single button.</p>
+<p class="lede">Session Manager comes with one agent, called sm. What changes from job to job is its
+Mission. This chapter explains how that works, how to add an agent of your own, and how to turn a
+favorite setup into a single button.</p>
+
+<h2>One agent, many Missions</h2>
+
+<p>An agent is who does the work. A Mission is the job it is doing right now. sm can build a piece
+of your project, check finished work, read a plan before it starts, write a Project Home page or
+make a demo video. It is the same agent each time. Only the Mission changes.</p>
+
+<p>A Mission brings its own instructions and its own tools. It does not bring a model or an effort
+level. You set those once, in sm: open <strong>Agents</strong>, open sm, and change
+<strong>Model</strong> or <strong>Effort</strong>. Every Mission that comes with the app then follows
+sm. There is one exception. A plan review runs on a different model from the one that wrote the plan,
+so the plan gets a true second look.</p>
+
+<aside class="manual-analogy"><strong>Think of it like this:</strong> sm is one skilled worker with
+a rack of uniforms. For each job it puts on the right one and picks up the right tools. It is still
+the same worker underneath.</aside>
+
+<h2>If you used the older agent files</h2>
+
+<p>Session Manager used to install a separate agent file for each kind of work. Those jobs are now
+Missions, so the old files are not needed. When the updated app starts, it sorts them out for you:</p>
+
+<ul>
+  <li><strong>Files you never edited</strong> were backed up to
+  <code>~/.claude/session-manager/persona-backups/</code> and then removed. You don't need to do
+  anything.</li>
+  <li><strong>Files you edited</strong> were kept, just as you left them. But they no longer run
+  anything. The Mission that comes with the app does that job now, and the old agent is not in the New
+  Session picker.</li>
+</ul>
+
+<p>Did you change an old file? Here is how to keep what mattered. If you changed its model or effort,
+set that in sm instead. If you added rules of your own, copy them into your project's
+<code>AGENTS.md</code> file. <a href="#house-rules">House rules</a> shows you how.</p>
 
 <h2>Write an agent in plain English</h2>
 
-<p>On Home, open <strong>Agents</strong> from the sidebar. Its Personas tab lists the agents
-already on your machine — the core four seeded on install (sm, dev-lead, validator and plan-reviewer),
-any specialists that installed themselves on first use, and any others you've added. Each one is
-a small text file with a few labeled parts, called fields. You fill them in, and the agent is
-ready to work.</p>
+<p>sm is all most people need. You can still add an agent of your own, and it takes no coding. On
+Home, open <strong>Agents</strong> from the sidebar. Its Personas tab lists the agents on your
+machine: sm, plus any you've added. Each one is a small text file with a few labeled parts, called
+fields. You fill them in, and the agent is ready to work.</p>
 
 <p>New sessions start on claude, which is plain Claude with no agent. claude appears in the New
-Session picker but not in the Agent Library, because it has no file. sm is the operator for Session
-Manager's own work: the Scheduler, releases and its hot keys.</p>
+Session picker but not in the Agent Library, because it has no file. Pick sm when you want help with
+Session Manager itself, such as the Scheduler, releases and hot keys.</p>
 
 <ul>
   <li><strong>name</strong> — the file's short label, all lowercase with hyphens, like
@@ -26,7 +59,8 @@ Manager's own work: the Scheduler, releases and its hot keys.</p>
   rulebook: what it should always do, what it should never do, and how it should think about the
   work.</li>
   <li><strong>model</strong> — optional. Leave it blank and the agent uses whatever the Session
-  would use anyway. Set it and every Session that hires this agent uses that model instead.</li>
+  would use anyway. Set it and every Session that hires this agent uses that model instead. sm has
+  this field too, and there it also covers sm's Missions.</li>
 </ul>
 
 <p>Here's a short example — an agent whose only job is turning a list of changes into a friendly
@@ -59,9 +93,10 @@ Session" option that leaves the choice to whatever's already running. They aren'
 on price. Haiku is the cheapest and fastest. Opus is the most capable and the most expensive per
 exchange. Sonnet sits in the middle and is the sensible everyday pick.</p>
 
-<p>The rule of thumb built into the Agents page itself is blunt: give a cheap model to an agent
-that only reads files and reports back, and save the expensive model for an agent that has to make
-real judgment calls — deciding what's broken, or what approach is safest.</p>
+<p>For sm, you make this choice once and it covers every Mission. For an agent you wrote yourself, the
+rule of thumb is simple. Give a cheap model to an agent that only reads files and reports back. Save
+the expensive model for an agent that has to make real judgment calls, like deciding what's broken or
+which approach is safest.</p>
 
 <aside class="manual-tip"><strong>Try this:</strong> open an agent you already have, and check its
 model field. If it's blank, that agent is quietly inheriting whatever model its Session happens to
@@ -79,9 +114,13 @@ you can move its content into the project's own docs.</p>
 
 <h2>Missions — what kind of work a Session is</h2>
 
+<p>You meet Missions in two places. When you start a Session, you pick one for it. When the app runs
+work in the background, it picks the Mission for you, such as building a work order or checking a
+finished plan. You never choose those background ones by hand.</p>
+
 <p>Every Session carries exactly one Mission, alongside its Agent. Where the Agent answers "who's
-doing this work," the Mission answers "what kind of work is it." You can see the full list of
-Missions on the Agents page, in its Tags tab.</p>
+doing this work," the Mission answers "what kind of work is it." You can see the Missions a Session
+can have on the Agents page, in its Tags tab.</p>
 
 <p>Three Missions show up as buttons when you start a Session by hand:</p>
 
@@ -111,7 +150,7 @@ click the Mission in its tags field. Click it again to remove it.</p>
 
 <p>Why only there? The connection is saved inside the agent's own file, so the agent is the one
 place to change it — click an agent's name on the Tags tab and you land right on it. What you
-can't do is invent a brand-new Mission from the app itself. The built-in list is fixed on purpose,
+can't do is add a brand-new Mission to that tab. The list there is fixed on purpose,
 so it stays small and every Session means the same thing by "Feature" or "Bug."</p>
 
 <h2>The Agents tab — roster and character sheet</h2>
@@ -139,42 +178,41 @@ If no choice is saved yet the agent is <strong>Undecided</strong> and runs with 
 Sandbox is per agent: it picks the environment this agent's unattended runs use.</p>
 
 
-<h2>Bundled agents and app updates</h2>
+<h2>sm and app updates</h2>
 
-<p>The agents that come with Session Manager arrive with app updates. Install the new npm release,
-then restart the app. At start, any agent you never edited updates itself. You don't need to do
-anything.</p>
+<p>sm arrives with app updates, and so do its Missions. Install the new version, then restart the app.
+At start, sm updates itself if you never edited its instructions. A model or effort you set in sm is
+kept. You don't need to do anything.</p>
 
-<p>An agent you edited is kept as it is. Its roster card is marked
-<strong>newer version available</strong>, and its row in the agent list shows
+<p>If you did edit sm's instructions, your copy is kept as it is. When a newer sm comes out, its roster
+card is marked <strong>newer version available</strong>, and its row in the agent list shows
 <strong>update</strong>. Open it and a notice says a newer version is available. You have two
 choices:</p>
 
 <ul>
-  <li><strong>Take the new version</strong> — the bundled agent replaces yours. Your old file is
+  <li><strong>Take the new version</strong> — the app's sm replaces yours. Your old file is
   saved first in <code>~/.claude/session-manager/persona-backups/</code>.</li>
-  <li><strong>Keep mine</strong> — your edited agent stays. The notice goes quiet until the next
-  bundled version comes out.</li>
+  <li><strong>Keep mine</strong> — your edited sm stays. The notice goes quiet until the next version
+  comes out.</li>
 </ul>
 
 <h2>Default configuration</h2>
 
-<p>Older installs still hold shipped copies of the architect and the opt-in specialists. The
-Agent Library marks them with chips: <strong>replaced by sm</strong> for the architect, and
-<strong>installs on first use</strong> for a specialist. Press <strong>Default configuration</strong>,
-check the list, then press <strong>Remove</strong> to drop the unedited ones. To drop just one, open
-it and press <strong>Remove (backup kept)</strong>.</p>
+<p>The app removes unedited old agent files by itself when it starts, so you will rarely see any. If
+one is still there, its card is marked <strong>replaced by sm</strong>. Press
+<strong>Default configuration</strong>, check the list, then press <strong>Remove</strong> to clear
+them all. To drop just one, open it and press <strong>Remove (backup kept)</strong>.</p>
 
 <ul>
-  <li>It removes the unedited architect and the unedited opt-in specialists. Each is saved first in
-  <code>~/.claude/session-manager/persona-backups/</code>.</li>
-  <li>It keeps the core four, your own agents, and edited copies. An edited copy shows
+  <li>Each file is saved first in <code>~/.claude/session-manager/persona-backups/</code>.</li>
+  <li>sm, your own agents and edited old copies all stay. An edited copy shows
   <strong>edited — kept</strong>.</li>
-  <li>A specialist you remove comes back on first use, so nothing is lost.</li>
+  <li>No work is lost. sm does each of those jobs as a Mission.</li>
 </ul>
 
-<p>"Edited" means you changed the agent's text or its settings (model, effort, gear). The notice
-on an edited copy only offers <strong>Keep mine</strong>.</p>
+<p>"Edited" means you changed the file's text or its settings (model, effort, gear). The notice on an
+edited copy only offers <strong>Keep mine</strong>. That hides the notice. It does not put the old
+agent back to work.</p>
 
 <h2>Gear and loadouts</h2>
 
@@ -258,14 +296,18 @@ on the storyboard. The crew doesn't shoot the film until the director says yes.<
 <div class="manual-takeaways">
   <h2>What you learned</h2>
   <ul>
-    <li>An agent is a plain text file with a name, a description, instructions, and an optional
-    model — no code required.</li>
+    <li>Session Manager comes with one agent, sm. It takes on a different Mission for each kind of
+    work, and you set its model and effort once, in sm.</li>
+    <li>Old agent files you never edited were backed up and removed. Edited ones were kept, but no
+    longer run anything.</li>
+    <li>You can still write your own agent: a plain text file with a name, a description,
+    instructions, and an optional model.</li>
     <li>Models differ in price and power: cheap models for simple, read-only work; Opus for real
     judgment calls.</li>
     <li>An agent lives on your machine and is edited in one place; a project adds its own instructions,
     MCP servers and skills to any agent working there, but never changes the agent.</li>
     <li>A Mission sets what kind of work a Session is and what it reads before your goal; the
-    built-in list is fixed, and you connect an agent to a Mission on the agent itself.</li>
+    list in the Tags tab is fixed, and you connect an agent to a Mission on the agent itself.</li>
     <li>Scoping an agent to a project turns it into a one-click Action button — a shortcut to a
     normal new Session, never a second way to create one.</li>
     <li>A Project Video tool belongs to one project and shows only in its Project Home › Videos; a

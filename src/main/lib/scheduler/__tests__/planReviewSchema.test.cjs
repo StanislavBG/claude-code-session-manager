@@ -41,6 +41,21 @@ describe('planReviewSchema', () => {
     assert.deepEqual(r.dropped, ['c']);
   });
 
+  it('dropExtra returns the full dropped entries in input order', () => {
+    const z = { prd: 'z', decision: 'amend', findings: [finding({ suggestedEdit: 'e', field: 'f' })] };
+    const input = review({ prds: [z, okPrd('a'), okPrd('c'), okPrd('b')] });
+    const before = JSON.stringify(input);
+    const r = parsePlanReview(input, { expected, dropExtra: true });
+    assert.deepEqual(r.droppedPrds, [z, okPrd('c')]);
+    assert.deepEqual(r.dropped, ['z', 'c']);
+    assert.deepEqual(r.value.prds.map((p) => p.prd), ['a', 'b']);
+    assert.equal(JSON.stringify(input), before);
+  });
+
+  it('has no droppedPrds when nothing is dropped', () => {
+    assert.deepEqual(parsePlanReview(review(), { expected, dropExtra: true }), { ok: true, value: review() });
+  });
+
   it('dropExtra still refuses a missing slug', () => {
     const r = parsePlanReview(review({ prds: [okPrd('a'), okPrd('c')] }), { expected, dropExtra: true });
     assert.equal(r.ok, false);

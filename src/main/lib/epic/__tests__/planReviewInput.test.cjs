@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-const { buildPlanReviewInput, structuralFindings, clipObjective } = require('../planReviewInput.cjs');
+const { buildPlanReviewInput, planReviewScopeFromPrd, structuralFindings, clipObjective } = require('../planReviewInput.cjs');
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/plan-review-defects.json'), 'utf8'));
 
 describe('planReviewInput', () => {
@@ -52,6 +52,44 @@ describe('planReviewInput', () => {
     const p = fs.readFileSync(path.join(__dirname, '../../../../seed/missions/plan-reviewer.md'), 'utf8');
     expect(p).toContain('vacuous-by-sibling');
     expect(p).toContain('failure-path');
+  });
+});
+
+describe('planReviewScopeFromPrd', () => {
+  const none = { validateSlug: null, members: [] };
+  const last = 'Return the review as the structured output object only; write no file — the scheduler saves the record (272-validate-x.plan-review.json) from it';
+
+  it('round-trips the criteria buildPlanReviewInput writes', () => {
+    const input = buildPlanReviewInput({ ...fx, cwd: '/p', round: 1 });
+    const criteria = input.acceptanceCriteria.map((c, i) => `- [ ] ac-${i + 1}: ${c}`).join('\n');
+    const text = `---\ntitle: x\n---\n# Goal\n\n${input.goal}\n\n# Acceptance criteria\n\n${criteria}\n\n# Implementation notes\n\n${input.implementationNotes}\n`;
+    const want = { validateSlug: fx.validateSlug, members: fx.members.map((m) => m.slug) };
+    expect(planReviewScopeFromPrd(text)).toEqual(want);
+    expect(planReviewScopeFromPrd(text.replace(/\n/g, '\r\n'))).toEqual(want);
+  });
+
+  it('reads checked and id-less lines and removes duplicates', () => {
+    const text = `# Acceptance criteria\n- [x] ac-1: Review 271-a\n- [X] Review 236-b\n- [ ] ac-3: Review 271-a\n- [ ] ${last}\n`;
+    expect(planReviewScopeFromPrd(text)).toEqual({ validateSlug: '272-validate-x', members: ['271-a', '236-b'] });
+  });
+
+  it('ignores lines outside the section, even under a repeated heading', () => {
+    const noise = `- [ ] ac-1: Review 999-other\n- [ ] ac-2: ${last.replace('272-validate-x', '998-other')}\n`;
+    const text = `# Goal\n${noise}\n# Acceptance criteria\n\n- [ ] ac-1: Review 271-a\nReview 5-prose\n- [ ] ac-2: ${last}\n\n# Implementation notes\n${noise}\n# Acceptance criteria\n${noise}`;
+    expect(planReviewScopeFromPrd(text)).toEqual({ validateSlug: '272-validate-x', members: ['271-a'] });
+    expect(planReviewScopeFromPrd(`# Implementation notes\n${noise}`)).toEqual(none);
+  });
+
+  it('takes the validate slug from the last criterion only', () => {
+    const text = `# Acceptance criteria\n- [ ] ac-1: ${last}\n- [ ] ac-2: Review 271-a\n`;
+    expect(planReviewScopeFromPrd(text)).toEqual({ validateSlug: null, members: ['271-a'] });
+  });
+
+  it('returns an empty scope for empty, non-string or malformed input', () => {
+    const bad = '# Acceptance criteria\n- [ ] ac-1: Review ../etc\n- [ ] ac-2: Review two words\n- [ ] ac-3: record (../x.plan-review.json)\n';
+    for (const v of ['', null, undefined, 7, {}, [], '# Acceptance criteria', 'no headings', bad]) {
+      expect(planReviewScopeFromPrd(v)).toEqual(none);
+    }
   });
 });
 

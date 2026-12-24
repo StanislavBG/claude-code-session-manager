@@ -120,6 +120,33 @@ function buildPlanReviewInput({ epicId, cwd, epicGoal, validateSlug, members, ba
 }
 
 /**
+ * Reads back what buildPlanReviewInput wrote: the reviewed slugs and the
+ * validate slug, from a rendered review PRD. Only the first
+ * `# Acceptance criteria` section counts; the notes carry the user's own text.
+ * Never throws.
+ * @param {unknown} text
+ * @returns {{ validateSlug: string | null, members: string[] }}
+ */
+function planReviewScopeFromPrd(text) {
+  const lines = typeof text === 'string' ? text.split(/\r?\n/) : [];
+  const start = lines.findIndex((l) => /^# Acceptance criteria\s*$/i.test(l));
+  /** @type {string[]} */
+  const criteria = [];
+  for (let i = start + 1; start >= 0 && i < lines.length && !/^#{1,6}\s/.test(lines[i]); i++) {
+    const item = /^- \[[ xX]\] (?:ac-\d+: )?(.*)$/.exec(lines[i]);
+    if (item) criteria.push(item[1].trim());
+  }
+  /** @type {Set<string>} */
+  const members = new Set();
+  for (const c of criteria) {
+    const m = /^Review ([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(c);
+    if (m) members.add(m[1]);
+  }
+  const record = /\(([A-Za-z0-9][A-Za-z0-9._-]*)\.plan-review\.json\)/.exec(criteria[criteria.length - 1] || '');
+  return { validateSlug: record ? record[1] : null, members: [...members] };
+}
+
+/**
  * Shorten an Epic's opening prompt to at most `cap` characters at a block,
  * line, sentence or word boundary (searched in [cap/2, cap]), appending a
  * visible marker line naming where the full text lives.
@@ -156,4 +183,4 @@ function clipObjective(text, cap, sources = {}) {
   return { text: `${kept}\n${marker}`, cut: true, shown, total };
 }
 
-module.exports = { buildPlanReviewInput, structuralFindings, clipObjective };
+module.exports = { buildPlanReviewInput, planReviewScopeFromPrd, structuralFindings, clipObjective };

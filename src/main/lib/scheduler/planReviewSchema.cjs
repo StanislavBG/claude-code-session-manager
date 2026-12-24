@@ -16,7 +16,7 @@
 /** @typedef {{ prd: string, decision: Decision, findings: PrdFinding[] }} PrdReview */
 /** @typedef {{ severity: Severity, check: string, text: string }} PlanFinding */
 /** @typedef {{ prds: PrdReview[], planFindings: PlanFinding[] }} PlanReview */
-/** @typedef {{ ok: true, value: PlanReview, dropped?: string[] } | { ok: false, error: string }} ParseResult */
+/** @typedef {{ ok: true, value: PlanReview, dropped?: string[], droppedPrds?: PrdReview[] } | { ok: false, error: string }} ParseResult */
 
 const PLAN_REVIEW_CHECKS = [
   'provable-criterion',
@@ -140,7 +140,8 @@ function checkFinding(f, where, prdLevel) {
  * `expected` is the list (array or Set) of PRD slugs the review must cover
  * exactly: none missing, none extra, none duplicated. With `dropExtra`, an
  * extra slug is not an error: its entry is removed from the returned value and
- * named in `dropped` (a PRD that left the plan after the reviewer was spawned).
+ * named in `dropped` (a PRD that left the plan after the reviewer was spawned);
+ * the full removed entries come back in `droppedPrds`, in input order.
  * @param {unknown} value
  * @param {{ expected?: Iterable<string>|null, dropExtra?: boolean }} [opts]
  * @returns {ParseResult}
@@ -188,7 +189,13 @@ function parsePlanReview(value, opts = {}) {
         // A PRD archived or unlinked from the plan while the review ran: keep
         // the findings for the PRDs that remain, drop the rest.
         const kept = { ...value, prds: value.prds.filter((p) => exp.has(/** @type {any} */ (p).prd)) };
-        return { ok: true, value: /** @type {PlanReview} */ (/** @type {unknown} */ (kept)), dropped: extra };
+        const removed = value.prds.filter((p) => !exp.has(/** @type {PrdReview} */ (p).prd));
+        return {
+          ok: true,
+          value: /** @type {PlanReview} */ (/** @type {unknown} */ (kept)),
+          dropped: extra,
+          droppedPrds: /** @type {PrdReview[]} */ (removed),
+        };
       }
     }
     return { ok: true, value: /** @type {PlanReview} */ (/** @type {unknown} */ (value)) };

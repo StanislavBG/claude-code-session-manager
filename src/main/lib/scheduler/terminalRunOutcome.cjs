@@ -102,6 +102,41 @@ function latestTerminalOutcomeForSlug(slug, { runsDir, fsImpl = fs } = {}) {
   } catch {
     return null;
   }
+  return evaluateMatches(matches, slug, runsDir, fsImpl);
+}
+
+/**
+ * Returns a (slug) => outcome function equal to latestTerminalOutcomeForSlug,
+ * but refreshing the run-folder index once, lazily, on the first call.
+ * A lookup is a snapshot for a single synchronous pass and must not be kept
+ * across passes: a stale snapshot would let an already finished PRD be queued
+ * again.
+ */
+function createTerminalOutcomeLookup({ runsDir, fsImpl = fs } = {}) {
+  let bySlug = null;
+  let failed = false;
+  return function lookup(slug) {
+    if (!slug || !runsDir) return null;
+    if (!bySlug && !failed) {
+      try {
+        bySlug = new Map();
+        for (const [name, slugs] of refreshIndex(runsDir, fsImpl)) {
+          for (const s of slugs) {
+            const list = bySlug.get(s);
+            if (list) list.push(name); else bySlug.set(s, [name]);
+          }
+        }
+      } catch {
+        bySlug = null;
+        failed = true;
+      }
+    }
+    if (failed || !bySlug) return null;
+    return evaluateMatches((bySlug.get(slug) || []).slice(), slug, runsDir, fsImpl);
+  };
+}
+
+function evaluateMatches(matches, slug, runsDir, fsImpl) {
   if (!matches.length) return null;
 
   // Dir names are ISO timestamps with `:`/`.` replaced by `-` — lexical
@@ -158,4 +193,4 @@ function latestTerminalOutcomeForSlug(slug, { runsDir, fsImpl = fs } = {}) {
   return null;
 }
 
-module.exports = { latestTerminalOutcomeForSlug, __resetRunIndexForTests, COMPLETED_EQUIVALENT_VERDICTS, MAX_DIRS_SCANNED };
+module.exports = { latestTerminalOutcomeForSlug, createTerminalOutcomeLookup, __resetRunIndexForTests, COMPLETED_EQUIVALENT_VERDICTS, MAX_DIRS_SCANNED };

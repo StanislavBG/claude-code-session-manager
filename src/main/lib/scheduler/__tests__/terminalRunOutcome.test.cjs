@@ -13,6 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   latestTerminalOutcomeForSlug,
+  createTerminalOutcomeLookup,
   MAX_DIRS_SCANNED,
   __resetRunIndexForTests,
 } = require('../terminalRunOutcome.cjs');
@@ -245,4 +246,48 @@ test('a meta.json added to a run dir younger than 24h after a null lookup is fou
   expect(latestTerminalOutcomeForSlug('my-slug', { runsDir })).toEqual({
     status: 'failed', runId, finishedAt: new Date(7).toISOString(),
   });
+});
+
+// ─── batch lookup ───────────────────────────────────────────────────────────
+
+test('one lookup answers 50 slugs with a single runs-folder listing and matches the per-call function', () => {
+  const runsDir = mkTmpRunsDir();
+  writeRun(runsDir, '2025-01-01T00-00-00-000Z', 'done', { exitCode: 0, finishedAt: 1 }, { verdict: 'clean' });
+  writeRun(runsDir, '2025-01-02T00-00-00-000Z', 'bad', { exitCode: 2, finishedAt: 2 });
+  writeRun(runsDir, '2025-01-03T00-00-00-000Z', 'half', '{ nope');
+  let runsListings = 0;
+  const fsImpl = {
+    readdirSync: (p) => { if (p === runsDir) runsListings++; return fs.readdirSync(p); },
+    existsSync: (...a) => fs.existsSync(...a),
+    readFileSync: (...a) => fs.readFileSync(...a),
+  };
+  const lookup = createTerminalOutcomeLookup({ runsDir, fsImpl });
+  expect(runsListings).toBe(0);
+  const slugs = ['done', 'bad', 'half', 'unknown'];
+  for (let i = 0; i < 46; i++) slugs.push(`missing-${i}`);
+  for (const s of slugs) {
+    expect(lookup(s)).toEqual(latestTerminalOutcomeForSlug(s, { runsDir }));
+  }
+  expect(lookup('done').status).toBe('completed');
+  expect(lookup('bad').status).toBe('failed');
+  expect(lookup('half')).toBeNull();
+  expect(lookup('unknown')).toBeNull();
+  expect(runsListings).toBe(1);
+});
+
+test('lookup returns null for an unreadable runs folder and a missing slug or runsDir', () => {
+  const lookup = createTerminalOutcomeLookup({ runsDir: '/nonexistent/path/xyz' });
+  expect(lookup('a')).toBeNull();
+  expect(lookup('b')).toBeNull();
+  expect(lookup('')).toBeNull();
+  expect(createTerminalOutcomeLookup({})('a')).toBeNull();
+});
+
+test('a NEW lookup sees a run folder created after an earlier lookup was used', () => {
+  const runsDir = mkTmpRunsDir();
+  const first = createTerminalOutcomeLookup({ runsDir });
+  expect(first('late')).toBeNull();
+  writeRun(runsDir, new Date().toISOString().replace(/[:.]/g, '-'), 'late', { exitCode: 1, finishedAt: 3 });
+  expect(first('late')).toBeNull();
+  expect(createTerminalOutcomeLookup({ runsDir })('late').status).toBe('failed');
 });

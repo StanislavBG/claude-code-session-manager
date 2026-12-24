@@ -561,3 +561,61 @@ test('autoApproveScripted: another running row of the same tool still refuses', 
   expect(ctx.deps.createPrd).not.toHaveBeenCalled();
   expect(fs.existsSync(decisionPath(ctx.cwd))).toBe(false);
 });
+
+test('autoApproveScripted: its own running review row, numbered as in the real queue, does not block', async () => {
+  const ctx = await setup();
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: '3452-short-video-build-1', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  expect(await autoApproveScripted(ctx.cwd, ENTRY, { caller })).toMatchObject({ ok: true, stage: 'final' });
+});
+
+// ── scriptedApprovalRetry ──
+const { retryScriptedApprovals, MAX_FAILURES, _resetForTests } = require('../scriptedApprovalRetry.cjs');
+
+function retryDeps(ctx, over = {}) {
+  _resetForTests();
+  return {
+    videoScriptPress: {
+      listScriptRuns: () => ({ [ctx.cwd]: [{ entryId: ENTRY, epicId: 'e1', caller }] }),
+      isVideoScriptSwitchOn: () => true,
+    },
+    readActiveIndex: ctx.deps.readActiveIndex,
+    appendAuditEvent: vi.fn(),
+    ...over,
+  };
+}
+
+test('retry: a refused approval waits while something builds, then dispatches exactly one final run', async () => {
+  const ctx = await setup();
+  const deps = retryDeps(ctx);
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: '9-short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  for (let i = 0; i <= MAX_FAILURES; i++) expect(await retryScriptedApprovals(deps)).toEqual({ approved: [], failed: [] });
+  expect(deps.appendAuditEvent).not.toHaveBeenCalled();
+  ctx.deps.loadJobs.mockImplementation(async () => []);
+  expect(await retryScriptedApprovals(deps)).toEqual({ approved: [ENTRY], failed: [] });
+  expect(await retryScriptedApprovals(deps)).toEqual({ approved: [], failed: [] });
+  expect(ctx.deps.createPrd).toHaveBeenCalledTimes(1);
+  expect(deps.appendAuditEvent).toHaveBeenCalledTimes(1);
+  expect((await videoReview.readReview(ctx.cwd, ENTRY)).decision.by).toEqual({ via: 'script', caller });
+});
+
+test('retry: switch off or a completed session is left alone', async () => {
+  const off = await setup();
+  const press = retryDeps(off).videoScriptPress;
+  await retryScriptedApprovals(retryDeps(off, { videoScriptPress: { ...press, isVideoScriptSwitchOn: () => false } }));
+  expect(off.deps.createPrd).not.toHaveBeenCalled();
+  const closed = await setup({ epicStatus: 'completed' });
+  expect(await retryScriptedApprovals(retryDeps(closed))).toEqual({ approved: [], failed: [] });
+  expect(closed.deps.createPrd).not.toHaveBeenCalled();
+});
+
+test('retry: one build per project per pass, and other errors stop after MAX_FAILURES', async () => {
+  const ctx = await setup();
+  const listScriptRuns = () => ({ [ctx.cwd]: ['vid-1', 'vid-2'].map((entryId) => ({ entryId, epicId: 'e1' })) });
+  const review = { readReview: async () => ({ status: 'waiting', dispatch: { epicId: 'e1' } }) };
+  const base = { videoScriptPress: { listScriptRuns, isVideoScriptSwitchOn: () => true }, videoReview: review };
+  expect(await retryScriptedApprovals(retryDeps(ctx, { ...base, autoApproveScripted: async () => ({ ok: true }) }))).toEqual({ approved: ['vid-1'], failed: [] });
+  const bad = vi.fn(async () => { throw new Error('boom'); });
+  const deps = retryDeps(ctx, { ...base, autoApproveScripted: bad });
+  for (let i = 0; i < MAX_FAILURES + 2; i++) await retryScriptedApprovals(deps);
+  expect(bad).toHaveBeenCalledTimes(MAX_FAILURES * 2);
+});

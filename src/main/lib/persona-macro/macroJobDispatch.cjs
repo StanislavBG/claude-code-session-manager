@@ -22,6 +22,7 @@
 const path = require('node:path');
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
 const { kebabCase } = require('../util/kebabCase.cjs');
+const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { PRD_EFFORT_LEVELS } = require('../prd/prdFrontmatter.cjs');
 const { renderMacroPrompt } = require('./macroLibrary.cjs');
 const { VOICE_ID_RE } = require('../demo-video-kit/voiceLibrary.cjs');
@@ -167,8 +168,9 @@ async function dispatchMacroJob(
     return { ok: false, error: `could not read queue: ${e?.message ?? e}` };
   }
   const mine = rows.filter((r) => r && r.macroId === macroId && (!r.cwd || r.cwd === cwd));
-  const ignore = typeof ignoreActiveSlug === 'string' && ignoreActiveSlug ? ignoreActiveSlug : null;
-  const active = mine.find((r) => ACTIVE.has(r.status) && !(ignore && r.slug === ignore));
+  // Queue rows carry an NN- prefix; the slug a dispatch returns (and dispatch.json records) does not.
+  const ignore = typeof ignoreActiveSlug === 'string' && ignoreActiveSlug ? bareSlug(ignoreActiveSlug) : null;
+  const active = mine.find((r) => ACTIVE.has(r.status) && !(ignore && bareSlug(r.slug) === ignore));
   if (active) return { ok: false, error: `${macro.label} is already building`, activeSlug: active.slug };
 
   // Newest row decides: a stale needs_review/failed attempt is archived so the

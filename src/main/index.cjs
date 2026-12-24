@@ -1355,6 +1355,15 @@ if (!isDev) {
   }
 }
 
+// Scripted Demo Videos whose automatic approval was refused: try again (scriptedApprovalRetry.cjs).
+function runScriptedApprovalRetryPass() {
+  if (lostInstanceLock) return;
+  require('./lib/project-pages/scriptedApprovalRetry.cjs').retryScriptedApprovals()
+    .catch((e) => {
+      logs.writeLine({ scope: 'video-script', level: 'error', message: 'scripted approval retry failed', meta: { error: e?.message } });
+    });
+}
+
 function runRunLogRetentionPass() {
   if (lostInstanceLock) return;
   try {
@@ -1766,6 +1775,9 @@ app.whenReady().then(async () => {
     runRunLogRetentionPass();
     const retentionTimer = setInterval(runRunLogRetentionPass, 24 * 60 * 60 * 1000);
     if (retentionTimer.unref) retentionTimer.unref();
+    runScriptedApprovalRetryPass();
+    const approvalRetryTimer = setInterval(runScriptedApprovalRetryPass, 5 * 60 * 1000);
+    if (approvalRetryTimer.unref) approvalRetryTimer.unref();
     // Archived-transcript migration: move embedded `transcript` strings into gzip
     // sidecars, <=50 files per project per boot, yielding between files. Uses the
     // cached allProjectCwds() list (never a fresh ~/.claude/projects scan).

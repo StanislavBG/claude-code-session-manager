@@ -251,6 +251,11 @@ function findScriptRun(cwd, query) {
   }
 }
 
+/** Every project's ledger runs, { [abs cwd]: run[] } oldest first; {} when unreadable. Never throws. */
+function listScriptRuns() {
+  try { return readRuns(); } catch { return {}; }
+}
+
 function _resetForTests() {
   cache = null;
 }
@@ -262,5 +267,6 @@ module.exports = {
   isVideoScriptSwitchOn,
   recordScriptRun,
   findScriptRun,
+  listScriptRuns,
   _resetForTests,
 };

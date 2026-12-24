@@ -359,7 +359,7 @@ and port from `~/.claude/session-manager/admin-api.json`, body ≤ 64 KiB):
 | `target` | post path/URL, feature name, brief path or landing URL; required for Blog post and Feature |
 | `length`, `style`, `character`, `focus` | the composer's choices (defaults 30, Auto, on, none) |
 | `voiceId` | a voice in the project's voice library |
-| `reviewFirst` | `true` runs the review stage first (default `false`) |
+| `reviewFirst` | accepted and ignored: every scripted press runs the review stage |
 | `externalRef` | the caller's own id for this press (letters, digits, `. _ : / @ -`, ≤ 200) |
 
 Answers, checked in this order (a refusal launches nothing):
@@ -391,15 +391,17 @@ press's persona, checks and review stage. Each run is recorded in the machine-le
 | --- | --- |
 | `season-complete` | `videos/<id>/outcome.json` (`reason` = its text) |
 | `saved` | `index.html` + `meta.json` (`files.index`/`meta`/`mp4?`/`poster?`, absolute, only those that exist) |
-| `awaiting_review` | `review/material.json` |
-| `queued` / `running` / `failed` | the job row for the ledger's slug (`reason` = its one line; a completed job with nothing saved is `failed`) |
+| `awaiting_review` | `review/material.json`, not yet approved |
+| `queued` / `running` / `failed` | the job row for the final run once approved, else the ledger's slug (`reason` = its one line; a completed job with nothing saved is `failed`) |
 
 An id with neither a ledger run nor an entry folder is 404.
 
-**Review first stops at the human.** With `reviewFirst: true` the run ends at `awaiting_review`;
-only a human click in Project Home ▸ Video approves it or asks for changes
-([Review step](#review-step-videosidreview)) — no route, script or agent approves, so a scripted
-press never reaches `saved` without the human when Review first is on.
+**A scripted press approves its own review.** Every scripted press runs the review stage, and the
+review-write route approves the draft at once (`videoReviewIpc.autoApproveScripted`, `by.via:
+'script'`). A refused approval is tried again 30 s after boot and every 5 min
+(`scriptedApprovalRetry.cjs`) while the switch is on and the entry's session is active: one build
+per project per pass; "already building" waits, any other error stops after 3 tries until the app
+restarts. An entry whose session was completed is never retried.
 
 ### Write tools and routes
 

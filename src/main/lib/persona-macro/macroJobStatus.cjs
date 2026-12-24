@@ -13,6 +13,7 @@
  */
 
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
+const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { readTail } = require('../util/fileTail.cjs');
 const { isProjectVideoTool } = require('./macroLibrary.cjs');
 
@@ -141,7 +142,7 @@ async function macroJobStatuses(
     if (!row) continue;
     const st = toStatus(m.id, row);
     if (tool) {
-      const review = row.slug ? (await loadReviews()).find((r) => r.dispatch.slug === row.slug) : null;
+      const review = row.slug ? (await loadReviews()).find((r) => bareSlug(r.dispatch.slug) === bareSlug(row.slug)) : null;
       st.entryId = review ? review.entryId : null;
       if (review && row.status === 'completed' && review.dispatch.stage === 'review' && review.status === 'waiting') {
         st.status = AWAITING_REVIEW;
@@ -155,31 +156,32 @@ async function macroJobStatuses(
 /**
  * Per run slug, the job state of that run: the newest live queue row for cwd,
  * else the newest row in the project's history tail (read at most once).
+ * Slugs match with or without the queue's NN- prefix; keys and `slug` echo the slug asked for.
  * Value is null when no row with that slug exists for cwd. Never throws.
  */
 async function jobStatusesBySlug({ cwd, slugs } = {}, { loadJobs, readHistoryTail = defaultReadHistoryTail } = {}) {
   const wanted = [...new Set((Array.isArray(slugs) ? slugs : []).filter((s) => typeof s === 'string' && s))];
   if (!wanted.length) return {};
-  const set = new Set(wanted);
+  const set = new Set(wanted.map(bareSlug));
   let live = [];
   try {
     const rows = typeof loadJobs === 'function' ? await loadJobs() : [];
-    live = Array.isArray(rows) ? rows.filter((r) => r && r.cwd === cwd && set.has(r.slug)) : [];
+    live = Array.isArray(rows) ? rows.filter((r) => r && r.cwd === cwd && set.has(bareSlug(r.slug))) : [];
   } catch { live = []; }
 
   let history = null; // lazily read once, only if some slug has no live row
   const loadHistory = async () => {
     if (history) return history;
     try {
-      history = parseHistory(await readHistoryTail(cwd)).filter((r) => set.has(r.slug) && (!r.cwd || r.cwd === cwd));
+      history = parseHistory(await readHistoryTail(cwd)).filter((r) => set.has(bareSlug(r.slug)) && (!r.cwd || r.cwd === cwd));
     } catch { history = []; }
     return history;
   };
 
   const out = {};
   for (const slug of wanted) {
-    let row = newest(live.filter((r) => r.slug === slug));
-    if (!row) row = newest((await loadHistory()).filter((r) => r.slug === slug));
+    let row = newest(live.filter((r) => bareSlug(r.slug) === bareSlug(slug)));
+    if (!row) row = newest((await loadHistory()).filter((r) => bareSlug(r.slug) === bareSlug(slug)));
     if (!row) { out[slug] = null; continue; }
     const { state, status, reason, startedAt, finishedAt } = toStatus(row.macroId ?? null, row);
     out[slug] = { slug, state, status, reason, startedAt, finishedAt };

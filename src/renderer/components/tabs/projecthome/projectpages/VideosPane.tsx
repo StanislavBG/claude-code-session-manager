@@ -62,6 +62,7 @@
  * Presentational: entries, macro, launch state, job status and the last launch come from ProjectHome
  * through ProjectPagesSection; rename / delete go through ProjectLibraryList's `v2` layout.
  */
+import { bareSlug } from '../../../../lib/depSlugResolve'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useToast } from '../../../../state/toast'
 import type { SavedStyle } from './studio/LookStage'
@@ -398,7 +399,7 @@ const OUTCOME_BADGE: ToolBadge = { kind: 'outcome', text: OUTCOME_LABEL }
 function jobForReview(review: VideoReview, status: MacroJobStatus | undefined): MacroJobStatus | undefined {
   if (!status) return undefined
   if (status.entryId) return status.entryId === review.entryId ? status : undefined
-  return review.dispatch && status.slug === review.dispatch.slug ? status : undefined
+  return review.dispatch && bareSlug(status.slug ?? '') === bareSlug(review.dispatch.slug) ? status : undefined
 }
 
 /** A tool entry's badge; null when the review record names no tool. */

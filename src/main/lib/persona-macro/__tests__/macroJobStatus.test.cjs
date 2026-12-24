@@ -144,6 +144,12 @@ describe('jobStatusesBySlug', () => {
     expect(res.s.state).toBe('done');
   });
 
+  it('an unnumbered slug finds its numbered live and history rows', async () => {
+    const res = await run(['a', 'b'], [{ cwd: CWD, slug: '12-a', status: 'failed', error: 'x' }], hist({ cwd: CWD, slug: '13-b', status: 'completed' }));
+    expect(res.a).toMatchObject({ slug: 'a', state: 'failed' });
+    expect(res.b).toMatchObject({ slug: 'b', state: 'done' });
+  });
+
   it('an unknown slug gives null', async () => {
     expect(await run(['nope'], [{ cwd: CWD, slug: 's', status: 'running' }])).toEqual({ nope: null });
   });

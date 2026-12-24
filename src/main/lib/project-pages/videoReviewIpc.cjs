@@ -180,7 +180,11 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       ignoreActiveSlug: ignoreOwnReviewRow && typeof dispatch.slug === 'string' ? dispatch.slug : undefined,
     });
     if (!result || result.ok !== true) {
-      return { ok: false, error: (result && result.error) || 'dispatch failed' };
+      return {
+        ok: false,
+        error: (result && result.error) || 'dispatch failed',
+        ...(result && result.activeSlug ? { activeSlug: result.activeSlug } : {}),
+      };
     }
 
     const decisionInput = decision === 'approve'

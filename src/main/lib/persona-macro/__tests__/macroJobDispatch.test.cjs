@@ -590,3 +590,12 @@ test('ignoreActiveSlug skips exactly that active row', async () => {
   const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'X' }, other);
   expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/already building/), activeSlug: 'Y' });
 });
+
+test('ignoreActiveSlug matches the numbered queue row of an unnumbered dispatch slug', async () => {
+  const row = (slug) => ({ slug, status: 'running', macroId: 'builtin-demo-video', cwd: '/tmp/proj' });
+  const own = mk({ listRows: async () => [row('3452-demo-video-build-mxxldzr6i6e')] });
+  expect((await dispatchMacroJob({ ...base, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, own)).ok).toBe(true);
+  const other = mk({ listRows: async () => [row('3453-demo-video-build-other')] });
+  const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, other);
+  expect(r).toMatchObject({ ok: false, activeSlug: '3453-demo-video-build-other' });
+});

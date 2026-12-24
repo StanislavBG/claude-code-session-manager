@@ -39,9 +39,9 @@
  * project's session-manager-operations/project-pages/videos/<id>/. State, in
  * order: outcome.json -> 'season-complete' (reason = its text); index.html +
  * meta.json -> 'saved' (files {index, meta, mp4?, poster?}, absolute, only
- * those that exist); review/material.json -> 'awaiting_review'; else the job
- * row (macroJobStatus.jobStatusesBySlug, slug from the videoScriptPress
- * ledger) -> 'queued' | 'running' | 'failed' (reason = its one-line reason;
+ * those that exist); review/material.json not yet approved ->
+ * 'awaiting_review'; else the job row (macroJobStatus.jobStatusesBySlug, slug
+ * of the final run once approved, else from the videoScriptPress ledger) -> 'queued' | 'running' | 'failed' (reason = its one-line reason;
  * a completed row with nothing saved is 'failed'). An id with neither a
  * ledger run nor an entry folder is 404 { ok:false, error:'not found' }.
  * Registered by adminRouteRegistry.cjs.
@@ -355,17 +355,22 @@ async function readRunStatus(cwd, id, io) {
     return { ...base, state: 'saved', reason: null, files };
   }
 
+  let jobSlug = slug;
   if (isFile(path.join(dir, 'review', 'material.json'))) {
-    return { ...base, state: 'awaiting_review', reason: null, files: null };
+    const review = await require('./videoReview.cjs').readReview(cwd, id);
+    const finalSlug = review && review.status === 'approved' && review.dispatch && review.dispatch.stage === 'final'
+      ? review.dispatch.slug : null;
+    if (!finalSlug) return { ...base, state: 'awaiting_review', reason: null, files: null };
+    jobSlug = finalSlug;
   }
 
-  if (!slug) return { ...base, state: 'queued', reason: 'no job row for this entry (not a scripted run)', files: null };
+  if (!jobSlug) return { ...base, state: 'queued', reason: 'no job row for this entry (not a scripted run)', files: null };
   const { jobStatusesBySlug } = require('../persona-macro/macroJobStatus.cjs');
-  const byslug = await jobStatusesBySlug({ cwd, slugs: [slug] }, {
+  const byslug = await jobStatusesBySlug({ cwd, slugs: [jobSlug] }, {
     loadJobs: io.listJobRows,
     ...(io.readHistoryTail ? { readHistoryTail: io.readHistoryTail } : {}),
   });
-  const row = byslug[slug];
+  const row = byslug[jobSlug];
   if (!row) return { ...base, state: 'queued', reason: null, files: null };
   if (row.state === 'running') return { ...base, state: 'running', reason: null, files: null };
   if (row.state === 'failed') return { ...base, state: 'failed', reason: row.reason || `Ended as ${row.status}`, files: null };

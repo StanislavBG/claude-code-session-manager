@@ -140,8 +140,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   Project Home ▸ Video, or an agent quoting the human verbatim (`video_script_switch_set`, checked against the
   human prompt ledger); a script, job or Task never can. Every scripted press
   (`POST /admin/project-home/videos/run`) mints through the existing press path (`chat:external-new-session`,
-  the same single mint authority), so it is never a third Epic creator, and Review first still stops at the human
-  review. Routes, answers, idempotency and status:
+  the same single mint authority), so it is never a third Epic creator, and its review is
+  approved automatically. Routes, answers, idempotency and status:
   [project-pages README](../project-pages/README.md#scripted-demo-video-press).
 - **A Project Home tool is app-level, not per project.** A macro with `surface: 'project-home'` (Project Home ▸
   Tools, plus the Pages / Videos library built-ins) is part of Session Manager and shown in every project

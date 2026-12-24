@@ -414,6 +414,17 @@ describe('GET /admin/project-home/videos/status', () => {
     expect(res.body.state).toBe('awaiting_review');
   });
 
+  test('an approved review reports its final run (numbered row), not awaiting_review', async () => {
+    ledger('vid-f', 'slug-review');
+    put('vid-f', 'review/material.json', JSON.stringify({ savedAt: '2026-01-01T00:00:00Z' }));
+    put('vid-f', 'review/dispatch.json', JSON.stringify({ slug: 'slug-final', stage: 'final', dispatchedAt: '2026-01-01T00:01:00Z' }));
+    put('vid-f', 'review/decision.json', JSON.stringify({ decision: 'approve', decidedAt: '2026-01-01T00:02:00Z' }));
+    rows = [{ cwd, slug: '77-slug-final', status: 'running' }];
+    expect((await status('vid-f')).body).toMatchObject({ state: 'running', slug: 'slug-review' });
+    rows = [{ cwd, slug: '77-slug-final', status: 'failed', error: 'boom' }];
+    expect((await status('vid-f')).body).toMatchObject({ state: 'failed', reason: 'boom' });
+  });
+
   test('queued: ledger run with a pending row', async () => {
     ledger('vid-q', 'slug-q');
     rows = [{ cwd, slug: 'slug-q', status: 'pending', macroId: 'builtin-demo-video' }];

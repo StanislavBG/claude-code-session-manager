@@ -282,6 +282,9 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(connect.match(/\btoken\b/g)).toHaveLength(3);
     expect(connect).toContain('args.flags.contains("supervised")');
     expect(connect).toContain('args.flags.contains("exit-on-task-end")');
+    // --once alone may bound the run (the workflow smoke test does that); a blank --text is refused.
+    expect(connect).toMatch(/if let text = args\.options\["text"\] \{\s*if text\.trimmingCharacters\(in: \.whitespacesAndNewlines\)\.isEmpty \{ fail\(/);
+    expect(connect).toMatch(/\} else if args\.options\["once"\]\.flatMap\(Double\.init\) == nil \{\s*fail\("--exit-on-task-end needs --text or --once"\)/);
     expect(connect).toContain('if cfg.mode == .drive && !cfg.driveConsent { fail(');
     expect(connect).toContain('print(stamp + (supervised ? SMSupervised.oneLine(m) : m))');
     // --supervised never approves by itself: autoConfirm still comes from --confirm only.

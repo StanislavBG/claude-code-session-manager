@@ -284,7 +284,7 @@ jobs:
           if [ "$up" != 1 ]; then show "$logs/brain.log"; echo 'brain did not listen'; exit 1; fi
 
           # No task is sent, so the patched client times out with exit 1; the unpatched one exits 0.
-          # Patch 0011 must accept --exit-on-task-end without --text here: while it refuses, no session is created and this fails.
+          # No --text, so no task: patch 0011 lets --once end the run, with exit 1.
           code=0
           FREEFALL_OWNER_TOKEN="$token" "./$CLIENT" connect --brain "ws://127.0.0.1:$port/v1/session" --mode dry-run --no-capture \
             --supervised --exit-on-task-end --once 10 </dev/null > "$logs/connect.log" 2>&1 || code=$?

@@ -35,10 +35,10 @@ index 0000000..1095adf
 +    }
 +}
 diff --git a/app/Sources/freefall-client/Connect.swift b/app/Sources/freefall-client/Connect.swift
-index c8e3b48..227014b 100644
+index b509072..afde6b3 100644
 --- a/app/Sources/freefall-client/Connect.swift
 +++ b/app/Sources/freefall-client/Connect.swift
-@@ -216,7 +216,11 @@ enum Connect {
+@@ -221,7 +221,11 @@ enum Connect {
  
  /// `freefall-client doctor`: permissions, displays, keyboard layout. Prompts for nothing.
  enum Doctor {
@@ -51,7 +51,7 @@ index c8e3b48..227014b 100644
          func line(_ k: String, _ ok: Bool, _ note: String = "") { print("\(ok ? "ok  " : "MISS") \(k)\(note.isEmpty ? "" : "  (\(note))")") }
          line("Screen Recording", CGPreflightScreenCaptureAccess())
          line("Accessibility", AXPermission.trusted)
-@@ -231,3 +235,29 @@ enum Doctor {
+@@ -236,3 +240,29 @@ enum Doctor {
          print("     keyboard layout: \(KeyboardLayout.shared.currentLayoutID)  'a' -> key \(KeyboardLayout.shared.keyCode(for: "a").map(String.init) ?? "?")")
      }
  }
@@ -82,7 +82,7 @@ index c8e3b48..227014b 100644
 +    }
 +}
 diff --git a/app/Sources/freefall-client/main.swift b/app/Sources/freefall-client/main.swift
-index b50449d..2856e85 100644
+index 72e5849..50b1c7f 100644
 --- a/app/Sources/freefall-client/main.swift
 +++ b/app/Sources/freefall-client/main.swift
 @@ -17,7 +17,8 @@ import FreefallCore

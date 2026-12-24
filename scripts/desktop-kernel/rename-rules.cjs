@@ -2275,7 +2275,7 @@ const PATCHES = {
 `,
         to: String.raw`//               [--tts system|openai|off]
 //               [--supervised] (Session Manager answers confirmations: SM-CONFIRM lines on stdout, JSON lines on stdin)
-//               [--exit-on-task-end] (needs --text: exit 0 when its task is done or Esc twice stopped it, else 1)
+//               [--exit-on-task-end] (needs --text or --once: exit 0 when its task is done or Esc twice stopped it, else 1)
 `,
       },
       {
@@ -2291,8 +2291,13 @@ const PATCHES = {
         // SM patch: the brain honors consent only from a client that proves it holds this.
         if let token = ProcessInfo.processInfo.environment["FREEFALL_OWNER_TOKEN"], !token.isEmpty { cfg.ownerToken = token }
         let watch = args.flags.contains("exit-on-task-end") ? SMTaskWatch() : nil
-        if watch != nil, (args.options["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fail("--exit-on-task-end needs --text")
+        if watch != nil {
+            // Without --text there is no task to wait for: --once must bound the run, which then exits 1.
+            if let text = args.options["text"] {
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fail("--exit-on-task-end needs a --text that is not blank") }
+            } else if args.options["once"].flatMap(Double.init) == nil {
+                fail("--exit-on-task-end needs --text or --once")
+            }
         }
 `,
       },

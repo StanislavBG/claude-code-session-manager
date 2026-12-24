@@ -8,6 +8,7 @@ import { useEpicsPrefs } from '../../../state/epicsPrefs'
 import { useChat } from '../../../state/chat'
 import { useScheduleState } from '../../../state/scheduleState'
 import { useEpicUsage } from '../../../state/epicUsage'
+import { useSessionSelection } from '../../../state/sessionSelection'
 import { useSessions, type SessionTab } from '../../../state/sessions'
 import { flushAsync } from '../../../testUtils/domFlush'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
@@ -98,6 +99,7 @@ const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}
 
 beforeEach(() => {
   usePromptSessions.setState({ sessions: {}, events: {} })
+  useSessionSelection.setState({ selectedByCwd: {}, newOpenByCwd: {} })
   useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: true, pinsCwd: null })
   useChat.setState({ chats: {}, hydratedTabs: {} })
   useScheduleState.setState({ snapshot: null })

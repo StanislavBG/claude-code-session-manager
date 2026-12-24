@@ -8,6 +8,8 @@ import { useEpicsPrefs } from '../../state/epicsPrefs'
 import { useChat } from '../../state/chat'
 import { useScheduleState } from '../../state/scheduleState'
 import { useEpicUsage } from '../../state/epicUsage'
+import { useSessionSelection } from '../../state/sessionSelection'
+import { usePendingRestore } from '../../state/pendingRestore'
 import { useSessions, type SessionTab } from '../../state/sessions'
 import { flushAsync } from '../../testUtils/domFlush'
 import { fakePromptSessionsCreate } from '../../testUtils/fakePromptSessionsCreate'
@@ -117,6 +119,7 @@ function mount(el: React.ReactElement) {
 
 beforeEach(() => {
   usePromptSessions.setState({ sessions: {}, events: {} })
+  useSessionSelection.setState({ selectedByCwd: {}, newOpenByCwd: {} })
   usePromptSessions.setState({ createPromptSession: createPromptSessionSpy })
   createPromptSessionSpy.mockClear()
   useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: true, pinsCwd: null })
@@ -404,4 +407,102 @@ describe('EpicsWorkspace', () => {
     })
   })
 
+  describe('shared selection store', () => {
+    const ALPHA = '/home/bilko/Projects/alpha'
+    const BETA = '/home/bilko/Projects/beta'
+    const BETA_TAB: SessionTab = { ...ALPHA_TAB, id: 'tab-beta', sessionId: 'tab-beta', label: 'beta', cwd: BETA }
+    const detailText = (el: HTMLElement) => el.querySelector('[data-testid="epic-detail"]')?.textContent ?? null
+    const activate = (id: string) => act(() => useSessions.setState({ activeTabId: id }))
+
+    async function seedBoth() {
+      installWindowApiMock()
+      const a = await createStartedEpic(ALPHA, 'alpha epic')
+      const b = await createStartedEpic(BETA, 'beta epic')
+      useSessions.setState({ tabs: [ALPHA_TAB, BETA_TAB], activeTabId: ALPHA_TAB.id })
+      return { a, b }
+    }
+
+    it('select() from outside the component opens that session', async () => {
+      const { a } = await seedBoth()
+      const el = mount(<EpicsWorkspace />)
+      expect(detailText(el)).toBeNull()
+      act(() => useSessionSelection.getState().select(ALPHA, a.id))
+      expect(detailText(el)).toContain('alpha epic')
+    })
+
+    it("switching project A -> B -> A restores A's selection", async () => {
+      const { a, b } = await seedBoth()
+      const el = mount(<EpicsWorkspace />)
+      act(() => useSessionSelection.getState().select(ALPHA, a.id))
+      activate(BETA_TAB.id)
+      expect(detailText(el)).toBeNull()
+      act(() => useSessionSelection.getState().select(BETA, b.id))
+      expect(detailText(el)).toContain('beta epic')
+      activate(ALPHA_TAB.id)
+      expect(detailText(el)).toContain('alpha epic')
+    })
+
+    it('a deep link after a tab switch selects under the tab on screen', async () => {
+      const { b } = await seedBoth()
+      const el = mount(<EpicsWorkspace />)
+      activate(BETA_TAB.id)
+      act(() => {
+        window.dispatchEvent(new CustomEvent('sm:select-prompt-session', { detail: b.id }))
+      })
+      expect(detailText(el)).toContain('beta epic')
+      expect(useSessionSelection.getState().selectedByCwd).toEqual({ [BETA]: b.id })
+    })
+
+    it("a deep link to another project's session still shows it", async () => {
+      const { b } = await seedBoth()
+      const el = mount(<EpicsWorkspace />)
+      act(() => {
+        window.dispatchEvent(new CustomEvent('sm:select-prompt-session', { detail: b.id }))
+      })
+      expect(detailText(el)).toContain('beta epic')
+    })
+
+    it('a pending restore for this folder opens the New Session card, even with sessions to preselect', async () => {
+      await seedBoth()
+      const session = {
+        sessionId: 's-1', title: 'old work', firstPrompt: 'hi', lastPrompt: null, gitBranch: null,
+        headless: false, mtimeMs: 0, sizeBytes: 1, recentlyActive: false,
+      }
+      usePendingRestore.setState({ pick: { cwd: ALPHA, session } })
+      const el = mount(<EpicsWorkspace cwd={ALPHA} />)
+      await flushAsync(2)
+      expect(el.querySelector('[data-testid="new-epic-card"]')).not.toBeNull()
+      expect(detailText(el)).toBeNull()
+      // Cancel, so the prefilled card does not autosave a draft during teardown.
+      act(() => {
+        el.querySelector('[data-testid="new-epic-cancel"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(el.querySelector('[data-testid="new-epic-card"]')).toBeNull()
+      usePendingRestore.setState({ pick: null })
+    })
+
+    it('a stored selection that no longer exists is cleared and preselect takes over', async () => {
+      const { a } = await seedBoth()
+      useSessionSelection.getState().select(ALPHA, 'gone')
+      const el = mount(<EpicsWorkspace cwd={ALPHA} />)
+      expect(useSessionSelection.getState().selectedByCwd[ALPHA]).toBe(a.id)
+      expect(detailText(el)).toContain('alpha epic')
+    })
+
+    it('a session removed while on screen leaves No session selected', async () => {
+      const { a } = await seedBoth()
+      await createStartedEpic(ALPHA, 'other alpha epic')
+      useSessionSelection.getState().select(ALPHA, a.id)
+      const el = mount(<EpicsWorkspace cwd={ALPHA} />)
+      expect(detailText(el)).toContain('alpha epic')
+      act(() => {
+        usePromptSessions.setState((s) => {
+          const { [a.id]: _gone, ...rest } = s.sessions
+          return { sessions: rest }
+        })
+      })
+      expect(useSessionSelection.getState().selectedByCwd[ALPHA]).toBeNull()
+      expect(el.textContent).toContain('No session selected')
+    })
+  })
 })

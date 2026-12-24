@@ -10,6 +10,7 @@ vi.mock('../../lib/useKnownProjects', () => ({
 import { EpicsWorkspace } from '../epics/EpicsWorkspace'
 import { usePromptSessions } from '../../state/promptSessions'
 import { useEpicUsage } from '../../state/epicUsage'
+import { useSessionSelection } from '../../state/sessionSelection'
 import { useSessions } from '../../state/sessions'
 import { useLayout } from '../../state/layout'
 import { fakePromptSessionsCreate } from '../../testUtils/fakePromptSessionsCreate'
@@ -49,6 +50,7 @@ beforeEach(async () => {
     promptSessions: { create: fakePromptSessionsCreate(), onEventAppended: vi.fn() },
   }
   usePromptSessions.setState({ sessions: {}, events: {} })
+  useSessionSelection.setState({ selectedByCwd: {}, newOpenByCwd: {} })
   useSessions.setState({ tabs: [], activeTabId: null })
   useEpicUsage.setState({ usage: {}, fetch: fetchSpy })
   await act(async () => { await usePromptSessions.getState().createPromptSession(CWD, 'ship the widget') })

@@ -1,21 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePromptSessions } from '../../state/promptSessions'
-import { useChatSignals } from '../../lib/useChatSignals'
-import { epicProjectCwds } from '../../lib/epicProjectScope'
-import { useScheduleState } from '../../state/scheduleState'
 import { useEpicTerminal } from '../../state/epicTerminal'
 import { useEpicUsage } from '../../state/epicUsage'
 import { usePanelFocus } from '../../lib/panelFocus'
 import type { NavKey } from '../../lib/navKey'
 import { useDocumentVisible } from '../../lib/useDocumentVisible'
-import { useKnownProjects } from '../../lib/useKnownProjects'
 import { takePendingPromptSessionId } from '../../lib/promptSessionDeepLink'
-import { approveStampedInbound } from '../../lib/inboundAutoApprove'
-import { useScheduledPrds } from '../../lib/useScheduledPrds'
+import { useEpicListData, useEpicSync } from '../../lib/useEpicList'
 import { lastActivityMs } from '../../lib/epicQueueControls'
 import { useSessions } from '../../state/sessions'
-import type { EpicSnapshots } from '../../lib/epicDerive'
-import type { ScheduleJob } from '../../../preload/api'
+import { useSessionSelection } from '../../state/sessionSelection'
 import { EpicQueueControls } from './EpicQueueControls'
 import { EpicDetail } from './EpicDetail'
 import { EpicComposer, canCompose } from './EpicComposer'
@@ -26,8 +20,6 @@ import { useLayout } from '../../state/layout'
 import { isEditableDraft } from '../../lib/epicDraft'
 import { EmptyState } from '../ui/EmptyState'
 import { handleIpcSkew } from '../../lib/ipcSkew'
-
-const EMPTY_JOBS: ScheduleJob[] = []
 
 /**
  * Top-level Epics workspace — mounted by TerminalStage in place of the
@@ -53,14 +45,25 @@ const TERMINAL_PANEL_ID: NavKey = 'terminal'
 
 export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   const sessions = usePromptSessions((s) => s.sessions)
-  const events = usePromptSessions((s) => s.events)
-  // Signal-level chats snapshot — a raw whole-map subscription would
-  // re-render the entire workspace on every streaming token (PRD 833 I6).
-  const chats = useChatSignals()
-  const scheduleJobs = useScheduleState((s) => s.snapshot?.jobs) ?? EMPTY_JOBS
-  const { projects } = useKnownProjects()
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // TerminalStage's singleton mount (no `cwd` prop) always scopes to the
+  // active tab — Terminal.tsx's dormant-tab mount passes `cwd` explicitly,
+  // which always wins below.
+  const tabs = useSessions((s) => s.tabs)
+  const activeTabId = useSessions((s) => s.activeTabId)
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
+  const effectiveCwd = cwd ?? activeTab?.cwd ?? undefined
+  // For listeners registered once: the folder on screen now, not at mount.
+  const cwdRef = useRef(effectiveCwd)
+  cwdRef.current = effectiveCwd
+
+  useEpicSync(effectiveCwd ?? null)
+  const { epics, snapshots, events } = useEpicListData(effectiveCwd ?? null)
+
+  // Selection lives in a per-project store so other surfaces can drive it; it
+  // outlives this mount.
+  const selectedId = useSessionSelection((s) => (effectiveCwd ? (s.selectedByCwd[effectiveCwd] ?? null) : null))
+  const showNewEpic = useSessionSelection((s) => (effectiveCwd ? (s.newOpenByCwd[effectiveCwd] ?? false) : false))
   // Mirrors the open Epic into the store so mergeAppendedEvent (main-process
   // 'response' events landing via IPC) can tell whether the user is already
   // looking at the Epic a PRD just reported back to, and skip the toast if
@@ -74,73 +77,10 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
     if (selectedId) void window.api?.ambient?.reportFocus?.({ epicId: selectedId })?.catch?.((e: unknown) => { handleIpcSkew(e) })
     return () => usePromptSessions.getState().setFocusedEpicId(null)
   }, [selectedId])
-  const [showNewEpic, setShowNewEpic] = useState(false)
   // Reply-context quote (Turn's hover "Quote" button -> EpicComposer's
   // dismissible strip) — held here since EpicDetail (Turn) and EpicComposer
   // are rendered as siblings, not parent/child.
   const [quote, setQuote] = useState<string | undefined>(undefined)
-
-  // One entry per real working directory. Previously this deduped over
-  // `enriched[...]?.cwd ?? candidatePath(row.encoded)`, so every unresolvable
-  // transcript folder contributed a FABRICATED path — thousands of phantom
-  // "projects" to hydrate Epics for. See lib/knownProjectAggregate.ts.
-  const knownCwds = useMemo(() => projects.map((p) => p.cwd), [projects])
-
-  // TerminalStage's singleton mount (no `cwd` prop) always scopes to the
-  // active tab — Terminal.tsx's dormant-tab mount passes `cwd` explicitly,
-  // which always wins below.
-  const tabs = useSessions((s) => s.tabs)
-  const activeTabId = useSessions((s) => s.activeTabId)
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null
-  const effectiveCwd = cwd ?? activeTab?.cwd ?? undefined
-  const prds = useScheduledPrds(effectiveCwd)
-
-  // Backfill any active/archived PromptSessions persisted from a prior app
-  // run, one call per known cwd as they're discovered — mirrors the retired
-  // ProjectsLanding's own hydrate loop. Keyed off a joined string (not the
-  // `knownCwds` array itself, which useKnownProjects hands back as a fresh
-  // reference every render) so this doesn't refire every render.
-  // Union'd with the cwd on screen: a project opened for the first time has no
-  // `~/.claude/projects/` transcript folder yet, so it is absent from
-  // knownCwds and its Epics would never hydrate or be watched. See
-  // lib/epicProjectScope.ts.
-  const knownCwdsKey = epicProjectCwds(knownCwds, effectiveCwd ?? null).join('\n')
-  useEffect(() => {
-    for (const c of knownCwdsKey ? knownCwdsKey.split('\n') : []) {
-      void usePromptSessions
-        .getState()
-        .hydrate(c)
-        .then(() => approveStampedInbound(c))
-      void usePromptSessions.getState().hydrateArchived(c)
-    }
-  }, [knownCwdsKey])
-
-  // Live refresh. Two writers exist besides this renderer: epicMint.cjs in the
-  // main process (an Epic auto-minted by a headless PRD dispatch) and anything
-  // editing the file directly. config.watch is deny for the remote web UI, so
-  // the refresh rides read-tier channels only: the promptSession:event-appended
-  // push re-hydrates the touched project, and a slow poll catches index edits
-  // that emit no event (a minted or deleted Epic). hydrate() no-ops when
-  // nothing changed, so the poll is cheap.
-  useEffect(() => {
-    const cwds = knownCwdsKey ? knownCwdsKey.split('\n') : []
-    if (!cwds.length) return
-    const refresh = (cwd: string) =>
-      void usePromptSessions.getState().hydrate(cwd).then(() => approveStampedInbound(cwd))
-    const offEvent =
-      typeof window.api?.promptSessions?.onEventAppended === 'function'
-        ? window.api.promptSessions.onEventAppended(({ cwd }) => {
-            if (cwds.includes(cwd)) refresh(cwd)
-          })
-        : null
-    const timer = setInterval(() => {
-      for (const c of cwds) refresh(c)
-    }, 15_000)
-    return () => {
-      offEvent?.()
-      clearInterval(timer)
-    }
-  }, [knownCwdsKey])
 
   // Deep links: a Scheduler job row or EpicDetail's dispatched-ticket chip
   // (see promptSessionDeepLink.ts) select an Epic here — for a completed
@@ -151,11 +91,15 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   const [pendingDeepLink, setPendingDeepLink] = useState<string | null>(null)
   useEffect(() => {
     const openFromDeepLink = (id: string) => {
-      setShowNewEpic(false)
-      if (usePromptSessions.getState().sessions[id]) {
-        setSelectedId(id)
+      const c = cwdRef.current
+      if (c && usePromptSessions.getState().sessions[id]) {
+        // Consume the parked copy too: the next mount would replay it over the
+        // selection that project already has in the store.
+        takePendingPromptSessionId()
+        useSessionSelection.getState().select(c, id)
         setPendingDeepLink(null)
       } else {
+        if (c) useSessionSelection.getState().closeNew(c)
         setPendingDeepLink(id)
       }
     }
@@ -166,12 +110,12 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
     return () => window.removeEventListener('sm:select-prompt-session', h)
   }, [])
   useEffect(() => {
-    if (pendingDeepLink && sessions[pendingDeepLink]) {
-      setSelectedId(pendingDeepLink)
-      setShowNewEpic(false)
+    if (effectiveCwd && pendingDeepLink && sessions[pendingDeepLink]) {
+      takePendingPromptSessionId()
+      useSessionSelection.getState().select(effectiveCwd, pendingDeepLink)
       setPendingDeepLink(null)
     }
-  }, [pendingDeepLink, sessions])
+  }, [pendingDeepLink, sessions, effectiveCwd])
 
   // PRD 833 C1: PTYs survive a renderer reload but the in-memory attachment
   // record does not — a surviving interactive claude would invisibly hold its
@@ -202,11 +146,6 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
       .catch(() => { /* reconcile is best-effort; a failed probe changes nothing */ })
   }, [sessions])
 
-  const epics = useMemo(
-    () => (effectiveCwd ? Object.values(sessions).filter((s) => s.cwd === effectiveCwd) : Object.values(sessions)),
-    [sessions, effectiveCwd],
-  )
-  const usage = useEpicUsage((s) => s.usage)
   const fetchUsage = useEpicUsage((s) => s.fetch)
   // Batched token-usage refresh — one call per distinct cwd among the
   // visible Epics, never per row. Re-runs when the visible Epic set changes
@@ -228,7 +167,6 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
     const t = setInterval(() => void fetchUsage(rows), 30_000)
     return () => clearInterval(t)
   }, [epicUsageKey, selectedId, usageActive])
-  const snapshots: EpicSnapshots = { sessions, chats, jobs: scheduleJobs, prds, usage }
   const selectedEpic = selectedId ? (sessions[selectedId] ?? null) : null
 
   // Start Project dialog's "Continue a session" parks a pick for a project; when
@@ -237,8 +175,7 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   const pendingRestoreCwd = usePendingRestore((s) => s.pick?.cwd ?? null)
   useEffect(() => {
     if (!pendingRestoreCwd || !effectiveCwd || pendingRestoreCwd !== effectiveCwd) return
-    setSelectedId(null)
-    setShowNewEpic(true)
+    useSessionSelection.getState().openNew(effectiveCwd)
   }, [pendingRestoreCwd, effectiveCwd])
 
   // Guild Hall's Start agent parks a one-shot New Session request for a
@@ -247,9 +184,27 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   useEffect(() => {
     if (!newSessionRequestCwd || !effectiveCwd || newSessionRequestCwd !== effectiveCwd) return
     useLayout.getState().clearNewSessionRequest()
-    setSelectedId(null)
-    setShowNewEpic(true)
+    useSessionSelection.getState().openNew(effectiveCwd)
   }, [newSessionRequestCwd, effectiveCwd])
+
+  // Drop a stored selection whose session is gone. Judged against every
+  // project's sessions, not just this folder's: a deep link may show another
+  // project's session here. An empty list means hydration has not landed yet.
+  // A session that vanishes while on screen leaves "No session selected"
+  // rather than jumping to another one, so preselect skips this mount.
+  const shownIdRef = useRef<string | null>(null)
+  const skipPreselectCwdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!effectiveCwd || !selectedId) return
+    if (sessions[selectedId]) {
+      shownIdRef.current = selectedId
+      skipPreselectCwdRef.current = null
+      return
+    }
+    if (pendingDeepLink || !epics.length) return
+    if (shownIdRef.current === selectedId) skipPreselectCwdRef.current = effectiveCwd
+    useSessionSelection.getState().select(effectiveCwd, null)
+  }, [effectiveCwd, selectedId, sessions, epics, pendingDeepLink])
 
   // Preselect the scoped project's most recently active Epic (Terminal.tsx's
   // dormant-tab mount) so switching to that tab lands directly in its own
@@ -258,9 +213,13 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   // and stops once any Epic is selected — a manual selection afterwards
   // (including the user's own pick) sticks.
   useEffect(() => {
-    if (!cwd || selectedId || showNewEpic || !epics.length) return
+    if (!cwd || !epics.length || skipPreselectCwdRef.current === cwd) return
+    // Live state, not this render's: an effect above may have just opened the
+    // card or selected a session, and select() would close or replace it.
+    const sel = useSessionSelection.getState()
+    if (sel.selectedByCwd[cwd] || sel.newOpenByCwd[cwd]) return
     const mostRecent = [...epics].sort((a, b) => lastActivityMs(b, events) - lastActivityMs(a, events))[0]
-    setSelectedId(mostRecent.id)
+    sel.select(cwd, mostRecent.id)
   }, [cwd, epics, events, selectedId, showNewEpic])
   // Terminal mode (PRD 831) replaces the tabs+thread+composer area inside
   // EpicDetail itself — the composer is this file's sibling, so it must be
@@ -273,18 +232,19 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
   }, [selectedId])
 
   const handleSelect = (id: string) => {
-    setShowNewEpic(false)
-    setSelectedId(id)
+    if (effectiveCwd) useSessionSelection.getState().select(effectiveCwd, id)
   }
 
   const handleNew = () => {
-    setSelectedId(null)
-    setShowNewEpic(true)
+    if (effectiveCwd) useSessionSelection.getState().openNew(effectiveCwd)
   }
 
-  const handleCreated = (id: string) => {
-    setShowNewEpic(false)
-    setSelectedId(id)
+  const handleCloseNew = () => {
+    if (effectiveCwd) useSessionSelection.getState().closeNew(effectiveCwd)
+  }
+
+  const handleDeselect = () => {
+    if (effectiveCwd) useSessionSelection.getState().select(effectiveCwd, null)
   }
 
   if (cwd === undefined && !activeTab) {
@@ -310,14 +270,14 @@ export function EpicsWorkspace({ cwd }: { cwd?: string } = {}) {
       </div>
 
       {showNewEpic ? (
-        <NewEpicCard onCreated={handleCreated} onDraftSaved={handleCreated} onCancel={() => setShowNewEpic(false)} />
+        <NewEpicCard onCreated={handleSelect} onDraftSaved={handleSelect} onCancel={handleCloseNew} />
       ) : selectedEpic && isEditableDraft(selectedEpic) ? (
         <NewEpicCard
           key={selectedEpic.id}
           draftEpic={selectedEpic}
-          onCreated={handleCreated}
+          onCreated={handleSelect}
           onDraftSaved={handleSelect}
-          onCancel={() => setSelectedId(null)}
+          onCancel={handleDeselect}
         />
       ) : selectedEpic ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

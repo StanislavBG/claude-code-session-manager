@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createTurnLedger } = require('../turnLedger.cjs');
+const { createTurnLedger, TURN_TEXT_MAX } = require('../turnLedger.cjs');
 
 let dir;
 let auditPath;
@@ -40,6 +40,18 @@ describe('turnLedger', () => {
     expect(l.recordTurn(null)).toBeNull();
     expect(l.recentTurns()).toEqual([]);
     expect(fs.existsSync(auditPath)).toBe(false);
+  });
+
+  it('exports the turn text limit it enforces', () => {
+    const l = mk();
+    expect(TURN_TEXT_MAX).toBe(2000);
+    expect(l.recordTurn({ source: 'voice', text: 'x'.repeat(TURN_TEXT_MAX) })).toBeTruthy();
+    expect(l.recordTurn({ source: 'voice', text: 'x'.repeat(TURN_TEXT_MAX + 1) })).toBeNull();
+  });
+
+  it('caps the audited say at 500 chars', () => {
+    mk().audit({ kind: 'action', action: 'echo-dropped', say: 'x'.repeat(2000) });
+    expect(JSON.parse(fs.readFileSync(auditPath, 'utf8')).say).toHaveLength(500);
   });
 
   it('claims once per op, release re-enables', () => {

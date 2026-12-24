@@ -35,7 +35,7 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
 ## Turn pipeline (`ambientService.handleTurn`)
 
 1. **Record** the human turn: `{ turnId, at, source: 'voice'|'typed', text }` → turn ledger.
-   On a voice turn the agent's own words heard back by the mic are stripped first (`turnParse.stripEcho`), so the ledger, `lastTurns` and the "you" line hold only the owner's words. A turn that is all echo is not recorded or shown; it only writes one `echo-dropped` audit line.
+   On a voice turn the agent's own words heard back by the mic are stripped first (`turnParse.stripEcho`), so the ledger, `lastTurns` and the "you" line hold only the owner's words. A turn that is all echo is not recorded or shown; it only writes one `echo-dropped` audit line, whose `say` keeps the dropped words (≤ 500 chars), so an owner sentence wrongly taken for echo can still be found.
 2. **Fast path (plain code, `turnParse.parseTurn`)**, no model:
 
    | utterance (case/punctuation-insensitive) | result |
@@ -58,17 +58,18 @@ readiness), then speaks the acknowledgement ("Ambient is on."). One turn at a ti
    | { "kind": "ignore" }
    | { "kind": "op", "op": "settings.set", "args": { } }
    | { "kind": "focus", "epicId": "…" }
-   | { "kind": "dictate", "epicId": "…", "text": "…" }
+   | { "kind": "dictate", "epicId": "…", "text": "…", "unsure": true }
    | { "kind": "new_session", "cwd": "…", "agentType": "…", "tag": "…", "prompt": "…" }
    | { "kind": "new_project", "name": "…", "prompt": "…" }
    | { "kind": "desktop", "text": "…", "mode": "guide|background|drive" } }
    ```
    `ignore` (the only kind whose `say` may be `""`) is for fragments, background chatter or speech clearly not addressed to the agent — never for a short addressed request. On a voice turn the service stays silent: no TTS, no agent entry, audit action `ignore`, state back to `listening`, and the turn is left out of the next judge's HISTORY. A typed turn judged `ignore` answers "I didn't catch that.". Confirm/deny answers and the stop word are consumed before the judge.
+   `unsure` (optional, only `true`) on `dictate` means the judge is not sure the words were a request to send; the service then asks before sending, even to the target session.
 4. **Plan check (plain code)**: an `op` must be on `AMBIENT_OPS` (allow-list, below) and its args must pass the
    op's own zod schema; an unknown op, bad args or unknown `epicId` becomes `none` + a spoken reason.
-   **Confirm gate**: every `set` op, `new_session`, `new_project`, `desktop` with mode `drive|background`, and any dictation
-   into a session other than the target is spoken back with the suffix ' — say confirm or deny.' ("Set theme to dark — say confirm or deny.") and waits ≤ 30 s for
-   `confirm`; `deny` = "Cancelled.", silence = "No answer, so I cancelled. Say it again when ready." `get` ops, `focus` and dictation into the target session run at once.
+   **Confirm gate**: every `set` op, `new_session`, `new_project`, `desktop` with mode `drive|background`, any dictation
+   into a session other than the target, and any `unsure` dictation is spoken back with the suffix ' — say confirm or deny.' ("Set theme to dark — say confirm or deny.") and waits ≤ 30 s for
+   `confirm`; `deny` = "Cancelled.", silence = "No answer, so I cancelled. Say it again when ready." `get` ops, `focus` and dictation into the target session without `unsure` run at once.
 5. **Execute** through the driver; result → `say` text. `get` ops and desktop tasks speak a result summary (`resultSay.cjs`, ≤ 300 chars, secrets omitted) instead of "Done.".
 6. **Reply**: the `say` text is shown in the widget and spoken (TTS); state returns to `listening`.
 

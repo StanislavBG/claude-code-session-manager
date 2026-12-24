@@ -31,13 +31,13 @@ const CONFIRM_MS = 30000;
 const MAX_QUEUE = 3;
 const MAX_LAST = 10;
 const QUESTION_MS = 120000;
-const TURN_TEXT_MAX = 2000; // same limit as turnLedger recordTurn
 const STOP_BUDGET_MS = 1200;
 const MAX_NEEDS = 5;
 const DESKTOP_FALLBACK_SAY = 'Desktop control is not available here, so I can start a session for that.';
 const ACTIVITY_MAP = { focus: 'Opening session', dictate: 'Sending prompt', new_session: 'Starting session', new_project: 'Creating project', desktop: 'Controlling the desktop' };
 const speakFallbackMs = (text) => Math.max(4000, 90 * String(text || '').length);
 const turnParse = require('./turnParse.cjs');
+const { TURN_TEXT_MAX } = require('./turnLedger.cjs');
 
 function defaultDeps() {
   const { createTurnLedger } = require('./turnLedger.cjs');
@@ -488,7 +488,7 @@ function createAmbientService(input) {
         return runDriver(item, 'session', { name: 'focus', args: { epicId: a.epicId } }, 'focus', true);
       case 'dictate':
         if (!live.some((s) => s.epicId === a.epicId)) return fail("I don't know that session.", 'unknown-session');
-        return doDictate(item, a.epicId, a.text, a.epicId !== lastFocusedEpic);
+        return doDictate(item, a.epicId, a.text, a.epicId !== lastFocusedEpic || a.unsure === true);
       case 'new_session': {
         const rc = require('./builtinDrivers.cjs').resolveProjectCwd(a.cwd, projectCwds());
         if (!rc.ok) return fail(rc.say, 'unknown-project');
@@ -580,7 +580,8 @@ function createAmbientService(input) {
       const kept = keptSpoken();
       const stripped = safe(() => turnParse.stripEcho(raw, kept));
       if (typeof stripped === 'string') heard = stripped;
-      if (!heard) { audit(null, 'echo-dropped', true, ''); return { ok: true }; }
+      // Audit only: dropped words must never become a recorded turn.
+      if (!heard) { audit(null, 'echo-dropped', true, raw); return { ok: true }; }
     }
     const turnId = safe(() => deps.ledger.recordTurn({ source, text: heard }));
     if (!turnId) return { ok: false, reason: 'invalid-turn' };

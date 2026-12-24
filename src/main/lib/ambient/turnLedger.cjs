@@ -20,7 +20,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const SOURCES = new Set(['voice', 'typed']);
-const TEXT_MAX = 2000;
+const TURN_TEXT_MAX = 2000;
 const AUDIT_TEXT_MAX = 500;
 const ROLL_BYTES = 1024 * 1024;
 
@@ -37,7 +37,7 @@ function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath
     try {
       const line = { at: new Date(now()).toISOString(), ...(entry || {}) };
       for (const k of Object.keys(line)) {
-        if (k === 'text' || /text$/i.test(k)) {
+        if (k === 'text' || k === 'say' || /text$/i.test(k)) {
           if (typeof line[k] === 'string' && line[k].length > AUDIT_TEXT_MAX) line[k] = line[k].slice(0, AUDIT_TEXT_MAX);
         }
       }
@@ -62,7 +62,7 @@ function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath
     const { source, text } = input;
     if (!SOURCES.has(source) || typeof text !== 'string') return null;
     const trimmed = text.trim();
-    if (!trimmed || trimmed.length > TEXT_MAX) return null;
+    if (!trimmed || trimmed.length > TURN_TEXT_MAX) return null;
     const turnId = crypto.randomUUID();
     turns.set(turnId, { turnId, source, text: trimmed, at: now(), claims: new Set() });
     while (turns.size > maxTurns) turns.delete(turns.keys().next().value);
@@ -111,4 +111,4 @@ function createTurnLedger({ now = () => Date.now(), auditPath = defaultAuditPath
   return { recordTurn, getTurn, claimTurn, releaseTurn, recentTurns, audit };
 }
 
-module.exports = { createTurnLedger };
+module.exports = { createTurnLedger, TURN_TEXT_MAX };

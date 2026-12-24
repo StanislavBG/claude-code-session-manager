@@ -210,6 +210,34 @@ test('ac-5: dictation into a non-focused session confirms; get op runs directly'
   expect(runs[1]).toMatchObject({ turnId: 't2', action: { name: 'dictate' } });
 });
 
+for (const [answer, sent] of [['yes', 1], ['no', 0]]) {
+  test(`unsure dictation to the focused session asks first: '${answer}' sends ${sent}`, async () => {
+    vi.useFakeTimers();
+    const judgeTurn = vi.fn(async () => ({ say: 'Sending.', action: { kind: 'dictate', epicId: 'e1', text: 'hi', unsure: true } }));
+    const { svc, runs, spoken } = mk({ judgeTurn });
+    svc.setEnabled(true, { silent: true });
+    svc.reportFocus('e1');
+    svc.handleTurn({ source: 'voice', text: 'maybe hi' });
+    await flush();
+    expect(runs).toEqual([]);
+    expect(spoken.at(-1)).toMatch(/^Send to Alpha: "hi".*say confirm or deny\.$/);
+    svc.handleTurn({ source: 'voice', text: answer });
+    await flush();
+    expect(runs).toHaveLength(sent);
+    if (sent) expect(runs[0].action).toEqual({ name: 'dictate', args: { epicId: 'e1', text: 'hi' } });
+  });
+}
+
+test('sure dictation to the focused session sends without a question', async () => {
+  const judgeTurn = vi.fn(async () => ({ say: 'Sending.', action: { kind: 'dictate', epicId: 'e1', text: 'hi' } }));
+  const { svc, runs } = mk({ judgeTurn });
+  svc.setEnabled(true, { silent: true });
+  svc.reportFocus('e1');
+  svc.handleTurn({ source: 'voice', text: 'tell it hi' });
+  await svc.idle();
+  expect(runs).toHaveLength(1);
+});
+
 test('ac-5: driver throws or fails -> spoken, back to listening', async () => {
   const judgeTurn = vi.fn(async () => ({ say: 'x', action: { kind: 'focus', epicId: 'e1' } }));
   const { svc, drivers, spoken } = mk({ judgeTurn });
@@ -1121,8 +1149,11 @@ describe('6360: heard words only, and answers to a spoken question', () => {
     expect(m.deps.ledger.recordTurn).not.toHaveBeenCalled();
     expect(m.svc.status().lastTurns).toEqual(before);
     expect(you(m.deps)).toEqual([]);
-    expect(m.audits).toEqual([{ kind: 'action', turnId: null, action: 'echo-dropped', ok: true, say: '' }]);
     expect(m.judgeTurn).not.toHaveBeenCalled();
+    expect(m.audits).toEqual([{ kind: 'action', turnId: null, action: 'echo-dropped', ok: true, say: 'I can open apps and browse the web for you.' }]);
+    m.svc.handleTurn({ source: 'typed', text: 'what is up' });
+    await m.svc.idle();
+    expect(JSON.stringify(m.judgeTurn.mock.calls[0][0].history.filter((h) => h.source !== 'agent'))).toBe('[]');
   });
 
   test('non-string, empty and over-long voice turns stay invalid', () => {

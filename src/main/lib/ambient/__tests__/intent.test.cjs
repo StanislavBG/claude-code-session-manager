@@ -217,3 +217,18 @@ describe('offers carry their action', () => {
     expect(p).not.toContain('prefer routing or kind "none" with a question');
   });
 });
+
+describe('unsure dictation', () => {
+  const { IntentSchema } = require('../intent.cjs');
+  const ok = (extra) => IntentSchema.safeParse({ say: 'ok', action: { kind: 'dictate', epicId: 'e1', text: 'hi', ...extra } }).success;
+  test('schema accepts only unsure: true', () => {
+    expect(ok({})).toBe(true);
+    expect(ok({ unsure: true })).toBe(true);
+    for (const unsure of [false, 'true', 1, null]) expect(ok({ unsure })).toBe(false);
+  });
+  test('prompt lists the field and says when to set it', () => {
+    const lines = buildPrompt({ text: 'hi' }).split('\n');
+    expect(lines.find((l) => l.includes('"kind":"dictate"'))).toContain('"unsure"?:true');
+    expect(lines.find((l) => l.startsWith('UNSURE:'))).toMatch(/set "unsure":true when you are not sure the words were a request to send/);
+  });
+});

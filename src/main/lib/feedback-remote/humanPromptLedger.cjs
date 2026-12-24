@@ -25,6 +25,12 @@
  * for a question the human answered affirmatively (isAffirmativeAnswer) or
  * approved with the card's Approve button and no note (a note may qualify the yes).
  *
+ * findHumanWords is the one lookup for "what did the human really say": it
+ * searches prompts, card answers and the card's Approve / You decide buttons at
+ * any length, and returns { text, at, via, key, question?, replyTo? }. It proves
+ * WHO spoke (never agent text) and leaves WHAT they meant to the agent: no
+ * keywords or negation lists, only a bare refusal ('no', 'not now') is ignored.
+ *
  * Bounds (each list): 10 entries per session, 24h TTL, 200 sessions (least-recently-
  * recorded evicted), 20000 chars per stored prompt. Pure Node, no Electron.
  */
@@ -235,6 +241,94 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now(), opt
   }
 }
 
+/** Same strings as src/renderer/lib/questionReply.ts (a test keeps them equal). */
+const CHOICE_TEXT = {
+  delegate: 'You decide — make the call you judge best and tell me what you chose.',
+  approve: 'Approved. Go ahead with what you proposed.',
+};
+const RECENT_MESSAGES = 3;
+const BARE_REFUSALS = new Set(['no', 'nope', 'nah', 'no thanks', 'no thank you', "don't", 'do not', 'not now', 'not yet']);
+
+/** @param {unknown} text */
+function isBareRefusal(text) {
+  if (typeof text !== 'string') return false;
+  const t = normalize(text).replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}']+$/u, '');
+  return BARE_REFUSALS.has(t);
+}
+
+/** @param {string} s */
+function stripWords(s) {
+  let t = normalize(s);
+  const m = /^(["'“‘”’])(.*)(["'”’“‘])$/.exec(t);
+  if (m) t = m[2].trim();
+  return t.replace(/[.!?\s]+$/, '');
+}
+
+/**
+ * Find what the human really said, at any length. Proves WHO spoke; the agent
+ * interprets WHAT they meant. Never throws.
+ * @param {unknown} claudeSessionId
+ * @param {unknown} quote
+ * @param {number} [now]
+ * @returns {{ text: string, at: number, via: 'prompt'|'answer'|'approve'|'delegate', key: string, question?: string, replyTo?: string } | null}
+ */
+function findHumanWords(claudeSessionId, quote, now = Date.now()) {
+  try {
+    if (typeof claudeSessionId !== 'string' || !claudeSessionId || typeof quote !== 'string') return null;
+    const q = stripWords(quote);
+    if (!q || !/[\p{L}\p{N}]/u.test(q)) return null;
+    const rec = ledger.get(claudeSessionId);
+    if (!rec) return null;
+    const prompts = rec.prompts.filter((e) => now - e.at <= TTL_MS);
+    const questions = rec.questions.filter((e) => now - e.at <= TTL_MS);
+    const recentAts = new Set([...new Set([...prompts, ...questions].map((e) => e.at))].sort((a, b) => b - a).slice(0, RECENT_MESSAGES));
+    const long = q.length >= MIN_QUOTE_CHARS;
+    const mk = (at, id) => `${claudeSessionId}|${at}|${id}`;
+    const choiceNorm = { delegate: stripWords(CHOICE_TEXT.delegate), approve: stripWords(CHOICE_TEXT.approve) };
+
+    for (let i = prompts.length - 1; i >= 0; i--) {
+      const e = prompts[i];
+      if (isBareRefusal(e.text)) continue;
+      const m = stripWords(e.text);
+      const kind = ['approve', 'delegate'].find((k) => m === choiceNorm[k] || m.startsWith(`${choiceNorm[k]}. my note:`) || m.startsWith(`${choiceNorm[k]} my note:`));
+      const hit = long ? m.includes(q) : m === q;
+      if (!hit) continue;
+      if ((kind || !long) && !recentAts.has(e.at)) continue;
+      const qe = questions.find((x) => x.at === e.at && (x.answer.kind === 'answer'
+        ? normalize(x.answer.text) === e.norm : normalize(x.answer.note || '') === e.norm));
+      if (qe) {
+        return { text: e.text, at: e.at, via: qe.answer.kind, key: mk(e.at, qe.question), question: qe.question };
+      }
+      const out = { text: e.text, at: e.at, via: kind || 'prompt', key: mk(e.at, e.text) };
+      if (e.replyTo) out.replyTo = e.replyTo;
+      return out;
+    }
+
+    for (let i = questions.length - 1; i >= 0; i--) {
+      const e = questions[i];
+      const a = e.answer;
+      if (a.kind === 'approve' || a.kind === 'delegate') {
+        const note = (a.note || '').trim();
+        const btn = choiceNorm[a.kind];
+        const withNote = note ? stripWords(`${CHOICE_TEXT[a.kind]} My note: ${note}`) : null;
+        const buttonHit = q === btn || (long && btn.includes(q)) || (withNote !== null && q === withNote);
+        const questionHit = long && e.norm.includes(q);
+        if (!(buttonHit && recentAts.has(e.at)) && !questionHit) continue;
+        return {
+          text: note ? `${CHOICE_TEXT[a.kind]} My note: ${note}` : CHOICE_TEXT[a.kind],
+          at: e.at, via: a.kind, key: mk(e.at, e.question), question: e.question,
+        };
+      }
+      if (long && e.norm.includes(q) && a.text.trim() && !isBareRefusal(a.text)) {
+        return { text: a.text, at: e.at, via: 'answer', key: mk(e.at, e.question), question: e.question };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 const CONSENT_MAX_CHARS = 200;
 const CONSENT_RE = /^(?:you do it|do it|go ahead|please do|approved|okay|ok|yes|sure)(?![a-z0-9'])/;
 
@@ -306,6 +400,9 @@ function _resetForTests() {
 module.exports = {
   recordHumanPrompt,
   findHumanPromptContaining,
+  findHumanWords,
+  isBareRefusal,
+  CHOICE_TEXT,
   recordQuestionReply,
   findAffirmedQuestion,
   isAffirmativeAnswer,

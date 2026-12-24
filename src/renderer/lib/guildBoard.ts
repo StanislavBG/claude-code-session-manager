@@ -4,6 +4,7 @@
 // imports, no IPC, no React.
 import type { GuildRoom } from './guildRooms'
 import type { NeedsYouRow } from './homeNeedsYou'
+import { ownerMission, type MissionTag, type OwnerMissionSource } from './missionTag'
 
 export type BoardAgentStatus = 'working' | 'needs' | 'unassigned'
 
@@ -11,6 +12,8 @@ export interface BoardAgent {
   owner: string
   slot: number | null
   role: string
+  /** What the agent is working on; null when the role is `unknown`. */
+  mission: MissionTag | null
   status: BoardAgentStatus
   step: string
   roomColor: string
@@ -35,8 +38,9 @@ export interface GuildBoardInput {
   rooms: GuildRoom[]
   holders: { owner: string }[]
   needsRows: Pick<NeedsYouRow, 'epicId'>[]
-  jobs: { slug: string; sourcePromptId?: string | null; epic?: string | null }[]
-  epics: Record<string, unknown>
+  jobs: OwnerMissionSource['jobs']
+  epics: OwnerMissionSource['epics']
+  liveTabs: OwnerMissionSource['liveTabs']
   steps?: Record<string, string>
 }
 
@@ -106,7 +110,9 @@ export function buildGuildBoard(input: GuildBoardInput): GuildBoard {
           step = known ? known : STARTING_STEP
         }
         if (status === 'needs') needsCount += 1
-        agents.push({ owner, slot: slotOf.get(owner) ?? null, role: entry.agentType, status, step, roomColor: color })
+        const role = entry.agentType
+        const mission = role === 'unknown' ? null : ownerMission(owner, input)
+        agents.push({ owner, slot: slotOf.get(owner) ?? null, role, mission, status, step, roomColor: color })
       }
     }
     if (agents.length === 0) {
@@ -128,7 +134,9 @@ export function filterGuildBoard(board: GuildBoard, opts: { filter: GuildBoardFi
   const rooms: BoardRoom[] = []
   for (const room of board.rooms) {
     const roomHit = !q || room.label.toLowerCase().includes(q)
-    const agents = room.agents.filter((a) => statusOk(a) && (roomHit || a.role.toLowerCase().includes(q)))
+    const agentHit = (a: BoardAgent): boolean =>
+      a.role.toLowerCase().includes(q) || (a.mission?.label.toLowerCase().includes(q) ?? false)
+    const agents = room.agents.filter((a) => statusOk(a) && (roomHit || agentHit(a)))
     if (agents.length > 0) rooms.push({ ...room, agents })
   }
   const idle = q ? board.idle.filter((p) => p.label.toLowerCase().includes(q)) : board.idle

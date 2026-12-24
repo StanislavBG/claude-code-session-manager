@@ -1,0 +1,243 @@
+import { test, expect, chromium, type Browser, type Page, type Route } from '@playwright/test'
+import { build, type Plugin } from 'esbuild'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { outDirFor } from './shotsOutDir.ts'
+import { ensureWebCss } from './webCss.ts'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+// Real Chromium (never Electron). Mounts the real EpicsWorkspace with 300 artifacts over 12 sessions
+// (artifacts-panel-entry.tsx) and measures every state of the right-hand panel, light and dark: nothing
+// overflows sideways, rows and the strip stay slim, the conversation keeps its room, files really load.
+// PNGs go to test-results/artifacts-panel/ (gitignored).
+const root = path.resolve(__dirname, '../..')
+const OUT = outDirFor(root, { specName: 'artifacts-panel' })
+const SCHEMES = ['light', 'dark'] as const
+type Scheme = (typeof SCHEMES)[number]
+const NARROW = 1100 // below this the open panel covers the session
+
+const HTML_TEXT = 'Fixture HTML report body'
+const HTML = `<!doctype html><body style="font:16px sans-serif;padding:24px"><h1>Quarterly report</h1><p>${HTML_TEXT}</p></body>`
+// 320×180 colour bars: a PNG, and a one-second VP8 clip.
+const PNG = Buffer.from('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', 'base64')
+const WEBM = Buffer.from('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', 'base64')
+const FIXTURES: Record<string, { contentType: string; body: string | Buffer }> = {
+  '.html': { contentType: 'text/html', body: HTML },
+  '.png': { contentType: 'image/png', body: PNG },
+  '.webm': { contentType: 'video/webm', body: WEBM },
+}
+
+// smfile:// does not exist here and page.route cannot see it, so the bundle's smfileUrl builds an http URL
+// the spec can answer. Everything else in state/editor stays real.
+const smfileOverHttp: Plugin = {
+  name: 'smfile-over-http',
+  setup(b) {
+    const real = path.join(root, 'src/renderer/state/editor.ts')
+    b.onResolve({ filter: /(^|\/)editor$/ }, (args) => {
+      if (args.namespace === 'smfile-http' || path.resolve(args.resolveDir, args.path) !== real.replace(/\.ts$/, '')) return undefined
+      return { path: real, namespace: 'smfile-http' }
+    })
+    b.onLoad({ filter: /.*/, namespace: 'smfile-http' }, () => ({
+      loader: 'ts',
+      resolveDir: path.dirname(real),
+      contents: `export * from ${JSON.stringify(real)}
+export function smfileUrl(p: string): string { return 'http://fx.test/smfile' + p.split('/').map(encodeURIComponent).join('/') }`,
+    }))
+  },
+}
+
+let css = ''
+let bundle = ''
+let browser: Browser
+let pageErrors: string[] = []
+
+test.beforeAll(async () => {
+  css = ensureWebCss(root) + fs.readFileSync(path.join(root, 'node_modules/@xterm/xterm/css/xterm.css'), 'utf8')
+  bundle = (await build({
+    entryPoints: [path.join(__dirname, 'artifacts-panel-entry.tsx')],
+    bundle: true, write: false, format: 'iife', jsx: 'automatic', loader: { '.css': 'empty' }, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: '"0.0.0"' },
+    plugins: [smfileOverHttp],
+  })).outputFiles[0].text
+  // A stale PNG must not pass. Only our own files go: SM_SHOTS_OUT may name a shared folder.
+  fs.mkdirSync(OUT, { recursive: true })
+  for (const f of fs.readdirSync(OUT)) if (/-(light|dark)\.png$/.test(f)) fs.rmSync(path.join(OUT, f))
+  browser = await chromium.launch() // never Electron
+})
+test.afterAll(async () => { await browser?.close() })
+test.beforeEach(() => { pageErrors = [] })
+test.afterEach(() => { expect(pageErrors).toEqual([]) })
+
+function serve(r: Route) {
+  const { pathname } = new URL(r.request().url())
+  if (!pathname.startsWith('/smfile/')) {
+    return r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` })
+  }
+  const fx = FIXTURES[path.extname(pathname)]
+  return fx ? r.fulfill(fx) : r.fulfill({ status: 404, body: '' })
+}
+
+async function open(scheme: Scheme, width = 1440, height = 900): Promise<Page> {
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, timezoneId: 'America/Los_Angeles', locale: 'en-US' })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => pageErrors.push(`${width}/${scheme}: ${e.message}`))
+  await page.route('http://fx.test/**', serve)
+  await page.goto('http://fx.test/')
+  await page.addScriptTag({ content: bundle })
+  await expect(page.getByTestId('artifact-strip-count')).toHaveText('25')
+  await expect(page.getByTestId('epic-detail')).toBeVisible()
+  // The app ships one light palette: dark = colour-scheme emulation plus an inverted render.
+  if (scheme === 'dark') await page.addStyleTag({ content: 'html{filter:invert(1) hue-rotate(180deg)}' })
+  return page
+}
+
+const rows = (page: Page) => page.getByTestId('artifact-row')
+const row = (page: Page, title: string) => rows(page).filter({ has: page.getByText(title, { exact: true }) })
+const openList = async (page: Page) => {
+  await page.getByTestId('artifact-strip').click()
+  await expect(rows(page).first()).toBeVisible()
+}
+
+/** Rows wholly inside the list's own viewport and the window. */
+const visibleRows = (page: Page) => page.getByTestId('artifact-rows').evaluate((list) => {
+  const box = list.getBoundingClientRect()
+  return Array.from(list.querySelectorAll('[data-testid=artifact-row]')).filter((el) => {
+    const r = el.getBoundingClientRect()
+    return r.top >= box.top && r.bottom <= Math.min(box.bottom, window.innerHeight)
+  }).length
+})
+
+/** The checks every scene shares, then its PNG. */
+async function settle(page: Page, name: string, scheme: Scheme) {
+  await page.waitForTimeout(300) // fonts and transitions settle
+  const m = await page.evaluate(() => {
+    const shown = (el: Element) => el.getClientRects().length > 0
+    const all = (sel: string) => Array.from(document.querySelectorAll(sel)).filter(shown)
+    const doc = document.documentElement
+    const sideways: string[] = []
+    if (doc.scrollWidth > doc.clientWidth) sideways.push(`page ${doc.scrollWidth} > ${doc.clientWidth}`)
+    for (const id of ['page', 'epics-workspace', 'side-panel', 'side-panel-body', 'artifact-explorer', 'artifact-explorer-bar', 'artifact-list', 'artifact-rows', 'artifact-viewer']) {
+      for (const el of all(`[data-testid=${id}]`)) {
+        if (el.scrollWidth > el.clientWidth) sideways.push(`${id} ${el.scrollWidth} > ${el.clientWidth}`)
+        if (el.getBoundingClientRect().right > window.innerWidth + 0.5) sideways.push(`${id} ends outside the window`)
+      }
+    }
+    const panel = document.querySelector('[data-testid=side-panel]')
+    const edge = panel?.getBoundingClientRect()
+    for (const el of all('[data-testid=side-panel] button, [data-testid=side-panel] input')) {
+      const r = el.getBoundingClientRect()
+      if (r.right > edge!.right + 0.5 || r.left < edge!.left - 0.5) sideways.push(`${el.getAttribute('data-testid') ?? el.textContent} is outside the panel`)
+    }
+    const width = (sel: string) => all(sel)[0]?.getBoundingClientRect().width ?? null
+    return {
+      sideways,
+      rows: all('[data-testid=artifact-row]').map((el) => el.getBoundingClientRect().height),
+      strip: width('[data-testid=artifact-strip]'),
+      conversation: width('[data-testid=epic-detail]'),
+      expanded: !!document.querySelector('[data-testid=side-panel-expand][aria-label="Restore panel"]'),
+      window: window.innerWidth,
+    }
+  })
+  const label = `${name}/${scheme}`
+  expect(m.sideways, `${label}: sideways overflow`).toEqual([])
+  if (m.rows.length) expect(Math.max(...m.rows), `${label}: tallest row`).toBeLessThanOrEqual(28)
+  if (m.strip !== null) expect(m.strip, `${label}: strip width`).toBeLessThanOrEqual(32)
+  if (m.expanded || m.window < NARROW) expect(m.conversation, `${label}: the panel covers the conversation`).toBeNull()
+  else expect(m.conversation ?? 0, `${label}: conversation width`).toBeGreaterThanOrEqual(360)
+
+  const file = path.join(OUT, `${name}-${scheme}.png`)
+  await page.screenshot({ path: file })
+  expect(fs.statSync(file).size, `${label}: PNG is trivial`).toBeGreaterThan(10_000)
+  return m
+}
+
+/** Each opens its file from the list and proves the content loaded. */
+const FILES = {
+  html: async (page: Page) => {
+    await row(page, 'Quarterly report').click()
+    await expect(page.frameLocator('[data-testid=artifact-viewer] iframe').getByText(HTML_TEXT)).toBeVisible()
+  },
+  markdown: async (page: Page) => {
+    await row(page, 'Release notes').click()
+    await expect(page.getByTestId('artifact-viewer').getByText('Fixture markdown body: the panel shows this text.')).toBeVisible()
+  },
+  image: async (page: Page) => {
+    await row(page, 'Report chart').click()
+    await expect.poll(() => page.locator('[data-testid=artifact-viewer] img').evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  },
+  video: async (page: Page) => {
+    await row(page, 'Report walkthrough').click()
+    await expect.poll(() => page.locator('[data-testid=artifact-viewer] video').evaluate((el) => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1)
+  },
+}
+
+for (const scheme of SCHEMES) {
+  test(`Artifacts panel ${scheme}: closed strip, list, search`, async () => {
+    const page = await open(scheme)
+    expect((await settle(page, 'closed-strip', scheme)).strip, 'the strip shows').not.toBeNull()
+
+    await openList(page)
+    await expect(rows(page)).toHaveCount(25)
+    expect(await visibleRows(page), 'session rows visible at 900px').toBeGreaterThanOrEqual(20)
+    await settle(page, 'list', scheme)
+
+    // The whole project: 300 artifacts, a page at a time, under session titles.
+    await page.getByTestId('artifact-scope-project').click()
+    await expect(rows(page)).toHaveCount(100)
+    await expect(page.getByTestId('artifact-kinds').getByRole('button', { name: 'All 300' })).toBeVisible()
+    expect(await visibleRows(page), 'project rows visible at 900px').toBeGreaterThanOrEqual(20)
+    await settle(page, 'list-project', scheme)
+    while (await page.getByTestId('artifact-show-more').count()) await page.getByTestId('artifact-show-more').click()
+    await expect(rows(page)).toHaveCount(300)
+    await expect(page.getByTestId('artifact-group-title')).toHaveCount(12)
+
+    await page.getByLabel('Search artifacts').fill('report')
+    await page.getByTestId('artifact-kinds').getByRole('button', { name: /^Image/ }).click()
+    await expect(rows(page)).toHaveCount(24) // two matching images per session
+    await settle(page, 'search-chip', scheme)
+    await page.context().close()
+  })
+
+  for (const [kind, openFile] of Object.entries(FILES)) {
+    test(`Artifacts panel ${scheme}: ${kind} open`, async () => {
+      const page = await open(scheme)
+      await openList(page)
+      await openFile(page)
+      await settle(page, `${kind}-open`, scheme)
+      await page.context().close()
+    })
+  }
+
+  test(`Artifacts panel ${scheme}: expanded side by side`, async () => {
+    const page = await open(scheme)
+    await openList(page)
+    await FILES.html(page)
+    await page.getByTestId('side-panel-expand').click()
+    await expect(rows(page).first()).toBeVisible()
+    const m = await settle(page, 'expanded', scheme)
+    expect(m.expanded).toBe(true)
+    const list = (await page.getByTestId('artifact-explorer-list').boundingBox())!
+    const detail = (await page.getByTestId('artifact-explorer-detail').boundingBox())!
+    expect(list.x + list.width, 'the list ends where the file starts').toBeLessThanOrEqual(detail.x + 0.5)
+    await expect(page.frameLocator('[data-testid=artifact-viewer] iframe').getByText(HTML_TEXT)).toBeVisible()
+    await page.context().close()
+  })
+
+  test(`Artifacts panel ${scheme}: Terminal view`, async () => {
+    const page = await open(scheme)
+    await page.getByTestId('epic-mode-terminal').click()
+    await openList(page)
+    await expect(page.locator('[data-testid=epic-terminal-host] .xterm-screen')).toBeVisible()
+    await settle(page, 'terminal', scheme)
+    await page.context().close()
+  })
+
+  test(`Artifacts panel ${scheme}: list at 1000x800`, async () => {
+    const page = await open(scheme, 1000, 800)
+    await openList(page)
+    await settle(page, 'list-1000', scheme)
+    await page.context().close()
+  })
+}

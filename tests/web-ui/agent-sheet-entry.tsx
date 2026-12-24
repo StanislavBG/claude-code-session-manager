@@ -69,6 +69,7 @@ const armory = {
 const ok = async () => ({ ok: true, error: null })
 const api = {
   app: { homeDir: async () => HOME, cwd: async () => CWD, version: async () => '0.0.0', seedStatus: async () => null },
+  localModels: { list: async () => ({ reachable: false, version: null, baseUrl: '', models: [], contextHint: null }) },
   agents: {
     listPersonas: async () => personas,
     armory: async () => armory,

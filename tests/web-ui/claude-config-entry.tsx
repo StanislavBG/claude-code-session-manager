@@ -265,6 +265,7 @@ const api = {
     install: async () => ({ ok: true, exitCode: 0 }),
     onInstallProgress: () => () => {},
   },
+  localModels: { list: async () => ({ reachable: false, version: null, baseUrl: '', models: [], contextHint: null }) },
   agents: {
     listPersonas: async () => personas,
     savePersona: async () => ({ ok: true, path: personas[0].path }),

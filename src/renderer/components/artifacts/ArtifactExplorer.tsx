@@ -96,7 +96,7 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
         const t = e.target as HTMLElement
         if (t.dataset.testid === 'artifact-rows') savedScroll.current = t.scrollTop
       }}
-      className={listHidden ? 'hidden' : expanded && selectedKey ? 'w-[320px] max-w-[320px] shrink-0 min-h-0 border-r border-line' : 'flex-1 min-h-0'}
+      className={listHidden ? 'hidden' : expanded && selectedKey ? 'w-[320px] max-w-[320px] shrink-0 min-h-0 border-r border-line' : 'flex-1 min-w-0 min-h-0'}
     >
       <ArtifactList
         artifacts={artifacts}

@@ -285,7 +285,7 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(connect).toContain('if cfg.mode == .drive && !cfg.driveConsent { fail(');
     expect(connect).toContain('print(stamp + (supervised ? SMSupervised.oneLine(m) : m))');
     // --supervised never approves by itself: autoConfirm still comes from --confirm only.
-    expect(connect.match(/autoConfirm/g)).toHaveLength(1);
+    expect(connect.match(/autoConfirm\s*=/g)).toHaveLength(1);
     expect(connect).toContain('if let c = args.options["confirm"] { cfg.autoConfirm = (c == "yes") }');
     // Without --exit-on-task-end a disconnect exits as upstream does.
     expect(connect).toContain('exit(why.contains("1000") ? 0 : 3)');

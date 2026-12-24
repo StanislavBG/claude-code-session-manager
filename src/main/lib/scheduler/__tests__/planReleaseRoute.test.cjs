@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { registerPlanReleaseRoute } = require('../planReleaseRoute.cjs');
-const { savePlanReviewResult, readPlanReview } = require('../planReviewStore.cjs');
+const { planReviewPath, savePlanReviewResult, readPlanReview } = require('../planReviewStore.cjs');
 
 const IDS = { epicId: 'abc123', validateSlug: 'validate-x' };
 let cwd;
@@ -98,6 +98,38 @@ describe('release-plan', () => {
     expect(b.body.reason).toMatch(/round 2/);
     await call({ accepted: 0 });
     expect((await call({ rereview: true })).status).toBe(400);
+  });
+
+  describe('rereview and landed PRDs', () => {
+    const block = (prd) => ({ ...review('block').prds[0], prd });
+    const saveLanded = (prds, landed) => savePlanReviewResult({
+      cwd, ...IDS, round: 1, reviewer: 'r', runId: 'x', model: 'm', review: { prds, planFindings: [] }, landed,
+    });
+
+    test('refused when the only block is on a landed PRD', async () => {
+      await saveLanded([block('1-a'), { prd: '2-b', decision: 'ok', findings: [] }], ['1-a']);
+      const res = await call({ rereview: true });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('rereview_refused');
+      expect(res.body.reason).toBe('the latest review has no block decision');
+      expect(readPlanReview(cwd, IDS.epicId, IDS.validateSlug).rereviewRequested).toBeUndefined();
+    });
+
+    test('accepted when a PRD that has not landed also has a block', async () => {
+      await saveLanded([block('1-a'), block('2-b')], ['1-a']);
+      expect((await call({ rereview: true })).status).toBe(200);
+    });
+
+    test.each([['missing', undefined], ['null', null], ['a string', '1-a']])('landed that is %s excludes nothing', async (_name, landed) => {
+      await saveLanded([block('1-a')], landed);
+      if (landed === undefined) {
+        const file = planReviewPath(cwd, IDS.epicId, IDS.validateSlug);
+        const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete rec.reviews[0].landed;
+        fs.writeFileSync(file, JSON.stringify(rec));
+      }
+      expect((await call({ rereview: true })).status).toBe(200);
+    });
   });
 
   test('rereview refused when no review exists', async () => {

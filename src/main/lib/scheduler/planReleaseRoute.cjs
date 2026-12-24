@@ -9,8 +9,9 @@
  *     { by: 'planner', rejected, accepted }. A second call → 200 alreadyReleased.
  *     Every rejected entry needs a non-empty one-line reason (400 otherwise).
  *   - rereview: true instead asks for ONE more review after a block. Accepted
- *     only when the latest review has a `block` decision and round is 1 and the
- *     plan is not released; writes rereviewRequested: true, else 400 + reason.
+ *     only when the latest review has a `block` decision on a PRD not named in
+ *     that round's `landed` array (nobody can change a landed PRD), round is 1
+ *     and the plan is not released; writes rereviewRequested: true, else 400 + reason.
  *   - cwd must be an existing absolute project root outside session-manager-operations/ → else 400 bad_cwd.
  *   - unsafe epicId / validateSlug → 400.
  */
@@ -38,12 +39,13 @@ const bodySchema = z.object({
   rereview: z.boolean().optional(),
 });
 
-/** @param {any} record */
+/** True when the latest round blocks a PRD that has not landed. @param {any} record */
 function latestHasBlock(record) {
   const reviews = record && Array.isArray(record.reviews) ? record.reviews : [];
   const last = reviews[reviews.length - 1];
   const prds = last && last.review && Array.isArray(last.review.prds) ? last.review.prds : [];
-  return prds.some((/** @type {any} */ p) => p && p.decision === 'block');
+  const landed = last && Array.isArray(last.landed) ? last.landed : [];
+  return prds.some((/** @type {any} */ p) => p && p.decision === 'block' && !landed.includes(p.prd));
 }
 
 /**

@@ -13,7 +13,8 @@
  * `orphans` is opt-in (not in the default set): docs no chain of references from the root
  * CLAUDE.md reaches, by the maintaining-md-network SKILL.md link convention. `duplicates` is opt-in
  * too: pairs of checked docs sharing the same text, from mdDuplicates.findDuplicates (the function
- * the app's src/main/lib/mdNetworkScan.cjs runs).
+ * the app's src/main/lib/mdNetworkScan.cjs runs), minus the pairs the project accepts in
+ * <root>/.session-manager.json `mdNetwork.acceptedDuplicates`.
  *
  * Prints one JSON object { root, map, notes, findings, counts, checkedFiles } to stdout.
  * Exit 0 = no findings, 1 = findings, 2 = usage error / missing root.
@@ -25,10 +26,11 @@ const { spawnSync } = require('child_process');
 // The link convention (links, imports, backticked paths; code and comments skipped) is written
 // once, in the sibling mdLinks.cjs — same folder, so this script stays dependency-free.
 const { linksOf, rawLinksOf, visibleLine, importsOf, backtickPaths, stripRefSuffix, toRepoPath, isAgentsStub } = require('./mdLinks.cjs');
-const { findDuplicates, normalize } = require('./mdDuplicates.cjs');
+const { findDuplicates, applyAcceptedDuplicates, normalize } = require('./mdDuplicates.cjs');
 
 const ALL_CHECKS = ['links', 'paths', 'limits', 'contents', 'pairs', 'orphans', 'duplicates'];
 const DEFAULT_CHECKS = ['links', 'paths', 'limits', 'contents', 'pairs'];
+const CONFIG_FILE = '.session-manager.json';
 const LIMIT_ALWAYS_LOADED = 200;
 const LIMIT_MAP = 70;
 const CONTENTS_MIN_LINES = 100;
@@ -295,6 +297,20 @@ function pairFindings(root, docs) {
   return out;
 }
 
+/** The raw mdNetwork.acceptedDuplicates of <root>/.session-manager.json; a missing file is silent. */
+function readAcceptedDuplicates(root) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(root, CONFIG_FILE), 'utf8'));
+    const net = parsed !== null && typeof parsed === 'object' ? parsed.mdNetwork : undefined;
+    if (net === undefined) return { raw: undefined, note: null };
+    if (net === null || typeof net !== 'object' || Array.isArray(net)) throw new Error('mdNetwork is not an object');
+    return { raw: net.acceptedDuplicates, note: null };
+  } catch (err) {
+    if (err.code === 'ENOENT') return { raw: undefined, note: null };
+    return { raw: undefined, note: `${CONFIG_FILE} unreadable, accepted duplicates not applied: ${err.message}` };
+  }
+}
+
 function runDriftCheck(options) {
   const opts = Object.assign({ root: null, map: null, files: [], excludes: [], checks: DEFAULT_CHECKS, strictPaths: false }, options);
   const root = path.resolve(opts.root || process.cwd());
@@ -462,7 +478,11 @@ function runDriftCheck(options) {
   }
 
   if (checks.has('duplicates')) {
-    for (const d of findDuplicates(dupDocs)) {
+    const config = readAcceptedDuplicates(root);
+    if (config.note) notes.push(config.note);
+    const accepted = applyAcceptedDuplicates(config.raw, findDuplicates(dupDocs));
+    if (accepted.warning) notes.push(`${CONFIG_FILE}: ${accepted.warning}`);
+    for (const d of accepted.kept) {
       const what = d.copy ? 'is a full copy of' : `shares ${d.sharedRuns} 8-word runs with`;
       findings.push({
         kind: 'duplicate',

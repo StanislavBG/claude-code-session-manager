@@ -425,6 +425,51 @@ test('duplicates: a paragraph written in two docs is one finding and exits 1; of
   expect(run(dir, '--checks', 'duplicates', '--exclude', 'docs/b.md').code).toBe(0);
 });
 
+const dupText = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+/** docs/a.md and docs/b.md share text; `config` is the raw .session-manager.json, absent when undefined. */
+const dupRepo = (config) =>
+  repo({
+    'CLAUDE.md': '# Map\n[a](docs/a.md) [b](docs/b.md) [gone](docs/gone.md)\n',
+    'docs/a.md': `# A\n\n${dupText}\n`,
+    'docs/b.md': `# B\n\nIntro.\n\n${dupText}\n`,
+    ...(config === undefined ? {} : { '.session-manager.json': config }),
+  });
+const dupNotes = (json) => json.notes.filter((n) => n.includes('.session-manager.json'));
+
+test('duplicates: a pair in mdNetwork.acceptedDuplicates is omitted, in either order', () => {
+  for (const [a, b] of [['docs/a.md', 'docs/b.md'], ['docs/b.md', 'docs/a.md']]) {
+    const dir = dupRepo(JSON.stringify({ mdNetwork: { acceptedDuplicates: [{ a, b, reason: 'Each stands alone.' }] } }));
+    const { code, json } = run(dir, '--checks', 'duplicates');
+    expect(code).toBe(0);
+    expect(json.findings).toEqual([]);
+    expect(dupNotes(json)).toEqual([]);
+  }
+});
+
+test('duplicates: a malformed acceptedDuplicates or config is noted and other findings still print', () => {
+  const bad = [
+    [JSON.stringify({ mdNetwork: { acceptedDuplicates: [{ a: 'docs/a.md', b: 'docs/b.md' }] } }), /mdNetwork\.acceptedDuplicates/],
+    [JSON.stringify({ mdNetwork: [] }), /mdNetwork is not an object/],
+    ['{ not json', /unreadable/],
+  ];
+  for (const [config, note] of bad) {
+    const dir = dupRepo(config);
+    const { code, json } = run(dir, '--checks', 'links,duplicates');
+    expect(code).toBe(1);
+    expect(json.counts).toEqual({ 'broken-link': 1, duplicate: 1 });
+    expect(dupNotes(json)).toEqual([expect.stringMatching(note)]);
+    // Read only for the duplicates check.
+    expect(dupNotes(run(dir, '--checks', 'links').json)).toEqual([]);
+  }
+});
+
+test('duplicates: no .session-manager.json is silent and omits nothing', () => {
+  const { code, json } = run(dupRepo(), '--checks', 'duplicates');
+  expect(code).toBe(1);
+  expect(json.counts).toEqual({ duplicate: 1 });
+  expect(dupNotes(json)).toEqual([]);
+});
+
 test('pairs: a CLAUDE.md beside an AGENTS.md without the @AGENTS.md import is reported', () => {
   const dir = repo({
     'CLAUDE.md': '@AGENTS.md\n',

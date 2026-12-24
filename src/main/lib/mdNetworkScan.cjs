@@ -41,7 +41,10 @@
  *   ambiguousRef. A failing git call degrades to a census warning, never an error.
  *   `duplicates` is mdDuplicates.findDuplicates over every read doc except
  *   history prefixes and record-collection docs; a failure degrades to [] plus
- *   a census warning.
+ *   a census warning. Pairs listed in the same file's optional
+ *   `mdNetwork.acceptedDuplicates` ({ a, b, reason }, either order) are left out
+ *   and counted in the result's `acceptedDuplicates`; a malformed entry is
+ *   skipped with a census warning and never drops the other settings.
  *   Docs in record collections (the census heuristic) leave orphans.
  *
  * Followed — every reference an agent follows, matching the maintaining-md-network
@@ -120,7 +123,8 @@ const MD_RE = /\.md$/i;
  * @typedef {MdLinkNetwork | { ok: false, error: string }} MdLinkNetworkResult
  * @typedef {import('./mdDocCensus.cjs').MdCensus} MdCensus
  * @typedef {{ a: string, b: string, sharedRuns: number, samples: string[], copy?: true }} MdDuplicatePair
- * @typedef {MdLinkNetwork & { census: MdCensus, duplicates: MdDuplicatePair[] }} MdNetwork
+ * @typedef {MdLinkNetwork & { census: MdCensus, duplicates: MdDuplicatePair[], acceptedDuplicates: number }} MdNetwork
+ *   `acceptedDuplicates`: pairs left out of `duplicates` because the project accepts them
  * @typedef {MdNetwork | { ok: false, error: string }} MdNetworkResult
  */
 
@@ -385,12 +389,14 @@ function pathExists(absPath) {
 }
 
 /**
- * The project's optional mdNetwork prefixes from its tracked .session-manager.json.
+ * The project's optional mdNetwork settings from its tracked .session-manager.json.
+ * `acceptedDuplicates` is the raw value: mdDuplicates.applyAcceptedDuplicates validates it,
+ * so a bad entry there never drops the prefixes.
  * @param {string} cwd @param {boolean} tracked
- * @returns {Promise<{ loadedByTools: string[], history: string[], warning: string | null }>}
+ * @returns {Promise<{ loadedByTools: string[], history: string[], acceptedDuplicates: unknown, warning: string | null }>}
  */
 async function readNetworkConfig(cwd, tracked) {
-  const none = { loadedByTools: [], history: [], warning: null };
+  const none = { loadedByTools: [], history: [], acceptedDuplicates: undefined, warning: null };
   if (!tracked) return none;
   let text;
   try {
@@ -408,7 +414,7 @@ async function readNetworkConfig(cwd, tracked) {
       const v = net[key];
       if (v !== undefined && !(Array.isArray(v) && v.every((p) => typeof p === 'string'))) throw new Error(`mdNetwork.${key} is not a string array`);
     }
-    return { loadedByTools: prefixList(net.loadedByTools), history: prefixList(net.history), warning: null };
+    return { loadedByTools: prefixList(net.loadedByTools), history: prefixList(net.history), acceptedDuplicates: net.acceptedDuplicates, warning: null };
   } catch (err) {
     return { ...none, warning: `${CONFIG_FILE} unreadable, mdNetwork settings ignored: ${errorText(err)}` };
   }
@@ -732,9 +738,13 @@ async function scanMdNetwork(cwd, deps = {}) {
       census.warnings.push(`duplicates unavailable: ${errorText(err)}`);
     }
 
-    if (records.size === 0) return { ...network, census, duplicates };
+    const accepted = mdDuplicates.applyAcceptedDuplicates(config.acceptedDuplicates, duplicates);
+    if (accepted.warning) census.warnings.push(`${CONFIG_FILE}: ${accepted.warning}`);
+    const extras = { census, duplicates: accepted.kept, acceptedDuplicates: accepted.omitted };
+
+    if (records.size === 0) return { ...network, ...extras };
     const pruned = buildMdNetwork({ ...networkInput, records });
-    return pruned.ok ? { ...pruned, census, duplicates } : pruned;
+    return pruned.ok ? { ...pruned, ...extras } : pruned;
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }

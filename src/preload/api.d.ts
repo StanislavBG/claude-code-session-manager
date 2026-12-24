@@ -2714,6 +2714,8 @@ export interface MdNetwork {
   census: MdCensus;
   /** Duplicated text between living docs (never history or record-collection docs), most shared first. A failure is `[]` plus a `census.warnings` entry. Optional only so older fixtures/results without it still type-check; the scan always sets it. */
   duplicates?: MdDuplicatePair[];
+  /** Pairs left out of `duplicates` because .session-manager.json `mdNetwork.acceptedDuplicates` lists them. */
+  acceptedDuplicates?: number;
 }
 
 /** `{ ok: false, error }` when there is nothing to map or the scan failed (not a git repo, no root AGENTS.md or CLAUDE.md, an ephemeral cwd). */

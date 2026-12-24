@@ -8,7 +8,7 @@
 import { test, expect } from 'vitest';
 const path = require('node:path');
 
-const { findDuplicates, normalize, LIMITS } = require(path.resolve(
+const { findDuplicates, applyAcceptedDuplicates, normalize, LIMITS } = require(path.resolve(
   __dirname,
   '../../plugins/session-manager-dev/skills/maintaining-md-network/scripts/mdDuplicates.cjs',
 ));
@@ -143,4 +143,26 @@ test('bounded: docs past the cap are ignored and long text is truncated', () => 
   const many = Array.from({ length: LIMITS.maxDocs }, (_, i) => ({ path: `f${i}.md`, text: `w${i}` }));
   many.push({ path: 'late1.md', text: shared }, { path: 'late2.md', text: shared });
   expect(findDuplicates(many)).toEqual([]);
+});
+
+test('applyAcceptedDuplicates: drops listed pairs in either order, counts them, warns on malformed entries', () => {
+  const pair = (a, b) => ({ a, b, sharedRuns: 10, samples: [] });
+  const pairs = [pair('a.md', 'b.md'), pair('a.md', 'c.md'), pair('b.md', 'c.md')];
+  const ok = (a, b) => ({ a, b, reason: 'why' });
+  expect(applyAcceptedDuplicates(undefined, pairs)).toEqual({ kept: pairs, omitted: 0, warning: null });
+  expect(applyAcceptedDuplicates([ok('b.md', 'a.md'), ok('a.md', 'b.md'), ok('x.md', 'y.md')], pairs)).toEqual({
+    kept: [pairs[1], pairs[2]],
+    omitted: 1,
+    warning: null,
+  });
+  for (const bad of [null, 'a.md', {}]) {
+    const r = applyAcceptedDuplicates(bad, pairs);
+    expect(r).toMatchObject({ kept: pairs, omitted: 0 });
+    expect(r.warning).toContain('mdNetwork.acceptedDuplicates');
+  }
+  for (const bad of [null, 'a.md', { a: 'a.md', b: 'c.md' }, { a: 'a.md', b: 'c.md', reason: ' ' }, { a: '', b: 'c.md', reason: 'why' }]) {
+    const r = applyAcceptedDuplicates([bad, ok('a.md', 'b.md')], pairs);
+    expect(r).toMatchObject({ kept: [pairs[1], pairs[2]], omitted: 1 });
+    expect(r.warning).toContain('mdNetwork.acceptedDuplicates');
+  }
 });

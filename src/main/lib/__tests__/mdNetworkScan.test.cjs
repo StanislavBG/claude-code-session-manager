@@ -619,6 +619,77 @@ describe('scanMdNetwork with injected git and fs', () => {
     }
   });
 
+  describe('mdNetwork.acceptedDuplicates', () => {
+    const shared = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+    const texts = {
+      'CLAUDE.md': '[a](docs/a.md) [b](docs/b.md) [old](past/old.md)',
+      'docs/a.md': `# A\n\n${shared}`,
+      'docs/b.md': `# B\n\nIntro to b.\n\n${shared}`,
+      'past/old.md': `# Old\n\n${shared}`,
+    };
+    /** Scans the fixture with this mdNetwork setting; `extra` adds docs. */
+    const scanWith = async (mdNetwork, extra = {}) => {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'md-network-accept-'));
+      try {
+        const all = { ...texts, ...extra };
+        fs.writeFileSync(path.join(base, '.session-manager.json'), JSON.stringify({ mdNetwork }));
+        const { deps } = fakeRepo({ tracked: ['.session-manager.json', ...Object.keys(all)], texts: all });
+        return await scanMdNetwork(base, { ...deps, readFile: async (abs) => deps.readFile(path.join('/repo', path.relative(base, abs))) });
+      } finally {
+        fs.rmSync(base, { recursive: true, force: true });
+      }
+    };
+    const history = ['past/'];
+    const entry = { a: 'docs/a.md', b: 'docs/b.md', reason: 'Each must stand alone.' };
+    const pairsOf = (r) => r.duplicates.map((d) => [d.a, d.b]);
+
+    it('omits an accepted pair and counts it, with and without record collections', async () => {
+      const r = await scanWith({ history, acceptedDuplicates: [entry] });
+      expect(r).toMatchObject({ ok: true, duplicates: [], acceptedDuplicates: 1 });
+      expect(r.census.warnings).toEqual([]);
+
+      const records = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`records/r-${String(i).padStart(2, '0')}.md`, '']));
+      const pruned = await scanWith({ history, acceptedDuplicates: [entry] }, records);
+      expect(pruned.census.collections).toHaveLength(1);
+      expect(pruned).toMatchObject({ duplicates: [], acceptedDuplicates: 1 });
+    });
+
+    it('omits the pair when the entry has a and b swapped', async () => {
+      const r = await scanWith({ history, acceptedDuplicates: [{ ...entry, a: entry.b, b: entry.a }] });
+      expect(r).toMatchObject({ duplicates: [], acceptedDuplicates: 1 });
+    });
+
+    it('ignores an entry matching no pair: count 0, no warning', async () => {
+      const r = await scanWith({ history, acceptedDuplicates: [{ ...entry, b: 'docs/gone.md' }] });
+      expect(pairsOf(r)).toEqual([['docs/a.md', 'docs/b.md']]);
+      expect(r.acceptedDuplicates).toBe(0);
+      expect(r.census.warnings).toEqual([]);
+    });
+
+    it('warns once about malformed entries; valid ones, history and loadedByTools still apply', async () => {
+      const r = await scanWith(
+        { history, loadedByTools: ['agents/'], acceptedDuplicates: [{ a: 'docs/a.md', b: 'docs/b.md' }, null, entry] },
+        { 'agents/x.md': '' },
+      );
+      expect(r).toMatchObject({ duplicates: [], acceptedDuplicates: 1, findings: [] });
+      expect(r.census.warnings).toEqual([expect.stringContaining('mdNetwork.acceptedDuplicates')]);
+    });
+
+    it('warns about a value that is not an array; history still applies', async () => {
+      const r = await scanWith({ history, acceptedDuplicates: entry });
+      expect(pairsOf(r)).toEqual([['docs/a.md', 'docs/b.md']]);
+      expect(r.acceptedDuplicates).toBe(0);
+      expect(r.census.warnings).toEqual([expect.stringContaining('mdNetwork.acceptedDuplicates')]);
+    });
+
+    it('omits nothing without the setting', async () => {
+      const r = await scanWith({ history });
+      expect(pairsOf(r)).toEqual([['docs/a.md', 'docs/b.md']]);
+      expect(r.acceptedDuplicates).toBe(0);
+      expect(r.census.warnings).toEqual([]);
+    });
+  });
+
   it('degrades a duplicates failure to [] plus a census warning', async () => {
     const tracked = ['CLAUDE.md'];
     const texts = { 'CLAUDE.md': '# Map' };

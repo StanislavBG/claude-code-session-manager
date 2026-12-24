@@ -16,6 +16,10 @@
  * carries `copy: true`. `samples` holds up to 3 merged shared passages (the longest, in doc-a
  * order, from doc a's normalized words), each at most 200 chars.
  *
+ * applyAcceptedDuplicates(raw, pairs) → { kept, omitted, warning } drops the pairs a project
+ * accepts on purpose: `raw` is the `mdNetwork.acceptedDuplicates` value of its
+ * .session-manager.json, an array of { a, b, reason } (paths as reported, in either order).
+ *
  * Bounds: at most LIMITS.maxDocs (2000) docs are read — extra docs are ignored; each doc's text
  * is truncated to LIMITS.maxDocBytes (256 KB, counted as 262144 UTF-16 chars) before
  * normalizing. Pure: no I/O, no globals mutated.
@@ -179,4 +183,36 @@ function findDuplicates(docs, opts = {}) {
   return out;
 }
 
-module.exports = { findDuplicates, normalize, LIMITS, DEFAULTS };
+/** @param {unknown} v @returns {v is string} */
+const isText = (v) => typeof v === 'string' && v.trim() !== '';
+
+/** Order-independent key of a pair of paths. @param {string} a @param {string} b */
+const pairKey = (a, b) => JSON.stringify(a < b ? [a, b] : [b, a]);
+
+/**
+ * Drop the pairs a project accepts on purpose. A malformed entry is skipped and named in
+ * `warning`; valid entries beside it still apply. An entry matching no pair is ignored.
+ * @template {{ a: string, b: string }} P
+ * @param {unknown} raw the `mdNetwork.acceptedDuplicates` value as parsed; undefined = not set
+ * @param {P[]} pairs
+ * @returns {{ kept: P[], omitted: number, warning: string | null }}
+ */
+function applyAcceptedDuplicates(raw, pairs) {
+  if (raw === undefined) return { kept: pairs, omitted: 0, warning: null };
+  if (!Array.isArray(raw)) {
+    return { kept: pairs, omitted: 0, warning: 'mdNetwork.acceptedDuplicates ignored: it is not an array of { a, b, reason }' };
+  }
+  const accepted = new Set();
+  let malformed = 0;
+  for (const e of raw) {
+    if (e && isText(e.a) && isText(e.b) && isText(e.reason)) accepted.add(pairKey(e.a, e.b));
+    else malformed += 1;
+  }
+  const kept = pairs.filter((p) => !accepted.has(pairKey(p.a, p.b)));
+  const warning = malformed === 0
+    ? null
+    : `mdNetwork.acceptedDuplicates: ${malformed} of ${raw.length} entries ignored; each needs a non-empty a, b and reason`;
+  return { kept, omitted: pairs.length - kept.length, warning };
+}
+
+module.exports = { findDuplicates, applyAcceptedDuplicates, normalize, LIMITS, DEFAULTS };

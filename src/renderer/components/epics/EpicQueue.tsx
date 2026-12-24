@@ -461,9 +461,9 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
         data-testid="epic-queue-row"
         data-epic-id={epic.id}
         title={rowTooltip(epic, title, status, prdCount, snapshots)}
-        className={`w-full h-7 grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-md pl-1.5 text-left border-l-2 ${
+        className={`w-full h-7 grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-1 rounded-md pl-1 text-left border-l-2 ${
           selected ? 'bg-bg-hi border-l-accent' : 'border-l-transparent hover:bg-bg-hi/60'
-        } ${pinned && onPin ? 'pr-6' : 'pr-2'}`}
+        } ${pinned && onPin ? 'pr-6' : 'pr-1'}`}
       >
         <span className={`w-1.5 h-1.5 rounded-full ${epicStatusDotClass(status)} ${status === 'completed' ? 'opacity-45' : ''}`} aria-hidden="true" />
         <span className="min-w-0 flex items-center gap-1 overflow-hidden">
@@ -613,7 +613,8 @@ export function EpicQueue({
     <aside className="flex-1 min-w-0 min-h-0 flex flex-col bg-bg-elev" data-testid="epic-queue-widget">
       {filters}
 
-      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-1.5 pb-1.5" data-testid="epic-queue-scroller">
+      {/* The rows keep 160px whatever the head bar takes; a short window scrolls the caller instead. */}
+      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-[160px] px-1.5 pb-1.5" data-testid="epic-queue-scroller">
         {isEmpty ? (
           <EmptyState
             title={emptyState?.title ?? 'No sessions yet'}

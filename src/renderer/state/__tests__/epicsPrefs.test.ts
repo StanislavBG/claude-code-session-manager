@@ -47,7 +47,7 @@ function installApi(opts: {
 }
 
 function resetStore() {
-  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', compact: false, hydrated: false, pinsCwd: null })
+  useEpicsPrefs.setState({ pins: {}, group: 'status', sort: 'recent', hydrated: false, pinsCwd: null })
 }
 
 describe('epicsPrefs', () => {
@@ -56,12 +56,21 @@ describe('epicsPrefs', () => {
     delete (window as unknown as { api?: unknown }).api
   })
 
-  it('reads group/sort/compact from the global file, never pins', async () => {
-    installApi({ global: { pins: { 'epic-x': true }, group: 'tag', sort: 'title', compact: true } })
+  it('reads group/sort from the global file, never pins', async () => {
+    installApi({ global: { pins: { 'epic-x': true }, group: 'tag', sort: 'title' } })
     await useEpicsPrefs.getState().hydrate(CWD)
     expect(useEpicsPrefs.getState().group).toBe('tag')
     expect(useEpicsPrefs.getState().sort).toBe('title')
-    expect(useEpicsPrefs.getState().compact).toBe(true)
+    expect(useEpicsPrefs.getState().pins).toEqual({})
+  })
+
+  it('a file still holding the retired compact key loads group and sort, and compact never enters the store', async () => {
+    installApi({ global: { group: 'recency', sort: 'tokens', compact: true } })
+    await useEpicsPrefs.getState().hydrate(CWD)
+    expect(useEpicsPrefs.getState().group).toBe('recency')
+    expect(useEpicsPrefs.getState().sort).toBe('tokens')
+    expect(useEpicsPrefs.getState()).not.toHaveProperty('compact')
+    expect(useEpicsPrefs.getState()).not.toHaveProperty('setCompact')
   })
 
   it('on first read, seeds the per-project ui-prefs file from the legacy global pins map, keeping only ids known to this cwd', async () => {
@@ -77,7 +86,7 @@ describe('epicsPrefs', () => {
 
   it('does not delete or touch the legacy global file during migration', async () => {
     const { writeJson } = installApi({
-      global: { pins: { 'epic-a': true }, group: 'status', sort: 'recent', compact: false },
+      global: { pins: { 'epic-a': true }, group: 'status', sort: 'recent' },
       knownIds: ['epic-a'],
     })
     await useEpicsPrefs.getState().hydrate(CWD)

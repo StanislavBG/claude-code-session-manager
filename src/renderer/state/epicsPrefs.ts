@@ -6,11 +6,11 @@ import { toast } from './toast'
 import { appSettingsFile } from '../lib/appSettingsFile'
 
 /**
- * Persisted Epic-queue control-layer prefs — pins, sort, group, compact.
+ * Persisted Epic-queue control-layer prefs — pins, sort, group.
  * Follows the `projectsPrefs.ts` pattern: zustand store + tmp+rename JSON
  * file via `appSettingsFile`, hydrated once on mount.
  *
- * `group`/`sort`/`compact` are personal display defaults (how you like the
+ * `group`/`sort` are personal display defaults (how you like the
  * queue laid out) and stay machine-wide, in the file below. `pins` is
  * per-Epic-keyed project data — an Epic belongs to exactly one project — so
  * it lives in the active project's own `ui-prefs/prefs.json` instead (PRD
@@ -19,7 +19,6 @@ import { appSettingsFile } from '../lib/appSettingsFile'
 interface PersistedEpicsPrefs {
   group: EpicGroupKey
   sort: EpicSortKey
-  compact: boolean
 }
 
 interface EpicsPrefsState extends PersistedEpicsPrefs {
@@ -31,14 +30,13 @@ interface EpicsPrefsState extends PersistedEpicsPrefs {
   togglePin: (cwd: string, epicId: string) => void
   setGroup: (group: EpicGroupKey) => void
   setSort: (sort: EpicSortKey) => void
-  setCompact: (compact: boolean) => void
 }
 
 const FILE = '~/.claude/session-manager/epics-prefs.json'
 
 function persist(get: () => EpicsPrefsState): void {
   const s = get()
-  const payload: PersistedEpicsPrefs = { group: s.group, sort: s.sort, compact: s.compact }
+  const payload: PersistedEpicsPrefs = { group: s.group, sort: s.sort }
   appSettingsFile<PersistedEpicsPrefs>(FILE).patch(payload).catch(() => {})
 }
 
@@ -68,7 +66,6 @@ export const useEpicsPrefs = create<EpicsPrefsState>((set, get) => ({
   pins: {},
   group: 'status',
   sort: 'recent',
-  compact: false,
   hydrated: false,
   pinsCwd: null,
 
@@ -79,7 +76,6 @@ export const useEpicsPrefs = create<EpicsPrefsState>((set, get) => ({
         set({
           group: d.group ?? 'status',
           sort: d.sort ?? 'recent',
-          compact: d.compact ?? false,
         })
       }
       set({ hydrated: true })
@@ -119,11 +115,6 @@ export const useEpicsPrefs = create<EpicsPrefsState>((set, get) => ({
 
   setSort: (sort) => {
     set({ sort })
-    persist(get)
-  },
-
-  setCompact: (compact) => {
-    set({ compact })
     persist(get)
   },
 }))

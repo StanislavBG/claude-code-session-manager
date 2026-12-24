@@ -825,7 +825,7 @@ const TOOLS = [
       properties: {
         op: { type: 'string', description: "Change op name, e.g. 'epic.complete' (see ops.list)" },
         args: { type: 'object', description: "The op's arguments (see ops.list)" },
-        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for this change, verbatim; omit only when ops.list shows humanQuote:false" },
+        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts. Omit only when ops.list shows humanQuote:false" },
       },
       required: ['op'],
     },
@@ -837,8 +837,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Tasks' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim — or the human's whole consent reply ('do it', 'yes') to your own last message that named the switch, the project and on or off. Give this OR needsYouApp+needsYouId, never both." },
-        needsYouApp: { type: 'string', description: "With needsYouId: the app of a Needs you item the human answered in Session Manager (posted via POST /admin/needs-you) whose title names the switch, project and on/off" },
+        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts. Give this OR needsYouApp+needsYouId, never both." },
+        needsYouApp: { type: 'string', description: "With needsYouId: the app of a Needs you item the human answered in Session Manager (posted via POST /admin/needs-you) whose title names the switch and the project; any answer wording counts" },
         needsYouId: { type: 'string', description: 'With needsYouApp: the id of that answered Needs you item' },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },
       },
@@ -852,7 +852,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Demo Video' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "The human's words from this chat asking for the change, verbatim" },
+        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },
       },
       required: ['enabled', 'humanRequestQuote'],
@@ -876,7 +876,7 @@ const TOOLS = [
       properties: {
         threshold: { type: 'integer', minimum: 1, maximum: 99, description: "The new 'pause above' percent (integer 1-99)" },
         proRate: { type: 'boolean', description: 'Turn pro-rating of the threshold over the usage window on or off' },
-        quote: { type: 'string', minLength: 1, description: "The human's own words from this session asking for this change, quoted verbatim" },
+        quote: { type: 'string', minLength: 1, description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
       },
       required: ['quote'],
       anyOf: [{ required: ['threshold'] }, { required: ['proRate'] }],
@@ -889,7 +889,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         cap: { type: 'integer', description: 'The new machine-wide limit on parallel claude sessions (an integer between the min and max scheduler_slots_get reports)' },
-        quote: { type: 'string', description: "The human's own words from this session, quoted verbatim; one sentence must be exactly the accepted form, e.g. 'raise the limit to 14'" },
+        quote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
       },
       required: ['cap', 'quote'],
     },

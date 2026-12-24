@@ -168,25 +168,25 @@ test('SM_KG_INTERNAL=1 refuses needsYou args before any request', async () => {
 test('an ok: false answer surfaces as isError with the error and reason', async () => {
   const { handleCallTool, requests } = await setup(
     { SM_CHAT_SESSION_ID: 'real-sess' },
-    { status: 403, body: { ok: false, error: 'quote_does_not_name_switch', reason: 'the quote does not name the Scripts may run Tasks switch' } },
+    { status: 403, body: { ok: false, error: 'quote_does_not_name_switch', reason: 'the Needs-you question does not name the switch' } },
   );
-  const r = await call(handleCallTool, BASE);
+  const r = await call(handleCallTool, { enabled: true, needsYouApp: 'self', needsYouId: 'n1' });
   expect(requests).toHaveLength(1);
   expect(r.isError).toBe(true);
   expect(r.content[0].text).toContain('quote_does_not_name_switch');
-  expect(r.content[0].text).toContain('the quote does not name the Scripts may run Tasks switch');
+  expect(r.content[0].text).toContain('the Needs-you question does not name the switch');
 });
 
 test('catalog documents task_switch_set in the tasks group', () => {
   const { MCP_TOOL_CATALOG, composeDescription } = require('../lib/mcpToolCatalog.cjs');
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'task_switch_set');
   expect(entry.group).toBe('tasks');
-  expect(entry.whenToUse).toMatch(/only when the human asked in this chat/);
-  expect(entry.whenToUse).toMatch(/verbatim/);
+  expect(entry.whenToUse).toMatch(/only when the human asked for or agreed to/);
+  expect(entry.whenToUse).toMatch(/Any wording counts/);
   expect(entry.whenNotToUse).toMatch(/own initiative/);
   expect(entry.whenNotToUse).toMatch(/job or script/);
   expect(entry.whenNotToUse).toMatch(/403 tasks_disabled/);
-  expect(entry.notes).toMatch(/One instruction allows one change/);
+  expect(entry.whenToUse).toMatch(/One human answer authorizes one change/);
   expect(entry.notes).toMatch(/reason/);
   expect(entry.exampleArgs).toEqual({ enabled: true, humanRequestQuote: QUOTE });
   expect(composeDescription(entry)).toContain('/admin/tasks/switch');

@@ -86,10 +86,8 @@ test('both tools are live MCP tools with the slots schemas', async () => {
   expect(set.inputSchema.required).toEqual(['cap', 'quote']);
   expect(set.inputSchema.properties.cap.type).toBe('integer');
   expect(set.inputSchema.properties.quote.type).toBe('string');
-  expect(set.description).toMatch(/human's own words/);
-  expect(set.description).toMatch(/verbatim from this session/);
-  expect(set.description).toContain('"raise the limit to 14"');
-  expect(set.inputSchema.properties.quote.description).toContain("'raise the limit to 14'");
+  expect(set.description).toMatch(/Any wording counts/);
+  expect(set.inputSchema.properties.quote.description).toMatch(/Any wording counts/);
 });
 
 test('scheduler_slots_get sends GET /admin/scheduler/slots with no body and returns the answer', async () => {
@@ -175,12 +173,12 @@ test('scheduler_slots_set refuses bad arguments only after the session refusal',
 });
 
 test.each([
-  ['human_request_unverified', 'quote was not found in a prompt the human typed in this chat session'],
-  ['quote_does_not_name_slots', "the human's quote does not name the session limit and the number 14"],
-])('scheduler_slots_set passes the route refusal %s through with its reason', async (error, reason) => {
+  [403, 'human_request_unverified', 'the quoted words were not found among what the human said in this chat'],
+  [409, 'request_already_used', 'this human message already authorized one change'],
+])('scheduler_slots_set passes the route refusal %s %s through with its reason', async (status, error, reason) => {
   const { handleCallTool, requests } = await setup(
     { SM_CHAT_SESSION_ID: 'real-sess' },
-    { status: 403, body: { ok: false, error, reason } },
+    { status, body: { ok: false, error, reason } },
   );
   const r = await call(handleCallTool, 'scheduler_slots_set', { cap: 14, quote: QUOTE });
   expect(requests).toHaveLength(1);

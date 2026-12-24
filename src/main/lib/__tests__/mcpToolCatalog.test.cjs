@@ -626,7 +626,7 @@ test('video kinds, exports and persona: project_video_write, project_character_w
     'series brief', 'cast']) expect(help).toContain(s);
 });
 
-test('scheduler_slots_get / scheduler_slots_set sit in the scheduler group; set needs the human\'s verbatim words', () => {
+test('scheduler_slots_get / scheduler_slots_set sit in the scheduler group; set runs on the human\'s answer', () => {
   const get = MCP_TOOL_CATALOG.find((e) => e.name === 'scheduler_slots_get');
   const set = MCP_TOOL_CATALOG.find((e) => e.name === 'scheduler_slots_set');
   expect(get.group).toBe('scheduler');
@@ -634,17 +634,8 @@ test('scheduler_slots_get / scheduler_slots_set sit in the scheduler group; set 
   expect(composeDescription(get)).toContain('GET /admin/scheduler/slots');
   const text = composeDescription(set);
   expect(text).toContain('POST /admin/scheduler/slots');
-  expect(text).toMatch(/human's own words/);
-  expect(text).toMatch(/verbatim/);
-  expect(text).toMatch(/this session/);
-  expect(text).toMatch(/limit/);
-  expect(text).toMatch(/number/);
-  expect(text).toContain('"raise the limit to 14"');
-  expect(text).toContain('limit|cap|slots to');
-  expect(text).toContain('[please|ok|okay|so|now|then]');
-  expect(text).toContain('a comma only right after the lead-in word');
-  expect(text).toContain('nothing else in the sentence');
-  expect(text).not.toContain('nothing before or after it');
+  expect(text).toMatch(/number they agreed to/);
+  expect(text).not.toContain('limit|cap|slots');
   expect(set.exampleArgs).toEqual({ cap: 14, quote: 'raise the limit to 14' });
   const tool = TOOLS.find((t) => t.name === 'scheduler_slots_set');
   expect(tool.inputSchema.required).toEqual(['cap', 'quote']);
@@ -669,8 +660,7 @@ test('usage_hold_set: scheduler tool over POST /admin/usage-hold, only on the hu
   expect(entry.group).toBe('scheduler');
   const text = composeDescription(entry);
   expect(text).toContain('POST /admin/usage-hold');
-  expect(entry.whenToUse).toMatch(/only on the human's\s+words/);
-  expect(entry.whenToUse).toMatch(/verbatim/);
+  expect(entry.whenToUse).toMatch(/only when the human asked for or agreed to/);
   expect(entry.whenNotToUse).toMatch(/scheduled job/);
   expect(entry.whenNotToUse).toMatch(/never to lift a hold the human did not ask about/);
   const tool = TOOLS.find((t) => t.name === 'usage_hold_set');
@@ -895,20 +885,42 @@ test('project_video_write catalog + live schema say real-content is recorded fro
   expect(JSON.stringify(TOOLS.find((t) => t.name === 'project_video_write'))).not.toContain('live public site');
 });
 
-test('video_script_switch_set describes typed words only; task_switch_set keeps the answered-question path', () => {
+test('only task_switch_set offers the Needs-you path, and only its title is checked for names', () => {
   const video = MCP_TOOL_CATALOG.find((e) => e.name === 'video_script_switch_set');
   const task = MCP_TOOL_CATALOG.find((e) => e.name === 'task_switch_set');
-  for (const s of [video.whenToUse, video.notes]) {
-    expect(s).not.toContain('Needs-you');
-    expect(s).not.toContain('question_does_not_state_direction');
-  }
-  expect(task.whenToUse).toContain('Needs-you');
-  expect(task.notes).toContain('question_does_not_state_direction');
-  expect(task.whenToUse).toMatch(/only the requested direction/);
-  expect(task.whenToUse).toMatch(/'disabled'/);
+  expect(composeDescription(video)).not.toContain('Needs-you');
   expect(task.whenToUse).toContain('needsYouApp');
-  expect(task.notes).toContain('caller_not_interactive');
+  expect(task.whenToUse).toMatch(/title must name the switch and the project; the wording of the human's answer is free/);
+  expect(task.notes).toMatch(/For a Needs-you item only: 403 caller_not_interactive, and 403 quote_does_not_name_switch/);
   expect(task.notes).toContain('evidence.needsYou');
+});
+
+describe.each(['usage_hold_set', 'scheduler_slots_set', 'task_switch_set', 'video_script_switch_set', 'sm_set'])('%s human answer rules', (name) => {
+  const tool = TOOLS.find((t) => t.name === name);
+  const text = tool.description;
+
+  test('any wording counts and a clear answer is never asked for again', () => {
+    expect(text).toMatch(/Any wording counts, including a short yes, Approve or You decide on a question card/);
+    expect(text).toMatch(/Never ask the human to repeat a clear answer in other words/);
+    const quote = tool.inputSchema.properties.quote || tool.inputSchema.properties.humanRequestQuote;
+    expect(quote.description).toMatch(/Any wording counts/);
+  });
+
+  test('applies only what was agreed, once, and never from a scheduled job', () => {
+    expect(text).toMatch(/apply only what the human agreed to/);
+    expect(text).toMatch(/a no or an unclear answer changes nothing/);
+    expect(text).toMatch(/One human answer authorizes one change/);
+    expect(text).toMatch(/A scheduled job is refused/);
+    expect(text).toContain('request_already_used');
+  });
+
+  test('names no retired wording check or accepted sentence form', () => {
+    const all = JSON.stringify(tool);
+    const retired = ['quote_does_not_name_usage_hold', 'quote_does_not_name_slots', 'question_does_not_state_direction',
+      'accepted form', 'exactly this form', 'say it in that form', 'non-question sentence'];
+    if (name !== 'task_switch_set') retired.push('quote_does_not_name_switch', 'quote_does_not_name_project');
+    for (const s of retired) expect(all).not.toContain(s);
+  });
 });
 
 test('desktop group keeps only the desktop_stop safety tool; status and run_task are ops', () => {

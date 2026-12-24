@@ -87,7 +87,7 @@ test('catalog entry: project-home group, names the switch, quote rule and job/Ta
   expect(entry.purpose).toContain("'Scripts may run Demo Video'");
   expect(entry.purpose).toContain('/admin/project-home/videos/script-switch');
   expect(entry.purpose).toMatch(/scheduled job, a Task/);
-  expect(entry.whenToUse).toMatch(/verbatim/);
+  expect(entry.whenToUse).toMatch(/Any wording counts/);
   const { TOOLS } = await harness({});
   const tool = TOOLS.find((t) => t.name === 'video_script_switch_set');
   expect(tool.inputSchema.required).toEqual(['enabled', 'humanRequestQuote']);

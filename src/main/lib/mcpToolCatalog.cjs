@@ -44,6 +44,16 @@ const RecipeSchema = z.object({
   steps: z.array(z.string().min(1)).min(1),
 });
 
+// Shared by the five tools that change a setting on the human's say-so. The app
+// proves WHO spoke (humanPromptLedger.findHumanWords); the agent reads WHAT they meant.
+const HUMAN_ANSWER_RULES = 'Quote what the human said in this chat: typed words, a card answer, or the text of their '
+  + 'Approve / You decide reply (a short reply whole). Any wording counts, including a short yes, Approve or You decide on a '
+  + 'question card. You interpret it: apply only what the human agreed to, with values from your question or their words; a '
+  + 'no or an unclear answer changes nothing. Never ask the human to repeat a clear answer in other words. On a card with '
+  + 'several questions, quote the text of the one answered. One human answer authorizes one change: send all values in '
+  + 'one call. A scheduled job is refused.';
+const ONE_QUESTION_PER_PROJECT = ' For several projects, ask one question per project on a single card.';
+
 const MCP_TOOL_CATALOG = [
   {
     name: 'scheduler_reset_job',
@@ -1060,13 +1070,13 @@ const MCP_TOOL_CATALOG = [
       + 'a Task or any other internal headless run is refused before any request. The caller identity is taken from this '
       + 'session, never from arguments.',
     summary: 'Change anything the human asked for, one op per call.',
-    whenToUse: 'Use when the human asked in this chat for a change. One op per call. Pass the human\'s words verbatim as '
-      + '`humanRequestQuote` unless ops.list shows humanQuote:false for that op.',
+    whenToUse: 'Use when the human asked for or agreed to a change in this chat. One op per call. Pass `humanRequestQuote` '
+      + `unless ops.list shows humanQuote:false for that op. ${HUMAN_ANSWER_RULES}`,
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to read — that is sm_get.',
     exampleArgs: { op: 'epic.complete' },
-    notes: 'Each quote works once (409 request_already_used). Returns { ok: true, op, result }. A refusal (400 invalid_request / '
-      + 'wrong_kind / invalid_args, 403 caller_not_interactive / human_request_unverified, 404 unknown_op, 500 op_failed) '
-      + 'carries error and reason; show the reason to the human.',
+    notes: 'Returns { ok: true, op, result }. A refusal (400 invalid_request / wrong_kind / invalid_args, 403 '
+      + 'caller_not_interactive / human_request_unverified, 404 unknown_op, 409 request_already_used, 500 op_failed) '
+      + 'carries error and reason; show the reason to the human. A failed or refused op leaves the quote usable.',
   },
   {
     name: 'task_switch_set',
@@ -1077,25 +1087,19 @@ const MCP_TOOL_CATALOG = [
       + 'request. The caller identity is taken from this session, never from arguments. `cwd` is optional and '
       + "defaults to this session's project.",
     summary: 'Turn Scripts may run Tasks on or off when the human asks.',
-    whenToUse: 'Use only when the human asked in this chat to turn the switch on or off, and pass their words '
-      + 'verbatim as `humanRequestQuote` — the route checks the quote against this session\'s transcript and '
-      + 'that it names the switch and the project. If the human replied with consent (\'do it\', \'yes\') to your own '
-      + 'message that named the switch, the project and on or off, pass the human\'s reply verbatim as '
-      + '`humanRequestQuote`. If instead the human answered yes in the Needs-you form to your '
-      + 'question naming the switch, the project and on/off, pass your question text verbatim as '
-      + '`humanRequestQuote` (never the bare \'yes\'). Word that question with only the requested direction and no '
-      + 'current-state words such as \'disabled\'/\'enabled\' — a question with both on and off words is refused. '
-      + 'Or cite an item the human answered in Session Manager\'s Needs you list (posted via POST /admin/needs-you) '
-      + 'whose title names the switch, the project and on/off, via `needsYouApp`+`needsYouId` instead of '
-      + '`humanRequestQuote`. An answer given on another app\'s own page is not evidence.',
+    whenToUse: 'Use only when the human asked for or agreed to this switch change in this chat, and pass '
+      + `\`humanRequestQuote\`. ${HUMAN_ANSWER_RULES}${ONE_QUESTION_PER_PROJECT} `
+      + 'Or, instead of `humanRequestQuote`, cite an item the human answered in Session Manager\'s Needs-you list (posted via '
+      + 'POST /admin/needs-you) with `needsYouApp`+`needsYouId`. The item\'s title must name the switch and the project; the '
+      + 'wording of the human\'s answer is free. An answer given on another app\'s own page is not evidence.',
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to get past a 403 '
       + "tasks_disabled without the human's words. Do not use it to run a Task.",
     exampleArgs: { enabled: true, humanRequestQuote: "turn on 'Scripts may run Tasks' for burrow" },
-    notes: 'One instruction allows one change: do not reuse a quote to flip the switch again. Returns '
-      + '{ ok: true, cwd, enabled, changedAt, by, previous }. A refusal (400 invalid_request, 403 '
-      + 'human_request_unverified / quote_does_not_name_switch / quote_does_not_name_project / '
-      + 'question_does_not_state_direction / caller_not_interactive, 409 request_older_than_switch / request_already_used) '
-      + 'carries error and reason; show the reason to the human. A Needs you citation adds evidence.needsYou to the result.',
+    notes: 'Returns { ok: true, cwd, enabled, changedAt, by, previous }, plus evidence.needsYou for a Needs-you item. '
+      + 'A refusal (400 invalid_request, 403 human_request_unverified, 409 request_already_used / request_older_than_switch, '
+      + '500 switch_write_failed) carries error and a reason or details; show it to the human. For a Needs-you item only: '
+      + '403 caller_not_interactive, and 403 quote_does_not_name_switch / quote_does_not_name_project when the item\'s '
+      + 'title does not name the switch or the project.',
   },
   {
     name: 'video_script_switch_set',
@@ -1106,17 +1110,15 @@ const MCP_TOOL_CATALOG = [
       + 'any request. The caller identity is taken from this session, never from arguments. `cwd` is optional and '
       + "defaults to this session's project.",
     summary: 'Turn Scripts may run Demo Video on or off when the human asks.',
-    whenToUse: 'Use only when the human asked in this chat to turn the switch on or off, and pass their words '
-      + 'verbatim as `humanRequestQuote` — the route checks the quote against this session\'s transcript and '
-      + 'that it names the switch and the project. Only words the human typed count.',
+    whenToUse: 'Use only when the human asked for or agreed to this switch change in this chat, and pass '
+      + `\`humanRequestQuote\`. ${HUMAN_ANSWER_RULES}${ONE_QUESTION_PER_PROJECT}`,
     whenNotToUse: 'Never on your own initiative, never from a job or script, and never to get past a 403 '
       + "scripts_not_allowed without the human's words. Do not use it to press Demo Video — a script does that with "
       + 'POST /admin/project-home/videos/run (recipe script-press-demo-video).',
     exampleArgs: { enabled: true, humanRequestQuote: "turn on 'Scripts may run Demo Video' for burrow" },
-    notes: 'One instruction allows one change: do not reuse a quote to flip the switch again. Returns '
-      + '{ ok: true, cwd, enabled, changedAt, by, previous }. A refusal (400 invalid_request, 403 '
-      + 'human_request_unverified / quote_does_not_name_switch / quote_does_not_name_project, '
-      + '409 request_older_than_switch) carries error and reason; show the reason to the human.',
+    notes: 'Returns { ok: true, cwd, enabled, changedAt, by, previous }. A refusal (400 invalid_request, 403 '
+      + 'human_request_unverified, 409 request_already_used / request_older_than_switch, 500 switch_write_failed) carries '
+      + 'error and a reason or details; show it to the human.',
   },
   {
     name: 'scheduler_slots_get',
@@ -1159,19 +1161,15 @@ const MCP_TOOL_CATALOG = [
       + 'Manager chat or terminal session; the caller identity is taken from this session, never from arguments, '
       + 'and a scheduled job is refused.',
     summary: "Tune 'pause above' when the human asks.",
-    whenToUse: "Use only when the human asked in this session to change the usage hold. Call it only on the human's "
-      + "words: pass the human's own words, quoted verbatim from this session, as `quote`, plus `threshold` "
-      + '(integer 1-99) and/or `proRate` (boolean). At least one of threshold or proRate is required.',
+    whenToUse: 'Use only when the human asked for or agreed to a usage hold change in this chat. Pass `quote` plus '
+      + `\`threshold\` (integer 1-99) and/or \`proRate\` (boolean); at least one of the two is required. ${HUMAN_ANSWER_RULES}`,
     whenNotToUse: 'Never from a scheduled job or script, never on your own initiative, and never to lift a hold the '
       + 'human did not ask about. Do not use it just to read the hold — use usage_hold_get.',
     exampleArgs: { threshold: 90, quote: 'set pause above to 90' },
     notes: 'Returns the route\'s answer, with limits.queue and limits.script = the limit now in force for queued and '
-      + 'script-started jobs. Pro-rate paces queued jobs across the week at every threshold, 99 included. The quote must be the human\'s own words in this chat, found in a prompt '
-      + 'they typed here, with one non-question sentence naming the change: the threshold number with a pause, '
-      + 'hold, limit, threshold or cap word, and/or pro-rate, prorate or pace. A refusal (400 invalid_request — '
-      + 'threshold outside 1-99, blank quote, neither field; 403 called_from_headless_job; 403 '
-      + 'human_request_unverified — quote not found in this chat; 403 quote_does_not_name_usage_hold — quote does '
-      + 'not name the change) carries error and reason; show the reason to the human.',
+      + 'script-started jobs. Pro-rate paces queued jobs across the week at every threshold, 99 included. A refusal (400 '
+      + 'invalid_request, 403 called_from_headless_job / human_request_unverified, 409 request_already_used, 500 '
+      + 'usage_hold_write_failed, 503 usage_hold_error) carries error and a reason or details; show it to the human.',
   },
   {
     name: 'scheduler_slots_set',
@@ -1181,21 +1179,14 @@ const MCP_TOOL_CATALOG = [
       + 'saved and wakes waiting jobs. Runs only in a Session Manager chat or terminal session; the caller identity '
       + 'is taken from this session, never from arguments, and a scheduled job is refused.',
     summary: 'Raise or lower the session limit when the human asks.',
-    whenToUse: "Use only when the human asked in this session for a new limit. It needs the human's own words "
-      + 'naming the limit and the number, quoted verbatim from this session, as `quote`, and `cap` set to that '
-      + 'number. One sentence of the quote must be exactly this form: [please|ok|okay|so|now|then] '
-      + 'set|raise|increase|bump|lower|reduce|change [the|our] [session|slot|parallel] limit|cap|slots to '
-      + '<number in digits> [sessions|slots] — nothing else in the sentence, a comma only right after the '
-      + 'lead-in word, no question mark; e.g. "raise the limit to 14". The whole sentence the human typed '
-      + 'around the quote must be that form too, so "don\'t raise the limit to 14" or "raise the limit to 14?" '
-      + 'is refused. Anything else is refused. The route checks the quote against what the human typed in this session; '
-      + 'if the human said it another way, ask them to say it in that form.',
-    whenNotToUse: 'Never on your own initiative, never from a job or script, and never with words you wrote or '
-      + 'paraphrased. Do not use it just to read the limit — use scheduler_slots_get.',
+    whenToUse: 'Use only when the human asked for or agreed to a new session limit in this chat. Pass `quote`, and `cap` '
+      + `set to the number they agreed to. ${HUMAN_ANSWER_RULES}`,
+    whenNotToUse: 'Never on your own initiative, never from a job or script, and never without the '
+      + 'human\'s answer. Do not use it just to read the limit — use scheduler_slots_get.',
     exampleArgs: { cap: 14, quote: 'raise the limit to 14' },
-    notes: 'One instruction allows one change. Returns { ok: true, from, to }. A refusal (400 invalid_request — '
-      + 'cap outside [min, max]; 403 called_from_headless_job / human_request_unverified / '
-      + 'quote_does_not_name_slots) carries error and reason; show the reason to the human.',
+    notes: 'Returns { ok: true, from, to }. A refusal (400 invalid_request — cap outside [min, max]; 403 '
+      + 'called_from_headless_job / human_request_unverified; 409 request_already_used; 500 cap_write_failed) carries '
+      + 'error and a reason or details; show it to the human.',
   },
   {
     name: 'session_manager_help',

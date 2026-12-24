@@ -72,6 +72,11 @@ beforeAll(async () => {
   const ownTests = testsMentioning(SRC).filter((f) => f === 'src/main/lib/util/__tests__/atomicFs.test.cjs');
   expect(ownTests).toHaveLength(1);
   const map = await buildMap(ownTests, { jobs: 1 });
+  // A timed-out or failed coverage run has no coverage, so the CLI would sample
+  // 0 mutants and never touch the file. Fail here, where the reason is visible.
+  const entry = map.files[ownTests[0]];
+  expect(entry).toMatchObject({ passed: true, timedOut: false });
+  expect(Object.keys(entry.coverage)).toEqual([SRC]);
   fs.writeFileSync(mapPath, JSON.stringify(map));
 }, 240000);
 

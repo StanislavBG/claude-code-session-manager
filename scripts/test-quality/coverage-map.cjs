@@ -65,13 +65,15 @@ function runTestFile(file, opts = {}) {
 
   const args = ['vitest', 'run', file];
   if (coverage) {
+    // No --coverage.include: it makes vitest also process every matching file the
+    // test never loaded (the whole of src/ and scripts/), only for parseCoverage to
+    // drop them as zero counts. That was most of the run (20-30 s idle) and hit
+    // the timeout under load, which yields an empty coverage map.
     args.push(
       '--coverage.enabled=true',
       '--coverage.provider=v8',
       '--coverage.reporter=json',
       `--coverage.reportsDirectory=${reportsDir}`,
-      '--coverage.include=src/**',
-      '--coverage.include=scripts/**',
       '--coverage.exclude=**/__tests__/**',
     );
   }

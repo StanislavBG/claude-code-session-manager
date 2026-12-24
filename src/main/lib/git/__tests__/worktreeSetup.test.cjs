@@ -112,15 +112,19 @@ describe('runWorktreeSetup runs', () => {
   });
   it('different mainCwd keys overlap', async () => {
     const d2 = mk();
-    write({ worktreeSetup: [MARK] });
-    writeIn(d2, { worktreeSetup: [MARK] });
-    await Promise.all([
+    // Handshake, not a clock: each setup announces itself, then waits for the
+    // other's marker. Both can pass only if both run at once; on a shared queue
+    // the first gives up at the limit and exits 1.
+    const meet = (other) => `timeout 90 node -e 'const fs=require("fs");fs.writeFileSync("started","");const end=Date.now()+60000;const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(path.join(other, 'started'))}))clearInterval(t);else if(Date.now()>end)process.exit(1)},20)'`;
+    write({ worktreeSetup: [meet(d2)] });
+    writeIn(d2, { worktreeSetup: [meet(dir)] });
+    const [a, b] = await Promise.all([
       runWorktreeSetup({ worktreeCwd: dir, mainCwd: mk() }),
       runWorktreeSetup({ worktreeCwd: d2, mainCwd: mk() }),
     ]);
-    expect(mark(d2).s).toBeLessThan(mark(dir).e);
-    expect(mark(dir).s).toBeLessThan(mark(d2).e);
-  });
+    expect(a.reason).toBe('passed');
+    expect(b.reason).toBe('passed');
+  }, 200_000);
   it('runs while runGateSequence is in flight, and a gate during a setup is not busy', async () => {
     write({ worktreeSetup: [MARK] });
     const slow = parseChain(`timeout 30 node -e 'setTimeout(()=>{},500)'`);

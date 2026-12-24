@@ -1545,6 +1545,13 @@ export interface ScheduleStallEvent {
   byProject: Record<string, Record<string, number>>;
 }
 
+export interface ScheduleLaneLimit {
+  limit: number;
+  window: string | null;
+  percent: number | null;
+  resetsAt: string | null;
+}
+
 export interface ScheduleStateSnapshot {
   config: ScheduleConfig & { supervisor?: SupervisorConfig };
   /** Why the last tick fired (or didn't). Null before the first tick. */
@@ -1568,10 +1575,12 @@ export interface ScheduleStateSnapshot {
   utilizationWindow?: string | null;
   /** Non-null while the when-available gate is holding the queue on utilization: which window, and its reset. */
   utilizationHold?: { window: string | null; percent: number; threshold: number; resetsAt: string | null } | null;
-  /** Cap in force for the binding window: config.utilizationThreshold when utilizationProRate is off, else the queue-lane paced cap (utilizationHold.pacedThreshold), which may be below config.utilizationThreshold on a weekly window and never rises above 99 (or the saved value when that is 99 or more). null with no known reading. */
+  /** Cap in force for the binding window: config.utilizationThreshold when utilizationProRate is off, else the queue-lane paced cap (utilizationHold.pacedThreshold), which may be below config.utilizationThreshold on a weekly window and never rises above 99. null with no known reading. */
   effectiveUtilizationThreshold?: number | null;
   /** Paced queue-lane value (utilizationHold.pacedThreshold) for the binding window, shown in both modes; null with no known reading. */
   utilizationPacePercent?: number | null;
+  /** Limit each automatic lane is judged at now (utilizationHold.laneLimitInForce); a lane is null when pro-rated with no known window. */
+  laneLimits?: { queue: ScheduleLaneLimit | null; script: ScheduleLaneLimit | null };
   /** Poll health — last billing poll result; used to detect stale utilization. */
   pollHealth?: SchedulePollHealth;
   /** Effective concurrency cap and whether it's env-pinned or config-driven. */

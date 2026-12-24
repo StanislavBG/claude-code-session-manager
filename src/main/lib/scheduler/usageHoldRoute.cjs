@@ -4,9 +4,11 @@
 // automatic claude -p runs right now ('pause above'). POST /admin/tasks and
 // script macro presses refuse on scriptJobHold, the PRD queue on queueHold,
 // internal timers (memoryConsolidation, mitigationReview) on hold. Answers
-//   200 { ok: true, hold, threshold, scriptJobHold, queueHold }
+//   200 { ok: true, hold, threshold, proRate, scriptJobHold, queueHold, limits }
 // (scriptJobHold = the 'script' lane hold for script-started Tasks and macro
 // presses; queueHold = the paced 'queue' lane hold automatic PRD dispatch obeys)
+// limits = { queue, script }: the limit each lane is judged at now, held or not
+// ({ limit, window, percent, resetsAt }, or null when pro-rated with no known window),
 // where hold is null when nothing is held, else
 //   { reason, window, percent, threshold, resetsAt, detail } (+ baseThreshold
 // when set) — publicHold below, the same shape every 429 usage_held answers,
@@ -103,6 +105,7 @@ function promptSentenceNamesUsageHold(promptText, quote, patch) {
 
 /**
  * @typedef {import('../../scheduler/utilizationHold.cjs').AutoDispatchHold} AutoDispatchHold
+ * @typedef {import('../../scheduler/utilizationHold.cjs').LaneLimit} LaneLimit
  * @typedef {{
  *   reason: AutoDispatchHold['reason'] | null,
  *   window: string | null,
@@ -161,6 +164,7 @@ function usageHeldBody(hold, hint) {
 /**
  * @param {{ registerRoute: Function }} adminHttp
  * @param {{ usageHold?: () => AutoDispatchHold | null, threshold?: () => number, proRate?: () => boolean,
+ *   limits?: () => { queue: LaneLimit | null, script: LaneLimit | null },
  *   scriptJobHold?: () => AutoDispatchHold | null, queueHold?: () => AutoDispatchHold | null,
  *   setUsageHold?: (patch: { threshold?: number, proRate?: boolean }) => Promise<{ from: number, threshold: number, proRate: boolean }>,
  *   appendAuditEvent?: Function, findHumanPromptContaining?: Function, now?: () => number }} [deps]
@@ -170,6 +174,7 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
   const threshold = deps.threshold || (() => require('../../scheduler.cjs').usageHoldThreshold());
   const scriptJobHold = deps.scriptJobHold || (() => require('../../scheduler.cjs').currentScriptJobHold());
   const queueHold = deps.queueHold || (() => require('../../scheduler.cjs').currentQueueHold());
+  const limits = deps.limits || (() => require('../../scheduler.cjs').currentLaneLimits());
   const proRate = deps.proRate || (() => require('../../scheduler.cjs').usageHoldProRate());
   const setUsageHold = deps.setUsageHold
     || ((/** @type {any} */ p) => require('../../scheduler.cjs').setUtilizationThreshold(p));
@@ -184,6 +189,7 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
     hold: publicHold(usageHold() ?? null),
     scriptJobHold: publicHold(scriptJobHold() ?? null),
     queueHold: publicHold(queueHold() ?? null),
+    limits: limits(),
   });
 
   adminHttp.registerRoute('GET', '/admin/usage-hold', (/** @type {unknown} */ _req, /** @type {import('node:http').ServerResponse} */ res) => {
@@ -198,7 +204,7 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
       sendJson(res, 503, { ok: false, error: 'usage_hold_error', details: e instanceof Error ? e.message : String(e) });
       return;
     }
-    sendJson(res, 200, { ok: true, hold: holds.hold, threshold: t, proRate: pr, scriptJobHold: holds.scriptJobHold, queueHold: holds.queueHold });
+    sendJson(res, 200, { ok: true, hold: holds.hold, threshold: t, proRate: pr, scriptJobHold: holds.scriptJobHold, queueHold: holds.queueHold, limits: holds.limits });
   });
 
   adminHttp.registerRoute('POST', '/admin/usage-hold', async (/** @type {any} */ req, /** @type {any} */ res) => {

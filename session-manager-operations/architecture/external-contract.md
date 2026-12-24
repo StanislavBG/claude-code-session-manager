@@ -847,8 +847,8 @@ With `stream: true`, every refusal before the ledger start line keeps its normal
 
 | Route | MCP tool | Query / body | Answer |
 | --- | --- | --- | --- |
-| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold, proRate, scriptJobHold, queueHold }` |
-| `POST /admin/usage-hold` | `usage_hold_set` | `{ threshold?: int 1..99, proRate?: boolean, quote }` — at least one of `threshold` / `proRate` required | `200 { ok, threshold, proRate, hold, scriptJobHold, queueHold }` |
+| `GET /admin/usage-hold` | `usage_hold_get` | none (a query string is ignored) | `200 { ok: true, hold, threshold, proRate, scriptJobHold, queueHold, limits }` |
+| `POST /admin/usage-hold` | `usage_hold_set` | `{ threshold?: int 1..99, proRate?: boolean, quote }` — at least one of `threshold` / `proRate` required | `200 { ok, threshold, proRate, hold, scriptJobHold, queueHold, limits }` |
 
 Code: `src/main/lib/scheduler/usageHoldRoute.cjs`. `hold` is `currentUsageHold()` (usage lane), `scriptJobHold`
 is `currentScriptJobHold()`, which `POST /admin/tasks` and script macro presses refuse on, and `queueHold` is
@@ -863,7 +863,11 @@ Authorization: Bearer <token>
 Nothing held:
 
 ```json
-{ "ok": true, "hold": null, "threshold": 90, "proRate": false, "scriptJobHold": null, "queueHold": null }
+{ "ok": true, "hold": null, "threshold": 90, "proRate": false, "scriptJobHold": null, "queueHold": null,
+  "limits": {
+    "queue": { "limit": 90, "window": "weekly_all", "percent": 41, "resetsAt": "2026-11-27T18:00:00.000Z" },
+    "script": { "limit": 90, "window": "weekly_all", "percent": 41, "resetsAt": "2026-11-27T18:00:00.000Z" }
+  } }
 ```
 
 Held:
@@ -883,7 +887,11 @@ Held:
   "threshold": 90,
   "proRate": true,
   "scriptJobHold": null,
-  "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 52, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 }
+  "queueHold": { "reason": "utilization-held", "window": "weekly_all", "percent": 93, "threshold": 52, "resetsAt": "2026-11-27T18:00:00.000Z", "detail": "…", "baseThreshold": 90 },
+  "limits": {
+    "queue": { "limit": 52, "window": "weekly_all", "percent": 93, "resetsAt": "2026-11-27T18:00:00.000Z" },
+    "script": { "limit": 99, "window": "weekly_all", "percent": 93, "resetsAt": "2026-11-27T18:00:00.000Z" }
+  }
 }
 ```
 
@@ -899,6 +907,7 @@ Held:
 | `hold.baseThreshold` | The saved "pause above" percent the hold started from; present only when it is a number. |
 | `scriptJobHold` | Same shape as `hold`, judged on the script lane (flat 'pause above'; pro-rated + reserve only when pro-rating is switched on); `null` = scripted runs may start. |
 | `queueHold` | Same shape, judged on the queue lane automatic PRD dispatch obeys (flat 'pause above'; paced only when pro-rating is switched on). |
+| `limits.queue`, `limits.script` | The limit each lane is judged at now, held or not (`currentLaneLimits()`): `limit` for `window`, the live window closest to its own limit. `null` only when pro-rating is on and no window is known. |
 | `threshold` | The saved "pause above" percent (`usageHoldThreshold()`), held or not. |
 | `proRate` | The saved 'Pro-rate across the week' switch (`usageHoldProRate()`, `config.utilizationProRate`). |
 

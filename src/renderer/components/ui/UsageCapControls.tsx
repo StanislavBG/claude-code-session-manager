@@ -11,7 +11,7 @@ export interface UsageCapControlsTestIds {
 }
 
 const PRO_RATE_TITLE =
-  'On: automatic work is paced across the week and the limit rises toward 99% near the reset. Off: automatic work runs freely until the limit.'
+  'On: queued jobs are paced across the week and the limit rises toward 99% near the reset; script-started jobs keep a higher limit. Off: automatic work runs freely until the limit.'
 
 function reportSave(p: Promise<unknown> | unknown, what: string, onFail?: () => void) {
   Promise.resolve(p)
@@ -33,9 +33,8 @@ export function UsageCapControls({ snapshot, testIds }: { snapshot: ScheduleStat
   savedRef.current = saved
   useEffect(() => { setDraft(String(saved)) }, [saved])
 
-  const effective = typeof snapshot.effectiveUtilizationThreshold === 'number'
-    ? Math.round(snapshot.effectiveUtilizationThreshold * 10) / 10
-    : null
+  const queueLimit = snapshot.laneLimits?.queue?.limit ?? null
+  const scriptLimit = snapshot.laneLimits?.script?.limit ?? null
   const pace = typeof snapshot.utilizationPacePercent === 'number'
     ? Math.round(snapshot.utilizationPacePercent * 10) / 10
     : null
@@ -82,9 +81,9 @@ export function UsageCapControls({ snapshot, testIds }: { snapshot: ScheduleStat
           label="Pro-rate across the week"
           onChange={(v) => reportSave(window.api.schedule.setConfig({ utilizationProRate: v }), 'pro-rating')}
         />
-        {proRate && effective != null && effective !== saved && (
-          <span data-testid={testIds.effective} title="Cap in force now for the queue — paced across the week toward 99%">
-            now {effective}%
+        {proRate && queueLimit != null && scriptLimit != null && (
+          <span data-testid={testIds.effective} title="Limits in force now: new work holds when usage reaches them">
+            now {queueLimit}% queued jobs · {scriptLimit}% scripts
           </span>
         )}
       </div>

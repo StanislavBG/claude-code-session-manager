@@ -22,6 +22,8 @@ const props: SchedulerTopBandsProps = {
 let container: HTMLDivElement
 let root: Root
 
+const lane = (limit: number) => ({ limit, window: 'weekly_all', percent: 40, resetsAt: null })
+
 function setSnapshot(effective: number | null | undefined, proRate = true, pace: number | null = null) {
   useScheduleState.setState({
     snapshot: {
@@ -30,6 +32,7 @@ function setSnapshot(effective: number | null | undefined, proRate = true, pace:
       effectiveConcurrency: { cap: 3, free: 3, source: 'pool' },
       effectiveUtilizationThreshold: effective,
       utilizationPacePercent: pace,
+      laneLimits: effective == null ? { queue: null, script: null } : { queue: lane(effective), script: lane(99) },
     } as unknown as ScheduleStateSnapshot,
   })
 }
@@ -64,38 +67,19 @@ async function render() {
 const effective = () => container.querySelector('[data-testid="kpi-threshold-effective"]')
 
 describe('SchedulerTopBands — auto-job limit + pro-rate', () => {
-  it('shows the cap in force when it differs from the editable base', async () => {
-    setSnapshot(99)
+  it('shows the limit in force for queued jobs and scripts', async () => {
+    setSnapshot(57)
     await render()
-    expect(effective()?.textContent).toContain('now 99%')
+    expect(effective()?.textContent).toBe('now 57% queued jobs · 99% scripts')
   })
 
-  it('rounds the cap in force to one decimal', async () => {
-    setSnapshot(94.2857)
-    await render()
-    expect(effective()?.textContent).toContain('now 94.3%')
-    expect(effective()?.getAttribute('title')).toBe('Cap in force now for the queue — paced across the week toward 99%')
-  })
-
-  it('compares the rounded cap: 90.03 beside a base of 90 shows nothing extra', async () => {
-    setSnapshot(90.03)
-    await render()
-    expect(effective()).toBeNull()
-  })
-
-  it('shows the rounded cap when it differs from the base after rounding', async () => {
-    setSnapshot(90.06)
-    await render()
-    expect(effective()?.textContent).toContain('now 90.1%')
-  })
-
-  it('shows nothing extra when the cap equals the base', async () => {
+  it('shows both limits even when they equal the saved limit', async () => {
     setSnapshot(90)
     await render()
-    expect(effective()).toBeNull()
+    expect(effective()?.textContent).toBe('now 90% queued jobs · 99% scripts')
   })
 
-  it('shows nothing extra when the cap is unknown', async () => {
+  it('shows nothing extra when the limits are unknown', async () => {
     setSnapshot(null)
     await render()
     expect(effective()).toBeNull()

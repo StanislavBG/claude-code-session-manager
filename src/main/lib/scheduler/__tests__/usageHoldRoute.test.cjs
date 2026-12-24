@@ -12,7 +12,11 @@ const { registerUsageHoldRoute, publicHold, usageHeldBody } = require('../usageH
 const utilizationHold = require('../../../scheduler/utilizationHold.cjs');
 
 /** Lane deps default to "nothing held" so each test names only what it checks. */
-const LANES = { scriptJobHold: () => null, queueHold: () => null, proRate: () => false };
+const LIMITS = {
+  queue: { limit: 57, window: 'weekly_all', percent: 40, resetsAt: '2026-11-27T18:00:00.000Z' },
+  script: { limit: 99, window: 'weekly_all', percent: 40, resetsAt: '2026-11-27T18:00:00.000Z' },
+};
+const LANES = { limits: () => LIMITS, scriptJobHold: () => null, queueHold: () => null, proRate: () => false };
 
 function fakeRes() {
   const res = new EventEmitter();
@@ -42,7 +46,7 @@ async function call(deps, url) {
 test('nothing held answers hold: null with the threshold', async () => {
   const res = await call({ usageHold: () => null, threshold: () => 90 });
   expect(res.status).toBe(200);
-  expect(res.body).toEqual({ ok: true, hold: null, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold: null, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null, limits: LIMITS });
 });
 
 test('a hold in force is returned as-is, and a query string is ignored', async () => {
@@ -56,7 +60,7 @@ test('a hold in force is returned as-is, and a query string is ignored', async (
   };
   const res = await call({ usageHold: () => hold, threshold: () => 90 }, '/admin/usage-hold?cwd=/x&hold=none');
   expect(res.status).toBe(200);
-  expect(res.body).toEqual({ ok: true, hold, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null, limits: LIMITS });
   expect(res.body.hold).toMatchObject({ window: 'seven_day', percent: 93, threshold: 90, resetsAt: '2026-11-25T08:00:00.000Z' });
 });
 
@@ -111,7 +115,7 @@ test('usageHeldBody keeps detail and hint at the top level only', () => {
 
 test('GET /admin/usage-hold answers through publicHold (baseThreshold forwarded)', async () => {
   const res = await call({ usageHold: () => ({ ...BASE_HOLD, baseThreshold: 90 }), threshold: () => 90 });
-  expect(res.body).toEqual({ ok: true, hold: { ...BASE_HOLD, baseThreshold: 90 }, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, hold: { ...BASE_HOLD, baseThreshold: 90 }, threshold: 90, proRate: false, scriptJobHold: null, queueHold: null, limits: LIMITS });
 });
 
 test('scriptJobHold and queueHold are answered through publicHold beside the existing keys', async () => {
@@ -122,12 +126,12 @@ test('scriptJobHold and queueHold are answered through publicHold beside the exi
     queueHold: () => ({ ...BASE_HOLD, threshold: 40, baseThreshold: 90, lane: 'queue' }),
   });
   expect(res.status).toBe(200);
-  expect(Object.keys(res.body)).toEqual(['ok', 'hold', 'threshold', 'proRate', 'scriptJobHold', 'queueHold']);
+  expect(Object.keys(res.body)).toEqual(['ok', 'hold', 'threshold', 'proRate', 'scriptJobHold', 'queueHold', 'limits']);
   expect(res.body.scriptJobHold).toEqual(BASE_HOLD);
   expect(res.body.queueHold).toEqual({ ...BASE_HOLD, threshold: 40, baseThreshold: 90 });
 });
 
-test.each(['scriptJobHold', 'queueHold'])('a throwing %s dep answers 503 usage_hold_error', async (key) => {
+test.each(['scriptJobHold', 'queueHold', 'limits'])('a throwing %s dep answers 503 usage_hold_error', async (key) => {
   const res = await call({ usageHold: () => null, threshold: () => 90, [key]: () => { throw new Error(`${key} broke`); } });
   expect(res.status).toBe(503);
   expect(res.body).toEqual({ ok: false, error: 'usage_hold_error', details: `${key} broke` });
@@ -147,9 +151,10 @@ function queueHoldFor(config) {
   });
 }
 
-test('saved threshold 99 -> queueHold null; the same reading at 90 is paced-held', async () => {
+test('pro-rate on: the same reading is paced-held at a saved threshold of 99 and of 90', async () => {
   const at99 = await call({ usageHold: () => null, threshold: () => 99, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 99, utilizationProRate: true }) });
-  expect(at99.body.queueHold).toBeNull();
+  expect(at99.body.queueHold).toMatchObject({ reason: 'utilization-held', percent: 60, baseThreshold: 99 });
+  expect(at99.body.queueHold.threshold).toBeCloseTo(51, 5);
   const at90 = await call({ usageHold: () => null, threshold: () => 90, queueHold: queueHoldFor({ firePolicy: 'when-available', utilizationThreshold: 90, utilizationProRate: true }) });
   expect(at90.body.queueHold).toMatchObject({ reason: 'utilization-held', window: "weekly_all", percent: 60 });
 });
@@ -204,7 +209,7 @@ test('POST saves threshold via the setter, audits once, answers holds computed a
   const { res, writes, audits } = await post({ threshold: 40, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' });
   expect(res.status).toBe(200);
   expect(writes).toEqual([{ threshold: 40 }]);
-  expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null });
+  expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null, limits: LIMITS });
   expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1' } }]);
 });
 

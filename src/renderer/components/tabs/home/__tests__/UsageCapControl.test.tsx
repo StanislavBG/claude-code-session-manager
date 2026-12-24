@@ -159,13 +159,13 @@ describe('UsageCapControl', () => {
   })
 
   it('shows the now line only when pro-rate is on', async () => {
-    setSnapshot({ effectiveUtilizationThreshold: 94.2857 })
+    setSnapshot({ laneLimits: { queue: { limit: 57 }, script: { limit: 99 } } })
     await render()
     expect(q('home-usage-cap-effective')).toBeNull()
     expect(container.textContent).not.toContain('rising to 99%')
-    setSnapshot({ effectiveUtilizationThreshold: 94.2857 }, { utilizationProRate: true })
+    setSnapshot({ laneLimits: { queue: { limit: 57 }, script: { limit: 99 } } }, { utilizationProRate: true })
     await render()
-    expect(q('home-usage-cap-effective')?.textContent).toBe('now 94.3%')
+    expect(q('home-usage-cap-effective')?.textContent).toBe('now 57% queued jobs · 99% scripts')
     expect(q('home-usage-prorate')?.getAttribute('aria-checked')).toBe('true')
   })
 

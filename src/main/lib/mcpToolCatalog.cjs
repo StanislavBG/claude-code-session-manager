@@ -1139,8 +1139,10 @@ const MCP_TOOL_CATALOG = [
     whenNotToUse: 'Do not use it to change the threshold or pro-rate switch — that is usage_hold_set, and only on '
       + "the human's words. Not needed before replying in a human chat.",
     exampleArgs: {},
-    notes: 'Read-only, no arguments. Returns the route\'s answer unchanged: { ok: true, hold, threshold, scriptJobHold, '
-      + 'queueHold }. Each hold null = no hold, otherwise { reason, window, percent, threshold, resetsAt, detail }, '
+    notes: 'Read-only, no arguments. Returns the route\'s answer unchanged: { ok: true, hold, threshold, proRate, '
+      + 'scriptJobHold, queueHold, limits }. limits.queue (queued jobs) and limits.script (script-started jobs) give '
+      + 'the limit in force now, held or not: { limit, window, percent, resetsAt }, null when pro-rate is on and no '
+      + 'usage window is known. Each hold null = no hold, otherwise { reason, window, percent, threshold, resetsAt, detail }, '
       + 'with resetsAt the time the hold ends. POST /admin/tasks and script macro presses refuse on scriptJobHold (a '
       + 'reserve band above pause-above), automatic PRD dispatch on queueHold, internal timers on hold; human chats '
       + 'are never held. A failed read (503 usage_hold_error) comes back as an error.',
@@ -1159,7 +1161,8 @@ const MCP_TOOL_CATALOG = [
     whenNotToUse: 'Never from a scheduled job or script, never on your own initiative, and never to lift a hold the '
       + 'human did not ask about. Do not use it just to read the hold — use usage_hold_get.',
     exampleArgs: { threshold: 90, quote: 'set pause above to 90' },
-    notes: 'Returns the route\'s answer. The quote must be the human\'s own words in this chat, found in a prompt '
+    notes: 'Returns the route\'s answer, with limits.queue and limits.script = the limit now in force for queued and '
+      + 'script-started jobs. Pro-rate paces queued jobs across the week at every threshold, 99 included. The quote must be the human\'s own words in this chat, found in a prompt '
       + 'they typed here, with one non-question sentence naming the change: the threshold number with a pause, '
       + 'hold, limit, threshold or cap word, and/or pro-rate, prorate or pace. A refusal (400 invalid_request — '
       + 'threshold outside 1-99, blank quote, neither field; 403 called_from_headless_job; 403 '

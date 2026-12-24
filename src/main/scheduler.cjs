@@ -3335,6 +3335,21 @@ function currentQueueHold() {
 }
 
 /**
+ * The limit in force now for queued PRD jobs and for script-started jobs
+ * (Tasks, macro presses), held or not — GET /admin/usage-hold `limits` and the
+ * snapshot's laneLimits.
+ * @param {unknown} [threshold]
+ * @param {boolean} [proRate]
+ */
+function currentLaneLimits(threshold = usageHoldThreshold(), proRate = usageHoldProRate()) {
+  const args = { threshold, proRate, reading: utilizationReading(), now: Date.now() };
+  return {
+    queue: autoDispatchHold.laneLimitInForce({ ...args, lane: 'queue' }),
+    script: autoDispatchHold.laneLimitInForce({ ...args, lane: 'script' }),
+  };
+}
+
+/**
  * The auto-fix investigation probe is an automatic `claude -p` too, but it is
  * launched from spawnJob's failure path and the periodic auto-fix pass, never
  * through tickBody — so it checks the same hold itself. Returns the hold (and
@@ -3883,6 +3898,7 @@ function buildScheduleStatePayload(state) {
     effectiveUtilizationThreshold: effectiveUtilizationThreshold(state.config?.utilizationThreshold, Date.now(), state.config?.utilizationProRate === true),
     // Paced queue-lane value, always shown as information (utilizationHold.pacedThreshold).
     utilizationPacePercent: utilizationPacePercent(state.config?.utilizationThreshold),
+    laneLimits: currentLaneLimits(state.config?.utilizationThreshold ?? DEFAULT_CONFIG.utilizationThreshold, state.config?.utilizationProRate === true),
     pollHealth: {
       lastPollAt,
       lastPollOk,
@@ -17315,6 +17331,7 @@ module.exports = {
   _getOpenScriptHoldForTests,
   _forgetScriptLaneAlertForTests,
   currentQueueHold,
+  currentLaneLimits,
   writeQueue,
   _setPeriodicReverifyEnabledForTests,
   _setLoadGateForTests,

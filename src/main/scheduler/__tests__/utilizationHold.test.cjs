@@ -374,3 +374,37 @@ test('any lane at 90% weekly: held at the base, lane tagged for queue/script', (
 test('proRatedThreshold with resetsAt in the past stays pinned at the ceiling', () => {
   expect(utilizationHold.proRatedThreshold({ base: 80, window: 'seven_day', resetsAt: PAST, now: NOW })).toBe(99);
 });
+
+// --- pro-rate at 'pause above' 99 (Self, 2026-12-23) ---
+test('pacedThreshold paces a base of 99 too', () => {
+  expect(paced(0, 99)).toBeCloseTo(15, 5);
+  expect(paced(0.5, 99)).toBeCloseTo(57, 5);
+  expect(paced(0.5, 99, 'five_hour')).toBe(99);
+});
+
+test('proRate on at 99: queued jobs held by pace, scripts and usage lanes not; off: nothing held', () => {
+  const r = { known: true, percent: 70, window: 'weekly_all', resetsAt: RESET, windows: [{ window: 'weekly_all', percent: 70, resetsAt: RESET }] };
+  const ev = (lane, proRate) => utilizationHold.evaluateAutoDispatchHold({ firePolicy: null, threshold: 99, reading: r, now: R - WEEK / 2, lane, proRate });
+  expect(ev('queue', true)).toMatchObject({ lane: 'queue', percent: 70, baseThreshold: 99 });
+  expect(ev('queue', true).threshold).toBeCloseTo(57, 5);
+  expect(ev('script', true)).toBeNull();
+  expect(ev(undefined, true)).toBeNull();
+  expect(ev('queue', false)).toBeNull();
+});
+
+test('laneLimitInForce: closest live window, the holding window when held, base or null with no reading', () => {
+  const now = R - WEEK / 2;
+  const soon = new Date(now + 3600 * 1000).toISOString();
+  const read = (weekly) => ({ known: true, percent: 50, window: 'session', resetsAt: soon, windows: [
+    { window: 'session', percent: 50, resetsAt: soon },
+    { window: 'weekly_all', percent: weekly, resetsAt: RESET },
+  ] });
+  const lim = (lane, proRate, reading) => utilizationHold.laneLimitInForce({ threshold: 99, reading, now, lane, proRate });
+  expect(lim('queue', true, read(40))).toEqual({ limit: 57, window: 'weekly_all', percent: 40, resetsAt: RESET });
+  expect(lim('queue', true, read(70))).toEqual({ limit: 57, window: 'weekly_all', percent: 70, resetsAt: RESET });
+  expect(lim('script', true, read(40))).toEqual({ limit: 99, window: 'session', percent: 50, resetsAt: soon });
+  expect(lim('queue', false, read(40))).toMatchObject({ limit: 99, window: 'session' });
+  const unknown = { known: false, percent: null, window: null, resetsAt: null, windows: null };
+  expect(lim('queue', false, unknown)).toEqual({ limit: 99, window: null, percent: null, resetsAt: null });
+  expect(lim('queue', true, unknown)).toBeNull();
+});

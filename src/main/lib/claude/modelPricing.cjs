@@ -4,8 +4,8 @@
  * modelPricing.cjs — the current price of each Claude model id, and the dollar cost of one
  * usage bucket. Pure: no I/O, no imports, never throws.
  *
- * Source: the `claude-api` skill's model and prompt-caching reference, cached 2026-11-03,
- * read on 2026-11-21. Prices are dollars per million tokens.
+ * Source: the `claude-api` skill's model and prompt-caching reference, cached 2026-12-10,
+ * read on 2026-12-23. Prices are dollars per million tokens.
  *
  * Cache writes cost CACHE_WRITE_5M_MULTIPLIER × input for the 5-minute cache and
  * CACHE_WRITE_1H_MULTIPLIER × input for the 1-hour cache, on every model. Cache writes whose split
@@ -23,8 +23,8 @@
 
 const row = (input, output, cacheRead) => Object.freeze({ input, output, cacheRead });
 
-// cacheRead is stated outright by the reference for Fable 5.2, Fable 5.1, Fable 5, Opus 5.5 and
-// Sonnet 5.5 (and their Mythos twins). Every other row's cacheRead is derived from the general
+// cacheRead is stated outright by the reference for Fable 5.2, Fable 5.1, Fable 5, Opus 5.6 / 5.5
+// and Sonnet 5.6 / 5.5 (and their Mythos twins). Every other row's cacheRead is derived from the general
 // rule, 0.1 × input: opus-5, opus-4-8, opus-4-7, opus-4-6, sonnet-5, sonnet-4-6, haiku-5-5, haiku-4-5.
 const MODEL_PRICES = Object.freeze({
   'claude-fable-5-2': row(8, 40, 0.20),
@@ -33,11 +33,13 @@ const MODEL_PRICES = Object.freeze({
   'claude-mythos-5-1': row(10, 50, 0.25),
   'claude-fable-5': row(10, 50, 1.00),
   'claude-mythos-5': row(10, 50, 1.00),
+  'claude-opus-5-6': row(4, 20, 0.20),
   'claude-opus-5-5': row(4, 20, 0.20),
   'claude-opus-5': row(5, 25, 0.50),
   'claude-opus-4-8': row(5, 25, 0.50),
   'claude-opus-4-7': row(5, 25, 0.50),
   'claude-opus-4-6': row(5, 25, 0.50),
+  'claude-sonnet-5-6': row(2, 10, 0.10),
   'claude-sonnet-5-5': row(2, 10, 0.10),
   'claude-sonnet-5': row(2, 10, 0.20),
   'claude-sonnet-4-6': row(3, 15, 0.30),
@@ -53,11 +55,11 @@ const CACHE_WRITE_1H_MULTIPLIER = 2;
 const FAMILY_FALLBACK = Object.freeze([
   ['fable', 'claude-fable-5-2'],
   ['mythos', 'claude-mythos-5-2'],
-  ['opus', 'claude-opus-5-5'],
-  ['sonnet', 'claude-sonnet-5-5'],
+  ['opus', 'claude-opus-5-6'],
+  ['sonnet', 'claude-sonnet-5-6'],
   ['haiku', 'claude-haiku-5-5'],
 ]);
-const DEFAULT_ID = 'claude-sonnet-5-5';
+const DEFAULT_ID = 'claude-sonnet-5-6';
 
 // Bedrock-style provider prefixes: `anthropic.`, `us.anthropic.`, `global.anthropic.`, …
 const PROVIDER_PREFIX_RE = /^(?:[a-z0-9-]+\.)*anthropic\./;

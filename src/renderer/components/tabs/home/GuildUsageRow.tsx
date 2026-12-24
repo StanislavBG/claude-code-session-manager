@@ -106,7 +106,7 @@ export function GuildStatCards({ inUse, total, segmentColors }: { inUse: number;
           )}
         </div>
         <UsageBar pct={weekly} tick={holdLine} fill="bg-guild-gold" />
-        {holdLine != null && <div className="text-[12px] text-fg-dim">Hold line at {holdLine}%</div>}
+        {holdLine != null && <div className="text-[12px] text-fg-dim">Hold line at {formatPctValue(holdLine)}%</div>}
       </Card>
       <Card testId="guild-card-session" title="Current session use" meta={threshold != null ? `pauses at ${threshold}%` : undefined}>
         <div className="text-[28px] font-bold leading-none">{session != null ? `${formatPctValue(session)}%` : '—'}</div>

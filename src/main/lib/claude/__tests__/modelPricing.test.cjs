@@ -20,8 +20,8 @@ describe('MODEL_PRICES', () => {
       'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2',
       'claude-haiku-4-5', 'claude-haiku-5-5',
       'claude-mythos-5', 'claude-mythos-5-1', 'claude-mythos-5-2',
-      'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5',
-      'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5',
+      'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-6',
+      'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6',
     ].sort());
     expect(Object.isFrozen(MODEL_PRICES)).toBe(true);
     expect(Object.isFrozen(MODEL_PRICES['claude-opus-5-5'])).toBe(true);
@@ -42,6 +42,10 @@ describe('priceForModel', () => {
     expect(priceForModel('claude-opus-5-5')).toEqual({ id: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2, estimated: false });
     expect(priceForModel('claude-opus-5')).toEqual({ id: 'claude-opus-5', input: 5, output: 25, cacheRead: 0.5, estimated: false });
   });
+  it('prices Opus 5.6 and Sonnet 5.6 from their own rows', () => {
+    expect(priceForModel('claude-opus-5-6')).toEqual({ id: 'claude-opus-5-6', input: 4, output: 20, cacheRead: 0.2, estimated: false });
+    expect(priceForModel('claude-sonnet-5-6')).toEqual({ id: 'claude-sonnet-5-6', input: 2, output: 10, cacheRead: 0.1, estimated: false });
+  });
   it('matches a dated id, a [1m] id and an @ id', () => {
     expect(priceForModel('claude-opus-4-8-20260115')).toMatchObject({ id: 'claude-opus-4-8', estimated: false });
     expect(priceForModel('claude-opus-5-5[1m]')).toMatchObject({ id: 'claude-opus-5-5', estimated: false });
@@ -53,19 +57,19 @@ describe('priceForModel', () => {
     expect(priceForModel('anthropic.claude-sonnet-4-6')).toMatchObject({ id: 'claude-sonnet-4-6', estimated: false });
   });
   it('does not match a wrong-length date suffix or other continuations', () => {
-    expect(priceForModel('claude-opus-5-2026')).toMatchObject({ id: 'claude-opus-5-5', estimated: true });
-    expect(priceForModel('claude-opus-5-55')).toMatchObject({ id: 'claude-opus-5-5', estimated: true });
+    expect(priceForModel('claude-opus-5-2026')).toMatchObject({ id: 'claude-opus-5-6', estimated: true });
+    expect(priceForModel('claude-opus-5-55')).toMatchObject({ id: 'claude-opus-5-6', estimated: true });
   });
   it('prices an unknown id as the newest row of its family, estimated', () => {
     expect(priceForModel('claude-fable-9')).toMatchObject({ id: 'claude-fable-5-2', estimated: true });
     expect(priceForModel('claude-mythos-9')).toMatchObject({ id: 'claude-mythos-5-2', estimated: true });
-    expect(priceForModel('claude-opus-3')).toMatchObject({ id: 'claude-opus-5-5', estimated: true });
-    expect(priceForModel('claude-sonnet-3-7')).toMatchObject({ id: 'claude-sonnet-5-5', estimated: true });
+    expect(priceForModel('claude-opus-3')).toMatchObject({ id: 'claude-opus-5-6', estimated: true });
+    expect(priceForModel('claude-sonnet-3-7')).toMatchObject({ id: 'claude-sonnet-5-6', estimated: true });
     expect(priceForModel('claude-haiku-3')).toMatchObject({ id: 'claude-haiku-5-5', estimated: true });
   });
-  it('prices a familyless or missing id as sonnet-5-5, estimated', () => {
+  it('prices a familyless or missing id as sonnet-5-6, estimated', () => {
     for (const id of ['gpt-x', '<synthetic>', '', undefined, null, 42]) {
-      expect(priceForModel(id)).toEqual({ id: 'claude-sonnet-5-5', input: 2, output: 10, cacheRead: 0.1, estimated: true });
+      expect(priceForModel(id)).toEqual({ id: 'claude-sonnet-5-6', input: 2, output: 10, cacheRead: 0.1, estimated: true });
     }
   });
 });

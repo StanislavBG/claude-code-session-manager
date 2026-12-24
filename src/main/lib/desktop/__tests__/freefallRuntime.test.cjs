@@ -1071,6 +1071,20 @@ describe('darwin', () => {
   });
 });
 
+describe('drive task stopped while its remote-input check runs', () => {
+  test.each([['stopTask', true], ['stopTask', false], ['stop', true], ['stopAllSync', true]])('%s (check answers %s): stopped, nothing spawned', async (stopName, answer) => {
+    let release = null;
+    const h = driveHarness({ env: WL, probeRemoteInput: () => new Promise((r) => { release = r; }) });
+    const p = h.rt.runTask(DRIVE);
+    while (!release) await tick();
+    expect((await h.rt.runTask({ text: 'b', mode: 'guide' })).reason).toBe('busy');
+    await h.rt[stopName]();
+    release(answer);
+    expect(await p).toEqual({ ok: false, outcome: 'stopped', output: '' });
+    expect(h.spawns).toHaveLength(0);
+  });
+});
+
 describe('stopTask while the brain is installing or starting', () => {
   const PIN = { kernelSource: 'sm', smSupervisedDrive: true, smRepo: 'o/r', smReleaseTag: 'vT', smAssets: { 'darwin-arm64': { name: 'x.tar.gz', sha256: 'a' } } };
   /** Holds the first await at `point` open until release(); brain and client are fakes. */

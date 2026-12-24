@@ -140,10 +140,11 @@ function writeClaudeStub() {
 // Bounded (PRD_AUTHORING.md §1) — 100 x 50ms = 5s, never an unbounded wait.
 async function waitForMarker(markerPath) {
   for (let i = 0; i < 100; i++) {
-    if (fs.existsSync(markerPath)) return JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+    // The file exists before the stub has finished writing it: keep polling until it parses.
+    try { return JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch { /* absent or half-written */ }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error(`HALT: ${markerPath} never appeared after 5s — spawnInvestigation likely skipped the spawn`);
+  throw new Error(`HALT: ${markerPath} never appeared complete after 5s — spawnInvestigation likely skipped the spawn`);
 }
 
 test('spawnInvestigation: the real probe child carries --disallowedTools, the timeout-shim PATH, and CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', async () => {

@@ -455,24 +455,29 @@ function createFreefallRuntime(opts = {}) {
     if (drive) {
       const kr = driveKernelRefusal();
       if (kr) return { ok: false, reason: kr };
-      if ((await checkInstalled()).installed) {
-        const rr = await remoteInputRefusal();
-        if (rr) return withMessage({ ok: false, reason: rr });
-      }
-      // `supervised` is not a schema field: only trusted callers set it after parsing.
-      if (!input || input.supervised !== true || !isOwnerPresent()) return { ok: false, reason: 'drive-needs-owner' };
     }
     if (task) return { ok: false, reason: 'busy' };
-    const { provider, hostedConsent } = readSettings();
-    const yes = LOCAL_PROVIDER_RE.test(provider) || hostedConsent === true;
-    if (!yes) return { ok: false, reason: 'hosted-provider-needs-consent' };
+    // Claimed before the first await, so a stop during any check below cancels this task.
     const slot = { child: null };
     task = slot;
     // Before the client exists stopTask can only mark the slot, so every await below checks it, ahead of
     // the step's own failure: stop() also kills the brain, which would otherwise read as 'brain-exited'.
     const stoppedEarly = () => ({ ok: false, outcome: 'stopped', output: '' });
     try {
+      if (drive) {
+        if ((await checkInstalled()).installed) {
+          const rr = slot.stopped ? null : await remoteInputRefusal();
+          if (!slot.stopped && rr) return withMessage({ ok: false, reason: rr });
+        }
+        if (slot.stopped) return stoppedEarly();
+        // `supervised` is not a schema field: only trusted callers set it after parsing.
+        if (!input || input.supervised !== true || !isOwnerPresent()) return { ok: false, reason: 'drive-needs-owner' };
+      }
+      const { provider, hostedConsent } = readSettings();
+      const yes = LOCAL_PROVIDER_RE.test(provider) || hostedConsent === true;
+      if (!yes) return { ok: false, reason: 'hosted-provider-needs-consent' };
       const found = await checkInstalled();
+      if (slot.stopped) return stoppedEarly();
       if (!found.installed) return { ok: false, reason: 'not-installed' };
       if (platform === 'darwin') {
         const problems = await macProblems(found.dir, v.mode);

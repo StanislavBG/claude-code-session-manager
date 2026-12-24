@@ -81,10 +81,12 @@ function splitFrontmatter(raw) {
  *
  * `criteria` (structured acceptance criteria, prdCriteria.cjs) is a one-line
  * JSON array of { id, statement, check: { kind, spec? } } — see parseCriteria.
+ *
+ * `mission` (a mission PRD's brief) is a one-line JSON object — see parseMission.
  */
 
-const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'planReview']);
-const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'planReview'];
+const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'planReview']);
+const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'planReview'];
 // Mirrors modelCatalog.cjs CATALOG_FLOOR.effortLevels. A closed set so the
 // value is always safe as a frontmatter line and as a --effort argv token.
 const PRD_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -236,6 +238,29 @@ function parseCriteria(raw) {
   return arr;
 }
 
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Parse the `mission` value — the brief as a one-line JSON object. Only the
+ * object shape is checked here; the brief's own rules live in
+ * lib/scheduler/missionBrief.cjs and apply at create time. Null when malformed.
+ */
+function parseMission(raw) {
+  let obj;
+  try { obj = JSON.parse(String(raw ?? '')); } catch { return null; }
+  return isPlainObject(obj) ? obj : null;
+}
+
+/**
+ * The brief as one line of JSON. JSON.stringify leaves U+2028/U+2029 bare, and
+ * the line regexes that read frontmatter (`.`) stop at them, so escape both.
+ */
+function formatMission(mission) {
+  return JSON.stringify(mission).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
 function arraysEqual(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b)) return false;
   return a.length === b.length && a.every((v, i) => v === b[i]);
@@ -298,6 +323,11 @@ function applyKey(fm, key, after) {
     case 'criteria': {
       const list = parseCriteria(after);
       if (list && list.length) fm.criteria = list;
+      return;
+    }
+    case 'mission': {
+      const brief = parseMission(after);
+      if (brief) fm.mission = brief;
       return;
     }
     case 'quietMachine':
@@ -401,7 +431,7 @@ function parsePrdFile(text) {
 
     if (RECOGNIZED_KEYS.has(key)) {
       applyKey(fm, key, after);
-      if (key === 'dependsOn' || key === 'artifactPaths' || key === 'fixes' || key === 'riskTools' || key === 'preflight' || key === 'criteria') {
+      if (key === 'dependsOn' || key === 'artifactPaths' || key === 'fixes' || key === 'riskTools' || key === 'preflight' || key === 'criteria' || key === 'mission') {
         if (fm[key]) {
           if (!fm._raw) fm._raw = {};
           fm._raw[key] = { line, parsed: fm[key] };
@@ -455,6 +485,15 @@ function serializePrdFile(fm, body) {
       out.push(cached && cached.line.trim() === line ? cached.line : line);
       continue;
     }
+    if (key === 'mission') {
+      if (!isPlainObject(v)) continue;
+      // Compare against the original line, not cached.parsed: that is the same
+      // object as fm.mission, so an in-place edit would look unchanged.
+      const json = formatMission(v);
+      const before = cached && parseMission(cached.line.slice(cached.line.indexOf(':') + 1));
+      out.push(before && formatMission(before) === json ? cached.line : `mission: ${json}`);
+      continue;
+    }
     if (key === 'fixes') {
       const line = `fixes: ${JSON.stringify(v.map((f) => ({ prd: f.prd, missKind: f.missKind, reason: f.reason })))}`;
       out.push(cached && cached.line.trim() === line ? cached.line : line);
@@ -504,6 +543,8 @@ module.exports = {
   formatQuotedInlineList,
   parseFixes,
   parseCriteria,
+  parseMission,
+  formatMission,
   isArtifactOnlyDeclaration,
   RECOGNIZED_KEYS,
   PRD_EFFORT_LEVELS,

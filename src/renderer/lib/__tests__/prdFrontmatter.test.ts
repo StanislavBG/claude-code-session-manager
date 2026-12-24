@@ -329,3 +329,58 @@ describe('prdFrontmatter planId round-trip (renderer + main parser)', () => {
     expect(main.parsePrdFile('---\ntitle: p\nplanId: a b, [c]\n---\nx\n').frontmatter.planId).toBeUndefined()
   })
 })
+
+describe('prdFrontmatter mission', () => {
+  const BRIEF = {
+    goal: 'say "hi": it\'s key: value',
+    notes: 'line one\n---\nmission: nope\r\n---\n# not a comment',
+    odd: 'line\u2028sep\u2029par',
+    nested: { list: ['a, b', '[c]'], n: 3, off: false, none: null },
+  }
+  const CRITERIA = 'criteria: [{"id":"ac-1","statement":"s","check":{"kind":"judge"}}]'
+  const file = (...lines: string[]) =>
+    `---\ntitle: x\ncwd: /tmp\nestimateMinutes: 5\n${lines.map((l) => `${l}\n`).join('')}---\n# Goal\n\nbody\n`
+
+  it('a hostile brief survives parse, emit and parse again, right after criteria', async () => {
+    const start = parsePrdFile(file(CRITERIA, 'planReview: required'))
+    const text = serializePrdFile({ ...start.frontmatter, mission: BRIEF }, start.body)
+    const lines = text.split('\n')
+    const at = lines.findIndex((l) => l.startsWith('mission: '))
+    expect(lines[at - 1]).toBe(CRITERIA)
+    expect(lines[at + 1]).toBe('planReview: required')
+
+    const again = parsePrdFile(text)
+    expect(again.frontmatter.mission).toEqual(BRIEF)
+    expect(again.body).toBe(start.body)
+    expect(serializePrdFile(again.frontmatter, again.body)).toBe(text)
+
+    // The main-process mirror reads and writes the same bytes.
+    // @ts-expect-error — CJS main module has no type declarations
+    const main = await import('../../../main/lib/prd/prdFrontmatter.cjs') as any
+    const viaMain = main.parsePrdFile(text)
+    expect(viaMain.frontmatter.mission).toEqual(BRIEF)
+    expect(main.serializePrdFile(viaMain.frontmatter, viaMain.body)).toBe(text)
+  })
+
+  it('emits mission without criteria, keeps an unedited line, writes an edit', () => {
+    const text = file('mission: { "goal": "g" }')
+    const { frontmatter, body } = parsePrdFile(text)
+    expect(serializePrdFile(frontmatter, body)).toBe(text)
+    expect(serializePrdFile({ ...frontmatter, mission: { goal: 'changed' } }, body)).toBe(
+      file('mission: {"goal":"changed"}'),
+    )
+  })
+
+  it.each(['{not json', '[{"a":1}]', '"text"', '42', 'null', '', "'{\"a\":1}'"])('drops a broken value: %s', (value) => {
+    const { frontmatter, body } = parsePrdFile(file(`mission: ${value}`))
+    expect(frontmatter).not.toHaveProperty('mission')
+    expect(serializePrdFile(frontmatter, body)).toBe(file())
+  })
+
+  it('a PRD without mission round-trips byte for byte', () => {
+    const text = file(CRITERIA, 'planReview: required')
+    const { frontmatter, body } = parsePrdFile(text)
+    expect(frontmatter).not.toHaveProperty('mission')
+    expect(serializePrdFile(frontmatter, body)).toBe(text)
+  })
+})

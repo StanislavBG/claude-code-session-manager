@@ -61,13 +61,16 @@ export type PrdFrontmatter = {
   disposition?: 'append' | 'new-head'
   // Durable wave identity stamped by the main-process createPrd(); API-owned.
   planId?: string
+  // A mission PRD's brief, one line of JSON on disk. Only its object shape is
+  // checked here; the main process applies the brief's rules at create time.
+  mission?: Record<string, unknown>
   // Unrecognized keys round-trip via `extras`.
   extras?: Record<string, RawValue>
   // Original raw line per recognized key. Used to preserve quote style and
   // spacing on round-trip when the in-memory value still parses to the same
   // thing. The form editor never sets this — it's only populated by
   // parsePrdFile. The serializer prefers _raw when the cached value matches.
-  _raw?: Record<string, { line: string; parsed: string | number | string[] | null }>
+  _raw?: Record<string, { line: string; parsed: string | number | string[] | Record<string, unknown> | null }>
 }
 
 // Raw value preserves the original text band so we can round-trip without
@@ -93,9 +96,12 @@ const RECOGNIZED_KEYS = new Set<keyof PrdFrontmatter>([
   'dependsOn',
   'disposition',
   'planId',
+  'mission',
 ])
 
 // Emit order is stable so opening+saving without edits is byte-identical.
+// `mission` is not listed: it follows `criteria`, which this module keeps in
+// `extras`, so serializePrdFile places it there.
 const EMIT_ORDER: Array<keyof PrdFrontmatter> = [
   'title',
   'cwd',
@@ -156,6 +162,37 @@ function parseInlineList(raw: string): string[] | null {
     .filter((s) => s.length > 0)
 }
 
+/** Mirrors prdFrontmatter.cjs's parseMission: a JSON object, else null. */
+function parseMission(raw: string): Record<string, unknown> | null {
+  let obj: unknown
+  try {
+    obj = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  return isPlainObject(obj) ? obj : null
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+/** Mirrors prdFrontmatter.cjs's formatMission: U+2028/U+2029 would split the line. */
+function formatMission(mission: Record<string, unknown>): string {
+  return JSON.stringify(mission).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+}
+
+/** The `mission:` line to write, or null when there is no brief to write. */
+function missionLine(fm: PrdFrontmatter): string | null {
+  if (!isPlainObject(fm.mission)) return null
+  const json = formatMission(fm.mission)
+  // Re-parse the original line rather than trusting cached.parsed: that is the
+  // same object as fm.mission, so an in-place edit would look unchanged.
+  const line = fm._raw?.mission?.line
+  const before = line === undefined ? null : parseMission(line.slice(line.indexOf(':') + 1))
+  return line !== undefined && before && formatMission(before) === json ? line : `mission: ${json}`
+}
+
 function arraysEqual(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return false
   return a.length === b.length && a.every((v, i) => v === b[i])
@@ -210,10 +247,11 @@ export function parsePrdFile(text: string): ParsedPrdFile {
       applyKey(fm, key, after)
       // Cache the original line + parsed value so the serializer can prefer
       // the original verbatim text when the in-memory value still matches.
-      if (key === 'dependsOn') {
-        if (fm.dependsOn) {
+      if (key === 'dependsOn' || key === 'mission') {
+        const parsed = fm[key]
+        if (parsed) {
           if (!fm._raw) fm._raw = {}
-          fm._raw[key] = { line, parsed: fm.dependsOn }
+          fm._raw[key] = { line, parsed }
         }
       } else {
         const parsed = parseScalar(after)
@@ -269,6 +307,11 @@ function applyKey(fm: PrdFrontmatter, key: string, after: string): void {
       // is left unset.
       const list = parseInlineList(after)
       if (list) fm.dependsOn = list
+      return
+    }
+    case 'mission': {
+      const brief = parseMission(after)
+      if (brief) fm.mission = brief
       return
     }
     case 'planId':
@@ -336,13 +379,19 @@ export function serializePrdFile(fm: PrdFrontmatter, body: string): string {
     }
     out.push(`${key}: ${serializeScalar(v as string)}`)
   }
+  let mission = missionLine(fm)
   if (fm.extras) {
     for (const k of Object.keys(fm.extras)) {
       const band = fm.extras[k]
       if (!band || !band.lines.length) continue
       out.push(band.lines.join('\n'))
+      if (k === 'criteria' && mission !== null) {
+        out.push(mission)
+        mission = null
+      }
     }
   }
+  if (mission !== null) out.push(mission)
 
   const fmText = out.join('\n')
   // Body is emitted verbatim — the parse regex's optional trailing `\r?\n?`

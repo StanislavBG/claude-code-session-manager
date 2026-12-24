@@ -114,7 +114,9 @@ test('a slow reconcile() pass emits exactly one warn with the per-phase breakdow
   expect(meta.phaseMs).toHaveProperty('flatPrdSweep');
   expect(meta.phaseMs).toHaveProperty('prdDirResolve');
   expect(meta.phaseMs).toHaveProperty('parseLoop');
+  expect(meta.phaseMs).toHaveProperty('rowRefresh');
   expect(meta.phaseMs).toHaveProperty('historyLookup');
+  expect(meta.phaseMs).toHaveProperty('discovery');
   expect(meta.phaseMs).toHaveProperty('queueWrite');
   expect(meta.phaseMs.historyLookup).toBeGreaterThanOrEqual(RECONCILE_SLOW_PASS_MS);
   expect(typeof meta.prdFileCount).toBe('number');

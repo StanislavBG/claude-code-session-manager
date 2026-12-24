@@ -141,7 +141,7 @@ const { expandHome } = require('./lib/util/expandHome.cjs');
 const { hasDownstreamValidator } = require('./lib/prd/planValidator.cjs');
 const promptSessionTranscript = require('./promptSessionTranscript.cjs');
 const { verifyRun, captureArtifactEvidence, parseLog, scanSentinel, scanForeignWipPathsClaim } = require('./runVerify.cjs');
-const { latestTerminalOutcomeForSlug, COMPLETED_EQUIVALENT_VERDICTS } = require('./lib/scheduler/terminalRunOutcome.cjs');
+const { latestTerminalOutcomeForSlug, createTerminalOutcomeLookup, COMPLETED_EQUIVALENT_VERDICTS } = require('./lib/scheduler/terminalRunOutcome.cjs');
 const { isFixPlanSlug, classifyDiscoveredFixPlan, resolveIsFixPlan, fixPlanRecordPath } = require('./lib/scheduler/fixPlanSlug.cjs');
 const { landedSinceRun, landedOnMainSince } = require('./lib/scheduler/landedSinceRun.cjs');
 const { declaredPathsForPrd, issuedAtForPrd, extractDeclaredPaths } = require('./lib/prd/prdDeclaredPaths.cjs');
@@ -2453,6 +2453,8 @@ async function reconcilePass(state) {
   }
   phaseMs.parseLoop = Date.now() - phaseStartMs;
 
+  phaseStartMs = Date.now();
+
   const next = [];
   const seen = new Set();
   // Terminal (completed/failed) jobs whose .md vanished from disk BEFORE
@@ -2621,11 +2623,15 @@ async function reconcilePass(state) {
   // ScheduleJobSchema (e.g. the 1021/1022 incident's `"status": "queued"`) —
   // see the repair pass below, right after historyBySlug is available.
   const invalidJobs = Array.isArray(state.invalidJobs) ? state.invalidJobs : [];
+  phaseMs.rowRefresh = Date.now() - phaseStartMs;
+
   phaseStartMs = Date.now();
   const historyBySlug = (unmatchedSlugs.length > 0 || terminalDroppedNeedingHistoryCheck.length > 0 || invalidJobs.length > 0)
     ? await queueHistory.historyTerminalBySlug()
     : new Map();
   phaseMs.historyLookup = Date.now() - phaseStartMs;
+
+  phaseStartMs = Date.now();
 
   // Backfill: any terminal job dropped above whose slug isn't already in
   // history.jsonl gets written now, before its row is gone for good. This is
@@ -2647,11 +2653,16 @@ async function reconcilePass(state) {
   // continue` below) — a quarantined row simply vanished from state.jobs
   // with no log of what its bad status actually was and no repair, which is
   // how the 1021/1022 rows sat invisible for 4+ hours (2026-08-07).
+  //
+  // One lazy run-folder snapshot serves the repair loop and the discovery loop
+  // below. Neither loop awaits, so it cannot go stale; add an await between
+  // here and the end of discovery and you need a fresh lookup after it.
+  const terminalOutcomeFor = createTerminalOutcomeLookup({ runsDir: schedulerPaths.runsDir() });
   let repairedInvalidCount = 0;
   for (const inv of invalidJobs) {
     if (seen.has(inv.slug)) continue; // a valid row for this slug already exists
     const oldStatus = inv.row?.status;
-    const hist = historyBySlug.get(inv.slug) ?? latestTerminalOutcomeForSlug(inv.slug, { runsDir: schedulerPaths.runsDir() });
+    const hist = historyBySlug.get(inv.slug) ?? terminalOutcomeFor(inv.slug);
     if (hist) {
       // Never resurrect: this slug already has a durable terminal record
       // elsewhere (history.jsonl or a run sidecar) — repairing its corrupted
@@ -2817,7 +2828,7 @@ async function reconcilePass(state) {
     // guard above inert. Fall back to reading the slug's own newest run
     // sidecars straight off disk — same "don't resurrect an already-terminal
     // slug" intent, independent of history.jsonl's existence.
-    const fallback = latestTerminalOutcomeForSlug(slug, { runsDir: schedulerPaths.runsDir() });
+    const fallback = terminalOutcomeFor(slug);
     if (fallback) {
       if (fallback.status === 'completed') {
         historyArchiveCandidates.push({ slug, status: fallback.status, finishedAt: fallback.finishedAt });
@@ -2986,6 +2997,7 @@ async function reconcilePass(state) {
     console.warn(`[scheduler] reconcile: ${staleNewDiscoveryCount} PRD(s) discovered this pass were already older than one poll interval with no prior queue row`);
   }
   const sorted = next.sort((a, b) => b.slug.localeCompare(a.slug));
+  phaseMs.discovery = Date.now() - phaseStartMs;
 
   // Move terminal jobs past the retention window out to history.jsonl so
   // queue.json (mutation cost, broadcast payload, pickNextBatch scan) stays

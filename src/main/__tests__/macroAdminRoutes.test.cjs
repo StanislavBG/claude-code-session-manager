@@ -1332,6 +1332,33 @@ test('project-video save by sm is checked on its mission; an update keeps, repla
   humanLedger._resetForTests();
 });
 
+test('project-video save by sm with no mission is refused even when the global sm.md allows every tool', async () => {
+  humanLedger._resetForTests();
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-macro-home-'));
+  config.addAllowedRoot(home); // the persona reader refuses paths outside the allowed roots
+  tmpDirs.push(home);
+  const prevHome = process.env.HOME;
+  try {
+    const { cwd, adminHttp, getChangedCount } = await setupDelete({ checkProjectVideoToolRunnable: realRunnableCheck });
+    process.env.HOME = home;
+    expect(os.homedir()).toBe(home);
+    writePersona(home, 'sm', '*');
+    const origin = 'sess-pv-sm-star';
+    humanLedger.recordHumanPrompt(origin, PH_TEXT);
+
+    const res = await pvSave(adminHttp, cwd, origin, { label: 'PvSmStar', agentName: 'sm' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Set `mission` to a mission that lists');
+    expect(getChangedCount()).toBe(0);
+    const list = await adminHttp.call('GET', '/admin/macros', { query: { cwd } });
+    expect(list.body.macros.map((m) => m.label)).not.toContain('PvSmStar');
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    humanLedger._resetForTests();
+  }
+});
+
 test('a non-project-video save never runs the project-video check', async () => {
   let called = 0;
   const { cwd, adminHttp } = await setupDelete({ checkProjectVideoToolRunnable: async () => { called += 1; return { ok: false, error: 'no' }; } });

@@ -390,6 +390,19 @@ describe('runToolJob — project-video runnable check', () => {
     expect(refused.error).toContain('Set `mission` to a mission that lists');
   });
 
+  it.each([['tools: *', ['*']], ['no tools list', null]])('with the real check: a stored sm tool with no mission is refused while sm has %s', async (_label, smTools) => {
+    const { checkProjectVideoToolRunnable: real } = require('../projectVideoToolCheck.cjs');
+    const check = (input) => real(input, {
+      assertAgentTypeWritable: async () => {},
+      resolvePrdPersonaForSpawn: async () => ({ personaPath: '/sm.md', tools: smTools, refusal: null }),
+    });
+    const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));
+    const { handlers } = setup({ checkProjectVideoToolRunnable: check, dispatchMacroJob, listMacros: vi.fn(async () => [tool({ mission: undefined })]) });
+    const r = await handlers['macros:dispatch-job']({}, { ...good, macroId: 'tool-v', inputValues: { topic: 'cats' } });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining('Set `mission` to a mission that lists') });
+    expect(dispatchMacroJob).not.toHaveBeenCalled();
+  });
+
   it('never checks a built-in macro', async () => {
     const check = vi.fn(async () => ({ ok: false, error: 'no' }));
     const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));

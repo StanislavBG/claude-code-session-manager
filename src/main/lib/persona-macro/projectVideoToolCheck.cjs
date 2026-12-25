@@ -7,8 +7,9 @@
  * A Project Video tool runs as a headless scheduled job, so:
  *   1. what it runs on — its mission, else its agent — must resolve as a PRD
  *      agentType (a shipped mission, or a file in <cwd>/.claude/missions/,
- *      <cwd>/.claude/agents/ or ~/.claude/agents/), and
- *   2. when that file declares a tools list, the job is scoped to it, so
+ *      <cwd>/.claude/agents/ or ~/.claude/agents/),
+ *   2. agent sm must have a mission, whatever sm.md's tools line says, and
+ *   3. when that file declares a tools list, the job is scoped to it, so
  *      that list must include the SM MCP save tools the run calls.
  *
  * The MCP name rule mirrors scripts/scheduler-mcp-server.cjs jobToolScope
@@ -74,6 +75,18 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, mission, job } = 
   if (!runsOn || typeof runsOn !== 'string') {
     return { ok: false, error: `${PERSONA_PREFIX} no mission or persona (agentName) is set.` };
   }
+
+  const needed = [['project_video_write', PROJECT_VIDEO_WRITE_ID]];
+  if (job && job.review === true) needed.push(['project_video_review_write', PROJECT_VIDEO_REVIEW_WRITE_ID]);
+  // Before sm's tools are read: with every tool allowed, plain sm would run with no video instructions.
+  if (!mission && agentName === MISSION_AGENT) {
+    return {
+      ok: false,
+      error: `Agent '${MISSION_AGENT}' has no video instructions of its own. `
+        + `Set \`mission\` to a mission that lists ${needed.map(([, id]) => id).join(', ')} (a shipped mission or a file in <cwd>/.claude/missions/), or the run cannot save its video.`,
+    };
+  }
+
   try {
     await assertWritable(cwd, runsOn);
   } catch (err) {
@@ -99,18 +112,13 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, mission, job } = 
   if (!scope) return { ok: true };
 
   const names = mcpToolNamesFromScope(scope);
-  const needed = [['project_video_write', PROJECT_VIDEO_WRITE_ID]];
-  if (job && job.review === true) needed.push(['project_video_review_write', PROJECT_VIDEO_REVIEW_WRITE_ID]);
   const missing = needed.filter(([name]) => !names.has(name)).map(([, id]) => id);
   if (missing.length === 0) return { ok: true };
 
-  const fix = !mission && agentName === MISSION_AGENT
-    ? `Set \`mission\` to a mission that lists ${missing.join(', ')} (a shipped mission or a file in <cwd>/.claude/missions/)`
-    : `Add ${missing.join(', ')} to the tools: line of ${persona.personaPath}`;
   return {
     ok: false,
     error: `${mission ? 'Mission' : 'Persona'} '${runsOn}' lists its tools, and a scheduled job can call only the MCP tools its ${kind} lists. `
-      + `${fix}, or the run cannot save its video.`,
+      + `Add ${missing.join(', ')} to the tools: line of ${persona.personaPath}, or the run cannot save its video.`,
   };
 }
 

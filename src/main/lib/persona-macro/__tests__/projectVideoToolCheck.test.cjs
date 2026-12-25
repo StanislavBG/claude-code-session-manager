@@ -147,13 +147,40 @@ describe('checkProjectVideoToolRunnable with a mission', () => {
     expect(r.error).toContain("agentType 'gone' does not resolve");
   });
 
-  it('sm with no mission is told to set one, never to edit sm', async () => {
-    for (const mission of [undefined, null]) {
-      const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission, job: { review: true } }, namedDeps({ sm: ['Read'] }));
-      expect(r.ok).toBe(false);
-      expect(r.error).toContain(`Set \`mission\` to a mission that lists ${PROJECT_VIDEO_WRITE_ID}, ${PROJECT_VIDEO_REVIEW_WRITE_ID}`);
-      expect(r.error).not.toContain('/sm.md');
+  const SM_TOOLS = {
+    'a tools list without the save tool': ['Read'],
+    'a tools list with the save tool': ['Read', PROJECT_VIDEO_WRITE_ID, PROJECT_VIDEO_REVIEW_WRITE_ID],
+    'tools: *': ['*'],
+    'no tools line': null,
+  };
+  const smRefusal = (ids) => ({
+    ok: false,
+    error: expect.stringContaining(`Set \`mission\` to a mission that lists ${ids} (a shipped mission or a file in <cwd>/.claude/missions/)`),
+  });
+
+  it.each(Object.entries(SM_TOOLS))('refuses sm with no mission before reading sm.md: %s', async (_label, tools) => {
+    const errors = new Set();
+    for (const mission of [undefined, null, '']) {
+      const deps = namedDeps({ sm: tools });
+      const plain = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission, job: {} }, deps);
+      expect(plain).toEqual(smRefusal(PROJECT_VIDEO_WRITE_ID));
+      expect(plain.error).not.toContain(PROJECT_VIDEO_REVIEW_WRITE_ID);
+      const review = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', mission, job: { review: true } }, deps);
+      expect(review).toEqual(smRefusal(`${PROJECT_VIDEO_WRITE_ID}, ${PROJECT_VIDEO_REVIEW_WRITE_ID}`));
+      expect(deps.asked).toEqual([]);
+      errors.add(review.error);
     }
+    // The message does not depend on sm.md: the same as for an sm that does not resolve.
+    errors.add((await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'sm', job: { review: true } }, namedDeps({}))).error);
+    expect(errors.size).toBe(1);
+  });
+
+  it('another agent needs no mission: no tools line is ok, a list without the save tool names its file', async () => {
+    const deps = namedDeps({ open: null, scoped: ['Read'] });
+    expect(await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'open', job: {} }, deps)).toEqual({ ok: true });
+    const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'scoped', job: {} }, deps);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain(`Add ${PROJECT_VIDEO_WRITE_ID} to the tools: line of /scoped.md`);
   });
 });
 

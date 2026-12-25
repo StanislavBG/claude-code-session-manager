@@ -5,13 +5,14 @@
  * contextStart.cjs — measured size of an agent's context at the start of a
  * session: the token count of the first main-chain model reply of the newest
  * session of one agent in one project. Measured from a transcript, never
- * estimated. Never throws.
+ * estimated. Never throws. File reads are asynchronous and one at a time: this
+ * runs in the Electron main process, where a synchronous scan freezes the app.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { readHead, parseJsonLines } = require('./effectiveModelInfo.cjs');
+const { parseJsonLines } = require('./effectiveModelInfo.cjs');
 const { resolveEpicTranscriptPath } = require('../epic/epicTranscriptPath.cjs');
 
 const MAX_SESSIONS = 20;
@@ -59,12 +60,34 @@ function firstReplyUsage(text) {
 }
 
 /**
+ * First `maxBytes` of a file; null on any read failure.
+ * @param {string} filePath
+ * @param {number} maxBytes
+ * @returns {Promise<string|null>}
+ */
+async function readHeadAsync(filePath, maxBytes) {
+  try {
+    const handle = await fs.promises.open(filePath, 'r');
+    try {
+      const { size } = await handle.stat();
+      const buffer = Buffer.alloc(Math.min(maxBytes, size));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return buffer.toString('utf8', 0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {string} cwd
  * @param {string|null} agentType
  * @param {Record<string, any>} deps
- * @returns {SessionLike[]}
+ * @returns {Promise<SessionLike[]>}
  */
-function collectSessions(cwd, agentType, deps) {
+async function collectSessions(cwd, agentType, deps) {
   /** @type {Map<string, SessionLike>} */
   const byId = new Map();
   try {
@@ -80,10 +103,10 @@ function collectSessions(cwd, agentType, deps) {
     const opsPath = deps.opsPath || require('../opsOwnership.cjs').opsPath;
     const dir = opsPath(cwd, 'prompt-sessions');
     const files = [];
-    for (const name of fs.readdirSync(dir)) {
+    for (const name of await fs.promises.readdir(dir)) {
       if (!name.endsWith('.json') || name === 'active-index.json') continue;
       try {
-        files.push({ file: path.join(dir, name), mtimeMs: fs.statSync(path.join(dir, name)).mtimeMs });
+        files.push({ file: path.join(dir, name), mtimeMs: (await fs.promises.stat(path.join(dir, name))).mtimeMs });
       } catch {
         // vanished
       }
@@ -95,7 +118,7 @@ function collectSessions(cwd, agentType, deps) {
       if (found >= MAX_SESSIONS || read >= MAX_ARCHIVE_FILES) break;
       read++;
       try {
-        const s = JSON.parse(fs.readFileSync(f.file, 'utf8'))?.session;
+        const s = JSON.parse(await fs.promises.readFile(f.file, 'utf8'))?.session;
         if (matches(s, agentType)) {
           found++;
           if (!byId.has(s.claudeSessionId)) byId.set(s.claudeSessionId, s);
@@ -121,12 +144,12 @@ async function readContextStart({ cwd, agentType = null, deps = {} } = {}) {
     const { projectRootOf } = deps.activeSessions || require('../activeSessions.cjs');
     const root = projectRootOf(path.resolve(cwd));
     const homeDir = deps.homeDir || os.homedir();
-    for (const s of collectSessions(root, agentType || null, deps)) {
+    for (const s of await collectSessions(root, agentType || null, deps)) {
       try {
         const id = s.claudeSessionId || '';
-        const filePath = resolveEpicTranscriptPath({ cwd: root, claudeSessionId: id, deps: { homeDir } }).path;
+        const filePath = resolveEpicTranscriptPath({ cwd: root, claudeSessionId: id, session: s, deps: { homeDir } }).path;
         if (!filePath) continue;
-        const head = readHead(filePath, MAX_HEAD_BYTES, {});
+        const head = await readHeadAsync(filePath, MAX_HEAD_BYTES);
         if (!head) continue;
         const r = firstReplyUsage(head);
         if (r) return { tokens: r.tokens, measuredAt: r.measuredAt, claudeSessionId: id, model: r.model };

@@ -135,10 +135,14 @@ function archivedWorktreeDirs(cwd, sid, statSync) {
 }
 
 /**
- * @param {{ cwd: string, claudeSessionId: string, deps?: object }} opts
+ * `session` is the Epic's own record, for a caller that already holds it: its `cwd` and `worktree`
+ * are used as they are, and neither active-index.json nor the archive folder is read or cached.
+ * Its `claudeSessionId` must be the one asked for.
+ *
+ * @param {{ cwd: string, claudeSessionId: string, session?: object|null, deps?: object }} opts
  * @returns {{ path: string|null, candidates: string[], existsAnywhere: boolean, existingPaths: string[] }}
  */
-function resolveEpicTranscriptPath({ cwd, claudeSessionId, deps = {} } = {}) {
+function resolveEpicTranscriptPath({ cwd, claudeSessionId, session = null, deps = {} } = {}) {
   if (!cwd || typeof cwd !== 'string' || !claudeSessionId || typeof claudeSessionId !== 'string') {
     return emptyResult();
   }
@@ -150,12 +154,15 @@ function resolveEpicTranscriptPath({ cwd, claudeSessionId, deps = {} } = {}) {
   const projectsDir = path.join(deps.homeDir || os.homedir(), '.claude', 'projects');
   const file = (dir) => path.join(projectsDir, encodeCwd(dir), `${claudeSessionId}.jsonl`);
 
+  const given = session && typeof session === 'object' ? { given: session } : null;
+  const loadSessions = () => given || cachedSessions(cwd, deps, statSync);
+
   const worktreeDirs = [];
   // Project cwd recorded on the Epic — the caller's `cwd` may itself be the vanished worktree
   // path, whose encoding is not where a merged/swept Epic's transcript lives.
   const recordedCwds = [];
   try {
-    const sessions = cachedSessions(cwd, deps, statSync);
+    const sessions = loadSessions();
     let inIndex = false;
     for (const s of Object.values(sessions)) {
       if (s && s.claudeSessionId === claudeSessionId) {
@@ -164,14 +171,14 @@ function resolveEpicTranscriptPath({ cwd, claudeSessionId, deps = {} } = {}) {
         worktreeDirs.push(...launchDirsOf(s.worktree));
       }
     }
-    if (!inIndex) worktreeDirs.push(...archivedWorktreeDirs(cwd, claudeSessionId, statSync));
+    if (!inIndex && !given) worktreeDirs.push(...archivedWorktreeDirs(cwd, claudeSessionId, statSync));
   } catch {
     // unreadable ops state → fall through to whatever candidates we have
   }
 
   let spawnCwd = cwd;
   try {
-    spawnCwd = resolveEpicSpawnCwd({ cwd, claudeSessionId, deps: { ...deps, readActiveIndex: () => ({ sessions: cachedSessions(cwd, deps, statSync) }) } }) || cwd;
+    spawnCwd = resolveEpicSpawnCwd({ cwd, claudeSessionId, deps: { ...deps, readActiveIndex: () => ({ sessions: loadSessions() }) } }) || cwd;
   } catch {
     spawnCwd = cwd;
   }

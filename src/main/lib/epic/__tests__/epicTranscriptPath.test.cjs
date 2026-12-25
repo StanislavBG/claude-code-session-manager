@@ -162,6 +162,19 @@ test('index read once across N calls when unchanged; re-read after a touch', () 
   expect(reads).toBe(2);
 });
 
+test('a given session finds the worktree transcript with no index and no archive, and caches nothing', () => {
+  put(projFile(wtDir));
+  let reads = 0;
+  const deps = { homeDir: home, readActiveIndex: () => { reads++; return { sessions: {} }; } };
+  const r = resolveEpicTranscriptPath({ cwd, claudeSessionId: SID, session: epic({ cwd }), deps });
+  expect(r.path).toBe(projFile(wtDir));
+  expect(r.candidates).toEqual([projFile(cwd), projFile(wtDir)]);
+  expect(reads).toBe(0);
+  // Nothing was cached: the next plain call reads the index itself and does not know the worktree.
+  expect(resolve(deps).candidates).toEqual([projFile(cwd)]);
+  expect(reads).toBe(1);
+});
+
 // ─── project in a subfolder of its repo ───
 
 const subEpic = (subdir) => epic({ worktree: { dir: wtDir, subdir, branch: 'b', baseCwd: cwd, status: 'active' } });

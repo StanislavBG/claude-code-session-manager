@@ -25,8 +25,8 @@ const asst = (o) => JSON.stringify({
   type: 'assistant', isSidechain: !!o.side, timestamp: o.ts || '2026-01-01T00:00:00Z',
   message: { model: o.model || 'claude-opus-5', usage: { input_tokens: o.i || 1, cache_creation_input_tokens: o.c || 2, cache_read_input_tokens: o.r || 3 } },
 });
-function transcript(id, lines) {
-  const dir = path.join(home, '.claude', 'projects', encodeCwd(cwd));
+function transcript(id, lines, launchDir = cwd) {
+  const dir = path.join(home, '.claude', 'projects', encodeCwd(launchDir));
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${id}.jsonl`), lines.join('\n') + '\n');
 }
@@ -73,6 +73,15 @@ test('newest completed session exists only in archive', async () => {
   const r = await run(null, { act: sess('act', { createdAt: '2026-01-01T00:00:00Z' }) });
   expect(r.claudeSessionId).toBe('arch');
   expect(r.tokens).toBe(9);
+});
+
+test('archived session whose transcript lives under its worktree folder', async () => {
+  const dir = path.join(home, 'wt', 'epic-1');
+  transcript('arch', [asst({ i: 5 })], dir);
+  fs.writeFileSync(path.join(archive, 'x.json'), JSON.stringify({ session: sess('arch', { cwd, worktree: { dir, status: 'merged' } }) }));
+  const r = await run(null);
+  expect(r?.claudeSessionId).toBe('arch');
+  expect(r.tokens).toBe(10);
 });
 
 test('malformed archive file is skipped', async () => {

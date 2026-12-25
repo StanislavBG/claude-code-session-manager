@@ -197,7 +197,8 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
 
 /**
  * runEpicSettle({ cwd, epicId }, deps) → { action, reason?, slug? }
- * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held'.
+ * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held' |
+ * 'digest-handed-off'.
  */
 async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
   const {
@@ -319,6 +320,14 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
         { outcome: 'digest', digestKey: settle.digestKey, held: true },
       );
       return { action: 'digest-held' };
+    }
+    if (sent && sent.disposition === 'handed-off') {
+      await appendResponseEvent(
+        cwd, epicId,
+        `Plan digest handed to a fresh session (${sent.slug}) because this chat was idle`,
+        { outcome: 'digest', digestKey: settle.digestKey },
+      );
+      return { action: 'digest-handed-off' };
     }
     await appendResponseEvent(
       cwd, epicId,

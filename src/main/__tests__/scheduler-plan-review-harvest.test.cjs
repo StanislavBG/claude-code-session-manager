@@ -425,6 +425,101 @@ describe('plan review harvest', () => {
     });
   });
 
+  describe('where the digest goes', () => {
+    const HANDLER = '70-report-reviewed-x';
+    const JOB = '13-plan-review-validate';
+    let chatReportStore;
+    let prevHome;
+    beforeEach(() => {
+      // After the outer cache clear, so this is the scheduler's own instance.
+      chatReportStore = require('../lib/epic/chatReportStore.cjs');
+      prevHome = process.env.SM_SCHEDULER_HOME;
+      process.env.SM_SCHEDULER_HOME = path.join(cwd, 'scheduler-home');
+      fs.mkdirSync(process.env.SM_SCHEDULER_HOME);
+      const index = require('../lib/epic/epicMint.cjs').activeIndexPath(cwd);
+      fs.mkdirSync(path.dirname(index), { recursive: true });
+      fs.writeFileSync(index, JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active', claudeSessionId: 'claude-1' } }, events: {} }));
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
+      else process.env.SM_SCHEDULER_HOME = prevHome;
+    });
+    const harvest = async (structured, { cold = true, planRows = rows(), ...over } = {}) => {
+      const send = vi.fn(async () => ({ disposition: 'delivered' }));
+      const createPrd = vi.fn(async () => ({ ok: true, filename: `${HANDLER}.md` }));
+      const appendEvent = vi.fn(async () => true);
+      await harvestPlanReview(reviewJob(), EPIC, null, {
+        rows: planRows, readStructured: () => structured, readModel: () => 'm', sendPrompt: send,
+        reportDeps: { readCacheState: () => ({ cold }), createPrd, appendEvent, ...over },
+      });
+      return { send, createPrd, appendEvent };
+    };
+    const expectSentToChat = ({ send, createPrd }) => {
+      expect(send.mock.calls).toEqual([[EPIC, expect.stringContaining('PLAN REVIEWED: 12-validate (round 1)'), { origin: 'scheduler', heldKind: 'scheduler-notice' }]]);
+      expect(createPrd).not.toHaveBeenCalled();
+      expect(chatReportStore.notesFor('claude-1').text).toBe('');
+    };
+    const expectHandedOff = ({ send, createPrd }) => {
+      expect(send).not.toHaveBeenCalled();
+      expect(createPrd).toHaveBeenCalledTimes(1);
+      expect(chatReportStore.findByHandler(HANDLER)).toMatchObject({ sessionId: 'claude-1', kind: 'reviewed', state: 'handling' });
+      expect(chatReportStore.findByHandler(JOB)).toBeNull();
+    };
+
+    test('amend to a cold chat: a fresh session handles it', async () => {
+      expectHandedOff(await harvest(amendReview));
+    });
+
+    test.each([['amend', amendReview], ['ok', okReview]])('%s to a warm chat: sent to the chat', async (_n, review) => {
+      expectSentToChat(await harvest(review, { cold: false }));
+    });
+
+    test.each([['amend', amendReview], ['ok', okReview]])('%s with SM_FRESH_REPORTS=0: sent to the chat', async (_n, review) => {
+      vi.stubEnv('SM_FRESH_REPORTS', '0');
+      expectSentToChat(await harvest(review));
+    });
+
+    test('ok to a busy chat: sent to the chat', async () => {
+      expectSentToChat(await harvest(okReview, { isBusy: (id) => id === EPIC }));
+    });
+
+    test.each([['released by this harvest', false], ['released earlier', true]])('ok to a cold chat, %s: an event and a note, no job and no turn', async (_n, early) => {
+      if (early) await recordPlanRelease({ cwd, epicId: EPIC, validateSlug: '12-validate', by: 'timeout' });
+      const { send, createPrd, appendEvent } = await harvest(okReview);
+      expect(send).not.toHaveBeenCalled();
+      expect(createPrd).not.toHaveBeenCalled();
+      expect(appendEvent.mock.calls).toEqual([[cwd, EPIC, expect.stringContaining('PLAN REVIEWED'), { prdSlug: JOB }]]);
+      const entry = chatReportStore.findByHandler(JOB);
+      expect(entry).toMatchObject({ sessionId: 'claude-1', kind: 'reviewed', state: 'noted' });
+      expect(entry.summary).toMatch(/^[^\n]*12-validate[^\n]*$/);
+      expect(chatReportStore.notesFor('claude-1').text).toContain(entry.summary);
+    });
+
+    test('ok to a cold chat whose note cannot be stored: still delivered', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const open = vi.spyOn(chatReportStore, 'open').mockImplementationOnce(() => { throw new Error('disk full'); });
+      const out = await harvest(okReview);
+      open.mockRestore();
+      err.mockRestore();
+      expectHandedOff(out);
+    });
+
+    test('ok with landed findings to a cold chat: a fresh session handles it', async () => {
+      const planRows = rows().map((r) => (r.slug === '10-a' ? { ...r, status: 'completed', runId: 'x' } : r));
+      const review = {
+        prds: [
+          { prd: '10-a', decision: 'amend', findings: [{ severity: 'Critical', check: 'edge-case', text: 'landed gap' }] },
+          { prd: '11-b', decision: 'ok', findings: [] },
+        ],
+        planFindings: [],
+      };
+      expectHandedOff(await harvest(review, { planRows }));
+      expect(readPlanReview(cwd, EPIC, '12-validate').release.by).toBe('auto');
+      expect(chatReportStore.findByHandler(HANDLER).prompt).toContain('landed gap');
+    });
+  });
+
   describe('two Sessions with a plan of the same bare name', () => {
     const OTHER = 'def456';
     const member = (slug, sourcePromptId) => ({ slug, cwd, status: 'pending', sourcePromptId });

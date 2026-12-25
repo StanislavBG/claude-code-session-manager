@@ -9,7 +9,7 @@
 
 'use strict';
 
-import { test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -18,7 +18,11 @@ const {
   runEpicSettle,
   scheduleEpicSettle,
 } = require('../lib/epic/epicValidationHook.cjs');
-const { notifyOriginatingTab, readValidatorGateMs, armSettleAfterValidatorBudgetKill } = require('../scheduler.cjs');
+const { notifyOriginatingTab, readValidatorGateMs, armSettleAfterValidatorBudgetKill, sendEpicReport, remote } = require('../scheduler.cjs');
+const prdCreate = require('../lib/prd/prdCreate.cjs');
+const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
+const chatReportStore = require('../lib/epic/chatReportStore.cjs');
+const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
 const os = require('node:os');
 const { gateTimeoutMs } = require('../lib/scheduler/definitionOfDone.cjs');
 
@@ -496,4 +500,87 @@ test('runEpicSettle: one macro row + one ordinary uncovered row still sweeps the
   const res = await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps);
   expect(res.action).toBe('sweep-queued');
   expect(deps.createPrd.mock.calls[0][0].dependsOn).toEqual(['o']);
+});
+
+// ─── digest routing: a cold chat's digest goes to a fresh session ───────────
+
+describe('runEpicSettle with sendEpicReport', () => {
+  const HANDLER = '70-report-settled-x';
+  let home; let prevHome; let cwd; let createPrd;
+  beforeEach(() => {
+    prevHome = process.env.SM_SCHEDULER_HOME;
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'settle-route-'));
+    process.env.SM_SCHEDULER_HOME = path.join(home, 'scheduler');
+    fs.mkdirSync(process.env.SM_SCHEDULER_HOME);
+    cwd = path.join(home, 'project');
+    const index = activeIndexPath(cwd);
+    fs.mkdirSync(path.dirname(index), { recursive: true });
+    fs.writeFileSync(index, JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active', claudeSessionId: 'claude-1' } }, events: {} }));
+    createPrd = vi.spyOn(prdCreate, 'createPrd').mockResolvedValue({ ok: true, filename: `${HANDLER}.md` });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
+    else process.env.SM_SCHEDULER_HOME = prevHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const settleWith = async ({ cold = true, events = [checkin('1-a', 1), verdict('1-a', 'verified', 2)], ...over } = {}) => {
+    const send = vi.fn(async () => ({ disposition: 'delivered' }));
+    const readCacheState = vi.fn(() => ({ cold }));
+    const deps = settleDeps(events, {
+      readVerdictFiles: async () => [],
+      sendPrompt: (epicId, prompt, extra) => sendEpicReport(
+        { cwd, epicId, kind: 'settled', prompt, extra },
+        { sendPrompt: send, readCacheState, appendEvent: async () => true, ...over },
+      ),
+    });
+    const res = await runEpicSettle({ cwd, epicId: EPIC }, deps);
+    return { send, readCacheState, deps, res };
+  };
+  const expectSentToChat = ({ send, res }) => {
+    expect(res).toEqual({ action: 'digest-sent' });
+    expect(send.mock.calls).toEqual([[EPIC, expect.stringContaining('PLAN SETTLED'), { origin: 'scheduler', heldKind: 'settle-digest' }]]);
+    expect(createPrd).not.toHaveBeenCalled();
+  };
+
+  test('cold chat: a fresh session gets the digest, and the same settle is not reported twice', async () => {
+    const { send, readCacheState, deps, res } = await settleWith();
+    expect(res).toEqual({ action: 'digest-handed-off' });
+    expect(send).not.toHaveBeenCalled();
+    expect(readCacheState).toHaveBeenCalledWith(expect.objectContaining({ cwd, claudeSessionId: 'claude-1' }));
+    expect(createPrd).toHaveBeenCalledWith(expect.objectContaining({ agentType: 'report-handler' }), remote, { internalMint: true });
+    expect(chatReportStore.findByHandler(HANDLER)).toMatchObject({ sessionId: 'claude-1', kind: 'settled', state: 'handling' });
+    expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
+    const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
+    expect(text).toContain(HANDLER);
+    expect(meta).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
+
+    const again = await settleWith({ events: [
+      checkin('1-a', 1), verdict('1-a', 'verified', 2),
+      { id: 'd', kind: 'response', at: at(3), text, ...meta },
+    ] });
+    expect(again.res.action).toBe('none');
+    expect(createPrd).toHaveBeenCalledTimes(1);
+  });
+
+  test('warm chat: the digest goes to the chat', async () => {
+    expectSentToChat(await settleWith({ cold: false }));
+  });
+
+  test('SM_FRESH_REPORTS=0: a cold chat still gets the digest', async () => {
+    vi.stubEnv('SM_FRESH_REPORTS', '0');
+    expectSentToChat(await settleWith());
+  });
+
+  test('busy chat, paused queue or an Epic without a session id: the digest goes to the chat', async () => {
+    expectSentToChat(await settleWith({ isBusy: (id) => id === EPIC }));
+    const machineState = schedulerPaths.machineStatePath();
+    fs.writeFileSync(machineState, JSON.stringify({ paused: { reason: 'manual', since: at(1), resumeAt: null } }));
+    expectSentToChat(await settleWith());
+    fs.rmSync(machineState);
+    fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active' } }, events: {} }));
+    expectSentToChat(await settleWith());
+  });
 });

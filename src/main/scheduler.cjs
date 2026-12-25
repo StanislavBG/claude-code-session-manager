@@ -130,7 +130,7 @@ const { validatorEstimateMinutes } = require('./lib/epic/epicSweepValidator.cjs'
 const gitTreeGuard = require('./scheduler/gitTreeGuard.cjs');
 const prdPaths = require('./scheduler/prdPaths.cjs');
 const sessionsStore = require('./sessionsStore.cjs');
-const { enqueueExternalPrompt } = require('./chatRunner.cjs');
+const { enqueueExternalPrompt, isTabBusy } = require('./chatRunner.cjs');
 const { appendResponseEventIfKnown, appendResponseEventWithReason } = require('./promptSessionEvents.cjs');
 const { postArtifactReadyNotice } = require('./lib/epic/artifactNotice.cjs');
 const { buildReviewNotice, selectDueReviewNotices, formatReviewNotice, holdMsFromEnv, buildPreflightHoldNotice, preflightHoldNoticeKey } = require('./lib/scheduler/reviewNotice.cjs');
@@ -154,6 +154,8 @@ const planReviewHold = require('./scheduler/planReviewHold.cjs');
 const planReviewStore = require('./lib/scheduler/planReviewStore.cjs');
 const chatReportStore = require('./lib/epic/chatReportStore.cjs');
 const { applyReportResult } = require('./lib/epic/reportHandlerApply.cjs');
+const { routeReport } = require('./lib/epic/reportRouter.cjs');
+const { readChatCacheState } = require('./lib/epic/chatCacheState.cjs');
 const { buildPlanReviewInput, planReviewScopeFromPrd, clipObjective } = require('./lib/epic/planReviewInput.cjs');
 const { harvestPlanRecords, saveValidatorVerdicts } = require('./lib/scheduler/planRecordHarvest.cjs');
 const artifactStore = require('./lib/epic/artifactStore.cjs');
@@ -5189,6 +5191,38 @@ async function loadValidatorCriteriaContext(job, { runChecks = true, httpRetry }
   }
 }
 
+/** The Epic chat's CLI session id, or null when the index does not name one. */
+function epicChatSessionId(cwd, epicId) {
+  try {
+    return readActiveIndex(cwd).sessions?.[epicId]?.claudeSessionId || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Send one automatic report to its Epic chat, or to a fresh report-handler job
+ * when that chat's prompt cache has expired (reportRouter.cjs). `extra` reaches
+ * the chat send unchanged. `deps.sendPrompt` replaces the chat send; the other
+ * deps override routeReport's. Never throws.
+ * @param {{ cwd: string, epicId: string, kind: 'settled'|'reviewed', prompt: string, extra: object }} report
+ * @param {Record<string, any>} [deps]
+ */
+function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt = enqueueExternalPrompt, ...deps } = {}) {
+  return routeReport({
+    cwd, epicId, kind, prompt,
+    sessionId: epicChatSessionId(cwd, epicId),
+    send: () => sendPrompt(epicId, prompt, extra),
+  }, {
+    isBusy: isTabBusy,
+    isQueuePaused: async () => Boolean((await readQueue()).paused),
+    // Scheduler-internal mint: the handler's slug is timestamped, so the
+    // cross-Epic duplicate guard is skipped.
+    createPrd: (input) => prdCreate.createPrd(input, remote, { internalMint: true }),
+    ...deps,
+  });
+}
+
 function defaultScheduleSettle({ cwd, epicId }) {
   const deps = {
     loadJobs: async () => (await readQueue()).jobs || [],
@@ -5205,7 +5239,9 @@ function defaultScheduleSettle({ cwd, epicId }) {
     },
     readGateMs: readValidatorGateMs,
     jobBudget: { factor: budget.JOB_BUDGET_FACTOR, ceilingMs: budget.JOB_BUDGET_CEILING_MS },
-    sendPrompt: (tabId, prompt, extra) => enqueueExternalPrompt(tabId, prompt, { ...(extra || {}), origin: 'scheduler' }),
+    sendPrompt: (tabId, prompt, extra) => sendEpicReport({
+      cwd, epicId: tabId, kind: 'settled', prompt, extra: { ...(extra || {}), origin: 'scheduler' },
+    }),
     appendResponseEvent: appendResponseEventIfKnown,
   };
   epicValidationHook.scheduleEpicSettle({ cwd, epicId }, (args) => epicValidationHook.runEpicSettle(args, deps));
@@ -5574,7 +5610,7 @@ async function notifyOriginatingTab(job, {
       }
     }
     if (job.agentType === 'plan-reviewer' && (job.status === 'completed' || job.status === 'failed' || job.status === 'needs_review')) {
-      await harvestPlanReview(job, epicId, logPath, { readStructured: readStructuredFromLog, readModel: readModelFromLog, sendPrompt, rows: planReviewRows, store: planReviewStoreImpl });
+      await harvestPlanReview(job, epicId, logPath, { readStructured: readStructuredFromLog, readModel: readModelFromLog, sendPrompt, rows: planReviewRows, store: planReviewStoreImpl, reportDeps: { appendEvent: appendResponseEvent } });
     }
     if (job.agentType === 'report-handler' && isNotifiableTerminalStatus(job.status)) {
       await harvestReportHandler(job, logPath, { readStructured: readStructuredFromLog, sendPrompt, appendEvent: appendResponseEvent });
@@ -5904,6 +5940,34 @@ function noStructuredOutputReason(logPath, deps = {}) {
 }
 
 /**
+ * An all-ok review of a released plan asks nothing of the planner. When its chat
+ * is cold, record it as an Epic event and a note for the chat's next turn, with
+ * no job and no turn. Returns false when the digest must be delivered instead.
+ */
+async function noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }, deps = {}) {
+  const { env = process.env, isBusy = isTabBusy, readCacheState = readChatCacheState, appendEvent = appendResponseEventIfKnown } = deps;
+  const { cwd, slug } = job;
+  try {
+    const sessionId = epicChatSessionId(cwd, epicId);
+    if (env.SM_FRESH_REPORTS === '0' || !sessionId || isBusy(epicId)) return false;
+    if (readCacheState({ cwd, claudeSessionId: sessionId })?.cold !== true) return false;
+    chatReportStore.open({ cwd, epicId, sessionId, kind: 'reviewed', prompt: text, handlerSlug: slug });
+    const summary = `Plan review of ${validateSlug} (round ${round}): every PRD is ok, no findings, and the plan is released.`;
+    if (!chatReportStore.markNoted(slug, summary)) return false;
+  } catch (e) {
+    console.error('[scheduler] noteOkReviewToColdChat: delivering the digest instead', slug, e);
+    return false;
+  }
+  // The note is stored, so a failed event must not deliver the digest as well.
+  try {
+    if (!await appendEvent(cwd, epicId, text, { prdSlug: slug })) console.error('[scheduler] noteOkReviewToColdChat: event not recorded', epicId, slug);
+  } catch (e) {
+    console.error('[scheduler] noteOkReviewToColdChat: event failed', epicId, slug, e);
+  }
+  return true;
+}
+
+/**
  * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
  * save the round, auto-release an all-ok plan (an unusable review releases as
  * 'review-failed'), and send the planner's Epic ONE digest per (validateSlug,
@@ -5912,7 +5976,8 @@ function noStructuredOutputReason(logPath, deps = {}) {
  * completed run with valid output; that run saves the review and sends ONE
  * second 'PLAN REVIEWED (late)' digest (no release — the plan already released).
  * The sent round + kind is persisted in the record (`digestSent`) so a restart
- * does not resend. Never throws.
+ * does not resend. `deps.reportDeps` reaches sendEpicReport and
+ * noteOkReviewToColdChat. Never throws.
  */
 async function harvestPlanReview(job, epicId, logPath, deps = {}) {
   const store = deps.store || planReviewStore;
@@ -6007,7 +6072,12 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
       running, nothingPending, afterRelease, rowGone,
       raw: checked.ok ? null : structured, logPath: checked.ok ? null : logPath,
     });
-    (deps.sendPrompt || enqueueExternalPrompt)(epicId, text, { origin: 'scheduler', heldKind: 'scheduler-notice' });
+    const nothingToDo = outcome === 'ok' && !!rec?.release && !split.landed.some((p) => p.findings.length > 0);
+    if (nothingToDo && await noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }, deps.reportDeps)) return;
+    await sendEpicReport({
+      cwd: job.cwd, epicId, kind: 'reviewed', prompt: text,
+      extra: { origin: 'scheduler', heldKind: 'scheduler-notice' },
+    }, { sendPrompt: deps.sendPrompt, ...deps.reportDeps });
   } catch (e) {
     console.error('[scheduler] harvestPlanReview error', job?.slug, e);
   }
@@ -18377,6 +18447,7 @@ module.exports = {
   planReviewSchemaForJob,
   planReviewSchemaForSpawn,
   harvestPlanReview,
+  sendEpicReport,
   jobRiskToolsClearance,
   HEADLESS_DISALLOWED_TOOLS,
   spawnResumeRecovery,

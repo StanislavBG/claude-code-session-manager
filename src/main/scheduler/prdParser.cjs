@@ -9,9 +9,9 @@
  *   - dirCache: per prds/ dir path → { mtimeMs, files } — invalidated when that
  *     dir's files are added/removed. Keyed by path because scheduler.cjs scans
  *     every Epic prds/ dir in parallel and dirs often share one mtime tick.
- *   - fileCache: per-PRD parse keyed by individual file mtimeMs — survives across
- *     dir-cache invalidations so adding ONE new PRD doesn't re-parse the other 197.
- * Both layers also bound by ino so a rename + re-create can't alias.
+ *   - fileCache: per-PRD parse, valid while the file's own stat (dev, ino,
+ *     ctime, mtime, size) is unchanged — survives across dir-cache
+ *     invalidations so adding ONE new PRD doesn't re-parse the other 197.
  */
 'use strict';
 
@@ -21,6 +21,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { splitFrontmatter, parseInlineList, parseFixes, parsePreflightValue, parseMission, PRD_EFFORT_LEVELS } = require('../lib/prd/prdFrontmatter.cjs');
 const { deriveEpicIdFromPrdPath } = require('../lib/prd/prdLocations.cjs');
+const { pickStat, sameStat } = require('../lib/prd/prdListCache.cjs');
 const { parseFilesSection } = require('../lib/prd/prdGateFiles.cjs');
 const { reportDanglingAgentTypeOnce } = require('../lib/prd/prdAgentType.cjs');
 const { VOICE_ID_RE } = require('../lib/demo-video-kit/voiceLibrary.cjs');
@@ -45,7 +46,7 @@ function expandCwd(cwd) {
 const PRD_READ_MAX_BYTES = 1024 * 1024;
 
 const prdDirCache = new Map(); // prdsDir -> { mtimeMs, files } (files = sorted absolute paths)
-const prdFileCache = new Map(); // path -> { mtimeMs, ino, parsed }
+const prdFileCache = new Map(); // path -> { stat, parsed }
 
 /**
  * `artifactPaths: [a, b]` → ['a', 'b'] — the inline-list form only, same
@@ -245,8 +246,9 @@ async function listPrdFiles(prdsDir) {
 }
 
 /**
- * Parse a PRD with mtime-aware cache. Returns the cached object when the
- * file's mtime + inode are unchanged. Throws if the file exceeds the size cap.
+ * Parse a PRD with a stat-aware cache. Returns the cached object when the
+ * file's stat is unchanged; ctime and size catch an edit that kept the mtime.
+ * Throws if the file exceeds the size cap.
  */
 async function parsePrd(filePath) {
   let st;
@@ -262,14 +264,14 @@ async function parsePrd(filePath) {
     throw new Error(`PRD too large (${st.size}B > ${PRD_READ_MAX_BYTES}B): ${filePath}`);
   }
   const cached = prdFileCache.get(filePath);
-  if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino) {
+  if (cached && sameStat(cached.stat, st)) {
     return cached.parsed;
   }
   // Evict BEFORE re-parsing so a parse exception leaves the cache empty
-  // rather than holding a stale-good entry for the new mtime.
+  // rather than holding a stale-good entry for the new stat.
   prdFileCache.delete(filePath);
   const parsed = await parsePrdRaw(filePath);
-  prdFileCache.set(filePath, { mtimeMs: st.mtimeMs, ino: st.ino, parsed });
+  prdFileCache.set(filePath, { stat: pickStat(st), parsed });
   return parsed;
 }
 

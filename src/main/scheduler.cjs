@@ -17153,7 +17153,8 @@ function normalizeListCwd(cwd) {
 }
 
 // Parsed rows by file path; every listing still stats every file, and parses
-// only those whose stat changed (prdListCache.cjs).
+// only those whose stat changed (prdListCache.cjs). A listing drops the rows
+// of files it finds gone; there is no entry cap.
 let prdListCache = createPrdListCache();
 function _resetPrdListCacheForTests() { prdListCache = createPrdListCache(); }
 
@@ -17162,6 +17163,8 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
   const cwd = normalizeListCwd(rawCwd);
   const out = [];
   const seenSlugs = new Set();
+  const visitedDirs = new Set(); // read, or found missing
+  const unreadDirs = new Set(); // failed to read: they and their subfolders keep their cached rows
 
   async function readDirInto(dir, { archived, nested = false }) {
     let entries;
@@ -17170,9 +17173,13 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
     } catch (e) {
       if (e?.code !== 'ENOENT') {
         logs.writeLine({ level: 'warn', scope: 'scheduler', message: 'list-prds: readdir failed', meta: { dir, error: e?.message } });
+        unreadDirs.add(path.resolve(dir));
+        return;
       }
-      return;
+      entries = [];
     }
+    visitedDirs.add(path.resolve(dir));
+    prdListCache.keepOnly(dir, entries);
     const files = entries.filter((n) => n.endsWith('.md') && !n.startsWith('.')).map((n) => path.join(dir, n));
     if (archived && !nested) {
       // prds-archived/<ISO-ts>/*.md — exactly one level down (mirrors
@@ -17181,7 +17188,12 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
         if (name.endsWith('.md') || name.startsWith('.')) continue;
         const sub = path.join(dir, name);
         let st;
-        try { st = await fsp.lstat(sub); } catch { continue; }
+        try {
+          st = await fsp.lstat(sub);
+        } catch (e) {
+          if (e?.code !== 'ENOENT') unreadDirs.add(path.resolve(sub));
+          continue;
+        }
         if (st.isDirectory()) await readDirInto(sub, { archived, nested: true });
       }
     }
@@ -17252,6 +17264,15 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
   for (const dir of archivedDirs) {
     await readDirInto(dir, { archived: true });
   }
+
+  // Drop the rows of directories that are gone. A scoped listing knows only
+  // about subfolders of what it read (a removed prds-archived/<ISO-ts>/);
+  // every other directory may be another project's.
+  prdListCache.keepDirs((dir) => {
+    const parent = path.dirname(dir);
+    if (visitedDirs.has(dir) || unreadDirs.has(dir) || unreadDirs.has(parent)) return true;
+    return scoped && !visitedDirs.has(parent);
+  });
 
   // Every entry (live and archived) gets a real job status folded in.
   // Archived PRDs need one resolved defensively (live queue row, falling

@@ -60,6 +60,26 @@ describe('prdParser.listPrdFiles per-dir cache', () => {
     expect(readdirSpy).not.toHaveBeenCalled();
   });
 
+  test('an edit that kept the mtime is parsed again', async () => {
+    const file = path.join(a, '9201-a-one.md');
+    fs.utimesSync(file, 1_000_000_000, 1_000_000_000);
+    expect((await prdParser.parsePrd(file)).title).toBe('A1');
+    fs.writeFileSync(file, '---\ntitle: A1 edited\n---\n\n# Goal\na\n');
+    fs.utimesSync(file, 1_000_000_000, 1_000_000_000);
+    expect((await prdParser.parsePrd(file)).title).toBe('A1 edited');
+  });
+
+  test.each(['ctimeMs', 'size', 'dev', 'ino', 'mtimeMs'])('a change of %s alone is parsed again', async (field) => {
+    const file = path.join(a, '9201-a-one.md');
+    const stat = fs.statSync(file);
+    const statSpy = vi.spyOn(fsp, 'stat').mockResolvedValue(stat);
+    expect((await prdParser.parsePrd(file)).title).toBe('A1');
+    fs.writeFileSync(file, '---\ntitle: A9\n---\n\n# Goal\na\n');
+    expect((await prdParser.parsePrd(file)).title).toBe('A1');
+    statSpy.mockResolvedValue(Object.assign(Object.create(stat), stat, { [field]: stat[field] + 1 }));
+    expect((await prdParser.parsePrd(file)).title).toBe('A9');
+  });
+
   test('pruning drops only vanished entries of the listed folder', async () => {
     const lists = await Promise.all([prdParser.listPrdFiles(a), prdParser.listPrdFiles(b)]);
     await Promise.all(lists.flat().map((f) => prdParser.parsePrd(f)));

@@ -6,7 +6,7 @@
 'use strict';
 
 import { test, expect } from 'vitest';
-const { createPrdListCache, DEFAULT_MAX_ENTRIES } = require('../prdListCache.cjs');
+const { createPrdListCache } = require('../prdListCache.cjs');
 
 const STAT = { dev: 1, ino: 2, ctimeMs: 3.5, mtimeMs: 4.5, size: 5 };
 const entry = (over = {}) => ({
@@ -47,12 +47,30 @@ test('neither the entry passed to set nor one returned by get aliases the cached
   expect(cache.get('/p/1-a.md', STAT)).toEqual(entry());
 });
 
-test('bounded by maxEntries, dropping the oldest', () => {
-  expect(DEFAULT_MAX_ENTRIES).toBe(20000);
-  const cache = createPrdListCache({ maxEntries: 2 });
-  for (const n of ['a', 'b', 'c']) cache.set(`/p/${n}.md`, STAT, entry({ slug: n }));
-  expect(cache.size()).toBe(2);
+test('has no entry cap: 25000 files all hit on a second pass in the same order', () => {
+  const cache = createPrdListCache();
+  const files = Array.from({ length: 25000 }, (_, i) => `/p/${i % 50}/${i}-a.md`);
+  for (const f of files) cache.set(f, STAT, entry({ slug: f }));
+  expect(cache.size()).toBe(25000);
+  expect(files.filter((f) => cache.get(f, STAT)?.slug !== f)).toEqual([]);
+});
+
+test('keepOnly drops the rows of files not named, in that directory only', () => {
+  const cache = createPrdListCache();
+  for (const f of ['/p/a.md', '/p/b.md', '/p/sub/a.md', '/q/a.md']) cache.set(f, STAT, entry({ slug: f }));
+  cache.keepOnly('/p/', ['b.md', 'sub']);
   expect(cache.get('/p/a.md', STAT)).toBeUndefined();
-  expect(cache.get('/p/b.md', STAT).slug).toBe('b');
-  expect(cache.get('/p/c.md', STAT).slug).toBe('c');
+  for (const f of ['/p/b.md', '/p/sub/a.md', '/q/a.md']) expect(cache.get(f, STAT).slug).toBe(f);
+  cache.keepOnly('/p', []);
+  cache.keepOnly('/never-cached', []);
+  expect(cache.get('/p/b.md', STAT)).toBeUndefined();
+  expect(cache.size()).toBe(2);
+});
+
+test('keepDirs drops every row of a directory the predicate rejects', () => {
+  const cache = createPrdListCache();
+  for (const f of ['/p/a.md', '/p/sub/a.md', '/q/a.md']) cache.set(f, STAT, entry({ slug: f }));
+  cache.keepDirs((dir) => dir === '/p/sub');
+  expect(cache.size()).toBe(1);
+  expect(cache.get('/p/sub/a.md', STAT).slug).toBe('/p/sub/a.md');
 });

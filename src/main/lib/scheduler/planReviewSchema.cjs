@@ -27,6 +27,7 @@ const PLAN_REVIEW_CHECKS = [
   'gate-green-at-base',
   'http-criterion',
   'doc-after-code',
+  'shape-fit',
 ];
 const SEVERITIES = ['Critical', 'Important', 'Minor'];
 const DECISIONS = ['ok', 'amend', 'block'];

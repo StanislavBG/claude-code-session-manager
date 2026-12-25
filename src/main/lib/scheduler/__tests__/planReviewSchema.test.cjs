@@ -9,8 +9,8 @@ const review = (over = {}) => ({ prds: [okPrd('a'), okPrd('b')], planFindings: [
 const expected = ['a', 'b'];
 
 describe('planReviewSchema', () => {
-  it('exports the 8 checks and a schema', () => {
-    assert.equal(PLAN_REVIEW_CHECKS.length, 8);
+  it('exports the 9 checks and a schema', () => {
+    assert.equal(PLAN_REVIEW_CHECKS.length, 9);
     assert.deepEqual(PLAN_REVIEW_SCHEMA.required, ['prds', 'planFindings']);
   });
 
@@ -20,6 +20,16 @@ describe('planReviewSchema', () => {
       { expected },
     );
     assert.equal(r.ok, true);
+  });
+
+  it('accepts a shape-fit finding on a PRD and on the plan', () => {
+    const f = finding({ check: 'shape-fit' });
+    const r = parsePlanReview(
+      review({ prds: [okPrd('a'), { prd: 'b', decision: 'amend', findings: [f] }], planFindings: [f] }),
+      { expected },
+    );
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value.prds[1].findings, [f]);
   });
 
   it('refuses a missing slug', () => {

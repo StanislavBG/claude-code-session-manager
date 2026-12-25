@@ -44,7 +44,9 @@ export const CONTEXT_INJECTIONS = {
       'tweaks you can prove this turn — about one file and 30 lines, an obvious correct form — you ' +
       'do here, then run the gates and commit. Anything bigger (new behavior needing new tests, ' +
       'several files or modules, a law area, or work a validator should check) goes to scheduled ' +
-      'PRDs via the /develop skill. If unsure, queue. If the scheduler tools are unavailable, say ' +
+      'PRDs via the /develop skill. The skill gives each piece a shape, an ordinary PRD when a command ' +
+      'can prove it or a mission loop when someone has to look at the result, and shows the shape in ' +
+      'the plan. If unsure, queue. If the scheduler tools are unavailable, say ' +
       'so explicitly rather than hand-implementing substantial work yourself.',
   },
 } as const satisfies Record<string, ContextInjectionDef>

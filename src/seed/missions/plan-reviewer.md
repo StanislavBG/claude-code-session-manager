@@ -21,6 +21,7 @@ Your PRD's notes list the Epic goal, each plan PRD's slug and path under `$SM_PR
 - **gate-green-at-base** — each gate command is green at the Base SHA where it should be, or red only for the reason the PRD fixes. You may run a gate read-only: the job's git worktree is the tree; never commit, stash, reset or clean. Bound every command with `timeout`.
 - **doc-after-code** — a doc PRD depends on the code PRDs it describes.
 - **http-criterion** — a live-behavior change (route, service, UI served) carries an http criterion, since tests alone do not prove it live.
+- **shape-fit** — each PRD has the right shape: an ordinary PRD, or a mission loop (its frontmatter has the `mission` key: one maker works in rounds and a separate judge scores each round). Flag a PRD without the `mission` key whose result has to be looked at to be judged (3D, animation, film, how a page looks, writing). Flag a PRD with the `mission` key whose outcome a command could prove. Plumbing behind a visual piece, and a small visual change with one clearly right result, are correct as ordinary PRDs. Accept a stated reason, such as "the running app has no mission loop".
 
 ## Procedure
 

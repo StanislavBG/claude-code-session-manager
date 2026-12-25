@@ -16,7 +16,7 @@ import { useLayout } from '../../state/layout'
 import { fakePromptSessionsCreate } from '../../testUtils/fakePromptSessionsCreate'
 
 const CWD = '/home/bilko/Projects/alpha'
-const fetchSpy = vi.fn().mockResolvedValue(undefined)
+const fetchSpy = vi.fn().mockResolvedValue([])
 let container: HTMLDivElement
 let root: Root
 
@@ -133,6 +133,19 @@ describe('EpicsWorkspace usage poll scope', () => {
     await select('done-a')
     await select(openId)
     expect(readsOf('done-b')).toBe(1)
+  })
+
+  it('reads a completed session again after its read failed, until one succeeds', async () => {
+    fetchSpy.mockImplementation(async (rows: { id: string }[]) =>
+      readsOf('done-b') <= 2 ? rows.map((r) => r.id).filter((id) => id === 'done-b') : [])
+    await render()
+    expect(readsOf('done-b')).toBe(1)
+    await advance(30_000)
+    expect(readsOf('done-b')).toBe(2)
+    await advance(120_000)
+    expect(readsOf('done-b')).toBe(3)
+    expect(readsOf('done-a')).toBe(1)
+    fetchSpy.mockReset().mockResolvedValue([])
   })
 
   it('does not read a completed session again when it stops being the selected one', async () => {

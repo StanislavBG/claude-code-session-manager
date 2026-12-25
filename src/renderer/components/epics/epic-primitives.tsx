@@ -105,7 +105,7 @@ const KIND_DOT: Record<NonNullable<PromptSession['tag']>, string> = {
 /** Tone per context level: `text` for a readout, `bg` for a solid gauge. */
 export const CONTEXT_TONE: Record<ContextLevel, { text: string; bg: string }> = {
   good:    { text: 'text-sage-dark',  bg: 'bg-sage' },
-  caution: { text: 'text-honey-dark', bg: 'bg-butter' },
+  caution: { text: 'text-honey-dark', bg: 'bg-honey' },
   high:    { text: 'text-delta-bad',  bg: 'bg-delta-bad' },
 }
 

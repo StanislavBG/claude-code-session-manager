@@ -116,3 +116,33 @@ describe('readCompactWindowSettings', () => {
       .toEqual({ compactWindow: 800000, disable1m: true });
   });
 });
+
+describe('sizes saved per model by /autocompact', () => {
+  const settings = {
+    autoCompactWindow: 300000,
+    modelSettings: {
+      'claude-opus-5-5': { effortLevel: 'medium', autoCompactWindow: 1000000 },
+      'claude-sonnet-5': { autoCompactWindow: 'auto' },
+      'claude-opus-5': { effortLevel: 'high' },
+      'claude-haiku-4-5': { autoCompactWindow: 800000 },
+    },
+  };
+  const read = (env = {}) => readCompactWindowSettings({ env, homeDir: '/fake', readFile: () => JSON.stringify(settings) });
+
+  it.each([
+    ['claude-opus-5-5', 1000000],
+    ['claude-opus-5-5-20261001', 1000000],
+    ['claude-opus-5-5[1m]', 1000000],
+    ['claude-sonnet-5', 400000], // "auto" beats the top-level size
+    ['claude-sonnet-5-6', 300000], // another model, not a longer spelling of sonnet-5
+    ['claude-opus-5', 300000], // its entry has no size
+    ['claude-haiku-4-5', 200000], // capped at the model's maximum
+  ])('%s: %i', (id, want) => {
+    expect(contextWindowFor(id, read())).toBe(want);
+  });
+
+  it('the env variable beats them, and the disable switch still caps them', () => {
+    expect(contextWindowFor('claude-opus-5-5', read({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '500000' }))).toBe(500000);
+    expect(contextWindowFor('claude-opus-5-5', read({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }))).toBe(200000);
+  });
+});

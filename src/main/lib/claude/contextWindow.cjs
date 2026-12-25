@@ -13,6 +13,10 @@
  *   - env 800000 on claude-haiku-4-5: stayed 200k
  *   - CLAUDE_CODE_DISABLE_1M_CONTEXT=1 on Opus 5.6: 200k
  *   - claude-opus-4-6[1m]: 1m, while opus[1m] (Opus 5.6): 400k
+ *
+ * /context on a session that was just resumed can print 1m instead of 400k: the CLI docs say its
+ * window is only settled after the next reply. The 400k is the documented default
+ * (code.claude.com/docs/en/model-config, "Compaction near 400K on a 1M model").
  */
 
 const fs = require('node:fs');
@@ -47,19 +51,29 @@ function positiveInt(v) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * @param {string} id
+ * @param {string} stem
+ */
+function matchesStem(id, stem) {
+  return id.startsWith(stem) && STEM_CONTINUATION_RE.test(id.slice(stem.length));
+}
+
 /** @param {string} id  lower case, starting at 'claude-' */
 function isSmallModel(id) {
   return id.startsWith(SMALL_FAMILY_PREFIX)
-    || SMALL_STEMS.some((stem) => id.startsWith(stem) && STEM_CONTINUATION_RE.test(id.slice(stem.length)));
+    || SMALL_STEMS.some((stem) => matchesStem(id, stem));
 }
 
 /**
  * Pure. Returns null for anything that is not a Claude model id.
+ * `modelWindows` maps a model name to the size saved for it, null for "auto"; a match beats
+ * `compactWindow`.
  * @param {unknown} modelId
- * @param {{ compactWindow?: number | null, disable1m?: boolean }} [opts]
+ * @param {{ compactWindow?: number | null, disable1m?: boolean, modelWindows?: Record<string, number | null> }} [opts]
  * @returns {number | null}
  */
-function contextWindowFor(modelId, { compactWindow = null, disable1m = false } = {}) {
+function contextWindowFor(modelId, { compactWindow = null, disable1m = false, modelWindows = {} } = {}) {
   if (typeof modelId !== 'string') return null;
   const lower = modelId.toLowerCase();
   const start = lower.indexOf('claude-');
@@ -73,7 +87,9 @@ function contextWindowFor(modelId, { compactWindow = null, disable1m = false } =
     fallback = max;
   }
   if (disable1m) max = SMALL_WINDOW;
-  return Math.min(max, positiveInt(compactWindow) ?? fallback);
+  const saved = Object.keys(modelWindows).find((name) => matchesStem(id, name.toLowerCase()));
+  const chosen = saved === undefined ? compactWindow : modelWindows[saved];
+  return Math.min(max, positiveInt(chosen) ?? fallback);
 }
 
 /**
@@ -86,10 +102,11 @@ function asRecord(v) {
 
 /**
  * The settings that change the window. Process env wins over the env block of
- * ~/.claude/settings.json, which wins over its autoCompactWindow. Never throws: with no readable
+ * ~/.claude/settings.json, which wins over its per-model modelSettings (where /autocompact saves),
+ * which wins over its autoCompactWindow. `modelWindows` is present only when it applies. Never throws: with no readable
  * settings file the process env still applies.
  * @param {{ env?: Record<string, string | undefined>, readFile?: (p: string) => string, homeDir?: string }} [deps]
- * @returns {{ compactWindow: number | null, disable1m: boolean }}
+ * @returns {{ compactWindow: number | null, disable1m: boolean, modelWindows?: Record<string, number | null> }}
  */
 function readCompactWindowSettings({
   env = process.env,
@@ -105,11 +122,22 @@ function readCompactWindowSettings({
   }
   const fileEnv = asRecord(settings.env);
   const disable = env.CLAUDE_CODE_DISABLE_1M_CONTEXT ?? fileEnv.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+  const disable1m = ['1', 'true'].includes(String(disable).trim().toLowerCase());
+  const fromEnv = positiveInt(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+    ?? positiveInt(fileEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  if (fromEnv !== null) return { compactWindow: fromEnv, disable1m };
+
+  /** @type {Record<string, number | null>} */
+  const modelWindows = {};
+  for (const [name, entry] of Object.entries(asRecord(settings.modelSettings))) {
+    const raw = asRecord(entry).autoCompactWindow;
+    const size = positiveInt(raw);
+    if (size !== null || raw === 'auto') modelWindows[name] = size;
+  }
   return {
-    compactWindow: positiveInt(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)
-      ?? positiveInt(fileEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW)
-      ?? positiveInt(settings.autoCompactWindow),
-    disable1m: ['1', 'true'].includes(String(disable).trim().toLowerCase()),
+    compactWindow: positiveInt(settings.autoCompactWindow),
+    disable1m,
+    ...(Object.keys(modelWindows).length ? { modelWindows } : {}),
   };
 }
 

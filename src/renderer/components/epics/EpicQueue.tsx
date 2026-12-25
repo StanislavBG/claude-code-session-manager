@@ -314,7 +314,7 @@ function ContextGauge({ use }: { use: ContextUse }) {
       data-testid="epic-queue-row-context"
       data-level={use.level}
       aria-hidden="true"
-      className="relative ml-auto shrink-0 w-[3px] h-3 rounded-full overflow-hidden bg-rule"
+      className="relative ml-auto shrink-0 w-[3px] h-3 rounded-full overflow-hidden bg-rule/50"
     >
       <span
         className={`absolute inset-x-0 bottom-0 ${CONTEXT_TONE[use.level].bg} ${use.level === 'good' ? 'opacity-60' : ''}`}

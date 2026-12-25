@@ -26,7 +26,7 @@ describe('useEpicUsage.fetch with 627 sessions in one cwd', () => {
       open--
       return answer(ids)
     })
-    await useEpicUsage.getState().fetch(epics)
+    expect(await useEpicUsage.getState().fetch(epics)).toEqual([])
 
     const sent = usageFor.mock.calls.map(([, ids]) => ids)
     expect(Math.max(...sent.map((ids) => ids.length))).toBeLessThanOrEqual(500)
@@ -47,8 +47,9 @@ describe('useEpicUsage.fetch with 627 sessions in one cwd', () => {
       }
       return answer(ids)
     })
-    await useEpicUsage.getState().fetch(epics)
+    const failed = await useEpicUsage.getState().fetch(epics)
 
+    expect(failed).toEqual(epics.filter((e) => rejected.includes(e.claudeSessionId)).map((e) => e.id))
     expect(rejected.length).toBeGreaterThan(0)
     const { usage } = useEpicUsage.getState()
     for (const e of epics.slice(1)) {

@@ -98,7 +98,7 @@ useChat.setState({
 })
 // Context at 20%, 50% and 85% of the window in turn, so ep-both and ep-long both carry a gauge.
 useEpicUsage.setState({
-  fetch: noop,
+  fetch: async () => [],
   usage: Object.fromEntries(EPICS.map((e, i) => [e.id, {
     inputTokens: 1000, outputTokens: 500, lastContext: [80_000, 200_000, 340_000][i % 3], contextWindow: 400_000,
   }])),

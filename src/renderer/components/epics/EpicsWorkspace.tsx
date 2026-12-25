@@ -170,6 +170,15 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
   const completedEpics = epics.filter((e) => e.status === 'completed')
   const completedKey = completedEpics.map((e) => e.id).join('\n')
   const completedReadRef = useRef(new Set<string>())
+  const [usageRetry, setUsageRetry] = useState(0)
+  // A failed read must not count as the one read a completed session gets:
+  // forget it and let the completed effect try again later.
+  const loadUsage = async (rows: typeof epics) => {
+    const failed = await fetchUsage(rows.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId })))
+    if (!failed.length) return
+    for (const id of failed) completedReadRef.current.delete(id)
+    setTimeout(() => setUsageRetry((n) => n + 1), 30_000)
+  }
   // EpicsWorkspace lives only in the 'terminal' panel, whose content has no
   // PanelFocusProvider — resolve against the panel id explicitly.
   const panelFocused = usePanelFocus(TERMINAL_PANEL_ID)
@@ -180,9 +189,8 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
     // Runs before the effect below, so a selected completed session is not
     // read twice, now or when it is deselected.
     for (const e of polledEpics) if (e.status === 'completed') completedReadRef.current.add(e.id)
-    const rows = polledEpics.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId }))
-    void fetchUsage(rows)
-    const t = setInterval(() => void fetchUsage(rows), 30_000)
+    void loadUsage(polledEpics)
+    const t = setInterval(() => void loadUsage(polledEpics), 30_000)
     return () => clearInterval(t)
   }, [polledKey, selectedId, onScreen])
   useEffect(() => {
@@ -193,8 +201,8 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
     const unread = completedEpics.filter((e) => !read.has(e.id))
     if (!unread.length) return
     for (const e of unread) read.add(e.id)
-    void fetchUsage(unread.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId })))
-  }, [completedKey, onScreen])
+    void loadUsage(unread)
+  }, [completedKey, onScreen, usageRetry])
   const selectedEpic = selectedId ? (sessions[selectedId] ?? null) : null
 
   // Start Project dialog's "Continue a session" parks a pick for a project; when

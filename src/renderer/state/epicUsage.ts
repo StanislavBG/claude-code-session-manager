@@ -26,18 +26,20 @@ const USAGE_CHUNK_SIZE = 200
  * sessions/chats/jobs/prds. An Epic whose transcript hasn't produced a usage
  * event yet is omitted from the map rather than stored as null, so callers'
  * `usage[epicId]` reads are a plain presence check. A failed call changes no
- * entry: the last known usage stays.
+ * entry: the last known usage stays, and `fetch` resolves to the Epic ids
+ * whose read failed, so a caller that reads once can try them again.
  */
 interface EpicUsageState {
   usage: Record<string, EpicUsage>
-  fetch: (epics: ReadonlyArray<{ id: string; cwd: string; claudeSessionId: string }>) => Promise<void>
+  fetch: (epics: ReadonlyArray<{ id: string; cwd: string; claudeSessionId: string }>) => Promise<string[]>
 }
 
 export const useEpicUsage = create<EpicUsageState>((set, get) => ({
   usage: {},
 
   fetch: async (epics) => {
-    if (epics.length === 0) return
+    if (epics.length === 0) return []
+    const failed: string[] = []
     const byCwd = new Map<string, { id: string; claudeSessionId: string }[]>()
     for (const e of epics) {
       const list = byCwd.get(e.cwd) ?? []
@@ -65,9 +67,11 @@ export const useEpicUsage = create<EpicUsageState>((set, get) => ({
             merge(chunk, await window.api.transcripts.usageFor(cwd, chunk.map((r) => r.claudeSessionId)))
           } catch {
             // Best-effort: these sessions keep the usage they had.
+            for (const r of chunk) failed.push(r.id)
           }
         }
       }),
     )
+    return failed
   },
 }))

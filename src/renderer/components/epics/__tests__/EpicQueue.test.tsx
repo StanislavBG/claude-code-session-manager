@@ -375,7 +375,7 @@ describe('EpicQueue — context gauge', () => {
 
   it.each([
     { tokens: 80_000, level: 'good', pct: 20, bg: 'bg-sage', line: 'Context: 20% used (80K of 400K)' },
-    { tokens: 168_000, level: 'caution', pct: 42, bg: 'bg-butter', line: 'Context: 42% used (168K of 400K)' },
+    { tokens: 168_000, level: 'caution', pct: 42, bg: 'bg-honey', line: 'Context: 42% used (168K of 400K)' },
     { tokens: 340_000, level: 'high', pct: 85, bg: 'bg-delta-bad', line: 'Context: 85% used (340K of 400K) — start new work in a New Session' },
   ])('draws the $level level, names it and explains it in the tooltip', ({ tokens, level, pct, bg, line }) => {
     const { row, gauge, fill, lines } = mountRow(use(tokens))

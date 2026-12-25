@@ -138,8 +138,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   **The built-in Demo Video is the one built-in a script may press**, and its script-start consent is the
   per-project **'Scripts may run Demo Video'** switch (`videoScriptPress.cjs`) — the counterpart of a macro's 'Can
   be started by a script' tick, since a built-in has no editor to tick. Only two writers set it: a human click in
-  Project Home ▸ Video, or an agent quoting the human verbatim (`video_script_switch_set`, checked against the
-  human prompt ledger); a script, job or Task never can. Every scripted press
+  Project Home ▸ Video, or an agent quoting the human's words from that chat (`video_script_switch_set`, any wording, checked against the
+  human prompt ledger; rule: [tasks.md](tasks.md#post-admintasksswitch--set-the-switch-on-the-humans-words)); a script, job or Task never can. Every scripted press
   (`POST /admin/project-home/videos/run`) mints through the existing press path (`chat:external-new-session`,
   the same single mint authority), so it is never a third Epic creator, and its review is
   approved automatically. Routes, answers, idempotency and status:

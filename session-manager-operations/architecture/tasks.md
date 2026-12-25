@@ -23,7 +23,7 @@ app boot, so read the file again after a connection error or a `401`.
 ## The human switch
 
 To run or import a Task, a human must turn on **'Scripts may run Tasks'** for the project. The switch is the
-Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactly two writers (the agent writer has four evidence paths): the human's click
+Scheduler → Tasks pill, and `lib/tasks/taskSwitch.cjs` reads it. It has exactly two writers (the agent writer has one of two evidence paths): the human's click
 (`tasks:set-switch` IPC), and an agent in a human's chat session carrying the human's verified words through
 [`POST /admin/tasks/switch`](#post-admintasksswitch--set-the-switch-on-the-humans-words) (MCP `task_switch_set`).
 The agent's evidence is one of two: words the human said in that chat (any wording; the app proves who spoke, the agent
@@ -47,7 +47,7 @@ Each project entry in the machine-level `task-switches.json` (`schedulerPaths.ta
 | `by` | Writer |
 | --- | --- |
 | `{ via: 'ui' }` | A human click on the Scheduler → Tasks pill |
-| `{ via: 'agent', claudeSessionId, quote, promptAt }` | `POST /admin/tasks/switch`; `promptAt` is when the human typed the quoted prompt (or answered) |
+| `{ via: 'agent', claudeSessionId, quote, promptAt }` | `POST /admin/tasks/switch`; `promptAt` is when the human said the quoted words (or answered) |
 | `{ via: 'agent', …, needsYou: { app, id } }` | The same route on the Needs-you path; `needsYou` names the cited item, so it can never be used again |
 | `{ via: 'unknown' }` | Read for an entry with no well-formed `by` (written before attribution, by a direct module call or by hand). Reads never rewrite the file; the Tasks page shows "Changed outside Session Manager". |
 
@@ -81,7 +81,7 @@ Body (strict, at most **64 KiB**):
 | Field | Rule |
 | --- | --- |
 | `enabled` | boolean, required |
-| `humanRequestQuote` | 1–2000 chars; verbatim from a prompt the human typed in that session. Send exactly one of this or `needsYou` (both or neither = `400`) |
+| `humanRequestQuote` | 1–2000 chars; quotes what the human said in that chat (typed words, a card answer, or the Approve or You decide text), or at least 20 characters of the question they answered, which only points to their answer; a plain no never counts. Send exactly one of this or `needsYou` (both or neither = `400`) |
 | `needsYou` | `{ app, id }` (app 1–40, id 1–128 chars); an answered Needs-you item, instead of `humanRequestQuote` |
 | `originClaudeSessionId` | 1–128 chars, required |
 | `cwd` | optional; must be a project root. Absent = the calling session's own project |
@@ -106,7 +106,7 @@ re-syncs the held interactive slot, and answers `200`:
 re-stamps `changedAt` and `by`.
 
 **The human's-words rule.** `humanRequestQuote` must be found among what the human said in `originClaudeSessionId`'s chat
-in the last 24 hours (`humanPromptLedger.findHumanWords`): a typed prompt, or their answer to a question card. The app proves
+in the last 24 hours (`humanPromptLedger.findHumanWords`): typed words, a card answer, or the Approve or You decide text. A quote shorter than 20 characters must be the whole message and one of the 3 most recent; a longer quote may be part of a message, or 20+ characters of the question they answered (which only points to their answer). The app proves
 WHO spoke; the agent interprets WHAT they meant, so no wording is required and no phrase is checked (a bare 'no' never counts;
 an app restart clears the record: `human_request_unverified`). The words must be newer than the switch's last change (else
 `409 request_older_than_switch`), and one human message changes one project once (`409 request_already_used`; ask one question per

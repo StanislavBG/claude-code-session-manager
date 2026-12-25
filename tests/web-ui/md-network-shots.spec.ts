@@ -57,6 +57,34 @@ async function expectFixListFits(page: Page) {
   }
 }
 
+/** The Mode buttons and Run review fit the pane, uncut and apart, at 1440px and 1024px. Leaves the page at 1024px. */
+async function expectReviewHeaderFits(page: Page) {
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1100 })
+    const { paneRight, run, modes } = await page.getByTestId('project-home-tool-content').evaluate((pane) => {
+      const box = (el: Element) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect()
+        return { left, right, top, bottom }
+      }
+      return {
+        paneRight: box(pane).right,
+        run: box(pane.querySelector('[data-testid="project-home-run-review"]')!),
+        modes: [...pane.querySelectorAll('[data-testid="project-home-review-mode"]')].map((el) => ({
+          mode: el.getAttribute('data-mode'), scroll: el.scrollWidth, client: el.clientWidth, ...box(el),
+        })),
+      }
+    })
+    expect(modes).toHaveLength(3)
+    expect(run.right, `Run review at ${width}px`).toBeLessThanOrEqual(paneRight)
+    for (const m of modes) {
+      expect(m.scroll, `${m.mode} text at ${width}px`).toBeLessThanOrEqual(m.client + 1)
+      expect(m.right, `${m.mode} right edge at ${width}px`).toBeLessThanOrEqual(paneRight)
+      const overlaps = m.left < run.right && run.left < m.right && m.top < run.bottom && run.top < m.bottom
+      expect(overlaps, `${m.mode} overlaps Run review at ${width}px`).toBe(false)
+    }
+  }
+}
+
 test('Review MD network screenshots: pane light + dark, explorer Graph view', async ({}, testInfo) => {
   const assets = await buildAssets()
   const shots: string[] = []
@@ -67,6 +95,9 @@ test('Review MD network screenshots: pane light + dark, explorer Graph view', as
 
       await expect(page.getByTestId('project-home-tool-content')).toHaveAttribute('data-macro-id', 'builtin-review-md-network')
       await expect(page.locator('[data-testid="project-home-tool"][aria-current="true"]')).toHaveAttribute('data-macro-id', 'builtin-review-md-network')
+      // The shipped macro: agent sm and three modes.
+      await expect(page.getByTestId('project-home-tool-sub')).toContainText(/· sm(?= ·|$)/)
+      await expect(page.getByTestId('project-home-review-mode')).toHaveText(['Full review', 'Drift check', 'Weekly consolidation'])
       // Fix list: 2 duplicates first, then the local-only broken link, then the orphan group.
       const rows = page.getByTestId('md-fix-row')
       await expect(rows).toHaveCount(4)
@@ -87,6 +118,9 @@ test('Review MD network screenshots: pane light + dark, explorer Graph view', as
       const pane = testInfo.outputPath(`review-md-network-${scheme}.png`)
       await page.screenshot({ path: pane, fullPage: true })
       shots.push(pane)
+
+      await expectReviewHeaderFits(page)
+      await page.setViewportSize({ width: 1440, height: 1100 })
 
       // LINK MAP card on its own: the app's inner scroller (not the page) scrolls, so a page shot
       // crops the map mid-graph. At the 1280px-wide window, bring the card into the scroller's view

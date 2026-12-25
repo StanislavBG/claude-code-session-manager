@@ -15,6 +15,8 @@ import {
 import { buildFixList } from '../../src/renderer/components/tabs/projecthome/projectpages/MdFixList'
 import { FIX_MD_NETWORK_MACRO_ID, composeFixRequest } from '../../src/renderer/components/tabs/projecthome/projectpages/mdFixRequest'
 import { usePromptSessions } from '../../src/renderer/state/promptSessions'
+// @ts-expect-error builtinMacros.cjs is plain CommonJS with no type declarations
+import { BUILTIN_MACROS } from '../../src/main/lib/persona-macro/builtinMacros.cjs'
 
 const now = Date.now()
 const iso = (agoMin: number) => new Date(now - agoMin * 60_000).toISOString()
@@ -130,13 +132,10 @@ const page = (t: string, body: string) =>
 }
 
 const macro = (id: string, label: string) => ({ id, label, agentName: 'x', tag: 'discussion', prompt: '', projects: ['*'], surface: 'project-home', builtin: true, createdAt: iso(1), updatedAt: iso(1) })
+// The shipped macro, never a copy, so its agent, inputs and modes cannot drift.
 const reviewMacro = {
-  ...macro('builtin-review-md-network', 'Review MD network'),
-  agentName: 'architect',
-  inputs: [
-    { name: 'scope', label: 'Scope', default: 'the whole project', required: true },
-    { name: 'mode', label: 'Mode', options: ['Full review', 'Drift check'], default: 'Full review', required: true },
-  ],
+  ...BUILTIN_MACROS.find((m: { id: string }) => m.id === 'builtin-review-md-network'),
+  builtin: true, createdAt: iso(1), updatedAt: iso(1),
 }
 const macros = [macro('builtin-project-home', 'Project Home'), macro('builtin-demo-video', 'Demo Video'), reviewMacro, macro(FIX_MD_NETWORK_MACRO_ID, 'Fix MD network')] as any
 const params = new URLSearchParams(location.search)

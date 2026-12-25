@@ -26,6 +26,12 @@ test('two reviews go in number order, then ordinary jobs in number order', () =>
   assert.deepEqual(slugs(pickForProject(jobs, new Set(), 4)), ['8-review', '9-review', '1-job', '2-job']);
 });
 
+test('a report handler ranks with a review: both in number order, before ordinary jobs', () => {
+  const jobs = [job(1), review(9), job(8, { slug: '8-report', agentType: 'report-handler' }), job(10, { slug: '10-report', agentType: 'report-handler' })];
+  assert.deepEqual(slugs(pickForProject(jobs, new Set(), 4)), ['8-report', '9-review', '10-report', '1-job']);
+  assert.deepEqual(slugs(pickNextBatch(jobs, new Set(), 1)), ['8-report']);
+});
+
 test('a held review is skipped and the next ordinary job is picked', () => {
   const held = new Map([['9-review', 'launch blocked']]);
   const r = pickForProject([job(2), job(1), review(9)], new Set(), 1, held);

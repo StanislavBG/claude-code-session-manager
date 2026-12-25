@@ -22,10 +22,17 @@ const ts = (at) => {
   return Number.isFinite(t) ? t : NaN;
 };
 
-// Validator and plan-reviewer check-ins are reviews, not deliverables: no sweep judges them.
+const REPORT_HANDLER_SLUG_RE = /^report-(?:settled|reviewed|reply)-/;
+
+/** A report-handler job, from its check-in event or its queue row. */
+const isReportHandler = (agentType, bare) =>
+  agentType === 'report-handler' || (agentType == null && REPORT_HANDLER_SLUG_RE.test(bare));
+
+// Validator, plan-reviewer and report-handler check-ins are reviews, not deliverables: no sweep judges them.
 const isReviewerCheckin = (e, bare) =>
   e.agentType === 'validator' ||
   e.agentType === 'plan-reviewer' ||
+  isReportHandler(e.agentType, bare) ||
   (e.agentType == null && (bare.startsWith('validate-') || bare.startsWith('plan-review-')));
 
 /**
@@ -37,9 +44,11 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   const nowMs = Number.isFinite(now) ? now : Date.now();
   const horizon = Number.isFinite(horizonMs) ? horizonMs : DEFAULT_SETTLE_HORIZON_MS;
 
-  const epicRows = rows.filter(
+  const ownRows = rows.filter(
     (r) => r && (r.epicId === epicId || r.sourcePromptId === epicId) && (r.cwd == null || cwd == null || r.cwd === cwd),
   );
+  // Report-handler rows never count here: reportHandlerApply.cjs owns their fallback to the Epic chat.
+  const epicRows = ownRows.filter((r) => !isReportHandler(r.agentType, bareSlug(r.slug)));
   // A pending row is held when its preflight parked it, or when every one of its
   // unfinished dependencies is itself held. Held rows run on their own later, so
   // they do not hold back the settle digest; the digest names them instead.
@@ -47,8 +56,9 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   // held: that work runs on another session's schedule, not this Epic's.
   const byBare = new Map();
   const epicRowSet = new Set(epicRows);
+  const ownRowSet = new Set(ownRows);
   for (const r of rows) {
-    if (!r || r.slug == null || epicRowSet.has(r)) continue;
+    if (!r || r.slug == null || ownRowSet.has(r)) continue;
     if (r.cwd != null && cwd != null && r.cwd !== cwd) continue;
     byBare.set(bareSlug(String(r.slug)), r);
   }

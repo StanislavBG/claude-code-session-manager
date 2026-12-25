@@ -61,7 +61,7 @@ function normalizePreflightField(value) {
 
 const MISSION_DEFAULT_AGENT_TYPE = 'maker';
 // These judge or check work; a mission needs an agent that makes something.
-const MISSION_REFUSED_AGENT_TYPES = new Set(['validator', 'plan-reviewer', 'judge']);
+const MISSION_REFUSED_AGENT_TYPES = new Set(['validator', 'plan-reviewer', 'judge', 'report-handler']);
 
 /**
  * Check a PRD's `mission` brief against the project at `cwd`, and normalize it.

@@ -58,6 +58,49 @@ test('a plan-review-only window has no content', () => {
   expect(r.hasContent).toBe(false);
 });
 
+test('report-handler check-ins are excluded by agentType or bare slug; a named other agent is not', () => {
+  const plain = checkin('44-report-other-1', 5);
+  const named = checkin('45-report-settled-page', 6, { agentType: 'dev-lead' });
+  const r = run([
+    checkin('40-a', 1, { agentType: 'report-handler' }),
+    checkin('41-b', 1, { agentType: 'report-handler', outcome: 'failed' }),
+    ...['settled', 'reviewed', 'reply'].flatMap((kind) => [
+      checkin(`42-report-${kind}-20261224010203004`, 2),
+      checkin(`43-report-${kind}-20261224010203005`, 3, { outcome: 'failed' }),
+    ]),
+    plain, named,
+  ]);
+  expect(r.uncovered.map((u) => u.slug)).toEqual(['44-report-other-1', '45-report-settled-page']);
+  expect(r.failed).toEqual([]);
+  expect(r.digestKey).toBe(run([plain, named]).digestKey);
+});
+
+test('report-handler rows never hold back, park in, or change a settle digest', () => {
+  const row = (extra) => ({ slug: '50-report-settled-20261224010203004', epicId: 'e1', agentType: 'report-handler', ...extra });
+  const rows = [
+    { status: 'running' },
+    { status: 'pending' },
+    { status: 'pending', preflightHold: { nextAt: 'x' } },
+    { status: 'needs_review' },
+    { status: 'failed', cancelledAt: '2026-10-15T00:00:00.000Z' },
+  ];
+  for (const extra of rows) {
+    for (const agentType of ['report-handler', undefined]) {
+      expect(run([], [row({ ...extra, agentType })])).toEqual(run([]));
+    }
+  }
+  expect(run([], [row({ status: 'running', agentType: 'dev-lead' })]).settled).toBe(false);
+});
+
+test('a plan row waiting on a report-handler row is not held as another session', () => {
+  const r = run([], [
+    { slug: '50-report-reply-20261224010203004', status: 'running', epicId: 'e1', agentType: 'report-handler' },
+    { slug: '51-build', status: 'pending', epicId: 'e1', dependsOn: ['50-report-reply-20261224010203004'] },
+  ]);
+  expect(r.settled).toBe(false);
+  expect(r.held).toEqual([]);
+});
+
 test('failed and needs_review rows are reported; refuted reason parsed', () => {
   const r = run(
     [checkin('3-bad', 1, { outcome: 'failed' }), verdict('foo', 2, 'refuted', 'Validation REFUTED: foo — gate red')],

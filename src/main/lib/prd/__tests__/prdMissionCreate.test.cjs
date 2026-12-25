@@ -152,7 +152,7 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
     expect(await refused(prd('m', { mission: brief(o) }))).toContain(want.error);
   });
 
-  test.each(['validator', 'plan-reviewer', 'judge'])('agentType %s is refused', async (agentType) => {
+  test.each(['validator', 'plan-reviewer', 'judge', 'report-handler'])('agentType %s is refused', async (agentType) => {
     const extra = agentType === 'validator' ? { gate: ['none'] } : {};
     const error = await refused(prd('m', { mission: brief(), agentType, ...extra }));
     expect(error).toMatch(/mission/);

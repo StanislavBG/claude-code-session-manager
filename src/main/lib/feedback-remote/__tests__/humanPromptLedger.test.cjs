@@ -124,3 +124,30 @@ test('answered questions obey per-session cap, MAX_SESSIONS, and text bound', ()
   ledger.recordQuestionReply('big', { questions: ['z'.repeat(30000)], answers: [{ kind: 'answer', text: 'yes' }] }, 1000);
   expect(ledger.findHumanWords('big', 'z'.repeat(20), 1000).question.length).toBe(20000);
 });
+
+const TYPED = 'yes, go ahead and turn it on today';
+const TYPED_PART = 'go ahead and turn it on';
+const card = (answer, at, question = Q) => ledger.recordQuestionReply('s1', { questions: [question], answers: [answer] }, at);
+const NO = { kind: 'answer', text: 'no' };
+
+test.each([
+  ['answer', { kind: 'answer', text: TYPED }], ['approve', { kind: 'approve', note: TYPED }], ['delegate', { kind: 'delegate', note: TYPED }],
+])('words typed with a card %s are not found after a later plain no', (_name, answer) => {
+  card(answer, 1000);
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toEqual({ text: TYPED, at: 1000 });
+  card(NO, 1100, 'Another question entirely?');
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toEqual({ text: TYPED, at: 1000 });
+  card(NO, 1200);
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toBeNull();
+  for (let i = 0; i < 10; i++) card({ kind: 'approve' }, 1300 + i, `Later question number ${i}?`);
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toBeNull();
+  card(answer, 3000);
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toEqual({ text: TYPED, at: 3000 });
+});
+
+test('the same words typed in the chat before the card are still found after a no', () => {
+  ledger.recordHumanPrompt('s1', TYPED, 1000);
+  card({ kind: 'answer', text: TYPED }, 3000);
+  card(NO, 4000);
+  expect(ledger.findHumanPromptContaining('s1', TYPED_PART, 5000)).toEqual({ text: TYPED, at: 1000 });
+});

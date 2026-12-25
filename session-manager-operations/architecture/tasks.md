@@ -118,7 +118,8 @@ What counts as the human's words:
   the first line of its title when it has no Ask). A comment typed with the press counts as typed words. Nothing else of
   the request's text counts. An automatic approval records nothing. `noteChatRunOrigin` in `src/main/chatRunner.cjs`
   records the press.
-- **A later plain no** to the same question cancels the earlier yes.
+- **A later plain no** on a card cancels older replies to that question and the words typed with them, but not the same
+  words typed in the chat.
 
 How a quote is matched:
 

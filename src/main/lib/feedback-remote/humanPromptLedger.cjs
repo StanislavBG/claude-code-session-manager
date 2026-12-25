@@ -28,7 +28,9 @@
  * any length, and returns { text, at, via, key, question?, replyTo? }. It proves
  * WHO spoke (never agent text) and leaves WHAT they meant to the agent: no
  * keywords or negation lists, only a bare refusal ('no', 'not now', a lone
- * thumbs-down) is ignored. Emoji and symbols count as words; punctuation does not.
+ * thumbs-down) is ignored. A plain no on a card also cancels older replies to
+ * that question and the words typed with them, for both lookups. Emoji and
+ * symbols count as words; punctuation does not.
  *
  * Bounds (each list): 10 entries per session, 24h TTL, 200 sessions (least-recently-
  * recorded evicted), 20000 chars per stored prompt. Pure Node, no Electron.
@@ -41,8 +43,12 @@ const MAX_SESSIONS = 200;
 const MAX_TEXT_CHARS = 20000;
 const DEDUPE_MS = 1000;
 
-/** @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean }} PromptEntry */
-/** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string } | { kind: 'approve', note?: string }, norm: string, at: number }} QuestionEntry */
+/**
+ * `answers`: norms of the card questions these words answered and that were not
+ * refused since; absent for words typed in the chat, which are never cancelled.
+ * @typedef {{ text: string, norm: string, at: number, replyTo?: string, queued?: boolean, answers?: Set<string>, cancelled?: boolean }} PromptEntry
+ */
+/** @typedef {{ question: string, answer: { kind: 'answer', text: string } | { kind: 'delegate', note?: string } | { kind: 'approve', note?: string }, norm: string, at: number, cancelled?: boolean }} QuestionEntry */
 /** @type {Map<string, { prompts: PromptEntry[], questions: QuestionEntry[] }>} */
 const ledger = new Map();
 
@@ -69,14 +75,18 @@ function touchSession(id, now) {
   return rec;
 }
 
-/** @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] @param {boolean} [queued] */
-function pushPrompt(list, text, now, replyTo, queued = false) {
+/**
+ * @param {PromptEntry[]} list @param {string} text @param {number} now @param {unknown} [replyTo] @param {boolean} [queued]
+ * @param {string} [questionNorm] norm of the card question these words answer; absent for the chat
+ */
+function pushPrompt(list, text, now, replyTo, queued = false, questionNorm = undefined) {
   const stored = text.slice(0, MAX_TEXT_CHARS);
   const norm = normalize(stored);
   // A delivery of a prompt recorded at enqueue time (queued, not yet delivered)
   // is the same prompt at any delay: clear the flag, don't re-record. The flag
   // lasts until delivery or removeQueuedPrompt, capped by the entry's TTL_MS.
-  if (!queued) {
+  // A card reply is never such a delivery.
+  if (!queued && questionNorm === undefined) {
     const pending = list.find((e) => e.queued && e.norm === norm);
     if (pending) {
       delete pending.queued;
@@ -84,9 +94,14 @@ function pushPrompt(list, text, now, replyTo, queued = false) {
       return;
     }
   }
-  // Identical text within DEDUPE_MS (queued-at-enqueue record + delivery) is one prompt.
+  // Identical text within DEDUPE_MS (queued-at-enqueue record + delivery, or one
+  // card reply giving two questions the same words) is one prompt. Not merged:
+  // cancelled words given again, and chat words into a card reply's entry (a
+  // later no to the card would cancel them).
   const last = list[list.length - 1];
-  if (last && last.norm === norm && Math.abs(now - last.at) <= DEDUPE_MS) {
+  if (last && last.norm === norm && Math.abs(now - last.at) <= DEDUPE_MS
+    && !last.cancelled && (questionNorm !== undefined || !last.answers)) {
+    if (last.answers && questionNorm !== undefined) last.answers.add(questionNorm);
     if (!last.replyTo && typeof replyTo === 'string' && replyTo.trim()) last.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
     return;
   }
@@ -96,6 +111,7 @@ function pushPrompt(list, text, now, replyTo, queued = false) {
   // what a short reply refers to; never searched as the human's words.
   if (typeof replyTo === 'string' && replyTo.trim()) entry.replyTo = replyTo.slice(-MAX_TEXT_CHARS);
   if (queued) entry.queued = true;
+  if (questionNorm !== undefined) entry.answers = new Set([questionNorm]);
   list.push(entry);
   while (list.length > MAX_PER_SESSION) list.shift();
 }
@@ -115,6 +131,20 @@ function recordHumanPrompt(claudeSessionId, text, now = Date.now(), replyTo = un
     pushPrompt(touchSession(claudeSessionId, now).prompts, text, now, replyTo, !!(opts && opts.queued));
   } catch {
     /* never throws */
+  }
+}
+
+/**
+ * A plain no to a question: cancel every older reply to it, and the words typed
+ * with those replies unless they also answered a question not refused. Stored on
+ * the entries, so it outlives the question's place in the list; removes nothing.
+ * @param {{ prompts: PromptEntry[], questions: QuestionEntry[] }} rec
+ * @param {string} norm
+ */
+function cancelOlderReplies(rec, norm) {
+  for (const e of rec.questions) if (e.norm === norm) e.cancelled = true;
+  for (const e of rec.prompts) {
+    if (e.answers && e.answers.delete(norm) && e.answers.size === 0) e.cancelled = true;
   }
 }
 
@@ -153,8 +183,10 @@ function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
     const rec = touchSession(claudeSessionId, now);
     for (const p of pairs) {
       const human = p.answer.kind === 'answer' ? p.answer.text : p.answer.note;
-      if (typeof human === 'string' && human.trim()) pushPrompt(rec.prompts, human, now);
-      rec.questions.push({ question: p.question, answer: p.answer, norm: normalize(p.question), at: now });
+      const norm = normalize(p.question);
+      if (p.answer.kind === 'answer' && isBareRefusal(p.answer.text)) cancelOlderReplies(rec, norm);
+      if (typeof human === 'string' && human.trim()) pushPrompt(rec.prompts, human, now, undefined, false, norm);
+      rec.questions.push({ question: p.question, answer: p.answer, norm, at: now });
       while (rec.questions.length > MAX_PER_SESSION) rec.questions.shift();
     }
   } catch {
@@ -165,7 +197,8 @@ function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
 /**
  * A typed prompt containing `quote` (>= MIN_QUOTE_CHARS). Used only by the
  * cross-project auto-start path (crossProjectFeedback.cjs); every other route
- * uses findHumanWords.
+ * uses findHumanWords. A later plain no on a card cancels older replies to that
+ * question and the words typed with them: those are not found here.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
@@ -183,7 +216,7 @@ function findHumanPromptContaining(claudeSessionId, quote, now = Date.now()) {
     rec.questions = rec.questions.filter((e) => now - e.at <= TTL_MS);
     if (live.length === 0 && rec.questions.length === 0) ledger.delete(claudeSessionId);
     for (let i = live.length - 1; i >= 0; i--) {
-      if (live[i].norm.includes(q)) return { text: live[i].text, at: live[i].at };
+      if (!live[i].cancelled && live[i].norm.includes(q)) return { text: live[i].text, at: live[i].at };
     }
     return null;
   } catch {
@@ -225,8 +258,9 @@ function stripWords(s) {
  * or the whole text of a question they answered, approved or delegated (case,
  * outer quotation marks and end punctuation ignored), and that reply must be
  * one of the RECENT_MESSAGES most recent human messages.
- * A later plain no to the same question cancels the earlier yes, also for a
- * quote of the button text.
+ * A later plain no on a card cancels older replies to that question and the
+ * words typed with them, also for a quote of the button text. The same words
+ * typed in the chat still count.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
@@ -248,13 +282,13 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
 
     for (let i = prompts.length - 1; i >= 0; i--) {
       const e = prompts[i];
-      if (isBareRefusal(e.text)) continue;
+      if (e.cancelled || isBareRefusal(e.text)) continue;
       const m = stripWords(e.text);
       const kind = ['approve', 'delegate'].find((k) => m === choiceNorm[k] || m.startsWith(`${choiceNorm[k]}. my note:`) || m.startsWith(`${choiceNorm[k]} my note:`));
       const hit = long ? m.includes(q) : m === q;
       if (!hit) continue;
       if ((kind || !long) && !recentAts.has(e.at)) continue;
-      const qe = questions.find((x) => x.at === e.at && (x.answer.kind === 'answer'
+      const qe = questions.find((x) => !x.cancelled && x.at === e.at && (x.answer.kind === 'answer'
         ? normalize(x.answer.text) === e.norm : normalize(x.answer.note || '') === e.norm));
       if (qe) {
         return { text: e.text, at: e.at, via: qe.answer.kind, key: mk(e.at, qe.question), question: qe.question };
@@ -264,16 +298,10 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
       return out;
     }
 
-    /** Questions a plain no was seen for: every older reply to them is cancelled. @type {Set<string>} */
-    const refused = new Set();
     for (let i = questions.length - 1; i >= 0; i--) {
       const e = questions[i];
       const a = e.answer;
-      if (refused.has(e.norm)) continue;
-      if (a.kind === 'answer' && isBareRefusal(a.text)) {
-        refused.add(e.norm);
-        continue;
-      }
+      if (e.cancelled || (a.kind === 'answer' && isBareRefusal(a.text))) continue;
       const questionHit = long ? e.norm.includes(q) : q === stripWords(e.question) && recentAts.has(e.at);
       if (a.kind === 'approve' || a.kind === 'delegate') {
         const note = (a.note || '').trim();

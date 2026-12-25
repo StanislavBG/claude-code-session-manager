@@ -181,6 +181,74 @@ describe('a later plain no to the same question', () => {
     reply({ kind: 'approve' }, 1000); reply(NO, 1100);
     expect(find(PART)).toMatchObject({ via: 'prompt', at: 900 });
   });
+
+  describe.each([
+    ['answer', (text) => ({ kind: 'answer', text })],
+    ['approve', (note) => ({ kind: 'approve', note })],
+    ['delegate', (note) => ({ kind: 'delegate', note })],
+  ])('words typed with %s', (via, make) => {
+    const WORDS = 'yes, do that for every one of them today';
+    const WORDS_PART = 'do that for every one of them';
+    const OTHER = 'Delete the old logo files?';
+    const both = (first, second, at) => L.recordQuestionReply('s1', { questions: [Q, OTHER], answers: [first, second] }, at);
+
+    test('are cancelled, whole, in part and short', () => {
+      reply(make(WORDS), 1000);
+      expect(find(WORDS)).toMatchObject({ via, at: 1000 });
+      reply(NO, 1100);
+      expect(find(WORDS)).toBeNull();
+      expect(find(WORDS_PART)).toBeNull();
+      reply(make('yes, do that'), 1200); reply(NO, 1300);
+      expect(find('yes, do that')).toBeNull();
+    });
+
+    test.each([['long after', 3000], ['at once', 1101]])('are found when given again on the card %s', (_name, at) => {
+      reply(make(WORDS), 1000); reply(NO, 1100); reply(make(WORDS), at);
+      expect(find(WORDS_PART)).toMatchObject({ via, at, question: Q });
+    });
+
+    test.each([
+      ['before the card', 500, 2000], ['after the card', 3000, 2000], ['right after the card', 2001, 2000],
+    ])('are found when also typed in the chat %s', (_name, chatAt, cardAt) => {
+      const steps = [[chatAt, () => L.recordHumanPrompt('s1', WORDS, chatAt)], [cardAt, () => reply(make(WORDS), cardAt)]];
+      steps.sort((x, y) => x[0] - y[0]).forEach(([, run]) => run());
+      reply(NO, 4000);
+      const hit = find(WORDS_PART);
+      expect(hit).toMatchObject({ via: 'prompt', at: chatAt });
+      expect(Object.keys(hit).sort()).toEqual(['at', 'key', 'text', 'via']);
+    });
+
+    test('do not use up a waiting chat message with the same words', () => {
+      L.recordHumanPrompt('s1', WORDS, 500, undefined, { queued: true });
+      reply(make(WORDS), 2000); reply(NO, 2100);
+      L.recordHumanPrompt('s1', WORDS, 4000);
+      expect(find(WORDS_PART)).toMatchObject({ via: 'prompt', at: 500 });
+    });
+
+    test('that answered two questions in one reply count until both are refused', () => {
+      both(make(WORDS), make(WORDS), 1000);
+      reply(NO, 1100);
+      expect(find(WORDS_PART)).toMatchObject({ via, at: 1000, question: OTHER });
+      reply(NO, 1200, OTHER);
+      expect(find(WORDS_PART)).toBeNull();
+    });
+
+    test('that answered another question are still found', () => {
+      reply(make(WORDS), 1000, OTHER); reply({ kind: 'approve' }, 1050); reply(NO, 1100);
+      expect(find(WORDS_PART)).toMatchObject({ via, at: 1000, question: OTHER });
+    });
+
+    test('stay cancelled after ten more card replies', () => {
+      reply(make(WORDS), 1000); reply(NO, 1100);
+      for (let i = 0; i < 10; i++) reply({ kind: 'approve' }, 1200 + i, `Later question number ${i}?`);
+      expect(find(WORDS_PART)).toBeNull();
+    });
+  });
+
+  test('a no removes no stored entry', () => {
+    reply({ kind: 'answer', text: 'yes, do that' }, 1000); reply(NO, 1100);
+    expect(L.__entryCountForTest('s1')).toBe(2);
+  });
 });
 
 describe('emoji', () => {

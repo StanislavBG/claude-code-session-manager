@@ -90,6 +90,7 @@ Runs PRDs from ops-root `scheduler/epics/<epic-id>/prds/` as `claude -p` jobs. D
 - Before writing a PRD, read [`PRD_AUTHORING.md`](src/main/templates/PRD_AUTHORING.md) — safety + checklist (§14).
 - **Guard hooks adopt by REFERENCE via a stable shim** (`guardShims.cjs`) — readiness banner installs all four.
 - A `needs_review` park self-heals first ([ladder + diagnosis](session-manager-operations/architecture/scheduler-operations.md)); its Epic gets one grouped notice when the ladder fails or the hold ends — never mints work.
+- **A mission loop = a PRD judged in rounds inside an Epic**; scheduler sets limits, judge never the maker — [law](session-manager-operations/architecture/domain-model.md#mission-loops).
 - **Tool risk marks** (`tool-risk.json`, user + repo) block risky tools in jobs unless PRD `riskTools` clears them — [tool-risk.md](session-manager-operations/architecture/tool-risk.md).
 - The Scheduler nav row is **PROJECT-face only** — every route it renders is cwd-derived.
 

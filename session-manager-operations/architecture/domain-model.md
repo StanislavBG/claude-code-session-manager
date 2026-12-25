@@ -368,6 +368,19 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   enforces the Epic-join rule. A hand-written PRD is never sanctioned (`audit-ops-hygiene.cjs` and `ops-sweep`
   flag one); with the app not running, the agent stops and asks the human to start it.
 
+## Mission loops
+
+- **A mission loop is a PRD judged in rounds inside an existing Epic — never a new kind of session.** It is a second
+  shape beside the develop loop, which stays; the plan shows which shape each piece has, with or without an agent.
+  It mints nothing: `epicMint.cjs` and `MINT_AUTHORITIES` are untouched.
+- **The scheduler, not an agent, sets its limits** (rounds, no-gain stop, hard ceiling of 8); a brief can only ask for less.
+- **The judge is never the session that made the work.** A fresh judge session scores each round from a neutral folder.
+- **Only the loop's own ended result finishes the row and lands its branch** — the best round, never the last. A cancel,
+  a rate limit or a restart finishes nothing and lands nothing.
+- **Not the Mission picked in New Session.** That Mission (`tag`) sets the kind of work a session does; a mission loop is
+  one piece of a plan, made and scored in rounds.
+- Mechanics (record folder, rounds, stop reasons): [scheduler README](../scheduler/README.md#mission-loops).
+
 ## Tasks
 
 - **A Task is a single headless `claude -p` call made for one project** — with no worktree, no git, no Epic and

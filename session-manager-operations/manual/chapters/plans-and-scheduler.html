@@ -212,6 +212,20 @@ side branch. If its change had already landed, that change stays in your project
 You then choose: cancel them too, point them at a different work order, or drop the link. Cancelled
 rows leave the queue once their Session is completed and nothing waiting depends on them.</p>
 
+<h2>Work that is scored in rounds</h2>
+
+<p>Most work orders run once and are checked. Work that has no yes-or-no answer, like a design,
+can instead be a <strong>mission loop</strong>: one agent makes it, another scores it, and the
+first improves it round by round. It stops when every score is high enough, or when more rounds
+stop helping. The best round is kept, not the last.</p>
+
+<p>On the Scheduler, each score runs from 1 to 10 for one quality you asked for.</p>
+
+<p>A mission loop is not the Mission you pick in New Session: that sets the kind of work a
+session does, while a mission loop is one piece of a plan, made and scored in rounds. The
+ordinary work order stays, and the plan shows which shape each piece has, with or without an
+agent.</p>
+
 <h2>Tasks: one quick run for a script</h2>
 
 <p>A Task is one Claude Code run for a project, with no Session, no work order, and no copy of

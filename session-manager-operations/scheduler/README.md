@@ -120,6 +120,31 @@ writer for one file in `prompt-sessions/`, not the other way around — see that
    PRDs) so a completed slug can't be re-fired; `state/history.jsonl` gets an append-only record
    of the run.
 
+## Mission loops
+
+Law: [domain-model.md § Mission loops](../architecture/domain-model.md#mission-loops). Modules: `src/main/lib/scheduler/mission*.cjs`.
+A PRD carrying a mission-loop brief runs as rounds in one worktree instead of one pass. Refused at create while
+`missionLoopSwitch.cjs` says the build is not ready.
+
+- **Record folder:** `scheduler/missions/<epicId>/<slug>/` — `mission.json` (status, stopReason, bestRound, rounds, sessionId,
+  forkSha), `brief.md`, `references/`, per-round notes and `rounds/<n>/judge/` (brief, references, evidence), the only
+  folder a judge sees. Written by the `scheduler` owner, atomically; the record is saved before the next round starts.
+- **Rounds:** the same maker session works on the outcome (`claude -p`, one slot held throughout); after each round that
+  committed and left evidence, a fresh judge `claude -p` in a neutral temp copy scores each quality 1–10 (halves allowed).
+  A round passes when every quality meets its `pass`. A tie with the best is settled by a comparison run (order alternates).
+  Round statuses: `scored`, `judge-failed`, `no-evidence`, `judge-pending`, `commit-missing`.
+- **Stop reasons:** `passed`, `max-rounds` (brief's `maxRounds`, hard ceiling 8), `no-gain` (`noGainRounds`, default 2, rounds
+  with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence).
+  Pauses (row stays `running`, re-dispatched): `rate-limited`, `cancelled`, `not-started`.
+- **Kept best round:** best = passed beats failed, then higher total, then the comparison. Each round's commit is pinned at
+  `refs/sm-mission/<slug>/round-<n>`. On finish the worktree is reset to the best round (skipped, and the run fails, if the
+  tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.
+- **Restart:** an unfinished row is re-queued and continues from `mission.json` with a restart prompt; a round whose commit
+  is gone is `commit-missing` (counted, never best). A person's reset archives the record so the next run starts at round 1.
+- **Cancel:** checked between rounds; the row pauses, lands nothing. **Rate limit:** a maker hit pauses the row; a judge hit
+  leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a
+  machine-wide `rate_limit` pause and nothing lands while it holds.
+
 ## Retention sweeps (`ops-retention.json`)
 
 One machine-level knob, `~/.claude/session-manager/ops-retention.json` (`lib/opsRetentionSettings.cjs`),

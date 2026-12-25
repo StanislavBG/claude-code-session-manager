@@ -455,33 +455,44 @@ describe('plan review harvest', () => {
       });
       return { send, createPrd, appendEvent };
     };
-    const expectSentToChat = ({ send, createPrd }) => {
-      expect(send.mock.calls).toEqual([[EPIC, expect.stringContaining('PLAN REVIEWED: 12-validate (round 1)'), { origin: 'scheduler', heldKind: 'scheduler-notice' }]]);
-      expect(createPrd).not.toHaveBeenCalled();
-      expect(chatReportStore.notesFor('claude-1').text).toBe('');
+    // Where the digest went. Each test asserts it itself, so lint:test-smells sees the check.
+    const routeOf = ({ send, createPrd }) => ({
+      sent: send.mock.calls,
+      prdsCreated: createPrd.mock.calls.length,
+      handled: chatReportStore.findByHandler(HANDLER),
+      noted: chatReportStore.findByHandler(JOB),
+      chatNotes: chatReportStore.notesFor('claude-1').text,
+    });
+    const SENT_TO_CHAT = {
+      sent: [[EPIC, expect.stringContaining('PLAN REVIEWED: 12-validate (round 1)'), { origin: 'scheduler', heldKind: 'scheduler-notice' }]],
+      prdsCreated: 0,
+      handled: null,
+      noted: null,
+      chatNotes: '',
     };
-    const expectHandedOff = ({ send, createPrd }) => {
-      expect(send).not.toHaveBeenCalled();
-      expect(createPrd).toHaveBeenCalledTimes(1);
-      expect(chatReportStore.findByHandler(HANDLER)).toMatchObject({ sessionId: 'claude-1', kind: 'reviewed', state: 'handling' });
-      expect(chatReportStore.findByHandler(JOB)).toBeNull();
+    const HANDED_OFF = {
+      sent: [],
+      prdsCreated: 1,
+      handled: expect.objectContaining({ sessionId: 'claude-1', kind: 'reviewed', state: 'handling' }),
+      noted: null,
+      chatNotes: expect.stringContaining(`still being handled by job ${HANDLER}`),
     };
 
     test('amend to a cold chat: a fresh session handles it', async () => {
-      expectHandedOff(await harvest(amendReview));
+      expect(routeOf(await harvest(amendReview))).toEqual(HANDED_OFF);
     });
 
     test.each([['amend', amendReview], ['ok', okReview]])('%s to a warm chat: sent to the chat', async (_n, review) => {
-      expectSentToChat(await harvest(review, { cold: false }));
+      expect(routeOf(await harvest(review, { cold: false }))).toEqual(SENT_TO_CHAT);
     });
 
     test.each([['amend', amendReview], ['ok', okReview]])('%s with SM_FRESH_REPORTS=0: sent to the chat', async (_n, review) => {
       vi.stubEnv('SM_FRESH_REPORTS', '0');
-      expectSentToChat(await harvest(review));
+      expect(routeOf(await harvest(review))).toEqual(SENT_TO_CHAT);
     });
 
     test('ok to a busy chat: sent to the chat', async () => {
-      expectSentToChat(await harvest(okReview, { isBusy: (id) => id === EPIC }));
+      expect(routeOf(await harvest(okReview, { isBusy: (id) => id === EPIC }))).toEqual(SENT_TO_CHAT);
     });
 
     test.each([['released by this harvest', false], ['released earlier', true]])('ok to a cold chat, %s: an event and a note, no job and no turn', async (_n, early) => {
@@ -502,7 +513,7 @@ describe('plan review harvest', () => {
       const out = await harvest(okReview);
       open.mockRestore();
       err.mockRestore();
-      expectHandedOff(out);
+      expect(routeOf(out)).toEqual(HANDED_OFF);
     });
 
     test('ok with landed findings to a cold chat: a fresh session handles it', async () => {
@@ -514,7 +525,7 @@ describe('plan review harvest', () => {
         ],
         planFindings: [],
       };
-      expectHandedOff(await harvest(review, { planRows }));
+      expect(routeOf(await harvest(review, { planRows }))).toEqual(HANDED_OFF);
       expect(readPlanReview(cwd, EPIC, '12-validate').release.by).toBe('auto');
       expect(chatReportStore.findByHandler(HANDLER).prompt).toContain('landed gap');
     });

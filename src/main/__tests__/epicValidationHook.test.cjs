@@ -613,10 +613,12 @@ describe('runEpicSettle with sendEpicReport', () => {
     const res = await runEpicSettle({ cwd, epicId: EPIC }, deps);
     return { send, readCacheState, deps, res };
   };
-  const expectSentToChat = ({ send, res }) => {
-    expect(res).toEqual({ action: 'digest-sent' });
-    expect(send.mock.calls).toEqual([[EPIC, expect.stringContaining('PLAN SETTLED'), { origin: 'scheduler', heldKind: 'settle-digest' }]]);
-    expect(createPrd).not.toHaveBeenCalled();
+  // Where the digest went. Each test asserts it itself, so lint:test-smells sees the check.
+  const routeOf = ({ send, res }) => ({ res, sent: send.mock.calls, prdsCreated: createPrd.mock.calls.length });
+  const SENT_TO_CHAT = {
+    res: { action: 'digest-sent' },
+    sent: [[EPIC, expect.stringContaining('PLAN SETTLED'), { origin: 'scheduler', heldKind: 'settle-digest' }]],
+    prdsCreated: 0,
   };
 
   test('cold chat: a fresh session gets the digest, and the same settle is not reported twice', async () => {
@@ -640,21 +642,21 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   test('warm chat: the digest goes to the chat', async () => {
-    expectSentToChat(await settleWith({ cold: false }));
+    expect(routeOf(await settleWith({ cold: false }))).toEqual(SENT_TO_CHAT);
   });
 
   test('SM_FRESH_REPORTS=0: a cold chat still gets the digest', async () => {
     vi.stubEnv('SM_FRESH_REPORTS', '0');
-    expectSentToChat(await settleWith());
+    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
   });
 
   test('busy chat, paused queue or an Epic without a session id: the digest goes to the chat', async () => {
-    expectSentToChat(await settleWith({ isBusy: (id) => id === EPIC }));
+    expect(routeOf(await settleWith({ isBusy: (id) => id === EPIC }))).toEqual(SENT_TO_CHAT);
     const machineState = schedulerPaths.machineStatePath();
     fs.writeFileSync(machineState, JSON.stringify({ paused: { reason: 'manual', since: at(1), resumeAt: null } }));
-    expectSentToChat(await settleWith());
+    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
     fs.rmSync(machineState);
     fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active' } }, events: {} }));
-    expectSentToChat(await settleWith());
+    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
   });
 });

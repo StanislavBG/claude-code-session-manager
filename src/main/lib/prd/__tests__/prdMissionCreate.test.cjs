@@ -172,6 +172,30 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
     expect(error).not.toContain('docs/look.md');
   });
 
+  describe('craft', () => {
+    beforeEach(() => {
+      fs.mkdirSync(path.join(cwd, '.claude', 'craft'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, '.claude', 'craft', 'posters.md'), 'Big shapes first.');
+    });
+
+    test('a shipped and a project note are written to the brief', async () => {
+      const craft = ['game-3d-assets', 'posters'];
+      const r = await create(prd('m', { mission: brief({ craft }) }));
+      expect(r.status).toBe(200);
+      expect(parsePrdFile(read(r.row.filename)).frontmatter.mission.craft).toEqual(craft);
+    });
+
+    test('an unknown id is refused with the known ones', async () => {
+      const error = await refused(prd('m', { mission: brief({ craft: ['posters', 'nope'] }) }));
+      expect(error).toMatch(/craft: no usable note "nope" \(not found\); known notes: .*game-3d-assets.*posters/);
+    });
+
+    test('a fourth or a repeated id is refused', async () => {
+      expect(await refused(prd('m', { mission: brief({ craft: ['a', 'b', 'c', 'd'] }) }))).toMatch(/craft/);
+      expect(await refused(prd('m', { mission: brief({ craft: ['posters', 'posters'] }) }))).toMatch(/craft\[1\]/);
+    });
+  });
+
   describe('no job worktree', () => {
     // The refusal must carry the reason createWorktree itself gives.
     const refusalsAt = async (dir) => {

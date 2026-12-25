@@ -585,7 +585,8 @@ const MISSION_INPUT_SCHEMA = {
   type: 'object',
   description: 'Optional: run this PRD as a mission loop. One maker session works in rounds on one outcome, and a fresh judge scores every round until each quality reaches its pass mark or the rounds run out. '
     + 'Use it for work someone has to look at to judge, such as a page design, a video or a piece of writing. Do not use it for work a command can prove: that is an ordinary PRD with a gate. '
-    + 'This is not the agentType mission, which only names who runs the PRD. Refused when the running app cannot run a mission loop.',
+    + 'This is not the agentType mission, which only names who runs the PRD. Refused when the running app cannot run a mission loop. '
+    + `Set craft to give the maker up to ${MISSION_LIMITS.craftMax} craft notes, short files of know-how for one kind of work: shipped ones (game-3d-assets: 3D assets for games) or the project's own .claude/craft/<id>.md.`,
   properties: {
     outcome: { type: 'string', maxLength: MISSION_LIMITS.outcomeMax, description: 'What should exist at the end, in plain words. Say what it is for, not how to build it.' },
     references: {
@@ -599,6 +600,10 @@ const MISSION_INPUT_SCHEMA = {
     tools: {
       type: 'array', items: { type: 'string' }, maxItems: MISSION_LIMITS.toolsMax,
       description: 'Optional: tools worth using, one line each. These are hints only and grant no access.',
+    },
+    craft: {
+      type: 'array', items: { type: 'string', maxLength: MISSION_LIMITS.craftIdMax }, maxItems: MISSION_LIMITS.craftMax, uniqueItems: true,
+      description: "Optional: ids of craft notes for the maker, e.g. \"game-3d-assets\". A note is shipped with the app or is the project's .claude/craft/<id>.md. The judge does not see them. An unknown id is refused with the list of known ones.",
     },
     qualities: {
       type: 'array', minItems: MISSION_LIMITS.qualitiesMin, maxItems: MISSION_LIMITS.qualitiesMax,

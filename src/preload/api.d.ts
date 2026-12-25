@@ -1231,6 +1231,8 @@ export interface ScheduleMissionBrief {
   references?: string[];
   limits?: string[];
   tools?: string[];
+  /** Craft note ids for the maker. */
+  craft?: string[];
   qualities: { id: string; name: string; guide: string; pass: number }[];
   maxRounds?: number;
   noGainRounds?: number;

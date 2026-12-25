@@ -280,6 +280,7 @@ const missionStore = require('./lib/scheduler/missionStore.cjs');
 const { missionDir } = missionStore;
 const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt } = require('./lib/scheduler/missionPrompts.cjs');
 const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
+const { loadCraftNotes } = require('./lib/scheduler/missionCraft.cjs');
 const { runMissionLoop } = require('./lib/scheduler/missionLoop.cjs');
 const { bestRound: bestMissionRound } = require('./lib/scheduler/missionRounds.cjs');
 const { runMissionJudge, runMissionCompare } = require('./lib/scheduler/missionJudge.cjs');
@@ -7721,6 +7722,17 @@ function prepareMissionEvidenceDir(checkoutTop) {
 }
 
 /**
+ * The craft notes a brief names, read from the project folder (`.claude/` is
+ * often gitignored, so a job worktree lacks them). A note that does not load is
+ * logged and stays in the answer with its reason: the round runs without it.
+ */
+function loadMissionCraft(brief, projectCwd, log) {
+  const notes = loadCraftNotes(brief?.craft, { cwd: projectCwd });
+  for (const n of notes) if (n.error) log(`craft note "${n.id}" not loaded: ${n.error}`);
+  return notes;
+}
+
+/**
  * Execute a single PRD job. Writes stdout/stderr to a log file and a meta
  * JSON sidecar. Accepts an optional onPid(pid) callback called synchronously
  * after spawn so callers can persist the pid before the job finishes, and an
@@ -8037,7 +8049,12 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     prompt = `${prompt}\n\n${foreignWipSection}`;
   }
   if (missionEvidenceDir) {
-    prompt = `${prompt}\n\n${buildFirstRoundSection({ brief: job.mission, evidenceDir: missionEvidenceDir })}`;
+    // A restart's own text carries the notes, so they are not sent twice.
+    const craft = missionRestart ? [] : loadMissionCraft(job.mission, cwd, (m) => {
+      safeLog(`[scheduler] ${m}\n`);
+      console.warn(`[scheduler] ${job.slug}: mission: ${m}`);
+    });
+    prompt = `${prompt}\n\n${buildFirstRoundSection({ brief: job.mission, evidenceDir: missionEvidenceDir, craft })}`;
   }
   if (missionRestart) prompt = `${prompt}\n\n${String(missionRestart.prompt ?? '')}`;
   } // end !resumeTarget digest/finish-protocol composition
@@ -10957,7 +10974,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
           rotateMissionRoundFiles(runDir, slug, `${n}-lost-session`);
         }
         const notes = missionStore.readNotes({ cwd: projectCwd, epicId, slug });
-        return launch(n, { missionRestart: true, missionRound: n, prompt: lead + buildRestartPrompt({ ...parts, notes }) });
+        return launch(n, { missionRestart: true, missionRound: n, prompt: lead + buildRestartPrompt({ ...parts, notes, craft: loadMissionCraft(normalized.value, projectCwd, log) }) });
       };
 
       result = await runMissionLoop({

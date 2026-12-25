@@ -125,6 +125,32 @@ test('round 1: the mission section ends the prompt and the evidence folder is re
   expect(git(['status', '--porcelain', '--', '.sm-mission'], env.top)).toBe('');
 });
 
+/** Puts a project note in the main checkout; the worktree never gets it. */
+function writeNote(id, text) {
+  const file = path.join(env.main, '.claude', 'craft', `${id}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  require('../config.cjs').addAllowedRoot(env.main);
+  return file;
+}
+
+test('round 1: the craft notes follow the brief, the project one read from the project folder', async () => {
+  writeNote('posters', 'Big shapes first.');
+  const { call } = await run({ mission: { ...BRIEF, craft: ['game-3d-assets', 'posters'] } });
+  const brief = call.prompt.indexOf(BRIEF.outcome);
+  expect(call.prompt.indexOf('Names are contracts')).toBeGreaterThan(brief);
+  expect(call.prompt.indexOf('Big shapes first.')).toBeGreaterThan(brief);
+  expect(call.prompt).not.toContain('could not be loaded');
+});
+
+test('round 1: a note deleted after create costs the note, not the round', async () => {
+  fs.rmSync(writeNote('posters', 'Big shapes first.'));
+  const { call } = await run({ mission: { ...BRIEF, craft: ['posters', 'game-3d-assets'] } });
+  expect(call.prompt).toContain('craft note `posters` could not be loaded (not found)');
+  expect(call.prompt).toContain('Names are contracts');
+  expect(logText(`${env.slug}.log`)).toContain('craft note "posters" not loaded: not found');
+});
+
 test('a resumed round: same session, same folder, only the given prompt, and a log of its own', async () => {
   const first = await run();
   const prompt = buildNextRoundPrompt({ brief: BRIEF, rounds: ROUNDS, best: BEST, evidenceDir: env.evidenceDir });

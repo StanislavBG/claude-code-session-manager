@@ -8,7 +8,8 @@
  * A mission is a PRD whose work is judged in rounds: one maker session keeps
  * working on one outcome and a fresh judge scores each round. The brief says
  * what to reach and how it is scored. `tools` are hints in words; they grant
- * nothing.
+ * nothing. `craft` names notes for the maker only, so the markdown form, which
+ * the judge reads too, leaves it out (missionCraft.cjs loads the notes).
  *
  * Pure: no I/O, never throws, never mutates its input.
  */
@@ -16,7 +17,7 @@
 const { z } = require('zod');
 
 /** @typedef {{ id: string, name: string, guide: string, pass: number }} MissionQuality */
-/** @typedef {{ outcome: string, references: string[], limits: string[], tools: string[], qualities: MissionQuality[], maxRounds: number, noGainRounds: number }} MissionBrief */
+/** @typedef {{ outcome: string, references: string[], limits: string[], tools: string[], craft: string[], qualities: MissionQuality[], maxRounds: number, noGainRounds: number }} MissionBrief */
 /** @typedef {{ ok: true, value: MissionBrief } | { ok: false, error: string }} MissionBriefResult */
 
 const MISSION_LIMITS = Object.freeze({
@@ -25,6 +26,8 @@ const MISSION_LIMITS = Object.freeze({
   limitsMax: 10,
   limitMax: 300,
   toolsMax: 10,
+  craftMax: 3,
+  craftIdMax: 60,
   qualitiesMin: 1,
   qualitiesMax: 6,
   qualityIdMax: 40,
@@ -40,6 +43,8 @@ const MISSION_LIMITS = Object.freeze({
 
 const L = MISSION_LIMITS;
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** A craft note's id; it becomes a file name, so nothing else may pass. */
+const CRAFT_ID_RE = /^[a-z][a-z0-9-]*$/;
 const CONTROL_RE = /[\p{Cc}\u2028\u2029]/u;
 
 /** @param {string} s */
@@ -73,6 +78,7 @@ const briefSchema = z.object({
   references: z.array(referenceSchema).max(L.referencesMax).optional(),
   limits: z.array(line(L.limitMax)).max(L.limitsMax).optional(),
   tools: z.array(line()).max(L.toolsMax).optional(),
+  craft: z.array(line(L.craftIdMax).refine((s) => CRAFT_ID_RE.test(s), 'must be kebab-case')).max(L.craftMax).optional(),
   qualities: z.array(qualitySchema).min(L.qualitiesMin).max(L.qualitiesMax),
   maxRounds: rounds().optional(),
   noGainRounds: rounds().optional(),
@@ -99,6 +105,9 @@ function normalizeMissionBrief(input) {
     const ids = b.qualities.map((q) => q.id);
     const dup = ids.findIndex((id, i) => ids.indexOf(id) !== i);
     if (dup !== -1) return { ok: false, error: `qualities[${dup}].id: duplicate id "${ids[dup]}"` };
+    const craft = b.craft ?? [];
+    const dupCraft = craft.findIndex((id, i) => craft.indexOf(id) !== i);
+    if (dupCraft !== -1) return { ok: false, error: `craft[${dupCraft}]: duplicate id "${craft[dupCraft]}"` };
     const maxRounds = b.maxRounds ?? L.maxRoundsDefault;
     const noGainRounds = b.noGainRounds ?? Math.min(L.noGainRoundsDefault, maxRounds);
     if (noGainRounds > maxRounds) {
@@ -111,6 +120,7 @@ function normalizeMissionBrief(input) {
         references: b.references ?? [],
         limits: b.limits ?? [],
         tools: b.tools ?? [],
+        craft,
         qualities: b.qualities,
         maxRounds,
         noGainRounds,
@@ -147,4 +157,4 @@ function renderMissionBrief(brief) {
   ].join('\n\n') + '\n';
 }
 
-module.exports = { normalizeMissionBrief, renderMissionBrief, MISSION_LIMITS };
+module.exports = { normalizeMissionBrief, renderMissionBrief, MISSION_LIMITS, CRAFT_ID_RE };

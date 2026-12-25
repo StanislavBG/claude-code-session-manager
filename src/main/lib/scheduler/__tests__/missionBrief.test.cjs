@@ -10,7 +10,7 @@ describe('normalizeMissionBrief', () => {
     expect(normalizeMissionBrief(brief({ outcome: '  Win.\nTwice.  ', limits: [' no new deps '] }))).toEqual({
       ok: true,
       value: {
-        outcome: 'Win.\nTwice.', references: [], limits: ['no new deps'], tools: [],
+        outcome: 'Win.\nTwice.', references: [], limits: ['no new deps'], tools: [], craft: [],
         qualities: [quality()], maxRounds: 4, noGainRounds: 2,
       },
     });
@@ -59,6 +59,9 @@ describe('normalizeMissionBrief', () => {
     ['backslash parent reference', brief({ references: ['docs\\..\\x'] }), 'references[0]'],
     ['over-long limit', brief({ limits: ['a'.repeat(301)] }), 'limits[0]'],
     ['too many tools', brief({ tools: Array(11).fill('browser') }), 'tools'],
+    ['a fourth craft id', brief({ craft: ['a', 'b', 'c', 'd'] }), 'craft'],
+    ['a repeated craft id', brief({ craft: ['a', 'b', 'a'] }), 'craft[2]'],
+    ['an unsafe craft id', brief({ craft: ['../secret'] }), 'craft[0]'],
     ['control character in outcome', brief({ outcome: 'a\u0007b' }), 'outcome'],
     ['newline in a quality name', brief({ qualities: [quality({ name: 'a\nb' })] }), 'qualities[0].name'],
     ['newline in a limit', brief({ limits: ['a\nb'] }), 'limits[0]'],
@@ -66,6 +69,12 @@ describe('normalizeMissionBrief', () => {
     const r = normalizeMissionBrief(input);
     expect(r.ok).toBe(false);
     expect(r.error).toContain(field);
+  });
+
+  test('keeps up to three craft ids, and never renders them', () => {
+    const withCraft = brief({ craft: ['a', 'game-3d-assets', 'c'] });
+    expect(normalizeMissionBrief(withCraft).value.craft).toEqual(['a', 'game-3d-assets', 'c']);
+    expect(renderMissionBrief(withCraft)).toBe(renderMissionBrief(brief()));
   });
 
   test('a file name that merely contains two dots is fine', () => {

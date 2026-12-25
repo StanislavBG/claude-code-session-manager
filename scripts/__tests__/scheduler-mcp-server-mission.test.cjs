@@ -163,8 +163,12 @@ test('both tools describe the mission field as a mission loop, apart from the ag
     expect(mission.description).toContain('mission loop');
     expect(mission.description).toMatch(/not the agentType mission/i);
     expect(mission.description).toMatch(/look at/);
+    expect(mission.description).toMatch(/craft.*up to 3/);
+    expect(mission.description).toContain('.claude/craft/<id>.md');
+    expect(mission.description).toContain('game-3d-assets');
+    expect(mission.properties.craft.maxItems).toBe(3);
     expect(mission.required).toEqual(['outcome', 'qualities']);
-    expect(Object.keys(mission.properties).sort()).toEqual(['limits', 'maxRounds', 'noGainRounds', 'outcome', 'qualities', 'references', 'tools']);
+    expect(Object.keys(mission.properties).sort()).toEqual(['craft', 'limits', 'maxRounds', 'noGainRounds', 'outcome', 'qualities', 'references', 'tools']);
     for (const p of Object.values(mission.properties)) expect(p.description).toBeTruthy();
   }
 });

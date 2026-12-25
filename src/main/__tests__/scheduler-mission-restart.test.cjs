@@ -157,17 +157,18 @@ function initRepo() {
   env.base = git(cwd, 'rev-parse', 'HEAD');
 }
 
-const briefOf = (maxRounds) => ({
+const briefOf = (maxRounds, craft) => ({
+  ...(craft ? { craft } : {}),
   outcome: 'A poster that stops people.', references: ['ref.txt'], maxRounds,
   qualities: [{ id: 'craft', name: 'Craft', guide: 'Clean lines.', pass: 8 }],
 });
 
 /** First dispatch: a new repo, PRD and row. Resolves when spawnJob has settled. */
-async function start(script, { maxRounds = 6 } = {}) {
+async function start(script, { maxRounds = 6, craft } = {}) {
   const { cwd, slug, dir, runId, runDir } = env;
   initRepo();
   fs.writeFileSync(path.join(dir, 'script.json'), JSON.stringify({ makers: [], judges: [], compares: [], ...script }));
-  const mission = briefOf(maxRounds);
+  const mission = briefOf(maxRounds, craft);
   const prds = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', EPIC, 'prds');
   fs.mkdirSync(prds, { recursive: true });
   fs.writeFileSync(path.join(prds, `${slug}.md`), `---\ntitle: t\ncwd: ${cwd}\ncreatedVia: scheduler-api\nmission: ${JSON.stringify(mission)}\n---\n\n# Goal\n\n${MAKER_MARK}\n`);
@@ -272,6 +273,28 @@ test('a lost session: one new session with the PRD, the scores and the saved not
   // Not a broken launch: nothing blocks the agent's next job.
   expect((await scheduler.readQueue()).launchBlocks ?? {}).toEqual({});
   expect(row.launchFailure).toBe(undefined);
+}, 60_000);
+
+test('a lost session: the new one gets each craft note once, and the judge none', async () => {
+  // .claude/ is gitignored in many projects, so the note is not in the worktree.
+  const dir = path.join(env.cwd, '.claude', 'craft');
+  const exclude = path.join(env.cwd, '.git', 'info', 'exclude');
+  git(env.cwd, 'init', '-q', '-b', 'main');
+  fs.appendFileSync(exclude, '.claude/\n');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'posters.md'), 'Big shapes first.');
+  await start({ makers: [{}, LIMIT, { lost: true }], judges: [5, 9] }, { craft: ['posters', 'game-3d-assets'] });
+  const judge = path.join(missionStore.missionDir(env.cwd, EPIC, env.slug), 'rounds', '1', 'judge');
+  expect(fs.readFileSync(path.join(judge, 'brief.md'), 'utf8')).toContain('A poster that stops people.');
+  expect(() => execFileSync('grep', ['-rqE', 'Big shapes first|Names are contracts', judge])).toThrow();
+  await again();
+  const makers = calls('maker');
+  expect(resumed(makers[3])).toBe(null);
+  for (const { prompt } of [makers[0], makers[3]]) {
+    expect(prompt.split('Big shapes first.')).toHaveLength(2);
+    expect(prompt.split('Names are contracts')).toHaveLength(2);
+  }
+  expect(makers[3].prompt.indexOf('Big shapes first.')).toBeGreaterThan(makers[3].prompt.indexOf('## Restart'));
 }, 60_000);
 
 test('a missing commit: back to the newest round that still has one, the round count kept', async () => {

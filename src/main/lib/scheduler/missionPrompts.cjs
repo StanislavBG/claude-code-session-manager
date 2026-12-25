@@ -9,6 +9,7 @@
  * Round shape: { round: number, scores: { [qualityId]: number } | null,
  * total?: number, fixes?: string[] }. `scores: null` = the round was not scored.
  * Best shape: { total: number, round: number } | null.
+ * Craft: the notes the brief names, loaded by the caller (missionCraft.cjs).
  */
 
 const { normalizeMissionBrief, renderMissionBrief } = require('./missionBrief.cjs');
@@ -26,6 +27,18 @@ function fence(s) {
   const n = Math.max(3, ...runs.map((r) => r.length + 1));
   const f = '`'.repeat(n);
   return `${f}text\n${s}\n${f}`;
+}
+
+/**
+ * The craft notes as the maker reads them; '' without any.
+ * @param {Array<{ id: string, text?: string, error?: string }>} [craft]
+ */
+function craftSection(craft) {
+  if (!Array.isArray(craft) || !craft.length) return '';
+  const parts = craft.map(({ id, text, error }) => (text
+    ? `#### ${id}\n\n${fence(neutralize(text))}`
+    : `#### ${id}\n\nThe craft note \`${neutralize(id)}\` could not be loaded (${error || 'no text'}). Work without it and say so in your report.`));
+  return `### Craft notes\n\nKnow-how for this kind of work. Follow it where it fits; the brief wins where they differ. The judge does not see these notes.\n\n${parts.join('\n\n')}\n`;
 }
 
 /** @param {any} brief */
@@ -57,11 +70,12 @@ const roundTotal = (r) =>
   typeof r.total === 'number' ? r.total : Object.values(r.scores).reduce((a, b) => a + Number(b), 0);
 
 /**
- * @param {{ brief: any, evidenceDir: string }} a
+ * @param {{ brief: any, evidenceDir: string, craft?: any[] }} a
  * @returns {string}
  */
-function buildFirstRoundSection({ brief, evidenceDir }) {
+function buildFirstRoundSection({ brief, evidenceDir, craft }) {
   const b = briefParts(brief);
+  const notes = craftSection(craft);
   return [
     '## Mission',
     '',
@@ -69,6 +83,7 @@ function buildFirstRoundSection({ brief, evidenceDir }) {
     `You have at most ${b.maxRounds} rounds.`,
     '',
     b.text,
+    ...(notes ? [notes] : []),
     `Evidence folder: \`${evidenceDir}\`. Put what proves your work there (screenshots, outputs, logs).`,
     '',
     'The judge is separate: it sees only the brief, the references and the evidence folder. It does not see this conversation, your reasoning or your code changes unless they show in the evidence. Make the evidence speak for itself.',
@@ -119,11 +134,12 @@ function buildNextRoundPrompt({ brief, rounds, best, evidenceDir }) {
 }
 
 /**
- * @param {{ brief: any, rounds: any[], best: {total:number, round:number}|null, notes: string, evidenceDir: string }} a
+ * @param {{ brief: any, rounds: any[], best: {total:number, round:number}|null, notes: string, evidenceDir: string, craft?: any[] }} a
  * @returns {string}
  */
-function buildRestartPrompt({ brief, rounds, best, notes, evidenceDir }) {
+function buildRestartPrompt({ brief, rounds, best, notes, evidenceDir, craft }) {
   const b = briefParts(brief);
+  const craftText = craftSection(craft);
   const scored = (rounds || []).filter(isScored);
   const history = scored.length
     ? scored.map((r) => `Round ${r.round} (total ${roundTotal(r)}):\n${scoreLines(r, b.qualities)}`).join('\n\n')
@@ -137,6 +153,7 @@ function buildRestartPrompt({ brief, rounds, best, notes, evidenceDir }) {
     'Your earlier session was cut off. Start again from the brief and your own notes.',
     '',
     b.text,
+    ...(craftText ? [craftText] : []),
     '### Earlier rounds',
     '',
     history,

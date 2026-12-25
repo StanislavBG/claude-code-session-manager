@@ -37,6 +37,7 @@ const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineLis
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
 const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
+const { loadCraftNotes, listCraftNotes } = require('../scheduler/missionCraft.cjs');
 const { missionLoopReady, MISSION_LOOP_NOT_READY_ERROR } = require('../scheduler/missionLoopSwitch.cjs');
 const { worktreeRefusal } = require('../git/gitWorktree.cjs');
 const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
@@ -84,6 +85,15 @@ async function checkMission({ mission, agentType, deliverable }, cwd) {
   }
   if (missing.length) {
     return { ok: false, error: `mission: references not found in the project folder: ${missing.join(', ')}` };
+  }
+  const badCraft = loadCraftNotes(brief.value.craft, { cwd }).filter((n) => n.error);
+  if (badCraft.length) {
+    const known = listCraftNotes({ cwd });
+    return {
+      ok: false,
+      error: `mission: craft: no usable note ${badCraft.map((n) => `"${n.id}" (${n.error})`).join(', ')}; known notes: ${known.join(', ') || 'none'}. `
+        + "A project note is a file .claude/craft/<id>.md in the project folder",
+    };
   }
   const { reason } = await worktreeRefusal({ kind: 'job', cwd });
   if (reason) return { ok: false, error: `mission needs its own job worktree, and this project cannot get one: ${reason}` };

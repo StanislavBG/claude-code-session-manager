@@ -59,8 +59,6 @@ test('unchanged when not a mission or gates fail', () => {
   for (const s of [snap({ name: 'kiln-evaluator' }), snap({ name: 'sm' }), snap({ gearBindsChat: false }), snap({ loadout: 'unbound' }), snap({ loadout: 'undecided' })]) {
     expect(typedTurnSnapshot(s, { cwd, deps })).toBe(s);
   }
-  const t = snap({});
-  expect(typedTurnSnapshot(t, { cwd, deps: { get validatePath() { throw new Error('x'); } } })).toBeTruthy();
   // global agent shadowing a project mission name is not widened
   fs.writeFileSync(path.join(globalDir, 'my-m.md'), '---\nname: my-m\ntools: Read\n---\nx');
   fs.mkdirSync(path.join(cwd, '.claude', 'missions'), { recursive: true });
@@ -68,6 +66,28 @@ test('unchanged when not a mission or gates fail', () => {
   const s = snap({ name: 'my-m' });
   expect(typedTurnSnapshot(s, { cwd, deps })).toBe(s);
   expect(typedTurnSnapshot(null, { cwd, deps })).toBe(null);
+});
+
+test('same object back when widening throws', () => {
+  const { cwd, deps } = setup();
+  const s = snap({});
+  let reads = 0;
+  Object.defineProperty(s, 'tools', { enumerable: true, get() { reads += 1; throw new Error('x'); } });
+  expect(typedTurnSnapshot(s, { cwd, deps })).toBe(s);
+  expect(reads).toBe(1); // got past the gates, into the widening
+});
+
+test('widens a mission that exists only in the project', () => {
+  const { cwd, deps, projectMissions } = setup();
+  fs.writeFileSync(path.join(projectMissions, 'only-here.md'), '---\nname: only-here\ntools: Read\n---\nx');
+  const input = snap({ name: 'only-here', loadout: 'bare', tools: ['Read'], mcpServers: [] });
+  const copy = structuredClone(input);
+  const out = typedTurnSnapshot(input, { cwd, deps });
+  expect(out).not.toBe(input);
+  expect(input).toEqual(copy);
+  expect(out.loadout).toBe('equipped');
+  for (const t of ['Read', 'Bash', 'WebFetch', 'WebSearch']) expect(out.tools).toContain(t);
+  expect(out.packs).toContain('session-manager-dev');
 });
 
 test('sm gear: unbound or missing installed sm falls back to bundled', () => {

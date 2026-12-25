@@ -344,7 +344,7 @@ function launchFailureHint(kind, { claudeVersion, mitigationInForce = false } = 
     case LAUNCH_FAILURE_KINDS.AUTH_FAILED:
       return `The API rejected the CLI's credentials (HTTP 401/403) before any work started. Run \`claude login\` (or check the model is enabled for this account), then press Retry now.`;
     case LAUNCH_FAILURE_KINDS.MODEL_NOT_FOUND:
-      return `The pinned --model does not exist for the ${ver} / this account (HTTP 404). Fix the persona's \`model:\` on the Agents page or update the CLI, then press Retry now.`;
+      return `The pinned --model does not exist for the ${ver} / this account (HTTP 404). Fix the agent's \`model:\` on the Agents page or update the CLI, then press Retry now.`;
     case LAUNCH_FAILURE_KINDS.API_OVERLOADED:
       return 'The API is overloaded or unavailable (HTTP 5xx/529). Nothing is wrong with the PRD; the scheduler re-probes with backoff and resumes on its own.';
     case LAUNCH_FAILURE_KINDS.BAD_REQUEST:

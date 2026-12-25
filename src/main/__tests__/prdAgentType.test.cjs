@@ -53,10 +53,10 @@ test('assertAgentTypeWritable rejects an unknown persona name, naming available 
   try {
     await expect(
       assertAgentTypeWritable(cwd, 'zzz-definitely-not-a-real-persona-12345'),
-    ).rejects.toThrow(/does not resolve to a readable persona file \(persona_missing\) — checked/);
+    ).rejects.toThrow(/does not resolve to a readable mission or agent file \(persona_missing\) — checked/);
     await expect(
       assertAgentTypeWritable(cwd, 'zzz-definitely-not-a-real-persona-12345'),
-    ).rejects.toThrow(/Available personas/);
+    ).rejects.toThrow(/Available agents/);
   } finally {
     await fsp.rm(cwd, { recursive: true, force: true });
   }
@@ -73,7 +73,7 @@ test('assertAgentTypeWritable accepts a shipped mission and lists the missions n
     const deps = { missionsDir, globalDir: path.join(root, 'agents'), listPersonas: async () => [{ name: 'sm' }] };
     await expect(assertAgentTypeWritable(root, 'paint', deps)).resolves.toBeUndefined();
     await expect(assertAgentTypeWritable(root, 'nope', deps))
-      .rejects.toThrow('Available personas: sm. Shipped missions: build, paint');
+      .rejects.toThrow('Available agents: sm. Shipped missions: build, paint');
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
   }
@@ -173,7 +173,7 @@ test('reportDanglingAgentTypeOnce warns exactly once for a live unresolvable PRD
     const m = readMatches(cwd, 'retired-persona-live');
     expect(m).toHaveLength(1);
     expect(m[0].level).toBe('warn');
-    expect(m[0].message).toMatch(/has no resolvable persona file/);
+    expect(m[0].message).toMatch(/has no resolvable mission or agent file/);
   } finally {
     await fsp.rm(cwd, { recursive: true, force: true });
   }

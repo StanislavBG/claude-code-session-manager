@@ -200,7 +200,7 @@ describe('the removed blender-artist mission', () => {
     const { created, refusal } = await bothAnswers(cwd, deps, 'my-agent');
     expect(created).toBeNull();
     expect(refusal.code).toBe('persona_missing');
-    expect(refusal.detail).toContain('does not resolve to a readable persona file');
+    expect(refusal.detail).toContain('does not resolve to a readable mission or agent file');
   });
 });
 

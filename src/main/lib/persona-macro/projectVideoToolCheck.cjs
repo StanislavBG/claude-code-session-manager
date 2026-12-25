@@ -26,7 +26,7 @@ const PROJECT_VIDEO_REVIEW_WRITE_ID = `mcp__${MCP_SERVER}__project_video_review_
 /** The one agent that runs missions. */
 const MISSION_AGENT = 'sm';
 
-const PERSONA_PREFIX = 'A Project Video tool runs as a scheduled job, so its mission or persona must be '
+const PERSONA_PREFIX = 'A Project Video tool runs as a scheduled job, so its mission or agent must be '
   + 'a shipped mission or a file in <cwd>/.claude/missions/, <cwd>/.claude/agents/ or ~/.claude/agents/:';
 
 /**
@@ -71,9 +71,9 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, mission, job } = 
     || require('../claude/agentModelResolve.cjs').resolvePrdPersonaForSpawn;
 
   const runsOn = mission || agentName;
-  const kind = mission ? 'mission' : 'persona';
+  const kind = mission ? 'mission' : 'agent';
   if (!runsOn || typeof runsOn !== 'string') {
-    return { ok: false, error: `${PERSONA_PREFIX} no mission or persona (agentName) is set.` };
+    return { ok: false, error: `${PERSONA_PREFIX} no mission or agent (agentName) is set.` };
   }
 
   const needed = [['project_video_write', PROJECT_VIDEO_WRITE_ID]];
@@ -117,7 +117,7 @@ async function checkProjectVideoToolRunnable({ cwd, agentName, mission, job } = 
 
   return {
     ok: false,
-    error: `${mission ? 'Mission' : 'Persona'} '${runsOn}' lists its tools, and a scheduled job can call only the MCP tools its ${kind} lists. `
+    error: `${mission ? 'Mission' : 'Agent'} '${runsOn}' lists its tools, and a scheduled job can call only the MCP tools its ${kind} lists. `
       + `Add ${missing.join(', ')} to the tools: line of ${persona.personaPath}, or the run cannot save its video.`,
   };
 }

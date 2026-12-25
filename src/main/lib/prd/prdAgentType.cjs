@@ -60,7 +60,7 @@ function reportDanglingAgentTypeOnce(cwd, agentType, deps = {}) {
       cwd,
       scope: 'prdAgentType',
       level: 'warn',
-      message: `PRD agentType '${agentType}' has no resolvable persona file — PRD still loads`,
+      message: `PRD agentType '${agentType}' has no resolvable mission or agent file — PRD still loads`,
       meta: { agentType },
     });
   } catch { /* logging must never break PRD loading */ }
@@ -114,8 +114,8 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
 
   const { projectPath, globalPath } = resolvePersonaPaths(cwd, agentType, deps);
   throw new Error(
-    `agentType '${agentType}' does not resolve to a readable persona file (persona_missing) — checked ${projectPath} and `
-    + `${globalPath}. Available personas: ${available.length ? available.join(', ') : '(none found)'}. `
+    `agentType '${agentType}' does not resolve to a readable mission or agent file (persona_missing) — checked ${projectPath} and `
+    + `${globalPath}. Available agents: ${available.length ? available.join(', ') : '(none found)'}. `
     + `Shipped missions: ${missions.length ? missions.join(', ') : '(none found)'}`,
   );
 }

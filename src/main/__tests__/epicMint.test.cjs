@@ -711,7 +711,7 @@ test('a throwing ensureBundledPersona falls through to the normal persona-missin
   await withTempHome(async () => {
     await expect(mint(cwd, { goalText: 'unknown persona', agentType: 'no-such-persona-xyz' }, {
       ensureBundledPersona: () => { throw new Error('boom'); },
-    })).rejects.toThrow(/does not resolve to a readable persona file/);
+    })).rejects.toThrow(/does not resolve to a readable mission or agent file/);
   });
 });
 

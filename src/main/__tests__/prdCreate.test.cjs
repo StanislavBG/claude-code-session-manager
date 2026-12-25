@@ -595,8 +595,8 @@ test('createPrd rejects an unknown agentType at write time, naming available per
 
   expect(result.ok).toBe(false);
   expect(result.status).toBe(400);
-  expect(result.error).toMatch(/does not resolve to a readable persona file/);
-  expect(result.error).toMatch(/Available personas/);
+  expect(result.error).toMatch(/does not resolve to a readable mission or agent file/);
+  expect(result.error).toMatch(/Available agents/);
   expect(writePrdSpy).not.toHaveBeenCalled();
   const entries = await fsp.readdir(prdsDir);
   expect(entries.filter((f) => f.endsWith('.md')).length).toBe(0);

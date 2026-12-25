@@ -39,7 +39,7 @@ async function refreshEpicAgentSnapshot({ cwd, epicId, deps = {} } = {}) {
   const row = readRow(cwd, epicId);
   if (!row) return fail('not_found', `No open Epic ${epicId} in ${cwd}.`);
   if (!row.agentType) return fail('no_agent_type', `Epic ${epicId} has no agentType to snapshot.`);
-  if (row.agentCli) return fail('not_pinnable', `Epic ${epicId} runs a non-Claude agent CLI; it loads no persona.`);
+  if (row.agentCli) return fail('not_pinnable', `Epic ${epicId} runs a non-Claude agent CLI; it loads no agent file.`);
 
   const agentSnapshot = require('../claude/agentSnapshot.cjs');
   const build = deps.buildAgentSnapshot || agentSnapshot.buildAgentSnapshot;

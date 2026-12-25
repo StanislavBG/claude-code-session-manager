@@ -200,7 +200,7 @@ function buildPersonaBodyText(agentBody: string, agentPath: string | undefined):
   if (!body) return null
   if (body.length <= AGENT_BODY_CHAR_CAP) return body
   const truncated = body.slice(0, AGENT_BODY_CHAR_CAP)
-  const pathLabel = agentPath ? singleLine(agentPath) : 'the persona file'
+  const pathLabel = agentPath ? singleLine(agentPath) : 'the agent file'
   return `${truncated}\n\n[Truncated — ${pathLabel} exceeds ${AGENT_BODY_CHAR_CAP} characters; see the file for the full body.]`
 }
 

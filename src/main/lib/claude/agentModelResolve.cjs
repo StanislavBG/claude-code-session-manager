@@ -63,7 +63,7 @@ function logDanglingPersonaOnce(cwd, agentType) {
       cwd,
       scope: 'agentModelResolve',
       level: 'warn',
-      message: `agentType '${agentType}' has no resolvable persona file — model resolution fell back to '${FALLBACK_MODEL}' (and no persona effort applies)`,
+      message: `agentType '${agentType}' has no resolvable mission or agent file — model resolution fell back to '${FALLBACK_MODEL}' (and no effort of its own applies)`,
       meta: { agentType },
     });
   } catch { /* logging must never break model resolution */ }
@@ -210,7 +210,7 @@ function buildPersonaBodyText(rawBody, personaPath, { uncapped = false } = {}) {
   if (!body) return null;
   if (uncapped || body.length <= AGENT_BODY_CHAR_CAP) return body;
   const truncated = body.slice(0, AGENT_BODY_CHAR_CAP);
-  const pathLabel = personaPath || 'the persona file';
+  const pathLabel = personaPath || 'the mission or agent file';
   return `${truncated}\n\n[Truncated — ${pathLabel} exceeds ${AGENT_BODY_CHAR_CAP} characters; see the file for the full body.]`;
 }
 
@@ -277,7 +277,7 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     persona = await getBody({ cwd, name });
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    return refuse('persona_missing', `agentType '${name}' persona could not be read (${PERSONA_LOOKUP_PLACES}): ${msg}`);
+    return refuse('persona_missing', `agentType '${name}' could not be read (${PERSONA_LOOKUP_PLACES}): ${msg}`);
   }
   if (!persona) {
     try {
@@ -287,9 +287,9 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     const retired = retiredMissionHint(name);
     // The user's own file of a retired name exists but is broken: name it, not the retirement.
     const broken = retired ? findBrokenPersonaFile(cwd, name, deps) : null;
-    if (broken) return refuse('persona_invalid', `agentType '${name}' persona ${broken.path} ${broken.reason}`, broken.path);
+    if (broken) return refuse('persona_invalid', `agentType '${name}' file ${broken.path} ${broken.reason}`, broken.path);
     if (retired) return refuse('persona_missing', `agentType '${name}' does not resolve: ${retired}`);
-    return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file — ${PERSONA_LOOKUP_PLACES}`);
+    return refuse('persona_missing', `agentType '${name}' does not resolve to a readable mission or agent file — ${PERSONA_LOOKUP_PLACES}`);
   }
   try {
     // getPersonaBody returns resolvePersona's result (fm + body); a bare `{ path, text }`
@@ -299,7 +299,7 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
       || require('../persona-macro/personaFrontmatterSchema.cjs').validatePersonaFrontmatter;
     const check = validate(fm);
     if (!check.ok) {
-      return refuse('persona_invalid', `agentType '${name}' persona ${persona.path || '(unknown path)'} frontmatter is invalid: ${check.errors.join('; ')}`, persona.path || null);
+      return refuse('persona_invalid', `agentType '${name}' file ${persona.path || '(unknown path)'} frontmatter is invalid: ${check.errors.join('; ')}`, persona.path || null);
     }
     const model = String(fm.model).trim();
     const digest = shippedBodyHash(body);
@@ -314,7 +314,7 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     return { model, systemPrompt, personaPath: persona.path, tools: list.length ? list : null, loadout: loadoutState(fm), refusal: null };
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    return refuse('persona_invalid', `agentType '${name}' persona ${persona.path || '(unknown path)'} could not be parsed: ${msg}`, persona.path || null);
+    return refuse('persona_invalid', `agentType '${name}' file ${persona.path || '(unknown path)'} could not be parsed: ${msg}`, persona.path || null);
   }
 }
 

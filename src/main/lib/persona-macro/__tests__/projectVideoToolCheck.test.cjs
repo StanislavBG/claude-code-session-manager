@@ -17,7 +17,7 @@ function depsFor({ exists = true, tools = null } = {}) {
   return {
     assertAgentTypeWritable: async (cwd, name) => {
       if (!exists) {
-        throw new Error(`agentType '${name}' does not resolve to a readable persona file (persona_missing) — checked ${cwd}/.claude/agents/${name}.md and ~/.claude/agents/${name}.md. Available personas: demo-video-builder, dev-lead`);
+        throw new Error(`agentType '${name}' does not resolve to a readable mission or agent file (persona_missing) — checked ${cwd}/.claude/agents/${name}.md and ~/.claude/agents/${name}.md. Available agents: demo-video-builder, dev-lead`);
       }
     },
     resolvePrdPersonaForSpawn: async () => ({ model: 'x', systemPrompt: 's', personaPath: '/p.md', tools, refusal: null }),
@@ -40,9 +40,9 @@ describe('checkProjectVideoToolRunnable', () => {
   it('rejects a persona that does not resolve, with the available personas', async () => {
     const r = await checkProjectVideoToolRunnable({ cwd: CWD, agentName: 'claude', job: {} }, depsFor({ exists: false }));
     expect(r.ok).toBe(false);
-    expect(r.error.startsWith('A Project Video tool runs as a scheduled job, so its mission or persona must be a shipped mission or a file in <cwd>/.claude/missions/, <cwd>/.claude/agents/ or ~/.claude/agents/:')).toBe(true);
+    expect(r.error.startsWith('A Project Video tool runs as a scheduled job, so its mission or agent must be a shipped mission or a file in <cwd>/.claude/missions/, <cwd>/.claude/agents/ or ~/.claude/agents/:')).toBe(true);
     expect(r.error).toContain("agentType 'claude' does not resolve");
-    expect(r.error).toContain('Available personas: demo-video-builder, dev-lead');
+    expect(r.error).toContain('Available agents: demo-video-builder, dev-lead');
   });
 
   it('reports a persona refusal (persona_invalid) from the resolver instead of crashing', async () => {
@@ -72,7 +72,7 @@ describe('checkProjectVideoToolRunnable', () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain(PROJECT_VIDEO_WRITE_ID);
     expect(r.error).toContain(PROJECT_VIDEO_REVIEW_WRITE_ID);
-    expect(r.error).toContain('a scheduled job can call only the MCP tools its persona lists');
+    expect(r.error).toContain('a scheduled job can call only the MCP tools its agent lists');
   });
 
   it('without review, only project_video_write is required', async () => {

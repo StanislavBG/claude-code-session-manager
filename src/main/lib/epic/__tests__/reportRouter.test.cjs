@@ -11,6 +11,7 @@ const { transcriptPathFor } = require('../../../promptSessionTranscript.cjs');
 
 const SENT = Object.freeze({ disposition: 'delivered', requestId: 'r1' });
 const NOW = Date.parse('2026-12-24T01:02:03.004Z');
+const BUILT_SLUG = 'report-settled-20261224010203004';
 
 let home;
 let cwd;
@@ -115,10 +116,36 @@ describe('routeReport sends to the chat', () => {
     });
   }
 
-  it('store open throws after the PRD exists: no handling entry is left', async () => {
+  it('store open throws: no PRD', async () => {
     const t = setup({ deps: { store: { ...store, open: () => { throw new Error('disk full'); } } } });
     await expectSentOnly(t);
-    assert.equal(t.createPrd.mock.calls.length, 1);
+    assert.equal(t.createPrd.mock.calls.length, 0);
+  });
+
+  for (const [name, bind] of Object.entries({ refuses: () => false, throws: () => { throw new Error('disk full'); } })) {
+    it(`bind ${name}: entry discarded, sent once`, async () => {
+      const t = setup({ deps: { store: { ...store, bind } } });
+      await expectSentOnly(t);
+      assert.equal(t.createPrd.mock.calls.length, 1);
+      assert.equal(store.findByHandler(BUILT_SLUG), null);
+    });
+  }
+
+  it('the entry vanished before bind: sent, as no sweep can find it', async () => {
+    const createPrd = async (input) => { store.discard(input.slug); return { ok: true, filename: `1-${input.slug}.md` }; };
+    await expectSentOnly(setup({ deps: { createPrd } }));
+  });
+
+  it('another report already holds the slug: sent, no PRD, that entry untouched', async () => {
+    for (const other of [{ sessionId: 's2' }, { prompt: 'another report' }]) {
+      const held = store.open({ cwd, epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: 'PLAN SETTLED: 3 of 3 done.', handlerSlug: BUILT_SLUG, ...other });
+      const t = setup();
+      assert.equal(await t.run(), SENT);
+      assert.equal(t.send.mock.calls.length, 1);
+      assert.equal(t.createPrd.mock.calls.length, 0);
+      assert.deepEqual(store.findByHandler(BUILT_SLUG), held);
+      store.discard(BUILT_SLUG);
+    }
   });
 
   it('send rejects or throws: unconfirmed, not sent again', async () => {
@@ -163,6 +190,60 @@ describe('routeReport hands a cold chat\'s report off', () => {
     assert.deepEqual(t.appendEvent.mock.calls, [[
       cwd, 'e1', `Report received while this chat was idle; a fresh session is handling it (${slug}).`, { prdSlug: slug },
     ]]);
+  });
+
+  it('stores the report under the built slug before the PRD is created', async () => {
+    const seen = [];
+    const createPrd = async (input) => {
+      seen.push(input.slug, store.findByHandler(input.slug)?.state, input.dependsOn);
+      return { ok: true, filename: `6601-${input.slug}.md` };
+    };
+    const { slug } = await setup({ deps: { createPrd } }).run();
+    assert.deepEqual(seen, [BUILT_SLUG, 'handling', undefined]);
+    assert.equal(slug, `6601-${BUILT_SLUG}`);
+    assert.equal(store.findByHandler(BUILT_SLUG), null);
+    assert.equal(store.findByHandler(slug).state, 'handling');
+  });
+
+  it('an app stop after createPrd and before bind leaves the report to the orphan sweep', async () => {
+    let created;
+    const reached = new Promise((resolve) => { created = resolve; });
+    // Never answers: nothing after createPrd runs. Its own session, as its turn never ends.
+    const createPrd = (input) => { created(input.slug); return new Promise(() => {}); };
+    void setup({ report: { sessionId: 's-stopped' }, deps: { createPrd } }).run();
+    const slug = await reached;
+    const at = Date.parse(store.findByHandler(slug).at);
+    const orphans = (min) => store.orphans({ liveSlugs: [`6601-${slug}`], now: at + min * 60_000 });
+    assert.deepEqual(orphans(9), []);
+    const [orphan] = orphans(10.1);
+    assert.equal(orphan.prompt, 'PLAN SETTLED: 3 of 3 done.');
+    assert.equal(orphan.sessionId, 's-stopped');
+    assert.equal(orphan.actionsMayBeApplied, false);
+  });
+
+  const discardFails = { refuses: () => false, throws: () => { throw new Error('disk full'); } };
+  for (const [name, discard] of Object.entries(discardFails)) {
+    it(`create or bind fails and discard ${name}: left to the sweep, not sent`, async () => {
+      for (const deps of [{ createPrd: async () => ({ ok: false, error: 'refused' }) }, { store: { bind: () => false } }]) {
+        console.error.mockClear();
+        const t = setup({ deps: { ...deps, store: { ...store, ...deps.store, discard } } });
+        assert.deepEqual(await t.run(), { disposition: 'handed-off', slug: BUILT_SLUG });
+        assert.equal(t.send.mock.calls.length, 0);
+        assert.equal(t.appendEvent.mock.calls.length, 0);
+        assert.ok(console.error.mock.calls.some(([m]) => m.includes('orphan sweep will send')));
+        assert.equal(store.findByHandler(BUILT_SLUG).state, 'handling');
+        store.discard(BUILT_SLUG);
+      }
+    });
+  }
+
+  it('does not depend on an earlier report that never got its queue slug', async () => {
+    store.open({ cwd, epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: 'old', handlerSlug: 'report-settled-20261224000000000' });
+    const t = setup();
+    await t.run();
+    const input = t.createPrd.mock.calls[0][0];
+    assert.equal(input.dependsOn, undefined);
+    assert.equal(input.disposition, 'new-head');
   });
 
   it('an event failure does not change the route', async () => {

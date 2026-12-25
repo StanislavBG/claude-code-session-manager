@@ -21,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
   else process.env.SM_SCHEDULER_HOME = prevHome;
+  vi.restoreAllMocks();
   fs.rmSync(home, { recursive: true, force: true });
 });
 
@@ -61,6 +62,7 @@ describe('open and find', () => {
   });
 
   it('reads a corrupt store file as empty and recovers on the next open', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const bad of ['{not json', '[]', '{"entries":[null,{"id":1}]}']) {
       fs.writeFileSync(chatReportsPath(), bad);
       assert.equal(store.findByHandler('h1'), null);
@@ -68,6 +70,103 @@ describe('open and find', () => {
     }
     openOne('h1');
     assert.equal(store.findByHandler('h1').state, 'handling');
+  });
+});
+
+describe('bind and discard', () => {
+  it('bind renames a handling entry and nothing else', () => {
+    const e = openOne('report-1');
+    assert.equal(store.bind('report-1', '7-report-1'), true);
+    assert.deepEqual(store.findByHandler('7-report-1'), { ...e, handlerSlug: '7-report-1' });
+    assert.equal(store.findByHandler('report-1'), null);
+    assert.equal(store.bind('nope', '8-nope'), false);
+    openOne('report-2');
+    assert.equal(store.bind('report-2', '7-report-1'), false, 'a slug another entry holds');
+    assert.equal(store.bind('report-2', ''), false);
+    store.claim('7-report-1');
+    assert.equal(store.bind('7-report-1', '9-x'), false);
+    store.markSent('7-report-1');
+    assert.equal(store.bind('7-report-1', '9-x'), false);
+  });
+
+  it('discard removes an open entry only', () => {
+    for (const s of ['handling', 'applying', 'sent', 'noted']) openOne(s);
+    store.claim('applying');
+    store.markSent('sent');
+    store.markNoted('noted', 'n');
+    assert.deepEqual(['handling', 'applying', 'sent', 'noted', 'nope'].map(store.discard), [true, true, false, false, false]);
+    assert.equal(store.findByHandler('handling'), null);
+    assert.equal(store.findByHandler('applying'), null);
+    assert.equal(store.findByHandler('sent').state, 'sent');
+    assert.equal(store.findByHandler('noted').state, 'noted');
+  });
+});
+
+describe('openNoted', () => {
+  const report = { cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'reviewed', prompt: 'p', handlerSlug: 'h1' };
+
+  it('writes one noted entry in a single write, once per handler', () => {
+    const rename = vi.spyOn(fs, 'renameSync');
+    assert.equal(store.openNoted(report, 'all good'), true);
+    assert.equal(rename.mock.calls.length, 1);
+    const e = store.findByHandler('h1');
+    assert.equal(e.state, 'noted');
+    assert.equal(e.summary, 'all good');
+    assert.ok(Date.parse(e.settledAt));
+    assert.deepEqual(store.notesFor('s1').ids, [e.id]);
+
+    assert.equal(store.openNoted(report, 'again'), false);
+    assert.equal(rename.mock.calls.length, 1);
+    assert.deepEqual(store.findByHandler('h1'), e);
+  });
+
+  it('throws when the write fails or a field is missing', () => {
+    assert.throws(() => store.openNoted({ ...report, prompt: '' }, 'x'), /prompt/);
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full'); });
+    assert.throws(() => store.openNoted(report, 'x'), /disk full/);
+  });
+});
+
+describe('a bad store file', () => {
+  const corrupt = () => `${chatReportsPath()}.corrupt`;
+  let logged;
+  beforeEach(() => { logged = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it('is copied and logged once, replacing an older copy, before it is overwritten', () => {
+    const bads = ['{not json', '[]', '{"version":1}', ''];
+    bads.forEach((bad, i) => {
+      fs.writeFileSync(chatReportsPath(), bad);
+      store.findByHandler('h1');
+      store.notesFor('s1');
+      assert.equal(logged.mock.calls.length, i + 1, JSON.stringify(bad));
+      openOne('h1');
+      assert.equal(logged.mock.calls.length, i + 1);
+      assert.equal(fs.readFileSync(corrupt(), 'utf8'), bad);
+      assert.equal(store.findByHandler('h1').state, 'handling');
+    });
+  });
+
+  it('that cannot be read either is moved aside by the next write', () => {
+    openOne('old');
+    const before = fs.readFileSync(chatReportsPath(), 'utf8');
+    const denied = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(denied);
+    const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation(denied);
+    assert.equal(store.findByHandler('old'), null);
+    assert.equal(fs.existsSync(corrupt()), false, 'a read moves nothing');
+    openOne('new');
+    read.mockRestore();
+    copy.mockRestore();
+    assert.equal(logged.mock.calls.length, 1);
+    assert.equal(fs.readFileSync(corrupt(), 'utf8'), before);
+    assert.equal(store.findByHandler('new').state, 'handling');
+  });
+
+  it('a missing file logs nothing', () => {
+    assert.equal(store.findByHandler('h1'), null);
+    openOne('h1');
+    assert.equal(logged.mock.calls.length, 0);
+    assert.equal(fs.existsSync(corrupt()), false);
   });
 });
 

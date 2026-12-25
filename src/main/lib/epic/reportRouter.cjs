@@ -6,8 +6,9 @@
  * its context. A chat whose cache expired gets a fresh report-handler job
  * instead, so its whole history is not written to the cache again.
  *
- * Fails toward the chat: any doubt or error before the report is safely in
- * chatReportStore sends it, so no report is lost.
+ * Fails toward the chat: any doubt or error sends the report. It is stored
+ * before its job is created, so an app stop in between leaves it to the orphan
+ * sweep (scheduler.cjs recoverOrphanReports), which sends it later.
  *
  * chatRunner.cjs and scheduler.cjs require this module; never require them here.
  */
@@ -65,7 +66,7 @@ async function reasonToSend(report, deps) {
   const { readCacheState = readChatCacheState, now = Date.now } = deps;
   if (env.SM_FRESH_REPORTS === '0') return 'SM_FRESH_REPORTS=0';
   if (typeof deps.createPrd !== 'function') return 'no createPrd';
-  // The store refuses a blank field, and by then the job would already exist.
+  // The store refuses a blank field.
   if (['cwd', 'epicId', 'sessionId', 'kind', 'prompt'].some((k) => !report[k])) return 'incomplete report';
   if (isBusy(report.epicId)) return 'chat is busy';
   const cache = readCacheState({ cwd: report.cwd, claudeSessionId: report.sessionId, now: now() });
@@ -74,13 +75,42 @@ async function reasonToSend(report, deps) {
   return null;
 }
 
-/** Create the handler job and keep the report under its slug. Throws when either fails. */
+/** Create the job of a stored report and bind the report to its queue slug, which is returned. */
+async function createAndBind(input, store, createPrd) {
+  const res = await createPrd(input);
+  if (!res?.ok) throw new Error(`create refused: ${res?.error || 'no reason given'}`);
+  // createPrd returns no slug; the queue slug is the file name.
+  const slug = typeof res.filename === 'string' ? res.filename.replace(/\.md$/, '') : '';
+  if (!slug) throw new Error('create answered ok without a filename');
+  if (!store.bind(input.slug, slug)) throw new Error(`report not bound to ${slug}`);
+  return slug;
+}
+
+/** True when the store no longer holds the report, so the caller must send it. */
+function release(store, slug) {
+  try {
+    return store.discard(slug) || !store.findByHandler(slug);
+  } catch (err) {
+    console.error('[reportRouter] stored report not discarded', slug, err?.message || err);
+    return false;
+  }
+}
+
+/**
+ * Store the report, then create its handler job. Throws when the chat must get
+ * the report instead. `queued` is false when the job failed but the report is
+ * still stored: the orphan sweep sends it, so sending it here would send it twice.
+ * @returns {Promise<{ slug: string, queued: boolean }>}
+ */
 async function handOff({ cwd, epicId, sessionId, kind, prompt }, deps) {
   const {
     store = chatReportStore, contextDigest = chatTurnDigest, readEpicGoal = goalFromIndex,
     gitHead = headSha, now = Date.now,
   } = deps;
-  const afterSlug = store.findOpenForSession(sessionId)?.handlerSlug;
+  // Read before this report is stored, or the job would wait for itself.
+  const earlier = store.findOpenForSession(sessionId)?.handlerSlug;
+  // A queue slug starts with its number; without one, no job by that name exists.
+  const afterSlug = earlier && !earlier.startsWith('report-') ? earlier : undefined;
   const input = buildReportHandlerInput({
     epicId,
     cwd,
@@ -92,13 +122,18 @@ async function handOff({ cwd, epicId, sessionId, kind, prompt }, deps) {
     afterSlug,
     now: now(),
   });
-  const res = await deps.createPrd(input);
-  if (!res?.ok) throw new Error(`create refused: ${res?.error || 'no reason given'}`);
-  // createPrd returns no slug; the queue slug is the file name.
-  const slug = typeof res.filename === 'string' ? res.filename.replace(/\.md$/, '') : '';
-  if (!slug) throw new Error('create answered ok without a filename');
-  store.open({ cwd, epicId, sessionId, kind, prompt, handlerSlug: slug });
-  return slug;
+  const entry = store.open({ cwd, epicId, sessionId, kind, prompt, handlerSlug: input.slug });
+  // The slug is only a millisecond stamp, so another chat's report can hold it.
+  if (entry.sessionId !== sessionId || entry.prompt !== prompt) {
+    throw new Error(`${input.slug} holds another report`);
+  }
+  try {
+    return { slug: await createAndBind(input, store, deps.createPrd), queued: true };
+  } catch (err) {
+    if (release(store, input.slug)) throw err;
+    console.error('[reportRouter] hand-off failed; the orphan sweep will send the report', epicId, input.slug, err?.message || err);
+    return { slug: input.slug, queued: false };
+  }
 }
 
 // One hand-off at a time per chat: without it, two reports arriving together
@@ -145,18 +180,20 @@ async function announce({ cwd, epicId }, slug, appendEvent = appendResponseEvent
  *   contextDigest(cwd, epicId), readEpicGoal(cwd, epicId), gitHead(cwd),
  *   appendEvent(cwd, epicId, text, meta), now() and env.
  * @returns {Promise<any>} send()'s own result, `{ disposition: 'handed-off', slug }`, or
- *   `{ disposition: 'unconfirmed', reason }` when send() failed.
+ *   `{ disposition: 'unconfirmed', reason }` when send() failed. `slug` is the queue slug, or the
+ *   stored one when no job took the report and the orphan sweep will send it.
  */
 async function routeReport(report = /** @type {any} */ ({}), deps = /** @type {any} */ ({})) {
-  let slug;
+  let handOffResult;
   try {
     if (await reasonToSend(report, deps)) return await sendToChat(report.send);
-    slug = await handOffInTurn(report, deps);
+    handOffResult = await handOffInTurn(report, deps);
   } catch (err) {
     console.error('[reportRouter] sending to the chat instead', report.epicId, err?.message || err);
     return sendToChat(report.send);
   }
-  await announce(report, slug, deps.appendEvent);
+  const { slug, queued } = handOffResult;
+  if (queued) await announce(report, slug, deps.appendEvent);
   return { disposition: 'handed-off', slug };
 }
 

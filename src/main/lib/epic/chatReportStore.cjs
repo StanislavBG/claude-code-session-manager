@@ -11,13 +11,16 @@
  *   claimedAt?, settledAt?, summary?, ackedAt? }.
  *
  * States: handling → applying (claim) → sent | noted; handling → sent | noted.
+ * reportRouter opens a report before its job exists, under the slug the builder
+ * made, and binds it to the queue slug once the job is created.
  * 'sent' and 'noted' are final, so a report is settled exactly once. Every
  * read-modify-write here is synchronous: no other caller in the process can
  * interleave.
  */
 
 const crypto = require('node:crypto');
-const { writeJsonAtomicSync, readJsonOrSync } = require('../util/atomicFs.cjs');
+const fs = require('node:fs');
+const { writeJsonAtomicSync } = require('../util/atomicFs.cjs');
 const { chatReportsPath } = require('../scheduler/schedulerPaths.cjs');
 
 const HANDLING_ORPHAN_MS = 10 * 60 * 1000;
@@ -35,15 +38,52 @@ function isOpen(e) {
   return e.state === 'handling' || e.state === 'applying';
 }
 
-function readEntries() {
-  let file;
-  try { file = readJsonOrSync(chatReportsPath(), null); } catch { return []; }
-  if (!file || typeof file !== 'object' || !Array.isArray(file.entries)) return [];
-  return file.entries.filter(isEntry);
+// The bad store file last seen: { key, copied }. Its key lets the many reads of
+// one bad file copy and log it once.
+let badFile = null;
+
+function corruptPath(file) {
+  return `${file}.corrupt`;
 }
 
+/** Copy a bad store file aside and log it, before a later write replaces it. */
+function keepBadFile(file, err) {
+  let key = file;
+  try {
+    const { ino, size, mtimeMs } = fs.statSync(file);
+    key = `${file}|${ino}|${size}|${mtimeMs}`;
+  } catch { /* the path alone is the key */ }
+  if (badFile?.key === key) return;
+  let copied = true;
+  try { fs.copyFileSync(file, corruptPath(file)); } catch { copied = false; }
+  badFile = { key, copied };
+  const kept = copied ? `copied to ${corruptPath(file)}` : 'it could not be copied; the next write moves it aside';
+  console.error(`[chatReportStore] ${file} is unusable, read as empty (${kept}):`, err?.message || err);
+}
+
+function readEntries() {
+  let file;
+  try { file = chatReportsPath(); } catch { return []; }
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(data?.entries)) throw new Error('no entries array');
+    badFile = null;
+    return data.entries.filter(isEntry);
+  } catch (err) {
+    if (err?.code === 'ENOENT') badFile = null;
+    else keepBadFile(file, err);
+    return [];
+  }
+}
+
+/** Always called right after readEntries, so badFile describes the file on disk. */
 function writeEntries(entries) {
-  writeJsonAtomicSync(chatReportsPath(), { version: 1, entries });
+  const file = chatReportsPath();
+  if (badFile && !badFile.copied) {
+    fs.renameSync(file, corruptPath(file));
+    badFile = null;
+  }
+  writeJsonAtomicSync(file, { version: 1, entries });
 }
 
 /** Patch the handler's entry when `allowed(entry)`; false (no write) otherwise. */
@@ -56,16 +96,13 @@ function transition(handlerSlug, allowed, patch) {
   return true;
 }
 
-/** Keep one report handed to `handlerSlug`. The same handlerSlug returns the first entry. */
-function open(report = /** @type {any} */ ({})) {
+/** A new 'handling' entry; throws on a report that could not be sent back later. */
+function newEntry(report) {
   for (const k of REQUIRED) {
-    if (typeof report[k] !== 'string' || !report[k]) throw new TypeError(`open: ${k} required`);
+    if (typeof report[k] !== 'string' || !report[k]) throw new TypeError(`chat report: ${k} required`);
   }
   const { cwd, epicId, sessionId, kind, prompt, handlerSlug } = report;
-  const entries = readEntries();
-  const existing = entries.find((e) => e.handlerSlug === handlerSlug);
-  if (existing) return existing;
-  const entry = {
+  return {
     id: crypto.randomUUID(),
     cwd,
     epicId,
@@ -76,9 +113,45 @@ function open(report = /** @type {any} */ ({})) {
     state: 'handling',
     at: new Date().toISOString(),
   };
+}
+
+/** Keep one report handed to `handlerSlug`. The same handlerSlug returns the first entry. */
+function open(report = /** @type {any} */ ({})) {
+  const entry = newEntry(report);
+  const entries = readEntries();
+  const existing = entries.find((e) => e.handlerSlug === entry.handlerSlug);
+  if (existing) return existing;
   entries.push(entry);
   writeEntries(entries);
   return entry;
+}
+
+/**
+ * Keep a report that needs no handling, already 'noted', in one write. False
+ * (no write) when its handlerSlug has an entry; throws when the write fails.
+ */
+function openNoted(report = /** @type {any} */ ({}), summary = '') {
+  const entry = newEntry(report);
+  const entries = readEntries();
+  if (entries.some((e) => e.handlerSlug === entry.handlerSlug)) return false;
+  entries.push({ ...entry, ...notedPatch(summary) });
+  writeEntries(entries);
+  return true;
+}
+
+/** Rename the handler of a 'handling' entry; false when `toSlug` is blank or taken. */
+function bind(fromSlug, toSlug) {
+  if (typeof toSlug !== 'string' || !toSlug || findByHandler(toSlug)) return false;
+  return transition(fromSlug, (e) => e.state === 'handling', { handlerSlug: toSlug });
+}
+
+/** Remove an open entry, as its report goes to the chat directly. True when removed. */
+function discard(handlerSlug) {
+  const entries = readEntries();
+  const left = entries.filter((e) => !(e.handlerSlug === handlerSlug && isOpen(e)));
+  if (left.length === entries.length) return false;
+  writeEntries(left);
+  return true;
 }
 
 function findByHandler(handlerSlug) {
@@ -102,13 +175,17 @@ function markSent(handlerSlug) {
   return transition(handlerSlug, isOpen, { state: 'sent', settledAt: new Date().toISOString() });
 }
 
-/** The handler finished; `summary` (string) is the note for the chat's next turn. */
-function markNoted(handlerSlug, summary) {
-  return transition(handlerSlug, isOpen, {
+function notedPatch(summary) {
+  return {
     state: 'noted',
     settledAt: new Date().toISOString(),
     summary: typeof summary === 'string' ? summary : '',
-  });
+  };
+}
+
+/** The handler finished; `summary` (string) is the note for the chat's next turn. */
+function markNoted(handlerSlug, summary) {
+  return transition(handlerSlug, isOpen, notedPatch(summary));
 }
 
 /**
@@ -177,6 +254,9 @@ function prune({ now = Date.now() } = {}) {
 
 module.exports = {
   open,
+  openNoted,
+  bind,
+  discard,
   findByHandler,
   findOpenForSession,
   claim,

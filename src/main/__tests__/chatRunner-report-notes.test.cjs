@@ -9,12 +9,12 @@
 'use strict';
 
 import { test, expect, beforeEach, afterEach, vi } from 'vitest';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writeClaudeStub } = require('../../../tests/helpers/claudeStub.cjs');
 
-const SID = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const REPORT = 'PLAN SETTLED: 101 VERIFIED, 102 REFUTED';
 const NEEDS_INPUT = 'Did it.\n<<<SM_NEEDS_INPUT>>>\n{"questions":["Which one?"]}';
 const TERMINAL = ['chat:run:complete', 'chat:run:needs-input', 'chat:run:error'];
@@ -25,12 +25,15 @@ const logs = require('../logs.cjs');
 const amr = require('../lib/claude/agentModelResolve.cjs');
 
 const ENV_KEYS = ['SM_SCHEDULER_HOME', 'SM_CLAUDE_BIN', 'SM_AGENT_CLI_BIN_OPENCODE', 'SM_AGENT_CLI_STATE_DIR'];
+// Fresh per test: the stub of an earlier test can exit late, and its cleanup is keyed by tab id.
+let SID;
 let tmp;
 let prevEnv;
 let promptFile;
 let sent;
 
 beforeEach(() => {
+  SID = crypto.randomUUID();
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-chat-report-notes-'));
   prevEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   process.env.SM_SCHEDULER_HOME = path.join(tmp, 'sched');
@@ -63,7 +66,7 @@ ${hang ? 'setInterval(() => {}, 1000);' : `process.stdout.write(${JSON.stringify
 }
 const success = (result = 'ok') => ({ type: 'result', subtype: 'success', result });
 
-const terminal = () => sent.find((e) => TERMINAL.includes(e.channel));
+const terminal = () => sent.find((e) => TERMINAL.includes(e.channel) && e.payload.tabId === SID);
 
 /** One turn against `event`; resolves with the prompt the CLI received and the terminal channel. */
 async function turn(prompt, event = success(), extra = {}) {
@@ -77,7 +80,7 @@ async function turn(prompt, event = success(), extra = {}) {
 const instructions = () => cr.turnInstructionFor(undefined, tmp, SID) + cr.CHAT_MODE_TRUTH_INSTRUCTION;
 
 function openReport(handlerSlug = '103-report-handler', prompt = REPORT) {
-  store.open({ cwd: tmp, epicId: SID, sessionId: SID, kind: 'plan-settled', prompt, handlerSlug });
+  store.open({ cwd: tmp, epicId: SID, sessionId: SID, kind: 'settled', prompt, handlerSlug });
 }
 function notedReport() {
   openReport();

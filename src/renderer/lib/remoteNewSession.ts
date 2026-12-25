@@ -19,8 +19,10 @@ function report(result: ChatExternalNewSessionResult): void {
 }
 
 export function registerRemoteNewSession(): () => void {
-  return window.api.chat.onExternalNewSession(async ({ cwd, agentName, tag, title, prompt, macroId, externalRef, requestId, via, startedBy, effort, reviewStage }) => {
+  return window.api.chat.onExternalNewSession(async ({ cwd, agentName, tag, title, prompt, macroId, externalRef, requestId, via, startedBy, effort, reviewStage, mintOnly }) => {
     const isScript = via === 'script'
+    // Main queues the build itself, so the macro's job settings do not matter here.
+    const mint = mintOnly === true && isScript
     try {
       let agentDescription: string | undefined
       try {
@@ -30,7 +32,7 @@ export function registerRemoteNewSession(): () => void {
         // persona lookup is best-effort; a thinner opening prompt beats no session
       }
       let isJob = false
-      if (macroId) {
+      if (macroId && !mint) {
         try {
           isJob = !!(await window.api.macros.list()).find((m) => m.id === macroId)?.job
         } catch {
@@ -49,7 +51,7 @@ export function registerRemoteNewSession(): () => void {
         ...(isScript ? { origin: 'external' as const } : {}),
         ...(macroId ? { macroId } : {}),
         ...(typeof externalRef === 'string' && externalRef ? { externalRef } : {}),
-        ...(isJob ? { run: 'job' as const } : {}),
+        ...(mint ? { run: 'none' as const } : isJob ? { run: 'job' as const } : {}),
         ...(extra ? { extraInstructions: extra } : {}),
         ...(typeof effort === 'string' && effort ? { effort } : {}),
         ...(isScript && startedBy && typeof startedBy === 'object' ? { startedBy } : {}),

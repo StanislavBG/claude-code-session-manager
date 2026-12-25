@@ -236,6 +236,28 @@ describe('launchSession', () => {
     expect(dispatchJob).not.toHaveBeenCalled()
   })
 
+  it("run 'none': waits for the approval to persist, then returns with no job and no chat turn", async () => {
+    let release!: () => void
+    awaitApprovePersisted.mockReturnValue(new Promise<void>((r) => { release = r }))
+    let settled = false
+    const p = launchSession({ ...input, macroId: 'm9', run: 'none' }).finally(() => { settled = true })
+    await vi.waitFor(() => expect(awaitApprovePersisted).toHaveBeenCalledWith('e1'))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(settled).toBe(false)
+    release()
+    expect(await p).toEqual({ epicId: 'e1', claudeSessionId: 'c1' })
+    expect(calls).toEqual(['compose', 'create', 'approve'])
+    expect(dispatchJob).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("run 'none': a failed approval persist rejects naming the session", async () => {
+    awaitApprovePersisted.mockRejectedValue(new Error('disk full'))
+    await expect(launchSession({ ...input, title: 'Competitor matrix', run: 'none' })).rejects.toThrow(/"Competitor matrix".*disk full/)
+    expect(dispatchJob).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('chat path never awaits the approval persist', async () => {
     await launchSession(input)
     expect(awaitApprovePersisted).not.toHaveBeenCalled()

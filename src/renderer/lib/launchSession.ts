@@ -23,8 +23,9 @@ export interface LaunchSessionInput {
   macroId?: string
   /** An outside app's own id for this Epic; stamped on the Epic's source. */
   externalRef?: string
-  /** 'job' queues the build via macros.dispatchJob instead of sending a chat turn. */
-  run?: 'chat' | 'job'
+  /** 'job' queues the build via macros.dispatchJob instead of sending a chat turn.
+   *  'none' only creates + approves the session; the caller queues the work itself. */
+  run?: 'chat' | 'job' | 'none'
   extraInstructions?: string
   /** run 'job' only: the press's {{name}} input values, forwarded to macros.dispatchJob. */
   inputValues?: Record<string, string>
@@ -71,6 +72,18 @@ export interface LaunchSessionResult {
   stage?: 'review' | 'final' | null
 }
 
+/**
+ * Wait for the approve write to land. Main checks active-index.json before it
+ * queues a build, so queueing earlier is refused ("not an active session").
+ */
+async function approvalSaved(epicId: string, describeFailure: (msg: string) => string): Promise<void> {
+  try {
+    await awaitApprovePersisted(epicId)
+  } catch (err) {
+    throw new Error(describeFailure(err instanceof Error ? err.message : String(err)))
+  }
+}
+
 export async function launchSession(input: LaunchSessionInput): Promise<LaunchSessionResult> {
   const { cwd, agentName, tag, title, goal, agentDescription, source, macroId, externalRef, run, extraInstructions, inputValues, reviewStage, voiceId, effort, approve = true, origin, startedBy } = input
   if (!cwd) throw new Error('launchSession: cwd is required')
@@ -99,16 +112,13 @@ export async function launchSession(input: LaunchSessionInput): Promise<LaunchSe
     .createPromptSession(cwd, goalText, tag, source, agentName, openingPrompt, sections, ...(Object.keys(runtime).length ? [runtime] as const : []))
   if (!approve) return { epicId: session.id, claudeSessionId: session.claudeSessionId }
   usePromptSessions.getState().approveProposed(session.id, source)
+  if (run === 'none') {
+    await approvalSaved(session.id, (msg) => `"${title}" session was created but its approval was not saved: ${msg}`)
+    return { epicId: session.id, claudeSessionId: session.claudeSessionId }
+  }
   if (run === 'job') {
     if (!macroId) throw new Error("launchSession: run 'job' requires macroId")
-    // main's dispatch-job checks active-index.json; dispatching before the
-    // approve write lands is refused ("not an active session"), so wait for it.
-    try {
-      await awaitApprovePersisted(session.id)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      throw new Error(`"${title}" session was created but its build was not queued (approval not saved: ${msg}) — press it again to retry.`)
-    }
+    await approvalSaved(session.id, (msg) => `"${title}" session was created but its build was not queued (approval not saved: ${msg}) — press it again to retry.`)
     const res = await window.api.macros.dispatchJob({ cwd, macroId, epicId: session.id, extraInstructions, ...(effort ? { effort } : {}), ...(inputValues ? { inputValues } : {}), ...(reviewStage ? { reviewStage: true } : {}), ...(voiceId ? { voiceId } : {}) })
     if (!res.ok) throw new Error(`"${title}" session was created but its build was not queued: ${res.error} — press it again to retry.`)
     // main's dispatch-job also returns entryId + stage for a Video tool / Demo Video build.

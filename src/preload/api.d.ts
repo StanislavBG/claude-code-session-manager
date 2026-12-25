@@ -4186,6 +4186,8 @@ export interface SessionManagerAPI {
         effort?: string;
         /** Scripted job press: build a review cut first. */
         reviewStage?: boolean;
+        /** Script press only: create and approve the session, start nothing; main queues the build. */
+        mintOnly?: boolean;
       }) => void,
     ) => () => void;
     /** Classify a queued PromptTicket's text as 'inline' (run through

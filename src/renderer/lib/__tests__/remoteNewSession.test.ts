@@ -9,7 +9,7 @@ import { registerRemoteNewSession } from '../remoteNewSession'
 
 const payload: {
   cwd: string; agentName: string; tag: string; title: string; prompt: string; macroId?: string; externalRef?: string
-  requestId?: string; via?: 'script'; startedBy?: { kind: 'script'; route: string }; effort?: string; reviewStage?: boolean
+  requestId?: string; via?: 'script'; startedBy?: { kind: 'script'; route: string }; effort?: string; reviewStage?: boolean; mintOnly?: boolean
 } = {
   cwd: '/p', agentName: 'dev-lead', tag: 'feature', title: 'T', prompt: 'do it',
 }
@@ -180,5 +180,40 @@ describe('registerRemoteNewSession', () => {
     await fire({ ...payload, via: 'script', macroId: 'm1', requestId: 'r4', reviewStage: true })
     expect(launchSession.mock.calls[0][0]).not.toHaveProperty('reviewStage')
     expect(reportResult).toHaveBeenCalledWith({ requestId: 'r4', ok: true, epicId: 'e3' })
+  })
+
+  it("a scripted mintOnly press passes run 'none' without job options and reports only epicId", async () => {
+    launchSession.mockResolvedValue({ epicId: 'e5', claudeSessionId: 's' })
+    macrosList.mockResolvedValue([{ id: 'm1', job: { estimateMinutes: 5, artifactPaths: [] } }])
+    registerRemoteNewSession()
+    await fire({
+      ...payload, prompt: 'do it\n\nAdditional instructions: more',
+      via: 'script', macroId: 'm1', requestId: 'r5', reviewStage: true, mintOnly: true,
+    })
+    const arg = launchSession.mock.calls[0][0]
+    expect(arg).toMatchObject({ run: 'none', macroId: 'm1', origin: 'external' })
+    expect(arg).not.toHaveProperty('extraInstructions')
+    expect(arg).not.toHaveProperty('reviewStage')
+    expect(reportResult).toHaveBeenCalledWith({ requestId: 'r5', ok: true, epicId: 'e5' })
+  })
+
+  it("a scripted mintOnly press still passes run 'none' when macros.list() throws", async () => {
+    launchSession.mockResolvedValue({ epicId: 'e6', claudeSessionId: 's' })
+    macrosList.mockRejectedValue(new Error('list failed'))
+    registerRemoteNewSession()
+    await fire({ ...payload, via: 'script', macroId: 'm1', requestId: 'r6', mintOnly: true })
+    expect(launchSession).toHaveBeenCalledTimes(1)
+    expect(launchSession.mock.calls[0][0].run).toBe('none')
+    expect(reportResult).toHaveBeenCalledWith({ requestId: 'r6', ok: true, epicId: 'e6' })
+  })
+
+  it("mintOnly without via 'script' is ignored", async () => {
+    launchSession.mockResolvedValue({ epicId: 'e', claudeSessionId: 's' })
+    macrosList.mockResolvedValue([{ id: 'm1', job: { estimateMinutes: 5, artifactPaths: [] } }])
+    registerRemoteNewSession()
+    await fire({ ...payload, macroId: 'm1', mintOnly: true })
+    expect(launchSession.mock.calls[0][0].run).toBe('job')
+    await fire({ ...payload, mintOnly: true })
+    expect(launchSession.mock.calls[1][0]).not.toHaveProperty('run')
   })
 })

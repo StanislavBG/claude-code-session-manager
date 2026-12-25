@@ -214,8 +214,11 @@ function parseMcpServers(data: unknown): Record<string, unknown> | null {
   return bare ? data : null
 }
 
-/** Hook-event map from a `hooks.json` body, with or without a wrapping `hooks` key. */
-function countHooks(data: unknown): number {
+/**
+ * Individual hooks in a `hooks.json` body, with or without a wrapping `hooks` key. For a settings file pass its
+ * `hooks` value, not the whole file: a body without that key is read as a bare event map.
+ */
+export function countHooks(data: unknown): number {
   if (!isRecord(data)) return 0
   const events = isRecord(data.hooks) ? data.hooks : data
   return Object.values(events).reduce<number>((acc, ev) => {

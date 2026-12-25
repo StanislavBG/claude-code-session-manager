@@ -254,6 +254,34 @@ describe('skills and MCP layers', () => {
   })
 })
 
+describe('project hooks row', () => {
+  const hooksRow = async (text?: string) => {
+    installApi({ readText: text === undefined ? {} : { '/p/.claude/settings.json': { exists: true, text } } })
+    const groups = await computeGroundingBoard({
+      home: '/h', cwd: '/p', agentPersonaPath: null, agentPersonaName: null, openTerminalTabsInProject: 0, otherEpicsInProject: 0,
+    })
+    return groups.find((g) => g.key === 'project')!.items.find((i) => i.name.startsWith('hooks'))!
+  }
+
+  it('counts individual hooks, not matcher groups', async () => {
+    const h = { type: 'command', command: 'x' }
+    const text = JSON.stringify({
+      hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [h, h] }, { matcher: 'Edit', hooks: [h] }], Stop: [{ hooks: [h, h] }] },
+    })
+    expect(await hooksRow(text)).toMatchObject({ name: 'hooks · 5', present: true })
+  })
+
+  it.each([
+    ['a missing file', undefined],
+    ['bad JSON', '{ "hooks": '],
+    ['a null body', 'null'],
+    ['a wrong-typed hooks value', '{"hooks":"x"}'],
+    ['a file without hooks, even when another key looks like an event', '{"other":[{"hooks":[{},{}]}]}'],
+  ])('counts 0 for %s', async (_, text) => {
+    expect(await hooksRow(text)).toMatchObject({ name: 'hooks', detail: 'none configured', present: false })
+  })
+})
+
 describe('summarizeGroundingBoard', () => {
   const groups: GroundingGroup[] = [
     { key: 'system', label: 'System', path: '~/.claude/', items: [{ name: 'CLAUDE.md', detail: '', tokK: 0, present: true }] },

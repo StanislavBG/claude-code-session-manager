@@ -11,6 +11,7 @@
 
 import { CLAUDE_MD_SCOPES, SETTINGS_SCOPES } from './scopes'
 import { listSkillEntries } from './listSkills'
+import { countHooks } from './pluginContents'
 import type { DelegationReadiness } from '../../preload/api'
 
 export interface GroundingItem {
@@ -58,11 +59,10 @@ function mcpItem(servers: Record<string, unknown>): GroundingItem {
     : { name: 'mcp servers', detail: 'none configured', tokK: 0, present: false }
 }
 
-export function countHookRules(rawText: string): number {
+/** Hooks in a settings file's text; missing or malformed text has none. */
+function settingsHookCount(rawText: string): number {
   try {
-    const parsed = JSON.parse(rawText) as { hooks?: Record<string, unknown> }
-    const hooks = parsed.hooks ?? {}
-    return Object.values(hooks).reduce((n: number, arr) => n + (Array.isArray(arr) ? arr.length : 0), 0)
+    return countHooks((JSON.parse(rawText) as { hooks?: unknown } | null)?.hooks)
   } catch {
     return 0
   }
@@ -136,7 +136,7 @@ export async function computeGroundingBoard(input: GroundingBoardInput): Promise
 
   const userMcpServers = (userClaudeJson.data as { mcpServers?: Record<string, unknown> } | null)?.mcpServers ?? {}
   const projectMcpServers = (projectMcpJson.data as { mcpServers?: Record<string, unknown> } | null)?.mcpServers ?? {}
-  const hookCount = countHookRules(projectSettingsText.text)
+  const hookCount = settingsHookCount(projectSettingsText.text)
 
   const system: GroundingGroup = {
     key: 'system',

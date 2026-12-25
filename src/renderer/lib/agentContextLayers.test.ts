@@ -148,8 +148,15 @@ describe('computeAgentContext', () => {
     const missing = await computeAgentContext(base)
     expect(row(missing, 'project', 'proj-hooks').detail).toBe('none configured')
     expect(missing.errors).toEqual([])
-    install({ files: { '/p/.claude/settings.json': '{"hooks":{"Stop":[{}]}}' } })
-    expect(row(await computeAgentContext(base), 'project', 'proj-hooks').detail).toBe('1 rule')
+    for (const [text, detail] of [
+      ['{"hooks":{"Stop":[{"hooks":[{}]}]}}', '1 hook'],
+      ['{"hooks":{"PreToolUse":[{"hooks":[{},{}]},{"hooks":[{}]}],"Stop":[{"hooks":[{},{}]}]}}', '5 hooks'],
+      ['{"hooks":{"Stop":[{}]}}', 'none configured'],
+      ['{"other":[{"hooks":[{}]}]}', 'none configured'],
+    ]) {
+      install({ files: { '/p/.claude/settings.json': text } })
+      expect(row(await computeAgentContext(base), 'project', 'proj-hooks').detail).toBe(detail)
+    }
   })
   it('names what the leftover token count contains', async () => {
     install()

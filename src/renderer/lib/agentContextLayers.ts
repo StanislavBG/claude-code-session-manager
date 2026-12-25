@@ -5,7 +5,7 @@
  */
 import { CLAUDE_MD_SCOPES } from './scopes'
 import { listSkillEntries } from './listSkills'
-import { countHookRules } from './groundingBoard'
+import { countHooks } from './pluginContents'
 
 export interface AgentContextInput {
   home: string
@@ -198,9 +198,9 @@ export async function computeAgentContext(input: AgentContextInput): Promise<Age
     try {
       const r = await window.api.config.readText(`${cwd}/.claude/settings.json`)
       if (r.error) throw new Error(r.error)
-      if (r.exists) JSON.parse(r.text) // countHookRules reads bad JSON as 0 rules; throw here instead
-      const n = countHookRules(r.text)
-      projRows.push({ key: 'proj-hooks', name: 'Hooks', detail: n > 0 ? `${n} rule${n === 1 ? '' : 's'}` : 'none configured', tokens: null, warning: null, open: projOpen('settings') })
+      // Bad JSON throws here, so the row says it could not be read.
+      const n = r.exists ? countHooks((JSON.parse(r.text) as { hooks?: unknown } | null)?.hooks) : 0
+      projRows.push({ key: 'proj-hooks', name: 'Hooks', detail: n > 0 ? `${n} hook${n === 1 ? '' : 's'}` : 'none configured', tokens: null, warning: null, open: projOpen('settings') })
     } catch {
       fail(`${cwd}/.claude/settings.json`, false)
       projRows.push(unreadable('proj-hooks', 'Hooks', projOpen('settings')))

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { listPluginSkills } from '../pluginSkills'
 import {
+  countHooks,
   inspectPluginDir,
   listPluginMcpServers,
   pluginReadErrorsText,
@@ -224,5 +225,18 @@ describe('pluginContents read failures', () => {
       'manifest could not be read · 2 commands could not be read · 1 skill could not be read · agents could not be read · hooks could not be read · MCP servers could not be read',
     )
     expect(pluginReadErrorsText(ROOT, { hooks: [at('h.json'), at('h.json')] })?.detail).toBe(`${ROOT}/h.json: E`)
+  })
+})
+
+describe('countHooks', () => {
+  const events = { PreToolUse: [{ matcher: 'Bash', hooks: [{}, {}] }, { matcher: 'Edit', hooks: [{}] }], Stop: [{ hooks: [{}, {}] }] }
+
+  it('counts each hook across events and matcher groups, wrapped or bare', () => {
+    expect(countHooks({ hooks: events })).toBe(5)
+    expect(countHooks(events)).toBe(5)
+  })
+
+  it.each([[undefined], [null], ['x'], [[]], [{}], [{ Stop: 'x' }], [{ Stop: [null, {}, { hooks: 'x' }] }]])('counts 0 for %j', (data) => {
+    expect(countHooks(data)).toBe(0)
   })
 })

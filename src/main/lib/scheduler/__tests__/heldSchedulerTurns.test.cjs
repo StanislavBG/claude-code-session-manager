@@ -245,8 +245,8 @@ describe('buildCoalescedPrompt / drain', () => {
     assert.equal(a.lastAttempt.requestId, 'rq-1');
     assert.ok(!Number.isNaN(Date.parse(a.lastAttempt.at)));
     assert.equal(b.lastAttempt, undefined);
-    assert.equal(m.confirmLateDelivery('rq-unknown'), 0);
-    assert.equal(m.confirmLateDelivery('rq-1'), 1);
+    assert.equal(m.confirmLateDelivery('rq-unknown', 'handed-off'), 0);
+    assert.equal(m.confirmLateDelivery('rq-1', 'handed-off'), 1);
     assert.deepEqual(JSON.parse(fs.readFileSync(storeFile(), 'utf8')).entries.map((e) => e.prompt), ['b']);
     calls.length = 0;
     await m.drain({ send: async (tabId) => { calls.push(tabId); return { disposition: 'queued' }; } });
@@ -297,7 +297,7 @@ describe('unconfirmed first sends and refusals', () => {
     m.defer({ tabId: 't1', prompt: 'b', kind: 'job-notice', hold: HOLD });
     assert.deepEqual(e.lastAttempt, { requestId: 'rq-1', at: T0.toISOString() });
     assert.deepEqual(stored()[0].lastAttempt, e.lastAttempt);
-    assert.equal(m.confirmLateDelivery('rq-1'), 1);
+    assert.equal(m.confirmLateDelivery('rq-1', 'handed-off'), 1);
     assert.deepEqual(stored().map((x) => x.prompt), ['b']);
   });
 
@@ -471,8 +471,8 @@ describe('store before send', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  /** Drain, answering each tab with answer(tabId) ('sent' by default); returns what was sent. */
-  async function drain(m, answer = () => ({ disposition: 'sent' })) {
+  /** Drain, answering each tab with answer(tabId) ('handed-off' by default); returns what was sent. */
+  async function drain(m, answer = () => ({ disposition: 'handed-off' })) {
     const calls = [];
     const results = await m.drain({ send: async (tabId, prompt) => { calls.push({ tabId, prompt }); return answer(tabId); } });
     return { calls, results };
@@ -512,7 +512,6 @@ describe('store before send', () => {
   });
 
   for (const [result] of [
-    [{ disposition: 'sent' }],
     [{ disposition: 'handed-off' }],
     [{ disposition: 'refused', reason: 'completed' }],
     [{ disposition: 'refused', reason: 'unknown-target' }],
@@ -555,7 +554,7 @@ describe('store before send', () => {
     assert.deepEqual(e.lastAttempt, { requestId: 'rq-1', at: AT0.at });
     assert.equal(e.mayHaveRun, true);
     assert.equal('sending' in e, false);
-    assert.equal(m.confirmLateDelivery('rq-1'), 1);
+    assert.equal(m.confirmLateDelivery('rq-1', 'handed-off'), 1);
     assert.deepEqual(stored(), []);
   });
 
@@ -623,7 +622,7 @@ describe('store before send', () => {
     let seen;
     const reached = new Promise((resolve) => {
       m1.drain({ send: (tabId) => {
-        if (tabId === 't1') return Promise.resolve({ disposition: 'sent' });
+        if (tabId === 't1') return Promise.resolve({ disposition: 'handed-off' });
         seen = stored();
         resolve();
         return new Promise(() => {});
@@ -661,7 +660,7 @@ describe('store before send', () => {
     const { calls } = await drain(m, () => {
       m.cancel(gone.id);
       m.begin({ tabId: 't3', prompt: 'c' });
-      return { disposition: 'sent' };
+      return { disposition: 'handed-off' };
     });
     assert.deepEqual(calls.map((c) => c.tabId), ['t1']);
     assert.deepEqual(stored().map((e) => [e.tabId, e.sending]), [['t3', true]]);
@@ -673,12 +672,12 @@ describe('store before send', () => {
     m.defer({ tabId: 't2', prompt: 'b', hold: HOLD });
     m.defer({ tabId: 't3', prompt: 'c', hold: HOLD });
     let spy = failWrites();
-    m.finish(id, { disposition: 'sent' });
+    m.finish(id, { disposition: 'handed-off' });
     assert.equal(logged.mock.calls.length, 1);
     spy.mockRestore();
     const { calls } = await drain(m, (tabId) => {
       if (tabId === 't2') spy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk full'); });
-      return { disposition: 'sent' };
+      return { disposition: 'handed-off' };
     });
     spy.mockRestore();
     assert.deepEqual(calls.map((c) => c.tabId), ['t2', 't3']);
@@ -733,10 +732,10 @@ describe('store before send', () => {
       const m = freshModule();
       put(entry({ mayHaveRun: true, lastAttempt: EARLIER }));
       if (via === 'drain') {
-        await drain(m, () => { assert.equal(m.confirmLateDelivery('rq-0'), 1); return TIMEOUT; });
+        await drain(m, () => { assert.equal(m.confirmLateDelivery('rq-0', 'handed-off'), 1); return TIMEOUT; });
       } else {
         const { id } = m.begin({ tabId: 't1', prompt: 'a', kind: 'job-notice' });
-        assert.equal(m.confirmLateDelivery('rq-0'), 1);
+        assert.equal(m.confirmLateDelivery('rq-0', 'handed-off'), 1);
         m.finish(id, TIMEOUT);
       }
       assert.deepEqual(stored(), []);
@@ -760,8 +759,8 @@ describe('store before send', () => {
     assert.deepEqual([stored()[0].mayHaveRun, stored()[0].reportKind], [true, 'settled']);
   });
 
-  describe("a message answered 'queued'", () => {
-    const QUEUED = { disposition: 'queued' };
+  describe.each(['queued', 'sent'])("a message answered '%s'", (disposition) => {
+    const QUEUED = { disposition };
     const queue = (m, over) => { const { id } = m.begin({ ...MSG, ...over }); m.finish(id, QUEUED); return id; };
 
     it('stays stored, is not counted, due or sent, and goes when its turn starts, however late', async () => {
@@ -790,7 +789,6 @@ describe('store before send', () => {
         assert.equal(calls.length, 1);
         assert.doesNotMatch(calls[0].prompt, /repeat/);
         assert.deepEqual(results, [{ tabId: 't1', delivered: 1, dropped: 0 }]);
-        assert.deepEqual(stored(), []);
       });
 
       it(`after ${name} it has the warning when an earlier attempt may have run`, async () => {
@@ -841,10 +839,10 @@ describe('store before send', () => {
       assert.equal(m.removeSent('t1', 'a'), 0);
     });
 
-    it("a late 'queued' leaves it waiting, with the marks from before that attempt", async () => {
+    it("a late answer leaves it waiting, with the marks from before that attempt", async () => {
       const m = freshModule();
       m.finish(m.begin(MSG).id, TIMEOUT);
-      assert.equal(m.confirmLateDelivery('rq-1', 'queued'), 1);
+      assert.equal(m.confirmLateDelivery('rq-1', disposition), 1);
       pastGrace(m);
       assert.equal(m.summary().count, 0);
       assert.equal((await drain(m)).calls.length, 0);
@@ -853,14 +851,77 @@ describe('store before send', () => {
       assert.doesNotMatch(calls[0].prompt, /repeat/);
     });
 
-    it("a late 'queued' while a resend is in flight also leaves it waiting", async () => {
+    it("a late answer while a resend is in flight also leaves it waiting", async () => {
       const m = freshModule();
       m.finish(m.begin(MSG).id, TIMEOUT);
       pastGrace(m);
-      await drain(m, () => { assert.equal(m.confirmLateDelivery('rq-1', 'queued'), 1); return REFUSED; });
+      await drain(m, () => { assert.equal(m.confirmLateDelivery('rq-1', disposition), 1); return REFUSED; });
       assert.equal(m.summary().count, 0);
       assert.equal(stored()[0].mayHaveRun, false);
       assert.equal(m.removeSent('t1', 'a'), 1);
+    });
+
+    it('acceptRun: a page reload does not make it due, a late answer does not undo that, an app stop does', async () => {
+      const m = freshModule();
+      const { id } = m.begin(MSG);
+      const sendId = m.acceptRun('t1', 'a');
+      m.finish(id, QUEUED);
+      m.renewQueueLifetime();
+      assert.equal(m.summary().count, 0);
+      assert.equal(m.due().size, 0);
+      assert.equal(m.take(id), false);
+      const stopped = JSON.stringify({ version: 1, entries: stored() });
+      assert.equal(m.removeRun(sendId), 1);
+      assert.equal(m.removeRun(sendId), 0);
+      m.finish(id, QUEUED);
+      assert.deepEqual(stored(), []);
+
+      fs.writeFileSync(storeFile(), stopped);
+      const { calls } = await drain(freshModule());
+      assert.equal(calls.length, 1);
+      assert.doesNotMatch(calls[0].prompt, /repeat/);
+    });
+
+    it('acceptRun before any answer: after an app stop the warning is there only for an earlier attempt', async () => {
+      for (const ran of [false, true]) {
+        const m = freshModule();
+        put(entry({ mayHaveRun: ran }));
+        m.begin({ tabId: 't1', prompt: 'a', kind: 'job-notice' });
+        assert.ok(m.acceptRun('t1', 'a'));
+        const { calls } = await drain(freshModule());
+        assert.equal(WARNING.test(calls[0].prompt), ran);
+      }
+    });
+
+    it('acceptRun during a resend that is then refused leaves no warning', async () => {
+      const m = freshModule();
+      m.finish(m.begin(MSG).id, TIMEOUT);
+      pastGrace(m);
+      await drain(m, () => { assert.ok(m.acceptRun('t1', 'a')); return REFUSED; });
+      assert.equal(m.summary().count, 0);
+      assert.equal(stored()[0].mayHaveRun, false);
+    });
+
+    it('acceptRun of unknown text writes nothing; a failed write is logged and the run can still remove it', () => {
+      const m = freshModule();
+      assert.equal(m.acceptRun('t1', 'a'), null);
+      queue(m);
+      const spy = failWrites();
+      assert.equal(m.acceptRun('t1', 'other'), null);
+      assert.equal(logged.mock.calls.length, 0);
+      const sendId = m.acceptRun('t1', 'a');
+      assert.equal(logged.mock.calls.length, 1);
+      spy.mockRestore();
+      assert.equal(m.removeRun(sendId), 1);
+    });
+
+    it('of two sends of one text, a removed ticket is the one whose run was not accepted', () => {
+      const m = freshModule();
+      const first = queue(m);
+      queue(m, { kind: 'settle-digest' });
+      m.acceptRun('t1', 'a');
+      assert.equal(m.removeSent('t1', 'a'), 1);
+      assert.deepEqual(stored().map((e) => e.id), [first]);
     });
 
     it('a failed write in removeSent is logged and never thrown', () => {

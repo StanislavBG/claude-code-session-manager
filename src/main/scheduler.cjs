@@ -5349,8 +5349,8 @@ function heldReportTurn({ epicId, kind, prompt, extra }) {
       if (id === null) return result;
       heldSchedulerTurns.finish(id, result);
       if (result?.disposition === 'held') return result; // by the usage hold
-      if (result?.disposition === 'queued') return result; // delivered; stored until its turn starts
-      const kept = heldSchedulerTurns.entriesFor(epicId).some((e) => e.id === id);
+      if (result?.disposition === 'queued') return result; // delivered; stored until its spawn
+      const kept = heldSchedulerTurns.entriesFor(epicId).some((e) => e.id === id && !heldSchedulerTurns.isWaiting(e));
       return kept ? { disposition: 'held', reason: 'unconfirmed-send' } : result;
     },
   };

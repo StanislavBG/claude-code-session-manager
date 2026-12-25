@@ -53,6 +53,8 @@ const keptTurns = () => {
   const file = schedulerPaths.heldSchedulerTurnsPath();
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).entries : [];
 };
+/** The stored report waits for the spawn of its chat turn: no drain sends it again. */
+const expectWaiting = () => expect(keptTurns().map(heldSchedulerTurns.isWaiting)).toEqual([true]);
 const failBegin = () => vi.spyOn(heldSchedulerTurns, 'begin').mockImplementation(() => { throw new Error('disk full'); });
 const minutesFromNow = (n) => Date.now() + n * MIN;
 const iso = (ms) => new Date(ms).toISOString();
@@ -287,7 +289,7 @@ describe('recoverOrphanReports', () => {
     const sendPrompt = async () => { seen.push(stateOf(), keptTurns()); return { disposition: 'sent' }; };
     await scheduler.recoverOrphanReports(sweepDeps([], { sendPrompt }));
     expect(seen).toEqual(['sent', [expect.objectContaining({ mayHaveRun: true, reportKind: 'settled', sessionId: 's1', cwd: CWD })]]);
-    expect(keptTurns()).toEqual([]);
+    expectWaiting();
   });
 
   it('a job that finishes during the send does not also act on the report', async () => {
@@ -438,7 +440,7 @@ describe('sendEpicReport: store, then send', () => {
   const report = { cwd: CWD, epicId: EPIC, kind: 'settled', prompt: 'PLAN SETTLED', extra: { origin: 'scheduler', heldKind: 'settle-digest' } };
   const sendWith = (deps) => scheduler.sendEpicReport(report, { env: { SM_FRESH_REPORTS: '0' }, ...deps });
 
-  it('stores, waits for onStored, sends, then clears the store', async () => {
+  it('stores, waits for onStored, sends, then keeps the entry until the spawn', async () => {
     const seen = [];
     const res = await sendWith({
       onStored: async () => { seen.push(['stored', keptTurns().length]); await null; seen.push(['stored-done']); },
@@ -446,7 +448,7 @@ describe('sendEpicReport: store, then send', () => {
     });
     expect(seen).toEqual([['stored', 1], ['stored-done'], ['send', 1]]);
     expect(res).toEqual({ disposition: 'sent' });
-    expect(keptTurns()).toEqual([]);
+    expectWaiting();
   });
 
   it('stores the report before its first await', async () => {
@@ -502,7 +504,7 @@ describe('sendEpicReport to a cold chat', () => {
     await scheduler.recoverOrphanReports(deps);
     await scheduler.recoverOrphanReports(deps);
     expect(deps.sendPrompt).toHaveBeenCalledTimes(1);
-    expect(keptTurns()).toEqual([]);
+    expectWaiting();
   });
 
   it('a failed hand-off stores the report again before the chat send', async () => {
@@ -523,7 +525,7 @@ describe('sendEpicReport to a cold chat', () => {
     expect(await sendCold({ createPrd, sendPrompt })).toEqual({ disposition: 'sent' });
     expect(createPrd).not.toHaveBeenCalled();
     expect(sendPrompt).toHaveBeenCalledTimes(1);
-    expect(keptTurns()).toEqual([]);
+    expectWaiting();
     expect(reports()).toEqual([]);
   });
 });

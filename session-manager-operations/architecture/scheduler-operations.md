@@ -310,8 +310,8 @@ handles it.
   after the scheduler began to apply a result. The message warns when some actions may already be applied.
 - **Order: store, mark, send, remove.** A `settled` or `reviewed` report goes to the held-turn store
   (`heldSchedulerTurns.cjs`), then its already-sent mark is written (the `digest` event or `digestSent`),
-  then it is sent, then the entry is removed: at once, or for a message `queued` behind a running turn
-  when that message's own turn starts, or its ticket is removed. An app stop or an unconfirmed send leaves the entry for a
+  then it is sent, then the entry is removed: when its turn's process is spawned, or when that turn or its
+  ticket ends without a spawn. An app stop or an unconfirmed send leaves the entry for a
   resend. If nothing holds the report any more, an event says so; a `reviewed` mark is then removed. A
   completed Epic gets no event, only a log line: its owner ended it, and `plan-records/` has the result.
 - **Kept reports.** After a usage hold or an app stop the drain routes a kept report like a new one, unless it

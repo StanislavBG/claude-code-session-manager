@@ -42,6 +42,8 @@ afterEach(() => {
 
 const entriesOf = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).entries : []);
 const kept = () => entriesOf(schedulerPaths.heldSchedulerTurnsPath());
+/** Stored messages that a drain may still send: not those that wait for their spawn. */
+const unsent = () => kept().filter((e) => !held.isWaiting(e));
 const reports = () => entriesOf(schedulerPaths.chatReportsPath());
 
 /** A report whose send the usage hold stopped, as sendEpicReport leaves it. */
@@ -73,7 +75,7 @@ function setup({ route = {}, ...over } = {}) {
 function expectOneChatTurn({ send }, prompts) {
   expect(send).toHaveBeenCalledTimes(1);
   for (const p of prompts) expect(send.mock.calls[0][1]).toContain(p);
-  expect(kept()).toEqual([]);
+  expect(unsent()).toEqual([]);
   expect(reports()).toEqual([]);
 }
 
@@ -218,20 +220,21 @@ describe('recoverOrphanReports: a pending report-handler and the usage hold', ()
   });
 });
 
-describe("a report answered 'queued'", () => {
+describe.each(['queued', 'sent'])("a report answered '%s'", (disposition) => {
   const sendReport = () => scheduler.sendEpicReport({
     cwd, epicId: EPIC, kind: 'settled', prompt: 'PLAN SETTLED Q', extra: { origin: 'scheduler', heldKind: 'settle-digest', sessionId: 's1' },
-  }, { sendPrompt: async () => ({ disposition: 'queued' }), env: { SM_FRESH_REPORTS: '0' } });
+  }, { sendPrompt: async () => ({ disposition }), env: { SM_FRESH_REPORTS: '0' } });
 
-  it('is reported as queued, and neither sent nor handed off while its queue lives', async () => {
-    expect(await sendReport()).toEqual({ disposition: 'queued' });
+  it('is reported as such, and neither sent nor handed off while its queue lives', async () => {
+    expect(await sendReport()).toEqual({ disposition });
     expect(kept()).toHaveLength(1);
     keepNotice();
     const t = setup();
     await t.run();
     expect(t.createPrd).not.toHaveBeenCalled();
     expect(t.send.mock.calls[0][1]).not.toContain('PLAN SETTLED Q');
-    expect(kept().map((e) => e.prompt)).toEqual(['PLAN SETTLED Q']);
+    expect(kept().map((e) => e.prompt)).toEqual(['PLAN SETTLED Q', 'job A done']);
+    expect(unsent()).toEqual([]);
   });
 
   it('is delivered once its queue is gone', async () => {

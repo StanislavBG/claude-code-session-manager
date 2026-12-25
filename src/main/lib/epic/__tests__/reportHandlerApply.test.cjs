@@ -269,6 +269,8 @@ describe('refused actions', () => {
   ])('update and release of %s', async (_name, getPrd) => {
     const text = await refused({ getPrd }, result({ updates: [{ prd: '12-x', files: ['a'] }] }), []);
     assert.match(text, /12-x/);
+    // Its turn is spawned: only then can the same text be sent again.
+    for (const e of held.entriesFor('e1')) held.cancel(e.id);
     store.open({ cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: REPORT, handlerSlug: 'h2' });
     const t = setup({ getPrd });
     await applyReportResult({ job: { slug: 'h2', status: 'completed' }, structured: result({ release: RELEASE }) }, t.deps);

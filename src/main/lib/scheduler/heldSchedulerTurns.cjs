@@ -4,8 +4,10 @@
  * heldSchedulerTurns.cjs — the one place that decides whether a scheduler-started
  * chat turn (origin 'scheduler': PLAN SETTLED digests, job notices, auto-start
  * follow-ups) may start under the usage hold, and that keeps every message durably
- * until its turn starts: a message answered 'queued' waits in the chat's queue, which only
- * the window remembers, so it leaves the store when chatRunner.run() gets it (removeSent).
+ * until its claude process is spawned. A message answered 'sent' or 'queued' first waits in
+ * the window's page, then in this process (chatRunner.run() → acceptRun: for a session slot
+ * or a worktree). Only memory holds it there, so it leaves the store at the spawn, or when
+ * its run ends without one (removeRun).
  *
  * Order: store, send, apply the result. So an app stop at any point leaves the message
  * in the store, marked as one that may have run; it is resent with a repeat warning.
@@ -28,7 +30,9 @@
  * - sending: true while a first send has no result yet; summary() does not count it then.
  *
  * What a result does (applyResult):
- * - accepted (but 'queued' only stamps it), or a refusal that can never succeed (isFinalRefusal): the entry is removed.
+ * - 'sent' or 'queued': did not run yet; the entry is stamped as waiting (queuedIn).
+ * - any other accepted answer, or a refusal that can never succeed (isFinalRefusal): the
+ *   entry is removed.
  * - any other refusal: did not run. The attempt time stays, because each refused try can
  *   show the user an error toast.
  * - 'held' by the usage hold, or 'no-window': did not run, and no wait is needed.
@@ -50,8 +54,8 @@ const KINDS = Object.freeze(['settle-digest', 'job-notice', 'auto-start-follow-u
 // 'held': the hold returned between the drain check and the send. The batch is not
 // re-deferred (heldBatch), so the originals must stay or they are lost.
 const NOT_ACCEPTED = new Set(['refused', 'unconfirmed', 'held']);
-const QUEUED = 'queued';
-const FINISH_ACCEPTED = new Set(['sent', 'handed-off']);
+/** Accepted, but only memory holds the turn until its process is spawned. */
+const WAITS = new Set(['sent', 'queued']);
 const REPORT_KINDS = new Set(['settled', 'reviewed']);
 const UNCONFIRMED_SEND = 'unconfirmed-send';
 const LAST_ATTEMPT_GRACE_MS = 10 * 60 * 1000;
@@ -69,6 +73,8 @@ let draining = null;
 const marksBefore = new Map();
 /** Id of the current window page: a chat queue stamped with another id is gone. */
 let queueLifetime = crypto.randomUUID();
+/** Id of this app process, never renewed: stamped on a message whose run chatRunner holds. */
+const processLifetime = crypto.randomUUID();
 
 /** The window was replaced, or its page reloaded or crashed: every chat queue is empty now. */
 function renewQueueLifetime() {
@@ -104,12 +110,22 @@ function mayHaveRun(e) {
   return typeof e.mayHaveRun === 'boolean' ? e.mayHaveRun : e.reason === UNCONFIRMED_SEND;
 }
 
-/** True while the message waits in a chat queue that still exists: queuedIn is its page's id. */
-function isWaiting(e) {
-  return e.queuedIn === queueLifetime;
+/** True once chatRunner.run() holds the message's run: the window no longer matters. */
+function isAccepted(e) {
+  return e.queuedIn === processLifetime;
 }
 
-/** True when the message waited in a chat queue that is gone: it can be sent at once. */
+/** True while the message waits for its spawn in a page or process that still exists. */
+function isWaiting(e) {
+  return isAccepted(e) || e.queuedIn === queueLifetime;
+}
+
+/** The chat took the message. An answer that comes after run() must not undo its stamp. */
+function stampWaiting(e) {
+  if (!isAccepted(e)) e.queuedIn = queueLifetime;
+}
+
+/** True when the page or process the message waited in is gone: it can be sent at once. */
 function lostItsQueue(e) {
   return typeof e.queuedIn === 'string' && !isWaiting(e);
 }
@@ -214,8 +230,7 @@ function begin({ tabId, prompt, kind, sessionId, cwd, reportKind } = /** @type {
  * @param {{ disposition?: string, reason?: string, requestId?: string } | null | undefined} result
  */
 function finish(id, result) {
-  const accepted = FINISH_ACCEPTED.has(result?.disposition);
-  applyResult(new Set([id]), result, accepted, (e) => {
+  applyResult(new Set([id]), result, result?.disposition === 'handed-off', (e) => {
     if (!isUsageHold(result)) return;
     delete e.reason;
     e.holdReason = textOrNull(result.reason);
@@ -235,7 +250,7 @@ function cancel(id) {
 
 /**
  * Remove an entry that someone else now holds. False, and nothing changes, when it is gone
- * may have run or waits in the chat's queue: a direct send can have marked it meanwhile.
+ * may have run or waits for its spawn: a direct send can have marked it meanwhile.
  */
 function take(id) {
   const entry = readEntries().find((e) => e.id === id);
@@ -295,8 +310,8 @@ const SUMMARY_TAB_LIMIT = 20;
 
 /**
  * { count, tabs }: tabs = unique tab ids, oldest-held first, at most SUMMARY_TAB_LIMIT.
- * A first send still in flight is left out until its grace ends, and so is a message in
- * its chat's queue.
+ * A first send still in flight is left out until its grace ends, and so is a message that
+ * waits for its spawn.
  */
 function summary() {
   const now = Date.now();
@@ -392,11 +407,11 @@ function applyResult(ids, result, remove, change) {
         restoreMarks(e, before, true);
       } else if (isUsageHold(result)) {
         restoreMarks(e, before, false);
-      } else if (result?.disposition === QUEUED) {
+      } else if (WAITS.has(result?.disposition)) {
         const { sends } = e; // its turn is still to come
         restoreMarks(e, before, false);
         if (sends) e.sends = sends;
-        e.queuedIn = queueLifetime;
+        stampWaiting(e);
       } else if (result?.disposition === 'unconfirmed' && requestId) {
         e.lastAttempt = { requestId, at: new Date().toISOString() };
       } else if (result?.disposition === 'unconfirmed' && result.reason === 'no-window') {
@@ -413,9 +428,9 @@ function applyResult(ids, result, remove, change) {
   }
 }
 
-/** A timed-out send reached the chat's queue after all, so that attempt did not run. */
+/** A timed-out send reached the chat after all; its turn is still to come. */
 function markQueuedLate(e, requestId) {
-  e.queuedIn = queueLifetime;
+  stampWaiting(e);
   const resent = e.lastAttempt?.requestId !== requestId;
   const marks = resent ? marksBefore.get(e.id) : e;
   const ranBefore = sendsOf(marks).at(-1)?.ranBefore;
@@ -425,8 +440,8 @@ function markQueuedLate(e, requestId) {
 
 /**
  * The renderer acked a timed-out send late: apply it to exactly the entries stamped with
- * that requestId, in one atomic write. 'queued' leaves them waiting in the chat's queue;
- * any other answer means that a run was produced and removes them. Returns the count.
+ * that requestId, in one atomic write. 'sent' and 'queued' leave them waiting for their
+ * spawn; any other answer removes them. Returns the count.
  */
 function confirmLateDelivery(requestId, disposition = 'sent') {
   if (typeof requestId !== 'string' || !requestId) return 0;
@@ -435,7 +450,7 @@ function confirmLateDelivery(requestId, disposition = 'sent') {
   const found = new Set(entries.filter((e) => e.lastAttempt?.requestId === requestId
     || marksBefore.get(e.id)?.lastAttempt?.requestId === requestId));
   if (found.size === 0) return 0;
-  if (disposition === QUEUED) {
+  if (WAITS.has(disposition)) {
     for (const e of found) markQueuedLate(e, requestId);
     writeEntries(entries);
   } else {
@@ -445,24 +460,69 @@ function confirmLateDelivery(requestId, disposition = 'sent') {
 }
 
 /**
- * A chat turn with this text starts, or its ticket left the chat's queue unsent: remove the
- * entries of the send that carried exactly this text. Never throws. Returns the count.
+ * The id of the send that carried exactly this text to the tab, or null. Of two such sends,
+ * the one whose run chatRunner does not hold yet.
  */
-function removeSent(tabId, text) {
+function findSendId(entries, tabId, text) {
+  const ofTab = entries.filter((e) => e.tabId === tabId && sendsOf(e).length > 0);
+  if (ofTab.length === 0) return null;
+  const hash = textHash(text);
+  const ordered = [...ofTab.filter((e) => !isAccepted(e)), ...ofTab.filter(isAccepted)];
+  return ordered.flatMap(sendsOf).find((s) => s?.hash === hash)?.id ?? null;
+}
+
+const carries = (e, sendId) => sendsOf(e).some((s) => s?.id === sendId);
+
+/**
+ * chatRunner.run() took a turn with this text: its entries wait in this process from now on,
+ * so a new or reloaded page no longer makes them due. Never throws.
+ * @returns {string | null} what removeRun() needs, or null when the store has no such send
+ */
+function acceptRun(tabId, text) {
+  let sendId = null;
   try {
     const entries = readEntries();
-    const ofTab = entries.filter((e) => e.tabId === tabId && sendsOf(e).length > 0);
-    if (ofTab.length === 0) return 0;
-    const hash = textHash(text);
-    const send = ofTab.flatMap(sendsOf).find((s) => s?.hash === hash);
-    if (!send) return 0;
-    const left = entries.filter((e) => !(e.tabId === tabId && sendsOf(e).some((s) => s?.id === send.id)));
-    writeEntries(left);
+    sendId = findSendId(entries, tabId, text);
+    if (sendId === null) return null;
+    for (const e of entries) {
+      if (!carries(e, sendId)) continue;
+      e.queuedIn = processLifetime;
+      // This attempt has not run yet. After a later one the marks must stand.
+      for (const marks of [e, marksBefore.get(e.id)]) {
+        const last = marks && sendsOf(marks).at(-1);
+        if (last?.id === sendId && typeof last.ranBefore === 'boolean') marks.mayHaveRun = last.ranBefore;
+      }
+    }
+    writeEntries(entries);
+  } catch (err) {
+    logStoreError('an accepted message was not marked as waiting; it may be sent again', err);
+  }
+  return sendId;
+}
+
+/** Remove the entries of one send; `find` gets the stored entries and names it. Never throws. */
+function removeSend(find) {
+  try {
+    const entries = readEntries();
+    const sendId = find(entries);
+    if (sendId === null) return 0;
+    const left = entries.filter((e) => !carries(e, sendId));
+    if (left.length < entries.length) writeEntries(left);
     return entries.length - left.length;
   } catch (err) {
     logStoreError('a started or removed message was not taken out; it may be sent again', err);
     return 0;
   }
+}
+
+/** The run that acceptRun() named was spawned, or ended without a spawn. Returns the count. */
+function removeRun(sendId) {
+  return removeSend(() => sendId);
+}
+
+/** The message with this text left the chat before run() took it. Returns the count. */
+function removeSent(tabId, text) {
+  return removeSend((entries) => findSendId(entries, tabId, text));
 }
 
 /**
@@ -511,7 +571,7 @@ async function sendBatch(tabId, { batch, prompt }, send) {
   const accepted = !NOT_ACCEPTED.has(disposition);
   const final = disposition === 'refused' && isFinalRefusal(res.reason, extra);
   // No await before this: a late ack must find its entries stamped.
-  applyResult(new Set(batch.map((e) => e.id)), res, (accepted && disposition !== QUEUED) || final);
+  applyResult(new Set(batch.map((e) => e.id)), res, (accepted && !WAITS.has(disposition)) || final);
   return { delivered: accepted ? batch.length : 0, dropped: final ? batch.length : 0 };
 }
 
@@ -576,6 +636,9 @@ module.exports = {
   buildCoalescedPrompt,
   drain,
   confirmLateDelivery,
+  isWaiting,
+  acceptRun,
+  removeRun,
   removeSent,
   renewQueueLifetime,
   LAST_ATTEMPT_GRACE_MS,

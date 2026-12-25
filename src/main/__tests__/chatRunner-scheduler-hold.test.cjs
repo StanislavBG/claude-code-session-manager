@@ -167,7 +167,7 @@ test('hold returns mid-drain: the batch send is held without a new entry or audi
   expect(delivered).toContain('--- 3 of 3 ---\nnotice 3');
   ackAll();
   expect(await p).toEqual([{ tabId: 'tab-f', delivered: 3, dropped: 0 }]);
-  expect(JSON.parse(fs.readFileSync(storePath, 'utf8')).entries).toHaveLength(0);
+  expect(held.summary().count).toBe(0); // stored, but waiting for the spawn of its turn
 });
 
 function storeEntries() {

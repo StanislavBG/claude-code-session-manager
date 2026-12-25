@@ -658,7 +658,7 @@ let mainWindow = null;
 
 /**
  * The chat queues live in the window's page, so a new, reloaded, crashed or closed page
- * ends them: scheduler messages that waited there are due again.
+ * ends them: scheduler messages that waited there, and not yet in run(), are due again.
  */
 function attachWindow(win) {
   const { renewQueueLifetime } = require('./lib/scheduler/heldSchedulerTurns.cjs');
@@ -729,8 +729,8 @@ function run(opts) {
   // Once per prompt: the held-for-worktree re-entry below carries the mark.
   if (!opts.silent && !opts.humanMessageRecorded) {
     recordHumanMessage(opts);
-    require('./lib/scheduler/heldSchedulerTurns.cjs').removeSent(opts.tabId, opts.prompt);
-    opts = { ...opts, humanMessageRecorded: true };
+    const sendId = require('./lib/scheduler/heldSchedulerTurns.cjs').acceptRun(opts.tabId, opts.prompt);
+    opts = { ...opts, humanMessageRecorded: true, heldSend: sendId === null ? null : { sendId } };
   }
 
   // A New Epic's turn 1 races the fire-and-forget worktree mint: only when a mint is
@@ -753,6 +753,17 @@ function run(opts) {
   pump();
   if (!opts.silent) pokeState(opts.cwd, opts.sessionId);
   return { accepted: true, queued: tabBusy };
+}
+
+/**
+ * A run was spawned, or ended without a spawn: its stored scheduler message is done with.
+ * Every copy of the run's opts shares `heldSend`, so only the first call does anything.
+ */
+function dropHeldSend(heldSend) {
+  if (!heldSend || heldSend.sendId === null) return;
+  const { sendId } = heldSend;
+  heldSend.sendId = null;
+  require('./lib/scheduler/heldSchedulerTurns.cjs').removeRun(sendId);
 }
 
 // Start queued runs FIFO while sessionSlots grants a slot, then announce queue positions for
@@ -787,6 +798,7 @@ function pump() {
       })
       .catch(() => { /* executeRun never rejects; defensive */ })
       .finally(() => {
+        dropHeldSend(job.heldSend); // a refusal, cancel or failure before the spawn
         dispatching.delete(job.tabId);
         liveSessions.delete(job.sessionId);
         sessionSlots.release(slotToken);
@@ -836,7 +848,7 @@ function withChatToolRiskGuard(args, settingsPath) {
  * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string }} opts
  * @returns {Promise<void>}
  */
-function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, worktreeDirHint }) {
+function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, worktreeDirHint, heldSend }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     // Last few tool_use blocks seen on the stream, oldest first — surfaced in
@@ -1241,6 +1253,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
       telemetryCounters.trackSessionOpen({ surface: 'chat' });
     }
     chatInflight.begin(sessionId, { tabId, cwd, pid: thisChild.pid, startedAt, resume, silent, promptId, origin, worktreeDirHint }).catch(() => {});
+    dropHeldSend(heldSend);
     feedChildStdin(thisChild, agentPlan ? agentPlan.stdin : fullPrompt, {
       log: (m) => logs.writeLine({ scope: 'chatRunner', level: 'warn', message: m }),
     });
@@ -1553,6 +1566,7 @@ function cancel(tabId) {
   const parked = pendingStart.get(tabId);
   if (parked) {
     pendingStart.delete(tabId);
+    dropHeldSend(parked.heldSend);
     if (!parked.silent) {
       broadcast('chat:run:error', { tabId: parked.tabId, sessionId: parked.sessionId, message: 'cancelled while queued' });
     }
@@ -1566,6 +1580,7 @@ function cancel(tabId) {
   const idx = waiting.findIndex((w) => w.tabId === tabId);
   if (idx !== -1) {
     const [w] = waiting.splice(idx, 1);
+    dropHeldSend(w.heldSend);
     broadcast('chat:run:error', {
       tabId: w.tabId,
       sessionId: w.sessionId,
@@ -1932,7 +1947,7 @@ function noteChatRunOrigin({ sessionId, prompt, origin, questionReply, queued = 
 function registerChatHandlers() {
   const { schemas, validated } = require('./ipcSchemas.cjs');
 
-  ipcMain.handle('chat:run', validated(schemas.chatRun, async ({ tabId, sessionId, prompt, cwd, resume, promptId, origin, questionReply }) => {
+  const handleRun = validated(schemas.chatRun, async ({ tabId, sessionId, prompt, cwd, resume, promptId, origin, questionReply }) => {
     noteChatRunOrigin({ sessionId, prompt, origin, questionReply });
     // Report what actually happened instead of an unconditional { ok: true }.
     // A user send is always accepted now (queued behind the tab's live run if
@@ -1940,7 +1955,16 @@ function registerChatHandlers() {
     // success it can't verify.
     const outcome = run({ tabId, sessionId, prompt, cwd, resume: !!resume, promptId, origin });
     return { ok: outcome.accepted !== false, queued: !!outcome.queued, reason: outcome.reason };
-  }));
+  });
+  ipcMain.handle('chat:run', async (event, payload) => {
+    try {
+      return await handleRun(event, payload);
+    } catch (err) {
+      // Refused (e.g. a prompt over the size cap): the chat shows the prompt with this error.
+      require('./lib/scheduler/heldSchedulerTurns.cjs').removeSent(payload?.tabId, payload?.prompt);
+      throw err;
+    }
+  });
 
   // Classification for a queued PromptTicket reaching the front of its
   // per-tab queue (PRD 749) — a direct bounded call, never a scheduler job

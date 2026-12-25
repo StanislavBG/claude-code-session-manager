@@ -636,7 +636,8 @@ describe('plan review harvest', () => {
         expect(calls[0][1]).toContain('PLAN REVIEWED: 12-validate (round 1)');
         const again = await harvest(amendReview, { cold: false });
         expect(again.send).not.toHaveBeenCalled();
-        expect(held().entriesFor(EPIC)).toEqual([]);
+        // Stored until its turn is spawned, and not sent again.
+        expect(held().entriesFor(EPIC).map((e) => held().isWaiting(e))).toEqual([true]);
       });
     });
 

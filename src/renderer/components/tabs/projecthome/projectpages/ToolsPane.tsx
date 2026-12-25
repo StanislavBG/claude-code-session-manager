@@ -382,7 +382,7 @@ function ExplorerFallbackInspector({ network, id, select }: { network: MdNetwork
   )
 }
 
-/** Reports the explorer's selected id (seen by renderInspector) so the Docs table can mark it. */
+/** Reports the explorer's selected id (seen by renderInspector) so the List view can mark it. */
 function SelectionSync({ id, onChange }: { id: string | null; onChange: (id: string | null) => void }) {
   useEffect(() => {
     onChange(id)
@@ -424,7 +424,7 @@ function ReviewTool({
   const [scopePick, setScopePick] = useState<string | null>(null)
   const [modePick, setModePick] = useState<string | null>(null)
   const [explore, setExplore] = useState<{ open: boolean; id: string | null }>({ open: false, id: null })
-  // The explorer's live selection, for the Docs table's selected row.
+  // The explorer's live selection, for the List view's selected row.
   const [explorerSel, setExplorerSel] = useState<string | null>(null)
   // The last good map stays up (and keeps feeding Scope) while a refresh runs.
   const network = scan && scan.status !== 'error' ? scan.result : null

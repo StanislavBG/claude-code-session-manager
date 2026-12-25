@@ -1,7 +1,7 @@
 /**
  * The full-screen MD network explorer: Review MD network's link map in the shared Modal
  * (size `full`), over one `window.api.projectPages.mdNetwork` scan the caller already holds.
- * Header: the scan's counts, a search box, an optional Map | Docs toggle and Close. Body: the
+ * Header: the scan's counts, a search box, an optional Graph | List toggle and Close. Body: the
  * canvas (MdMapGraph over `layoutMdNetwork(network, { expanded, minRowGap: 22 })`) with a
  * Zoom in / Zoom out / Fit toolbar (top-left) and the shared MdMapLegend (top-right), beside a 420px inspector column.
  *
@@ -12,9 +12,9 @@
  *
  * The inspector shows `renderInspector(selectedId, select)` when given, else the selected
  * path with clickable Linked from / Links to lists from `network.edges`. An id the map does
- * not draw (a folded doc, a doc picked in Docs) still shows there. Docs view, the inspector
- * contents and the footer are the plug-in points for the doc preview, the Docs table and the
- * curation tray; Esc, focus trap and the z-layer are the Modal's.
+ * not draw (a folded doc, a doc picked in List) still shows there. The slots a caller fills are
+ * `renderInspector`, `renderDocs` (the List view) and `footer` (optional, below the body);
+ * Esc, focus trap and the z-layer are the Modal's.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Modal } from '../../../ui/Modal'
@@ -29,7 +29,7 @@ export interface MdNetworkExplorerProps {
   onClose: () => void
   /** Right panel for the selected node id (a doc path, or a folder:/missing:/orphan: id). */
   renderInspector?: (id: string | null, select: (id: string) => void) => ReactNode
-  /** When given, a Map | Docs toggle shows and Docs renders this. */
+  /** When given, a Graph | List toggle shows and List renders this. */
   renderDocs?: (select: (id: string) => void) => ReactNode
   footer?: ReactNode
 }
@@ -186,7 +186,7 @@ export function MdNetworkExplorer({ network, initialPath = null, onClose, render
     setView({ k, x: round3((w - layout.width * k) / 2), y: round3((h - layout.height * k) / 2) })
   }, [layout.width, layout.height])
 
-  // Fit once when the map first shows (and again on returning from Docs).
+  // Fit once when Graph first shows (and again on returning from List).
   // Through a ref, so expanding a folder (which grows the layout) keeps the user's zoom.
   const fitRef = useRef(fit)
   fitRef.current = fit

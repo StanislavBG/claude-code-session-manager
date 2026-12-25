@@ -1,5 +1,5 @@
 /**
- * The MD network explorer's Docs view: a table of every census doc, so a human
+ * The MD network explorer's List view: a table of every census doc, so a human
  * can study hundreds of docs a graph cannot show. Filters by role, searches by
  * path, sorts by recency / size / links / code use, shows staleness flags,
  * and summarises the record collections.

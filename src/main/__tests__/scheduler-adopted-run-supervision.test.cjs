@@ -10,7 +10,7 @@
 'use strict';
 
 import { test, expect, vi, beforeEach, afterEach } from 'vitest';
-const { superviseAdoptedRuns, evaluateAdoptedRun } = require('../lib/scheduler/adoptedRunSupervisor.cjs');
+const { superviseAdoptedRuns, evaluateAdoptedRun, adoptedBudgetWarning } = require('../lib/scheduler/adoptedRunSupervisor.cjs');
 const quietMachineLease = require('../lib/scheduler/quietMachineLease.cjs');
 const { isDifferentProcess: realIsDifferentProcess } = require('../lib/process/procIdentity.cjs');
 const { classifyBudgetKill } = require('../scheduler/budget.cjs');
@@ -74,6 +74,17 @@ test('an adopted run past its budget is killed and its budget kill classifies ne
   const outcome = classifyBudgetKill({ killedByWatchdog: h.stamps[0].kind, budgetKillReason: h.stamps[0].reason, exitCode: null }, null);
   expect(outcome.status).toBe('needs_review');
   expect(outcome.reason).toMatch(/wall-clock budget exceeded/);
+});
+
+test('an adopted budget kill records the limit of the run; other kills and runs without a limit do not', () => {
+  const at = new Date(T0).toISOString();
+  const over = record('over', { startedAt: T0 - 50 * MIN });
+  expect(adoptedBudgetWarning('budget', over, T0)).toEqual({ budgetMs: 45 * MIN, elapsedMs: 50 * MIN, at });
+  expect(adoptedBudgetWarning('budget', { ...over, startedAt: null }, T0)).toEqual({ budgetMs: 45 * MIN, elapsedMs: null, at });
+  expect(adoptedBudgetWarning('idle-tail', over, T0)).toBeNull();
+  expect(adoptedBudgetWarning('deadman', over, T0)).toBeNull();
+  expect(adoptedBudgetWarning('budget', { ...over, budgetMs: null }, T0)).toBeNull();
+  expect(adoptedBudgetWarning('budget', { ...over, budgetMs: 0 }, T0)).toBeNull();
 });
 
 test('a run within budget is untouched until the interval crosses the budget', async () => {

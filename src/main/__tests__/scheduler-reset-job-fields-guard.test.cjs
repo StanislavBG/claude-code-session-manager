@@ -104,6 +104,12 @@ test('resetJobFields: clears looksDone and evidenceScannedAt from a needs_review
   expect(job.landedCommit).toBe('abc1234');
 });
 
+test("resetJobFields: clears budgetWarning, so an earlier run's limit never describes a later one", () => {
+  const job = makeJob('needs_review', { budgetWarning: { budgetMs: 5_400_000, elapsedMs: 4_050_000, at: '2026-12-25T00:00:00.000Z' } });
+  expect(resetJobFields(job, 'retry reason')).toBe(true);
+  expect(job).not.toHaveProperty('budgetWarning');
+});
+
 for (const status of ['pending', 'running', 'failed', 'needs_review']) {
   test(`resetJobFields: resets normally for non-terminal status '${status}'`, () => {
     const job = makeJob(status);

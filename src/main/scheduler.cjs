@@ -4625,6 +4625,8 @@ function resetJobFields(job, errorMsg, opts = {}) {
   delete job.leakedDescendants;
   // Same category — which phase a budget kill landed in is this run's outcome.
   delete job.budgetKillPhase;
+  // Same category — the limit of an earlier run must never describe a later one.
+  delete job.budgetWarning;
   // A pending row is about to re-run fresh — a stale leftover badge or a
   // stale pre-run baseline from the attempt that just ended must not linger
   // and be mistaken for THIS (not-yet-run) attempt's own output. spawnJob
@@ -14961,6 +14963,8 @@ async function superviseAdoptedRunsPass(jobs) {
               const j = s.jobs.find((x) => x.slug === row.slug);
               if (j && j.status === 'running' && (j.runId ?? null) === (row.runId ?? null)) {
                 j.adoptedKill = { watchdog: kind, reason, at: new Date().toISOString() };
+                const warning = adoptedRunSupervisor.adoptedBudgetWarning(kind, record, Date.now());
+                if (warning) j.budgetWarning = warning;
               }
             });
             try { fs.appendFileSync(logPath, `\n[scheduler] adopted-run ${kind} watchdog: ${reason}\n`); } catch { /* best-effort */ }

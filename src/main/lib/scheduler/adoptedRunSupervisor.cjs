@@ -43,6 +43,18 @@ function evaluateAdoptedRun(record, { now, logMtimeMs, defaultMaxDurationMs = 0 
 }
 
 /**
+ * adoptedBudgetWarning(kind, record, now) → { budgetMs, elapsedMs, at } | null
+ * Pure. The row's `budgetWarning` for an adopted budget kill, in the shape
+ * executeJob's own watchdog stamps: that watchdog may have died with the old
+ * app process before it recorded the limit. Null for any other kill.
+ */
+function adoptedBudgetWarning(kind, record, now) {
+  if (kind !== 'budget' || !(record.budgetMs > 0)) return null;
+  const elapsedMs = Number.isFinite(record.startedAt) ? now - record.startedAt : null;
+  return { budgetMs: record.budgetMs, elapsedMs, at: new Date(now).toISOString() };
+}
+
+/**
  * superviseAdoptedRun(record, deps) → { cancel(), check() }
  * One poll timer per adopted run; `check()` runs once immediately so a run
  * already past its budget at boot is killed without waiting a full interval.
@@ -133,4 +145,4 @@ async function superviseAdoptedRuns(jobs, ctx) {
   return armed;
 }
 
-module.exports = { evaluateAdoptedRun, superviseAdoptedRun, superviseAdoptedRuns };
+module.exports = { evaluateAdoptedRun, adoptedBudgetWarning, superviseAdoptedRun, superviseAdoptedRuns };

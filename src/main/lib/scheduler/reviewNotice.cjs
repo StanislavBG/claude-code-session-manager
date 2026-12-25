@@ -290,18 +290,30 @@ function savedWorkOf(j) {
 // A plain reset of a timed-out job runs into the same time limit again, so
 // each case says what has to change first. The limits come from budget.cjs, not
 // schedulerConfig.cjs: only budget.cjs applies the SM_JOB_BUDGET_* overrides.
+// The run may have had a longer limit than the row's own estimate gives (a
+// validator-derived or persona-default estimate), so the limit recorded on the
+// row wins.
 function timedOutAnswer(j) {
   if (j.budgetKillPhase === 'finish-review' && j.landedCommit) {
     return `the work landed in commit ${j.landedCommit} and only the review was cut off. Check that commit, then archive ${j.slug} rather than resetting it.`;
   }
   const ceilingMs = budget.JOB_BUDGET_CEILING_MS;
   const ceilingMinutes = ceilingMs / 60000;
-  if (budget.computeJobBudgetMs(j.estimateMinutes) >= ceilingMs) {
+  const ownLimitMs = budget.computeJobBudgetMs(j.estimateMinutes);
+  const recordedMs = j.budgetWarning?.budgetMs;
+  const limitMs = Number.isFinite(recordedMs) && recordedMs > 0 ? recordedMs : ownLimitMs;
+  if (limitMs >= ceilingMs) {
     return `split the work of ${j.slug} into smaller PRDs. It already had the longest time limit, ${ceilingMinutes} minutes, so a higher estimate does not help. If the work is already done, archive it instead.`;
   }
   const floorMinutes = Math.min(budget.JOB_BUDGET_FLOOR_MS, ceilingMs) / 60000;
+  const oneDecimal = (x) => Math.round(x * 10) / 10;
+  const limitMinutes = limitMs / 60000;
+  const hadLonger = limitMs > ownLimitMs
+    ? `This run already had ${oneDecimal(limitMinutes)} minutes, so the new estimate must be above ${oneDecimal(limitMinutes / budget.JOB_BUDGET_FACTOR)}. `
+    : '';
   return `raise estimateMinutes for ${j.slug} with scheduler_update_prd first, then reset it. `
     + `The time limit is ${budget.JOB_BUDGET_FACTOR} times the estimate, at least ${floorMinutes} and at most ${ceilingMinutes} minutes. `
+    + hadLonger
     + 'If the work is already done, archive it instead.';
 }
 

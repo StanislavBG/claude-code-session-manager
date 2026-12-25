@@ -493,8 +493,31 @@ test.each([60, 90])('a timed-out job with a %i minute estimate is told to split 
   expect(line).not.toContain('raise estimateMinutes');
 });
 
+test('a recorded limit at the ceiling means split the work, even without an estimate', () => {
+  const line = lineOf(rowText('budget_exceeded', { budgetWarning: { budgetMs: 180 * 60_000 } }), 'Answer needed');
+  expect(line).toContain('split the work of 1-a into smaller PRDs');
+  expect(line).not.toContain('raise estimateMinutes');
+});
+
+test('a recorded limit above the one from the estimate names the limit and the estimate to beat', () => {
+  const line = lineOf(rowText('budget_exceeded', { budgetWarning: { budgetMs: 90 * 60_000 } }), 'Answer needed');
+  expect(line).toContain('raise estimateMinutes for 1-a');
+  expect(line).toContain('This run already had 90 minutes, so the new estimate must be above 30.');
+});
+
+test.each([
+  ['zero', { budgetWarning: { budgetMs: 0 } }],
+  ['negative', { budgetWarning: { budgetMs: -1 } }],
+  ['not finite', { budgetWarning: { budgetMs: Infinity } }],
+  ['a string', { budgetWarning: { budgetMs: '10800000' } }],
+  ['missing', { budgetWarning: {} }],
+  ['the same as the limit from the estimate', { estimateMinutes: 30, budgetWarning: { budgetMs: 90 * 60_000 } }],
+])('a recorded limit that is %s leaves the raise advice unchanged', (_label, row) => {
+  expect(lineOf(rowText('budget_exceeded', row), 'Answer needed')).toBe(RAISE_ESTIMATE);
+});
+
 test('a job timed out during its finish review names the landed commit and says to archive it', () => {
-  const row = { estimateMinutes: 60, budgetKillPhase: 'finish-review', landedCommit: 'abc1234' };
+  const row = { estimateMinutes: 60, budgetKillPhase: 'finish-review', landedCommit: 'abc1234', budgetWarning: { budgetMs: 180 * 60_000 } };
   const line = lineOf(rowText('budget_exceeded', row), 'Answer needed');
   expect(line).toContain('abc1234');
   expect(line).toContain('only the review was cut off');

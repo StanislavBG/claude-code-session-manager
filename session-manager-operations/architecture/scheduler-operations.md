@@ -280,6 +280,38 @@ The scheduler never prompts the planning session per finished PRD. Instead:
 - **No boot-time sweep.** The timer is in memory; a boot sweep would message every active Epic at
   once. needs_review grouped notices (§4) are unchanged.
 
+### Reports to an idle chat
+
+An automatic report is a `PLAN SETTLED` digest, a `PLAN REVIEWED` digest or a cross-project `done`
+reply. `routeReport` (`lib/epic/reportRouter.cjs`) decides whether the Epic's chat or a fresh session
+handles it.
+
+- **Why.** Resuming a chat whose prompt cache has expired re-writes its whole history at full price.
+  Dec 17-24, 75 turns into expired chats cost $173, $138 of it re-writing history. 407 turns into
+  cached chats averaged $0.53, so those stay in the chat.
+- **Cold rule.** A chat is cold when its last model call is over 60 minutes old and its context is at
+  least 60000 tokens (`chatCacheState.cjs`). No proof from the transcript means not cold.
+- **Cold chat: a `report-handler` job.** The router queues one headless job in the same Epic, slug
+  `report-<settled|reviewed|reply>-<stamp>`, with the report, the Epic goal and the recent chat turns.
+  The job edits nothing: it returns a decision, and the scheduler queues the PRDs, updates PRDs or
+  releases the plan (`reportHandlerApply.cjs`). PRDs the chat did not queue can come from here. A
+  second report for the same chat waits for the first one's job.
+- **What the chat sees.** A timeline event at hand-off and one with the outcome. Its next turn starts
+  with a note of what the job did, or that the job is still running.
+- **A clean digest is still handled.** A `PLAN SETTLED` with everything VERIFIED still gets a handler
+  or a chat turn, because about a third of them led to a real next step. Only an all-ok review of a
+  released plan skips both for a cold chat: it is stored as a note for the next turn.
+- **Fallback to the chat.** The chat gets the report itself when it is not cold or is busy, the queue
+  is paused, or the job cannot be created. It also gets the original report when the job fails, returns
+  an invalid result, answers `needs-chat`, is pending for over 60 minutes (it is cancelled first), or
+  has an action refused. In that last case the message lists what was already applied.
+- **Orphan sweep.** `recoverOrphanReports` (`scheduler.cjs`) sends back each report whose job is gone,
+  never started or stopped half-way: 10 minutes after hand-off when no live job holds it, 30 minutes
+  after the scheduler began to apply a result. The message warns when some actions may already be applied.
+- **Store.** `chat-reports.json` in the scheduler home, written only by `chatReportStore.cjs`: the
+  original report, its job slug, state and outcome. Settled entries are dropped after 14 days.
+- **Kill switch.** `SM_FRESH_REPORTS=0` sends every report to the chat.
+
 ## 5. The reap/orphan path and its git-evidence gate
 
 `reapDeadRunningJobs()` (`scheduler.cjs`) scans `queue.json` (never the in-memory

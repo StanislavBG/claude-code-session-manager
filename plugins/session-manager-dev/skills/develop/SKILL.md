@@ -318,6 +318,9 @@ Rules:
    4. **A `PRECONDITION HOLD` notice** is not a park and not a fix-wave trigger. Do nothing — no
       reset, no edit, no fix PRD; the scheduler re-checks the preflight on its own. State the
       missing precondition in the report. Why: only a person can supply it.
+   5. **A handled-report note.** While this chat was idle, a fresh session may already have handled a
+      digest or done reply, and queued PRDs you did not. Your next turn carries a note of what it
+      did. Do not repeat that work, or act on a report the note says is still being handled.
 4. **Done** = the latest validator marked every PRD `VERIFIED`, including each PRD an earlier
    validator refuted, every finding at every severity is fixed or closed with a reason, and its record exists in the main checkout's
    `session-manager-operations/plan-records/<epic-id>/`.

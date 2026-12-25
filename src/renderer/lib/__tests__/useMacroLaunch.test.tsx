@@ -613,23 +613,22 @@ describe('useMacroLaunch', () => {
         expect(dispatchJob).toHaveBeenCalledTimes(1)
         return { payload: dispatchJob.mock.calls[0][0], seededIds: Object.keys(sessions) }
       }
-      const expectMinted = ({ payload, seededIds }: Awaited<ReturnType<typeof press>>) => {
-        expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
-        expect(seededIds).not.toContain(payload.epicId)
-      }
+      const mintOf = ({ payload, seededIds }: Awaited<ReturnType<typeof press>>) =>
+        ({ mints: createPromptSessionSpy.mock.calls.length, joined: seededIds.includes(payload.epicId) })
+      const ONE_NEW = { mints: 1, joined: false }
 
       it.each([
         ['project Video tool', toolOver()],
         ['Demo Video', DEMO],
       ])("%s: a second new video mints, never joining its own or another tool's active Epic", async (_label, macroOver) => {
-        expectMinted(await press({ macroOver }))
+        expect(mintOf(await press({ macroOver }))).toEqual(ONE_NEW)
         const message = useToast.getState().toasts.map((t) => t.message).join()
         expect(message).toContain('Sweep is queued')
         expect(message).toContain('scheduler builds it')
       })
 
       it('a new video mints even when an active epicId is passed', async () => {
-        expectMinted(await press({ epicId: 'mine' }))
+        expect(mintOf(await press({ epicId: 'mine' }))).toEqual(ONE_NEW)
       })
 
       it('a rebuild joins its own active epicId', async () => {
@@ -644,7 +643,7 @@ describe('useMacroLaunch', () => {
         ['an unknown epicId', 'gone'],
         ['no epicId', undefined],
       ])('a rebuild with %s mints instead of joining the macro\'s active Epic', async (_label, epicId) => {
-        expectMinted(await press({ extraInstructions: REBUILD, epicId }))
+        expect(mintOf(await press({ extraInstructions: REBUILD, epicId }))).toEqual(ONE_NEW)
       })
 
       it('a rebuild refused in its new session toasts the refusal after a single mint', async () => {

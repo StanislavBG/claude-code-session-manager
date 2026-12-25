@@ -105,6 +105,8 @@ import {
   failureShown,
   isBuilding,
   sentValue,
+  useStillShowing,
+  whenStarted,
   type BuildLaunch,
 } from './BuildingPanel'
 import type { ProjectVideoEntry } from '../../../../lib/projectPages/useProjectPagesOutput'
@@ -628,7 +630,7 @@ export interface VideosPaneProps {
   onSelect?: (id: string) => void
   /** This window's last launch of the video macro (ProjectHome); absent after an app reload. */
   lastLaunch?: BuildLaunch
-  /** Reports each launch so ProjectHome can keep it as the macro's `lastLaunch`. */
+  /** Reports each launch, once it has started, so ProjectHome can keep it as the macro's `lastLaunch`. */
   onLaunched?: (macroId: string, launch: BuildLaunch) => void
   /** Switches Project Home to Tools — the empty state's `Review MD network` link. */
   onGoTools?: () => void
@@ -775,6 +777,7 @@ export function VideosPane({
   )
   const reviewById = useMemo(() => new Map(reviews.map((r) => [r.entryId, r])), [reviews])
   const select = onSelect ?? setOwnId
+  const stillShowing = useStillShowing(cwd)
   const pickedId = onSelect ? (selectedId ?? null) : ownId
   const runs = useMemo(() => statusRuns(jobStatus), [jobStatus])
   // One item per video being built, newest first; after an app reload the macro label stands in for an unknown title.
@@ -807,19 +810,23 @@ export function VideosPane({
     const title = entry ? entry.meta?.title || entry.id : videoBuildTitle(lines)
     // The Studio's own review is newer than this pane's: VideoReviewPanel is not mounted while it is open.
     const epicId = replaceEntryId ? (replaceEpicId ?? reviewById.get(replaceEntryId)?.dispatch?.epicId) : undefined
-    onLaunched?.(macro.id, {
+    const launched: BuildLaunch = {
       title,
       lines: extra.split('\n'),
       ...(replaceEntryId ? { replaceEntryId } : {}),
       at: Date.now(),
-    })
-    // The build shows in this row once its job is queued.
-    select(replaceEntryId ?? BUILDING_ROW_ID)
-    return onLaunch(macro, extra, undefined, {
+    }
+    const answer = onLaunch(macro, extra, undefined, {
       reviewStage: true,
       sessionTitle: sessionTitle(macro, title),
       ...(epicId ? { epicId } : {}),
     })
+    whenStarted(answer, () => {
+      onLaunched?.(macro.id, launched)
+      // The build shows in this row once its job is queued.
+      if (stillShowing(cwd)) select(replaceEntryId ?? BUILDING_ROW_ID)
+    })
+    return answer
   }
 
   /** The project tool an entry's review record names (null for Demo Video entries, reviewed or not). */
@@ -834,17 +841,13 @@ export function VideosPane({
     const named = toolFor(entry)
     if (named) {
       // A tool entry re-runs its own tool with the recorded inputs, never Demo Video.
-      if (!named.tool) return
+      const { tool } = named
+      if (!tool) return
       const inputValues = named.review.dispatch?.inputValues ?? {}
       const extra = `Replace entry: ${entry.id}`
       const title = entry.meta?.title || entry.id
-      onLaunched?.(named.tool.id, {
-        title,
-        lines: [extra],
-        replaceEntryId: entry.id,
-        at: Date.now(),
-      })
-      pressTool(named.tool, title, extra, inputValues, named.review.dispatch?.epicId)
+      const launched: BuildLaunch = { title, lines: [extra], replaceEntryId: entry.id, at: Date.now() }
+      whenStarted(pressTool(tool, title, extra, inputValues, named.review.dispatch?.epicId), () => onLaunched?.(tool.id, launched))
       return
     }
     const { cfg } = entry.meta ? videoCfgFromEntry(entry.meta) : { cfg: videoDefaults(FALLBACK_TEMPLATE) }
@@ -879,7 +882,7 @@ export function VideosPane({
   function pressTool(tool: Macro, title: string, extra?: string, values?: Record<string, string>, epicId?: string | null) {
     const voiceId = toolVoice(tool)
     const lines = voiceId && !tool.job ? [voiceLine(voiceId), extra].filter(Boolean).join('\n') : extra
-    onLaunch(tool, lines, values, {
+    return onLaunch(tool, lines, values, {
       ...(voiceId && tool.job ? { voiceId } : {}),
       sessionTitle: sessionTitle(tool, title),
       ...(epicId ? { epicId } : {}),
@@ -887,8 +890,8 @@ export function VideosPane({
   }
   const launchTool = (tool: Macro, values?: Record<string, string>) => {
     setPendingTool(null)
-    onLaunched?.(tool.id, { title: tool.label, lines: [], at: Date.now() })
-    pressTool(tool, tool.label, undefined, values)
+    const launched: BuildLaunch = { title: tool.label, lines: [], at: Date.now() }
+    whenStarted(pressTool(tool, tool.label, undefined, values), () => onLaunched?.(tool.id, launched))
   }
   const toolsNode = tools && tools.length > 0 && (
     <div data-testid="video-tools" className="flex flex-none flex-col gap-1.5">

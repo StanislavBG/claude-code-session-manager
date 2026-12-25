@@ -13,18 +13,20 @@
  *   row's place until the next launch (`failureShown`); a video's row starts with its name.
  * - `useJobSettled` — ProjectHome's "this job just finished" signal, once per run; `settledToast` is
  *   the toast's words and `keepLaunch` whether the macro's stored launch outlives it.
+ * - `whenStarted` / `useStillShowing` — a press is stored only once its launch has started, and moves
+ *   the selection only while the pane still shows the project it was pressed in.
  *
  * `BuildLaunch` is what ProjectHome keeps of this window's last launch per macro. An app reload
  * loses it, so the panes fall back to the macro label and leave the lines box out.
  */
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { formatAgo } from '../../../../lib/formatTime'
 import type { MacroJobRun, MacroJobStatus } from '../../../../../preload/api'
 
 /** Selection id of the row a new entry builds in. Entry ids are `[a-z0-9-]`, so none can take it. */
 export const BUILDING_ROW_ID = ':building'
 
-/** This window's last Generate / Regenerate… press for one library macro (ProjectHome keeps it per macro). */
+/** This window's last started Generate / Regenerate… for one library macro (ProjectHome keeps it per macro). */
 export interface BuildLaunch {
   /** Building row + panel title: the template name, custom topic or video target — or the rebuilt entry's title. */
   title: string
@@ -32,8 +34,31 @@ export interface BuildLaunch {
   lines: string[]
   /** Set by Regenerate…: the entry rebuilt in place, whose own row turns building. */
   replaceEntryId?: string
-  /** `Date.now()` at the press; a failure that ended before it no longer shows. */
+  /** `Date.now()` at the press, not at the launch's answer; a failure that ended before it no longer shows. */
   at: number
+}
+
+/** Runs `onStarted` once a launch has started: at once when `answer` is no promise, else only when it resolves true. */
+export function whenStarted(answer: void | Promise<boolean>, onStarted: () => void): void {
+  if (!answer) {
+    onStarted()
+    return
+  }
+  void answer.then((started) => {
+    if (started) onStarted()
+  })
+}
+
+/** A check for late answers: whether the pane is still mounted and shows the project `pressedCwd`. */
+export function useStillShowing(cwd: string | null | undefined): (pressedCwd: string | null | undefined) => boolean {
+  const shown = useRef<{ cwd: string | null | undefined } | null>(null)
+  useEffect(() => {
+    shown.current = { cwd }
+    return () => {
+      shown.current = null
+    }
+  }, [cwd])
+  return useCallback((pressedCwd) => shown.current !== null && shown.current.cwd === pressedCwd, [])
 }
 
 /** Whether the job is queued or running — what disables Generate and shows the building row. */

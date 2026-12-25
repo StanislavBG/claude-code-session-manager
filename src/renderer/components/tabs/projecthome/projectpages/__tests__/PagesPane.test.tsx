@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { EXTRA_INSTRUCTIONS_CAP, PagesPane, fitInstructions, type PagesPaneProps } from '../PagesPane'
@@ -746,5 +747,88 @@ describe('fitInstructions', () => {
 
   it('never splits a surrogate pair', () => {
     expect(fitInstructions(['a'], '😀😀', [], 5)).toBe('a\n😀')
+  })
+})
+
+/** A launch whose answer the test gives later. */
+function deferred() {
+  let answer!: (started: boolean) => void
+  const promise = new Promise<boolean>((resolve) => { answer = resolve })
+  return { onLaunch: vi.fn(() => promise), answer: (started: boolean) => act(async () => { answer(started); await promise }) }
+}
+
+describe('PagesPane stores a launch only once it has started', () => {
+  const FAILED = status({ state: 'failed', status: 'failed', reason: 'boom', finishedAt: isoAgo(60_000) })
+
+  /** Keeps the last launch and the selection, as ProjectHome and ProjectPagesSection do. */
+  function Host({ onLaunch, onLaunched, onSelect }: Required<Pick<PagesPaneProps, 'onLaunch' | 'onLaunched' | 'onSelect'>>) {
+    const [lastLaunch, setLastLaunch] = useState<BuildLaunch | undefined>(undefined)
+    const [selectedId, setSelectedId] = useState<string | null>('faq')
+    return (
+      <PagesPane
+        {...props({ onLaunch, jobStatus: FAILED, lastLaunch, selectedId })}
+        onSelect={(id) => { onSelect(id); setSelectedId(id) }}
+        onLaunched={(id, l) => { onLaunched(id, l); setLastLaunch(l) }}
+      />
+    )
+  }
+  function mountHost(onLaunch: PagesPaneProps['onLaunch']) {
+    const onLaunched = vi.fn()
+    const onSelect = vi.fn()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root!.render(<Host onLaunch={onLaunch} onLaunched={onLaunched} onSelect={onSelect} />))
+    return { onLaunched, onSelect }
+  }
+  const generate = () => {
+    click(tid('project-home-generate'))
+    click(tid('composer-generate'))
+  }
+
+  it('a declined press keeps the earlier failed row and the selection', async () => {
+    const { onLaunch, answer } = deferred()
+    const { onLaunched, onSelect } = mountHost(onLaunch)
+    generate()
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    await answer(false)
+    expect(onLaunched).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(tid('project-home-build-failed')?.textContent).toContain('boom')
+    expect(current()).toEqual([null, null, 'true', null])
+  })
+
+  it('a started press is stored with the time of the press, then selects its row', async () => {
+    const { onLaunch, answer } = deferred()
+    const { onLaunched, onSelect } = mountHost(onLaunch)
+    generate()
+    const pressedBy = Date.now()
+    expect(onLaunched).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 10))
+    await answer(true)
+    expect(onLaunched.mock.calls).toEqual([['builtin-project-home', expect.objectContaining({ title: 'Overview' })]])
+    expect(onLaunched.mock.calls[0][1].at).toBeLessThanOrEqual(pressedBy)
+    expect(onSelect.mock.calls).toEqual([[BUILDING_ROW_ID]])
+    expect(tid('project-home-build-failed')).toBeNull()
+  })
+
+  it('an answer after a cwd change or an unmount is stored through the press-time onLaunched and selects nothing', async () => {
+    for (const leave of ['cwd', 'unmount']) {
+      const { onLaunch, answer } = deferred()
+      const [first, second, onSelect] = [vi.fn(), vi.fn(), vi.fn()]
+      mount({ onLaunch, onLaunched: first, onSelect, selectedId: null })
+      generate()
+      if (leave === 'cwd') rerender({ cwd: '/other', onLaunch, onLaunched: second, onSelect, selectedId: null })
+      else act(() => root!.render(null))
+      await answer(true)
+      expect(first).toHaveBeenCalledTimes(1)
+      expect(second).not.toHaveBeenCalled()
+      expect(onSelect).not.toHaveBeenCalled()
+      act(() => root!.unmount())
+      container!.remove()
+      root = null
+      container = null
+    }
   })
 })

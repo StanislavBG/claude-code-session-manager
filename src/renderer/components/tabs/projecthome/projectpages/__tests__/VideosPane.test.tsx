@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { VideosPane, kindLabel, type VideosPaneProps } from '../VideosPane'
@@ -1529,5 +1530,125 @@ describe('VideosPane several videos at once', () => {
     click(tid('studio-draft'))
     expect(onLaunch.mock.calls[1][1]).toContain('Replace entry: fresh')
     expect(onLaunch.mock.calls[1][3]).toEqual(expect.objectContaining({ epicId: 'epic-of-fresh' }))
+  })
+})
+
+/** A launch whose answer the test gives later. */
+function deferred() {
+  let answer!: (started: boolean) => void
+  const promise = new Promise<boolean>((resolve) => { answer = resolve })
+  return { onLaunch: vi.fn(() => promise), answer: (started: boolean) => act(async () => { answer(started); await promise }) }
+}
+
+describe('VideosPane stores a launch only once it has started', () => {
+  const FAILED = status({ state: 'failed', status: 'failed', reason: 'boom', finishedAt: isoAgo(60_000) })
+  const TOOL: Macro = { ...DEMO, id: 'burrow-blog', label: 'Blog video', surface: 'project-video', projects: ['/proj'], prompt: 'Go.', job: { estimateMinutes: 10 } }
+
+  /** Keeps launches per macro and the selection, as ProjectHome and ProjectPagesSection do. */
+  function Host({ over, onLaunched, onSelect }: { over: Partial<VideosPaneProps>; onLaunched: (id: string, l: BuildLaunch) => void; onSelect: (id: string) => void }) {
+    const [launches, setLaunches] = useState<Record<string, BuildLaunch>>({})
+    const [selectedId, setSelectedId] = useState<string | null>('release-notes')
+    return (
+      <VideosPane
+        {...props(over)}
+        selectedId={selectedId}
+        onSelect={(id) => { onSelect(id); setSelectedId(id) }}
+        lastLaunch={launches['builtin-demo-video']}
+        toolLaunches={launches}
+        onLaunched={(id, l) => { onLaunched(id, l); setLaunches((all) => ({ ...all, [id]: l })) }}
+      />
+    )
+  }
+  function mountHost(over: Partial<VideosPaneProps>) {
+    const onLaunched = vi.fn()
+    const onSelect = vi.fn()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root!.render(<Host over={over} onLaunched={onLaunched} onSelect={onSelect} />))
+    return { onLaunched, onSelect }
+  }
+  const draft = () => {
+    click(tid('project-home-generate'))
+    click(tid('studio-draft'))
+  }
+  const closeStudio = () => { if (tid('studio-close')) click(tid('studio-close')) }
+
+  it('a declined Draft script keeps the earlier failed row and the selection', async () => {
+    const { onLaunch, answer } = deferred()
+    const { onLaunched, onSelect } = mountHost({ onLaunch, jobStatus: FAILED })
+    draft()
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    await answer(false)
+    closeStudio()
+    expect(onLaunched).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(tid('project-home-build-failed')?.textContent).toContain('boom')
+    expect(current()).toEqual([null, 'true', null])
+  })
+
+  it('a started Draft script is stored with the time of the press, then selects its row', async () => {
+    const { onLaunch, answer } = deferred()
+    const { onLaunched, onSelect } = mountHost({ onLaunch, jobStatus: FAILED })
+    draft()
+    const pressedBy = Date.now()
+    expect(onLaunched).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 10))
+    await answer(true)
+    closeStudio()
+    expect(onLaunched.mock.calls).toEqual([['builtin-demo-video', expect.objectContaining({ title: 'Project demo' })]])
+    expect(onLaunched.mock.calls[0][1].at).toBeLessThanOrEqual(pressedBy)
+    expect(onSelect.mock.calls).toEqual([[BUILDING_ROW_ID]])
+    expect(tid('project-home-build-failed')).toBeNull()
+  })
+
+  it.each([false, true])('a tool press answered %s keeps or replaces its failed line', async (started) => {
+    const { onLaunch, answer } = deferred()
+    const { onLaunched, onSelect } = mountHost({ onLaunch, tools: [TOOL], toolJobStatus: { [TOOL.id]: { ...FAILED, macroId: TOOL.id } } })
+    click(tid('video-tool-burrow-blog'))
+    expect(onLaunched).not.toHaveBeenCalled()
+    await answer(started)
+    expect(onLaunched).toHaveBeenCalledTimes(started ? 1 : 0)
+    expect(tid('video-tool-status-burrow-blog') === null).toBe(started)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(current()).toEqual([null, 'true', null])
+  })
+
+  it.each([false, true])("a tool entry's Regenerate answered %s is stored only when it started", async (started) => {
+    reviewList.mockResolvedValue([
+      { entryId: 'release-notes', status: 'approved', dispatch: { macroId: TOOL.id, epicId: 'epic-9', slug: 's', inputValues: {} } } as unknown as VideoReview,
+    ])
+    const { onLaunch, answer } = deferred()
+    const { onLaunched } = mountHost({ onLaunch, tools: [TOOL] })
+    await flush()
+    click(tid('project-home-regenerate'))
+    expect(onLaunch).toHaveBeenCalledTimes(1)
+    expect(onLaunched).not.toHaveBeenCalled()
+    await answer(started)
+    expect(onLaunched.mock.calls).toEqual(started ? [[TOOL.id, expect.objectContaining({ replaceEntryId: 'release-notes' })]] : [])
+  })
+
+  it('an answer after a cwd change is stored through the press-time onLaunched and selects nothing', async () => {
+    const { onLaunch, answer } = deferred()
+    const [first, second, onSelect] = [vi.fn(), vi.fn(), vi.fn()]
+    mount({ onLaunch, onLaunched: first, onSelect, selectedId: null })
+    draft()
+    rerender({ cwd: '/other', onLaunch, onLaunched: second, onSelect, selectedId: null })
+    await answer(true)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('an answer after the pane unmounted is stored and selects nothing', async () => {
+    const { onLaunch, answer } = deferred()
+    const [onLaunched, onSelect] = [vi.fn(), vi.fn()]
+    mount({ onLaunch, onLaunched, onSelect, selectedId: null })
+    draft()
+    act(() => root!.render(null))
+    await answer(true)
+    expect(onLaunched).toHaveBeenCalledTimes(1)
+    expect(onSelect).not.toHaveBeenCalled()
   })
 })

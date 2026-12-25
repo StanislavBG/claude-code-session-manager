@@ -44,10 +44,13 @@ import {
   failureShown,
   isBuilding,
   sentValue,
+  useStillShowing,
+  whenStarted,
   type BuildLaunch,
 } from './BuildingPanel'
 import type { ProjectKnowledgeEntry } from '../../../../lib/projectPages/useProjectPagesOutput'
 import type { Macro, MacroJobStatus } from '../../../../../preload/api'
+import type { LaunchFn } from './ToolsPane'
 
 /** `macros.dispatchJob` refuses `extraInstructions` longer than this (`src/main/ipcSchemas.cjs`). */
 export const EXTRA_INSTRUCTIONS_CAP = 4000
@@ -190,7 +193,7 @@ export interface PagesPaneProps {
   /** `builtin-project-home`; without it Generate page and Regenerate… stay disabled. */
   macro: Macro | undefined
   launching: string | null
-  onLaunch: (macro: Macro, extraInstructions?: string) => void
+  onLaunch: LaunchFn
   /** The page macro's job. Queued / running disables Generate and shows the building row; failed shows its reason. */
   jobStatus?: MacroJobStatus
   onOpenSession?: (epicId: string) => void
@@ -199,7 +202,7 @@ export interface PagesPaneProps {
   onSelect?: (id: string) => void
   /** This window's last launch of the page macro (ProjectHome); absent after an app reload. */
   lastLaunch?: BuildLaunch
-  /** Reports each launch so ProjectHome can keep it as the macro's `lastLaunch`. */
+  /** Reports each launch, once it has started, so ProjectHome can keep it as the macro's `lastLaunch`. */
   onLaunched?: (macroId: string, launch: BuildLaunch) => void
   /** Switches Project Home to Tools — the empty state's `Review MD network` link and the competitive-matrix entry's `Update in Tools`. */
   onGoTools?: () => void
@@ -224,6 +227,7 @@ export function PagesPane({
   // (mounted per open — it reads its props once).
   const [composer, setComposer] = useState<{ regen?: ComposerRegen; tplId?: string } | null>(null)
   const select = onSelect ?? setOwnId
+  const stillShowing = useStillShowing(cwd)
   const pickedId = onSelect ? (selectedId ?? null) : ownId
   const build = isBuilding(jobStatus) ? jobStatus : undefined
   // A Regenerate… from this window rebuilds its entry in place; any other build gets a new row on top.
@@ -248,15 +252,17 @@ export function PagesPane({
     const tail = replaceEntryId ? [`Replace entry: ${replaceEntryId}`] : []
     const extra = fitInstructions(lines.slice(0, PAGE_FIXED_LINES), lines.slice(PAGE_FIXED_LINES).join('\n'), tail)
     const entry = replaceEntryId ? entries.find((e) => e.id === replaceEntryId) : undefined
-    onLaunched?.(macro.id, {
+    const launched: BuildLaunch = {
       title: entry ? entry.meta?.title || entry.id : pageBuildTitle(lines),
       lines: extra.split('\n'),
       ...(replaceEntryId ? { replaceEntryId } : {}),
       at: Date.now(),
+    }
+    whenStarted(onLaunch(macro, extra), () => {
+      onLaunched?.(macro.id, launched)
+      // The build shows in this row once its job is queued.
+      if (stillShowing(cwd)) select(replaceEntryId ?? BUILDING_ROW_ID)
     })
-    // The build shows in this row once its job is queued.
-    select(replaceEntryId ?? BUILDING_ROW_ID)
-    onLaunch(macro, extra)
   }
 
   const regenerate = (entry: ProjectKnowledgeEntry) => {

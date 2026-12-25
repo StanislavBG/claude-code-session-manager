@@ -70,7 +70,7 @@ export function SidePanel({
   const asideRef = useRef<HTMLElement>(null)
   const parentWidth = useParentWidth(asideRef)
   const tabLineRef = useRef<HTMLDivElement>(null)
-  useSidewaysLine(tabLineRef, '[aria-selected="true"]', JSON.stringify([activeId, tabs.map((t) => t.label)]))
+  useSidewaysLine(tabLineRef, '[data-active-tab]', JSON.stringify([activeId, tabs.map((t) => t.label)]))
   const hydrated = useUiChromePrefs((s) => s.hydrated)
   const savedWidth = useUiChromePrefs((s) => s.rightPanelWidth)
   const setSavedWidth = useUiChromePrefs((s) => s.setRightPanelWidth)
@@ -163,14 +163,16 @@ export function SidePanel({
           {tabs.map((t) => {
             const on = t.id === activeId
             return (
-              <div key={t.id} role="presentation" className="flex shrink-0 items-center">
+              <div key={t.id} role="presentation" data-active-tab={on || undefined} className="flex shrink-0 items-center">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={on}
                   data-testid={`side-panel-tab-${t.id}`}
                   onClick={() => onSelect(t.id)}
-                  className={`px-2.5 py-1 rounded-md text-[12.5px] leading-[18px] font-medium whitespace-nowrap ${
+                  title={t.label}
+                  // Capped so the active tab and its close button fit the narrowest panel.
+                  className={`max-w-[160px] truncate px-2.5 py-1 rounded-md text-[12.5px] leading-[18px] font-medium ${
                     on ? 'bg-fg text-bg' : 'text-fg-dim hover:text-fg'
                   }`}
                 >

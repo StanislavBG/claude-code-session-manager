@@ -168,55 +168,70 @@ describe('report goes to the chat', () => {
 });
 
 describe('refused actions', () => {
-  async function refused(over, structured, { names, has, lacks = [] }) {
+  /** Applies a result one action refuses; returns the text sent to the chat. */
+  async function refused(over, structured, names) {
     const t = setup(over);
     const r = await applyReportResult({ job: job(), structured }, t.deps);
     assert.equal(r.action, 'sent');
     assert.deepEqual(t.names(), [...names, 'sendPrompt', 'markSent']);
     const text = t.of('sendPrompt')[0][1];
-    for (const s of has) assert.ok(text.includes(s), `${s} not in:\n${text}`);
-    for (const s of lacks) assert.ok(!text.includes(s), `${s} in:\n${text}`);
     assert.ok(text.endsWith(REPORT));
     assert.equal(state(), 'sent');
+    return text;
   }
 
-  it('create refused: nothing else runs, batch errors are quoted', () => refused(
-    { createPrds: () => ({ ok: false, errors: [{ index: 1, slug: 'repair-b', error: 'dup slug' }] }) },
-    FULL(),
-    { names: ['createPrds'], has: ['repair-b: dup slug', 'Already applied: nothing'] },
-  ));
+  it('create refused: nothing else runs, batch errors are quoted', async () => {
+    const text = await refused(
+      { createPrds: () => ({ ok: false, errors: [{ index: 1, slug: 'repair-b', error: 'dup slug' }] }) },
+      FULL(),
+      ['createPrds'],
+    );
+    assert.match(text, /repair-b: dup slug/);
+    assert.match(text, /Already applied: nothing/);
+  });
 
-  it('update refused: the release does not run, applied work is listed', () => refused(
-    { updatePrd: ({ slug }) => (slug === '13-y' ? { ok: false, error: 'job status is "running"' } : { ok: true }) },
-    FULL(),
-    {
-      names: ['createPrds', 'updatePrd', 'updatePrd'],
-      has: ['- queued PRD 30-repair-a', '- queued PRD 31-repair-b', '- updated PRD 12-x', 'job status is "running"'],
-      lacks: ['- updated PRD 13-y'],
-    },
-  ));
+  it('update refused: the release does not run, applied work is listed', async () => {
+    const text = await refused(
+      { updatePrd: ({ slug }) => (slug === '13-y' ? { ok: false, error: 'job status is "running"' } : { ok: true }) },
+      FULL(),
+      ['createPrds', 'updatePrd', 'updatePrd'],
+    );
+    assert.match(text, /- queued PRD 30-repair-a/);
+    assert.match(text, /- queued PRD 31-repair-b/);
+    assert.match(text, /- updated PRD 12-x/);
+    assert.match(text, /job status is "running"/);
+    assert.doesNotMatch(text, /- updated PRD 13-y/);
+  });
 
-  it('release throws', () => refused(
-    { releasePlan: () => { throw new Error('store locked'); } },
-    FULL(),
-    { names: ['createPrds', 'updatePrd', 'updatePrd', 'releasePlan'], has: ['- updated PRD 13-y', 'store locked'] },
-  ));
+  it('release throws', async () => {
+    const text = await refused(
+      { releasePlan: () => { throw new Error('store locked'); } },
+      FULL(),
+      ['createPrds', 'updatePrd', 'updatePrd', 'releasePlan'],
+    );
+    assert.match(text, /- updated PRD 13-y/);
+    assert.match(text, /store locked/);
+  });
 
   it.each([
     ['absent', 'nothing like it', 'does not occur'],
     ['repeated', 'aa and aa', 'more than once'],
     ['overlapping itself', 'aaa', 'more than once'],
-  ])('body edit whose old text is %s', (_name, body, why) => refused(
-    { getPrd: () => ({ epicId: 'e1', body, status: 'pending' }) },
-    result({ updates: [{ prd: '13-y', bodyEdits: [{ old: 'aa', new: 'x' }] }] }),
-    { names: [], has: [why] },
-  ));
+  ])('body edit whose old text is %s', async (_name, body, why) => {
+    const text = await refused(
+      { getPrd: () => ({ epicId: 'e1', body, status: 'pending' }) },
+      result({ updates: [{ prd: '13-y', bodyEdits: [{ old: 'aa', new: 'x' }] }] }),
+      [],
+    );
+    assert.ok(text.includes(why), text);
+  });
 
   it.each([
     ['another Epic', () => ({ epicId: 'e2', body: 'one', status: 'pending' })],
     ['unknown PRD', () => null],
   ])('update and release of %s', async (_name, getPrd) => {
-    await refused({ getPrd }, result({ updates: [{ prd: '12-x', files: ['a'] }] }), { names: [], has: ['12-x'] });
+    const text = await refused({ getPrd }, result({ updates: [{ prd: '12-x', files: ['a'] }] }), []);
+    assert.match(text, /12-x/);
     store.open({ cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: REPORT, handlerSlug: 'h2' });
     const t = setup({ getPrd });
     await applyReportResult({ job: { slug: 'h2', status: 'completed' }, structured: result({ release: RELEASE }) }, t.deps);

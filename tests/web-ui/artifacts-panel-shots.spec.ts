@@ -403,6 +403,12 @@ for (const scheme of SCHEMES) {
       }, id)
       await expect(page.getByTestId(`side-panel-tab-${long}`)).toHaveAttribute('aria-selected', 'true')
       await expect.poll(() => inView(long), { message: 'the opened tab is in view' }).toBe(true)
+      const closeInView = () => tabs.evaluate((line, tab) => {
+        const box = line.getBoundingClientRect()
+        const r = line.querySelector(`[data-testid="side-panel-tab-close-${tab}"]`)!.getBoundingClientRect()
+        return r.left >= box.left - 0.5 && r.right <= box.right + 0.5
+      }, long)
+      await expect.poll(closeInView, { message: 'the opened tab can be closed without scrolling' }).toBe(true)
       await check('long file tabs')
       await settle(page, `tabs-${width}`, scheme, { tabsScroll: true })
       await tabs.hover()

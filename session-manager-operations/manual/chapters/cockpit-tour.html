@@ -133,10 +133,17 @@ script's name when it gave one.</p>
 
 <p>Inside a project, the sidebar holds everything in one column: the project menu, then
 <strong>+ New Session</strong>, then <strong>Hot keys</strong>, then your sessions. Each session is
-one line, with a colored status dot, its name and how long ago it was last active. Rest the pointer on
+one line, with a colored status dot, its name, how long ago it was last active and a small bar that
+shows how full its context is. Rest the pointer on
 a line to see the full name, status, Mission and branch.</p>
 
 <ul>
+  <li><strong>See how full a session is.</strong> The small bar beside the age shows how much of the
+  session's context is used. Context is what the agent is holding in mind for this session. The bar is
+  green under 33%, yellow from 33% to 69%, and red from 70%. Red means new work is better in a new
+  session. Rest the pointer on the line to see the exact percentage. The bar is missing when the size
+  is not known, for example before the first reply or on a model that is not Claude, and on completed
+  sessions.</li>
   <li><strong>Find a session.</strong> Press the magnifier button next to the
   <strong>Sessions</strong> heading and type.</li>
   <li><strong>Filter the list.</strong> Press the button with three short lines, next to the

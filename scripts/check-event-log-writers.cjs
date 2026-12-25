@@ -26,6 +26,8 @@ const EXEMPT = new Set([
   WRITER_REL,
   'scripts/check-event-log-writers.cjs',
   'scripts/__tests__/check-event-log-writers.test.cjs',
+  // reads the log and writes torn/unparsable lines raw to prove the reader never throws
+  'src/main/lib/claude/__tests__/typedTurnGear.test.cjs',
 ])
 // The writer's own tests: src/main/lib/epic/__tests__/epicEventLog*.test.cjs
 const WRITER_TEST_RE = /^src\/main\/lib\/epic\/__tests__\/epicEventLog[\w.-]*\.test\.c?[jt]s$/

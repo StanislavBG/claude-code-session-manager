@@ -206,6 +206,7 @@ function listMissions({ cwd } = {}, deps = {}) {
 }
 
 module.exports = {
+  BUNDLED_SM,
   listMissions,
   MISSION_ID_RE,
   RESERVED_MISSION_IDS,

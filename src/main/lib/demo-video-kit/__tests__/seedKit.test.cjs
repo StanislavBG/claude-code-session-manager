@@ -88,8 +88,8 @@ test('kitDestDir follows SM_SCHEDULER_HOME when set', () => {
   }
 });
 
-test('KIT_VERSION is bumped to 63 (stall check skips click shots, page-clock click wait, bounded decode)', () => {
-  expect(KIT_VERSION).toBe('63');
+test('KIT_VERSION is bumped to 64 (playbooks say mission for the builder rules, cast.md speaks kokoro lines through the kit)', () => {
+  expect(KIT_VERSION).toBe('64');
 });
 
 test('an installed v47 kit with a stale frames.cjs is refreshed by the default seeder', async () => {

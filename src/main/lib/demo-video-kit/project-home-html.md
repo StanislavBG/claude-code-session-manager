@@ -1,8 +1,8 @@
 # Project Home HTML — shared rules
 
-The rules every persona that writes HTML for Project Home follows (a demo video, a Knowledge
-Page). Your persona file adds its own kind's rules on top; where it says something stricter or
-different (scripts, size cap), the persona file wins for that point.
+The rules every mission or agent that writes HTML for Project Home follows (a demo video, a
+Knowledge Page). Your own instructions add their own kind's rules on top; where they say something
+stricter or different (scripts, size cap), your own instructions win for that point.
 
 ## Where you run
 
@@ -29,10 +29,10 @@ every fact you plan to show, with the source you read it from; drop any claim wi
 
 Produce exactly one complete HTML document:
 - All CSS lives inline in a single `<style>` block — no `<link href="http...">`, no `@import`,
-  and no `url(http...)`. Scripts follow your persona file: a Knowledge Page has no `<script>` at
+  and no `url(http...)`. Scripts follow your own instructions: a Knowledge Page has no `<script>` at
   all; a demo video has one inline `<script>` block and never `<script src="...">`.
 - No external fonts or images; nothing the browser needs to fetch over the network.
-- Stay under your persona file's size cap.
+- Stay under the size cap in your own instructions.
 
 ## When the write tool fails
 

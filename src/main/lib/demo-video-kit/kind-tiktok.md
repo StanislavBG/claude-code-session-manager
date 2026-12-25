@@ -1,10 +1,10 @@
 # Playbook: TikTok kind
 
-Read this when the `Video kind:` line is TikTok. It is for the demo-video-builder persona: short
+Read this when the `Video kind:` line is TikTok. It is for the demo-video-builder mission: short
 imperative rules for one vertical short built to go viral with this project's own audience.
 
-This playbook overrides three persona rules: the stage size, the keystone holds, and the scene
-structure. Everything else in the persona still holds: plain language, the claims list, the
+This playbook overrides three mission rules: the stage size, the keystone holds, and the scene
+structure. Everything else in the mission still holds: plain language, the claims list, the
 voice-first rule, the character, the kit-tool failure rule, and the single save call.
 
 ## Format
@@ -19,7 +19,7 @@ voice-first rule, the character, the kit-tool failure rule, and the single save 
 - Captions read with the sound muted. Each caption is at most 12 words. Captions carry every
   point the narration makes, so the short works on mute.
 - A cut or a camera move (push in, pan, pull out) at least every 3 s. No hold longer than 3 s;
-  the persona's 5 s keystone hold does not apply here.
+  the mission's 5 s keystone hold does not apply here.
 - The payoff lands in the last 5 s: what the viewer gets, shown, not told.
 - A loop ending: the last frame matches frame 0's framing and light, so the clip loops cleanly.
   A small "next" tag over the live scene is fine; never a full-screen end card.
@@ -28,7 +28,7 @@ voice-first rule, the character, the kit-tool failure rule, and the single save 
 
 ## Structure
 
-Replace the persona's title-problem-reveal order with these beats, in order:
+Replace the mission's title-problem-reveal order with these beats, in order:
 
 1. Live open with the hook (0-3 s).
 2. The problem or the mistake, shown.
@@ -45,13 +45,13 @@ One idea per short. If the target has three features, pick the one this audience
 - Seeded randomness only: no `Math.random`, no `Date`, in render code. Use a small seeded PRNG
   (mulberry32 or similar) created at module level.
 - One clock: `play()` drives `seek()` from one `requestAnimationFrame` loop. No per-scene timers.
-- Expose on `window.smDemo`, besides the persona's `duration`, `seek`, `play`, `pause`:
+- Expose on `window.smDemo`, besides the mission's `duration`, `seek`, `play`, `pause`:
   - `smDemo.beats = { hook, payoff, loop }`: the second each beat lands.
   - `smDemo.cuts = [ ... ]`: the second of every cut or camera move, ascending.
 
 ## Kit checks
 
-Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the persona says, plus:
+Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the mission says, plus:
 
 - Stills check: run frames.cjs `sampleFrames({ htmlPath, lengthS })`, open its contact sheet PNG,
   and look at every still. Each one must read on a phone: subject large, captions legible and inside

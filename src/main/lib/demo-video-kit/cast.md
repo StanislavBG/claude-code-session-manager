@@ -1,8 +1,8 @@
 # Playbook: supporting cast
 
-Read this when the saved character has a `cast`. It is for the demo-video-builder persona: short
+Read this when the saved character has a `cast`. It is for the demo-video-builder mission: short
 rules for a video where the host shares the screen with cast members. Everything else in the
-persona still holds.
+mission still holds.
 
 ## Who speaks each line
 
@@ -12,14 +12,15 @@ persona still holds.
 
 ## Which voice speaks it
 
-- A `command`-voice line is spoken with `node <kit>/character.cjs speak spec.json`. Each line in
-  the spec carries that line's `speaker`, the member's `name`. Omit `speaker` for the host.
-- A `kokoro`-voice line uses the persona's Kokoro recipe with that speaker's `id`.
+- Every spoken line, with a `command`, `kokoro` or library voice, goes through
+  `node <kit>/character.cjs speak spec.json`. Each line in the spec carries its `speaker`, the
+  member's `name`. Omit `speaker` for the host.
+- Each line of a `kokoro` voice needs its own `out` ending in `.wav`.
 - A line is never spoken in another speaker's voice, in Kokoro's default voices, or in any
   fallback voice. There is no fallback.
 - A failing voice fails the run with its error. `character.cjs speak` stops at the first failure
-  and refuses an unknown speaker, a member without a voice, and a `kokoro` speaker; report that
-  error as it is. Never retry the line in another voice.
+  and refuses an unknown speaker and a member without a voice; report that error as it is. Never
+  retry the line in another voice.
 
 ## A member without a voice
 

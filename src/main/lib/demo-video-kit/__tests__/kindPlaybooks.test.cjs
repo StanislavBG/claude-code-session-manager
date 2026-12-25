@@ -105,3 +105,15 @@ test('kind-real-content.md: page-load-failed skips only that page; a clip whose 
   expect(md).toMatch(/does not switch later pages to\s+`signIn: false`/);
   expect(md).toMatch(/`clickUrl` leaves the target origin/);
 });
+
+test("every kit playbook says persona only for the project's saved character; the builder's rules are the mission", () => {
+  const SAVED_CHARACTER = /\b(?:project persona|persona look|persona's voice|persona's own)\b/gi;
+  const files = fs.readdirSync(KIT_DIR).filter((f) => f.endsWith('.md'));
+  expect(files).toContain('cast.md');
+  const wrong = [];
+  for (const f of files) {
+    const rest = fs.readFileSync(path.join(KIT_DIR, f), 'utf8').replace(/\s+/g, ' ').replace(SAVED_CHARACTER, '#');
+    for (const m of rest.matchAll(/\bpersona\b/gi)) wrong.push(`${f}: ${rest.slice(Math.max(0, m.index - 30), m.index + 40)}`);
+  }
+  expect(wrong).toEqual([]);
+});

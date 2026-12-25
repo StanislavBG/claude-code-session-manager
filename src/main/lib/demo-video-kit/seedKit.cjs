@@ -2,7 +2,7 @@
  * Boot-time seeder for the demo-video kit.
  *
  * Copies the kit's runnable modules to a stable per-machine folder,
- * `~/.claude/session-manager/demo-video-kit/`, so the demo-video persona can
+ * `~/.claude/session-manager/demo-video-kit/`, so the demo-video mission can
  * `require()` them from any project's cwd (the app's own install path changes
  * with every npx hash dir). A `KIT_VERSION` stamp file records which kit
  * version is installed; files are overwritten only when the stamp differs, so
@@ -19,9 +19,9 @@ const path = require('node:path');
 const { schedulerHome } = require('../scheduler/schedulerPaths.cjs');
 const { writeTextAtomic } = require('../util/atomicFs.cjs');
 
-const KIT_VERSION = '63';
+const KIT_VERSION = '64';
 // sha256 of kitDigest(__dirname). Update together with a KIT_VERSION bump.
-const KIT_DIGEST = '624616b432e88b22bae78f69bbc3d9603aafc07c3fe9e4fcdb6624c58444ecce';
+const KIT_DIGEST = 'a3f02fbe9144f20c3e968ee8530a7d9ba251ad1c80694aa084baa724cac8a9ea';
 const KIT_FILES = Object.freeze(['checks.cjs', 'sound.cjs', 'capture.cjs', 'frames.cjs', 'character.cjs', 'playwrightLoader.cjs', 'export.cjs', 'kind-tiktok.md', 'kind-marketing.md', 'kind-real-content.md', 'cast.md', 'project-home-html.md', 'resumableRun.cjs', 'voiceLibrary.cjs', 'voiceLane.cjs', 'kokoroSay.cjs', 'projectSounds.cjs', 'standalone.cjs']);
 const STAMP_FILE = 'KIT_VERSION';
 

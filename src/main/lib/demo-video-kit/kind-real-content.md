@@ -3,7 +3,7 @@
 Read this when the `Video kind:` line is Real content. The video is a recording of the live site at
 the `Video target:` URL, narrated from what is on screen. No drawn screens.
 
-## Persona rules this playbook overrides
+## Mission rules this playbook overrides
 
 - Scene order and the title card: the order follows the recorded pages; no title card.
 - The drawn-scene fallback: none. A page that cannot be captured is skipped, never drawn.

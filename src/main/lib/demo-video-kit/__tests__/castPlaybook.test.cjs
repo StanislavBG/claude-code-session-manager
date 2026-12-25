@@ -22,6 +22,20 @@ test('cast.md states the speaker, voice, voiceless, look and Character: off rule
   }
 });
 
+test('cast.md: speak handles every voice, kokoro included, and refuses only an unknown speaker or a voiceless member', () => {
+  const md = fs.readFileSync(CAST_MD, 'utf8').replace(/\s+/g, ' ');
+  const voice = md.match(/## Which voice speaks it (.*?) ## /)[1];
+  expect(voice).toMatch(/Every spoken line, with a `command`, `kokoro` or library voice, goes through `node <kit>\/character\.cjs speak spec\.json`/);
+  expect(voice).toContain('Omit `speaker` for the host');
+  expect(voice).toMatch(/line of a `kokoro` voice needs its own `out` ending in `\.wav`/);
+  expect(voice).not.toMatch(/recipe/i);
+  const refusals = voice.match(/refuses [^.;]*/g);
+  expect(refusals).toHaveLength(1);
+  expect(refusals[0]).toContain('an unknown speaker');
+  expect(refusals[0]).toContain('a member without a voice');
+  expect(refusals[0]).not.toMatch(/kokoro/i);
+});
+
 test('cast.md states the sfx and project sounds rules', () => {
   const md = fs.readFileSync(CAST_MD, 'utf8');
   for (const s of ['`sfx`', '`sounds`', '`beds`', 'Never swap in another sound']) {

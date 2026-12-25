@@ -1,10 +1,10 @@
 # Playbook: Marketing kind
 
-Read this when the `Video kind:` line is Marketing. It is for the demo-video-builder persona: short
+Read this when the `Video kind:` line is Marketing. It is for the demo-video-builder mission: short
 imperative rules for one open-web video, the kind that plays on the product's landing page.
 
-This playbook overrides four persona rules: the scene order, the drawn-scene fallback for the
-product, the title card, and the close. Everything else in the persona still holds: plain language,
+This playbook overrides four mission rules: the scene order, the drawn-scene fallback for the
+product, the title card, and the close. Everything else in the mission still holds: plain language,
 the claims list, the voice-first rule, the character, the keystone holds after the opening 3 s, the
 kit-tool failure rule, and the single save call.
 
@@ -109,10 +109,10 @@ proof moments. Never pad with invented claims; use longer holds instead.
 
 ## Kit checks
 
-Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the persona says, plus:
+Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the mission says, plus:
 
 - capture.cjs: `capture({ url, outDir, shots })` against the live product, 6 shots (up to 24 on request).
-- checks.cjs: the language lint above, plus the persona's caption, closing and voice-fit checks.
+- checks.cjs: the language lint above, plus the mission's caption, closing and voice-fit checks.
   All must pass before you save.
 - sound.cjs: `mix({ narrationWav, cues, style, lengthS, out })` lays the narration over the music
   bed. The bed is ducked under speech, stays audible between lines, and the mix is normalised to

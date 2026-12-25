@@ -619,6 +619,28 @@ export interface Armory {
   errors: string[];
 }
 
+/** One mission file (`missionLibrary.cjs` listMissions). */
+export interface AgentMission {
+  id: string;
+  title: string | null;
+  description: string | null;
+  tools: string[];
+  mcpServers: string[];
+  packs: string[];
+  loadout: 'undecided' | 'bare' | 'equipped' | 'unbound';
+  source: 'mission' | 'project-mission';
+  path: string;
+  body: string;
+}
+
+/** First-reply token count of an agent's newest measured session (`contextStart.cjs`). */
+export interface AgentContextStart {
+  tokens: number;
+  measuredAt: string | null;
+  claudeSessionId: string;
+  model: string | null;
+}
+
 /** One global `~/.claude/agents/<name>.md` persona, per the Agent Library nav page. */
 export interface AgentPersona {
   name: string;
@@ -3552,6 +3574,10 @@ export interface SessionManagerAPI {
     }>;
     /** Gear armory read model (`agentArmory.cjs`): every equippable tool/skill/MCP/pack with badges. Never throws; source failures land in `errors`. */
     armory: (payload: { cwd?: string }) => Promise<Armory>;
+    /** Shipped missions, then those of `cwd` (`missionLibrary.cjs`). Never throws on an unreadable folder. */
+    listMissions: (payload: { cwd?: string }) => Promise<AgentMission[]>;
+    /** Measured context size at the start of the newest session of one agent in `cwd` (no `agentType` = sessions without an agent); null = nothing measured. */
+    contextStart: (payload: { cwd: string; agentType?: string }) => Promise<AgentContextStart | null>;
     /** Fires after any save/delete — subscribers should re-fetch listPersonas(). */
     onChanged: (handler: () => void) => () => void;
   };

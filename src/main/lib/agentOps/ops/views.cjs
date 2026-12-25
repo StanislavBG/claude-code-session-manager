@@ -30,6 +30,8 @@ function defaultImpl() {
     armory: (/** @type {any} */ a) => require('../../claude/agentArmory.cjs').buildArmory({
       cwd: a.cwd, deps: { bannedTools: [...require(M + 'scheduler.cjs').HEADLESS_DISALLOWED_TOOLS] },
     }),
+    missions: (/** @type {any} */ a) => require('../../persona-macro/missionLibrary.cjs').listMissions(a),
+    contextStart: (/** @type {any} */ a) => require('../../claude/contextStart.cjs').readContextStart(a),
     personaBody: (/** @type {any} */ a) => require(M + 'agentLibrary.cjs').getPersonaBody(a),
     resolveModel: (/** @type {any} */ a) => require('../../epic/epicSpawnPlan.cjs').resolveEpicTurnModel(a),
     resolveEffort: (/** @type {any} */ a) => require('../../claude/agentEffortResolve.cjs').resolveEpicEffort(a),
@@ -186,28 +188,40 @@ const union = (members) => z.discriminatedUnion('what', members);
 
 const cwdArg = z.object({ cwd: z.string().min(1).max(4096) });
 
-/** @param {string} name @param {string} summary @param {any} args @param {(a: any, i: any, ctx: any) => any} run */
-function view(name, summary, args, run, sensitive = false) {
+/**
+ * `restore` puts back a non-secret field scrubSecrets drops by key name; it must copy a checked type, never a string.
+ * @param {string} name @param {string} summary @param {any} args @param {(a: any, i: any, ctx: any) => any} run
+ * @param {boolean} [sensitive] @param {(a: any, raw: any, scrubbed: any) => any} [restore]
+ */
+function view(name, summary, args, run, sensitive = false, restore = (_a, _raw, scrubbed) => scrubbed) {
   return defineOp({
     name, kind: 'get', summary, args, sensitive,
-    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => scrubSecrets(await run(a, impl(ctx), ctx)),
+    run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
+      const raw = await run(a, impl(ctx), ctx);
+      return restore(a, raw, scrubSecrets(raw));
+    },
   });
 }
 
 module.exports = [
-  view('agents.view', 'Agent reads: what armory|persona_body|resolve_model|resolve_effort|model_info|cli_detect (as agents:* / agentCli:detect).',
-    union([w('armory', s.agentsArmory), w('persona_body', s.agentsGetPersonaBody), w('resolve_model', s.agentsResolveEpicModel),
+  view('agents.view', 'Agent reads: what armory|missions|context_start|persona_body|resolve_model|resolve_effort|model_info|cli_detect (as agents:* / agentCli:detect).',
+    union([w('armory', s.agentsArmory), w('missions', s.agentsListMissions), w('context_start', s.agentsContextStart),
+      w('persona_body', s.agentsGetPersonaBody), w('resolve_model', s.agentsResolveEpicModel),
       w('resolve_effort', s.agentsResolveEpicEffort), w('model_info', s.agentsResolveModelInfo),
       w('cli_detect', z.object({ refresh: z.boolean().optional() }))]),
     (a, i) => {
       const { what, ...p } = a;
       if (what === 'armory') return i.armory(p);
+      if (what === 'missions') return i.missions(p);
+      if (what === 'context_start') return i.contextStart(p);
       if (what === 'persona_body') return i.personaBody(p);
       if (what === 'resolve_model') return i.resolveModel(p);
       if (what === 'resolve_effort') return i.resolveEffort(p);
       if (what === 'model_info') return i.modelInfo(p);
       return i.agentCliDetect({ refresh: !!p.refresh });
-    }),
+    }, false, (a, raw, out) => (
+      // context_start `tokens` is a count, not a credential.
+      a.what === 'context_start' && raw && typeof raw.tokens === 'number' ? { ...out, tokens: raw.tokens } : out)),
   view('config.view', 'Config file reads: what exists|list_dir|read_json|read_text|can_write|parse_imports (as config:*); credential files are refused.',
     union([w('exists', s.configPath), w('list_dir', s.configListDir), w('read_json', s.configPath), w('read_text', s.configReadText),
       w('can_write', s.configCanWrite), w('parse_imports', s.configParseImports)]),

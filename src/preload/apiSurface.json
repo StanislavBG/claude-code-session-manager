@@ -539,6 +539,20 @@
  },
  {
   "ns": "agents",
+  "method": "listMissions",
+  "channel": "agents:list-missions",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "agents",
+  "method": "contextStart",
+  "channel": "agents:context-start",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "agents",
   "method": "onChanged",
   "channel": "agents:changed",
   "kind": "on",

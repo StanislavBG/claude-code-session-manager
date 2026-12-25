@@ -29,7 +29,7 @@ const TOOL_BUDGET = 59;
 const CHANNEL_TO_OP = {
   // Former UNCOVERED_READS -> grouped view ops (lib/agentOps/ops/views.cjs) + app.status.
   'app:seed-status': 'app.status', 'app:prereqs': 'app.status',
-  'agentCli:detect': 'agents.view', 'agents:armory': 'agents.view', 'agents:get-persona-body': 'agents.view',
+  'agentCli:detect': 'agents.view', 'agents:armory': 'agents.view', 'agents:list-missions': 'agents.view', 'agents:context-start': 'agents.view', 'agents:get-persona-body': 'agents.view',
   'agents:resolve-epic-effort': 'agents.view', 'agents:resolve-epic-model': 'agents.view', 'agents:resolve-model-info': 'agents.view',
   'config:can-write': 'config.view', 'config:exists': 'config.view', 'config:list-dir': 'config.view',
   'config:parse-imports': 'config.view', 'config:read-json': 'config.view', 'config:read-text': 'config.view',

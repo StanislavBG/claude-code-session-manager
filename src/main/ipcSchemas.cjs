@@ -1126,6 +1126,17 @@ const agentsArmory = z.object({
   cwd: z.string().min(1).max(4096).optional(),
 }).strict();
 
+// agents:list-missions — cwd optional (shipped missions only when absent).
+const agentsListMissions = z.object({
+  cwd: z.string().min(1).max(4096).optional(),
+}).strict();
+
+// agents:context-start — no agentType = sessions started without an agent.
+const agentsContextStart = z.object({
+  cwd: z.string().min(1).max(4096),
+  agentType: z.string().min(1).max(200).optional(),
+}).strict();
+
 // ──────────────────────────────────────────── Project Pages (PRD 932)
 // Same validation split as projectBriefCwd above: real path validation is
 // config.cjs's validatePath at first fs access in projectPages.cjs.
@@ -2161,6 +2172,8 @@ module.exports = {
     agentsResolveEpicModel,
     agentsResolveEpicEffort,
     agentsArmory,
+    agentsListMissions,
+    agentsContextStart,
     delegationReadinessCwd,
     appCreateProjectFolder,
     telemetrySetConfig,

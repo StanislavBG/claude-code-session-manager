@@ -154,6 +154,8 @@ contextBridge.exposeInMainWorld('api', {
     resolveEpicModel: (payload) => ipcRenderer.invoke('agents:resolve-epic-model', payload),
     resolveEpicEffort: (payload) => ipcRenderer.invoke('agents:resolve-epic-effort', payload),
     armory: (payload) => ipcRenderer.invoke('agents:armory', payload),
+    listMissions: (payload) => ipcRenderer.invoke('agents:list-missions', payload),
+    contextStart: (payload) => ipcRenderer.invoke('agents:context-start', payload),
     // Fired after any save/delete so every mounted
     // subscriber (Agent Library, Tag Library) re-fetches the same file.
     onChanged: (handler) => {

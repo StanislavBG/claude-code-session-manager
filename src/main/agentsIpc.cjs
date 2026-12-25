@@ -104,6 +104,11 @@ function registerAgentsHandlers({ ipcMain, getWindow }) {
       cwd: payload.cwd,
       deps: { bannedTools: [...require('./scheduler.cjs').HEADLESS_DISALLOWED_TOOLS] },
     })));
+  // Missions (shipped + one project's) and the measured context size at session start. Read-only.
+  ipcMain.handle('agents:list-missions', validated(schemas.agentsListMissions, (payload) =>
+    require('./lib/persona-macro/missionLibrary.cjs').listMissions(payload)));
+  ipcMain.handle('agents:context-start', validated(schemas.agentsContextStart, (payload) =>
+    require('./lib/claude/contextStart.cjs').readContextStart(payload)));
 }
 
 /**

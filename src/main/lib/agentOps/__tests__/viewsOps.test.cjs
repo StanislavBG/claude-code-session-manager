@@ -177,6 +177,24 @@ test('dispatch: each what reaches its impl function with the IPC arguments', asy
   ]);
 });
 
+test('agents.view missions and context_start reach their readers, keep the token count, and refuse bad payloads', async () => {
+  const seen = [];
+  const start = { tokens: 41234, measuredAt: '2026-12-24T00:00:00.000Z', claudeSessionId: 'c1', model: 'claude-opus' };
+  const call = setup({
+    missions: (a) => { seen.push(['missions', a]); return [{ id: 'build' }]; },
+    contextStart: async (a) => { seen.push(['contextStart', a]); return start; },
+  });
+  for (const args of [{ what: 'missions', cwd: '' }, { what: 'missions', extra: 1 }, { what: 'context_start' }, { what: 'context_start', cwd: '/p', extra: 1 }]) {
+    const r = await call('agents.view', args);
+    expect(r.status, JSON.stringify(args)).toBe(400);
+    expect(r.body.error).toBe('invalid_args');
+  }
+  expect(seen).toEqual([]);
+  expect((await call('agents.view', { what: 'missions' })).body.result).toEqual([{ id: 'build' }]);
+  expect((await call('agents.view', { what: 'context_start', cwd: '/p', agentType: 'sm' })).body.result).toEqual(start);
+  expect(seen).toEqual([['missions', {}], ['contextStart', { cwd: '/p', agentType: 'sm' }]]);
+});
+
 test('sensitive views refuse a caller without an interactive Epic; ops.list shows the flag; other gets answer 200', async () => {
   const call = setup({ mcpStatus: () => ({ ok: true }), transcriptReadRef: () => 'x', desktopSettings: () => ({ enabled: true }) }, { interactive: false });
   for (const [op, args] of [['config.view', { what: 'exists', path: path.join(HOME, '.claude/settings.json') }],

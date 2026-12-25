@@ -9885,6 +9885,54 @@ function inPlaceSiblingOverlap(jobs, { slug, cwd, defaultCwd, startIso, endMs })
 }
 
 /**
+ * Which commit does this finished run get credit for? Gathers the inputs of
+ * gitTreeGuard.resolveRunCommitAttribution; every spawnJob exit path (0, 143,
+ * other non-zero) goes through here, so none credits a bare HEAD move that a
+ * concurrent job made.
+ * @param {{ slug: string, runDir: string, ranInWorktree: boolean, integratedSha: string|null, guardCwd: string, headBefore: string|null, startedAt: string|null, defaultCwd: string, deps?: { readQueue?: () => Promise<{ jobs: any[] }> } }} a
+ * @returns {Promise<{ landedCommit: string|null, committedDuringRun: boolean }>}
+ */
+async function gatherRunCommitAttribution({ slug, runDir, ranInWorktree, integratedSha, guardCwd, headBefore, startedAt, defaultCwd, deps = {} }) {
+  const headAtExit = await gitTreeGuard.gitHead(guardCwd);
+  // Worktree runs: attribution comes only from this run's own integration
+  // (a concurrent job's commit moving shared HEAD must not count).
+  const committedInWindow = ranInWorktree
+    ? false
+    : await gitTreeGuard.computeCommittedDuringRun(guardCwd, headBefore, headAtExit, startedAt, new Date().toISOString());
+  let rangeCommits = [];
+  let transcriptCommitShas = [];
+  let siblingOverlap = false;
+  if (!ranInWorktree) {
+    rangeCommits = await gitTreeGuard.gitRangeCommits(guardCwd, headBefore, headAtExit);
+    // One parseLog call: harness-reported shas plus shas git printed for the run's own
+    // `git commit` Bash call. Both are claims; resolveRunCommitAttribution only credits one inside rangeCommits.
+    const parsedRunLog = parseLog(path.join(runDir, `${slug}.log`));
+    transcriptCommitShas = [...new Set([
+      ...(parsedRunLog.transcriptCommitShas || []),
+      ...(parsedRunLog.transcriptCommitOutputShas || []),
+    ])];
+    const overlapState = await (deps.readQueue || readQueue)().catch(() => ({ jobs: [] }));
+    siblingOverlap = inPlaceSiblingOverlap(overlapState.jobs, { slug, cwd: guardCwd, defaultCwd, startIso: startedAt, endMs: Date.now() });
+  }
+  return gitTreeGuard.resolveRunCommitAttribution({
+    ranInWorktree, integratedSha, headBefore, headAtExit, committedInWindow, rangeCommits, transcriptCommitShas, siblingOverlap,
+  });
+}
+
+/**
+ * gatherRunCommitAttribution for a run that ended non-zero, plus the git
+ * check that the credited sha really is a commit of this dispatch.
+ * @param {Parameters<typeof gatherRunCommitAttribution>[0] & { deps?: { verifyEvidence?: typeof resolveLandedCommitEvidence } }} a
+ * @returns {Promise<{ committedDuringRun: boolean, landedCommitEvidence: string|null }>}
+ */
+async function resolveFailedRunCommit(a) {
+  const { landedCommit, committedDuringRun } = await gatherRunCommitAttribution(a);
+  const verified = landedCommit
+    && await (a.deps?.verifyEvidence || resolveLandedCommitEvidence)(a.guardCwd, landedCommit, a.startedAt);
+  return { committedDuringRun, landedCommitEvidence: verified ? landedCommit : null };
+}
+
+/**
  * A fix plan's diff touched a sandbox environment file: park the fix row
  * needs_review with an environmentLimit (stops the review ladder auto-fixing
  * the fix) and park the original job it heals with a review notice naming
@@ -12181,48 +12229,14 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // pass it back into verifyRun as priorLandedCommit (see the
     // pass_no_commit_prior_run_verified exemption in runVerify.cjs).
     let jobLandedCommitThisRun = null;
+    // Shared by the exit 0, SIGTERM and plain non-zero paths: one attribution rule.
+    const commitCreditInputs = { slug: job.slug, runDir, ranInWorktree: Boolean(worktree.ok), integratedSha, guardCwd, headBefore: guardHeadBefore, startedAt: dispatchStartedAt, defaultCwd };
     let sharedTreeGuard = null;
     if (res.exitCode === 0 && !res.rateLimited) {
       // Detect whether the job self-committed by comparing HEAD before/after.
       // Used by the sentinel override: SCHEDULER_VERDICT: PASS + a landed
       // commit together override incidental transcript noise verdicts.
-      const headAtExit = await gitTreeGuard.gitHead(guardCwd);
-      // Worktree runs: attribution comes only from this run's own integration
-      // (a concurrent job's commit moving shared HEAD must not count).
-      const committedInWindow = worktree.ok
-        ? false
-        : await gitTreeGuard.computeCommittedDuringRun(
-          guardCwd,
-          guardHeadBefore,
-          headAtExit,
-          dispatchStartedAt,
-          new Date().toISOString(),
-        );
-      let rangeCommits = [];
-      let transcriptCommitShas = [];
-      let siblingOverlap = false;
-      if (!worktree.ok) {
-        rangeCommits = await gitTreeGuard.gitRangeCommits(guardCwd, guardHeadBefore, headAtExit);
-        // One parseLog call: harness-reported shas plus shas git printed for the run's own
-        // `git commit` Bash call. Both are claims; resolveRunCommitAttribution only credits one inside rangeCommits.
-        const parsedRunLog = parseLog(path.join(runDir, `${job.slug}.log`));
-        transcriptCommitShas = [...new Set([
-          ...(parsedRunLog.transcriptCommitShas || []),
-          ...(parsedRunLog.transcriptCommitOutputShas || []),
-        ])];
-        const overlapState = await readQueue().catch(() => ({ jobs: [] }));
-        siblingOverlap = inPlaceSiblingOverlap(overlapState.jobs, { slug: job.slug, cwd: guardCwd, defaultCwd, startIso: dispatchStartedAt, endMs: Date.now() });
-      }
-      const attribution = gitTreeGuard.resolveRunCommitAttribution({
-        ranInWorktree: Boolean(worktree.ok),
-        integratedSha,
-        headBefore: guardHeadBefore,
-        headAtExit,
-        committedInWindow,
-        rangeCommits,
-        transcriptCommitShas,
-        siblingOverlap,
-      });
+      const attribution = await gatherRunCommitAttribution(commitCreditInputs);
       const committedDuringRun = attribution.committedDuringRun;
       if (attribution.landedCommit) {
         jobLandedCommitThisRun = attribution.landedCommit;
@@ -12391,29 +12405,18 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       }
     }
 
-    // SIGTERM commit check: reuse the same commit-window scan the exit=0
-    // guard uses above (one commit-detection path, not two) to see whether a
-    // 143 (SIGTERM) run still landed a deliverable before it died. Scoped
+    // SIGTERM commit check: the same attribution rule the exit=0 path uses
+    // (one commit-detection path, not two) decides whether a 143 (SIGTERM)
+    // run still landed a deliverable of its own before it died. Scoped
     // narrowly to exit 143 — never applied to other non-zero exit codes or to
     // rateLimited (already handled separately, above).
     let sigtermCommitFound = false;
-    // Verified SHA twin of sigtermCommitFound's boolean — only the budget-kill
-    // path (below) threads this onto the row's landedCommit; classifySigtermWithCommit's
-    // own needs_review branch is unchanged and keeps using the boolean alone.
+    // Verified SHA twin of sigtermCommitFound's boolean — stamped as the row's
+    // landedCommit by both the budget-kill and the SIGTERM-with-commit parks.
     let sigtermLandedCommitEvidence = null;
     if (res.exitCode === 143 && !res.rateLimited) {
-      const guardHeadAtSigterm = await gitTreeGuard.gitHead(guardCwd);
-      sigtermCommitFound = await gitTreeGuard.computeCommittedDuringRun(
-        guardCwd,
-        guardHeadBefore,
-        guardHeadAtSigterm,
-        dispatchStartedAt,
-        new Date().toISOString(),
-      );
-      if (guardHeadBefore && guardHeadAtSigterm && guardHeadAtSigterm !== guardHeadBefore) {
-        const verified = await resolveLandedCommitEvidence(guardCwd, guardHeadAtSigterm, dispatchStartedAt);
-        if (verified) sigtermLandedCommitEvidence = guardHeadAtSigterm;
-      }
+      ({ committedDuringRun: sigtermCommitFound, landedCommitEvidence: sigtermLandedCommitEvidence } =
+        await resolveFailedRunCommit(commitCreditInputs));
     }
 
     // BLOCKED_BY_FOREIGN_WIP claim scan: the executor exits non-zero for this
@@ -12450,11 +12453,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     let plainExitLandedCommitEvidence = null;
     // A mission that failed landed nothing: a moved HEAD is another job's.
     if (res.exitCode !== 0 && res.exitCode !== 143 && !res.rateLimited && !job.mission) {
-      const headAtPlainExit = await gitTreeGuard.gitHead(guardCwd);
-      if (guardHeadBefore && headAtPlainExit && headAtPlainExit !== guardHeadBefore) {
-        const verified = await resolveLandedCommitEvidence(guardCwd, headAtPlainExit, dispatchStartedAt);
-        if (verified) plainExitLandedCommitEvidence = headAtPlainExit;
-      }
+      ({ landedCommitEvidence: plainExitLandedCommitEvidence } =
+        await resolveFailedRunCommit(commitCreditInputs));
     }
 
     // Budget-kill context (PRD 2888): did the kill land inside the
@@ -12611,6 +12611,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           } else if (sigtermOverride) {
             effectiveStatus = sigtermOverride.status;
             sigtermOverrideReason = sigtermOverride.reason;
+            if (sigtermLandedCommitEvidence) jobLandedCommitThisRun = sigtermLandedCommitEvidence;
           } else if (foreignWipValidation && foreignWipValidation.ok) {
             const blockCount = priorForeignWipBlockCount + 1;
             s.jobs[i2].foreignWipBlockCount = blockCount;
@@ -19066,6 +19067,8 @@ module.exports = {
   inPlaceFixGuardOutcome,
   guardOutcomeToDecision,
   inPlaceSiblingOverlap,
+  gatherRunCommitAttribution,
+  resolveFailedRunCommit,
   fixBranchSandboxWidenPaths,
   sandboxWidenFinalizeDecision,
   autoPromoteTargetForFix,

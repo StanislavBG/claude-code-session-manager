@@ -276,3 +276,86 @@ test('real git: 1458 shape credits own commit via commit-output sha, never the s
     fs.rmSync(runDir, { recursive: true, force: true });
   }
 });
+
+// ── non-zero exits: same attribution rule as exit 0 ──────────────────────
+const { resolveFailedRunCommit } = require('../scheduler.cjs');
+const { classifySigtermWithCommit } = require('../scheduler/gitTreeGuard.cjs');
+const { classifyBudgetKill } = require('../scheduler/budget.cjs');
+
+/**
+ * Real repo with a base commit; drives the function both non-zero exit paths call.
+ * The evidence check refuses tmpdir repos by design, so it is stubbed to accept —
+ * which also means only the attribution rule can withhold credit here.
+ */
+async function failedRun({ ranInWorktree, integrate = false, commits = [], transcript = null, siblings = [] }) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-landed-failed-'));
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-landed-failed-run-'));
+  try {
+    gitIn(repo, 'init', '-q', '-b', 'main');
+    gitIn(repo, 'config', 'user.email', 't@example.com');
+    gitIn(repo, 'config', 'user.name', 't');
+    const headBefore = commitFile(repo, 'base.txt');
+    const startedAt = new Date(Date.now() - 5000).toISOString();
+    const shas = Object.fromEntries(commits.map((f) => [f, commitFile(repo, f)]));
+    if (transcript) {
+      const ev = { type: 'user', message: { content: [] }, tool_use_result: { gitOperation: { commit: { kind: 'committed', sha: shas[transcript].slice(0, 7) } } } };
+      fs.writeFileSync(path.join(runDir, 'mine.log'), `${JSON.stringify(ev)}\n`);
+    }
+    const checked = [];
+    const r = await resolveFailedRunCommit({
+      slug: 'mine', runDir, ranInWorktree, integratedSha: integrate ? shas[integrate] : null,
+      guardCwd: repo, headBefore, startedAt, defaultCwd: repo,
+      deps: {
+        readQueue: async () => ({ jobs: siblings.map((slug) => ({ slug, cwd: repo, status: 'running' })) }),
+        verifyEvidence: async (_cwd, sha) => { checked.push(sha); return true; },
+      },
+    });
+    return { ...r, shas, checked };
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+}
+
+test('failed worktree run: a foreign HEAD move gives no landedCommit', async () => {
+  const r = await failedRun({ ranInWorktree: true, commits: ['foreign.txt'], siblings: ['other'] });
+  assert.equal(r.landedCommitEvidence, null);
+  assert.equal(r.committedDuringRun, false);
+  assert.deepEqual(r.checked, []);
+  // exit 143 on the time budget still parks, without a commit; no SIGTERM-with-commit park.
+  const kill = classifyBudgetKill({ exitCode: 143, killedByWatchdog: 'budget' }, r.landedCommitEvidence);
+  assert.equal(kill.status, 'needs_review');
+  assert.equal(kill.landedCommit, null);
+  assert.equal(classifySigtermWithCommit(143, r.committedDuringRun), null);
+});
+
+test('failed worktree run: its own integrated commit is kept, not the later HEAD', async () => {
+  const r = await failedRun({ ranInWorktree: true, commits: ['own.txt', 'foreign.txt'], integrate: 'own.txt', siblings: ['other'] });
+  assert.equal(r.landedCommitEvidence, r.shas['own.txt']);
+  assert.equal(classifySigtermWithCommit(143, r.committedDuringRun).status, 'needs_review');
+  assert.equal(classifyBudgetKill({ exitCode: 143, killedByWatchdog: 'budget' }, r.landedCommitEvidence).landedCommit, r.shas['own.txt']);
+});
+
+test('failed in-place run: no sibling keeps its own commit', async () => {
+  const r = await failedRun({ ranInWorktree: false, commits: ['own.txt'] });
+  assert.equal(r.landedCommitEvidence, r.shas['own.txt']);
+  assert.equal(r.committedDuringRun, true);
+});
+
+test('failed in-place run: with a sibling only the commit its transcript names counts', async () => {
+  const unnamed = await failedRun({ ranInWorktree: false, commits: ['foreign.txt'], siblings: ['other'] });
+  assert.equal(unnamed.landedCommitEvidence, null);
+  assert.equal(unnamed.committedDuringRun, false);
+  const named = await failedRun({ ranInWorktree: false, commits: ['own.txt', 'foreign.txt'], transcript: 'own.txt', siblings: ['other'] });
+  assert.equal(named.landedCommitEvidence, named.shas['own.txt']);
+});
+
+test('failed run: a sha that fails the evidence check is not credited', async () => {
+  const r = await resolveFailedRunCommit({
+    slug: 'mine', runDir: os.tmpdir(), ranInWorktree: true, integratedSha: 'f'.repeat(40),
+    guardCwd: os.tmpdir(), headBefore: null, startedAt: null, defaultCwd: os.tmpdir(),
+    deps: { verifyEvidence: async () => false },
+  });
+  assert.equal(r.landedCommitEvidence, null);
+  assert.equal(r.committedDuringRun, true);
+});

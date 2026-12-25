@@ -323,7 +323,6 @@ describe('typed chats on a mission get the operator gear', () => {
   const deniesDevSkills = (argv) => argv.some((a) => /^--disallowedTools=Skill\((session-manager-dev:)?(develop|send-feedback)\)$/.test(a));
 
   function expectOperatorGear(argv) {
-    expect(schedulerTools(argv)).toEqual([`mcp__${MCP}`]);
     expect(toolsOf(argv)).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']));
     expect(argv[argv.indexOf('--agent') + 1]).toBe('sm-headless-scoped');
     if (devPack()) expect(pluginDirs(argv).some((d) => /session-manager-dev/.test(d))).toBe(true);
@@ -335,7 +334,9 @@ describe('typed chats on a mission get the operator gear', () => {
     ['question-reply', { origin: 'question-reply' }],
     ['paired phone', { origin: 'external', relay: 'web-remote' }],
   ])('%s turn is widened from the first turn', async (_name, o) => {
-    expectOperatorGear(await turn(o));
+    const argv = await turn(o);
+    expect(schedulerTools(argv)).toEqual([`mcp__${MCP}`]);
+    expectOperatorGear(argv);
   });
 
   const UNTYPED = [
@@ -351,7 +352,9 @@ describe('typed chats on a mission get the operator gear', () => {
   });
 
   test.each(UNTYPED)('%s turn is widened once a person has typed', async (_name, o) => {
-    expectOperatorGear(await turn({ ...o, events: TYPED }));
+    const argv = await turn({ ...o, events: TYPED });
+    expect(schedulerTools(argv)).toEqual([`mcp__${MCP}`]);
+    expectOperatorGear(argv);
   });
 
   test('a human turn on a pinned non-mission agent keeps its own scope', async () => {

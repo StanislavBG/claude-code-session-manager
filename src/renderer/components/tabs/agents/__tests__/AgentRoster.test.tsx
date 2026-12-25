@@ -161,8 +161,14 @@ describe('AgentRoster', () => {
       for (const t of ['claude', 'Built in — your general agent', 'Everything allowed', 'Uses your own Claude settings.']) expect(card.textContent).toContain(t)
       expect(card.querySelector('[data-testid="agent-card-menu"], button, input')).toBeNull()
       expect(q('roster-chip-all')!.textContent).toBe('All 6')
-      expect(q('roster-kicker')!.textContent).toContain('6 personas')
+      expect(q('roster-kicker')!.textContent).toMatch(/ 6 agents$/)
       expect(q('roster-banner')!.textContent).toContain('2 agents have')
+    })
+
+    it('the line above the heading says "1 agent" for a single agent', async () => {
+      await mount([mk('sm', 'equipped')])
+      expect(q('roster-kicker')!.textContent).toMatch(/ 1 agent$/)
+      expect(q('roster-kicker')!.textContent).not.toContain('1 agents')
     })
 
     it('shows under All only', async () => {

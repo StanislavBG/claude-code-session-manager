@@ -214,7 +214,7 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onOpenCl
     <div data-testid="agent-roster" className="flex flex-col gap-4 p-6 h-full min-h-0 overflow-auto">
       <div className="flex items-end gap-4">
         <div className="flex-1 min-w-0">
-          <div data-testid="roster-kicker" className="text-[10.5px] font-semibold tracking-[0.1em] text-fg-faint uppercase">Agents folder · ~/.claude/agents/ · {personas.length} personas</div>
+          <div data-testid="roster-kicker" className="text-[10.5px] font-semibold tracking-[0.1em] text-fg-faint uppercase">Agents folder · ~/.claude/agents/ · {personas.length} {personas.length === 1 ? 'agent' : 'agents'}</div>
           <h2 className="text-2xl font-semibold text-fg flex items-baseline gap-2.5 flex-wrap">
             <span>Agents</span>
             <span className="font-serif italic font-normal text-fg-dim">the roster</span>

@@ -38,7 +38,7 @@ const DEFAULT_EXPANDED: Record<AimSlot, boolean> = {
 }
 
 const PART_LABEL: Record<Exclude<AimPart, 'injection'>, string> = {
-  persona: 'Persona',
+  persona: 'Agent',
   grounding: 'Grounding',
   reference: 'Reference',
   'owner-correction': "Owner's correction",

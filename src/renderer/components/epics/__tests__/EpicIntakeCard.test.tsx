@@ -90,7 +90,9 @@ describe('EpicIntakeCard', () => {
     act(() => (el.querySelector('[data-testid="epic-intake-toggle"]') as HTMLButtonElement).click())
     const actor = el.querySelector('[data-section-kind="actor"]')!
     expect(actor.textContent).toContain('Be terse.')
-    expect(actor.textContent).toContain('Persona')
+    const actorLabels = Array.from(actor.querySelectorAll('.font-mono.text-fg-faint')).map((l) => l.textContent)
+    expect(actorLabels).toContain('Agent · debugger')
+    expect(actor.textContent).not.toContain('Persona')
     act(() => (el.querySelector('[data-chip-kind="input"]') as HTMLButtonElement).click())
     const input = el.querySelector('[data-section-kind="input"]')!
     expect(input.textContent).toContain('General behaviour · general-behavior')

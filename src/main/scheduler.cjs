@@ -278,9 +278,10 @@ const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
 const missionStore = require('./lib/scheduler/missionStore.cjs');
 const { missionDir } = missionStore;
-const { buildFirstRoundSection, buildNextRoundPrompt } = require('./lib/scheduler/missionPrompts.cjs');
+const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt } = require('./lib/scheduler/missionPrompts.cjs');
 const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
 const { runMissionLoop } = require('./lib/scheduler/missionLoop.cjs');
+const { bestRound: bestMissionRound } = require('./lib/scheduler/missionRounds.cjs');
 const { runMissionJudge, runMissionCompare } = require('./lib/scheduler/missionJudge.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
@@ -4464,6 +4465,33 @@ function shouldDropMissionProgress(job, recordExists) {
   return job.missionProgress !== undefined && !recordExists(job);
 }
 
+// Resets asked for by a person. Every other source re-dispatches the same mission.
+const PERSON_RESET_SOURCES = new Set(['remote:resetJob', 'ipc:schedule:reset-job']);
+
+/**
+ * Sets a mission's record aside so its next dispatch starts at round 1. Folder and
+ * pins get the same new name, `<slug>-reset-<ms>`: record retention finds the pins
+ * of a mission by its folder's name. Synchronous: resetJobFields calls it inside a
+ * queue mutation, so no dispatch can read the old record in between.
+ */
+function archiveMissionRecord(job) {
+  if (!missionRecordExists(job)) return;
+  const { slug, epicId } = job;
+  const cwd = job.cwd || DEFAULT_PROJECT_CWD;
+  const archived = `${slug}-reset-${Date.now()}`;
+  fs.renameSync(missionDir(cwd, epicId, slug), missionDir(cwd, epicId, archived));
+  if (missionsInFlight.has(slug)) missionsReset.add(slug);
+  try {
+    const git = (args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000, input, stdio: ['pipe', 'pipe', 'pipe'] });
+    const pins = git(['for-each-ref', '--format=%(refname) %(objectname)', `refs/sm-mission/${slug}/`]).split('\n').filter(Boolean).map((l) => l.split(' '));
+    if (!pins.length) return;
+    git(['update-ref', '--stdin'], pins.map(([ref, sha]) =>
+      `create refs/sm-mission/${archived}/${ref.slice(`refs/sm-mission/${slug}/`.length)} ${sha}\ndelete ${ref} ${sha}\n`).join(''));
+  } catch (e) {
+    console.warn(`[scheduler] ${slug}: pins of the archived mission not renamed: ${e?.message ?? e}`);
+  }
+}
+
 /**
  * Mutate a job in place to "pending" with cleared run metadata.
  *
@@ -4575,6 +4603,7 @@ function resetJobFields(job, errorMsg, opts = {}) {
   // park re-scans fresh once this run's own startedAt is set.
   delete job.looksDone;
   delete job.evidenceScannedAt;
+  if (job.mission && PERSON_RESET_SOURCES.has(opts.source)) archiveMissionRecord(job);
   if (shouldDropMissionProgress(job, missionRecordExists)) delete job.missionProgress;
   // Deliberately NOT deleting job.landedCommit: it must outlive a reset so a
   // re-fired run of this same slug can pass it to verifyRun as
@@ -10605,6 +10634,8 @@ const missionWorktreeHolds = new Map();
 
 // Missions whose loop runs in this process right now. Empty after a restart.
 const missionsInFlight = new Set();
+// Those of them a person reset meanwhile: the loop must end and write nothing more.
+const missionsReset = new Set();
 
 /** @returns {Map<string, string>} slug → heldReason, for holds that are not yet due. */
 function computeMissionWorktreeHolds(now = Date.now()) {
@@ -10651,7 +10682,21 @@ function missionProgressFrom(record, { maxRounds, round, status = record.status 
 /** Git steps of a mission, all in its worktree. */
 function missionGit({ worktree, projectCwd, carriedPaths }) {
   const run = (args) => execGitAt(worktree.dir, args, { timeout: 60_000 });
+  const ok = (args) => run(args).then(() => true, () => false);
   return {
+    hasCommit: (sha) => ok(['cat-file', '-e', `${sha}^{commit}`]),
+    /**
+     * The commit on the base branch that shows `sha` has landed, or null. The new
+     * worktree forks from the base tip. A landing on a base that moved replays the
+     * commits, so equal patches count too.
+     */
+    landedAs: async (sha) => {
+      const base = worktree.forkSha;
+      if (!base) return null;
+      if (await ok(['merge-base', '--is-ancestor', sha, base])) return sha;
+      const marks = String(await run(['cherry', base, sha]).catch(() => '')).split('\n').filter(Boolean);
+      return marks.length > 0 && marks.every((l) => l.startsWith('-')) ? base : null;
+    },
     head: async () => String(await run(['rev-parse', 'HEAD'])).trim(),
     pin: (ref, sha) => run(['update-ref', ref, sha]),
     // Carried base WIP the maker did not touch is not the maker's work.
@@ -10673,15 +10718,71 @@ function missionGit({ worktree, projectCwd, carriedPaths }) {
 /**
  * Makes <slug>.log and <slug>.meta.json those of the best round, so verifyRun and
  * every later reader of the run judge the work that landed. The last round's
- * files move to <slug>.round-<last>.*, the best round's own copies stay.
+ * files move to <slug>.round-<last>.*, the best round's own copies stay. After a
+ * restart the best round may have run in an earlier dispatch's run folder; when
+ * that log is gone, a line that names the stored result takes its place.
  */
 function showBestMissionRound(runDir, slug, best, last) {
-  if (best === last || !fs.existsSync(path.join(runDir, `${slug}.round-${best}.log`))) return;
+  const runId = path.basename(runDir);
+  if (best.runId === runId && best.n === last) return;
+  const fromDir = best.runId ? path.join(path.dirname(runDir), path.basename(best.runId)) : runDir;
+  const names = [`${slug}.round-${best.n}`, ...(best.runId && best.runId !== runId ? [slug] : [])];
+  const name = names.find((f) => fs.existsSync(path.join(fromDir, `${f}.log`)));
+  fs.mkdirSync(runDir, { recursive: true });
   rotateMissionRoundFiles(runDir, slug, last);
+  if (!name) {
+    const result = `Mission: round ${best.n} is the best round; its own log is no longer on disk.\nSCHEDULER_VERDICT: PASS`;
+    fs.writeFileSync(path.join(runDir, `${slug}.log`), `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result })}\n`);
+    return;
+  }
   for (const ext of ['.log', '.meta.json']) {
-    const from = path.join(runDir, `${slug}.round-${best}${ext}`);
+    const from = path.join(fromDir, name + ext);
     if (fs.existsSync(from)) fs.copyFileSync(from, path.join(runDir, slug + ext));
   }
+}
+
+/** Deletes a landed mission's pins: its best round is on the base branch now. */
+async function dropMissionPins(cwd, slug) {
+  try {
+    const refs = String(await execGitAt(cwd, ['for-each-ref', '--format=%(refname)', `refs/sm-mission/${slug}/`], { timeout: 10_000 })).split('\n').filter(Boolean);
+    for (const ref of refs) await execGitAt(cwd, ['update-ref', '-d', ref], { timeout: 10_000 });
+  } catch (e) { console.warn(`[scheduler] ${slug}: mission pins not deleted: ${e?.message ?? e}`); }
+}
+
+/** True when the CLI ended at once because it no longer has the session it was told to resume. */
+function isLostSession(run, logPath) {
+  if (!run?.exitCode || run.rateLimited || launchFailure.resultShowsRealTurn(run.resultStats)) return false;
+  try { return /No conversation found with session ID/i.test(readTail(logPath, 65536)); } catch { return false; }
+}
+
+/**
+ * What a stored record means for this dispatch. Null = start at round 1.
+ * `ended`: no maker may run; `best` (if any) is the result, `landedAs` its commit on
+ * the base branch when it is there already. Else go on: `standOn` = the round whose
+ * commit the worktree gets (none: no stored round ever had one). `startOver`: every
+ * stored commit is gone.
+ */
+async function planMissionRestart({ stored, git, landedCommit }) {
+  const ended = ['passed', 'stopped', 'failed'].includes(stored?.status);
+  const old = Array.isArray(stored?.rounds) ? stored.rounds : [];
+  if (!stored || (!ended && !old.length)) return null;
+  const rounds = [];
+  for (const r of old) rounds.push(r.sha && !await git.hasCommit(r.sha) ? { ...r, status: 'commit-missing' } : { ...r });
+  const alive = (r) => Boolean(r?.sha) && r.status !== 'commit-missing';
+
+  const storedBest = bestMissionRound(old);
+  let landedAs = null;
+  if (storedBest) {
+    const kept = rounds.find((r) => r.n === storedBest.n);
+    if (alive(kept)) landedAs = await git.landedAs(storedBest.sha);
+    // Its pins go once it has landed, so its own commit may be gone by now.
+    else if (ended && landedCommit) landedAs = await git.landedAs(landedCommit);
+  }
+  if (landedAs) return { ended: true, rounds: old, best: storedBest, landedAs };
+  if (ended) return { ended: true, rounds, best: bestMissionRound(rounds), landedAs: null };
+  const standOn = rounds.filter(alive).at(-1) ?? null;
+  if (!standOn && rounds.some((r) => r.sha)) return { startOver: true };
+  return { rounds, standOn };
 }
 
 /**
@@ -10705,20 +10806,27 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
  * Runs a mission in the job's worktree: maker, judge, maker again, until the loop
  * ends it. Holds no slot of its own: the maker has ended while a judge runs, so
  * the job's one slot covers both. Never throws.
- * @returns {Promise<{ res: any, land: boolean, halted: boolean }>} `land` = the
- *   branch stands on the best round and may be integrated.
+ *
+ * A record from an earlier dispatch decides where it starts (planMissionRestart).
+ * @returns {Promise<{ res: any, land: boolean, halted: boolean, landedAs?: string|null }>} `land` =
+ *   the branch stands on the best round and may be integrated; `landedAs` = the
+ *   best round is on the base branch already, as this commit.
  */
 async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun }) {
   const { slug, epicId } = job;
   const log = (m) => console.log(`[scheduler] ${slug}: mission: ${m}`);
   const git = missionGit({ worktree, projectCwd, carriedPaths });
   const missionFiles = path.join(worktree.dir, '.sm-mission');
-  const isCancelled = () => isRunCancelled(slug, runId);
+  const isCancelled = async () => missionsReset.has(slug) || isRunCancelled(slug, runId);
   let record = { status: 'running', stopReason: null, bestRound: null, rounds: [] };
   let maxRounds = 0;
   let round = 0;
   /** @type {any} */
   let lastRun = null;
+  let landedAs = null;
+  // A run of this dispatch that never got a turn; the ordinary paths handle it.
+  let notStarted = null;
+  let hadTurn = false;
 
   const stampProgress = async (status) => {
     const progress = missionProgressFrom(record, { maxRounds, round, status });
@@ -10744,8 +10852,18 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
     }
     return lastRun;
   };
+  // The branch now descends from the first dispatch's fork, so diffs and the landing count from there.
+  const useForkSha = async (sha) => {
+    if (!sha) return;
+    worktree.forkSha = sha;
+    await mutate((s) => {
+      const row = s.jobs.find((x) => x.slug === slug);
+      if (row && (row.runId ?? null) === (runId ?? null)) row.worktreeForkSha = sha;
+    });
+  };
   const pinRounds = async () => {
-    for (const r of record.rounds) if (r.sha) await git.pin(`refs/sm-mission/${slug}/round-${r.n}`, r.sha);
+    if (missionsReset.has(slug)) return;
+    for (const r of record.rounds) if (r.sha && r.status !== 'commit-missing') await git.pin(`refs/sm-mission/${slug}/round-${r.n}`, r.sha);
     const head = await git.head();
     if (head !== worktree.forkSha && !record.rounds.some((r) => r.sha === head)) await git.pin(`refs/sm-mission/${slug}/head`, head);
   };
@@ -10758,48 +10876,111 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
     maxRounds = brief.maxRounds;
     const dir = missionDir(projectCwd, epicId, slug);
     await keepMissionBranchFromSweep(projectCwd, worktree.branch, slug);
-    // Starting over: an earlier dispatch's evidence must not reach this one's judge.
-    const oldRounds = path.join(dir, 'rounds');
-    if (fs.existsSync(oldRounds)) fs.renameSync(oldRounds, path.join(dir, `rounds-before-${Date.now()}`));
     const store = {
       ...missionStore,
       writeMission: (cwd, rec) => {
+        if (missionsReset.has(slug)) return null;
         record = rec;
         return missionStore.writeMission(cwd, rec);
       },
     };
-    const state = { brief, sessionId: null, forkSha: worktree.forkSha || await git.head(), rounds: [] };
-    store.writeMission(projectCwd, { slug, epicId, ...state, status: 'running', stopReason: null, bestRound: null });
-    const refs = missionStore.copyReferences({ cwd: projectCwd, epicId, slug, references: brief.references });
-    if (refs.error) throw new Error(refs.error);
+    const stored = missionStore.readMission(projectCwd, epicId, slug);
+    const plan = await planMissionRestart({ stored, git, landedCommit: job.landedCommit ?? null });
+    const evidenceDir = path.join(missionFiles, 'evidence');
 
-    const firstRun = await launch(1, null);
-    // Never started, or nothing left to do: the ordinary paths handle these.
-    if (firstRun.personaRefusal || firstRun.launchFailure || firstRun.skipped) return { res: firstRun, land: false, halted: false };
+    if (plan?.ended) {
+      const { best } = plan;
+      const lastRound = plan.rounds.at(-1);
+      round = lastRound?.n ?? 0;
+      landedAs = plan.landedAs;
+      const reason = (stored.status !== 'running' && stored.stopReason) || 'already-landed';
+      log(`${best ? `round ${best.n} is the result` : 'no result'} (${reason})${landedAs ? `, on the base branch as ${landedAs}` : ''}; no maker runs`);
+      if (best && !landedAs) {
+        await git.resetTo(best.sha);
+        await useForkSha(stored.forkSha);
+      }
+      const status = best ? (best.passed ? 'passed' : 'stopped') : 'failed';
+      store.writeMission(projectCwd, { ...stored, rounds: plan.rounds, status, stopReason: reason, bestRound: best?.n ?? null });
+      result = {
+        ok: Boolean(best), status, stopReason: reason, bestRound: best, land: Boolean(best),
+        error: best ? undefined : `mission ended with no result to land (${reason})${lastRound?.error ? `: ${lastRound.error}` : ''}`,
+      };
+    } else {
+      let state;
+      let lead = '';
+      if (plan && !plan.startOver) {
+        state = { brief, sessionId: stored.sessionId ?? null, forkSha: stored.forkSha, rounds: plan.rounds, note: stored.note };
+        round = plan.rounds.at(-1).n;
+        if (plan.standOn) {
+          await git.resetTo(plan.standOn.sha);
+          await useForkSha(stored.forkSha);
+        } else state.forkSha = worktree.forkSha;
+        const gone = plan.rounds.filter((r) => r.status === 'commit-missing').map((r) => r.n);
+        if (gone.length) lead = `Note: the commit of round ${gone.join(', ')} no longer exists. Your work tree stands on round ${plan.standOn.n}.\n\n`;
+        log(`going on after round ${round}${plan.standOn ? `, on the commit of round ${plan.standOn.n}` : ''}`);
+      } else {
+        // An earlier dispatch's evidence must not reach this one's judge.
+        const oldRounds = path.join(dir, 'rounds');
+        if (fs.existsSync(oldRounds)) fs.renameSync(oldRounds, path.join(dir, `rounds-before-${Date.now()}`));
+        const note = plan?.startOver ? `started over at ${new Date().toISOString()}: no commit of the ${stored.rounds.length} stored round(s) exists any more` : stored?.note;
+        if (plan?.startOver) log(note);
+        state = { brief, sessionId: null, forkSha: worktree.forkSha || await git.head(), rounds: [], note };
+      }
+      store.writeMission(projectCwd, { slug, epicId, ...state, status: 'running', stopReason: null, bestRound: bestMissionRound(state.rounds)?.n ?? null });
+      // Copied before round 1 and kept, so a restart does not need the originals.
+      if (!state.rounds.length) {
+        const refs = missionStore.copyReferences({ cwd: projectCwd, epicId, slug, references: brief.references });
+        if (refs.error) throw new Error(refs.error);
+      }
 
-    result = await runMissionLoop({
-      job, brief, projectCwd, state, firstRun, store, git, log, isCancelled,
-      evidenceDir: path.join(missionFiles, 'evidence'),
-      notesPath: path.join(missionFiles, 'notes.md'),
-      onProgress: () => stampProgress(),
-      runMaker: ({ round: n, rounds, best }) => launch(n, {
-        missionRound: n,
-        sessionId: lastRun.sessionId,
-        prompt: buildNextRoundPrompt({
+      const makeRound = async (n, rounds, best) => {
+        if (!rounds.length) return launch(n, null);
+        const parts = {
           brief: normalized.value,
-          rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.scores ?? null })),
+          rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.status === 'scored' ? r.scores : null })),
           best: best ? { total: best.total, round: best.n } : null,
-          evidenceDir: path.join(missionFiles, 'evidence'),
-        }),
-      }),
-      judge: ({ n }) => runMissionJudge({ brief, judgeDir: path.join(dir, 'rounds', String(n), 'judge'), projectCwd }),
-      compare: ({ n, newRound, bestRound, order }) => {
-        const [roundX, roundY] = order.map((o) => (o === 'new' ? newRound : bestRound));
-        const compareDir = missionStore.buildCompareDir({ cwd: projectCwd, epicId, slug, brief, n, roundX, roundY });
-        return runMissionCompare({ brief, compareDir, projectCwd, order });
-      },
-    });
-    if (result.ok) showBestMissionRound(runDir, slug, result.bestRound.n, round);
+          evidenceDir,
+        };
+        const sessionId = lastRun?.sessionId ?? state.sessionId;
+        if (sessionId) {
+          const run = await launch(n, { missionRound: n, sessionId, prompt: lead + buildNextRoundPrompt(parts) });
+          if (!isLostSession(run, path.join(runDir, `${slug}.log`)) || await isCancelled()) return run;
+          log(`session ${sessionId} is gone; round ${n} starts a new one`);
+          rotateMissionRoundFiles(runDir, slug, `${n}-lost-session`);
+        }
+        const notes = missionStore.readNotes({ cwd: projectCwd, epicId, slug });
+        return launch(n, { missionRestart: true, missionRound: n, prompt: lead + buildRestartPrompt({ ...parts, notes }) });
+      };
+
+      result = await runMissionLoop({
+        job, brief, projectCwd, state, store, git, log, isCancelled, evidenceDir,
+        runId: path.basename(runDir),
+        notesPath: path.join(missionFiles, 'notes.md'),
+        onProgress: () => stampProgress(),
+        runMaker: async ({ round: n, rounds, best }) => {
+          const run = await makeRound(n, rounds, best);
+          // The PRD left the queue: with rounds done, the mission ends on its best one.
+          if (run.skipped && rounds.length) return { ...run, exitCode: 1, error: run.note || 'the PRD is no longer there' };
+          if (!hadTurn && (run.personaRefusal || run.launchFailure || run.skipped)) {
+            notStarted = run;
+            return { ...run, notStarted: true };
+          }
+          hadTurn = true;
+          return run;
+        },
+        judge: ({ n }) => runMissionJudge({ brief, judgeDir: path.join(dir, 'rounds', String(n), 'judge'), projectCwd }),
+        compare: ({ n, newRound, bestRound, order }) => {
+          const [roundX, roundY] = order.map((o) => (o === 'new' ? newRound : bestRound));
+          const compareDir = missionStore.buildCompareDir({ cwd: projectCwd, epicId, slug, brief, n, roundX, roundY });
+          return runMissionCompare({ brief, compareDir, projectCwd, order });
+        },
+      });
+      if (notStarted) {
+        await pinRounds().catch((e) => log(`rounds not pinned: ${e?.message ?? e}`));
+        return { res: notStarted, land: false, halted: false };
+      }
+    }
+    if (result.ok) showBestMissionRound(runDir, slug, result.bestRound, round);
   } catch (e) {
     log(`failed: ${e?.stack || e}`);
     result = { ok: false, status: 'failed', stopReason: 'error', error: `mission loop failed: ${e?.message ?? e}`, land: false };
@@ -10815,7 +10996,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   if (!land) {
     try { await pinRounds(); } catch (e) { log(`rounds not pinned: ${e?.message ?? e}`); }
   }
-  return { res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted };
+  return { res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted, landedAs: land ? landedAs : null };
 }
 
 async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = null, siblingJobs = null) {
@@ -11273,6 +11454,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // A mission's branch lands only on its loop's word; an unexpected throw lands nothing.
     let missionLand = false;
     let missionHalted = false;
+    let missionLandedAs = null;
     try {
       const launchRun = (target) => executeJob(job, runDir, defaultCwd, async (pid, sessionId, cwd) => {
         sessionSlots.stampPid(slotToken, pid);
@@ -11305,8 +11487,11 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       if (job.mission) {
         missionsInFlight.add(job.slug);
         try {
-          ({ res, land: missionLand, halted: missionHalted } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
-        } finally { missionsInFlight.delete(job.slug); }
+          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+        } finally {
+          missionsInFlight.delete(job.slug);
+          missionsReset.delete(job.slug);
+        }
       } else {
         res = await launchRun(resumeTarget);
       }
@@ -11333,6 +11518,11 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         await harvestJobArtifacts(job, worktree.dir, job.cwd || defaultCwd, { runId, launchDir });
         ({ worktreeLeftoverDirty, salvagePatch, worktreeIntegrationFailure, worktreeIntegrationDetail, mergeAutoResolved, mergeAutoResolvedPaths, integratedSha, worktreeHead, uncommittedSnapshot, sandboxWidenPaths, sandboxWidenUnavailable } =
           await finalizeJobWorktree({ job, runId, runDir, worktree, guardCwd, carriedPaths, land: !job.mission || missionLand }));
+        if (missionLand && !worktreeIntegrationFailure) {
+          // The best round was on the base branch before this run: that is its landing.
+          integratedSha = integratedSha || missionLandedAs;
+          if (integratedSha) await dropMissionPins(guardCwd, job.slug);
+        }
       } else {
         // In-place run (non-git cwd, cap reached, env-disabled, or a carry-over
         // failure) — there is no throwaway checkout to diff, so salvage only

@@ -132,6 +132,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await scheduler.whenIdle();
+  // A PRD left on disk is queued again and run by the next test's tick.
+  if (env) fs.rmSync(path.join(env.cwd, 'session-manager-operations', 'scheduler', 'epics'), { recursive: true, force: true });
   await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
 });
 
@@ -229,14 +231,14 @@ test('while a round is judged the row shows the finished round and the job holds
   expect((await readRow()).status).toBe('completed');
 }, 60_000);
 
-test('best round is not the last: only its commits land, the later round is pinned', async () => {
+test('best round is not the last: only its commits land, and the pins go', async () => {
   await start({ judges: [4, 6, 5] }, { maxRounds: 3 });
   const row = await readRow();
   expect(row.status).toBe('completed');
   expect(row.missionProgress).toMatchObject({ status: 'stopped', stopReason: 'max-rounds', round: 3, bestRound: 2 });
   expect(onMain('work.txt')).toBe('round 2');
   expect(onMain('round-3.txt')).toBe(null);
-  expect(git(env.cwd, 'log', '-1', '--format=%s', pin('round-3'))).toBe('round 3');
+  expect(git(env.cwd, 'for-each-ref', `refs/sm-mission/${env.slug}/`)).toBe('');
 }, 60_000);
 
 test('a good best round is not parked for a later round that ends in FAIL', async () => {

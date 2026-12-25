@@ -1,0 +1,457 @@
+/**
+ * scheduler-mission-restart.test.cjs — a mission job dispatched again: it goes on
+ * at the next round from its record, or finishes from a record that has ended.
+ * Same temp repo + stub `claude` setup as scheduler-mission-dispatch.test.cjs.
+ *
+ * Run: timeout 240 npx vitest run src/main/__tests__/scheduler-mission-restart.test.cjs
+ */
+
+'use strict';
+
+import { test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
+const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
+
+const EPIC = 'mission-epic';
+const MAKER_MARK = 'MISSION-RESTART-MAKER-6524';
+const PASS_LINE = 'done\nSCHEDULER_VERDICT: PASS';
+const LIMIT = { commit: false, exit: 1, text: "You've hit your limit · resets 3pm" };
+const ENV_KEYS = ['HOME', 'SM_CLAUDE_BIN', 'SM_JOB_SANDBOX', 'SM_JOB_WORKTREE_DISABLE', 'SM_AUTOFIX_DISABLE'];
+
+const savedEnv = {};
+let tmpHome;
+let scheduler;
+let jobWorktree;
+let missionStore;
+let seq = 0;
+let env;
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const until = async (check, what) => {
+  const end = Date.now() + 20_000;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => { setTimeout(r, 25); });
+  }
+};
+
+beforeAll(() => {
+  for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
+  tmpHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-mission-restart-')));
+  process.env.HOME = tmpHome;
+  process.env.SM_JOB_SANDBOX = '0';
+  process.env.SM_AUTOFIX_DISABLE = '1';
+  delete process.env.SM_JOB_WORKTREE_DISABLE;
+  scheduler = require('../scheduler.cjs');
+  if (!scheduler.PRDS_DIR.startsWith(tmpHome)) throw new Error('refusing to run outside the temp HOME');
+  jobWorktree = require('../lib/git/jobWorktree.cjs');
+  missionStore = require('../lib/scheduler/missionStore.cjs');
+});
+
+afterAll(() => {
+  claudeStub.reapClaudeStubs();
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  fs.rmSync(tmpHome, { recursive: true, force: true });
+});
+
+/**
+ * The stub reads `script`: makers[i] = { commit, evidence, exit, text, notes, lost },
+ * judges[i] = score | 'broken' | 'limit', compares[i] = 'x' | 'y'. `lost` answers
+ * as the CLI does for a session it no longer has. `hold` makes the first judge
+ * wait for a file, so a test can act while a round is being judged.
+ */
+function writeStub(dir) {
+  return claudeStub.writeClaudeStub({ allowCommitUnder: process.env.SM_SANDBOX_DIR || tmpHome, body: `
+    const fs = require('fs');
+    const path = require('path');
+    const dir = ${JSON.stringify(dir)};
+    const argv = process.argv.slice(2);
+    const prompt = readPrompt();
+    const script = JSON.parse(fs.readFileSync(path.join(dir, 'script.json'), 'utf8'));
+    const next = (kind) => {
+      const calls = fs.existsSync(path.join(dir, 'calls.jsonl')) ? fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : [];
+      const i = calls.filter((c) => c.kind === kind).length;
+      fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ kind, argv, prompt, head: kind === 'maker' ? runGit(['rev-parse', 'HEAD']).trim() : null, cwd: process.cwd(), pid: process.pid, files: fs.readdirSync(process.cwd()).sort() }) + '\\n');
+      return i;
+    };
+    const schema = argv.includes('--json-schema') ? argv[argv.indexOf('--json-schema') + 1] : '';
+    const answer = (o) => { process.stdout.write(JSON.stringify({ type: 'result', result: 'ok', total_cost_usd: 0, structured_output: o }) + '\\n'); process.exit(0); };
+    if (schema.includes('closer')) {
+      answer({ closer: script.compares[next('compare')] });
+    } else if (schema.includes('fixes')) {
+      const i = next('judge');
+      const score = script.judges[i];
+      if (script.hold && i === 0) {
+        while (!fs.existsSync(path.join(dir, 'go'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+      if (score === 'limit') { process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: "You've hit your limit · resets 3pm" }) + '\\n'); process.exit(1); }
+      if (score === 'broken') { process.stderr.write('judge broke'); process.exit(1); }
+      answer({ scores: [{ quality: 'craft', score }], fixes: ['Fix the sky.'] });
+    } else if (prompt.includes(${JSON.stringify(MAKER_MARK)}) || argv.includes('--resume')) {
+      const i = next('maker');
+      const m = Object.assign({ commit: true, evidence: true, exit: 0, text: ${JSON.stringify(PASS_LINE)} }, script.makers[i]);
+      if (m.lost) {
+        process.stderr.write('No conversation found with session ID: ' + argv[argv.indexOf('--resume') + 1] + '\\n');
+        process.exit(1);
+      }
+      if (m.notes) fs.writeFileSync(path.join('.sm-mission', 'notes.md'), m.notes);
+      if (m.commit) {
+        fs.writeFileSync('work.txt', 'round ' + (i + 1) + '\\n');
+        fs.writeFileSync('round-' + (i + 1) + '.txt', 'x\\n');
+        runGit(['add', 'work.txt', 'round-' + (i + 1) + '.txt']);
+        runGit(['commit', '-q', '-m', 'round ' + (i + 1)]);
+      }
+      if (m.evidence && process.env.SM_MISSION_EVIDENCE_DIR) fs.writeFileSync(path.join(process.env.SM_MISSION_EVIDENCE_DIR, 'shot-' + (i + 1) + '.txt'), 'shot');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: m.exit ? 'error_during_execution' : 'success', is_error: m.exit !== 0, num_turns: m.usage === 0 ? 0 : 5, usage: { output_tokens: m.usage === 0 ? 0 : 50 }, result: m.text }) + '\\n');
+      process.exit(m.exit);
+    } else {
+      next('other');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }) + '\\n');
+    }
+  ` });
+}
+
+beforeEach(async () => {
+  seq += 1;
+  const cwd = path.join(tmpHome, `repo-${seq}`);
+  const slug = `6524-mission-${process.pid}-${seq}`;
+  const dir = path.join(tmpHome, `stub-${seq}`);
+  const runId = `run-${seq}`;
+  const runDir = path.join(tmpHome, '.claude', 'session-manager', 'scheduled-plans', 'runs', runId);
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(runDir, { recursive: true });
+  const projDir = path.join(tmpHome, '.claude', 'projects', `fake-${seq}`);
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(path.join(projDir, 'session.jsonl'), `${JSON.stringify({ cwd })}\n`);
+  require('../config.cjs').addAllowedRoot(cwd);
+  process.env.SM_CLAUDE_BIN = writeStub(dir);
+  env = { cwd, slug, dir, runId, runDir };
+});
+
+afterEach(async () => {
+  await scheduler.whenIdle();
+  // A PRD left on disk is queued again and run by the next test's tick.
+  if (env) fs.rmSync(path.join(env.cwd, 'session-manager-operations', 'scheduler', 'epics'), { recursive: true, force: true });
+  await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
+});
+
+function initRepo() {
+  const { cwd } = env;
+  git(cwd, 'init', '-q', '-b', 'main');
+  git(cwd, 'config', 'user.email', 't@example.com');
+  git(cwd, 'config', 'user.name', 't');
+  fs.writeFileSync(path.join(cwd, 'work.txt'), 'start\n');
+  fs.writeFileSync(path.join(cwd, 'ref.txt'), 'like this\n');
+  fs.writeFileSync(path.join(cwd, '.gitignore'), 'session-manager-operations/\n');
+  git(cwd, 'add', '-A');
+  // Backdated: a same-second commit would fall inside the run's window.
+  const past = new Date(Date.now() - 3600_000).toISOString();
+  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd, env: { ...process.env, GIT_AUTHOR_DATE: past, GIT_COMMITTER_DATE: past } });
+  env.base = git(cwd, 'rev-parse', 'HEAD');
+}
+
+const briefOf = (maxRounds) => ({
+  outcome: 'A poster that stops people.', references: ['ref.txt'], maxRounds,
+  qualities: [{ id: 'craft', name: 'Craft', guide: 'Clean lines.', pass: 8 }],
+});
+
+/** First dispatch: a new repo, PRD and row. Resolves when spawnJob has settled. */
+async function start(script, { maxRounds = 6 } = {}) {
+  const { cwd, slug, dir, runId, runDir } = env;
+  initRepo();
+  fs.writeFileSync(path.join(dir, 'script.json'), JSON.stringify({ makers: [], judges: [], compares: [], ...script }));
+  const mission = briefOf(maxRounds);
+  const prds = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', EPIC, 'prds');
+  fs.mkdirSync(prds, { recursive: true });
+  fs.writeFileSync(path.join(prds, `${slug}.md`), `---\ntitle: t\ncwd: ${cwd}\ncreatedVia: scheduler-api\nmission: ${JSON.stringify(mission)}\n---\n\n# Goal\n\n${MAKER_MARK}\n`);
+  const row = { slug, cwd, epicId: EPIC, status: 'pending', mission };
+  await scheduler.writeQueue({ jobs: [row], config: {}, paused: null });
+  return scheduler.spawnJob({ ...row }, runId, runDir, cwd);
+}
+
+/** Dispatches the waiting row once more, in a new run folder. */
+async function again() {
+  const row = await readRow();
+  expect(row.status).toBe('pending');
+  await scheduler.writeQueue({ jobs: [row], config: {}, paused: null });
+  env.dispatches = (env.dispatches ?? 1) + 1;
+  const runId = `${env.runId}-again-${env.dispatches}`;
+  env.runDir = path.join(path.dirname(env.runDir), runId);
+  await scheduler.spawnJob({ ...row }, runId, env.runDir, env.cwd);
+  return readRow();
+}
+
+async function readRow() {
+  const { jobs } = await scheduler.readQueue();
+  const live = jobs.find((j) => j.slug === env.slug);
+  if (live) return live;
+  const hist = path.join(env.cwd, 'session-manager-operations', 'scheduler', 'state', 'history.jsonl');
+  return fs.readFileSync(hist, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).reverse().find((j) => j.slug === env.slug);
+}
+
+const calls = (kind) => {
+  const file = path.join(env.dir, 'calls.jsonl');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === kind) : [];
+};
+const mainHead = () => git(env.cwd, 'rev-parse', 'refs/heads/main');
+const record = () => missionStore.readMission(env.cwd, EPIC, env.slug);
+const onMain = (file) => { try { return git(env.cwd, 'show', `main:${file}`); } catch { return null; } };
+
+const refs = (prefix) => git(env.cwd, 'for-each-ref', '--format=%(refname)', prefix).split('\n').filter(Boolean);
+const pins = () => refs(`refs/sm-mission/${env.slug}/`);
+const own = (state) => state.jobs.find((j) => j.slug === env.slug);
+const missions = () => path.dirname(missionStore.missionDir(env.cwd, EPIC, env.slug));
+const resumed = (call) => (call.argv.includes('--resume') ? call.argv[call.argv.indexOf('--resume') + 1] : null);
+const sessionOf = (call) => call.argv[call.argv.indexOf('--session-id') + 1];
+
+/** Makes round n's commit unreadable, as if git had dropped it. */
+function loseCommit(n) {
+  const { sha } = record().rounds[n - 1];
+  git(env.cwd, 'update-ref', '-d', `refs/sm-mission/${env.slug}/round-${n}`);
+  const obj = path.join(env.cwd, '.git', 'objects', sha.slice(0, 2), sha.slice(2));
+  fs.rmSync(obj, { force: true });
+  expect(() => execFileSync('git', ['cat-file', '-e', sha], { cwd: env.cwd, stdio: 'ignore' })).toThrow();
+}
+
+test('restart after round 2: round 3 resumes the session on the commit of round 2, scores kept', async () => {
+  await start({ makers: [{}, {}, LIMIT], judges: [5, 6, 9] });
+  expect(pins()).toEqual([1, 2].map((n) => `refs/sm-mission/${env.slug}/round-${n}`));
+  const before = record();
+  // Main moves on meanwhile.
+  fs.writeFileSync(path.join(env.cwd, 'other.txt'), 'x\n');
+  git(env.cwd, 'add', 'other.txt');
+  git(env.cwd, 'commit', '-q', '-m', 'other work');
+
+  const row = await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(4);
+  expect(resumed(makers[3])).toBe(sessionOf(makers[0]));
+  expect(makers[3].cwd).toBe(makers[0].cwd);
+  expect(makers[3].head).toBe(before.rounds[1].sha);
+  expect(makers[3].prompt).toContain('Rounds left: 4 of 6');
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'passed', round: 3, bestRound: 3, rounds: [{ total: 5 }, { total: 6 }, { total: 9 }] });
+  expect(record().forkSha).toBe(env.base);
+  expect(onMain('work.txt')).toBe('round 4');
+  expect(onMain('other.txt')).toBe('x');
+  expect(pins()).toEqual([]);
+}, 60_000);
+
+test('the round limit holds across restarts, and an earlier dispatch\'s best round is the one that is judged', async () => {
+  await start({ makers: [{}, LIMIT], judges: [6, 4] }, { maxRounds: 2 });
+  const row = await again();
+  expect(calls('maker')).toHaveLength(3);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'stopped', stopReason: 'max-rounds', round: 2, bestRound: 1 });
+  expect(onMain('work.txt')).toBe('round 1');
+  expect(fs.readFileSync(path.join(env.runDir, `${env.slug}.log`), 'utf8')).toContain(sessionOf(calls('maker')[0]));
+}, 60_000);
+
+test('a lost session: one new session with the PRD, the scores and the saved notes', async () => {
+  await start({ makers: [{ notes: 'The sky wants more red.' }, LIMIT, { lost: true }], judges: [5, 9] });
+  const row = await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(4);
+  expect(resumed(makers[2])).toBe(sessionOf(makers[0]));
+  expect(resumed(makers[3])).toBe(null);
+  expect(sessionOf(makers[3])).not.toBe(sessionOf(makers[0]));
+  const { prompt } = makers[3];
+  expect(prompt.split(MAKER_MARK)).toHaveLength(2);
+  expect(prompt.split('The sky wants more red.')).toHaveLength(2);
+  expect(prompt).toContain('Round 1 (total 5)');
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 2 });
+  expect(record().sessionId).toBe(sessionOf(makers[3]));
+  // Not a broken launch: nothing blocks the agent's next job.
+  expect((await scheduler.readQueue()).launchBlocks ?? {}).toEqual({});
+  expect(row.launchFailure).toBe(undefined);
+}, 60_000);
+
+test('a missing commit: back to the newest round that still has one, the round count kept', async () => {
+  await start({ makers: [{}, {}, LIMIT], judges: [5, 7, 6] }, { maxRounds: 3 });
+  const [first] = record().rounds;
+  loseCommit(2);
+  const row = await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(4);
+  expect(makers[3].head).toBe(first.sha);
+  expect(makers[3].prompt).toMatch(/round 2.*no longer exists/i);
+  expect(record().rounds.map((r) => [r.n, r.status])).toEqual([[1, 'scored'], [2, 'commit-missing'], [3, 'scored']]);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ stopReason: 'max-rounds', bestRound: 3 });
+}, 60_000);
+
+test('no stored commit is left: the mission starts over and the record says so', async () => {
+  await start({ makers: [{}, LIMIT], judges: [5, 9] });
+  loseCommit(1);
+  const row = await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(3);
+  expect(resumed(makers[2])).toBe(null);
+  expect(makers[2].head).toBe(env.base);
+  expect(record().note).toMatch(/started over/);
+  expect(record().rounds).toHaveLength(1);
+  expect(row.status).toBe('completed');
+}, 60_000);
+
+test('a stored round that was not judged is judged before a new maker runs', async () => {
+  await start({ makers: [{}], judges: ['limit', 5, 9] });
+  expect(record().rounds).toMatchObject([{ n: 1, status: 'judge-pending' }]);
+  const row = await again();
+  expect(calls('judge')).toHaveLength(3);
+  expect(calls('maker')).toHaveLength(2);
+  expect(calls('maker')[1].prompt).toContain('Round 1 scores (total 5)');
+  expect(row.missionProgress).toMatchObject({ status: 'passed', rounds: [{ total: 5 }, { total: 9 }] });
+}, 60_000);
+
+/** Runs a mission to its end while another job halts the queue, so nothing lands. */
+async function endUnlanded(script, opts) {
+  const done = start({ ...script, hold: true }, opts);
+  await until(() => calls('judge').length === 1, 'the judge');
+  await scheduler._mutateForTests((s) => { s.paused = { reason: 'rate_limit', since: new Date().toISOString(), resumeAt: new Date(Date.now() + 3600_000).toISOString() }; });
+  fs.writeFileSync(path.join(env.dir, 'go'), '');
+  await done;
+  expect(mainHead()).toBe(env.base);
+}
+
+test('an ended record that has not landed: the best round lands, no maker runs', async () => {
+  await endUnlanded({ judges: [6, 5] }, { maxRounds: 2 });
+  expect(record()).toMatchObject({ status: 'stopped', bestRound: 1 });
+  const row = await again();
+  expect(calls('maker')).toHaveLength(2);
+  expect(calls('judge')).toHaveLength(2);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'stopped', stopReason: 'max-rounds', bestRound: 1 });
+  expect(row.landedCommit).toBe(mainHead());
+  expect(onMain('work.txt')).toBe('round 1');
+  expect(onMain('round-2.txt')).toBe(null);
+  expect(pins()).toEqual([]);
+}, 60_000);
+
+test.each(['merged', 'replayed'])('an ended record that has landed (%s): completed, nothing runs or lands twice', async (how) => {
+  await endUnlanded({ judges: [9] });
+  const [{ sha }] = record().rounds;
+  if (how === 'replayed') {
+    fs.writeFileSync(path.join(env.cwd, 'other.txt'), 'x\n');
+    git(env.cwd, 'add', 'other.txt');
+    git(env.cwd, 'commit', '-q', '-m', 'other work');
+    git(env.cwd, 'cherry-pick', sha);
+  } else git(env.cwd, 'merge', '-q', '--ff-only', sha);
+  const head = mainHead();
+  const row = await again();
+  expect(calls('maker')).toHaveLength(1);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress.status).toBe('passed');
+  expect(mainHead()).toBe(head);
+  expect(pins()).toEqual([]);
+}, 60_000);
+
+test('an ended record with no result fails the job again without a maker', async () => {
+  await start({ judges: ['broken', 'broken'] });
+  expect(record()).toMatchObject({ status: 'failed', stopReason: 'judge-failed' });
+  expect(pins()).toHaveLength(1);
+  const failed = await readRow();
+  await scheduler.writeQueue({ jobs: [{ ...failed, status: 'pending', runId: null }], config: {}, paused: null });
+  const row = await again();
+  expect(calls('maker')).toHaveLength(1);
+  expect(row.status).toBe('failed');
+  expect(row.error).toContain('judge run failed');
+  expect(pins()).toHaveLength(1);
+  expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+test('a reset by a person archives the record with its pins and starts at round 1', async () => {
+  const done = start({ judges: [5, 9], hold: true });
+  await until(() => calls('judge').length === 1, 'the judge');
+  await scheduler.remote.cancelJob(env.slug, { cwd: env.cwd });
+  fs.writeFileSync(path.join(env.dir, 'go'), '');
+  await done;
+  const old = record();
+  expect(pins()).toHaveLength(1);
+  expect((await scheduler.remote.resetJob(env.slug, { cwd: env.cwd })).ok).toBe(true);
+  expect(record()).toBe(null);
+  expect(pins()).toEqual([]);
+  expect((await readRow()).missionProgress).toBe(undefined);
+  const [archived] = fs.readdirSync(missions());
+  expect(archived).toMatch(new RegExp(`^${env.slug}-reset-\\d+$`));
+  expect(missionStore.readMission(env.cwd, EPIC, archived).rounds).toEqual(old.rounds);
+  // Same name as the folder, so record retention finds the pins.
+  expect(refs(`refs/sm-mission/${archived}/`)).toEqual([`refs/sm-mission/${archived}/round-1`]);
+
+  const row = await again();
+  expect(resumed(calls('maker')[1])).toBe(null);
+  expect(calls('maker')[1].head).toBe(env.base);
+  expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 1, rounds: [{ n: 1, total: 9 }] });
+  expect(refs(`refs/sm-mission/${archived}/`)).toHaveLength(1);
+}, 60_000);
+
+test('a reset while a round is judged: the old run writes nothing into the new mission', async () => {
+  const done = start({ judges: [5], hold: true });
+  await until(() => calls('judge').length === 1, 'the judge');
+  await scheduler._mutateForTests((s) => {
+    s.paused = { reason: 'manual', since: new Date().toISOString() };
+    scheduler.resetJobFields(own(s), null, { source: 'remote:resetJob' });
+  });
+  fs.writeFileSync(path.join(env.dir, 'go'), '');
+  await done;
+  expect((await readRow()).status).toBe('pending');
+  expect(record()).toBe(null);
+  expect(pins()).toEqual([]);
+  expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+test('the launch itself fails on a restart: the job waits and the mission goes on later', async () => {
+  const text = 'API Error: 529 {"type":"error","error":{"message":"Overloaded"}}';
+  await start({ makers: [{}, LIMIT, { commit: false, exit: 1, text, usage: 0 }], judges: [5, 9] });
+  let row = await again();
+  expect(row.status).toBe('pending');
+  expect(record()).toMatchObject({ status: 'running', rounds: [{ n: 1, total: 5 }] });
+  await scheduler._mutateForTests((s) => { s.launchBlocks = {}; });
+  row = await again();
+  expect(resumed(calls('maker')[3])).toBe(sessionOf(calls('maker')[0]));
+  expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 2 });
+}, 60_000);
+
+/** The state an app restart leaves: a running row, and round 2 half done in the old checkout. */
+async function interruptedRound2(pid) {
+  await start({ makers: [{}, LIMIT], judges: [5, 9] });
+  const wt = await jobWorktree.createJobWorktree({ cwd: env.cwd, slug: env.slug });
+  fs.writeFileSync(path.join(wt.dir, 'work.txt'), 'half done\n');
+  git(wt.dir, 'commit', '-q', '-am', 'half done');
+  const runId = `${env.runId}-cut-off`;
+  const row = { ...await readRow(), status: 'running', runId, startedAt: new Date(Date.now() - 3600_000).toISOString(), runtime: { pid, runId, cwd: wt.dir } };
+  await scheduler.writeQueue({ jobs: [row], config: {}, paused: { reason: 'manual', since: new Date().toISOString() } });
+  return row;
+}
+
+async function expectRound2() {
+  const row = await again();
+  const maker = calls('maker')[2];
+  expect(resumed(maker)).toBe(sessionOf(calls('maker')[0]));
+  expect(maker.head).toBe(record().rounds[0].sha);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 2, rounds: [{ total: 5 }, { total: 9 }] });
+}
+
+test('app restart with an adopted maker: round 2 runs once that maker is gone', async () => {
+  const maker = spawn('sleep', ['120'], { argv0: 'claude', stdio: 'ignore' });
+  await until(() => fs.readFileSync(`/proc/${maker.pid}/cmdline`, 'utf8').startsWith('claude'), 'the maker');
+  const row = await interruptedRound2(maker.pid);
+  expect(scheduler.partitionBootOrphans([row]).adopted).toEqual([env.slug]);
+  await new Promise((r) => { maker.once('exit', r); maker.kill('SIGKILL'); });
+  await scheduler.reapDeadRunningJobs();
+  await expectRound2();
+}, 60_000);
+
+test('app restart with a maker that was dead at boot: round 2 runs', async () => {
+  await interruptedRound2(2 ** 22 + 1);
+  await scheduler._mutateForTests((s) => { scheduler.applyOrphanOutcome(own(s), 'success', '', null); });
+  await expectRound2();
+}, 60_000);

@@ -75,6 +75,7 @@ function writeMission(cwd, mission) {
     stopReason: mission.stopReason ?? null,
     bestRound: mission.bestRound ?? null,
     rounds: Array.isArray(mission.rounds) ? mission.rounds : [],
+    ...(mission.note ? { note: mission.note } : {}),
   };
   writeJsonAtomicSync(file, rec);
   const text = typeof rec.brief === 'string' ? rec.brief : (rec.brief && typeof rec.brief.text === 'string' ? rec.brief.text : null);

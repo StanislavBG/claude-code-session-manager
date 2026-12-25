@@ -6,7 +6,10 @@
  * git, isCancelled and onProgress may be async.
  * The record is written before the next maker round starts, so a crash loses at
  * most the round in progress. Round statuses: 'scored', 'judge-failed',
- * 'no-evidence', 'judge-pending' (kept for the next dispatch after a rate limit).
+ * 'no-evidence', 'judge-pending' (judged first by the next dispatch) and
+ * 'commit-missing' (set by the scheduler on a restart: counted, never the best).
+ * `state` = the stored record a restart goes on from. A run with `notStarted`
+ * never got a turn, so it does not use up a round.
  */
 
 const fs = require('node:fs');
@@ -28,7 +31,6 @@ async function runMissionLoop(opts) {
   const rounds = Array.isArray(state?.rounds) ? state.rounds.map((r) => ({ ...r })) : [];
   let sessionId = state?.sessionId ?? null;
   let lastRun = null;
-  let firstRun = opts.firstRun ?? null;
 
   const save = (status, stopReason = null) => {
     const best = bestRound(rounds);
@@ -36,9 +38,19 @@ async function runMissionLoop(opts) {
       store.writeMission(projectCwd, {
         slug: job.slug, epicId: job.epicId, brief: state?.brief ?? brief, sessionId,
         forkSha: state?.forkSha ?? null, status, stopReason, bestRound: best ? best.n : null,
-        rounds: rounds.map((r) => ({ ...r })),
+        rounds: rounds.map((r) => ({ ...r })), note: state?.note ?? null,
       });
     } catch (e) { log(`mission record not written: ${errText(e)}`); }
+  };
+
+  // The pin comes first: a stored round's commit must outlive the worktree and its branch.
+  const storeRound = async (round) => {
+    if (opts.runId) round.runId = opts.runId;
+    if (round.sha) {
+      try { await git.pin(`refs/sm-mission/${job.slug}/round-${round.n}`, round.sha); } catch (e) { log(`pin of round ${round.n} failed: ${errText(e)}`); }
+    }
+    rounds.push(round);
+    save('running');
   };
 
   // Not finished: the record stays 'running' so the next dispatch goes on.
@@ -55,11 +67,6 @@ async function runMissionLoop(opts) {
       let head = null;
       try { head = await git.head(); } catch (e) { error = `cannot read HEAD: ${errText(e)}`; }
       if (!error && head !== best.sha) {
-        for (const r of rounds) {
-          if (r.sha && r.n !== best.n) {
-            try { await git.pin(`refs/sm-mission/${job.slug}/round-${r.n}`, r.sha); } catch (e) { log(`pin of round ${r.n} failed: ${errText(e)}`); }
-          }
-        }
         let clean = false;
         try { clean = Boolean(await git.isClean()); } catch { clean = false; }
         if (!clean) {
@@ -128,18 +135,13 @@ async function runMissionLoop(opts) {
     const n = (rounds.at(-1)?.n ?? 0) + 1;
     let headBefore = rounds.at(-1)?.sha ?? state?.forkSha ?? null;
     let run;
-    if (firstRun && n === 1) {
-      run = firstRun;
-      headBefore = state?.forkSha ?? null;
-    } else {
-      try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
-      try { headBefore = await git.head(); } catch { /* keep the stored value */ }
-      try {
-        run = await opts.runMaker({ round: n, rounds: rounds.map((r) => ({ ...r })), best: bestRound(rounds) });
-      } catch (e) { run = { exitCode: 1, error: errText(e) }; }
-    }
-    firstRun = null;
+    try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
+    try { headBefore = await git.head(); } catch { /* keep the stored value */ }
+    try {
+      run = await opts.runMaker({ round: n, rounds: rounds.map((r) => ({ ...r })), best: bestRound(rounds) });
+    } catch (e) { run = { exitCode: 1, error: errText(e) }; }
     lastRun = run;
+    if (run?.notStarted) return pause('not-started', run.error || 'the maker never started');
     if (run?.sessionId) sessionId = run.sessionId;
     if (run?.rateLimited) return pause('rate-limited', 'rate limited');
     if (await cancelled()) return pause('cancelled', 'cancelled');
@@ -159,14 +161,12 @@ async function runMissionLoop(opts) {
     if (!committed || files === 0) {
       const round = { n, status: 'no-evidence', sha: committed ? sha : null };
       const twice = rounds.at(-1)?.status === 'no-evidence';
-      rounds.push(round);
-      save('running');
+      await storeRound(round);
       await progress({ round: n, rounds: rounds.length, total: null, passed: false, best: bestRound(rounds)?.n ?? null });
       if (twice) return finish('no-evidence', 'two rounds in a row left no commit or no evidence');
     } else {
       const round = { n, status: 'judge-pending', sha };
-      rounds.push(round);
-      save('running');
+      await storeRound(round);
       const res = await judgeRound(round);
       if (res) return res;
     }

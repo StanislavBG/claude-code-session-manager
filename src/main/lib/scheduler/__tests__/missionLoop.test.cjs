@@ -14,7 +14,7 @@ function setup(o = {}) {
   let cancelAfter = o.cancelAfter ?? Infinity;
   env.opts = {
     job: { slug: 'm', epicId: 'e1' }, brief, projectCwd: '/p', evidenceDir: '', notesPath: '/notes.md',
-    state: o.state ?? null, firstRun: o.firstRun ?? null,
+    state: o.state ?? null,
     runMaker: async ({ round }) => {
       env.makerCalls++;
       const m = makers[round - 1] || {};
@@ -54,13 +54,13 @@ describe('runMissionLoop', () => {
     expect(env.resets).toEqual([]);
   });
 
-  it('best round 2 of 4 resets and pins the others', async () => {
+  it('best round 2 of 4 resets; every round was pinned when it was stored', async () => {
     const env = setup({ judges: [scored(4), scored(6), scored(5), scored(5)] });
     const r = await runMissionLoop(env.opts);
     expect(r).toMatchObject({ ok: true, status: 'stopped', land: true });
     expect(r.bestRound.n).toBe(2);
     expect(env.resets).toEqual(['sha2']);
-    expect(env.pins.map((p) => p[0]).sort()).toEqual(['refs/sm-mission/m/round-1', 'refs/sm-mission/m/round-3', 'refs/sm-mission/m/round-4']);
+    expect(env.pins.map((p) => p[0]).sort()).toEqual([1, 2, 3, 4].map((n) => `refs/sm-mission/m/round-${n}`));
   });
 
   it('stops on no gain', async () => {
@@ -189,11 +189,35 @@ describe('runMissionLoop', () => {
     expect(r).toMatchObject({ ok: true, status: 'passed', land: true });
   });
 
-  it('uses firstRun for round 1', async () => {
-    const env = setup({ firstRun: { exitCode: 0, sessionId: 'x' }, judges: [scored(9, true)] });
-    env.sha = 'sha1';
-    const r = await runMissionLoop({ ...env.opts, state: { forkSha: 'base', rounds: [] } });
-    expect(env.makerCalls).toBe(0);
-    expect(r.status).toBe('passed');
+  it('pins a round before its record is written, also one without evidence', async () => {
+    const env = setup({ judges: [scored(9, true)], evidence: { 1: 0 } });
+    const order = [];
+    env.opts.git.pin = (r) => order.push(r);
+    const write = env.opts.store.writeMission;
+    env.opts.store.writeMission = (c, rec) => { order.push(`${rec.rounds.length} stored`); write(c, rec); };
+    await runMissionLoop({ ...env.opts, runId: 'run-7' });
+    expect(order.slice(0, 4)).toEqual(['refs/sm-mission/m/round-1', '1 stored', 'refs/sm-mission/m/round-2', '2 stored']);
+    expect(last(env).rounds.map((r) => r.runId)).toEqual(['run-7', 'run-7']);
+  });
+
+  it('a maker that never started uses no round; the note and session stay in the record', async () => {
+    const state = { sessionId: 's0', note: 'started over', rounds: [{ n: 1, status: 'scored', sha: 'sha1', scores: { a: 4 }, total: 4, passed: false }] };
+    const env = setup({ state, makers: [{}, { commit: false, run: { exitCode: 1, notStarted: true, sessionId: 's0' } }] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'not-started', land: false });
+    expect(last(env)).toMatchObject({ status: 'running', sessionId: 's0', note: 'started over' });
+    expect(last(env).rounds).toHaveLength(1);
+  });
+
+  it('a round whose commit is missing counts, but is never the best', async () => {
+    const state = { rounds: [
+      { n: 1, status: 'scored', sha: 'sha1', scores: { a: 4 }, total: 4, passed: false },
+      { n: 2, status: 'commit-missing', sha: 'sha2', scores: { a: 7 }, total: 7, passed: false },
+      { n: 3, status: 'scored', sha: 'sha3', scores: { a: 5 }, total: 5, passed: false }] };
+    const env = setup({ state, judges: [scored(4)] });
+    const r = await runMissionLoop(env.opts);
+    expect(env.makerCalls).toBe(1);
+    expect(r).toMatchObject({ ok: true, stopReason: 'max-rounds' });
+    expect(r.bestRound.n).toBe(3);
   });
 });

@@ -144,6 +144,9 @@ afterEach(async () => {
   scheduler._setSpawnJobForTests(null);
   if (env) fs.writeFileSync(path.join(env.dir, 'go'), '');
   await scheduler.whenIdle();
+  // The write below names no project, so it leaves this repo's queue file and PRDs. The next
+  // unpaused test would dispatch them (once the load gate opens) into its own stub and call log.
+  if (env) fs.rmSync(path.join(env.cwd, 'session-manager-operations', 'scheduler'), { recursive: true, force: true, maxRetries: 5 });
   await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
 });
 

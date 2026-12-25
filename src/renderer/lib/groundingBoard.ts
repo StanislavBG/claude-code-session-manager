@@ -43,10 +43,12 @@ async function fileItem(path: string, name: string, presentDetail: (lines: numbe
 }
 
 async function skillCountItem(base: string, name: string): Promise<GroundingItem> {
-  const { entries } = await listSkillEntries(base)
+  // A folder that does not exist lists as empty with no error, so it stays 'no skills installed'.
+  const { entries, errors } = await listSkillEntries(base)
   const count = entries.length
-  if (count === 0) return { name, detail: 'no skills installed', tokK: 0, present: false }
-  return { name, detail: `${count} installed`, tokK: estTokK(entries.map((e) => e.name).join(' ')) + 0.1 * count, present: true }
+  if (count === 0) return { name, detail: errors.length > 0 ? 'could not be read' : 'no skills installed', tokK: 0, present: false }
+  const failed = errors.length > 0 ? `, ${errors.length} could not be read` : ''
+  return { name, detail: `${count} installed${failed}`, tokK: estTokK(entries.map((e) => e.name).join(' ')) + 0.1 * count, present: true }
 }
 
 function mcpItem(servers: Record<string, unknown>): GroundingItem {

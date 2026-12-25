@@ -4,7 +4,7 @@ import { computeGroundingBoard, summarizeGroundingBoard, type GroundingGroup } f
 import type { DelegationReadiness } from '../../preload/api'
 
 function installApi(overrides: {
-  readText?: Record<string, { exists: boolean; text: string }>
+  readText?: Record<string, { exists: boolean; text: string; error?: string }>
   listDir?: Record<string, { ok: boolean; entries: Array<{ name: string; path?: string }> }>
   readJson?: Record<string, unknown>
   exists?: Record<string, boolean>
@@ -14,7 +14,7 @@ function installApi(overrides: {
 } = {}) {
   const readText = vi.fn(async (path: string) => {
     const hit = overrides.readText?.[path]
-    return { exists: Boolean(hit?.exists), text: hit?.text ?? '', mtimeMs: 0, error: null }
+    return { exists: Boolean(hit?.exists), text: hit?.text ?? '', mtimeMs: 0, error: hit?.error ?? null }
   })
   const listDir = vi.fn(async (path: string) => {
     const hit = overrides.listDir?.[path]
@@ -209,6 +209,32 @@ describe('skills and MCP layers', () => {
     const groups = await computeGroundingBoard(input)
     const item = groups.find((g) => g.key === 'system')!.items.find((i) => i.name === 'skills/')!
     expect(item.present).toBe(false)
+  })
+
+  const SKILLS = '/home/bilko/.claude/skills'
+  const skillsItem = async () =>
+    (await computeGroundingBoard(input)).find((g) => g.key === 'system')!.items.find((i) => i.name === 'skills/')!
+
+  it("stays 'no skills installed' when the skills folder does not exist", async () => {
+    // config.listDir answers ENOENT with ok: true and no entries.
+    installApi()
+    expect(await skillsItem()).toMatchObject({ detail: 'no skills installed', present: false })
+  })
+
+  it("says 'could not be read' when the skills folder cannot be listed", async () => {
+    installApi({ listDir: { [SKILLS]: { ok: false, entries: [] } } })
+    expect(await skillsItem()).toMatchObject({ detail: 'could not be read', present: false, tokK: 0 })
+  })
+
+  it('counts what was read and what was not', async () => {
+    installApi({
+      listDir: { [SKILLS]: { ok: true, entries: [{ name: 'good' }, { name: 'bad' }] } },
+      readText: {
+        [`${SKILLS}/good/SKILL.md`]: { exists: true, text: '# good' },
+        [`${SKILLS}/bad/SKILL.md`]: { exists: false, text: '', error: 'EACCES' },
+      },
+    })
+    expect(await skillsItem()).toMatchObject({ detail: '1 installed, 1 could not be read', present: true })
   })
 
   it('reports ~/.claude.json servers under System and .mcp.json servers under Project', async () => {

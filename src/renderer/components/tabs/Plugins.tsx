@@ -43,6 +43,8 @@ function matchesFilter(r: PluginRow, needle: string): boolean {
   )
 }
 
+const pluginKey = (name: string, marketplace: string | undefined) => (marketplace ? `${name}@${marketplace}` : name)
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** `<marketplace> · 3 commands · 6 agents` — zero counts left out; a non-user install names its scope. */
@@ -113,6 +115,9 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
   // app, was invisible until reload).
   const loadSeq = useRef(0)
   const hasRows = useRef(false)
+  // Last known on/off state per plugin key, and the load it came from. A key that was never
+  // read is absent, so its row renders with an unknown state instead of as off.
+  const known = useRef<{ seq: number; enabled: Map<string, boolean> }>({ seq: 0, enabled: new Map() })
   const loadRows = useCallback(async () => {
     // Bumped before the early return too, so a still-in-flight call from a
     // since-unset `home` can never win a race against a later valid call.
@@ -124,6 +129,7 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
     const manifestPath = `${home}/.claude/plugins/installed_plugins.json`
     let next: PluginRow[] = []
     let failure: string | null = null
+    let listFailure: string | null = null
     try {
       const r = await window.api.config.readJson(manifestPath)
       if (r.exists && r.parseError) {
@@ -139,12 +145,17 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
             jobs.push({ name, marketplace, entry })
           }
         }
-        let enabledByKey = new Map<string, boolean>()
         try {
           const listed = (await window.api.plugins?.list?.()) ?? []
-          enabledByKey = new Map(listed.map((p) => [p.key, p.enabled]))
-        } catch {
-          /* enabled flags unavailable — rows render as off until the next list */
+          // An older read never overwrites a newer one, nor a switch changed since it started.
+          if (seq > known.current.seq) {
+            // An installed plugin missing from the list is off.
+            const enabled = new Map(jobs.map((j) => [pluginKey(j.name, j.marketplace), false]))
+            for (const p of listed) enabled.set(p.key, p.enabled === true)
+            known.current = { seq, enabled }
+          }
+        } catch (err) {
+          listFailure = err instanceof Error ? err.message : String(err)
         }
         next = await mapWithConcurrency(jobs, INSPECT_CONCURRENCY, async ({ name, marketplace, entry }) => {
           const dirEntry: DirEntry = {
@@ -166,8 +177,7 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
           }
           row.marketplace = marketplace
           row.scope = entry.scope
-          row.key = marketplace ? `${name}@${marketplace}` : name
-          row.enabled = enabledByKey.get(row.key) === true
+          row.key = pluginKey(name, marketplace)
           return row
         })
       }
@@ -179,6 +189,8 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
     if (failure) {
       toast.error(`Plugins: ${failure}`)
     } else {
+      if (listFailure !== null) toast.error(`Plugins: could not read the on/off state: ${listFailure}`)
+      for (const row of next) row.enabled = row.key ? known.current.enabled.get(row.key) : undefined
       next.sort((a, b) => a.name.localeCompare(b.name))
       hasRows.current = next.length > 0
       setRows(next)
@@ -222,11 +234,14 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
   useConfigDirWatch(home ? [`${home}/.claude/plugins/installed_plugins.json`] : [], loadRows)
 
   const onToggle = async (r: PluginRow) => {
-    if (!r.key) return
+    if (!r.key || r.enabled === undefined) return
+    const enabled = !r.enabled
     setBusyKey(r.key)
     try {
-      const res = await window.api.plugins.setEnabled({ key: r.key, enabled: !r.enabled })
-      if (!res.ok) showToast('error', `Could not ${r.enabled ? 'disable' : 'enable'} ${r.name}: ${res.error ?? 'unknown error'}`)
+      const res = await window.api.plugins.setEnabled({ key: r.key, enabled })
+      if (res.ok) {
+        known.current = { seq: loadSeq.current, enabled: new Map(known.current.enabled).set(r.key, enabled) }
+      } else showToast('error', `Could not ${r.enabled ? 'disable' : 'enable'} ${r.name}: ${res.error ?? 'unknown error'}`)
     } catch (err) {
       showToast('error', `Could not update ${r.name}: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -259,6 +274,7 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
   }, [seedStatus, dismissedSeeders])
 
   const enabledCount = useMemo(() => rows.filter((r) => r.enabled === true).length, [rows])
+  const stateUnknown = rows.length > 0 && rows.every((r) => r.enabled === undefined)
   const needle = filter.trim().toLowerCase()
   const visibleRows = useMemo(() => (needle ? rows.filter((r) => matchesFilter(r, needle)) : rows), [rows, needle])
   // The picked row while it is still installed and visible; otherwise the first visible row.
@@ -269,7 +285,7 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
 
   const list = (
     <>
-      <ConfigFileCard eyebrow="PLUGINS" badge={`${enabledCount} on`} path={MANIFEST_LABEL} note={ENABLED_NOTE} />
+      <ConfigFileCard eyebrow="PLUGINS" badge={stateUnknown ? 'on/off unknown' : `${enabledCount} on`} path={MANIFEST_LABEL} note={ENABLED_NOTE} />
       <ConfigListToolbar filter={filter} onFilterChange={setFilter} placeholder="Filter" primaryLabel="+ Add" onPrimary={add} />
       {loading && rows.length === 0 ? null : loadError && rows.length === 0 ? null : rows.length === 0 ? (
         <div
@@ -290,14 +306,14 @@ function PluginsComponent({ onAdd, onJump }: PluginsProps) {
               key={r.path}
               title={r.name}
               meta={pluginRowMeta(r)}
-              muted={r.enabled !== true}
+              muted={r.enabled === false}
               selected={selectedRow?.path === r.path}
               onSelect={() => setSelected(r.path)}
               trailing={
                 <PluginSwitch
                   name={r.name}
                   enabled={r.enabled === true}
-                  disabled={!r.key || isBusy(r)}
+                  disabled={!r.key || r.enabled === undefined || isBusy(r)}
                   onToggle={() => void onToggle(r)}
                 />
               }

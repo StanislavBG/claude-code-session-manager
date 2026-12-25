@@ -218,3 +218,25 @@ describe('PluginDetail skill read failures', () => {
     expect(rowsOf('skill')).toHaveLength(1)
   })
 })
+
+describe('PluginDetail enabled switch', () => {
+  const sw = () => container.querySelector('[data-testid="plugin-detail-switch"]') as HTMLButtonElement
+  const button = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement
+
+  it('is disabled when the on/off state is unknown; the other actions stay available', async () => {
+    installApi('1.0.1')
+    await render(makeRow({ enabled: undefined }))
+    expect(sw().disabled).toBe(true)
+    expect(button('plugin-menu').disabled).toBe(false)
+    expect(button('plugin-reveal').disabled).toBe(false)
+    expect(button('plugin-open-in-skills').disabled).toBe(false)
+    expect(container.querySelector('[data-testid="config-saved-line"]')).toBeNull()
+  })
+
+  it('works when the plugin is known to be off', async () => {
+    installApi('1.0.1')
+    await render(makeRow({ enabled: false }))
+    expect(sw().disabled).toBe(false)
+    expect(container.querySelector('[data-testid="config-saved-line"]')).not.toBeNull()
+  })
+})

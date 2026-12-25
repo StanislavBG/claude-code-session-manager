@@ -305,4 +305,95 @@ describe('Plugins list + detail: enable switch, file card, filter, + Add, inline
     expect(q('[data-testid="config-file-card"]')?.textContent).toContain('0 on')
     act(() => root.unmount())
   })
+
+  describe('when plugins.list rejects', () => {
+    const switchFor = (name: string) => rowFor(name).querySelector('[data-testid="plugin-enabled-switch"]') as HTMLButtonElement
+    const detailSwitch = () => q('[data-testid="plugin-detail-switch"]') as HTMLButtonElement
+    const listFails = (api: ReturnType<typeof installApi>) => api.plugins.list.mockRejectedValue(new Error('EACCES'))
+    const errors = async () => {
+      const { useToast } = await import('../../../state/toast')
+      return useToast.getState().history.filter((t) => t.kind === 'error').map((t) => t.message)
+    }
+    /** Fires the `plugins` config:changed event, which re-reads the list. */
+    async function refresh(api: ReturnType<typeof installApi>) {
+      const calls = api.config.onChanged.mock.calls as unknown as Array<[(info: { area: string; path: string }) => void]>
+      act(() => calls.forEach(([cb]) => cb({ area: 'plugins', path: '' })))
+      await flushAsync(20)
+    }
+
+    it('first load: rows show with no known state, switches are disabled and one toast says so', async () => {
+      const api = installApi({ plugins: [{ name: 'alpha' }, { name: 'demo', enabled: true }] })
+      listFails(api)
+      const root = await mount()
+      expect(rowNames()).toEqual(['alpha', 'demo'])
+      expect(switchFor('demo').disabled).toBe(true)
+      expect(detailSwitch().disabled).toBe(true)
+      expect((q('[data-testid="plugin-menu"]') as HTMLButtonElement).disabled).toBe(false)
+      expect(q('[data-testid="config-file-card"]')?.textContent).not.toContain('0 on')
+      expect(q('[role="alert"]')).toBeNull()
+      expect(await errors()).toEqual(['Plugins: could not read the on/off state: EACCES'])
+      act(() => root.unmount())
+    })
+
+    it('a failed refresh keeps the state of the last good read, including a plugin that list left out', async () => {
+      const api = installApi({ plugins: [{ name: 'alpha' }, { name: 'demo', enabled: true }] })
+      const listed = (await api.plugins.list()).filter((p) => p.name === 'demo')
+      api.plugins.list.mockResolvedValue(listed)
+      const root = await mount()
+      listFails(api)
+      await refresh(api)
+      expect(switchFor('demo').getAttribute('aria-checked')).toBe('true')
+      expect(switchFor('demo').disabled).toBe(false)
+      expect(switchFor('alpha').getAttribute('aria-checked')).toBe('false')
+      expect(switchFor('alpha').disabled).toBe(false)
+      expect(await errors()).toHaveLength(1)
+      act(() => root.unmount())
+    })
+
+    it('a switch changed by a successful setEnabled keeps its new state', async () => {
+      const api = installApi({ plugins: [{ name: 'alpha', enabled: true }, { name: 'demo' }] })
+      const root = await mount()
+      listFails(api)
+      act(() => switchFor('demo').click())
+      await flushAsync(20)
+      expect(switchFor('demo').getAttribute('aria-checked')).toBe('true')
+      expect(switchFor('alpha').getAttribute('aria-checked')).toBe('true')
+      expect(await errors()).toHaveLength(1)
+      act(() => root.unmount())
+    })
+
+    it('a switch whose setEnabled failed keeps its old state', async () => {
+      const api = installApi()
+      const root = await mount()
+      listFails(api)
+      api.plugins.setEnabled.mockResolvedValue({ ok: false })
+      act(() => switchFor('demo').click())
+      await flushAsync(20)
+      expect(switchFor('demo').getAttribute('aria-checked')).toBe('false')
+      act(() => root.unmount())
+    })
+
+    it('an outdated load stays quiet', async () => {
+      const api = installApi({ plugins: [{ name: 'demo', enabled: true }] })
+      const root = await mount()
+      let reject!: (e: Error) => void
+      api.plugins.list.mockImplementationOnce(() => new Promise((_, r) => { reject = r }))
+      await refresh(api)
+      await refresh(api)
+      reject(new Error('EACCES'))
+      await flushAsync(20)
+      expect(await errors()).toEqual([])
+      expect(switchFor('demo').getAttribute('aria-checked')).toBe('true')
+      act(() => root.unmount())
+    })
+
+    it('a manifest failure still gives its single toast', async () => {
+      const api = installApi()
+      listFails(api)
+      api.config.readJson.mockRejectedValue(new Error('boom'))
+      const root = await mount()
+      expect(await errors()).toEqual(['Plugins: could not read installed_plugins.json: boom'])
+      act(() => root.unmount())
+    })
+  })
 })

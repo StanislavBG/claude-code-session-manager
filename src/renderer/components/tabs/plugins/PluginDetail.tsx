@@ -306,7 +306,7 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
               <PluginSwitch
                 name={row.name}
                 enabled={enabled}
-                disabled={!row.key || busy}
+                disabled={!row.key || row.enabled === undefined || busy}
                 onToggle={() => onToggle(row)}
                 testId="plugin-detail-switch"
               />
@@ -403,7 +403,7 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
           </span>
         </ConfigCard>
 
-        <ConfigSavedLine text={SAVED_TEXT} />
+        {row.enabled !== undefined && <ConfigSavedLine text={SAVED_TEXT} />}
       </div>
     </div>
   )

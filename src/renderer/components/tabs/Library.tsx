@@ -5,6 +5,7 @@ import { Button } from '../ui/Button'
 import { distinctPlaceholders, fillPlaceholders, type Placeholder } from '../../lib/mcpPlaceholders'
 import { useHomeDir } from '../../lib/useHomeDir'
 import { listSkillEntries } from '../../lib/listSkills'
+import { skillErrorsText } from '../../lib/pluginSkills'
 import { listMarketplacePlugins, type MarketplacePlugin } from '../../lib/pluginMarketplaces'
 import { copyText } from '../../lib/clipboard'
 import { toast } from '../../state/toast'
@@ -246,8 +247,12 @@ export function SkillsLibrary() {
 
   const refresh = async () => {
     if (!home) return
-    const { entries } = await listSkillEntries(`${home}/.claude/skills`)
+    const base = `${home}/.claude/skills`
+    // A folder that does not exist lists as empty with no error.
+    const { entries, errors } = await listSkillEntries(base)
     setInstalled(new Set(entries.map((e) => e.name)))
+    const failed = skillErrorsText(errors, base)
+    if (failed) toast.error(`Skills library: ${failed}`)
   }
 
   useEffect(() => {
@@ -323,8 +328,9 @@ export function PluginsLibrary() {
       for (const p of (await window.api.plugins?.list?.()) ?? []) {
         if (p.enabled) ids.add(p.name)
       }
-    } catch {
-      /* list unavailable — dir signal still stands */
+    } catch (err) {
+      // The dir signal still stands.
+      toast.error(`Plugins library: could not read the installed plugins: ${err instanceof Error ? err.message : String(err)}`)
     }
     setInstalled(ids)
   }

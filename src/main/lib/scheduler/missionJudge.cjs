@@ -13,7 +13,8 @@
  * explicit: the model the judge mission resolves to (sm's model), else 'sonnet'.
  *
  * Never throws. Results: { ok: true, scored, fixes, note, costUsd, model } /
- * { ok: false, error, retryLater? }.
+ * { ok: false, error, retryLater?, cancelled? }. `signal` (AbortSignal) stops a
+ * running judge with its children: that reads as cancelled, never as a failure.
  */
 
 const fs = require('node:fs');
@@ -25,6 +26,7 @@ const schedulerPaths = require('./schedulerPaths.cjs');
 const TIMEOUT_MS = 15 * 60 * 1000;
 const TOOLS = 'Read,Grep,Glob';
 const SCORE_STEPS = Array.from({ length: 19 }, (_, i) => 1 + i * 0.5);
+const CANCELLED = Object.freeze({ ok: false, cancelled: true, error: 'cancelled' });
 const NOT_RETRIED = /rate.?limit|usage.?limit|hit your .*limit|reached your .*limit|not logged in|please run \/login|invalid api key|authentication|unauthenticated|\b401\b|\b429\b/i;
 
 function judgeSchemaFor(brief) {
@@ -123,17 +125,17 @@ function comparePrompt(brief) {
   ].join('\n');
 }
 
-async function callOnce({ prompt, mission, schema, step, projectCwd, cwd, denyRead, deps }) {
+async function callOnce({ prompt, mission, schema, step, projectCwd, cwd, denyRead, signal, deps }) {
   const run = deps.runClaudeP || require('../claude/runClaudeP.cjs').runClaudeP;
   const model = mission.fm?.model || 'sonnet';
   const res = await run(prompt, {
     cwd, model, systemPrompt: mission.body, tools: TOOLS, jsonSchema: schema,
-    timeoutMs: TIMEOUT_MS, env: 'clean', ledger: { cwd: projectCwd, step }, denyRead,
+    timeoutMs: TIMEOUT_MS, env: 'clean', ledger: { cwd: projectCwd, step }, denyRead, signal,
   });
   return { res, model };
 }
 
-async function runMissionJudge({ brief, judgeDir, projectCwd, deps = {} }) {
+async function runMissionJudge({ brief, judgeDir, projectCwd, signal = null, deps = {} }) {
   const mission = loadJudgeMission(deps);
   if (!mission) return { ok: false, error: 'judge mission not found' };
   try {
@@ -141,7 +143,8 @@ async function runMissionJudge({ brief, judgeDir, projectCwd, deps = {} }) {
     return await withTempCopy(judgeDir, denyRead, async (cwd) => {
       let error = 'judge failed';
       for (let attempt = 0; attempt < 2; attempt++) {
-        const { res, model } = await callOnce({ prompt: judgePrompt(brief), mission, schema: judgeSchemaFor(brief), step: 'mission-judge', projectCwd, cwd, denyRead, deps });
+        const { res, model } = await callOnce({ prompt: judgePrompt(brief), mission, schema: judgeSchemaFor(brief), step: 'mission-judge', projectCwd, cwd, denyRead, signal, deps });
+        if (res?.cancelled || signal?.aborted) return CANCELLED;
         if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
         if (res?.ok) {
           const scored = scoreRound(brief, res.structured);
@@ -160,14 +163,15 @@ async function runMissionJudge({ brief, judgeDir, projectCwd, deps = {} }) {
 }
 
 /** order = [first, second]: what x and y are (e.g. ['new', 'best']). Returns { ok: true, closer: order[i], costUsd, model }. */
-async function runMissionCompare({ brief, compareDir, projectCwd, order, deps = {} }) {
+async function runMissionCompare({ brief, compareDir, projectCwd, order, signal = null, deps = {} }) {
   const mission = loadJudgeMission(deps);
   if (!mission) return { ok: false, error: 'judge mission not found' };
   if (!Array.isArray(order) || order.length !== 2) return { ok: false, error: 'order must name x and y' };
   try {
     const denyRead = deniedFolders(projectCwd);
     return await withTempCopy(compareDir, denyRead, async (cwd) => {
-      const { res, model } = await callOnce({ prompt: comparePrompt(brief), mission, schema: compareSchema(), step: 'mission-compare', projectCwd, cwd, denyRead, deps });
+      const { res, model } = await callOnce({ prompt: comparePrompt(brief), mission, schema: compareSchema(), step: 'mission-compare', projectCwd, cwd, denyRead, signal, deps });
+      if (res?.cancelled || signal?.aborted) return CANCELLED;
       if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
       const pick = res?.structured?.closer;
       if (!res?.ok || (pick !== 'x' && pick !== 'y')) return { ok: false, error: res?.error || 'comparison gave no answer' };

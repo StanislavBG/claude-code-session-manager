@@ -277,7 +277,7 @@ test('cancel after round 1: nothing lands, the branch and the record stay', asyn
   expect((await readRow()).status).toBe('failed');
   expectNothingLanded();
   expect(pin('round-1')).toBe(branch());
-  expect(record()).toMatchObject({ status: 'running', stopReason: 'cancelled', rounds: [{ n: 1, total: 5 }] });
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'cancelled', rounds: [{ n: 1, status: 'judge-pending' }] });
 }, 60_000);
 
 test('a rate limit after round 1: back to pending, nothing on the base branch', async () => {

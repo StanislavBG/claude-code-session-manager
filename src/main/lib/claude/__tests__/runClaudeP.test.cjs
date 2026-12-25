@@ -382,3 +382,59 @@ test('denyRead that is not a list of absolute folders is refused, never dropped'
     expect(res.error).toMatch(/denyRead/);
   }
 });
+
+/** A stub that reports [own pid, child pid, own process group] and then sleeps. */
+function sleeperStub(dir) {
+  const file = path.join(dir, 'pids.json');
+  process.env.SM_CLAUDE_BIN = writeClaudeStub({
+    body: `
+if (process.argv.indexOf('-p') < 0) { process.stdout.write('stub 0.0.0\\n'); process.exit(0); }
+const fs = require('node:fs');
+const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+const pgrp = Number(require('node:child_process').execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }));
+fs.writeFileSync(${JSON.stringify(`${file}.tmp`)}, JSON.stringify([process.pid, child.pid, pgrp]));
+fs.renameSync(${JSON.stringify(`${file}.tmp`)}, ${JSON.stringify(file)});
+setTimeout(() => {}, 20000);
+`,
+  });
+  return async () => {
+    await vi.waitFor(() => expect(fs.existsSync(file)).toBe(true), { timeout: 15_000 });
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  };
+}
+const running = (pid) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^\d+ \(.*\) Z/s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return process.platform !== 'linux'; }
+};
+
+test('an abort kills the process group and resolves as cancelled', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const pids = sleeperStub(dir);
+  const stop = new AbortController();
+  const run = runClaudeP('hello', { timeoutMs: 60_000, signal: stop.signal });
+  const [pid, child, pgrp] = await pids();
+  expect(pgrp).toBe(pid);
+  stop.abort();
+  expect(await run).toMatchObject({ ok: false, error: 'cancelled', cancelled: true });
+  await vi.waitFor(() => expect([pid, child].some(running)).toBe(false), { timeout: 5_000 });
+  fs.rmSync(dir, { recursive: true, force: true });
+}, 30_000);
+
+test('a signal that has aborted already starts nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  sleeperStub(dir);
+  expect(await runClaudeP('hello', { signal: AbortSignal.abort() })).toMatchObject({ ok: false, cancelled: true });
+  expect(fs.existsSync(path.join(dir, 'pids.json'))).toBe(false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('without a signal the child stays in the caller process group', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runclaudep-'));
+  const pids = sleeperStub(dir);
+  const run = runClaudeP('hello', { timeoutMs: 3_000 });
+  const [pid, child, pgrp] = await pids();
+  expect(pgrp).not.toBe(pid);
+  expect(await run).toMatchObject({ ok: false, error: 'timeout' });
+  try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ }
+  fs.rmSync(dir, { recursive: true, force: true });
+}, 30_000);

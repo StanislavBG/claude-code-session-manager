@@ -134,6 +134,24 @@ describe('runMissionLoop', () => {
     expect((await runMissionLoop(env3.opts)).stopReason).toBe('no-evidence');
   });
 
+  it('a cancel during judging leaves the round judge-pending, whatever the judge answered', async () => {
+    for (const answer of [scored(9, true), { ok: false, error: 'exit 1' }, { ok: false, retryLater: true }]) {
+      const env = setup({ judges: [answer], cancelAfter: 2 });
+      const r = await runMissionLoop(env.opts);
+      expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'cancelled', land: false });
+      expect(last(env)).toMatchObject({ status: 'running', bestRound: null, rounds: [{ n: 1, status: 'judge-pending' }] });
+      expect(last(env).rounds[0].scores).toBeUndefined();
+    }
+  });
+
+  it('a cancelled comparison leaves the newer round judge-pending', async () => {
+    const env = setup({ judges: [scored(6), scored(6)], cmps: [{ ok: false, cancelled: true, error: 'cancelled' }] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ stopReason: 'cancelled', land: false });
+    expect(r.bestRound.n).toBe(1);
+    expect(last(env).rounds.map((x) => x.status)).toEqual(['scored', 'judge-pending']);
+  });
+
   it('cancel between rounds keeps the record running', async () => {
     const env = setup({ judges: [scored(4), scored(5)], cancelAfter: 1 });
     const r = await runMissionLoop(env.opts);

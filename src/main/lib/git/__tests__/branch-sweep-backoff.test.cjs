@@ -24,6 +24,9 @@ const {
   recordBranchFailure,
   takeUnreportedGiveUps,
   listGivenUpBranches,
+  mergeSweepChanges,
+  markCancelledBranch,
+  clearCancelledBranch,
   BRANCH_SWEEP_MAX_FAILURES,
   BRANCH_SWEEP_BACKOFF_BASE_MS,
 } = require('../branchSweep.cjs');
@@ -204,4 +207,35 @@ test('a garbled state file loads as empty instead of throwing', async () => {
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
   fs.writeFileSync(stateFile, '{not json', 'utf8');
   expect(await loadBranchSweepBackoff(stateFile)).toEqual({ version: 1, branches: {} });
+});
+
+test('a cancelled row is never merged, also without a backoff state', async () => {
+  git(['checkout', '-q', '-b', 'sm-job/stop'], repoCwd);
+  git(['commit', '-q', '--allow-empty', '-m', 'x'], repoCwd);
+  fs.writeFileSync(path.join(repoCwd, 'stop.txt'), 'x\n', 'utf8');
+  git(['add', '-A'], repoCwd);
+  git(['commit', '-q', '-m', 'stop work'], repoCwd);
+  git(['checkout', '-q', '-'], repoCwd);
+  const jobs = [{ slug: 'stop', status: 'failed', cancelledAt: '2026-12-25T00:00:00Z' }];
+  const { results } = await sweepStrandedJobBranches({ cwd: repoCwd, jobs, attemptedBranches: new Set() });
+  expect(results).toEqual([{ branch: 'sm-job/stop', slug: 'stop', action: 'gave-up', reason: 'cancelled' }]);
+  const b = await boot(jobs, 1);
+  expect(b.report).toEqual([]);
+  expect((await boot([], 2)).sweep.results[0].action).toBe('skip-gave-up');
+});
+
+test('a cancel keeps a mission entry; clearing touches only cancelled entries', () => {
+  const state = { version: 1, branches: { m: { gaveUp: true, gaveUpReason: 'mission-branch' } } };
+  expect(markCancelledBranch(state, 'm', { now: 1, slug: 'm' })).toBe(false);
+  expect(clearCancelledBranch(state, 'm')).toBe(false);
+  expect(markCancelledBranch(state, 'o', { now: 1, slug: 'o' })).toBe(true);
+  expect(clearCancelledBranch(state, 'o')).toBe(true);
+  expect(Object.keys(state.branches)).toEqual(['m']);
+});
+
+test('mergeSweepChanges applies the sweep changes but keeps what was written meanwhile', () => {
+  const before = { a: { failures: 1 }, b: { failures: 1 }, c: { failures: 1 } };
+  const fresh = { branches: { a: { failures: 1 }, b: { gaveUp: true }, c: { failures: 1 }, d: { gaveUp: true } } };
+  mergeSweepChanges(fresh, before, { a: { failures: 2 }, b: { failures: 2 }, d: { failures: 1 } });
+  expect(fresh.branches).toEqual({ a: { failures: 2 }, b: { gaveUp: true }, d: { gaveUp: true } });
 });

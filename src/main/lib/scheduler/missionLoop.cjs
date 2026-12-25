@@ -162,8 +162,15 @@ async function runMissionLoop(opts) {
 
   // Judge round n (record already holds it as 'judge-pending'). Returns a final result or null to go on.
   async function judgeRound(round) {
+    const unjudged = { ...round };
+    // Cancelled while judged: the round stays as it was, judged first when the job runs again.
+    const cancelJudging = () => {
+      rounds[rounds.indexOf(round)] = unjudged;
+      return pause('cancelled', 'cancelled');
+    };
     let res;
     try { res = await judge({ brief, n: round.n, projectCwd, epicId: job.epicId, slug: job.slug }); } catch (e) { res = { ok: false, error: errText(e) }; }
+    if (res?.cancelled || await cancelled()) return cancelJudging();
     if (res?.retryLater) {
       log(`judge rate limited on round ${round.n}; it is judged first next dispatch`);
       return pause('rate-limited', res.error || 'judge rate limited');
@@ -180,11 +187,13 @@ async function runMissionLoop(opts) {
       const before = bestRound(since.slice(0, since.indexOf(round)));
       const done = rounds.filter((r) => r.beatsBest !== undefined).length;
       const order = done % 2 === 0 ? ['new', 'best'] : ['best', 'new'];
+      let cmp;
       try {
-        const cmp = await opts.compare({ brief, projectCwd, n: round.n, newRound: round.n, bestRound: before.n, order });
+        cmp = await opts.compare({ brief, projectCwd, n: round.n, newRound: round.n, bestRound: before.n, order });
         if (cmp?.ok && (cmp.closer === 'new' || cmp.closer === 'best')) round.beatsBest = cmp.closer === 'new';
         else log(`comparison failed: ${cmp?.error || 'no answer'}`);
       } catch (e) { log(`comparison failed: ${errText(e)}`); }
+      if (cmp?.cancelled || await cancelled()) return cancelJudging();
     }
     save('running');
     await progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: best()?.n ?? null });

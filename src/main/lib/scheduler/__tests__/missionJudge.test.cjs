@@ -75,6 +75,17 @@ describe('missionJudge', () => {
     expect(f.seen).toHaveLength(1);
   });
 
+  it('a stopped judge or comparison reads as cancelled and is not retried', async () => {
+    const stop = new AbortController();
+    const seen = [];
+    const run = async (_p, o) => { seen.push(o.signal); stop.abort(); return { ok: false, error: 'cancelled', cancelled: true }; };
+    const d = { runClaudeP: run, resolveMission: () => mission };
+    const j = await runMissionJudge({ brief, judgeDir: mkDir(), projectCwd: '/p', signal: stop.signal, deps: d });
+    const c = await runMissionCompare({ brief, compareDir: mkDir(), projectCwd: '/p', order: ['new', 'best'], signal: stop.signal, deps: d });
+    for (const r of [j, c]) expect(r).toEqual({ ok: false, cancelled: true, error: 'cancelled' });
+    expect(seen).toEqual([stop.signal, stop.signal]);
+  });
+
   it('missing judge mission', async () => {
     const f = fake([{ ok: true, structured: good }]);
     const r = await runMissionJudge({ brief, judgeDir: mkDir(), projectCwd: '/p', deps: { runClaudeP: f.fn, resolveMission: () => null } });

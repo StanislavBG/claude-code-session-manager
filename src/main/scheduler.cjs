@@ -93,6 +93,9 @@ const {
   sweepStrandedJobBranches,
   loadBranchSweepBackoff,
   saveBranchSweepBackoff,
+  mergeSweepChanges,
+  markCancelledBranch,
+  clearCancelledBranch,
   takeUnreportedGiveUps,
   emptyBackoffState: emptyBranchSweepBackoffState,
 } = require('./lib/git/branchSweep.cjs');
@@ -7093,6 +7096,7 @@ async function performMechanicalRecovery(job, target) {
   });
   if (integration.ok) {
     await jobWorktree.cleanupJobWorktree({ cwd: target.cwd, dir: undefined, branch: target.branch, keepBranch: false });
+    if (job.mission) await dropMissionPins(target.cwd, job.slug);
   }
   let becameCompleted = false;
   await mutate((s) => {
@@ -10942,8 +10946,10 @@ function spawnJob(...args) { return trackInFlight(spawnJobUntracked(...args)); }
 const MISSION_WORKTREE_RETRY_MS = 60_000;
 const missionWorktreeHolds = new Map();
 
-// Missions whose loop runs in this process right now. Empty after a restart.
-const missionsInFlight = new Set();
+// Missions whose loop runs in this process right now: slug → the AbortController
+// that stops a judge. Empty after a restart.
+/** @type {Map<string, AbortController>} */
+const missionsInFlight = new Map();
 // Those of them a person reset meanwhile: the loop must end and write nothing more.
 const missionsReset = new Set();
 
@@ -10970,11 +10976,30 @@ async function holdMissionWithoutWorktree(job, why) {
  * branch may only be landed by its own loop, so the sweep is told to leave it.
  */
 async function keepMissionBranchFromSweep(cwd, branch, slug) {
-  const file = branchSweepBackoffFile(cwd);
-  const state = file ? await loadBranchSweepBackoff(file) : (branchSweepBackoffFallback.get(cwd) ?? emptyBranchSweepBackoffState());
-  state.branches[branch] = { failures: 0, gaveUp: true, gaveUpAt: Date.now(), gaveUpReason: 'mission-branch', slug, reported: true };
-  if (file) await saveBranchSweepBackoff(file, state);
-  else branchSweepBackoffFallback.set(cwd, state);
+  await editBranchSweepState(cwd, (state) => {
+    state.branches[branch] = { failures: 0, gaveUp: true, gaveUpAt: Date.now(), gaveUpReason: 'mission-branch', slug, reported: true };
+  });
+}
+
+/**
+ * Keeps the sweep off the branches of cancelled jobs. On disk, because the queue
+ * row may be dismissed or archived while the branch stays. Never throws: while the
+ * row is there, the sweep reads the cancel from it.
+ */
+async function keepCancelledBranchesFromSweep(cwd, slugs) {
+  try {
+    await editBranchSweepState(cwd, (state) => {
+      const marked = slugs.map((slug) => markCancelledBranch(state, jobWorktree.branchNameFor(slug), { now: Date.now(), slug }));
+      return marked.includes(true);
+    });
+  } catch (e) { console.warn(`[scheduler] ${slugs.join(', ')}: cancelled branch not marked for the sweep: ${e?.message ?? e}`); }
+}
+
+/** A reset runs the job again, so a branch it strands may be swept as usual. Never throws. */
+async function releaseCancelledBranch(cwd, slug) {
+  try {
+    await editBranchSweepState(cwd, (state) => clearCancelledBranch(state, jobWorktree.branchNameFor(slug)));
+  } catch (e) { console.warn(`[scheduler] ${slug}: cancelled branch not released to the sweep: ${e?.message ?? e}`); }
 }
 
 /** The queue row's view of a mission record (numbers only; see ScheduleJobMissionProgressSchema). */
@@ -11407,18 +11432,20 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
  * ends it. Holds no slot of its own: the maker has ended while a judge runs, so
  * the job's one slot covers both. Never throws.
  *
+ * `signal` aborts when a person cancels the job; it stops a judge that is running.
+ *
  * A record from an earlier dispatch decides where it starts (planMissionRestart).
  * @returns {Promise<{ res: any, land: boolean, halted: boolean, landedAs?: string|null, waiting?: boolean }>} `land` =
  *   the branch stands on the best round and may be integrated; `landedAs` = the
  *   best round is on the base branch already, as this commit; `waiting` = it split
  *   and goes on once its children have ended.
  */
-async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun }) {
+async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun, signal = null }) {
   const { slug, epicId } = job;
   const log = (m) => console.log(`[scheduler] ${slug}: mission: ${m}`);
   const git = missionGit({ worktree, projectCwd, carriedPaths });
   const missionFiles = path.join(worktree.dir, '.sm-mission');
-  const isCancelled = async () => missionsReset.has(slug) || isRunCancelled(slug, runId);
+  const isCancelled = async () => Boolean(signal?.aborted) || missionsReset.has(slug) || isRunCancelled(slug, runId);
   let record = { status: 'running', stopReason: null, bestRound: null, rounds: [] };
   let maxRounds = 0;
   let round = 0;
@@ -11608,11 +11635,11 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
           hadTurn = true;
           return run;
         },
-        judge: ({ n }) => runMissionJudge({ brief, judgeDir: path.join(dir, 'rounds', String(n), 'judge'), projectCwd }),
+        judge: ({ n }) => runMissionJudge({ brief, judgeDir: path.join(dir, 'rounds', String(n), 'judge'), projectCwd, signal }),
         compare: ({ n, newRound, bestRound, order }) => {
           const [roundX, roundY] = order.map((o) => (o === 'new' ? newRound : bestRound));
           const compareDir = missionStore.buildCompareDir({ cwd: projectCwd, epicId, slug, brief, n, roundX, roundY });
-          return runMissionCompare({ brief, compareDir, projectCwd, order });
+          return runMissionCompare({ brief, compareDir, projectCwd, order, signal });
         },
       });
       if (notStarted) {
@@ -12137,9 +12164,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         });
       }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined);
       if (job.mission) {
-        missionsInFlight.add(job.slug);
+        const stop = new AbortController();
+        missionsInFlight.set(job.slug, stop);
         try {
-          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null, waiting: missionWaiting = false } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null, waiting: missionWaiting = false } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun, signal: stop.signal }));
         } finally {
           missionsInFlight.delete(job.slug);
           missionsReset.delete(job.slug);
@@ -14682,6 +14710,8 @@ const branchSweepAttempted = new Set();
 // Fallback backoff state for a project whose ops root cannot be written
 // (ephemeral/unprovable cwd) — keyed by cwd, lives for the process only.
 const branchSweepBackoffFallback = new Map();
+// Last queued edit per state file: a cancel, a dispatch and the sweep may all write it.
+const branchSweepStateEdits = new Map();
 const BRANCH_SWEEP_NEEDS_YOU_APP = 'session-manager';
 const BRANCH_SWEEP_BACKOFF_FILE = 'branch-sweep-backoff.json';
 
@@ -14696,6 +14726,26 @@ function branchSweepBackoffFile(cwd) {
   }
 }
 
+/** The backoff state of `cwd`, from disk or, for an unwritable project, from memory. */
+async function readBranchSweepState(cwd, file) {
+  if (file) return loadBranchSweepBackoff(file);
+  return branchSweepBackoffFallback.get(cwd) ?? emptyBranchSweepBackoffState();
+}
+
+/** Read, `edit(state)`, write; one edit at a time per file. An edit that returns false writes nothing. */
+function editBranchSweepState(cwd, edit) {
+  const file = branchSweepBackoffFile(cwd);
+  const key = file ?? cwd;
+  const run = (branchSweepStateEdits.get(key) ?? Promise.resolve()).then(async () => {
+    const state = await readBranchSweepState(cwd, file);
+    if (edit(state) === false) return;
+    if (file) await saveBranchSweepBackoff(file, state);
+    else branchSweepBackoffFallback.set(cwd, state);
+  });
+  branchSweepStateEdits.set(key, run.catch(() => {}));
+  return run;
+}
+
 /**
  * Recover any `sm-job/*` branch left stranded (unmerged, owning row terminal
  * or gone) across every known project — the other half of PRD 1135's
@@ -14705,7 +14755,8 @@ function branchSweepBackoffFile(cwd) {
  * attempt per branch per process lifetime (branchSweepAttempted), gated by a
  * persisted per-(cwd, branch) failure count with exponential backoff
  * (PRD 3494): after BRANCH_SWEEP_MAX_FAILURES failures, or once the owning
- * PRD is skipped/superseded, the branch is given up on — one
+ * PRD is skipped/superseded, the branch is given up on (silently when its job
+ * was cancelled) — one
  * branch_sweep_gave_up audit row per branch, then one cleanup summary (audit
  * row + Needs-you notice) for the pass that stopped any, never one per boot.
  * Never forces anything, never deletes a branch. Never throws.
@@ -14721,12 +14772,11 @@ async function runBranchSweep(jobs, deps = {}) {
       const file = branchSweepBackoffFile(cwd);
       let state;
       try {
-        state = file
-          ? await loadBranchSweepBackoff(file)
-          : (branchSweepBackoffFallback.get(cwd) ?? emptyBranchSweepBackoffState());
+        state = await readBranchSweepState(cwd, file);
       } catch {
         state = emptyBranchSweepBackoffState();
       }
+      const before = structuredClone(state.branches);
       let sweep;
       try {
         sweep = await sweepStrandedJobBranches({
@@ -14760,14 +14810,10 @@ async function runBranchSweep(jobs, deps = {}) {
         stopped.push({ cwd, ...g });
       }
       if (sweep.changed || gaveUp.length) {
-        if (file) {
-          try {
-            await saveBranchSweepBackoff(file, state);
-          } catch (e) {
-            console.warn(`[scheduler] branch sweep backoff save failed for ${cwd}`, e?.message);
-          }
-        } else {
-          branchSweepBackoffFallback.set(cwd, state);
+        try {
+          await editBranchSweepState(cwd, (fresh) => mergeSweepChanges(fresh, before, state.branches));
+        } catch (e) {
+          console.warn(`[scheduler] branch sweep backoff save failed for ${cwd}`, e?.message);
         }
       }
     }
@@ -17331,12 +17377,13 @@ function registerScheduleHandlers() {
       if (!resetJobFields(state.jobs[idx], null, { source: 'ipc:schedule:reset-job' })) {
         return { kind: 'refused', status };
       }
-      return { kind: 'ok' };
+      return { kind: 'ok', cwd: state.jobs[idx].cwd };
     });
     if (outcome.kind === 'not-found') return { ok: false, error: 'not found' };
     if (outcome.kind === 'refused') {
       return { ok: false, error: resetRefusalMessage(outcome.status, { canForce: false }) };
     }
+    await releaseCancelledBranch(outcome.cwd || DEFAULT_PROJECT_CWD, slug);
     await broadcast({ flush: true });
     return { ok: true };
   }));
@@ -18355,12 +18402,13 @@ const remote = {
       if (!resetJobFields(state.jobs[idx], null, { force: opts.force === true, source: 'remote:resetJob' })) {
         return { kind: 'refused', status };
       }
-      return { kind: 'ok' };
+      return { kind: 'ok', cwd: state.jobs[idx].cwd };
     });
     if (outcome.kind === 'not-found') return { ok: false, error: 'not found' };
     if (outcome.kind === 'refused') {
       return { ok: false, error: resetRefusalMessage(outcome.status, { canForce: true }) };
     }
+    await releaseCancelledBranch(outcome.cwd || DEFAULT_PROJECT_CWD, slug);
     await broadcast({ flush: true });
     return { ok: true, slug, status: 'pending' };
   },
@@ -18820,10 +18868,13 @@ const remote = {
     });
     // Stamped before SIGTERM so finalizeJobWorktree (run on executor exit) sees it.
     if (wasRunning && pid) killOrphanClaudePid(pid);
+    // While a mission's round is judged that pid is a maker that has ended.
+    missionsInFlight.get(slug)?.abort();
+    const ended = new Set([slug, ...cascadeEdits.map((e) => e.slug)]);
+    await keepCancelledBranchesFromSweep(job.cwd || DEFAULT_PROJECT_CWD, [...ended]);
     await broadcast({ flush: true });
     const result = { ok: true, slug, status: targetStatus, wasRunning, cwd: job.cwd ?? null, cancelledAt };
     // The parents are cancelled by now, so no pending dependent keeps a child from being cancelled.
-    const ended = new Set([slug, ...cascadeEdits.map((e) => e.slug)]);
     const children = await cancelMissionChildren(state.jobs.filter((j) => ended.has(j.slug) && j.cwd === job.cwd));
     if (children.length) result.children = children;
     if (depPlan) {

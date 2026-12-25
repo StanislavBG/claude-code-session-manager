@@ -22,6 +22,7 @@ const path = require('node:path');
 const { resolveClaudeBin, claudeSpawnTarget } = require('./claudeBin.cjs');
 const { headlessPermissionArgs, ensureCliCapsProbed } = require('./claudeCliCaps.cjs');
 const { buildJobSandboxSettings } = require('./jobSandboxPolicy.cjs');
+const { killTree, detachedSpawnOpts } = require('../process/killTree.cjs');
 const { feedChildStdin } = require('../process/childStdin.cjs');
 const crypto = require('node:crypto');
 const { withProcRole, assertNoCredentials, cleanChildEnv, pathWithUserBins } = require('../process/cleanEnv.cjs');
@@ -69,10 +70,13 @@ function endStatusOf(res) {
  * - denyRead: absolute folders the run may not read → Read/Grep/Glob deny rules in
  *   --settings, beside the credential rules. A list that is not all absolute paths
  *   resolves ok:false: a folder is never silently left readable.
+ * - signal: optional AbortSignal. With one, the child leads its own process group and
+ *   an abort (or the timeout) kills the whole group; an abort resolves
+ *   { ok: false, error: 'cancelled', cancelled: true }. Without one the spawn is unchanged.
  * - deps.taskLedger: test seam (default ../tasks/taskLedger.cjs).
  * - deps.smOwnLedgerCwd: test seam () => string|null (default ./smOwnLedger.cjs).
  */
-async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, cwd = null, jsonSchema = null, denyRead = null, deps = {} } = {}) {
+async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, cwd = null, jsonSchema = null, denyRead = null, signal = null, deps = {} } = {}) {
   if (denyRead != null && !(Array.isArray(denyRead) && denyRead.every((p) => typeof p === 'string' && path.isAbsolute(p)))) {
     return { ok: false, error: 'denyRead must be a list of absolute folders' };
   }
@@ -82,6 +86,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
     if (!okDir) return { ok: false, error: `cwd must be an existing absolute directory: ${String(cwd)}` };
   }
   await ensureCliCapsProbed();
+  if (signal?.aborted) return { ok: false, error: 'cancelled', cancelled: true };
   let ledgerCwd = null;
   let ownMod = null;
   if (ledger) {
@@ -107,7 +112,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       if (!row) taskLedger = null;
     } catch (e) { warnLedgerOnce(e); taskLedger = null; }
   }
-  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema: hasSchema ? jsonSchema : null, denyRead });
+  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema: hasSchema ? jsonSchema : null, denyRead, signal });
   if (hasSchema) res.structured = null;
   if (json && typeof res.out === 'string') {
     try {
@@ -136,8 +141,9 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
   return json ? { ...pub, costUsd: costUsd ?? null, usage: usage ?? null, ...extra } : { ...pub, ...extra };
 }
 
-function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema, denyRead }) {
+function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema, denyRead, signal }) {
   return new Promise((resolve) => {
+    if (signal?.aborted) { resolve({ ok: false, error: 'cancelled', cancelled: true }); return; }
     let bin;
     try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}`, spawnFailed: true }); return; }
     // No spawn cwd is set, so the child inherits process.cwd() — the sandbox roots there.
@@ -159,26 +165,39 @@ function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, c
     const childEnv = withProcRole({ ...baseEnv, SM_KG_INTERNAL: '1' }, 'aux');
     assertNoCredentials(childEnv, { site: 'runClaudeP' }); // named exception: CREDENTIAL_EXCEPTIONS
     let settled = false;
-    const done = (r) => { if (settled) return; settled = true; resolve(r); };
     let child;
-    try {
-      child = spawn(target.command, args, { env: childEnv, ...(cwd ? { cwd } : {}), stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
-    } catch (e) { done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); return; }
-    feedChildStdin(child, prompt);
+    const kill = () => {
+      if (signal) killTree(child.pid, 'SIGKILL');
+      else { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
+    };
+    const onAbort = () => { kill(); done({ ok: false, error: 'cancelled', cancelled: true, out, err }); };
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(r);
+    };
     let out = '';
     let err = '';
+    let timer = null;
+    try {
+      child = spawn(target.command, args, { env: childEnv, ...(cwd ? { cwd } : {}), ...(signal ? detachedSpawnOpts() : {}), stdio: ['pipe', 'pipe', 'pipe'], ...(target.argv0 ? { argv0: target.argv0 } : {}) });
+    } catch (e) { done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    feedChildStdin(child, prompt);
     let killedForSize = false;
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } done({ ok: false, error: 'timeout', out, err }); }, timeoutMs);
+    timer = setTimeout(() => { kill(); done({ ok: false, error: 'timeout', out, err }); }, timeoutMs);
     child.stdout.on('data', (d) => {
       if (out.length > MAX_OUT_BYTES) {
-        if (!killedForSize) { killedForSize = true; try { child.kill('SIGKILL'); } catch { /* */ } }
+        if (!killedForSize) { killedForSize = true; kill(); }
         return;
       }
       out += d;
     });
     child.stderr.on('data', (d) => { if (err.length < MAX_OUT_BYTES) err += d; });
-    child.on('error', (e) => { clearTimeout(timer); done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); });
-    child.on('close', (code) => { clearTimeout(timer); done({ ok: code === 0, code, out, err }); });
+    child.on('error', (e) => { done({ ok: false, error: e?.message || 'spawn error', spawnFailed: true }); });
+    child.on('close', (code) => { done({ ok: code === 0, code, out, err }); });
   });
 }
 

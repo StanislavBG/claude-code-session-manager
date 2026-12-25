@@ -21,6 +21,7 @@
 
 const gitWorktree = require('./gitWorktree.cjs');
 const { execGit: sharedExecGit } = require('./gitExec.cjs');
+const { isCancelledRow } = require('../scheduler/cancelledRow.cjs');
 const { readJsonOr, writeJsonAtomic } = require('../util/atomicFs.cjs');
 
 // Thin re-shape over the shared gitExec.execGit — kept so call sites below
@@ -68,6 +69,7 @@ const BRANCH_SWEEP_MAX_FAILURES = 3;
 const BRANCH_SWEEP_BACKOFF_BASE_MS = 60 * 60 * 1000; // 1 h, doubled per failure
 // Row statuses that mean "this PRD will never run again" — a branch they own
 // has nothing left to recover into.
+const CANCELLED_REASON = 'cancelled';
 const GIVE_UP_ROW_STATUSES = new Set(['skipped', 'cancelled', 'superseded']);
 
 /** Empty backoff state: `{ version, branches: { [branch]: entry } }`. */
@@ -107,13 +109,44 @@ async function saveBranchSweepBackoff(file, state) {
 }
 
 /**
- * prdGiveUpReason(row) → 'prd-skipped' | 'prd-superseded' | null. A row whose
+ * mergeSweepChanges(fresh, before, after): copy onto `fresh` the entries a sweep
+ * changed. A sweep can take minutes; an entry someone else wrote meanwhile (a
+ * cancel) wins over the sweep's own. `before`/`after` are `branches` maps.
+ */
+function mergeSweepChanges(fresh, before, after) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (same(before[branch], after[branch]) || !same(fresh.branches[branch], before[branch])) continue;
+    if (after[branch]) fresh.branches[branch] = after[branch];
+    else delete fresh.branches[branch];
+  }
+}
+
+/** The branch of a job a person cancelled is theirs to land or delete. Silent: they know. */
+function markCancelledBranch(state, branch, { now, slug }) {
+  const entry = state.branches[branch];
+  // A mission's own entry already keeps the branch, and outlives a reset.
+  if (entry?.gaveUp && entry.gaveUpReason === 'mission-branch') return false;
+  state.branches[branch] = { ...markGaveUp(entry, { now, reason: CANCELLED_REASON, slug }), reported: true };
+  return true;
+}
+
+/** Undo markCancelledBranch when the job runs again. False when there was nothing to undo. */
+function clearCancelledBranch(state, branch) {
+  if (state.branches[branch]?.gaveUpReason !== CANCELLED_REASON) return false;
+  delete state.branches[branch];
+  return true;
+}
+
+/**
+ * prdGiveUpReason(row) → 'prd-skipped' | 'prd-superseded' | 'cancelled' | null. A row whose
  * PRD was skipped, cancelled or superseded will never run again, so its
  * stranded branch is given up on without another merge attempt.
  */
 function prdGiveUpReason(row) {
   if (!row || typeof row !== 'object') return null;
   if (row.supersededBy) return 'prd-superseded';
+  if (isCancelledRow(row)) return CANCELLED_REASON;
   if (!GIVE_UP_ROW_STATUSES.has(row.status)) return null;
   return row.status === 'skipped' ? 'prd-skipped' : 'prd-superseded';
 }
@@ -122,7 +155,7 @@ function prdGiveUpReason(row) {
  * decideBranchRetry({ entry, row, now }) → { action, reason } — the pure
  * give-up decision. action is one of:
  *   'given-up' — already given up in an earlier pass (never retried)
- *   'give-up'  — give up now without attempting (reason = prd-skipped/superseded,
+ *   'give-up'  — give up now without attempting (reason = prd-skipped/superseded/cancelled,
  *                or max-failures for a legacy entry already at the cap)
  *   'backoff'  — failed before; next attempt not yet due
  *   'attempt'  — try one bounded integration
@@ -219,7 +252,7 @@ function listGivenUpBranches(state) {
  *
  *   'skip-backoff'       — failed before; its next attempt is not due yet (backoff only)
  *   'skip-gave-up'       — given up in an earlier pass; never retried (backoff only)
- *   'gave-up'            — given up this pass without an attempt: PRD skipped/superseded (backoff only)
+ *   'gave-up'            — given up this pass without an attempt: PRD skipped/superseded (backoff only), or its job was cancelled
  *
  * `backoff` (optional) = `{ state, now }`: a mutable persisted backoff state
  * (see loadBranchSweepBackoff). When given, the sweep consults
@@ -282,7 +315,8 @@ async function sweepStrandedJobBranches({ cwd, jobs, attemptedBranches, backoff 
         continue;
       }
       if (decision.action === 'give-up') {
-        bo.state.branches[branch] = markGaveUp(bo.state.branches[branch], { now: bo.now, reason: decision.reason, slug });
+        if (decision.reason === CANCELLED_REASON) markCancelledBranch(bo.state, branch, { now: bo.now, slug });
+        else bo.state.branches[branch] = markGaveUp(bo.state.branches[branch], { now: bo.now, reason: decision.reason, slug });
         changed = true;
         results.push({ branch, slug, action: 'gave-up', reason: decision.reason });
         continue;
@@ -291,6 +325,9 @@ async function sweepStrandedJobBranches({ cwd, jobs, attemptedBranches, backoff 
         results.push({ branch, slug, action: 'skip-backoff', nextAttemptAt: bo.state.branches[branch].nextAttemptAt });
         continue;
       }
+    } else if (isCancelledRow(row)) {
+      results.push({ branch, slug, action: 'gave-up', reason: CANCELLED_REASON });
+      continue;
     }
     attempted.add(attemptKey);
     // baseBranch: read off the job row when one still exists (the crash-between-
@@ -328,6 +365,9 @@ module.exports = {
   emptyBackoffState,
   loadBranchSweepBackoff,
   saveBranchSweepBackoff,
+  mergeSweepChanges,
+  markCancelledBranch,
+  clearCancelledBranch,
   prdGiveUpReason,
   decideBranchRetry,
   recordBranchFailure,

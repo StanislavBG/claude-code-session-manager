@@ -225,6 +225,20 @@ describe('buildCoalescedPrompt / drain', () => {
     assert.deepEqual(sent.map(ok), [true, true, false, true]);
   });
 
+  it('sends a lone message that only fits without the header as it is', async () => {
+    const { CHAT_PROMPT_MAX_BYTES } = require('../../../ipcSchemas.cjs');
+    const m = freshModule();
+    const nearLimit = 'x'.repeat(CHAT_PROMPT_MAX_BYTES - 50);
+    for (const prompt of [nearLimit, 'next']) m.defer({ tabId: 't', prompt, kind: 'job-notice', hold: HOLD });
+    const sent = [];
+    const send = async (tabId, prompt) => { sent.push(prompt); return { disposition: 'handed-off' }; };
+    await m.drain({ send });
+    assert.deepEqual(sent, [nearLimit]);
+    await m.drain({ send });
+    assert.ok(sent[1].includes('usage hold') && sent[1].includes('next'));
+    assert.deepEqual(m.entriesFor('t'), []);
+  });
+
   it('keeps entries deferred during a drain, and is single-flight', async () => {
     const m = freshModule();
     m.defer({ tabId: 't1', prompt: 'p1', kind: 'job-notice', hold: HOLD });

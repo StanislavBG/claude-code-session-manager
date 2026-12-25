@@ -47,6 +47,7 @@
  */
 
 const crypto = require('node:crypto');
+const { CHAT_PROMPT_MAX_BYTES } = require('../../ipcSchemas.cjs');
 const { createGuardedEntriesStore } = require('../util/guardedEntriesStore.cjs');
 const { heldSchedulerTurnsPath } = require('./schedulerPaths.cjs');
 
@@ -60,8 +61,6 @@ const REPORT_KINDS = new Set(['settled', 'reviewed']);
 const UNCONFIRMED_SEND = 'unconfirmed-send';
 const LAST_ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_SENDS = 10;
-/** chat:run refuses a prompt over 100 KiB (CHAT_PROMPT_MAX_BYTES in ipcSchemas.cjs). */
-const MAX_BATCH_BYTES = 100 * 1024;
 
 /** @type {null | (() => any)} */
 let holdProvider = null;
@@ -529,13 +528,16 @@ function removeSent(tabId, text) {
 
 /**
  * The oldest messages that fit in one chat prompt, at least one; the others stay stored for
- * the next drain. Pass them oldest first.
+ * the next drain. Pass them oldest first. A message that only fits without the header goes
+ * without it: chat:run would refuse the longer prompt.
  */
 function fitOnePrompt(entries) {
+  const fits = (text) => Buffer.byteLength(text) <= CHAT_PROMPT_MAX_BYTES;
   let prompt = buildCoalescedPrompt(entries.slice(0, 1));
+  if (!fits(prompt)) return { batch: entries.slice(0, 1), prompt: entries[0].prompt };
   for (let n = 2; n <= entries.length; n += 1) {
     const longer = buildCoalescedPrompt(entries.slice(0, n));
-    if (Buffer.byteLength(longer) > MAX_BATCH_BYTES) return { batch: entries.slice(0, n - 1), prompt };
+    if (!fits(longer)) return { batch: entries.slice(0, n - 1), prompt };
     prompt = longer;
   }
   return { batch: entries, prompt };

@@ -1974,6 +1974,7 @@ module.exports = {
   // direct test()/match() containment checks alongside the zod parses.
   SCHEDULE_SLUG_RE,
   SCHEDULE_RUN_ID_RE,
+  CHAT_PROMPT_MAX_BYTES,
   PRD_CREATE_SLUG_RE,
   ENTRY_ID_RE,
   READ_COMMANDS,

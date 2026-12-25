@@ -1,6 +1,7 @@
 /**
  * epicJobReceipt.cjs — sums the scheduler run metadata (`<runId>/<slug>.meta.json`)
- * of one Epic's PRDs, every attempt included, into a cost/usage receipt.
+ * of one Epic's PRDs, every attempt included, into a cost/usage receipt. A mission loop's
+ * earlier rounds (`<slug>.round-<n>….meta.json`, see rotateMissionRoundFiles) count too.
  *
  * Complexity: folder listings are cached per runs root and indexed by slug, so a repeat call
  * lists the runs root plus run dirs younger than 24 hours, then opens only wanted meta files
@@ -15,14 +16,17 @@ const path = require('node:path');
 const { runIdToMs } = require('../../loopEfficiencyHandlers.cjs');
 
 const META_SUFFIX = '.meta.json';
+// Names rotateMissionRoundFiles gives an earlier round. Slugs are kebab-case, so never hold the dot.
+const ROUND_NAME = /^(.+)\.round-\d+(?:-lost-session)?(?:\.\d+)?$/;
 // Same rule as terminalRunOutcome.cjs: a run dir older than this no longer gains meta files.
 const IMMUTABLE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
- * t: run start in epoch ms (NaN when not a run dir name). slugs: meta files seen by the last
- * good listing. final: that listing began when the folder was already old, so it is kept for good.
+ * t: run start in epoch ms (NaN when not a run dir name). slugs: slug -> its meta file names
+ * without the suffix, plain and rounds, seen by the last good listing. final: that listing
+ * began when the folder was already old, so it is kept for good.
  * settledAt: `clock` when the last listing settled, good or failed (0 = never).
- * @typedef {{ t: number, slugs: Set<string>, final: boolean, settledAt: number }} RunEntry
+ * @typedef {{ t: number, slugs: Map<string, string[]>, final: boolean, settledAt: number }} RunEntry
  * @typedef {{ runs: Map<string, RunEntry>, bySlug: Map<string, Set<string>>,
  *   inflight: Map<string, Promise<void>>, rootListedAt: number }} ReceiptIndex
  */
@@ -37,14 +41,14 @@ function __resetReceiptIndexForTests() {
 }
 
 /** Replaces a run's slugs, touching only the index rows that changed. */
-function setSlugs(/** @type {ReceiptIndex} */ index, runId, /** @type {RunEntry} */ entry, /** @type {Set<string>} */ slugs) {
-  for (const slug of entry.slugs) {
+function setSlugs(/** @type {ReceiptIndex} */ index, runId, /** @type {RunEntry} */ entry, /** @type {Map<string, string[]>} */ slugs) {
+  for (const slug of entry.slugs.keys()) {
     if (slugs.has(slug)) continue;
     const runs = index.bySlug.get(slug);
     runs?.delete(runId);
     if (runs?.size === 0) index.bySlug.delete(slug);
   }
-  for (const slug of slugs) {
+  for (const slug of slugs.keys()) {
     if (entry.slugs.has(slug)) continue;
     let runs = index.bySlug.get(slug);
     if (!runs) index.bySlug.set(slug, runs = new Set());
@@ -57,7 +61,7 @@ function setSlugs(/** @type {ReceiptIndex} */ index, runId, /** @type {RunEntry}
 function applyRootListing(/** @type {ReceiptIndex} */ index, /** @type {string[]} */ names, startedAt) {
   for (const runId of names) {
     if (!index.runs.has(runId)) {
-      index.runs.set(runId, { t: runIdToMs(runId), slugs: new Set(), final: false, settledAt: 0 });
+      index.runs.set(runId, { t: runIdToMs(runId), slugs: new Map(), final: false, settledAt: 0 });
     }
   }
   // A listing older than one already applied may lack newer folders: it must not prune them.
@@ -66,7 +70,7 @@ function applyRootListing(/** @type {ReceiptIndex} */ index, /** @type {string[]
   const present = new Set(names);
   for (const [runId, entry] of index.runs) {
     if (present.has(runId)) continue;
-    setSlugs(index, runId, entry, new Set());
+    setSlugs(index, runId, entry, new Map());
     index.runs.delete(runId);
   }
 }
@@ -76,12 +80,16 @@ function listRun(/** @type {ReceiptIndex} */ index, root, runId, old) {
   const pending = index.inflight.get(runId);
   if (pending) return pending;
   const listing = (async () => {
-    /** @type {Set<string>} */
-    const slugs = new Set();
+    /** @type {Map<string, string[]>} */
+    const slugs = new Map();
     let ok = false;
     try {
       for (const f of await fsp.readdir(path.join(root, runId))) {
-        if (f.endsWith(META_SUFFIX)) slugs.add(f.slice(0, -META_SUFFIX.length));
+        if (!f.endsWith(META_SUFFIX)) continue;
+        const name = f.slice(0, -META_SUFFIX.length);
+        const slug = ROUND_NAME.exec(name)?.[1] ?? name;
+        const names = slugs.get(slug);
+        if (names) names.push(name); else slugs.set(slug, [name]);
       }
       ok = true;
     } catch { /* unreadable or gone — stays uncached, so a later call retries */ }
@@ -103,6 +111,17 @@ async function readJson(p) {
 }
 
 /**
+ * Identifies the run a meta describes, or null when it lacks the fields. Rounds of a mission
+ * loop resume one session, so the times are part of it. showBestMissionRound copies the best
+ * round's meta over the plain one, possibly into a later run folder: both give the same key.
+ */
+function runKey(slug, meta) {
+  if (!meta.sessionId || !Number.isFinite(meta.startedAt) || !Number.isFinite(meta.finishedAt)) return null;
+  return JSON.stringify([slug, meta.sessionId, meta.startedAt, meta.finishedAt]);
+}
+
+/**
+ * `runs` counts run folders, not mission rounds; `costKnownRuns` those with a known cost.
  * @param {{ cwd: string, slugs: string[], sinceMs?: number, runsRoot?: string }} opts
  * @returns {Promise<{ runs: number, costUsd: number, costKnownRuns: number, outputTokens: number,
  *   numTurns: number, durationMs: number,
@@ -143,36 +162,52 @@ async function gatherEpicJobReceipt({ cwd, slugs, sinceMs, runsRoot } = /** @typ
     for (const slug of wanted) {
       for (const runId of index.bySlug.get(slug) || []) {
         const entry = index.runs.get(runId);
-        if (entry && entry.t >= since) hits.push({ runId, slug, t: entry.t });
+        if (entry && entry.t >= since) hits.push({ runId, slug, t: entry.t, names: entry.slugs.get(slug) || [] });
       }
     }
     hits.sort((a, b) => a.t - b.t || (a.slug < b.slug ? -1 : 1));
 
-    for (const { runId, slug, t } of hits) {
-      const meta = await readJson(path.join(root, runId, slug + META_SUFFIX));
-      if (!meta || typeof meta !== 'object' || meta.cwd !== cwd) continue;
-      let row = per.get(slug);
-      if (!row) {
-        row = { slug, runs: 0, costUsd: 0, lastExitCode: null, lastFinishedAt: null, lastAt: -Infinity };
-        per.set(slug, row);
+    /** @type {Set<string>} */
+    const counted = new Set();
+    for (const { runId, slug, t, names } of hits) {
+      let found = false;
+      let costKnown = false;
+      for (const name of names) {
+        const meta = await readJson(path.join(root, runId, name + META_SUFFIX));
+        if (!meta || typeof meta !== 'object' || meta.cwd !== cwd) continue;
+        found = true;
+        let row = per.get(slug);
+        if (!row) {
+          row = { slug, runs: 0, costUsd: 0, lastExitCode: null, lastFinishedAt: null, lastAt: -Infinity };
+          per.set(slug, row);
+        }
+        const hasCost = typeof meta.totalCostUsd === 'number' && Number.isFinite(meta.totalCostUsd);
+        if (hasCost) costKnown = true;
+        const key = runKey(slug, meta);
+        if (!key || !counted.has(key)) {
+          if (key) counted.add(key);
+          if (hasCost) {
+            out.costUsd += meta.totalCostUsd;
+            row.costUsd += meta.totalCostUsd;
+          }
+          out.outputTokens += num(meta.outputTokens);
+          out.numTurns += num(meta.numTurns);
+          out.durationMs += num(meta.durationMs);
+        }
+        if (name !== slug) continue; // the plain meta alone tells how the run ended
+        const finishedAt = typeof meta.finishedAt === 'number' ? meta.finishedAt : null;
+        // A copy from an earlier folder finished before this folder began, yet it is this run's result.
+        const at = finishedAt != null ? Math.max(finishedAt, t) : t;
+        if (at >= row.lastAt) {
+          row.lastAt = at;
+          row.lastExitCode = typeof meta.exitCode === 'number' ? meta.exitCode : null;
+          row.lastFinishedAt = finishedAt;
+        }
       }
+      if (!found) continue;
       out.runs += 1;
-      row.runs += 1;
-      if (typeof meta.totalCostUsd === 'number' && Number.isFinite(meta.totalCostUsd)) {
-        out.costUsd += meta.totalCostUsd;
-        out.costKnownRuns += 1;
-        row.costUsd += meta.totalCostUsd;
-      }
-      out.outputTokens += num(meta.outputTokens);
-      out.numTurns += num(meta.numTurns);
-      out.durationMs += num(meta.durationMs);
-      const finishedAt = typeof meta.finishedAt === 'number' ? meta.finishedAt : null;
-      const at = finishedAt != null ? finishedAt : t;
-      if (at >= row.lastAt) {
-        row.lastAt = at;
-        row.lastExitCode = typeof meta.exitCode === 'number' ? meta.exitCode : null;
-        row.lastFinishedAt = finishedAt;
-      }
+      per.get(slug).runs += 1;
+      if (costKnown) out.costKnownRuns += 1;
     }
 
     out.byPrd = [...per.values()]

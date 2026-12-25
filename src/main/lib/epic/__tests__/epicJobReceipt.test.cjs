@@ -242,3 +242,54 @@ test('concurrent cold calls with different windows and slugs match their solo re
   expect(w).toEqual(soloWide);
   expect(c.take()).toEqual(['.', '.', ...ids].sort());
 });
+
+/** The meta of mission round `n`: rounds share one resumed session, so only the times tell them apart. */
+const round = (n, over = {}) => ({
+  sessionId: 'maker', startedAt: n * 1000, finishedAt: n * 1000 + 500, exitCode: 0,
+  totalCostUsd: 10 ** (n - 1), outputTokens: 10 ** (n - 1), numTurns: 10 ** (n - 1), durationMs: 10 ** (n - 1), ...over,
+});
+const loopTotals = (runs, sum, last) => ({
+  runs, costUsd: sum, costKnownRuns: runs, outputTokens: sum, numTurns: sum, durationMs: sum,
+  byPrd: [{ slug: '100-a', runs, costUsd: sum, lastExitCode: last.exitCode, lastFinishedAt: last.finishedAt }],
+});
+
+test('three rounds, the second is best: its copy in the plain file is counted once', async () => {
+  for (const n of [1, 2, 3]) addRun(oldRun(0), `100-a.round-${n}`, round(n));
+  addRun(oldRun(0), '100-a', round(2));
+  expect(await gather(['100-a'])).toEqual(loopTotals(1, 111, round(2)));
+});
+
+test('three rounds, the last is best: the plain file is the third round', async () => {
+  for (const n of [1, 2]) addRun(oldRun(0), `100-a.round-${n}`, round(n));
+  addRun(oldRun(0), '100-a', round(3));
+  expect(await gather(['100-a'])).toEqual(loopTotals(1, 111, round(3)));
+});
+
+test('repeated and lost-session rounds count, also without a plain meta; look-alike names do not', async () => {
+  const names = ['round-1', 'round-1.2', 'round-2-lost-session', 'round-2-lost-session.2'];
+  names.forEach((name, i) => addRun(oldRun(0), `100-a.${name}`, round(i + 1, { exitCode: 7 })));
+  for (const name of ['100-a.round-x', '100-a.round-1-other', '1100-a.round-1']) addRun(oldRun(0), name, round(9));
+  addRun(oldRun(0), '100-a.round-3', round(9, { cwd: '/p/beta' }));
+  expect(await gather(['100-a'])).toEqual(loopTotals(1, 1111, { exitCode: null, finishedAt: null }));
+});
+
+test('a copy of a round from an earlier run folder is counted once and gives the last exit code', async () => {
+  const at = (i) => OLD_BASE + i * HOUR;
+  const real = (n, run, over) => round(n, { startedAt: at(run) + n * 1000, finishedAt: at(run) + n * 1000 + 500, ...over });
+  addRun(oldRun(0), '100-a.round-1', real(1, 0));
+  addRun(oldRun(0), '100-a', real(2, 0, { exitCode: 1 })); // cut off by a restart
+  addRun(oldRun(1), '100-a.round-3', real(3, 1));
+  addRun(oldRun(1), '100-a', real(1, 0));
+  expect(await gather(['100-a'])).toEqual(loopTotals(2, 111, real(1, 0)));
+});
+
+test('the best round is an earlier folder\'s plain meta and no round file exists: counted once', async () => {
+  for (const i of [0, 1]) addRun(oldRun(i), '100-a', round(1));
+  expect(await gather(['100-a'])).toEqual(loopTotals(2, 1, round(1)));
+});
+
+test('an ordinary job run twice in one session keeps both runs', async () => {
+  addRun(oldRun(0), '100-a', round(1, { exitCode: 1 }));
+  addRun(oldRun(1), '100-a', round(2));
+  expect(await gather(['100-a'])).toEqual(loopTotals(2, 11, round(2)));
+});

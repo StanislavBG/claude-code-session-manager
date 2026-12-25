@@ -24,7 +24,8 @@
  *    files unreadable, Bash network limited to the environment's allowlist.
  *
  * Rule paths: a leading `//` is absolute; a single `/` is relative to the
- * settings file — so every rule here is `//` + the absolute path sans its `/`.
+ * settings file — so every rule here is `//` + the absolute path sans its `/`,
+ * with gitignore characters escaped (rulePath).
  *
  * Pure: no fs, child_process, os or clock. The caller probes dependencies via
  * sandboxDependencies({ platform, which }) and passes the result in.
@@ -165,9 +166,19 @@ function sandboxDependencies({ platform, which }) {
   return { available: missing.length === 0, missing };
 }
 
+/**
+ * An absolute path as it is written after the first `/` of a permission rule. A rule is a
+ * gitignore pattern, so a `[`, `*` or `?` in a folder name would match other names, not its own.
+ * Only for rules: the sandbox filesystem lists take plain paths.
+ * @param {string} abs
+ */
+function rulePath(abs) {
+  return `/${abs.replace(/^\/+/, '').replace(/[\\[\]*?]/g, '\\$&')}`;
+}
+
 /** @param {string} abs @param {string[]} tools */
 function pathDenyRules(abs, tools) {
-  const p = `/${abs.replace(/^\/+/, '')}`;
+  const p = rulePath(abs);
   return tools.flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`]);
 }
 
@@ -213,13 +224,13 @@ function environmentDirs({ projectRoot, worktreeDir, launchDir, homeDir }) {
 
 /** @param {string} abs */
 function envWriteDenyRulesFor(abs) {
-  const p = `/${abs.replace(/^\/+/, '')}`;
+  const p = rulePath(abs);
   return [`Edit(/${p}/**)`, `Write(/${p}/**)`];
 }
 
 /** @param {string} abs */
 function gitPathDenyRulesFor(abs) {
-  const p = `/${abs.replace(/^\/+/, '')}`;
+  const p = rulePath(abs);
   return [`Edit(/${p})`, `Write(/${p})`, ...envWriteDenyRulesFor(abs)];
 }
 

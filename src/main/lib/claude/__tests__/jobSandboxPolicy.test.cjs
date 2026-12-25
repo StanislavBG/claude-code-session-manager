@@ -81,6 +81,31 @@ describe('denyRead', () => {
   });
 });
 
+describe('gitignore characters in a folder name', () => {
+  for (const [name, escaped] of [['raw[ab]c', 'raw\\[ab\\]c'], ['star*x', 'star\\*x'], ['q?b\\s', 'q\\?b\\\\s']]) {
+    it(`${name}: escaped in every rule, plain in the sandbox lists`, () => {
+      const top = `/t/${name}`;
+      const r = buildJobSandboxSettings({
+        worktreeDir: `${top}/wt`, launchDir: `${top}/wt/sub`, projectRoot: `${top}/proj`, homeDir: `${top}/home`, tmpDir: `${top}/tmp`,
+        gitCommonDir: `${top}/repo/.git`, agentType: 'dev-lead', environment: envFor('dev-lead'), deps: OK_DEPS, denyRead: [`${top}/no`],
+      });
+      const rules = r.settings.permissions.deny.filter((x) => x.includes('('));
+      for (const rule of rules) assert.ok(rule.includes(`(//t/${escaped}/`), rule);
+      for (const rule of [
+        `Read(//t/${escaped}/home/.ssh/**)`, `Read(//t/${escaped}/no/**)`, `Glob(//t/${escaped}/no)`,
+        `Edit(//t/${escaped}/wt/.claude/environments/**)`, `Write(//t/${escaped}/repo/.git/config)`, `Edit(//t/${escaped}/repo/.git/hooks/**)`,
+      ]) assert.ok(rules.includes(rule), rule);
+      assert.deepEqual(JSON.parse(r.argv[3]), r.settings);
+
+      const fsLists = r.settings.sandbox.filesystem;
+      assert.ok(fsLists.allowWrite.includes(`${top}/wt`));
+      assert.ok(fsLists.denyRead.includes(`${top}/no`));
+      assert.ok(fsLists.denyWrite.includes(`${top}/repo/.git/hooks`));
+      assert.ok(r.settings.sandbox.credentials.files.some((f) => f.path === `${top}/home/.ssh`));
+    });
+  }
+});
+
 describe('os-sandbox profiles', () => {
   for (const agentType of ['validator', 'dev-lead']) {
     it(`${agentType} gets the OS sandbox`, () => {

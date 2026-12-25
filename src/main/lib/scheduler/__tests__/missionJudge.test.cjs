@@ -84,6 +84,24 @@ describe('missionJudge', () => {
     expect(f.seen).toHaveLength(1);
   });
 
+  it('a comparison tells a network error apart from any other failure', async () => {
+    const compare = (res) => runMissionCompare({ brief, compareDir: mkDir(), projectCwd: '/p', order: ['new', 'best'], deps: deps(fake([res])) });
+    for (const field of ['out', 'err']) {
+      const r = await compare({ ok: false, code: 1, [field]: 'API Error: Unable to connect to API (ENOTFOUND)' });
+      expect(r).toMatchObject({ ok: false, networkError: true });
+      expect(r.error).toMatch(/network/);
+    }
+    const others = [
+      { ok: false, error: 'exit 1' }, { ok: false, error: 'timeout', err: 'ETIMEDOUT' }, { ok: true, out: 'ECONNREFUSED', structured: null },
+      { ok: false, error: 'exit 1', err: 'Permission deny rule (/t/s.json): Glob(//p/raw\\[ab\\]c/ENOTFOUND/**) is not matched by file permission checks\n' },
+    ];
+    for (const res of others) {
+      const r = await compare(res);
+      expect(r.ok).toBe(false);
+      expect(r.networkError).toBeUndefined();
+    }
+  });
+
   it('a timeout or a bad answer is no network error, whatever the output says', async () => {
     for (const res of [{ ok: false, error: 'timeout', err: 'ETIMEDOUT' }, { ok: true, out: 'ECONNREFUSED', structured: null }]) {
       const f = fake([res]);
@@ -165,6 +183,31 @@ describe('missionJudge', () => {
         expect(new Set(denyRead).size).toBe(denyRead.length);
       } finally {
         if (prev === undefined) delete process.env.SM_SCHEDULER_HOME; else process.env.SM_SCHEDULER_HOME = prev;
+      }
+    });
+
+    it(`${name}: denies the artifact staging folder, as given and real, and temp folders jobs left behind`, async () => {
+      const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mj-base-')));
+      const [real, link] = [path.join(base, 'real'), path.join(base, 'link')];
+      fs.mkdirSync(path.join(real, 'artifact-staging'), { recursive: true });
+      fs.symlinkSync(real, link);
+      const left = fs.mkdtempSync(path.join(os.tmpdir(), 'smj-'));
+      // A link is not a job's folder; this one would make the judge refuse its own copy.
+      const trap = path.join(os.tmpdir(), `smj-link-${path.basename(base)}`);
+      fs.symlinkSync(os.tmpdir(), trap);
+      const prev = process.env.SM_WORKTREE_ROOT;
+      process.env.SM_WORKTREE_ROOT = link;
+      try {
+        const f = fake([answer]);
+        expect((await call('/p', deps(f))).ok).toBe(true);
+        const { denyRead } = f.seen[0].opts;
+        for (const d of [path.join(link, 'artifact-staging'), path.join(real, 'artifact-staging'), left, fs.realpathSync(left)]) expect(denyRead).toContain(d);
+        expect(denyRead).not.toContain(trap);
+      } finally {
+        if (prev === undefined) delete process.env.SM_WORKTREE_ROOT; else process.env.SM_WORKTREE_ROOT = prev;
+        fs.rmSync(trap);
+        fs.rmSync(left, { recursive: true });
+        fs.rmSync(base, { recursive: true });
       }
     });
 

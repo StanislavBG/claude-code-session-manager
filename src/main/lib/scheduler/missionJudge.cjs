@@ -5,7 +5,8 @@
  * `claude -p` session that sees a neutral temp copy of the judge folder: no
  * history, no code, no project CLAUDE.md, no path that names an epic or round.
  * The maker wrote that evidence and it may point elsewhere, so deny rules keep
- * the judge out of the project, the worktrees, ~/.claude and the scheduler home.
+ * the judge out of the project, the worktrees, the artifact staging folder, jobs'
+ * private temp folders, ~/.claude and the scheduler home.
  *
  * SLOT: no slot of its own. The caller (the round loop) holds the job's session
  * slot while the judge runs and the maker has already ended, so the project law
@@ -25,6 +26,7 @@ const { hasNetworkErrorText } = require('./networkErrorDetect.cjs');
 const schedulerPaths = require('./schedulerPaths.cjs');
 
 const TIMEOUT_MS = 15 * 60 * 1000;
+const MAX_JOB_TMP_DIRS = 100;
 const TOOLS = 'Read,Grep,Glob';
 const SCORE_STEPS = Array.from({ length: 19 }, (_, i) => 1 + i * 0.5);
 const CANCELLED = Object.freeze({ ok: false, cancelled: true, error: 'cancelled' });
@@ -86,14 +88,35 @@ function isNetworkError(res) {
   return !res?.ok && res?.error !== 'timeout' && hasNetworkErrorText(printed(res));
 }
 
+/**
+ * Jobs' private temp folders (scheduler.cjs makes `smj-*`) that exist now. A maker's own is
+ * removed when its run ends, but one stays when that removal fails or the app died mid-run.
+ * Newest first and capped: every folder adds rules to one CLI argument, which has a size limit.
+ * Links are left out: one could point at the judge's own folder.
+ */
+function jobTmpDirs() {
+  const base = os.tmpdir();
+  let entries;
+  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return []; }
+  const dirs = [];
+  for (const e of entries) {
+    if (!e.isDirectory() || !e.name.startsWith('smj-')) continue;
+    const dir = path.join(base, e.name);
+    try { dirs.push({ dir, at: fs.lstatSync(dir).mtimeMs }); } catch { /* removed meanwhile */ }
+  }
+  return dirs.sort((a, b) => b.at - a.at).slice(0, MAX_JOB_TMP_DIRS).map((d) => d.dir);
+}
+
 /** Every folder the judge may not read, as given and as its real path. */
 function deniedFolders(projectCwd) {
   const given = [
     projectCwd,
     schedulerPaths.worktreeRoot('job'),
     schedulerPaths.worktreeRoot('epic'),
+    path.join(schedulerPaths.worktreeBase(), 'artifact-staging'),
     schedulerPaths.claudeHome(),
     schedulerPaths.schedulerHome(),
+    ...jobTmpDirs(),
   ];
   return [...new Set(given.flatMap((d) => [d, schedulerPaths.realpathDeepest(d)]))];
 }
@@ -184,6 +207,7 @@ async function runMissionCompare({ brief, compareDir, projectCwd, order, signal 
       const { res, model } = await callOnce({ prompt: comparePrompt(brief), mission, schema: compareSchema(), step: 'mission-compare', projectCwd, cwd, denyRead, signal, deps });
       if (res?.cancelled || signal?.aborted) return CANCELLED;
       if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
+      if (isNetworkError(res)) return { ok: false, networkError: true, error: 'comparison run failed: network error' };
       const pick = res?.structured?.closer;
       if (!res?.ok || (pick !== 'x' && pick !== 'y')) return { ok: false, error: res?.error || 'comparison gave no answer' };
       return { ok: true, closer: order[pick === 'x' ? 0 : 1], costUsd: res.costUsd ?? null, model };

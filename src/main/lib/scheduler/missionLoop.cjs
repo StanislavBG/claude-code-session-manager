@@ -8,6 +8,8 @@
  * most the round in progress. Round statuses: 'scored', 'judge-failed',
  * 'no-evidence', 'judge-pending' (judged first by the next dispatch) and
  * 'commit-missing' (set by the scheduler on a restart: counted, never the best).
+ * A tied 'scored' round without `beatsBest` still owes its comparison, which the next dispatch
+ * makes first; `comparisonFailed` = it was tried and gave no answer, so the older round stays best.
  * `state` = the stored record a restart goes on from. A run with `notStarted`
  * never got a turn, so it does not use up a round.
  * An outage or an outside kill pauses the mission as 'interrupted'. The result's
@@ -209,6 +211,11 @@ async function runMissionLoop(opts) {
       return finish('judge-failed', round.error);
     }
     Object.assign(round, { status: 'scored', ...res.scored, fixes: res.fixes || [] });
+    return settleRound(round, cancelJudging);
+  }
+
+  // Compare a scored round with the best one before it when the two tie, then store it. Returns as judgeRound.
+  async function settleRound(round, onCancel) {
     const since = roundsSinceSplit(rounds, waits);
     if (needsComparison(brief, since)) {
       const before = bestRound(since.slice(0, since.indexOf(round)));
@@ -217,10 +224,17 @@ async function runMissionLoop(opts) {
       let cmp;
       try {
         cmp = await opts.compare({ brief, projectCwd, n: round.n, newRound: round.n, bestRound: before.n, order });
-        if (cmp?.ok && (cmp.closer === 'new' || cmp.closer === 'best')) round.beatsBest = cmp.closer === 'new';
-        else log(`comparison failed: ${cmp?.error || 'no answer'}`);
-      } catch (e) { log(`comparison failed: ${errText(e)}`); }
-      if (cmp?.cancelled || await cancelled()) return cancelJudging();
+      } catch (e) { cmp = { ok: false, error: errText(e) }; }
+      if (cmp?.cancelled || await cancelled()) return onCancel();
+      if (cmp?.networkError) {
+        log(`network error while round ${round.n} was compared with round ${before.n}; they are compared first next dispatch`);
+        return pause('interrupted', cmp.error || 'comparison network error', { interrupted: { networkError: true } });
+      }
+      if (cmp?.ok && (cmp.closer === 'new' || cmp.closer === 'best')) round.beatsBest = cmp.closer === 'new';
+      else {
+        round.comparisonFailed = true;
+        log(`comparison failed: ${cmp?.error || 'no answer'}`);
+      }
     }
     save('running');
     await progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: best()?.n ?? null });
@@ -231,6 +245,13 @@ async function runMissionLoop(opts) {
   const pending = rounds.find((r) => r.status === 'judge-pending');
   if (pending) {
     const res = await judgeRound(pending);
+    if (res) return res;
+  }
+  // So does a tie whose comparison a network error stopped: no stop rule may count that round before it.
+  const newest = rounds.at(-1);
+  if (newest?.status === 'scored' && newest.beatsBest === undefined && !newest.comparisonFailed
+    && needsComparison(brief, roundsSinceSplit(rounds, waits))) {
+    const res = await settleRound(newest, () => pause('cancelled', 'cancelled'));
     if (res) return res;
   }
   // A request kept from an earlier dispatch comes before any stop rule.

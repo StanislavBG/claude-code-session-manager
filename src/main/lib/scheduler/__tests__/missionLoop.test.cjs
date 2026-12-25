@@ -225,6 +225,69 @@ describe('runMissionLoop', () => {
     expect(env2.makerCalls).toBe(0);
   });
 
+  describe('a comparison ended by a network error', () => {
+    const down = { ok: false, networkError: true, error: 'ENOTFOUND' };
+    /** Rounds 6, 5, 6: were the tie of round 3 counted as lost, no-gain would end the mission here. */
+    const paused = async () => {
+      const env = setup({ judges: [scored(6), scored(5), scored(6)], cmps: [down] });
+      const r = await runMissionLoop(env.opts);
+      return { env, r, rec: last(env) };
+    };
+
+    it('pauses the mission and keeps the scores', async () => {
+      const { env, r, rec } = await paused();
+      expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'interrupted', land: false, interrupted: { networkError: true }, error: 'ENOTFOUND' });
+      expect(rec).toMatchObject({ status: 'running', stopReason: 'interrupted', bestRound: 1 });
+      expect(rec.rounds[2]).toMatchObject({ n: 3, status: 'scored', total: 6, scores: { a: 6 } });
+      expect(rec.rounds[2].beatsBest).toBeUndefined();
+      expect(env.makerCalls).toBe(3);
+      expect(env.resets).toEqual([]);
+    });
+
+    it('is made first on the next dispatch; a win lets the mission go on', async () => {
+      const { rec } = await paused();
+      const env = setup({ state: rec, judges: [scored(9, true)], cmps: [{ ok: true, closer: 'new' }] });
+      const { compare, runMaker } = env.opts;
+      const steps = [];
+      env.opts.compare = (a) => { steps.push('compare'); return compare(a); };
+      env.opts.runMaker = (a) => { steps.push('make'); return runMaker(a); };
+      expect(await runMissionLoop(env.opts)).toMatchObject({ ok: true, status: 'passed' });
+      expect(steps).toEqual(['compare', 'make']);
+      expect(env.compares[0]).toMatchObject({ newRound: 3, bestRound: 1, order: ['new', 'best'] });
+      expect(last(env).rounds[2].beatsBest).toBe(true);
+    });
+
+    it('a loss, or another failure, then counts for the no-gain rule with no maker run', async () => {
+      for (const cmp of [{ ok: true, closer: 'best' }, { ok: false, error: 'bad' }]) {
+        const { rec } = await paused();
+        const env = setup({ state: rec, cmps: [cmp] });
+        env.sha = 'sha3';
+        expect(await runMissionLoop(env.opts)).toMatchObject({ ok: true, stopReason: 'no-gain', bestRound: { n: 1 } });
+        expect(env.makerCalls).toBe(0);
+        expect(env.resets).toEqual(['sha1']);
+      }
+    });
+
+    it('pauses again while the network is down, and a cancel keeps it owed', async () => {
+      for (const [cmp, stopReason] of [[down, 'interrupted'], [{ ok: false, cancelled: true }, 'cancelled']]) {
+        const { rec } = await paused();
+        const env = setup({ state: rec, cmps: [cmp] });
+        expect(await runMissionLoop(env.opts)).toMatchObject({ status: 'running', stopReason });
+        expect(env.makerCalls).toBe(0);
+        expect(last(env).rounds).toEqual(rec.rounds);
+      }
+    });
+
+    it('a comparison that failed for another reason is not tried again', async () => {
+      const env = setup({ judges: [scored(6), scored(6)], makers: [{}, {}, { run: { rateLimited: true, exitCode: 1 } }] });
+      expect(await runMissionLoop(env.opts)).toMatchObject({ stopReason: 'rate-limited' });
+      expect(env.compares).toHaveLength(1);
+      const env2 = setup({ state: last(env), judges: [scored(9, true)] });
+      expect(await runMissionLoop(env2.opts)).toMatchObject({ status: 'passed' });
+      expect(env2.compares).toEqual([]);
+    });
+  });
+
   it('a dirty tree at reset is not reset', async () => {
     const env = setup({ judges: [scored(6), scored(5), scored(5)] });
     env.clean = false;

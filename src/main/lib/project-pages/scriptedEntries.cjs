@@ -16,6 +16,7 @@
  *   scriptedEntryOf(cwd, entryId, deps?)     -> entry | null
  *   winnerOf(cwd, entry, deps?)              -> entry | null (nothing in the group can be built)
  *   findScriptedByRef(cwd, externalRef, deps?) -> { entry } | { pendingEpicId } | null
+ *   sameRefless(a, b)                        -> boolean, two entries without an externalRef are one video
  *
  * entry: { entryId, epicId, slug, externalRef?, caller?, kind, target, status,
  *   savedAt, recorded, dispatch }. status is videoReview's; a recorded run with
@@ -134,12 +135,24 @@ async function listRows(cwd, deps = {}) {
 const newestFirst = (a, b) => (a.stamp === b.stamp ? 0 : b.stamp - a.stamp);
 const isWaiting = (row) => row.entry.status === 'waiting' && !row.saved;
 
+/** The press lines of a dispatch, without the two an approval adds: an approved entry must still match its duplicates. */
+function pressLines(dispatch) {
+  return (text(dispatch?.extraInstructions) || '').split(/\r?\n/).map((l) => l.trim())
+    .filter((l) => l && !/^(replace entry|approved script):/i.test(l))
+    .join('\n');
+}
+
+/** Whether two entries without an externalRef are the same video: kind, target and every press line match. Pure. */
+function sameRefless(a, b) {
+  return !!a.kind && a.kind === b.kind && a.target === b.target && pressLines(a.dispatch) === pressLines(b.dispatch);
+}
+
 /** The rows for the same video as `row`, itself included. */
 function groupOf(rows, row) {
-  const { externalRef, kind, target } = row.entry;
+  const { externalRef, kind } = row.entry;
   if (externalRef) return rows.filter((r) => r.entry.externalRef === externalRef);
   if (!isWaiting(row) || !kind) return [row];
-  return rows.filter((r) => !r.entry.externalRef && isWaiting(r) && r.entry.kind === kind && r.entry.target === target);
+  return rows.filter((r) => !r.entry.externalRef && isWaiting(r) && sameRefless(r.entry, row.entry));
 }
 
 /** The row to build, or null. A superseded row has already lost and never wins. */
@@ -205,4 +218,4 @@ async function findScriptedByRef(cwd, externalRef, deps = {}) {
   return epicId ? { pendingEpicId: epicId } : null;
 }
 
-module.exports = { listScriptedEntries, scriptedEntryOf, winnerOf, findScriptedByRef };
+module.exports = { listScriptedEntries, scriptedEntryOf, winnerOf, findScriptedByRef, sameRefless };

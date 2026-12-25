@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const videoScriptPress = require('../videoScriptPress.cjs');
-const { listScriptedEntries, scriptedEntryOf, winnerOf, findScriptedByRef } = require('../scriptedEntries.cjs');
+const { listScriptedEntries, scriptedEntryOf, winnerOf, findScriptedByRef, sameRefless } = require('../scriptedEntries.cjs');
 
 const MACRO = 'builtin-demo-video';
 const ROUTE = '/admin/project-home/videos/run';
@@ -210,6 +210,18 @@ describe('winnerOf', () => {
     expect(await winnerId('vid-saved')).toBe('vid-saved');
     expect(await winnerOf(cwd, { entryId: 'vid-person' }, deps)).toBeNull();
   });
+});
+
+test('sameRefless: kind, target and press lines, without the lines an approval adds', () => {
+  const e = (extraInstructions, over = {}) => ({ kind: 'Blog post', target: 'a.md', dispatch: { extraInstructions }, ...over });
+  const base = e('Video kind: Blog post\nFocus: speed');
+  expect(sameRefless(base, e(' Video kind: Blog post \r\n\nFocus: speed\nreplace entry: vid-x\nApproved script: a/script.json'))).toBe(true);
+  expect(sameRefless(base, e('Video kind: Blog post\nFocus: price'))).toBe(false);
+  expect(sameRefless(base, e('Video kind: Blog post'))).toBe(false);
+  expect(sameRefless(base, { ...base, target: 'b.md' })).toBe(false);
+  expect(sameRefless(base, { ...base, kind: 'TikTok' })).toBe(false);
+  expect(sameRefless({ ...base, kind: null }, { ...base, kind: null })).toBe(false);
+  expect(sameRefless(e(undefined), e('', { dispatch: null }))).toBe(true);
 });
 
 describe('findScriptedByRef', () => {

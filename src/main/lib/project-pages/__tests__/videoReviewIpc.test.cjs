@@ -634,12 +634,12 @@ test('retry: switch off or a completed session is left alone', async () => {
   expect(closed.deps.createPrd).not.toHaveBeenCalled();
 });
 
-test('retry: one build per project per pass, and other errors stop after MAX_FAILURES', async () => {
+test('retry: every waiting video is approved in one pass, and other errors stop after MAX_FAILURES', async () => {
   const ctx = await setup();
   const listScriptRuns = () => ({ [ctx.cwd]: ['vid-1', 'vid-2'].map((entryId) => ({ entryId, epicId: 'e1' })) });
   const review = { listReviews: async () => ['vid-1', 'vid-2'].map((entryId) => ({ entryId, status: 'waiting', dispatch: { epicId: 'e1' } })) };
   const base = { videoScriptPress: { listScriptRuns, listSwitchedOnProjects: () => [ctx.cwd] }, videoReview: review };
-  expect(await retryScriptedApprovals(retryDeps(ctx, { ...base, autoApproveScripted: async () => ({ ok: true }) }))).toEqual({ approved: ['vid-1'], failed: [] });
+  expect(await retryScriptedApprovals(retryDeps(ctx, { ...base, autoApproveScripted: async () => ({ ok: true }) }))).toEqual({ approved: ['vid-1', 'vid-2'], failed: [] });
   const bad = vi.fn(async () => { throw new Error('boom'); });
   const deps = retryDeps(ctx, { ...base, autoApproveScripted: bad });
   for (let i = 0; i < MAX_FAILURES + 2; i++) await retryScriptedApprovals(deps);
@@ -796,13 +796,54 @@ test('two duplicates settled at the same moment start one build', async () => {
   expect(p.createPrd).toHaveBeenCalledTimes(1);
 });
 
-test('retry: different videos start one build per pass', async () => {
+test('retry: different videos are all approved in one pass', async () => {
   const p = await scriptedProject();
   await p.add('vid-a', { ref: 'post:a' });
   await p.add('vid-b', { ref: 'post:b' });
-  expect((await p.run()).approved).toHaveLength(1);
-  expect(p.createPrd).toHaveBeenCalledTimes(1);
-  expect((await p.run()).approved).toHaveLength(1);
+  expect((await p.run()).approved.sort()).toEqual(['vid-a', 'vid-b']);
+  expect(p.createPrd).toHaveBeenCalledTimes(2);
+});
+
+test('retry: a video refused because it is already building does not hold back another one', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-a', { ref: 'post:a' });
+  await p.add('vid-b', { ref: 'post:b' });
+  const autoApprove = vi.fn(async (cwd, id, o) => (id === 'vid-b' ? { ok: false, error: 'busy', activeSlug: 's' } : autoApproveScripted(cwd, id, o)));
+  expect(await p.run({ autoApproveScripted: autoApprove })).toEqual({ approved: ['vid-a'], failed: [] });
+  expect(autoApprove.mock.calls[0][1]).toBe('vid-b');
+  for (let i = 0; i < MAX_FAILURES; i++) await p.run({ autoApproveScripted: autoApprove });
+  expect(await p.run()).toEqual({ approved: ['vid-b'], failed: [] });
+});
+
+test('retry: an entry that failed is tried once per pass, also when another one was approved', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-a', { ref: 'post:a' });
+  await p.add('vid-b', { ref: 'post:b' });
+  const autoApprove = vi.fn(async (cwd, id, o) => (id === 'vid-a' ? { ok: false, error: 'boom' } : autoApproveScripted(cwd, id, o)));
+  expect(await p.run({ autoApproveScripted: autoApprove })).toEqual({ approved: ['vid-b'], failed: ['vid-a'] });
+  expect(autoApprove.mock.calls.filter((c) => c[1] === 'vid-a')).toHaveLength(1);
+});
+
+test('retry without an externalRef: presses that differ only in focus are both approved', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-a', { extra: `${BLOG}\nFocus: speed` });
+  await p.add('vid-b', { extra: `${BLOG}\nFocus: price` });
+  expect((await p.run()).approved.sort()).toEqual(['vid-a', 'vid-b']);
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(p.createPrd).toHaveBeenCalledTimes(2);
+});
+
+test('retry without an externalRef: identical drafts side by side build once, a later identical draft is built', async () => {
+  const p = await scriptedProject();
+  const extra = `${BLOG}\nFocus: speed`;
+  await p.add('vid-old', { extra });
+  await p.add('vid-new', { extra });
+  expect((await p.run()).approved).toEqual(['vid-new']);
+  expect(await p.status('vid-old')).toBe('superseded');
+  expect((await p.review('vid-new')).dispatch.extraInstructions).toContain('Approved script:');
+  await new Promise((r) => { setTimeout(r, 5); }); // saved strictly after that approval
+  await p.add('vid-later', { extra });
+  expect((await p.run()).approved).toEqual(['vid-later']);
   expect(p.createPrd).toHaveBeenCalledTimes(2);
 });
 
@@ -900,13 +941,13 @@ test('closed session: an entry the run record misses is recorded with its origin
   expect(videoScriptPress.findScriptRun(p.cwd, { entryId: 'vid-u' })).toMatchObject({ epicId: 'fresh-1', externalRef: 'post:u' });
 });
 
-test('closed sessions: two entries are built one per pass', async () => {
+test('closed sessions: two entries are built in one pass, each in its own session', async () => {
   const p = await closedProject('vid-a', 'vid-b');
-  for (const n of [1, 2]) {
-    expect((await p.run()).approved).toHaveLength(1);
-    expect(p.launch).toHaveBeenCalledTimes(n);
-    expect(p.createPrd).toHaveBeenCalledTimes(n);
-  }
+  expect((await p.run()).approved.sort()).toEqual(['vid-a', 'vid-b']);
+  expect(p.launch).toHaveBeenCalledTimes(2);
+  expect(p.createPrd).toHaveBeenCalledTimes(2);
+  const epics = await Promise.all(['vid-a', 'vid-b'].map(async (id) => (await p.review(id)).dispatch.epicId));
+  expect(epics.sort()).toEqual(['fresh-1', 'fresh-2']);
 });
 
 test('closed session: a failed dispatch reuses the active rebuild session, after a restart too', async () => {
@@ -942,20 +983,21 @@ test('closed session: a rebuild session stuck as proposed is a failure, replaced
   expect(p.createPrd).not.toHaveBeenCalled();
 });
 
-test('closed session: a timed-out launch is waited for, never doubled and never a failure', async () => {
+test('closed session: a timed-out launch is waited for, never doubled, never a failure, and blocks only its own entry', async () => {
   const p = await closedProject('vid-c', 'vid-d');
-  p.launch.mockImplementation(async () => ({ ok: false, reason: 'timeout', error: 'late' }));
+  p.launch.mockImplementationOnce(async () => ({ ok: false, reason: 'timeout', error: 'late' }));
+  expect((await p.run()).approved).toHaveLength(1);
   for (let i = 0; i < MAX_FAILURES + 2; i++) expect(await p.run()).toEqual({ approved: [], failed: [] });
-  expect(p.launch).toHaveBeenCalledTimes(1);
+  expect(p.launch).toHaveBeenCalledTimes(2);
   const [payload, { onLateResult }] = p.launch.mock.calls[0];
   // An old proposed session is not a failure while its launch is unanswered.
   const epicId = p.open(payload, 'proposed', new Date(Date.now() + 1000).toISOString());
   await p.run({ now: () => Date.now() + 20 * 60000 });
-  expect(p.launch).toHaveBeenCalledTimes(1);
+  expect(p.launch).toHaveBeenCalledTimes(2);
   p.sessions[epicId].status = 'active';
   onLateResult({ ok: true, epicId });
   expect((await p.run()).approved).toEqual([payload.externalRef.slice('rebuild:'.length)]);
-  expect(p.launch).toHaveBeenCalledTimes(1);
+  expect(p.launch).toHaveBeenCalledTimes(2);
 });
 
 test('closed session: no-window never counts, any other launch failure does', async () => {
@@ -970,18 +1012,11 @@ test('closed session: no-window never counts, any other launch failure does', as
   expect(p.launch).toHaveBeenCalledTimes(MAX_FAILURES);
 });
 
-test('closed session: nothing opens while a video builds, the queue is unreadable, or the switch is off', async () => {
+test('closed session: nothing opens while the switch is off; another queued or running video does not matter', async () => {
   const p = await closedProject('vid-c');
   const quiet = { approved: [], failed: [] };
-  for (const status of ['pending', 'held', 'running']) {
-    p.jobs.splice(0, p.jobs.length, { slug: 'other', macroId: DEMO, cwd: p.cwd, status });
-    expect(await p.run()).toEqual(quiet);
-  }
-  p.jobs.length = 0;
-  for (let i = 0; i <= MAX_FAILURES; i++) {
-    expect(await p.run({ loadJobs: async () => { throw new Error('unreadable'); } })).toEqual(quiet);
-    expect(await p.run({ loadJobs: 'missing' })).toEqual(quiet);
-  }
+  p.jobs.push(...['pending', 'held', 'running'].map((status) => (
+    { slug: `other-${status}`, macroId: DEMO, cwd: p.cwd, status, artifactPaths: [videoReview.REVIEW_MATERIAL_REL.replace('{id}', `vid-${status}`)] })));
   videoScriptPress.setVideoScriptSwitch(p.cwd, false, { via: 'ui' });
   expect(await p.run()).toEqual(quiet);
   // The review-write route settles without the pass's own switch check.

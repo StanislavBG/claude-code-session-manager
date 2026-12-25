@@ -17,9 +17,9 @@
  * then it stays waiting, so it can take over when the winner's final job
  * failed or its approval failed MAX_FAILURES times in this process.
  *
- * At most one build starts per project per pass: the queue row appears only
- * on the next reconcile, so a second press in the same pass would not see the
- * first. "Already building" just waits for a later pass and is no failure.
+ * Every waiting video of a project is approved in the same pass; the scheduler
+ * queues the builds. "Already building" (this same video) just waits for a
+ * later pass and is no failure.
  *
  * An entry whose Epic was completed is built in a fresh session (freshEpicFor),
  * opened through the renderer's New Session path and marked with externalRef
@@ -35,7 +35,6 @@ const MAX_FAILURES = 3;
 const MACRO_ID = 'builtin-demo-video';
 /** A rebuild Epic still proposed after this long was never approved. */
 const PROPOSED_MS = 15 * 60 * 1000;
-const BUILDING = new Set(['pending', 'held', 'running']);
 /** Launch answers that say nothing about the entry: try again on a later pass. */
 const LAUNCH_WAITS = new Set(['no-window', 'timeout']);
 
@@ -43,7 +42,7 @@ const LAUNCH_WAITS = new Set(['no-window', 'timeout']);
 const failures = new Map();
 /** abs cwd -> tail of its settle queue: one at a time, so two duplicates cannot both win. */
 const settling = new Map();
-/** abs cwds with a session launch still unanswered (its late result clears it). */
+/** abs cwd + entryId with a session launch still unanswered (its late result clears it). */
 const launching = new Set();
 /** Rebuild Epic ids already counted as never approved. */
 const countedStuck = new Set();
@@ -93,13 +92,12 @@ async function failedFinalIds(cwd) {
  * this draft was saved: the two were waiting side by side.
  */
 async function groupFor(cwd, self, entries, videoReview) {
+  const { sameRefless } = require('./scriptedEntries.cjs');
   const built = [];
   const waiting = [];
   for (const e of entries) {
     if (e.entryId === self.entryId) continue;
-    const same = self.externalRef
-      ? e.externalRef === self.externalRef
-      : !e.externalRef && !!self.kind && e.kind === self.kind && e.target === self.target;
+    const same = self.externalRef ? e.externalRef === self.externalRef : !e.externalRef && sameRefless(self, e);
     if (!same || e.status === 'superseded') continue;
     if (e.status === 'approved' || isSaved(cwd, e.entryId)) {
       if (!self.externalRef) {
@@ -147,17 +145,6 @@ function rebuildPayload(cwd, entry) {
   };
 }
 
-/** Whether a Demo Video job of this project is queued or running; null when the queue cannot be read. */
-async function demoVideoBuilding(cwd, deps) {
-  const loadJobs = deps.loadJobs || require('./videoReviewIpc.cjs').getRegisteredDeps()?.loadJobs;
-  if (typeof loadJobs !== 'function') return null;
-  try {
-    return ((await loadJobs()) || []).some((r) => r?.macroId === MACRO_ID && (!r.cwd || r.cwd === cwd) && BUILDING.has(r.status));
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The session to build `entry` in, its own being closed: its active rebuild Epic, else a new one.
  * -> { epicId } | { waiting: reason } (a later pass tries again, no failure) | { error }.
@@ -170,7 +157,7 @@ async function freshEpicFor(cwd, entry, press, deps) {
   const active = rebuilds.find(([, s]) => s.status === 'active');
   if (active) return { epicId: active[0] };
 
-  const launchKey = path.resolve(cwd);
+  const launchKey = `${path.resolve(cwd)}\0${entry.entryId}`;
   if (launching.has(launchKey)) return { waiting: 'launch-unanswered' };
   const now = (deps.now || Date.now)();
   const proposed = rebuilds.filter(([, s]) => s.status === 'proposed');
@@ -183,9 +170,6 @@ async function freshEpicFor(cwd, entry, press, deps) {
     logError(deps, 'session opened to build a scripted entry was never approved', { cwd, entryId: entry.entryId, epicId });
   }
   if (gaveUp(cwd, entry)) return { waiting: 'given-up' };
-
-  const building = await demoVideoBuilding(cwd, deps);
-  if (building !== false) return { waiting: building ? 'building' : 'queue-unreadable' };
 
   const launch = deps.startExternalNewSession || ((p, o) => require('../../chatRunner.cjs').startExternalNewSession(p, o));
   const payload = rebuildPayload(cwd, entry);
@@ -304,7 +288,7 @@ async function settle(cwd, entry, deps) {
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
  * deps: { route, startBuild? (false = close only), appendAuditEvent?, autoApproveScripted?,
  *   videoReview?, videoScriptPress?, readActiveIndex?, writeLog?,
- *   startExternalNewSession?, loadJobs?, now? }. Throws when the entries cannot be listed.
+ *   startExternalNewSession?, now? }. Throws when the entries cannot be listed.
  */
 function settleScriptedEntry(cwd, entry, deps = {}) {
   const key = path.resolve(cwd);
@@ -319,16 +303,14 @@ async function retryProject(cwd, out, deps) {
   const readActiveIndex = deps.readActiveIndex || require('../epic/epicMint.cjs').readActiveIndex;
   const entries = await require('./scriptedEntries.cjs').listScriptedEntries(cwd, deps);
   let open = entries.filter((e) => e.status === 'waiting');
-  let mayStart = true;
-  const pass = async () => {
+  const pass = async (mayBuild) => {
     const left = [];
     for (const entry of open) {
       try {
-        const startBuild = mayStart
+        const startBuild = mayBuild
           && (entry.dispatch?.macroId === MACRO_ID || epicActive(readActiveIndex, cwd, entry.dispatch?.epicId));
         const r = await settleScriptedEntry(cwd, entry, { ...deps, route: 'retry', startBuild });
         if (!r.ok) left.push(entry);
-        if (r.activeSlug || (r.ok && !r.supersededBy)) mayStart = false;
         if (r.ok && !r.supersededBy) out.approved.push(entry.entryId);
         else if (r.error && !r.activeSlug) out.failed.push(entry.entryId);
       } catch (e) {
@@ -338,8 +320,9 @@ async function retryProject(cwd, out, deps) {
     open = left;
   };
   const before = out.approved.length;
-  await pass();
-  if (out.approved.length > before) await pass(); // a winner builds now: close the duplicates seen before it
+  await pass(true);
+  // A winner builds now: close the duplicates seen before it. Close only, so a failed entry is not tried twice in one pass.
+  if (out.approved.length > before) await pass(false);
 }
 
 /**

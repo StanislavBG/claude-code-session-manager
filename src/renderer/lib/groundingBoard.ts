@@ -56,7 +56,7 @@ function mcpItem(servers: Record<string, unknown>): GroundingItem {
     : { name: 'mcp servers', detail: 'none configured', tokK: 0, present: false }
 }
 
-function countHookRules(rawText: string): number {
+export function countHookRules(rawText: string): number {
   try {
     const parsed = JSON.parse(rawText) as { hooks?: Record<string, unknown> }
     const hooks = parsed.hooks ?? {}

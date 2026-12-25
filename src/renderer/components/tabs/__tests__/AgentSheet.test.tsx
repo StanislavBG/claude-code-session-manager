@@ -4,7 +4,14 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { AgentLibrary } from '../AgentLibrary'
+import { useSessions } from '../../../state/sessions'
+import { toast } from '../../../state/toast'
 import type { AgentPersona } from '../../../../preload/api'
+
+const ctxMock = vi.hoisted(() => vi.fn())
+const openMock = vi.hoisted(() => vi.fn())
+vi.mock('../../../lib/agentContextLayers', () => ({ computeAgentContext: ctxMock }))
+vi.mock('../../../lib/openClaudeConfig', () => ({ openClaudeConfig: openMock }))
 
 vi.mock('../editor/DocumentEditorPane', () => ({
   DocumentEditorPane: (p: { value: string }) => createElement('div', { 'data-testid': 'document-editor-pane' }, p.value),
@@ -160,5 +167,132 @@ describe('AgentSheet shadowed notice', () => {
       expect(n.textContent).toMatch(/\.claude\/agents\/(architect|builder)\.md/)
       expect(n.textContent).toContain('Claude Code may still use it for in-session subagents')
     }
+  })
+})
+
+describe('AgentSheet context section', () => {
+  const row = (key: string, name: string, open: unknown) => ({ key, name, detail: 'd', tokens: null, warning: null, open })
+  const ctx = (agent: string, errors: string[] = []) => ({
+    totalTokens: null, measuredAt: null, remainderTokens: null, errors,
+    layers: [
+      { key: 'system', label: 'Your system', note: 'n', rows: [
+        row('sys-mcp', 'MCP servers', { face: 'home', tab: 'mcp' }), row('sys-agent', `${agent}.md`, { face: 'home', tab: 'agents' })] },
+      { key: 'project', label: 'Project', note: 'n', rows: [row('proj-memory', 'Memory index', { face: 'project', tab: 'memory' })] },
+    ],
+  })
+  const initial = useSessions.getState()
+  const armory = vi.fn()
+  const pluginsList = vi.fn()
+  let toastError: ReturnType<typeof vi.spyOn>
+  const setActiveCwd = (cwd: string | null) =>
+    useSessions.setState({ tabs: cwd ? [{ id: 't', cwd }] : [], activeTabId: cwd ? 't' : null } as never)
+
+  beforeEach(() => {
+    ctxMock.mockReset(); openMock.mockReset(); armory.mockReset(); pluginsList.mockReset()
+    ctxMock.mockImplementation(async (i: { agent: { name: string } }) => ctx(i.agent.name))
+    armory.mockResolvedValue({ builtins: [], bundledSkills: [], mcpServers: [{ scope: 'user', status: 'failing', badges: [], tools: [] }] })
+    pluginsList.mockResolvedValue([])
+    const api = (window as unknown as { api: Record<string, Record<string, unknown>> }).api
+    api.agents.armory = armory
+    api.plugins = { list: pluginsList }
+    toastError = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never)
+    setActiveCwd('/p/a')
+  })
+  afterEach(() => { unmount(); toastError.mockRestore(); useSessions.setState(initial, true) })
+
+  const section = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-testid="agent-context-section"]')
+  const sectionToggle = (el: HTMLElement) => section(el)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+  const openSection = async (el: HTMLElement) => { await act(async () => { sectionToggle(el).click() }); await settle() }
+  const pick = async (el: HTMLElement, n: string) => {
+    await act(async () => { el.querySelector<HTMLButtonElement>(`[data-agent-rail="${n}"]`)!.click() })
+    await settle()
+  }
+
+  it('is closed by default and reads nothing until opened', async () => {
+    const el = await mountSheet()
+    await settle()
+    expect(section(el)!.textContent).toContain('What it starts with')
+    expect(sectionToggle(el).getAttribute('aria-expanded')).toBe('false')
+    expect(el.querySelector('[data-testid="context-structure"]')).toBeNull()
+    expect(ctxMock).not.toHaveBeenCalled()
+    expect(pluginsList).not.toHaveBeenCalled()
+  })
+
+  it('opens for the active project with the agent file as a row without an Open button', async () => {
+    const el = await mountSheet()
+    await pick(el, 'architect')
+    await openSection(el)
+    expect(sectionToggle(el).getAttribute('aria-expanded')).toBe('true')
+    expect(ctxMock.mock.calls.at(-1)![0]).toMatchObject({
+      home: '/home/u', cwd: '/p/a', failingUserServers: 1,
+      agent: { name: 'architect', path: '/home/u/.claude/agents/architect.md' },
+    })
+    expect(el.querySelector('[data-testid="context-row-system-sys-agent"]')!.textContent).toContain('architect.md')
+    expect(el.querySelector('[data-testid="context-row-system-sys-agent"] button')).toBeNull()
+    act(() => { el.querySelector<HTMLElement>('[aria-label="Open MCP servers"]')!.click() })
+    expect(openMock).toHaveBeenCalledWith({ face: 'home', tab: 'mcp' })
+    act(() => { el.querySelector<HTMLElement>('[aria-label="Open Memory index"]')!.click() })
+    expect(openMock).toHaveBeenCalledWith({ face: 'project', cwd: '/p/a', tab: 'memory' })
+  })
+
+  it('asks for no project when no tab is active', async () => {
+    setActiveCwd(null)
+    const el = await mountSheet()
+    await openSection(el)
+    expect(ctxMock.mock.calls.at(-1)![0].cwd).toBeNull()
+  })
+
+  it('never shows the previous agent or project while a new read is pending, or when it lands late', async () => {
+    const el = await mountSheet()
+    await pick(el, 'architect')
+    await openSection(el)
+    expect(section(el)!.textContent).toContain('architect.md')
+    const pending: Array<() => void> = []
+    ctxMock.mockImplementation((i: { agent: { name: string } }) => new Promise((r) => { pending.push(() => r(ctx(i.agent.name))) }))
+    await act(async () => { setActiveCwd('/p/b') })
+    await settle()
+    expect(el.querySelector('[data-testid="context-structure"]')).toBeNull()
+    await pick(el, 'builder')
+    expect(section(el)!.textContent).not.toContain('architect.md')
+    await act(async () => { pending.forEach((f) => f()) })
+    await settle()
+    expect(section(el)!.textContent).not.toContain('architect.md')
+    ctxMock.mockImplementation(async (i: { agent: { name: string } }) => ctx(i.agent.name))
+    await openSection(el)
+    expect(section(el)!.textContent).toContain('builder.md')
+    expect(section(el)!.textContent).not.toContain('architect.md')
+  })
+
+  it('a new unsaved agent has no section', async () => {
+    const el = await mountSheet()
+    const dup = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Duplicate')!
+    await act(async () => { dup.click() })
+    await settle()
+    expect(el.querySelector('[data-testid="config-detail-pill"]')!.textContent).toBe('unsaved draft')
+    expect(section(el)).toBeNull()
+  })
+
+  it('an agent on another CLI shows a note and reads nothing', async () => {
+    ;(window as unknown as { api: { agents: { listPersonas: ReturnType<typeof vi.fn> } } }).api.agents.listPersonas
+      .mockResolvedValue([persona('architect', { agentCli: 'codex' } as Partial<AgentPersona>)])
+    const el = await mountSheet()
+    await openSection(el)
+    expect(section(el)!.textContent).toContain('Shown for Claude Code agents only.')
+    expect(ctxMock).not.toHaveBeenCalled()
+    expect(pluginsList).not.toHaveBeenCalled()
+  })
+
+  it('a failed read toasts once, even when the plugin count lands later, and keeps the rows', async () => {
+    ctxMock.mockImplementation(async (i: { agent: { name: string } }) => ctx(i.agent.name, ['Could not read a.', 'Could not read b.']))
+    let landPlugins!: (v: unknown[]) => void
+    pluginsList.mockImplementation(() => new Promise((r) => { landPlugins = r }))
+    const el = await mountSheet()
+    await openSection(el)
+    await act(async () => { landPlugins([{}]) })
+    await settle()
+    expect(ctxMock.mock.calls.length).toBeGreaterThan(1)
+    expect(toastError.mock.calls.map((c: unknown[]) => c[0])).toEqual(['Could not read a. Could not read b.'])
+    expect(section(el)!.textContent).toContain('MCP servers')
   })
 })

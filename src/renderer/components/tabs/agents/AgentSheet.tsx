@@ -20,6 +20,8 @@ import {
 import { GearPanel, headerLoadout } from './GearPanel'
 import { ToolsChoice } from './ToolsChoice'
 import { RootRulesCard } from './RootRulesCard'
+import { ContextStructure } from './ContextStructure'
+import { openContextRow, useActiveProjectCwd, useAgentContext } from './useAgentContext'
 import { loadoutOf, type LoadoutState } from './AgentRoster'
 
 /**
@@ -153,6 +155,40 @@ export function ShadowedNotice({ name, shadowedIn }: { name: string; shadowedIn:
     <div data-testid="agent-shadowed-notice" role="note" className="shrink-0 mx-9 mt-4 px-4 py-2.5 rounded-[10px] border border-amber-400/40 bg-amber-400/10 text-[13px] text-fg">
       {names} {shadowedIn.length === 1 ? 'has its' : 'have their'} own .claude/agents/{name}.md. Session Manager ignores it (Claude Code may still use it for in-session subagents) — move its content into {shadowedIn.length === 1 ? "that project's" : "those projects'"} docs.
     </div>
+  )
+}
+
+// ---- what it starts with ------------------------------------------------------------------------
+
+/** Mounted only while the section is open, so a closed section reads nothing. */
+function AgentContextBody({ name }: { name: string }) {
+  const cwd = useActiveProjectCwd()
+  const { model } = useAgentContext({ cwd, agentName: name })
+  if (!model) return <div className="text-[12px] text-fg-faint">Reading…</div>
+  // The agent's own file is this very page, so its row gets no Open link.
+  const layers = model.layers.map((l) => ({ ...l, rows: l.rows.map((r) => (r.key === 'sys-agent' ? { ...r, open: null } : r)) }))
+  return <ContextStructure model={{ ...model, layers }} agentName={name} onOpen={(o) => openContextRow(o, cwd)} />
+}
+
+/** Collapsed 'What it starts with' section. Key it by agent: a switch closes it and drops its result. */
+function AgentContextSection({ name, onClaude }: { name: string; onClaude: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section data-testid="agent-context-section" className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line flex flex-col gap-3">
+      <button
+        type="button"
+        data-testid="agent-context-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-2 text-left text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint"
+      >
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span>What it starts with</span>
+      </button>
+      {open && (onClaude
+        ? <AgentContextBody name={name} />
+        : <div className="text-[12px] text-fg-dim">Shown for Claude Code agents only.</div>)}
+    </section>
   )
 }
 
@@ -442,6 +478,10 @@ export function AgentSheet({
                 {previewLines || 'No personality text yet.'}
               </pre>
             </section>
+
+            {saved && !isNew && (
+              <AgentContextSection key={saved.name} name={saved.name} onClaude={(saved.agentCli ?? 'claude') === 'claude'} />
+            )}
           </div>
 
           <div className="flex flex-col gap-4 min-w-0">

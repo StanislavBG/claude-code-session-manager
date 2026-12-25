@@ -1,56 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { computeAgentContext, type AgentContext } from '../../../lib/agentContextLayers'
-import { openClaudeConfig } from '../../../lib/openClaudeConfig'
-import { normalizeCwd } from '../../../lib/knownProjectAggregate'
-import { useExtensionCounts } from '../../../lib/useExtensionCounts'
-import { useHomeDir } from '../../../lib/useHomeDir'
-import { useSessions } from '../../../state/sessions'
-import { toast } from '../../../state/toast'
+import { useState } from 'react'
 import { ContextStructure } from './ContextStructure'
+import { openContextRow, useActiveProjectCwd, useAgentContext } from './useAgentContext'
 import type { OpenProject } from './AgentDetail'
 
 /** Read-only page for plain claude: who it is, that everything is allowed, and its context structure. */
 export function ClaudeAgentPage({ projects, onBack }: { projects: OpenProject[]; onBack: () => void }) {
-  const home = useHomeDir()
-  const pluginCount = useExtensionCounts().plugins
-  const activeCwd = useSessions((s) => {
-    const t = s.tabs.find((x) => x.id === s.activeTabId)
-    return t && typeof t.cwd === 'string' && t.cwd ? normalizeCwd(t.cwd) : null
-  })
+  const activeCwd = useActiveProjectCwd()
   const [picked, setPicked] = useState<string | null>(() =>
     activeCwd && projects.some((p) => p.cwd === activeCwd) ? activeCwd : null)
-  const [model, setModel] = useState<AgentContext | null>(null)
-  const [modelName, setModelName] = useState<string | null>(null)
-  const reqId = useRef(0)
-
-  useEffect(() => {
-    if (!home) return
-    const id = ++reqId.current
-    void (async () => {
-      let failing = 0
-      let armoryFailed = false
-      try {
-        const a = await window.api.agents.armory({})
-        failing = a.mcpServers.filter((m) => m.scope === 'user' && m.status === 'failing').length
-      } catch { armoryFailed = true }
-      let name: string | null = null
-      let settingsFailed = false
-      try {
-        const r = await window.api.config.readJson(`${home}/.claude/settings.json`)
-        if (r.error) throw new Error(r.error)
-        const m = (r.data as { model?: unknown } | null)?.model
-        name = typeof m === 'string' && m ? m : null
-      } catch { settingsFailed = true }
-      const ctx = await computeAgentContext({ home, cwd: picked, agent: null, pluginCount: pluginCount ?? null, failingUserServers: failing })
-      if (id !== reqId.current) return
-      setModel(ctx)
-      setModelName(name)
-      if (ctx.errors.length > 0) toast.error(ctx.errors.join(' '))
-      if (settingsFailed) toast.error('Could not read ~/.claude/settings.json.')
-      if (armoryFailed) toast.error('Could not read the tools list.')
-    })()
-    return () => { reqId.current++ }
-  }, [home, picked, pluginCount])
+  const { model, modelName } = useAgentContext({ cwd: picked, agentName: null })
 
   return (
     <div data-testid="claude-agent-page" className="flex flex-col gap-4">
@@ -79,9 +37,7 @@ export function ClaudeAgentPage({ projects, onBack }: { projects: OpenProject[];
         <ContextStructure
           model={model}
           agentName="claude"
-          onOpen={(o) => openClaudeConfig(o.face === 'home'
-            ? { face: 'home', tab: o.tab as never }
-            : { face: 'project', cwd: picked ?? '', tab: o.tab as never })}
+          onOpen={(o) => openContextRow(o, picked)}
         />
       )}
     </div>

@@ -30,9 +30,10 @@
  * same clock on purpose (it is still the same unresolved episode).
  *
  * The sent message also says plainly whether the group still blocks other
- * work: formatReviewNotice names any `pending` row whose `dependsOn` names a
- * still-`needs_review` row in the group, instead of always claiming nothing
- * is waiting. And a row that is not yet due on its own only joins a due
+ * work: formatReviewNotice counts every `pending` row behind a still-
+ * `needs_review` row in the group, through the whole dependsOn chain
+ * (standstill.cjs's pendingBehind), instead of always claiming nothing is
+ * waiting. And a row that is not yet due on its own only joins a due
  * group — "sweeps in" — once it has sat for SWEEP_MIN_AGE_MINUTES, so a row
  * that parked seconds ago is never announced before the ladder's early rungs
  * get a chance to run. The one exception: a short-hold row joins a group that
@@ -47,13 +48,11 @@ const DEFAULT_HOLD_MINUTES = 240;
 // automatic retry. SM_REVIEW_NOTICE_HOLD_MINUTES caps this one too.
 const STANDSTILL_HOLD_MINUTES = 20;
 
-// Same dependsOn slug-matching rule schedulerBatch.cjs's findBlockingDep uses
-// at run time (exact slug first, else bare-name after stripping one leading
-// `NN-`) — reused here, not reimplemented, so formatReviewNotice's "blocks"
-// wording can never disagree with what actually holds a dependent `pending`
-// row in the real queue.
-const { bareSlug } = require('../prd/depSlugResolve.cjs');
-const { findStandstillStops } = require('./standstill.cjs');
+// The most held-up jobs named in one message; the count is always the full one.
+const MAX_NAMED_BLOCKED = 10;
+
+const { findStandstillStops, pendingBehind } = require('./standstill.cjs');
+const { JOB_BUDGET_FACTOR, JOB_BUDGET_FLOOR_MS, JOB_BUDGET_CEILING_MS } = require('./schedulerConfig.cjs');
 const reviewLadder = require('../../scheduler/reviewLadder.cjs');
 
 const oneLine = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
@@ -283,27 +282,24 @@ function ladderSummaryFor(jobs) {
   return phrases.length ? phrases.join(', ') : 'nothing yet';
 }
 
-// The pending rows (from the FULL job list, not just this group) that a
-// still-`needs_review` row in the group blocks. A dep slug "names" a group
-// row when it matches that row's slug exactly, or by bare name (same rule as
-// findBlockingDep). Only rows in the group's own cwd are considered — a
-// dependsOn chain never crosses projects. Returns a sorted, de-duplicated
-// list of the blocked rows' slugs.
-function blockedDependents(group, jobs) {
-  const blockingSlugs = (group.jobs ?? [])
-    .filter((j) => j.status === 'needs_review')
-    .map((j) => j.slug)
-    .filter(Boolean);
-  if (!blockingSlugs.length) return [];
-  const namesABlockingSlug = (depSlug) => blockingSlugs.some(
-    (slug) => depSlug === slug || bareSlug(depSlug) === bareSlug(slug),
-  );
-  const blocked = new Set();
-  for (const p of jobs ?? []) {
-    if (p.status !== 'pending' || p.cwd !== group.cwd) continue;
-    if ((p.dependsOn ?? []).some(namesABlockingSlug)) blocked.add(p.slug);
+// Where a stopped job's uncommitted work was kept, or null when nothing was saved.
+function savedWorkOf(j) {
+  return [j.salvagePatch, j.uncommittedSnapshot?.ref].filter(Boolean).join(', ') || null;
+}
+
+// A plain reset of a timed-out job runs into the same time limit again, so
+// each case says what has to change first.
+function timedOutAnswer(j) {
+  if (j.budgetKillPhase === 'finish-review' && j.landedCommit) {
+    return `the work landed in commit ${j.landedCommit} and only the review was cut off. Check that commit, then archive ${j.slug} rather than resetting it.`;
   }
-  return [...blocked].sort();
+  const ceilingMinutes = JOB_BUDGET_CEILING_MS / 60000;
+  if (j.estimateMinutes * JOB_BUDGET_FACTOR >= ceilingMinutes) {
+    return `split the work of ${j.slug} into smaller PRDs. It already had the longest time limit, ${ceilingMinutes} minutes, so a higher estimate does not help. If the work is already done, archive it instead.`;
+  }
+  return `raise estimateMinutes for ${j.slug} with scheduler_update_prd first, then reset it. `
+    + `The time limit is ${JOB_BUDGET_FACTOR} times the estimate, at least ${JOB_BUDGET_FLOOR_MS / 60000} and at most ${ceilingMinutes} minutes. `
+    + 'If the work is already done, archive it instead.';
 }
 
 function answerNeededFor(group, j, n) {
@@ -315,6 +311,7 @@ function answerNeededFor(group, j, n) {
   if (cause.startsWith('worktree_integration_failed') && paths.length) {
     return `commit or discard ${paths.join(', ')} in ${group.cwd ?? 'the project'}, then reset ${j.slug}.`;
   }
+  if (cause === 'budget_exceeded') return timedOutAnswer(j);
   return `reset ${j.slug} to retry, update its PRD if the spec is wrong, or archive it if the work is already done.`;
 }
 
@@ -322,7 +319,8 @@ function answerNeededFor(group, j, n) {
  * formatReviewNotice(group, { jobs }) → plain-text message body for the
  * authoring Epic's event chain. `group` is one entry from
  * selectDueReviewNotices(). `jobs` is the FULL live job list (every status,
- * every project) — needed to find any `pending` row this group still blocks;
+ * every project), holding the same row objects as the group — needed to find
+ * every `pending` row this group still holds up;
  * omit it (or pass `[]`) to always get the "nothing is waiting" wording,
  * e.g. from a caller that only has the group itself.
  */
@@ -330,9 +328,11 @@ function formatReviewNotice(group, { jobs = [] } = {}) {
   const groupJobs = group.jobs ?? [];
   const slugs = groupJobs.map((j) => j.slug).filter(Boolean);
   const reportPaths = groupJobs.map((j) => j.reviewNotice?.reportPath).filter(Boolean);
-  const blocked = blockedDependents(group, jobs);
+  const blocked = pendingBehind(groupJobs.filter((j) => j.status === 'needs_review'), jobs);
+  const unnamed = blocked.length - MAX_NAMED_BLOCKED;
+  const blockedNames = blocked.slice(0, MAX_NAMED_BLOCKED).join(', ') + (unnamed > 0 ? ` and ${unnamed} more` : '');
   const waitingLine = blocked.length
-    ? `These PRDs block ${blocked.length} other PRD(s) until they are fixed, reset or archived: ${blocked.join(', ')}.`
+    ? `These PRDs block ${blocked.length} other PRD(s) until they are fixed, reset or archived: ${blockedNames}.`
     : 'The rest of the plan keeps running. Nothing is waiting on you unless you want to act.';
   const lines = [
     `${groupJobs.length} PRD(s) stopped for the same reason: ${humanCauseFor(group.cause)}.`,
@@ -345,6 +345,8 @@ function formatReviewNotice(group, { jobs = [] } = {}) {
     lines.push('', n.title ? `${j.slug} — ${n.title}` : `${j.slug}`);
     if (n.goalLine) lines.push(`Goal: ${n.goalLine}`);
     if (n.reason) lines.push(`Why it stopped: ${n.reason}`);
+    const savedWork = savedWorkOf(j);
+    if (savedWork) lines.push(`Unfinished work saved at: ${savedWork}`);
     lines.push(`Answer needed: ${answerNeededFor(group, j, n)}`);
   }
   if (reportPaths.length) lines.push(`Reports: ${reportPaths.join(', ')}`);

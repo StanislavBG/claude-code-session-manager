@@ -335,7 +335,7 @@ test('formatReviewNotice lists every non-null reportPath on the Reports line', (
 test('formatReviewNotice names a pending row the group blocks via dependsOn', () => {
   const group = {
     cwd: '/proj', epicId: 'epic-1', cause: 'uncommitted_changes',
-    jobs: [{ slug: '1-a', status: 'needs_review', reviewNotice: {} }],
+    jobs: [{ slug: '1-a', cwd: '/proj', status: 'needs_review', reviewNotice: {} }],
   };
   const jobs = [...group.jobs, { slug: '2-b', status: 'pending', cwd: '/proj', dependsOn: ['1-a'] }];
   const text = formatReviewNotice(group, { jobs });
@@ -346,7 +346,7 @@ test('formatReviewNotice names a pending row the group blocks via dependsOn', ()
 test('formatReviewNotice matches a dependsOn entry by bare name, same rule as findBlockingDep', () => {
   const group = {
     cwd: '/proj', epicId: 'epic-1', cause: 'uncommitted_changes',
-    jobs: [{ slug: '12-foo', status: 'needs_review', reviewNotice: {} }],
+    jobs: [{ slug: '12-foo', cwd: '/proj', status: 'needs_review', reviewNotice: {} }],
   };
   const jobs = [...group.jobs, { slug: '2-b', status: 'pending', cwd: '/proj', dependsOn: ['foo'] }];
   const text = formatReviewNotice(group, { jobs });
@@ -357,7 +357,7 @@ test('formatReviewNotice matches a dependsOn entry by bare name, same rule as fi
 test('formatReviewNotice keeps the "nothing is waiting" wording when no pending row depends on a blocking row', () => {
   const group = {
     cwd: '/proj', epicId: 'epic-1', cause: 'uncommitted_changes',
-    jobs: [{ slug: '1-a', status: 'needs_review', reviewNotice: {} }],
+    jobs: [{ slug: '1-a', cwd: '/proj', status: 'needs_review', reviewNotice: {} }],
   };
   const jobs = [...group.jobs, { slug: '2-b', status: 'pending', cwd: '/proj', dependsOn: ['9-unrelated'] }];
   const text = formatReviewNotice(group, { jobs });
@@ -367,6 +367,28 @@ test('formatReviewNotice keeps the "nothing is waiting" wording when no pending 
 test('formatReviewNotice defaults to the "nothing is waiting" wording when jobs is omitted', () => {
   const group = { cwd: '/proj', epicId: 'epic-1', cause: 'uncommitted_changes', jobs: [{ slug: '1-a', status: 'needs_review', reviewNotice: {} }] };
   expect(formatReviewNotice(group)).toContain('Nothing is waiting on you unless you want to act.');
+});
+
+/** `count` pending jobs in one chain behind a stopped `00-stop`. */
+function chainText(count) {
+  const slugs = Array.from({ length: count }, (_, i) => `${String(i + 1).padStart(2, '0')}-step`);
+  const stop = stoppedRow('00-stop', 20);
+  const jobs = [stop, ...slugs.map((slug, i) => pendingRow(slug, [i ? slugs[i - 1] : '00-stop']))];
+  return formatReviewNotice({ cwd: '/proj', epicId: 'epic-1', cause: 'budget_exceeded', jobs: [stop] }, { jobs });
+}
+
+test('formatReviewNotice counts the whole chain behind the group and cuts the names after 10', () => {
+  const text = chainText(14);
+  expect(text).toContain('block 14 other PRD(s)');
+  expect(text).toContain('09-step, 10-step and 4 more.');
+  expect(text).not.toContain('11-step');
+});
+
+test('formatReviewNotice names every held-up job when there are 10 or fewer', () => {
+  const text = chainText(10);
+  expect(text).toContain('block 10 other PRD(s)');
+  expect(text).toContain('09-step, 10-step.');
+  expect(text).not.toContain('more.');
 });
 
 // --- self-contained per-PRD blocks ---
@@ -428,6 +450,54 @@ test('formatReviewNotice Answer needed falls back to the generic reset line', ()
   const text = formatReviewNotice(blockGroup('worktree_integration_failed', { blockingPaths: [] }));
   expect(text).toContain('Answer needed: reset 1-a to retry, update its PRD if the spec is wrong, or archive it if the work is already done.');
   expect(formatReviewNotice(blockGroup('sentinel_fail', {}))).toContain('could not complete the work');
+});
+
+function rowText(cause, row) {
+  return formatReviewNotice({ cwd: '/proj', epicId: 'e', cause, jobs: [{ slug: '1-a', status: 'needs_review', reviewNotice: {}, ...row }] });
+}
+const lineOf = (text, prefix) => text.split('\n').find((l) => l.startsWith(prefix));
+
+test.each([
+  ['the patch', { salvagePatch: '/runs/1/1-a.patch' }, '/runs/1/1-a.patch'],
+  ['the snapshot ref', { uncommittedSnapshot: { sha: 'abc', ref: 'refs/sm/1-a' } }, 'refs/sm/1-a'],
+  ['both', { salvagePatch: '/runs/1/1-a.patch', uncommittedSnapshot: { sha: 'abc', ref: 'refs/sm/1-a' } }, '/runs/1/1-a.patch, refs/sm/1-a'],
+])('formatReviewNotice says where unfinished work was saved: %s', (_label, row, where) => {
+  expect(lineOf(rowText('uncommitted_changes', row), 'Unfinished work')).toBe(`Unfinished work saved at: ${where}`);
+});
+
+test('formatReviewNotice has no saved-work line when nothing was saved', () => {
+  expect(rowText('uncommitted_changes', { salvagePatch: null, uncommittedSnapshot: null })).not.toContain('Unfinished work');
+});
+
+const RAISE_ESTIMATE = 'Answer needed: raise estimateMinutes for 1-a with scheduler_update_prd first, then reset it. '
+  + 'The time limit is 3 times the estimate, at least 45 and at most 180 minutes. '
+  + 'If the work is already done, archive it instead.';
+
+test.each([
+  ['no estimate', {}],
+  ['an estimate just under the ceiling', { estimateMinutes: 59 }],
+  ['a landed commit without the finish-review phase', { estimateMinutes: 30, landedCommit: 'abc1234' }],
+  ['the finish-review phase without a landed commit', { estimateMinutes: 30, budgetKillPhase: 'finish-review' }],
+])('a timed-out job with %s is told to raise the estimate, then reset', (_label, row) => {
+  expect(lineOf(rowText('budget_exceeded', row), 'Answer needed')).toBe(RAISE_ESTIMATE);
+});
+
+test.each([60, 90])('a timed-out job with a %i minute estimate is told to split the work', (estimateMinutes) => {
+  const line = lineOf(rowText('budget_exceeded', { estimateMinutes }), 'Answer needed');
+  expect(line).toContain('split the work of 1-a into smaller PRDs');
+  expect(line).toContain('180 minutes');
+  expect(line).not.toContain('raise estimateMinutes');
+});
+
+test('a job timed out during its finish review names the landed commit and says to archive it', () => {
+  const row = { estimateMinutes: 60, budgetKillPhase: 'finish-review', landedCommit: 'abc1234' };
+  const line = lineOf(rowText('budget_exceeded', row), 'Answer needed');
+  expect(line).toContain('abc1234');
+  expect(line).toContain('only the review was cut off');
+  expect(line).toContain('archive 1-a rather than resetting it');
+  expect(line).not.toContain('split');
+  // Another cause keeps its own advice.
+  expect(rowText('sentinel_fail', row)).toContain('Answer needed: reset 1-a to retry');
 });
 
 // --- holdMsFromEnv ---

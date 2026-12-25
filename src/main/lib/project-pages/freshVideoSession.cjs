@@ -9,6 +9,9 @@
 
 const path = require('node:path');
 
+/** A rebuild session still proposed after this long was never approved. */
+const PROPOSED_MS = 15 * 60 * 1000;
+
 /** abs cwd + entryId with a session launch still unanswered (its late result clears it). */
 const launching = new Set();
 
@@ -65,4 +68,4 @@ async function openFreshVideoSession(cwd, { entryId, macro, extraInstructions, s
   return { error: String(result?.error || 'the session could not be opened') };
 }
 
-module.exports = { rebuildSessionsOf, openFreshVideoSession, isLaunching, _resetForTests: () => launching.clear() };
+module.exports = { PROPOSED_MS, rebuildSessionsOf, openFreshVideoSession, isLaunching, _resetForTests: () => launching.clear() };

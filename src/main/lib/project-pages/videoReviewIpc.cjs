@@ -5,10 +5,18 @@
  * `project-videos:review-decide`, `project-videos:rebuild-with-script` and `project-videos:review-retry`: the human
  * review step of a project Video tool entry or a built-in Demo Video entry
  * (dispatch.macroId 'builtin-demo-video') — decide/retry re-dispatch whatever
- * macroId dispatch.json recorded, with no tool lookup of their own. Renderer IPC only — no admin route or MCP tool reaches a
- * decision, and nothing here mints an Epic.
+ * macroId dispatch.json recorded. Renderer IPC only — no admin route or MCP tool reaches a
+ * decision.
  *
- *   approve  — starts the tool's final run in the Epic that built the entry
+ * Closed sessions: a person's approve, changes, rebuild or retry on an entry whose Epic is no
+ * longer active runs in a fresh session under the same entry id (activeDispatchFor): its active
+ * 'rebuild:<entryId>' session, else a new one opened through the renderer's New Session path
+ * (freshVideoSession.cjs), whatever the 'Scripts may run Demo Video' switch says. While that
+ * session is still opening the call is refused and nothing is written or queued. Only the three
+ * person IPC handlers opt in (openFresh); autoApproveScripted answers INACTIVE_ERROR, and
+ * scriptedApprovalRetry.cjs opens its own session.
+ *
+ *   approve  — starts the tool's final run in the Epic that built the entry, or its fresh one
  *              (runToolJob, review { decision: 'approved', at }), then writes
  *              decision.json with that same `at`.
  *              A Video Studio approve may carry the owner's edited `script` (written first as
@@ -35,7 +43,7 @@
  *
  * deps: the same deps registerMacroJobIpc gets ({ schemas, validatePath,
  *       readActiveIndex, createPrd, loadJobs, archivePrd, ... }), plus
- *       optional readHistoryTail, and videoReview / runToolJob /
+ *       optional readHistoryTail, startExternalNewSession, and videoReview / runToolJob /
  *       jobStatusesBySlug / now overrides for tests.
  */
 
@@ -43,7 +51,10 @@ const { hasSavedVideo } = require('./videoReview.cjs');
 
 const NOT_RETRYABLE_ERROR = 'only an approved entry whose final run failed can be retried';
 const IN_FLIGHT_ERROR = 'a decision or retry for this entry is already in progress';
-const INACTIVE_ERROR = 'the session that built this entry is no longer active — press the tool again';
+const INACTIVE_ERROR = 'the session that built this entry is closed';
+const STILL_OPENING_ERROR = 'a new session for this video is still opening, try again in a minute';
+const NO_WINDOW_ERROR = 'the Session Manager window is not open';
+const TOOL_GONE_ERROR = 'the tool that made this video no longer exists';
 
 /** In-flight decides and retries (they share one slot per entry), keyed `${cwd}\0${entryId}`. */
 const inFlight = new Set();
@@ -122,6 +133,88 @@ function epicIsActive(readActiveIndex, cwd, epicId) {
   return !!entry && entry.status === 'active';
 }
 
+/** The recorded tool as the session opener needs it, a library tool's prompt filled in. -> { macro } | { error } */
+async function macroForSession(deps, cwd, dispatch) {
+  const builtins = deps.builtins || require('../persona-macro/builtinMacros.cjs').BUILTIN_MACROS;
+  const builtin = builtins.find((m) => m && m.id === dispatch.macroId);
+  if (builtin) return { macro: builtin };
+  const { isProjectVideoTool, renderMacroPrompt } = require('../persona-macro/macroLibrary.cjs');
+  const macros = await require('../persona-macro/macroJobIpc.cjs').listLibraryMacros(deps);
+  const tool = macros.find((m) => m && m.id === dispatch.macroId);
+  if (!tool || tool.builtin || !isProjectVideoTool(tool, cwd)) return { error: TOOL_GONE_ERROR };
+  const filled = renderMacroPrompt(tool.prompt, tool.inputs, dispatch.inputValues);
+  return filled.ok ? { macro: { ...tool, prompt: filled.prompt } } : { error: filled.error };
+}
+
+/** The Epic to run a person's click in when the recorded one is closed. -> { epicId } | { error } */
+async function freshEpicId(deps, cwd, entryId, dispatch) {
+  const fresh = require('./freshVideoSession.cjs');
+  const { activeEpicId, proposed } = fresh.rebuildSessionsOf(cwd, entryId, deps.readActiveIndex);
+  if (activeEpicId) return { epicId: activeEpicId };
+  const now = Number(deps.now ? deps.now() : Date.now());
+  if (proposed.some((s) => now - Date.parse(s.createdAt) < fresh.PROPOSED_MS)) return { error: STILL_OPENING_ERROR };
+
+  const found = await macroForSession(deps, cwd, dispatch);
+  if (found.error) return { error: found.error };
+  const opened = await fresh.openFreshVideoSession(cwd, {
+    entryId, macro: found.macro, extraInstructions: dispatch.extraInstructions,
+  }, { startExternalNewSession: deps.startExternalNewSession });
+  if (opened.error) return { error: opened.error };
+  if (opened.waiting === 'no-window') return { error: NO_WINDOW_ERROR };
+  if (opened.waiting || !epicIsActive(deps.readActiveIndex, cwd, opened.epicId)) return { error: STILL_OPENING_ERROR };
+  return { epicId: opened.epicId };
+}
+
+/**
+ * activeDispatchFor(deps, cwd, entryId, dispatch, openFresh) -> { dispatch, scripted? } | { error }.
+ * `dispatch` names an active Epic: the recorded one, else (openFresh) a fresh one. `scripted` is the
+ * script-started entry whose run record must follow to that Epic (keepScripted); it is read here
+ * because after the dispatch the entry's source is no longer the script's.
+ */
+async function activeDispatchFor(deps, cwd, entryId, dispatch, openFresh) {
+  if (epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { dispatch };
+  if (!openFresh) return { error: INACTIVE_ERROR };
+  const { epicId, error } = await freshEpicId(deps, cwd, entryId, dispatch);
+  if (error) return { error };
+  let scripted = null;
+  try {
+    scripted = await require('./scriptedEntries.cjs').scriptedEntryOf(cwd, entryId, deps);
+  } catch (e) {
+    logScriptedError(deps, { cwd, entryId, epicId, error: e?.message });
+  }
+  return { dispatch: { ...dispatch, epicId }, scripted };
+}
+
+function logScriptedError(deps, meta) {
+  require('./scriptedApprovalRetry.cjs').logError(deps, 'script-started entry not kept in the run record', meta);
+}
+
+/** After an ok dispatch in a fresh Epic: the entry stays known as script-started. Never throws. */
+function keepScripted(deps, cwd, { dispatch, scripted }) {
+  if (!scripted) return;
+  try {
+    const press = deps.videoScriptPress || require('./videoScriptPress.cjs');
+    require('./scriptedApprovalRetry.cjs').moveRun(cwd, scripted, dispatch.epicId, press, deps);
+  } catch (e) {
+    logScriptedError(deps, { cwd, entryId: scripted.entryId, epicId: dispatch.epicId, error: e?.message });
+  }
+}
+
+/** Why the picks of a build pass cannot be used, or null. Checked before any session is opened. */
+async function buildPassError(deps, videoReview, cwd, { script, savedStyle }) {
+  if (typeof script === 'string') {
+    const parsed = videoReview.parseApprovedScript(script);
+    if (!parsed || !parsed.ok) return (parsed && parsed.error) || 'invalid script';
+  }
+  if (typeof savedStyle === 'string' && savedStyle) {
+    const videoStyles = deps.videoStyles || defaultVideoStyles();
+    if (!videoStyles) return 'saved video styles are unavailable';
+    const styles = await videoStyles.listStyles(cwd);
+    if (!Array.isArray(styles) || !styles.some((s) => s && s.id === savedStyle)) return `saved style ${savedStyle} not found`;
+  }
+  return null;
+}
+
 /**
  * buildPassInstructions(extra, { style, voice, scriptRel }) — the recorded press's lines with the
  * studio's build-pass picks: `Video style:` / `Voice:` replaced (voice '' = Default, no line), and an
@@ -158,8 +251,9 @@ function buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel }
 /**
  * decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated.
  * `epicId` (autoApproveScripted only; never from the renderer IPC) runs in that Epic, not the recorded one.
+ * `openFresh` (the person IPC only) runs a closed session's entry in a fresh one.
  */
-async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by, ignoreOwnReviewRow, epicId }) {
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by, ignoreOwnReviewRow, epicId, openFresh }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -178,11 +272,20 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
       if (!cancelled || cancelled.ok !== true) return { ok: false, error: (cancelled && cancelled.error) || 'the decision was not recorded' };
       return { ok: true, decision: cancelled.decision };
     }
-    const dispatch = rev.dispatch && epicId ? { ...rev.dispatch, epicId } : rev.dispatch;
-    if (!dispatch || typeof dispatch.macroId !== 'string' || !dispatch.macroId) {
+    const recorded = rev.dispatch && epicId ? { ...rev.dispatch, epicId } : rev.dispatch;
+    if (!recorded || typeof recorded.macroId !== 'string' || !recorded.macroId) {
       return { ok: false, error: `entry ${entryId} has no recorded tool run` };
     }
-    if (!epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { ok: false, error: INACTIVE_ERROR };
+    const refused = decision === 'approve' ? await buildPassError(deps, videoReview, cwd, { script, savedStyle }) : null;
+    if (refused) return { ok: false, error: refused };
+    const target = await activeDispatchFor(deps, cwd, entryId, recorded, openFresh);
+    if (target.error) return { ok: false, error: target.error };
+    const { dispatch } = target;
+    if (dispatch !== recorded) {
+      // Opening a session takes a while: the entry may have been closed as a duplicate meanwhile.
+      const status = (await videoReview.readReview(cwd, entryId))?.status;
+      if (status !== 'waiting') return { ok: false, error: `entry ${entryId} is not waiting for review (${status || 'no review'})` };
+    }
 
     const at = decision === 'approve' ? formatLocalAt(deps.now ? deps.now() : new Date()) : null;
     const review = decision === 'approve'
@@ -201,6 +304,7 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
         ...(result && result.activeSlug ? { activeSlug: result.activeSlug } : {}),
       };
     }
+    keepScripted(deps, cwd, target);
 
     const decisionInput = decision === 'approve'
       ? { decision: 'approve', at }
@@ -219,23 +323,16 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
 /**
  * dispatchRun — the one dispatch path for decide and rebuild-with-script: when `buildPass`, saves the
  * approved script (writeApprovedScript, `allowFinished` passed through) and applies the build-pass
- * lines (buildPassInstructions), then runs the recorded tool with `Replace entry: <id>`.
+ * lines (buildPassInstructions; the picks were checked by buildPassError), then runs the recorded tool with `Replace entry: <id>`.
  * -> runToolJob's result | { ok: false, error }.
  */
 async function dispatchRun(deps, videoReview, runToolJob, {
   cwd, entryId, dispatch, review, by, buildPass, script, style, voice, savedStyle, allowFinished, ignoreActiveSlug,
 }) {
   let extra = dispatch.extraInstructions;
-  let savedStyleRel = null;
-  if (buildPass && typeof savedStyle === 'string' && savedStyle) {
-    const videoStyles = deps.videoStyles || defaultVideoStyles();
-    if (!videoStyles) return { ok: false, error: 'saved video styles are unavailable' };
-    const styles = await videoStyles.listStyles(cwd);
-    if (!Array.isArray(styles) || !styles.some((s) => s && s.id === savedStyle)) {
-      return { ok: false, error: `saved style ${savedStyle} not found` };
-    }
-    savedStyleRel = `session-manager-operations/project-pages/videos/_styles/${savedStyle}.json`;
-  }
+  const savedStyleRel = buildPass && typeof savedStyle === 'string' && savedStyle
+    ? `session-manager-operations/project-pages/videos/_styles/${savedStyle}.json`
+    : null;
   if (buildPass && (typeof script === 'string' || typeof style === 'string' || typeof voice === 'string' || savedStyleRel)) {
     let scriptRel = null;
     if (typeof script === 'string') {
@@ -262,9 +359,9 @@ async function dispatchRun(deps, videoReview, runToolJob, {
  * rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) — 'Edit script & rebuild'
  * for a finished entry (videos/<id>/meta.json + review/dispatch.json): saves the owner's script
  * (by human, allowFinished) and dispatches the final run in place, then records the rebuild
- * as the owner's approval (writeRebuildApproval, same `at`).
+ * as the owner's approval (writeRebuildApproval, same `at`). `openFresh` as in decide().
  */
-async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) {
+async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle, openFresh }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -275,13 +372,15 @@ async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, sav
       return { ok: false, error: `entry ${entryId} is not a finished video` };
     }
     const rev = await videoReview.readReview(cwd, entryId);
-    const dispatch = rev && rev.dispatch;
-    if (!dispatch || typeof dispatch.macroId !== 'string' || !dispatch.macroId) {
+    const recorded = rev && rev.dispatch;
+    if (!recorded || typeof recorded.macroId !== 'string' || !recorded.macroId) {
       return { ok: false, error: `entry ${entryId} has no recorded tool run` };
     }
-    const parsed = videoReview.parseApprovedScript(script);
-    if (!parsed || !parsed.ok) return { ok: false, error: (parsed && parsed.error) || 'invalid script' };
-    if (!epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { ok: false, error: INACTIVE_ERROR };
+    const refused = await buildPassError(deps, videoReview, cwd, { script: String(script), savedStyle });
+    if (refused) return { ok: false, error: refused };
+    const target = await activeDispatchFor(deps, cwd, entryId, recorded, openFresh);
+    if (target.error) return { ok: false, error: target.error };
+    const { dispatch } = target;
     const at = formatLocalAt(deps.now ? deps.now() : new Date());
     const by = { via: 'human' };
     const result = await dispatchRun(deps, videoReview, runToolJob, {
@@ -289,6 +388,7 @@ async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, sav
       buildPass: true, script, style, voice, savedStyle, allowFinished: true,
     });
     if (!result || result.ok !== true) return { ok: false, error: (result && result.error) || 'dispatch failed' };
+    keepScripted(deps, cwd, target);
     let written;
     try {
       written = await videoReview.writeRebuildApproval(cwd, entryId, { at, by });
@@ -304,8 +404,8 @@ async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, sav
   }
 }
 
-/** retry(deps, { cwd, entryId }) — `cwd` already validated. Writes no decision. */
-async function retry(deps, { cwd, entryId }) {
+/** retry(deps, { cwd, entryId, openFresh }) — `cwd` already validated. Writes no decision. `openFresh` as in decide(). */
+async function retry(deps, { cwd, entryId, openFresh }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -315,9 +415,11 @@ async function retry(deps, { cwd, entryId }) {
     const rev = await videoReview.readReview(cwd, entryId);
     const job = rev ? jobOf(await jobsFor(deps, cwd, [rev]), rev) : null;
     if (!retryable(rev, job)) return { ok: false, error: NOT_RETRYABLE_ERROR };
-    const dispatch = rev.dispatch;
-    if (typeof dispatch.macroId !== 'string' || !dispatch.macroId) return { ok: false, error: NOT_RETRYABLE_ERROR };
-    const oldSlug = dispatch.slug;
+    if (typeof rev.dispatch.macroId !== 'string' || !rev.dispatch.macroId) return { ok: false, error: NOT_RETRYABLE_ERROR };
+    const oldSlug = rev.dispatch.slug;
+    const target = await activeDispatchFor(deps, cwd, entryId, rev.dispatch, openFresh);
+    if (target.error) return { ok: false, error: target.error };
+    const { dispatch } = target;
 
     const result = await runToolJob(deps, {
       cwd,
@@ -327,6 +429,7 @@ async function retry(deps, { cwd, entryId }) {
       extraInstructions: replaceEntryInstructions(dispatch.extraInstructions, entryId),
       review: { decision: 'approved', at: rev.decision.at },
     });
+    if (result && result.ok === true) keepScripted(deps, cwd, target);
     if (result && result.ok === true && typeof deps.archivePrd === 'function' && oldSlug && oldSlug !== result.slug) {
       try { await deps.archivePrd(oldSlug, cwd); } catch { /* best effort */ }
     }
@@ -406,6 +509,7 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
       style: payload.style,
       voice: payload.voice,
       savedStyle: payload.savedStyle,
+      openFresh: true,
     });
   });
 
@@ -414,18 +518,18 @@ function registerVideoReviewIpc(ipcMain, deps = {}) {
     const cwd = deps.validatePath(payload.cwd);
     return rebuildWithScript(deps, {
       cwd, entryId: payload.entryId, script: payload.script,
-      style: payload.style, voice: payload.voice, savedStyle: payload.savedStyle,
+      style: payload.style, voice: payload.voice, savedStyle: payload.savedStyle, openFresh: true,
     });
   });
 
   ipcMain.handle('project-videos:review-retry', async (_event, rawPayload) => {
     const payload = deps.schemas.projectVideosReviewRetry.parse(rawPayload);
     const cwd = deps.validatePath(payload.cwd);
-    return retry(deps, { cwd, entryId: payload.entryId });
+    return retry(deps, { cwd, entryId: payload.entryId, openFresh: true });
   });
 }
 
 module.exports = {
   registerVideoReviewIpc, autoApproveScripted, listReviews, decide, retry, rebuildWithScript, getRegisteredDeps, formatLocalAt, replaceEntryInstructions, buildPassInstructions, retryable,
-  INACTIVE_ERROR, NOT_RETRYABLE_ERROR,
+  INACTIVE_ERROR, NOT_RETRYABLE_ERROR, IN_FLIGHT_ERROR,
 };

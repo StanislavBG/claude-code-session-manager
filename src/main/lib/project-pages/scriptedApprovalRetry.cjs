@@ -25,7 +25,8 @@
  *
  * Every waiting video of a project is approved in the same pass; the scheduler
  * queues the builds. "Already building" (this same video) just waits for a
- * later pass and is no failure.
+ * later pass and is no failure. So does a person's click still in progress on
+ * the entry (videoReviewIpc.IN_FLIGHT_ERROR).
  *
  * An entry whose Epic was completed is built in a fresh session (freshEpicFor),
  * opened through the renderer's New Session path and marked with externalRef
@@ -40,8 +41,6 @@ const { pushPagesChanged } = require('./pagesChangedPush.cjs');
 
 const MAX_FAILURES = 3;
 const MACRO_ID = 'builtin-demo-video';
-/** A rebuild Epic still proposed after this long was never approved. */
-const PROPOSED_MS = 15 * 60 * 1000;
 /** Launch answers that say nothing about the entry: try again on a later pass. */
 const LAUNCH_WAITS = new Set(['no-window', 'timeout']);
 
@@ -152,7 +151,7 @@ async function freshEpicFor(cwd, entry, press, deps) {
 
   if (fresh.isLaunching(cwd, entry.entryId)) return { waiting: 'launch-unanswered' };
   const now = (deps.now || Date.now)();
-  if (proposed.some((s) => now - ms(s.createdAt) < PROPOSED_MS)) return { waiting: 'not-approved-yet' };
+  if (proposed.some((s) => now - ms(s.createdAt) < fresh.PROPOSED_MS)) return { waiting: 'not-approved-yet' };
   for (const { epicId, createdAt } of proposed) {
     // One left from before this draft was saved says nothing about it.
     if (countedStuck.has(epicId) || Date.parse(createdAt) < ms(entry.savedAt)) continue;
@@ -239,6 +238,7 @@ async function settle(cwd, entry, deps) {
         if (fresh.epicId) epicId = fresh.epicId;
         a = fresh.epicId ? await autoApprove(cwd, entryId, { ...(caller ? { caller } : {}), epicId }) : { ok: false, error: fresh.error };
       }
+      if (!a?.ok && a?.error === require('./videoReviewIpc.cjs').IN_FLIGHT_ERROR) return { ok: false, waiting: 'decision-in-progress' };
       r = a?.ok
         ? { ok: true, stage: a.stage ?? null, slug: a.slug }
         : { ok: false, error: String(a?.error ?? 'auto-approve failed'), ...(a?.activeSlug ? { activeSlug: a.activeSlug } : {}) };
@@ -269,7 +269,8 @@ async function settle(cwd, entry, deps) {
  *   ok + stage/slug      approved, its final build is queued
  *   ok + supersededBy    closed as a duplicate of that entry (built or cancelled)
  *   waitingFor           left waiting: that entry is the one to build
- *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason); no failure
+ *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason), or a
+ *                        person's click on it is still in progress ('decision-in-progress'); no failure
  *   error (activeSlug)   the approval failed (activeSlug: this same video is already building)
  *   ok: false alone      nothing to do now: not waiting, given up, or startBuild is false
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
@@ -365,4 +366,4 @@ async function autoApprovingIds(cwd, reviews, deps = {}) {
   }
 }
 
-module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { require('./freshVideoSession.cjs')._resetForTests(); for (const c of [failures, countedStuck, lastAutoIds]) c.clear(); } };
+module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, moveRun, logError, MAX_FAILURES, _resetForTests: () => { require('./freshVideoSession.cjs')._resetForTests(); for (const c of [failures, countedStuck, lastAutoIds]) c.clear(); } };

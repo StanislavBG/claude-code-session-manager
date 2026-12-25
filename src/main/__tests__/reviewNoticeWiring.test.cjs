@@ -529,11 +529,11 @@ test('rescheduleIntervalTick does not flush when no row carries an unsent notice
   expect(readMerged).not.toHaveBeenCalled();
 });
 
-// The extra row makes the ladder's own branch run (it failed long ago and has
-// no automatic reset left); alone, the first row takes the other branch.
+// The extra row makes the ladder's own branch run (it failed long ago, so
+// it is due an automatic reset); alone, the first row takes the other branch.
 test.each([
   ['the ladder found no targets', []],
-  ['the ladder had a target', [{ slug: 'q', cwd: null, status: 'failed', failedAutoResetAttempts: 99, finishedAt: '2020-01-01T00:00:00.000Z' }]],
+  ['the ladder had a target', [{ slug: 'q', cwd: null, status: 'failed', statusHistory: [{ to: 'failed', at: '2020-01-01T00:00:00.000Z' }] }]],
 ])('one interval pass records and sends when %s', async (_name, others) => {
   const job = reapedBudgetRow(minutesAgo(250, Date.now()));
   mockQueueStore([job, ...others]);

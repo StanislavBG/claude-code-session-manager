@@ -1312,7 +1312,7 @@ const MCP_RECIPES = [
       'A 503 that says it timed out does not mean nothing started: the video may still start. Press again with the same externalRef, so send one on every press. While the first launch is unsettled the answer is 409 already_building; once its entry exists the answer is existing: true with its entryId.',
       'Read the outcome with GET /admin/project-home/videos/status?cwd=<encoded>&id=<entryId> (same bearer token): state is queued, running, awaiting_review, saved (files.index/meta/mp4/poster, absolute paths), season-complete or failed (reason). An entry replaced by another one for the same video reads failed with supersededBy: read the status of that entry id instead.',
       '409 already_building means a Demo Video job for this project is already pending or running — retry later; never loop tightly.',
-      'A scripted press approves its own script: the run drafts it, the app approves it and the final video builds, with no human step. reviewFirst is accepted and has no effect. awaiting_review is a short state between the two; a script just keeps polling through it. A refused approval is tried again every 5 minutes while the switch is on.',
+      'A scripted press approves its own script: the run drafts it, the app approves it and the final video builds, with no human step. Review first does not apply to scripts: reviewFirst is accepted and has no effect. awaiting_review is a short state between the two; a script just keeps polling through it. A refused approval is tried again every 5 minutes while the switch is on.',
     ],
   },
 ];

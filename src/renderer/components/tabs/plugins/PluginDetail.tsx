@@ -157,6 +157,8 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
   const [skills, setSkills] = useState<PluginSkillEntry[]>([])
   const [browsingSkill, setBrowsingSkill] = useState<PluginSkillEntry | null>(null)
   const [loading, setLoading] = useState(true)
+  /** What the last load could not read, shown in WHAT IT ADDS; null after a clean load. */
+  const [readError, setReadError] = useState<string | null>(null)
   const [watchPaths, setWatchPaths] = useState<string[]>([])
   const loadSeq = useRef(0)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
@@ -213,9 +215,11 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
       const nextWatch = existing.filter((p): p is string => p !== null)
       setWatchPaths((prev) => (prev.join('\0') === nextWatch.join('\0') ? prev : nextWatch))
       const failed = skillsDir ? skillErrorsText(skillErrors, skillsDir) : null
+      setReadError(failed)
       if (failed) toast.error(`Failed to load plugin contents for ${row.name}: ${failed}`)
     } catch (err) {
       if (seq !== loadSeq.current) return
+      setReadError('contents could not be read')
       toast.error(`Failed to load plugin contents: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       if (seq === loadSeq.current) setLoading(false)
@@ -337,7 +341,7 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
 
         <ConfigCard
           label="WHAT IT ADDS"
-          labelNote={loading ? undefined : addsNote || 'NOTHING'}
+          labelNote={loading ? undefined : addsNote || (readError ? 'COULD NOT BE READ' : 'NOTHING')}
           action={
             hasSkillsTabItems ? (
               <button
@@ -354,7 +358,9 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
           {loading ? (
             <EmptyState title="scanning…" />
           ) : items.length === 0 ? (
-            <span className="text-fg-faint">{row.error ? `Inspection failed: ${row.error}` : 'No commands, skills, agents or hooks.'}</span>
+            (row.error || !readError) && (
+              <span className="text-fg-faint">{row.error ? `Inspection failed: ${row.error}` : 'No commands, skills, agents or hooks.'}</span>
+            )
           ) : (
             <ul data-testid="plugin-adds" className="-mx-[18px] mt-2 border-t border-line">
               {items.map((it) => {
@@ -382,6 +388,11 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
                 )
               })}
             </ul>
+          )}
+          {!loading && readError && (
+            <div data-testid="plugin-adds-read-error" className={`text-fg-faint first-letter:uppercase ${items.length > 0 ? 'mt-3' : ''}`}>
+              {readError}
+            </div>
           )}
         </ConfigCard>
 

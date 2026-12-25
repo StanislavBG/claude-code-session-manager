@@ -5297,6 +5297,42 @@ function isMacroReviewStage(prd) {
   return strings.some((s) => MACRO_REVIEW_MATERIAL_RE.test(s.trim()));
 }
 
+const DEMO_VIDEO_MACRO_ID = 'builtin-demo-video';
+const MACRO_REVIEW_ENTRY_RE = /^session-manager-operations\/project-pages\/videos\/([a-z0-9-]+)\/review\/material\.json$/;
+
+function reviewEntryId(prd) {
+  for (const v of [prd.artifactPaths, prd.files].flat()) {
+    const m = typeof v === 'string' ? MACRO_REVIEW_ENTRY_RE.exec(v.trim()) : null;
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * What to say about a finished draft no person has to approve: a Demo Video
+ * entry a script started. null for any other entry, or when the lookup
+ * throws; the caller then asks for the approval. Never rejects.
+ */
+async function scriptedReviewMessage(cwd, prd, label) {
+  if (!cwd || prd.macroId !== DEMO_VIDEO_MACRO_ID) return null;
+  const entryId = reviewEntryId(prd);
+  if (!entryId) return null;
+  try {
+    const entry = await require('./lib/project-pages/scriptedEntries.cjs').scriptedEntryOf(cwd, entryId);
+    if (!entry) return null;
+    let what = 'the script is saved and will be approved automatically';
+    if (entry.status === 'approved') {
+      what = 'the script was approved automatically and the video is building';
+    } else if (entry.status === 'superseded') {
+      const review = await require('./lib/project-pages/videoReview.cjs').readReview(cwd, entryId);
+      what = `this draft was replaced by ${review?.decision?.supersededBy || 'another entry'} and will not be built`;
+    }
+    return `DONE — ${label}: ${what}. Nobody needs to do anything.`;
+  } catch {
+    return null;
+  }
+}
+
 function macroLabelFor(prd) {
   const builtin = BUILTIN_MACROS.find((m) => m && m.id === prd.macroId);
   if (builtin && typeof builtin.label === 'string' && builtin.label) return builtin.label;
@@ -5347,7 +5383,7 @@ async function macroBuildNotice(job, prd) {
       if (job.cwd && job.slug) {
         const videoReview = require('./lib/project-pages/videoReview.cjs');
         const reviews = await videoReview.listReviews(job.cwd);
-        const hit = reviews.find((r) => r && r.dispatch && r.dispatch.stage === 'final' && r.dispatch.slug === job.slug);
+        const hit = reviews.find((r) => r && r.dispatch && r.dispatch.stage === 'final' && bareSlug(r.dispatch.slug) === bareSlug(job.slug));
         if (hit) {
           return {
             message: `FAILED — ${label}: the approved final run for entry ${hit.entryId} failed (${reason}). Press Retry on it in Project Home ▸ Video; your approval is kept.`,
@@ -5364,6 +5400,8 @@ async function macroBuildNotice(job, prd) {
     };
   }
   if (isMacroReviewStage(prd)) {
+    const scripted = await scriptedReviewMessage(job.cwd, prd, label);
+    if (scripted) return { message: scripted, notice: 'build-done' };
     return {
       message: `WAITING — ${label}: the review material is saved. Approve it or ask for changes in Project Home ▸ Video.`,
       notice: 'build-review',

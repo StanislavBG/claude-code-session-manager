@@ -606,6 +606,20 @@ describe("transcript", () => {
       expect(appendResponseEvent.mock.calls[0][2]).toBe('FAILED — Demo Video: the background build failed (gate red). Press it again in Project Home to retry.');
     });
 
+    test('failed final run matches when the queue slug carries NN- and dispatch.json does not', async () => {
+      const cwd = mkProject();
+      const reviewDir = nodePath.join(cwd, 'session-manager-operations', 'project-pages', 'videos', 'vid-final2', 'review');
+      fs.mkdirSync(reviewDir, { recursive: true });
+      fs.writeFileSync(nodePath.join(reviewDir, 'dispatch.json'), JSON.stringify({
+        entryId: 'vid-final2', macroId: 'builtin-demo-video', slug: 'demo-video-build-abc', stage: 'final', dispatchedAt: new Date().toISOString(),
+      }));
+      const { appendResponseEvent } = await run(
+        { slug: '9022-demo-video-build-abc', status: 'failed', cwd, error: 'gate red' },
+        { macroId: 'builtin-demo-video' },
+      );
+      expect(appendResponseEvent.mock.calls[0][2]).toBe('FAILED — Demo Video: the approved final run for entry vid-final2 failed (gate red). Press Retry on it in Project Home ▸ Video; your approval is kept.');
+    });
+
     test('listReviews throwing falls back to the generic FAILED text', async () => {
       const cwd = mkProject();
       // videos/ as a FILE → readdir throws ENOTDIR (not ENOENT) inside listReviews.
@@ -722,6 +736,75 @@ describe("transcript", () => {
         );
         expect(appendResponseEvent.mock.calls[0][2]).toBe('FAILED — Burrow Video: the background build failed (gate red). Press it again in Project Home to retry.');
         expect(appendResponseEvent.mock.calls[0][3]).toMatchObject({ notice: 'build-failed' });
+      });
+    });
+
+    describe('review stage of a script-started Demo Video', () => {
+      const WAITING = 'WAITING — Demo Video: the review material is saved. Approve it or ask for changes in Project Home ▸ Video.';
+      const ID = 'vid-s1';
+      const REL = `session-manager-operations/project-pages/videos/${ID}/review/material.json`;
+      const writeJson = (file, value) => {
+        fs.mkdirSync(nodePath.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(value));
+      };
+      /** Real records: the entry's review folder plus the Epic that dispatched it. */
+      function project({ decision, startedBy = { kind: 'script', route: '/admin/project-home/videos/run' }, macroId = 'builtin-demo-video' } = {}) {
+        const cwd = mkProject();
+        const ops = nodePath.join(cwd, 'session-manager-operations');
+        const dir = nodePath.join(ops, 'project-pages', 'videos', ID, 'review');
+        writeJson(nodePath.join(dir, 'dispatch.json'), { entryId: ID, macroId, epicId: 'epic-s1', slug: 'demo-s1', stage: 'review', dispatchedAt: '2026-12-24T10:00:00.000Z' });
+        writeJson(nodePath.join(dir, 'material.json'), { entryId: ID, text: 't', images: [], savedAt: '2026-12-24T10:10:00.000Z' });
+        if (decision) writeJson(nodePath.join(dir, 'decision.json'), { entryId: ID, decidedAt: '2026-12-24T10:11:00.000Z', ...decision });
+        writeJson(nodePath.join(ops, 'prompt-sessions', 'epic-s1.json'), {
+          id: 'epic-s1', cwd, status: 'active', source: { producer: 'new-epic-ui', macroId, ...(startedBy ? { startedBy } : {}) },
+        });
+        return cwd;
+      }
+      async function notice(cwd, prd = { artifactPaths: [REL] }) {
+        const { appendResponseEvent } = await run({ slug: '9030-demo-s1', status: 'completed', cwd }, { macroId: 'builtin-demo-video', ...prd });
+        const [, , text, meta] = appendResponseEvent.mock.calls[0];
+        return { text, notice: meta.notice };
+      }
+
+      test('approved → approved automatically and building', async () => {
+        expect(await notice(project({ decision: { decision: 'approve', at: 'x' } }))).toEqual({
+          text: 'DONE — Demo Video: the script was approved automatically and the video is building. Nobody needs to do anything.',
+          notice: 'build-done',
+        });
+      });
+
+      test('superseded → names the entry that replaced it', async () => {
+        expect(await notice(project({ decision: { decision: 'superseded', supersededBy: 'vid-s2' } }))).toEqual({
+          text: 'DONE — Demo Video: this draft was replaced by vid-s2 and will not be built. Nobody needs to do anything.',
+          notice: 'build-done',
+        });
+      });
+
+      test('still waiting (path only in files) → will be approved automatically', async () => {
+        expect(await notice(project(), { files: [REL] })).toEqual({
+          text: 'DONE — Demo Video: the script is saved and will be approved automatically. Nobody needs to do anything.',
+          notice: 'build-done',
+        });
+      });
+
+      test("a person's entry, and a project Video tool, keep the WAITING text", async () => {
+        expect(await notice(project({ startedBy: null }))).toEqual({ text: WAITING, notice: 'build-review' });
+        expect(await notice(project({ macroId: 'tool-x' }), { macroId: 'tool-x', title: 'Demo Video: review material', artifactPaths: [REL] }))
+          .toEqual({ text: WAITING, notice: 'build-review' });
+      });
+
+      test('a throwing lookup, or a bad entry id, keeps the WAITING text', async () => {
+        const cwd = project({ decision: { decision: 'approve', at: 'x' } });
+        const spy = vi.spyOn(require('../lib/project-pages/scriptedEntries.cjs'), 'scriptedEntryOf').mockRejectedValue(new Error('boom'));
+        try {
+          expect(await notice(cwd)).toEqual({ text: WAITING, notice: 'build-review' });
+          expect(spy).toHaveBeenCalledWith(cwd, ID);
+          spy.mockClear();
+          expect(await notice(cwd, { artifactPaths: [REL.replace(ID, '../videos/vid-s1')] })).toEqual({ text: WAITING, notice: 'build-review' });
+          expect(spy).not.toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
       });
     });
 

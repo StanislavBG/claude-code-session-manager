@@ -111,4 +111,25 @@ describe('ClaudeAgentPage', () => {
     expect(toastErr.mock.calls.map((c: unknown[]) => c[0])).toEqual(['Could not read ~/.claude/settings.json.'])
     expect(h.textContent).toContain('default model')
   })
+  it('header shows the avatar and says claude has no file', async () => {
+    const h = await render()
+    expect(h.textContent).toContain('Built in — your general agent. It has no file; it is your Claude setup.')
+    expect(h.textContent).not.toContain('Plain Claude Code')
+    const avatar = h.querySelector('section span[aria-hidden="true"]') as HTMLElement
+    expect(avatar.textContent).toBe('C')
+    expect(avatar.className).toContain('w-9 h-9')
+    expect(avatar.style.background).toBe('rgb(138, 122, 96)')
+  })
+  it('shows a loading line until the model arrives', async () => {
+    let done!: (v: unknown) => void
+    ctxMock.mockImplementationOnce(() => new Promise((r) => { done = r }))
+    const h = await render()
+    const line = h.querySelector('[data-testid="claude-context-loading"]')!
+    expect(line.textContent).toBe('Reading what claude starts with…')
+    expect(line.getAttribute('role')).toBe('status')
+    await act(async () => { done(mk()) })
+    await flush()
+    expect(h.querySelector('[data-testid="claude-context-loading"]')).toBeNull()
+    expect(h.textContent).toContain('Row')
+  })
 })

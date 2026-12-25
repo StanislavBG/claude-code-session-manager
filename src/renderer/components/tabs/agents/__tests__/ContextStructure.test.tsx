@@ -60,4 +60,18 @@ describe('ContextStructure', () => {
     expect(onOpen).toHaveBeenCalledWith({ face: 'home', tab: 'mcp' })
     expect(h.querySelector('[data-testid="context-warning-sys-mcp"]')!.textContent).toBe('1 not connecting')
   })
+  it('names what the remainder part holds', () => {
+    const h = render(model())
+    expect(h.querySelector('[data-testid="context-part-remainder"]')!.textContent).toBe('Anthropic, tools and your message 8k')
+    expect(h.textContent).not.toContain('Built-in')
+  })
+  it('numbers the layers shown, with and without a project', () => {
+    const session = { key: 'session', label: 'This session', note: 'n', rows: [] } as AgentContext['layers'][number]
+    const numbers = (h: HTMLElement) => Array.from(h.querySelectorAll('[data-testid^="context-layer-"]'))
+      .map((l) => l.firstElementChild!.firstElementChild!.textContent)
+    const all = [...model().layers, session]
+    expect(numbers(render(model({ layers: all })))).toEqual(['1 Anthropic', '2 Your system', '3 Project', '4 This session'])
+    act(() => root?.unmount()); host?.remove()
+    expect(numbers(render(model({ layers: all.filter((l) => l.key !== 'project') })))).toEqual(['1 Anthropic', '2 Your system', '3 This session'])
+  })
 })

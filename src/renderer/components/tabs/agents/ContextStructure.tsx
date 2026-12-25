@@ -15,7 +15,7 @@ export function ContextStructure({ model, onOpen, agentName }: {
   const sum = (key: string) => model.layers.find((l) => l.key === key)?.rows.reduce((a, r) => a + (r.tokens ?? 0), 0) ?? 0
   const parts = hasBar
     ? [
-        { id: 'remainder', label: 'Built-in', tokens: remainderTokens as number, cls: 'bg-fg-faint' },
+        { id: 'remainder', label: 'Anthropic, tools and your message', tokens: remainderTokens as number, cls: 'bg-fg-faint' },
         { id: 'system', label: 'Your system', tokens: sum('system'), cls: 'bg-accent' },
         { id: 'project', label: 'Project', tokens: sum('project'), cls: 'bg-fg-dim' },
       ]
@@ -48,10 +48,10 @@ export function ContextStructure({ model, onOpen, agentName }: {
         )}
       </section>
 
-      {model.layers.map((layer) => (
+      {model.layers.map((layer, i) => (
         <section key={layer.key} data-testid={`context-layer-${layer.key}`} className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line flex flex-col gap-3">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">{layer.label}</div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">{i + 1} {layer.label}</div>
             <div className="text-[12px] text-fg-faint">{layer.note}</div>
           </div>
           {layer.rows.map((row) => (

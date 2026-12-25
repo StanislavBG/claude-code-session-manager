@@ -1672,8 +1672,22 @@ describe('chat.ts prompt origin threading', () => {
     useChat.getState().send({ tabId: 'cq', sessionId: 's', cwd: '/proj', prompt: 'queued one' })
     useChat.getState().send({ tabId: 'cq', sessionId: 's', cwd: '/proj', prompt: 'ext one', external: true })
     useChat.getState().resetThread('cq')
-    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledTimes(1)
-    expect(api.chat.noteQueuedHumanPromptRemoved).toHaveBeenCalledWith({ sessionId: 's', prompt: 'queued one' })
+    expect(api.chat.noteQueuedHumanPromptRemoved.mock.calls).toEqual([
+      [{ sessionId: 's', prompt: 'queued one' }],
+      [{ sessionId: 's', prompt: 'ext one', externalTabId: 'cq' }],
+    ])
+  })
+
+  it.each(['removeQueued', 'dropTab'])('tells main about an external ticket gone by %s', async (how) => {
+    const { run, api } = installWindowApiMock({ transcriptExists: true }) as any
+    useChat.getState().send({ tabId: 'xq', sessionId: 's', cwd: '/proj', prompt: 'first' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    useChat.getState().send({ tabId: 'xq', sessionId: 's', cwd: '/proj', prompt: ' PLAN SETTLED ', external: true })
+    if (how === 'dropTab') useChat.getState().dropTab('xq')
+    else useChat.getState().removeQueued('xq', useChat.getState().chats.xq.queue[0].id)
+    expect(api.chat.noteQueuedHumanPromptRemoved.mock.calls).toEqual([
+      [{ sessionId: 's', prompt: 'PLAN SETTLED', externalTabId: 'xq' }],
+    ])
   })
 
   it("passes an explicit 'inbound-proposal' origin", async () => {

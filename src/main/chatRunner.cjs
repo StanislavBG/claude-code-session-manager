@@ -656,7 +656,20 @@ function __resetQueueForTests() {
 
 let mainWindow = null;
 
-function attachWindow(win) { mainWindow = win; }
+/**
+ * The chat queues live in the window's page, so a new, reloaded, crashed or closed page
+ * ends them: scheduler messages that waited there are due again.
+ */
+function attachWindow(win) {
+  const { renewQueueLifetime } = require('./lib/scheduler/heldSchedulerTurns.cjs');
+  const isNew = win !== mainWindow;
+  mainWindow = win;
+  renewQueueLifetime();
+  if (!isNew) return;
+  for (const event of ['did-finish-load', 'render-process-gone', 'destroyed']) {
+    win?.webContents?.on?.(event, () => { if (mainWindow === win) renewQueueLifetime(); });
+  }
+}
 
 function broadcast(channel, payload) {
   sendIfAlive(mainWindow, channel, payload);
@@ -716,6 +729,7 @@ function run(opts) {
   // Once per prompt: the held-for-worktree re-entry below carries the mark.
   if (!opts.silent && !opts.humanMessageRecorded) {
     recordHumanMessage(opts);
+    require('./lib/scheduler/heldSchedulerTurns.cjs').removeSent(opts.tabId, opts.prompt);
     opts = { ...opts, humanMessageRecorded: true };
   }
 
@@ -1584,7 +1598,8 @@ function rememberTimedOutSend(requestId) {
 
 function hasLiveWindow() {
   try {
-    return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed());
+    return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()
+      && !mainWindow.webContents.isCrashed?.());
   } catch { return false; }
 }
 
@@ -1680,7 +1695,7 @@ function settleExternalSend({ requestId, disposition, reason }) {
     timedOutExternalSends.delete(requestId);
     if (disposition !== 'refused' && disposition !== 'unconfirmed') {
       try {
-        require('./lib/scheduler/heldSchedulerTurns.cjs').confirmLateDelivery(requestId);
+        require('./lib/scheduler/heldSchedulerTurns.cjs').confirmLateDelivery(requestId, disposition);
       } catch (err) {
         console.error('[chatRunner] confirmLateDelivery failed:', err);
       }
@@ -1936,8 +1951,13 @@ function registerChatHandlers() {
     noteChatRunOrigin({ sessionId, prompt, origin: 'human', queued: true });
   }));
 
-  // The human removed a queued prompt before delivery: forget its queued mark.
-  ipcMain.handle('chat:note-queued-human-prompt-removed', validated(schemas.chatNoteQueuedHumanPromptRemoved, async ({ sessionId, prompt }) => {
+  // A queued prompt was removed before delivery: forget a human one's queued mark, or the
+  // stored scheduler message that an external one carried.
+  ipcMain.handle('chat:note-queued-human-prompt-removed', validated(schemas.chatNoteQueuedHumanPromptRemoved, async ({ sessionId, prompt, externalTabId }) => {
+    if (externalTabId !== undefined) {
+      require('./lib/scheduler/heldSchedulerTurns.cjs').removeSent(externalTabId, prompt);
+      return;
+    }
     require('./lib/feedback-remote/humanPromptLedger.cjs').removeQueuedPrompt(sessionId, prompt);
   }));
 

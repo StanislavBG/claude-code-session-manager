@@ -185,7 +185,7 @@ async function holdTwo(tabId) {
 
 const send = (tabId, prompt, extra) => chatRunner.enqueueExternalPrompt(tabId, prompt, extra);
 
-test('timeout then a late queued ack: entries removed, the next drain sends nothing', async () => {
+test('timeout then a late queued ack: entries wait in the queue, the next drain sends nothing', async () => {
   await holdTwo('tab-g');
   vi.useFakeTimers();
   const p = held.drain({ send });
@@ -198,7 +198,7 @@ test('timeout then a late queued ack: entries removed, the next drain sends noth
   for (const e of stamped) expect(e.lastAttempt.requestId).toBe(requestId);
 
   chatRunner.settleExternalSend({ requestId, disposition: 'queued' });
-  expect(storeEntries()).toHaveLength(0);
+  expect(storeEntries()).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
   expect(await held.drain({ send })).toEqual([]);
   expect(externalSends()).toHaveLength(1);
@@ -233,7 +233,7 @@ test('timeout and no ack: not resent during the 10-minute grace, resent once aft
   expect(externalSends()[1].payload.prompt).toContain('--- 2 of 2 ---\nnotice 2');
   chatRunner.settleExternalSend({ requestId: externalSends()[1].payload.requestId, disposition: 'queued' });
   expect(await p2).toEqual([{ tabId: 'tab-h', delivered: 2, dropped: 0 }]);
-  expect(storeEntries()).toHaveLength(0);
+  expect(storeEntries()).toHaveLength(2);
   expect(await held.drain({ send })).toEqual([]);
   expect(externalSends()).toHaveLength(2);
 });

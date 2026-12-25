@@ -4,7 +4,8 @@
  * heldSchedulerTurns.cjs — the one place that decides whether a scheduler-started
  * chat turn (origin 'scheduler': PLAN SETTLED digests, job notices, auto-start
  * follow-ups) may start under the usage hold, and that keeps every message durably
- * until its send is accepted.
+ * until its turn starts: a message answered 'queued' waits in the chat's queue, which only
+ * the window remembers, so it leaves the store when chatRunner.run() gets it (removeSent).
  *
  * Order: store, send, apply the result. So an app stop at any point leaves the message
  * in the store, marked as one that may have run; it is resent with a repeat warning.
@@ -19,7 +20,7 @@
  *
  * Store: schedulerPaths.heldSchedulerTurnsPath() — { version: 1, entries: [] }.
  * Each entry: { id, tabId, kind, prompt, sessionId, cwd, heldAt, holdReason, holdDetail,
- * reason?, lastAttempt?, mayHaveRun?, sending?, reportKind? }.
+ * reason?, lastAttempt?, mayHaveRun?, sending?, reportKind?, sends? (addSend), queuedIn? (isWaiting) }.
  * - reason: 'unconfirmed-send', or absent (= held by the usage hold).
  * - mayHaveRun: true from just before a send until its result proves that it did not run.
  *   Absent in entries from defer() and older versions; see mayHaveRun().
@@ -27,12 +28,12 @@
  * - sending: true while a first send has no result yet; summary() does not count it then.
  *
  * What a result does (applyResult):
- * - accepted, or a refusal that can never succeed (isFinalRefusal): the entry is removed.
+ * - accepted (but 'queued' only stamps it), or a refusal that can never succeed (isFinalRefusal): the entry is removed.
  * - any other refusal: did not run. The attempt time stays, because each refused try can
  *   show the user an error toast.
  * - 'held' by the usage hold, or 'no-window': did not run, and no wait is needed.
  * - 'unconfirmed' with a requestId (the renderer ack timed out): it may have run. A late
- *   ack (chatRunner → confirmLateDelivery(requestId)) removes it; no ack → resent.
+ *   ack (chatRunner → confirmLateDelivery) does what an ack in time does; no ack → resent.
  * - anything else: it may have run; the entry stays as it was marked before the send.
  * "Did not run" speaks of this attempt only: a mark left by an earlier one is restored.
  *
@@ -49,10 +50,12 @@ const KINDS = Object.freeze(['settle-digest', 'job-notice', 'auto-start-follow-u
 // 'held': the hold returned between the drain check and the send. The batch is not
 // re-deferred (heldBatch), so the originals must stay or they are lost.
 const NOT_ACCEPTED = new Set(['refused', 'unconfirmed', 'held']);
-const FINISH_ACCEPTED = new Set(['sent', 'queued', 'handed-off']);
+const QUEUED = 'queued';
+const FINISH_ACCEPTED = new Set(['sent', 'handed-off']);
 const REPORT_KINDS = new Set(['settled', 'reviewed']);
 const UNCONFIRMED_SEND = 'unconfirmed-send';
 const LAST_ATTEMPT_GRACE_MS = 10 * 60 * 1000;
+const MAX_SENDS = 10;
 
 /** @type {null | (() => any)} */
 let holdProvider = null;
@@ -61,9 +64,16 @@ let draining = null;
 /**
  * Entry id → its marks before the send now in flight. Memory only: after an app stop
  * the entry stays marked as one that may have run.
- * @type {Map<string, { mayHaveRun: boolean, lastAttempt: any }>}
+ * @type {Map<string, { mayHaveRun: boolean, lastAttempt: any, sends: any }>}
  */
 const marksBefore = new Map();
+/** Id of the current window page: a chat queue stamped with another id is gone. */
+let queueLifetime = crypto.randomUUID();
+
+/** The window was replaced, or its page reloaded or crashed: every chat queue is empty now. */
+function renewQueueLifetime() {
+  queueLifetime = crypto.randomUUID();
+}
 
 function setHoldProvider(fn) {
   holdProvider = typeof fn === 'function' ? fn : null;
@@ -94,9 +104,43 @@ function mayHaveRun(e) {
   return typeof e.mayHaveRun === 'boolean' ? e.mayHaveRun : e.reason === UNCONFIRMED_SEND;
 }
 
+/** True while the message waits in a chat queue that still exists: queuedIn is its page's id. */
+function isWaiting(e) {
+  return e.queuedIn === queueLifetime;
+}
+
+/** True when the message waited in a chat queue that is gone: it can be sent at once. */
+function lostItsQueue(e) {
+  return typeof e.queuedIn === 'string' && !isWaiting(e);
+}
+
+const sendsOf = (e) => (Array.isArray(e.sends) ? e.sends : []);
+
+/** The renderer trims a prompt, so a turn starts with the trimmed text. */
+function textHash(text) {
+  return crypto.createHash('sha256').update(text.trim()).digest('hex');
+}
+
+/** One send of this exact text; the entries of a batch share it. */
+function newSend(text) {
+  return { id: crypto.randomUUID(), hash: textHash(text) };
+}
+
+/**
+ * Record a send on an entry: { id, hash, ranBefore }, where ranBefore says that an earlier
+ * attempt may have run. Earlier sends stay only when their turn may still start.
+ */
+function addSend(e, send) {
+  const ranBefore = mayHaveRun(e);
+  const earlier = ranBefore || isWaiting(e) ? sendsOf(e) : [];
+  e.sends = [...earlier, { ...send, ranBefore }].slice(-MAX_SENDS);
+}
+
 /** Remember an entry's marks, then mark it as one whose send may run from now on. */
-function markAttempt(e) {
-  marksBefore.set(e.id, { mayHaveRun: mayHaveRun(e), lastAttempt: e.lastAttempt });
+function markAttempt(e, send) {
+  marksBefore.set(e.id, { mayHaveRun: mayHaveRun(e), lastAttempt: e.lastAttempt, sends: e.sends });
+  addSend(e, send);
+  if (!isWaiting(e)) delete e.queuedIn;
   e.mayHaveRun = true;
   e.lastAttempt = { at: new Date().toISOString() };
 }
@@ -151,7 +195,7 @@ function begin({ tabId, prompt, kind, sessionId, cwd, reportKind } = /** @type {
   entry.sessionId = entry.sessionId ?? textOrNull(sessionId);
   entry.cwd = entry.cwd ?? textOrNull(cwd);
   if (REPORT_KINDS.has(reportKind)) entry.reportKind = reportKind;
-  markAttempt(entry);
+  markAttempt(entry, newSend(prompt));
   entry.reason = UNCONFIRMED_SEND;
   entry.sending = true;
   try {
@@ -191,11 +235,11 @@ function cancel(id) {
 
 /**
  * Remove an entry that someone else now holds. False, and nothing changes, when it is gone
- * or may have run: a direct send can have marked it since the caller read it.
+ * may have run or waits in the chat's queue: a direct send can have marked it meanwhile.
  */
 function take(id) {
   const entry = readEntries().find((e) => e.id === id);
-  if (!entry || mayHaveRun(entry)) return false;
+  if (!entry || mayHaveRun(entry) || isWaiting(entry)) return false;
   return cancel(id);
 }
 
@@ -223,8 +267,10 @@ function defer({ tabId, prompt, kind, sessionId, cwd, hold, attempt, reason } = 
   };
   const entries = readEntries();
   const existing = findSame(entries, tabId, k, prompt);
+  const isSent = Object.keys(marks).length > 0;
   if (existing) {
-    if (Object.keys(marks).length > 0) {
+    if (isSent) {
+      addSend(existing, newSend(prompt));
       // This send may have run, whatever an earlier refusal said.
       if (marks.reason && existing.mayHaveRun === false) existing.mayHaveRun = true;
       Object.assign(existing, marks);
@@ -232,7 +278,9 @@ function defer({ tabId, prompt, kind, sessionId, cwd, hold, attempt, reason } = 
     }
     return existing;
   }
-  const entry = { ...newEntry({ tabId, kind: k, prompt, sessionId, cwd, hold }), ...marks };
+  const entry = newEntry({ tabId, kind: k, prompt, sessionId, cwd, hold });
+  if (isSent) addSend(entry, newSend(prompt));
+  Object.assign(entry, marks);
   entries.push(entry);
   writeEntries(entries);
   return entry;
@@ -247,11 +295,12 @@ const SUMMARY_TAB_LIMIT = 20;
 
 /**
  * { count, tabs }: tabs = unique tab ids, oldest-held first, at most SUMMARY_TAB_LIMIT.
- * A first send still in flight is not waiting, so it is left out until its grace ends.
+ * A first send still in flight is left out until its grace ends, and so is a message in
+ * its chat's queue.
  */
 function summary() {
   const now = Date.now();
-  const entries = readEntries().filter((e) => !(e.sending === true && inAttemptGrace(e, now)));
+  const entries = readEntries().filter((e) => !isWaiting(e) && !(e.sending === true && notDue(e, now)));
   const tabs = [...new Set([...entries].sort(byHeldAt).map((e) => e.tabId))].slice(0, SUMMARY_TAB_LIMIT);
   return { count: entries.length, tabs };
 }
@@ -293,6 +342,11 @@ function inAttemptGrace(e, now) {
   return Number.isFinite(at) && now - at < LAST_ATTEMPT_GRACE_MS;
 }
 
+/** True when a drain must leave the entry alone for now. */
+function notDue(e, now) {
+  return isWaiting(e) || (!lostItsQueue(e) && inAttemptGrace(e, now));
+}
+
 /** True when resending can never work. `extra` is what the refused send carried. */
 function isFinalRefusal(reason, extra) {
   if (reason === 'completed') return true;
@@ -308,6 +362,8 @@ function isUsageHold(result) {
 function restoreMarks(e, before, keepAttemptTime) {
   if (!before) return; // not marked by this process: the marks on the entry stand
   e.mayHaveRun = before.mayHaveRun;
+  if (before.sends) e.sends = before.sends;
+  else delete e.sends;
   if (keepAttemptTime) return;
   if (before.lastAttempt) e.lastAttempt = before.lastAttempt;
   else delete e.lastAttempt;
@@ -336,6 +392,11 @@ function applyResult(ids, result, remove, change) {
         restoreMarks(e, before, true);
       } else if (isUsageHold(result)) {
         restoreMarks(e, before, false);
+      } else if (result?.disposition === QUEUED) {
+        const { sends } = e; // its turn is still to come
+        restoreMarks(e, before, false);
+        if (sends) e.sends = sends;
+        e.queuedIn = queueLifetime;
       } else if (result?.disposition === 'unconfirmed' && requestId) {
         e.lastAttempt = { requestId, at: new Date().toISOString() };
       } else if (result?.disposition === 'unconfirmed' && result.reason === 'no-window') {
@@ -352,26 +413,63 @@ function applyResult(ids, result, remove, change) {
   }
 }
 
+/** A timed-out send reached the chat's queue after all, so that attempt did not run. */
+function markQueuedLate(e, requestId) {
+  e.queuedIn = queueLifetime;
+  const resent = e.lastAttempt?.requestId !== requestId;
+  const marks = resent ? marksBefore.get(e.id) : e;
+  const ranBefore = sendsOf(marks).at(-1)?.ranBefore;
+  if (typeof ranBefore === 'boolean') marks.mayHaveRun = ranBefore;
+  delete marks.lastAttempt;
+}
+
 /**
- * The renderer acked a timed-out send late (a run was produced): remove exactly
- * the entries stamped with that requestId, in one atomic write. Returns the count.
+ * The renderer acked a timed-out send late: apply it to exactly the entries stamped with
+ * that requestId, in one atomic write. 'queued' leaves them waiting in the chat's queue;
+ * any other answer means that a run was produced and removes them. Returns the count.
  */
-function confirmLateDelivery(requestId) {
+function confirmLateDelivery(requestId, disposition = 'sent') {
   if (typeof requestId !== 'string' || !requestId) return 0;
   const entries = readEntries();
   // A resend in flight has replaced lastAttempt; the earlier request still counts.
-  const left = entries.filter((e) => e.lastAttempt?.requestId !== requestId
-    && marksBefore.get(e.id)?.lastAttempt?.requestId !== requestId);
-  const removed = entries.length - left.length;
-  if (removed > 0) writeEntries(left);
-  return removed;
+  const found = new Set(entries.filter((e) => e.lastAttempt?.requestId === requestId
+    || marksBefore.get(e.id)?.lastAttempt?.requestId === requestId));
+  if (found.size === 0) return 0;
+  if (disposition === QUEUED) {
+    for (const e of found) markQueuedLate(e, requestId);
+    writeEntries(entries);
+  } else {
+    writeEntries(entries.filter((e) => !found.has(e)));
+  }
+  return found.size;
+}
+
+/**
+ * A chat turn with this text starts, or its ticket left the chat's queue unsent: remove the
+ * entries of the send that carried exactly this text. Never throws. Returns the count.
+ */
+function removeSent(tabId, text) {
+  try {
+    const entries = readEntries();
+    const ofTab = entries.filter((e) => e.tabId === tabId && sendsOf(e).length > 0);
+    if (ofTab.length === 0) return 0;
+    const hash = textHash(text);
+    const send = ofTab.flatMap(sendsOf).find((s) => s?.hash === hash);
+    if (!send) return 0;
+    const left = entries.filter((e) => !(e.tabId === tabId && sendsOf(e).some((s) => s?.id === send.id)));
+    writeEntries(left);
+    return entries.length - left.length;
+  } catch (err) {
+    logStoreError('a started or removed message was not taken out; it may be sent again', err);
+    return 0;
+  }
 }
 
 /**
  * Just before a tab's send, in one write: remove its dropped entries and mark the ones to
  * send. Re-reads the store, so an entry that was removed, or is being sent by someone
  * else, since the drain began is left out. Returns the entries to send as they were
- * before the marks, or null when the write failed.
+ * before the marks and their coalesced prompt, or null when the write failed.
  */
 function markForSend(sendIds, dropIds) {
   const now = Date.now();
@@ -379,13 +477,19 @@ function markForSend(sendIds, dropIds) {
   try {
     const entries = readEntries().filter((e) => !dropIds.has(e.id));
     for (const e of entries) {
-      if (!sendIds.has(e.id) || inAttemptGrace(e, now)) continue;
-      batch.push({ ...e });
-      markAttempt(e);
+      if (sendIds.has(e.id) && !notDue(e, now)) batch.push({ ...e });
+    }
+    batch.sort(byHeldAt);
+    const prompt = batch.length > 0 ? buildCoalescedPrompt(batch) : '';
+    const send = newSend(prompt);
+    const ids = new Set(batch.map((e) => e.id));
+    for (const e of entries) {
+      if (!ids.has(e.id)) continue;
+      markAttempt(e, send);
       delete e.sending;
     }
     if (batch.length > 0 || dropIds.size > 0) writeEntries(entries);
-    return batch.sort(byHeldAt);
+    return { batch, prompt };
   } catch (err) {
     for (const e of batch) marksBefore.delete(e.id);
     logStoreError('messages could not be marked, so they were not sent', err);
@@ -394,7 +498,7 @@ function markForSend(sendIds, dropIds) {
 }
 
 /** Send one tab's marked entries and apply the result. */
-async function sendBatch(tabId, batch, send) {
+async function sendBatch(tabId, { batch, prompt }, send) {
   const extra = {
     origin: 'scheduler',
     heldBatch: true,
@@ -402,12 +506,12 @@ async function sendBatch(tabId, batch, send) {
     cwd: batch.find((e) => e.cwd)?.cwd ?? undefined,
   };
   let res = null;
-  try { res = await send(tabId, buildCoalescedPrompt(batch), extra); } catch { /* no answer: it may have run */ }
+  try { res = await send(tabId, prompt, extra); } catch { /* no answer: it may have run */ }
   const disposition = typeof res?.disposition === 'string' ? res.disposition : 'unconfirmed';
   const accepted = !NOT_ACCEPTED.has(disposition);
   const final = disposition === 'refused' && isFinalRefusal(res.reason, extra);
   // No await before this: a late ack must find its entries stamped.
-  applyResult(new Set(batch.map((e) => e.id)), res, accepted || final);
+  applyResult(new Set(batch.map((e) => e.id)), res, (accepted && disposition !== QUEUED) || final);
   return { delivered: accepted ? batch.length : 0, dropped: final ? batch.length : 0 };
 }
 
@@ -416,7 +520,7 @@ function due() {
   const now = Date.now();
   /** @type {Map<string, any[]>} */
   const groups = new Map();
-  for (const e of readEntries().filter((x) => !inAttemptGrace(x, now)).sort(byHeldAt)) {
+  for (const e of readEntries().filter((x) => !notDue(x, now)).sort(byHeldAt)) {
     if (!groups.has(e.tabId)) groups.set(e.tabId, []);
     groups.get(e.tabId).push(e);
   }
@@ -436,9 +540,9 @@ async function drainOnce({ send, isStillNeeded }) {
       }
       (needed ? sendIds : dropIds).add(e.id);
     }
-    const batch = markForSend(sendIds, dropIds);
-    const sent = batch?.length ? await sendBatch(tabId, batch, send) : { delivered: 0, dropped: 0 };
-    results.push({ tabId, delivered: sent.delivered, dropped: sent.dropped + (batch ? dropIds.size : 0) });
+    const marked = markForSend(sendIds, dropIds);
+    const sent = marked?.batch.length ? await sendBatch(tabId, marked, send) : { delivered: 0, dropped: 0 };
+    results.push({ tabId, delivered: sent.delivered, dropped: sent.dropped + (marked ? dropIds.size : 0) });
   }
   return results;
 }
@@ -472,5 +576,7 @@ module.exports = {
   buildCoalescedPrompt,
   drain,
   confirmLateDelivery,
+  removeSent,
+  renewQueueLifetime,
   LAST_ATTEMPT_GRACE_MS,
 };

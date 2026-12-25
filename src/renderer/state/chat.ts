@@ -599,12 +599,17 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 }))
 
-/** Human-queued tickets dropped undelivered: tell main to forget their queued mark. */
+/** Queued tickets dropped undelivered: tell main to forget a human one's queued mark, or the
+ *  scheduler message it stored for an external one. */
 function noteQueuedRemoved(tickets: PromptTicket[]): void {
   for (const t of tickets) {
-    if (t.origin !== 'human') continue
+    if (t.origin !== 'human' && !t.external) continue
     void Promise.resolve(
-      window.api?.chat?.noteQueuedHumanPromptRemoved?.({ sessionId: t.sessionId, prompt: t.text }),
+      window.api?.chat?.noteQueuedHumanPromptRemoved?.({
+        sessionId: t.sessionId,
+        prompt: t.text,
+        ...(t.external ? { externalTabId: t.tabId } : {}),
+      }),
     ).catch(() => {})
   }
 }

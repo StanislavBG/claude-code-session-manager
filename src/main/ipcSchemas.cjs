@@ -1526,6 +1526,11 @@ const chatNoteQueuedHumanPrompt = z.object({
   ),
 }).strict();
 
+// externalTabId: set only for an external ticket, which has no ledger entry.
+const chatNoteQueuedHumanPromptRemoved = chatNoteQueuedHumanPrompt.extend({
+  externalTabId: z.string().min(1).max(128).optional(),
+}).strict();
+
 const chatExternalSendResult = z.object({
   requestId: z.string().min(1).max(64),
   disposition: z.enum(['sent', 'queued', 'refused']),
@@ -2124,7 +2129,7 @@ module.exports = {
     remoteChatSend,
     chatExternalSendResult,
     chatNoteQueuedHumanPrompt,
-    chatNoteQueuedHumanPromptRemoved: chatNoteQueuedHumanPrompt,
+    chatNoteQueuedHumanPromptRemoved,
     chatExternalNewSessionResult,
     remoteSessionCreate,
     remoteProjectSessions,

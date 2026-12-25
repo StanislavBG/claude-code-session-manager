@@ -4194,8 +4194,9 @@ export interface SessionManagerAPI {
     run: (payload: ChatRunPayload) => Promise<{ ok: boolean }>;
     /** Record a human-origin prompt queued behind a running turn (ledger, enqueue time). */
     noteQueuedHumanPrompt: (payload: { sessionId: string; prompt: string }) => Promise<void>;
-    /** A human-queued prompt was removed undelivered: main clears its queued mark. */
-    noteQueuedHumanPromptRemoved: (payload: { sessionId: string; prompt: string }) => Promise<void>;
+    /** A queued prompt was removed undelivered: main clears a human one's queued mark or, when
+     *  `externalTabId` names the tab of an external one, drops the stored scheduler message. */
+    noteQueuedHumanPromptRemoved: (payload: { sessionId: string; prompt: string; externalTabId?: string }) => Promise<void>;
     /** Cancel the in-flight run for a tab (SIGTERM→SIGKILL). Resolves once the
      *  run has fully settled (terminal event fired). No-op when idle. */
     cancel: (tabId: string) => Promise<void>;

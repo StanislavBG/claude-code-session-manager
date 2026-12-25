@@ -217,3 +217,29 @@ describe('recoverOrphanReports: a pending report-handler and the usage hold', ()
     expect(await sweep(361, null)).toBe(1);
   });
 });
+
+describe("a report answered 'queued'", () => {
+  const sendReport = () => scheduler.sendEpicReport({
+    cwd, epicId: EPIC, kind: 'settled', prompt: 'PLAN SETTLED Q', extra: { origin: 'scheduler', heldKind: 'settle-digest', sessionId: 's1' },
+  }, { sendPrompt: async () => ({ disposition: 'queued' }), env: { SM_FRESH_REPORTS: '0' } });
+
+  it('is reported as queued, and neither sent nor handed off while its queue lives', async () => {
+    expect(await sendReport()).toEqual({ disposition: 'queued' });
+    expect(kept()).toHaveLength(1);
+    keepNotice();
+    const t = setup();
+    await t.run();
+    expect(t.createPrd).not.toHaveBeenCalled();
+    expect(t.send.mock.calls[0][1]).not.toContain('PLAN SETTLED Q');
+    expect(kept().map((e) => e.prompt)).toEqual(['PLAN SETTLED Q']);
+  });
+
+  it('is delivered once its queue is gone', async () => {
+    await sendReport();
+    held.renewQueueLifetime();
+    const t = setup({ route: { readCacheState: () => ({ cold: false }) } });
+    await t.run();
+    expectOneChatTurn(t, ['PLAN SETTLED Q']);
+    expect(t.send.mock.calls[0][1]).not.toContain('repeat');
+  });
+});

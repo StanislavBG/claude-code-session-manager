@@ -140,6 +140,39 @@ test('an Approve click passes the chatRun schema and counts as the human\'s word
   expect(ledger.findHumanWords('s5', question)).toMatchObject({ via: 'approve' });
 });
 
+describe("origin 'inbound-proposal': the owner's Approve press", () => {
+  const ask = 'Approve the plan to publish the TikTok episode page today.';
+  const note = 'Use the second cover image instead, please.';
+  const APPROVE = 'Approved. Go ahead with what you proposed.';
+  const plan = 'Delete the old staging bucket after the upload finishes.';
+  const base = { tabId: 't', cwd: '/tmp', origin: 'inbound-proposal', prompt: `${ask}\n\n${plan}\n\nOwner correction: ${note}` };
+  const press = (sessionId, answer) => cr.noteChatRunOrigin(schemas.chatRun.parse({
+    ...base, sessionId, questionReply: { questions: [ask], answers: [answer] },
+  }));
+
+  test('records the ask, the Approve text and the comment, and nothing else', () => {
+    press('p1', { kind: 'approve', note });
+    expect(ledger.findHumanWords('p1', ask)).toMatchObject({ via: 'approve', question: ask });
+    expect(ledger.findHumanWords('p1', APPROVE)).toMatchObject({ via: 'approve', question: ask });
+    expect(ledger.findHumanWords('p1', note)).toMatchObject({ via: 'approve', text: note });
+    expect(ledger.findHumanPromptContaining('p1', note)).not.toBeNull();
+    for (const text of [ask, APPROVE, plan, base.prompt]) expect(ledger.findHumanPromptContaining('p1', text)).toBeNull();
+    for (const text of [plan, base.prompt]) expect(ledger.findHumanWords('p1', text)).toBeNull();
+  });
+
+  test('without a comment no typed prompt is recorded', () => {
+    press('p2', { kind: 'approve' });
+    expect(ledger.findHumanWords('p2', ask)).toMatchObject({ via: 'approve', text: APPROVE });
+    expect(ledger.__entryCountForTest('p2')).toBe(0);
+  });
+
+  test('an automatic approval (no questionReply) records nothing', () => {
+    cr.noteChatRunOrigin({ ...base, sessionId: 'p3' });
+    for (const text of [ask, APPROVE, note, plan]) expect(ledger.findHumanWords('p3', text)).toBeNull();
+    expect(ledger.__entryCountForTest('p3')).toBe(0);
+  });
+});
+
 test('chatRun schema: question-reply needs a matching questionReply', () => {
   const base = { tabId: 't', sessionId: 's', prompt: 'hi', cwd: '/tmp' };
   const qr = { questions: ['q1?', 'q2?'], answers: [{ kind: 'answer', text: 'yes' }, { kind: 'delegate' }] };

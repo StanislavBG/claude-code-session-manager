@@ -6,14 +6,23 @@
  * getState() only (renderer stores are islands).
  */
 import { usePromptSessions, type PromptSession } from '../state/promptSessions'
-import { useChat } from '../state/chat'
+import { useChat, type ChatQuestionReply } from '../state/chat'
 import { toast } from '../state/toast'
 import { composeInboundOpening, type InboundOpening } from './inboundOpeningPrompt'
 
 type SendOrigin = NonNullable<Parameters<ReturnType<typeof useChat.getState>['send']>[0]['origin']>
 
-/** Same act as EpicApprovalBar.onApprove. Returns the approved session, or null. */
-export function approveAndStart(epic: PromptSession, source: string, origin: SendOrigin, intake?: InboundOpening): PromptSession | null {
+/**
+ * Same act as EpicApprovalBar.onApprove. Returns the approved session, or null.
+ * `questionReply` records the owner's words in main: pass it only for a press by the owner.
+ */
+export function approveAndStart(
+  epic: PromptSession,
+  source: string,
+  origin: SendOrigin,
+  intake?: InboundOpening,
+  questionReply?: ChatQuestionReply,
+): PromptSession | null {
   const approved = usePromptSessions.getState().approveProposed(epic.id, source, intake)
   if (!approved) {
     toast.error('This session is no longer awaiting approval.')
@@ -25,6 +34,7 @@ export function approveAndStart(epic: PromptSession, source: string, origin: Sen
     cwd: approved.cwd,
     prompt: approved.openingPrompt || approved.goalText,
     origin,
+    ...(questionReply ? { questionReply } : {}),
   })
   return approved
 }

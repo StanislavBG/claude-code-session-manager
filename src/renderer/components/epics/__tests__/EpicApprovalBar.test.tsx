@@ -36,11 +36,12 @@ function epic(over: Record<string, unknown> = {}): PromptSession {
   } as unknown as PromptSession
 }
 
-const inboundEpic = () =>
+const inboundEpic = (ask?: string) =>
   epic({
     source: {
       producer: 'cross-project-feedback',
       fromCwd: '/home/u/Projects/sender',
+      ...(ask === undefined ? {} : { proposal: { ask } }),
       replyTo: { cwd: '/home/u/Projects/sender', epicId: 's1', claudeSessionId: 's1' },
     },
   })
@@ -98,6 +99,53 @@ async function click(btn: HTMLButtonElement | null) {
     await new Promise((r) => setTimeout(r, 0))
   })
 }
+
+describe("EpicApprovalBar records the press as the owner's answer", () => {
+  it('Approve & start answers the Ask of a request from another project', async () => {
+    const el = await mount(inboundEpic('Publish the episode page.'))
+    type(el, 'typed but not sent')
+    await click(q(el, 'epic-approve'))
+    expect(send.mock.calls[0][0].origin).toBe('inbound-proposal')
+    expect(send.mock.calls[0][0].questionReply).toEqual({
+      questions: ['Publish the episode page.'],
+      answers: [{ kind: 'approve' }],
+    })
+  })
+
+  it('Approve with comment adds the trimmed comment as the note', async () => {
+    const el = await mount(inboundEpic('Publish the episode page.'))
+    type(el, '  Use the second cover.  ')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(send.mock.calls[0][0].origin).toBe('inbound-proposal')
+    expect(send.mock.calls[0][0].questionReply).toEqual({
+      questions: ['Publish the episode page.'],
+      answers: [{ kind: 'approve', note: 'Use the second cover.' }],
+    })
+  })
+
+  it('falls back to the title only, and cuts a long ask to 4000 characters', async () => {
+    const el = await mount({ ...inboundEpic(), goalText: 'Do the thing\n\nSecret plan details' })
+    await click(q(el, 'epic-approve'))
+    expect(send.mock.calls[0][0].questionReply.questions).toEqual(['Do the thing'])
+    act(() => root!.unmount())
+    container!.remove()
+    const el2 = await mount(inboundEpic('a'.repeat(5000)))
+    await click(q(el2, 'epic-approve'))
+    expect(send.mock.calls[1][0].questionReply.questions).toEqual(['a'.repeat(4000)])
+  })
+
+  it('a session of this project keeps origin human and sends no questionReply', async () => {
+    const el = await mount(epic())
+    await click(q(el, 'epic-approve'))
+    type(el, 'a comment')
+    await click(q(el, 'epic-approve-with-comment'))
+    expect(send).toHaveBeenCalledTimes(2)
+    for (const [args] of send.mock.calls) {
+      expect(args.origin).toBe('human')
+      expect(args).not.toHaveProperty('questionReply')
+    }
+  })
+})
 
 describe('EpicApprovalBar comment actions', () => {
   it('disables both comment buttons while the comment is empty', async () => {

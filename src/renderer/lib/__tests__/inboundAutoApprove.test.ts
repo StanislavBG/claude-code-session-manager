@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { usePromptSessions, type PromptSession } from '../../state/promptSessions'
 import { useChat } from '../../state/chat'
-import { autoApproveInbound, approveStampedInbound } from '../inboundAutoApprove'
+import { approveAndStart, autoApproveInbound, approveStampedInbound } from '../inboundAutoApprove'
+import { createAgentEpicRequestHandler } from '../useAgentEpicRequests'
 
 const CWD = '/tmp/proj'
 
@@ -77,6 +78,19 @@ describe('inboundAutoApprove', () => {
     const s = usePromptSessions.getState().sessions
     expect(s.unstamped.status).toBe('proposed')
     expect(s.local.status).toBe('proposed')
+  })
+
+  it('approveAndStart passes a given questionReply on to the send', () => {
+    const questionReply = { questions: ['Do it?'], answers: [{ kind: 'approve' as const, note: 'yes' }] }
+    approveAndStart(usePromptSessions.getState().sessions.unstamped, 'EpicApprovalBar', 'inbound-proposal', undefined, questionReply)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ tabId: 'unstamped', origin: 'inbound-proposal', questionReply }))
+  })
+
+  it('an approval nobody pressed (automatic or by an agent) sends no questionReply', async () => {
+    await approveStampedInbound(CWD)
+    createAgentEpicRequestHandler().handle({ action: 'approve', cwd: CWD, epicId: 'unstamped', claudeSessionId: 'sid-unstamped' })
+    expect(send.mock.calls.map(([a]) => [a.tabId, a.origin])).toEqual([['stamped', 'inbound-proposal'], ['unstamped', 'external']])
+    for (const [args] of send.mock.calls) expect(args).not.toHaveProperty('questionReply')
   })
 
   it('is idempotent', async () => {

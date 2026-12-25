@@ -1927,6 +1927,9 @@ function noteNeedsInput({ sessionId, cwd, silent, origin, subtype, text }) {
  * explicitly declared origin === 'human'. Absent/other origins are not-human
  * (fail-closed). Never throws.
  * Origin 'question-reply' records only the structured questionReply.
+ * Origin 'inbound-proposal' is an opening message another project's agent wrote, so its
+ * prompt is never recorded. The owner's Approve press answers the request's Ask and comes
+ * as a questionReply; automatic approvals send none, so they record nothing.
  * @param {{ sessionId: string, prompt: string, origin?: string, queued?: boolean, questionReply?: { questions: string[], answers: Array<{ kind: 'answer', text: string } | { kind: 'delegate', note?: string } | { kind: 'approve', note?: string }> } }} args
  */
 function noteChatRunOrigin({ sessionId, prompt, origin, questionReply, queued = false }) {
@@ -1935,6 +1938,10 @@ function noteChatRunOrigin({ sessionId, prompt, origin, questionReply, queued = 
     // A question-card reply's composed prompt embeds AGENT-written question
     // text; only the structured answers are human words.
     if (origin === 'question-reply') { ledger.recordQuestionReply(sessionId, questionReply); return; }
+    if (origin === 'inbound-proposal') {
+      if (questionReply) ledger.recordQuestionReply(sessionId, questionReply);
+      return;
+    }
     if (origin !== 'human') return;
     // replyTo = the last FINISHED turn's text: a prompt queued behind a running
     // turn replies to what the human last saw, not to the turn still running.

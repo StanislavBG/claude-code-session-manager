@@ -19,6 +19,23 @@ import { EpicKindTag, EpicInboundTag } from './epic-primitives'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { composeApprovalOpening } from '../../lib/inboundOpeningPrompt'
 import { useToast } from '../../state/toast'
+import { splitTitleAndGoal } from '../../lib/epicDerive'
+import type { ChatQuestionReply } from '../../state/chat'
+
+/** Per-question limit of the chat:run schema (src/main/ipcSchemas.cjs). */
+const MAX_ASK_CHARS = 4000
+
+/**
+ * The owner's press, as an answer to the request's Ask. Only the one line the card
+ * shows first: the rest is another agent's text and must not become the owner's words.
+ * A title with no goal below it can be the whole text, so only its first line counts.
+ */
+function approveReply(epic: PromptSession, note?: string): ChatQuestionReply | undefined {
+  const title = splitTitleAndGoal(epic.goalText.trim()).title.split('\n')[0]
+  const ask = (epic.source?.proposal?.ask?.trim() || title.trim()).slice(0, MAX_ASK_CHARS)
+  if (!ask) return undefined
+  return { questions: [ask], answers: [note ? { kind: 'approve', note } : { kind: 'approve' }] }
+}
 
 export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
   const [busy, setBusy] = useState(false)
@@ -54,7 +71,8 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
       }
       const intake = await composeApprovalOpening(epic, trimmed)
       const fresh = usePromptSessions.getState().sessions[epic.id] ?? epic
-      if (approveAndStart(fresh, 'EpicApprovalBar', inbound ? 'inbound-proposal' : 'human', intake)) setComment('')
+      const reply = inbound ? approveReply(epic, trimmed) : undefined
+      if (approveAndStart(fresh, 'EpicApprovalBar', inbound ? 'inbound-proposal' : 'human', intake, reply)) setComment('')
     } catch (err) {
       show('error', `Could not approve with comment: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -87,7 +105,7 @@ export function EpicApprovalBar({ epic }: { epic: PromptSession }) {
     if (busy) return
     setBusy(true)
     try {
-      approveAndStart(epic, 'EpicApprovalBar', inbound ? 'inbound-proposal' : 'human')
+      approveAndStart(epic, 'EpicApprovalBar', inbound ? 'inbound-proposal' : 'human', undefined, inbound ? approveReply(epic) : undefined)
     } finally {
       setBusy(false)
     }

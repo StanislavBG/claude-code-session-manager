@@ -13,6 +13,10 @@
  * Each review with `canRetry` (approved, final-stage run failed) gets a `Final run failed` card with
  * job.reason, the approved material, and a Retry final run button calling `projectPages.reviewRetry`
  * once per click; success toasts and reloads, failure toasts the error.
+ *
+ * Every draft waiting for an OK also has `CancelDraftButton` (shared with the Video Studio): an inline
+ * confirm, then `reviewDecide` with 'cancel'. The list reloads after a refusal too, because a refused
+ * draft may no longer be waiting.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { smfileUrl } from '../../../../state/editor'
@@ -30,6 +34,52 @@ const APPROVE_CLASS =
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Cancel draft with its inline confirm: only `Yes, cancel draft` calls `onCancel`, once until it
+ * settles; then the confirm closes. The caller toasts, reloads or closes.
+ */
+export function CancelDraftButton({
+  disabled,
+  onCancel,
+  className = BUTTON_CLASS,
+}: {
+  disabled: boolean
+  onCancel: () => Promise<void>
+  className?: string
+}) {
+  const [asking, setAsking] = useState(false)
+  // Synchronous, so a double click never cancels twice.
+  const sending = useRef(false)
+  const confirm = async () => {
+    if (sending.current) return
+    sending.current = true
+    try {
+      await onCancel()
+    } finally {
+      sending.current = false
+      setAsking(false)
+    }
+  }
+  if (!asking) {
+    return (
+      <button type="button" data-testid="video-draft-cancel" disabled={disabled} onClick={() => setAsking(true)} className={className}>
+        Cancel draft
+      </button>
+    )
+  }
+  return (
+    <span role="group" aria-label="Cancel this draft?" className="inline-flex flex-wrap items-center gap-2">
+      <span className="text-[12.5px] text-fg">Cancel this draft? It will not be built.</span>
+      <button type="button" data-testid="video-draft-cancel-yes" disabled={disabled} onClick={() => void confirm()} className={className}>
+        Yes, cancel draft
+      </button>
+      <button type="button" data-testid="video-draft-cancel-no" disabled={disabled} onClick={() => setAsking(false)} className={className}>
+        Keep it
+      </button>
+    </span>
+  )
 }
 
 /** A review's saved material: text as plain text (never HTML), images via smfileUrl. */
@@ -111,7 +161,7 @@ function ReviewCard({
 }: {
   review: VideoReview
   busy: boolean
-  onDecide: (entryId: string, decision: 'approve' | 'changes', note?: string) => void
+  onDecide: (entryId: string, decision: 'approve' | 'changes' | 'cancel', note?: string) => Promise<void>
 }) {
   const [noteOpen, setNoteOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -135,7 +185,7 @@ function ReviewCard({
           type="button"
           data-testid="video-review-approve"
           disabled={busy}
-          onClick={() => onDecide(review.entryId, 'approve')}
+          onClick={() => void onDecide(review.entryId, 'approve')}
           className={APPROVE_CLASS}
         >
           Approve
@@ -149,6 +199,7 @@ function ReviewCard({
         >
           Ask for changes
         </button>
+        <CancelDraftButton disabled={busy} onCancel={() => onDecide(review.entryId, 'cancel')} />
       </div>
       {noteOpen && (
         <div className="flex flex-col gap-2">
@@ -167,7 +218,7 @@ function ReviewCard({
               type="button"
               data-testid="video-review-send"
               disabled={busy || blank}
-              onClick={() => onDecide(review.entryId, 'changes', note.trim())}
+              onClick={() => void onDecide(review.entryId, 'changes', note.trim())}
               className={BUTTON_CLASS}
             >
               Send changes
@@ -201,14 +252,24 @@ export interface VideoReviewPanelProps {
   /**
    * Demo Video scripts are decided in the Video Studio: with this set, a waiting or retryable
    * builtin-demo-video review shows a compact `Script waiting for your OK` / `Build failed` row with
-   * Open in studio instead of the Approve / Retry card.
+   * an open button, and Cancel draft while it waits, instead of the Approve / Retry card.
    */
   onOpenStudio?: (entryId: string) => void
 }
 
 const STUDIO_MACRO_ID = 'builtin-demo-video'
 
-function StudioRow({ review, onOpen }: { review: VideoReview; onOpen: (entryId: string) => void }) {
+function StudioRow({
+  review,
+  busy,
+  onOpen,
+  onCancel,
+}: {
+  review: VideoReview
+  busy: boolean
+  onOpen: (entryId: string) => void
+  onCancel: (entryId: string) => Promise<void>
+}) {
   const failed = review.canRetry
   const building = !failed && review.status !== 'waiting'
   const head = failed ? 'Build failed' : building ? (review.dispatch?.stage === 'final' ? 'Building from the approved script' : 'Drafting the script') : 'Script waiting for your OK'
@@ -225,6 +286,7 @@ function StudioRow({ review, onOpen }: { review: VideoReview; onOpen: (entryId: 
       <button type="button" data-testid="video-studio-open" onClick={() => onOpen(review.entryId)} className={APPROVE_CLASS}>
         {failed || (building && review.dispatch?.stage === 'final') ? 'Open the build' : 'Open the script'}
       </button>
+      {!failed && !building && <CancelDraftButton disabled={busy} onCancel={() => onCancel(review.entryId)} />}
     </section>
   )
 }
@@ -262,7 +324,7 @@ export function VideoReviewPanel({ cwd, reloadKey, onReviews, onOpenStudio }: Vi
     void load()
   }, [load, reloadKey])
 
-  const decide = async (entryId: string, decision: 'approve' | 'changes', note?: string) => {
+  const decide = async (entryId: string, decision: 'approve' | 'changes' | 'cancel', note?: string) => {
     if (!cwd || busyId !== null) return
     setBusyId(entryId)
     try {
@@ -270,12 +332,15 @@ export function VideoReviewPanel({ cwd, reloadKey, onReviews, onOpenStudio }: Vi
         decision === 'changes' ? { cwd, entryId, decision, note } : { cwd, entryId, decision },
       )
       if (res && res.ok) {
+        if (decision === 'cancel') showToast('info', 'Draft cancelled')
         await load()
       } else {
         showToast('error', res && !res.ok ? res.error : 'Review decision failed')
+        if (decision === 'cancel') await load()
       }
     } catch (err) {
       showToast('error', errorText(err))
+      if (decision === 'cancel') await load()
     } finally {
       setBusyId(null)
     }
@@ -311,9 +376,12 @@ export function VideoReviewPanel({ cwd, reloadKey, onReviews, onOpenStudio }: Vi
   if (waiting.length === 0 && failed.length === 0 && studio.length === 0) return null
   return (
     <div data-testid="video-review-panel" className="flex flex-none flex-col gap-2.5">
-      {onOpenStudio && studio.map((r) => <StudioRow key={`studio-${r.entryId}`} review={r} onOpen={onOpenStudio} />)}
+      {onOpenStudio &&
+        studio.map((r) => (
+          <StudioRow key={`studio-${r.entryId}`} review={r} busy={busyId !== null} onOpen={onOpenStudio} onCancel={(id) => decide(id, 'cancel')} />
+        ))}
       {waiting.map((r) => (
-        <ReviewCard key={r.entryId} review={r} busy={busyId !== null} onDecide={(id, d, n) => void decide(id, d, n)} />
+        <ReviewCard key={r.entryId} review={r} busy={busyId !== null} onDecide={decide} />
       ))}
       {failed.map((r) => (
         <RetryCard key={`retry-${r.entryId}`} review={r} busy={busyId !== null} onRetry={(id) => void retry(id)} />

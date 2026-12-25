@@ -12,6 +12,9 @@
  *
  * Script and Build can open the script in the full-screen ScriptReview (read-only once approved).
  *
+ * Cancel draft (Script stage, full screen included) drops a waiting draft and closes the studio. A
+ * review already cancelled counts as no draft here, though the list still holds it for a saved video.
+ *
  * Stages are a stepper you can move back through; changing the Brief after a draft marks the script
  * stale (redraft or keep). One video in progress per studio view; other videos may be queued or
  * building meanwhile (the scheduler orders them), so the studio reads only its own video's review
@@ -35,6 +38,7 @@ import {
 } from '../composerTemplates'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
 import type { Macro, MacroJobStatus, VideoReview, VoiceLibraryEntry } from '../../../../../../preload/api'
+import { CancelDraftButton } from '../VideoReviewPanel'
 import { StudioShell, STUDIO_PRIMARY, STUDIO_SECONDARY, STUDIO_LABEL, type StageMark, type StudioStage } from './StudioShell'
 import { BriefStage, lengthLabel } from './BriefStage'
 import { ScriptStage } from './ScriptStage'
@@ -201,7 +205,9 @@ export function VideoStudio({
 
   const { reviews, reload } = useReviews(cwd, reloadKey)
   const voices = useVoiceLibrary(cwd)
-  const review = studioReview(reviews, entryId, press)
+  const found = studioReview(reviews, entryId, press)
+  const cancelled = found?.status === 'cancelled'
+  const review = cancelled ? null : found
   // Once the press's record appears, the studio follows that entry by id.
   useEffect(() => {
     if (review && entryId === null) setEntryId(review.entryId)
@@ -227,7 +233,7 @@ export function VideoStudio({
   const localScript = edit && review && edit.entryId === review.entryId && edit.savedAt === savedAt ? edit.script : null
   const edited = rebuild ? !sameScript(rebuild, open.script ?? null) : localScript !== null && !sameScript(localScript, parsed?.script ?? null)
   const stale = draftBrief !== null && review?.status === 'waiting' && draftBrief !== briefKey(cfg)
-  const ownState = scriptState({ review, pending: press !== null, edited, stale })
+  const ownState = scriptState({ review, pending: press !== null && !cancelled, edited, stale })
   const sState = rebuild ? (edited ? 'edited' : 'ready') : ownState
   // An approved script reads as the approved text, unless a later draft replaced it.
   const savedScript = useMemo(() => {
@@ -367,6 +373,29 @@ export function VideoStudio({
     }
   }
 
+  const cancelDraft = async () => {
+    if (!cwd || !review || busy) return
+    const decideFn = window.api?.projectPages?.reviewDecide
+    if (typeof decideFn !== 'function') return
+    setBusy(true)
+    try {
+      const res = await decideFn({ cwd, entryId: review.entryId, decision: 'cancel' })
+      if (res && res.ok) {
+        showToast('info', 'Draft cancelled')
+        // The cancelled entry leaves the review list, so there is nothing left to show here.
+        onClose()
+        return
+      }
+      showToast('error', res && !res.ok ? res.error : 'Could not cancel the draft')
+      await reload()
+    } catch (err) {
+      showToast('error', errorText(err))
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const retry = async () => {
     if (!cwd || !review || busy) return
     setBusy(true)
@@ -494,6 +523,9 @@ export function VideoStudio({
           <button type="button" data-testid="studio-approve" disabled={!(decidable || (rebuild && !busy)) || !script} onClick={() => void decide('approve')} className={STUDIO_PRIMARY}>
             {rebuild ? 'Approve & rebuild' : edited ? 'Approve my edits' : sState === 'stale' ? 'Keep & approve' : 'Approve script'}
           </button>
+          {review?.status === 'waiting' && !rebuild && (
+            <CancelDraftButton key={review.entryId} disabled={busy} onCancel={cancelDraft} className={STUDIO_SECONDARY} />
+          )}
         </>
       ),
   }

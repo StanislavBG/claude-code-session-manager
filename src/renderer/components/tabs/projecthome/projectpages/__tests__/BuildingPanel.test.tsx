@@ -292,6 +292,12 @@ describe('settledToast', () => {
     expect(text(run('x', 'done'), [run('y', 'queued'), run('x', 'done')])).not.toBeNull()
   })
 
+  it('says nothing for a cancelled draft, neither ready nor waiting', () => {
+    const r = run('a', 'done', { entryId: 'vid-a', status: 'cancelled', finishedAt: at(5) })
+    expect(text(r, [r], { launch, savedTitle: 'Saved title' })).toBeNull()
+    expect(text(r, undefined)).toBeNull()
+  })
+
   it('says nothing for a failed run', () => {
     expect(text(run('a', 'failed'), [run('a', 'failed')])).toBeNull()
   })

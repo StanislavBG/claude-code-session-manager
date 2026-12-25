@@ -215,6 +215,91 @@ describe('VideoReviewPanel', () => {
     expect(tid('video-review-panel')).toBeNull()
   })
 
+  describe('Cancel draft', () => {
+    const demo = (entryId: string, status: VideoReview['status'], over: Partial<VideoReview> = {}) =>
+      review(entryId, status, { dispatch: { ...WAITING.dispatch!, entryId, macroId: 'builtin-demo-video' }, ...over })
+    const SHAPES: [string, VideoReview, string][] = [
+      ['card', WAITING, 'video-review-card'],
+      ['studio row', demo('demo-ep', 'waiting'), 'video-studio-row'],
+    ]
+    const askAndConfirm = async () => {
+      await click(tid('video-draft-cancel'))
+      await click(tid('video-draft-cancel-yes'))
+    }
+
+    it('shows only on drafts that wait for an OK, last in the row', async () => {
+      const job = { slug: 's', state: 'failed' as const, status: 'failed', reason: 'x' }
+      reviewList.mockResolvedValue([
+        WAITING,
+        demo('w', 'waiting'),
+        demo('b', 'building'),
+        demo('f', 'approved', { canRetry: true, job }),
+        review('tool-f', 'approved', { canRetry: true, job }),
+      ])
+      await mount({ onOpenStudio: vi.fn() })
+      expect(tids('video-studio-row')).toHaveLength(3)
+      expect(tids('video-draft-cancel').map((b) => b.closest<HTMLElement>('[data-entry]')!.dataset.entry)).toEqual(['w', 'moles-ep'])
+      for (const b of tids('video-draft-cancel')) expect(b.nextElementSibling).toBeNull()
+    })
+
+    it.each(SHAPES)('%s: asks in place, and Keep it goes back without a call', async (_n, r, box) => {
+      reviewList.mockResolvedValue([r])
+      await mount({ onOpenStudio: vi.fn() })
+      await click(tid('video-draft-cancel'))
+      expect(reviewDecide).not.toHaveBeenCalled()
+      expect(tid(box)!.textContent).toContain('Cancel this draft? It will not be built.')
+      expect(tid('video-draft-cancel-yes')?.textContent).toBe('Yes, cancel draft')
+      expect(tid('video-draft-cancel-no')?.textContent).toBe('Keep it')
+      await click(tid('video-draft-cancel-no'))
+      expect(tid('video-draft-cancel-yes')).toBeNull()
+      expect(tid('video-draft-cancel')).not.toBeNull()
+      expect(reviewDecide).not.toHaveBeenCalled()
+    })
+
+    it.each(SHAPES)('%s: Yes cancels, toasts, reloads, and the draft goes away', async (_n, r, box) => {
+      reviewList.mockResolvedValue([r])
+      await mount({ onOpenStudio: vi.fn() })
+      // An entry with a saved video stays in the list as cancelled.
+      reviewList.mockResolvedValue([{ ...r, status: 'cancelled' }])
+      await askAndConfirm()
+      expect(reviewDecide.mock.calls).toEqual([[{ cwd: '/proj', entryId: r.entryId, decision: 'cancel' }]])
+      expect(reviewList).toHaveBeenCalledTimes(2)
+      expect(toasts()).toEqual([expect.objectContaining({ kind: 'info', message: 'Draft cancelled' })])
+      expect(tid(box)).toBeNull()
+    })
+
+    it('a double click on Yes calls once', async () => {
+      await mount()
+      await click(tid('video-draft-cancel'))
+      const yes = tid('video-draft-cancel-yes')!
+      act(() => {
+        yes.click()
+        yes.click()
+      })
+      await flush()
+      expect(reviewDecide).toHaveBeenCalledTimes(1)
+    })
+
+    it('a refusal toasts the reason and reloads; a draft still waiting stays', async () => {
+      reviewDecide.mockResolvedValue({ ok: false, error: 'already decided' })
+      await mount()
+      await askAndConfirm()
+      expect(toasts()).toEqual([expect.objectContaining({ kind: 'error', message: 'already decided' })])
+      expect(reviewList).toHaveBeenCalledTimes(2)
+      expect(tid('video-review-card')).not.toBeNull()
+      expect(btn('video-draft-cancel').disabled).toBe(false)
+    })
+
+    it('after a thrown failure the draft goes when it no longer waits', async () => {
+      reviewDecide.mockRejectedValue(new Error('desktop only'))
+      await mount()
+      reviewList.mockResolvedValue([{ ...WAITING, status: 'approved' }])
+      await askAndConfirm()
+      expect(toasts()).toEqual([expect.objectContaining({ kind: 'error', message: 'desktop only' })])
+      expect(tid('video-review-card')).toBeNull()
+    })
+  })
+
   describe('Final run failed (canRetry)', () => {
     const FAILED = review('moles-ep', 'approved', {
       canRetry: true,

@@ -256,7 +256,8 @@ export function keepLaunch(status: MacroJobStatus | undefined): boolean {
 }
 
 /**
- * The toast for a job `useJobSettled` reported, or null for none: a failure shows in the pane, and a
+ * The toast for a job `useJobSettled` reported, or null for none: a failure shows in the pane, a
+ * cancelled draft was already answered where it was cancelled, and a
  * finished run whose entry has another run queued or running (a review run, then its final run) is
  * not the end of that video. A macro keeps one launch, so its title names the video only while no
  * other video was in play since that launch.
@@ -277,7 +278,7 @@ export function settledToast({
   /** The saved video's own title, when the library has it already. */
   savedTitle: string | undefined
 }): string | null {
-  if (status.state !== 'done') return null
+  if (status.state !== 'done' || status.status === 'cancelled') return null
   if (status.entryId && runs?.some((r) => r.slug !== status.slug && r.entryId === status.entryId && isBuilding(r))) return null
   let title = savedTitle
   if (!title && launch) {

@@ -276,7 +276,7 @@ describe('VideoStudio full screen', () => {
     const own = tid('studio-status')!.parentElement!
     const ownButtons = buttonsOf(own)
     const ownStatus = tid('studio-status')!.textContent!
-    expect(ownButtons.map((b) => b[0])).toEqual(['studio-redraft', 'studio-approve'])
+    expect(ownButtons.map((b) => b[0])).toEqual(['studio-redraft', 'studio-approve', 'video-draft-cancel'])
     openFull()
     expect(buttonsOf(footer())).toEqual(ownButtons)
     expect(footer().textContent).toContain(ownStatus)
@@ -406,6 +406,81 @@ describe('VideoStudio full screen', () => {
     await mount({ open: onBuild }, approvedReview({ decision: by() }))
     openFull()
     expect(header()).toContain('Approved by script. No one reviewed it by hand.')
+  })
+})
+
+describe('VideoStudio cancel draft', () => {
+  const pages = () => (window as unknown as { api: { projectPages: Record<string, unknown> } }).api.projectPages
+  const toasts = () => useToast.getState().toasts.map((t) => [t.kind, t.message])
+  const goto = (stage: string) => click(document.querySelector<HTMLElement>(`[data-testid="studio-stage"][data-stage="${stage}"]`))
+  const CANCELLED: VideoReview = {
+    ...REVIEW,
+    status: 'cancelled',
+    dispatch: { ...REVIEW.dispatch!, dispatchedAt: new Date(1000).toISOString() },
+    material: { ...REVIEW.material!, images: [{ name: 'a.png', path: '/proj/a.png' }] },
+  }
+
+  it.each(['the stage footer', 'full screen'])('from %s: Yes cancels once, toasts and closes the Studio', async (where) => {
+    useToast.setState({ toasts: [] } as never)
+    const { reviewDecide, props } = await mount()
+    if (where === 'full screen') click(tid('studio-full-screen'))
+    click(tid('video-draft-cancel'))
+    expect(reviewDecide).not.toHaveBeenCalled()
+    const yes = tid('video-draft-cancel-yes')!
+    act(() => {
+      yes.click()
+      yes.click()
+    })
+    await flush()
+    expect(reviewDecide.mock.calls).toEqual([[{ cwd: '/proj', entryId: 'e1', decision: 'cancel' }]])
+    expect(toasts()).toEqual([['info', 'Draft cancelled']])
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refusal toasts, reloads and keeps the Studio open', async () => {
+    useToast.setState({ toasts: [] } as never)
+    const { props } = await mount()
+    pages().reviewDecide = vi.fn(async () => ({ ok: false, error: 'already decided' }))
+    pages().reviewList = vi.fn(async () => [{ ...REVIEW, status: 'changes-requested' }])
+    click(tid('video-draft-cancel'))
+    click(tid('video-draft-cancel-yes'))
+    await flush()
+    expect(toasts()).toEqual([['error', 'already decided']])
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(tid('video-draft-cancel')).toBeNull()
+  })
+
+  it('is absent on other stages, once decided, and in rebuild mode', async () => {
+    await mount()
+    goto('look')
+    expect(tid('video-draft-cancel')).toBeNull()
+    act(() => root?.unmount())
+    container?.remove()
+    await mount({}, { ...REVIEW, status: 'approved' })
+    expect(tid('video-draft-cancel')).toBeNull()
+    act(() => root?.unmount())
+    container?.remove()
+    await mount({ open: { stage: 'script', entryId: 'e1', cfg: videoDefaults('demo'), script: { ...SCRIPT, contract: 'video-script/v1' } } })
+    expect(tid('studio-approve')?.textContent).toBe('Approve & rebuild')
+    expect(tid('video-draft-cancel')).toBeNull()
+  })
+
+  it('opened on a cancelled review it shows no draft, and drafting follows the new press', async () => {
+    const { props } = await mount({}, CANCELLED)
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('none')
+    expect(tids('script-line-text')).toEqual([])
+    expect(document.querySelector('img[alt="a.png"]')).toBeNull()
+    expect(tid('studio-full-screen')).toBeNull()
+    expect(tid('video-draft-cancel')).toBeNull()
+    goto('brief')
+    expect((tid('studio-draft') as HTMLButtonElement).disabled).toBe(false)
+    click(tid('studio-draft'))
+    expect(vi.mocked(props.onDraft).mock.calls[0][1]).toBe('e1')
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('drafting')
+    pages().reviewList = vi.fn(async () => [{ ...REVIEW, dispatch: { ...REVIEW.dispatch!, dispatchedAt: new Date(Date.now() + 5).toISOString() } }])
+    act(() => root!.render(<VideoStudio {...props} reloadKey="k1" />))
+    await flush()
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('ready')
   })
 })
 

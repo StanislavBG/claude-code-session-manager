@@ -321,18 +321,27 @@ export function PluginsLibrary() {
     setCatalog(await listMarketplacePlugins(home))
     const ids = new Set<string>()
     // Legacy signal: a top-level dir under ~/.claude/plugins named for the id.
-    const r = await window.api.config.listDir(`${home}/.claude/plugins`, { dirsOnly: true })
-    for (const e of r.entries) ids.add(e.name)
+    // A folder that does not exist lists as ok with no entries. Each signal stands without the other.
+    const failures: string[] = []
+    const failed = (what: string, err: unknown) =>
+      failures.push(`could not read the ${what}: ${err instanceof Error ? err.message : String(err)}`)
+    try {
+      const r = await window.api.config.listDir(`${home}/.claude/plugins`, { dirsOnly: true })
+      if (r.ok) for (const e of r.entries) ids.add(e.name)
+      else failed('plugins folder', r.error ?? 'unknown error')
+    } catch (err) {
+      failed('plugins folder', err)
+    }
     // Authoritative signal: plugins.list (installed_plugins.json joined with enabledPlugins).
     try {
       for (const p of (await window.api.plugins?.list?.()) ?? []) {
         if (p.enabled) ids.add(p.name)
       }
     } catch (err) {
-      // The dir signal still stands.
-      toast.error(`Plugins library: could not read the installed plugins: ${err instanceof Error ? err.message : String(err)}`)
+      failed('installed plugins', err)
     }
     setInstalled(ids)
+    if (failures.length > 0) toast.error(`Plugins library: ${failures.join('; ')}`)
   }
 
   useEffect(() => {

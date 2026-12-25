@@ -174,7 +174,7 @@ test('start() persists token file with port + token + appVersion + contractVersi
     const raw = fs.readFileSync(TEST_TOKEN_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     const appVersion = require('../../../../../package.json').version;
-    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2, features: [] });
+    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2, features: ['mission-loop'] });
     const mode = fs.statSync(TEST_TOKEN_PATH).mode & 0o777;
     expect(mode).toBe(0o600);
   } finally {

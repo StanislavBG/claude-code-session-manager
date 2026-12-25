@@ -89,11 +89,11 @@ describe('SkillsLibrary', () => {
 })
 
 describe('PluginsLibrary', () => {
-  function installPlugins(folder: typeof MISSING, list: () => Promise<unknown>) {
+  function installPlugins(folder: typeof MISSING | (() => Promise<typeof MISSING>), list: () => Promise<unknown>) {
     const json = (data: unknown) => ({ exists: true, parseError: null, data, mtimeMs: 0, error: null })
     installApi({
       config: {
-        listDir: vi.fn(async (p: string) => (p === PLUGINS ? folder : MISSING)),
+        listDir: vi.fn(async (p: string) => (p !== PLUGINS ? MISSING : typeof folder === 'function' ? folder() : folder)),
         readJson: vi.fn(async (p: string) =>
           p.endsWith('known_marketplaces.json') ? json({ mkt: {} }) : json({ plugins: [{ name: 'alpha' }, { name: 'beta' }] }),
         ),
@@ -108,6 +108,30 @@ describe('PluginsLibrary', () => {
     expect(errorToast.mock.calls).toEqual([['Plugins library: could not read the installed plugins: EACCES']])
     expect(isInstalled('alpha')).toBe(true)
     expect(isInstalled('beta')).toBe(false)
+  })
+
+  it('toasts once when the plugins folder cannot be listed and keeps the plugins from plugins.list', async () => {
+    installPlugins({ ...MISSING, ok: false, error: 'EACCES' }, async () => [{ name: 'beta', enabled: true }])
+    await render(<PluginsLibrary />)
+    expect(errorToast.mock.calls).toEqual([['Plugins library: could not read the plugins folder: EACCES']])
+    expect(isInstalled('beta')).toBe(true)
+    expect(isInstalled('alpha')).toBe(false)
+  })
+
+  it('toasts once when listing the plugins folder rejects and keeps the plugins from plugins.list', async () => {
+    installPlugins(() => Promise.reject(new Error('ipc down')), async () => [{ name: 'beta', enabled: true }])
+    await render(<PluginsLibrary />)
+    expect(errorToast.mock.calls).toEqual([['Plugins library: could not read the plugins folder: ipc down']])
+    expect(isInstalled('beta')).toBe(true)
+  })
+
+  it('gives one toast, not two, when both reads fail', async () => {
+    installPlugins({ ...MISSING, ok: false, error: 'EACCES' }, () => Promise.reject(new Error('EIO')))
+    await render(<PluginsLibrary />)
+    expect(errorToast.mock.calls).toEqual([
+      ['Plugins library: could not read the plugins folder: EACCES; could not read the installed plugins: EIO'],
+    ])
+    expect(anyInstalled()).toBe(false)
   })
 
   it('gives no toast and nothing installed when the plugins folder does not exist', async () => {

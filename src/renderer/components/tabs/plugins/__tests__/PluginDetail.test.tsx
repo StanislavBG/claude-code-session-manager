@@ -166,28 +166,29 @@ describe('PluginDetail WHAT IT ADDS order', () => {
   })
 })
 
-describe('PluginDetail skill read failures', () => {
-  /** Adds a skills folder to the installed API: `good` reads, each of `bad` fails; `folderError` fails the listing. */
-  function addSkills({ good = [], bad = [], folderError }: { good?: string[]; bad?: string[]; folderError?: string }) {
-    const { config } = (window as unknown as { api: { config: Record<string, (...a: unknown[]) => Promise<unknown>> } }).api
-    const dir = `${PATH}/skills`
-    const { exists, listDir, readText } = config
-    config.exists = async (p) => p === dir || exists(p)
-    config.listDir = async (p, o) => {
-      if (p !== dir) return listDir(p, o)
-      if (folderError) return { ok: false, error: folderError, entries: [] }
-      return {
-        ok: true,
-        error: null,
-        entries: [...good, ...bad].map((name) => ({ name, path: `${dir}/${name}`, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })),
-      }
-    }
-    config.readText = async (p) => {
-      if (good.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: true, text: md('good'), mtimeMs: 0, error: null }
-      if (bad.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: false, text: '', mtimeMs: 0, error: 'EACCES' }
-      return readText(p)
+/** Adds a skills folder to the installed API: `good` reads, each of `bad` fails; `folderError` fails the listing. */
+function addSkills({ good = [], bad = [], folderError }: { good?: string[]; bad?: string[]; folderError?: string }) {
+  const { config } = (window as unknown as { api: { config: Record<string, (...a: unknown[]) => Promise<unknown>> } }).api
+  const dir = `${PATH}/skills`
+  const { exists, listDir, readText } = config
+  config.exists = async (p) => p === dir || exists(p)
+  config.listDir = async (p, o) => {
+    if (p !== dir) return listDir(p, o)
+    if (folderError) return { ok: false, error: folderError, entries: [] }
+    return {
+      ok: true,
+      error: null,
+      entries: [...good, ...bad].map((name) => ({ name, path: `${dir}/${name}`, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })),
     }
   }
+  config.readText = async (p) => {
+    if (good.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: true, text: md('good'), mtimeMs: 0, error: null }
+    if (bad.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: false, text: '', mtimeMs: 0, error: 'EACCES' }
+    return readText(p)
+  }
+}
+
+describe('PluginDetail skill read failures', () => {
   const rowsOf = (kind: string) => container.querySelectorAll(`[data-testid="plugin-adds-${kind}"]`)
 
   it('toasts once with the plugin and count, and still shows the readable items', async () => {
@@ -216,6 +217,131 @@ describe('PluginDetail skill read failures', () => {
     await render()
     expect(err).not.toHaveBeenCalled()
     expect(rowsOf('skill')).toHaveLength(1)
+  })
+})
+
+describe('PluginDetail WHAT IT ADDS card when reads fail', () => {
+  type Config = Record<string, (...a: unknown[]) => Promise<unknown>>
+  const config = () => (window as unknown as { api: { config: Config } }).api.config
+  const EMPTY_TEXT = 'No commands, skills, agents or hooks.'
+  const text = () => container.textContent ?? ''
+  const readError = () => container.querySelector('[data-testid="plugin-adds-read-error"]')?.textContent ?? null
+  const rows = () => container.querySelectorAll('[data-testid="plugin-adds"] > li').length
+
+  /** A plugin whose manifest and folders add nothing. */
+  function installEmptyPlugin() {
+    installApi('1.0.1')
+    const c = config()
+    const { readJson } = c
+    c.readJson = async (p) => (p === `${PATH}/.claude-plugin/plugin.json` ? json({ name: 'commit-commands' }) : readJson(p))
+    c.exists = async (p) => p === `${PATH}/.claude-plugin/plugin.json`
+    c.listDir = async () => ({ ok: true, error: null, entries: [] })
+  }
+
+  /** Makes every load throw; returns the undo. */
+  function breakLoads() {
+    const c = config()
+    const { exists } = c
+    c.exists = async () => {
+      throw new Error('ipc down')
+    }
+    return () => {
+      c.exists = exists
+    }
+  }
+
+  /** Reports a component change and waits out the reload debounce. */
+  async function reload() {
+    const onChanged = config().onChanged as unknown as ReturnType<typeof vi.fn>
+    const fire = onChanged.mock.calls[onChanged.mock.calls.length - 1][0] as (info: { path: string }) => void
+    await act(async () => {
+      fire({ path: `${PATH}/.claude-plugin/plugin.json` })
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    await flushAsync(30)
+  }
+
+  let err: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    err = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  })
+
+  it.each([
+    [{ folderError: 'EACCES' }, 'skills could not be read'],
+    [{ bad: ['x', 'y'] }, '2 skills could not be read'],
+  ])('says what could not be read when nothing loaded: %j', async (skills, expected) => {
+    installEmptyPlugin()
+    addSkills(skills)
+    await render()
+    expect(readError()).toBe(expected)
+    expect(err.mock.calls).toEqual([[`Failed to load plugin contents for commit-commands: ${expected}`]])
+    expect(text()).not.toContain('NOTHING')
+    expect(text()).not.toContain(EMPTY_TEXT)
+  })
+
+  it('shows the loaded items and a line for what could not be read', async () => {
+    installApi('1.0.1')
+    addSkills({ good: ['good'], bad: ['x'] })
+    await render()
+    expect(rows()).toBe(6)
+    expect(readError()).toBe('1 skill could not be read')
+  })
+
+  it('says the contents could not be read when the first load throws', async () => {
+    installApi('1.0.1')
+    breakLoads()
+    await render()
+    expect(readError()).toBe('contents could not be read')
+    expect(text()).not.toContain('NOTHING')
+    expect(text()).not.toContain(EMPTY_TEXT)
+    expect(err).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the shown items after a failed reload, and a clean reload clears the text', async () => {
+    installApi('1.0.1')
+    await render()
+    expect(rows()).toBe(5)
+    expect(readError()).toBeNull()
+    const repair = breakLoads()
+    await reload()
+    expect(rows()).toBe(5)
+    expect(readError()).toBe('contents could not be read')
+    repair()
+    await reload()
+    expect(rows()).toBe(5)
+    expect(readError()).toBeNull()
+  })
+
+  it('clears the skill read text after a clean reload', async () => {
+    installEmptyPlugin()
+    addSkills({ folderError: 'EACCES' })
+    await render()
+    expect(readError()).toBe('skills could not be read')
+    addSkills({})
+    await reload()
+    expect(readError()).toBeNull()
+    expect(text()).toContain('NOTHING')
+    expect(text()).toContain(EMPTY_TEXT)
+  })
+
+  it('still says NOTHING for a plugin that adds nothing', async () => {
+    installEmptyPlugin()
+    await render()
+    expect(text()).toContain('NOTHING')
+    expect(text()).toContain(EMPTY_TEXT)
+    expect(readError()).toBeNull()
+    expect(err).not.toHaveBeenCalled()
+  })
+
+  it('keeps the inspection error, also beside a read failure', async () => {
+    installEmptyPlugin()
+    await render(makeRow({ error: 'bad manifest' }))
+    expect(text()).toContain('Inspection failed: bad manifest')
+    expect(readError()).toBeNull()
+    addSkills({ folderError: 'EACCES' })
+    await reload()
+    expect(text()).toContain('Inspection failed: bad manifest')
+    expect(readError()).toBe('skills could not be read')
   })
 })
 

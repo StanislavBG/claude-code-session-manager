@@ -793,6 +793,41 @@ describe("transcript", () => {
           .toEqual({ text: WAITING, notice: 'build-review' });
       });
 
+      describe('cancelled draft', () => {
+        const CANCELLED = { text: 'DONE — Demo Video: the draft was cancelled and will not be built. Nobody needs to do anything.', notice: 'build-done' };
+        const decision = { decision: 'cancel' };
+
+        test('says so for a person and for a script', async () => {
+          expect(await notice(project({ decision, startedBy: null }))).toEqual(CANCELLED);
+          expect(await notice(project({ decision }))).toEqual(CANCELLED);
+        });
+
+        test('a project Video tool without artifactPaths is found by its run slug', async () => {
+          const abs = `/w/${REL}`;
+          expect(await notice(project({ decision, macroId: 'tool-x', startedBy: null }), {
+            macroId: 'tool-x', title: 'Demo Video: review material', files: ['src/x.ts'], gate: [`test -s "${abs}"`],
+          })).toEqual(CANCELLED);
+        });
+
+        test('falls back to the entry path when no dispatch has the run slug', async () => {
+          const cwd = project({ decision, startedBy: null });
+          const file = nodePath.join(cwd, REL, '..', 'dispatch.json');
+          writeJson(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), slug: '' });
+          expect(await notice(cwd)).toEqual(CANCELLED);
+        });
+
+        test('a failing review read keeps the WAITING text', async () => {
+          const cwd = project({ decision, startedBy: null });
+          const spy = vi.spyOn(require('../lib/project-pages/videoReview.cjs'), 'listReviews').mockRejectedValue(new Error('boom'));
+          try {
+            expect(await notice(cwd)).toEqual({ text: WAITING, notice: 'build-review' });
+            expect(spy).toHaveBeenCalledWith(cwd);
+          } finally {
+            spy.mockRestore();
+          }
+        });
+      });
+
       test('a throwing lookup, or a bad entry id, keeps the WAITING text', async () => {
         const cwd = project({ decision: { decision: 'approve', at: 'x' } });
         const spy = vi.spyOn(require('../lib/project-pages/scriptedEntries.cjs'), 'scriptedEntryOf').mockRejectedValue(new Error('boom'));

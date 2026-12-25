@@ -174,6 +174,22 @@ describe('macroJobStatuses — runs of the macros that make videos', () => {
     expect((await go({ dispatch: { slug: 'a', stage: 'final' } })).runs[0].status).toBe('completed');
   });
 
+  it.each([[VIDEO, []], ['t1', [TOOL]]])('%s: a completed review run whose draft was cancelled is cancelled, in runs and at the top', async (macroId, macros) => {
+    const done = { macroId, finishedAt: day(2) };
+    const go = (over = {}, live = [row('2-a', 'completed', done)]) => run(live, {
+      macros, listReviews: async () => [{ entryId: 'vid-a', status: 'cancelled', dispatch: { slug: 'a', stage: 'review' }, ...over }],
+    });
+    const st = await go();
+    expect(st).toMatchObject({ macroId, state: 'done', status: 'cancelled', reason: null });
+    expect(st.runs).toMatchObject([{ entryId: 'vid-a', state: 'done', status: 'cancelled', reason: null }]);
+    for (const over of [{ dispatch: { slug: 'newer', stage: 'review' } }, { dispatch: { slug: 'a', stage: 'final' } }, { status: 'superseded' }]) {
+      const other = await go(over);
+      expect([other.status, other.runs[0].status]).toEqual(['completed', 'completed']);
+    }
+    const running = await go({}, [row('2-a', 'running', { macroId })]);
+    expect([running.status, running.runs[0].status]).toEqual(['running', 'running']);
+  });
+
   it('a page macro has no runs', async () => {
     const pages = [{ id: 'page', job: { entryKind: 'knowledge' } }];
     const st = await run([row('1-p', 'running', { macroId: 'page' })], { builtins: pages });

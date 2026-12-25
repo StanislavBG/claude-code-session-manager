@@ -47,7 +47,8 @@
  * order: outcome.json -> 'season-complete' (reason = its text); index.html +
  * meta.json -> 'saved' (files {index, meta, mp4?, poster?}, absolute, only
  * those that exist); a superseded decision -> 'failed' (reason names the
- * replacing entry, also in supersededBy); review/material.json not yet approved
+ * replacing entry, also in supersededBy); a cancelled decision -> 'failed'
+ * ('The draft was cancelled'); review/material.json not yet approved
  * -> 'awaiting_review'; else the job row (macroJobStatus.jobStatusesBySlug, slug
  * of the final run once approved, else from the videoScriptPress ledger, else
  * from scriptedEntries.scriptedEntryOf) -> 'queued' | 'running' | 'failed'
@@ -400,6 +401,9 @@ async function readRunStatus(cwd, id, io) {
   if (review?.status === 'superseded') {
     const supersededBy = review.decision.supersededBy;
     return { ...base, state: 'failed', reason: `Replaced by ${supersededBy}, another entry for the same video`, supersededBy, files: null };
+  }
+  if (review?.status === 'cancelled') {
+    return { ...base, state: 'failed', reason: 'The draft was cancelled', files: null };
   }
 
   let jobSlug = slug;

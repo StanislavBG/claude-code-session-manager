@@ -7,7 +7,8 @@
  * entry in a bounded tail of the project's scheduler history. Read-only.
  * A tool's status also carries entryId (from the video entry's review
  * dispatch.json, matched by slug); a completed review-stage run whose entry is
- * waiting on the human reports status 'awaiting_review'.
+ * waiting on the human reports status 'awaiting_review'. For every macro that
+ * makes videos, one whose draft was cancelled reports status 'cancelled' (state stays 'done').
  * A macro that makes videos (a tool, or a built-in with job.entryKind 'video')
  * also carries `runs`: every queued or running job, then its newest finished ones.
  *
@@ -90,9 +91,9 @@ function queueNumber(row) {
   return m ? Number(m[1]) : -1;
 }
 
-/** A completed review-stage run that is still its entry's latest dispatch, waiting on the human. */
-function awaitsReview(row, review) {
-  return Boolean(review) && row.status === 'completed' && review.dispatch.stage === 'review' && review.status === 'waiting'
+/** A completed review-stage run that is still its entry's latest dispatch, with the review at reviewStatus. */
+function reviewIs(reviewStatus, row, review) {
+  return Boolean(review) && row.status === 'completed' && review.dispatch.stage === 'review' && review.status === reviewStatus
     && bareSlug(review.dispatch.slug) === bareSlug(row.slug);
 }
 
@@ -116,8 +117,11 @@ function runRows(live, history) {
 function toRun(row, reviews) {
   const { slug, epicId, state, status, reason, startedAt, finishedAt } = toStatus(null, row);
   const entryId = jobEntryId(row, reviews);
-  const waiting = reviews.some((r) => r.entryId === entryId && awaitsReview(row, r));
-  return { slug, epicId, entryId, state, status: waiting ? AWAITING_REVIEW : status, reason, startedAt, finishedAt };
+  const review = reviews.find((r) => r.entryId === entryId);
+  let shown = status;
+  if (reviewIs('waiting', row, review)) shown = AWAITING_REVIEW;
+  else if (reviewIs('cancelled', row, review)) shown = 'cancelled';
+  return { slug, epicId, entryId, state, status: shown, reason, startedAt, finishedAt };
 }
 
 function parseHistory(text) {
@@ -189,10 +193,11 @@ async function macroJobStatuses(
     if (tool) {
       const review = row.slug ? (await loadReviews()).find((r) => bareSlug(r.dispatch.slug) === bareSlug(row.slug)) : null;
       st.entryId = review ? review.entryId : null;
-      if (awaitsReview(row, review)) st.status = AWAITING_REVIEW;
+      if (reviewIs('waiting', row, review)) st.status = AWAITING_REVIEW;
     }
     if (makesVideos) {
       const known = await loadReviews();
+      if (known.some((r) => reviewIs('cancelled', row, r))) st.status = 'cancelled';
       st.runs = runRows(mine, past).map((r) => toRun(r, known));
     }
     out.push(st);

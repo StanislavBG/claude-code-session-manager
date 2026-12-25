@@ -5387,6 +5387,26 @@ function reviewEntryId(prd) {
 }
 
 /**
+ * What to say about a finished draft its owner cancelled while the job ran,
+ * whoever started it. The entry is found by the run's slug first: a tool that
+ * commits to the repo has a PRD that names no entry path. null when the draft
+ * is not cancelled, or when the read throws. Never rejects.
+ */
+async function cancelledReviewMessage(job, prd, label) {
+  if (!job.cwd) return null;
+  try {
+    const reviews = await require('./lib/project-pages/videoReview.cjs').listReviews(job.cwd);
+    const entryId = reviewEntryId(prd);
+    const review = (job.slug && reviews.find((r) => r.dispatch?.slug && bareSlug(r.dispatch.slug) === bareSlug(job.slug)))
+      || reviews.find((r) => r.entryId === entryId);
+    if (review?.status !== 'cancelled') return null;
+    return `DONE — ${label}: the draft was cancelled and will not be built. Nobody needs to do anything.`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What to say about a finished draft no person has to approve: a Demo Video
  * entry a script started. null for any other entry, or when the lookup
  * throws; the caller then asks for the approval. Never rejects.
@@ -5478,8 +5498,8 @@ async function macroBuildNotice(job, prd) {
     };
   }
   if (isMacroReviewStage(prd)) {
-    const scripted = await scriptedReviewMessage(job.cwd, prd, label);
-    if (scripted) return { message: scripted, notice: 'build-done' };
+    const settled = await cancelledReviewMessage(job, prd, label) || await scriptedReviewMessage(job.cwd, prd, label);
+    if (settled) return { message: settled, notice: 'build-done' };
     return {
       message: `WAITING — ${label}: the review material is saved. Approve it or ask for changes in Project Home ▸ Video.`,
       notice: 'build-review',

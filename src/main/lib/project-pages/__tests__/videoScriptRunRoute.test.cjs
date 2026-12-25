@@ -595,6 +595,23 @@ describe('GET /admin/project-home/videos/status', () => {
     expect(res.body.reason).toContain('vid-new');
   });
 
+  test.each([['with', true], ['without', false]])('cancelled %s material: failed, never awaiting_review', async (_n, material) => {
+    ledger('vid-c', 'slug-c');
+    rows = [{ cwd, slug: 'slug-c', status: 'running' }];
+    if (material) put('vid-c', 'review/material.json', JSON.stringify({ savedAt: '2026-01-01T00:00:00Z' }));
+    put('vid-c', 'review/dispatch.json', JSON.stringify({ slug: 'slug-c', stage: 'review', dispatchedAt: '2025-12-31T23:00:00Z' }));
+    put('vid-c', 'review/decision.json', JSON.stringify({ decision: 'cancel', decidedAt: '2026-01-01T00:02:00Z' }));
+    expect((await status('vid-c')).body).toMatchObject({ state: 'failed', reason: 'The draft was cancelled', slug: 'slug-c', files: null });
+  });
+
+  test('cancelled with a saved video: still saved', async () => {
+    ledger('vid-cs', 'slug-cs');
+    put('vid-cs', 'index.html', '<html>');
+    put('vid-cs', 'meta.json');
+    put('vid-cs', 'review/decision.json', JSON.stringify({ decision: 'cancel', decidedAt: '2026-01-01T00:02:00Z' }));
+    expect((await status('vid-cs')).body).toMatchObject({ state: 'saved', reason: null });
+  });
+
   test('an unrecorded scripted entry whose draft job failed: failed with its reason', async () => {
     putUnrecorded('vid-n');
     rows = [{ cwd, slug: 'slug-vid-n', status: 'failed', error: 'draft crashed' }];

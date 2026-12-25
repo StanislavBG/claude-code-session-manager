@@ -390,3 +390,61 @@ describe('unconfirmed first sends and refusals', () => {
     assert.equal(calls.length, 2);
   });
 });
+
+describe('a bad store file', () => {
+  const corrupt = () => `${storeFile()}.corrupt`;
+  const hold = (m, prompt) => m.defer({ tabId: 't1', prompt, hold: HOLD });
+  let logged;
+  beforeEach(() => { logged = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('corrupt or wrong-shape is copied and logged once, replacing an older copy, before it is overwritten', () => {
+    const m = freshModule();
+    ['{not json', '[]', '{"version":1}', '{"entries":{}}', ''].forEach((bad, i) => {
+      fs.writeFileSync(storeFile(), bad);
+      assert.equal(m.summary().count, 0);
+      assert.equal(m.summary().count, 0);
+      assert.equal(logged.mock.calls.length, i + 1, JSON.stringify(bad));
+      assert.match(logged.mock.calls[i][0], /^\[heldSchedulerTurns\] /);
+      hold(m, 'a');
+      assert.equal(logged.mock.calls.length, i + 1);
+      assert.equal(fs.readFileSync(corrupt(), 'utf8'), bad);
+      assert.equal(m.summary().count, 1);
+    });
+  });
+
+  it('that cannot be read either is moved aside by the next write', () => {
+    const m = freshModule();
+    hold(m, 'old');
+    const before = fs.readFileSync(storeFile(), 'utf8');
+    const denied = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(denied);
+    const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation(denied);
+    hold(m, 'new');
+    read.mockRestore();
+    copy.mockRestore();
+    assert.equal(logged.mock.calls.length, 1);
+    assert.equal(fs.readFileSync(corrupt(), 'utf8'), before);
+    assert.equal(m.summary().count, 1);
+  });
+
+  it('is remembered per store: a bad chat-reports file does not make this one log again', () => {
+    const m = freshModule();
+    const reports = require('../../epic/chatReportStore.cjs');
+    fs.writeFileSync(storeFile(), '{bad');
+    fs.writeFileSync(require(PATHS).chatReportsPath(), '{bad');
+    for (let i = 0; i < 2; i += 1) {
+      m.summary();
+      reports.findByHandler('h1');
+    }
+    assert.deepEqual(logged.mock.calls.map(([line]) => line.split(' ')[0]), ['[heldSchedulerTurns]', '[chatReportStore]']);
+  });
+
+  it('a missing file logs nothing', () => {
+    const m = freshModule();
+    assert.equal(m.summary().count, 0);
+    hold(m, 'a');
+    assert.equal(logged.mock.calls.length, 0);
+    assert.equal(fs.existsSync(corrupt()), false);
+  });
+});

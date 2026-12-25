@@ -19,8 +19,7 @@
  */
 
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const { writeJsonAtomicSync } = require('../util/atomicFs.cjs');
+const { createGuardedEntriesStore } = require('../util/guardedEntriesStore.cjs');
 const { chatReportsPath } = require('../scheduler/schedulerPaths.cjs');
 
 const HANDLING_ORPHAN_MS = 10 * 60 * 1000;
@@ -38,53 +37,9 @@ function isOpen(e) {
   return e.state === 'handling' || e.state === 'applying';
 }
 
-// The bad store file last seen: { key, copied }. Its key lets the many reads of
-// one bad file copy and log it once.
-let badFile = null;
-
-function corruptPath(file) {
-  return `${file}.corrupt`;
-}
-
-/** Copy a bad store file aside and log it, before a later write replaces it. */
-function keepBadFile(file, err) {
-  let key = file;
-  try {
-    const { ino, size, mtimeMs } = fs.statSync(file);
-    key = `${file}|${ino}|${size}|${mtimeMs}`;
-  } catch { /* the path alone is the key */ }
-  if (badFile?.key === key) return;
-  let copied = true;
-  try { fs.copyFileSync(file, corruptPath(file)); } catch { copied = false; }
-  badFile = { key, copied };
-  const kept = copied ? `copied to ${corruptPath(file)}` : 'it could not be copied; the next write moves it aside';
-  console.error(`[chatReportStore] ${file} is unusable, read as empty (${kept}):`, err?.message || err);
-}
-
-function readEntries() {
-  let file;
-  try { file = chatReportsPath(); } catch { return []; }
-  try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!Array.isArray(data?.entries)) throw new Error('no entries array');
-    badFile = null;
-    return data.entries.filter(isEntry);
-  } catch (err) {
-    if (err?.code === 'ENOENT') badFile = null;
-    else keepBadFile(file, err);
-    return [];
-  }
-}
-
-/** Always called right after readEntries, so badFile describes the file on disk. */
-function writeEntries(entries) {
-  const file = chatReportsPath();
-  if (badFile && !badFile.copied) {
-    fs.renameSync(file, corruptPath(file));
-    badFile = null;
-  }
-  writeJsonAtomicSync(file, { version: 1, entries });
-}
+const { readEntries, writeEntries } = createGuardedEntriesStore({
+  name: 'chatReportStore', filePath: chatReportsPath, isEntry,
+});
 
 /** Patch the handler's entry when `allowed(entry)`; false (no write) otherwise. */
 function transition(handlerSlug, allowed, patch) {

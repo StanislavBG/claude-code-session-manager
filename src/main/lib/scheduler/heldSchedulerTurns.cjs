@@ -31,7 +31,7 @@
  */
 
 const crypto = require('node:crypto');
-const { writeJsonAtomicSync, readJsonOrSync } = require('../util/atomicFs.cjs');
+const { createGuardedEntriesStore } = require('../util/guardedEntriesStore.cjs');
 const { heldSchedulerTurnsPath } = require('./schedulerPaths.cjs');
 
 const KINDS = Object.freeze(['settle-digest', 'job-notice', 'auto-start-follow-up', 'scheduler-notice']);
@@ -66,16 +66,9 @@ function isEntry(e) {
     && typeof e.tabId === 'string' && typeof e.prompt === 'string';
 }
 
-function readEntries() {
-  let file;
-  try { file = readJsonOrSync(heldSchedulerTurnsPath(), null); } catch { return []; }
-  if (!file || typeof file !== 'object' || !Array.isArray(file.entries)) return [];
-  return file.entries.filter(isEntry);
-}
-
-function writeEntries(entries) {
-  writeJsonAtomicSync(heldSchedulerTurnsPath(), { version: 1, entries });
-}
+const { readEntries, writeEntries } = createGuardedEntriesStore({
+  name: 'heldSchedulerTurns', filePath: heldSchedulerTurnsPath, isEntry,
+});
 
 /**
  * Keep one scheduler message for later. The same tabId+kind+prompt already held

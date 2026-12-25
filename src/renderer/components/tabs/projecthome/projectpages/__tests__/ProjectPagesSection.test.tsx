@@ -339,7 +339,7 @@ describe('ProjectPagesSection', () => {
     act(() => byTestId('template-card-customize', empty.querySelector('[data-tpl="demo"]')!)!.click())
     expect(byTestId('studio-title')?.textContent).toBe('New project demo video')
     act(() => byTestId('studio-draft')!.click())
-    expect(onLaunch.mock.calls).toEqual([[HOME_MACRO, OVERVIEW_LINES], [DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true }]])
+    expect(onLaunch.mock.calls).toEqual([[HOME_MACRO, OVERVIEW_LINES], [DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true, sessionTitle: 'Demo Video: Project demo' }]])
   })
 
   it('neither pages nor videos render the old toolbar MacroButton, its selects or its extra input', async () => {
@@ -365,7 +365,7 @@ describe('ProjectPagesSection', () => {
       typeInto(byTestId('studio-target'), 'blog/launch.md')
       act(() => byTestId('studio-draft')!.click())
       expect(onLaunch.mock.calls).toEqual([
-        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: blog/launch.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off', undefined, { reviewStage: true }],
+        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: blog/launch.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off', undefined, { reviewStage: true, sessionTitle: 'Demo Video: launch' }],
       ])
       act(() => byTestId('studio-close')!.click())
       expect(el.querySelector('[data-testid="project-home-library"]')).not.toBeNull()
@@ -381,7 +381,7 @@ describe('ProjectPagesSection', () => {
       act(() => byTestId('studio-draft')!.click())
       // OLD_V: blog-post · content/writing/post.md · Fun · 60s · no character
       expect(onLaunch.mock.calls).toEqual([
-        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Fun\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: v1', undefined, { reviewStage: true }],
+        [DEMO_MACRO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Fun\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: v1', undefined, { reviewStage: true, sessionTitle: 'Demo Video: Older video' }],
       ])
     })
 
@@ -408,7 +408,7 @@ describe('ProjectPagesSection', () => {
       expect(lines.endsWith('Replace entry: v0')).toBe(true)
     })
 
-    it('gives VideosPane the video macro\'s job: a queued video build disables Generate video, a page build does not', async () => {
+    it('gives VideosPane the video macro\'s job: a queued video build shows its row and leaves Generate video enabled; a page build shows none', async () => {
       const job = (macroId: string): MacroJobStatus => ({
         macroId, epicId: null, slug: 's', state: 'queued', status: 'queued', reason: null, startedAt: null, finishedAt: null,
       })
@@ -417,7 +417,7 @@ describe('ProjectPagesSection', () => {
       expect(generateBtn()!.disabled).toBe(false)
       expect(buildingMeta(el)).toBeUndefined()
       await show({ videos: [NEW_V], tab: 'videos', jobStatus: { 'builtin-demo-video': job('builtin-demo-video') } })
-      expect(generateBtn()!.disabled).toBe(true)
+      expect(generateBtn()!.disabled).toBe(false)
       expect(buildingMeta(el)).toBe('Queued')
       // The building row is selected, so the title bar offers Open session instead of Regenerate….
       expect(byTestId('project-home-regenerate', el)).toBeNull()
@@ -624,14 +624,14 @@ describe('ProjectPagesSection', () => {
     }
     const line = (el: HTMLElement) => el.querySelector('[data-testid="project-home-job-status"]') as HTMLElement
 
-    it('queued: the first video builds as a selected building row with the BuildingPanel; Generate video disabled', async () => {
+    it('queued: the first video builds as a selected building row with the BuildingPanel; Generate video stays enabled', async () => {
       const onOpen = vi.fn()
       const el = await render(st({ state: 'queued' }), onOpen)
       expect(byTestId('video-page-empty', el)).toBeNull()
       expect(buildingMeta(el)).toBe('Queued')
       expect(byTestId('project-home-building', el)?.getAttribute('data-state')).toBe('queued')
       expect(line(el)).toBeNull()
-      expect(generateBtn()!.disabled).toBe(true)
+      expect(generateBtn()!.disabled).toBe(false)
       expect(generateBtn()!.textContent).toBe('Generate video')
       act(() => byTestId('project-home-building-session', el)!.click())
       expect(onOpen.mock.calls).toEqual([['epic-1']])
@@ -802,10 +802,10 @@ describe('ProjectPagesSection project Video tools', () => {
     await act(async () => {
       byTestId('macro-inputs-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
-    expect(onLaunch).toHaveBeenCalledWith(HERE, undefined, { topic: 'Moles' })
+    expect(onLaunch).toHaveBeenCalledWith(HERE, undefined, { topic: 'Moles' }, { sessionTitle: 'Episode' })
   })
 
-  it("passes each tool's job status: building disables it, failed shows its reason", async () => {
+  it("passes each tool's job status: building leaves it enabled, failed shows its reason", async () => {
     const st = (macroId: string, over: Partial<MacroJobStatus>): MacroJobStatus => ({
       macroId, epicId: null, slug: 's', state: 'queued', status: 'pending', reason: null, startedAt: null, finishedAt: null, ...over,
     })
@@ -823,8 +823,8 @@ describe('ProjectPagesSection project Video tools', () => {
     )
     await flush()
     const btn = byTestId('video-tool-here-tool') as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
-    expect(btn.textContent).toBe('Building…')
+    expect(btn.disabled).toBe(false)
+    expect(btn.textContent).toBe('Episode')
     expect(byTestId('video-tool-status-second-tool')?.textContent).toContain('Failed: boom')
     // Demo Video's Generate video is unaffected by a tool's build.
     expect(generateBtn()!.disabled).toBe(false)
@@ -836,6 +836,6 @@ describe('ProjectPagesSection project Video tools', () => {
     await flush()
     act(() => generateBtn()!.click())
     act(() => byTestId('studio-draft')!.click())
-    expect(onLaunch).toHaveBeenCalledWith(DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true })
+    expect(onLaunch).toHaveBeenCalledWith(DEMO_MACRO, DRAFT_LINES, undefined, { reviewStage: true, sessionTitle: 'Demo Video: Project demo' })
   })
 })

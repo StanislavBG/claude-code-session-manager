@@ -16,11 +16,19 @@
  * entry in place (§7) — fitted under the IPC cap by PagesPane's `fitInstructions` — and `onLaunched`
  * hands ProjectHome the launch (title, sent lines, entry replaced) to keep.
  *
- * Building (§4, render 04-video-building): while the video job is queued / running, a building row
- * (`· · ·` thumbnail) sits at the top of the list (or the regenerated video's own row turns
- * building) and is selected after a launch or when nothing else is picked; selected, BuildingPanel
- * takes the player's place and the title bar offers Open session. A failed job shows its reason in
- * the building row's place until the next launch.
+ * Building (§4, render 04-video-building): the scheduler queues any number of videos, so every Demo
+ * Video run queued / running (`jobStatus.runs`, `buildItems`) has its own building row (`· · ·`
+ * thumbnail) — the entry's own row when the library already holds it, else a new row on top. Runs of
+ * one entry share one row (the newest run). Title and length come from the entry's review dispatch,
+ * else this window's launch when only one run has no review record, else the macro label. A selected
+ * building row shows BuildingPanel in the player's place and Open session in the title bar. A press
+ * selects `BUILDING_ROW_ID`, which resolves to the newest run that is not a saved entry. Building
+ * videos never disable Generate video; Regenerate… and Edit script & rebuild lock only on the video
+ * that is itself building. Up to 3 failed runs nothing later replaced (`failedRuns`) keep their reason
+ * rows above the list until the next launch.
+ *
+ * Every press names its new session (`sessionTitle`: `<macro label>: <build title>`); one that
+ * replaces an entry also passes that entry's Epic (`epicId`), so the rebuild joins its session.
  *
  * Empty (§4): no videos and nothing building shows LibraryEmptyState — one starter card per video
  * template, previewed in its style's colours. Generate and Customize both open the studio at Brief
@@ -30,8 +38,8 @@
  * macro label) under Generate video — and above the empty state's cards. A tool with inputs opens the
  * HOT KEYS strip's MacroInputsForm (defaults, options, required checks); Start / a no-input press
  * calls `onLaunch(tool, undefined, values)`, the same `useMacroLaunch` path Demo Video takes. Its job
- * (`toolJobStatus`) queued / running disables it as `Building…`; a failed run shows its reason line
- * beside it until this window launches it again (`toolLaunches`).
+ * (`toolJobStatus`) never disables it — another press queues another video; a failed newest run shows
+ * its reason line beside it until this window launches it again (`toolLaunches`).
  *
  * Voice (`press-voice-select`, VoiceSelect, filled once per cwd from `voices:list`): each tool button has
  * one, preselected with the tool's default `voiceId` (else Default); the Demo Video composer has one too.
@@ -42,12 +50,12 @@
  * Review step (VideoReviewPanel, above the library): every tool entry waiting on the human gets a
  * `Waiting for your OK` card; the panel reloads its list when any tool's job status changes and
  * reports it back here. Each tool entry — a review record whose dispatch names a macro — carries a
- * badge (`video-tool-badge`): `Building` (review building, or the tool's job queued / running),
- * `Waiting for review`, `Failed: <reason>` (the tool's failed job for that entry) or `Done`. Tool
+ * badge (`video-tool-badge`): `Building` (review building, or the entry's own run queued / running),
+ * `Waiting for review`, `Failed: <reason>` (that entry's newest run) or `Done`. Tool
  * entries not yet in the library list under it with the same badge. Regenerate… on a tool entry
  * re-runs that tool (never Demo Video) with its recorded input values and `Replace entry: <id>`.
  * A review record naming `builtin-demo-video` (a TikTok / Marketing Demo Video that went through the
- * review stage) is badged from the Demo Video job (`jobStatus`), and its Regenerate… opens the Demo
+ * review stage) is badged from its own Demo Video run (`jobStatus`), and its Regenerate… opens the Demo
  * Video composer pre-filled from its meta, like any Demo Video entry. `personaName` (the library
  * read's saved persona) reaches the composer.
  *
@@ -395,11 +403,119 @@ type ToolBadge = { kind: 'building' | 'waiting' | 'failed' | 'done' | 'outcome';
 const OUTCOME_LABEL = 'Season complete'
 const OUTCOME_BADGE: ToolBadge = { kind: 'outcome', text: OUTCOME_LABEL }
 
-/** The tool's job when it belongs to this review's entry (by entryId, else the dispatched slug). */
+/** Every run of a macro as its own status, newest first; a status without `runs` is its only run. */
+function statusRuns(status: MacroJobStatus | undefined): MacroJobStatus[] {
+  if (!status) return NO_RUNS
+  return status.runs ? status.runs.map((run) => ({ ...run, macroId: status.macroId })) : [status]
+}
+
+/** Whether a run feeds this review's entry: by entryId, else the dispatched slug. */
+function runFeeds(run: MacroJobStatus, review: VideoReview): boolean {
+  if (run.entryId) return run.entryId === review.entryId
+  return !!review.dispatch && bareSlug(run.slug ?? '') === bareSlug(review.dispatch.slug)
+}
+
+/** This review's newest run. */
 function jobForReview(review: VideoReview, status: MacroJobStatus | undefined): MacroJobStatus | undefined {
-  if (!status) return undefined
-  if (status.entryId) return status.entryId === review.entryId ? status : undefined
-  return review.dispatch && bareSlug(status.slug ?? '') === bareSlug(review.dispatch.slug) ? status : undefined
+  return statusRuns(status).find((run) => runFeeds(run, review))
+}
+
+/** The queue's `NN-` number, or null for a slug without one. */
+function queueNumber(run: MacroJobStatus): number | null {
+  const m = /^(\d+)-/.exec(run.slug ?? '')
+  return m ? Number(m[1]) : null
+}
+
+/** Whether `a` was queued after `b`; without both queue numbers the runs' own order (newest first) decides. */
+function isLater(runs: readonly MacroJobStatus[], a: MacroJobStatus, b: MacroJobStatus): boolean {
+  const [x, y] = [queueNumber(a), queueNumber(b)]
+  return x !== null && y !== null && x !== y ? x > y : runs.indexOf(a) < runs.indexOf(b)
+}
+
+/** The dispatched review record a Demo Video run feeds. */
+function reviewForRun(run: MacroJobStatus, reviews: readonly VideoReview[]): VideoReview | undefined {
+  return reviews.find((r) => r.dispatch && runFeeds(run, r))
+}
+
+/** One video being built: what its row, title bar and BuildingPanel show. */
+interface BuildItem {
+  /** Selection id: the entry id when known, else `slugRowId`. */
+  id: string
+  /** The row's id before its entry was known; a pick of it still finds the row. */
+  slugRowId: string
+  entryId: string | null
+  run: MacroJobStatus
+  title: string
+  lengthS: number | null
+  /** The lines sent to the builder; undefined when unknown. */
+  lines: string[] | undefined
+}
+
+/** One item per video being built, newest first: runs of one entry collapse to the newest run. */
+function buildItems(
+  runs: readonly MacroJobStatus[],
+  reviews: readonly VideoReview[],
+  launch: BuildLaunch | undefined,
+  entries: readonly ProjectVideoEntry[],
+  label: string,
+): BuildItem[] {
+  const newest = new Map<string, { run: MacroJobStatus; review: VideoReview | undefined; entryId: string | null }>()
+  for (const run of runs) {
+    if (!isBuilding(run)) continue
+    const review = reviewForRun(run, reviews)
+    const entryId = run.entryId ?? review?.entryId ?? null
+    const key = entryId ?? `${BUILDING_ROW_ID}:${run.slug ?? ''}`
+    const held = newest.get(key)
+    if (!held || isLater(runs, run, held.run)) newest.set(key, { run, review, entryId })
+  }
+  const found = [...newest.values()]
+  const unrecorded = found.filter((f) => !f.review)
+  const replaceId = launch?.replaceEntryId
+  return found.map(({ run, review, entryId }) => {
+    // This window's launch describes a run only when no other run could be its own.
+    const mine =
+      launch && !review && unrecorded.length === 1 && (!replaceId || (entryId ? entryId === replaceId : !newest.has(replaceId)))
+        ? launch
+        : undefined
+    const sent = review?.dispatch?.extraInstructions
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    const lines = sent?.length ? sent : mine?.lines
+    const named = sentValue(sent, 'Video kind') !== null
+    const known = entryId ?? (mine && replaceId && entries.some((e) => e.id === replaceId) ? replaceId : null)
+    const slugRowId = `${BUILDING_ROW_ID}:${run.slug ?? ''}`
+    return {
+      id: known ?? slugRowId,
+      slugRowId,
+      entryId: known,
+      run,
+      title: sent && named ? videoBuildTitle(sent) : (mine?.title ?? label),
+      lengthS: sentLength(lines),
+      lines,
+    }
+  })
+}
+
+const FAILED_ROWS_MAX = 3
+
+/** The newest failed runs still worth a reason row: no later run of the same entry, no launch since. */
+function failedRuns(runs: readonly MacroJobStatus[], reviews: readonly VideoReview[], launch: BuildLaunch | undefined): MacroJobStatus[] {
+  const entryOf = (run: MacroJobStatus) => run.entryId ?? reviewForRun(run, reviews)?.entryId ?? null
+  return runs
+    .filter((run) => {
+      if (!failureShown(run, launch)) return false
+      const entryId = entryOf(run)
+      return !entryId || !runs.some((o) => o !== run && o.state !== 'failed' && entryOf(o) === entryId && isLater(runs, o, run))
+    })
+    .slice(0, FAILED_ROWS_MAX)
+}
+
+const SESSION_TITLE_MAX = 80
+
+/** A press's new session title: `<macro label>: <build title>`, or just the label when they are the same. */
+function sessionTitle(macro: Macro, title: string): string {
+  return (title === macro.label ? title : `${macro.label}: ${title}`).slice(0, SESSION_TITLE_MAX)
 }
 
 /** A tool entry's badge; null when the review record names no tool. */
@@ -453,6 +569,7 @@ function ToolBadgeChip({ badge }: { badge: ToolBadge }) {
 }
 
 const NO_REVIEWS: VideoReview[] = []
+const NO_RUNS: MacroJobStatus[] = []
 const NO_OUTCOMES: ProjectVideoOutcome[] = []
 
 /** The Demo Video macro; a review record naming it is a Demo Video entry, regenerated through the composer. */
@@ -466,7 +583,7 @@ export interface VideosPaneProps {
   macro: Macro | undefined
   launching: string | null
   onLaunch: LaunchFn
-  /** The video macro's job. Queued / running disables both buttons and shows the building row; failed shows its reason. */
+  /** The video macro's job; each of its `runs` queued / running shows a building row, each failed one its reason. */
   jobStatus?: MacroJobStatus
   onOpenSession?: (epicId: string) => void
   /** Controlled selection — ProjectPagesSection keeps it across key-button switches. Without `onSelect` the pane keeps its own. */
@@ -512,18 +629,17 @@ function VideoToolButton({
   /** The tool's Voice select (VoiceSelect). */
   voiceSelect: ReactNode
 }) {
-  const building = isBuilding(status)
   const failed = failureShown(status, launch) ? status : undefined
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button
         type="button"
         data-testid={`video-tool-${tool.id}`}
-        disabled={building || launching !== null}
+        disabled={launching !== null}
         onClick={() => onPress(tool)}
         className={TOOL_CLASS}
       >
-        {building ? 'Building…' : launching === tool.id ? 'Starting…' : tool.label}
+        {launching === tool.id ? 'Starting…' : tool.label}
       </button>
       {voiceSelect}
       {failed && (
@@ -608,14 +724,14 @@ export function VideosPane({
     (): Record<string, MacroJobStatus | undefined> => ({ ...toolJobStatus, [DEMO_VIDEO_ID]: jobStatus }),
     [toolJobStatus, jobStatus],
   )
-  // Any tool (or Demo Video) job change reloads the review list.
+  // Any run's change (a tool's or Demo Video's) reloads the review list.
   const reviewReloadKey = useMemo(
     () =>
       Object.keys(badgeJobStatus)
         .sort()
         .map((id) => {
-          const s = badgeJobStatus[id]
-          return `${id}:${s?.slug ?? ''}:${s?.state ?? ''}:${s?.status ?? ''}:${s?.entryId ?? ''}`
+          const runs = statusRuns(badgeJobStatus[id])
+          return `${id}:${runs.map((s) => `${s.slug ?? ''}:${s.state}:${s.status ?? ''}:${s.entryId ?? ''}`).join(',')}`
         })
         .join('|'),
     [badgeJobStatus],
@@ -623,39 +739,47 @@ export function VideosPane({
   const reviewById = useMemo(() => new Map(reviews.map((r) => [r.entryId, r])), [reviews])
   const select = onSelect ?? setOwnId
   const pickedId = onSelect ? (selectedId ?? null) : ownId
-  const build = isBuilding(jobStatus) ? jobStatus : undefined
-  // A Regenerate… from this window rebuilds its video in place; any other build gets a new row on top.
-  const replaceId = lastLaunch?.replaceEntryId
-  const replacingId = build && replaceId && entries.some((e) => e.id === replaceId) ? replaceId : null
-  const buildRowId = build ? (replacingId ?? BUILDING_ROW_ID) : null
-  // A pick survives list refreshes while its row still exists; else the building row, else the newest (first) entry.
-  const shownId =
-    pickedId !== null && (pickedId === buildRowId || entries.some((e) => e.id === pickedId))
-      ? pickedId
-      : (buildRowId ?? entries[0]?.id ?? null)
-  const buildingShown = build !== undefined && shownId === buildRowId
-  const selected = buildingShown ? null : (entries.find((e) => e.id === shownId) ?? null)
-  // After an app reload there is no launch from this window: the macro label stands in.
-  const buildTitle = lastLaunch?.title ?? macro?.label ?? 'New video'
-  const buildLength = sentLength(lastLaunch?.lines)
-  const failed = failureShown(jobStatus, lastLaunch) ? jobStatus : undefined
-  const busy = !macro || launching !== null || build !== undefined
+  const runs = useMemo(() => statusRuns(jobStatus), [jobStatus])
+  // One item per video being built, newest first; after an app reload the macro label stands in for an unknown title.
+  const builds = useMemo(
+    () => buildItems(runs, reviews, lastLaunch, entries, macro?.label ?? 'New video'),
+    [runs, reviews, lastLaunch, entries, macro?.label],
+  )
+  const failed = useMemo(() => failedRuns(runs, reviews, lastLaunch), [runs, reviews, lastLaunch])
+  // A saved entry being rebuilt turns its own row building; any other build gets a new row on top.
+  const newBuilds = builds.filter((b) => !entries.some((e) => e.id === b.id))
+  const pickedBuild =
+    pickedId === BUILDING_ROW_ID ? newBuilds[0] : builds.find((b) => b.id === pickedId || b.slugRowId === pickedId)
+  // A pick survives list refreshes while its row still exists; else the newest build, else the newest (first) entry.
+  const pickedEntry = entries.find((e) => e.id === pickedId)
+  const build = pickedBuild ?? (pickedEntry ? undefined : builds[0])
+  const selected = build ? null : (pickedEntry ?? entries[0] ?? null)
+  const shownId = build?.id ?? selected?.id ?? null
+  // Building videos lock nothing here: the scheduler queues the next one.
+  const busy = !macro || launching !== null
 
   /** Draft script: the studio's review-stage press (the script pass); the build pass follows its approval. */
-  const launch = (lines: string[], replaceEntryId?: string) => {
+  const launch = (lines: string[], replaceEntryId?: string, replaceEpicId?: string) => {
     if (!macro) return
     const { fixed, focus } = splitFocus(lines)
     const extra = fitInstructions(fixed, focus, replaceEntryId ? [`Replace entry: ${replaceEntryId}`] : [])
     const entry = replaceEntryId ? entries.find((e) => e.id === replaceEntryId) : undefined
+    const title = entry ? entry.meta?.title || entry.id : videoBuildTitle(lines)
+    // The Studio's own review is newer than this pane's: VideoReviewPanel is not mounted while it is open.
+    const epicId = replaceEntryId ? (replaceEpicId ?? reviewById.get(replaceEntryId)?.dispatch?.epicId) : undefined
     onLaunched?.(macro.id, {
-      title: entry ? entry.meta?.title || entry.id : videoBuildTitle(lines),
+      title,
       lines: extra.split('\n'),
       ...(replaceEntryId ? { replaceEntryId } : {}),
       at: Date.now(),
     })
     // The build shows in this row once its job is queued.
     select(replaceEntryId ?? BUILDING_ROW_ID)
-    onLaunch(macro, extra, undefined, { reviewStage: true })
+    onLaunch(macro, extra, undefined, {
+      reviewStage: true,
+      sessionTitle: sessionTitle(macro, title),
+      ...(epicId ? { epicId } : {}),
+    })
   }
 
   /** The project tool an entry's review record names (null for Demo Video entries, reviewed or not). */
@@ -673,13 +797,14 @@ export function VideosPane({
       if (!named.tool) return
       const inputValues = named.review.dispatch?.inputValues ?? {}
       const extra = `Replace entry: ${entry.id}`
+      const title = entry.meta?.title || entry.id
       onLaunched?.(named.tool.id, {
-        title: entry.meta?.title || entry.id,
+        title,
         lines: [extra],
         replaceEntryId: entry.id,
         at: Date.now(),
       })
-      pressTool(named.tool, extra, inputValues)
+      pressTool(named.tool, title, extra, inputValues, named.review.dispatch?.epicId)
       return
     }
     const { cfg } = entry.meta ? videoCfgFromEntry(entry.meta) : { cfg: videoDefaults(FALLBACK_TEMPLATE) }
@@ -711,16 +836,19 @@ export function VideosPane({
   )
 
   /** A tool press with its Voice pick: a job tool's `voiceId`, else a `Voice: <id>` line before `extra`. */
-  function pressTool(tool: Macro, extra?: string, values?: Record<string, string>) {
+  function pressTool(tool: Macro, title: string, extra?: string, values?: Record<string, string>, epicId?: string | null) {
     const voiceId = toolVoice(tool)
-    if (!voiceId) onLaunch(tool, extra, values)
-    else if (tool.job) onLaunch(tool, extra, values, { voiceId })
-    else onLaunch(tool, [voiceLine(voiceId), extra].filter(Boolean).join('\n'), values)
+    const lines = voiceId && !tool.job ? [voiceLine(voiceId), extra].filter(Boolean).join('\n') : extra
+    onLaunch(tool, lines, values, {
+      ...(voiceId && tool.job ? { voiceId } : {}),
+      sessionTitle: sessionTitle(tool, title),
+      ...(epicId ? { epicId } : {}),
+    })
   }
   const launchTool = (tool: Macro, values?: Record<string, string>) => {
     setPendingTool(null)
     onLaunched?.(tool.id, { title: tool.label, lines: [], at: Date.now() })
-    pressTool(tool, undefined, values)
+    pressTool(tool, tool.label, undefined, values)
   }
   const toolsNode = tools && tools.length > 0 && (
     <div data-testid="video-tools" className="flex flex-none flex-col gap-1.5">
@@ -760,11 +888,12 @@ export function VideosPane({
   const reviewBadge = (r: VideoReview): ToolBadge | null =>
     outcomeIds.has(r.entryId) ? OUTCOME_BADGE : toolEntryBadge(r, badgeJobStatus)
   const rows: LibraryRow[] = entries.map((e) => {
-    if (build && e.id === replacingId) {
+    const own = builds.find((b) => b.id === e.id)
+    if (own) {
       return {
         id: e.id,
         title: e.meta?.title,
-        content: <VideoBuildingRow title={buildTitle} lengthS={buildLength ?? e.meta?.lengthS ?? null} status={build} />,
+        content: <VideoBuildingRow title={own.title} lengthS={own.lengthS ?? e.meta?.lengthS ?? null} status={own.run} />,
       }
     }
     const review = reviewById.get(e.id)
@@ -801,17 +930,18 @@ export function VideosPane({
   }
   const reviewPanel = <VideoReviewPanel cwd={cwd} reloadKey={reviewReloadKey} onReviews={setReviews} onOpenStudio={openStudioOn} />
   const selectedTool = selected ? toolFor(selected) : null
-  const regenDisabled = selectedTool
-    ? !selectedTool.tool || launching !== null || isBuilding(toolJobStatus?.[selectedTool.tool.id])
-    : busy
-  if (build && !replacingId) {
-    rows.unshift({ id: BUILDING_ROW_ID, content: <VideoBuildingRow title={buildTitle} lengthS={buildLength} status={build} /> })
-  }
-  const title = buildingShown ? buildTitle : selected ? selected.meta?.title || selected.id : ''
-  const sub = buildingShown ? videoBuildSub(lastLaunch?.lines) : selected ? videoSub(selected) : ''
-  const epicId = build?.epicId ?? null
+  // Only the video that is itself building locks its rebuild buttons.
+  const ownToolBuilding =
+    !!selectedTool && statusRuns(toolJobStatus?.[selectedTool.review.dispatch?.macroId ?? '']).some((run) => isBuilding(run) && runFeeds(run, selectedTool.review))
+  const regenDisabled = selectedTool ? !selectedTool.tool || launching !== null || ownToolBuilding : busy
+  rows.unshift(
+    ...newBuilds.map((b) => ({ id: b.id, content: <VideoBuildingRow title={b.title} lengthS={b.lengthS} status={b.run} /> })),
+  )
+  const title = build ? build.title : selected ? selected.meta?.title || selected.id : ''
+  const sub = build ? videoBuildSub(build.lines) : selected ? videoSub(selected) : ''
+  const epicId = build?.run.epicId ?? null
 
-  const saveBase = selected && !buildingShown && !selectedTool ? videoStyle(selected.meta?.style).id : 'Auto'
+  const saveBase = selected && !selectedTool ? videoStyle(selected.meta?.style).id : 'Auto'
   const canSaveLook = !!cwd && !!selected?.meta && saveBase !== 'Auto'
   const saveLook = async () => {
     const name = (styleName ?? '').trim()
@@ -879,13 +1009,15 @@ export function VideosPane({
               <span data-testid="project-home-videos-count">{rows.length}</span>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto p-px">
-              {failed && <BuildFailedRow status={failed} onOpenSession={onOpenSession} />}
-              {/* No cwd while the building row is shown: Rename · Delete sit under a selected, non-building row only (§1). */}
+              {failed.map((run) => (
+                <BuildFailedRow key={run.slug} status={run} onOpenSession={onOpenSession} />
+              ))}
+              {/* No cwd while a building row is selected: Rename · Delete sit under a selected, non-building row only (§1). */}
               <ProjectLibraryList
                 layout="v2"
                 label="Videos"
                 itemTestId="video-item"
-                cwd={buildingShown ? null : cwd}
+                cwd={build ? null : cwd}
                 kind="video"
                 rows={rows}
                 selectedId={shownId}
@@ -906,7 +1038,7 @@ export function VideosPane({
                   {sub}
                 </span>
               </div>
-              {buildingShown ? (
+              {build ? (
                 <button
                   type="button"
                   data-testid="project-home-open-session"
@@ -933,7 +1065,7 @@ export function VideosPane({
                   </button>
                 )
               )}
-              {!buildingShown && selected && savedScriptFor(selected) && (
+              {selected && savedScriptFor(selected) && (
                 <button type="button" data-testid="edit-script-rebuild" disabled={busy} onClick={() => editScript(selected)} className={REGENERATE_CLASS}>
                   Edit script &amp; rebuild
                 </button>
@@ -972,13 +1104,13 @@ export function VideosPane({
                   </span>
                 ))}
             </div>
-            {build && buildingShown ? (
+            {build ? (
               <BuildingPanel
                 kind="video"
-                title={buildTitle}
-                lines={lastLaunch?.lines}
+                title={build.title}
+                lines={build.lines}
                 agentName={macro?.agentName}
-                jobStatus={build}
+                jobStatus={build.run}
                 onOpenSession={onOpenSession}
               />
             ) : selected?.meta ? (
@@ -1019,7 +1151,15 @@ export function VideosPane({
           disabled={busy}
           disabledTitle={macro ? undefined : NO_MACRO_TITLE}
           starting={macro !== undefined && launching === macro.id}
-          notice={failed && <JobStatusLine status={failed} onOpenSession={onOpenSession} />}
+          notice={
+            failed.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {failed.map((run) => (
+                  <BuildFailedRow key={run.slug} status={run} onOpenSession={onOpenSession} />
+                ))}
+              </div>
+            )
+          }
         />
         </>
       )}

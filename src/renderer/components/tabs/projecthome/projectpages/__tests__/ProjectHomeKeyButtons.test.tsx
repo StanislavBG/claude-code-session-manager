@@ -268,7 +268,7 @@ describe('ProjectHome wiring', () => {
     act(() => key(el, 'videos').click())
     // The running demo-video job is the building row on top of the one ready video (DESIGN_SPEC §4).
     expect(Array.from(el.querySelectorAll('[data-testid="video-item"]')).map((r) => r.getAttribute('data-id'))).toEqual([
-      BUILDING_ROW_ID,
+      expect.stringMatching(new RegExp(`^${BUILDING_ROW_ID}:`)),
       'v1',
     ])
     expect(el.querySelector('[data-testid="project-home-tool"]')).toBeNull()

@@ -349,7 +349,7 @@ describe('PagesPane / VideosPane empty state', () => {
     rerender(<VideosPane {...videosProps({ onLaunch: onVideo })} />)
     click(quick('demo'))
     click(tid('studio-draft'))
-    expect(onVideo.mock.calls).toEqual([[DEMO, studioLines(videoPromptLines(videoDefaults('demo'))), undefined, { reviewStage: true }]])
+    expect(onVideo.mock.calls).toEqual([[DEMO, studioLines(videoPromptLines(videoDefaults('demo'))), undefined, { reviewStage: true, sessionTitle: 'Demo Video: Project demo' }]])
   })
 
   it('Name a topic opens the composer on Custom topic; nothing launches until a topic is named', () => {
@@ -393,11 +393,11 @@ describe('PagesPane / VideosPane empty state', () => {
     expect(onLaunch).not.toHaveBeenCalled()
     type(tid('studio-target') as HTMLInputElement, 'The search box')
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, studioLines(FEATURE_LINES.split('\n')), undefined, { reviewStage: true }]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, studioLines(FEATURE_LINES.split('\n')), undefined, { reviewStage: true, sessionTitle: 'Demo Video: The search box spotlight' }]])
     click(tid('studio-close'))
     click(customize('whiteboard'))
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls[1]).toEqual([DEMO, studioLines(WHITEBOARD_LINES.split('\n')), undefined, { reviewStage: true }])
+    expect(onLaunch.mock.calls[1]).toEqual([DEMO, studioLines(WHITEBOARD_LINES.split('\n')), undefined, { reviewStage: true, sessionTitle: 'Demo Video: Project demo' }])
   })
 
   it('a missing macro disables every card with the reason; a launch in flight disables them and labels its card Starting…', () => {

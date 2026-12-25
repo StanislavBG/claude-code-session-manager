@@ -82,8 +82,8 @@ export interface VideoStudioProps {
   /** Changes whenever the Demo Video job changes; reloads the review records. */
   reloadKey?: string
   savedStyles?: readonly SavedStyle[]
-  /** Draft script: VideosPane launches builtin-demo-video with `reviewStage` and these lines. */
-  onDraft: (lines: string[], replaceEntryId?: string) => void
+  /** Draft script: VideosPane launches builtin-demo-video with `reviewStage` and these lines; `epicId` is the replaced entry's session. */
+  onDraft: (lines: string[], replaceEntryId?: string, epicId?: string) => void
   /** Delete a saved style (VideosPane calls stylesDelete, toasts and reloads); resolves true when deleted. */
   onDeleteStyle?: (id: string) => Promise<boolean>
   onClose: () => void
@@ -298,7 +298,7 @@ export function VideoStudio({
     setDraftBrief(briefKey(cfg))
     setEdit(null)
     setRedraftOpen(false)
-    onDraft(lines, replace ?? undefined)
+    onDraft(lines, replace ?? undefined, (replace && review?.dispatch?.epicId) || undefined)
     setFull(false)
     setStage('script')
   }

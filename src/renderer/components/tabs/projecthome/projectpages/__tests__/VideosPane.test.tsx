@@ -8,7 +8,7 @@ import { BUILDING_ROW_ID, type BuildLaunch } from '../BuildingPanel'
 import { VIDEO_STYLES } from '../composerTemplates'
 import { useToast } from '../../../../../state/toast'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
-import type { Macro, MacroJobStatus, ProjectVideoMeta, VideoReview } from '../../../../../../preload/api'
+import type { Macro, MacroJobRun, MacroJobStatus, ProjectVideoMeta, VideoReview } from '../../../../../../preload/api'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -111,8 +111,8 @@ const ENTRIES = [TOUR, NOTES, BROKEN]
 const DEMO_LINES = 'Video kind: Project demo\nVideo style: Auto\nVideo length: 30\nScript format: video-script/v1\nCharacter: on'
 /** Product tour's Regenerate pre-fill (`videoCfgFromEntry`) as Draft script lines, joined. */
 const TOUR_LINES = 'Video kind: Project demo\nVideo style: Kinetic typography\nVideo length: 30\nScript format: video-script/v1\nCharacter: on'
-/** Every Demo Video press is the script pass (review stage). */
-const REVIEW = { reviewStage: true }
+/** Every Demo Video press is the script pass (review stage) and names its session after the video. */
+const pressOpts = (title: string, epicId?: string) => ({ reviewStage: true, sessionTitle: `Demo Video: ${title}`, ...(epicId ? { epicId } : {}) })
 
 function props(over: Partial<VideosPaneProps> = {}): VideosPaneProps {
   return { cwd: '/proj', entries: ENTRIES, macro: DEMO, launching: null, onLaunch: vi.fn(), ...over }
@@ -266,7 +266,7 @@ describe('VideosPane list column', () => {
     expect(tid('studio-body')?.getAttribute('data-stage')).toBe('brief')
     expect(onLaunch).not.toHaveBeenCalled()
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, REVIEW]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, pressOpts('Project demo')]])
   })
 
   it('in the empty state, the Blog post and Feature cards open the studio on their kind', () => {
@@ -440,7 +440,7 @@ describe('VideosPane recorded target', () => {
     expect((tid('studio-draft') as HTMLButtonElement).disabled).toBe(false)
     click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: post-video', undefined, REVIEW],
+      [DEMO, 'Video kind: Blog post\nVideo target: content/writing/post.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: post-video', undefined, pressOpts('Post video')],
     ])
   })
 })
@@ -455,7 +455,7 @@ describe('VideosPane Generate and Regenerate', () => {
     expect(tids('studio-kind').map((t) => t.getAttribute('data-kind'))).toEqual(['Project demo', 'Real content', 'Blog post', 'Feature', 'TikTok', 'Marketing'])
     expect(tid('project-home-library')).toBeNull()
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, REVIEW]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, DEMO_LINES, undefined, pressOpts('Project demo')]])
     expect(tid('studio-body')?.getAttribute('data-stage')).toBe('script')
   })
 
@@ -468,7 +468,7 @@ describe('VideosPane Generate and Regenerate', () => {
     type(tid('studio-focus'), 'No jargon')
     click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Feature\nVideo target: Scheduler / PRD queue\nVideo style: Kinetic typography\nVideo length: 30\nScript format: video-script/v1\nCharacter: off\nNo jargon', undefined, REVIEW],
+      [DEMO, 'Video kind: Feature\nVideo target: Scheduler / PRD queue\nVideo style: Kinetic typography\nVideo length: 30\nScript format: video-script/v1\nCharacter: off\nNo jargon', undefined, pressOpts('Scheduler / PRD queue spotlight')],
     ])
   })
 
@@ -480,7 +480,7 @@ describe('VideosPane Generate and Regenerate', () => {
     // The rebuilt entry keeps its kind.
     expect((document.querySelector('[data-testid="studio-kind"][data-kind="Feature"]') as HTMLButtonElement).disabled).toBe(true)
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, REVIEW]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, pressOpts('Product tour')]])
   })
 
   it('Regenerate… of a blog post keeps its kind, style and 60s length, Character off without a mascot', () => {
@@ -493,7 +493,7 @@ describe('VideosPane Generate and Regenerate', () => {
     type(tid('studio-target'), 'docs/release-notes.md')
     click(tid('studio-draft'))
     expect(onLaunch.mock.calls).toEqual([
-      [DEMO, 'Video kind: Blog post\nVideo target: docs/release-notes.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: release-notes', undefined, REVIEW],
+      [DEMO, 'Video kind: Blog post\nVideo target: docs/release-notes.md\nVideo style: Professional\nVideo length: 60\nScript format: video-script/v1\nCharacter: off\nReplace entry: release-notes', undefined, pressOpts('Release notes')],
     ])
   })
 
@@ -503,7 +503,7 @@ describe('VideosPane Generate and Regenerate', () => {
     click(tid('project-home-regenerate'))
     expect(tid('studio-title')?.textContent).toBe('Rebuild “broken”')
     click(tid('studio-draft'))
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${DEMO_LINES}\nReplace entry: broken`, undefined, REVIEW]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${DEMO_LINES}\nReplace entry: broken`, undefined, pressOpts('broken')]])
   })
 
   it('the Library button closes the studio without launching', () => {
@@ -524,7 +524,7 @@ describe('VideosPane Generate and Regenerate', () => {
     click(tid('studio-draft'))
     const tail = '\nReplace entry: product-tour'
     const room = EXTRA_INSTRUCTIONS_CAP - TOUR_LINES.length - tail.length - 1
-    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\n${'x'.repeat(room)}${tail}`, undefined, REVIEW]])
+    expect(onLaunch.mock.calls).toEqual([[DEMO, `${TOUR_LINES}\n${'x'.repeat(room)}${tail}`, undefined, pressOpts('Product tour')]])
     expect((onLaunch.mock.calls[0][1] as string).length).toBe(EXTRA_INSTRUCTIONS_CAP)
   })
 
@@ -604,7 +604,7 @@ describe('VideosPane build state', () => {
       lastLaunch: WHITEBOARD_LAUNCH,
       onOpenSession,
     })
-    expect(ids()).toEqual([BUILDING_ROW_ID, 'product-tour', 'release-notes', 'broken'])
+    expect(ids()).toEqual([`${BUILDING_ROW_ID}:s`, 'product-tour', 'release-notes', 'broken'])
     expect(current()).toEqual(['true', null, null, null])
     expect(tid('project-home-videos-count')?.textContent).toBe('4')
     const row = tid('project-home-building-row', rows()[0])!
@@ -631,7 +631,7 @@ describe('VideosPane build state', () => {
     expect(tid('project-home-building-elapsed', panel)?.textContent).toBe(elapsed)
     expect(tid('video-player-frame')).toBeNull()
     expect(tid('video-sources')).toBeNull()
-    expect((tid('project-home-generate') as HTMLButtonElement).disabled).toBe(true)
+    expect((tid('project-home-generate') as HTMLButtonElement).disabled).toBe(false)
     expect(tid('project-home-job-status')).toBeNull()
     click(tid('project-home-open-session'))
     expect(onOpenSession.mock.calls).toEqual([['epic-1']])
@@ -652,12 +652,12 @@ describe('VideosPane build state', () => {
     expect(tid('video-sources')).toBeNull()
   })
 
-  it('another video opens while building, with its player and Regenerate… disabled', () => {
+  it('another video opens while building, with its player and Regenerate… enabled', () => {
     mount({ jobStatus: status({ state: 'queued' }), lastLaunch: WHITEBOARD_LAUNCH })
     click(rows()[1])
     expect(tid('project-home-building')).toBeNull()
     expect(tid('project-home-video-title')?.textContent).toBe('Product tour')
-    expect((tid('project-home-regenerate') as HTMLButtonElement).disabled).toBe(true)
+    expect((tid('project-home-regenerate') as HTMLButtonElement).disabled).toBe(false)
     expect(tid('video-sources')).not.toBeNull()
     click(rows()[0])
     expect(tid('project-home-building')).not.toBeNull()
@@ -677,7 +677,7 @@ describe('VideosPane build state', () => {
   it('a first build with no videos yet shows the library with only the building row', () => {
     mount({ entries: [], jobStatus: status({ state: 'queued' }), lastLaunch: WHITEBOARD_LAUNCH })
     expect(tid('video-page-empty')).toBeNull()
-    expect(ids()).toEqual([BUILDING_ROW_ID])
+    expect(ids()).toEqual([`${BUILDING_ROW_ID}:s`])
     expect(tid('project-home-building')?.getAttribute('data-state')).toBe('queued')
   })
 
@@ -854,7 +854,7 @@ describe('VideosPane project Video tools', () => {
     await act(async () => {
       tid('macro-inputs-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
-    expect(onLaunch).toHaveBeenCalledWith(TOOL, undefined, { topic: 'Moles', format: '9:16' })
+    expect(onLaunch).toHaveBeenCalledWith(TOOL, undefined, { topic: 'Moles', format: '9:16' }, { sessionTitle: 'Episode' })
     expect(onLaunched).toHaveBeenCalledWith('burrow-episode', expect.objectContaining({ title: 'Episode' }))
     expect(tid('macro-inputs-form')).toBeNull()
   })
@@ -872,15 +872,18 @@ describe('VideosPane project Video tools', () => {
     const onLaunch = vi.fn()
     mount({ tools: [PLAIN], onLaunch })
     click(toolBtn('burrow-blog'))
-    expect(onLaunch).toHaveBeenCalledWith(PLAIN, undefined, undefined)
+    expect(onLaunch).toHaveBeenCalledWith(PLAIN, undefined, undefined, { sessionTitle: 'Blog video' })
   })
 
-  it("while a tool's job is queued (pending/held) or running its button is disabled and reads Building…", () => {
+  it("while a tool's job is queued (pending/held) or running its button stays enabled under its own label, and each press launches", () => {
     for (const state of ['queued', 'running'] as const) {
-      mount({ tools: [TOOL, PLAIN], toolJobStatus: { 'burrow-episode': status({ macroId: 'burrow-episode', state }) } })
-      expect(toolBtn('burrow-episode')!.disabled).toBe(true)
-      expect(toolBtn('burrow-episode')!.textContent).toBe('Building…')
+      const onLaunch = vi.fn()
+      mount({ tools: [TOOL, PLAIN], onLaunch, toolJobStatus: { 'burrow-blog': status({ macroId: 'burrow-blog', state }) } })
       expect(toolBtn('burrow-blog')!.disabled).toBe(false)
+      expect(toolBtn('burrow-blog')!.textContent).toBe('Blog video')
+      click(toolBtn('burrow-blog'))
+      click(toolBtn('burrow-blog'))
+      expect(onLaunch).toHaveBeenCalledTimes(2)
       // Demo Video's own build state is untouched by a tool's build.
       expect((tid('project-home-generate') as HTMLButtonElement).disabled).toBe(false)
       act(() => root!.unmount())
@@ -905,7 +908,7 @@ describe('VideosPane project Video tools', () => {
     mount({ tools: [TOOL], onLaunch })
     click(tid('project-home-generate'))
     click(tid('studio-draft'))
-    expect(onLaunch).toHaveBeenCalledWith(DEMO, DEMO_LINES, undefined, REVIEW)
+    expect(onLaunch).toHaveBeenCalledWith(DEMO, DEMO_LINES, undefined, pressOpts('Project demo'))
   })
 })
 
@@ -969,7 +972,7 @@ describe('VideosPane Voice picker', () => {
     expect(voiceSelect('burrow-voiced').value).toBe('narrator')
     expect(voiceSelect('burrow-blog').value).toBe('')
     click(tid('video-tool-burrow-voiced'))
-    expect(onLaunch).toHaveBeenCalledWith(VOICED, undefined, undefined, { voiceId: 'narrator' })
+    expect(onLaunch).toHaveBeenCalledWith(VOICED, undefined, undefined, { voiceId: 'narrator', sessionTitle: 'Voiced' })
   })
 
   it('a picked voice on a job tool goes to the dispatch payload, never a prompt line; Default sends none', async () => {
@@ -977,10 +980,10 @@ describe('VideosPane Voice picker', () => {
     await mountVoices({ tools: [TOOL, VOICED], onLaunch })
     pick(voiceSelect('burrow-blog'), 'am_michael')
     click(tid('video-tool-burrow-blog'))
-    expect(onLaunch).toHaveBeenLastCalledWith(TOOL, undefined, undefined, { voiceId: 'am_michael' })
+    expect(onLaunch).toHaveBeenLastCalledWith(TOOL, undefined, undefined, { voiceId: 'am_michael', sessionTitle: 'Blog video' })
     pick(voiceSelect('burrow-voiced'), '')
     click(tid('video-tool-burrow-voiced'))
-    expect(onLaunch).toHaveBeenLastCalledWith(VOICED, undefined, undefined)
+    expect(onLaunch).toHaveBeenLastCalledWith(VOICED, undefined, undefined, { sessionTitle: 'Voiced' })
   })
 
   it('a tool without a job gets a Voice line as its additional instructions', async () => {
@@ -988,7 +991,7 @@ describe('VideosPane Voice picker', () => {
     await mountVoices({ tools: [AGENT_TOOL], onLaunch })
     pick(voiceSelect('burrow-chat'), 'am_michael')
     click(tid('video-tool-burrow-chat'))
-    expect(onLaunch).toHaveBeenCalledWith(AGENT_TOOL, 'Voice: am_michael', undefined)
+    expect(onLaunch).toHaveBeenCalledWith(AGENT_TOOL, 'Voice: am_michael', undefined, { sessionTitle: 'Chat video' })
   })
 
   it('the studio Voice stage adds a Voice line after Video style when picked, none for Default', async () => {
@@ -1004,12 +1007,12 @@ describe('VideosPane Voice picker', () => {
       DEMO,
       'Video kind: Project demo\nVideo style: Auto\nVoice: am_michael\nVideo length: 30\nScript format: video-script/v1\nCharacter: on',
       undefined,
-      REVIEW,
+      pressOpts('Project demo'),
     )
     click(tid('studio-close'))
     click(tid('project-home-generate'))
     click(tid('studio-draft'))
-    expect(onLaunch).toHaveBeenLastCalledWith(DEMO, DEMO_LINES, undefined, REVIEW)
+    expect(onLaunch).toHaveBeenLastCalledWith(DEMO, DEMO_LINES, undefined, pressOpts('Project demo'))
   })
 
   it('a rejected voices:list toasts and leaves only Default', async () => {
@@ -1136,7 +1139,7 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     click(tid('project-home-regenerate'))
     expect(tid('composer-generate')).toBeNull()
     expect(onLaunch).toHaveBeenCalledTimes(1)
-    expect(onLaunch).toHaveBeenCalledWith(TOOL, 'Replace entry: moles-ep', { topic: 'Moles' })
+    expect(onLaunch).toHaveBeenCalledWith(TOOL, 'Replace entry: moles-ep', { topic: 'Moles' }, { sessionTitle: 'Episode: Moles episode', epicId: 'epic-9' })
     expect(onLaunched).toHaveBeenCalledWith('burrow-episode', expect.objectContaining({ replaceEntryId: 'moles-ep' }))
   })
 
@@ -1166,10 +1169,11 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect(document.querySelector('[data-testid="video-studio-row"][data-entry="fail-tt"]')?.textContent).toContain('Drafting the script')
   })
 
-  it('a reviewed Demo Video entry reads Building while its Demo Video job runs, with no tools at all', async () => {
+  it('a reviewed Demo Video entry turns its own row building while its Demo Video job runs, with no tools at all', async () => {
     reviewList.mockResolvedValue([demoReview('tt-1', 'approved', 'slug-final')])
     await mountLoaded({ entries: [TT], jobStatus: status({ slug: 'slug-final', entryId: 'tt-1', state: 'running', status: 'running' }) })
-    expect(badgeOf(rowOf('tt-1'))).toBe('Building')
+    expect(ids()).toEqual(['tt-1'])
+    expect(tid('project-home-building-row', rowOf('tt-1')!)?.getAttribute('data-state')).toBe('running')
   })
 
   it("reloads the review list when the Demo Video job's status changes", async () => {
@@ -1198,21 +1202,23 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect(extra.split('\n').at(-1)).toBe('Replace entry: tt-1')
   })
 
-  it("a tool entry's Regenerate is disabled while that tool builds; a Demo Video entry keeps the studio Regenerate", async () => {
+  it("a tool entry's Regenerate is disabled while that tool builds that entry; a Demo Video entry keeps the studio Regenerate", async () => {
     reviewList.mockResolvedValue([review('moles-ep', 'approved')])
     const onLaunch = vi.fn()
     await mountLoaded({
       entries: [MOLES, TOUR],
       tools: [TOOL],
       onLaunch,
-      toolJobStatus: { 'burrow-episode': toolStatus({ state: 'running' }) },
+      toolJobStatus: { 'burrow-episode': toolStatus({ state: 'running', entryId: 'another-ep' }) },
     })
     click(rowOf('moles-ep'))
+    expect((tid('project-home-regenerate') as HTMLButtonElement).disabled).toBe(false)
+    rerender({ entries: [MOLES, TOUR], tools: [TOOL], onLaunch, toolJobStatus: { 'burrow-episode': toolStatus({ state: 'running', entryId: 'moles-ep' }) } })
     expect((tid('project-home-regenerate') as HTMLButtonElement).disabled).toBe(true)
     click(rowOf('product-tour'))
     click(tid('project-home-regenerate'))
     click(tid('studio-draft'))
-    expect(onLaunch).toHaveBeenCalledWith(DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, REVIEW)
+    expect(onLaunch).toHaveBeenCalledWith(DEMO, `${TOUR_LINES}\nReplace entry: product-tour`, undefined, pressOpts('Product tour'))
   })
 
   describe('season-complete outcomes', () => {
@@ -1292,5 +1298,174 @@ describe('VideosPane Edit script & rebuild', () => {
     await settle()
     expect(tid('studio-body')?.getAttribute('data-stage')).toBe('script')
     expect(tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)).toEqual(['Saved tour line.'])
+  })
+})
+
+describe('VideosPane several videos at once', () => {
+  const run = (slug: string, state: MacroJobRun['state'], entryId: string | null, over: Partial<MacroJobRun> = {}): MacroJobRun => ({
+    slug, state, entryId, epicId: `epic-${slug}`, status: state, reason: state === 'failed' ? `${slug} broke` : null, startedAt: null, finishedAt: null, ...over,
+  })
+  const withRuns = (...runs: MacroJobRun[]): MacroJobStatus => ({ ...status({ ...runs[0], macroId: DEMO.id }), runs })
+  const record = (entryId: string, slug: string, lines: string[], over: Partial<VideoReview> = {}): VideoReview => ({
+    entryId,
+    status: 'building',
+    dispatch: { entryId, macroId: DEMO.id, epicId: `epic-of-${entryId}`, slug, stage: 'review', inputValues: {}, extraInstructions: lines.join('\n'), dispatchedAt: isoAgo(HOUR) },
+    material: null,
+    decision: null,
+    job: null,
+    canRetry: false,
+    ...over,
+  })
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve() })
+  const buildingRows = () => tids('project-home-building-row').map((r) => [col(r, 'title'), r.getAttribute('data-state'), tid('video-duration', r)?.textContent ?? null])
+  const disabled = (id: string) => (tid(id) as HTMLButtonElement).disabled
+  const failedTexts = () => tids('project-home-build-failed').map((f) => tid('project-home-job-status', f)?.textContent)
+
+  it('two running and one queued build show three rows with their own title, length, state and session; Generate stays enabled', async () => {
+    reviewList.mockResolvedValue([
+      record('search', '3-search', ['Video kind: Feature', 'Video target: Search', 'Video length: 60']),
+      record('post', '2-post', ['Video kind: Blog post', 'Video target: blog/big-launch.md', 'Video length: 30']),
+    ])
+    const onOpenSession = vi.fn()
+    mount({
+      jobStatus: withRuns(run('4-new', 'queued', null), run('3-search', 'running', 'search'), run('2-post', 'running', 'post')),
+      lastLaunch: WHITEBOARD_LAUNCH,
+      onOpenSession,
+    })
+    await settle()
+    expect(ids()).toEqual([`${BUILDING_ROW_ID}:4-new`, 'search', 'post', 'product-tour', 'release-notes', 'broken'])
+    expect(buildingRows()).toEqual([
+      // The only run without a record takes this window's launch.
+      ['How it works, on a whiteboard', 'queued', '1:00'],
+      ['Search spotlight', 'running', '1:00'],
+      ['big launch', 'running', '0:30'],
+    ])
+    expect(disabled('project-home-generate')).toBe(false)
+    click(rows()[2])
+    expect(tid('project-home-building-title')?.textContent).toBe('big launch')
+    click(tid('project-home-open-session'))
+    expect(onOpenSession).toHaveBeenCalledWith('epic-2-post')
+    click(rows()[3])
+    expect([disabled('project-home-regenerate'), tid('project-home-video-title')?.textContent]).toEqual([false, 'Product tour'])
+  })
+
+  it('two runs without a review record both use the macro label, never the last launch', () => {
+    mount({ jobStatus: withRuns(run('2-b', 'queued', null), run('1-a', 'running', null)), lastLaunch: WHITEBOARD_LAUNCH })
+    expect(buildingRows()).toEqual([['Demo Video', 'queued', null], ['Demo Video', 'running', null]])
+  })
+
+  it('a review run and a final run of one entry collapse to the one with the highest queue number', () => {
+    mount({ jobStatus: withRuns(run('9-final', 'queued', 'search'), run('10-redraft', 'running', 'search')) })
+    expect(ids()).toEqual(['search', 'product-tour', 'release-notes', 'broken'])
+    expect(tid('project-home-building-row')?.getAttribute('data-state')).toBe('running')
+  })
+
+  it('a rebuild turns its own row building beside a new video, and only that video is locked', async () => {
+    reviewList.mockResolvedValue([record('product-tour', '1-tour', ['Video kind: Feature', 'Video target: Tour'])])
+    mount({ jobStatus: withRuns(run('2-new', 'queued', null), run('1-tour', 'running', 'product-tour')) })
+    await settle()
+    expect(ids()).toEqual([`${BUILDING_ROW_ID}:2-new`, 'product-tour', 'release-notes', 'broken'])
+    expect(tids('project-home-building-row')).toHaveLength(2)
+    expect(current()).toEqual(['true', null, null, null])
+    click(rows()[1])
+    expect(tid('project-home-building-title')?.textContent).toBe('Tour spotlight')
+    expect(tid('project-home-regenerate')).toBeNull()
+    click(rows()[2])
+    expect(disabled('project-home-regenerate')).toBe(false)
+  })
+
+  it('a pick of a new build survives its entry becoming known, and a press picks the newest new video', () => {
+    const older = run('1-a', 'running', null)
+    mount({ jobStatus: withRuns(run('2-b', 'queued', null), older) })
+    click(rows()[1])
+    rerender({ jobStatus: withRuns(run('2-b', 'queued', null), { ...older, entryId: 'a-entry' }) })
+    expect(current().slice(0, 2)).toEqual([null, 'true'])
+    click(tid('project-home-generate'))
+    click(tid('studio-draft'))
+    click(tid('studio-close'))
+    rerender({ jobStatus: withRuns(run('4-tour', 'queued', 'product-tour'), run('3-c', 'queued', null), older) })
+    expect(rows().find((r) => r.getAttribute('aria-current'))?.getAttribute('data-id')).toBe(`${BUILDING_ROW_ID}:3-c`)
+  })
+
+  it('a failed run keeps its reason row and session while another video runs, until the next press', () => {
+    const onOpenSession = vi.fn()
+    const jobStatus = withRuns(run('2-b', 'running', 'b'), run('1-a', 'failed', 'a', { finishedAt: isoAgo(60_000) }))
+    mount({ jobStatus, onOpenSession })
+    expect(failedTexts()).toEqual(['Failed: 1-a broke'])
+    expect(tids('project-home-building-row')).toHaveLength(1)
+    click(tid('project-home-job-session', tid('project-home-build-failed')!))
+    expect(onOpenSession).toHaveBeenCalledWith('epic-1-a')
+    rerender({ jobStatus, lastLaunch: { ...WHITEBOARD_LAUNCH, at: Date.now() } })
+    expect(failedTexts()).toEqual([])
+  })
+
+  it('shows at most the 3 newest failures, and none a later run of the same entry replaced', () => {
+    const failed = (n: number, entryId: string | null = `e${n}`) => run(`${n}-f`, 'failed', entryId)
+    mount({
+      jobStatus: withRuns(run('9-again', 'queued', 'e8'), failed(8), run('7-done', 'done', 'e6'), failed(6), failed(5), failed(4, null), failed(3), failed(2)),
+    })
+    expect(failedTexts()).toEqual(['Failed: 5-f broke', 'Failed: 4-f broke', 'Failed: 3-f broke'])
+  })
+
+  it('an earlier done run does not hide a later failure of the same entry', () => {
+    mount({ jobStatus: withRuns(run('5-f', 'failed', 'product-tour'), run('4-done', 'done', 'product-tour')) })
+    expect(failedTexts()).toEqual(['Failed: 5-f broke'])
+  })
+
+  it('a status without runs still shows its one row', () => {
+    mount({ jobStatus: status({ state: 'running', status: 'running' }) })
+    expect(tids('project-home-building-row')).toHaveLength(1)
+  })
+
+  it('reloads the reviews when an older run changes state', async () => {
+    const newest = run('2-b', 'queued', null)
+    mount({ jobStatus: withRuns(newest, run('1-a', 'running', 'a')) })
+    await settle()
+    expect(reviewList).toHaveBeenCalledTimes(1)
+    rerender({ jobStatus: withRuns(newest, run('1-a', 'done', 'a')) })
+    await settle()
+    expect(reviewList).toHaveBeenCalledTimes(2)
+  })
+
+  it('cuts a long session title to 80 characters', () => {
+    const onLaunch = vi.fn()
+    mount({ entries: [video('long', 'L'.repeat(200), HOUR)], onLaunch })
+    click(tid('project-home-regenerate'))
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls[0][3].sessionTitle).toBe(`Demo Video: ${'L'.repeat(68)}`)
+  })
+
+  it("Regenerate… of a reviewed video passes that entry's session", async () => {
+    reviewList.mockResolvedValue([record('product-tour', '1-tour', ['Video kind: Feature'], { status: 'approved' })])
+    const onLaunch = vi.fn()
+    mount({ onLaunch })
+    await settle()
+    click(tid('project-home-regenerate'))
+    await settle()
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls[0][3]).toEqual(pressOpts('Product tour', 'epic-of-product-tour'))
+  })
+
+  it("a stale redraft of a just-drafted video reuses its session, though this pane never loaded its record", async () => {
+    const onLaunch = vi.fn()
+    mount({ onLaunch })
+    await settle()
+    click(tid('project-home-generate'))
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls[0][3]).toEqual(pressOpts('Project demo'))
+    const script = { contract: 'video-script/v1', claims: [], lines: [{ id: 'l1', text: 'Hi.', claimId: null, keystone: 'Hook', seconds: 1 }] }
+    const drafted = record('fresh', '1-fresh', DEMO_LINES.split('\n'), {
+      status: 'waiting',
+      material: { entryId: 'fresh', text: JSON.stringify(script), images: [], savedAt: new Date().toISOString() },
+    })
+    drafted.dispatch!.dispatchedAt = new Date(Date.now() + 5).toISOString()
+    reviewList.mockResolvedValue([drafted])
+    rerender({ onLaunch, jobStatus: withRuns(run('1-fresh', 'done', 'fresh')) })
+    await settle()
+    click(document.querySelector<HTMLElement>('[data-testid="studio-stage"][data-stage="brief"]'))
+    type(tid('studio-focus'), 'End on the install line')
+    click(tid('studio-draft'))
+    expect(onLaunch.mock.calls[1][1]).toContain('Replace entry: fresh')
+    expect(onLaunch.mock.calls[1][3]).toEqual(expect.objectContaining({ epicId: 'epic-of-fresh' }))
   })
 })

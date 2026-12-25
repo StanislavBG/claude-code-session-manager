@@ -10,7 +10,7 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { test, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,6 +21,7 @@ let tmpHome;
 let originalHome;
 let sched;
 let reviewLadder;
+let epicValidationHook;
 
 const MIN = 60_000;
 
@@ -126,6 +127,7 @@ beforeAll(() => {
   process.env.HOME = tmpHome;
   sched = require('../scheduler.cjs');
   reviewLadder = require('../scheduler/reviewLadder.cjs');
+  epicValidationHook = require('../lib/epic/epicValidationHook.cjs');
 });
 
 afterAll(() => {
@@ -136,15 +138,18 @@ afterAll(() => {
 afterEach(() => {
   delete process.env.SM_CLAUDE_BIN;
   delete process.env.SM_AUTOFIX_DISABLE;
+  vi.restoreAllMocks();
+  sched._setPreflightHoldNoticeSenderForTests(null);
 });
 
-async function runFail({ tag, preflight, breakPrecondition }) {
+async function runFail({ tag, preflight, breakPrecondition, epicId }) {
   const slug = uniq(tag);
-  const projectCwd = mkProject([{ slug, ...(preflight ? { preflight } : {}) }]);
+  const extra = { ...(preflight ? { preflight } : {}), ...(epicId ? { epicId } : {}) };
+  const projectCwd = mkProject([{ slug, ...extra }]);
   stubFailRun(breakPrecondition ? path.join(projectCwd, 'broken.flag') : null);
   const runId = `run-${slug}`;
   const runDir = runDirFor(runId);
-  await sched.spawnJob({ slug, cwd: projectCwd, agentType: 'dev-lead', status: 'pending', ...(preflight ? { preflight } : {}) }, runId, runDir, projectCwd);
+  await sched.spawnJob({ slug, cwd: projectCwd, agentType: 'dev-lead', status: 'pending', ...extra }, runId, runDir, projectCwd);
   return { slug, projectCwd, runDir, row: readRow(projectCwd, slug) };
 }
 
@@ -175,6 +180,40 @@ test('red preflight after a FAIL run → pending + hold, no park, no investigati
     const res = await sched.spawnInvestigation(r.row, r.runDir);
     expect(res).toEqual({ deferred: false });
     expect(readRow(r.projectCwd, r.slug).status).toBe('pending');
+  } finally {
+    cleanup(r);
+  }
+}, 120_000);
+
+test('red preflight after a FAIL run starts one settle run, after the hold is saved', async () => {
+  sched._setPreflightHoldNoticeSenderForTests(async () => true);
+  const savedAtCall = [];
+  const settle = vi.spyOn(epicValidationHook, 'scheduleEpicSettle').mockImplementation(({ cwd }) => {
+    savedAtCall.push(JSON.parse(fs.readFileSync(queuePath(cwd), 'utf8')).jobs[0]);
+  });
+  const r = await runFail({ tag: 'settle', preflight: PREFLIGHT, breakPrecondition: true, epicId: 'test-fixture-epic' });
+  try {
+    expect(settle.mock.calls.map(([args]) => args)).toEqual([{ cwd: r.projectCwd, epicId: 'test-fixture-epic' }]);
+    expect(savedAtCall[0].status).toBe('pending');
+    expect(savedAtCall[0].preflightHold.attempts).toBe(1);
+  } finally {
+    cleanup(r);
+  }
+}, 120_000);
+
+test('an error starting the settle run is logged and leaves the row pending with its hold', async () => {
+  sched._setPreflightHoldNoticeSenderForTests(async () => true);
+  const boom = new Error('settle boom');
+  const settle = vi.spyOn(epicValidationHook, 'scheduleEpicSettle').mockImplementation(() => { throw boom; });
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const r = await runFail({ tag: 'settle-throws', preflight: PREFLIGHT, breakPrecondition: true, epicId: 'test-fixture-epic' });
+  try {
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith('[scheduler] settle after preflight hold failed', r.slug, boom);
+    expect(r.row.status).toBe('pending');
+    expect(r.row.preflightHold.attempts).toBe(1);
+    // The rest of the finalize still ran.
+    expect(fs.existsSync(path.join(r.runDir, `${r.slug}.outcome.json`))).toBe(true);
   } finally {
     cleanup(r);
   }

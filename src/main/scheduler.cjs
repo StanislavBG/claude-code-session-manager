@@ -10506,16 +10506,24 @@ async function runPreflightGateOnce(job, defaultCwd, { now = Date.now, scheduleS
   auditPreflightHold(job.slug, command, result, hold);
   await broadcast({ flush: true });
   await sendPreflightHoldNotice(job, hold, projectRows);
-  const epicId = job.epicId || job.sourcePromptId;
-  const settleCwd = job.cwd || defaultCwd;
-  if (hold.attempts === 1 && epicId && settleCwd) {
-    try {
-      scheduleSettle({ cwd: settleCwd, epicId });
-    } catch (e) {
-      console.error('[scheduler] settle after preflight hold failed', job.slug, e);
-    }
-  }
+  if (hold.attempts === 1) startSettleAfterPreflightHold(job, defaultCwd, scheduleSettle);
   return 'held';
+}
+
+/**
+ * Start the Epic settle run after a preflight hold was saved: a held row no
+ * longer runs, so it may be the last thing the Epic was waiting on. Shared by
+ * the dispatch gate and the sentinel_fail park reroute. Never throws.
+ */
+function startSettleAfterPreflightHold(job, defaultCwd, scheduleSettle = defaultScheduleSettle) {
+  const epicId = job.epicId || job.sourcePromptId;
+  const cwd = job.cwd || defaultCwd;
+  if (!epicId || !cwd) return;
+  try {
+    scheduleSettle({ cwd, epicId });
+  } catch (e) {
+    console.error('[scheduler] settle after preflight hold failed', job.slug, e);
+  }
 }
 
 /** Shallow copies of `job`'s project rows (for heldSlugs) — safe outside mutate(). */
@@ -12572,7 +12580,11 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     }
     if (preflightRerouteHold) auditPreflightHold(job.slug, preflightRerouteCmd, preflightRerouteResult, preflightRerouteHold, { after: 'sentinel_fail' });
     await broadcast({ flush: true });
-    if (preflightRerouteHold) await sendPreflightHoldNotice(job, preflightRerouteHold, preflightRerouteRows);
+    if (preflightRerouteHold) {
+      await sendPreflightHoldNotice(job, preflightRerouteHold, preflightRerouteRows);
+      // Every reroute ends a real run, so no first-attempt check here.
+      startSettleAfterPreflightHold(job, defaultCwd);
+    }
 
     // Per-run outcome sidecar (issue #11 list B5): turns/tokens/verdict in one
     // small JSON next to the log so fleet health never needs a transcript parse.

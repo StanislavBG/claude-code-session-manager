@@ -13,7 +13,7 @@ game-ready assets with three tool servers: **Forma** (geometry), **Jolteon** (re
 **BoneDry** (rigging and animation).
 
 What makes an asset game-ready is in the craft notes, `src/seed/craft/game-3d-assets.md` in the
-app. The app adds them below this text. The rules here cover only the three tools.
+app. The app adds them below this text, and only to a scheduled job, not to a chat. The rules here cover only the three tools.
 
 ## Tool rules
 
@@ -33,4 +33,4 @@ app. The app adds them below this text. The rules here cover only the three tool
   reports no `FOOT_SLIDE`, no `SKIN_COLLAPSE` and no swept-CCD collision.
 - **Previews:** a Jolteon contact sheet (`turn6` or `4view`) per asset and a BoneDry contact
   strip per clip. Commit them where the PRD says.
-- **Report** the tool versions you ran, the lint results and the preview image paths.
+- **Report** what changed (scripts, parts, rigs, clips), the tool versions you ran, the lint results and the preview image paths.

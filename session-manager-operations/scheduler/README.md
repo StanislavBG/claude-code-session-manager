@@ -134,8 +134,12 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   A round passes when every quality meets its `pass`. A tie with the best is settled by a comparison run (order alternates).
   Round statuses: `scored`, `judge-failed`, `no-evidence`, `judge-pending`, `commit-missing`.
 - **Stop reasons:** `passed`, `max-rounds` (brief's `maxRounds`, hard ceiling 8), `no-gain` (`noGainRounds`, default 2, rounds
-  with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence).
-  Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`, `interrupted`.
+  with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence),
+  `error` (the loop itself threw; status `failed`), `children-not-linked` (split children could not be linked; status `failed`),
+  `already-landed` (a restart found the loop already finished and landed; the stored reason is kept when there is one).
+  Waiting (status `waiting`): `split` (waits for the child mission loops).
+  Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`, `interrupted`,
+  `split-unfinished` (the split of a round is not settled yet).
 - **Kept best round:** best = passed beats failed, then higher total, then the comparison. Each round's commit is pinned at
   `refs/sm-mission/<slug>/round-<n>`. On finish the worktree is reset to the best round (skipped, and the run fails, if the
   tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.

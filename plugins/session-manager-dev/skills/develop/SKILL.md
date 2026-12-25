@@ -195,10 +195,10 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
    green test says nothing about a look, and rounds are wasted where a command settles it.
 2. **Split a mixed feature.** Tasks for the plumbing, plus one mission loop for the look, which
    `dependsOn` them. Why: rounds spent on plumbing are not spent on the look.
-3. **Brief** (the `mission` field; omit `agentType`): `outcome` (what should exist, not how to
+3. **Brief** (the `mission` field; omit `agentType` except to use a maker of its own, such as `forma-artist`): `outcome` (what should exist, not how to
    build it), `qualities` (1–6, each `id`, `name`, `guide`, whole-number `pass`), and optionally
    `references` (repo-relative files, committed), `limits`, `tools` (hints; they grant nothing),
-   `maxRounds` (default 4, at most 8) and `noGainRounds` (default 2).
+   `craft` (up to 3 notes), `maxRounds` (default 4, at most 8) and `noGainRounds` (default 2).
 4. **Write each `guide` so a stranger can score with it.** Scores run from 1 to 10 in whole or
    half points. Say what 5, 7, 8 and 10 look like, give the same reference every round, and put a
    measured number in the evidence when one exists. Why: the judge sees only the brief, the

@@ -14,6 +14,7 @@ Part of the **DESKTOP HARNESS** partition, except `main/projectPages.cjs`
 - `renderer/` — React app; has its own [`AGENTS.md`](renderer/AGENTS.md).
 - `seed/agents/` — only `sm`, which `main/seedAgentPersonas.cjs` copies to `~/.claude/agents`.
 - `seed/missions/` — the shipped missions (instructions, tools, servers; no model or effort), loaded by `missionLibrary.cjs`; see [Personas](../session-manager-operations/architecture/managed-agents-alignment.md#personas).
+- `seed/craft/` — the shipped craft notes (know-how for one kind of work), loaded by `missionCraft.cjs` for a mission loop brief or a mission's `craft:` line.
 - `../bin/cli.cjs` — the npx launcher.
 
 Per-file rationale:

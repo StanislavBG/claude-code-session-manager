@@ -141,6 +141,13 @@ test('event-only delivery the asker requested says it was recorded as an event f
   expect(text).not.toContain('delivered as an event only on the asking Epic');
 });
 
+test('event-only delivery handled in a fresh session says so', async () => {
+  const { handleCallTool } = await setup({ ok: true, delivery: 'event-only', reason: 'handled-in-fresh-session' }, { SM_CHAT_SESSION_ID: 's' });
+  const r = await call(handleCallTool, BASE);
+  expect(r.content[0].text).toContain('a fresh session is handling the reply');
+  expect(r.content[0].text).not.toContain('was not prompted');
+});
+
 test('catalog documents feedback_reply and drops the "no reply channel" wording', () => {
   const { MCP_TOOL_CATALOG, MCP_RECIPES, composeDescription } = require('../lib/mcpToolCatalog.cjs');
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_reply');

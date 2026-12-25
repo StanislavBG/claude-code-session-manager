@@ -652,3 +652,58 @@ test('app restart with a maker that was dead at boot: round 2 runs', async () =>
   await scheduler._mutateForTests((s) => { scheduler.applyOrphanOutcome(own(s), 'success', '', null); });
   await expectRound2();
 }, 60_000);
+
+/** Starts the app over a row whose maker run ended with `meta`; the queue is held, so nothing is dispatched. */
+async function bootAfterKill(row, meta, log = '') {
+  const runDir = path.join(path.dirname(env.runDir), row.runId);
+  fs.mkdirSync(runDir, { recursive: true });
+  const logFile = path.join(runDir, `${env.slug}.log`);
+  fs.writeFileSync(logFile, log);
+  const old = new Date(Date.now() - 24 * 3600_000);
+  fs.utimesSync(logFile, old, old);
+  fs.writeFileSync(path.join(runDir, `${env.slug}.meta.json`), JSON.stringify({ slug: env.slug, ...meta }));
+  await scheduler._mutateForTests((s) => {
+    s.jobs = [row];
+    s.paused = { reason: 'rate_limit', since: new Date().toISOString(), resumeAt: new Date(Date.now() + 3600_000).toISOString() };
+  });
+  try { await scheduler.init(); } finally { scheduler.stop(); }
+  return readRow();
+}
+
+const LIMIT_METAS = [
+  ['budget', { exitCode: 143, killedByWatchdog: 'budget', budgetKillReason: 'wall-clock budget exceeded: ran 90m' }],
+  ['idle', { exitCode: 143, killedByWatchdog: 'idle-tail' }],
+  ['memory cap', { exitCode: 137, killedByWatchdog: null, error: 'job hit its 4 GB memory cap (oom_kill=1)', memoryCapKill: { oomKills: 1 } }],
+];
+
+test.each(LIMIT_METAS)('app start after the %s limit stopped a later maker: the best round lands, no maker runs', async (_name, meta) => {
+  const cut = await bootAfterKill(await interruptedRound2(2 ** 22 + 1), meta);
+  expect(cut.status).toBe('pending');
+  expect(record()).toMatchObject({ status: 'stopped', stopReason: 'maker-failed', bestRound: 1 });
+  const makers = calls('maker').length;
+  const row = await again();
+  expect(calls('maker')).toHaveLength(makers);
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'stopped', stopReason: 'maker-failed', bestRound: 1 });
+  expect(row.landedCommit).toBe(mainHead());
+  expect(onMain('work.txt')).toBe('round 1');
+}, 60_000);
+
+test('app start after a limit stopped the first maker: no scored round, the mission failed', async () => {
+  const row = await interruptedRound2(2 ** 22 + 1);
+  missionStore.writeMission(env.cwd, { ...record(), rounds: [], bestRound: null });
+  expect((await bootAfterKill(row, LIMIT_METAS[0][1])).status).toBe('failed');
+  expect(record()).toMatchObject({ status: 'failed', stopReason: 'maker-failed' });
+  expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+test.each([
+  ['a rate limit', { ...LIMIT_METAS[1][1], rateLimited: true }],
+  ['a network outage', { ...LIMIT_METAS[0][1], networkError: true }],
+  ['an outside kill', { exitCode: 143, killedByWatchdog: null }],
+])('app start after %s: the mission goes on at round 2', async (_name, meta) => {
+  const row = await bootAfterKill(await interruptedRound2(2 ** 22 + 1), meta);
+  expect(row.status).toBe('pending');
+  expect(record()).toMatchObject({ status: 'running', rounds: [{ n: 1, total: 5 }] });
+  await expectRound2();
+}, 60_000);

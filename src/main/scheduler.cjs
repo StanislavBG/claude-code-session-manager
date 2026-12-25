@@ -285,6 +285,8 @@ const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildW
 const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
 const { loadCraftNotes } = require('./lib/scheduler/missionCraft.cjs');
 const { runMissionLoop, bestMissionRound } = require('./lib/scheduler/missionLoop.cjs');
+/** Statuses of a mission record whose loop is over. */
+const MISSION_ENDED = new Set(['passed', 'stopped', 'failed']);
 const { readSplitRequest, planSplit } = require('./lib/scheduler/missionSplit.cjs');
 const { createMissionChildren } = require('./lib/scheduler/missionChildren.cjs');
 const { hasNetworkErrorText } = require('./lib/scheduler/networkErrorDetect.cjs');
@@ -4797,8 +4799,8 @@ function isBootRowAlive(j, {
  * `limitKill` is set when the scheduler itself stopped the run (budget, idle,
  * memory cap): `reason` is what the meta file says, or names the watchdog. As at
  * a live exit, a rate limit outranks any such stop, and a network outage pauses
- * a mission.
- * @returns {{ outcome: string, limitKill: { exitCode: number, reason: string } | null }}
+ * a mission. settleBootLimitKill adds what the run left behind.
+ * @returns {{ outcome: string, limitKill: { exitCode: number, watchdog: string|null, reason: string } | null }}
  */
 function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
   if (!job.runId) return { outcome: 'unknown', limitKill: null };
@@ -4815,9 +4817,92 @@ function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
   const outage = meta?.rateLimited === true || outcome === 'rate_limited'
     || (meta?.networkError === true && isUnfinishedMission(job));
   const limitKill = killed && !outage && isOwnLimitKill({ killedByWatchdog: meta.killedByWatchdog, memoryCap: meta.memoryCapKill })
-    ? { exitCode: meta.exitCode, reason: meta.budgetKillReason || meta.error || `stopped by the scheduler (${meta.killedByWatchdog || 'memory cap'})` }
+    ? { exitCode: meta.exitCode, watchdog: meta.killedByWatchdog ?? null, reason: meta.budgetKillReason || meta.error || `stopped by the scheduler (${meta.killedByWatchdog || 'memory cap'})` }
     : null;
   return { outcome, limitKill };
+}
+
+/**
+ * The commits on the row's sm-job branch that the base branch lacks. Null when
+ * there are none; `sha: null` when git gave no answer.
+ * @returns {Promise<{ branch: string, sha: string|null, subject: string } | null>}
+ */
+async function unlandedJobCommits(job, cwd, dir = null) {
+  const branch = jobWorktree.branchNameFor(job.slug);
+  const unknown = { branch, sha: null, subject: '' };
+  try {
+    await execGitAt(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], { timeout: 10_000 });
+  } catch (e) {
+    return gitGaveNoAnswer(e) ? unknown : null;
+  }
+  // A commit on a detached HEAD belongs on the branch first, as at a live exit.
+  if (dir && fs.existsSync(dir)) await jobWorktree.reconcileWorktreeHead({ cwd, dir, branch, key: job.slug });
+  const forkSha = await jobWorktree.resolveForkSha({ cwd, branch, recorded: job.worktreeForkSha || null });
+  const landed = await gitWorktree.isBranchContentLanded({ cwd, base: job.worktreeBaseBranch || 'HEAD', branch, sinceSha: forkSha || undefined });
+  if (landed === true) return null;
+  if (landed === null) return unknown;
+  try {
+    const out = await execGitAt(cwd, ['log', '-1', '--format=%H %s', `refs/heads/${branch}`, '--'], { timeout: 10_000 });
+    const [sha, ...words] = out.trim().split(' ');
+    return { branch, sha, subject: words.join(' ').slice(0, 120) };
+  } catch {
+    return unknown;
+  }
+}
+
+/**
+ * Ends the stored record of a mission whose maker hit a limit, as its loop does at
+ * a live exit. A record that has ended keeps its end.
+ * @returns {boolean} true when a scored round is left: the next dispatch lands the
+ *   best one without a maker (planMissionRestart).
+ */
+function endMissionAtLimit(job, cwd) {
+  try {
+    const stored = missionStore.readMission(cwd, job.epicId, job.slug);
+    if (!stored) return false;
+    const best = bestMissionRound(Array.isArray(stored.rounds) ? stored.rounds : [], stored.waits);
+    if (!MISSION_ENDED.has(stored.status)) {
+      const status = !best ? 'failed' : best.passed ? 'passed' : 'stopped';
+      missionStore.writeMission(cwd, { ...stored, status, stopReason: 'maker-failed', bestRound: best?.n ?? null });
+    }
+    return Boolean(best);
+  } catch (e) {
+    reportSchedulerError('boot: mission record not ended', job.slug, e);
+    return false;
+  }
+}
+
+/**
+ * What a limit-killed boot orphan left behind, added to its `limitKill` for
+ * applyOrphanOutcome. Runs git and writes the mission record, so never inside
+ * mutate(), and before the boot worktree sweep: the sweep deletes the sm-job
+ * branch of every checkout it removes, so a branch that holds unlanded commits
+ * has its checkout removed here and is kept. Never throws.
+ * `isLive` is the sweep's own predicate; a live checkout is not touched.
+ * @returns {Promise<{ limitKill: any, snapshot: { sha: string, ref: string } | null }>}
+ */
+async function settleBootLimitKill(job, limitKill, { isLive = null } = {}) {
+  const cwd = job.cwd || DEFAULT_PROJECT_CWD;
+  if (job.mission) return { limitKill: { ...limitKill, landsBestRound: endMissionAtLimit(job, cwd) }, snapshot: null };
+  const facts = { ...limitKill };
+  let snapshot = null;
+  try {
+    const landed = await probeLandedCommit(cwd, job.landedCommit, job.startedAt);
+    facts.landed = landed === true;
+    facts.landedUnknown = landed === 'unknown';
+    const branch = jobWorktree.branchNameFor(job.slug);
+    const dir = jobWorktree.worktreeDirFor(cwd, job.slug);
+    const live = isLive ? await isLive(job.slug, { worktree: dir, branch }) : false;
+    facts.unlanded = await unlandedJobCommits(job, cwd, live ? null : dir);
+    if (facts.unlanded && !live) {
+      const res = await jobWorktree.cleanupJobWorktree({ cwd, dir, branch, keepBranch: true });
+      if (res.snapshot?.sha && res.snapshot.ref) snapshot = { sha: res.snapshot.sha, ref: res.snapshot.ref };
+    }
+  } catch (e) {
+    reportSchedulerError('boot: limit-killed run not settled', job.slug, e);
+    facts.unlanded ??= { branch: jobWorktree.branchNameFor(job.slug), sha: null, subject: '' };
+  }
+  return { limitKill: facts, snapshot };
 }
 
 /**
@@ -4848,28 +4933,57 @@ function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
  * landed commit whose only output is that snapshot parks needs_review rather
  * than re-queuing — a re-run would start from a clean tree and hide the work.
  *
- * `limitKill` (readBootRunOutcome) fails the row, a mission's too: a run stopped
- * for its own limit was not cut off by the restart. A mission's stored rounds
- * stay for a later reset. Landed-commit evidence goes first.
+ * `limitKill` (readBootRunOutcome + settleBootLimitKill) ends the row as a live
+ * exit does (applyLimitKill): the restart did not cut that run off.
  */
 function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit = null, uncommittedSnapshot = null, limitKill = null) {
   const now = new Date().toISOString();
   const snap = uncommittedSnapshot && uncommittedSnapshot.sha && uncommittedSnapshot.ref
     ? { sha: uncommittedSnapshot.sha, ref: uncommittedSnapshot.ref }
     : null;
-  if (limitKill && !confirmedLandedCommit) {
-    const reason = `${limitKill.reason} — found at app start${killNote}`;
-    transitionJob(job, 'failed', { reason, source: 'applyOrphanOutcome:limit' });
-    job.exitCode = limitKill.exitCode;
-    job.error = reason;
-    job.finishedAt = now;
-    if (job.missionProgress) job.missionProgress = { ...job.missionProgress, status: 'failed' };
-    delete job.runtime;
+  if (limitKill) {
+    applyLimitKill(job, limitKill, killNote, confirmedLandedCommit, now);
   } else {
     applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now);
   }
   // Stamped after the branch so a reset (resetJobFields) can never drop it.
   if (snap) job.uncommittedSnapshot = snap;
+}
+
+/**
+ * Ends a row whose run hit a limit of ours. A budget kill, a landed commit and
+ * unlanded commits park it for review, as does git giving no answer about them;
+ * else it fails. A mission goes back to the queue only to land its best round.
+ */
+function applyLimitKill(job, limitKill, killNote, confirmedLandedCommit, now) {
+  const { unlanded, landedUnknown } = limitKill;
+  const found = `found at app start${killNote}`;
+  if (job.mission && limitKill.landsBestRound) {
+    requeueMissionRow(job, `${limitKill.reason} — ${found}; re-queued to land the best round, no maker runs`, 'applyOrphanOutcome:mission-limit');
+    return;
+  }
+  const budgetKill = !job.mission && limitKill.watchdog === 'budget';
+  const review = !job.mission && Boolean(budgetKill || confirmedLandedCommit || landedUnknown || unlanded);
+  const reason = [
+    limitKill.reason,
+    review && confirmedLandedCommit && `commit ${confirmedLandedCommit} landed — verify AC before treating as done`,
+    review && !confirmedLandedCommit && landedUnknown && `git did not say whether commit ${job.landedCommit} landed`,
+    review && unlanded && (unlanded.sha
+      ? `branch ${unlanded.branch} holds commits that are not on the base branch, newest ${unlanded.sha} ${unlanded.subject}`.trimEnd()
+      : `git did not say whether branch ${unlanded.branch} holds commits that are not on the base branch`),
+  ].filter(Boolean).join('; ') + ` — ${found}`;
+  // Stamped before transitionJob: the needs_review ledger reads them off the row.
+  job.error = reason;
+  if (budgetKill) job.verifierVerdict = 'budget_exceeded';
+  else if (review && unlanded) job.verifierVerdict = 'run_commit_not_landed';
+  else delete job.verifierVerdict;
+  delete job.budgetKillPhase;
+  if (review && confirmedLandedCommit) job.landedCommit = confirmedLandedCommit;
+  transitionJob(job, review ? 'needs_review' : 'failed', { reason, source: 'applyOrphanOutcome:limit' });
+  job.exitCode = limitKill.exitCode;
+  job.finishedAt = now;
+  if (job.missionProgress) job.missionProgress = { ...job.missionProgress, status: 'failed' };
+  delete job.runtime;
 }
 
 function applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now) {
@@ -7243,9 +7357,18 @@ async function pathExistsInTree(cwd, treeish, p) {
  * exactly like today, whenever this can't positively prove landing.
  */
 async function resolveLandedCommitEvidence(cwd, sha, sinceIso) {
+  return await probeLandedCommit(cwd, sha, sinceIso) === true;
+}
+
+/** Only an exit code of git itself is an answer; a timeout kill or a failed spawn is none. ENOENT: the folder is gone. */
+const gitGaveNoAnswer = (e) => !Number.isInteger(e?.code) && e?.code !== 'ENOENT';
+
+/** resolveLandedCommitEvidence, with 'unknown' when git gave no answer. Never throws. */
+async function probeLandedCommit(cwd, sha, sinceIso) {
   if (!sha || typeof sha !== 'string') return false;
+  let root;
+  try { root = resolveProjectRoot(cwd); } catch { return false; }
   try {
-    const root = resolveProjectRoot(cwd);
     await execGitAt(root, ['cat-file', '-e', `${sha}^{commit}`], { timeout: 10_000 });
     if (sinceIso) {
       const since = new Date(sinceIso).getTime();
@@ -7259,8 +7382,8 @@ async function resolveLandedCommitEvidence(cwd, sha, sinceIso) {
       }
     }
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return gitGaveNoAnswer(e) ? 'unknown' : false;
   }
 }
 
@@ -11187,7 +11310,7 @@ function isLostSession(run, logPath) {
  * decided now.
  */
 async function planMissionRestart({ stored, git, landedCommit }) {
-  const ended = ['passed', 'stopped', 'failed'].includes(stored?.status);
+  const ended = MISSION_ENDED.has(stored?.status);
   const old = Array.isArray(stored?.rounds) ? stored.rounds : [];
   if (!stored || (!ended && !old.length)) return null;
   const rounds = [];
@@ -16267,6 +16390,8 @@ async function computeLooksDone(job, fetchedCwds) {
   // done, so its own commits (often just a record of the blocker) are never
   // evidence that it is (PRD 4500; starry-night-2 863-fix, eac6e7e).
   if (job?.verifierVerdict === 'sentinel_fail') return null;
+  // The scan below reads every ref, so a kept sm-job branch would count as landed work.
+  if (job?.verifierVerdict === 'run_commit_not_landed' && await unlandedJobCommits(job, job.cwd || DEFAULT_PROJECT_CWD)) return null;
   const prdPath = (await resolveVerifyPrdPath(job)) ?? prdPaths.archivedPrdPathForJob(job);
   const paths = declaredPathsForPrd(prdPath);
   if (!paths.length) return null;
@@ -17919,6 +18044,12 @@ async function init() {
       readRecord: supervisorRecord.readSupervisorRecord,
     });
 
+    const bootOutcomes = new Map();
+    for (const j of bootSnap.jobs) {
+      if (!immediateSlugs.includes(j.slug)) continue;
+      bootOutcomes.set(j.slug, readBootRunOutcome(j));
+    }
+
     // Worktree boot reconciliation (PRD 994): a job worktree that survives an
     // app crash/host reboot must not leak disk or a dangling branch forever —
     // this sweeps every known project cwd (every cwd referenced by a queue
@@ -17943,6 +18074,15 @@ async function init() {
         rowPid: (j) => bootRowPid(j, bootLogPath),
         adoptedSlugs: new Set(adoptedSlugs),
       });
+      // Before the sweep, which deletes the branch of every checkout it removes.
+      // One at a time: they remove worktrees of the same repository.
+      for (const j of bootSnap.jobs) {
+        const boot = bootOutcomes.get(j.slug);
+        if (!boot?.limitKill || j.status !== 'running') continue;
+        const { limitKill, snapshot } = await settleBootLimitKill(j, boot.limitKill, { isLive });
+        bootOutcomes.set(j.slug, { ...boot, limitKill });
+        if (snapshot) bootUncommittedSnapshots.set(bootSnapshotKey(j.cwd || DEFAULT_PROJECT_CWD, j.slug), snapshot);
+      }
       const sweep = await jobWorktree.reconcileWorktreesOnBoot([...worktreeCwds], { isLive });
       for (const s of (sweep && Array.isArray(sweep.snapshots)) ? sweep.snapshots : []) {
         if (s && s.key && s.sha && s.ref) bootUncommittedSnapshots.set(bootSnapshotKey(s.cwd, s.key), { sha: s.sha, ref: s.ref });
@@ -17964,11 +18104,6 @@ async function init() {
       console.error('[scheduler] boot epic-worktree reconciliation failed', e?.message);
     }
 
-    const bootOutcomes = new Map();
-    for (const j of bootSnap.jobs) {
-      if (!immediateSlugs.includes(j.slug)) continue;
-      bootOutcomes.set(j.slug, readBootRunOutcome(j));
-    }
     // Same evidence-before-failure gate reapDeadRunningJobs applies, resolved
     // BEFORE mutate() for the same reason (git spawn work must never run
     // inside mutate()'s single global serialization chain) — an orphaned job
@@ -17978,10 +18113,13 @@ async function init() {
     await Promise.all(bootSnap.jobs.map(async (j) => {
       if (!immediateSlugs.includes(j.slug) || j.status !== 'running') return;
       if (!j.landedCommit) return;
-      const resolved = await resolveLandedCommitEvidence(j.cwd || DEFAULT_PROJECT_CWD, j.landedCommit, j.startedAt);
+      // A limit-killed run was asked already; a second, silent answer must not undo a yes.
+      const resolved = bootOutcomes.get(j.slug)?.limitKill?.landed
+        || await resolveLandedCommitEvidence(j.cwd || DEFAULT_PROJECT_CWD, j.landedCommit, j.startedAt);
       if (resolved) bootLandedCommitEvidence.set(j.slug, j.landedCommit);
     }));
     const bootReconciledCompletions = [];
+    const bootBudgetKills = [];
     await mutate((state) => {
       for (const j of state.jobs) {
         if (j.status !== 'running' || !immediateSlugs.includes(j.slug)) continue;
@@ -17989,10 +18127,12 @@ async function init() {
         const pid = j.runtime?.pid;
         const killNote = pid ? ` (orphan pid=${pid}: dead)` : '';
         applyOrphanOutcome(j, outcome, killNote, bootLandedCommitEvidence.get(j.slug) || null, bootSnapshotFor(j), limitKill);
+        if (j.verifierVerdict === 'budget_exceeded') bootBudgetKills.push({ ...j });
         if (j.status === 'completed') bootReconciledCompletions.push({ slug: j.slug, cwd: j.cwd });
         console.log(`[scheduler] boot reconcile: slug=${j.slug} outcome=${outcome} → status=${j.status}`);
       }
     });
+    for (const row of bootBudgetKills) armSettleAfterValidatorBudgetKill(row);
     for (const { slug, cwd } of bootReconciledCompletions) {
       await prdPaths.archiveCompletedPrd(slug, cwd);
     }
@@ -19538,6 +19678,7 @@ module.exports = {
   refreshNextReset,
   partitionBootOrphans,
   readBootRunOutcome,
+  settleBootLimitKill,
   applyOrphanOutcome,
   registerAdminRoutes,
   notifyOriginatingTab,

@@ -7,8 +7,9 @@
  * Covers:
  *   - a proven-alive row is ADOPTED (left running, never signalled) and only
  *     proven-dead / exited rows are finalized (partitionBootOrphans)
- *   - a run the scheduler stopped itself (budget, idle, memory cap) fails; an
- *     outside kill re-queues (readBootRunOutcome + applyOrphanOutcome)
+ *   - a run the scheduler stopped itself (budget, idle, memory cap) ends as at a
+ *     live exit; an outside kill re-queues (readBootRunOutcome + applyOrphanOutcome,
+ *     and init() over real run files and a real repository)
  *   - the ORPHAN_REQUEUE_CAP re-queue/exhaustion boundary (applyOrphanOutcome)
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/scheduler-boot-orphans.test.cjs
@@ -25,12 +26,21 @@ const path = require('node:path');
 const {
   writeSupervisorRecord,
 } = require('../lib/scheduler/jobSupervisorRecord.cjs');
-const {
-  partitionBootOrphans,
-  readBootRunOutcome,
-  applyOrphanOutcome,
-} = require('../scheduler.cjs');
+const scheduler = require('../scheduler.cjs');
+const jobWorktree = require('../lib/git/jobWorktree.cjs');
+const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
+const { git, initRepo, registerActiveProject, writeRunLog } = require('./_helpers/schedulerHarness.cjs');
+
+const { partitionBootOrphans, readBootRunOutcome, applyOrphanOutcome } = scheduler;
 const { ORPHAN_REQUEUE_CAP } = require('../lib/scheduler/reaperHelpers.cjs');
+
+// A parked row must not start an investigation at boot.
+const savedAutofix = process.env.SM_AUTOFIX_DISABLE;
+beforeAll(() => { process.env.SM_AUTOFIX_DISABLE = '1'; });
+afterAll(() => {
+  if (savedAutofix === undefined) delete process.env.SM_AUTOFIX_DISABLE;
+  else process.env.SM_AUTOFIX_DISABLE = savedAutofix;
+});
 
 function spawnStub() {
   return spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
@@ -259,13 +269,17 @@ const LIMIT_KILLS = [
 ];
 const OUTSIDE_KILLS = [143, 137].map((exitCode) => ({ exitCode, killedByWatchdog: null, budgetKillReason: null }));
 const MISSION = { mission: { goal: 'g' } };
+const ARTIFACT_ONLY = { deliverable: 'artifact', artifactPaths: ['out/x.md'] };
 const SUCCESS_LOG = `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false })}\n`;
 
-test.each(LIMIT_KILLS)('boot: a run stopped by our own %s limit fails with its reason, not re-queued', (_name, meta, reason) => {
+test.each(LIMIT_KILLS)('boot: a run stopped by our own %s limit ends with its reason, not re-queued', (name, meta, reason) => {
   // A budget kill after a printed success is still a budget kill.
-  for (const opts of [{}, { row: MISSION }, { log: SUCCESS_LOG }]) {
-    const job = bootReconcile(meta, opts);
-    assert.equal(job.status, 'failed');
+  for (const opts of [{}, { row: MISSION }, { log: SUCCESS_LOG }, { log: SUCCESS_LOG, row: ARTIFACT_ONLY }]) {
+    const job = bootReconcile(meta, { ...opts, row: { verifierVerdict: 'old', budgetKillPhase: 'finish-review', ...opts.row } });
+    const parked = name === 'budget' && !job.mission;
+    assert.equal(job.status, parked ? 'needs_review' : 'failed');
+    assert.equal(job.verifierVerdict, parked ? 'budget_exceeded' : undefined);
+    assert.equal(job.budgetKillPhase, undefined);
     assert.ok(job.error.includes(reason), job.error);
     assert.equal(job.exitCode, meta.exitCode);
     assert.equal(job.orphanRetries, undefined);
@@ -301,13 +315,26 @@ test("boot: a watchdog stop during a rate limit, or a mission's during an outage
     assert.equal(bootReconcile({ ...budget, rateLimited: true }, { row }).status, 'pending');
   }
   for (const meta of [idle, budget]) {
-    assert.equal(bootReconcile({ ...meta, networkError: true }, { log: outageLog }).status, 'failed');
+    assert.equal(bootReconcile({ ...meta, networkError: true }, { log: outageLog }).status, meta === budget ? 'needs_review' : 'failed');
     assert.equal(bootReconcile({ ...meta, networkError: true }, { row: MISSION, log: outageLog }).status, 'pending');
   }
 });
 
-test('boot: landed-commit evidence decides the same way for our own limits and an outside kill', () => {
-  for (const meta of [...LIMIT_KILLS.map((k) => k[1]), ...OUTSIDE_KILLS]) {
+test('boot: landed-commit evidence parks a run our own limit stopped, and never runs it again', () => {
+  for (const [name, meta, reason] of LIMIT_KILLS) {
+    for (const opts of [{}, { row: { orphanRetries: ORPHAN_REQUEUE_CAP } }, { log: SUCCESS_LOG }]) {
+      const job = bootReconcile(meta, { landed: 'abc123', ...opts });
+      assert.equal(job.status, 'needs_review');
+      assert.equal(job.landedCommit, 'abc123');
+      assert.equal(job.exitCode, meta.exitCode);
+      assert.equal(job.verifierVerdict, name === 'budget' ? 'budget_exceeded' : undefined);
+      assert.ok(job.error.includes(reason) && job.error.includes('abc123'), job.error);
+    }
+  }
+});
+
+test('boot: landed-commit evidence decides as before for an outside kill', () => {
+  for (const meta of OUTSIDE_KILLS) {
     assert.equal(bootReconcile(meta, { landed: 'abc123' }).status, 'pending');
     const capped = bootReconcile(meta, { landed: 'abc123', row: { orphanRetries: ORPHAN_REQUEUE_CAP } });
     assert.equal(capped.status, 'completed');
@@ -315,3 +342,165 @@ test('boot: landed-commit evidence decides the same way for our own limits and a
     assert.equal(bootReconcile(meta, { landed: 'abc123', log: SUCCESS_LOG }).status, 'completed');
   }
 });
+
+/** A project with one commit, known to the scheduler; removed after `fn`. */
+async function withProject(fn) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sched-boot-repo-')));
+  const projDir = path.join(os.homedir(), '.claude', 'projects', path.basename(cwd));
+  initRepo(cwd);
+  registerActiveProject(cwd, path.basename(cwd));
+  require('../config.cjs').addAllowedRoot(cwd);
+  try { return await fn(cwd); } finally {
+    await scheduler.whenIdle();
+    await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
+    fs.rmSync(projDir, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+/** A running row as a closed app leaves it: run files, and a worktree with `commits` commits of its own. */
+async function killedRow(cwd, slug, meta, { commits = 0, detached = false, dirty = false, log = '', ...row } = {}) {
+  const runId = `run-${slug}`;
+  writeRunLog(runId, slug, [log]);
+  const runDir = path.join(schedulerPaths.runsDir(), runId);
+  const old = new Date(Date.now() - 24 * 3600_000);
+  fs.utimesSync(path.join(runDir, `${slug}.log`), old, old);
+  fs.writeFileSync(path.join(runDir, `${slug}.meta.json`), JSON.stringify({ slug, ...meta }));
+  // A closed app's count is gone; this process stands in for it.
+  jobWorktree._resetActiveWorktreeCountForTests(0);
+  const wt = await jobWorktree.createJobWorktree({ cwd, slug });
+  assert.equal(wt.ok, true, wt.reason);
+  if (detached) git(['checkout', '-q', '--detach'], wt.dir);
+  for (let i = 1; i <= commits; i += 1) {
+    fs.writeFileSync(path.join(wt.dir, `${slug}.txt`), `${i}\n`);
+    git(['add', `${slug}.txt`], wt.dir);
+    git(['commit', '-q', '-m', `work ${i} of ${slug}`], wt.dir);
+  }
+  const head = git(['rev-parse', 'HEAD'], wt.dir).trim();
+  if (dirty) fs.writeFileSync(path.join(wt.dir, 'half.txt'), 'half\n');
+  return { head, dir: wt.dir, row: { slug, cwd, status: 'running', runId, runtime: { pid: 2 ** 22 + 1 }, startedAt: new Date(Date.now() - 3600_000).toISOString(), worktreeForkSha: wt.forkSha, ...row } };
+}
+
+/** Starts the app over `rows`; the queue is held, so nothing is dispatched. Returns the rows by slug. */
+async function boot(rows) {
+  // Through the queue lock: a reconcile left over from the test before must not write its old rows over these.
+  await scheduler._mutateForTests((s) => {
+    s.jobs = rows;
+    s.paused = { reason: 'rate_limit', since: new Date().toISOString(), resumeAt: new Date(Date.now() + 3600_000).toISOString() };
+  });
+  scheduler._setPeriodicReverifyEnabledForTests(false);
+  try { await scheduler.init(); } finally { scheduler.stop(); }
+  // An ended row may have left the queue for its project's history already.
+  const history = path.join(rows[0].cwd, 'session-manager-operations', 'scheduler', 'state', 'history.jsonl');
+  const ended = fs.existsSync(history) ? fs.readFileSync(history, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return Object.fromEntries([...ended, ...(await scheduler.readQueue()).jobs].map((j) => [j.slug, j]));
+}
+
+const branchTip = (cwd, slug) => {
+  try { return git(['rev-parse', '--verify', '--quiet', `refs/heads/${jobWorktree.branchNameFor(slug)}`], cwd).trim(); } catch { return null; }
+};
+
+test('app start: a limit-killed run whose branch holds unlanded commits is parked with them, else it ends as before', async () => {
+  await withProject(async (cwd) => {
+    const [budget, idle, memory] = LIMIT_KILLS.map((k) => k[1]);
+    const kept = {
+      '900-budget': await killedRow(cwd, '900-budget', budget, { commits: 1, log: SUCCESS_LOG.trim(), ...ARTIFACT_ONLY }),
+      '901-idle': await killedRow(cwd, '901-idle', idle, { commits: 2, dirty: true }),
+      '902-memory': await killedRow(cwd, '902-memory', memory, { commits: 1 }),
+      '903-detached': await killedRow(cwd, '903-detached', idle, { commits: 1, detached: true }),
+    };
+    const rest = {
+      '904-empty': await killedRow(cwd, '904-empty', idle),
+      '905-landed': await killedRow(cwd, '905-landed', memory, { commits: 1 }),
+      '906-outside': await killedRow(cwd, '906-outside', OUTSIDE_KILLS[0], { commits: 1 }),
+    };
+    // The same patch is on the base branch as another commit.
+    fs.writeFileSync(path.join(cwd, 'other.txt'), 'x\n');
+    git(['add', 'other.txt'], cwd);
+    git(['commit', '-q', '-m', 'other work'], cwd);
+    git(['cherry-pick', rest['905-landed'].head], cwd);
+
+    const rows = await boot(Object.values({ ...kept, ...rest }).map((k) => k.row));
+    for (const [slug, { head, dir }] of Object.entries(kept)) {
+      const job = rows[slug];
+      assert.equal(job.status, 'needs_review', slug);
+      assert.ok(job.error.includes(jobWorktree.branchNameFor(slug)) && job.error.includes(head), job.error);
+      assert.equal(job.statusHistory.at(-1).reason, job.error);
+      assert.equal(branchTip(cwd, slug), head, `${slug}: the named branch is still there`);
+      assert.equal(fs.existsSync(dir), false, `${slug}: its checkout is gone`);
+    }
+    assert.equal(rows['900-budget'].verifierVerdict, 'budget_exceeded');
+    assert.ok(rows['900-budget'].error.includes(BUDGET_REASON));
+    assert.ok(rows['901-idle'].uncommittedSnapshot?.sha, 'uncommitted work is still pinned');
+    assert.equal(rows['904-empty'].status, 'failed');
+    assert.equal(rows['905-landed'].status, 'failed');
+    assert.equal(rows['906-outside'].status, 'pending');
+    for (const slug of Object.keys(rest)) assert.equal(branchTip(cwd, slug), null, `${slug}: swept as before`);
+  });
+}, 90_000);
+
+test('app start: a limit-killed run whose recorded commit landed is parked with it, not run again', async () => {
+  await withProject(async (cwd) => {
+    const { row } = await killedRow(cwd, '910-landed', LIMIT_KILLS[1][1]);
+    const landedCommit = git(['rev-parse', 'HEAD'], cwd).trim();
+    const rows = await boot([{ ...row, landedCommit }]);
+    assert.equal(rows['910-landed'].status, 'needs_review');
+    assert.equal(rows['910-landed'].landedCommit, landedCommit);
+  });
+}, 60_000);
+
+test.each([
+  ['the branch', (args) => args[0] === 'rev-parse' && args.some((a) => a.includes('sm-job/'))],
+  ['the landed commit', (args) => args[0] === 'cat-file'],
+])('app start: git gives no answer about %s: the row waits for review and the branch stays', async (_name, match) => {
+  await withProject(async (cwd) => {
+    const { row, head } = await killedRow(cwd, '920-silent', LIMIT_KILLS[1][1], { commits: 1 });
+    const gitExec = require('../lib/git/gitExec.cjs');
+    const real = gitExec.execGit;
+    gitExec.execGit = (dir, args, opts) => (match(args)
+      ? Promise.reject(Object.assign(new Error('git gave no answer'), { code: null, killed: true }))
+      : real(dir, args, opts));
+    let rows;
+    try { rows = await boot([{ ...row, landedCommit: head }]); } finally { gitExec.execGit = real; }
+    assert.equal(rows['920-silent'].status, 'needs_review');
+    assert.match(rows['920-silent'].error, /git did not say/);
+    assert.equal(branchTip(cwd, '920-silent'), head);
+  });
+}, 60_000);
+
+test('app start: git says once that the commit landed and is silent after: the row is parked with it', async () => {
+  await withProject(async (cwd) => {
+    const { row } = await killedRow(cwd, '940-once', LIMIT_KILLS[1][1]);
+    const landedCommit = git(['rev-parse', 'HEAD'], cwd).trim();
+    const gitExec = require('../lib/git/gitExec.cjs');
+    const real = gitExec.execGit;
+    let asked = 0;
+    gitExec.execGit = (dir, args, opts) => {
+      if (args[0] !== 'cat-file') return real(dir, args, opts);
+      asked += 1;
+      return asked === 1 ? real(dir, args, opts) : Promise.reject(Object.assign(new Error('git gave no answer'), { code: null, killed: true }));
+    };
+    let rows;
+    try { rows = await boot([{ ...row, landedCommit }]); } finally { gitExec.execGit = real; }
+    assert.equal(rows['940-once'].status, 'needs_review');
+    assert.equal(rows['940-once'].landedCommit, landedCommit);
+  });
+}, 60_000);
+
+test.each([['an idle', 1], ['a memory cap', 2]])('app start: unlanded commits of %s kill are no evidence that the work is done', async (_name, kill) => {
+  await withProject(async (cwd) => {
+    const slug = '930-fix-unlanded';
+    const { row, head } = await killedRow(cwd, slug, LIMIT_KILLS[kill][1], { commits: 1, epicId: 'epic-930' });
+    const prds = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', 'epic-930', 'prds');
+    fs.mkdirSync(prds, { recursive: true });
+    fs.writeFileSync(path.join(prds, `${slug}.md`), `---\ntitle: t\ncwd: ${cwd}\n---\n\n# Files\n\n- ${slug}.txt\n`);
+    const job = (await boot([row]))[slug];
+    assert.equal(job.status, 'needs_review');
+    assert.equal(job.verifierVerdict, 'run_commit_not_landed');
+    assert.equal(job.looksDone, undefined);
+    assert.ok(job.error.includes(head), job.error);
+    // Landed since: now they are evidence.
+    git(['cherry-pick', head], cwd);
+    assert.ok(await scheduler.computeLooksDone(job));
+  });
+}, 60_000);

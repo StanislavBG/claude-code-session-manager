@@ -21,6 +21,7 @@ const sched = require('../scheduler.cjs');
 const { PLAN_REVIEW_SCHEMA } = require('../lib/scheduler/planReviewSchema.cjs');
 const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
 const { writeActiveIndex } = require('../lib/epic/epicMint.cjs');
+const { resolveEpicTurnModel } = require('../lib/epic/epicSpawnPlan.cjs');
 const { buildAgentSnapshot, writeAgentSnapshot } = require('../lib/claude/agentSnapshot.cjs');
 const { reviewerModelFor } = require('../scheduler/planReviewHold.cjs');
 
@@ -238,10 +239,17 @@ describe('plan-reviewer --model against the planner Session', () => {
       expect(await reviewerModel()).toBe('opus');
     });
 
-    it('follows opus without Settings', async () => {
-      writeSm('opus');
+    it.each(['opus', 'sonnet'])('follows the chat default (sonnet) without Settings, sm.md on %s', async (sm) => {
+      writeSm(sm);
       setup();
-      expect(await reviewerModel()).toBe('sonnet');
+      expect(await reviewerModel()).toBe('opus');
     });
+  });
+
+  it("without agent, model or Settings the reviewer is not on the planner chat's model", async () => {
+    writeSm('opus');
+    writeEpic({});
+    const plannerModel = resolveEpicTurnModel({ cwd, claudeSessionId: SID });
+    expect(await reviewerModel()).not.toBe(plannerModel);
   });
 });

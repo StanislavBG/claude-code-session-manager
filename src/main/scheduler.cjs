@@ -8583,8 +8583,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   let spawnModel = personaResolution.model;
   if (isPlanReviewer) {
     const plannerModel = packEpic?.claudeSessionId
-      ? resolveEpicTurnModel({ cwd, claudeSessionId: packEpic.claudeSessionId, fallbackModel: 'opus' })
-      : readSettingsModel(cwd) || 'opus';
+      ? resolveEpicTurnModel({ cwd, claudeSessionId: packEpic.claudeSessionId })
+      : readSettingsModel(cwd) || agentModelResolve.FALLBACK_MODEL;
     spawnModel = planReviewHold.reviewerModelFor(personaResolution.model, plannerModel);
     job.model = spawnModel;
   }

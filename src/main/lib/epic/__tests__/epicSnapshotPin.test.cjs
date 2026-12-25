@@ -15,6 +15,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { ensureEpic, readActiveIndex, writeActiveIndex, MINT_AUTHORITY_NEW_EPIC_UI } = require('../epicMint.cjs');
 const { planEpicSpawn, resolveEpicTurnModel, __resetForTests } = require('../epicSpawnPlan.cjs');
+const { FALLBACK_MODEL } = require('../../claude/agentModelResolve.cjs');
 const { readAgentSnapshot } = require('../../claude/agentSnapshot.cjs');
 const { PromptSessionSchema } = require('../../promptSessionSchema.cjs');
 
@@ -113,7 +114,7 @@ test('a missing snapshot file falls back to the live read and says so', async ()
   expect(plan.persona.model).toBe('haiku');
 });
 
-test('resolveEpicTurnModel: fallbackModel is the floor on the snapshot path and the live path; absent = sonnet', async () => {
+test('resolveEpicTurnModel: FALLBACK_MODEL is the floor on the snapshot path and the live path; Settings beat it', async () => {
   writePersona('opus', 'BODY');
   const { epicId } = await mint({ agentType: persona });
   const index = readActiveIndex(cwd);
@@ -122,19 +123,20 @@ test('resolveEpicTurnModel: fallbackModel is the floor on the snapshot path and 
   writePersona('inherit', 'BODY');
   // Mint refuses an 'inherit' persona, so an older snapshot that says it is injected.
   const noSettings = { homeDir: () => cwd, readAgentSnapshotSync: () => ({ model: 'inherit', body: 'BODY' }) };
-  const resolve = (opts) => resolveEpicTurnModel({ cwd, claudeSessionId, deps: noSettings, ...opts });
+  const resolve = () => resolveEpicTurnModel({ cwd, claudeSessionId, deps: noSettings });
+  const settingsFile = path.join(cwd, '.claude', 'settings.json');
+  const expectFloorThenSettings = () => {
+    expect(resolve()).toBe(FALLBACK_MODEL);
+    fs.writeFileSync(settingsFile, JSON.stringify({ model: 'haiku' }));
+    expect(resolve()).toBe('haiku');
+    fs.rmSync(settingsFile);
+  };
 
-  expect(resolve({ fallbackModel: 'opus' })).toBe('opus');
-  expect(resolve({})).toBe('sonnet');
+  expectFloorThenSettings();
 
   delete index.sessions[epicId].agentSnapshotId;
   writeActiveIndex(cwd, index);
-  expect(resolve({ fallbackModel: 'opus' })).toBe('opus');
-  expect(resolve({})).toBe('sonnet');
-
-  // Settings still beat the floor.
-  fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ model: 'haiku' }));
-  expect(resolve({ fallbackModel: 'opus' })).toBe('haiku');
+  expectFloorThenSettings();
 });
 
 test('an agentType-less Epic is not pinned', async () => {

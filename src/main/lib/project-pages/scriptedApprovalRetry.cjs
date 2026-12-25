@@ -36,6 +36,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { opsPath } = require('../opsOwnership.cjs');
+const { pushPagesChanged } = require('./pagesChangedPush.cjs');
 
 const MAX_FAILURES = 3;
 const MACRO_ID = 'builtin-demo-video';
@@ -56,9 +57,12 @@ let running = false;
 
 /** A new draft (new savedAt) starts with a clean count. */
 const failureKey = (cwd, entry) => `${path.resolve(cwd)}\0${entry.entryId}\0${entry.savedAt}`;
-const countFailure = (cwd, entry) => {
+/** The failure that reaches MAX_FAILURES also refreshes the page: the draft needs a person's OK from now on. */
+const countFailure = (cwd, entry, deps) => {
   const key = failureKey(cwd, entry);
-  failures.set(key, (failures.get(key) || 0) + 1);
+  const count = (failures.get(key) || 0) + 1;
+  failures.set(key, count);
+  if (count === MAX_FAILURES) pushPagesChanged(cwd, deps.notifyPagesChanged);
 };
 const gaveUp = (cwd, entry) => (failures.get(failureKey(cwd, entry)) || 0) >= MAX_FAILURES;
 
@@ -175,7 +179,7 @@ async function freshEpicFor(cwd, entry, press, deps) {
     // One left from before this draft was saved says nothing about it.
     if (countedStuck.has(epicId) || Date.parse(s.createdAt) < ms(entry.savedAt)) continue;
     countedStuck.add(epicId);
-    countFailure(cwd, entry);
+    countFailure(cwd, entry, deps);
     logError(deps, 'session opened to build a scripted entry was never approved', { cwd, entryId: entry.entryId, epicId });
   }
   if (gaveUp(cwd, entry)) return { waiting: 'given-up' };
@@ -184,7 +188,7 @@ async function freshEpicFor(cwd, entry, press, deps) {
   const payload = rebuildPayload(cwd, entry);
   const onLateResult = (late) => {
     launching.delete(launchKey);
-    if (!late?.ok && !LAUNCH_WAITS.has(late?.reason)) countFailure(cwd, entry);
+    if (!late?.ok && !LAUNCH_WAITS.has(late?.reason)) countFailure(cwd, entry, deps);
   };
   launching.add(launchKey);
   let result;
@@ -273,7 +277,7 @@ async function settle(cwd, entry, deps) {
     if (epicId === self.epicId) recordRun(cwd, self, press, deps);
     else moveRun(cwd, self, epicId, press, deps);
   }
-  if (!closeFor && !r.ok && !r.activeSlug) countFailure(cwd, self);
+  if (!closeFor && !r.ok && !r.activeSlug) countFailure(cwd, self, deps);
   if (r.activeSlug && deps.route === 'retry') return r; // tried again every pass: not worth an audit line each time
   try {
     const audit = deps.appendAuditEvent || require('../telemetry/auditLog.cjs').appendAuditEvent;
@@ -297,7 +301,7 @@ async function settle(cwd, entry, deps) {
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
  * deps: { route, startBuild? (false = close only), appendAuditEvent?, autoApproveScripted?,
  *   videoReview?, videoScriptPress?, readActiveIndex?, writeLog?,
- *   startExternalNewSession?, now? }. Throws when the entries cannot be listed.
+ *   startExternalNewSession?, now?, notifyPagesChanged? }. Throws when the entries cannot be listed.
  */
 function settleScriptedEntry(cwd, entry, deps = {}) {
   const key = path.resolve(cwd);

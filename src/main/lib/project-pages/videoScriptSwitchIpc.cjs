@@ -11,13 +11,15 @@
  * script-switch-set is the human-click writer of setVideoScriptSwitch and
  * records by { via: 'ui' } (the other sanctioned writer is the agent route —
  * see videoScriptPress.cjs), then appends one 'video_script_switch_changed'
- * audit event. Payloads are validated by strict zod schemas (ipcSchemas.cjs)
+ * audit event and refreshes an open Project Home (pagesChangedPush.cjs). Payloads are validated by strict zod schemas (ipcSchemas.cjs)
  * and cwd goes through validatePath; an invalid payload rejects the invoke.
  * Renderer IPC only — mirrors tasks:get-switch / tasks:set-switch (taskIpc.cjs).
  *
  * deps: { schemas, validatePath } plus optional videoScriptPress /
- *       appendAuditEvent overrides for tests.
+ *       appendAuditEvent / notifyPagesChanged overrides for tests.
  */
+
+const { pushPagesChanged } = require('./pagesChangedPush.cjs');
 
 const CHANNELS = Object.freeze(['videos:script-switch-get', 'videos:script-switch-set']);
 
@@ -40,6 +42,7 @@ function registerVideoScriptSwitchIpc(ipcMain, deps = {}) {
     const payload = deps.schemas.videosScriptSwitchSet.parse(rawPayload);
     const cwd = deps.validatePath(payload.cwd);
     const saved = press().setVideoScriptSwitch(cwd, payload.enabled, { via: 'ui' });
+    pushPagesChanged(saved.cwd, deps.notifyPagesChanged);
     const append = deps.appendAuditEvent || defaultAppendAuditEvent();
     append('video_script_switch_changed', { cwd: saved.cwd, enabled: saved.enabled, via: 'ui' });
     return { enabled: saved.enabled, changedAt: saved.changedAt, by: saved.by };

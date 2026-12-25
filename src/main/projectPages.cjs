@@ -11,7 +11,8 @@
  * is the `overview` page and demoVideo the newest video, kept for the phone
  * remote. watchOutput()/unwatchOutput() run a refcounted per-cwd watcher that
  * pushes get()'s result as `project-pages:changed` on library (and legacy or
- * matrix.json) changes. renameEntry() rewrites one entry's meta.json title and
+ * matrix.json) changes; notifyChanged() sends the same push when no file changed
+ * (lib/project-pages/pagesChangedPush.cjs). renameEntry() rewrites one entry's meta.json title and
  * deleteEntry() removes one entry folder (writer 'project-home'). mdNetwork()
  * maps the project's markdown link network on demand
  * (lib/mdNetworkScan.cjs) for the Tools pane. matrix() reads the saved
@@ -169,6 +170,15 @@ function isLibraryPath(rel) {
 // components watching the same cwd share one chokidar instance.
 const outputWatchers = new Map();
 
+/** Push get()'s result for `cwd` as `project-pages:changed`. Best-effort: never rejects; on an error the renderer keeps its last output. */
+async function notifyChanged(cwd) {
+  try {
+    const realCwd = config.validatePath(cwd);
+    const result = await get({ cwd: realCwd });
+    sendIfAlive(mainWindow, 'project-pages:changed', { cwd: realCwd, ...result });
+  } catch { /* best-effort */ }
+}
+
 /**
  * Watch `cwd`'s project-pages dir: recomputes get() and pushes it whenever a
  * path isLibraryPath accepts is added, changed or removed (knowledge/<id>/ and
@@ -206,16 +216,7 @@ async function watchOutput(cwd) {
   const push = async (changedPath) => {
     // Only library files (and the two legacy ones) — ignore everything else.
     if (changedPath && !isLibraryPath(path.relative(dir, path.resolve(changedPath)))) return;
-    let result;
-    try {
-      result = await get({ cwd: realCwd });
-    } catch {
-      return; // best-effort; the renderer keeps its last-known output
-    }
-    sendIfAlive(mainWindow, 'project-pages:changed', {
-      cwd: realCwd,
-      ...result,
-    });
+    await notifyChanged(realCwd);
   };
 
   const watcher = chokidar.watch(dir, {
@@ -360,6 +361,7 @@ module.exports = {
   renameEntry,
   deleteEntry,
   archiveProject,
+  notifyChanged,
   watchOutput,
   unwatchOutput,
   closeAllOutputWatchers,

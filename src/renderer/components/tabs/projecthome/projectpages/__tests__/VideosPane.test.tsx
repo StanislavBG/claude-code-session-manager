@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
-import { VideosPane, kindLabel, type VideosPaneProps } from '../VideosPane'
+import { VideosPane, kindLabel, toolEntryBadge, type VideosPaneProps } from '../VideosPane'
 import { EXTRA_INSTRUCTIONS_CAP } from '../PagesPane'
 import { BUILDING_ROW_ID, type BuildLaunch } from '../BuildingPanel'
 import { VIDEO_STYLES } from '../composerTemplates'
@@ -1100,6 +1100,13 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     expect(badgeOf(tid('video-tool-entry-fail-ep'))).toBe('Failed: render timed out')
   })
 
+  it('a waiting entry the app approves itself reads Building starts by itself, else Waiting for review', () => {
+    const waiting = review('wait-ep', 'waiting')
+    expect(toolEntryBadge({ ...waiting, autoApproves: true }, undefined)).toEqual({ kind: 'building', text: 'Building starts by itself' })
+    expect(toolEntryBadge({ ...waiting, autoApproves: false }, undefined)).toEqual({ kind: 'waiting', text: 'Waiting for review' })
+    expect(toolEntryBadge(waiting, undefined)).toEqual({ kind: 'waiting', text: 'Waiting for review' })
+  })
+
   it("a saved tool entry reads Building while the tool's job for it is pending / running", async () => {
     reviewList.mockResolvedValue([review('moles-ep', 'approved', 'slug-final')])
     for (const state of ['queued', 'running'] as const) {
@@ -1181,6 +1188,17 @@ describe('VideosPane tool entries: review panel, badges and Regenerate', () => {
     await mountLoaded({ entries: [TT], jobStatus: status({ state: 'running', status: 'running' }) })
     expect(reviewList).toHaveBeenCalledTimes(1)
     rerender({ entries: [TT], jobStatus: status({ state: 'done', status: 'awaiting_review' }) })
+    await flush()
+    expect(reviewList).toHaveBeenCalledTimes(2)
+  })
+
+  it('reloads the review list when only autoApproves changes in the job status', async () => {
+    const waiting = (autoApproves: boolean) => status({ state: 'done', status: 'awaiting_review', entryId: 'tt-1', autoApproves })
+    await mountLoaded({ entries: [TT], jobStatus: waiting(true) })
+    rerender({ entries: [TT], jobStatus: waiting(true) })
+    await flush()
+    expect(reviewList).toHaveBeenCalledTimes(1)
+    rerender({ entries: [TT], jobStatus: waiting(false) })
     await flush()
     expect(reviewList).toHaveBeenCalledTimes(2)
   })

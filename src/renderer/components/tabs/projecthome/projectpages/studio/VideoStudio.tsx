@@ -481,7 +481,7 @@ export function VideoStudio({
   useEffect(() => () => audioRef.current?.pause(), [])
 
   const scriptMark: StageMark =
-    sState === 'approved' ? 'done' : sState === 'stale' ? 'stale' : sState === 'ready' || sState === 'edited' ? 'needs-you' : sState === 'drafting' || sState === 'redraft' ? 'working' : 'todo'
+    sState === 'approved' ? 'done' : sState === 'stale' ? 'stale' : sState === 'ready' || sState === 'edited' ? (review?.autoApproves ? 'working' : 'needs-you') : sState === 'drafting' || sState === 'redraft' ? 'working' : 'todo'
   const buildMark: StageMark = phase === 'saved' ? 'done' : phase === 'failed' ? 'needs-you' : phase === 'queued' || phase === 'building' ? 'working' : 'todo'
   const stages: StudioStage<StudioStageId>[] = [
     { id: 'brief', label: 'Brief', hint: cfg.kind, mark: draftBrief !== null || review ? 'done' : 'todo' },

@@ -336,3 +336,15 @@ describe('any words the human said (question card, typed replies)', () => {
     expect((await call(body('yes'))).status).toBe(200);
   });
 });
+
+test('an agent change sends one page push for the target; a failed send still answers 200, a refusal sends none', async () => {
+  const notifyPagesChanged = vi.fn(async () => { throw new Error('no window'); });
+  register({ notifyPagesChanged });
+  const body = { enabled: true, humanRequestQuote: QUOTE, originClaudeSessionId: SID };
+  expect((await call(body)).status).toBe(403);
+  expect(notifyPagesChanged).not.toHaveBeenCalled();
+  seed(QUOTE, clock - 1000);
+  expect((await call(body)).status).toBe(200);
+  expect(notifyPagesChanged.mock.calls).toEqual([[own]]);
+  expect(videoScriptPress.isVideoScriptSwitchOn(own)).toBe(true);
+});

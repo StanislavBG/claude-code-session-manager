@@ -31,6 +31,8 @@ const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 const { createHumanWordsOnce } = require('../feedback-remote/humanWordsOnce.cjs');
 
+const { pushPagesChanged } = require('./pagesChangedPush.cjs');
+
 const ROUTE_PATH = '/admin/project-home/videos/script-switch';
 const MAX_SWITCH_BODY_BYTES = 64 * 1024;
 
@@ -46,7 +48,7 @@ const switchBodySchema = z.object({
  * @param {{ registerRoute: Function }} adminHttp
  * @param {{ findHumanWords?: Function, resolveProjectContext?: Function,
  *   resolveProjectRoot?: Function, videoScriptPress?: any, appendAuditEvent?: Function,
- *   now?: () => number }} [deps]
+ *   now?: () => number, notifyPagesChanged?: (cwd: string) => unknown }} [deps]
  */
 function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
   const findWords = deps.findHumanWords
@@ -141,6 +143,7 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
+    pushPagesChanged(saved.cwd, deps.notifyPagesChanged);
     try {
       audit('video_script_switch_changed', {
         cwd: saved.cwd, enabled: saved.enabled, via: 'agent', claudeSessionId: originClaudeSessionId, quote,

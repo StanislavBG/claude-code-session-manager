@@ -34,6 +34,7 @@ const {
   renameEntry,
   deleteEntry,
   attachWindow,
+  notifyChanged,
   watchOutput,
   unwatchOutput,
   closeAllOutputWatchers,
@@ -183,6 +184,17 @@ test('watchOutput() pushes {cwd, html, mtimeMs} on project-pages:changed when ho
   unwatchOutput(cwd);
   expect(_outputWatchers.size).toBe(0);
 }, 10_000);
+
+test('notifyChanged() sends one push in the watcher\'s shape without a file change, and never rejects', async () => {
+  const cwd = await mkTmpCwd();
+  const sent = [];
+  attachWindow(makeFakeWindow(sent));
+  writeHome(cwd, '<html>HOME</html>');
+  await notifyChanged(cwd);
+  expect(sent).toEqual([{ channel: 'project-pages:changed', payload: { cwd: fs.realpathSync(cwd), ...(await get({ cwd })) } }]);
+  await expect(notifyChanged('/not/allowed/anywhere')).resolves.toBeUndefined();
+  expect(sent).toHaveLength(1);
+});
 
 test('watchOutput() pushes on a write to demo-video/index.html, ignoring other demo-video files', async () => {
   const cwd = await mkTmpCwd();

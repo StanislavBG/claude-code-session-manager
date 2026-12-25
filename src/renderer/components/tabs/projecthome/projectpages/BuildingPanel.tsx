@@ -11,7 +11,8 @@
  *   `Building… started <ago>` and its 3px bar.
  * - `BuildFailedRow` / `JobStatusLine` — a failed job's reason with Open session, in the building
  *   row's place until the next launch (`failureShown`); a video's row starts with its name.
- * - `useJobSettled` — ProjectHome's "this job just finished" signal, once per run; `settledToast` is
+ * - `useJobSettled` — ProjectHome's "this job just finished" signal, once per run, and once more when
+ *   a draft the app was approving itself needs a person after all; `settledToast` is
  *   the toast's words and `keepLaunch` whether the macro's stored launch outlives it.
  * - `whenStarted` / `useStillShowing` — a press is stored only once its launch has started, and moves
  *   the selection only while the pane still shows the project it was pressed in.
@@ -294,6 +295,11 @@ export function keepLaunch(status: MacroJobStatus | undefined): boolean {
   return status?.runs ? status.runs.some(isBuilding) : isBuilding(status)
 }
 
+/** The macro's stored launch unless `status` ended before it: an older draft that now needs an OK must not take or drop a newer press. */
+export function launchFor(status: MacroJobStatus, launch: BuildLaunch | undefined): BuildLaunch | undefined {
+  return launch && Date.parse(status.finishedAt ?? '') < launch.at ? undefined : launch
+}
+
 /**
  * The toast for a job `useJobSettled` reported, or null for none: a failure shows in the pane, a
  * cancelled draft was already answered where it was cancelled, a draft the app approves itself
@@ -340,7 +346,8 @@ function jobsOf(status: MacroJobStatus | undefined): MacroJobStatus[] {
 /**
  * Calls `onSettled` once for each job a newer `jobStatus` snapshot of the same project shows
  * finished — the same job (slug) seen queued or running before and done or failed now, for every
- * item of a macro's `runs`. A first sighting, an unchanged snapshot and a project switch never fire.
+ * item of a macro's `runs`. Also once for a draft still awaiting review that the app no longer approves
+ * itself (`autoApproves` true before, false now): it needs a person from then on. A first sighting, an unchanged snapshot and a project switch never fire.
  */
 export function useJobSettled(
   cwd: string | null,
@@ -352,9 +359,12 @@ export function useJobSettled(
     const prev = seen.current.cwd === cwd ? seen.current.jobs : {}
     seen.current = { cwd, jobs: jobStatus }
     for (const macro of Object.values(jobStatus)) {
-      const wasBuilding = new Set(jobsOf(prev[macro.macroId]).filter(isBuilding).map((j) => j.slug))
+      const before = jobsOf(prev[macro.macroId])
+      const wasBuilding = new Set(before.filter(isBuilding).map((j) => j.slug))
+      const wasAutoApproving = new Set(before.filter((j) => j.status === 'awaiting_review' && j.autoApproves).map((j) => j.slug))
       for (const status of jobsOf(macro)) {
-        if (wasBuilding.has(status.slug) && !isBuilding(status)) onSettled(status)
+        const gaveUp = wasAutoApproving.has(status.slug) && status.status === 'awaiting_review' && status.autoApproves === false
+        if (gaveUp || (wasBuilding.has(status.slug) && !isBuilding(status))) onSettled(status)
       }
     }
   }, [cwd, jobStatus, onSettled])

@@ -1257,3 +1257,22 @@ test('autoApproves: nothing is looked up with the switch off or nothing waiting;
   expect((await listWithJobs(deps, p.cwd))[0].autoApproves).toBe(false);
   expect(readActiveIndex).toHaveBeenCalledTimes(1);
 });
+
+// ── the page push when approval gives up ──
+test.each([
+  ['sent', () => {}],
+  ['thrown', () => { throw new Error('no window'); }],
+  ['rejected', async () => { throw new Error('no window'); }],
+])('giving up on an entry sends one page push for its project, at MAX_FAILURES only (send %s)', async (_name, send) => {
+  const p = await scriptedProject();
+  await p.add('vid-g', { ref: 'post:a' });
+  const notifyPagesChanged = vi.fn(send);
+  const bad = { autoApproveScripted: async () => ({ ok: false, error: 'boom' }), notifyPagesChanged };
+  for (let i = 0; i < MAX_FAILURES - 1; i++) await p.run(bad);
+  expect(notifyPagesChanged).not.toHaveBeenCalled();
+  expect((await p.run(bad)).failed).toEqual(['vid-g']);
+  expect(notifyPagesChanged.mock.calls).toEqual([[p.cwd]]);
+  await p.run(bad);
+  await p.run(bad);
+  expect(notifyPagesChanged).toHaveBeenCalledTimes(1);
+});

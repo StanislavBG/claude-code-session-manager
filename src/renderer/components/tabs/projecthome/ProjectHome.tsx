@@ -41,7 +41,7 @@ import { ProjectPagesSection } from './projectpages/ProjectPagesSection'
 import { ProjectFeedback } from './ProjectFeedback'
 import { selectSiteFeedback, useSiteFeedback } from '../../../state/siteFeedback'
 import { ProjectHomeKeyButtons, libraryKeyStats, type ProjectHomeTab } from './projectpages/ProjectHomeKeyButtons'
-import { keepLaunch, settledToast, useJobSettled, type BuildLaunch } from './projectpages/BuildingPanel'
+import { keepLaunch, launchFor, settledToast, useJobSettled, type BuildLaunch } from './projectpages/BuildingPanel'
 import type { MacroJobStatus } from '../../../../preload/api'
 
 function navigateToEpic(id: string): void {
@@ -86,7 +86,7 @@ function ProjectHomeComponent() {
   const onJobSettled = useCallback(
     (status: MacroJobStatus) => {
       const { macroId, entryId } = status
-      const launched = cwdLaunches?.[macroId]
+      const launched = launchFor(status, cwdLaunches?.[macroId])
       const message = settledToast({
         status,
         runs: jobStatus[macroId]?.runs,

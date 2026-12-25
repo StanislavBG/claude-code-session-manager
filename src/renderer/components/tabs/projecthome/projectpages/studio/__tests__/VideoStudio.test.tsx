@@ -39,6 +39,7 @@ afterEach(() => {
 
 const tid = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
 const tids = (id: string) => Array.from(document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`))
+const scriptMark = () => document.querySelector('[data-testid="studio-stage"][data-stage="script"]')?.getAttribute('data-mark')
 const click = (el: HTMLElement | null) => act(() => el!.click())
 function type(el: HTMLElement, value: string) {
   const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
@@ -79,7 +80,7 @@ describe('VideoStudio script stage', () => {
     expect(tid('script-state')?.getAttribute('data-state')).toBe('ready')
     expect(tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)).toEqual(['One window.', 'Every session in it.'])
     expect(tids('script-claim')).toHaveLength(1)
-    expect(document.querySelector('[data-testid="studio-stage"][data-stage="script"]')?.getAttribute('data-mark')).toBe('needs-you')
+    expect(scriptMark()).toBe('needs-you')
     expect(tid('studio-pill')?.textContent).toBe('Script waiting for your OK')
   })
 
@@ -91,9 +92,17 @@ describe('VideoStudio script stage', () => {
     const { reviewDecide } = await mount({}, { ...REVIEW, autoApproves: true })
     expect(tid('studio-pill')?.textContent).toBe('Script ready, building starts by itself')
     expect(tid('studio-pill')!.className).not.toBe(accent)
+    expect(scriptMark()).toBe('working')
     click(tid('studio-approve'))
     await flush()
     expect(reviewDecide).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[true, 'working'], [false, 'needs-you']])('an edited script, autoApproves %s: the stepper marks Script %s', async (autoApproves, mark) => {
+    await mount({}, { ...REVIEW, autoApproves })
+    type(tids('script-line-text')[1], 'Every session, one click away.')
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('edited')
+    expect(scriptMark()).toBe(mark)
   })
 
   it('an unedited approve sends no script, only the build-pass picks', async () => {

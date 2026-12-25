@@ -567,6 +567,7 @@ export function toolEntryBadge(
   const job = jobForReview(review, toolJobStatus?.[macroId])
   if (job?.state === 'failed') return { kind: 'failed', text: `Failed: ${job.reason ?? job.status}` }
   if (review.status === 'building' || isBuilding(job)) return { kind: 'building', text: 'Building' }
+  if (review.status === 'waiting' && review.autoApproves) return { kind: 'building', text: 'Building starts by itself' }
   if (review.status === 'waiting') return { kind: 'waiting', text: 'Waiting for review' }
   return { kind: 'done', text: 'Done' }
 }

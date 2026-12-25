@@ -7,7 +7,7 @@
  */
 'use strict';
 
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,6 +21,7 @@ let prevHome;
 let handlers;
 let audits;
 let validated;
+let notify;
 
 beforeEach(() => {
   prevHome = process.env.SM_SCHEDULER_HOME;
@@ -32,11 +33,13 @@ beforeEach(() => {
   handlers = {};
   audits = [];
   validated = [];
+  notify = vi.fn();
   const ipcMain = { handle: (ch, fn) => { handlers[ch] = fn; } };
   registerVideoScriptSwitchIpc(ipcMain, {
     schemas,
     validatePath: (p) => { validated.push(p); if (!path.isAbsolute(p)) throw new Error('bad path'); return p; },
     appendAuditEvent: (kind, fields) => audits.push({ kind, fields }),
+    notifyPagesChanged: (cwd) => notify(cwd),
   });
 });
 afterEach(() => {
@@ -85,4 +88,15 @@ test('bad payloads are rejected before any write', async () => {
   expect(audits).toEqual([]);
   expect(vsp.isVideoScriptSwitchOn(proj)).toBe(false);
   expect(fs.existsSync(path.join(home, 'video-script-switches.json'))).toBe(false);
+});
+
+test('each change sends one page push; a failed send never breaks the write', async () => {
+  await invoke('videos:script-switch-set', { cwd: proj, enabled: true });
+  expect(notify.mock.calls).toEqual([[proj]]);
+  notify.mockImplementation(() => { throw new Error('no window'); });
+  expect(await invoke('videos:script-switch-set', { cwd: proj, enabled: false })).toMatchObject({ enabled: false });
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(vsp.isVideoScriptSwitchOn(proj)).toBe(false);
+  await invoke('videos:script-switch-get', { cwd: proj });
+  expect(notify).toHaveBeenCalledTimes(2);
 });

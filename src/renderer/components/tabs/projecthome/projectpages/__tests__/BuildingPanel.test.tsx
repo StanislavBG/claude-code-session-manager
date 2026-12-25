@@ -7,6 +7,7 @@ import {
   BuildingPanel,
   failureShown,
   keepLaunch,
+  launchFor,
   settledToast,
   useJobSettled,
   type BuildingPanelProps,
@@ -235,6 +236,36 @@ describe('useJobSettled', () => {
     rerender(<Settled cwd="/b" jobs={videos(run('new', 'done'), run('a', 'done'))} onSettled={on} />)
     expect(on).not.toHaveBeenCalled()
   })
+
+  const draft = (autoApproves: boolean, over: Partial<MacroJobRun> = {}) =>
+    videos(run('a', 'done', { entryId: 'vid-a', status: 'awaiting_review', autoApproves, ...over }))
+
+  it('reports a waiting draft once when the app stops approving it itself, and the toast then asks for an OK', () => {
+    const on = vi.fn()
+    mount(<Settled cwd="/proj" jobs={draft(true)} onSettled={on} />)
+    rerender(<Settled cwd="/proj" jobs={draft(true)} onSettled={on} />)
+    expect(on).not.toHaveBeenCalled()
+    rerender(<Settled cwd="/proj" jobs={draft(false)} onSettled={on} />)
+    rerender(<Settled cwd="/proj" jobs={draft(false)} onSettled={on} />)
+    expect(on).toHaveBeenCalledTimes(1)
+    const status: MacroJobStatus = on.mock.calls[0][0]
+    expect(status.slug).toBe('a')
+    expect(settledToast({ status, runs: draft(false)['builtin-demo-video'].runs, launch: undefined, label: 'Demo Video', savedTitle: undefined }))
+      .toBe('Demo Video: waiting for your OK in Project Home ▸ Video')
+  })
+
+  it.each([
+    ['a first sighting', {}, draft(false), '/proj'],
+    ['a project switch', draft(true), draft(false), '/other'],
+    ['another run', draft(true), draft(false, { slug: 'b' }), '/proj'],
+    ['a run that leaves awaiting_review', draft(true), draft(false, { status: 'completed', autoApproves: undefined }), '/proj'],
+    ['false to true', draft(false), draft(true), '/proj'],
+  ])('reports nothing for %s', (_name, before, after, cwd) => {
+    const on = vi.fn()
+    mount(<Settled cwd="/proj" jobs={before} onSettled={on} />)
+    rerender(<Settled cwd={cwd} jobs={after} onSettled={on} />)
+    expect(on).not.toHaveBeenCalled()
+  })
 })
 
 describe('keepLaunch', () => {
@@ -248,6 +279,15 @@ describe('keepLaunch', () => {
     expect(keepLaunch(job({ state: 'running' }))).toBe(true)
     expect(keepLaunch(job({ state: 'done' }))).toBe(false)
     expect(keepLaunch(undefined)).toBe(false)
+  })
+})
+
+describe('launchFor', () => {
+  it('leaves out a launch pressed after the run ended, and keeps it otherwise', () => {
+    const launch: BuildLaunch = { title: 't', lines: [], at: Date.parse('2026-12-24T12:00:00Z') }
+    expect(launchFor(job({ state: 'done', finishedAt: '2026-12-24T11:59:00Z' }), launch)).toBeUndefined()
+    expect(launchFor(job({ state: 'done', finishedAt: '2026-12-24T12:01:00Z' }), launch)).toBe(launch)
+    expect(launchFor(job({ state: 'done' }), launch)).toBe(launch)
   })
 })
 

@@ -133,15 +133,18 @@ function epicIsActive(readActiveIndex, cwd, epicId) {
   return !!entry && entry.status === 'active';
 }
 
-/** The recorded tool as the session opener needs it, a library tool's prompt filled in. -> { macro } | { error } */
+/** The recorded tool as the session opener needs it, a library tool's prompt filled in. -> { macro } | { error } (gone, cannot run, inputs) */
 async function macroForSession(deps, cwd, dispatch) {
   const builtins = deps.builtins || require('../persona-macro/builtinMacros.cjs').BUILTIN_MACROS;
   const builtin = builtins.find((m) => m && m.id === dispatch.macroId);
   if (builtin) return { macro: builtin };
   const { isProjectVideoTool, renderMacroPrompt } = require('../persona-macro/macroLibrary.cjs');
-  const macros = await require('../persona-macro/macroJobIpc.cjs').listLibraryMacros(deps);
+  const { listLibraryMacros, projectVideoRefusal } = require('../persona-macro/macroJobIpc.cjs');
+  const macros = await listLibraryMacros(deps);
   const tool = macros.find((m) => m && m.id === dispatch.macroId);
   if (!tool || tool.builtin || !isProjectVideoTool(tool, cwd)) return { error: TOOL_GONE_ERROR };
+  const refusal = await projectVideoRefusal(deps, macros, cwd, dispatch.macroId);
+  if (refusal) return { error: refusal };
   const filled = renderMacroPrompt(tool.prompt, tool.inputs, dispatch.inputValues);
   return filled.ok ? { macro: { ...tool, prompt: filled.prompt } } : { error: filled.error };
 }
@@ -312,7 +315,8 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
     if (by) decisionInput.by = by;
     const written = await videoReview.writeDecision(cwd, entryId, decisionInput);
     if (!written || written.ok !== true) {
-      return { ok: false, error: `run queued (${result.slug}) but the decision was not recorded: ${(written && written.error) || 'unknown error'}` };
+      // `slug` tells scriptedApprovalRetry.cjs that this very call queued a run.
+      return { ok: false, slug: result.slug, error: `run queued (${result.slug}) but the decision was not recorded: ${(written && written.error) || 'unknown error'}` };
     }
     return { ok: true, slug: result.slug, stage: result.stage, decision: written.decision };
   } finally {

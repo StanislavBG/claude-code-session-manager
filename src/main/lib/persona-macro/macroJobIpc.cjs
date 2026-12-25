@@ -209,4 +209,4 @@ async function macroJobStatus(rawPayload, deps) {
   });
 }
 
-module.exports = { registerMacroJobIpc, macroJobStatus, runToolJob, listLibraryMacros, JOB_NOT_QUEUED_NOTICE };
+module.exports = { registerMacroJobIpc, macroJobStatus, runToolJob, listLibraryMacros, projectVideoRefusal, JOB_NOT_QUEUED_NOTICE };

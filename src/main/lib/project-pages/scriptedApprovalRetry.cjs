@@ -239,6 +239,9 @@ async function settle(cwd, entry, deps) {
         a = fresh.epicId ? await autoApprove(cwd, entryId, { ...(caller ? { caller } : {}), epicId }) : { ok: false, error: fresh.error };
       }
       if (!a?.ok && a?.error === require('./videoReviewIpc.cjs').IN_FLIGHT_ERROR) return { ok: false, waiting: 'decision-in-progress' };
+      // Someone else settled the entry first: no failure. A refusal with a slug queued a build whose decision
+      // was not recorded; that entry reads 'building', and it is still a failure.
+      if (!a?.ok && !a?.slug && (await videoReview.readReview(cwd, entryId))?.status !== 'waiting') return { ok: false };
       r = a?.ok
         ? { ok: true, stage: a.stage ?? null, slug: a.slug }
         : { ok: false, error: String(a?.error ?? 'auto-approve failed'), ...(a?.activeSlug ? { activeSlug: a.activeSlug } : {}) };
@@ -272,7 +275,7 @@ async function settle(cwd, entry, deps) {
  *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason), or a
  *                        person's click on it is still in progress ('decision-in-progress'); no failure
  *   error (activeSlug)   the approval failed (activeSlug: this same video is already building)
- *   ok: false alone      nothing to do now: not waiting, given up, or startBuild is false
+ *   ok: false alone      nothing to do now: not waiting (also when a person settled it during this call), given up, or startBuild is false
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
  * deps: { route, startBuild? (false = close only), appendAuditEvent?, autoApproveScripted?,
  *   videoReview?, videoScriptPress?, readActiveIndex?, writeLog?,

@@ -1360,6 +1360,37 @@ test('click: retry passes during a person\'s click are waits, never failures', a
   expect(await p.run()).toEqual({ approved: ['vid-c'], failed: [] });
 });
 
+test('click: a person approves in the session the pass just opened: one session, one build, no failure', async () => {
+  const p = await clickedProject();
+  let click;
+  p.launch.mockImplementationOnce(async (payload) => {
+    const epicId = p.open(payload);
+    click = await p.approve();
+    return { ok: true, epicId };
+  });
+  expect(await p.run()).toEqual({ approved: [], failed: [] }); // a counted failure is listed in failed
+  expect(click).toMatchObject({ ok: true, stage: 'final' });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(await p.review('vid-c')).toMatchObject({
+    status: 'approved', dispatch: { epicId: 'fresh-1', stage: 'final' }, decision: { decision: 'approve', by: { via: 'human' } },
+  });
+  expect(p.deps.appendAuditEvent).not.toHaveBeenCalled();
+});
+
+test('retry: a refusal while the entry waits, and a queued build whose decision is not recorded, are failures with an audit line', async () => {
+  const refused = await closedProject('vid-c');
+  refused.createPrd.mockImplementationOnce(async () => ({ ok: false, error: 'queue full' }));
+  expect(await refused.run()).toEqual({ approved: [], failed: ['vid-c'] });
+  expect(refused.deps.appendAuditEvent.mock.calls).toEqual([['admin_video_script_auto_approve', expect.objectContaining({ ok: false, error: 'queue full' })]]);
+
+  const p = await closedProject('vid-c');
+  p.ipcDeps.videoReview = { ...videoReview, writeDecision: async () => ({ ok: false, error: 'disk full' }) };
+  expect(await p.run()).toEqual({ approved: [], failed: ['vid-c'] });
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(p.deps.appendAuditEvent.mock.calls).toEqual([['admin_video_script_auto_approve', expect.objectContaining({ ok: false, error: expect.stringContaining('disk full') })]]);
+});
+
 /** setup() with a closed session and a launcher that opens an active one. */
 async function closedTool(over) {
   const sessions = { e1: { status: 'completed' } };
@@ -1367,7 +1398,7 @@ async function closedTool(over) {
     sessions.fresh = { status: 'active', source: { externalRef: payload.externalRef } };
     return { ok: true, epicId: 'fresh' };
   });
-  return { ...await setup({ readActiveIndex: () => ({ sessions }), startExternalNewSession: launch, ...over }), launch };
+  return { ...await setup({ readActiveIndex: () => ({ sessions }), startExternalNewSession: launch, ...over }), launch, sessions };
 }
 
 test('click: a project Video tool opens its session with the recorded inputs filled in', async () => {
@@ -1392,6 +1423,35 @@ test('click: a tool that is gone, or whose inputs no longer fit, opens nothing',
     expect(x.deps.createPrd).not.toHaveBeenCalled();
     expect(fs.existsSync(decisionPath(x.cwd))).toBe(false);
   }
+});
+
+test('click: a tool that cannot run is refused on every channel before a session opens', async () => {
+  const refusal = { ok: false, error: 'persona demo-video-builder is not installed for this project' };
+  const x = await closedTool();
+  const { cwd, deps, decide, retry, handlers, launch, sessions } = x;
+  const cannotRun = async (click) => {
+    deps.createPrd.mockClear();
+    deps.checkProjectVideoToolRunnable.mockImplementation(async () => refusal);
+    expect(await click()).toEqual(refusal);
+    expect(deps.createPrd).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  };
+  await cannotRun(() => decide({ decision: 'approve' }));
+  await cannotRun(() => decide({ decision: 'changes', note: 'slower' }));
+  expect(fs.existsSync(decisionPath(cwd))).toBe(false);
+
+  sessions.e1.status = 'active';
+  deps.checkProjectVideoToolRunnable.mockImplementation(async () => ({ ok: true }));
+  expect((await decide({ decision: 'approve' })).ok).toBe(true);
+  const { slug } = (await videoReview.readReview(cwd, ENTRY)).dispatch;
+  deps.loadJobs.mockImplementation(async () => [{ slug, cwd, status: 'failed', finishedAt: new Date().toISOString() }]);
+  deps.readHistoryTail = async () => '';
+  sessions.e1.status = 'completed';
+  await cannotRun(retry);
+
+  fs.writeFileSync(path.join(entryDir(cwd), 'index.html'), '<p>v</p>');
+  fs.writeFileSync(path.join(entryDir(cwd), 'meta.json'), '{}');
+  await cannotRun(() => handlers['project-videos:rebuild-with-script']({}, { cwd, entryId: ENTRY, script: SCRIPT }));
 });
 
 // ── autoApproves: which waiting drafts the app approves itself ──

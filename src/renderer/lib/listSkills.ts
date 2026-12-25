@@ -26,7 +26,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
  * `nested: false` (default true). The only skills-folder walker, shared by
  * every skills listing so skill-discovery rules can't silently diverge.
  *
- * Failures (listDir `ok: false`, rejected readText) are returned in `errors`
+ * Failures (listDir `ok: false`, readText rejected or resolved with `error`) are returned in `errors`
  * alongside whatever did list; callers decide how to surface them.
  */
 export async function listSkillEntries(
@@ -55,7 +55,12 @@ export async function listSkillEntries(
     if (active >= READ_CONCURRENCY) await new Promise<void>((r) => waiting.push(r))
     active++
     try {
-      return await window.api.config.readText(path)
+      const r = await window.api.config.readText(path)
+      if (r.error) {
+        errors.push({ path, error: r.error })
+        return null
+      }
+      return r
     } catch (e) {
       errors.push({ path, error: msg(e) })
       return null

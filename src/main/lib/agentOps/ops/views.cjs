@@ -83,7 +83,7 @@ function defaultImpl() {
     mcpStatus: notWired('mcpStatus'),
     mcpCheckServer: notWired('mcpCheckServer'),
     packsList: () => require('../../packs/packsIpc.cjs').listPacksForDisplay(),
-    pluginsList: () => require(M + 'pluginInstall.cjs').listInstalled(),
+    pluginsList: () => require(M + 'pluginInstall.cjs').listInstalled(undefined, { strict: true }),
     // desktop.view (desktopIpc.cjs readSettings default)
     desktopSettings: () => require('../../desktop/desktopSettings.cjs').readDesktopSettings(),
     // project.view

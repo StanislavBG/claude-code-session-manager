@@ -263,19 +263,41 @@ async function update({ slug, marketplaceName }) {
 // delegationReadiness's check).
 const PLUGIN_KEY_RE = /^[a-z0-9][a-z0-9._\-]*@[a-z0-9][a-z0-9._\-]*$/i;
 
-/** @param {string} [home] */
-function listInstalled(home) {
+/**
+ * Parsed JSON of `file`, or null when it is missing. Unreadable or invalid JSON is also null,
+ * unless `strict`, which throws an error naming the file (never quoting its content: settings.json
+ * can hold secrets, and JSON.parse messages include a snippet).
+ * @param {string} file @param {boolean} strict
+ */
+function readPluginJson(file, strict) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    const err = /** @type {NodeJS.ErrnoException} */ (e);
+    if (!strict || err.code === 'ENOENT') return null;
+    throw new Error(`could not read ${file}: ${err.message}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    if (!strict) return null;
+    throw new Error(`could not read ${file}: not valid JSON`);
+  }
+}
+
+/**
+ * @param {string} [home]
+ * @param {{ strict?: boolean }} [opts]  strict: throw when a plugin file exists but cannot be read or parsed
+ */
+function listInstalled(home, { strict = false } = {}) {
   const h = home || os.homedir();
   let installed = {};
   let enabledMap = {};
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'));
-    if (raw && typeof raw.plugins === 'object' && raw.plugins && !Array.isArray(raw.plugins)) installed = raw.plugins;
-  } catch { /* missing/invalid => none installed */ }
-  try {
-    const st = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
-    if (st && typeof st.enabledPlugins === 'object' && st.enabledPlugins) enabledMap = st.enabledPlugins;
-  } catch { /* none enabled */ }
+  const raw = readPluginJson(path.join(h, '.claude', 'plugins', 'installed_plugins.json'), strict);
+  if (raw && typeof raw.plugins === 'object' && raw.plugins && !Array.isArray(raw.plugins)) installed = raw.plugins;
+  const st = readPluginJson(path.join(h, '.claude', 'settings.json'), strict);
+  if (st && typeof st.enabledPlugins === 'object' && st.enabledPlugins) enabledMap = st.enabledPlugins;
   return Object.keys(installed).map((key) => {
     const at = key.lastIndexOf('@');
     const rec = Array.isArray(installed[key]) ? installed[key][0] : installed[key];
@@ -361,7 +383,7 @@ function registerPluginInstallHandlers() {
 
   ipcMain.handle('plugins:list', async (_e, payload) => {
     schemas.pluginsList.parse(payload ?? {});
-    return listInstalled();
+    return listInstalled(undefined, { strict: true });
   });
 
   ipcMain.handle('plugins:set-enabled', async (_e, payload) => setPluginEnabled(payload));

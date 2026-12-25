@@ -856,6 +856,17 @@ test('no catalog entry claims only a human creates Epics; the script-press recip
   expect(recipe.steps.join('\n')).toContain('caller');
 });
 
+test('script-press recipe: a scripted press approves itself, and a timeout or a replaced entry is explained', () => {
+  const text = MCP_RECIPES.find((r) => r.id === 'script-press-demo-video').steps.join('\n');
+  expect(text).not.toContain('only the human approves');
+  expect(text).toContain('A scripted press approves its own script');
+  expect(text).toContain('reviewFirst is accepted and has no effect');
+  expect(text).toMatch(/503.*may still start.*same externalRef/);
+  expect(text).toContain('failed with supersededBy');
+  const review = MCP_TOOL_CATALOG.find((e) => e.name === 'project_video_review_write');
+  expect(review.purpose).toContain('approves a script-started Demo Video automatically');
+});
+
 test('task_list catalog text names the provider field and filter', () => {
   const e = MCP_TOOL_CATALOG.find((x) => x.name === 'task_list');
   expect(e.purpose).toContain('provider');

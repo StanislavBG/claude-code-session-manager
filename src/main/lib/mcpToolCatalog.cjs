@@ -631,11 +631,13 @@ const MCP_TOOL_CATALOG = [
     group: 'project-home',
     purpose: 'Save review material (text up to 32000 characters, such as a whole episode script, and 1-6 images, such as a storyboard contact sheet) '
       + "for a review-stage Project Video tool run, via the session-manager app's admin API. Saving again replaces the previous material. "
-      + 'It cannot approve, ask for changes or retry: only a human click in Project Home ▸ Video can.',
+      + 'It cannot approve, ask for changes or retry. When a person started the video, only a human click in Project Home ▸ Video can. '
+      + 'The app approves a script-started Demo Video automatically.',
     summary: 'Save a script and images for a human to review a video.',
     whenToUse: 'Use at the end of a review-stage Project Video tool run, once the material the human must check is ready: pass the `videoId` '
       + 'the run was dispatched for, the review `text`, and `imagePaths` (absolute .png/.jpg/.jpeg/.webp files, each at most 2 MiB). '
-      + 'Then stop and say the material waits for the human in Project Home ▸ Video.',
+      + 'Then stop. For a video a person started, say the material waits for the human in Project Home ▸ Video; '
+      + 'a script-started Demo Video needs no human, so do not say it waits for one.',
     whenNotToUse: 'Never use it to record a decision — a call carrying decision, status, approved or approvedAt is refused, and no tool can '
       + 'approve, ask for changes or retry. Do not use for the finished video — use project_video_write. The call is refused when the entry '
       + 'has no recorded dispatch, for text outside 1-32000 characters, and for images that are not PNG, JPEG or WebP.',
@@ -1307,9 +1309,10 @@ const MCP_RECIPES = [
         + '-H "Authorization: Bearer $(jq -r .token ~/.claude/session-manager/admin-api.json)" -H \'Content-Type: application/json\' '
         + '-d \'{"cwd":"/abs/project","kind":"Blog post","target":"https://example.com/blog/hello","externalRef":"hello"}\'. '
         + 'Optional keys: length, style, character, voiceId, focus, reviewFirst, and caller { pipeline, runId, step, attempt } (recorded on the Epic as source.startedBy.caller), e.g. "caller":{"pipeline":"blog-videos","runId":"run-42","step":"render","attempt":1}; a press from an SM chat records that chat\'s Epic automatically (fromEpicId). Success is { ok, entryId, epicId, slug, stage }; the same externalRef again answers { ok, existing: true, entryId, epicId } instead of a second run.',
-      'Read the outcome with GET /admin/project-home/videos/status?cwd=<encoded>&id=<entryId> (same bearer token): state is queued, running, awaiting_review, saved (files.index/meta/mp4/poster, absolute paths), season-complete or failed (reason).',
+      'A 503 that says it timed out does not mean nothing started: the video may still start. Press again with the same externalRef, so send one on every press. While the first launch is unsettled the answer is 409 already_building; once its entry exists the answer is existing: true with its entryId.',
+      'Read the outcome with GET /admin/project-home/videos/status?cwd=<encoded>&id=<entryId> (same bearer token): state is queued, running, awaiting_review, saved (files.index/meta/mp4/poster, absolute paths), season-complete or failed (reason). An entry replaced by another one for the same video reads failed with supersededBy: read the status of that entry id instead.',
       '409 already_building means a Demo Video job for this project is already pending or running — retry later; never loop tightly.',
-      'With Review first (reviewFirst: true) the run stops at awaiting_review: only the human approves or asks for changes in Project Home > Video, then the final video builds. A script just keeps reading the status.',
+      'A scripted press approves its own script: the run drafts it, the app approves it and the final video builds, with no human step. reviewFirst is accepted and has no effect. awaiting_review is a short state between the two; a script just keeps polling through it. A refused approval is tried again every 5 minutes while the switch is on.',
     ],
   },
 ];

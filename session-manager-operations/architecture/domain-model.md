@@ -142,7 +142,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   human prompt ledger; rule: [tasks.md](tasks.md#post-admintasksswitch--set-the-switch-on-the-humans-words)); a script, job or Task never can. Every scripted press
   (`POST /admin/project-home/videos/run`) mints through the existing press path (`chat:external-new-session`,
   the same single mint authority), so it is never a third Epic creator, and its review is
-  approved automatically. Routes, answers, idempotency and status:
+  approved automatically. When the session of a waiting script-started entry was closed, the app rebuilds that entry in
+  one fresh session through the same press path, under the same switch, so this adds no Epic creator either. Routes, answers, idempotency and status:
   [project-pages README](../project-pages/README.md#scripted-demo-video-press).
 - **A Project Home tool is app-level, not per project.** A macro with `surface: 'project-home'` (Project Home ▸
   Tools, plus the Pages / Videos library built-ins) is part of Session Manager and shown in every project

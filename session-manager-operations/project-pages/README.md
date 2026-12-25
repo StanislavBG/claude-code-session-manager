@@ -315,18 +315,21 @@ records live in the entry's `review/` folder, written as writer `project-home` t
 | --- | --- | --- |
 | `dispatch.json` | the app (`macroJobIpc.cjs` → `recordDispatch`) | each time the tool's job is queued: `{entryId, macroId, epicId, slug, stage, inputValues, extraInstructions, dispatchedAt}` |
 | `material.json` + `image-1.<ext>` .. `image-N.<ext>` | `project_video_review_write` → `POST /admin/project-home/videos/review/write` → `writeMaterial` | the review-stage run: text (<=32000 chars) + 1-6 PNG/JPEG/WebP images (<=2 MiB each, checked by magic bytes); refused without a `dispatch.json`; replaces the earlier material and images |
-| `decision.json` | **only** the human decision (`project-videos:review-decide` → `writeDecision`) | `approve` (with `at`) or `changes` (with `note`); refused without material or when already decided |
+| `decision.json` | a human decision (`project-videos:review-decide` → `writeDecision`), the scripted auto-approval (`autoApproveScripted` → `writeDecision`, `by.via: 'script'`), or a duplicate's close (`writeSuperseded`) | `approve` (with `at`) or `changes` (with `note`, human only): refused without material or when already decided; `superseded` (with `supersededBy`): only on a waiting script-started entry |
 
 Material limits (`writeMaterial`): `text` is 1-32000 characters (`REVIEW_TEXT_MAX`) and `images`
 is 1-6 items (`REVIEW_IMAGES_MAX`); anything else is refused. An approval's `decision.json` keeps
 `at` — the exact time text of the approval line (`formatLocalAt`, e.g. `2026-11-22 13:05 PST`, a
 1-40 char single line) that the final run's goal carries as `Review: approved by the owner at <at>`.
 
-No agent tool or route writes `decision.json`. `reviewStatus` derives `building` / `waiting` /
-`approved` / `changes-requested` from the newest record; a `'final'` dispatch record never changes
+`decision.json` is written by a human decision, by the scripted auto-approval, or as `superseded`
+when another entry for the same video replaces this one. No agent can decide: the review-write
+route refuses a body that carries a decision, and the app itself settles a script-started entry
+after the write (see [Scripted Demo Video press](#scripted-demo-video-press)). `reviewStatus`
+derives `building` / `waiting` / `approved` / `changes-requested` / `superseded` from the newest record; a `'final'` dispatch record never changes
 the review status (it never outranks a decision), so an approved entry stays `approved` while its
 final run builds or fails. `project-videos:review-list` lists them, each with its `job` and
-`canRetry`.
+`canRetry`, and leaves out superseded entries.
 
 **Retry** (`project-videos:review-retry` → `videoReviewIpc.retry`). Offered (`canRetry`, `retryable`)
 only on an approved entry whose recorded `'final'` run's job failed, and only to a human click on that
@@ -335,7 +338,7 @@ It re-dispatches the final stage once (one in-flight decide/retry per entry) wit
 and the original `Review: approved by the owner at <at>` (the `at` in `decision.json`) and
 `Replace entry: <id>` lines; it writes no decision, never re-runs the review stage, and archives
 the failed job's old slug (best effort).
-Why only a human approves: [domain-model.md](../architecture/domain-model.md).
+Why only a human approves a video a person started: [domain-model.md](../architecture/domain-model.md).
 
 ### Scripted Demo Video press
 
@@ -378,19 +381,28 @@ Answers, checked in this order (a refusal launches nothing):
 | 400 | `{ ok:false, error }` | bad body or cwd |
 | 403 | `scripts_not_allowed` + `reason` | the switch is off for that project |
 | 400 | `{ ok:false, error }` | a bad press choice, an unknown `voiceId`, a bad `externalRef` |
-| 200 | `{ ok, existing:true, entryId, epicId, slug, alreadyRunning }` | a run with the same cwd + `externalRef` exists |
-| 409 | `already_building` (+ `activeSlug`) | a Demo Video job for the cwd is pending, held or running |
-| 503 | `{ ok:false, error }` | no app window answered, the queue could not be read, or no entry id came back |
+| 200 | `{ ok, existing:true, entryId, epicId, slug, alreadyRunning }` | an entry with the same cwd + `externalRef` exists |
+| 409 | `already_building` (+ `activeSlug`) | a Demo Video job for the cwd is pending, held or running, a launch there is still unanswered, or the Epic for this `externalRef` has no entry yet |
+| 503 | `{ ok:false, error }` | no app window answered in time (the video may still start), the queue or the `externalRef` could not be read, or no entry id came back |
 | 200 | `{ ok, entryId, epicId, slug, stage }` | the press started |
 
 The press goes through the same renderer press path as a human press (`chat:external-new-session`
 → `launchSession`), so it mints one Epic through the existing mint authority with the human
 press's persona, checks and review stage. Each run is recorded in the machine-level ledger
-`video-script-runs.json` (its only writer is this route, ≤ 200 runs per project) and audited as
-`admin_video_script_run`.
+`video-script-runs.json` (≤ 200 runs per project; written by this route, and by
+`scriptedApprovalRetry.cjs` when it approves an entry the ledger missed or moves one to a fresh
+session) and audited as `admin_video_script_run`.
 
-**Idempotency.** With `externalRef`, a repeat call with the same cwd + ref answers the first run
-(`existing: true`) instead of pressing again; concurrent identical calls share one launch
+**Late launch.** The route waits 30 s for the app window, then answers 503. The launch may still
+finish. Its result is heard for 15 more minutes and then recorded and audited like any other run,
+with `late: true` in the audit event. Until it is heard or that time is over, another press in the
+project gets 409. After a timeout, press again with the same `externalRef`.
+
+**Idempotency.** With `externalRef`, a repeat call with the same cwd + ref answers the existing entry
+(`existing: true`) instead of pressing again. The lookup (`scriptedEntries.findScriptedByRef`) reads
+the ledger and also each entry's Epic, whose `source` keeps the `externalRef` and says a script
+started it, so a run the ledger missed is still found. An active Epic under 15 minutes old with no
+entry yet answers 409; concurrent identical calls share one launch
 (`withExternalRefLock`). Without it, only the 409 stops a second press.
 
 **Status** — `GET /admin/project-home/videos/status?cwd=&id=<entryId>` (read-only; `id` must match
@@ -400,17 +412,31 @@ press's persona, checks and review stage. Each run is recorded in the machine-le
 | --- | --- |
 | `season-complete` | `videos/<id>/outcome.json` (`reason` = its text) |
 | `saved` | `index.html` + `meta.json` (`files.index`/`meta`/`mp4?`/`poster?`, absolute, only those that exist) |
-| `awaiting_review` | `review/material.json`, not yet approved |
-| `queued` / `running` / `failed` | the job row for the final run once approved, else the ledger's slug (`reason` = its one line; a completed job with nothing saved is `failed`) |
+| `failed` + `supersededBy` | the entry was replaced: `reason` and `supersededBy` name the entry to read instead |
+| `awaiting_review` | `review/material.json`, not yet approved; a short state for a scripted press, so keep polling |
+| `queued` / `running` / `failed` | the job row for the final run once approved, else the ledger's slug, else the entry's own dispatch record (`reason` = its one line; a completed job with nothing saved is `failed`) |
 
 An id with neither a ledger run nor an entry folder is 404.
 
 **A scripted press approves its own review.** Every scripted press runs the review stage, and the
-review-write route approves the draft at once (`videoReviewIpc.autoApproveScripted`, `by.via:
-'script'`). A refused approval is tried again 30 s after boot and every 5 min
-(`scriptedApprovalRetry.cjs`) while the switch is on and the entry's session is active: one build
-per project per pass; "already building" waits, any other error stops after 3 tries until the app
-restarts. An entry whose session was completed is never retried.
+review-write route settles the draft at once (`scriptedApprovalRetry.settleScriptedEntry` →
+`videoReviewIpc.autoApproveScripted`, `by.via: 'script'`), whether or not the ledger lists the
+entry. A draft still waiting is tried again 30 s after boot and every 5 min while the switch is on:
+one build per project per pass; "already building" waits, any other error stops after 3 tries until
+the app restarts or a new draft is saved.
+
+**Duplicates.** Entries with the same `externalRef` are one video; without a ref, entries waiting
+side by side with the same kind and target are. Only one is built: a recorded run first, then the
+newest draft. The others are closed as `superseded` once another entry of the group is saved, or is
+approved and its final job has not failed. Until then they wait, and the newest one takes over when
+the first one's final job failed or its approval failed 3 times.
+
+**Closed session.** When the entry's session was completed, the entry is built in one fresh session,
+opened through the same press path and only while the switch is on. Its Epic carries `externalRef`
+`rebuild:<entryId>`, so a later try or an app restart reuses it while it is active. The entry keeps
+its id and its own `externalRef`; the ledger then points at the new Epic. No session is opened while
+another Demo Video job of the project is queued or running. A fresh session still not approved
+after 15 minutes counts as one failed try.
 
 ### Write tools and routes
 

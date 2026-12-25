@@ -6,7 +6,8 @@ favorite setup into a single button.</p>
 
 <h2>One agent, many Missions</h2>
 
-<p>An agent is who does the work. A Mission is the job it is doing right now. sm can build a piece
+<p>An agent sets what a run can reach: its tools, and the outside services it may use. A Mission is
+the job it is doing right now. sm can build a piece
 of your project, check finished work, read a plan before it starts, write a Project Home page or
 make a demo video. It is the same agent each time. Only the Mission changes.</p>
 
@@ -19,6 +20,73 @@ so the plan gets a true second look.</p>
 <aside class="manual-analogy"><strong>Think of it like this:</strong> sm is one skilled worker with
 a rack of uniforms. For each job it puts on the right one and picks up the right tools. It is still
 the same worker underneath.</aside>
+
+<h2>The Agents page has three views</h2>
+
+<p>On Home, open <strong>Agents</strong> from the sidebar. A switch at the top moves between three
+views:</p>
+
+<ul>
+  <li><strong>Agents</strong> — who can do the work, and what each one can reach. This is the only
+  view where you change things.</li>
+  <li><strong>Missions</strong> — the jobs an agent can be given.</li>
+  <li><strong>Tools</strong> — who can use what.</li>
+</ul>
+
+<p>Missions and Tools are read-only. You can look around in them without changing anything. Each view
+has its own filter box.</p>
+
+<h2>claude — the agent that is already there</h2>
+
+<p>The first card in the Agents view is <strong>claude</strong>, marked <strong>Built in — your
+general agent</strong>. It is plain Claude Code, just as you would run it yourself. New sessions start
+on it. Pick sm instead when you want help with Session Manager itself, such as the Scheduler, releases
+and hot keys.</p>
+
+<p>claude has no agent file, so there is nothing to edit or delete. Its card says <strong>Everything
+allowed</strong>: Session Manager takes no tools away from it. It uses your own Claude settings, and
+those still count.</p>
+
+<p>Click the card to open its page. You see the model it uses and a <strong>Project</strong> menu.
+Pick a project there to see what a claude session starts with in that project. Press <strong>← All
+agents</strong> to go back.</p>
+
+<h2>What a session starts with</h2>
+
+<p>An agent reads a lot before it reads your first message. claude's page shows all of it, in four
+layers:</p>
+
+<table class="manual-table">
+  <thead><tr><th>Layer</th><th>What is in it</th></tr></thead>
+  <tbody>
+    <tr><td>Anthropic</td><td>What is built into Claude Code: its own instructions and tools. You
+    can't change this part.</td></tr>
+    <tr><td>Your system</td><td>What you set up for every project: your <code>CLAUDE.md</code> file,
+    settings, MCP servers, skills and plugins.</td></tr>
+    <tr><td>Project</td><td>What this one project adds: its own <code>CLAUDE.md</code>, memory index,
+    MCP servers, skills and hooks. You see it once a project is picked.</td></tr>
+    <tr><td>This session</td><td>The Mission and goal you give when the session starts.</td></tr>
+  </tbody>
+</table>
+
+<p>Press <strong>Open ›</strong> on a row to go to the place where you can change it.</p>
+
+<p>At the top is a number, such as "about 30k tokens". A token is a small piece of text, often part of
+a word. The number is not a guess. It is measured from the latest claude session in that project. So
+if you change something, the number moves only after you run a new session there. If there is nothing
+to measure, it says <strong>No claude session measured here yet</strong>.</p>
+
+<p>The bar under the number splits it into <strong>Built-in</strong>, <strong>Your system</strong> and
+<strong>Project</strong>. The last two are worked out from the size of your files. Built-in is
+everything left over.</p>
+
+<p>Your other agents have this too. Open one and click <strong>What it starts with</strong> near the
+bottom of its sheet. It uses the project you have open, and it measures that agent's own latest
+session. It works only for agents that run on Claude Code.</p>
+
+<aside class="manual-tip"><strong>Try this:</strong> look for a row with a large token number. A long
+<code>CLAUDE.md</code> is read at the start of every session, so making it shorter helps all of
+them.</aside>
 
 <h2>If you used the older agent files</h2>
 
@@ -40,14 +108,9 @@ set that in sm instead. If you added rules of your own, copy them into your proj
 
 <h2>Write an agent in plain English</h2>
 
-<p>sm is all most people need. You can still add an agent of your own, and it takes no coding. On
-Home, open <strong>Agents</strong> from the sidebar. Its Personas tab lists the agents on your
-machine: sm, plus any you've added. Each one is a small text file with a few labeled parts, called
-fields. You fill them in, and the agent is ready to work.</p>
-
-<p>New sessions start on claude, which is plain Claude with no agent. claude appears in the New
-Session picker but not in the Agent Library, because it has no file. Pick sm when you want help with
-Session Manager itself, such as the Scheduler, releases and hot keys.</p>
+<p>sm is all most people need. You can still add an agent of your own, and it takes no coding. In
+the Agents view, press <strong>+ New</strong>. Apart from claude, every agent there is a small text
+file with a few labeled parts, called fields. You fill them in, and the agent is ready to work.</p>
 
 <ul>
   <li><strong>name</strong> — the file's short label, all lowercase with hyphens, like
@@ -118,9 +181,9 @@ you can move its content into the project's own docs.</p>
 work in the background, it picks the Mission for you, such as building a work order or checking a
 finished plan. You never choose those background ones by hand.</p>
 
-<p>Every Session carries exactly one Mission, alongside its Agent. Where the Agent answers "who's
-doing this work," the Mission answers "what kind of work is it." You can see the Missions a Session
-can have on the Agents page, in its Tags tab.</p>
+<p>Every Session carries exactly one Mission, alongside its Agent. The Agent
+answers "what can this run reach?" The Mission answers "what is the job?" You can see them all in the
+Missions view of the Agents page.</p>
 
 <p>Three Missions show up as buttons when you start a Session by hand:</p>
 
@@ -144,19 +207,48 @@ goal. Discussion's, for example, tells the agent plainly that the point is a dec
 change. That's why swapping Missions changes how a Session behaves, even with the same goal typed
 in and the same agent doing the work.</p>
 
-<p>The Tags tab is read-only. It shows each Mission, the opening instruction it carries, and the
-agents connected to it. To connect an agent to a Mission, open that agent on the Personas tab and
-click the Mission in its tags field. Click it again to remove it.</p>
+<p>The Missions view puts them in three groups:</p>
+
+<ul>
+  <li><strong>You start</strong> — the work a Session is opened for, such as Feature or Bug.</li>
+  <li><strong>Run as jobs</strong> — Missions that come with the app and mostly run in the
+  background. Each card names the tools that job uses.</li>
+  <li><strong>This project's</strong> — Missions a project keeps in its own
+  <code>.claude/missions/</code> folder. Pick the project from the menu beside the title.</li>
+</ul>
+
+<p>Click a card to read the Mission's full instructions and see <strong>What starts it</strong>. The
+cards under You start also list the <strong>Agents that carry it</strong>. Click a name there to open
+that agent.</p>
+
+<p>The Missions view is read-only. To connect an agent to a Mission, open that agent in the Agents
+view. Under its name, open <strong>edit name · colour · missions</strong>. Click a Mission in the
+<strong>missions</strong> field to add it, and click it again to remove it. Then press
+<strong>Save</strong>. New Session then offers that Mission for this agent.</p>
 
 <p>Why only there? The connection is saved inside the agent's own file, so the agent is the one
-place to change it — click an agent's name on the Tags tab and you land right on it. What you
-can't do is add a brand-new Mission to that tab. The list there is fixed on purpose,
-so it stays small and every Session means the same thing by "Feature" or "Bug."</p>
+place to change it. The You start list is fixed on purpose. It stays small, and every Session means
+the same thing by "Feature" or "Bug."</p>
 
-<h2>The Agents tab — roster and character sheet</h2>
+<h2>The Tools view — who can use what</h2>
 
-<p>The <strong>Agents</strong> tab opens on the roster: a grid of character cards, one per agent, with a
-<strong>Filter agents</strong> box, state chips (All, Undecided, Equipped, Bare, Unbound) and a
+<p>The Tools view answers one question: who can touch this? It has three lists: <strong>MCP
+servers</strong>, <strong>Built-in tools</strong> and <strong>Packs</strong>. An MCP server is a link
+to an outside service. A pack is a bundle of skills.</p>
+
+<p>Each row names one tool and the agents and Missions that can use it. claude is on every row,
+because it is allowed everything. If a row has many names, press the <strong>+</strong> number to see
+the rest. A <strong>risky</strong> badge marks a tool to be careful with. A server also shows whether
+it is <strong>connected</strong>, <strong>not connecting</strong>, <strong>not checked</strong> or
+<strong>not set up here</strong>.</p>
+
+<p>This view is read-only. Click an agent's name to open it, and change what it can use there. Click a
+Mission's name to read that Mission.</p>
+
+<h2>The Agents view — roster and character sheet</h2>
+
+<p>The <strong>Agents</strong> view opens on the roster: a grid of character cards, one per agent, with a
+filter box, state chips (All, Undecided, Equipped, Bare, Unbound) and a
 <strong>+ New</strong> button. Open an agent and its sheet appears next to a collapsible agent rail on
 the left; the <strong>«</strong> / <strong>»</strong> button expands the rail into the full list or
 folds it to a column of avatars.</p>
@@ -164,8 +256,8 @@ folds it to a column of avatars.</p>
 <p>The sheet header shows the agent's name and its loadout state. If any project has its own
 agent file with the same name, a notice under the header names those projects and says Session
 Manager ignores their copy. Below the header the sheet has two columns. The centre column holds the
-description, the <strong>This agent</strong> card, the <strong>Gear</strong> panel and the
-personality text. The right column holds the read-only <strong>Root</strong> card. Edits show
+description, the <strong>This agent</strong> card, the <strong>Gear</strong> panel, the
+personality text and <strong>What it starts with</strong>. The right column holds the read-only <strong>Root</strong> card. Edits show
 <strong>No unsaved changes</strong> or a Save prompt (Ctrl S), and <strong>Delete</strong> removes
 the agent.</p>
 
@@ -300,14 +392,18 @@ on the storyboard. The crew doesn't shoot the film until the director says yes.<
     work, and you set its model and effort once, in sm.</li>
     <li>Old agent files you never edited were backed up and removed. Edited ones were kept, but no
     longer run anything.</li>
+    <li>An agent is what a run can reach. A Mission is the job. The Agents page shows both, plus a
+    Tools view of who can use what. Missions and Tools are read-only.</li>
+    <li>claude is built in, is allowed everything and has no file. Its page shows the four layers a
+    session starts with, and a token number measured from the latest session.</li>
     <li>You can still write your own agent: a plain text file with a name, a description,
     instructions, and an optional model.</li>
     <li>Models differ in price and power: cheap models for simple, read-only work; Opus for real
     judgment calls.</li>
     <li>An agent lives on your machine and is edited in one place; a project adds its own instructions,
     MCP servers and skills to any agent working there, but never changes the agent.</li>
-    <li>A Mission sets what kind of work a Session is and what it reads before your goal; the
-    list in the Tags tab is fixed, and you connect an agent to a Mission on the agent itself.</li>
+    <li>A Mission sets what kind of work a Session is and what it reads before your goal; you
+    connect an agent to a Mission on the agent itself.</li>
     <li>Scoping an agent to a project turns it into a one-click Action button — a shortcut to a
     normal new Session, never a second way to create one.</li>
     <li>A Project Video tool belongs to one project and shows only in its Project Home › Videos; a

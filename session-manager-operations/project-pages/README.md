@@ -315,14 +315,15 @@ records live in the entry's `review/` folder, written as writer `project-home` t
 | --- | --- | --- |
 | `dispatch.json` | the app (`macroJobIpc.cjs` → `recordDispatch`) | each time the tool's job is queued: `{entryId, macroId, epicId, slug, stage, inputValues, extraInstructions, dispatchedAt}` |
 | `material.json` + `image-1.<ext>` .. `image-N.<ext>` | `project_video_review_write` → `POST /admin/project-home/videos/review/write` → `writeMaterial` | the review-stage run: text (<=32000 chars) + 1-6 PNG/JPEG/WebP images (<=2 MiB each, checked by magic bytes); refused without a `dispatch.json`, or when the draft was cancelled after its dispatch; replaces the earlier material and images |
-| `decision.json` | a human decision (`project-videos:review-decide` → `writeDecision`), the scripted auto-approval (`autoApproveScripted` → `writeDecision`, `by.via: 'script'`), or a duplicate's close (`writeSuperseded`) | `approve` (with `at`), `changes` (with `note`, human only) or `cancel` (do not build this draft; starts no job, deletes nothing): refused without material or when already decided; `superseded` (with `supersededBy`): only on a waiting script-started entry |
+| `decision.json` | a human decision (`project-videos:review-decide` → `writeDecision`), the scripted auto-approval (`autoApproveScripted` → `writeDecision`, `by.via: 'script'`), a rebuild of a finished video (`project-videos:rebuild-with-script` → `writeRebuildApproval`), or a duplicate's close (`writeSuperseded`) | `approve` (with `at`), `changes` (with `note`, human only) or `cancel` (do not build this draft; starts no job, deletes nothing): refused without material or when already decided; a rebuild's `approve` replaces any earlier decision and needs no material, only a saved video and a `'final'` dispatch; `superseded` (with `supersededBy`): only on a waiting script-started entry |
 
 Material limits (`writeMaterial`): `text` is 1-32000 characters (`REVIEW_TEXT_MAX`) and `images`
 is 1-6 items (`REVIEW_IMAGES_MAX`); anything else is refused. An approval's `decision.json` keeps
 `at` — the exact time text of the approval line (`formatLocalAt`, e.g. `2026-11-22 13:05 PST`, a
 1-40 char single line) that the final run's goal carries as `Review: approved by the owner at <at>`.
 
-`decision.json` is written by a human decision, by the scripted auto-approval, or as `superseded`
+`decision.json` is written by a human decision, by the scripted auto-approval, by a rebuild of a
+finished video (Edit script & rebuild, recorded as the owner's approval), or as `superseded`
 when another entry for the same video replaces this one. No agent can decide: the review-write
 route refuses a body that carries a decision, and the app itself settles a script-started entry
 after the write (see [Scripted Demo Video press](#scripted-demo-video-press)). `reviewStatus`

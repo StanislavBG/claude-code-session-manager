@@ -616,6 +616,71 @@ test('rebuild-with-script refusals dispatch nothing', async () => {
   expect(d.deps.createPrd).toHaveBeenCalledTimes(1);
 });
 
+/** A finished entry whose redraft waits for review, then gets `decision`. */
+async function finishedRedraft(decision) {
+  const ctx = await finished();
+  const { macroId, epicId, inputValues, extraInstructions } = ctx.rev.dispatch;
+  await videoReview.recordDispatch(ctx.cwd, ENTRY, { macroId, epicId, inputValues, extraInstructions, slug: 'short-video-build-2', stage: 'review' });
+  expect((await videoReview.writeMaterial(ctx.cwd, ENTRY, { text: 'redraft', images: [{ bytes: PNG }] })).ok).toBe(true);
+  expect((await ctx.decide(decision)).ok).toBe(true);
+  ctx.deps.createPrd.mockClear();
+  return ctx;
+}
+
+async function expectRebuildApprovedAndRetryable(ctx) {
+  const { cwd, deps, handlers, rebuild, retry } = ctx;
+  const listed = async () => (await handlers['project-videos:review-list']({}, { cwd })).find((e) => e.entryId === ENTRY);
+  const r = await rebuild({ script: SCRIPT });
+  expect(r).toMatchObject({ ok: true, stage: 'final' });
+  expect(await listed()).toMatchObject({ status: 'approved', canRetry: false });
+  const goal = deps.createPrd.mock.calls[0][0].goal;
+  const { decision } = await videoReview.readReview(cwd, ENTRY);
+  expect(decision).toMatchObject({ entryId: ENTRY, decision: 'approve', by: { via: 'human' } });
+  expect(/Review: approved by the owner at (.+)/.exec(goal)[1].trim()).toBe(decision.at);
+
+  deps.loadJobs.mockImplementation(async () => [{ slug: r.slug, cwd, status: 'failed', finishedAt: new Date().toISOString() }]);
+  expect(await listed()).toMatchObject({ status: 'approved', canRetry: true });
+  const again = await retry();
+  expect(again).toMatchObject({ ok: true, stage: 'final' });
+  expect(again.slug).not.toBe(r.slug);
+  expect(deps.createPrd).toHaveBeenCalledTimes(2);
+}
+
+test.each([
+  ['cancelled', { decision: 'cancel' }],
+  ['changes-requested', { decision: 'changes', note: 'slower' }],
+])('rebuild after a %s redraft reads approved; a failed final run can be retried', async (status, decision) => {
+  const ctx = await finishedRedraft(decision);
+  expect((await videoReview.readReview(ctx.cwd, ENTRY)).status).toBe(status);
+  await expectRebuildApprovedAndRetryable(ctx);
+});
+
+test('rebuild of an approved finished video stays approved and keeps Retry; the approval is the new one', async () => {
+  const ctx = await finished({ now: vi.fn(() => new Date('2026-11-22T12:00:00Z')) });
+  const before = JSON.parse(fs.readFileSync(decisionPath(ctx.cwd), 'utf8'));
+  ctx.deps.now.mockImplementation(() => new Date('2026-11-23T12:00:00Z'));
+  await expectRebuildApprovedAndRetryable(ctx);
+  expect(JSON.parse(fs.readFileSync(decisionPath(ctx.cwd), 'utf8')).at).not.toBe(before.at);
+});
+
+test('rebuild: a refused dispatch leaves decision.json unchanged', async () => {
+  const ctx = await finishedRedraft({ decision: 'cancel' });
+  const before = fs.readFileSync(decisionPath(ctx.cwd), 'utf8');
+  ctx.deps.createPrd.mockImplementation(async () => ({ ok: false, error: 'nope' }));
+  expect(await ctx.rebuild({ script: SCRIPT })).toEqual({ ok: false, error: 'nope' });
+  expect(fs.readFileSync(decisionPath(ctx.cwd), 'utf8')).toBe(before);
+});
+
+test.each([
+  ['refused', async () => ({ ok: false, error: 'disk full' })],
+  ['thrown', async () => { throw new Error('disk full'); }],
+])('rebuild: a %s approval write answers ok: false and names the queued slug', async (_kind, writeRebuildApproval) => {
+  const ctx = await finished({ videoReview: { ...videoReview, writeRebuildApproval } });
+  const r = await ctx.rebuild({ script: SCRIPT });
+  const { slug } = ctx.deps.createPrd.mock.calls[0][0];
+  expect(r).toEqual({ ok: false, error: `run queued (${slug}) but the decision was not recorded: disk full` });
+});
+
 test('writeApprovedScript allowFinished needs meta.json', async () => {
   const cwd = await mkTmpCwd();
   await videoReview.recordDispatch(cwd, ENTRY, { macroId: 'm', stage: 'final' });

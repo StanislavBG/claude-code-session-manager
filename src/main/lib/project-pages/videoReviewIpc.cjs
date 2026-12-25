@@ -23,7 +23,11 @@
  *              final stage with the recorded approval `at` and inputs; writes
  *              no decision; archives the old failed slug (best effort).
  *
- * An approve or changes decision is written only after an ok dispatch. One decide/retry per entry
+ *   rebuild  — 'Edit script & rebuild' of a finished entry: dispatches the final
+ *              run, then records it as the owner's approval with that same `at`
+ *              (writeRebuildApproval), over any earlier decision.
+ *
+ * An approve, changes or rebuild decision is written only after an ok dispatch. One decide/retry per entry
  * at a time (module-level in-flight set), so a double click dispatches one run.
  * review-list adds each entry's `job` (jobStatusesBySlug for dispatch.slug, or
  * null) and `canRetry` (retryable()).
@@ -256,7 +260,8 @@ async function dispatchRun(deps, videoReview, runToolJob, {
 /**
  * rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) — 'Edit script & rebuild'
  * for a finished entry (videos/<id>/meta.json + review/dispatch.json): saves the owner's script
- * (by human, allowFinished) and dispatches the final run in place. Writes no decision.
+ * (by human, allowFinished) and dispatches the final run in place, then records the rebuild
+ * as the owner's approval (writeRebuildApproval, same `at`).
  */
 async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, savedStyle }) {
   const videoReview = deps.videoReview || defaultVideoReview();
@@ -277,11 +282,21 @@ async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, sav
     if (!parsed || !parsed.ok) return { ok: false, error: (parsed && parsed.error) || 'invalid script' };
     if (!epicIsActive(deps.readActiveIndex, cwd, dispatch.epicId)) return { ok: false, error: INACTIVE_ERROR };
     const at = formatLocalAt(deps.now ? deps.now() : new Date());
+    const by = { via: 'human' };
     const result = await dispatchRun(deps, videoReview, runToolJob, {
-      cwd, entryId, dispatch, review: { decision: 'approved', at }, by: { via: 'human' },
+      cwd, entryId, dispatch, review: { decision: 'approved', at }, by,
       buildPass: true, script, style, voice, savedStyle, allowFinished: true,
     });
     if (!result || result.ok !== true) return { ok: false, error: (result && result.error) || 'dispatch failed' };
+    let written;
+    try {
+      written = await videoReview.writeRebuildApproval(cwd, entryId, { at, by });
+    } catch (e) {
+      written = { ok: false, error: e?.message ?? String(e) };
+    }
+    if (!written || written.ok !== true) {
+      return { ok: false, error: `run queued (${result.slug}) but the decision was not recorded: ${(written && written.error) || 'unknown error'}` };
+    }
     return { ok: true, slug: result.slug, stage: result.stage };
   } finally {
     inFlight.delete(key);

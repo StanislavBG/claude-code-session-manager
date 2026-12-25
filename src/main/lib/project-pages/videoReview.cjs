@@ -10,7 +10,8 @@
  *                    agent-facing review write tool (writeMaterial)
  *   decision.json  — written by the human decision IPC or, for a scripted press, by the
  *                    auto-approval path in videoReviewIpc.cjs — both through this module
- *                    (writeDecision; single writer unchanged). Carries `by` provenance:
+ *                    (writeDecision; single writer unchanged). 'Edit script & rebuild' of a finished
+ *                    video records the owner's approval too (writeRebuildApproval). Carries `by` provenance:
  *                    { via: 'human' | 'script', caller?: { pipeline?, runId?, step? } }.
  *                    { decision: 'cancel' } is the owner's "do not build this draft": no note, no at,
  *                    nothing deleted; writeMaterial then refuses until a newer dispatch.
@@ -190,6 +191,14 @@ async function writeMaterial(cwd, entryId, input = {}) {
   return { ok: true, path: abs, material };
 }
 
+const AT_ERROR = `at must be a 1-${AT_MAX} char single line`;
+const validAt = (at) => typeof at === 'string' && at.length >= 1 && at.length <= AT_MAX && !/[\r\n]/.test(at);
+
+/** A finished entry: videos/<id>/meta.json exists. */
+function hasSavedVideo(cwd, entryId) {
+  return fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'));
+}
+
 const BY_VIA = ['human', 'script'];
 const BY_STR_MAX = 200;
 const BY_ERROR = "by must be { via: 'human'|'script', caller?: { pipeline?, runId?, step?, attempt? } } (strings <= 200 chars; attempt a non-negative integer)";
@@ -236,9 +245,7 @@ async function writeDecision(cwd, entryId, input = {}) {
     if (n.length < 1 || n.length > NOTE_MAX) return { ok: false, error: `note must be 1-${NOTE_MAX} chars` };
     record.note = n;
   } else if (decision === 'approve') {
-    if (typeof at !== 'string' || at.length < 1 || at.length > AT_MAX || /[\r\n]/.test(at)) {
-      return { ok: false, error: `at must be a 1-${AT_MAX} char single line` };
-    }
+    if (!validAt(at)) return { ok: false, error: AT_ERROR };
     record.at = at;
   }
   const dir = reviewDir(cwd, entryId);
@@ -267,6 +274,28 @@ async function writeSuperseded(cwd, entryId, input = {}) {
   const status = reviewStatus(await readRecords(dir));
   if (status !== 'waiting') return { ok: false, error: `entry ${entryId} is not waiting for review (${status || 'no review'})` };
   const record = { entryId, decision: 'superseded', supersededBy, by, decidedAt: nowIso() };
+  const abs = path.join(dir, 'decision.json');
+  await writeJson(abs, record);
+  return { ok: true, path: abs, decision: record };
+}
+
+/**
+ * writeRebuildApproval(cwd, entryId, { at, by? }) — the owner rebuilt a finished video, which approves it.
+ *   -> { ok: true, path, decision } | { ok: false, error }
+ * Replaces any earlier decision and needs no material; refused unless the entry has a saved video and
+ * its latest dispatch is the final run. Call it after that dispatch, so it is the newest record.
+ */
+async function writeRebuildApproval(cwd, entryId, input = {}) {
+  if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
+  const { at, by: rawBy } = input || {};
+  const by = validBy(rawBy);
+  if (!by) return { ok: false, error: BY_ERROR };
+  if (!validAt(at)) return { ok: false, error: AT_ERROR };
+  if (!hasSavedVideo(cwd, entryId)) return { ok: false, error: `entry ${entryId} is not a finished video` };
+  const dir = reviewDir(cwd, entryId);
+  const { dispatch } = await readRecords(dir);
+  if (!dispatch || dispatch.stage !== 'final') return { ok: false, error: `entry ${entryId} has no final run` };
+  const record = { entryId, decision: 'approve', at, by, decidedAt: nowIso() };
   const abs = path.join(dir, 'decision.json');
   await writeJson(abs, record);
   return { ok: true, path: abs, decision: record };
@@ -313,8 +342,7 @@ async function writeApprovedScript(cwd, entryId, json, opts = {}) {
   const parsed = parseApprovedScript(json);
   if (!parsed.ok) return parsed;
   const dir = reviewDir(cwd, entryId);
-  const finished = !!(opts && opts.allowFinished === true)
-    && fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'));
+  const finished = !!(opts && opts.allowFinished === true) && hasSavedVideo(cwd, entryId);
   if (!finished) {
     const { material } = await readRecords(dir);
     if (!material) return { ok: false, error: 'no material to decide on' };
@@ -388,6 +416,7 @@ module.exports = {
   writeMaterial,
   writeDecision,
   writeSuperseded,
+  writeRebuildApproval,
   writeApprovedScript,
   validBy,
   parseApprovedScript,

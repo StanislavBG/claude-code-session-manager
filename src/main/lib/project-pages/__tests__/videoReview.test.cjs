@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   REVIEW_MATERIAL_REL, REVIEW_TEXT_MAX,
-  recordDispatch, writeMaterial, writeDecision, writeSuperseded, writeApprovedScript, readReview, listReviews, reviewStatus,
+  recordDispatch, writeMaterial, writeDecision, writeSuperseded, writeRebuildApproval, writeApprovedScript, readReview, listReviews, reviewStatus,
 } = require('../videoReview.cjs');
 
 const tmpDirs = [];
@@ -343,4 +343,51 @@ test('reviewStatus: cancelled only while the cancel is the newest record', () =>
   expect(reviewStatus({ material, decision })).toBe('cancelled');
   expect(reviewStatus({ material: { savedAt: '2026-01-03T00:00:00.000Z' }, decision })).toBe('waiting');
   expect(reviewStatus({ dispatch: { stage: 'review', dispatchedAt: '2026-01-03T00:00:00.000Z' }, material, decision })).toBe('building');
+});
+
+const saveMeta = (cwd, id = 'vid-1') => fs.writeFileSync(path.join(reviewDir(cwd, id), '..', 'meta.json'), '{}');
+const FINAL = { ...DISPATCH, stage: 'final' };
+
+test('writeRebuildApproval records an approval over any decision, with or without material', async () => {
+  const cwd = await mkTmpCwd();
+  const priors = {
+    'vid-none': null,
+    'vid-approve': { decision: 'approve', at: 'old' },
+    'vid-changes': { decision: 'changes', note: 'x' },
+    'vid-cancel': { decision: 'cancel' },
+  };
+  for (const [id, prior] of Object.entries(priors)) {
+    if (prior) {
+      await withMaterial(cwd, id);
+      expect((await writeDecision(cwd, id, prior)).ok).toBe(true);
+    }
+    await recordDispatch(cwd, id, FINAL);
+    saveMeta(cwd, id);
+    const r = await writeRebuildApproval(cwd, id, { at: 'new', by: { via: 'human' } });
+    expect(r).toEqual({
+      ok: true,
+      path: path.join(reviewDir(cwd, id), 'decision.json'),
+      decision: { entryId: id, decision: 'approve', at: 'new', by: { via: 'human' }, decidedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+    });
+    expect(JSON.parse(fs.readFileSync(r.path, 'utf8'))).toEqual(r.decision);
+    expect((await readReview(cwd, id)).status).toBe('approved');
+  }
+});
+
+test('writeRebuildApproval refuses bad input, no saved video, no final dispatch; nothing is written', async () => {
+  const cwd = await mkTmpCwd();
+  const ok = { at: 'x', by: { via: 'human' } };
+  expect((await writeRebuildApproval(cwd, '../evil', ok)).error).toMatch(/invalid entryId/);
+  await recordDispatch(cwd, 'vid-1', FINAL);
+  expect((await writeRebuildApproval(cwd, 'vid-1', ok)).error).toMatch(/not a finished video/);
+  saveMeta(cwd);
+  for (const at of [undefined, '', 'a\nb', 'a'.repeat(41)]) {
+    expect((await writeRebuildApproval(cwd, 'vid-1', { ...ok, at })).error).toMatch(/at must be/);
+  }
+  expect((await writeRebuildApproval(cwd, 'vid-1', { ...ok, by: { via: 'robot' } })).error).toMatch(/by must be/);
+  await recordDispatch(cwd, 'vid-1', { ...DISPATCH, stage: 'review' });
+  expect((await writeRebuildApproval(cwd, 'vid-1', ok)).error).toMatch(/no final run/);
+  fs.rmSync(path.join(reviewDir(cwd, 'vid-1'), 'dispatch.json'));
+  expect((await writeRebuildApproval(cwd, 'vid-1', ok)).error).toMatch(/no final run/);
+  expect(fs.existsSync(path.join(reviewDir(cwd, 'vid-1'), 'decision.json'))).toBe(false);
 });

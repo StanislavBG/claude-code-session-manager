@@ -161,7 +161,7 @@ function registerPlanReleaseRoute(adminHttp) {
         const dirs = epicPrdFolders(cwd, epicId);
         if (!prior || !Array.isArray(prior.reviews) || prior.reviews.length === 0) reason = 'no review on record for this plan';
         else if (prior.release) reason = 'the plan is already released';
-        else if (!latestHasBlock(prior, (slug) => autoArchived(dirs, slug))) reason = 'the latest review has no block decision';
+        else if (!latestHasBlock(prior, (slug) => autoArchived(dirs, slug))) reason = 'the latest review has no block decision on a PRD that has not landed';
         else if (prior.round !== 1) reason = `a re-review is allowed once per plan; the plan is at round ${prior.round}`;
         else if (prior.rereviewRequested) reason = 're-review was already requested';
         if (reason) { sendJson(res, 400, { ok: false, error: 'rereview_refused', reason }); return; }

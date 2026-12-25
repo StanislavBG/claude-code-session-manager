@@ -111,7 +111,7 @@ describe('release-plan', () => {
       const res = await call({ rereview: true });
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('rereview_refused');
-      expect(res.body.reason).toBe('the latest review has no block decision');
+      expect(res.body.reason).toBe('the latest review has no block decision on a PRD that has not landed');
       expect(readPlanReview(cwd, IDS.epicId, IDS.validateSlug).rereviewRequested).toBeUndefined();
     });
 
@@ -137,7 +137,7 @@ describe('release-plan', () => {
       const res = await call({ rereview: true });
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('rereview_refused');
-      expect(res.body.reason).toBe('the latest review has no block decision');
+      expect(res.body.reason).toBe('the latest review has no block decision on a PRD that has not landed');
       expect(readPlanReview(cwd, IDS.epicId, IDS.validateSlug).rereviewRequested).toBeUndefined();
     });
 

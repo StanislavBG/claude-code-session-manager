@@ -207,7 +207,7 @@ const MCP_TOOL_CATALOG = [
     purpose: 'Release a plan held for independent review via the session-manager app admin API (POST /admin/scheduler/release-plan). '
       + 'Records the accepted finding count and one non-empty reason per rejected finding, then lets the plan\'s PRDs dispatch. '
       + 'A second call returns alreadyReleased. With rereview: true it instead asks for ONE more review after a block '
-      + '(allowed only when the latest review has a block decision and the plan is at round 1; at most once per plan).',
+      + '(allowed only when the latest review has a block decision on a PRD that has not landed, and the plan is at round 1; at most once per plan).',
     summary: 'Release a reviewed plan, or request its single re-review.',
     whenToUse: 'Use after reading the plan review: call once with accepted (count) and rejected [{ finding, reason }], or with rereview: true after a block.',
     whenNotToUse: 'Not callable from inside a headless scheduled job (same refusal as scheduler_create_prds). Do not use to edit PRDs or to request a second re-review.',

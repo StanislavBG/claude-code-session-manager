@@ -128,6 +128,13 @@ test('aliases say so and no page text invites <script>', () => {
   expect(entry('project_video_write').exampleArgs).toHaveProperty('lengthS');
 });
 
+test('scheduler_release_plan purpose says a block on a landed PRD does not allow a re-review', () => {
+  const { purpose } = MCP_TOOL_CATALOG.find((x) => x.name === 'scheduler_release_plan');
+  expect(purpose).toContain('on a PRD that has not landed');
+  expect(purpose).toContain('round 1');
+  expect(purpose).toContain('at most once per plan');
+});
+
 test('customer_feedback_submit text covers goal, description, images, consent and warning; no {F} wording', () => {
   const e = MCP_TOOL_CATALOG.find((x) => x.name === 'customer_feedback_submit');
   const text = composeDescription(e);

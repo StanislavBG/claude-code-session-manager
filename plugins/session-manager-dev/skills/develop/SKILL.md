@@ -216,6 +216,9 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
 8. **Below its pass mark**, a stopped mission loop comes back as `REFUTED` with its scores.
    Re-plan it (the brief, the references or the split); never re-run it unchanged. Why: the same
    brief already ran out of rounds or of gains.
+9. **A maker may split.** When a part needs its own rounds and judge, the maker of a mission loop
+   may start child mission loops in the same Epic and wait for them. Do not plan, queue or predict
+   the children. Why: only the maker sees, while working, which part needs its own rounds.
 
 ### PRD fields
 

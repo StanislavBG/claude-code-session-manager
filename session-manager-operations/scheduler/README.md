@@ -146,6 +146,26 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
   leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a
   machine-wide `rate_limit` pause and nothing lands while it holds.
+- **Split:** a maker may end a round with `.sm-mission/split.json` (shape: `missionSplit.cjs`; how to ask: `src/seed/missions/maker.md`).
+  The round is judged first; then the children are created once, as mission-loop PRDs in the same Epic (`missionChildren.cjs`),
+  with no plan review of their own. They start from the base branch, where the parent's rounds have not landed. Limits: 2 levels,
+  5 children per parent over all splits, and one round budget for parent and children (twice the brief's `maxRounds`, at most 16).
+- **Ignored or refused split:** ignored, with only the round's result counting, when the round passed, the parent has no round
+  left or judging failed. Refused when the file is invalid or breaks a limit, or when no child could be created: the next maker
+  prompt gives the reason and the parent goes on. When only some children could be created, the parent waits for those and is
+  told about the rest.
+- **The parent's wait:** the row goes back to `pending`, gives up its slot, gets the children in `dependsOn` and shows
+  `waiting for child mission loops`; `mission.json` keeps the wait (`waits`), so it survives a restart. It ends when every child has ended.
+  If the children cannot be linked or unlinked 3 times in a row, the row fails (`children-not-linked`); a reset tries again.
+  Cancelling the parent cancels its pending and running children.
+- **A failed child** does not fail the parent. A `failed` or `needs_review` child counts as ended only when no automatic retry
+  is left; it then leaves `dependsOn`, as does a cancelled, skipped or vanished one. The wake prompt lists each child's end
+  and scores, and tells the maker to do the missing work itself or do without it.
+- **Merge at wake:** the parent stands on its last committed round with the base branch merged in. On a conflict the merge is undone
+  and the work tree starts from the base tip, which holds what the children landed; nothing is lost, because the
+  prompt names the commit of the parent's own work for the maker to bring over. After a split only later rounds count for the
+  stop rules and the best round; if none of them is scored, the best earlier round is kept.
+- **Record retention:** a mission-loop record is kept until its Epic has been completed for `planRecordsDays` (default 14) and has no pending, running or investigating mission loop; its `refs/sm-mission/<slug>/` pins go with it.
 
 ## Retention sweeps (`ops-retention.json`)
 

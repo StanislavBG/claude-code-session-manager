@@ -237,6 +237,24 @@ test('executeJob: a PRD-level job.effort outranks the persona effort in the chil
   expect(argv[argv.indexOf('--effort') + 1]).toBe('medium');
 });
 
+test("executeJob: a job with no agentType spawns with sm's effort, not the Settings one; a PRD effort still wins", async () => {
+  const smFile = path.join(tmpHome, '.claude', 'agents', 'sm.md');
+  const settingsFile = path.join(tmpHome, '.claude', 'settings.json');
+  writePersona(path.dirname(smFile), 'sm', ['model: opus', 'effort: high'], 'You are sm.');
+  fs.writeFileSync(settingsFile, JSON.stringify({ effortLevel: 'low' }));
+  try {
+    const { result, argv } = await runJobWithAgentType({ agentType: undefined });
+    expect(result.exitCode).toBe(0);
+    expect(argv[argv.indexOf('--effort') + 1]).toBe('high');
+
+    const own = await runJobWithAgentType({ agentType: undefined, effort: 'max' });
+    expect(own.argv[own.argv.indexOf('--effort') + 1]).toBe('max');
+  } finally {
+    fs.rmSync(smFile, { force: true });
+    fs.rmSync(settingsFile, { force: true });
+  }
+});
+
 // ---------- a same-name project file never changes a global agent ----------
 
 test('executeJob: a frontmatter-only project file is ignored — --model/--effort and the body come from the global persona', async () => {

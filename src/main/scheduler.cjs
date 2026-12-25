@@ -102,6 +102,7 @@ const {
 const { detectRateLimitInLog } = require('./lib/claude/rateLimitDetect.cjs');
 const { stripAppOwnedChurn } = require('./lib/scheduler/jobDirtFilter.cjs');
 const { worktreeSpawnDir } = require('./lib/epic/epicSpawnCwd.cjs');
+const { resolveEpicTurnModel } = require('./lib/epic/epicSpawnPlan.cjs');
 const { GATE_AUTHORITY_VERDICTS, decideGateAuthority } = require('./lib/scheduler/gateAuthority.cjs');
 const { decideBaselineAuthority } = require('./lib/scheduler/baselineGate.cjs');
 const { formatSetupOutcome: formatWorktreeSetupOutcome, isSetupSettled: isWorktreeSetupSettled } = require('./lib/git/worktreeSetup.cjs');
@@ -8569,7 +8570,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   if (!riskGuardSettingsPath) {
     safeLog(`[scheduler] tool-risk guard settings unavailable for ${job.slug}; spawning without guard-tool-risk\n`);
   }
-  const effortResolution = resolveEpicEffort({ cwd, agentType: job.agentType, prdEffort: job.effort });
+  const effortResolution = resolveEpicEffort({ cwd, agentType: job.agentType || DEFAULT_PRD_AGENT_TYPE, prdEffort: job.effort });
   const personaEffort = effortResolution.effort;
   // Validator jobs (fresh and resume) return a schema-checked verdict:
   // --json-schema + StructuredOutput in scope (PRD 3613).
@@ -8581,8 +8582,9 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   const isReportHandler = job.agentType === 'report-handler';
   let spawnModel = personaResolution.model;
   if (isPlanReviewer) {
-    const plannerModel = (packEpic && typeof packEpic.model === 'string' && packEpic.model.trim())
-      || readSettingsModel(cwd) || 'opus';
+    const plannerModel = packEpic?.claudeSessionId
+      ? resolveEpicTurnModel({ cwd, claudeSessionId: packEpic.claudeSessionId, fallbackModel: 'opus' })
+      : readSettingsModel(cwd) || 'opus';
     spawnModel = planReviewHold.reviewerModelFor(personaResolution.model, plannerModel);
     job.model = spawnModel;
   }

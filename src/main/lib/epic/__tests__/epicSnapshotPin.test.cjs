@@ -113,6 +113,30 @@ test('a missing snapshot file falls back to the live read and says so', async ()
   expect(plan.persona.model).toBe('haiku');
 });
 
+test('resolveEpicTurnModel: fallbackModel is the floor on the snapshot path and the live path; absent = sonnet', async () => {
+  writePersona('opus', 'BODY');
+  const { epicId } = await mint({ agentType: persona });
+  const index = readActiveIndex(cwd);
+  const { claudeSessionId, agentSnapshotId } = index.sessions[epicId];
+  expect(agentSnapshotId).toBeTruthy();
+  writePersona('inherit', 'BODY');
+  // Mint refuses an 'inherit' persona, so an older snapshot that says it is injected.
+  const noSettings = { homeDir: () => cwd, readAgentSnapshotSync: () => ({ model: 'inherit', body: 'BODY' }) };
+  const resolve = (opts) => resolveEpicTurnModel({ cwd, claudeSessionId, deps: noSettings, ...opts });
+
+  expect(resolve({ fallbackModel: 'opus' })).toBe('opus');
+  expect(resolve({})).toBe('sonnet');
+
+  delete index.sessions[epicId].agentSnapshotId;
+  writeActiveIndex(cwd, index);
+  expect(resolve({ fallbackModel: 'opus' })).toBe('opus');
+  expect(resolve({})).toBe('sonnet');
+
+  // Settings still beat the floor.
+  fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ model: 'haiku' }));
+  expect(resolve({ fallbackModel: 'opus' })).toBe('haiku');
+});
+
 test('an agentType-less Epic is not pinned', async () => {
   const { epicId } = await mint({});
   expect(readActiveIndex(cwd).sessions[epicId].agentSnapshotId).toBeUndefined();

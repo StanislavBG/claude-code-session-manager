@@ -49,10 +49,10 @@ const { isNonClaudeAgentCli } = require('../agent-cli/agentCliEvents.cjs');
  * The persona (body + model) this turn runs with — see the header's "Persona pin".
  * @returns {{ source: 'snapshot'|'live', agentSnapshotId: string|null, body: string|null, model: string, snapshot?: any, snapshotMissing?: true } | null}
  */
-function resolveTurnPersona(cwd, claudeSessionId, epic, deps) {
+function resolveTurnPersona(cwd, claudeSessionId, epic, deps, fallbackModel) {
   if (epic && isNonClaudeAgentCli(epic.agentCli)) return null;
   const modelResolve = require('../claude/agentModelResolve.cjs');
-  const live = () => (deps.resolveEpicModel || modelResolve.resolveEpicModel)({ cwd, claudeSessionId, deps });
+  const live = () => (deps.resolveEpicModel || modelResolve.resolveEpicModel)({ cwd, claudeSessionId, fallbackModel, deps });
   const id = epic && typeof epic.agentSnapshotId === 'string' && epic.agentSnapshotId ? epic.agentSnapshotId : null;
   if (!id) return { source: 'live', agentSnapshotId: null, body: null, model: live() };
   const readSnap = deps.readAgentSnapshotSync || require('../claude/agentSnapshot.cjs').readAgentSnapshotSync;
@@ -69,7 +69,7 @@ function resolveTurnPersona(cwd, claudeSessionId, epic, deps) {
     source: 'snapshot',
     agentSnapshotId: id,
     body: typeof snap.body === 'string' && snap.body ? snap.body : null,
-    model: model || modelResolve.FALLBACK_MODEL,
+    model: model || fallbackModel || modelResolve.FALLBACK_MODEL,
     // The pinned snapshot itself: chatRunner reads gearBindsChat/loadout/tools/mcpServers/packs from it.
     snapshot: snap,
   };
@@ -79,17 +79,17 @@ function resolveTurnPersona(cwd, claudeSessionId, epic, deps) {
  * The `--model` an Epic turn launches with — the ONE resolver both views call (Chat:
  * chatRunner.cjs; Terminal: agents:resolve-epic-model in agentsIpc.cjs), so a pinned Epic's two
  * views agree. Pinned snapshot when present, else agentModelResolve.cjs's live resolveEpicModel.
- * Never throws; never returns an empty model.
- * @param {{ cwd: string, claudeSessionId: string, deps?: object }} opts
+ * Never throws; never returns an empty model. `fallbackModel` replaces the 'sonnet' floor.
+ * @param {{ cwd: string, claudeSessionId: string, fallbackModel?: string, deps?: object }} opts
  * @returns {string}
  */
-function resolveEpicTurnModel({ cwd, claudeSessionId, deps = {} } = /** @type {any} */ ({})) {
+function resolveEpicTurnModel({ cwd, claudeSessionId, fallbackModel, deps = {} } = /** @type {any} */ ({})) {
   const modelResolve = require('../claude/agentModelResolve.cjs');
   try {
-    const persona = resolveTurnPersona(cwd, claudeSessionId, findEpic(cwd, claudeSessionId, deps), deps);
+    const persona = resolveTurnPersona(cwd, claudeSessionId, findEpic(cwd, claudeSessionId, deps), deps, fallbackModel);
     if (persona && persona.model) return persona.model;
   } catch { /* fall through to the live read */ }
-  return modelResolve.resolveEpicModel({ cwd, claudeSessionId, deps });
+  return modelResolve.resolveEpicModel({ cwd, claudeSessionId, fallbackModel, deps });
 }
 
 /** Map<sessionId, { dir, message }> — sessions found unreachable; valid while `dir` stays missing. */

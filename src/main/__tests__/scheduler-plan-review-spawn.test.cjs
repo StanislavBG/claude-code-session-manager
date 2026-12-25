@@ -2,12 +2,26 @@
 
 // Run: timeout 300 npx vitest run src/main/__tests__/scheduler-plan-review-spawn.test.cjs
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+
+// Private HOME, set before scheduler.cjs loads: config.cjs fixes its write roots at require time,
+// and the sandbox HOME is shared by the whole vitest run.
+const originalHome = process.env.HOME;
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-review-home-')));
+process.env.HOME = home;
+afterAll(() => {
+  process.env.HOME = originalHome;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 const sched = require('../scheduler.cjs');
 const { PLAN_REVIEW_SCHEMA } = require('../lib/scheduler/planReviewSchema.cjs');
+const claudeStub = require('../../../tests/helpers/claudeStub.cjs');
+const { writeActiveIndex } = require('../lib/epic/epicMint.cjs');
+const { buildAgentSnapshot, writeAgentSnapshot } = require('../lib/claude/agentSnapshot.cjs');
 const { reviewerModelFor } = require('../scheduler/planReviewHold.cjs');
 
 describe('plan-reviewer spawn args', () => {
@@ -131,6 +145,103 @@ describe('plan-reviewer spawn args', () => {
       expect(sched.resolvePlanReviewTarget(job, onlyA)).toBe(null);
       expect(sched.resolvePlanReviewTarget({ ...job, sourcePromptId: undefined }, onlyA).validator.slug).toBe('13-validate');
       expect(sched.resolvePlanReviewTarget(job, rowsFor(undefined).slice(0, 3)).validator.slug).toBe('13-validate');
+    });
+  });
+});
+
+// A real executeJob spawn (stub `claude`) under a private HOME: the reviewer's --model must differ
+// from the model the planner Session really runs on.
+describe('plan-reviewer --model against the planner Session', () => {
+  const SID = '11111111-2222-4333-8444-555555555555';
+  let cwd;
+  let originalBin;
+
+  beforeEach(() => {
+    originalBin = process.env.SM_CLAUDE_BIN;
+    fs.mkdirSync(path.join(home, '.claude', 'agents'), { recursive: true });
+    cwd = fs.mkdtempSync(path.join(home, 'project-'));
+    process.env.SM_CLAUDE_BIN = claudeStub.writeClaudeStub({ body: `
+      const fs = require('fs');
+      const path = require('path');
+      fs.writeFileSync(path.join(process.cwd(), 'argv.marker'), JSON.stringify(process.argv.slice(2)), 'utf8');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }) + '\\n');
+      process.exit(0);
+    ` });
+  });
+
+  afterEach(() => {
+    if (originalBin === undefined) delete process.env.SM_CLAUDE_BIN;
+    else process.env.SM_CLAUDE_BIN = originalBin;
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(path.join(home, '.claude', 'agents', 'sm.md'), { force: true });
+    fs.rmSync(path.join(home, '.claude', 'settings.json'), { force: true });
+  });
+
+  const writeSm = (model) => fs.writeFileSync(path.join(home, '.claude', 'agents', 'sm.md'),
+    `---\nname: sm\ndescription: test sm\nmodel: ${model}\n---\nYou are sm.\n`);
+  const writeSettings = (model) => fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ model }));
+  const writeEpic = (extra) => writeActiveIndex(cwd, { sessions: { e1: {
+    id: 'e1', cwd, goalText: 'g', claudeSessionId: SID, status: 'active', createdAt: '2026-01-01T00:00:00.000Z', completedAt: null, ...extra,
+  } } });
+
+  async function reviewerModel() {
+    const runDir = fs.mkdtempSync(path.join(home, '.claude', 'run-'));
+    const slug = '103-plan-review-validate-x';
+    const prdsDir = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', 'e1', 'prds');
+    fs.mkdirSync(prdsDir, { recursive: true });
+    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), 'Review the plan.', 'utf8');
+    const job = { slug, cwd, agentType: 'plan-reviewer', epicId: 'e1', sourcePromptId: 'e1' };
+    const result = await sched.executeJob(job, runDir, cwd, () => Promise.resolve());
+    expect(result.exitCode).toBe(0);
+    const argv = JSON.parse(fs.readFileSync(path.join(cwd, 'argv.marker'), 'utf8'));
+    const model = argv[argv.indexOf('--model') + 1];
+    expect(job.model).toBe(model);
+    return model;
+  }
+
+  it('an unpinned Session on sm: sm.md opus beats Settings haiku, so the reviewer is sonnet', async () => {
+    writeSm('opus');
+    writeSettings('haiku');
+    writeEpic({ agentType: 'sm' });
+    expect(await reviewerModel()).toBe('sonnet');
+  });
+
+  // Settings on sonnet catches a read of Settings; sm.md on sonnet catches a live read of the agent file.
+  it.each(['haiku', 'sonnet'])('a pinned Session: the opus snapshot beats the edited sm.md and Settings %s', async (settings) => {
+    writeSm('opus');
+    const built = await buildAgentSnapshot({ cwd, agentType: 'sm', packs: [] });
+    expect(built.refusal).toBeFalsy();
+    expect(built.snapshot.model).toBe('opus');
+    const { id } = await writeAgentSnapshot(cwd, built.snapshot);
+    writeSm('sonnet');
+    writeSettings(settings);
+    writeEpic({ agentType: 'sm', agentSnapshotId: id });
+    expect(await reviewerModel()).toBe('sonnet');
+  });
+
+  it("the Session's own model wins: sonnet gets a reviewer that is not sonnet", async () => {
+    writeSm('sonnet');
+    writeSettings('haiku');
+    writeEpic({ agentType: 'sm', model: 'sonnet' });
+    expect(await reviewerModel()).toBe('opus');
+  });
+
+  // The reviewer itself runs on sm's model, so each expected value names the planner model used.
+  describe.each([
+    ['a Session with neither agent nor model', () => writeEpic({})],
+    ['a job whose Session cannot be found', () => {}],
+  ])('%s', (_name, setup) => {
+    it('follows Settings', async () => {
+      writeSm('sonnet');
+      writeSettings('sonnet');
+      setup();
+      expect(await reviewerModel()).toBe('opus');
+    });
+
+    it('follows opus without Settings', async () => {
+      writeSm('opus');
+      setup();
+      expect(await reviewerModel()).toBe('sonnet');
     });
   });
 });

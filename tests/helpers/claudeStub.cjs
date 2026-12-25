@@ -12,6 +12,7 @@
  *                     for git — it enforces the allowCommitUnder guard. Use
  *                     `readPrompt()` for the prompt: the argv value after `-p`
  *                     when present and not a flag, else all of stdin ('' on error).
+ *                     `readStubCalls(file)` is there too (see below).
  *     allowCommitUnder  absolute dir; omitted → the stub may not run git at all.
  */
 
@@ -51,6 +52,19 @@ function seedDefaultDevLeadPersona() {
   } catch { /* a read-only HOME leaves the job to be refused, as in production */ }
 }
 
+/**
+ * The calls a stub has logged to a JSONL file; no file is no calls. A last line
+ * with no newline is still being written, so it is skipped; any other broken line
+ * throws. Copied as source into every stub, so it may use nothing outside itself.
+ */
+function readStubCalls(file) {
+  const nodeFs = require('node:fs');
+  if (!nodeFs.existsSync(file)) return [];
+  const lines = nodeFs.readFileSync(file, 'utf8').split('\n');
+  lines.pop(); // '' after a finished line, else the unfinished one
+  return lines.filter(Boolean).map((l) => JSON.parse(l));
+}
+
 function writeClaudeStub({ body = DEFAULT_BODY, allowCommitUnder, seedPersona = true } = {}) {
   if (seedPersona) seedDefaultDevLeadPersona();
   const stubPath = path.join(stubDir(), `stub-${process.pid}-${Math.floor(Math.random() * 1e9)}.cjs`);
@@ -66,6 +80,7 @@ function readPrompt() {
   if (typeof v === 'string' && !v.startsWith('-')) return v;
   try { return __fs.readFileSync(0, 'utf8'); } catch { return ''; }
 }
+${readStubCalls}
 function runGit(args, opts) {
   const cwd = __path.resolve(process.cwd());
   const rel = __allow ? __path.relative(__allow, cwd) : null;
@@ -88,4 +103,4 @@ function reapClaudeStubs() {
   written.clear();
 }
 
-module.exports = { writeClaudeStub, reapClaudeStubs };
+module.exports = { writeClaudeStub, readStubCalls, reapClaudeStubs };

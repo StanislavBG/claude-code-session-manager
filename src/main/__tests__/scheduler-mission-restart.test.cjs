@@ -75,8 +75,7 @@ function writeStub(dir) {
     const prompt = readPrompt();
     const script = JSON.parse(fs.readFileSync(path.join(dir, 'script.json'), 'utf8'));
     const next = (kind) => {
-      const calls = fs.existsSync(path.join(dir, 'calls.jsonl')) ? fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : [];
-      const i = calls.filter((c) => c.kind === kind).length;
+      const i = readStubCalls(path.join(dir, 'calls.jsonl')).filter((c) => c.kind === kind).length;
       fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ kind, argv, prompt, head: kind === 'maker' ? runGit(['rev-parse', 'HEAD']).trim() : null, cwd: process.cwd(), pid: process.pid, files: fs.readdirSync(process.cwd()).sort() }) + '\\n');
       return i;
     };
@@ -132,14 +131,15 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(projDir, 'session.jsonl'), `${JSON.stringify({ cwd })}\n`);
   require('../config.cjs').addAllowedRoot(cwd);
   process.env.SM_CLAUDE_BIN = writeStub(dir);
-  env = { cwd, slug, dir, runId, runDir };
+  env = { cwd, slug, dir, runId, runDir, projDir };
 });
 
 afterEach(async () => {
   await scheduler.whenIdle();
-  // A PRD left on disk is queued again and run by the next test's tick.
-  if (env) fs.rmSync(path.join(env.cwd, 'session-manager-operations', 'scheduler', 'epics'), { recursive: true, force: true });
-  await scheduler.writeQueue({ jobs: [], config: {}, paused: null });
+  // Paused, so no tick starts a job while its project is deleted; start() lifts it.
+  await scheduler.writeQueue({ jobs: [], config: {}, paused: { reason: 'manual', since: new Date().toISOString() } });
+  // A project left behind is scanned, and its PRDs run, by every later test.
+  for (const dir of [env?.projDir, env?.cwd]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 function initRepo() {
@@ -197,10 +197,7 @@ async function readRow() {
   return fs.readFileSync(hist, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).reverse().find((j) => j.slug === env.slug);
 }
 
-const calls = (kind) => {
-  const file = path.join(env.dir, 'calls.jsonl');
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === kind) : [];
-};
+const calls = (kind) => claudeStub.readStubCalls(path.join(env.dir, 'calls.jsonl')).filter((c) => c.kind === kind);
 const mainHead = () => git(env.cwd, 'rev-parse', 'refs/heads/main');
 const record = () => missionStore.readMission(env.cwd, EPIC, env.slug);
 const onMain = (file) => { try { return git(env.cwd, 'show', `main:${file}`); } catch { return null; } };

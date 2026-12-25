@@ -82,8 +82,7 @@ function writeStub(dir) {
     const prompt = readPrompt();
     const script = JSON.parse(fs.readFileSync(path.join(dir, 'script.json'), 'utf8'));
     const next = (kind) => {
-      const calls = fs.existsSync(path.join(dir, 'calls.jsonl')) ? fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : [];
-      const i = calls.filter((c) => c.kind === kind).length;
+      const i = readStubCalls(path.join(dir, 'calls.jsonl')).filter((c) => c.kind === kind).length;
       fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ kind, argv, prompt, cwd: process.cwd(), pid: process.pid, files: fs.readdirSync(process.cwd()).sort() }) + '\\n');
       return i;
     };
@@ -206,10 +205,7 @@ async function readRow() {
   return fs.readFileSync(hist, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).reverse().find((j) => j.slug === env.slug);
 }
 
-const calls = (kind) => {
-  const file = path.join(env.dir, 'calls.jsonl');
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === kind) : [];
-};
+const calls = (kind) => claudeStub.readStubCalls(path.join(env.dir, 'calls.jsonl')).filter((c) => c.kind === kind);
 const mainHead = () => git(env.cwd, 'rev-parse', 'refs/heads/main');
 const ref = (name) => { try { return git(env.cwd, 'rev-parse', '--verify', '--quiet', name); } catch { return null; } };
 const branch = () => ref(`refs/heads/${jobWorktree.branchNameFor(env.slug)}`);

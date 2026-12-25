@@ -27,7 +27,8 @@
  * searches prompts, card answers and the card's Approve / You decide buttons at
  * any length, and returns { text, at, via, key, question?, replyTo? }. It proves
  * WHO spoke (never agent text) and leaves WHAT they meant to the agent: no
- * keywords or negation lists, only a bare refusal ('no', 'not now') is ignored.
+ * keywords or negation lists, only a bare refusal ('no', 'not now', a lone
+ * thumbs-down) is ignored. Emoji and symbols count as words; punctuation does not.
  *
  * Bounds (each list): 10 entries per session, 24h TTL, 200 sessions (least-recently-
  * recorded evicted), 20000 chars per stored prompt. Pure Node, no Electron.
@@ -201,13 +202,16 @@ const BARE_REFUSALS = new Set(['no', 'nope', 'nah', 'no thanks', 'no thank you',
 /** @param {unknown} text */
 function isBareRefusal(text) {
   if (typeof text !== 'string') return false;
+  // Only thumbs-down signs (any skin tone, spacing or punctuation) is a plain no.
+  if (/^\u{1F44E}+$/u.test(text.replace(/[\u{1F3FB}-\u{1F3FF}\u{FE0F}\s\p{P}]/gu, ''))) return true;
   const t = normalize(text).replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}']+$/u, '');
   return BARE_REFUSALS.has(t);
 }
 
 /** @param {string} s */
 function stripWords(s) {
-  let t = normalize(s);
+  // U+FE0F only picks the emoji drawing style; the same sign may come without it.
+  let t = normalize(s.replace(/\u{FE0F}/gu, ''));
   const m = /^(["'“‘”’])(.*)(["'”’“‘])$/.exec(t);
   if (m) t = m[2].trim();
   return t.replace(/[.!?\s]+$/, '');
@@ -225,7 +229,7 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
   try {
     if (typeof claudeSessionId !== 'string' || !claudeSessionId || typeof quote !== 'string') return null;
     const q = stripWords(quote);
-    if (!q || !/[\p{L}\p{N}]/u.test(q)) return null;
+    if (!q || !/[\p{L}\p{N}\p{S}]/u.test(q)) return null;
     const rec = ledger.get(claudeSessionId);
     if (!rec) return null;
     const prompts = rec.prompts.filter((e) => now - e.at <= TTL_MS);

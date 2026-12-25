@@ -48,7 +48,8 @@ module.exports = function setup({ provide }) {
   Object.assign(process.env, env);
 
   return function teardown() {
-    if (sandbox) fs.rmSync(sandbox, { recursive: true, force: true });
+    // A child process may still be writing here: retry instead of failing with ENOTEMPTY.
+    if (sandbox) fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     sandbox = null;
   };
 };

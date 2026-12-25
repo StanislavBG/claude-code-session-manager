@@ -2085,7 +2085,7 @@ describe('NewEpicCard CLI follows the Actor default', () => {
   it('no persona CLI and advanced off makes no detect call', async () => {
     const el = await mountReady([base])
     expect(detectSpy).not.toHaveBeenCalled()
-    expect((q(el, 'new-epic-create') as HTMLButtonElement).title).toBe('')
+    expect((q(el, 'new-epic-create') as HTMLButtonElement).title).toBe('Write a goal or attach a file first')
   })
 
   it('override to Claude Code, then use-default restores codex', async () => {
@@ -2692,5 +2692,155 @@ describe('NewEpicCard long text', () => {
     type(el, OVER)
     await pause()
     expect(errors()).toHaveLength(2)
+  })
+
+  it('leaving the card over the limit reports the lost edits once more', async () => {
+    vi.useFakeTimers()
+    const el = mount(<NewEpicCard draftEpic={draft()} onCreated={vi.fn()} onCancel={vi.fn()} />)
+    for (const extra of ['', 'a']) {
+      type(el, OVER + extra)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    }
+    expect(errors()).toHaveLength(1)
+    act(() => root!.unmount())
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(errors()).toHaveLength(2)
+    expect(errors()[1]).toContain('Could not auto-save draft')
+    expect(errors()[1]).toContain(OVER_MESSAGE)
+  })
+
+  describe('start from an attached file', () => {
+    const LOG = 'crash line\n'.repeat(800).slice(0, 8000)
+    const HINT = 'Write a goal or attach a file first'
+    const ATTACHMENTS = '/home/bilko/Projects/alpha/session-manager-operations/prompt-sessions/attachments/'
+    const saveBinary = vi.fn(async (_path: string, _base64: string, _writer: string): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
+    const start = (el: HTMLElement) => q(el, 'new-epic-create') as HTMLButtonElement
+    // Reading the pasted File takes real event-loop turns, not only microtasks.
+    const clickAndSettle = async (el: HTMLElement, id: string) => {
+      await click(el, id)
+      await vi.waitFor(async () => {
+        await act(async () => {})
+        expect(start(el).textContent).toBe('Start Session')
+      })
+    }
+    const openCard = async (props: Partial<React.ComponentProps<typeof NewEpicCard>> = {}) => {
+      const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} {...props} />)
+      await act(async () => {})
+      return el
+    }
+
+    beforeEach(() => {
+      saveBinary.mockReset()
+      saveBinary.mockResolvedValue({ ok: true })
+      ;(window.api as unknown as { files: unknown }).files = { saveBinary }
+    })
+
+    it('a long paste into an empty card starts one session from the saved file', async () => {
+      const el = await openCard()
+      paste(goalBox(el), LOG)
+      expect(start(el).disabled).toBe(false)
+      await clickAndSettle(el, 'new-epic-create')
+
+      expect(errors()).toEqual([])
+      expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+      expect(sendSpy).toHaveBeenCalledTimes(1)
+      const [savedPath, base64] = saveBinary.mock.calls[0]
+      expect(savedPath.startsWith(ATTACHMENTS)).toBe(true)
+      expect(savedPath.endsWith('-pasted-text.txt')).toBe(true)
+      expect(atob(base64)).toBe(LOG)
+      expect(createPromptSessionSpy.mock.calls[0][1]).toBe(`Start with the attached file: pasted-text.txt.\n\nReference: ${savedPath}`)
+    })
+
+    it('names every attached file when there are several', async () => {
+      const el = await openCard()
+      paste(goalBox(el), LOG)
+      paste(goalBox(el), '', [new File(['x'], 'shot.log', { type: 'text/plain' })])
+      await clickAndSettle(el, 'new-epic-create')
+      expect(createPromptSessionSpy.mock.calls[0][1]).toMatch(/^Start with the attached files: pasted-text\.txt, shot\.log\.\n\nReference: /)
+    })
+
+    it('a typed goal is sent without the added sentence', async () => {
+      const el = await openCard()
+      type(el, 'Fix this crash')
+      paste(goalBox(el), LOG)
+      await clickAndSettle(el, 'new-epic-create')
+      expect(createPromptSessionSpy.mock.calls[0][1]).toBe(`Fix this crash\n\nReference: ${saveBinary.mock.calls[0][0]}`)
+    })
+
+    it('Save draft with only a file never adds the sentence', async () => {
+      const el = await openCard()
+      paste(goalBox(el), LOG)
+      await clickAndSettle(el, 'new-epic-save-draft')
+      expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+      const goalText = createPromptSessionSpy.mock.calls[0][1]
+      expect(goalText).toContain(`Reference: ${saveBinary.mock.calls[0][0]}`)
+      expect(goalText).not.toContain('Start with the attached')
+    })
+
+    it.each([
+      ['new-epic-create', ''],
+      ['new-epic-create', 'Fix this crash'],
+      ['new-epic-save-draft', ''],
+      ['new-epic-save-draft', 'Fix this crash'],
+    ])('a failed file save stops %s with goal "%s" and keeps the card', async (button, text) => {
+      saveBinary.mockResolvedValue({ ok: false, error: 'disk full' })
+      const onCreated = vi.fn()
+      const el = await openCard({ onCreated })
+      type(el, text)
+      paste(goalBox(el), LOG)
+      await clickAndSettle(el, button)
+
+      expect(errors()).toEqual(['Failed to save attachment "pasted-text.txt": disk full'])
+      expect(createPromptSessionSpy).not.toHaveBeenCalled()
+      expect(sendSpy).not.toHaveBeenCalled()
+      expect(onCreated).not.toHaveBeenCalled()
+      expect(goalBox(el).value).toBe(text)
+      expect(q(el, 'new-epic-attach-tray').textContent).toContain('pasted-text.txt')
+    })
+
+    it.each(['new-epic-create', 'new-epic-save-draft'])('a failed file save leaves a reopened draft unchanged on %s', async (button) => {
+      saveBinary.mockResolvedValue({ ok: false, error: 'disk full' })
+      const el = await openCard({ draftEpic: draft() })
+      paste(goalBox(el), LOG)
+      await clickAndSettle(el, button)
+      expect(errors()).toEqual(['Failed to save attachment "pasted-text.txt": disk full'])
+      expect(updateSpy).not.toHaveBeenCalled()
+      expect(sendSpy).not.toHaveBeenCalled()
+    })
+
+    it('auto-save still saves the text when the file cannot be saved', async () => {
+      saveBinary.mockResolvedValue({ ok: false, error: 'disk full' })
+      const el = await openCard()
+      type(el, 'Fix this crash')
+      paste(goalBox(el), LOG)
+      act(() => root!.unmount())
+      await vi.waitFor(() => expect(createPromptSessionSpy).toHaveBeenCalledTimes(1))
+      expect(createPromptSessionSpy.mock.calls[0][1]).toBe('Fix this crash')
+    })
+
+    it('an empty card keeps Start disabled and says why', async () => {
+      const el = await openCard()
+      expect(start(el).disabled).toBe(true)
+      expect(start(el).title).toBe(HINT)
+      type(el, 'Fix this crash')
+      expect(start(el).disabled).toBe(false)
+      expect(start(el).title).toBe('')
+    })
+
+    it('a reopened draft with one saved reference and no text can start', async () => {
+      const approveSpy = vi.fn()
+      usePromptSessions.setState({ approveProposed: approveSpy } as never)
+      const intake = composeEpicIntake({ title: '', goal: '', referencePaths: ['/refs/logs/crash.log'] })
+      const draftEpic = { ...(draft() as object), goalText: intake.goalText, openingPrompt: intake.openingPrompt, sections: intake.sections } as never
+      const el = await openCard({ draftEpic })
+      expect(goalBox(el).value).toBe('')
+      expect(start(el).disabled).toBe(false)
+      await clickAndSettle(el, 'new-epic-create')
+      expect(updateSpy).toHaveBeenCalledWith('draft-long', expect.objectContaining({
+        goalText: 'Start with the attached file: crash.log.\n\nReference: /refs/logs/crash.log',
+      }), 'NewEpicCard')
+      expect(approveSpy).toHaveBeenCalledTimes(1)
+      expect(sendSpy).toHaveBeenCalledTimes(1)
+    })
   })
 })

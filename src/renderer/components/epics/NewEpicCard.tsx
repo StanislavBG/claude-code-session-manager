@@ -91,6 +91,14 @@ const AUTOSAVE_DEBOUNCE_MS = 800
 
 /** Marks buildIntake's over-limit Error so autosave can tell it from a failed save. */
 const GOAL_TOO_LONG = 'GoalTooLongError'
+/** Marks the Error that stops Start / Save draft when a file was not saved; resolveAttachmentPaths already showed why. */
+const ATTACHMENT_NOT_SAVED = 'AttachmentNotSavedError'
+
+/** The goal Start sends when the goal box is empty. Names are file names, so line breaks are flattened. */
+function startFromFilesGoal(names: string[]): string {
+  const list = names.map((n) => n.replace(/[\r\n]+/g, ' ')).join(', ')
+  return `Start with the attached ${names.length === 1 ? 'file' : 'files'}: ${list}.`
+}
 
 /** One render's view of the form, kept in a ref so autosave never reads a stale closure. */
 interface AutosaveSnap {
@@ -328,8 +336,11 @@ export function NewEpicCard({
     knownCwds,
   })
   const trimmedGoal = goal.trim()
-  const canCreate = Boolean(effectiveCwd && trimmedGoal) && !personaCliPending
-  const canSaveDraft = Boolean(effectiveCwd) && !personaCliPending && hasDraftContent({ title, goal, referenceCount: savedRefs.length + att.items.length })
+  const fileCount = savedRefs.length + att.items.length
+  const nothingToStart = !trimmedGoal && fileCount === 0
+  const canCreate = Boolean(effectiveCwd) && !nothingToStart && !personaCliPending
+  const startTitle = personaCliPending ? 'Checking agent CLIs…' : nothingToStart ? 'Write a goal or attach a file first' : undefined
+  const canSaveDraft = Boolean(effectiveCwd) && !personaCliPending && hasDraftContent({ title, goal, referenceCount: fileCount })
   effectiveCwdRef.current = effectiveCwd
 
   // Default the Agent to the project's last-used one; a manual pick is never clobbered.
@@ -542,9 +553,17 @@ export function NewEpicCard({
   // The ONE intake builder shared by Start, Save draft and edit-mode Start, so
   // the three can never drift: resolve references, grounding, persona body,
   // then compose. Saved draft references come first, new attachments after.
-  const buildIntake = async () => {
+  // `emptyGoal` replaces an empty goal box (Start only); `requireFiles` stops when a
+  // new attachment was not saved (Start and Save draft; auto-save keeps the text).
+  const buildIntake = async ({ emptyGoal, requireFiles = false }: { emptyGoal?: string; requireFiles?: boolean } = {}) => {
     // Pasted images have no path until saved — resolve before folding into goalText (PRD 865).
-    const referencePaths = [...savedRefs, ...(await resolveAttachmentPaths(att.items, effectiveCwd))]
+    const newPaths = await resolveAttachmentPaths(att.items, effectiveCwd)
+    if (requireFiles && newPaths.length < att.items.length) {
+      const err = new Error('An attached file could not be saved')
+      err.name = ATTACHMENT_NOT_SAVED
+      throw err
+    }
+    const referencePaths = [...savedRefs, ...newPaths]
     // AIM's "Input" line: reuse the cached board, else compute the same reads fresh.
     const groundingForPrompt =
       board ??
@@ -565,7 +584,7 @@ export function NewEpicCard({
       : null
     const intake = composeEpicIntake({
       title,
-      goal,
+      goal: trimmedGoal ? goal : emptyGoal ?? goal,
       referencePaths,
       tag: tag ?? undefined,
       agentName: selectedAgent?.name,
@@ -595,6 +614,11 @@ export function NewEpicCard({
     return { ...intake, runtime }
   }
 
+  const showSubmitError = (err: unknown) => {
+    if (err instanceof Error && err.name === ATTACHMENT_NOT_SAVED) return
+    toast.error(err instanceof Error ? err.message : String(err))
+  }
+
   // Edit-mode write: re-save the draft in place (never mints). Null clears a key.
   const saveEditedDraft = async (draft: PromptSession, intake: Awaited<ReturnType<typeof buildIntake>>) => {
     await updateProposedDraft(draft.id, {
@@ -618,7 +642,7 @@ export function NewEpicCard({
     markHandled()
     const savedSig = sig
     try {
-      const intake = await buildIntake()
+      const intake = await buildIntake({ requireFiles: true })
       let id: string
       if (editDraft) {
         await saveEditedDraft(editDraft, intake)
@@ -651,7 +675,7 @@ export function NewEpicCard({
       onDraftSaved?.(id)
     } catch (err) {
       handledRef.current = false
-      toast.error(err instanceof Error ? err.message : String(err))
+      showSubmitError(err)
     } finally {
       setCreating(false)
     }
@@ -681,7 +705,10 @@ export function NewEpicCard({
     // Every Epic is BORN 'proposed'; Start is the one 'proposed -> active'
     // transition (approveProposed). A reopened draft is already minted, so it
     // is re-saved and approved under the same id. See prompt-sessions/README.md#lifecycle.
-    const intake = await buildIntake()
+    const intake = await buildIntake({
+      emptyGoal: startFromFilesGoal([...savedRefs.map((p) => p.split(/[\\/]/).pop() || p), ...att.items.map((i) => i.name)]),
+      requireFiles: true,
+    })
     const { goalText, openingPrompt, sections, runtime } = intake
     let session: { id: string; claudeSessionId: string }
     if (editDraft) {
@@ -704,7 +731,7 @@ export function NewEpicCard({
     onCreated(session.id)
     } catch (err) {
       handledRef.current = false
-      toast.error(err instanceof Error ? err.message : String(err))
+      showSubmitError(err)
     } finally {
       setCreating(false)
     }
@@ -788,6 +815,8 @@ export function NewEpicCard({
   // Unmount: flush any pending edit now / mint the typed new-mode draft.
   useEffect(() => () => {
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null }
+    // Last chance to say the edits are lost, even when typing already showed it.
+    goalTooLongShownRef.current = false
     if (snapRef.current) runAutosave(snapRef.current)
   }, [])
 
@@ -1186,7 +1215,7 @@ export function NewEpicCard({
                   data-testid="new-epic-create"
                   onClick={() => void handleCreate()}
                   disabled={!canCreate || creating}
-                  title={personaCliPending ? 'Checking agent CLIs…' : undefined}
+                  title={startTitle}
                   className="rounded-md bg-accent px-4 py-2 text-[12.5px] font-semibold text-bg-hi disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {creating ? 'Starting…' : 'Start Session'}
@@ -1511,7 +1540,7 @@ export function NewEpicCard({
                   type="button"
                   onClick={() => void handleCreate()}
                   disabled={!canCreate || creating}
-                  title={personaCliPending ? 'Checking agent CLIs…' : undefined}
+                  title={startTitle}
                   className="rounded-md bg-accent px-4 py-2 text-[12.5px] font-semibold text-bg-hi disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {creating ? 'Starting…' : 'Start Session'}

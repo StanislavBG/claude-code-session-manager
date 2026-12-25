@@ -88,5 +88,12 @@ describe('readSplitRequest', () => {
     const f = path.join(d, '.sm-mission', 'split.json'); fs.renameSync(f, path.join(d, 'real.json')); fs.symlinkSync(path.join(d, 'real.json'), f);
     expect(readSplitRequest(d).error).toBeTruthy();
   });
+  test('linked or non-folder .sm-mission is not read through', () => {
+    const outside = mk(); put(outside, '{"children":[]}');
+    const d = mk(); fs.symlinkSync(path.join(outside, '.sm-mission'), path.join(d, '.sm-mission'));
+    expect(readSplitRequest(d).error).toMatch(/\.sm-mission/);
+    const f = mk(); fs.writeFileSync(path.join(f, '.sm-mission'), 'x');
+    expect(readSplitRequest(f).error).toMatch(/\.sm-mission/);
+  });
   test('never throws', () => { expect(() => readSplitRequest(undefined)).not.toThrow(); expect(planSplit(undefined).ok).toBe(false); });
 });

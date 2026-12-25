@@ -14,6 +14,10 @@
  * `interrupted` ({ networkError, exitCode? }) is what the scheduler's retry rule reads;
  * `opts.isTransientKill(run)` = that rule's answer for an exit 143 or 137.
  *
+ * `opts.missionFolder` = the worktree's `.sm-mission`, which holds evidenceDir, notesPath
+ * and split.json. The maker can swap it for a link, so store.openMissionFolder makes it
+ * a real folder again before the loop clears or reads anything in it.
+ *
  * Splits: a maker may leave a request to hand parts of its work to child missions.
  * `opts.split` = { clear(), take() -> null | { request } | { error },
  *   apply({ n, request, rounds, roundLimit }) -> { ok: true, requestHash, slugs,
@@ -53,6 +57,15 @@ function emptyDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+/** Why evidence files were skipped, counted per reason; the first few reasons are enough. */
+function skippedText(skipped) {
+  const counts = new Map();
+  for (const { reason } of skipped) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const reasons = [...counts].map(([reason, count]) => `${count} × ${reason}`);
+  const more = reasons.length > 5 ? `; and ${reasons.length - 5} more reason(s)` : '';
+  return `${skipped.length} evidence file(s) skipped: ${reasons.slice(0, 5).join('; ')}${more}`;
+}
+
 async function runMissionLoop(opts) {
   const { job, brief, projectCwd, evidenceDir, notesPath, state, store, git, judge } = opts;
   const log = typeof opts.log === 'function' ? opts.log : () => {};
@@ -66,6 +79,12 @@ async function runMissionLoop(opts) {
   let pendingSplit = state?.pendingSplit ?? null;
   let splitNote = state?.splitNote ?? null;
   const best = () => bestMissionRound(rounds, waits);
+
+  const openFolder = (n) => {
+    if (!opts.missionFolder) return;
+    const was = store.openMissionFolder(opts.missionFolder);
+    if (was) log(`round ${n}: .sm-mission was ${was}; replaced with an empty folder, nothing was read through it`);
+  };
 
   /** nextStep over the rounds since the split; the round limit counts all rounds. */
   const step = () => {
@@ -225,6 +244,11 @@ async function runMissionLoop(opts) {
     const n = (rounds.at(-1)?.n ?? 0) + 1;
     let headBefore = rounds.at(-1)?.sha ?? state?.forkSha ?? null;
     let run;
+    try { openFolder(n); } catch (e) {
+      const why = `round ${n} refused: .sm-mission cannot be made a real folder: ${errText(e)}`;
+      log(why);
+      return finish('maker-failed', why);
+    }
     try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
     try { opts.split?.clear(); } catch (e) { log(`old split request not deleted: ${errText(e)}`); }
     try { headBefore = await git.head(); } catch { /* keep the stored value */ }
@@ -246,7 +270,13 @@ async function runMissionLoop(opts) {
       return finish('maker-failed', `maker run failed: ${run?.error || `exit ${run?.exitCode}`}`);
     }
 
-    try { store.saveNotes({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, notesFile: notesPath }); } catch (e) { log(`notes not saved: ${errText(e)}`); }
+    // When this fails, the readers below refuse the folder themselves.
+    try { openFolder(n); } catch (e) { log(`round ${n}: .sm-mission cannot be made a real folder: ${errText(e)}`); }
+    try {
+      const notes = store.saveNotes({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, notesFile: notesPath });
+      if (notes?.reason) log(`round ${n} notes not saved: ${notes.reason}`);
+      if (notes?.cutFrom) log(`round ${n} notes were too long (${notes.cutFrom} bytes); only their end was saved`);
+    } catch (e) { log(`notes not saved: ${errText(e)}`); }
 
     let asked = null;
     try { asked = opts.split?.take() ?? null; } catch (e) { log(`split request not read: ${errText(e)}`); }
@@ -256,7 +286,11 @@ async function runMissionLoop(opts) {
     const committed = Boolean(sha) && sha !== headBefore;
     let files = 0;
     if (committed) {
-      try { files = store.collectEvidence({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, evidenceDir }).files; } catch (e) { log(`evidence not collected: ${errText(e)}`); }
+      try {
+        const evidence = store.collectEvidence({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, evidenceDir });
+        files = evidence.files;
+        if (evidence.skipped?.length) log(`round ${n}: ${skippedText(evidence.skipped)}`);
+      } catch (e) { log(`evidence not collected: ${errText(e)}`); }
     }
     if (!committed || files === 0) {
       const round = { n, status: 'no-evidence', sha: committed ? sha : null };

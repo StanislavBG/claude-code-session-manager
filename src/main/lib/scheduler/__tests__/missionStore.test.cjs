@@ -126,7 +126,7 @@ describe('missionStore', () => {
     expect(fs.existsSync(path.join(d2, 'stale'))).toBe(false);
     expect(fs.readFileSync(path.join(d2, 'x', 'a.txt'), 'utf8')).toBe('one');
   });
-  it('saves notes: missing ok, symlink and oversize refused, newest read', () => {
+  it('saves notes: missing ok, symlink refused, newest read', () => {
     expect(s.readNotes(A())).toBe('');
     expect(s.saveNotes({ ...A(), n: 1, notesFile: path.join(ext, 'nope') }).saved).toBe(false);
     mk(path.join(ext, 'n1.md'), 'first');
@@ -136,8 +136,53 @@ describe('missionStore', () => {
     expect(s.readNotes(A())).toBe('second');
     fs.symlinkSync(path.join(ext, 'n1.md'), path.join(ext, 'ln.md'));
     expect(s.saveNotes({ ...A(), n: 3, notesFile: path.join(ext, 'ln.md') }).reason).toBe('symlink');
-    mk(path.join(ext, 'big.md'), 'x'.repeat(s.MAX_NOTES_BYTES + 1));
-    expect(s.saveNotes({ ...A(), n: 3, notesFile: path.join(ext, 'big.md') }).reason).toMatch(/oversize/);
+    expect(s.saveNotes({ ...A(), n: 3, notesFile: ext }).reason).toBe('not a regular file');
     expect(s.readNotes(A())).toBe('second');
+  });
+  it('keeps the last 64 KB of longer notes, cut at a character boundary, and says so', () => {
+    const file = path.join(ext, 'big.md');
+    const save = (text) => { mk(file, text); return s.saveNotes({ ...A(), n: 1, notesFile: file }); };
+    const exact = 'x'.repeat(s.MAX_NOTES_BYTES);
+    expect(save(exact)).toEqual({ saved: true });
+    expect(s.readNotes(A())).toBe(exact);
+    // A three-byte character straddles the cut for two of these three tails.
+    for (const tail of ['', 'a', 'ab']) {
+      const text = `OLD${'€'.repeat(30_000)}${tail}`;
+      expect(save(text)).toEqual({ saved: true, cutFrom: Buffer.byteLength(text) });
+      const [mark, ...rest] = s.readNotes(A()).split('\n');
+      expect(mark).toMatch(/cut/);
+      const kept = rest.join('\n');
+      expect(text.endsWith(kept)).toBe(true);
+      expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(s.MAX_NOTES_BYTES);
+      expect(Buffer.byteLength(kept)).toBeGreaterThan(s.MAX_NOTES_BYTES - 3);
+    }
+  });
+  it('openMissionFolder: replaces a link or a file with a real folder, keeps a real one', () => {
+    const outside = path.join(ext, 'outside');
+    mk(path.join(outside, 'notes.md'), 'keep');
+    const dir = path.join(ext, '.sm-mission');
+    fs.symlinkSync(outside, dir);
+    expect(s.openMissionFolder(dir)).toBe('a symlink');
+    expect(fs.lstatSync(dir).isDirectory()).toBe(true);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(fs.readdirSync(outside)).toEqual(['notes.md']);
+    mk(path.join(dir, 'notes.md'), 'mine');
+    expect(s.openMissionFolder(dir)).toBeNull();
+    expect(fs.readdirSync(dir)).toEqual(['notes.md']);
+    fs.rmSync(dir, { recursive: true });
+    expect(s.openMissionFolder(dir)).toBeNull();
+    fs.rmdirSync(dir);
+    mk(dir, 'a file');
+    expect(s.openMissionFolder(dir)).toBe('not a folder');
+    expect(fs.lstatSync(dir).isDirectory()).toBe(true);
+  });
+  it('reads no notes and no evidence through a linked folder', () => {
+    mk(path.join(ext, 'outside', 'notes.md'), 'secret');
+    mk(path.join(ext, 'outside', 'evidence', 'x'), 'secret');
+    const link = path.join(ext, '.sm-mission');
+    fs.symlinkSync(path.join(ext, 'outside'), link);
+    expect(s.saveNotes({ ...A(), n: 1, notesFile: path.join(link, 'notes.md') })).toEqual({ saved: false, reason: expect.stringMatching(/symlink/) });
+    const r = s.collectEvidence({ ...A(), n: 1, evidenceDir: path.join(link, 'evidence') });
+    expect(r).toMatchObject({ files: 0, skipped: [{ reason: expect.stringMatching(/symlink/) }] });
   });
 });

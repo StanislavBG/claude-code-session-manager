@@ -30,6 +30,31 @@ function checkRound(n) {
   if (!Number.isInteger(n) || n < 0) throw new Error(`bad round number: ${String(n)}`);
 }
 
+/** Why `dir` must not be read or written through: 'a symlink', 'not a folder', or null (a real folder, or nothing there). */
+function folderProblem(dir) {
+  let st;
+  try { st = fs.lstatSync(dir); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+  if (st.isSymbolicLink()) return 'a symlink';
+  return st.isDirectory() ? null : 'not a folder';
+}
+
+/**
+ * Makes `dir` a real folder. A link or a file in its place is removed (never what
+ * the link points to). The maker owns `.sm-mission`, so this runs before every use of it.
+ * @returns {string | null} what was replaced; throws when there is no real folder after all
+ */
+function openMissionFolder(dir) {
+  const problem = folderProblem(dir);
+  if (problem) fs.unlinkSync(dir);
+  try { fs.mkdirSync(dir); } catch (e) {
+    if (e.code !== 'EEXIST' || folderProblem(dir)) throw e;
+  }
+  return problem;
+}
+
 /** missionDir(cwd, epicId, slug) → absolute folder of the mission record. */
 function missionDir(cwd, epicId, slug) {
   checkIds(epicId, slug);
@@ -150,8 +175,13 @@ function collectEvidence({ cwd, epicId, slug, n, evidenceDir } = {}) {
     const refs = path.join(dir, 'references');
     if (fs.existsSync(refs)) copyTree(refs, path.join(judge, 'references'));
     if (typeof evidenceDir !== 'string' || !evidenceDir) return out;
+    const linked = folderProblem(path.dirname(evidenceDir));
+    if (linked) { skip(evidenceDir, `its folder is ${linked}`); return out; }
     let top;
-    try { top = fs.lstatSync(evidenceDir); } catch { return out; }
+    try { top = fs.lstatSync(evidenceDir); } catch (e) {
+      if (e.code !== 'ENOENT') skip(evidenceDir, `cannot stat: ${errMsg(e)}`);
+      return out;
+    }
     if (top.isSymbolicLink()) { skip(evidenceDir, 'symlink'); return out; }
     if (!top.isDirectory()) { skip(evidenceDir, 'not a directory'); return out; }
     const walk = (src, rel) => {
@@ -199,20 +229,52 @@ function buildCompareDir({ cwd, epicId, slug, brief, n, roundX, roundY } = {}) {
   return dir;
 }
 
-/** saveNotes({ cwd, epicId, slug, n, notesFile }) → { saved, reason? } */
+/** The last `max` bytes of a file and its full size. A link at `file` is not followed. */
+function readTail(file, max) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, max));
+    let got = 0;
+    while (got < buf.length) {
+      const n = fs.readSync(fd, buf, got, buf.length - got, size - buf.length + got);
+      if (!n) break;
+      got += n;
+    }
+    return { buf: buf.subarray(0, got), size };
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * saveNotes({ cwd, epicId, slug, n, notesFile }) → { saved, reason?, cutFrom? }
+ * Notes over MAX_NOTES_BYTES keep their end, under a first line that says so;
+ * `cutFrom` is then their full size. Not saved without a reason = there are no notes.
+ */
 function saveNotes({ cwd, epicId, slug, n, notesFile } = {}) {
   const dest = path.join(roundDir(cwd, epicId, slug, n), 'notes.md');
   try {
     if (typeof notesFile !== 'string' || !notesFile) return { saved: false };
+    const linked = folderProblem(path.dirname(notesFile));
+    if (linked) return { saved: false, reason: `its folder is ${linked}` };
     let st;
-    try { st = fs.lstatSync(notesFile); } catch { return { saved: false }; }
+    try { st = fs.lstatSync(notesFile); } catch (e) {
+      return e.code === 'ENOENT' ? { saved: false } : { saved: false, reason: errMsg(e) };
+    }
     if (st.isSymbolicLink()) return { saved: false, reason: 'symlink' };
     if (!st.isFile()) return { saved: false, reason: 'not a regular file' };
-    if (st.size > MAX_NOTES_BYTES) return { saved: false, reason: `oversize (${st.size} > ${MAX_NOTES_BYTES} bytes)` };
     const verdict = checkOpsWrite(dest, WRITER);
     if (!verdict.ok) return { saved: false, reason: `write refused: ${verdict.error}` };
-    putBytes(dest, fs.readFileSync(notesFile));
-    return { saved: true };
+    const { buf, size } = readTail(notesFile, MAX_NOTES_BYTES);
+    if (size <= MAX_NOTES_BYTES) {
+      putBytes(dest, buf);
+      return { saved: true };
+    }
+    // Skip the rest of a UTF-8 character the cut went through.
+    let from = 0;
+    while (from < 3 && (buf[from] & 0xc0) === 0x80) from += 1;
+    const mark = `[... notes cut: only the last ${MAX_NOTES_BYTES / 1024} KB of ${size} bytes were saved ...]\n`;
+    putBytes(dest, Buffer.concat([Buffer.from(mark, 'utf8'), buf.subarray(from)]));
+    return { saved: true, cutFrom: size };
   } catch (e) {
     return { saved: false, reason: errMsg(e) };
   }
@@ -232,5 +294,5 @@ function readNotes({ cwd, epicId, slug } = {}) {
 
 module.exports = {
   missionDir, readMission, writeMission, copyReferences, collectEvidence, buildCompareDir,
-  saveNotes, readNotes, MAX_FILES, MAX_BYTES, MAX_NOTES_BYTES,
+  saveNotes, readNotes, folderProblem, openMissionFolder, MAX_FILES, MAX_BYTES, MAX_NOTES_BYTES,
 };

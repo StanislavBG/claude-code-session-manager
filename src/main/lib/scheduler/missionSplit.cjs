@@ -19,6 +19,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { folderProblem } = require('./missionStore.cjs');
 const { normalizeMissionBrief, MISSION_LIMITS } = require('./missionBrief.cjs');
 
 const MAX_LEVEL = 2;
@@ -41,7 +42,10 @@ const isInt = (v) => typeof v === 'number' && Number.isInteger(v);
  */
 function readSplitRequest(dir) {
   try {
-    const file = path.join(dir, '.sm-mission', 'split.json');
+    const folder = path.join(dir, '.sm-mission');
+    const linked = folderProblem(folder);
+    if (linked) return { error: `split.json: not read, .sm-mission is ${linked}` };
+    const file = path.join(folder, 'split.json');
     let st;
     try {
       st = fs.lstatSync(file);

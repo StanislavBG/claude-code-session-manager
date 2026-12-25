@@ -125,6 +125,23 @@ test('round 1: the mission section ends the prompt and the evidence folder is re
   expect(git(['status', '--porcelain', '--', '.sm-mission'], env.top)).toBe('');
 });
 
+test.each([false, true])('a linked mission folder is replaced, nothing is written through it (evidence only: %s)', async (evidenceOnly) => {
+  const outside = path.join(dir, 'outside');
+  fs.mkdirSync(path.join(outside, 'evidence'), { recursive: true });
+  const root = path.join(env.top, '.sm-mission');
+  if (evidenceOnly) {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(dir, 'other'), 'keep');
+    fs.symlinkSync(path.join(dir, 'other'), path.join(root, '.gitignore'));
+    fs.symlinkSync(path.join(outside, 'evidence'), env.evidenceDir);
+  } else fs.symlinkSync(outside, root);
+  await run();
+  for (const d of [root, env.evidenceDir]) expect(fs.lstatSync(d).isDirectory()).toBe(true);
+  expect(fs.readdirSync(outside, { recursive: true })).toEqual(['evidence']);
+  if (evidenceOnly) expect(fs.readFileSync(path.join(dir, 'other'), 'utf8')).toBe('keep');
+  expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe('*\n');
+});
+
 /** Puts a project note in the main checkout; the worktree never gets it. */
 function writeNote(id, text) {
   const file = path.join(env.main, '.claude', 'craft', `${id}.md`);

@@ -1,5 +1,10 @@
 'use strict';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const missionStore = require('../missionStore.cjs');
+const { readSplitRequest } = require('../missionSplit.cjs');
 const { runMissionLoop, bestMissionRound } = require('../missionLoop.cjs');
 
 const brief = { qualities: [{ id: 'a', pass: 8 }], maxRounds: 4, noGainRounds: 2 };
@@ -395,5 +400,88 @@ describe('splits', () => {
     const env2 = splitting({ state: last(env), answers: [created(2)] });
     expect((await runMissionLoop(env2.opts)).status).toBe('waiting');
     expect(env2.made).toEqual([]);
+  });
+});
+
+describe('files the maker writes', () => {
+  it('logs why notes were not saved, or that they were cut; a missing file is silent', async () => {
+    const answers = [{ saved: false, reason: 'symlink' }, { saved: true, cutFrom: 70_000 }, { saved: false }];
+    const env = setup({ judges: [scored(1), scored(2), scored(9, true)] });
+    env.opts.store.saveNotes = () => answers.shift();
+    await runMissionLoop(env.opts);
+    const logs = env.logs.filter((l) => l.includes('notes'));
+    expect(logs).toHaveLength(2);
+    expect(logs[0]).toMatch(/round 1 .*not saved: symlink/);
+    expect(logs[1]).toMatch(/round 2 .*70000/);
+  });
+
+  it('logs how many evidence files were skipped and why', async () => {
+    const env = setup({ judges: [scored(9, true)] });
+    env.opts.store.collectEvidence = () => ({
+      files: 1, skipped: [{ path: 'a', reason: 'symlink' }, { path: 'b', reason: 'file cap reached (200)' }, { path: 'c', reason: 'symlink' }],
+    });
+    await runMissionLoop(env.opts);
+    expect(env.logs).toContain('round 1: 3 evidence file(s) skipped: 2 × symlink; 1 × file cap reached (200)');
+  });
+
+  describe('with a real folder', () => {
+    let tmp; let files; let outside; let env;
+    const names = () => fs.readdirSync(outside, { recursive: true }).sort();
+    const link = () => { fs.rmSync(files, { recursive: true, force: true }); fs.symlinkSync(outside, files); };
+
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mloop-'));
+      const cwd = path.join(tmp, 'project');
+      const top = path.join(tmp, 'wt');
+      files = path.join(top, '.sm-mission');
+      outside = path.join(tmp, 'outside');
+      fs.mkdirSync(cwd);
+      fs.mkdirSync(top);
+      fs.mkdirSync(path.join(outside, 'evidence'), { recursive: true });
+      fs.writeFileSync(path.join(outside, 'split.json'), '{"children":[]}');
+      fs.writeFileSync(path.join(outside, 'notes.md'), 'secret');
+      fs.writeFileSync(path.join(outside, 'evidence', 'x'), 'secret');
+      env = setup({ judges: [scored(9, true)] });
+      env.asked = [];
+      const clear = () => { missionStore.openMissionFolder(files); fs.rmSync(path.join(files, 'split.json'), { force: true }); };
+      Object.assign(env.opts, {
+        projectCwd: cwd, store: missionStore, missionFolder: files,
+        evidenceDir: path.join(files, 'evidence'), notesPath: path.join(files, 'notes.md'),
+        split: { clear, take: () => { const r = readSplitRequest(top); clear(); env.asked.push(r); return r; }, apply: async () => { throw new Error('not expected'); } },
+      });
+    });
+    afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    const untouched = () => {
+      expect(names()).toEqual(['evidence', path.join('evidence', 'x'), 'notes.md', 'split.json']);
+      expect(fs.lstatSync(files).isDirectory()).toBe(true);
+      const record = missionStore.missionDir(env.opts.projectCwd, 'e1', 'm');
+      const texts = fs.readdirSync(record, { recursive: true }).map((f) => path.join(record, f))
+        .filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'utf8'));
+      expect(texts.join()).not.toContain('secret');
+    };
+
+    it('a link that is there before the round is replaced before anything is cleared', async () => {
+      link();
+      env.opts.runMaker = async () => { fs.writeFileSync(path.join(files, 'evidence', 'shot'), 'ok'); env.sha = 'sha1'; return { exitCode: 0 }; };
+      expect((await runMissionLoop(env.opts)).status).toBe('passed');
+      untouched();
+      expect(env.logs.some((l) => /\.sm-mission was a symlink/.test(l))).toBe(true);
+    });
+
+    it('a link the maker leaves is not read, and the round has no evidence', async () => {
+      env.opts.runMaker = async ({ round }) => { link(); env.sha = `sha${round}`; return { exitCode: 0 }; };
+      expect((await runMissionLoop(env.opts)).stopReason).toBe('no-evidence');
+      untouched();
+      expect(env.asked).toEqual([null, null]);
+    });
+
+    it('a folder that cannot be made refuses the round with the reason', async () => {
+      env.opts.missionFolder = path.join(tmp, 'gone', '.sm-mission');
+      const r = await runMissionLoop(env.opts);
+      expect(env.makerCalls).toBe(0);
+      expect(r).toMatchObject({ ok: false, land: false });
+      expect(r.error).toMatch(/round 1 refused.*ENOENT/);
+    });
   });
 });

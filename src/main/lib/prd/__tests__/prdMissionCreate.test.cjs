@@ -20,6 +20,7 @@ const { schemas } = require('../../../ipcSchemas.cjs');
 const { parsePrdFile } = require('../prdFrontmatter.cjs');
 const { normalizeMissionBrief } = require('../../scheduler/missionBrief.cjs');
 const { setMissionLoopReadyForTest, MISSION_LOOP_NOT_READY_ERROR } = require('../../scheduler/missionLoopSwitch.cjs');
+const gitExec = require('../../git/gitExec.cjs');
 const gitWorktree = require('../../git/gitWorktree.cjs');
 const { markProjectDir } = require('../../../../../tests/helpers/projectMarker.cjs');
 
@@ -156,21 +157,66 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
   test.each(['validator', 'plan-reviewer', 'judge', 'report-handler'])('agentType %s is refused', async (agentType) => {
     const extra = agentType === 'validator' ? { gate: ['none'] } : {};
     const error = await refused(prd('m', { mission: brief(), agentType, ...extra }));
-    expect(error).toMatch(/mission/);
+    expect(error).toMatch(/mission loop/);
     expect(error).toContain(agentType);
   });
 
   test('deliverable artifact is refused, declared or derived from the files', async () => {
     expect(await refused(prd('m', { mission: brief(), deliverable: 'artifact', artifactPaths: ['x.md'] })))
-      .toMatch(/mission.*artifact/);
+      .toMatch(/mission loop.*artifact/);
     const files = ['session-manager-operations/plan-records/abc/note.md'];
-    expect(await refused(prd('m', { mission: brief(), files }))).toMatch(/mission.*artifact/);
+    expect(await refused(prd('m', { mission: brief(), files }))).toMatch(/mission loop.*artifact/);
   });
 
   test('a missing reference is refused by path', async () => {
     const error = await refused(prd('m', { mission: brief({ references: ['docs/look.md', 'docs/gone.md'] }) }));
     expect(error).toContain('docs/gone.md');
     expect(error).not.toContain('docs/look.md');
+  });
+
+  describe('a reference that is not in HEAD', () => {
+    const put = (rel, text = 'x') => { fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true }); fs.writeFileSync(path.join(cwd, rel), text); };
+    const errorFor = (...refs) => refused(prd('m', { mission: brief({ references: ['docs/look.md', ...refs] }) }));
+
+    test('untracked, gitignored and staged-only files are refused by path', async () => {
+      put('.gitignore', 'ignored.md\n');
+      for (const f of ['docs/new.md', 'docs/ignored.md', 'docs/staged.md']) put(f);
+      git(cwd, 'add', 'docs/staged.md');
+      const error = await errorFor('docs/new.md', 'docs/ignored.md', 'docs/staged.md');
+      expect(error).toContain('docs/new.md, docs/ignored.md, docs/staged.md');
+      expect(error).toMatch(/not committed/);
+      expect(error).not.toContain('docs/look.md');
+    });
+
+    test('odd names are read literally; a link needs itself and its target committed', async () => {
+      put('docs/a [1]*.md');
+      put('docs/loose.md');
+      fs.symlinkSync('docs', path.join(cwd, 'linked'));
+      fs.symlinkSync('loose.md', path.join(cwd, 'docs', 'dangling.md'));
+      git(cwd, '--literal-pathspecs', 'add', 'docs/a [1]*.md', 'linked', 'docs/dangling.md');
+      git(cwd, 'commit', '-q', '-m', 'more');
+      fs.symlinkSync('docs', path.join(cwd, 'unlinked'));
+      const references = ['docs/a [1]*.md', 'linked/look.md'];
+      expect((await create(prd('ok', { mission: brief({ references }) }))).status).toBe(200);
+      for (const f of written()) fs.rmSync(path.join(outDir, f));
+      allocations = 0;
+      const error = await errorFor('docs/dangling.md', 'unlinked/look.md', 'docs/loose.md');
+      expect(error).toContain('docs/dangling.md, unlinked/look.md, docs/loose.md');
+    });
+
+    test.each([
+      ['a timeout', Object.assign(new Error('Command failed: git'), { killed: true }), /timed out/],
+      ['a git error', Object.assign(new Error('Command failed: git'), { code: 128, stderrText: 'fatal: bad object HEAD\n' }), /fatal: bad object HEAD/],
+    ])('%s is not taken for an uncommitted file', async (_n, failure, want) => {
+      const real = gitExec.execGit;
+      gitExec.execGit = async (dir, args, opts) => { if (args[0] === 'ls-tree') throw failure; return real(dir, args, opts); };
+      try {
+        const error = await errorFor();
+        expect(error).toMatch(/git could not say/);
+        expect(error).toMatch(want);
+        expect(error).not.toMatch(/not committed|untracked/);
+      } finally { gitExec.execGit = real; }
+    });
   });
 
   describe('craft', () => {
@@ -209,6 +255,8 @@ describe.each(WAYS)('mission on %s', (_name, create) => {
     test('not a git repository', async () => {
       const r = await refusalsAt(makeProject(path.join(tmp, 'no-git')));
       expect(r.worktree).toMatch(/not a git repository/);
+      expect(r.create).toMatch(/a mission loop needs/);
+      expect(r.create).not.toMatch(/not committed|untracked/);
       expect(r.create).toContain(r.worktree);
     });
 

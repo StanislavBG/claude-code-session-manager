@@ -7949,14 +7949,18 @@ function rotateMissionRoundFiles(runDir, slug, n) {
 /**
  * Creates <checkoutTop>/.sm-mission/evidence, self-ignored so git status stays
  * clean. It lives in the worktree because the run's temp folder dies with each round.
+ * A maker of an earlier round may have left links there; none is written through.
  * @param {string} checkoutTop
  * @returns {string} the evidence folder
  */
 function prepareMissionEvidenceDir(checkoutTop) {
   const root = path.join(checkoutTop, '.sm-mission');
   const evidenceDir = path.join(root, 'evidence');
-  fs.mkdirSync(evidenceDir, { recursive: true });
-  fs.writeFileSync(path.join(root, '.gitignore'), '*\n');
+  const ignore = path.join(root, '.gitignore');
+  missionStore.openMissionFolder(root);
+  missionStore.openMissionFolder(evidenceDir);
+  fs.rmSync(ignore, { recursive: true, force: true });
+  fs.writeFileSync(ignore, '*\n', { flag: 'wx' });
   return evidenceDir;
 }
 
@@ -11043,7 +11047,8 @@ function missionGit({ worktree, projectCwd, carriedPaths }) {
       if (!dirty) return false;
       const same = new Set(dirty.length && carriedPaths.length
         ? await jobWorktree.unchangedCarriedPaths({ cwd: projectCwd, dir: worktree.dir, paths: carriedPaths }) : []);
-      return dirty.every((p) => same.has(p));
+      // The maker may have committed `.sm-mission` as a link; the loop removes such a link.
+      return dirty.every((p) => p === '.sm-mission' || p.startsWith('.sm-mission/') || same.has(p));
     },
     /** Merges `sha` into HEAD. False when that failed: the merge is undone, HEAD stays. */
     merge: async (sha) => {
@@ -11646,11 +11651,15 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
       result = await runMissionLoop({
         job, brief, projectCwd, state, store, git, log, isCancelled, evidenceDir,
         runId: path.basename(runDir),
+        missionFolder: missionFiles,
         notesPath: path.join(missionFiles, 'notes.md'),
         onProgress: () => stampProgress(),
         isTransientKill: isTransientMakerKill,
         split: {
-          clear: () => fs.rmSync(path.join(missionFiles, 'split.json'), { recursive: true, force: true }),
+          clear: () => {
+            missionStore.openMissionFolder(missionFiles);
+            fs.rmSync(path.join(missionFiles, 'split.json'), { recursive: true, force: true });
+          },
           take() {
             const asked = readSplitRequest(worktree.dir);
             this.clear();

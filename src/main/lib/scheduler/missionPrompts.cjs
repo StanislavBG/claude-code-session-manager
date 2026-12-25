@@ -17,7 +17,7 @@
 const { normalizeMissionBrief, renderMissionBrief } = require('./missionBrief.cjs');
 
 const NOTES_MAX = 8000;
-const NOTES_CUT_MARK = '\n[... notes cut here at 8000 characters ...]';
+const NOTES_CUT_MARK = `[... notes cut here: only the last ${NOTES_MAX} characters follow ...]\n`;
 const VERDICT_LINE = 'SCHEDULER_VERDICT: PASS (or FAIL <one-line reason>)';
 
 /** Judge text must never start a verdict line the scheduler would read. @param {string} s */
@@ -169,7 +169,7 @@ function buildRestartPrompt({ brief, rounds, best, notes, evidenceDir, craft, ro
     ? scored.map((r) => `Round ${r.round} (total ${roundTotal(r)}):\n${scoreLines(r, b.qualities)}`).join('\n\n')
     : 'No round has been scored yet.';
   let n = String(notes ?? '').trim();
-  if (n.length > NOTES_MAX) n = n.slice(0, NOTES_MAX) + NOTES_CUT_MARK;
+  if (n.length > NOTES_MAX) n = NOTES_CUT_MARK + n.slice(-NOTES_MAX).replace(/^[\uDC00-\uDFFF]/, '');
   const total = roundLimit ?? b.maxRounds;
   const left = Math.max(0, total - (rounds || []).length);
   return [

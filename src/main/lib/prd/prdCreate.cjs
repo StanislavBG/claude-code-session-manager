@@ -39,6 +39,7 @@ const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
 const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
 const { loadCraftNotes, listCraftNotes } = require('../scheduler/missionCraft.cjs');
 const { missionLoopReady, MISSION_LOOP_NOT_READY_ERROR } = require('../scheduler/missionLoopSwitch.cjs');
+const gitExec = require('../git/gitExec.cjs');
 const { worktreeRefusal } = require('../git/gitWorktree.cjs');
 const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
 const { qualifiesForReview, planReviewEnabled } = require('../../scheduler/planReviewHold.cjs');
@@ -65,6 +66,35 @@ const MISSION_DEFAULT_AGENT_TYPE = 'maker';
 const MISSION_REFUSED_AGENT_TYPES = new Set(['validator', 'plan-reviewer', 'judge', 'report-handler']);
 
 /**
+ * The references a checkout of HEAD would not hold. One that goes through a symlink
+ * needs both the link and what it points to. Throws when git gives no answer.
+ * @param {string[]} references existing paths, relative to `cwd`
+ * @returns {Promise<string[]>}
+ */
+async function referencesNotInHead(references, cwd) {
+  const root = await fsp.realpath(cwd);
+  // ls-tree exits 0 with no output for a path HEAD lacks, so an error is never read as "not there".
+  const inHead = async (rel) => (await gitExec.execGit(root, ['ls-tree', 'HEAD', '--', rel.split(path.sep).join('/')], {
+    timeout: 10_000, env: { GIT_LITERAL_PATHSPECS: '1' },
+  })) !== '';
+  const out = [];
+  for (const ref of references) {
+    const real = path.relative(root, await fsp.realpath(path.join(root, ref)));
+    const needed = [real];
+    let at = '';
+    for (const part of path.normalize(ref).split(path.sep).filter(Boolean)) {
+      at = path.join(at, part);
+      if ((await fsp.lstat(path.join(root, at))).isSymbolicLink()) { needed.push(at); break; }
+    }
+    const outside = real === '..' || real.startsWith(`..${path.sep}`) || path.isAbsolute(real);
+    let held = !outside;
+    for (const rel of needed) held = held && await inHead(rel || '.');
+    if (!held) out.push(ref);
+  }
+  return out;
+}
+
+/**
  * Check a PRD's `mission` brief against the project at `cwd`, and normalize it.
  * `agentType` in the answer is the one the PRD runs on.
  * @returns {Promise<{ ok: true, value: object, agentType: string } | { ok: false, error: string }>}
@@ -74,10 +104,10 @@ async function checkMission({ mission, agentType, deliverable }, cwd) {
   const brief = normalizeMissionBrief(mission);
   if (!brief.ok) return { ok: false, error: `mission: ${brief.error}` };
   if (MISSION_REFUSED_AGENT_TYPES.has(agentType)) {
-    return { ok: false, error: `mission cannot run on agentType "${agentType}": it judges work instead of making it — omit agentType to use "${MISSION_DEFAULT_AGENT_TYPE}"` };
+    return { ok: false, error: `a mission loop cannot run on agentType "${agentType}": it judges work instead of making it — omit agentType to use "${MISSION_DEFAULT_AGENT_TYPE}"` };
   }
   if (deliverable === 'artifact') {
-    return { ok: false, error: 'mission cannot be combined with deliverable "artifact" (also set when every files entry is a plan record): its rounds are judged on committed work' };
+    return { ok: false, error: 'a mission loop cannot be combined with deliverable "artifact" (also set when every files entry is a plan record): its rounds are judged on committed work' };
   }
   const missing = [];
   for (const ref of brief.value.references) {
@@ -96,7 +126,15 @@ async function checkMission({ mission, agentType, deliverable }, cwd) {
     };
   }
   const { reason } = await worktreeRefusal({ kind: 'job', cwd });
-  if (reason) return { ok: false, error: `mission needs its own job worktree, and this project cannot get one: ${reason}` };
+  if (reason) return { ok: false, error: `a mission loop needs its own job worktree, and this project cannot get one: ${reason}` };
+  let uncommitted;
+  try { uncommitted = await referencesNotInHead(brief.value.references, cwd); } catch (e) {
+    const why = e?.killed ? 'git timed out' : String(e?.stderrText || e?.message || e).trim().split('\n')[0];
+    return { ok: false, error: `mission: git could not say whether the references are in HEAD: ${why}` };
+  }
+  if (uncommitted.length) {
+    return { ok: false, error: `mission: references not committed (not in HEAD), so the mission loop's worktree would not hold them: ${uncommitted.join(', ')}` };
+  }
   return { ok: true, value: brief.value, agentType: agentType || MISSION_DEFAULT_AGENT_TYPE };
 }
 

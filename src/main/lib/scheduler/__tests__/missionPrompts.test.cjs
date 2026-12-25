@@ -117,9 +117,11 @@ describe('missionPrompts', () => {
   });
 
   it('restart cuts long notes, states empty notes, works unscored', () => {
-    const long = buildRestartPrompt({ brief, rounds: [], best: null, notes: 'a'.repeat(9000), evidenceDir: ev });
-    assert.match(long, /notes cut here/);
-    assert.ok(!long.includes('a'.repeat(8001)));
+    const long = buildRestartPrompt({ brief, rounds: [], best: null, notes: `OLD${'a'.repeat(8990)}NEWEST`, evidenceDir: ev });
+    assert.match(long, /saved notes\n\n```text\n\[\.\.\. notes cut here: .*\]\na{7994}NEWEST\n```/);
+    assert.doesNotMatch(long, /OLD/);
+    const pair = buildRestartPrompt({ brief, rounds: [], best: null, notes: `😀${'a'.repeat(7999)}`, evidenceDir: ev });
+    assert.match(pair, /follow \.\.\.\]\na{7999}\n/);
     const none = buildRestartPrompt({ brief, rounds: [], best: null, notes: '  ', evidenceDir: ev });
     assert.match(none, /saved notes\n\nnone/);
     assert.match(none, /No round has been scored yet/);

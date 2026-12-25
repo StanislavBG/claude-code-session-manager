@@ -8,12 +8,15 @@
  * A tool's status also carries entryId (from the video entry's review
  * dispatch.json, matched by slug); a completed review-stage run whose entry is
  * waiting on the human reports status 'awaiting_review'.
+ * A macro that makes videos (a tool, or a built-in with job.entryKind 'video')
+ * also carries `runs`: every queued or running job, then its newest finished ones.
  *
  * Plain Node, no Electron imports; all I/O is injected.
  */
 
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
+const { jobEntryId } = require('./macroJobEntry.cjs');
 const { readTail } = require('../util/fileTail.cjs');
 const { isProjectVideoTool } = require('./macroLibrary.cjs');
 
@@ -21,6 +24,7 @@ const HISTORY_TAIL_BYTES = 524288;
 const RUNNING = new Set(['running', 'investigating']);
 const FAILED = new Set(['failed', 'needs_review', 'skipped', 'cancelled']);
 const REASON_MAX = 200;
+const FINISHED_RUNS_MAX = 20;
 const AWAITING_REVIEW = 'awaiting_review';
 
 /** First non-empty line, at most REASON_MAX chars. */
@@ -78,6 +82,44 @@ function newest(rows) {
   return best;
 }
 
+const isFinished = (row) => ['done', 'failed'].includes(stateOf(row.status));
+
+/** The queue's NN- number, or -1 for a slug without one. */
+function queueNumber(row) {
+  const m = /^(\d+)-/.exec(String(row.slug ?? ''));
+  return m ? Number(m[1]) : -1;
+}
+
+/** A completed review-stage run that is still its entry's latest dispatch, waiting on the human. */
+function awaitsReview(row, review) {
+  return Boolean(review) && row.status === 'completed' && review.dispatch.stage === 'review' && review.status === 'waiting'
+    && bareSlug(review.dispatch.slug) === bareSlug(row.slug);
+}
+
+/** Every queued or running live row, then the newest finished rows: one per bare slug, a live row beating history. */
+function runRows(live, history) {
+  const active = live.filter((r) => !isFinished(r)).sort((a, b) => queueNumber(b) - queueNumber(a) || stamp(b) - stamp(a));
+  const seen = new Set(active.map((r) => bareSlug(r.slug)));
+  const finished = [];
+  for (const source of [live, history]) {
+    for (const r of source.filter(isFinished).sort((a, b) => stamp(b) - stamp(a))) {
+      const key = bareSlug(r.slug);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      finished.push(r);
+    }
+  }
+  finished.sort((a, b) => stamp(b) - stamp(a));
+  return [...active, ...finished.slice(0, FINISHED_RUNS_MAX)];
+}
+
+function toRun(row, reviews) {
+  const { slug, epicId, state, status, reason, startedAt, finishedAt } = toStatus(null, row);
+  const entryId = jobEntryId(row, reviews);
+  const waiting = reviews.some((r) => r.entryId === entryId && awaitsReview(row, r));
+  return { slug, epicId, entryId, state, status: waiting ? AWAITING_REVIEW : status, reason, startedAt, finishedAt };
+}
+
 function parseHistory(text) {
   const out = [];
   if (typeof text !== 'string' || !text) return out;
@@ -116,7 +158,7 @@ async function macroJobStatuses(
     live = Array.isArray(rows) ? rows.filter((r) => r && r.cwd === cwd && r.macroId) : [];
   } catch { live = []; }
 
-  let history = null; // lazily read once, only if some macro has no live row
+  let history = null; // lazily read once, only if some macro has no live row or makes videos
   const loadHistory = async () => {
     if (history) return history;
     try {
@@ -125,7 +167,7 @@ async function macroJobStatuses(
     return history;
   };
 
-  let reviews = null; // lazily read once, only if some tool has a row
+  let reviews = null; // lazily read once, only if some macro that makes videos has a row
   const loadReviews = async () => {
     if (reviews) return reviews;
     try {
@@ -137,16 +179,21 @@ async function macroJobStatuses(
 
   const out = [];
   for (const { m, tool } of all) {
-    let row = newest(live.filter((r) => r.macroId === m.id));
-    if (!row) row = newest((await loadHistory()).filter((r) => r.macroId === m.id));
+    const makesVideos = tool || m.job.entryKind === 'video';
+    const mine = live.filter((r) => r.macroId === m.id);
+    let row = newest(mine);
+    const past = !row || makesVideos ? (await loadHistory()).filter((r) => r.macroId === m.id) : [];
+    if (!row) row = newest(past);
     if (!row) continue;
     const st = toStatus(m.id, row);
     if (tool) {
       const review = row.slug ? (await loadReviews()).find((r) => bareSlug(r.dispatch.slug) === bareSlug(row.slug)) : null;
       st.entryId = review ? review.entryId : null;
-      if (review && row.status === 'completed' && review.dispatch.stage === 'review' && review.status === 'waiting') {
-        st.status = AWAITING_REVIEW;
-      }
+      if (awaitsReview(row, review)) st.status = AWAITING_REVIEW;
+    }
+    if (makesVideos) {
+      const known = await loadReviews();
+      st.runs = runRows(mine, past).map((r) => toRun(r, known));
     }
     out.push(st);
   }

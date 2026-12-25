@@ -376,6 +376,20 @@ export type MacroJobDispatchResult =
 
 export type MacroJobState = 'queued' | 'running' | 'done' | 'failed';
 
+/** One job of a macro that makes videos (MacroJobStatus.runs). */
+export interface MacroJobRun {
+  slug: string;
+  epicId: string | null;
+  /** The video entry this run feeds (null when none matched). */
+  entryId: string | null;
+  state: MacroJobState;
+  /** Raw queue status; 'awaiting_review' when the run's entry waits on the human. */
+  status: 'awaiting_review' | (string & {});
+  reason: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
 export interface MacroJobStatus {
   macroId: string;
   epicId: string | null;
@@ -388,6 +402,9 @@ export interface MacroJobStatus {
   entryId?: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Demo Video and project Video tools only: every queued or running job (highest queue number first),
+   *  then the newest 20 finished ones. */
+  runs?: MacroJobRun[];
 }
 
 /** Kind of a published artifact (lib/epic/artifactStore.cjs KINDS). */

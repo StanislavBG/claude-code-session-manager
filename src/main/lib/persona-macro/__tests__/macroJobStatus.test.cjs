@@ -34,7 +34,7 @@ describe('macroJobStatuses', () => {
     expect(await run({})).toBe('Ended as failed');
   });
 
-  it('reads history only without a live row, bounded, tolerating torn data', async () => {
+  it('a macro that makes no videos reads history only without a live row, bounded, tolerating torn data', async () => {
     let calls = 0;
     const readHistoryTail = async () => { calls++; return hist({ cwd: CWD, macroId: 'b', slug: 'old', status: 'completed', finishedAt: '2026-01-01T00:00:00Z' }, { cwd: CWD, macroId: 'b', slug: 'new', status: 'failed', finishedAt: '2026-02-01T00:00:00Z' }) + '\n{"torn'; };
     const res = await macroJobStatuses({ cwd: CWD }, { loadJobs: async () => [{ cwd: CWD, macroId: 'a', status: 'running' }], readHistoryTail, builtins });
@@ -64,7 +64,7 @@ describe('macroJobStatuses — project Video tools', () => {
     const macros = [tool(), tool({ id: 't2', projects: ['/other'] }), tool({ id: 't3', surface: 'project-home' }), tool({ id: 't4', job: undefined })];
     const rows = ['t1', 't2', 't3', 't4'].map((id) => ({ cwd: CWD, macroId: id, slug: `s-${id}`, status: 'running', epicId: 'e' }));
     const res = await run(rows, { macros, reviews: [review('vid-x', 'other'), review('vid-1', 's-t1', 'review', 'building')] });
-    expect(res).toEqual([{ macroId: 't1', epicId: 'e', slug: 's-t1', state: 'running', status: 'running', reason: null, startedAt: null, finishedAt: null, entryId: 'vid-1' }]);
+    expect(res).toEqual([{ macroId: 't1', epicId: 'e', slug: 's-t1', state: 'running', status: 'running', reason: null, startedAt: null, finishedAt: null, entryId: 'vid-1', runs: [{ slug: 's-t1', epicId: 'e', entryId: 'vid-1', state: 'running', status: 'running', reason: null, startedAt: null, finishedAt: null }] }]);
     expect((await run([{ cwd: CWD, macroId: 't1', slug: 'nope', status: 'pending' }]))[0].entryId).toBeNull();
     // history fallback works for a tool too
     expect((await run([], { hist: hist({ cwd: CWD, macroId: 't1', slug: 'h', status: 'completed' }) }))[0]).toMatchObject({ slug: 'h', state: 'done' });
@@ -91,12 +91,94 @@ describe('macroJobStatuses — project Video tools', () => {
     expect((await run([{ ...row, status: 'running' }], { reviews: [review('vid-1', 's', 'review', 'waiting')] }))[0].status).toBe('running');
   });
 
-  it('a throwing listReviews yields entryId null; built-ins never read reviews', async () => {
+  it('a throwing listReviews yields entryId null; a built-in that makes no videos never reads reviews', async () => {
     const [r] = await macroJobStatuses({ cwd: CWD }, { loadJobs: async () => [{ cwd: CWD, macroId: 't1', slug: 's', status: 'running' }], readHistoryTail: async () => '', builtins, macros: [tool()], listReviews: async () => { throw new Error('x'); } });
     expect(r.entryId).toBeNull();
     let called = 0;
     await macroJobStatuses({ cwd: CWD }, { loadJobs: async () => [{ cwd: CWD, macroId: 'a', status: 'running' }], readHistoryTail: async () => '', builtins, listReviews: async () => { called++; return []; } });
     expect(called).toBe(0);
+  });
+});
+
+describe('macroJobStatuses — runs of the macros that make videos', () => {
+  const VIDEO = 'builtin-demo-video';
+  const TOOL = { id: 't1', surface: 'project-video', projects: [CWD], job: { review: true } };
+  const boom = async () => { throw new Error('x'); };
+  const row = (slug, status, over = {}) => ({ cwd: CWD, macroId: VIDEO, slug, status, epicId: `e-${slug}`, ...over });
+  const day = (n) => new Date(Date.UTC(2026, 0, n)).toISOString();
+  const material = (id) => [`session-manager-operations/project-pages/videos/${id}/review/material.json`];
+  const run = async (live, { h = [], ...deps } = {}) => (await macroJobStatuses({ cwd: CWD }, {
+    loadJobs: async () => live, readHistoryTail: async () => hist(...h), listReviews: async () => [], ...deps,
+  }))[0];
+  const slugs = (st) => st.runs.map((r) => r.slug);
+
+  it('lists two running and one queued video by queue number, then finished ones newest first', async () => {
+    const st = await run([
+      row('8-old', 'completed', { finishedAt: day(1) }),
+      row('9-a', 'running', { startedAt: day(9) }),
+      row('100-c', 'pending'),
+      row('10-b', 'running', { startedAt: day(3) }),
+      row('7-new', 'failed', { finishedAt: day(2), error: 'boom' }),
+      row('200-other', 'running', { cwd: '/other' }),
+    ]);
+    expect(slugs(st)).toEqual(['100-c', '10-b', '9-a', '7-new', '8-old']);
+    expect(st.runs[3]).toEqual({ slug: '7-new', epicId: 'e-7-new', entryId: null, state: 'failed', status: 'failed', reason: 'boom', startedAt: null, finishedAt: day(2) });
+    expect(st).toMatchObject({ slug: '9-a', state: 'running' });
+    expect(st).not.toHaveProperty('entryId');
+  });
+
+  it('adds a finished run found only in history, reading history once for all video macros', async () => {
+    let calls = 0;
+    const res = await macroJobStatuses({ cwd: CWD }, {
+      loadJobs: async () => [row('2-a', 'running'), row('3-t', 'running', { macroId: 't1' })],
+      readHistoryTail: async () => { calls++; return hist(row('1-h', 'completed', { finishedAt: day(1) }), row('0-stale', 'running')); },
+      macros: [TOOL], listReviews: async () => [],
+    });
+    expect(calls).toBe(1);
+    expect(slugs(res.find((s) => s.macroId === VIDEO))).toEqual(['2-a', '1-h']);
+    expect(slugs(res.find((s) => s.macroId === 't1'))).toEqual(['3-t']);
+  });
+
+  it('a slug live and in history is one run, the live one', async () => {
+    const st = await run([row('2-a', 'running'), row('3-b', 'completed', { finishedAt: day(1) })], {
+      h: [row('a', 'failed', { finishedAt: day(5) }), row('3-b', 'failed', { finishedAt: day(6) })],
+    });
+    expect(st.runs.map((r) => [r.slug, r.status])).toEqual([['2-a', 'running'], ['3-b', 'completed']]);
+  });
+
+  it('keeps every active run and only the newest 20 finished ones', async () => {
+    const st = await run(Array.from({ length: 25 }, (_, i) => row(`${i + 1}-q`, 'pending')), {
+      h: Array.from({ length: 25 }, (_, i) => row(`${i + 1}-f${i + 1}`, 'completed', { finishedAt: day(i + 1) })),
+    });
+    expect(st.runs.filter((r) => r.state === 'queued')).toHaveLength(25);
+    expect(slugs(st).slice(25)).toEqual(Array.from({ length: 20 }, (_, i) => `${25 - i}-f${25 - i}`));
+  });
+
+  it('a failing history read leaves the live runs', async () => {
+    const st = await run([row('2-a', 'running'), row('1-b', 'completed')], { readHistoryTail: boom });
+    expect(slugs(st)).toEqual(['2-a', '1-b']);
+  });
+
+  it('a failing reviews read leaves entryId from the path, else null, and never awaiting_review', async () => {
+    const st = await run([row('2-a', 'completed', { artifactPaths: material('vid-a'), finishedAt: day(2) }), row('1-b', 'completed', { finishedAt: day(1) })], { listReviews: boom });
+    expect(st.runs.map((r) => [r.entryId, r.status])).toEqual([['vid-a', 'completed'], [null, 'completed']]);
+  });
+
+  it("a completed run is awaiting_review only when it is its entry's latest dispatch, at the review stage", async () => {
+    const live = [row('2-a', 'completed', { artifactPaths: material('vid-a'), finishedAt: day(2) }), row('1-b', 'completed', { artifactPaths: material('vid-a'), finishedAt: day(1) })];
+    const go = async (over) => (await run(live, { listReviews: async () => [{ entryId: 'vid-a', status: 'waiting', dispatch: { slug: 'a', stage: 'review' }, ...over }] }));
+    const st = await go({});
+    expect(st.runs.map((r) => [r.entryId, r.status])).toEqual([['vid-a', 'awaiting_review'], ['vid-a', 'completed']]);
+    expect(st.status).toBe('completed');
+    expect((await go({ status: 'approved' })).runs[0].status).toBe('completed');
+    expect((await go({ dispatch: { slug: 'a', stage: 'final' } })).runs[0].status).toBe('completed');
+  });
+
+  it('a page macro has no runs', async () => {
+    const pages = [{ id: 'page', job: { entryKind: 'knowledge' } }];
+    const st = await run([row('1-p', 'running', { macroId: 'page' })], { builtins: pages });
+    expect(st.macroId).toBe('page');
+    expect(st).not.toHaveProperty('runs');
   });
 });
 

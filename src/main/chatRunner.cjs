@@ -446,7 +446,8 @@ function consumeRelayPrompt(tabId, prompt) {
 // execution mode: this Chat tab is a one-shot headless `claude -p` run — no
 // process survives after this turn ends, so background shells, scheduled
 // wake-ups, or "I'll get back to you" plans are impossible here.
-// The app itself starts a later turn when the Epic's PRDs settle (lib/epic/epicValidationHook.cjs).
+// When the Epic's PRDs settle, the app handles the result itself: in a turn of this
+// chat, or in a report-handler job when the chat is cold (lib/epic/reportRouter.cjs).
 const CHAT_MODE_TRUTH_INSTRUCTION =
   `IMPORTANT: This is a one-shot headless run. No process survives after this ` +
   `turn ends — when you stop producing output, the session is torn down and ` +
@@ -455,8 +456,9 @@ const CHAT_MODE_TRUTH_INSTRUCTION =
   `report back once X finishes" or "I'll keep watching and let you know" — ` +
   `there is no later turn in which that could happen, so that promise would ` +
   `go unfulfilled and leave the user waiting with no explanation. The one ` +
-  `exception is this session's own scheduler PRDs: the app starts a new turn ` +
-  `here when they settle, so never wait for them in this turn. This chat holds ` +
+  `exception is this session's own scheduler PRDs: when they settle, the app ` +
+  `handles the result itself, in a new turn here or in a separate report job, ` +
+  `so never wait for them in this turn. This chat holds ` +
   `one of the run slots they need, and waiting keeps them from starting. If you ` +
   `need to poll something else, do it synchronously within this turn with a bounded ` +
   `timeout, then report the actual result. This turn is hard-killed after ` +
@@ -464,7 +466,8 @@ const CHAT_MODE_TRUTH_INSTRUCTION =
   `finish inside that budget; if the work cannot fit, do the part that fits, ` +
   `report exactly what landed, and queue or schedule what remains; only a step ` +
   `that needs the human goes back to them. End this turn with ` +
-  `either a real result or an explicit statement that the user needs to ` +
+  `a real result, with the PRDs that are still queued and will finish on ` +
+  `their own, or with an explicit statement that the user needs to ` +
   `reply for the work to continue.\n\n`;
 
 // ─── Run queue ──────────────────────────────────────────────────────────────

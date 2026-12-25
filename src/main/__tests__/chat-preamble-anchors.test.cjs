@@ -151,5 +151,7 @@ test('a chat is told never to wait for its own PRDs, and may poll only something
   const pollElse = CHAT_MODE_TRUTH_INSTRUCTION.indexOf('poll something else');
   expect(neverWait).toBeGreaterThan(-1);
   expect(CHAT_MODE_TRUTH_INSTRUCTION).toContain('one of the run slots they need');
+  expect(CHAT_MODE_TRUTH_INSTRUCTION).toContain('in a new turn here or in a separate report job');
+  expect(CHAT_MODE_TRUTH_INSTRUCTION).toContain('still queued and will finish on their own');
   expect(pollElse).toBeGreaterThan(neverWait);
 });

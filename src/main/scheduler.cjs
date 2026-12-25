@@ -321,7 +321,7 @@ const { splitFrontmatter, parsePrdFile, serializePrdFile, isArtifactOnlyDeclarat
 const { applyStructuredPrdPatch } = require('./lib/prd/prdBodyPatch.cjs');
 const { resolvePersonaDefaultEstimate, DEFAULT_PRD_AGENT_TYPE } = require('./lib/prd/prdAgentType.cjs');
 const { resolveDepSlug, findNearMatches, bareSlug } = require('./lib/prd/depSlugResolve.cjs');
-const { writeJsonAtomic, readJsonOrSync, readJsonOr, writeTextAtomicSync } = require('./lib/util/atomicFs.cjs');
+const { writeJsonAtomic, writeJsonAtomicSync, readJsonOrSync, readJsonOr, writeTextAtomicSync } = require('./lib/util/atomicFs.cjs');
 const { writeToolRiskGuardSettingsFile, mergeGuardIntoInlineSettingsArgs } = require('./lib/epic/guardSpawnSettings.cjs');
 const toolRiskMarks = require('./lib/claude/toolRiskMarks.cjs');
 const toolClearance = require('./lib/scheduler/toolClearance.cjs');
@@ -5319,9 +5319,9 @@ function defaultScheduleSettle({ cwd, epicId }) {
     readGateMs: readValidatorGateMs,
     checkPreflight: (row) => settlePreflightCheck(row, cwd),
     jobBudget: { factor: budget.JOB_BUDGET_FACTOR, ceilingMs: budget.JOB_BUDGET_CEILING_MS },
-    sendPrompt: (tabId, prompt, extra) => sendEpicReport({
+    sendPrompt: (tabId, prompt, extra, { onStored } = {}) => sendEpicReport({
       cwd, epicId: tabId, kind: 'settled', prompt, extra: { ...(extra || {}), origin: 'scheduler' },
-    }),
+    }, { onStored }),
     appendResponseEvent: appendResponseEventIfKnown,
   };
   epicValidationHook.scheduleEpicSettle({ cwd, epicId }, (args) => epicValidationHook.runEpicSettle(args, deps));
@@ -6058,14 +6058,18 @@ function noStructuredOutputReason(logPath, deps = {}) {
 }
 
 /**
- * An all-ok review of a released plan asks nothing of the planner. When its chat
- * is cold, record it as an Epic event and a note for the chat's next turn, with
- * no job and no turn. Returns false when the digest must be delivered instead.
+ * An all-ok review of a released plan asks nothing of the planner (`nothingToDo`).
+ * When its chat is cold, record it as an Epic event and a note for the chat's next
+ * turn, with no job and no turn. Returns false when the digest must be delivered
+ * instead. True without a write when an earlier harvest of this job stored the note.
  */
-async function noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }, deps = {}) {
+async function noteOkReviewToColdChat({ job, epicId, validateSlug, round, text, nothingToDo }, deps = {}) {
   const { env = process.env, isBusy = isTabBusy, readCacheState = readChatCacheState, appendEvent = appendResponseEventIfKnown } = deps;
   const { cwd, slug } = job;
   try {
+    const stored = chatReportStore.findByHandler(slug);
+    if (stored?.state === 'noted' && stored.kind === 'reviewed' && stored.cwd === cwd && stored.epicId === epicId) return true;
+    if (!nothingToDo) return false;
     const sessionId = epicChatSessionId(cwd, epicId);
     if (env.SM_FRESH_REPORTS === '0' || !sessionId || isBusy(epicId)) return false;
     if (readCacheState({ cwd, claudeSessionId: sessionId })?.cold !== true) return false;
@@ -6084,6 +6088,42 @@ async function noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }
   return true;
 }
 
+/** A record's digestSent entries; a bare number (old shape) reads as kind 'reviewed'. */
+function digestSentEntries(rec) {
+  return (Array.isArray(rec?.digestSent) ? rec.digestSent : [])
+    .map((e) => (typeof e === 'number' ? { round: e, kind: 'reviewed' } : e))
+    .filter((e) => e && typeof e.round === 'number');
+}
+
+/**
+ * Set one round's digestSent entry in the plan review record, or remove it
+ * (`kind` null). Read and write are one synchronous step, so a release recorded
+ * during the send is kept. No record: nothing to mark.
+ */
+function writeDigestSent(store, { cwd, epicId, validateSlug, round }, kind) {
+  const rec = store.readPlanReview(cwd, epicId, validateSlug);
+  if (!rec) return;
+  const file = store.planReviewPath(cwd, epicId, validateSlug);
+  assertOpsWrite(file, 'scheduler');
+  writeJsonAtomicSync(file, { ...rec, digestSent: [
+    ...digestSentEntries(rec).filter((e) => e.round !== round),
+    ...(kind ? [{ round, kind }] : []),
+  ] });
+}
+
+/** Tell the Epic that nothing holds a plan review digest any more. Never throws. */
+async function noteUndeliveredReview({ cwd, epicId, validateSlug, round, file, reason }, appendEvent = appendResponseEventIfKnown) {
+  const text = `The plan review digest of ${validateSlug} (round ${round}) was not delivered (${reason}). It is not resent automatically. Read the validate PRD ${validateSlug} and the plan review record ${file}.`;
+  try {
+    if (await appendEvent(cwd, epicId, text, {}) === false) console.error('[scheduler] undelivered plan review: event not recorded', epicId, validateSlug);
+  } catch (e) {
+    console.error('[scheduler] undelivered plan review: event failed', epicId, validateSlug, e);
+  }
+}
+
+// Send results after which the chat, a job or a store has the digest.
+const DIGEST_TAKEN = new Set(['sent', 'queued', 'handed-off', 'held']);
+
 /**
  * harvestPlanReview — a finished plan-reviewer job: parse its structured output,
  * save the round, auto-release an all-ok plan (an unusable review releases as
@@ -6092,8 +6132,9 @@ async function noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }
  * digest, and never decide the outcome. Late path: a round whose digest was 'review-failed' may later get a
  * completed run with valid output; that run saves the review and sends ONE
  * second 'PLAN REVIEWED (late)' digest (no release — the plan already released).
- * The sent round + kind is persisted in the record (`digestSent`) so a restart
- * does not resend. `deps.reportDeps` reaches sendEpicReport and
+ * The round + kind is persisted in the record (`digestSent`) once the digest is
+ * stored, so a restart neither loses nor resends it; it is removed again when
+ * nothing holds the digest any more. `deps.reportDeps` reaches sendEpicReport and
  * noteOkReviewToColdChat. Never throws.
  */
 async function harvestPlanReview(job, epicId, logPath, deps = {}) {
@@ -6109,12 +6150,8 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     }
     const { validateSlug, round, rowGone } = target;
     const prior = store.readPlanReview(job.cwd, epicId, validateSlug);
-    // digestSent entries: { round, kind: 'review-failed' | 'reviewed' | 'late' };
-    // a bare number (old shape) reads as kind 'reviewed'.
-    const sentBefore = (prior && Array.isArray(prior.digestSent) ? prior.digestSent : [])
-      .map((e) => (typeof e === 'number' ? { round: e, kind: 'reviewed' } : e))
-      .filter((e) => e && typeof e.round === 'number');
-    const sentEntry = sentBefore.find((e) => e.round === round);
+    // digestSent entries: { round, kind: 'review-failed' | 'reviewed' | 'late' }.
+    const sentEntry = digestSentEntries(prior).find((e) => e.round === round);
     if (sentEntry && sentEntry.kind !== 'review-failed') return;
     const late = !!sentEntry;
 
@@ -6172,16 +6209,7 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
       });
     }
 
-    // Persist the dedupe key (the store's own writes rebuild the record without it).
     const rec = store.readPlanReview(job.cwd, epicId, validateSlug);
-    if (rec) {
-      const file = store.planReviewPath(job.cwd, epicId, validateSlug);
-      assertOpsWrite(file, 'scheduler');
-      await writeJsonAtomic(file, { ...rec, digestSent: [
-        ...sentBefore.filter((e) => e.round !== round),
-        { round, kind: late ? 'late' : (checked.ok ? 'reviewed' : 'review-failed') },
-      ] });
-    }
     const text = buildPlanReviewDigest({
       validateSlug, round, outcome,
       review: checked.ok ? checked.value : null, error: checked.ok ? null : checked.error,
@@ -6190,11 +6218,32 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
       raw: checked.ok ? null : structured, logPath: checked.ok ? null : logPath,
     });
     const nothingToDo = outcome === 'ok' && !!rec?.release && !split.landed.some((p) => p.findings.length > 0);
-    if (nothingToDo && await noteOkReviewToColdChat({ job, epicId, validateSlug, round, text }, deps.reportDeps)) return;
-    await sendEpicReport({
+    const plan = { cwd: job.cwd, epicId, validateSlug, round };
+    const kind = late ? 'late' : (checked.ok ? 'reviewed' : 'review-failed');
+    if (outcome === 'ok' && await noteOkReviewToColdChat({ job, epicId, validateSlug, round, text, nothingToDo }, deps.reportDeps)) {
+      writeDigestSent(store, plan, kind);
+      return;
+    }
+    let marked = false;
+    const result = await sendEpicReport({
       cwd: job.cwd, epicId, kind: 'reviewed', prompt: text,
       extra: { origin: 'scheduler', heldKind: 'scheduler-notice' },
-    }, { sendPrompt: deps.sendPrompt, ...deps.reportDeps });
+    }, {
+      sendPrompt: deps.sendPrompt,
+      ...deps.reportDeps,
+      onStored: () => {
+        writeDigestSent(store, plan, kind);
+        marked = true;
+      },
+    });
+    if (DIGEST_TAKEN.has(result?.disposition)) {
+      if (!marked) writeDigestSent(store, plan, kind);
+      return;
+    }
+    await noteUndeliveredReview({
+      ...plan, file: store.planReviewPath(job.cwd, epicId, validateSlug), reason: result?.reason || result?.disposition || 'no answer',
+    }, deps.reportDeps?.appendEvent);
+    writeDigestSent(store, plan, null);
   } catch (e) {
     console.error('[scheduler] harvestPlanReview error', job?.slug, e);
   }

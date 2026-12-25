@@ -157,6 +157,26 @@ describe('runEpicSettle findings collection', () => {
     expect(d.appendResponseEvent.mock.calls[0][2]).toMatch(/^Plan digest sent: /);
   });
 
+  it('a verdict that lands during the send is in the next digest, not lost behind a later event', async () => {
+    const events = [checkin('0001-a', 1), verdictEv('0001-a', 2)];
+    const d = deps(events, []);
+    let clock = 10;
+    d.appendResponseEvent = vi.fn(async (_cwd, _epic, text, extra) => {
+      events.push({ id: `e${clock}`, kind: 'response', at: at(clock++), text, ...extra });
+      return true;
+    });
+    d.sendPrompt = vi.fn(async (_epic, _prompt, _extra, { onStored }) => {
+      await onStored();
+      events.push(verdictEv('0002-b', clock++));
+      return { disposition: 'handed-off', slug: 's' };
+    });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-handed-off' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-handed-off' });
+    const text = d.sendPrompt.mock.calls[1][1];
+    expect(text).toContain('- b');
+    expect(text).not.toContain('- a\n');
+  });
+
   it('records a held digest and does not send a second one for the same settle', async () => {
     /** @type {any[]} */
     const events = [];

@@ -603,19 +603,28 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   const settleWith = async ({ cold = true, events = [checkin('1-a', 1), verdict('1-a', 'verified', 2)], ...over } = {}) => {
-    const { answer = async () => ({ disposition: 'sent' }), ...reportDeps } = over;
+    const { answer = async () => ({ disposition: 'sent' }), appendResponseEvent, ...reportDeps } = over;
     const send = vi.fn(answer);
     const readCacheState = vi.fn(() => ({ cold }));
     const deps = settleDeps(events, {
       readVerdictFiles: async () => [],
-      sendPrompt: (epicId, prompt, extra) => sendEpicReport(
+      sendPrompt: (epicId, prompt, extra, { onStored } = {}) => sendEpicReport(
         { cwd, epicId, kind: 'settled', prompt, extra },
-        { sendPrompt: send, readCacheState, appendEvent: async () => true, ...reportDeps },
+        { sendPrompt: send, readCacheState, appendEvent: async () => true, ...reportDeps, onStored },
       ),
+      ...(appendResponseEvent ? { appendResponseEvent } : {}),
     });
     const res = await runEpicSettle({ cwd, epicId: EPIC }, deps);
     return { send, readCacheState, deps, res };
   };
+  // The digest event is written once the digest is stored; a second one names what became of it.
+  const MARK = { outcome: 'digest', digestKey: expect.any(String) };
+  const eventsOf = (deps) => deps.appendResponseEvent.mock.calls.map(([, , text, meta]) => ({ text, meta }));
+  // Dated before the check-ins, so only the digestKey can close the window.
+  const nextSettle = (events, over = {}) => settleWith({ cold: false, events: [
+    checkin('1-a', 1), verdict('1-a', 'verified', 2),
+    ...events.map(({ text, meta }, i) => ({ id: `d${i}`, kind: 'response', at: at(0), text, ...meta })),
+  ], ...over });
   // Where the digest went. Each test asserts it itself, so lint:test-smells sees the check.
   const routeOf = ({ send, res }) => ({ res, sent: send.mock.calls, prdsCreated: createPrd.mock.calls.length });
   const sentToChat = (session = { sessionId: 'claude-1' }) => ({
@@ -631,15 +640,13 @@ describe('runEpicSettle with sendEpicReport', () => {
     expect(readCacheState).toHaveBeenCalledWith(expect.objectContaining({ cwd, claudeSessionId: 'claude-1' }));
     expect(createPrd).toHaveBeenCalledWith(expect.objectContaining({ agentType: 'report-handler' }), remote, { internalMint: true });
     expect(chatReportStore.findByHandler(HANDLER)).toMatchObject({ sessionId: 'claude-1', kind: 'settled', state: 'handling' });
-    expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
-    const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
-    expect(text).toContain(HANDLER);
-    expect(meta).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
+    const events = eventsOf(deps);
+    expect(events).toEqual([
+      { text: 'Plan digest: 1 verified, 0 refuted, 0 not validated', meta: MARK },
+      { text: expect.stringContaining(HANDLER), meta: {} },
+    ]);
 
-    const again = await settleWith({ events: [
-      checkin('1-a', 1), verdict('1-a', 'verified', 2),
-      { id: 'd', kind: 'response', at: at(3), text, ...meta },
-    ] });
+    const again = await nextSettle(events, { cold: true });
     expect(again.res.action).toBe('none');
     expect(createPrd).toHaveBeenCalledTimes(1);
   });
@@ -669,24 +676,28 @@ describe('runEpicSettle with sendEpicReport', () => {
   ])('a digest that ended as %s is kept for a retry, and the settle is not reported twice', async (_n, answer) => {
     const { deps, res } = await settleWith({ cold: false, answer: async () => answer });
     expect(res).toEqual({ action: 'digest-kept' });
-    const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
-    expect(text).toContain('kept for a retry');
-    expect(text).not.toContain('usage hold');
-    expect(meta).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
+    const events = eventsOf(deps);
+    expect(events).toEqual([
+      { text: expect.any(String), meta: MARK },
+      { text: 'Plan digest got no confirmed delivery — it is kept for a retry', meta: {} },
+    ]);
     expect(heldSchedulerTurns.summary()).toEqual({ count: 1, tabs: [EPIC] });
 
-    const again = await settleWith({ cold: false, events: [
-      checkin('1-a', 1), verdict('1-a', 'verified', 2),
-      { id: 'd', kind: 'response', at: at(0), text, ...meta },
-    ] });
+    const again = await nextSettle(events);
     expect(again.res).toEqual({ action: 'none', reason: 'already-digested' });
   });
 
   test('a digest sent under a usage hold leaves one stored entry and is recorded as held', async () => {
     heldSchedulerTurns.setHoldProvider(() => ({ reason: 'utilization', detail: '5h window at 99%' }));
     try {
-      const { res } = await settleWith({ cold: false, answer: enqueueExternalPrompt });
+      const { res, deps } = await settleWith({ cold: false, answer: enqueueExternalPrompt });
       expect(res).toEqual({ action: 'digest-held' });
+      const events = eventsOf(deps);
+      expect(events).toHaveLength(2);
+      expect(events[0].meta).toEqual(MARK);
+      expect(events[1].text).toContain('held by the usage hold');
+      expect(events[1].meta).not.toHaveProperty('outcome');
+      expect(events[1].meta).not.toHaveProperty('digestKey');
       const { entries } = JSON.parse(fs.readFileSync(schedulerPaths.heldSchedulerTurnsPath(), 'utf8'));
       expect(entries).toEqual([expect.objectContaining({
         tabId: EPIC, kind: 'settle-digest', holdReason: 'utilization', holdDetail: '5h window at 99%', mayHaveRun: false,
@@ -714,5 +725,58 @@ describe('runEpicSettle with sendEpicReport', () => {
     ] });
     expect(again.res).toEqual({ action: 'digest-sent' });
     expect(again.send.mock.calls[0][1]).toContain('Verified (1)');
+  });
+
+  test('the digest event is written before the send, and a delivered digest adds no second one', async () => {
+    const appendResponseEvent = vi.fn(async () => true);
+    let before;
+    const { res } = await settleWith({ cold: false, appendResponseEvent, answer: async () => {
+      before = appendResponseEvent.mock.calls.length;
+      return { disposition: 'sent' };
+    } });
+    expect(res).toEqual({ action: 'digest-sent' });
+    expect(before).toBe(1);
+    expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  });
+
+  test('a stored digest that is finally refused: not delivered is recorded, the window stays closed', async () => {
+    const { res, deps } = await settleWith({ cold: false, answer: async () => ({ disposition: 'refused', reason: 'completed' }) });
+    expect(res).toEqual({ action: 'digest-undelivered' });
+    const events = eventsOf(deps);
+    expect(events).toEqual([
+      { text: expect.any(String), meta: MARK },
+      { text: 'Plan digest not delivered (completed)', meta: {} },
+    ]);
+    expect((await nextSettle(events)).res).toEqual({ action: 'none', reason: 'already-digested' });
+  });
+
+  test.each([
+    ['is refused', async () => false],
+    ['throws', async () => { throw new Error('locked'); }],
+  ])('when the event write at store time %s, the event is written after the send', async (_n, first) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const appendResponseEvent = vi.fn(async () => true).mockImplementationOnce(first);
+    const { res } = await settleWith({ cold: false, appendResponseEvent });
+    expect(res).toEqual({ action: 'digest-sent' });
+    expect(appendResponseEvent.mock.calls.map((c) => c[3])).toEqual([MARK, MARK]);
+  });
+
+  test('an app stop after the store write and before the send: the drain delivers it once', async () => {
+    const appendResponseEvent = vi.fn(async () => true);
+    await new Promise((stopped) => {
+      void settleWith({ appendResponseEvent, isQueuePaused: () => { stopped(); return new Promise(() => {}); } });
+    });
+    const events = eventsOf({ appendResponseEvent });
+    expect(events).toEqual([{ text: expect.any(String), meta: MARK }]);
+    const again = await nextSettle(events);
+    expect(again.res).toEqual({ action: 'none', reason: 'already-digested' });
+    expect(again.send).not.toHaveBeenCalled();
+
+    vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ['Date'] });
+    const send = vi.fn(async () => ({ disposition: 'sent' }));
+    await heldSchedulerTurns.drain({ send });
+    await heldSchedulerTurns.drain({ send });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]).toContain('PLAN SETTLED');
   });
 });

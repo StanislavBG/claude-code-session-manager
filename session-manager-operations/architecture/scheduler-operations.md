@@ -308,8 +308,10 @@ handles it.
 - **Orphan sweep.** `recoverOrphanReports` (`scheduler.cjs`) sends back each report whose job is gone,
   never started or stopped half-way: 10 minutes after hand-off when no live job holds it, 30 minutes
   after the scheduler began to apply a result. The message warns when some actions may already be applied.
-- **Unconfirmed send.** A `settled` or `reviewed` report that got no answer, or whose chat is open in a
-  terminal, goes to the held-turn store (`heldSchedulerTurns.cjs`): a late answer clears it, else it is resent.
+- **Order: store, mark, send, remove.** A `settled` or `reviewed` report goes to the held-turn store
+  (`heldSchedulerTurns.cjs`), then its already-sent mark is written (the `digest` event or `digestSent`),
+  then it is sent, then the entry is removed. An app stop or an unconfirmed send leaves the entry for a
+  resend. If nothing holds the report any more, an event says so; a `reviewed` mark is then removed.
 - **Store.** `chat-reports.json` in the scheduler home, written only by `chatReportStore.cjs`: the
   original report, its job slug, state and outcome. Settled entries are dropped after 14 days.
 - **Kill switch.** `SM_FRESH_REPORTS=0` sends every report to the chat.

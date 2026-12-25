@@ -200,6 +200,8 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held' |
  * 'digest-kept' (no confirmed delivery, resent later) | 'digest-undelivered' |
  * 'digest-handed-off'.
+ * `sendPrompt(epicId, prompt, extra, { onStored })` may await onStored() once it has
+ * stored the digest, before the send; the digest event is written then.
  * `checkPreflight(row)` runs one untried row's preflight and records its hold.
  */
 async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
@@ -331,49 +333,50 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
       try { (log || console).error('[epicValidationHook] readVerdictFiles failed', epicId, e); } catch { /* noop */ }
     }
     const prompt = buildSettledDigest(digestSettle, { epicId, notValidatedReason, cwd, findings });
-    // 'held' means the held-turn store delivers the digest later, so its digestKey
-    // is recorded and a later settle does not send a second one.
+    const mark = { outcome: 'digest', digestKey: settle.digestKey };
+    const counts = `${settle.verified.length} verified, ${settle.refuted.length} refuted, ${settle.uncovered.length} not validated`;
+    // The mark closes the settle window. A sender that stores the digest first calls
+    // onStored, so the mark is written before the send and an app stop cannot repeat
+    // the digest. Otherwise the mark goes on the event written after the send.
+    let recorded = false;
+    const onStored = async () => {
+      try {
+        recorded = (await appendResponseEvent(cwd, epicId, `Plan digest: ${counts}`, mark)) !== false;
+      } catch (e) {
+        try { (log || console).error('[epicValidationHook] digest event failed', epicId, e); } catch { /* noop */ }
+      }
+    };
     let sent;
     try {
-      sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' });
+      sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' }, { onStored });
     } catch (e) {
       sent = { disposition: 'unconfirmed', reason: e && e.message ? e.message : String(e) };
     }
+    const meta = recorded ? {} : mark;
     if (sent && (sent.disposition === 'unconfirmed' || sent.disposition === 'refused')) {
-      // Nothing keeps this digest. Without outcome 'digest' the settle window stays
-      // open, so the next settle reports the same verdicts and findings again.
+      // Nothing keeps this digest. Never stored: no mark, so the next settle reports
+      // the same verdicts and findings again. Stored, then finally refused: the mark
+      // stays, because that chat cannot be reached any more.
       await appendResponseEvent(cwd, epicId, `Plan digest not delivered (${sent.reason || sent.disposition})`, {});
       return { action: 'digest-undelivered' };
     }
     if (sent && sent.disposition === 'held' && sent.reason === 'unconfirmed-send') {
-      await appendResponseEvent(
-        cwd, epicId,
-        'Plan digest got no confirmed delivery — it is kept for a retry',
-        { outcome: 'digest', digestKey: settle.digestKey },
-      );
+      await appendResponseEvent(cwd, epicId, 'Plan digest got no confirmed delivery — it is kept for a retry', meta);
       return { action: 'digest-kept' };
     }
     if (sent && sent.disposition === 'held') {
       await appendResponseEvent(
         cwd, epicId,
         'Plan digest held by the usage hold — it is delivered when the hold clears',
-        { outcome: 'digest', digestKey: settle.digestKey, held: true },
+        { ...meta, held: true },
       );
       return { action: 'digest-held' };
     }
     if (sent && sent.disposition === 'handed-off') {
-      await appendResponseEvent(
-        cwd, epicId,
-        `Plan digest handed to a fresh session (${sent.slug}) because this chat was idle`,
-        { outcome: 'digest', digestKey: settle.digestKey },
-      );
+      await appendResponseEvent(cwd, epicId, `Plan digest handed to a fresh session (${sent.slug}) because this chat was idle`, meta);
       return { action: 'digest-handed-off' };
     }
-    await appendResponseEvent(
-      cwd, epicId,
-      `Plan digest sent: ${settle.verified.length} verified, ${settle.refuted.length} refuted, ${settle.uncovered.length} not validated`,
-      { outcome: 'digest', digestKey: settle.digestKey },
-    );
+    if (!recorded) await appendResponseEvent(cwd, epicId, `Plan digest sent: ${counts}`, mark);
     return { action: 'digest-sent' };
   } catch (e) {
     try { (log || console).error('[epicValidationHook] settle error', epicId, e); } catch { /* noop */ }

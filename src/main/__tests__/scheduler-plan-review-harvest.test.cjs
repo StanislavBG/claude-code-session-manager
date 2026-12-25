@@ -537,6 +537,109 @@ describe('plan review harvest', () => {
       })]);
     });
 
+    describe('when digestSent is written', () => {
+      const MARK = [{ round: 1, kind: 'reviewed' }];
+      const record = () => readPlanReview(cwd, EPIC, '12-validate');
+      const held = () => require('../lib/scheduler/heldSchedulerTurns.cjs');
+      const failStore = () => vi.spyOn(held(), 'begin').mockImplementation(() => { throw new Error('disk full'); });
+      const stopMark = () => {
+        const file = require('../lib/scheduler/planReviewStore.cjs').planReviewPath(cwd, EPIC, '12-validate');
+        const { digestSent, ...rest } = record();
+        expect(digestSent).toEqual(MARK);
+        fs.writeFileSync(file, JSON.stringify(rest));
+      };
+      const drainLater = async () => {
+        vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ['Date'] });
+        const send = vi.fn(async () => ({ disposition: 'sent' }));
+        await held().drain({ send });
+        await held().drain({ send });
+        return send.mock.calls;
+      };
+      beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+      afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+      test('it is on disk before the send starts, and a release during the send survives', async () => {
+        let atSend;
+        const send = vi.fn(async () => {
+          atSend = record().digestSent;
+          await recordPlanRelease({ cwd, epicId: EPIC, validateSlug: '12-validate', by: 'planner' });
+          return { disposition: 'refused', reason: 'completed' };
+        });
+        await harvest(amendReview, { cold: false, sendPrompt: send });
+        expect(atSend).toEqual(MARK);
+        expect(record().release.by).toBe('planner');
+        expect(record().digestSent).toEqual([]);
+      });
+
+      test.each([
+        ['the refusal is final', { disposition: 'refused', reason: 'completed' }, () => {}],
+        ['the store failed and the chat refused', { disposition: 'refused', reason: 'busy' }, failStore],
+        ['the store failed and nothing answered', { disposition: 'unconfirmed', reason: 'timeout' }, failStore],
+      ])('%s: one event, no mark, and a second harvest sends the digest', async (_n, answer, arrange) => {
+        arrange();
+        const { appendEvent } = await harvest(amendReview, { cold: false, answer });
+        expect(appendEvent).toHaveBeenCalledTimes(1);
+        const [eventCwd, epicId, text] = appendEvent.mock.calls[0];
+        expect([eventCwd, epicId]).toEqual([cwd, EPIC]);
+        expect(text).toContain('was not delivered');
+        expect(text).toContain('not resent automatically');
+        expect(text).toContain('12-validate');
+        expect(text).toContain(require('../lib/scheduler/planReviewStore.cjs').planReviewPath(cwd, EPIC, '12-validate'));
+        expect(record().digestSent ?? []).toEqual([]);
+
+        vi.restoreAllMocks();
+        const again = await harvest(amendReview, { cold: false });
+        expect(again.send).toHaveBeenCalledTimes(1);
+        expect(again.appendEvent).not.toHaveBeenCalled();
+        expect(record().digestSent).toEqual(MARK);
+      });
+
+      test('an undelivered late digest leaves no entry for its round', async () => {
+        const send = vi.fn(async () => ({ disposition: 'sent' }));
+        await harvestPlanReview(reviewJob({ status: 'failed' }), EPIC, null, { rows: rows(), sendPrompt: send, reportDeps: { readCacheState: () => ({ cold: false }) } });
+        expect(record().digestSent).toEqual([{ round: 1, kind: 'review-failed' }]);
+        await harvest(amendReview, { cold: false, answer: { disposition: 'refused', reason: 'completed' } });
+        expect(record().digestSent).toEqual([]);
+        expect((await harvest(amendReview, { cold: false })).send).toHaveBeenCalledTimes(1);
+      });
+
+      test('the store failed but the chat took it: marked after the send', async () => {
+        failStore();
+        let atSend;
+        const { appendEvent } = await harvest(amendReview, { cold: false, sendPrompt: async () => { atSend = record().digestSent; return { disposition: 'sent' }; } });
+        expect(atSend).toBeUndefined();
+        expect(record().digestSent).toEqual(MARK);
+        expect(appendEvent).not.toHaveBeenCalled();
+      });
+
+      test.each([['warm', false], ['cold', true]])('a stop after the ok note and before the mark: a second harvest to a %s chat only marks', async (_n, cold) => {
+        // ok with a finding, on a member that lands before the second harvest.
+        const review = { ...okReview, prds: [{ prd: '10-a', decision: 'ok', findings: [{ severity: 'Minor', check: 'edge-case', text: 'nit' }] }, okReview.prds[1]] };
+        await harvest(review);
+        stopMark();
+        const planRows = rows().map((r) => (r.slug === '10-a' ? { ...r, status: 'completed', runId: 'x' } : r));
+        const { send, createPrd, appendEvent } = await harvest(review, { cold, planRows });
+        expect(send).not.toHaveBeenCalled();
+        expect(createPrd).not.toHaveBeenCalled();
+        expect(appendEvent).not.toHaveBeenCalled();
+        expect(record().digestSent).toEqual(MARK);
+      });
+
+      test('an app stop after the store write and before the send: the drain delivers it once', async () => {
+        const send = vi.fn();
+        await new Promise((stopped) => {
+          void harvest(amendReview, { sendPrompt: send, isQueuePaused: () => { stopped(); return new Promise(() => {}); } });
+        });
+        expect(send).not.toHaveBeenCalled();
+        const calls = await drainLater();
+        expect(calls).toHaveLength(1);
+        expect(calls[0][1]).toContain('PLAN REVIEWED: 12-validate (round 1)');
+        const again = await harvest(amendReview, { cold: false });
+        expect(again.send).not.toHaveBeenCalled();
+        expect(held().entriesFor(EPIC)).toEqual([]);
+      });
+    });
+
     test('ok with landed findings to a cold chat: a fresh session handles it', async () => {
       const planRows = rows().map((r) => (r.slug === '10-a' ? { ...r, status: 'completed', runId: 'x' } : r));
       const review = {

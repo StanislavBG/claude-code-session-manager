@@ -1,6 +1,9 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { toolUsers } from './toolUsers'
+import { ALWAYS_ON_TOOLS, toolUsers } from './toolUsers'
 import type { Armory, AgentMission, AgentPersona } from '../../preload/api'
+
+const { HEADLESS_TOOL_FLOOR } = createRequire(import.meta.url)('../../main/lib/claude/personaToolScope.cjs') as { HEADLESS_TOOL_FLOOR: readonly string[] }
 
 const armory = {
   builtins: [
@@ -56,5 +59,51 @@ describe('toolUsers', () => {
     expect(r.servers.find((s) => s.id === 'ghost')).toMatchObject({ status: null })
     expect(r.packs.find((p) => p.id === 'gp')).toMatchObject({ status: null })
     expect(r.servers.find((s) => s.id === 'ghost')!.users).toEqual([{ kind: 'agent', name: 'claude', builtin: true }, { kind: 'agent', name: 'claude' }])
+  })
+
+  describe('built-in rows the armory misses', () => {
+    const run = (personas: AgentPersona[], missions: AgentMission[] = [], a: Armory | null | undefined = armory) => toolUsers({ armory: a, personas, missions }).builtins
+    const row = (rows: ReturnType<typeof run>, id: string) => rows.find((r) => r.id === id)!
+    const ids = (rows: ReturnType<typeof run>) => rows.map((r) => r.id)
+    const BASE = ['Agent', 'Bash', 'Read', 'Skill', 'TodoWrite', 'ToolSearch']
+
+    it('always-on names match the main-process floor', () => {
+      expect([...ALWAYS_ON_TOOLS]).toEqual([...HEADLESS_TOOL_FLOOR])
+    })
+    it('adds a declared tool with its users, sorted, once', () => {
+      const rows = run([P({ name: 'e', loadout: 'equipped', tools: ['Grep', 'Read', 'Agent'] }), P({ name: 'o', loadout: 'equipped', tools: ['Read'] })], [M({ id: 'x', loadout: 'equipped', tools: ['Grep', 'Grep(src)'] })])
+      expect(ids(rows)).toEqual(['Agent', 'Bash', 'Grep', 'Read', 'Skill', 'TodoWrite', 'ToolSearch'])
+      expect(row(rows, 'Grep')).toMatchObject({ label: 'Grep', status: null, risky: false })
+      expect(names(row(rows, 'Grep'))).toEqual(['claude', 'e', 'x'])
+      expect(row(rows, 'Bash').risky).toBe(true)
+    })
+    it('always-on tools list everyone, reported or not, floor badge or not', () => {
+      const a = { ...armory, builtins: [{ id: 'Skill', label: 'Skill', badges: [] }] } as unknown as Armory
+      const rows = run([P({ name: 'e', loadout: 'equipped', tools: ['Read'] }), P({ name: 'n', loadout: 'bare' })], [M({ id: 'x', loadout: 'equipped', tools: ['Read'] })], a)
+      for (const id of ALWAYS_ON_TOOLS) expect(names(row(rows, id))).toEqual(['claude', 'e', 'n', 'x'])
+    })
+    it('the parenthesis form counts as the tool', () => {
+      const rows = run([P({ name: 'e', loadout: 'equipped', tools: ['Bash(git:*)', 'WebFetch(domain:x.y)'] })])
+      expect(ids(rows)).toEqual([...BASE, 'WebFetch'])
+      expect(names(row(rows, 'Bash'))).toEqual(['claude', 'e'])
+      expect(names(row(rows, 'WebFetch'))).toEqual(['claude', 'e'])
+    })
+    it("'*' and an empty list use every row; neither '*' nor mcp__ names make one", () => {
+      const rows = run([
+        P({ name: 'all', loadout: 'equipped', tools: ['*'] }),
+        P({ name: 'empty', loadout: 'equipped', tools: [] }),
+        P({ name: 'one', loadout: 'equipped', tools: ['Glob', 'mcp__zeta__go', 'mcp__zeta'] }),
+      ])
+      expect(ids(rows)).toEqual(['Agent', 'Bash', 'Glob', 'Read', 'Skill', 'TodoWrite', 'ToolSearch'])
+      for (const r of rows) expect(names(r)).toEqual(expect.arrayContaining(['all', 'empty']))
+      expect(names(row(rows, 'Bash'))).not.toContain('one')
+    })
+    it('a tool only a bare or unbound actor declares makes no row', () => {
+      expect(ids(run([P({ name: 'n', loadout: 'bare', tools: ['Grep'] }), P({ name: 'u', loadout: 'unbound', tools: ['Glob'] })]))).toEqual(BASE)
+    })
+    it('no armory keeps the list empty', () => {
+      const personas = [P({ name: 'e', loadout: 'equipped', tools: ['Grep'] })]
+      for (const a of [null, undefined]) expect(toolUsers({ armory: a, personas, missions: [] }).builtins).toEqual([])
+    })
   })
 })

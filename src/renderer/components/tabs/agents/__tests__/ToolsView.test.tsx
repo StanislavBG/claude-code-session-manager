@@ -106,7 +106,7 @@ describe('ToolsView', () => {
     expect(rowIds()).toEqual(['builtin-WebSearch'])
     expect(text('tools-section-servers')).toContain('No tools match.')
     await render('dev-lead')
-    expect(rowIds()).toEqual(['builtin-Bash', 'pack-dev-pack'])
+    expect(rowIds()).toEqual(['builtin-Agent', 'builtin-Bash', 'builtin-Skill', 'builtin-TodoWrite', 'builtin-ToolSearch', 'pack-dev-pack'])
     expect(users('builtin-Bash')).toContain('dev-lead')
   })
 

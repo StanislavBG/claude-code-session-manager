@@ -13,6 +13,9 @@ export type ToolUsers = { servers: ToolUserRow[]; builtins: ToolUserRow[]; packs
 type Loadout = 'undecided' | 'bare' | 'equipped' | 'unbound'
 type Actor = { kind: 'agent' | 'mission'; name: string; loadout: Loadout; tools: string[]; mcpServers: string[]; packs: string[] }
 
+/** Every run gets these four. Mirrors HEADLESS_TOOL_FLOOR in src/main/lib/claude/personaToolScope.cjs (toolUsers.test.ts compares them). */
+export const ALWAYS_ON_TOOLS: readonly string[] = ['Agent', 'Skill', 'ToolSearch', 'TodoWrite']
+
 const MCP_RE = /^mcp__(.+?)__/
 
 function serverNamed(tools: string[]): string[] {
@@ -22,6 +25,18 @@ function serverNamed(tools: string[]): string[] {
     if (m) out.push(m[1])
   }
   return out
+}
+
+/** 'Bash(git:*)' -> 'Bash'. */
+const baseName = (tool: string) => tool.split('(')[0].trim()
+
+/** Built-in tools a list declares; mcp__ names and '*' are not built-ins. */
+const builtinsNamed = (tools: string[]) => tools.map(baseName).filter((t) => t && t !== '*' && !t.startsWith('mcp__'))
+
+/** An equipped '*' or empty list runs unscoped, as in buildPersonaToolScope. */
+const isUnscoped = (tools: string[]) => {
+  const names = tools.map((t) => t.trim()).filter(Boolean)
+  return names.length === 0 || names.includes('*')
 }
 
 function loadoutOf(v: string | undefined): Loadout {
@@ -57,17 +72,25 @@ export function toolUsers({
   }
   const rows = (list: ToolUserRow[]) => list.sort((a, b) => a.label.localeCompare(b.label))
 
-  const builtinItems = armory?.builtins ?? []
-  const floorSet = new Set(builtinItems.filter(isFloor).map((i) => i.id))
-  const builtins = rows(
-    builtinItems.map((i) => ({
-      id: i.id,
-      label: i.label,
-      status: null,
-      risky: i.badges.includes('risky'),
-      users: usersOf((a) => floorSet.has(i.id) || (a.loadout === 'equipped' && a.tools.includes(i.id))),
-    })),
-  )
+  const builtinMap = new Map<string, ToolUserRow>()
+  if (armory) {
+    const floorSet = new Set([...ALWAYS_ON_TOOLS, ...armory.builtins.filter(isFloor).map((i) => i.id)])
+    const addBuiltin = (id: string, label: string, risky: boolean) => {
+      if (builtinMap.has(id)) return
+      builtinMap.set(id, {
+        id,
+        label,
+        status: null,
+        risky,
+        users: usersOf((a) => floorSet.has(id) || (a.loadout === 'equipped' && (isUnscoped(a.tools) || builtinsNamed(a.tools).includes(id)))),
+      })
+    }
+    for (const i of armory.builtins) addBuiltin(i.id, i.label, i.badges.includes('risky'))
+    for (const id of ALWAYS_ON_TOOLS) addBuiltin(id, id, false)
+    for (const a of actors) {
+      if (a.loadout === 'equipped') for (const id of builtinsNamed(a.tools)) addBuiltin(id, id, false)
+    }
+  }
 
   const serverMap = new Map<string, ToolUserRow>()
   const addServer = (id: string, label: string, status: ToolUserRow['status'], risky: boolean) => {
@@ -96,5 +119,5 @@ export function toolUsers({
     for (const id of a.packs) if (!packMap.has(id)) addPack(id, id, false)
   }
 
-  return { servers: rows([...serverMap.values()]), builtins, packs: rows([...packMap.values()]) }
+  return { servers: rows([...serverMap.values()]), builtins: rows([...builtinMap.values()]), packs: rows([...packMap.values()]) }
 }

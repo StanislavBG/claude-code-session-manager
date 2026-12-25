@@ -60,6 +60,7 @@ const packSpawnArgs = require('./lib/packs/packSpawnArgs.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
 const { planEpicSpawn, resolveEpicTurnModel } = require('./lib/epic/epicSpawnPlan.cjs');
 const { buildPersonaToolScope, personaToolScopeArgs, skillDenyArgs, listProjectSkills, HEADLESS_SCOPE_AGENT_NAME, CHAT_HARNESS_MCP_SERVERS } = require('./lib/claude/personaToolScope.cjs');
+const typedTurnGear = require('./lib/claude/typedTurnGear.cjs');
 const epicWorktreeMint = require('./lib/epic/epicWorktreeMint.cjs');
 const { worktreeSpawnDir } = require('./lib/epic/epicSpawnCwd.cjs');
 const epicDepsSync = require('./lib/epic/epicDepsSync.cjs');
@@ -845,10 +846,10 @@ function withChatToolRiskGuard(args, settingsPath) {
  * for the run's lifetime so cancel() can reach it. Never rejects — the queue
  * pump relies on the returned promise always settling so the lane frees.
  *
- * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string }} opts
+ * @param {{ tabId: string, sessionId: string, prompt: string, cwd: string, resume: boolean, silent?: boolean, onSilentResult?: (text: string) => void, onSilentError?: (message: string, code?: string) => void, promptId?: string, origin?: string, relay?: string | null }} opts
  * @returns {Promise<void>}
  */
-function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, worktreeDirHint, heldSend }) {
+function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentResult, onSilentError, promptId, origin, relay, worktreeDirHint, heldSend }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     // Last few tool_use blocks seen on the stream, oldest first — surfaced in
@@ -1055,10 +1056,13 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     let gearArgs = [];
     if (!isAgentCli && plan.persona && plan.persona.snapshot) {
       try {
-        const gear = gearChatArgs({ snapshot: plan.persona.snapshot, cwd: plan.execCwd || cwd, projectRoot: cwd });
+        // Once a person has typed, a mission chat gets the operator's gear on every later turn.
+        const typed = typedTurnGear.isPersonTurn({ origin, relay }) || typedTurnGear.personHasTyped({ cwd, sessionId });
+        const snapshot = typed ? typedTurnGear.typedTurnSnapshot(plan.persona.snapshot, { cwd }) : plan.persona.snapshot;
+        const gear = gearChatArgs({ snapshot, cwd: plan.execCwd || cwd, projectRoot: cwd });
         gearArgs = gear.args;
         // Persona-declared packs load with the Epic's (as for jobs); known ones only.
-        const snapPacks = (Array.isArray(plan.persona.snapshot.packs) ? plan.persona.snapshot.packs.map(String) : [])
+        const snapPacks = (Array.isArray(snapshot.packs) ? snapshot.packs.map(String) : [])
           .filter((p) => !(agentEpic?.packs || []).map(String).includes(p));
         if (gear.args.length && snapPacks.length) {
           const extra = packSpawnArgs.composePackSpawnArgs({ packIds: snapPacks });

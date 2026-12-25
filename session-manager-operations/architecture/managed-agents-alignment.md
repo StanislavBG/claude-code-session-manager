@@ -68,6 +68,14 @@ project's approved pool, and only an unknown persona declaration parks the job (
   `session-manager-scheduler`, plus `bilko-host` when registered) with no persona `mcpServers:` entry. A declared
   server is granted whole (`mcp__<server>`). A server loaded but not granted (`ungrantedMcpServers`), or unavailable,
   surfaces as a `Gear:` notice in the chat, never a silently missing tool.
+  Typed chats on a mission: once a person has typed in the chat, its turns get the mission's gear plus the
+  operator's (`sm`) tools, MCP servers and packs; scheduled jobs and chats no person has typed in keep the
+  mission's own list. Why: a mission's list fits one build, but the owner also asks that chat to approve, close,
+  delete or report, and it must be able to act. Later turns stay wide whoever sends them (scheduler, admin API),
+  because the result of typed work often comes back as a message. The paired phone counts as typing; a session a
+  person starts by pressing a button counts as typed from its first turn; one a script starts does not until a
+  person types. Non-mission agents are unchanged. Code: `src/main/lib/claude/typedTurnGear.cjs`, called by
+  `executeRun` in `src/main/chatRunner.cjs`.
 - Skills: carried inside packs, plus the project's own. `skillDenyArgs` / `resolveSkillDeny` in `personaToolScope.cjs` add
   `--disallowedTools=Skill(<name>)` for every installed skill not in an equipped pack, at job, Task and chat
   spawns. CLI-bundled skills, `code-review` / `security-review` and project skills (`<cwd>/.claude/skills/*`,

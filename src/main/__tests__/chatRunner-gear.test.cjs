@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 let tmpHome; let tmpDir; let originalHome; let originalBin; let cr; let sent; let n = 0;
-let snapshotMod; let opsPath; let packId;
+let snapshotMod; let opsPath; let packId; let appendEpicEvent;
 
 beforeAll(() => {
   originalHome = process.env.HOME;
@@ -24,6 +24,7 @@ beforeAll(() => {
   cr = require('../chatRunner.cjs');
   snapshotMod = require('../lib/claude/agentSnapshot.cjs');
   opsPath = require('../lib/opsOwnership.cjs').opsPath;
+  appendEpicEvent = require('../lib/epic/epicEventLog.cjs').appendEpicEvent;
   const packs = require('../lib/packs/packCatalog.cjs').listPacks().packs;
   packId = packs.length ? packs[0].id : 'no-such-pack';
 });
@@ -64,11 +65,15 @@ async function waitFor(pred, timeoutMs = 8000) {
   return false;
 }
 
-/** Mint a project with one Epic pinned to `snapshotExtra` (null = no snapshot), run one turn, return argv. */
-async function runTurn(snapshotExtra) {
+/**
+ * Mint a project with one Epic pinned to `snapshotExtra` (null = no snapshot), run one turn, return argv.
+ * `o.developLoop: null` leaves the key off the Epic; `o.events` are logged before the turn.
+ */
+async function runTurn(snapshotExtra, o = {}) {
   const sid = `0b7e2f4c-9a1d-4c3e-8f2a-${String(100000000000 + ++n)}`;
   const cwd = fs.mkdtempSync(path.join(tmpDir, 'cwd-'));
   const epic = { id: `epic-${n}`, claudeSessionId: sid, status: 'active', developLoop: false };
+  if (o.developLoop === null) delete epic.developLoop;
   if (snapshotExtra) {
     const snap = {
       name: 'gear-tester', bodySha256: 'x', body: 'You are a tester.', model: 'sonnet', effort: null,
@@ -80,7 +85,7 @@ async function runTurn(snapshotExtra) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(snap));
     epic.agentSnapshotId = id;
-    epic.agentType = 'gear-tester';
+    epic.agentType = snap.name;
   }
   const idx = opsPath(cwd, 'prompt-sessions', 'active-index.json');
   fs.mkdirSync(path.dirname(idx), { recursive: true });
@@ -93,7 +98,11 @@ async function runTurn(snapshotExtra) {
     isDestroyed: () => false,
     webContents: { isDestroyed: () => false, send: (channel, payload) => sent.push({ channel, payload }) },
   });
-  cr.run({ tabId: sid, sessionId: sid, cwd, prompt: 'hi' });
+  for (const e of o.events || []) await appendEpicEvent(cwd, sid, e);
+  cr.run({
+    tabId: sid, sessionId: sid, cwd, prompt: 'hi',
+    ...(o.origin ? { origin: o.origin } : {}), ...(o.relay ? { relay: o.relay } : {}),
+  });
   expect(await waitFor(() => fs.existsSync(logFile))).toBe(true);
   return JSON.parse(fs.readFileSync(logFile, 'utf8').split('\n')[0]).argv;
 }
@@ -297,5 +306,63 @@ describe('project MCP pool joins geared chat', () => {
       expect(args).toContain('--disallowedTools=Skill(other)');
       expect(args).not.toContain('--disallowedTools=Skill(proj-skill)');
     } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
+});
+
+describe('typed chats on a mission get the operator gear', () => {
+  const WRITES = ['demo_video', 'video', 'character', 'video_review', 'video_outcome'].map((t) => `mcp__${MCP}__project_${t}_write`);
+  const MISSION = {
+    name: 'demo-video-builder', gearBindsChat: true, loadout: 'equipped',
+    tools: ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', ...WRITES], mcpServers: [MCP],
+  };
+  const TYPED = [{ kind: 'human.message' }];
+  const turn = (o) => runTurn(MISSION, { developLoop: null, ...o });
+  const schedulerTools = (argv) => toolsOf(argv).filter((t) => t.startsWith(`mcp__${MCP}`)).sort();
+  const pluginDirs = (argv) => argv.filter((_, i) => argv[i - 1] === '--plugin-dir');
+  const devPack = () => require('../lib/packs/packCatalog.cjs').listPacks().packs.find((p) => p.id === 'session-manager-dev');
+  const deniesDevSkills = (argv) => argv.some((a) => /^--disallowedTools=Skill\((session-manager-dev:)?(develop|send-feedback)\)$/.test(a));
+
+  function expectOperatorGear(argv) {
+    expect(schedulerTools(argv)).toEqual([`mcp__${MCP}`]);
+    expect(toolsOf(argv)).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']));
+    expect(argv[argv.indexOf('--agent') + 1]).toBe('sm-headless-scoped');
+    if (devPack()) expect(pluginDirs(argv).some((d) => /session-manager-dev/.test(d))).toBe(true);
+    expect(deniesDevSkills(argv)).toBe(false);
+  }
+
+  test.each([
+    ['human', { origin: 'human' }],
+    ['question-reply', { origin: 'question-reply' }],
+    ['paired phone', { origin: 'external', relay: 'web-remote' }],
+  ])('%s turn is widened from the first turn', async (_name, o) => {
+    expectOperatorGear(await turn(o));
+  });
+
+  const UNTYPED = [
+    ['untagged external', { origin: 'external' }],
+    ['admin-api', { origin: 'external', relay: 'admin-api' }],
+    ['scheduler', { origin: 'scheduler' }],
+  ];
+  test.each(UNTYPED)('%s turn keeps the mission list while nobody has typed', async (_name, o) => {
+    const argv = await turn(o);
+    expect(schedulerTools(argv)).toEqual([...WRITES].sort());
+    expect(toolsOf(argv)).not.toContain('WebSearch');
+    expect(pluginDirs(argv).some((d) => /session-manager-dev/.test(d))).toBe(false);
+  });
+
+  test.each(UNTYPED)('%s turn is widened once a person has typed', async (_name, o) => {
+    expectOperatorGear(await turn({ ...o, events: TYPED }));
+  });
+
+  test('a human turn on a pinned non-mission agent keeps its own scope', async () => {
+    const extra = { gearBindsChat: true, loadout: 'equipped', tools: ['Read', WRITES[0]], mcpServers: [MCP] };
+    const scope = (argv) => ({
+      tools: toolsOf(argv), mcp: mcpKeys(argv), packs: pluginDirs(argv),
+      deny: argv.filter((a) => a.startsWith('--disallowedTools')),
+    });
+    const human = scope(await runTurn(extra, { origin: 'human' }));
+    expect(human).toEqual(scope(await runTurn(extra)));
+    expect(human.tools).toContain(WRITES[0]);
+    expect(human.tools).not.toContain(`mcp__${MCP}`);
   });
 });

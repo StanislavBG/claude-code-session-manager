@@ -53,12 +53,13 @@ import { reviewRuns, reviewRunStatus, type ReviewRunStatus } from '../../../../l
 import type { ScheduleJob, Macro, MacroJobStatus, MdNetwork, MdNetworkResult, MdReviewResult } from '../../../../../preload/api'
 
 /** `opts.voiceId`: a project Video job tool's picked library voice, sent as the dispatch's `voiceId`.
+ *  `opts.epicId`: the session a video rebuild continues while it is active; `opts.sessionTitle`: a new job session's title.
  *  Resolves to true when a session or build was started. */
 export type LaunchFn = (
   macro: Macro,
   extraInstructions?: string,
   inputValues?: Record<string, string>,
-  opts?: { reviewStage?: boolean; voiceId?: string },
+  opts?: { reviewStage?: boolean; voiceId?: string; epicId?: string; sessionTitle?: string },
 ) => void | Promise<boolean>
 /** A finished scan's findings count for `cwd`; null when the scan failed. */
 export type FindingsCountFn = (cwd: string, count: number | null) => void

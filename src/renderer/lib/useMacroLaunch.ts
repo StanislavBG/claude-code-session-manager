@@ -6,7 +6,10 @@
  * instead of re-deriving it.
  *
  * Job macros (Project Home background builds) are gated on delegation readiness and a
- * strict missing-persona check, and reuse the active Epic that same macro opened. Job-less macros behave
+ * strict missing-persona check, and reuse the active Epic that same macro opened. Video presses (Demo
+ * Video, project Video tools) are the exception: each new video mints its own Epic, and the scheduler
+ * queues the builds; a rebuild ('Replace entry:' line) joins `opts.epicId` while that Epic is active in
+ * this project, else mints. Job-less macros behave
  * identically on every surface — the same act as New Session (SINGLE-CREATOR LAW: born
  * proposed, approved by the press), always minting a new Epic.
  *
@@ -18,6 +21,8 @@
  * A job press may ask for the review stage (`opts.reviewStage`, the Demo Video composer's Review first):
  * the dispatchJob payload then carries `reviewStage: true`; otherwise the field is omitted.
  * A project Video job tool press may carry its picked voice (`opts.voiceId`), sent as dispatchJob `voiceId`.
+ *
+ * `opts.sessionTitle` titles a job press's new session; without it the macro's label does.
  *
  * `launch` resolves to true when a session or background build was started, false on every other exit.
  */
@@ -31,6 +36,9 @@ import { useMacroCostPrompt } from '../state/macroCostPrompt'
 import { defaultMacroValues, renderMacroPrompt } from './macroPrompt'
 import type { AgentPersona, Macro } from '../../preload/api'
 
+/** The press line that names the saved entry to rebuild (macroJobDispatch.cjs reads the same line). */
+const REPLACE_ENTRY_RE = /^\s*Replace entry:\s*\S+/im
+
 export function useMacroLaunch(
   onSelect: (id: string) => void,
   personas: AgentPersona[],
@@ -42,21 +50,24 @@ export function useMacroLaunch(
     macro: Macro,
     extraInstructions?: string,
     inputValues?: Record<string, string>,
-    opts?: { reviewStage?: boolean; voiceId?: string },
+    opts?: { reviewStage?: boolean; voiceId?: string; epicId?: string; sessionTitle?: string },
   ): Promise<boolean> => {
     const reviewStage = opts?.reviewStage === true
     const voiceId = opts?.voiceId || undefined
     if (!activeTabCwd || launching) return false
 
-    // A press joins only the active Epic this same macro opened (launchSession stamps source.macroId).
-    // Never match on tag + agent: several built-in tools share both.
-    const findActive = () =>
-      Object.values(usePromptSessions.getState().sessions).find(
-        (s) =>
-          s.cwd === activeTabCwd &&
-          s.status === 'active' &&
-          s.source?.macroId === macro.id,
+    const makesVideo = macro.job?.entryKind === 'video' || macro.surface === 'project-video'
+    // A non-video press joins only the active Epic this same macro opened (launchSession stamps
+    // source.macroId). Never match on tag + agent: several built-in tools share both.
+    // A video press never matches on macroId: that Epic may hold another video.
+    const findActive = () => {
+      const active = Object.values(usePromptSessions.getState().sessions).filter(
+        (s) => s.cwd === activeTabCwd && s.status === 'active',
       )
+      if (!makesVideo) return active.find((s) => s.source?.macroId === macro.id)
+      if (!opts?.epicId || !REPLACE_ENTRY_RE.test(extraInstructions ?? '')) return undefined
+      return active.find((s) => s.id === opts.epicId)
+    }
 
     const persona = personas.find((p) => p.name === macro.agentName)
     // Empty list = personas still loading (or none): proceed with a thinner
@@ -117,7 +128,7 @@ export function useMacroLaunch(
 
       const trimmedExtra = extraInstructions?.trim()
       if (macro.job) {
-        // Background build: reuse the macro's active Epic, else mint; never a chat turn, never navigate.
+        // Background build: join the Epic findActive picks, else mint; never a chat turn, never navigate.
         const existing = findActive()
         if (existing) {
           const res = await window.api.macros.dispatchJob({
@@ -136,7 +147,7 @@ export function useMacroLaunch(
             cwd: activeTabCwd,
             agentName: macro.agentName,
             tag: macro.tag,
-            title: macro.label,
+            title: opts?.sessionTitle || macro.label,
             goal: rendered.prompt,
             agentDescription: persona?.description ?? undefined,
             source: `SessionActionsBar ${macro.agentName}`,
@@ -149,7 +160,11 @@ export function useMacroLaunch(
             ...(voiceId ? { voiceId } : {}),
           })
         }
-        toast.success(`${macro.label} is building in the background`)
+        toast.success(
+          makesVideo
+            ? `${macro.label} is queued — the scheduler builds it`
+            : `${macro.label} is building in the background`,
+        )
         return true
       }
       const goal = trimmedExtra ? `${rendered.prompt}\n\nAdditional instructions: ${trimmedExtra}` : rendered.prompt

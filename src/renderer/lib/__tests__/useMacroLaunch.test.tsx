@@ -51,21 +51,28 @@ async function mount(el: React.ReactElement) {
 /** What each press of the Harness button resolved to, in order. */
 const results: boolean[] = []
 
-function Harness({ personas, onSelect, extraInstructions, macroOver, inputValues, reviewStage }: {
+function Harness({ personas, onSelect, extraInstructions, macroOver, inputValues, reviewStage, epicId, sessionTitle }: {
   personas: AgentPersona[]
   onSelect: (id: string) => void
   extraInstructions?: string
   macroOver?: Partial<Macro>
   inputValues?: Record<string, string>
   reviewStage?: boolean
+  epicId?: string
+  sessionTitle?: string
 }) {
   const { launch, launching } = useMacroLaunch(onSelect, personas)
+  const opts = {
+    ...(reviewStage === undefined ? {} : { reviewStage }),
+    ...(epicId ? { epicId } : {}),
+    ...(sessionTitle ? { sessionTitle } : {}),
+  }
   return (
     <button
       type="button"
       disabled={launching !== null}
       onClick={() =>
-        void launch(macro(macroOver), extraInstructions, inputValues, reviewStage === undefined ? undefined : { reviewStage })
+        void launch(macro(macroOver), extraInstructions, inputValues, Object.keys(opts).length ? opts : undefined)
           .then((started) => results.push(started))
       }
     >
@@ -585,21 +592,79 @@ describe('useMacroLaunch', () => {
       })
     })
 
-    it("a project-video tool joins only its own active Epic (by macroId), never another tool's or Demo Video's", async () => {
-      dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'mine' })
-      usePromptSessions.setState({
-        sessions: {
-          demo: { id: 'demo', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'demo-video' } } as any,
-          other: { id: 'other', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'tool-2' } } as any,
-          away: { id: 'away', cwd: '/elsewhere', tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId: 'tool-1' } } as any,
-          done: { id: 'done', cwd: CWD, tag: 'bug', agentType: 'scout', status: 'completed', source: { producer: 'new-epic-ui', macroId: 'tool-1' } } as any,
-          mine: { id: 'mine', cwd: CWD, tag: 'feature', agentType: 'someone-else', status: 'active', source: { producer: 'new-epic-ui', macroId: 'tool-1' } } as any,
-        },
+    describe('video presses', () => {
+      const epic = (id: string, macroId: string, over: object = {}) =>
+        ({ id, cwd: CWD, tag: 'bug', agentType: 'scout', status: 'active', source: { producer: 'new-epic-ui', macroId }, ...over }) as any
+      const DEMO = { id: 'builtin-demo-video', surface: 'project-home', job: { ...JOB, entryKind: 'video' } } as Partial<Macro>
+      const REBUILD = 'Video style: Fun\n  Replace entry: vid-1'
+      const seeded = () => ({
+        demo: epic('demo', 'builtin-demo-video'),
+        other: epic('other', 'tool-2'),
+        away: epic('away', 'tool-1', { cwd: '/elsewhere' }),
+        done: epic('done', 'tool-1', { status: 'completed' }),
+        mine: epic('mine', 'tool-1'),
       })
-      const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={toolOver()} />)
-      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
-      expect(createPromptSessionSpy).not.toHaveBeenCalled()
-      expect(dispatchJob).toHaveBeenCalledWith({ cwd: CWD, macroId: 'tool-1', epicId: 'mine', extraInstructions: undefined, inputValues: { topic: 'dogs' } })
+      async function press(props: Partial<Parameters<typeof Harness>[0]>) {
+        dispatchJob.mockResolvedValue({ ok: true, slug: 's', epicId: 'e' })
+        const sessions = seeded()
+        usePromptSessions.setState({ sessions })
+        const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={toolOver()} {...props} />)
+        await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
+        expect(dispatchJob).toHaveBeenCalledTimes(1)
+        return { payload: dispatchJob.mock.calls[0][0], seededIds: Object.keys(sessions) }
+      }
+      const expectMinted = ({ payload, seededIds }: Awaited<ReturnType<typeof press>>) => {
+        expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+        expect(seededIds).not.toContain(payload.epicId)
+      }
+
+      it.each([
+        ['project Video tool', toolOver()],
+        ['Demo Video', DEMO],
+      ])("%s: a second new video mints, never joining its own or another tool's active Epic", async (_label, macroOver) => {
+        expectMinted(await press({ macroOver }))
+        const message = useToast.getState().toasts.map((t) => t.message).join()
+        expect(message).toContain('Sweep is queued')
+        expect(message).toContain('scheduler builds it')
+      })
+
+      it('a new video mints even when an active epicId is passed', async () => {
+        expectMinted(await press({ epicId: 'mine' }))
+      })
+
+      it('a rebuild joins its own active epicId', async () => {
+        const { payload } = await press({ extraInstructions: REBUILD, epicId: 'mine' })
+        expect(createPromptSessionSpy).not.toHaveBeenCalled()
+        expect(payload).toEqual({ cwd: CWD, macroId: 'tool-1', epicId: 'mine', extraInstructions: REBUILD, inputValues: { topic: 'dogs' } })
+      })
+
+      it.each([
+        ['a completed epicId', 'done'],
+        ["another project's epicId", 'away'],
+        ['an unknown epicId', 'gone'],
+        ['no epicId', undefined],
+      ])('a rebuild with %s mints instead of joining the macro\'s active Epic', async (_label, epicId) => {
+        expectMinted(await press({ extraInstructions: REBUILD, epicId }))
+      })
+
+      it('a rebuild refused in its new session toasts the refusal after a single mint', async () => {
+        dispatchJob.mockResolvedValue({ ok: false, error: 'a build is already running' })
+        const el = await mount(<Harness personas={[persona()]} onSelect={vi.fn()} macroOver={toolOver()} extraInstructions={REBUILD} epicId="done" />)
+        await act(async () => { (el.querySelector('button') as HTMLButtonElement).click() })
+        expect(createPromptSessionSpy).toHaveBeenCalledTimes(1)
+        expect(useToast.getState().toasts.some((t) => t.kind === 'error' && t.message.includes('a build is already running'))).toBe(true)
+      })
+
+      it('sessionTitle titles the new session; without it the macro label does', async () => {
+        await press({ sessionTitle: 'Demo Video: pricing' })
+        expect(createPromptSessionSpy.mock.calls[0][1]).toMatch(/^Demo Video: pricing\n/)
+        createPromptSessionSpy.mockClear()
+        dispatchJob.mockClear()
+        act(() => root?.unmount())
+        container?.remove()
+        await press({})
+        expect(createPromptSessionSpy.mock.calls[0][1]).toMatch(/^Sweep\n/)
+      })
     })
 
     it('a project-video tool with no Epic of its own mints instead of joining a tag + agent match', async () => {

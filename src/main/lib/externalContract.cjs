@@ -139,7 +139,7 @@ const CONTRACT = deepFreeze({
   ],
   taskGetKeys: ['cwd', 'id', 'after'],
   eventKinds: ['epic_state_changed', 'job_transition', 'epic_cross_project_reply', 'needs_you_answered'],
-  adminApiFields: ['port', 'token', 'appVersion', 'contractVersion'],
+  adminApiFields: ['port', 'token', 'appVersion', 'contractVersion', 'features'],
 });
 
 /** JSON with object keys sorted at every level (arrays keep their order). */
@@ -202,7 +202,8 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
   // Additive since: 'jsonSchema' on taskRuntimeKeys (runtime.jsonSchema → --json-schema),
   // then 'ledger' on taskBodyKeys (POST /admin/tasks ledger:'session-manager', RULE-17 own ledger),
   // then POST /admin/usage-hold (scheduler/usageHoldRoute.cjs: sets 'pause above' on a human's quoted words).
-  // then POST /admin/ops/get + /admin/ops/set (agentOps/agentOps.cjs: the sm_get/sm_set op registry).
+  // then POST /admin/ops/get + /admin/ops/set (agentOps/agentOps.cjs: the sm_get/sm_set op registry),
+  // then 'features' on adminApiFields (localAdminHttp.cjs: what this build can do, e.g. 'mission-loop').
   2: Object.freeze([
     '6bbafa637a384b9f6a34f6edfb56a6cbef51fcff6c591c27ddb88a5bb47fd8dc',
     '9396d8a3c38ccfa1d87afa3dca621043d98348f19f5f9ec2abcfec0fd2c8c9a5',
@@ -210,6 +211,7 @@ const CONTRACT_FINGERPRINTS = Object.freeze({
     '756e63a4f2171f3df7e77e4cf1c52b6b6770a363eb6b5464d4c4b70ddac8e090',
     '7fea844bf5cdfebbe57ea37c041663f5398cff742065e9e2968ff2fd742607d1',
     '3cdffb02a53d957402e0d95919c0854f03a45fda7253b1488ae3def22323c313',
+    'c8628ac9dbe8d7e5e7f611c62870d90f0a29ddfbd09eebb2c1e4e6047be67553',
   ]),
 });
 

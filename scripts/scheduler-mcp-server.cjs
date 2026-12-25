@@ -99,6 +99,7 @@ function descriptionFor(toolName) {
 
 const { adminTokenPath } = require('../src/main/lib/scheduler/schedulerPaths.cjs');
 const { normalizePreflight } = require('../src/main/lib/scheduler/preflightCheck.cjs');
+const { normalizeMissionBrief, MISSION_LIMITS } = require('../src/main/lib/scheduler/missionBrief.cjs');
 const {
   findUnfilledPlaceholders, findSessionManagerVersions, normalizeReleaseClaim, isSessionManagerRepo, checkReleaseContains,
 } = require('../src/main/lib/feedback-remote/replyClaims.cjs');
@@ -579,6 +580,54 @@ const ACCEPTANCE_CRITERION_ITEM_SCHEMA = {
   ],
 };
 
+// The mission loop brief. missionBrief.cjs owns the rules and enforces them.
+const MISSION_INPUT_SCHEMA = {
+  type: 'object',
+  description: 'Optional: run this PRD as a mission loop. One maker session works in rounds on one outcome, and a fresh judge scores every round until each quality reaches its pass mark or the rounds run out. '
+    + 'Use it for work someone has to look at to judge, such as a page design, a video or a piece of writing. Do not use it for work a command can prove: that is an ordinary PRD with a gate. '
+    + 'This is not the agentType mission, which only names who runs the PRD. Refused when the running app cannot run a mission loop.',
+  properties: {
+    outcome: { type: 'string', maxLength: MISSION_LIMITS.outcomeMax, description: 'What should exist at the end, in plain words. Say what it is for, not how to build it.' },
+    references: {
+      type: 'array', items: { type: 'string' }, maxItems: MISSION_LIMITS.referencesMax,
+      description: 'Optional: repo-relative paths of existing files to look at first, such as an example to match.',
+    },
+    limits: {
+      type: 'array', items: { type: 'string', maxLength: MISSION_LIMITS.limitMax }, maxItems: MISSION_LIMITS.limitsMax,
+      description: 'Optional: what the work must not do or go beyond, one line each.',
+    },
+    tools: {
+      type: 'array', items: { type: 'string' }, maxItems: MISSION_LIMITS.toolsMax,
+      description: 'Optional: tools worth using, one line each. These are hints only and grant no access.',
+    },
+    qualities: {
+      type: 'array', minItems: MISSION_LIMITS.qualitiesMin, maxItems: MISSION_LIMITS.qualitiesMax,
+      description: 'What the judge scores, each from 1 to 10. The work passes when every quality reaches its pass mark.',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', maxLength: MISSION_LIMITS.qualityIdMax, description: 'Short kebab-case id, unique in this brief.' },
+          name: { type: 'string', maxLength: MISSION_LIMITS.qualityNameMax, description: 'The quality in a few words.' },
+          guide: { type: 'string', maxLength: MISSION_LIMITS.qualityGuideMax, description: 'How to tell good from bad when looking at the work.' },
+          pass: { type: 'integer', minimum: MISSION_LIMITS.passMin, maximum: MISSION_LIMITS.passMax, description: 'The lowest score that passes.' },
+        },
+        required: ['id', 'name', 'guide', 'pass'],
+        additionalProperties: false,
+      },
+    },
+    maxRounds: {
+      type: 'integer', minimum: MISSION_LIMITS.roundsMin, maximum: MISSION_LIMITS.roundsMax,
+      description: `Optional: the most rounds to run. Default ${MISSION_LIMITS.maxRoundsDefault}.`,
+    },
+    noGainRounds: {
+      type: 'integer', minimum: MISSION_LIMITS.roundsMin, maximum: MISSION_LIMITS.roundsMax,
+      description: `Optional: stop after this many rounds in a row without a better score. Default ${MISSION_LIMITS.noGainRoundsDefault}; never above maxRounds.`,
+    },
+  },
+  required: ['outcome', 'qualities'],
+  additionalProperties: false,
+};
+
 const CREATE_PRD_ITEM_SCHEMA = {
   type: 'object',
   properties: {
@@ -642,6 +691,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
       type: 'string', maxLength: 500,
       description: 'Optional: a read-only, shell-free command in gate syntax, at most 60 s, that must exit 0 before the PRD runs; the scheduler holds the PRD and re-checks it on a backoff while it fails.',
     },
+    mission: MISSION_INPUT_SCHEMA,
     quietMachine: {
       type: 'boolean',
       description: 'Optional: set true only when this PRD\'s acceptance criteria are wall-clock/timing measurements (frame time, performance fences) that CPU contention from concurrent jobs would invalidate. The scheduler dispatches it only once zero other jobs are running machine-wide, and holds every other job off the whole slot pool for its run — a whole-machine exclusive lease, not a per-project one. If the machine never goes quiet within the configured wait window (default 30 minutes), it dispatches anyway and is marked degraded. Opt-in only; omit for ordinary PRDs.',
@@ -1771,6 +1821,35 @@ async function preflightAppRefusal(expected) {
     + "Restart Session Manager into a newer build (Command Palette: 'Reboot app (drain first)') and call again.";
 }
 
+// Checks every entry's mission loop brief BEFORE any request, so a refusal
+// writes nothing. Returns { errors: [{ index, slug, error }], expected: index[] }.
+function checkEntryMissions(entries) {
+  const errors = [];
+  const expected = [];
+  entries.forEach((e, index) => {
+    if (!e || e.mission === undefined) return;
+    const brief = normalizeMissionBrief(e.mission);
+    if (brief.ok) expected.push(index);
+    else errors.push({ index, slug: typeof e.slug === 'string' && e.slug ? e.slug : null, error: `mission loop brief: ${brief.error}` });
+  });
+  return { errors, expected };
+}
+
+// Refuses (returns an error line) when entries carry a mission but the running
+// app does not list the 'mission-loop' feature in admin-api.json: it would drop
+// the field and run the PRD as an ordinary job. A feature entry, not a version:
+// a release may be cut while the loop is half built.
+async function missionAppRefusal(expected) {
+  if (expected.length === 0) return null;
+  let cfg;
+  try { cfg = await readAdminConfig(); } catch { return `a mission loop needs the running app: ${NOT_RUNNING_ERROR}`; }
+  if (Array.isArray(cfg.features) && cfg.features.includes('mission-loop')) return null;
+  const appVersion = runningAppVersion(cfg);
+  return `the running Session Manager app (${appVersion ? `v${appVersion}` : 'version not reported'}) cannot run a mission loop `
+    + 'and would run the PRD as an ordinary job. '
+    + "Restart Session Manager into a newer build (Command Palette: 'Reboot app (drain first)') and call again.";
+}
+
 // First app release whose POST /admin/feedback/reply knows deliverWhen (held
 // replies, 58b70bc2). An older app ignores the key and delivers at once with
 // {version} unfilled, spending a reply slot (seen live 2026-11-24 on 0.141.0).
@@ -2184,12 +2263,20 @@ async function handleCallTool(request) {
       // preflight: refused here when invalid, or when the running app would drop it.
       const single = checkEntryPreflights([args]);
       if (single.errors.length) return errorResult(`scheduler_create_prd refused: ${single.errors[0].error}`);
+      const singleMission = checkEntryMissions([args]);
+      if (singleMission.errors.length) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleMission.errors[0].error}`);
       const singleAppRefusal = await preflightAppRefusal(single.expected);
       if (singleAppRefusal) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleAppRefusal}`);
+      const singleMissionRefusal = await missionAppRefusal(singleMission.expected);
+      if (singleMissionRefusal) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleMissionRefusal}`);
       // Forwards SM_CHAT_SESSION_ID / SM_PROJECT_ROOT so the admin route resolves the
       // calling Epic and real project (prdCreate.cjs, projectRootResolve.cjs).
       const payload = withCreateOrigin({ ...args });
       const result = await adminRequest('POST', '/admin/scheduler/create-prd', payload);
+      if (result?.ok !== false && singleMission.expected.length && result?.mission !== true) {
+        return errorResult(`scheduler_create_prd: the app wrote ${result?.filename ?? 'the PRD'} WITHOUT its mission loop, so it will run as an ordinary job. `
+          + 'Cancel that PRD now with scheduler_cancel_job.');
+      }
       if (result?.ok !== false && single.expected.size && Object.prototype.hasOwnProperty.call(result ?? {}, 'preflight')
         && result.preflight !== single.expected.get(0)) {
         return errorResult(`scheduler_create_prd: the app wrote ${result.filename ?? 'the PRD'} WITHOUT its preflight, so it will run unheld. `
@@ -2234,13 +2321,20 @@ async function handleCallTool(request) {
       }
       // preflight: all-or-nothing, checked before any request (PRD 3805 lost one).
       const pf = checkEntryPreflights(prds);
-      if (pf.errors.length) {
-        const lines = pf.errors.map((e) => `- [${e.index}] ${e.slug ?? '(no slug)'}: ${e.error}`);
+      const missions = checkEntryMissions(prds);
+      const entryErrors = [...pf.errors, ...missions.errors].sort((a, b) => a.index - b.index);
+      if (entryErrors.length) {
+        const lines = entryErrors.map((e) => `- [${e.index}] ${e.slug ?? '(no slug)'}: ${e.error}`);
         return errorResult(`scheduler_create_prds refused the batch — nothing was written (all-or-nothing). Fix every entry below and call again:\n${lines.join('\n')}`);
       }
       const appRefusal = await preflightAppRefusal(pf.expected);
       if (appRefusal) {
         const lines = [...pf.expected.keys()].map((i) => `- [${i}] ${prds[i]?.slug ?? '(no slug)'}: ${appRefusal}`);
+        return errorResult(`scheduler_create_prds refused the batch — nothing was written (all-or-nothing). Fix every entry below and call again:\n${lines.join('\n')}`);
+      }
+      const missionRefusal = await missionAppRefusal(missions.expected);
+      if (missionRefusal) {
+        const lines = missions.expected.map((i) => `- [${i}] ${prds[i]?.slug ?? '(no slug)'}: ${missionRefusal}`);
         return errorResult(`scheduler_create_prds refused the batch — nothing was written (all-or-nothing). Fix every entry below and call again:\n${lines.join('\n')}`);
       }
       const payload = withCreateOrigin({ ...args });
@@ -2257,9 +2351,20 @@ async function handleCallTool(request) {
       const dropped = [...pf.expected.entries()]
         .filter(([i, cmd]) => written[i] && Object.prototype.hasOwnProperty.call(written[i], 'preflight') && written[i].preflight !== cmd)
         .map(([i]) => `- [${i}] ${written[i].nn}-${written[i].slug}`);
+      const lostMissions = missions.expected
+        .filter((i) => written[i]?.mission !== true)
+        .map((i) => `- [${i}] ${written[i] ? `${written[i].nn}-${written[i].slug}` : prds[i].slug ?? '(no slug)'}`);
+      const problems = [];
+      if (lostMissions.length) {
+        problems.push('these PRDs were written WITHOUT their mission loop and will run as ordinary jobs. '
+          + `Cancel each one now with scheduler_cancel_job:\n${lostMissions.join('\n')}`);
+      }
       if (dropped.length) {
-        return errorResult('scheduler_create_prds: the batch was written, but these PRDs were written WITHOUT their preflight and will run unheld. '
+        problems.push('these PRDs were written WITHOUT their preflight and will run unheld. '
           + `Set it now with scheduler_update_prd (preflight) on each, or cancel them:\n${dropped.join('\n')}`);
+      }
+      if (problems.length) {
+        return errorResult(`scheduler_create_prds: the batch was written, but ${problems.join('\nAlso, ')}`);
       }
       let text = `${written.length} PRD file(s) written (the queue rows are derived on the next scheduler reconcile pass, not by this call):\n`
         + written.map((p) => `${p.slug} -> ${p.nn}`).join('\n');

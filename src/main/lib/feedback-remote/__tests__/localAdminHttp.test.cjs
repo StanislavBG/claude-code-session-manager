@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { createAdminHttp, TOKEN_PATH, resolveTokenPath } = require('../localAdminHttp.cjs');
+const { setMissionLoopReadyForTest } = require('../../scheduler/missionLoopSwitch.cjs');
 
 // Redirect every start() in this file away from the PRODUCTION admin-api.json.
 // Without this, these tests overwrote the running app's port+token with a
@@ -166,17 +167,29 @@ test('server binds only to 127.0.0.1', async () => {
   }
 });
 
-test('start() persists token file with port + token + appVersion + contractVersion, mode 0600', async () => {
+test('start() persists token file with port + token + appVersion + contractVersion + features, mode 0600', async () => {
   const admin = createAdminHttp();
   const { port, token } = await admin.start();
   try {
     const raw = fs.readFileSync(TEST_TOKEN_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     const appVersion = require('../../../../../package.json').version;
-    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2 });
+    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2, features: [] });
     const mode = fs.statSync(TEST_TOKEN_PATH).mode & 0o777;
     expect(mode).toBe(0o600);
   } finally {
+    await admin.stop();
+  }
+});
+
+test.each([[true, ['mission-loop']], [false, []]])('token file features with the mission loop switch %s', async (ready, features) => {
+  setMissionLoopReadyForTest(ready);
+  const admin = createAdminHttp();
+  try {
+    await admin.start();
+    expect(JSON.parse(fs.readFileSync(TEST_TOKEN_PATH, 'utf8')).features).toEqual(features);
+  } finally {
+    setMissionLoopReadyForTest(null);
     await admin.stop();
   }
 });

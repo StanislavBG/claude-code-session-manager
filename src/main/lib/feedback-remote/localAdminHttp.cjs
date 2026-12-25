@@ -42,6 +42,17 @@ const schedulerPaths = require('../scheduler/schedulerPaths.cjs');
 // App + outside-contract version, reported on the health route, unknown-route
 // 404s and in the token file so outside callers never probe for a route.
 const { contractInfo, healthInfo } = require('../externalContract.cjs');
+const { missionLoopReady } = require('../scheduler/missionLoopSwitch.cjs');
+
+/**
+ * What this build can do beyond its version number, written to the token file.
+ * The MCP server may be newer than the app and asks here before it sends a
+ * field an older app would silently drop.
+ * @returns {string[]}
+ */
+function appFeatures() {
+  return missionLoopReady() ? ['mission-loop'] : [];
+}
 
 /**
  * Mode-aware token file path, resolved fresh on every call (never cached at
@@ -109,14 +120,14 @@ function createAdminHttp() {
   async function ensureToken() {
     token = crypto.randomBytes(32).toString('hex');
     const tokenPath = resolveTokenPath();
-    await config.writeJson(tokenPath, { port: null, token, ...contractInfo() });
+    await config.writeJson(tokenPath, { port: null, token, ...contractInfo(), features: appFeatures() });
     try { await fsp.chmod(tokenPath, 0o600); } catch { /* best-effort on platforms without POSIX perms */ }
     return token;
   }
 
   async function persistPort(port) {
     const tokenPath = resolveTokenPath();
-    await config.writeJson(tokenPath, { port, token, ...contractInfo() });
+    await config.writeJson(tokenPath, { port, token, ...contractInfo(), features: appFeatures() });
     try { await fsp.chmod(tokenPath, 0o600); } catch { /* */ }
   }
 

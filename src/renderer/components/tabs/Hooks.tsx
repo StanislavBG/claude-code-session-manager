@@ -9,6 +9,7 @@ import { useActiveTab } from '../../lib/useActiveTab'
 import { useHomeDir } from '../../lib/useHomeDir'
 import { useLayout } from '../../state/layout'
 import { useScopedConfigFiles } from '../../lib/useScopedConfigFiles'
+import { countHooks } from '../../lib/pluginContents'
 import { SETTINGS_SCOPES, type Scope } from '../../lib/scopes'
 import { HooksLibrary } from './Library'
 import { ViewTabs } from '../ui/ViewTabs'
@@ -152,7 +153,7 @@ function serialize(full: Record<string, unknown>, hooks: HooksConfig): string {
 }
 
 function countFor(hooks: HooksConfig, ev: HookEvent): number {
-  return (hooks[ev] ?? []).reduce((acc, g) => acc + (g.hooks?.length ?? 0), 0)
+  return countHooks({ event: hooks[ev] })
 }
 
 function HooksComponent({ scope = 'user' }: { scope?: Scope } = {}) {
@@ -277,10 +278,8 @@ export function HooksEventsEditor({
   // documented sidebar; surface them in a single chip so users notice the
   // drift without us re-rendering deprecated UI.
   const unknownEvents = Object.keys(hooks).filter((k) => !KNOWN_HOOK_EVENTS.has(k))
-  const unknownCount = unknownEvents.reduce(
-    (acc, k) => acc + (hooks[k as HookEvent] ?? []).reduce((a, g) => a + (g.hooks?.length ?? 0), 0),
-    0,
-  )
+  // Index keys, so an unknown event literally named `hooks` is not unwrapped by countHooks.
+  const unknownCount = countHooks(Object.fromEntries(unknownEvents.map((k, i) => [i, hooks[k as HookEvent]])))
 
   const updateEvent = (event: HookEvent, next: HookGroup[]) => {
     if (err) {

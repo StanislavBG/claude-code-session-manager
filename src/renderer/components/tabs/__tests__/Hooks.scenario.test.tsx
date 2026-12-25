@@ -172,3 +172,51 @@ describe('Hooks timeout field (seconds)', () => {
     expect(el.querySelector('[role="alert"]')?.textContent).toMatch(/positive whole number/i)
   })
 })
+
+describe('Hooks counts', () => {
+  const { mount } = useNavfaceHarness(Hooks, installWindowApiMock)
+
+  async function openEvents(hooks: Record<string, unknown>) {
+    seedDrafts({ [USER_PATH]: JSON.stringify({ hooks }) })
+    const el = await mount()
+    await act(async () => {
+      clickViewTab(el, 'Events')
+      await Promise.resolve()
+    })
+    return el
+  }
+
+  const eventCount = (el: HTMLElement, ev: string) => {
+    const name = Array.from(el.querySelectorAll('button span')).find((s) => s.textContent === ev)
+    expect(name).toBeTruthy()
+    return name!.nextElementSibling?.textContent ?? null
+  }
+
+  const rules = (n: number) => ({ matcher: '', hooks: Array.from({ length: n }, () => ({ type: 'command', command: 'echo hi' })) })
+
+  it('counts the hooks of each event and of all unknown events', async () => {
+    const el = await openEvents({
+      PreToolUse: [rules(2), rules(1)],
+      Stop: [rules(1)],
+      PreBash: [rules(1), rules(1)],
+      hooks: [rules(3)],
+    })
+    expect(eventCount(el, 'PreToolUse')).toBe('3')
+    expect(eventCount(el, 'Stop')).toBe('1')
+    expect(eventCount(el, 'SessionEnd')).toBeNull()
+    expect(el.textContent).toContain('5 hook(s) configured under unknown event names: PreBash, hooks')
+  })
+
+  it('counts 0 for an event whose value is not a list, even an unknown event named hooks', async () => {
+    const el = await openEvents({
+      Stop: 'not a list',
+      SessionEnd: { a: [rules(1)] },
+      PreBash: [rules(1)],
+      OldEvent: 7,
+      hooks: { a: [rules(4)] },
+    })
+    expect(eventCount(el, 'Stop')).toBeNull()
+    expect(eventCount(el, 'SessionEnd')).toBeNull()
+    expect(el.textContent).toContain('1 hook(s) configured under unknown event names: PreBash, OldEvent, hooks')
+  })
+})

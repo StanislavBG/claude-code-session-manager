@@ -63,7 +63,7 @@ export const SETTINGS_GROUPS: SettingGroup[] = [
     id: 'model',
     title: 'Model & Reasoning',
     summary:
-      'Model allow/override lists, reasoning depth, and fast-mode toggles — machine-wide, with no per-Epic override yet. An Epic\'s Agent persona model (set on the Agents page) still wins over Essentials\' plain model default.',
+      'Model allow/override lists, reasoning depth, and fast-mode toggles — machine-wide, with no per-Epic override yet. The model set on a session\'s agent (Agents page) still wins over Essentials\' plain model default.',
     // Demoted out of the curated primary groups (see 'agent-model-nav-consolidation'):
     // an Epic's persona `model` field (edited in AgentLibrary.tsx) now wins over
     // Essentials' plain `model` key whenever it's set, so this group's remaining

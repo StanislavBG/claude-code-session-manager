@@ -280,6 +280,8 @@ test('agent-personas: fails independently when ~/.claude/agents has no personas'
   const result = await checkDelegationReadiness({ cwd, homeDir, sandboxDeps: SANDBOX_OK });
   const check = result.checks.find((c) => c.id === 'agent-personas');
   expect(check.ok).toBe(false);
+  expect(check.label).toBe('At least one agent defined');
+  expect(check.fix).toBe('Create an agent on the Agents page');
   expect(result.ok).toBe(false);
 }, 15_000);
 

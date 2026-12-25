@@ -21,9 +21,9 @@ export const CONTEXT_INJECTIONS = {
     key: 'general-behavior',
     label: 'General behaviour',
     description:
-      'Universal working-style rules for every Epic, independent of which Agent persona or ' +
-      'Mission tag is chosen — the floor every session stands on, including Epics created ' +
-      'before any persona resolved.',
+      'Universal working-style rules for every Epic, independent of which agent or ' +
+      'mission is chosen — the floor every session stands on, including Epics created ' +
+      'before any agent was chosen.',
     text:
       'Work concisely: lead with the answer or the result, skip preamble, and don\'t recap what ' +
       'you just did unless asked. Verify before claiming something is done — run the check, read ' +
@@ -37,7 +37,7 @@ export const CONTEXT_INJECTIONS = {
     label: 'Delegate implementation',
     description:
       'Keeps this interactive session in a planning-and-deciding role and pushes substantial ' +
-      'implementation to the headless scheduler, independent of which Agent persona is chosen — ' +
+      'implementation to the headless scheduler, independent of which agent is chosen — ' +
       'the same floor as General behaviour, on by default for feature/bug work.',
     text:
       'This interactive session plans and decides. Operations (MCP, scheduler, ops, git) and small ' +

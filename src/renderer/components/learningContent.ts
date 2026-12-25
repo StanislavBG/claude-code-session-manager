@@ -140,7 +140,7 @@ export const LEARNING_CONTENT: Record<NavKey, LearningContent> = {
           { term: 'MCP', body: 'MCP servers from ~/.claude.json › mcpServers.' },
           { term: 'Skills', body: 'Skills in ~/.claude/skills and commands in ~/.claude/commands.' },
           { term: 'Plugins', body: 'Installed plugins; on/off is saved in settings.json › enabledPlugins.' },
-          { term: 'Agents', body: 'Agent personas in ~/.claude/agents.' },
+          { term: 'Agents', body: 'The agents in ~/.claude/agents.' },
         ],
       },
     ],
@@ -383,7 +383,7 @@ export const LEARNING_CONTENT: Record<NavKey, LearningContent> = {
         {
           title: 'What it shows',
           items: [
-            { term: 'Global personas', body: 'Every agent .md file under ~/.claude/agents, with its frontmatter (name, description, model, color, tools) and body.' },
+            { term: 'Global agents', body: 'Every agent .md file under ~/.claude/agents, with its frontmatter (name, description, model, color, tools) and body.' },
             { term: 'Ignored project files', body: 'For each agent, a notice on its sheet names the open projects that have their own same-named .claude/agents/<name>.md. Session Manager ignores that file (Claude Code may still use it for in-session subagents) — move its content into that project\'s docs.' },
           ],
         },

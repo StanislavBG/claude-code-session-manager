@@ -439,12 +439,12 @@ function checkAgentPersonas({ cwd, homeDir }) {
 
   return {
     id: 'agent-personas',
-    label: 'At least one agent persona defined',
+    label: 'At least one agent defined',
     ok,
     detail: ok
-      ? `${count} persona(s) across ~/.claude/agents/ and ${cwd}/.claude/agents/`
-      : `no .md personas in ~/.claude/agents/ or ${cwd}/.claude/agents/`,
-    fix: ok ? null : 'Create a persona on the Agents page',
+      ? `${count} agent file(s) across ~/.claude/agents/ and ${cwd}/.claude/agents/`
+      : `no agent files in ~/.claude/agents/ or ${cwd}/.claude/agents/`,
+    fix: ok ? null : 'Create an agent on the Agents page',
   };
 }
 

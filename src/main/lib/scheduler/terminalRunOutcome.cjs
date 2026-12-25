@@ -28,6 +28,7 @@ const COMPLETED_EQUIVALENT_VERDICTS = new Set([
   'pass_no_commit_prior_run_verified',
   'pass_no_commit_artifact_verified',
   'pass_no_commit_plan_review',
+  'pass_no_commit_report_handler',
   'pass_no_commit_validator_verdicts',
 ]);
 

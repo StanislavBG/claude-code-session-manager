@@ -31,6 +31,7 @@
  *   run_commit_not_landed → 'needs_review' (PASS but transcript SHA unreachable)
  *   pass_no_commit_already_shipped → historical rows only; no longer emitted
  *   pass_no_commit_plan_review → null (plan-reviewer's structured review is the deliverable)
+ *   pass_no_commit_report_handler → null (report-handler's structured decision is the deliverable)
  *   pass_no_commit_validator_verdicts → null (validator's structured PASS verdicts are the deliverable)
  *
  * Time complexity: O(N·L) where N = log line count, L = avg content line count.
@@ -391,6 +392,22 @@ function isPlanReviewStructured(queueEntry, resultEvent) {
   const so = resultEvent?.structuredOutput;
   if (!so || typeof so !== 'object' || Array.isArray(so)) return false;
   return Array.isArray(/** @type {{prds?: unknown}} */ (so).prds);
+}
+
+/**
+ * Did a report-handler run return its structured decision? Shape only — a plain
+ * object with a string `outcome` and a string `summary`; whoever applies the
+ * result validates the full schema.
+ * @param {{agentType?: string}|null|undefined} queueEntry
+ * @param {{structuredOutput?: unknown}|null|undefined} resultEvent
+ * @returns {boolean}
+ */
+function isReportHandlerStructured(queueEntry, resultEvent) {
+  if (queueEntry?.agentType !== 'report-handler') return false;
+  const so = resultEvent?.structuredOutput;
+  if (!so || typeof so !== 'object' || Array.isArray(so)) return false;
+  const { outcome, summary } = /** @type {{outcome?: unknown, summary?: unknown}} */ (so);
+  return typeof outcome === 'string' && typeof summary === 'string';
 }
 
 /**
@@ -971,6 +988,16 @@ async function verifyRun({
       return conclude(
         'pass_no_commit_plan_review',
         'plan-reviewer returned its structured review (PLAN_REVIEW_SCHEMA); no commit or verdict line is expected',
+        null,
+        extras,
+      );
+    }
+
+    // A report-handler's only deliverable is its structured decision, likewise.
+    if (sentinel === null && !commitEvidence && exitCode === 0 && isReportHandlerStructured(queueEntry, resultEvent)) {
+      return conclude(
+        'pass_no_commit_report_handler',
+        'report-handler returned its structured decision (REPORT_HANDLER_SCHEMA); no commit or verdict line is expected',
         null,
         extras,
       );

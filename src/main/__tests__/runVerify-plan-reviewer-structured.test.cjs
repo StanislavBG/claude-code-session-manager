@@ -12,6 +12,7 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const { verifyRun } = require('../runVerify.cjs');
+const { COMPLETED_EQUIVALENT_VERDICTS } = require('../lib/scheduler/terminalRunOutcome.cjs');
 
 let writeSpy;
 beforeAll(() => {
@@ -119,5 +120,21 @@ test('(e) Self 1685 shape: legacy deliverable: artifact under plan-records + val
     assert.equal(v.downgradeTo ?? null, null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('(f) report-handler with a structured result verifies pass_no_commit_report_handler', { timeout: 10_000 }, async () => {
+  const structuredOutput = { outcome: 'handled', reason: '', summary: 'Nothing left to do.', prds: [], updates: [], release: null };
+  const v = await run({ agentType: 'report-handler', structuredOutput });
+  assert.equal(v.verdict, 'pass_no_commit_report_handler');
+  assert.equal(v.downgradeTo ?? null, null);
+  assert.ok(COMPLETED_EQUIVALENT_VERDICTS.has(v.verdict));
+});
+
+test('(g) report-handler without a string outcome and summary stays no_verdict_sentinel', { timeout: 10_000 }, async () => {
+  for (const structuredOutput of [undefined, { outcome: 'handled' }, { outcome: 1, summary: 'x' }, VALID]) {
+    const v = await run({ agentType: 'report-handler', structuredOutput });
+    assert.equal(v.verdict, 'no_verdict_sentinel');
+    assert.equal(v.downgradeTo, 'needs_review');
   }
 });

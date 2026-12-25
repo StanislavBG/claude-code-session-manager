@@ -259,6 +259,7 @@ const { resolveHeadlessMcpServers, resolveProjectMcpPool } = require('./lib/clau
 const { buildPersonaToolScope, personaToolScopeArgs, personaToolScopeEnv, resolvedMcpServerNames, resolveSkillDeny } = require('./lib/claude/personaToolScope.cjs');
 const { PLAN_REVIEW_SCHEMA, parsePlanReview, isAllOk: isAllOkPlanReview, planReviewSchemaFor } = require('./lib/scheduler/planReviewSchema.cjs');
 const { readSettingsModel } = require('./lib/claude/modelCatalog.cjs');
+const { REPORT_HANDLER_SCHEMA } = require('./lib/epic/reportHandlerSchema.cjs');
 const { VALIDATOR_VERDICT_SCHEMA, parseValidatorVerdict, verdictRowsFromStructured, expectedFromCriteria, formatCriteriaChecksSection } = require('./lib/scheduler/validatorVerdictSchema.cjs');
 const { resolveEpicEffort, effortArgs } = require('./lib/claude/agentEffortResolve.cjs');
 const { isLocalModel, localLaunch } = require('./lib/claude/localModel.cjs');
@@ -653,7 +654,15 @@ const FINISH_PLAN_REVIEWER_COMMIT_LINE = `
 const FINISH_PLAN_REVIEWER_LINE = `
    - PLAN REVIEWER: your deliverable is the structured output object (PLAN_REVIEW_SCHEMA) ONLY. Do not commit, do not edit files; the scheduler reads the object, not this verdict line.`;
 
-function buildFinishTail({ verifyStepNum, commitStepNum, verdictStepNum, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false }) {
+// Report-handler jobs (`--json-schema` REPORT_HANDLER_SCHEMA): same shape as
+// the plan reviewer — the structured object is the whole deliverable.
+const FINISH_REPORT_HANDLER_COMMIT_LINE = `
+   REPORT HANDLER: you edit no files, so there is nothing to stage. Skip the commit and go to the next step.`;
+
+const FINISH_REPORT_HANDLER_LINE = `
+   - REPORT HANDLER: your deliverable is the structured output object (REPORT_HANDLER_SCHEMA) ONLY. There is nothing to commit; do not edit files. The scheduler reads the object, not this verdict line.`;
+
+function buildFinishTail({ verifyStepNum, commitStepNum, verdictStepNum, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false }) {
   return `${verifyStepNum}. VERIFY — run every command in the PRD's \`# Gate\` section, in order, in the
    foreground. Each must exit 0. If the PRD has no \`# Gate\` section, run the
    project's own typecheck, lint and test commands instead. The project's
@@ -679,13 +688,13 @@ ${commitStepNum}. COMMIT — stage only the exact paths you created or changed f
    Never commit any file under these folders (except each folder's top-level README.md, the layout contract), even when the PRD names it:
      ${FINISH_RUNTIME_FOLDERS}
    Why: those folders hold the app's live state. A commit of them breaks the
-   running scheduler for every checkout that pulls it.${isArtifactOnly ? FINISH_ARTIFACT_ONLY_COMMIT_LINE : ''}${isPlanReviewer ? FINISH_PLAN_REVIEWER_COMMIT_LINE : ''}
+   running scheduler for every checkout that pulls it.${isArtifactOnly ? FINISH_ARTIFACT_ONLY_COMMIT_LINE : ''}${isPlanReviewer ? FINISH_PLAN_REVIEWER_COMMIT_LINE : ''}${isReportHandler ? FINISH_REPORT_HANDLER_COMMIT_LINE : ''}
 ${verdictStepNum}. VERDICT LINE — end your final report with exactly one of these lines.
    Put nothing after it, except the FOREIGN_WIP_PATHS line described below.
      SCHEDULER_VERDICT: PASS
      SCHEDULER_VERDICT: FAIL <one-line reason>
      SCHEDULER_VERDICT: BLOCKED_BY_FOREIGN_WIP
-   - Print PASS only when the gate is green AND the commit from step ${commitStepNum} landed.${isFixPlan ? FINISH_FIX_PLAN_VERDICT_LINE : ''}${isArtifactOnly ? FINISH_ARTIFACT_ONLY_VERDICT_LINE : ''}${isValidator ? FINISH_VALIDATOR_VERDICT_LINE : ''}${isPlanReviewer ? FINISH_PLAN_REVIEWER_LINE : ''}
+   - Print PASS only when the gate is green AND the commit from step ${commitStepNum} landed.${isFixPlan ? FINISH_FIX_PLAN_VERDICT_LINE : ''}${isArtifactOnly ? FINISH_ARTIFACT_ONLY_VERDICT_LINE : ''}${isValidator ? FINISH_VALIDATOR_VERDICT_LINE : ''}${isPlanReviewer ? FINISH_PLAN_REVIEWER_LINE : ''}${isReportHandler ? FINISH_REPORT_HANDLER_LINE : ''}
    - Print FAIL when the gate is red or the commit could not land. Also print
      FAIL when a step needs something this run cannot reach (live runtime
      state, credentials, an account or dashboard action, a host install): do
@@ -734,8 +743,14 @@ in your final report.`;
  * job commits nothing by design and prints PASS on a green gate with a clean
  * tree, never FAIL for the missing commit. Self job 826 printed exactly that
  * false FAIL. Omitted/false leaves the text unchanged.
+ * `isReportHandler: true` drops the review step whatever `reviewInRun` says (the
+ * job changes no code) and says the structured object is the deliverable.
  */
-function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false } = {}) {
+function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false } = {}) {
+  if (isReportHandler) {
+    return buildFinishHead(1)
+      + buildFinishTail({ verifyStepNum: 1, commitStepNum: 2, verdictStepNum: 3, isFixPlan, isArtifactOnly, isReportHandler });
+  }
   if (reviewInRun) {
     return buildFinishHead(3) + FINISH_REVIEW_STEPS_IN_RUN
       + buildFinishTail({ verifyStepNum: 3, commitStepNum: 4, verdictStepNum: 5, isFixPlan, isArtifactOnly, isValidator, isPlanReviewer });
@@ -746,7 +761,24 @@ function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifact
 
 /** Pure: role flags for buildFinishProtocol. isArtifactOnly comes from the PRD only. */
 function finishProtocolFlagsFor(job, isArtifactOnly) {
-  return { isArtifactOnly: !!isArtifactOnly, isValidator: job.agentType === 'validator', isPlanReviewer: job.agentType === 'plan-reviewer' };
+  return {
+    isArtifactOnly: !!isArtifactOnly, isValidator: job.agentType === 'validator', isPlanReviewer: job.agentType === 'plan-reviewer',
+    ...(job.agentType === 'report-handler' ? { isReportHandler: true } : {}),
+  };
+}
+
+/**
+ * Pure: the --json-schema a job of this agentType is spawned with, or null.
+ * `planReviewJsonSchema` is the plan-narrowed schema (planReviewSchemaForSpawn).
+ * @param {string|undefined} agentType
+ * @param {object|null} planReviewJsonSchema
+ * @returns {object|null}
+ */
+function jobJsonSchemaFor(agentType, planReviewJsonSchema) {
+  if (agentType === 'validator') return VALIDATOR_VERDICT_SCHEMA;
+  if (agentType === 'plan-reviewer') return planReviewJsonSchema;
+  if (agentType === 'report-handler') return REPORT_HANDLER_SCHEMA;
+  return null;
 }
 
 const FINISH_PROTOCOL = buildFinishProtocol({ reviewInRun: true });
@@ -7744,6 +7776,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   // Plan-reviewer jobs return a schema-checked review (PLAN_REVIEW_SCHEMA) on a
   // model that differs from the planner Epic's.
   const isPlanReviewer = job.agentType === 'plan-reviewer';
+  // Report-handler jobs return a schema-checked decision, on the mission's own model.
+  const isReportHandler = job.agentType === 'report-handler';
   let spawnModel = personaResolution.model;
   if (isPlanReviewer) {
     const plannerModel = (packEpic && typeof packEpic.model === 'string' && packEpic.model.trim())
@@ -7774,7 +7808,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     try { queueRows = (await readQueue()).jobs || []; } catch (e) { console.error('[scheduler] plan-reviewer spawn: readQueue failed', job.slug, e); }
     planReviewJsonSchema = await planReviewSchemaForSpawn({ ...job, cwd }, queueRows, prdPath);
   }
-  const personaToolScope = buildPersonaToolScope(personaResolution.tools, { loadout: personaResolution.loadout, disallowed: HEADLESS_DISALLOWED_TOOLS, structuredOutput: isValidator || isPlanReviewer });
+  const personaToolScope = buildPersonaToolScope(personaResolution.tools, { loadout: personaResolution.loadout, disallowed: HEADLESS_DISALLOWED_TOOLS, structuredOutput: isValidator || isPlanReviewer || isReportHandler });
   // Epic context packs (PRD 3154): the job's Epic's selected packs load as
   // --plugin-dir per pack, and their laws are appended AFTER the (already
   // capped) persona body — the persona cap never applies to laws. Fresh and
@@ -8188,7 +8222,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       toolScope: personaToolScope,
       mcpServerNames: jobMcpServerNames,
       pluginDirArgs: packArgs.pluginDirArgs,
-      jsonSchema: isValidator ? VALIDATOR_VERDICT_SCHEMA : (isPlanReviewer ? planReviewJsonSchema : null),
+      jsonSchema: jobJsonSchemaFor(job.agentType, planReviewJsonSchema),
       riskGuardSettingsPath,
       skillDeny: skillDeny.args,
       knownServers: mcpResolution.known,
@@ -17977,6 +18011,9 @@ module.exports = {
   FINISH_PLAN_REVIEWER_LINE,
   FINISH_ARTIFACT_ONLY_VERDICT_LINE,
   FINISH_PLAN_REVIEWER_COMMIT_LINE,
+  FINISH_REPORT_HANDLER_LINE,
+  FINISH_REPORT_HANDLER_COMMIT_LINE,
+  jobJsonSchemaFor,
   readQueue,
   PARK_ERRORS,
   applyPlanReviewHolds,

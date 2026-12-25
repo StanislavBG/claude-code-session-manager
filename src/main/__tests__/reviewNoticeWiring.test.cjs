@@ -343,6 +343,131 @@ test('a row whose notice changed (new firstParkedAt) between read and stamp is n
   expect(job.reviewNotice.sentAt).toBeNull();
 });
 
+// --- recordMissingReviewNotices: a stopped row always has a notice ---
+//
+// reapDeadRunningJobs and applyOrphanOutcome park a row without writing a
+// notice, so nothing above would ever report it. These run before the interval
+// tests below, whose ticks leave background queue writes that would be counted.
+
+// A row as reapDeadRunningJobs leaves it after a timeout across an app restart.
+function reapedBudgetRow(parkedAt, overrides = {}) {
+  return {
+    slug: 'reaped-a', cwd: PROJECT_CWD, epicId: 'epic-1', status: 'needs_review',
+    verifierVerdict: 'budget_exceeded', error: 'time limit reached', finishedAt: parkedAt,
+    statusHistory: [
+      { from: 'pending', to: 'running', source: 'tick', at: new Date(Date.parse(parkedAt) - 60 * MIN_MS).toISOString() },
+      { from: 'running', to: 'needs_review', source: 'reapDeadRunningJobs', at: parkedAt },
+    ],
+    ...overrides,
+  };
+}
+
+const minutesAgo = (n, now = NOW) => new Date(now - n * MIN_MS).toISOString();
+
+test('a budget_exceeded row left by the reaper gets a notice and is sent when due', async () => {
+  const parkedAt = minutesAgo(250);
+  const job = reapedBudgetRow(parkedAt, { finishedAt: minutesAgo(1) });
+  mockQueueStore([job]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+  expect(job.reviewNotice).toMatchObject({
+    cause: 'budget_exceeded', epicId: 'epic-1', firstParkedAt: parkedAt, sentAt: null, reportPath: null,
+  });
+
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW });
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(job.reviewNotice.sentAt).toBe(new Date(NOW).toISOString());
+});
+
+test('an uncommitted_changes row left by applyOrphanOutcome gets a notice and is sent when due', async () => {
+  const job = { slug: 'orphan-a', cwd: PROJECT_CWD, sourcePromptId: 'epic-2', status: 'running', statusHistory: [] };
+  scheduler.applyOrphanOutcome(job, 'success', '', null, { sha: 'abc123', ref: 'refs/sm/snap' });
+  expect(job.status).toBe('needs_review');
+  expect(job.reviewNotice).toBeUndefined();
+  mockQueueStore([job]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+  const later = Date.now() + 250 * MIN_MS;
+
+  await scheduler.recordMissingReviewNotices({ now: later });
+  expect(job.reviewNotice).toMatchObject({
+    cause: 'uncommitted_changes', epicId: 'epic-2', firstParkedAt: job.statusHistory.at(-1).at, sentAt: null,
+  });
+
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: later });
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(appendResponseEvent.mock.calls[0][1]).toBe('epic-2');
+});
+
+test('rows that need no notice do not change and cause no mutate', async () => {
+  const old = minutesAgo(250);
+  const rows = [
+    reapedBudgetRow(old, { slug: 'cancelled', cancelledAt: old }),
+    reapedBudgetRow(minutesAgo(4), { slug: 'fresh' }),
+    reapedBudgetRow(old, { slug: 'sent', reviewNotice: { ...parkedJob().reviewNotice, sentAt: old } }),
+    reapedBudgetRow(old, { slug: 'unsent', reviewNotice: { ...parkedJob().reviewNotice } }),
+    reapedBudgetRow(old, { slug: 'handler', agentType: 'report-handler' }),
+    reapedBudgetRow(old, { slug: 'failed', status: 'failed' }),
+  ];
+  const before = structuredClone(rows);
+  const { writeSplit } = mockQueueStore(rows);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(rows).toEqual(before);
+  expect(writeSplit).not.toHaveBeenCalled();
+});
+
+test('the parked time falls back to finishedAt, then to now', async () => {
+  const finished = reapedBudgetRow(minutesAgo(30), { slug: 'finished', statusHistory: [] });
+  const undated = reapedBudgetRow(minutesAgo(30), { slug: 'undated', statusHistory: undefined, finishedAt: null });
+  const { writeSplit } = mockQueueStore([finished, undated]);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(finished.reviewNotice.firstParkedAt).toBe(minutesAgo(30));
+  expect(undated.reviewNotice.firstParkedAt).toBe(new Date(NOW).toISOString());
+  expect(writeSplit).toHaveBeenCalledTimes(1);
+});
+
+test('the authoring Epic in the PRD wins over the epicId on the row', async () => {
+  const job = reapedBudgetRow(minutesAgo(250), { slug: '77-from-prd' });
+  const dir = path.join(PROJECT_CWD, 'session-manager-operations', 'scheduler', 'epics', 'epic-1', 'prds');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '77-from-prd.md'), '---\ntitle: T\nsourcePromptId: epic-from-prd\n---\n# Goal\nx\n');
+  mockQueueStore([job]);
+  vi.spyOn(require('../scheduler/prdPaths.cjs'), 'findPrdDir').mockResolvedValue(dir);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(job.reviewNotice.epicId).toBe('epic-from-prd');
+});
+
+test.each([
+  ['was reset', (live) => { live.status = 'pending'; }],
+  ['got its notice from the normal path', (live) => { live.reviewNotice = { cause: 'x', sentAt: null }; }],
+])('a row that %s between the read and the mutate is left alone', async (_name, change) => {
+  const live = reapedBudgetRow(minutesAgo(250));
+  const stale = structuredClone(live);
+  change(live);
+  const expected = structuredClone(live);
+  const { readMerged } = mockQueueStore([live]);
+  readMerged.mockImplementationOnce(async () => freshState([stale]));
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(readMerged).toHaveBeenCalledTimes(2);
+  expect(live).toEqual(expected);
+});
+
+test('a failed queue read or write never throws', async () => {
+  const { readMerged, writeSplit } = mockQueueStore([reapedBudgetRow(minutesAgo(250))]);
+  writeSplit.mockRejectedValueOnce(new Error('disk full'));
+  await expect(scheduler.recordMissingReviewNotices({ now: NOW })).resolves.toBeUndefined();
+  readMerged.mockRejectedValueOnce(new Error('boom'));
+  await expect(scheduler.recordMissingReviewNotices({ now: NOW })).resolves.toBeUndefined();
+});
+
 // --- rescheduleIntervalTick: the hold-expiry gap ---
 //
 // Before this fix, flushDueReviewNotices only ran from inside the ladder's
@@ -402,4 +527,21 @@ test('rescheduleIntervalTick does not flush when no row carries an unsent notice
   // evaluated synchronously against the tick's own snapshot — false here, so
   // flushDueReviewNotices (and the extra queue read it would cost) never runs.
   expect(readMerged).not.toHaveBeenCalled();
+});
+
+// The extra row makes the ladder's own branch run (it failed long ago, so
+// it is due an automatic reset); alone, the first row takes the other branch.
+test.each([
+  ['the ladder found no targets', []],
+  ['the ladder had a target', [{ slug: 'q', cwd: null, status: 'failed', statusHistory: [{ to: 'failed', at: '2020-01-01T00:00:00.000Z' }] }]],
+])('one interval pass records and sends when %s', async (_name, others) => {
+  const job = reapedBudgetRow(minutesAgo(250, Date.now()));
+  mockQueueStore([job, ...others]);
+  scheduler._setPeriodicReverifyEnabledForTests(false);
+  try {
+    scheduler.rescheduleIntervalTick();
+    await vi.waitFor(() => expect(job.reviewNotice?.sentAt).toBeTruthy());
+  } finally {
+    scheduler._setPeriodicReverifyEnabledForTests(true);
+  }
 });

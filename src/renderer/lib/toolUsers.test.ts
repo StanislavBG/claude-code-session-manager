@@ -101,6 +101,48 @@ describe('toolUsers', () => {
     it('a tool only a bare or unbound actor declares makes no row', () => {
       expect(ids(run([P({ name: 'n', loadout: 'bare', tools: ['Grep'] }), P({ name: 'u', loadout: 'unbound', tools: ['Glob'] })]))).toEqual(BASE)
     })
+    describe('Task is the older name of Agent', () => {
+      const withTools = (...builtins: [string, string[]][]) => ({ ...armory, builtins: builtins.map(([id, badges]) => ({ id, label: id, badges })) }) as unknown as Armory
+      const personas = [P({ name: 'e', loadout: 'equipped', tools: ['Read'] }), P({ name: 'n', loadout: 'bare' })]
+      const missions = [M({ id: 'x', loadout: 'equipped', tools: ['Read'] })]
+      const agentRows = (rows: ReturnType<typeof run>) => rows.filter((r) => [r.id, r.label].some((v) => v === 'Task' || v === 'Agent'))
+
+      it('Task only: one Agent row with every user', () => {
+        const found = agentRows(run(personas, missions, withTools(['Task', []])))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toMatchObject({ id: 'Agent', label: 'Agent', risky: false })
+        expect(names(found[0])).toEqual(['claude', 'e', 'n', 'x'])
+      })
+      it('both names: one row, risky when either is, in any order', () => {
+        const cases: [[string, string[]], [string, string[]], boolean][] = [
+          [['Task', []], ['Agent', []], false],
+          [['Task', []], ['Agent', ['risky']], true],
+          [['Agent', []], ['Task', ['risky']], true],
+          [['Task', ['risky']], ['Agent', []], true],
+          [['Agent', ['risky']], ['Task', []], true],
+        ]
+        for (const [first, second, risky] of cases) {
+          const found = agentRows(run(personas, missions, withTools(first, second)))
+          expect(found).toHaveLength(1)
+          expect(found[0]).toMatchObject({ id: 'Agent', label: 'Agent', risky })
+          expect(names(found[0])).toEqual(['claude', 'e', 'n', 'x'])
+        }
+      })
+      it("a declared 'Task' or 'Task(x)' makes no row of its own", () => {
+        for (const tool of ['Task', 'Task(x)']) {
+          expect(ids(run([P({ name: 'e', loadout: 'equipped', tools: [tool] })]))).toEqual(BASE)
+        }
+      })
+      it('TaskStop keeps its own row, reported or declared', () => {
+        const user = [P({ name: 'e', loadout: 'equipped', tools: ['TaskStop'] }), P({ name: 'o', loadout: 'equipped', tools: ['Task'] })]
+        for (const a of [armory, withTools(['Task', []], ['TaskStop', []])]) {
+          const rows = run(user, [], a)
+          expect(row(rows, 'TaskStop').label).toBe('TaskStop')
+          expect(names(row(rows, 'TaskStop'))).toEqual(['claude', 'e'])
+          expect(agentRows(rows)).toHaveLength(1)
+        }
+      })
+    })
     it('no armory keeps the list empty', () => {
       const personas = [P({ name: 'e', loadout: 'equipped', tools: ['Grep'] })]
       for (const a of [null, undefined]) expect(toolUsers({ armory: a, personas, missions: [] }).builtins).toEqual([])

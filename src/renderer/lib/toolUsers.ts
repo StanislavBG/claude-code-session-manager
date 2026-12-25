@@ -27,8 +27,11 @@ function serverNamed(tools: string[]): string[] {
   return out
 }
 
-/** 'Bash(git:*)' -> 'Bash'. */
-const baseName = (tool: string) => tool.split('(')[0].trim()
+/** Task is the older name of the Agent tool; exact match, so TaskStop and the like are untouched. */
+const canonicalBuiltin = (name: string) => (name === 'Task' ? 'Agent' : name)
+
+/** 'Bash(git:*)' -> 'Bash', 'Task(x)' -> 'Agent'. */
+const baseName = (tool: string) => canonicalBuiltin(tool.split('(')[0].trim())
 
 /** Built-in tools a list declares; mcp__ names and '*' are not built-ins. */
 const builtinsNamed = (tools: string[]) => tools.map(baseName).filter((t) => t && t !== '*' && !t.startsWith('mcp__'))
@@ -74,9 +77,13 @@ export function toolUsers({
 
   const builtinMap = new Map<string, ToolUserRow>()
   if (armory) {
-    const floorSet = new Set([...ALWAYS_ON_TOOLS, ...armory.builtins.filter(isFloor).map((i) => i.id)])
+    const floorSet = new Set([...ALWAYS_ON_TOOLS, ...armory.builtins.filter(isFloor).map((i) => canonicalBuiltin(i.id))])
     const addBuiltin = (id: string, label: string, risky: boolean) => {
-      if (builtinMap.has(id)) return
+      const existing = builtinMap.get(id)
+      if (existing) {
+        existing.risky ||= risky
+        return
+      }
       builtinMap.set(id, {
         id,
         label,
@@ -85,7 +92,7 @@ export function toolUsers({
         users: usersOf((a) => floorSet.has(id) || (a.loadout === 'equipped' && (isUnscoped(a.tools) || builtinsNamed(a.tools).includes(id)))),
       })
     }
-    for (const i of armory.builtins) addBuiltin(i.id, i.label, i.badges.includes('risky'))
+    for (const i of armory.builtins) addBuiltin(canonicalBuiltin(i.id), canonicalBuiltin(i.label), i.badges.includes('risky'))
     for (const id of ALWAYS_ON_TOOLS) addBuiltin(id, id, false)
     for (const a of actors) {
       if (a.loadout === 'equipped') for (const id of builtinsNamed(a.tools)) addBuiltin(id, id, false)

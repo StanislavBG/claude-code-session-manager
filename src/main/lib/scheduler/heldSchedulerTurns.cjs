@@ -13,8 +13,8 @@
  * in the store, marked as one that may have run; it is resent with a repeat warning.
  * - A first send: begin() stores the message, the caller sends it, finish() applies the
  *   result (cancel() when the caller did not send it).
- * - A resend: drain() does the same for each tab in turn, with all the tab's waiting
- *   messages as one coalesced prompt, oldest first.
+ * - A resend: drain() does the same for each tab in turn, with the tab's waiting messages
+ *   as one coalesced prompt, oldest first; what does not fit waits for the next drain.
  * - Before a drain the caller may give entries of due() to someone else: take() removes
  *   one, restore() puts it back.
  * - defer() only stores: a message the usage hold stopped, or one whose first send, made
@@ -60,6 +60,8 @@ const REPORT_KINDS = new Set(['settled', 'reviewed']);
 const UNCONFIRMED_SEND = 'unconfirmed-send';
 const LAST_ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_SENDS = 10;
+/** chat:run refuses a prompt over 100 KiB (CHAT_PROMPT_MAX_BYTES in ipcSchemas.cjs). */
+const MAX_BATCH_BYTES = 100 * 1024;
 
 /** @type {null | (() => any)} */
 let holdProvider = null;
@@ -526,6 +528,20 @@ function removeSent(tabId, text) {
 }
 
 /**
+ * The oldest messages that fit in one chat prompt, at least one; the others stay stored for
+ * the next drain. Pass them oldest first.
+ */
+function fitOnePrompt(entries) {
+  let prompt = buildCoalescedPrompt(entries.slice(0, 1));
+  for (let n = 2; n <= entries.length; n += 1) {
+    const longer = buildCoalescedPrompt(entries.slice(0, n));
+    if (Buffer.byteLength(longer) > MAX_BATCH_BYTES) return { batch: entries.slice(0, n - 1), prompt };
+    prompt = longer;
+  }
+  return { batch: entries, prompt };
+}
+
+/**
  * Just before a tab's send, in one write: remove its dropped entries and mark the ones to
  * send. Re-reads the store, so an entry that was removed, or is being sent by someone
  * else, since the drain began is left out. Returns the entries to send as they were
@@ -533,14 +549,15 @@ function removeSent(tabId, text) {
  */
 function markForSend(sendIds, dropIds) {
   const now = Date.now();
-  const batch = [];
+  let batch = [];
   try {
     const entries = readEntries().filter((e) => !dropIds.has(e.id));
     for (const e of entries) {
       if (sendIds.has(e.id) && !notDue(e, now)) batch.push({ ...e });
     }
     batch.sort(byHeldAt);
-    const prompt = batch.length > 0 ? buildCoalescedPrompt(batch) : '';
+    let prompt = '';
+    if (batch.length > 0) ({ batch, prompt } = fitOnePrompt(batch));
     const send = newSend(prompt);
     const ids = new Set(batch.map((e) => e.id));
     for (const e of entries) {

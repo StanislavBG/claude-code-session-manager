@@ -208,6 +208,23 @@ describe('buildCoalescedPrompt / drain', () => {
     assert.deepEqual(m.summary(), { count: 0, tabs: [] });
   });
 
+  it('sends what the chat accepts in one prompt, oldest first, and the rest in the next drains', async () => {
+    const { chatRun } = require('../../../ipcSchemas.cjs').schemas;
+    const m = freshModule();
+    const texts = ['a', 'b', 'c'].map((c) => c + 'é'.repeat(20 * 1024));
+    const huge = 'd'.repeat(101 * 1024);
+    for (const prompt of [...texts, huge, 'last']) m.defer({ tabId: 't', prompt, kind: 'job-notice', hold: HOLD });
+    const sent = [];
+    const send = async (tabId, prompt) => { sent.push(prompt); return { disposition: 'handed-off' }; };
+    const counts = [];
+    for (let i = 0; i < 5; i += 1) counts.push((await m.drain({ send })).map((r) => r.delivered));
+    assert.deepEqual(counts, [[2], [1], [1], [1], []]);
+    assert.ok(sent[0].includes(texts[0]) && sent[0].includes(texts[1]) && !sent[0].includes(texts[2]));
+    assert.ok(sent[1].includes(texts[2]) && sent[2].includes(huge) && sent[3].includes('last'));
+    const ok = (prompt) => chatRun.safeParse({ tabId: 't', sessionId: 's', cwd: '/p', resume: true, prompt }).success;
+    assert.deepEqual(sent.map(ok), [true, true, false, true]);
+  });
+
   it('keeps entries deferred during a drain, and is single-flight', async () => {
     const m = freshModule();
     m.defer({ tabId: 't1', prompt: 'p1', kind: 'job-notice', hold: HOLD });

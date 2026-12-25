@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -1273,3 +1273,107 @@ test('held reply without commits: stored without a commits key, never runs git, 
     expect(receipt.reply.release).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 'done' replies are routed: a cold chat is not reloaded to read one
+// ---------------------------------------------------------------------------
+
+test('done to a cold chat: handed to a fresh session, event-only, no prompt, no fallback, counts toward the cap', async () => {
+  const { a, b } = await setup();
+  const routed = [];
+  const d = deps('sent', {
+    openFallback: async () => { throw new Error('fallback must not open'); },
+    routeReport: async (report) => {
+      // The reply is on the asking Epic's timeline before it is routed.
+      routed.push({ report, lastNotice: events(a, 'psess-x').at(-1).notice });
+      return { disposition: 'handed-off', slug: '70-report-reply-x' };
+    },
+  });
+  const r = await sendFeedbackReply(input(b), d);
+  expect(r).toEqual({
+    ok: true, delivery: 'event-only', reason: 'handled-in-fresh-session', toCwd: a, toEpicId: 'psess-x',
+    receiptOnReplyingEpic: true, repliesUsed: 1, repliesLeft: MAX_REPLIES_PER_THREAD - 1,
+  });
+  expect(d.calls).toHaveLength(0);
+  expect(fallbackEpics(a)).toHaveLength(0);
+  const event = events(a, 'psess-x').at(-1);
+  expect(routed).toEqual([{
+    report: { cwd: a, epicId: 'psess-x', sessionId: 'cs-x', kind: 'reply', prompt: event.text, send: expect.any(Function) },
+    lastNotice: 'cross-project-reply',
+  }]);
+  expect(receipts(b, 'psess-y').at(-1).reply).toMatchObject({ delivery: 'event-only', reason: 'handled-in-fresh-session' });
+
+  for (let i = 1; i < MAX_REPLIES_PER_THREAD; i++) {
+    expect((await sendFeedbackReply(input(b, { message: `reply ${i}` }), d)).ok).toBe(true);
+  }
+  expect((await sendFeedbackReply(input(b, { message: 'one more' }), d)).status).toBe(429);
+});
+
+test('done to a warm chat: the router sends it, and the result is the same as a direct send', async () => {
+  const { a, b } = await setup();
+  const d = deps('sent', { routeReport: vi.fn((report) => report.send()) });
+  const r = await sendFeedbackReply(input(b), d);
+  expect(r).toEqual({
+    ok: true, delivery: 'delivered', toCwd: a, toEpicId: 'psess-x',
+    receiptOnReplyingEpic: true, repliesUsed: 1, repliesLeft: MAX_REPLIES_PER_THREAD - 1,
+  });
+  expect(d.routeReport).toHaveBeenCalledTimes(1);
+  expect(d.calls).toEqual([['psess-x', events(a, 'psess-x').at(-1).text, { sessionId: 'cs-x', cwd: a }]]);
+});
+
+test('blocked and question to a cold chat go straight to the chat, never through the router', async () => {
+  const { a, b } = await setup();
+  const d = deps('sent', { routeReport: vi.fn(async () => ({ disposition: 'handed-off', slug: 's' })) });
+  for (const outcome of ['blocked', 'question']) {
+    expect(await sendFeedbackReply(input(b, { outcome }), d)).toMatchObject({ ok: true, delivery: 'delivered' });
+    expect(d.calls.at(-1)).toEqual(['psess-x', events(a, 'psess-x').at(-1).text, { sessionId: 'cs-x', cwd: a }]);
+  }
+  expect(d.calls).toHaveLength(2);
+  expect(d.routeReport).not.toHaveBeenCalled();
+});
+
+/** Run fn with a temp home whose transcript for X's session last called the model `idleMs` ago. */
+async function withTranscript(cwd, idleMs, fn) {
+  const { encodeCwd } = require('../../util/encodeCwd.cjs');
+  await withSchedulerHome(async (home) => {
+    const dir = path.join(home, '.claude', 'projects', encodeCwd(cwd));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'cs-x.jsonl'), `${JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date(Date.now() - idleMs).toISOString(),
+      message: { model: 'm', usage: { input_tokens: 1, cache_read_input_tokens: 200000 } },
+    })}\n`);
+    const prdCreate = require('../../prd/prdCreate.cjs');
+    const createPrd = vi.spyOn(prdCreate, 'createPrd').mockResolvedValue({ ok: true, filename: '70-report-reply-x.md' });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('SM_FRESH_REPORTS', '');
+    try {
+      await fn(createPrd);
+    } finally {
+      vi.unstubAllEnvs();
+      createPrd.mockRestore();
+    }
+  });
+}
+
+test('default router, warm project: sendPrompt gets the same arguments as before', async () => {
+  const { a, b } = await setup();
+  await withTranscript(a, 60 * 1000, async (createPrd) => {
+    const d = deps('sent');
+    expect(await sendFeedbackReply(input(b), d)).toMatchObject({ ok: true, delivery: 'delivered' });
+    expect(d.calls).toEqual([['psess-x', events(a, 'psess-x').at(-1).text, { sessionId: 'cs-x', cwd: a }]]);
+    expect(createPrd).not.toHaveBeenCalled();
+  });
+}, 30000);
+
+test('default router, cold project: a report-handler job is created and the chat is not prompted', async () => {
+  const { a, b } = await setup();
+  await withTranscript(a, 2 * 60 * 60 * 1000, async (createPrd) => {
+    const d = deps('sent');
+    expect(await sendFeedbackReply(input(b), d)).toMatchObject({ ok: true, delivery: 'event-only', reason: 'handled-in-fresh-session' });
+    expect(d.calls).toHaveLength(0);
+    expect(createPrd).toHaveBeenCalledTimes(1);
+    expect(createPrd.mock.calls[0][0]).toMatchObject({ agentType: 'report-handler' });
+    expect(createPrd.mock.calls[0][2]).toEqual({ internalMint: true });
+  });
+}, 30000);

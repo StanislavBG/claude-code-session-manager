@@ -62,6 +62,8 @@ const FALLBACK_NOTICE = 'cross-project-reply-fallback';
 /** Event mode (source.replyTo.mode 'event'): the asker keeps its own records,
  *  so the reply is data in the audit row — never a chat prompt or a fallback. */
 const EVENT_MODE_REASON = 'asker-requested-event';
+/** A 'done' reply to a chat whose prompt cache expired: a fresh session handles it. */
+const HANDED_OFF_REASON = 'handled-in-fresh-session';
 const AUDIT_MESSAGE_CHARS = 2000;
 const AUDIT_MAX_REFERENCES = 10;
 const SCHEDULED_AUDIT = 'cross-project-reply-scheduled';
@@ -173,6 +175,12 @@ function defaultSendPrompt(tabId, prompt, extra) {
   return require('../../chatRunner.cjs').enqueueExternalPrompt(tabId, prompt, extra);
 }
 
+/** The real router, through the scheduler's own wiring. Lazy: scheduler.cjs
+ *  must not load with this module. */
+function defaultRouteReport({ cwd, epicId, kind, prompt, send }) {
+  return require('../../scheduler.cjs').sendEpicReport({ cwd, epicId, kind, prompt }, { sendPrompt: send });
+}
+
 function defaultAppendEvent(cwd, epicId, text, meta) {
   return require('../../promptSessionEvents.cjs').appendResponseEventWithReason(cwd, epicId, text, meta);
 }
@@ -257,7 +265,7 @@ function earlierDelivery(receipt, { targetCwd, rt, threadField, sent }) {
  *        release { commits: [...] } (Session Manager repo only) claims the
  *        running release contains those commits; a live one is checked with
  *        git (409 when false) and its '{version}' is filled with that version.
- * deps:  { sendPrompt, appendEvent, resolveEpicId, appendAudit, openFallback,
+ * deps:  { sendPrompt, routeReport, appendEvent, resolveEpicId, appendAudit, openFallback,
  *          appVersion (string | () => string), runGit }
  *        openFallback defaults to crossProjectFeedback.openReplyFallbackSession;
  *        pass null to get a 409 fallbackNeeded instead.
@@ -431,6 +439,8 @@ async function sendFeedbackReply(input, deps = {}) {
  * ctx:  { replierCwd, yId, y, rt, legacy, eventMode, threadField, targetCwd,
  *         message, outcome, referencePaths, hash, sent, originClaudeSessionId? }
  * deps: { sendPrompt, appendEvent, appendAudit, openFallback } (see sendFeedbackReply)
+ *       plus routeReport(report): takes a 'done' reply and either calls
+ *       report.send() or hands it to a fresh session (epic/reportRouter.cjs).
  */
 async function deliverAuthorizedReply(ctx, deps = {}) {
   const {
@@ -439,6 +449,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
   } = ctx;
   const releaseField = release ? { release } : {};
   const sendPrompt = deps.sendPrompt || defaultSendPrompt;
+  const routeReport = deps.routeReport || defaultRouteReport;
   const appendEvent = deps.appendEvent || defaultAppendEvent;
   const audit = deps.appendAudit || appendAuditEvent;
 
@@ -548,13 +559,19 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
   });
   if (!appended || !appended.ok) return fallback((appended && appended.reason) || 'append-failed');
 
+  // A 'done' reply rarely needs the chat's history, so it must not reload an
+  // expired one; 'blocked' and 'question' usually do, so they always go to it.
+  const send = () => sendPrompt(x.id, prompt, { sessionId: x.claudeSessionId, cwd: x.cwd || targetCwd });
   let sendResult;
   try {
-    sendResult = await sendPrompt(x.id, prompt, { sessionId: x.claudeSessionId, cwd: x.cwd || targetCwd });
+    sendResult = outcome === 'done'
+      ? await routeReport({ cwd: targetCwd, epicId: x.id, sessionId: x.claudeSessionId, kind: 'reply', prompt, send })
+      : await send();
   } catch (e) {
     sendResult = { disposition: 'unconfirmed', reason: e && e.message ? e.message : 'send-error' };
   }
   const disposition = sendResult && sendResult.disposition;
+  if (disposition === 'handed-off') sendResult = { disposition, reason: HANDED_OFF_REASON };
   if (disposition === 'refused') return fallback(`send-refused:${sendResult.reason || 'unknown'}`);
   const delivery = disposition === 'sent' || disposition === 'queued' ? 'delivered' : 'event-only';
 

@@ -24,9 +24,11 @@
  *      entryId, epicId }, an Epic that has no entry yet 409 already_building, a
  *      failed lookup 503 (concurrent identical calls share one launch under
  *      withExternalRefLock);
- *   5. 409 already_building — a pending/held/running builtin-demo-video job
- *      row for the cwd (deps.listJobRows), or a launch in flight here. A launch
- *      that timed out stays in flight until its late result or its expiry.
+ *   5. 409 already_building — this same press is still starting: a launch with
+ *      the same cwd + externalRef (or both without one) is in flight here. A
+ *      launch that timed out stays in flight until its late result or its expiry.
+ * Several videos may be queued at once: a Demo Video already queued or running
+ * never refuses a press, the scheduler orders the jobs.
  * Every press runs the review stage (reviewStage: true — no video without a
  * script) and its prompt names 'Script format: video-script/v1'; body
  * reviewFirst is still accepted and ignored. The review-write route
@@ -68,14 +70,18 @@ const STATUS_ROUTE_PATH = '/admin/project-home/videos/status';
 const STATUS_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_RUN_BODY_BYTES = 64 * 1024;
 const MACRO_ID = 'builtin-demo-video';
-const ACTIVE = new Set(['pending', 'held', 'running']);
 const PRESS_KEYS = ['kind', 'target', 'length', 'style', 'character', 'voiceId', 'focus', 'reviewFirst'];
 const ALLOWED_KEYS = new Set(['cwd', 'externalRef', 'caller', ...PRESS_KEYS]);
 const SCRIPT_FORMAT_LINE = 'Script format: video-script/v1';
 const SWITCH_REASON = "the 'Scripts may run Demo Video' switch is off for this project; a human turns it on in Project Home > Video";
 
-/** cwd -> the launch's own token; one scripted launch per project at a time. */
+/** inFlightKey -> the launch's own token; one launch at a time per project + externalRef. */
 const inFlight = new Map();
+
+/** @param {string} cwd @param {string} [externalRef] */
+function inFlightKey(cwd, externalRef) {
+  return JSON.stringify([cwd, externalRef ?? '']);
+}
 
 function oneLine(s) {
   return String(s).replace(/[\r\n]+/g, ' ').slice(0, 300);
@@ -181,10 +187,11 @@ function registerAdminRoute(adminHttp, deps = {}) {
       return;
     }
 
+    const flightKey = inFlightKey(cwd, externalRef);
     const press = async () => {
       // Read before the lookup: a late result landing while the lookup reads
       // clears inFlight, and the lookup may already have missed its record.
-      const wasInFlight = inFlight.has(cwd);
+      const wasInFlight = inFlight.has(flightKey);
       if (externalRef !== undefined) {
         let hit;
         try {
@@ -206,26 +213,24 @@ function registerAdminRoute(adminHttp, deps = {}) {
           return;
         }
       }
-      if (wasInFlight || inFlight.has(cwd)) {
+      if (wasInFlight || inFlight.has(flightKey)) {
         sendJson(res, 409, { ok: false, error: 'already_building', activeSlug: null });
         return;
       }
-      let rows;
-      try {
-        rows = (await listJobRows()) || [];
-      } catch (e) {
-        sendJson(res, 503, { ok: false, error: oneLine(`could not read the job queue: ${e instanceof Error ? e.message : String(e)}`) });
-        return;
-      }
-      const active = rows.find((/** @type {any} */ r) => r && r.macroId === MACRO_ID && (!r.cwd || r.cwd === cwd) && ACTIVE.has(r.status));
-      if (active) {
-        sendJson(res, 409, { ok: false, error: 'already_building', activeSlug: active.slug ?? null });
-        return;
-      }
+      // Claimed before any await, so two presses at once cannot both pass.
+      const token = {};
+      const clearInFlight = () => { if (inFlight.get(flightKey) === token) inFlight.delete(flightKey); };
+      inFlight.set(flightKey, token);
 
       const startedByFn = deps.startedByFromRequest
         || ((/** @type {any} */ a, /** @type {any} */ d) => require('../epic/scriptStartedBy.cjs').startedByFromRequest(a, d));
-      const startedBy = await startedByFn({ route: ROUTE_PATH, caller, socket: req.socket }, deps);
+      let startedBy;
+      try {
+        startedBy = await startedByFn({ route: ROUTE_PATH, caller, socket: req.socket }, deps);
+      } catch (e) {
+        clearInFlight();
+        throw e;
+      }
       const payload = {
         cwd,
         agentName: macro.agentName,
@@ -273,21 +278,18 @@ function registerAdminRoute(adminHttp, deps = {}) {
         return { slug, stage, recorded };
       };
 
-      const token = {};
-      const clearInFlight = () => { if (inFlight.get(cwd) === token) inFlight.delete(cwd); };
       let lateSettled = false;
       const onLateResult = (/** @type {any} */ lateResult) => {
         lateSettled = true;
         try { recordRun(lateResult, { late: true }); } finally { clearInFlight(); }
       };
-      inFlight.set(cwd, token);
       let result;
       try {
         result = await deps.startExternalNewSession?.(payload, { onLateResult });
       } catch (e) {
         result = { ok: false, reason: 'launch-failed', error: e instanceof Error ? e.message : 'launch failed' };
       }
-      // A timed-out launch may still start: onLateResult frees the project.
+      // A timed-out launch may still start: onLateResult frees the key.
       if (result?.reason !== 'timeout' || lateSettled) clearInFlight();
       const run = recordRun(result);
       if (!run) {

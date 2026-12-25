@@ -91,6 +91,15 @@ describe('createShardScanner chunk boundaries', () => {
     }
   });
 
+  it('named: a long run of spaces inside a value is read in linear time', () => {
+    const value = `a${' '.repeat(100_000)}b`;
+    const b = doc(`{"jobs":[{"slug":"a","x":"${value}"} \t\r\n]}`);
+    const t0 = Date.now();
+    const { rows } = scan(b, [16]);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(rows).toEqual([{ slug: 'a', x: value }]);
+  });
+
   it('generated documents, valid and damaged, in 1-9 byte chunks', () => {
     const r = rng(20261224);
     const pick = (a) => a[Math.floor(r() * a.length)];

@@ -637,7 +637,11 @@ function createShardScanner() {
       text = Buffer.concat(elementParts).toString('utf8');
       elementParts = [];
     }
-    text = text.replace(/[ \t\n\r]+$/, ''); // only JSON whitespace, as JSON.parse accepts
+    // Only JSON whitespace, as JSON.parse accepts. Not a /…+$/ regex: that is
+    // quadratic on a long run of spaces inside the row.
+    let len = text.length;
+    while (len > 0 && isJsonSpace(text.charCodeAt(len - 1))) len--;
+    text = text.slice(0, len);
     inElement = false;
     elementCount++;
     if (seenTexts.has(text)) { skipped++; return; }

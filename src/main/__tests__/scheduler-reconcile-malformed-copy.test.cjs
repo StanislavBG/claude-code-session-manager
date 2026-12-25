@@ -19,6 +19,7 @@ let tmpHome;
 let originalHome;
 let scheduler;
 let queueStore;
+let schedulerPaths;
 
 beforeAll(() => {
   originalHome = process.env.HOME;
@@ -26,6 +27,7 @@ beforeAll(() => {
   process.env.HOME = tmpHome;
   scheduler = require('../scheduler.cjs');
   queueStore = require('../lib/scheduler/queueStore.cjs');
+  schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 });
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -68,4 +70,20 @@ test.each(['completed', 'failed'])('a PRD whose last run %s is not queued again'
   const { before, after } = await readThenReconcile(`9302-${status}`, [{ status, finishedAt: '2026-08-07T02:00:00.000Z' }]);
   expect(before).toEqual({ jobs: 0, invalid: 1 });
   expect(after).toEqual([]);
+});
+
+test.each([
+  ['completed', 0, 'clean'],
+  ['failed', 1, 'failed'],
+])('a PRD whose last run %s only in its run folder is not queued again', async (status, exitCode, verdict) => {
+  const slug = `9303-${status}`;
+  // One folder per case: a run folder over a day old is indexed once and never re-listed.
+  const runDir = path.join(schedulerPaths.runsDir(), `2026-08-07T02-00-0${exitCode}-000Z`);
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, `${slug}.meta.json`), JSON.stringify({ exitCode, finishedAt: Date.parse('2026-08-07T02:00:00.000Z') }));
+  fs.writeFileSync(path.join(runDir, `${slug}.verdicts.json`), JSON.stringify({ verdict }));
+  const { before, after } = await readThenReconcile(slug);
+  expect(before).toEqual({ jobs: 0, invalid: 1 });
+  expect(after).toEqual([]);
+  expect(fs.existsSync(queueStore.projectHistoryPath(path.join(tmpHome, 'Projects', slug)))).toBe(false);
 });

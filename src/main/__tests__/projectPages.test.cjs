@@ -196,6 +196,15 @@ test('notifyChanged() sends one push in the watcher\'s shape without a file chan
   expect(sent).toHaveLength(1);
 });
 
+test('pushPagesChanged() without an override reaches the window through notifyChanged', async () => {
+  const cwd = await mkTmpCwd();
+  const sent = [];
+  attachWindow(makeFakeWindow(sent));
+  require('../lib/project-pages/pagesChangedPush.cjs').pushPagesChanged(cwd);
+  await waitFor(() => sent.length > 0);
+  expect(sent.map((m) => [m.channel, m.payload.cwd])).toEqual([['project-pages:changed', fs.realpathSync(cwd)]]);
+});
+
 test('watchOutput() pushes on a write to demo-video/index.html, ignoring other demo-video files', async () => {
   const cwd = await mkTmpCwd();
   const sent = [];

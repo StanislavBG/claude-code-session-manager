@@ -50,7 +50,8 @@ JavaScript (the home page does not):
 `src/main/projectPages.cjs` is read-only: `project-pages:get` runs `migrateLegacy`, then
 returns the library (`knowledge`, `videos`, persona, outcomes from `listLibrary`) plus, for
 the phone remote, the `overview` page's HTML and the newest video's `{ path, mtimeMs }`; a
-per-cwd watcher pushes `project-pages:changed` when the library changes. Project Home shows a knowledge page in `HtmlFrame` (a `srcDoc`
+per-cwd watcher pushes `project-pages:changed` when the library changes. The same push is sent when
+approval of a script's draft gives up or 'Scripts may run Demo Video' is switched (`pagesChangedPush.cjs`). Project Home shows a knowledge page in `HtmlFrame` (a `srcDoc`
 iframe sandboxed to `allow-same-origin`, so no script runs) and plays a video in
 `VideoPlayer` (an `allow-scripts`-only sandboxed iframe over `smfile://`).
 

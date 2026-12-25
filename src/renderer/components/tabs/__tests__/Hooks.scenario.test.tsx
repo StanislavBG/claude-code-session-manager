@@ -194,6 +194,12 @@ describe('Hooks counts', () => {
 
   const rules = (n: number) => ({ matcher: '', hooks: Array.from({ length: n }, () => ({ type: 'command', command: 'echo hi' })) })
 
+  it('an event whose value is not a list shows an error and cannot be edited', async () => {
+    const el = await openEvents({ PreToolUse: { matcher: 'Bash' } })
+    expect(el.querySelector('[role="alert"]')?.textContent).toMatch(/PreToolUse is not a list/)
+    expect(buttonByText(el, '+ add group')?.disabled).toBe(true)
+  })
+
   it('counts the hooks of each event and of all unknown events', async () => {
     const el = await openEvents({
       PreToolUse: [rules(2), rules(1)],

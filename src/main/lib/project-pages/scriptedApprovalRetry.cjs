@@ -53,6 +53,8 @@ const settling = new Map();
 const launching = new Set();
 /** Rebuild Epic ids already counted as never approved. */
 const countedStuck = new Set();
+/** abs cwd -> the last ids autoApprovingIds found, its answer while a lookup fails. */
+const lastAutoIds = new Map();
 let running = false;
 
 /** A new draft (new savedAt) starts with a clean count. */
@@ -365,7 +367,8 @@ async function retryScriptedApprovals(deps = {}) {
  * autoApprovingIds(cwd, reviews, deps?) -> Set of the entry ids among `reviews` (videoReview.listReviews
  * records the caller already read) that the app approves without a person: waiting, script-started, the
  * project's switch on and not given up. Reads nothing more when nothing waits or the switch is off.
- * Never throws: a failed lookup logs one line and answers an empty set.
+ * Never throws: a failed lookup logs one line and keeps the last answer for drafts still waiting (none before
+ * the first good lookup), so one read error never tells a person their OK is needed.
  * deps: { videoScriptPress?, readActiveIndex?, writeLog? }.
  */
 async function autoApprovingIds(cwd, reviews, deps = {}) {
@@ -378,11 +381,16 @@ async function autoApprovingIds(cwd, reviews, deps = {}) {
       readActiveIndex: deps.readActiveIndex,
       videoReview: { listReviews: async () => reviews },
     });
-    return new Set(entries.filter((e) => e.status === 'waiting' && !gaveUp(cwd, e)).map((e) => e.entryId));
+    const ids = new Set(entries.filter((e) => e.status === 'waiting' && !gaveUp(cwd, e)).map((e) => e.entryId));
+    lastAutoIds.set(path.resolve(cwd), ids);
+    return ids;
   } catch (e) {
     logError(deps, 'script-started entries could not be listed for the review list', { cwd, error: e?.message });
-    return new Set();
+    const last = lastAutoIds.get(path.resolve(cwd));
+    return new Set(reviews
+      .filter((r) => r.status === 'waiting' && last?.has(r.entryId) && !gaveUp(cwd, { entryId: r.entryId, savedAt: r.material?.savedAt ?? null }))
+      .map((r) => r.entryId));
   }
 }
 
-module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck]) c.clear(); } };
+module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck, lastAutoIds]) c.clear(); } };

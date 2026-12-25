@@ -1240,6 +1240,19 @@ test('autoApproves: a failing script-started lookup still lists the drafts, fals
   expect(writeLog).toHaveBeenCalledTimes(1);
 });
 
+test('autoApproves: one failed lookup keeps the last answer for a draft still waiting', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-x', { ref: 'post:a' });
+  expect(await autoOf(p)).toEqual({ 'vid-x': true });
+  await p.add('vid-y', { ref: 'post:b' });
+  const broken = { loadJobs: async () => [], readActiveIndex: () => { throw new Error('unreadable'); }, writeLog: vi.fn() };
+  const answers = async () => Object.fromEntries((await listWithJobs(broken, p.cwd)).map((r) => [r.entryId, r.autoApproves]));
+  expect(await answers()).toEqual({ 'vid-x': true, 'vid-y': false });
+  const bad = { autoApproveScripted: async () => ({ ok: false, error: 'boom' }), notifyPagesChanged: vi.fn() };
+  for (let i = 0; i < MAX_FAILURES; i++) await p.run(bad);
+  expect(await answers()).toEqual({ 'vid-x': false, 'vid-y': false });
+});
+
 test('autoApproves: nothing is looked up with the switch off or nothing waiting; the reviews are read once', async () => {
   const p = await scriptedProject();
   await p.add('vid-x', { ref: 'post:a' });

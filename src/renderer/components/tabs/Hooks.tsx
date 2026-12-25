@@ -289,7 +289,10 @@ export function HooksEventsEditor({
     patchKey(['hooks', event], next)
   }
 
-  const groups = hooks[selectedEvent] ?? []
+  const eventValue: unknown = hooks[selectedEvent] ?? []
+  // Not a list: show no groups and allow no edit, which would overwrite what is there.
+  const badEvent = !Array.isArray(eventValue)
+  const groups = badEvent ? [] : (eventValue as HookGroup[])
 
   const addGroup = () => {
     updateEvent(selectedEvent, [...groups, { matcher: '', hooks: [{ type: 'command', command: '' }] }])
@@ -375,13 +378,17 @@ export function HooksEventsEditor({
         <h3 className="text-xs uppercase tracking-wider text-fg">{selectedEvent}</h3>
         <button
           onClick={addGroup}
-          disabled={!!err}
+          disabled={!!err || badEvent}
           className="px-2 py-0.5 text-xs border border-line rounded text-fg-dim hover:text-fg hover:bg-bg-hi disabled:opacity-40 disabled:cursor-not-allowed"
         >
           + add group
         </button>
       </div>
-      {groups.length === 0 ? (
+      {badEvent ? (
+        <div role="alert" className="text-xs text-red-400">
+          {selectedEvent} is not a list in this settings file. Fix it in settings.json to edit it here.
+        </div>
+      ) : groups.length === 0 ? (
         <div className="text-fg-faint text-xs">no hooks for this event</div>
       ) : (
         groups.map((g, i) => (

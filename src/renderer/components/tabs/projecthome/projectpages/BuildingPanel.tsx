@@ -11,14 +11,15 @@
  *   `Building… started <ago>` and its 3px bar.
  * - `BuildFailedRow` / `JobStatusLine` — a failed job's reason with Open session, in the building
  *   row's place until the next launch (`failureShown`).
- * - `useJobSettled` — ProjectHome's "this job just finished" signal for the `“<title>” is ready` toast.
+ * - `useJobSettled` — ProjectHome's "this job just finished" signal, once per run; `settledToast` is
+ *   the toast's words and `keepLaunch` whether the macro's stored launch outlives it.
  *
  * `BuildLaunch` is what ProjectHome keeps of this window's last launch per macro. An app reload
  * loses it, so the panes fall back to the macro label and leave the lines box out.
  */
 import { useEffect, useRef } from 'react'
 import { formatAgo } from '../../../../lib/formatTime'
-import type { MacroJobStatus } from '../../../../../preload/api'
+import type { MacroJobRun, MacroJobStatus } from '../../../../../preload/api'
 
 /** Selection id of the row a new entry builds in. Entry ids are `[a-z0-9-]`, so none can take it. */
 export const BUILDING_ROW_ID = ':building'
@@ -35,8 +36,8 @@ export interface BuildLaunch {
   at: number
 }
 
-/** Whether the macro's job is queued or running — what disables Generate and shows the building row. */
-export function isBuilding(status: MacroJobStatus | undefined): boolean {
+/** Whether the job is queued or running — what disables Generate and shows the building row. */
+export function isBuilding(status: Pick<MacroJobStatus, 'state'> | undefined): boolean {
   return status?.state === 'queued' || status?.state === 'running'
 }
 
@@ -244,10 +245,61 @@ export function BuildingPanel({ kind, title, lines, agentName, jobStatus, onOpen
   )
 }
 
+/** How many distinct videos `runs` are for: by entry, else each run on its own. */
+export function videoCount(runs: readonly MacroJobRun[]): number {
+  return new Set(runs.map((r) => (r.entryId ? `entry:${r.entryId}` : `slug:${r.slug}`))).size
+}
+
+/** Whether a macro's stored launch still applies: some run of the macro is queued or running. */
+export function keepLaunch(status: MacroJobStatus | undefined): boolean {
+  return status?.runs ? status.runs.some(isBuilding) : isBuilding(status)
+}
+
+/**
+ * The toast for a job `useJobSettled` reported, or null for none: a failure shows in the pane, and a
+ * finished run whose entry has another run queued or running (a review run, then its final run) is
+ * not the end of that video. A macro keeps one launch, so its title names the video only while no
+ * other video was in play since that launch.
+ */
+export function settledToast({
+  status,
+  runs,
+  launch,
+  label,
+  savedTitle,
+}: {
+  status: MacroJobStatus
+  /** Every run of the same macro in the same snapshot, when it lists them. */
+  runs: readonly MacroJobRun[] | undefined
+  launch: BuildLaunch | undefined
+  /** The macro's label. */
+  label: string
+  /** The saved video's own title, when the library has it already. */
+  savedTitle: string | undefined
+}): string | null {
+  if (status.state !== 'done') return null
+  if (status.entryId && runs?.some((r) => r.slug !== status.slug && r.entryId === status.entryId && isBuilding(r))) return null
+  let title = savedTitle
+  if (!title && launch) {
+    const inPlay = (runs ?? []).filter(
+      (r) => r.slug === status.slug || isBuilding(r) || Date.parse(r.finishedAt ?? '') >= launch.at,
+    )
+    if (videoCount(inPlay) <= 1) title = launch.title
+  }
+  const name = title || label
+  return status.status === 'awaiting_review' ? `${name}: waiting for your OK in Project Home ▸ Video` : `“${name}” is ready`
+}
+
+/** Every job a macro's status shows: each of its `runs`, else the one job it describes. */
+function jobsOf(status: MacroJobStatus | undefined): MacroJobStatus[] {
+  if (!status) return []
+  return status.runs ? status.runs.map((r) => ({ macroId: status.macroId, ...r })) : [status]
+}
+
 /**
  * Calls `onSettled` once for each job a newer `jobStatus` snapshot of the same project shows
- * finished — the same job (slug) seen queued or running before and done or failed now. A first
- * sighting, an unchanged snapshot and a project switch never fire.
+ * finished — the same job (slug) seen queued or running before and done or failed now, for every
+ * item of a macro's `runs`. A first sighting, an unchanged snapshot and a project switch never fire.
  */
 export function useJobSettled(
   cwd: string | null,
@@ -258,10 +310,11 @@ export function useJobSettled(
   useEffect(() => {
     const prev = seen.current.cwd === cwd ? seen.current.jobs : {}
     seen.current = { cwd, jobs: jobStatus }
-    for (const status of Object.values(jobStatus)) {
-      const before = prev[status.macroId]
-      if (!before || before.slug !== status.slug || !isBuilding(before)) continue
-      if (status.state === 'done' || status.state === 'failed') onSettled(status)
+    for (const macro of Object.values(jobStatus)) {
+      const wasBuilding = new Set(jobsOf(prev[macro.macroId]).filter(isBuilding).map((j) => j.slug))
+      for (const status of jobsOf(macro)) {
+        if (wasBuilding.has(status.slug) && !isBuilding(status)) onSettled(status)
+      }
     }
   }, [cwd, jobStatus, onSettled])
 }

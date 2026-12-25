@@ -13,7 +13,8 @@ import { ProjectHome } from '../../ProjectHome'
 import { BUILDING_ROW_ID } from '../BuildingPanel'
 import { useSessions } from '../../../../../state/sessions'
 import { __resetMacrosCacheForTests } from '../../../../../lib/useMacros'
-import type { Macro, MacroJobStatus } from '../../../../../../preload/api'
+import { useToast } from '../../../../../state/toast'
+import type { Macro, MacroJobRun, MacroJobStatus } from '../../../../../../preload/api'
 
 const HOUR = 3_600_000
 const NONE: KeyLibraryStats = { count: 0, building: 0, latestMs: null }
@@ -44,6 +45,10 @@ const iconBox = (btn: HTMLElement) => btn.querySelector('[data-testid="project-h
 
 function status(state: MacroJobStatus['state'], macroId = 'builtin-project-home'): MacroJobStatus {
   return { macroId, epicId: 'e1', slug: 's', state, status: state, reason: null, startedAt: null, finishedAt: null }
+}
+
+function run(slug: string, state: MacroJobRun['state'], entryId: string | null = null, over: Partial<MacroJobRun> = {}): MacroJobRun {
+  return { slug, epicId: 'e1', entryId, state, status: state, reason: null, startedAt: null, finishedAt: null, ...over }
 }
 
 describe('libraryKeyMeta', () => {
@@ -84,6 +89,15 @@ describe('libraryKeyStats', () => {
     expect(libraryKeyStats([], status('running')).building).toBe(1)
     expect(libraryKeyStats([], status('done')).building).toBe(0)
     expect(libraryKeyStats([], status('failed')).building).toBe(0)
+  })
+
+  it('counts every distinct video with a queued or running run', () => {
+    const building = (...runs: MacroJobRun[]) => libraryKeyStats([], { ...status('done'), runs }).building
+    expect(building(run('a', 'running', 'vid-a'), run('b', 'queued', 'vid-b'), run('c', 'queued'), run('d', 'done', 'vid-d'))).toBe(3)
+    // A review run and a final run of one entry are one video.
+    expect(building(run('a-final', 'queued', 'vid-a'), run('a-review', 'running', 'vid-a'))).toBe(1)
+    expect(building(run('a', 'done', 'vid-a'), run('b', 'failed'))).toBe(0)
+    expect(libraryKeyStats([], { ...status('running'), runs: [] }).building).toBe(0)
   })
 })
 
@@ -272,5 +286,32 @@ describe('ProjectHome wiring', () => {
       'v1',
     ])
     expect(el.querySelector('[data-testid="project-home-tool"]')).toBeNull()
+  })
+
+  it('counts three builds, without project Video tool runs, and announces each finished one by its own name', async () => {
+    useToast.setState({ toasts: [] })
+    const api = (window as unknown as { api: { macros: { jobStatus: ReturnType<typeof vi.fn> }; projectPages: { onChanged: ReturnType<typeof vi.fn>; get: () => Promise<object> } } }).api
+    const demo = (...runs: MacroJobRun[]) => ({ ...status(runs[0].state, 'builtin-demo-video'), slug: runs[0].slug, runs })
+    const tool = { ...status('running', 'tool-1'), runs: [run('t', 'running', 'vid-t')] }
+    api.macros.jobStatus.mockResolvedValue([demo(run('c', 'queued', 'vid-c'), run('b', 'queued', 'vid-b'), run('a', 'running', 'v1')), tool])
+    const el = await mountHome()
+    expect(meta(key(el, 'videos'))).toBe('3 building · 1 ready')
+    const push = async (row: MacroJobStatus) => {
+      api.macros.jobStatus.mockResolvedValue([row, tool])
+      const payload = { cwd: '/proj', ...(await api.projectPages.get()) }
+      await act(async () => {
+        for (const [cb] of api.projectPages.onChanged.mock.calls) cb(payload)
+        await new Promise((r) => setTimeout(r, 0))
+      })
+    }
+    const messages = () => useToast.getState().toasts.map((t) => t.message)
+    await push(demo(run('c', 'queued', 'vid-c'), run('b', 'running', 'vid-b'), run('a', 'done', 'v1')))
+    expect(messages()).toEqual(['“Video v1” is ready'])
+    await push(
+      demo(run('c-final', 'queued', 'vid-c'), run('c', 'done', 'vid-c'), run('b', 'done', 'vid-b', { status: 'awaiting_review' }), run('a', 'done', 'v1')),
+    )
+    expect(messages()).toEqual(['“Video v1” is ready', 'Demo Video: waiting for your OK in Project Home ▸ Video'])
+    expect(meta(key(el, 'videos'))).toBe('1 building · 1 ready')
+    useToast.setState({ toasts: [] })
   })
 })

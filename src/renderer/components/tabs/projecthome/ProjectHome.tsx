@@ -13,9 +13,9 @@
  * Also owns this window's last Pages / Videos launch per project and macro
  * (`BuildLaunch`: title, sent lines, entry replaced) — component state only, so
  * an app reload forgets it and the panes fall back to the macro label — and the
- * `“<title>” is ready` toast when a macro's job goes from queued / running to
- * done (Project Home v2 DESIGN_SPEC §4) — or `<label>: waiting for your OK in Project Home ▸ Video`
- * when a Video tool's review-stage job ends `awaiting_review`.
+ * `“<title>” is ready` toast when one of a macro's runs goes from queued / running to
+ * done (Project Home v2 DESIGN_SPEC §4) — or `<title>: waiting for your OK in Project Home ▸ Video`
+ * when a review-stage run ends `awaiting_review`.
  *
  * The Tools key button's findings count is the last link-map scan the Tools
  * pane reported for this cwd (`onFindingsCount`) — unknown, so hidden, until
@@ -41,7 +41,7 @@ import { ProjectPagesSection } from './projectpages/ProjectPagesSection'
 import { ProjectFeedback } from './ProjectFeedback'
 import { selectSiteFeedback, useSiteFeedback } from '../../../state/siteFeedback'
 import { ProjectHomeKeyButtons, libraryKeyStats, type ProjectHomeTab } from './projectpages/ProjectHomeKeyButtons'
-import { useJobSettled, type BuildLaunch } from './projectpages/BuildingPanel'
+import { keepLaunch, settledToast, useJobSettled, type BuildLaunch } from './projectpages/BuildingPanel'
 import type { MacroJobStatus } from '../../../../preload/api'
 
 function navigateToEpic(id: string): void {
@@ -81,32 +81,28 @@ function ProjectHomeComponent() {
     },
     [cwd],
   )
-  // A finished build toasts once, under its launch title (the macro label after a reload), and its
-  // launch is dropped so a later job this window did not start never shows its title or lines.
+  // Each finished build toasts once, under its own name (`settledToast`). The macro's launch is dropped
+  // with its last build, so a later job this window did not start never shows its title or lines.
   const onJobSettled = useCallback(
     (status: MacroJobStatus) => {
-      if (status.state === 'done' && status.status === 'awaiting_review') {
-        // A Video tool's review stage finished: its entry now waits on the human, not ready yet.
-        const label =
-          library.find((m) => m.id === status.macroId)?.label ??
-          cwdLaunches?.[status.macroId]?.title ??
-          status.macroId
-        toast.success(`${label}: waiting for your OK in Project Home ▸ Video`)
-      } else if (status.state === 'done') {
-        const title =
-          cwdLaunches?.[status.macroId]?.title ??
-          library.find((m) => m.id === status.macroId)?.label ??
-          status.macroId
-        toast.success(`“${title}” is ready`)
-      }
-      if (!cwd || !cwdLaunches?.[status.macroId]) return
+      const { macroId, entryId } = status
+      const launched = cwdLaunches?.[macroId]
+      const message = settledToast({
+        status,
+        runs: jobStatus[macroId]?.runs,
+        launch: launched,
+        label: library.find((m) => m.id === macroId)?.label ?? macroId,
+        savedTitle: entryId ? videos.find((v) => v.id === entryId)?.meta?.title : undefined,
+      })
+      if (message) toast.success(message)
+      if (!cwd || !launched || keepLaunch(jobStatus[macroId])) return
       setLaunches((all) => {
         const kept = { ...all[cwd] }
-        delete kept[status.macroId]
+        delete kept[macroId]
         return { ...all, [cwd]: kept }
       })
     },
-    [cwd, cwdLaunches, library],
+    [cwd, cwdLaunches, jobStatus, library, videos],
   )
   useJobSettled(cwd, jobStatus, onJobSettled)
   // cwd → the Tools pane's last link-map findings count (null = that scan failed).
@@ -115,7 +111,7 @@ function ProjectHomeComponent() {
     setFindingsByCwd((all) => (all[scannedCwd] === count ? all : { ...all, [scannedCwd]: count }))
   }, [])
   const findingsCount = cwd ? (findingsByCwd[cwd] ?? null) : null
-  // A queued/running job for a library's generate macro counts as one building entry.
+  // Each entry a library's generate macro is building counts once; project Video tool runs are not counted.
   const pageStats = useMemo(() => libraryKeyStats(knowledge, jobStatus['builtin-project-home']), [knowledge, jobStatus])
   const videoStats = useMemo(() => libraryKeyStats(videos, jobStatus['builtin-demo-video']), [videos, jobStatus])
   const feedbackItems = useSiteFeedback(selectSiteFeedback(cwd ?? '')).items

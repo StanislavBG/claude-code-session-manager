@@ -14,6 +14,7 @@
  */
 import { formatAgo } from '../../../../lib/formatTime'
 import { AlmanacIcon, type AlmanacIconName } from '../../../layout/AlmanacIcon'
+import { isBuilding, videoCount } from './BuildingPanel'
 import type { MacroJobStatus } from '../../../../../preload/api'
 
 export type ProjectHomeTab = 'pages' | 'videos' | 'tools' | 'feedback'
@@ -22,7 +23,7 @@ export type ProjectHomeTab = 'pages' | 'videos' | 'tools' | 'feedback'
 export interface KeyLibraryStats {
   /** Ready (written) entries. */
   count: number
-  /** Builds queued or running for the library's macro — 0 or 1 today. */
+  /** Distinct entries with a build queued or running for the library's macro. */
   building: number
   /** Newest entry's created time in ms; null when there is none. */
   latestMs: number | null
@@ -37,7 +38,7 @@ interface LibraryEntryTimes {
  * `entries` is one library (knowledge pages or videos); `status` is its
  * generate macro's job (`builtin-project-home` / `builtin-demo-video`). An
  * entry's time is its meta `createdAt`, else its file mtime — the same time
- * the list rows show.
+ * the list rows show. `building` counts distinct videos over `status.runs`, else 0 or 1 from its state.
  */
 export function libraryKeyStats(entries: readonly LibraryEntryTimes[], status: MacroJobStatus | undefined): KeyLibraryStats {
   let latestMs: number | null = null
@@ -46,7 +47,7 @@ export function libraryKeyStats(entries: readonly LibraryEntryTimes[], status: M
     const t = Number.isFinite(created) ? created : e.mtimeMs
     if (Number.isFinite(t) && (latestMs === null || t > latestMs)) latestMs = t
   }
-  const building = status?.state === 'queued' || status?.state === 'running' ? 1 : 0
+  const building = status?.runs ? videoCount(status.runs.filter(isBuilding)) : Number(isBuilding(status))
   return { count: entries.length, building, latestMs }
 }
 

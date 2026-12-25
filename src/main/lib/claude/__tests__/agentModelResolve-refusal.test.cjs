@@ -145,6 +145,63 @@ describe('the removed blender-artist mission', () => {
       expect(r.refusal).toBeNull();
       expect(r.systemPrompt).toBe('Mine.');
     });
+
+  /** The refusal text of creating a PRD and of dispatching a queued one. */
+  async function bothAnswers(cwd, deps, agentType = 'blender-artist') {
+    const created = await assertAgentTypeWritable(cwd, agentType, deps).then(() => null, (e) => e.message);
+    const { refusal, personaPath } = await resolvePrdPersonaForSpawn({ cwd, agentType, deps });
+    return { created, refusal, personaPath };
+  }
+
+  const PLACES = [['a global agent', 'agents'], ['a project mission', 'project/.claude/missions'], ['a project agent', 'project/.claude/agents']];
+  const BROKEN = [
+    ['an unclosed frontmatter', (f) => fs.writeFileSync(f, '---\nname: blender-artist\nmodel: opus\nMine.\n'), /frontmatter is not closed/],
+    ['Windows line endings', (f) => fs.writeFileSync(f, '---\r\nname: blender-artist\r\n---\r\nMine.\r\n'), /first line must be exactly ---/],
+    ['a folder in its place', (f) => fs.mkdirSync(f), /is unreadable \(EISDIR\)/],
+    ['an unknown frontmatter key', (f) => fs.writeFileSync(f, '---\nmodel: opus\nbogus: 1\n---\nMine.\n'), /unknown frontmatter key\(s\): bogus/],
+  ];
+  it.each(PLACES.flatMap(([place, dir]) => BROKEN.map(([what, write, says]) => [place, what, dir, write, says])))(
+    'create and dispatch both name %s with %s', async (_p, _w, dir, write, says) => {
+      const { root, cwd, deps } = sandbox();
+      const file = path.join(root, dir, 'blender-artist.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      write(file);
+      const { created, refusal, personaPath } = await bothAnswers(cwd, deps);
+      expect(refusal.code).toBe('persona_invalid');
+      expect(refusal.detail).toContain(file);
+      expect(refusal.detail).toMatch(says);
+      expect(refusal.detail).not.toMatch(/no longer ships/);
+      expect(personaPath).toBe(file);
+      expect(created).toBe(`persona_invalid: ${refusal.detail}`);
+    });
+
+  it('a file the app may not read is named with the reason', async () => {
+    const { globalDir, cwd, deps } = sandbox();
+    const file = path.join(globalDir, 'blender-artist.md');
+    fs.writeFileSync(file, '---\nmodel: opus\n---\nMine.\n');
+    deps.validatePath = () => { throw new Error('Path outside allowed boundaries'); };
+    const { created, refusal } = await bothAnswers(cwd, deps);
+    expect(refusal.detail).toContain(`${file} is rejected by validatePath (Path outside allowed boundaries)`);
+    expect(created).toBe(`persona_invalid: ${refusal.detail}`);
+  });
+
+  it('a readable project agent still wins over a broken project mission', async () => {
+    const { cwd, deps } = sandbox();
+    for (const [dir, text] of [['missions', '---\nopen\n'], ['agents', '---\nmodel: opus\n---\nMine.\n']]) {
+      fs.mkdirSync(path.join(cwd, '.claude', dir), { recursive: true });
+      fs.writeFileSync(path.join(cwd, '.claude', dir, 'blender-artist.md'), text);
+    }
+    expect(await bothAnswers(cwd, deps)).toMatchObject({ created: null, refusal: null });
+  });
+
+  it('a broken file of any other name behaves as before', async () => {
+    const { globalDir, cwd, deps } = sandbox();
+    fs.writeFileSync(path.join(globalDir, 'my-agent.md'), '---\nmodel: opus\nMine.\n');
+    const { created, refusal } = await bothAnswers(cwd, deps, 'my-agent');
+    expect(created).toBeNull();
+    expect(refusal.code).toBe('persona_missing');
+    expect(refusal.detail).toContain('does not resolve to a readable persona file');
+  });
 });
 
 describe('craft notes named by a mission', () => {

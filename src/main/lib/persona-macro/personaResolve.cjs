@@ -35,7 +35,7 @@ const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
 const { resolvePersonaPaths } = require('../epic/epicMint.cjs');
 const configMgr = require('../../config.cjs');
 const { loadoutState } = require('./personaLoadout.cjs');
-const { resolveShippedMission, resolveProjectMission } = require('./missionLibrary.cjs');
+const { resolveShippedMission, resolveProjectMission, projectMissionPath } = require('./missionLibrary.cjs');
 
 /** Filename-safe persona name: lowercase, hyphenated, matches the `.md` files on disk. */
 const PERSONA_NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -67,20 +67,25 @@ function isEnoent(candidate) {
   }
 }
 
-/** { status: 'ok', path, text } | { status: 'missing' } | { status: 'error', reason } */
+/** Short cause of a failed read: the errno code, else the message. */
+function errorCause(e) {
+  return (e && (e.code || e.message)) || String(e);
+}
+
+/** { status: 'ok', path, text } | { status: 'missing' } | { status: 'error', reason, cause } */
 function readFile(candidate, validatePath) {
   if (isEnoent(candidate)) return { status: 'missing' };
   let real;
   try {
     real = validatePath(candidate);
-  } catch {
-    return { status: 'error', reason: 'is rejected by validatePath' };
+  } catch (e) {
+    return { status: 'error', reason: 'is rejected by validatePath', cause: errorCause(e) };
   }
   try {
     return { status: 'ok', path: real, text: fs.readFileSync(real, 'utf8') };
   } catch (e) {
     if (e && e.code === 'ENOENT') return { status: 'missing' };
-    return { status: 'error', reason: 'is unreadable' };
+    return { status: 'error', reason: 'is unreadable', cause: errorCause(e) };
   }
 }
 
@@ -148,4 +153,35 @@ function resolvePersona(cwd, agentType, deps = {}) {
   }
 }
 
-module.exports = { resolvePersona, PERSONA_NAME_RE };
+/**
+ * Why `resolvePersona` returned null although a file of that name exists: the
+ * first broken file in the lookup order, or null when there is none. Never throws.
+ * @param {string} cwd
+ * @param {string} agentType
+ * @param {{ validatePath?: Function, resolvePersonaPaths?: Function, globalDir?: string, projectDir?: string }} [deps]
+ * @returns {null | { path: string, reason: string }}
+ */
+function findBrokenPersonaFile(cwd, agentType, deps = {}) {
+  try {
+    if (typeof agentType !== 'string' || !PERSONA_NAME_RE.test(agentType)) return null;
+    const validatePath = deps.validatePath || configMgr.validatePath;
+    const { projectPath, globalPath } = (deps.resolvePersonaPaths || resolvePersonaPaths)(cwd, agentType, deps);
+    const missionPath = cwd ? projectMissionPath(cwd, agentType) : null;
+    for (const file of [globalPath, missionPath, projectPath]) {
+      if (!file) continue;
+      const r = readFile(file, validatePath);
+      if (r.status === 'error') return { path: file, reason: `${r.reason} (${r.cause})` };
+      if (r.status === 'ok' && hasMalformedFrontmatter(r.text)) {
+        return {
+          path: file,
+          reason: r.text.startsWith('---\n')
+            ? 'frontmatter is not closed: add a line with only --- after the last key'
+            : 'frontmatter cannot be read: the first line must be exactly ---, with no blank line before it and no Windows line endings',
+        };
+      }
+    }
+  } catch { /* the caller falls back to its own message */ }
+  return null;
+}
+
+module.exports = { resolvePersona, findBrokenPersonaFile, PERSONA_NAME_RE };

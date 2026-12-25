@@ -13,7 +13,7 @@
  */
 
 const { personaFileExists, resolvePersonaPaths } = require('../epic/epicMint.cjs');
-const { listPersonas, installBundledOnMiss } = require('../../agentLibrary.cjs');
+const { listPersonas, getPersonaBody, installBundledOnMiss } = require('../../agentLibrary.cjs');
 const { splitFrontmatter } = require('./prdFrontmatter.cjs');
 const {
   listShippedMissions, resolveShippedMission, resolveProjectMission, retiredMissionHint,
@@ -67,6 +67,27 @@ function reportDanglingAgentTypeOnce(cwd, agentType, deps = {}) {
 }
 
 /**
+ * Write-time check for a retired mission name, which only the user's own file
+ * can satisfy. Asks the resolver dispatch uses, so both give the same answer.
+ */
+async function assertRetiredNameWritable(cwd, agentType, retired, deps) {
+  // Lazy: agentModelResolve.cjs loads this module on its miss path.
+  const { resolvePrdPersonaForSpawn } = require('../claude/agentModelResolve.cjs');
+  const { refusal } = await resolvePrdPersonaForSpawn({
+    cwd,
+    agentType,
+    deps: {
+      getPersonaBody: (opts) => getPersonaBody({ ...deps, ...opts }),
+      ...deps,
+      reportDanglingAgentTypeOnce: () => {}, // no PRD exists yet; the throw is the report
+    },
+  });
+  if (!refusal) return;
+  if (refusal.code === 'persona_missing') throw new Error(`agentType '${agentType}' does not resolve (persona_missing): ${retired}`);
+  throw new Error(`${refusal.code}: ${refusal.detail}`);
+}
+
+/**
  * Write-time FK check: throws when `agentType` is supplied but doesn't
  * resolve to a readable persona file, naming the available personas (from
  * the Agent Library) so the caller can pick a real one. A no-op when
@@ -75,14 +96,13 @@ function reportDanglingAgentTypeOnce(cwd, agentType, deps = {}) {
  */
 async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
   if (!agentType) return;
+  const retired = retiredMissionHint(agentType);
+  if (retired) return assertRetiredNameWritable(cwd, agentType, retired, deps);
   const checkPersonaExists = deps.personaExists || personaFileExists;
   if (checkPersonaExists(cwd, agentType, deps)) return;
   // First use of a bundled opt-in persona (forma-artist, …): install, re-check.
   if (!deps.personaExists && installBundledOnMiss(agentType, deps)
     && checkPersonaExists(cwd, agentType, deps)) return;
-
-  const retired = retiredMissionHint(agentType);
-  if (retired) throw new Error(`agentType '${agentType}' does not resolve (persona_missing): ${retired}`);
 
   const load = deps.listPersonas || listPersonas;
   let available = [];

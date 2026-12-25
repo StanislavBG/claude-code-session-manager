@@ -31,7 +31,7 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
 const { readActiveIndex } = require('../epic/epicMint.cjs');
-const { resolvePersona, PERSONA_NAME_RE } = require('../persona-macro/personaResolve.cjs');
+const { resolvePersona, findBrokenPersonaFile, PERSONA_NAME_RE } = require('../persona-macro/personaResolve.cjs');
 const { retiredMissionHint } = require('../persona-macro/missionLibrary.cjs');
 const { readSettingsModel } = require('./modelCatalog.cjs');
 const configMgr = require('../../config.cjs');
@@ -285,6 +285,9 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
       reportOnce(cwd, name, deps);
     } catch { /* the read-time log must never change the result */ }
     const retired = retiredMissionHint(name);
+    // The user's own file of a retired name exists but is broken: name it, not the retirement.
+    const broken = retired ? findBrokenPersonaFile(cwd, name, deps) : null;
+    if (broken) return refuse('persona_invalid', `agentType '${name}' persona ${broken.path} ${broken.reason}`, broken.path);
     if (retired) return refuse('persona_missing', `agentType '${name}' does not resolve: ${retired}`);
     return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file — ${PERSONA_LOOKUP_PLACES}`);
   }

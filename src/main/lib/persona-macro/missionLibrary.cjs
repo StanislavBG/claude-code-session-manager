@@ -124,12 +124,15 @@ function resolveShippedMission(id, deps = {}) {
   }
 }
 
+/** @param {string} cwd @param {string} id */
+const projectMissionPath = (cwd, id) => path.join(cwd, '.claude', 'missions', `${id}.md`);
+
 /** @param {string} cwd @param {string} id @param {MissionDeps} [deps] @returns {Mission|null} */
 function resolveProjectMission(cwd, id, deps = {}) {
   try {
     if (!cwd || !isMissionId(id)) return null;
     const validatePath = deps.validatePath || configMgr.validatePath;
-    return load(validatePath(path.join(cwd, '.claude', 'missions', `${id}.md`)), 'project-mission', deps);
+    return load(validatePath(projectMissionPath(cwd, id)), 'project-mission', deps);
   } catch {
     return null;
   }
@@ -211,4 +214,5 @@ module.exports = {
   listShippedMissions,
   resolveShippedMission,
   resolveProjectMission,
+  projectMissionPath,
 };

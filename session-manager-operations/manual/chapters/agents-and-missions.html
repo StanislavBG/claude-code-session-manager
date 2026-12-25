@@ -99,14 +99,15 @@ Missions, so the old files are not needed. When the updated app starts, it sorts
   <li><strong>Files you never edited</strong> were backed up to
   <code>~/.claude/session-manager/persona-backups/</code> and then removed. You don't need to do
   anything.</li>
-  <li><strong>Files you edited</strong> were kept, just as you left them. But they no longer run
-  anything. The Mission that comes with the app does that job now, and the old agent is not in the New
-  Session picker.</li>
+  <li><strong>Files you edited</strong> were kept, just as you left them. Missions do their work
+  now, and the old agents are not in the New Session picker. But an old file whose name is not a
+  Mission, such as <code>architect</code>, still runs when a work order or tool names it.</li>
 </ul>
 
 <p>Did you change an old file? Here is how to keep what mattered. If you changed its model or effort,
-set that in sm instead. If you added rules of your own, copy them into your project's
-<code>AGENTS.md</code> file. <a href="#house-rules">House rules</a> shows you how.</p>
+set that in sm instead. A local model is different: put it on an agent of your own, as
+<a href="#local-models">Local models</a> explains. If you added rules of your own,
+copy them into your project's <code>AGENTS.md</code> file. <a href="#house-rules">House rules</a> shows you how.</p>
 
 <h2>Write an agent in plain English</h2>
 
@@ -392,8 +393,9 @@ on the storyboard. The crew doesn't shoot the film until the director says yes.<
   <ul>
     <li>Session Manager comes with one agent, sm. It takes on a different Mission for each kind of
     work, and you set its model and effort once, in sm.</li>
-    <li>Old agent files you never edited were backed up and removed. Edited ones were kept, but no
-    longer run anything.</li>
+    <li>Old agent files you never edited were backed up and removed. Edited ones were kept.
+    Missions do their work now, but an old file whose name is not a Mission, such as
+    <code>architect</code>, still runs when a work order or tool names it.</li>
     <li>An agent is what a run can reach. A Mission is the job. The Agents page shows both, plus a
     Tools view of who can use what. Missions and Tools are read-only.</li>
     <li>claude is built in, is allowed everything and has no file. Its page shows the four layers a

@@ -27,10 +27,16 @@ the Runtime panel. Your downloaded models show up as <code>ollama:&lt;name&gt;</
 
 <h2>Use it for scheduled jobs</h2>
 
-<p>Open <strong>Home &#9656; Agents</strong>, choose a persona, and set its <strong>model</strong>
-to <code>ollama:gemma4:e4b</code>. Jobs and Tasks that run as that persona use the local model.
-Scheduled jobs on a local model keep running even when your Claude usage is high; chats and Tasks
-still wait like any other.</p>
+<p>Make an agent of your own for this. Open <strong>Home &#9656; Agents</strong>, press
+<strong>+ New</strong>, and set the new agent's <strong>model</strong> to
+<code>ollama:gemma4:e4b</code>. Then ask your planning session to give the work orders you choose to
+that agent.</p>
+
+<p>Don't set a local model on sm: every Mission runs on sm's model, including plan reviews and final
+checks, and those must stay on Claude.</p>
+
+<p>Jobs and Tasks that run as your own agent use the local model. Scheduled jobs on a
+local model keep running even when your Claude usage is high; chats and Tasks still wait like any other.</p>
 
 <h2>What the warnings mean</h2>
 
@@ -53,7 +59,7 @@ turn or job.</p>
   <li><strong>Speed:</strong> without a graphics card, a local model is much slower than Claude.</li>
   <li><strong>Quality:</strong> small models are worse at using tools and following long plans. Keep tasks small.</li>
   <li><strong>Terminal:</strong> works in POSIX shells (bash, zsh) only.</li>
-  <li><strong>Reviews:</strong> the validator and plan reviewer must stay on Claude.</li>
+  <li><strong>Reviews:</strong> sm's checking and plan review Missions must stay on Claude.</li>
   <li><strong>Other CLIs:</strong> Codex uses its own <code>--oss</code> switch; OpenCode needs its own provider settings.</li>
 </ul>
 

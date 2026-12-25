@@ -146,8 +146,8 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
 - **Restart:** an unfinished row is re-queued and continues from `mission.json` in the stored maker session, or in a
   fresh one with a restart prompt when that session is gone. A round whose commit is gone is `commit-missing` (counted,
   never best); when git gives no answer (timeout, spawn error) nothing is marked and the row is tried again; when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
-- **Cancel:** checked before and after each maker run; the row ends as cancelled, lands nothing, and only a person's reset
-  revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
+- **Cancel:** stops a running maker or judge at once (a judged round stays `judge-pending`); the row ends as cancelled, lands
+  nothing, the branch sweep never merges its branch, also once the row is gone, and only a person's reset revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
   leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a
   machine-wide `rate_limit` pause and nothing lands while it holds.
 - **Split:** a maker may end a round with `.sm-mission/split.json` (shape: `missionSplit.cjs`; how to ask: `src/seed/missions/maker.md`).

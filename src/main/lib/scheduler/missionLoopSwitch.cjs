@@ -6,11 +6,11 @@
  * refused: without the loop the brief would be accepted and the PRD would run
  * as an ordinary one-pass job, with no judge and no rounds.
  *
- * A release may be cut from main at any time, so MISSION_LOOP_READY turns true
- * only once the whole core loop is on main and its validator passed. Everything
+ * On since 2026-12-25, when the whole loop was on main and its validators had
+ * passed. Turn it off here if a build must not run mission loops. Everything
  * that announces the feature asks missionLoopReady(); no second flag.
  */
-const MISSION_LOOP_READY = false;
+const MISSION_LOOP_READY = true;
 
 const MISSION_LOOP_NOT_READY_ERROR =
   'mission: this build of Session Manager cannot run a mission loop yet — plan the piece as ordinary PRDs';

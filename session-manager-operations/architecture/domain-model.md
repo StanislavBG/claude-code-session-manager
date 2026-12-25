@@ -253,8 +253,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   whichever project owned the active top tab; `<cwd>/CLAUDE.md` is contextual and discovered by the CLI from the
   session's cwd, so it and `CLAUDE.local.md` are edited on the Project face's Claude config page (CLAUDE.md tab,
   Project / Local). Don't re-add the switcher.
-- **The Agents page (`AgentLibrary.tsx`) is Home-face too, so for the same reason it never reads the active
-  tab.** A project never changes an agent ([Agent ∪ Project](#agent--tag-and-the-aim-prompt)).
+- **The Agents page (`AgentLibrary.tsx`) is Home-face too. It uses the active tab's project only to choose
+  which project's context the claude page and an agent's 'What it starts with' section show.** A project still never changes an agent ([Agent ∪ Project](#agent--tag-and-the-aim-prompt)).
 - **The System Prompt screen is a document set** rendered through `components/tabs/editor/DocumentEditorPane.tsx`:
   the root file plus every `@`-import in a selection-only left rail. Imports are editable through the same
   dirty-tracked store and SaveBar as the root (they are part of the prompt the CLI loads); only an unresolved import

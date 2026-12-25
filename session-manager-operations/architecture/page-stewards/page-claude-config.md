@@ -50,7 +50,7 @@ Reads (and writes, through the same paths):
 - Claude config replaced the former System Prompt, Settings, Extensions and Agent Library pages. Old NavKeys
   route here only through `NAV_KEY_ALIASES` / `resolveNavAlias` in `navGroups.ts`; `openPanel('settings', '<view>')`
   becomes hint `settings:<view>` and is forwarded to the Settings tab. Never re-add a sidebar row for a tab.
-- Home edits only `~/.claude`; it never derives a project from the active top tab. Project files are edited only on
+- Home edits only `~/.claude`; the one exception is the Agents page, which uses the active top tab's project only to choose which project's context the claude page and an agent's 'What it starts with' section show. Project files are edited only on
   the Project face. A project never changes an agent ([domain-model.md](../domain-model.md#agent--tag-and-the-aim-prompt)).
 - Each tab keeps one IPC surface per feature; rail counts read through the same `window.api` readers the tab
   bodies use (`useExtensionCounts`, `useAgentPersonasState`, `useProjectConfigCounts`), never a parallel method.

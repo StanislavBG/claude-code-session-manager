@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from '../../state/toast'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { formatBytes } from '../../lib/formatBytes'
+import { bytesToBase64 } from '../../lib/textAttachment'
 
 export interface AttachmentItem {
   id: string
@@ -149,9 +150,7 @@ export function attachLongPastedText(e: React.ClipboardEvent, att: AttachmentsSt
 async function fileToBase64(file: File): Promise<string> {
   const buf = await file.arrayBuffer()
   const bytes = new Uint8Array(buf)
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
-  return btoa(binary)
+  return bytesToBase64(bytes)
 }
 
 /**

@@ -193,3 +193,45 @@ describe('PluginSkillsGroup skill failures', () => {
     expect(q('plugin-skills-row-skill-errors')).toBeNull()
   })
 })
+
+describe('PluginSkillsGroup command and manifest failures', () => {
+  type Config = Record<string, (...a: unknown[]) => Promise<unknown>>
+  /** Rejects one config call for the given paths. */
+  function failFor(call: string, paths: string[]) {
+    const { config } = (window as unknown as { api: { config: Config } }).api
+    const base = config[call]
+    config[call] = async (p, ...rest) => {
+      if (paths.includes(p as string)) throw new Error('EIO')
+      return base(p, ...rest)
+    }
+  }
+  const note = () => q('plugin-skills-row-skill-errors')!
+
+  it('notes an unreadable command beside the unreadable skill, with both paths', async () => {
+    installApi({ unreadable: ['bad'], commands: ['deploy', 'ok'] })
+    failFor('readText', [`${ROOT}/commands/deploy.md`])
+    await render()
+    expect(note().textContent).toBe('1 command could not be read · 1 skill could not be read')
+    expect(note().title).toBe(`${ROOT}/commands/deploy.md: EIO\n${ROOT}/skills/bad/SKILL.md: EACCES`)
+    expect(q('plugin-skills-row-counts')!.textContent).toBe('1 command')
+  })
+
+  it.each([
+    ['listDir', `${ROOT}/commands`, 'commands could not be read'],
+    ['readJson', `${ROOT}/.claude-plugin/plugin.json`, 'manifest could not be read'],
+  ])('notes a failed %s of %s, never "nothing to list"', async (call, path, expected) => {
+    installApi()
+    failFor(call, [path])
+    await render()
+    expect(note().textContent).toBe(expected)
+    expect(note().title).toBe(`${path}: EIO`)
+    expect(container.textContent).not.toContain('nothing to list')
+  })
+
+  it('notes nothing when the manifest and commands folder are just missing', async () => {
+    installApi()
+    await render()
+    expect(q('plugin-skills-row-skill-errors')).toBeNull()
+    expect(q('plugin-skills-row-counts')!.textContent).toBe('nothing to list')
+  })
+})

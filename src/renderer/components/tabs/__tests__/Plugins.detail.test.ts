@@ -568,7 +568,7 @@ describe('Plugins detail', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await openAgents(api, root)
 
-      api.config.readText.mockRejectedValue(new Error('EIO'))
+      api.config.exists.mockRejectedValue(new Error('EIO'))
       act(() => api.fireAt(`${PLUGIN_PATH}/agents`))
       await advance(DEBOUNCE_MS)
 

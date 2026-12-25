@@ -3,6 +3,8 @@ import { listPluginSkills } from '../pluginSkills'
 import {
   inspectPluginDir,
   listPluginMcpServers,
+  pluginReadErrorsText,
+  readMdEntries,
   readPluginManifest,
   resolvePluginComponents,
   summarizePluginContents,
@@ -35,7 +37,7 @@ function stubConfigApi(files: Record<string, string>) {
     return { ok: true, error: null, entries }
   })
   ;(globalThis as unknown as { window: unknown }).window = { api: { config: { exists, readJson, readText, listDir } } }
-  return { listDir, readText }
+  return { listDir, readText, readJson }
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -110,5 +112,98 @@ describe('pluginContents', () => {
     expect(listDir).not.toHaveBeenCalled()
     const { manifest } = await readPluginManifest(ROOT)
     expect((await resolvePluginComponents(ROOT, manifest)).mcpServers).toEqual(servers)
+  })
+})
+
+describe('pluginContents read failures', () => {
+  const MANIFEST = `${ROOT}/.claude-plugin/plugin.json`
+  const HOOKS = `${ROOT}/hooks/hooks.json`
+  const MCP = `${ROOT}/.mcp.json`
+  const NO_ERRORS = { commands: [], agents: [], hooks: [], mcpServers: [] }
+  type Stub = ReturnType<typeof stubConfigApi>
+
+  /** The three ways one JSON file can fail; each is reported as `boom`. */
+  const jsonFailures: Array<[string, (s: Stub, path: string) => void]> = [
+    ['an error result', (s, path) => failJson(s, path, async () => ({ exists: false, parseError: null, data: null, mtimeMs: 0, error: 'boom' }))],
+    ['a body that does not parse', (s, path) => failJson(s, path, async () => ({ exists: true, parseError: 'boom', data: null, mtimeMs: 0, error: null }))],
+    ['a rejection', (s, path) => failJson(s, path, async () => Promise.reject(new Error('boom')))],
+  ]
+  function failJson({ readJson }: Stub, path: string, result: () => Promise<unknown>) {
+    const read = readJson.getMockImplementation()!
+    readJson.mockImplementation(async (p) => (p === path ? (result() as never) : read(p)))
+  }
+
+  it.each(jsonFailures)('returns the manifest, hooks and MCP files that failed with %s', async (_, fail) => {
+    const s = stubConfigApi({ [`${ROOT}/commands/ok.md`]: 'x' })
+    for (const p of [MANIFEST, HOOKS, MCP]) fail(s, p)
+    expect(await readPluginManifest(ROOT)).toEqual({ hasManifest: true, manifest: null, errors: [{ path: MANIFEST, error: 'boom' }] })
+    const comps = await resolvePluginComponents(ROOT, null)
+    expect(comps.errors).toEqual({ ...NO_ERRORS, hooks: [{ path: HOOKS, error: 'boom' }], mcpServers: [{ path: MCP, error: 'boom' }] })
+    expect(comps.commandFiles).toEqual([`${ROOT}/commands/ok.md`])
+  })
+
+  it('returns the folders that could not be listed: ok false and a rejection', async () => {
+    const { listDir } = stubConfigApi({})
+    listDir.mockImplementation(async (dir) => {
+      if (dir === `${ROOT}/agents`) throw new Error('EIO')
+      return { ok: false, error: 'EACCES', entries: [] } as never
+    })
+    const { errors } = await resolvePluginComponents(ROOT, null)
+    expect(errors).toEqual({
+      ...NO_ERRORS,
+      commands: [{ path: `${ROOT}/commands`, error: 'EACCES' }],
+      agents: [{ path: `${ROOT}/agents`, error: 'EIO' }],
+    })
+  })
+
+  it('returns the .md files that failed beside the readable ones; a missing file is no failure', async () => {
+    const { readText } = stubConfigApi({ '/p/ok.md': '---\nname: ok\n---\n' })
+    const read = readText.getMockImplementation()!
+    readText.mockImplementation(async (p) => {
+      if (p === '/p/rejects.md') throw new Error('EIO')
+      if (p === '/p/errors.md') return { exists: false, text: '', mtimeMs: 0, error: 'EACCES' } as never
+      return read(p)
+    })
+    const r = await readMdEntries(['/p/errors.md', '/p/ok.md', '/p/missing.md', '/p/rejects.md'])
+    expect(r.entries.map((e) => e.name)).toEqual(['ok'])
+    expect(r.errors).toEqual([{ path: '/p/errors.md', error: 'EACCES' }, { path: '/p/rejects.md', error: 'EIO' }])
+  })
+
+  it('reports nothing for missing files and folders', async () => {
+    stubConfigApi({})
+    expect(await readPluginManifest(ROOT)).toEqual({ hasManifest: false, manifest: null, errors: [] })
+    expect((await resolvePluginComponents(ROOT, null)).errors).toEqual(NO_ERRORS)
+  })
+
+  it('keeps the list row and the MCP servers that read when others fail', async () => {
+    const s = stubConfigApi({
+      [MANIFEST]: json({ name: 'demo', mcpServers: './more.json' }),
+      [`${ROOT}/commands/ok.md`]: 'x',
+      [MCP]: json({ mcpServers: { db: { command: 'npx' } } }),
+    })
+    jsonFailures[2][1](s, `${ROOT}/more.json`)
+    jsonFailures[2][1](s, HOOKS)
+    const row = await inspectPluginDir({ name: 'demo', path: ROOT, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })
+    expect(summarizePluginContents(row)).toEqual({ skills: 0, commands: 1, agents: 0, hooks: 0, mcpServers: 1 })
+    expect(row).not.toHaveProperty('errors')
+    expect(await listPluginMcpServers(ROOT)).toEqual([{ id: 'db', name: 'db', description: 'npx' }])
+  })
+
+  it('names each kind once, counts a path once, and gives no count for an unlistable folder', () => {
+    const at = (path: string) => ({ path: `${ROOT}/${path}`, error: 'E' })
+    expect(pluginReadErrorsText(ROOT, { commands: [], hooks: [] })).toBeNull()
+    expect(
+      pluginReadErrorsText(ROOT, {
+        manifest: [at('plugin.json')],
+        commands: [at('commands/a.md'), at('commands/b.md'), at('commands/a.md')],
+        skills: [at('skills/x/SKILL.md')],
+        agents: [at('agents'), at('extra/a.md')],
+        hooks: [at('hooks/hooks.json'), at('hooks/hooks.json')],
+        mcpServers: [at('.mcp.json')],
+      })?.text,
+    ).toBe(
+      'manifest could not be read · 2 commands could not be read · 1 skill could not be read · agents could not be read · hooks could not be read · MCP servers could not be read',
+    )
+    expect(pluginReadErrorsText(ROOT, { hooks: [at('h.json'), at('h.json')] })?.detail).toBe(`${ROOT}/h.json: E`)
   })
 })

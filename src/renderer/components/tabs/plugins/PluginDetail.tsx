@@ -22,8 +22,10 @@ import { EmptyState } from '../../ui/EmptyState'
 import { shortenHome } from '../../ui/SourceChip'
 import { useConfigDirWatch } from '../../../lib/useConfigDirWatch'
 import { revealInFileExplorer } from '../../../lib/revealInFileExplorer'
-import { resolveInstalledPluginSkillsDir, listPluginSkills, skillErrorsText, type PluginSkillEntry } from '../../../lib/pluginSkills'
+import { resolveInstalledPluginSkillsDir, listPluginSkills, type PluginSkillEntry } from '../../../lib/pluginSkills'
 import {
+  pluginReadErrorsText,
+  readJsonFile,
   readMdEntries,
   readPluginManifest,
   resolvePluginComponents,
@@ -32,6 +34,7 @@ import {
   type PluginManifest,
   type PluginRow,
 } from '../../../lib/pluginContents'
+import type { SkillListError } from '../../../lib/listSkills'
 import { toast } from '../../../state/toast'
 import { listMarketplacePlugins } from '../../../lib/pluginMarketplaces'
 import { ConfigCard, ConfigDetailHeader, ConfigSavedLine } from '../../claudeConfig/ConfigLayout'
@@ -124,23 +127,32 @@ export function hookItems(data: unknown, source: string): HookItem[] {
   return out
 }
 
-/** hooks.json bodies: the manifest's inline object, its declared relative path(s) inside the root, then the default file. */
-async function readHookItems(root: string, manifest: PluginManifest | null): Promise<HookItem[]> {
-  const decl = manifest?.hooks
-  const declared = typeof decl === 'string' ? [decl] : Array.isArray(decl) ? decl.filter((d): d is string => typeof d === 'string') : []
-  const paths = new Set<string>()
-  for (const d of declared) {
-    if (d.startsWith('/') || d.split('/').includes('..')) continue
-    paths.add(`${root}/${d.replace(/^\.\//, '')}`)
+/**
+ * The manifest's inline hooks, then each file in `hookPaths` (as resolvePluginComponents resolved them, so a
+ * failure has the same path in both), and the files that could not be read.
+ */
+async function readHookItems(manifest: PluginManifest | null, hookPaths: string[]): Promise<{ items: HookItem[]; errors: SkillListError[] }> {
+  const reads = await Promise.all(hookPaths.map(readJsonFile))
+  return {
+    items: [...hookItems(manifest?.hooks, 'manifest'), ...reads.flatMap((r, i) => hookItems(r.data, hookPaths[i]))],
+    errors: reads.flatMap((r) => (r.error ? [r.error] : [])),
   }
-  paths.add(`${root}/hooks/hooks.json`)
-  const bodies = await Promise.all(
-    [...paths].map(async (p) => {
-      const r = await window.api.config.readJson(p)
-      return { p, data: r.exists && !r.parseError ? r.data : null }
+}
+
+/** The default component locations that exist, else the install dir; a failed check counts as not there. Never rejects. */
+async function defaultWatchPaths(root: string): Promise<string[]> {
+  const checked = await Promise.all(
+    COMPONENT_WATCH_SUFFIXES.map(async (x) => {
+      const p = `${root}/${x}`
+      try {
+        return (await window.api.config.exists(p)) ? p : null
+      } catch {
+        return null
+      }
     }),
   )
-  return [...(isRecord(decl) ? hookItems(decl, 'manifest') : []), ...bodies.flatMap(({ p, data }) => hookItems(data, p))]
+  const found = checked.filter((p): p is string => p !== null)
+  return found.length > 0 ? found : [root]
 }
 
 export interface PluginDetailProps {
@@ -161,6 +173,8 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
   const [readError, setReadError] = useState<string | null>(null)
   const [watchPaths, setWatchPaths] = useState<string[]>([])
   const loadSeq = useRef(0)
+  /** The install path whose component locations a finished load set as `watchPaths`. */
+  const watchedRoot = useRef<string | null>(null)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
 
   const pluginMarketplace = row.marketplace
@@ -181,17 +195,21 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
 
   const loadDetail = useCallback(async () => {
     const seq = ++loadSeq.current
+    const watchOnly = (next: string[]) => setWatchPaths((prev) => (prev.join('\0') === next.join('\0') ? prev : next))
     try {
-      const { manifest } = await readPluginManifest(row.path)
-      const [skillsDir, comps, hooks] = await Promise.all([
+      const { manifest, errors: manifestErrors } = await readPluginManifest(row.path)
+      const [skillsDir, comps] = await Promise.all([
         resolveInstalledPluginSkillsDir(row.path),
         resolvePluginComponents(row.path, manifest),
-        readHookItems(row.path, manifest),
       ])
       const { entries: skillEntries, errors: skillErrors } = skillsDir
         ? await listPluginSkills(skillsDir)
         : { entries: [], errors: [] }
-      const [agentEntries, commandEntries] = await Promise.all([readMdEntries(comps.agentFiles), readMdEntries(comps.commandFiles)])
+      const [agents, commands, hooks] = await Promise.all([
+        readMdEntries(comps.agentFiles),
+        readMdEntries(comps.commandFiles),
+        readHookItems(manifest, comps.hookPaths),
+      ])
       const existing = await Promise.all(
         [...new Set([...COMPONENT_WATCH_SUFFIXES.map((x) => `${row.path}/${x}`), ...comps.sourcePaths])].map(async (p) =>
           (await window.api.config.exists(p)) ? p : null,
@@ -205,22 +223,35 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
         description: e.description,
       })
       setItems([
-        ...commandEntries.map((e) => md('command', e)),
+        ...commands.entries.map((e) => md('command', e)),
         ...skillEntries.map((s): AddedItem => ({ kind: 'skill', id: s.id, name: s.name ?? s.id, description: s.description, skill: s })),
-        ...agentEntries.map((e) => md('agent', e)),
-        ...hooks.map((h): AddedItem => ({ kind: 'hook', ...h })),
+        ...agents.entries.map((e) => md('agent', e)),
+        ...hooks.items.map((h): AddedItem => ({ kind: 'hook', ...h })),
         ...comps.mcpServers.map((m: McpEntry): AddedItem => ({ kind: 'mcp', id: m.id, name: m.name, description: m.description })),
       ])
       setSkills(skillEntries)
-      const nextWatch = existing.filter((p): p is string => p !== null)
-      setWatchPaths((prev) => (prev.join('\0') === nextWatch.join('\0') ? prev : nextWatch))
-      const failed = skillsDir ? skillErrorsText(skillErrors, skillsDir) : null
-      setReadError(failed)
-      if (failed) toast.error(`Failed to load plugin contents for ${row.name}: ${failed}`)
+      watchOnly(existing.filter((p): p is string => p !== null))
+      watchedRoot.current = row.path
+      const failed = pluginReadErrorsText(row.path, {
+        manifest: manifestErrors,
+        commands: [...comps.errors.commands, ...commands.errors],
+        skills: skillErrors,
+        agents: [...comps.errors.agents, ...agents.errors],
+        hooks: [...comps.errors.hooks, ...hooks.errors],
+        mcpServers: comps.errors.mcpServers,
+      })
+      setReadError(failed?.text ?? null)
+      if (failed) toast.error(`Failed to load plugin contents for ${row.name}: ${failed.text}`)
     } catch (err) {
       if (seq !== loadSeq.current) return
       setReadError('contents could not be read')
       toast.error(`Failed to load plugin contents: ${err instanceof Error ? err.message : String(err)}`)
+      // No load has set the watch yet: watch the default locations, so a repair reloads the page.
+      if (watchedRoot.current !== row.path) {
+        void defaultWatchPaths(row.path).then((paths) => {
+          if (seq === loadSeq.current) watchOnly(paths)
+        })
+      }
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }

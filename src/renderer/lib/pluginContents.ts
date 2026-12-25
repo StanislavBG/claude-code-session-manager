@@ -6,7 +6,8 @@
  */
 import type { DirEntry } from '../../preload/api'
 import { parseSkillMeta } from './skillFrontmatter'
-import { resolveInstalledPluginSkillsDir, listPluginSkills } from './pluginSkills'
+import { resolveInstalledPluginSkillsDir, listPluginSkills, skillErrorsText } from './pluginSkills'
+import type { SkillListError } from './listSkills'
 
 export interface PluginManifest {
   name?: string
@@ -101,10 +102,10 @@ export async function inspectPluginDir(e: DirEntry): Promise<PluginRow> {
 
   const [comps, binList, skillsDir] = await Promise.all([
     resolvePluginComponents(e.path, manifest),
-    listOrEmpty(`${e.path}/bin`, { filesOnly: true }),
+    listNames(`${e.path}/bin`, { filesOnly: true }),
     resolveInstalledPluginSkillsDir(e.path),
   ])
-  const binCount = binList.length
+  const binCount = binList.names.length
   // Counts the readable skills only; the plugin's detail and the Skills tab report the unreadable ones.
   const skills = skillsDir ? (await listPluginSkills(skillsDir)).entries.length : 0
 
@@ -136,18 +137,43 @@ export function summarizePluginContents(
   return { skills: row.skills, commands: row.commands, agents: row.agents, hooks: row.hooks, mcpServers: row.mcpServers }
 }
 
-/** Docs locate the manifest under `.claude-plugin/plugin.json`; some installs still use root-level `plugin.json`. */
-export async function readPluginManifest(root: string): Promise<{ hasManifest: boolean; manifest: PluginManifest | null }> {
-  let manifestPath = `${root}/.claude-plugin/plugin.json`
-  let hasManifest = await window.api.config.exists(manifestPath)
-  if (!hasManifest) {
-    manifestPath = `${root}/plugin.json`
-    hasManifest = await window.api.config.exists(manifestPath)
+export interface JsonFileRead {
+  /** False only when there is no such file; a file that is there but cannot be read has `error`. */
+  exists: boolean
+  data: unknown
+  error: SkillListError | null
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** One JSON file. A missing file is no error; a rejected read, a read error or a body that does not parse is. */
+export async function readJsonFile(path: string): Promise<JsonFileRead> {
+  const failed = (error: string): JsonFileRead => ({ exists: true, data: null, error: { path, error } })
+  try {
+    const r = await window.api.config.readJson(path)
+    if (r.error) return failed(r.error)
+    if (!r.exists) return { exists: false, data: null, error: null }
+    return r.parseError ? failed(String(r.parseError)) : { exists: true, data: r.data, error: null }
+  } catch (e) {
+    return failed(errorText(e))
   }
-  if (!hasManifest) return { hasManifest, manifest: null }
-  const r = await window.api.config.readJson(manifestPath)
-  const ok = r.exists && !r.parseError && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
-  return { hasManifest, manifest: ok ? (r.data as PluginManifest) : null }
+}
+
+const readErrors = (reads: Array<{ error: SkillListError | null }>): SkillListError[] =>
+  reads.flatMap((r) => (r.error ? [r.error] : []))
+
+export interface ManifestResult {
+  hasManifest: boolean
+  manifest: PluginManifest | null
+  /** Why a manifest that is there could not be read. */
+  errors: SkillListError[]
+}
+
+/** Docs locate the manifest under `.claude-plugin/plugin.json`; some installs still use root-level `plugin.json`. */
+export async function readPluginManifest(root: string): Promise<ManifestResult> {
+  let r = await readJsonFile(`${root}/.claude-plugin/plugin.json`)
+  if (!r.exists) r = await readJsonFile(`${root}/plugin.json`)
+  return { hasManifest: r.exists, manifest: isRecord(r.data) ? (r.data as PluginManifest) : null, errors: readErrors([r]) }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -209,25 +235,16 @@ function componentLocations(root: string, declared: unknown, fallback: string): 
   return [...out]
 }
 
-async function readJsonData(p: string): Promise<unknown> {
-  try {
-    const r = await window.api.config.readJson(p)
-    return r.exists && !r.parseError ? r.data : null
-  } catch {
-    return null
-  }
-}
-
 /** `.mcp.json` locations: the manifest's declared path(s) (an inline server object declares none), then the default. */
 function mcpServerPaths(root: string, mcpDecl: unknown): string[] {
   return componentLocations(root, typeof mcpDecl === 'string' || Array.isArray(mcpDecl) ? mcpDecl : undefined, '.mcp.json')
 }
 
 /** Servers from an inline manifest object first, then each file in `mcpPaths` order; a name's first definition wins. */
-async function readMcpServers(mcpDecl: unknown, mcpPaths: string[]): Promise<McpEntry[]> {
-  const mcpBodies = await Promise.all(mcpPaths.map(readJsonData))
+async function readMcpServers(mcpDecl: unknown, mcpPaths: string[]): Promise<{ servers: McpEntry[]; errors: SkillListError[] }> {
+  const reads = await Promise.all(mcpPaths.map(readJsonFile))
   const servers = new Map<string, McpEntry>()
-  for (const body of [...(isRecord(mcpDecl) ? [mcpDecl] : []), ...mcpBodies]) {
+  for (const body of [...(isRecord(mcpDecl) ? [mcpDecl] : []), ...reads.map((x) => x.data)]) {
     for (const [name, def] of Object.entries(parseMcpServers(body) ?? {})) {
       if (servers.has(name)) continue
       const command = isRecord(def) ? def.command : undefined
@@ -239,7 +256,7 @@ async function readMcpServers(mcpDecl: unknown, mcpPaths: string[]): Promise<Mcp
       })
     }
   }
-  return [...servers.values()]
+  return { servers: [...servers.values()], errors: readErrors(reads) }
 }
 
 export interface ResolvedComponents {
@@ -247,8 +264,12 @@ export interface ResolvedComponents {
   agentFiles: string[]
   hooks: number
   mcpServers: McpEntry[]
+  /** The hooks files consulted: declared ones first, then the default. */
+  hookPaths: string[]
   /** Every location consulted, for the live-reload watch. */
   sourcePaths: string[]
+  /** What could not be read, by kind: component folders and JSON files (`.md` files are read by readMdEntries). */
+  errors: Record<'commands' | 'agents' | 'hooks' | 'mcpServers', SkillListError[]>
 }
 
 /**
@@ -256,13 +277,19 @@ export interface ResolvedComponents {
  * Parses defensively: a malformed manifest value is ignored, never thrown.
  */
 export async function resolvePluginComponents(root: string, manifest: PluginManifest | null): Promise<ResolvedComponents> {
-  const mdFiles = async (paths: string[]): Promise<string[]> => {
-    const out = new Set<string>()
+  const mdFiles = async (paths: string[]): Promise<{ files: string[]; errors: SkillListError[] }> => {
+    const files = new Set<string>()
+    const errors: SkillListError[] = []
     for (const p of paths) {
-      if (p.endsWith('.md')) out.add(p)
-      else for (const n of await listOrEmpty(p, { filesOnly: true })) if (n.endsWith('.md')) out.add(`${p}/${n}`)
+      if (p.endsWith('.md')) {
+        files.add(p)
+        continue
+      }
+      const { names, error } = await listNames(p, { filesOnly: true })
+      if (error) errors.push(error)
+      for (const n of names) if (n.endsWith('.md')) files.add(`${p}/${n}`)
     }
-    return [...out]
+    return { files: [...files], errors }
   }
 
   const commandPaths = componentLocations(root, manifest?.commands, 'commands')
@@ -272,21 +299,23 @@ export async function resolvePluginComponents(root: string, manifest: PluginMani
   const mcpDecl = manifest?.mcpServers
   const mcpPaths = mcpServerPaths(root, mcpDecl)
 
-  const [commandFiles, agentFiles, hookBodies, mcpServers] = await Promise.all([
+  const [commands, agents, hookReads, mcp] = await Promise.all([
     mdFiles(commandPaths),
     mdFiles(agentPaths),
-    Promise.all(hookPaths.map(readJsonData)),
+    Promise.all(hookPaths.map(readJsonFile)),
     readMcpServers(mcpDecl, mcpPaths),
   ])
 
-  const hooks = [...(isRecord(hookDecl) ? [hookDecl] : []), ...hookBodies].reduce<number>((n, b) => n + countHooks(b), 0)
+  const hooks = [...(isRecord(hookDecl) ? [hookDecl] : []), ...hookReads.map((r) => r.data)].reduce<number>((n, b) => n + countHooks(b), 0)
 
   return {
-    commandFiles,
-    agentFiles,
+    commandFiles: commands.files,
+    agentFiles: agents.files,
     hooks,
-    mcpServers,
+    mcpServers: mcp.servers,
+    hookPaths,
     sourcePaths: [...commandPaths, ...agentPaths, ...hookPaths, ...mcpPaths],
+    errors: { commands: commands.errors, agents: agents.errors, hooks: readErrors(hookReads), mcpServers: mcp.errors },
   }
 }
 
@@ -297,30 +326,84 @@ export async function resolvePluginComponents(root: string, manifest: PluginMani
 export async function listPluginMcpServers(installPath: string): Promise<McpEntry[]> {
   const { manifest } = await readPluginManifest(installPath)
   const mcpDecl = manifest?.mcpServers
-  return readMcpServers(mcpDecl, mcpServerPaths(installPath, mcpDecl))
+  return (await readMcpServers(mcpDecl, mcpServerPaths(installPath, mcpDecl))).servers
 }
 
-/** Name + description of each `.md` component file (name defaults to the file's basename). */
-export async function readMdEntries(files: string[]): Promise<AgentEntry[]> {
-  const reads = await Promise.all(files.map((f) => window.api.config.readText(f)))
-  const out: AgentEntry[] = []
-  files.forEach((f, i) => {
-    if (!reads[i].exists) return
-    const base = f.slice(f.lastIndexOf('/') + 1)
-    const meta = parseSkillMeta(reads[i].text)
-    out.push({ id: f, name: meta.name ?? base.replace(/\.md$/, ''), description: meta.description })
+/** Name + description of each `.md` component file (name defaults to the file's basename), and the files that could not be read. */
+export async function readMdEntries(files: string[]): Promise<{ entries: AgentEntry[]; errors: SkillListError[] }> {
+  const entries: AgentEntry[] = []
+  const errors: SkillListError[] = []
+  const reads = await Promise.all(
+    files.map(async (path) => {
+      try {
+        return await window.api.config.readText(path)
+      } catch (e) {
+        return { exists: false, text: '', error: errorText(e) }
+      }
+    }),
+  )
+  files.forEach((path, i) => {
+    const r = reads[i]
+    if (r.error) errors.push({ path, error: r.error })
+    else if (r.exists) {
+      const meta = parseSkillMeta(r.text)
+      const base = path.slice(path.lastIndexOf('/') + 1)
+      entries.push({ id: path, name: meta.name ?? base.replace(/\.md$/, ''), description: meta.description })
+    }
   })
-  return out
+  return { entries, errors }
 }
 
-export async function listOrEmpty(
+/** The names in a folder. A missing folder is empty; one that could not be listed is empty with its `error`. */
+async function listNames(
   path: string,
   opts: { filesOnly?: boolean; dirsOnly?: boolean },
-): Promise<string[]> {
+): Promise<{ names: string[]; error: SkillListError | null }> {
   try {
     const r = await window.api.config.listDir(path, opts)
-    return r.entries.map((x) => x.name)
-  } catch {
-    return []
+    if (!r.ok) return { names: [], error: { path, error: r.error ?? 'failed to list directory' } }
+    return { names: r.entries.map((x) => x.name), error: null }
+  } catch (e) {
+    return { names: [], error: { path, error: errorText(e) } }
   }
+}
+
+/** The read failures of one plugin, by kind; leave out the kinds a screen does not show. */
+export interface PluginReadErrors {
+  manifest?: SkillListError[]
+  commands?: SkillListError[]
+  skills?: SkillListError[]
+  agents?: SkillListError[]
+  hooks?: SkillListError[]
+  mcpServers?: SkillListError[]
+}
+
+const uniqueByPath = (errors: SkillListError[]): SkillListError[] => [...new Map(errors.map((e) => [e.path, e])).values()]
+
+/** `<n> commands could not be read`; no count when a folder could not be listed, so the number is unknown. */
+function mdErrorsText(errors: SkillListError[], one: string): string | null {
+  if (errors.length === 0) return null
+  if (errors.some((e) => !e.path.endsWith('.md'))) return `${one}s could not be read`
+  return `${errors.length} ${one}${errors.length === 1 ? '' : 's'} could not be read`
+}
+
+/**
+ * The could-not-read text for a plugin, such as `2 commands could not be read · hooks could not be read`, and
+ * one `path: error` line per failure; null when everything read. A path reported twice for a kind counts once.
+ * Hooks and MCP servers get no count: one unreadable file can hold any number of them.
+ */
+export function pluginReadErrorsText(root: string, failures: PluginReadErrors): { text: string; detail: string } | null {
+  const of = (kind: keyof PluginReadErrors) => uniqueByPath(failures[kind] ?? [])
+  const texts = [
+    of('manifest').length > 0 ? 'manifest could not be read' : null,
+    mdErrorsText(of('commands'), 'command'),
+    skillErrorsText(of('skills'), `${root}/skills`),
+    mdErrorsText(of('agents'), 'agent'),
+    of('hooks').length > 0 ? 'hooks could not be read' : null,
+    of('mcpServers').length > 0 ? 'MCP servers could not be read' : null,
+  ].filter((t): t is string => t !== null)
+  if (texts.length === 0) return null
+  const { manifest = [], commands = [], skills = [], agents = [], hooks = [], mcpServers = [] } = failures
+  const all = uniqueByPath([...manifest, ...commands, ...skills, ...agents, ...hooks, ...mcpServers])
+  return { text: texts.join(' · '), detail: all.map((e) => `${e.path}: ${e.error}`).join('\n') }
 }

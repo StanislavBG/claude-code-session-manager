@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { readPluginManifest, resolvePluginComponents, readMdEntries } from '../../../lib/pluginContents'
-import { resolveInstalledPluginSkillsDir, listPluginSkills, skillErrorsText } from '../../../lib/pluginSkills'
+import { pluginReadErrorsText, readPluginManifest, resolvePluginComponents, readMdEntries } from '../../../lib/pluginContents'
+import { resolveInstalledPluginSkillsDir, listPluginSkills } from '../../../lib/pluginSkills'
 import { useConfigDirWatch } from '../../../lib/useConfigDirWatch'
 import { toast } from '../../../state/toast'
 
@@ -21,7 +21,7 @@ export interface PluginSkillsEntry {
   name: string
   items: PluginSkillItem[]
   error?: string
-  /** Set when some (or all) of its skills could not be read; `detail` has one `path: error` line for each. */
+  /** Set when its manifest or some (or all) of its skills or commands could not be read; `detail` has one `path: error` line for each. */
   skillErrors?: { text: string; detail: string }
 }
 
@@ -37,7 +37,7 @@ const byName = (a: PluginSkillItem, b: PluginSkillItem) => a.name.localeCompare(
 
 /** Skills (SKILL.md folders) then commands (manifest-declared + default `commands/`) of one install dir. */
 async function readPluginItems(plugin: string, installPath: string): Promise<Pick<PluginSkillsEntry, 'items' | 'skillErrors'>> {
-  const [skillsDir, { manifest }] = await Promise.all([
+  const [skillsDir, { manifest, errors: manifestErrors }] = await Promise.all([
     resolveInstalledPluginSkillsDir(installPath),
     readPluginManifest(installPath),
   ])
@@ -46,17 +46,20 @@ async function readPluginItems(plugin: string, installPath: string): Promise<Pic
     resolvePluginComponents(installPath, manifest),
   ])
   const commands = await readMdEntries(comps.commandFiles)
-  const failed = skillsDir ? skillErrorsText(skills.errors, skillsDir) : null
+  const failed = pluginReadErrorsText(installPath, {
+    manifest: manifestErrors,
+    commands: [...comps.errors.commands, ...commands.errors],
+    skills: skills.errors,
+  })
   const items = [
     ...skills.entries
       .map((s): PluginSkillItem => ({ kind: 'skills', plugin, name: s.name ?? s.id, path: s.path, description: s.description ?? undefined }))
       .sort(byName),
-    ...commands
+    ...commands.entries
       .map((c): PluginSkillItem => ({ kind: 'commands', plugin, name: c.name ?? c.id, path: c.id, description: c.description ?? undefined }))
       .sort(byName),
   ]
-  if (!failed) return { items }
-  return { items, skillErrors: { text: failed, detail: skills.errors.map((e) => `${e.path}: ${e.error}`).join('\n') } }
+  return failed ? { items, skillErrors: failed } : { items }
 }
 
 /**

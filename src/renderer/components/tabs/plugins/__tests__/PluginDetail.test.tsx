@@ -324,6 +324,95 @@ describe('PluginDetail WHAT IT ADDS card when reads fail', () => {
     expect(text()).toContain(EMPTY_TEXT)
   })
 
+  const ioError = async () => {
+    throw new Error('EIO')
+  }
+  const file = (p: string) => ({ name: p.slice(p.lastIndexOf('/') + 1), path: p, isDirectory: false, isFile: true, mtimeMs: 0, size: 0 })
+  /** Makes one config call fail for the given paths. */
+  function failFor(call: 'readJson' | 'readText' | 'listDir', paths: string[], fail: () => Promise<unknown> = ioError) {
+    const c = config()
+    const base = c[call]
+    c[call] = async (p, ...rest) => (paths.includes(p as string) ? fail() : base(p, ...rest))
+  }
+  function listFiles(dir: string, names: string[]) {
+    const c = config()
+    const { listDir } = c
+    c.listDir = async (p, o) => (p === dir ? { ok: true, error: null, entries: names.map((n) => file(`${dir}/${n}`)) } : listDir(p, o))
+  }
+
+  it.each<[string, () => void]>([
+    ['2 commands could not be read', () => {
+      listFiles(`${PATH}/commands`, ['a.md', 'b.md'])
+      failFor('readText', [`${PATH}/commands/a.md`, `${PATH}/commands/b.md`])
+    }],
+    ['commands could not be read', () => failFor('listDir', [`${PATH}/commands`], async () => ({ ok: false, error: 'EACCES', entries: [] }))],
+    ['1 agent could not be read', () => {
+      listFiles(`${PATH}/agents`, ['a.md'])
+      failFor('readText', [`${PATH}/agents/a.md`])
+    }],
+    ['agents could not be read', () => failFor('listDir', [`${PATH}/agents`])],
+    ['hooks could not be read', () => failFor('readJson', [`${PATH}/hooks/hooks.json`])],
+    ['MCP servers could not be read', () => failFor('readJson', [`${PATH}/.mcp.json`], async () => ({ ...none, exists: true, parseError: 'bad' }))],
+    ['manifest could not be read', () => failFor('readJson', [`${PATH}/.claude-plugin/plugin.json`])],
+    ['1 command could not be read · 2 skills could not be read', () => {
+      listFiles(`${PATH}/commands`, ['a.md'])
+      failFor('readText', [`${PATH}/commands/a.md`])
+      addSkills({ bad: ['x', 'y'] })
+    }],
+  ])('names the kind that failed, in the card and one toast: %s', async (expected, setup) => {
+    installEmptyPlugin()
+    setup()
+    await render()
+    expect(readError()).toBe(expected)
+    expect(err.mock.calls).toEqual([[`Failed to load plugin contents for commit-commands: ${expected}`]])
+    expect(text()).not.toContain('NOTHING')
+    expect(text()).not.toContain(EMPTY_TEXT)
+  })
+
+  it('keeps the readable commands beside an unreadable one', async () => {
+    installApi('1.0.1')
+    failFor('readText', [`${PATH}/commands/commit.md`])
+    await render()
+    expect(rows()).toBe(4)
+    expect(readError()).toBe('1 command could not be read')
+  })
+
+  describe('after a first load that throws', () => {
+    const watched = () => (config().watch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0] as string[])
+
+    it('watches the default locations that exist and reloads clean after a change there', async () => {
+      installApi('1.0.1')
+      // Only the check of the skills folder rejects, and only until it is repaired.
+      const c = config()
+      const { exists } = c
+      c.exists = async (p) => (p === `${PATH}/skills` ? ioError() : exists(p))
+      await render()
+      expect(readError()).toBe('contents could not be read')
+      expect(watched()).toEqual([[`${PATH}/commands`, `${PATH}/.claude-plugin/plugin.json`]])
+      c.exists = exists
+      await reload()
+      expect(readError()).toBeNull()
+      expect(rows()).toBe(5)
+    })
+
+    it('watches the install dir when no location can be checked, and the locations once they can', async () => {
+      installApi('1.0.1')
+      const repair = breakLoads()
+      await render()
+      expect(watched()).toEqual([[PATH]])
+      repair()
+      const onChanged = config().onChanged as unknown as ReturnType<typeof vi.fn>
+      await act(async () => {
+        onChanged.mock.calls.at(-1)![0]({ path: PATH })
+        await new Promise((r) => setTimeout(r, 300))
+      })
+      await flushAsync(30)
+      expect(readError()).toBeNull()
+      expect(rows()).toBe(5)
+      expect(watched().at(-1)).toContain(`${PATH}/commands`)
+    })
+  })
+
   it('still says NOTHING for a plugin that adds nothing', async () => {
     installEmptyPlugin()
     await render()

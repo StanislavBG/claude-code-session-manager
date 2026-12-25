@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const store = require('../chatReportStore.cjs');
+const held = require('../../scheduler/heldSchedulerTurns.cjs');
 const { applyReportResult } = require('../reportHandlerApply.cjs');
 
 const HANDLER = '7-report-settled-20261224000000000';
@@ -59,7 +60,9 @@ function setup(over = {}) {
     appendEvent: () => true,
     ...over,
   };
+  const heldCall = (name) => (...a) => { calls.push([name, ...a]); return held[name](...a); };
   const deps = {
+    held: { entriesFor: held.entriesFor, begin: heldCall('begin'), finish: heldCall('finish'), cancel: heldCall('cancel') },
     store: {
       ...store,
       markNoted: (...a) => { calls.push(['markNoted', ...a]); return store.markNoted(...a); },
@@ -76,6 +79,7 @@ function setup(over = {}) {
 }
 
 const state = () => store.findByHandler(HANDLER).state;
+const CHAT_STEPS = ['begin', 'markSent', 'sendPrompt', 'finish'];
 
 describe('handled result', () => {
   it('runs every action in order, notes the summary and appends one event', async () => {
@@ -137,7 +141,7 @@ describe('report goes to the chat', () => {
     const t = setup();
     const r = await applyReportResult({ job: j, structured }, t.deps);
     assert.equal(r.action, 'sent');
-    assert.deepEqual(t.names(), ['sendPrompt', 'markSent']);
+    assert.deepEqual(t.names(), CHAT_STEPS);
     const [[epicId, text, opts]] = t.of('sendPrompt');
     assert.equal(epicId, 'e1');
     assert.deepEqual(opts, { sessionId: 's1', cwd: '/p', origin: 'scheduler', heldKind: 'scheduler-notice' });
@@ -158,12 +162,45 @@ describe('report goes to the chat', () => {
     ['refused', () => ({ disposition: 'refused', reason: 'busy' })],
     ['unconfirmed', () => ({ disposition: 'unconfirmed', reason: 'no-window' })],
     ['throws', () => { throw new Error('boom'); }],
-  ])('leaves the entry applying when the send is not accepted: %s', async (_name, sendPrompt) => {
+  ])('a send that is not accepted is kept in the held store: %s', async (_name, sendPrompt) => {
     const t = setup({ sendPrompt });
     const r = await applyReportResult({ job: job('failed') }, t.deps);
-    assert.equal(r.action, 'unsent');
-    assert.equal(state(), 'applying');
+    assert.deepEqual(r, { action: 'sent' });
+    assert.equal(state(), 'sent');
     assert.equal(t.of('sendPrompt').length, 1);
+    assert.deepEqual(held.entriesFor('e1').map((e) => e.prompt), [t.of('sendPrompt')[0][1]]);
+  });
+
+  it.each(['completed', 'unknown-target'])('refused for good as %s: settled, one event, nothing kept', async (reason) => {
+    const t = setup({ sendPrompt: () => ({ disposition: 'refused', reason }) });
+    const r = await applyReportResult({ job: job('failed') }, t.deps);
+    assert.deepEqual(r, { action: 'unsent', error: `refused: ${reason}` });
+    assert.equal(state(), 'sent');
+    assert.deepEqual(held.entriesFor('e1'), []);
+    const events = t.of('appendEvent');
+    assert.equal(events.length, 1);
+    assert.ok(events[0][2].includes(`could not reach this chat (${reason})`));
+  });
+
+  it('begin fails: nothing is sent and the entry stays open', async () => {
+    const t = setup();
+    t.deps.held.begin = () => { throw new Error('disk full'); };
+    assert.deepEqual(await applyReportResult({ job: job('failed') }, t.deps), { action: 'unsent', error: 'disk full' });
+    assert.deepEqual(t.names(), []);
+    assert.equal(state(), 'applying');
+  });
+
+  it.each([
+    ['throws', () => { throw new Error('disk full'); }],
+    ['returns false', () => false],
+  ])('markSent %s: the begun entry is cancelled and nothing is sent', async (_name, markSent) => {
+    const t = setup();
+    t.deps.store.markSent = markSent;
+    const r = await applyReportResult({ job: job('failed') }, t.deps);
+    assert.equal(r.action, 'unsent');
+    assert.deepEqual(t.names(), ['begin', 'cancel']);
+    assert.deepEqual(held.entriesFor('e1'), []);
+    assert.equal(state(), 'applying');
   });
 });
 
@@ -173,7 +210,7 @@ describe('refused actions', () => {
     const t = setup(over);
     const r = await applyReportResult({ job: job(), structured }, t.deps);
     assert.equal(r.action, 'sent');
-    assert.deepEqual(t.names(), [...names, 'sendPrompt', 'markSent']);
+    assert.deepEqual(t.names(), [...names, ...CHAT_STEPS]);
     const text = t.of('sendPrompt')[0][1];
     assert.ok(text.endsWith(REPORT));
     assert.equal(state(), 'sent');
@@ -235,7 +272,7 @@ describe('refused actions', () => {
     store.open({ cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: REPORT, handlerSlug: 'h2' });
     const t = setup({ getPrd });
     await applyReportResult({ job: { slug: 'h2', status: 'completed' }, structured: result({ release: RELEASE }) }, t.deps);
-    assert.deepEqual(t.names(), ['sendPrompt', 'markSent']);
+    assert.deepEqual(t.names(), CHAT_STEPS);
   });
 });
 

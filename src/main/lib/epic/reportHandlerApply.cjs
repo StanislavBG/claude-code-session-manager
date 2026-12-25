@@ -6,13 +6,11 @@
  * plan, then note the outcome for the Epic chat. Whenever that cannot be done in
  * full, the original report goes to the chat with what was already applied.
  *
- * No I/O of its own: the store and every action are injected. A claim on the
+ * No I/O of its own: both stores and every action are injected. A claim on the
  * store entry comes first, so one report is applied at most once.
  */
 
 const { parseReportResult } = require('./reportHandlerSchema.cjs');
-
-const NOT_ACCEPTED = new Set(['refused', 'unconfirmed']);
 
 /** @param {unknown} err */
 function messageOf(err) {
@@ -129,29 +127,10 @@ function failureText(job, { applied, failure }, prompt) {
   ].join('\n');
 }
 
-/** Send once. A send that was not accepted leaves the entry 'applying' for the orphan sweep. */
-async function sendToChat(text, entry, deps) {
-  let error;
+/** Append one Epic timeline row. Returns what went wrong, or null. */
+async function appendOnce(text, entry, deps) {
   try {
-    const sent = await deps.sendPrompt(entry.epicId, text, {
-      sessionId: entry.sessionId, cwd: entry.cwd, origin: 'scheduler', heldKind: 'scheduler-notice',
-    });
-    // 'held' is accepted: the held-turn store keeps the turn (usage hold, or a
-    // send without an answer) and delivers it later.
-    if (NOT_ACCEPTED.has(sent?.disposition)) error = `${sent.disposition}: ${sent.reason ?? 'no reason given'}`;
-  } catch (err) {
-    error = messageOf(err);
-  }
-  if (error !== undefined) return { action: 'unsent', error };
-  deps.store.markSent(entry.handlerSlug);
-  return { action: 'sent' };
-}
-
-/** The Epic timeline row. The note already holds the outcome, so a failure here is only returned. */
-async function postEvent(job, result, created, entry, deps) {
-  const text = created.length ? `${result.summary}\n\nPRDs queued: ${created.join(', ')}` : result.summary;
-  try {
-    const ok = await deps.appendEvent(entry.cwd, entry.epicId, text, { prdSlug: job.slug });
+    const ok = await deps.appendEvent(entry.cwd, entry.epicId, text, { prdSlug: entry.handlerSlug });
     return ok === false || ok?.ok === false ? `event not appended: ${ok?.reason ?? 'refused'}` : null;
   } catch (err) {
     return messageOf(err);
@@ -159,22 +138,100 @@ async function postEvent(job, result, created, entry, deps) {
 }
 
 /**
- * Apply one finished report-handler job. Never throws.
- * - 'ignored': no entry, or the report is already claimed or settled.
- * - 'noted': every action applied. `error` is set when only the timeline event failed.
- * - 'sent': the original report went to the chat.
- * - 'unsent': the chat did not accept it; the entry stays 'applying'.
- * - 'error': the store failed.
- * @param {{ job: { slug: string, status: string }, structured?: unknown }} args
- * @param {{
+ * Move an open report from the report store to the held-turn store. Synchronous, so
+ * an app stop finds it in at least one of them. Throws when it could not be moved;
+ * the report is then still open.
+ * @returns {string | null} the held entry's id, or null when an entry already carries the report
+ */
+function moveToHeld(text, target, entry, { store, held }) {
+  const markSent = () => {
+    if (!store.markSent(entry.handlerSlug)) throw new Error('the report is no longer open');
+  };
+  if (held.entriesFor(entry.epicId).some((e) => e.prompt.includes(entry.prompt))) {
+    markSent();
+    return null;
+  }
+  const { id, created } = held.begin({
+    tabId: entry.epicId, prompt: text, kind: target.heldKind, reportKind: entry.kind, sessionId: target.sessionId, cwd: target.cwd,
+  });
+  try {
+    markSent();
+  } catch (err) {
+    if (created) held.cancel(id);
+    throw err;
+  }
+  return id;
+}
+
+/** True when the chat can never take the report. The target always names its session and cwd. */
+function isFinalRefusal(sent) {
+  return sent?.disposition === 'refused' && (sent.reason === 'completed' || sent.reason === 'unknown-target');
+}
+
+/**
+ * Give an open report to its chat: store it as a held turn, mark it sent, send it,
+ * apply the result. Never throws.
+ * - 'sent': the chat accepted it, or the held-turn store keeps it and sends it later.
+ * - 'unsent': it could not be stored, so nothing was sent and the report stays open; or
+ *   the chat refused it for good, which one timeline event says.
+ * @param {string} text the prompt; it contains entry.prompt
+ * @param {any} entry the chatReportStore entry
+ * @param {Pick<ApplyDeps, 'store'|'held'|'sendPrompt'|'appendEvent'>} deps
+ * @returns {Promise<{ action: 'sent'|'unsent', error?: string }>}
+ */
+async function sendToChat(text, entry, deps) {
+  const target = { sessionId: entry.sessionId, cwd: entry.cwd, origin: 'scheduler', heldKind: 'scheduler-notice' };
+  let id;
+  try {
+    id = moveToHeld(text, target, entry, deps);
+  } catch (err) {
+    return { action: 'unsent', error: messageOf(err) };
+  }
+  if (id === null) return { action: 'sent' };
+  let sent;
+  try {
+    sent = await deps.sendPrompt(entry.epicId, text, target);
+  } catch (err) {
+    sent = { disposition: 'unconfirmed', reason: messageOf(err) };
+  }
+  // No await before finish: a late answer must find its entry.
+  deps.held.finish(id, sent);
+  if (!isFinalRefusal(sent)) return { action: 'sent' };
+  const eventError = await appendOnce(
+    `Automatic report (${entry.kind}) from job ${entry.handlerSlug} could not reach this chat (${sent.reason}). It will not be sent again.`,
+    entry,
+    deps,
+  );
+  return { action: 'unsent', error: [`refused: ${sent.reason}`, eventError].filter(Boolean).join('; ') };
+}
+
+/** The Epic timeline row. The note already holds the outcome, so a failure here is only returned. */
+function postEvent(result, created, entry, deps) {
+  const text = created.length ? `${result.summary}\n\nPRDs queued: ${created.join(', ')}` : result.summary;
+  return appendOnce(text, entry, deps);
+}
+
+/**
+ * @typedef {{
  *   store: Pick<typeof import('./chatReportStore.cjs'), 'findByHandler'|'claim'|'markSent'|'markNoted'>,
+ *   held: Pick<typeof import('../scheduler/heldSchedulerTurns.cjs'), 'entriesFor'|'begin'|'finish'|'cancel'>,
  *   createPrds: (entries: object[]) => any,
  *   getPrd: (slug: string) => any,
  *   updatePrd: (args: object) => any,
  *   releasePlan: (args: object) => any,
  *   sendPrompt: (epicId: string, text: string, opts: object) => any,
  *   appendEvent: (cwd: string, epicId: string, text: string, meta: object) => any,
- * }} deps
+ * }} ApplyDeps
+ */
+
+/**
+ * Apply one finished report-handler job. Never throws.
+ * - 'ignored': no entry, or the report is already claimed or settled.
+ * - 'noted': every action applied. `error` is set when only the timeline event failed.
+ * - 'sent' | 'unsent': the original report was given to the chat; see sendToChat.
+ * - 'error': the store failed.
+ * @param {{ job: { slug: string, status: string }, structured?: unknown }} args
+ * @param {ApplyDeps} deps
  * @returns {Promise<{ action: 'ignored'|'noted'|'sent'|'unsent'|'error', applied?: string[], created?: string[], error?: string }>}
  */
 async function applyReportResult(args, deps) {
@@ -198,11 +255,11 @@ async function applyReportResult(args, deps) {
       return { ...(await sendToChat(failureText(job, run, entry.prompt), entry, deps)), applied, created };
     }
     store.markNoted(job.slug, parsed.value.summary);
-    const error = await postEvent(job, parsed.value, created, entry, deps);
+    const error = await postEvent(parsed.value, created, entry, deps);
     return { action: 'noted', applied, created, ...(error ? { error } : {}) };
   } catch (err) {
     return { action: 'error', error: messageOf(err) };
   }
 }
 
-module.exports = { applyReportResult };
+module.exports = { applyReportResult, sendToChat };

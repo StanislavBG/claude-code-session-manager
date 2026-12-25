@@ -23,6 +23,7 @@ const prdCreate = require('../lib/prd/prdCreate.cjs');
 const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 const chatReportStore = require('../lib/epic/chatReportStore.cjs');
 const heldSchedulerTurns = require('../lib/scheduler/heldSchedulerTurns.cjs');
+const { enqueueExternalPrompt } = require('../chatRunner.cjs');
 const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
 const os = require('node:os');
 const { gateTimeoutMs } = require('../lib/scheduler/definitionOfDone.cjs');
@@ -602,7 +603,7 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   const settleWith = async ({ cold = true, events = [checkin('1-a', 1), verdict('1-a', 'verified', 2)], ...over } = {}) => {
-    const { answer = async () => ({ disposition: 'delivered' }), ...reportDeps } = over;
+    const { answer = async () => ({ disposition: 'sent' }), ...reportDeps } = over;
     const send = vi.fn(answer);
     const readCacheState = vi.fn(() => ({ cold }));
     const deps = settleDeps(events, {
@@ -681,17 +682,31 @@ describe('runEpicSettle with sendEpicReport', () => {
     expect(again.res).toEqual({ action: 'none', reason: 'already-digested' });
   });
 
+  test('a digest sent under a usage hold leaves one stored entry and is recorded as held', async () => {
+    heldSchedulerTurns.setHoldProvider(() => ({ reason: 'utilization', detail: '5h window at 99%' }));
+    try {
+      const { res } = await settleWith({ cold: false, answer: enqueueExternalPrompt });
+      expect(res).toEqual({ action: 'digest-held' });
+      const { entries } = JSON.parse(fs.readFileSync(schedulerPaths.heldSchedulerTurnsPath(), 'utf8'));
+      expect(entries).toEqual([expect.objectContaining({
+        tabId: EPIC, kind: 'settle-digest', holdReason: 'utilization', holdDetail: '5h window at 99%', mayHaveRun: false,
+      })]);
+      expect(entries[0]).not.toHaveProperty('reason');
+    } finally { heldSchedulerTurns.setHoldProvider(null); }
+  });
+
   test.each([
     ['unconfirmed and could not be stored', { disposition: 'unconfirmed', reason: 'no-window' }],
     ['refused', { disposition: 'refused', reason: 'unknown-target' }],
   ])('a digest that was %s is recorded as not delivered, and the next settle reports it', async (_n, answer) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(heldSchedulerTurns, 'defer').mockImplementation(() => { throw new Error('disk full'); });
+    const begin = vi.spyOn(heldSchedulerTurns, 'begin').mockImplementation(() => { throw new Error('disk full'); });
     const { deps, res } = await settleWith({ cold: false, answer: async () => answer });
     expect(res).toEqual({ action: 'digest-undelivered' });
     expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
     const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
     expect(text).toContain(`not delivered (${answer.reason})`);
+    begin.mockRestore();
 
     const again = await settleWith({ cold: false, events: [
       checkin('1-a', 1), verdict('1-a', 'verified', 2),

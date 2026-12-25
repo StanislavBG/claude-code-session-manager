@@ -154,7 +154,7 @@ const jobLeftovers = require('./lib/scheduler/jobLeftovers.cjs');
 const planReviewHold = require('./scheduler/planReviewHold.cjs');
 const planReviewStore = require('./lib/scheduler/planReviewStore.cjs');
 const chatReportStore = require('./lib/epic/chatReportStore.cjs');
-const { applyReportResult } = require('./lib/epic/reportHandlerApply.cjs');
+const { applyReportResult, sendToChat: sendReportToChat } = require('./lib/epic/reportHandlerApply.cjs');
 const { routeReport } = require('./lib/epic/reportRouter.cjs');
 const { readChatCacheState } = require('./lib/epic/chatCacheState.cjs');
 const { buildPlanReviewInput, planReviewScopeFromPrd, clipObjective } = require('./lib/epic/planReviewInput.cjs');
@@ -3894,45 +3894,8 @@ async function drainHeldSchedulerTurns(deps = {}) {
 }
 
 const REPORT_HANDLER_PENDING_MS = 60 * 60 * 1000;
-const REPORT_ACCEPTED = new Set(['sent', 'queued', 'held']);
-const REPORT_UNDELIVERABLE = new Set(['completed', 'unknown-target']);
 /** The sweep in progress, or null. harvestReportHandler waits for it. */
 let orphanReportSweep = null;
-
-/**
- * Wrap a chat sender for automatic reports: a send with no confirmed delivery
- * (no answer, a throw, or a chat open in a terminal) goes to the held-turn store,
- * which waits for the late answer and resends once. It then resolves 'held'.
- * When the store fails, the send's own result is returned.
- */
-function keepUnconfirmedReport(sendPrompt) {
-  return async (tabId, prompt, extra) => {
-    let sent;
-    try {
-      sent = await sendPrompt(tabId, prompt, extra);
-    } catch (e) {
-      sent = { disposition: 'unconfirmed', reason: String(e?.message || e) };
-    }
-    const terminalAttached = sent?.disposition === 'refused' && sent.reason === 'terminal-attached';
-    if (sent?.disposition !== 'unconfirmed' && !terminalAttached) return sent;
-    // No await before defer: a late answer must find the entry.
-    try {
-      heldSchedulerTurns.defer({
-        tabId,
-        prompt,
-        kind: extra?.heldKind,
-        sessionId: extra?.sessionId,
-        cwd: extra?.cwd,
-        reason: 'unconfirmed-send',
-        attempt: { requestId: sent.requestId },
-      });
-    } catch (e) {
-      console.error('[scheduler] unconfirmed report not kept for a retry', tabId, e?.message ?? e);
-      return sent;
-    }
-    return { disposition: 'held', reason: 'unconfirmed-send' };
-  };
-}
 
 /** Ms when the row last became pending; NaN when no stamp is readable. */
 function pendingSinceMs(row) {
@@ -3972,20 +3935,8 @@ async function returnOrphanReport(entry, row, deps) {
   if (row?.status === 'pending') await cancelPendingHandler(row, deps.cancelRow);
   // The job may have settled its report while earlier ones were being sent.
   if (store.findByHandler(entry.handlerSlug)?.state !== entry.state) return;
-  const sent = await deps.sendPrompt(entry.epicId, orphanReportText(entry), {
-    sessionId: entry.sessionId, cwd: entry.cwd, origin: 'scheduler', heldKind: 'scheduler-notice',
-  });
-  if (REPORT_ACCEPTED.has(sent?.disposition)) {
-    store.markSent(entry.handlerSlug);
-  } else if (sent?.disposition === 'refused' && REPORT_UNDELIVERABLE.has(sent.reason)) {
-    store.markSent(entry.handlerSlug);
-    await deps.appendEvent(
-      entry.cwd,
-      entry.epicId,
-      `Automatic report (${entry.kind}) from job ${entry.handlerSlug} could not reach this chat (${sent.reason}). It will not be sent again.`,
-      { prdSlug: entry.handlerSlug },
-    );
-  }
+  const { error } = await sendReportToChat(orphanReportText(entry), entry, deps);
+  if (error) console.error('[scheduler] orphan report not sent', entry.handlerSlug, error);
 }
 
 async function sweepOrphanReports(deps) {
@@ -3995,10 +3946,11 @@ async function sweepOrphanReports(deps) {
   const readRows = deps.readRows ?? (async () => (await readQueue()).jobs || []);
   const sendDeps = {
     store,
+    held: heldSchedulerTurns,
     // 'clear' frees a later handler that waits for this one.
     cancelRow: deps.cancelRow
       ?? ((row) => remote.cancelJob(row.slug, { cwd: row.cwd, dependents: { action: 'clear' } })),
-    sendPrompt: keepUnconfirmedReport(deps.sendPrompt ?? enqueueExternalPrompt),
+    sendPrompt: deps.sendPrompt ?? enqueueExternalPrompt,
     appendEvent: deps.appendEvent ?? appendResponseEventIfKnown,
   };
   store.prune({ now });
@@ -4021,7 +3973,7 @@ async function sweepOrphanReports(deps) {
  *
  * Send back to its chat every automatic report whose report-handler job is gone
  * (parked, cancelled, archived, lost in a crash, never started) or stopped
- * half-way. A send that is not accepted leaves the report open for a later tick.
+ * half-way. A report that cannot be stored for its send stays open for a later tick.
  * Single-flight. Never rejects. Deps are injectable for tests.
  */
 function recoverOrphanReports(deps = {}) {
@@ -5263,21 +5215,81 @@ function epicChatSessionId(cwd, epicId) {
 }
 
 /**
+ * Keeps one direct report in the held-turn store from before its send until the
+ * send's result is known, except while a report-handler job holds it.
+ */
+function heldReportTurn({ epicId, kind, prompt, extra }) {
+  /** @type {string | null} */
+  let id = null;
+  let released = false;
+  return {
+    /** Store the report. False (logged) when it could not be stored. */
+    begin() {
+      try {
+        ({ id } = heldSchedulerTurns.begin({
+          tabId: epicId, prompt, kind: extra.heldKind, reportKind: kind, sessionId: extra.sessionId, cwd: extra.cwd,
+        }));
+        return true;
+      } catch (e) {
+        console.error('[scheduler] report not stored before its send', epicId, e?.message ?? e);
+        return false;
+      }
+    },
+    /** The report-handler store holds the report now. Throws when the entry stays. */
+    release() {
+      if (id === null) return;
+      heldSchedulerTurns.cancel(id);
+      id = null;
+      released = true;
+    },
+    /** The hand-off failed, so the chat gets the report after all: store it again. */
+    beginAgain() {
+      if (released) this.begin();
+    },
+    /** Apply the send's result; returns what the caller must see. */
+    finish(result) {
+      if (id === null) return result;
+      heldSchedulerTurns.finish(id, result);
+      if (result?.disposition === 'held') return result; // by the usage hold
+      const kept = heldSchedulerTurns.entriesFor(epicId).some((e) => e.id === id);
+      return kept ? { disposition: 'held', reason: 'unconfirmed-send' } : result;
+    },
+  };
+}
+
+/**
  * Send one automatic report to its Epic chat, or to a fresh report-handler job
  * when that chat's prompt cache has expired (reportRouter.cjs). The chat send
  * gets `extra` plus the cwd and chat session id, which a window that has not
- * loaded the Epic needs. An unconfirmed send is kept for a retry, except a
- * 'reply': its text is already an event on the asking chat. `deps.sendPrompt`
- * replaces the chat send; the other deps override routeReport's. Never throws.
+ * loaded the Epic needs.
+ *
+ * The report is in the held-turn store before anything else happens, so an app
+ * stop cannot lose it, and a send without a confirmed delivery is retried: that
+ * resolves { disposition: 'held', reason: 'unconfirmed-send' }. Not so a 'reply':
+ * its text is already an event on the asking chat. Never throws.
  * @param {{ cwd: string, epicId: string, kind: 'settled'|'reviewed'|'reply', prompt: string, extra?: object }} report
- * @param {Record<string, any>} [deps]
+ * @param {Record<string, any>} [deps] `sendPrompt` replaces the chat send. `onStored()` is
+ *   awaited once the report is stored, before it is routed; it is not called when storing
+ *   failed. The others override routeReport's.
  */
-function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt = enqueueExternalPrompt, ...deps } = {}) {
+async function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt = enqueueExternalPrompt, onStored, ...deps } = {}) {
   const sessionId = epicChatSessionId(cwd, epicId);
-  const send = kind === 'reply' ? sendPrompt : keepUnconfirmedReport(sendPrompt);
-  return routeReport({
+  const sendExtra = { ...extra, cwd, ...(sessionId ? { sessionId } : {}) };
+  // No await before begin.
+  const turn = kind === 'reply' ? null : heldReportTurn({ epicId, kind, prompt, extra: sendExtra });
+  if (turn?.begin() && onStored) {
+    try {
+      await onStored();
+    } catch (e) {
+      console.error('[scheduler] onStored failed; the report is sent anyway', epicId, e?.message ?? e);
+    }
+  }
+  const result = await routeReport({
     cwd, epicId, kind, prompt, sessionId,
-    send: () => send(epicId, prompt, { ...extra, cwd, ...(sessionId ? { sessionId } : {}) }),
+    send: () => {
+      turn?.beginAgain();
+      return sendPrompt(epicId, prompt, sendExtra);
+    },
   }, {
     isBusy: isTabBusy,
     isQueuePaused: async () => Boolean((await readQueue()).paused),
@@ -5285,7 +5297,9 @@ function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt = enq
     // cross-Epic duplicate guard is skipped.
     createPrd: (input) => prdCreate.createPrd(input, remote, { internalMint: true }),
     ...deps,
+    onTaken: () => turn?.release(),
   });
+  return turn ? turn.finish(result) : result;
 }
 
 function defaultScheduleSettle({ cwd, epicId }) {
@@ -5809,7 +5823,7 @@ async function harvestReportHandler(job, logPath, { readStructured, sendPrompt, 
     const entry = chatReportStore.findByHandler(job.slug);
     if (!entry) return;
     const res = await applyReportResult({ job, structured: readStructured(logPath) }, {
-      store: chatReportStore, ...reportHandlerActions(entry), sendPrompt: keepUnconfirmedReport(sendPrompt), appendEvent,
+      store: chatReportStore, held: heldSchedulerTurns, ...reportHandlerActions(entry), sendPrompt, appendEvent,
     });
     if (res.error) console.error(`[scheduler] harvestReportHandler: ${job.slug} ${res.action} — ${res.error}`);
   } catch (e) {

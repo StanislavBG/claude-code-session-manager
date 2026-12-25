@@ -128,6 +128,8 @@ async function handOff({ cwd, epicId, sessionId, kind, prompt }, deps) {
     throw new Error(`${input.slug} holds another report`);
   }
   try {
+    // No await since open: an app stop must not find the report in two stores.
+    deps.onTaken?.();
     return { slug: await createAndBind(input, store, deps.createPrd), queued: true };
   } catch (err) {
     if (release(store, input.slug)) throw err;
@@ -179,6 +181,8 @@ async function announce({ cwd, epicId }, slug, appendEvent = appendResponseEvent
  *   `isBusy(epicId)` and `isQueuePaused()`. Defaults exist for readCacheState, store,
  *   contextDigest(cwd, epicId), readEpicGoal(cwd, epicId), gitHead(cwd),
  *   appendEvent(cwd, epicId, text, meta), now() and env.
+ *   `onTaken()` is optional: called synchronously once the store holds the report, before its
+ *   job is created. When it throws, the hand-off fails. send() may still follow it.
  * @returns {Promise<any>} send()'s own result, `{ disposition: 'handed-off', slug }`, or
  *   `{ disposition: 'unconfirmed', reason }` when send() failed. `slug` is the queue slug, or the
  *   stored one when no job took the report and the orphan sweep will send it.

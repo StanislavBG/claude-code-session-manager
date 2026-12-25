@@ -218,6 +218,11 @@ function defer({ tabId, prompt, kind, sessionId, cwd, hold, attempt, reason } = 
   return entry;
 }
 
+/** Every stored entry of one tab, also one whose send is in flight. Read-only copies. */
+function entriesFor(tabId) {
+  return readEntries().filter((e) => e.tabId === tabId);
+}
+
 const SUMMARY_TAB_LIMIT = 20;
 
 /**
@@ -433,6 +438,7 @@ module.exports = {
   finish,
   cancel,
   defer,
+  entriesFor,
   summary,
   buildCoalescedPrompt,
   drain,

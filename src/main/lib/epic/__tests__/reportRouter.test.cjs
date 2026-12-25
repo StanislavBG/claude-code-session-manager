@@ -9,7 +9,7 @@ const { routeReport, chatTurnDigest } = require('../reportRouter.cjs');
 const store = require('../chatReportStore.cjs');
 const { transcriptPathFor } = require('../../../promptSessionTranscript.cjs');
 
-const SENT = Object.freeze({ disposition: 'delivered', requestId: 'r1' });
+const SENT = Object.freeze({ disposition: 'sent' });
 const NOW = Date.parse('2026-12-24T01:02:03.004Z');
 const BUILT_SLUG = 'report-settled-20261224010203004';
 
@@ -204,6 +204,23 @@ describe('routeReport hands a cold chat\'s report off', () => {
     assert.equal(slug, `6601-${BUILT_SLUG}`);
     assert.equal(store.findByHandler(BUILT_SLUG), null);
     assert.equal(store.findByHandler(slug).state, 'handling');
+  });
+
+  it('calls onTaken once the report is stored and before the PRD is created', async () => {
+    const seen = [];
+    const onTaken = () => { seen.push(store.findByHandler(BUILT_SLUG)?.state); };
+    const createPrd = async (input) => { seen.push('create'); return { ok: true, filename: `6601-${input.slug}.md` }; };
+    await setup({ deps: { onTaken, createPrd } }).run();
+    assert.deepEqual(seen, ['handling', 'create']);
+  });
+
+  it('onTaken is not called for a direct send; when it throws, the report is sent and no PRD is made', async () => {
+    const onTaken = vi.fn(() => { throw new Error('disk full'); });
+    await expectSentOnly(setup({ deps: { onTaken, readCacheState: () => ({ cold: false }) } }));
+    assert.equal(onTaken.mock.calls.length, 0);
+    const t = setup({ deps: { onTaken } });
+    await expectSentOnly(t);
+    assert.equal(t.createPrd.mock.calls.length, 0);
   });
 
   it('an app stop after createPrd and before bind leaves the report to the orphan sweep', async () => {

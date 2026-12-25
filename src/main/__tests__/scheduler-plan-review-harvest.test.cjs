@@ -445,7 +445,7 @@ describe('plan review harvest', () => {
       if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
       else process.env.SM_SCHEDULER_HOME = prevHome;
     });
-    const harvest = async (structured, { cold = true, planRows = rows(), answer = { disposition: 'delivered' }, ...over } = {}) => {
+    const harvest = async (structured, { cold = true, planRows = rows(), answer = { disposition: 'sent' }, ...over } = {}) => {
       const send = vi.fn(async () => answer);
       const createPrd = vi.fn(async () => ({ ok: true, filename: `${HANDLER}.md` }));
       const appendEvent = vi.fn(async () => true);

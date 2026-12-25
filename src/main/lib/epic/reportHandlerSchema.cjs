@@ -19,6 +19,7 @@ const { validateFixesShape, normalizeRiskTools, normalizePreflightField, PRD_BAT
 const { schemas } = require('../../ipcSchemas.cjs');
 const { isFixPlanSlug } = require('../scheduler/fixPlanSlug.cjs');
 const { MISS_KINDS } = require('../scheduler/validatorVerdictSchema.cjs');
+const { normalizeMissionBrief, MISSION_LIMITS } = require('../scheduler/missionBrief.cjs');
 
 /** @typedef {{ statement: string, id?: string, check?: { kind: string, spec?: unknown } }} CriterionObject */
 /** @typedef {string | CriterionObject} Criterion */
@@ -28,6 +29,7 @@ const { MISS_KINDS } = require('../scheduler/validatorVerdictSchema.cjs');
  *   title: string, slug: string, goal: string, acceptanceCriteria: Criterion[], implementationNotes: string,
  *   gate: string[], files: string[], dependsOn?: string[], fixes?: Fix[], agentType?: string, tag?: string,
  *   outOfScope?: string[], disposition?: 'append'|'new-head', preflight?: string, riskTools?: string[],
+ *   mission?: Record<string, unknown>,
  * }} ReportPrd
  */
 /**
@@ -49,7 +51,7 @@ const OUTCOMES = ['handled', 'needs-chat'];
 const DISPOSITIONS = ['append', 'new-head'];
 const TOP_KEYS = ['outcome', 'reason', 'summary', 'prds', 'updates', 'release'];
 const PRD_REQUIRED = ['title', 'slug', 'goal', 'acceptanceCriteria', 'implementationNotes', 'gate', 'files'];
-const PRD_KEYS = [...PRD_REQUIRED, 'dependsOn', 'fixes', 'agentType', 'tag', 'outOfScope', 'disposition', 'preflight', 'riskTools'];
+const PRD_KEYS = [...PRD_REQUIRED, 'dependsOn', 'fixes', 'agentType', 'tag', 'outOfScope', 'disposition', 'preflight', 'riskTools', 'mission'];
 const UPDATE_CHANGES = ['gate', 'files', 'acceptanceCriteria', 'dependsOn', 'bodyEdits'];
 /** An update rewrites these sections whole, so they cannot be mixed with text edits of the same body. */
 const SECTION_FIELDS = ['gate', 'files', 'acceptanceCriteria'];
@@ -80,6 +82,34 @@ const CRITERIA_SCHEMA = {
         },
       },
     ],
+  },
+};
+
+/** The shape only; missionBrief.cjs owns the rules and parseReportResult applies them. */
+const MISSION_SCHEMA = {
+  type: 'object',
+  description: 'Only for a mission loop: its brief, as in scheduler_create_prd. '
+    + `At most ${MISSION_LIMITS.qualitiesMax} qualities (kebab-case id, pass ${MISSION_LIMITS.passMin}-${MISSION_LIMITS.passMax}) `
+    + `and ${MISSION_LIMITS.roundsMax} rounds; references are committed, repo-relative files.`,
+  required: ['outcome', 'qualities'],
+  additionalProperties: false,
+  properties: {
+    outcome: STRING,
+    references: STRINGS,
+    limits: STRINGS,
+    tools: STRINGS,
+    craft: STRINGS,
+    qualities: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'name', 'guide', 'pass'],
+        additionalProperties: false,
+        properties: { id: STRING, name: STRING, guide: STRING, pass: { type: 'integer' } },
+      },
+    },
+    maxRounds: { type: 'integer' },
+    noGainRounds: { type: 'integer' },
   },
 };
 
@@ -122,6 +152,7 @@ const REPORT_HANDLER_SCHEMA = {
           disposition: { type: 'string', enum: DISPOSITIONS },
           preflight: STRING,
           riskTools: STRINGS,
+          mission: MISSION_SCHEMA,
         },
       },
     },
@@ -296,6 +327,10 @@ function checkPrd(v, where) {
   if (p.preflight !== undefined) {
     const r = normalizePreflightField(p.preflight);
     if (!r.ok) fail(`${where}.preflight: ${r.error}`);
+  }
+  if (p.mission !== undefined) {
+    const r = normalizeMissionBrief(p.mission);
+    if (!r.ok) fail(`${where}.mission: ${r.error}`);
   }
   checkApiShape(schemas.schedulerCreatePrd, p, where);
 }

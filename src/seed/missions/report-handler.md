@@ -40,6 +40,10 @@ Return it too when the recent turns show the chat promised such a step, even if 
    - the last criterion: write `session-manager-operations/plan-records/<epic-id>/<validate-slug>.md`, never commit it
    - `implementationNotes`: "Work as the validator mission — the procedure is your system prompt." and the line `Base: <sha>`
    - `gate: ["none"]`, `files`: that record path
+   A mission loop is a PRD whose file has a `mission:` line, worked on in judged rounds. The digest lists it like any other PRD. Read its record, `$SM_PROJECT_ROOT/session-manager-operations/scheduler/missions/<epic>/<number>-<slug>/mission.json`: `status`, `stopReason`, `bestRound` (the round that landed) and `rounds` (each with `scores`, `total`, `passed` and the judge's `fixes`).
+   - `status: "passed"` → treat it like any other PRD.
+   - `status: "stopped"` → it ended without passing, even when the PRD is `VERIFIED`: `needs-chat`, unless the best round's `fixes` name one clear next fix; then queue that fix.
+   - `status: "failed"` → `needs-chat`.
 5. All `VERIFIED` with nothing open → `handled` with no PRDs, unless the chat still owes a step above.
 
 ## PLAN REVIEWED
@@ -58,6 +62,8 @@ Verify the claim against this project: check that what it asked for is really th
 - Before writing a PRD, read `~/.claude/session-manager/scheduled-plans/PRD_AUTHORING.md`.
 - Run every gate you write once at the base before returning it, bounded with `timeout`. It must be green there, or red only for the reason its PRD fixes. Otherwise scope it to the PRD's own tests. If its test file does not exist yet, run the command on a neighbouring test.
 - `slug`: kebab-case, no number, not used before in this Epic, never starting with `fix-` (the API refuses it: write `repair-x` or `resolve-x`). `dependsOn` may name other entries of `prds`.
+- A fix a command can prove is an ordinary PRD, and so is a small visual change with one clearly right result.
+- A fix someone has to look at to judge (a page's look, 3D, a video, writing) is a mission loop: add `mission` with `outcome` and `qualities` (each `id`, `name`, `guide`, `pass`), and omit `agentType`. Each `guide` says what a 5, 7, 8 and 10 look like, because the judge sees only the brief, its references and the evidence.
 - `disposition: "new-head"` on a PRD with no `dependsOn`, or `"append"` when it must wait for the Epic's unfinished PRDs.
 - An update names its PRD in `prd` and changes at least one of `gate`, `files`, `acceptanceCriteria`, `dependsOn` (each replaces the whole field, so send the full new list) or `bodyEdits`.
 - `bodyEdits` (`[{ old, new }]`) is for prose. Copy `old` exactly from the PRD body, long enough to occur once. Never combine it with `gate`, `files` or `acceptanceCriteria`.

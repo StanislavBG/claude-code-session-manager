@@ -13,6 +13,11 @@ const prd = (over = {}) => ({
   files: ['src/retry.cjs'],
   ...over,
 });
+const mission = (over = {}) => ({
+  outcome: 'A page that reads at a glance',
+  qualities: [{ id: 'layout', name: 'Layout', guide: '5: crowded. 8: calm.', pass: 8 }],
+  ...over,
+});
 const update = (over = {}) => ({ prd: 'add-retry', gate: ['timeout 60 npm test'], ...over });
 const release = (over = {}) => ({
   validateSlug: 'validate-retry',
@@ -105,6 +110,28 @@ describe('reportHandlerSchema', () => {
     ['a preflight that needs a shell', { preflight: 'a | b' }, /preflight/],
     ['a malformed risk rule', { riskTools: ['!!'] }, /riskTools/],
   ])('refuses a PRD the API would refuse: %s', (_name, over, pattern) => assert.match(errorOf(handled({ prds: [prd(over)] })), pattern));
+
+  it('accepts a PRD with a mission brief and returns it as given', () => {
+    const full = mission({
+      references: ['docs/look.md'], limits: ['No new colours'], tools: ['Playwright'], craft: ['game-3d-assets'], maxRounds: 3, noGainRounds: 1,
+    });
+    const value = handled({ prds: [prd({ mission: mission() }), prd({ slug: 'b', mission: full })] });
+    const before = structuredClone(value);
+    assert.equal(errorOf(value), '');
+    assert.deepEqual(value, before);
+    const schema = REPORT_HANDLER_SCHEMA.properties.prds.items;
+    assert.ok(!schema.required.includes('mission'));
+    assert.deepEqual(Object.keys(schema.properties.mission.properties).sort(), Object.keys(full).sort());
+  });
+
+  it.each([
+    ['no qualities', { outcome: 'x' }, /^prds\[0\]\.mission: qualities/],
+    ['a pass mark above 10', mission({ qualities: [{ id: 'a', name: 'A', guide: 'g', pass: 11 }] }), /mission: qualities\[0\]\.pass/],
+    ['an unknown key', mission({ rounds: 3 }), /mission: .*rounds/],
+    ['too many rounds', mission({ maxRounds: 9 }), /mission: maxRounds/],
+    ['null', null, /^prds\[0\]\.mission: /],
+    ['text', 'make it nice', /^prds\[0\]\.mission: /],
+  ])('refuses a malformed mission: %s', (_name, bad, pattern) => assert.match(errorOf(handled({ prds: [prd({ mission: bad })] })), pattern));
 
   it('refuses two PRDs with one slug', () => assert.match(errorOf(handled({ prds: [prd(), prd()] })), /duplicate slug/));
 

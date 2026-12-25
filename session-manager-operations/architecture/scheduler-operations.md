@@ -296,6 +296,8 @@ handles it.
   The job edits nothing: it returns a decision, and the scheduler queues the PRDs, updates PRDs or
   releases the plan (`reportHandlerApply.cjs`). PRDs the chat did not queue can come from here. A
   second report for the same chat waits for the first one's job.
+- **Mission loops.** A new PRD may carry a `mission` brief; a build that cannot run one refuses it and the chat
+  gets the report. A finished mission loop is one PRD in the digest, never one message per round.
 - **What the chat sees.** A timeline event at hand-off and one with the outcome. Its next turn starts
   with a note of what the job did, or that the job is still running.
 - **A clean digest is still handled.** A `PLAN SETTLED` with everything VERIFIED still gets a handler

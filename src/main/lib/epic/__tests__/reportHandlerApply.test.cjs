@@ -8,6 +8,10 @@ const path = require('node:path');
 const store = require('../chatReportStore.cjs');
 const held = require('../../scheduler/heldSchedulerTurns.cjs');
 const { applyReportResult } = require('../reportHandlerApply.cjs');
+const { createPrdBatch } = require('../../prd/prdCreate.cjs');
+const { setMissionLoopReadyForTest, MISSION_LOOP_NOT_READY_ERROR } = require('../../scheduler/missionLoopSwitch.cjs');
+const config = require('../../../config.cjs');
+const { markProjectDir } = require('../../../../../tests/helpers/projectMarker.cjs');
 
 const HANDLER = '7-report-settled-20261224000000000';
 const REPORT = 'Plan settled.\n1 refuted: 12-old';
@@ -38,6 +42,11 @@ function prd(slug, extra = {}) {
 function result(extra = {}) {
   return { outcome: 'handled', reason: '', summary: 'Queued a repair.', prds: [], updates: [], release: null, ...extra };
 }
+
+const MISSION = {
+  outcome: 'A page that reads at a glance',
+  qualities: [{ id: 'layout', name: 'Layout', guide: '5: crowded. 8: calm.', pass: 8 }],
+};
 
 const RELEASE = { validateSlug: '20-validate-x', accepted: 1, rejected: [{ finding: 'f', reason: 'r' }] };
 
@@ -105,6 +114,15 @@ describe('handled result', () => {
     await applyReportResult({ job: job(), structured: result({ prds: [prd('repair-a'), prd('repair-b')] }) }, t.deps);
     const [[entries]] = t.of('createPrds');
     assert.deepEqual(entries.map((e) => [e.slug, e.sourcePromptId, e.cwd]), [['repair-a', 'e1', '/p'], ['repair-b', 'e1', '/p']]);
+  });
+
+  it('hands a mission brief to the batch create unchanged', async () => {
+    const t = setup();
+    const r = await applyReportResult({ job: job(), structured: result({ prds: [prd('better-page', { mission: MISSION }), prd('repair-b')] }) }, t.deps);
+    assert.equal(r.action, 'noted');
+    const [[entries]] = t.of('createPrds');
+    assert.deepEqual(entries[0].mission, MISSION);
+    assert.equal('mission' in entries[1], false);
   });
 
   it('skips empty prds, updates and release', async () => {
@@ -225,6 +243,32 @@ describe('refused actions', () => {
     );
     assert.match(text, /repair-b: dup slug/);
     assert.match(text, /Already applied: nothing/);
+  });
+
+  it('a build that cannot run a mission loop: the real batch create refuses, the chat gets the report', async () => {
+    const cwd = path.join(fs.realpathSync(home), 'project');
+    fs.mkdirSync(cwd);
+    markProjectDir(cwd);
+    config.addAllowedRoot(cwd);
+    let numbers = 0;
+    const remote = { allocateParallelGroup: async () => 900 + numbers++ };
+    setMissionLoopReadyForTest(false);
+    try {
+      const text = await refused(
+        { createPrds: (entries) => createPrdBatch(entries.map((e) => ({ ...e, cwd })), remote) },
+        { ...FULL(), prds: [prd('repair-a'), prd('better-page', { mission: MISSION })] },
+        ['createPrds'],
+      );
+      assert.ok(text.includes(`better-page: ${MISSION_LOOP_NOT_READY_ERROR}`), text);
+      assert.match(text, /Already applied: nothing/);
+    } finally {
+      setMissionLoopReadyForTest(null);
+    }
+  });
+
+  it('a malformed mission: nothing is applied and the lead names the field', async () => {
+    const text = await refused({}, { ...FULL(), prds: [prd('better-page', { mission: { outcome: 'x' } })] }, []);
+    assert.match(text.split('\n')[0], /not valid: prds\[0\]\.mission: qualities/);
   });
 
   it('update refused: the release does not run, applied work is listed', async () => {

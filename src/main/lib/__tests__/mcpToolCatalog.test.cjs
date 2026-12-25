@@ -329,6 +329,9 @@ test('agent_list takes one optional cwd, sits in the agents group and its descri
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'agent_list');
   expect(entry.group).toBe('agents');
   expect(tool.description).toBe(composeDescription(entry));
+  expect(tool.description).toContain('missions');
+  expect(tool.description).toContain('`kind`');
+  expect(tool.inputSchema.properties.cwd.description).toContain('missions');
 });
 
 test('epic_get with both id and externalRef is refused before any admin call', async () => {

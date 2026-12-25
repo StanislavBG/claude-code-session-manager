@@ -54,7 +54,7 @@ fails when it is out of date. For one tool in depth, call `session_manager_help`
 | `macro_delete` | macros | `id` | Delete one saved macro. |
 | `epic_list` | epics | `cwd` | List the open sessions of one project and what state each is in. |
 | `epic_get` | epics | `cwd`, one of `id` / `externalRef` | Read one session by its id or by the outside reference it was opened with. |
-| `agent_list` | agents | — | List the agents you can launch and the model each one runs on. |
+| `agent_list` | agents | — | List the agents and missions you can launch and the model each one runs on. |
 | `task_list` | tasks | `cwd` | List a project's Tasks with their status, model and cost. |
 | `task_get` | tasks | `cwd`, `id` | Read one Task in full, with its prompt and output. |
 | `sm_get` | epics | `op` | Read anything in Session Manager; call ops.list first. |

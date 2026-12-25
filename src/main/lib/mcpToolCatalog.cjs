@@ -1008,14 +1008,16 @@ const MCP_TOOL_CATALOG = [
   {
     name: 'agent_list',
     group: 'agents',
-    purpose: "Read-only list of this machine's agent library via the session-manager app's admin API "
-      + '(GET /admin/agents) — the same roster a script gets, sorted by name: each agent\'s name, title, description, '
-      + 'model, effort, tags, tools, executorOnly, agentCli and path, never the instructions. With `cwd`, each agent '
-      + 'also carries `resolved` { modelId, modelSource, effort, effortSource } for that project, or null when it '
+    purpose: "Read-only list of the installed agents and the missions, via the session-manager app's admin API "
+      + '(GET /admin/agents), sorted by name. Each row has `kind` (\'agent\' or \'mission\'), name, title, description, '
+      + 'model, effort, tags, tools, executorOnly, agentCli and path, never the instructions. A name appears once, '
+      + "as the file that would run. A project's own missions are listed only with `cwd`; each row then also "
+      + 'carries `resolved` { modelId, modelSource, effort, effortSource } for that project, or null when it '
       + 'cannot be resolved.',
-    summary: 'List the agents you can launch and the model each one runs on.',
-    whenToUse: 'Use to see which agents exist and which model and effort each one pins, before naming an '
-      + 'agentType in a PRD or a macro. Pass `cwd` to see what each agent resolves to in that project.',
+    summary: 'List the agents and missions you can launch and the model each one runs on.',
+    whenToUse: 'Use before naming an agentType in a PRD or a macro, to see which agents and missions exist and '
+      + "which model and effort each one pins. Pass `cwd` to add that project's missions and see what each row "
+      + 'resolves to there.',
     whenNotToUse: 'Do not use this to create, edit or delete an agent — it is read-only. Do not use it to list '
       + 'saved macros; use macro_list. A `cwd` that is not an absolute path to a project with a '
       + 'session-manager-operations folder is refused.',

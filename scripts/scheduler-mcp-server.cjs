@@ -825,7 +825,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        cwd: { type: 'string', description: "Optional: absolute project path; when given, each agent also carries the model and effort it resolves to there" },
+        cwd: { type: 'string', description: "Optional: absolute project path; when given, the answer also has that project's missions, and each row carries the model and effort it resolves to there" },
       },
     },
   },

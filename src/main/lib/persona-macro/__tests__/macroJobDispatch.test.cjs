@@ -123,16 +123,85 @@ test('gate is one quoted node entry with absolute path and baked time', async ()
 
 test('active row refuses; stale newest row is archived', async () => {
   for (const status of ['pending', 'held', 'running']) {
-    const d = mk({ listRows: async () => [{ slug: 'x', status, macroId: 'builtin-demo-video', cwd: '/tmp/proj' }] });
-    const r = await dispatchMacroJob(base, d);
-    expect(r).toEqual({ ok: false, error: 'Demo Video is already building', activeSlug: 'x' });
+    const listReviews = vi.fn(async () => []);
+    const d = mk({ listReviews, listRows: async () => [{ slug: 'x', status, macroId: 'builtin-project-home', cwd: '/tmp/proj' }] });
+    const r = await dispatchMacroJob({ ...base, macroId: 'builtin-project-home', extraInstructions: 'Page: FAQ' }, d);
+    expect(r).toEqual({ ok: false, error: `${BUILTIN_MACROS.find((m) => m.id === 'builtin-project-home').label} is already building`, activeSlug: 'x' });
     expect(d.createPrd).not.toHaveBeenCalled();
+    expect(listReviews).not.toHaveBeenCalled();
+    const matrix = mk({ listRows: async () => [{ slug: 'm', status, macroId: 'builtin-competitor-matrix', cwd: '/tmp/proj' }] });
+    expect(await dispatchMacroJob({ ...base, macroId: 'builtin-competitor-matrix', extraInstructions: 'Competitors: Foo' }, matrix))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/ is already building$/), activeSlug: 'm' });
   }
   const other = mk({ listRows: async () => [{ slug: 'y', status: 'running', macroId: 'other', cwd: '/tmp/proj' }] });
   expect((await dispatchMacroJob(base, other)).ok).toBe(true);
-  const d = mk({ listRows: async () => [{ slug: 'old', status: 'needs_review', macroId: 'builtin-demo-video', cwd: '/tmp/proj' }] });
-  expect((await dispatchMacroJob(base, d)).ok).toBe(true);
+  const d = mk({ listRows: async () => [{ slug: 'old', status: 'needs_review', macroId: 'builtin-project-home', cwd: '/tmp/proj' }] });
+  expect((await dispatchMacroJob({ ...base, macroId: 'builtin-project-home' }, d)).ok).toBe(true);
   expect(d.archivePrd).toHaveBeenCalledWith('old', '/tmp/proj');
+});
+
+const videoRow = (slug, entry, status = 'running', over = {}) => ({
+  slug, status, macroId: 'builtin-demo-video', cwd: '/tmp/proj',
+  ...(entry ? { artifactPaths: [`session-manager-operations/project-pages/videos/${entry}/index.html`] } : {}), ...over,
+});
+
+test('two new videos both queue while another video of the same macro is active', async () => {
+  for (const status of ['pending', 'held', 'running']) {
+    const rows = [videoRow('1-a', 'vid-other', status), videoRow('2-unknown', null, status)];
+    const d = mk({ listRows: async () => rows });
+    const ids = [];
+    for (let press = 0; press < 2; press++) {
+      const r = await dispatchMacroJob(base, d);
+      expect(r.ok).toBe(true);
+      ids.push(r.entryId);
+      rows.push(videoRow(r.slug, r.entryId, 'pending'));
+    }
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(d.createPrd).toHaveBeenCalledTimes(2);
+  }
+});
+
+test('a rebuild of a video entry that is already building is refused', async () => {
+  for (const status of ['pending', 'held', 'running']) {
+    const d = mk({ listRows: async () => [videoRow('1-a', 'vid-other', status), videoRow('2-b', 'vid-b', status)] });
+    expect(await dispatchMacroJob({ ...base, extraInstructions: 'Replace entry: vid-b' }, d))
+      .toEqual({ ok: false, error: 'Demo Video is already building this video', activeSlug: '2-b' });
+    expect(d.createPrd).not.toHaveBeenCalled();
+  }
+});
+
+test('a committing video tool row is tied to its entry by the review record; a failed read counts as no reviews', async () => {
+  const rows = [{ slug: '7-short-video-build-1', status: 'running', macroId: 'mac-tool1', cwd: '/tmp/proj', files: ['videos'] }];
+  const press = (listReviews, id) => dispatchMacroJob(
+    { ...tbase, extraInstructions: `Replace entry: ${id}` },
+    mk({ macros: [tool({ repoPaths: ['videos'] })], listRows: async () => rows, listReviews }),
+  );
+  const reviews = async () => [{ entryId: 'vid-r1', dispatch: { slug: 'short-video-build-1' } }];
+  expect(await press(reviews, 'vid-r1')).toEqual({ ok: false, error: 'Short Video is already building this video', activeSlug: '7-short-video-build-1' });
+  expect((await press(reviews, 'vid-r2')).ok).toBe(true);
+  expect((await press(async () => { throw new Error('unreadable'); }, 'vid-r1')).ok).toBe(true);
+  expect((await press(() => { throw new Error('unreadable'); }, 'vid-r1')).ok).toBe(true);
+  expect((await press(undefined, 'vid-r1')).ok).toBe(true);
+});
+
+test('reviews are read only for a video press that has rows of its macro', async () => {
+  const listReviews = vi.fn(async () => []);
+  await dispatchMacroJob(base, mk({ listReviews, listRows: async () => [{ slug: 'z', status: 'running', macroId: 'other', cwd: '/tmp/proj' }] }));
+  expect(listReviews).not.toHaveBeenCalled();
+  await dispatchMacroJob(base, mk({ listReviews, listRows: async () => [videoRow('1-a', 'vid-a')] }));
+  expect(listReviews).toHaveBeenCalledTimes(1);
+});
+
+test("a video press archives only its own entry's failed row, never another video's", async () => {
+  for (const status of ['needs_review', 'failed']) {
+    const rows = [videoRow('1-mine', 'vid-b', status, { lastRunAt: 1 }), videoRow('2-other', 'vid-other', status, { lastRunAt: 9 }), videoRow('3-unknown', null, status, { lastRunAt: 10 })];
+    const fresh = mk({ listRows: async () => rows });
+    expect((await dispatchMacroJob(base, fresh)).ok).toBe(true);
+    expect(fresh.archivePrd).not.toHaveBeenCalled();
+    const again = mk({ listRows: async () => rows });
+    expect((await dispatchMacroJob({ ...base, extraInstructions: 'Replace entry: vid-b' }, again)).ok).toBe(true);
+    expect(again.archivePrd.mock.calls).toEqual([['1-mine', '/tmp/proj']]);
+  }
 });
 
 test('errors: no job, empty epic, createPrd failure', async () => {
@@ -582,21 +651,23 @@ test('dispatch through the real createPrd writes voiceId into the PRD frontmatte
 });
 
 test('ignoreActiveSlug skips exactly that active row', async () => {
-  const row = (slug) => ({ slug, status: 'running', macroId: 'builtin-demo-video', cwd: '/tmp/proj' });
+  const row = (slug) => videoRow(slug, 'vid-b');
+  const press = { ...base, extraInstructions: 'Replace entry: vid-b', review: { decision: 'approved', at: 'now' } };
   const own = mk({ listRows: async () => [row('X')] });
-  expect((await dispatchMacroJob({ ...base, ignoreActiveSlug: 'X' }, own)).ok).toBe(true);
+  expect((await dispatchMacroJob({ ...press, ignoreActiveSlug: 'X' }, own)).ok).toBe(true);
   expect(own.createPrd).toHaveBeenCalledTimes(1);
   const other = mk({ listRows: async () => [row('Y')] });
-  const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'X' }, other);
+  const r = await dispatchMacroJob({ ...press, ignoreActiveSlug: 'X' }, other);
   expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/already building/), activeSlug: 'Y' });
 });
 
 test('ignoreActiveSlug matches the numbered queue row of an unnumbered dispatch slug', async () => {
-  const row = (slug) => ({ slug, status: 'running', macroId: 'builtin-demo-video', cwd: '/tmp/proj' });
+  const row = (slug) => videoRow(slug, 'vid-b');
+  const press = { ...base, extraInstructions: 'Replace entry: vid-b', review: { decision: 'approved', at: 'now' } };
   const own = mk({ listRows: async () => [row('3452-demo-video-build-mxxldzr6i6e')] });
-  expect((await dispatchMacroJob({ ...base, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, own)).ok).toBe(true);
+  expect((await dispatchMacroJob({ ...press, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, own)).ok).toBe(true);
   const other = mk({ listRows: async () => [row('3453-demo-video-build-other')] });
-  const r = await dispatchMacroJob({ ...base, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, other);
+  const r = await dispatchMacroJob({ ...press, ignoreActiveSlug: 'demo-video-build-mxxldzr6i6e' }, other);
   expect(r).toMatchObject({ ok: false, activeSlug: '3453-demo-video-build-other' });
 });
 

@@ -572,12 +572,18 @@ test('autoApproveScripted: its own running review row does not block the final d
   expect(ctx.deps.createPrd).toHaveBeenCalledTimes(1);
 });
 
-test('autoApproveScripted: another running row of the same tool still refuses', async () => {
+test("autoApproveScripted: another video's running row does not block", async () => {
   const ctx = await setup();
-  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: 'short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: 'short-video-build-9', macroId: 'tool-v', cwd: ctx.cwd, status: 'running', artifactPaths: [videoReview.REVIEW_MATERIAL_REL.replace('{id}', 'vid-other')] }]);
+  expect(await autoApproveScripted(ctx.cwd, ENTRY, { caller })).toMatchObject({ ok: true, stage: 'final' });
+});
+
+test('autoApproveScripted: another running row of the same video still refuses', async () => {
+  const ctx = await setup();
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: 'short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running', artifactPaths: [videoReview.REVIEW_MATERIAL_REL.replace('{id}', ENTRY)] }]);
   const r = await autoApproveScripted(ctx.cwd, ENTRY, { caller });
   expect(r.ok).toBe(false);
-  expect(r.error).toMatch(/already building/);
+  expect(r.error).toMatch(/already building this video/);
   expect(ctx.deps.createPrd).not.toHaveBeenCalled();
   expect(fs.existsSync(decisionPath(ctx.cwd))).toBe(false);
 });
@@ -604,10 +610,10 @@ function retryDeps(ctx, over = {}) {
   };
 }
 
-test('retry: a refused approval waits while something builds, then dispatches exactly one final run', async () => {
+test('retry: a refused approval waits while another run of the same video builds, then dispatches exactly one final run', async () => {
   const ctx = await setup();
   const deps = retryDeps(ctx);
-  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: '9-short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running' }]);
+  ctx.deps.loadJobs.mockImplementation(async () => [{ slug: '9-short-video-build-other', macroId: 'tool-v', cwd: ctx.cwd, status: 'running', artifactPaths: [videoReview.REVIEW_MATERIAL_REL.replace('{id}', ENTRY)] }]);
   for (let i = 0; i <= MAX_FAILURES; i++) expect(await retryScriptedApprovals(deps)).toEqual({ approved: [], failed: [] });
   expect(deps.appendAuditEvent).not.toHaveBeenCalled();
   ctx.deps.loadJobs.mockImplementation(async () => []);
@@ -732,7 +738,7 @@ for (const ref of ['post:a', undefined]) {
     const p = await scriptedProject();
     await p.add('vid-old', { ref });
     await p.add('vid-new', { ref });
-    p.jobs.push({ slug: 'other-video', macroId: DEMO, cwd: p.cwd, status: 'running' });
+    p.jobs.push({ slug: 'other-run', macroId: DEMO, cwd: p.cwd, status: 'running', artifactPaths: [videoReview.REVIEW_MATERIAL_REL.replace('{id}', 'vid-new')] });
     expect(await p.run()).toEqual({ approved: [], failed: [] });
     expect([await p.status('vid-old'), await p.status('vid-new')]).toEqual(['waiting', 'waiting']);
     p.jobs.length = 0;
@@ -765,7 +771,7 @@ for (const ref of ['post:a', undefined]) {
   });
 }
 
-test('retry: duplicates are closed while another build runs, a closed session\'s too', async () => {
+test('retry: while one video builds, its duplicates are closed (a closed session\'s too) and another video is queued', async () => {
   const p = await scriptedProject();
   await p.add('vid-dup', { ref: 'post:a' });
   await p.add('vid-win', { ref: 'post:a' });
@@ -773,10 +779,10 @@ test('retry: duplicates are closed while another build runs, a closed session\'s
   expect((await autoApproveScripted(p.cwd, 'vid-win')).ok).toBe(true);
   await p.finalJob('vid-win', 'running');
   p.sessions['e-vid-dup'].status = 'completed';
-  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(await p.run()).toEqual({ approved: ['vid-other'], failed: [] });
   expect(await p.status('vid-dup')).toBe('superseded');
-  expect(await p.status('vid-other')).toBe('waiting');
-  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(await p.status('vid-other')).toBe('approved');
+  expect(p.createPrd).toHaveBeenCalledTimes(2);
 });
 
 test('two duplicates settled at the same moment start one build', async () => {

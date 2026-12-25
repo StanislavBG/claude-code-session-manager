@@ -19,6 +19,8 @@
  * or 'final') — it records the entry's review dispatch (dispatch.json), so the
  * review card, Approve, Ask for changes and Retry can re-dispatch it. A plain
  * Demo Video press (stage null) records nothing.
+ * It also passes the project's reviews to dispatch, which refuses a video press
+ * only when that same video already has a build.
  * Before dispatching a library 'project-video' tool with a job it runs
  * checkProjectVideoToolRunnable; a refusal returns { ok: false, error } with
  * no PRD written and the job-not-queued notice. Built-ins are never checked.
@@ -114,6 +116,7 @@ async function runToolJob(deps = {}, { cwd, macroId, epicId, extraInstructions, 
       createPrd: deps.createPrd,
       listRows: async () => deps.loadJobs(),
       archivePrd: (slug, rowCwd) => deps.archivePrd(slug, rowCwd),
+      listReviews: async () => (deps.videoReview || defaultVideoReview()).listReviews(cwd),
       macros,
     };
     if (deps.builtins) dispatchDeps.builtins = deps.builtins;

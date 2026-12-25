@@ -17,6 +17,9 @@
  * default voiceId, else nothing; handed to createPrd as `voiceId` (PRD
  * frontmatter, which the scheduler exports as SM_VOICE_ID) and named in the
  * job's implementation notes as a 'Voice: <id>' line.
+ * Several videos of one macro may be queued at once: a video press is refused
+ * only when its own entry already has an active row, and the scheduler decides
+ * when each build runs. Pages and other macros allow one active row per macro.
  *
  * Plain Node, no Electron imports; all I/O is injected.
  */
@@ -24,6 +27,7 @@
 const path = require('node:path');
 const { BUILTIN_MACROS } = require('./builtinMacros.cjs');
 const { kebabCase } = require('../util/kebabCase.cjs');
+const { jobEntryId } = require('./macroJobEntry.cjs');
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { PRD_EFFORT_LEVELS } = require('../prd/prdFrontmatter.cjs');
 const { renderMacroPrompt } = require('./macroLibrary.cjs');
@@ -123,9 +127,20 @@ function stageFor(tool, builtin, review, reviewStage) {
   return reviewStage === true || decision === 'changes' ? 'review' : null;
 }
 
+// The macro's rows that count against this press: for a video only those of the
+// same entry (a row whose entry is unknown never counts), else all of them.
+async function rowsForPress(rows, { entryKind, entryId, listReviews }) {
+  if (entryKind !== 'video' || !rows.length) return rows;
+  let reviews = [];
+  try {
+    if (typeof listReviews === 'function') reviews = await listReviews();
+  } catch { /* unreadable reviews count as no reviews */ }
+  return rows.filter((r) => jobEntryId(r, reviews) === entryId);
+}
+
 async function dispatchMacroJob(
   { cwd, macroId, epicId, extraInstructions, effort, inputValues, review, reviewStage, voiceId, ignoreActiveSlug } = {},
-  { createPrd, listRows, archivePrd, builtins = BUILTIN_MACROS, macros = [], now = Date.now } = {},
+  { createPrd, listRows, archivePrd, listReviews, builtins = BUILTIN_MACROS, macros = [], now = Date.now } = {},
 ) {
   const builtin = (builtins || []).find((m) => m && m.id === macroId);
   const tool = builtin ? null : resolveProjectTool(macros, macroId, cwd);
@@ -169,11 +184,14 @@ async function dispatchMacroJob(
   } catch (e) {
     return { ok: false, error: `could not read queue: ${e?.message ?? e}` };
   }
-  const mine = rows.filter((r) => r && r.macroId === macroId && (!r.cwd || r.cwd === cwd));
+  const macroRows = rows.filter((r) => r && r.macroId === macroId && (!r.cwd || r.cwd === cwd));
+  const mine = await rowsForPress(macroRows, { entryKind, entryId, listReviews });
   // Queue rows carry an NN- prefix; the slug a dispatch returns (and dispatch.json records) does not.
   const ignore = typeof ignoreActiveSlug === 'string' && ignoreActiveSlug ? bareSlug(ignoreActiveSlug) : null;
   const active = mine.find((r) => ACTIVE.has(r.status) && !(ignore && bareSlug(r.slug) === ignore));
-  if (active) return { ok: false, error: `${macro.label} is already building`, activeSlug: active.slug };
+  if (active) {
+    return { ok: false, error: `${macro.label} is already building${entryKind === 'video' ? ' this video' : ''}`, activeSlug: active.slug };
+  }
 
   // Newest row decides: a stale needs_review/failed attempt is archived so the
   // retry is not blocked by (or confused with) it.

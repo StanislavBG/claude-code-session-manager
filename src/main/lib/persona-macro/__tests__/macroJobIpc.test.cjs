@@ -400,6 +400,31 @@ describe('runToolJob — project-video runnable check', () => {
   });
 });
 
+describe('runToolJob — reviews for the same-video check', () => {
+  const repoTool = tool({ job: { estimateMinutes: 10, repoPaths: ['videos'] } });
+  const press = (listReviews, entry) => {
+    const { deps } = setup({
+      listMacros: vi.fn(async () => [repoTool]),
+      loadJobs: vi.fn(async () => [{ slug: '7-short-1', macroId: 'tool-v', status: 'running', cwd: '/p', files: ['videos'] }]),
+      videoReview: { recordDispatch: vi.fn(async () => ({ ok: true })), listReviews },
+    });
+    return runToolJob(deps, { cwd: '/p', macroId: 'tool-v', epicId: 'e1', inputValues: { topic: 'cats' }, extraInstructions: `Replace entry: ${entry}` });
+  };
+
+  it("passes the project's reviews, so only the entry already building is refused", async () => {
+    const listReviews = vi.fn(async () => [{ entryId: 'vid-a', dispatch: { slug: 'short-1' } }]);
+    expect(await press(listReviews, 'vid-a')).toEqual({ ok: false, error: 'Short video is already building this video', activeSlug: '7-short-1' });
+    expect(listReviews).toHaveBeenCalledWith('/p');
+    expect((await press(listReviews, 'vid-b')).ok).toBe(true);
+  });
+
+  it('a reviews read that throws counts as no reviews', async () => {
+    const listReviews = vi.fn(async () => { throw new Error('unreadable'); });
+    expect((await press(listReviews, 'vid-a')).ok).toBe(true);
+    expect(listReviews).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ignoreActiveSlug forwarding', () => {
   it('runToolJob forwards ignoreActiveSlug only when given', async () => {
     const dispatchMacroJob = vi.fn(async () => ({ ok: true, slug: 's' }));

@@ -52,7 +52,7 @@ const STANDSTILL_HOLD_MINUTES = 20;
 const MAX_NAMED_BLOCKED = 10;
 
 const { findStandstillStops, pendingBehind } = require('./standstill.cjs');
-const { JOB_BUDGET_FACTOR, JOB_BUDGET_FLOOR_MS, JOB_BUDGET_CEILING_MS } = require('./schedulerConfig.cjs');
+const budget = require('../../scheduler/budget.cjs');
 const reviewLadder = require('../../scheduler/reviewLadder.cjs');
 
 const oneLine = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
@@ -288,17 +288,20 @@ function savedWorkOf(j) {
 }
 
 // A plain reset of a timed-out job runs into the same time limit again, so
-// each case says what has to change first.
+// each case says what has to change first. The limits come from budget.cjs, not
+// schedulerConfig.cjs: only budget.cjs applies the SM_JOB_BUDGET_* overrides.
 function timedOutAnswer(j) {
   if (j.budgetKillPhase === 'finish-review' && j.landedCommit) {
     return `the work landed in commit ${j.landedCommit} and only the review was cut off. Check that commit, then archive ${j.slug} rather than resetting it.`;
   }
-  const ceilingMinutes = JOB_BUDGET_CEILING_MS / 60000;
-  if (j.estimateMinutes * JOB_BUDGET_FACTOR >= ceilingMinutes) {
+  const ceilingMs = budget.JOB_BUDGET_CEILING_MS;
+  const ceilingMinutes = ceilingMs / 60000;
+  if (budget.computeJobBudgetMs(j.estimateMinutes) >= ceilingMs) {
     return `split the work of ${j.slug} into smaller PRDs. It already had the longest time limit, ${ceilingMinutes} minutes, so a higher estimate does not help. If the work is already done, archive it instead.`;
   }
+  const floorMinutes = Math.min(budget.JOB_BUDGET_FLOOR_MS, ceilingMs) / 60000;
   return `raise estimateMinutes for ${j.slug} with scheduler_update_prd first, then reset it. `
-    + `The time limit is ${JOB_BUDGET_FACTOR} times the estimate, at least ${JOB_BUDGET_FLOOR_MS / 60000} and at most ${ceilingMinutes} minutes. `
+    + `The time limit is ${budget.JOB_BUDGET_FACTOR} times the estimate, at least ${floorMinutes} and at most ${ceilingMinutes} minutes. `
     + 'If the work is already done, archive it instead.';
 }
 

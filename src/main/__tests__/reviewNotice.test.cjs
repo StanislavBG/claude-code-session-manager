@@ -10,6 +10,10 @@
 'use strict';
 
 import { test, expect, vi, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 const {
   DEFAULT_HOLD_MINUTES,
   STANDSTILL_HOLD_MINUTES,
@@ -499,6 +503,60 @@ test('a job timed out during its finish review names the landed commit and says 
   // Another cause keeps its own advice.
   expect(rowText('sentinel_fail', row)).toContain('Answer needed: reset 1-a to retry');
 });
+
+// --- time limits changed by env vars ---
+// budget.cjs reads them once, at load, so each case needs its own process.
+
+function runNode(code, env = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'review-notice-'));
+  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, SM_SCHEDULER_HOME: path.join(home, 'scheduler') };
+  for (const key of Object.keys(childEnv)) if (key.startsWith('SM_JOB_BUDGET_')) delete childEnv[key];
+  try {
+    return spawnSync(process.execPath, ['-e', code], { env: { ...childEnv, ...env }, encoding: 'utf8', timeout: 30_000 });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+const mainFile = (rel) => JSON.stringify(path.join(__dirname, '..', rel));
+
+function timedOutLine(estimateMinutes, env) {
+  const group = {
+    cwd: '/proj', epicId: 'e', cause: 'budget_exceeded',
+    jobs: [{ slug: '1-a', status: 'needs_review', reviewNotice: {}, estimateMinutes }],
+  };
+  const child = runNode(
+    `console.log(require(${mainFile('lib/scheduler/reviewNotice.cjs')}).formatReviewNotice(${JSON.stringify(group)}))`,
+    env,
+  );
+  expect(child.status, child.stderr).toBe(0);
+  return lineOf(child.stdout, 'Answer needed');
+}
+
+test('a timed-out job is told the limits set by env vars, not the defaults', () => {
+  const env = { SM_JOB_BUDGET_CEILING_MINUTES: '240', SM_JOB_BUDGET_FLOOR_MINUTES: '60' };
+  const line = timedOutLine(60, env);
+  expect(line).toContain('raise estimateMinutes for 1-a');
+  expect(line).toContain('at least 60 and at most 240 minutes');
+  expect(line).not.toContain('split the work');
+});
+
+test('a floor above the ceiling means the job already had the longest limit: split the work', () => {
+  const line = timedOutLine(30, { SM_JOB_BUDGET_FLOOR_MINUTES: '200' });
+  expect(line).toContain('split the work of 1-a');
+  expect(line).toContain('the longest time limit, 180 minutes');
+  expect(line).not.toContain('raise estimateMinutes');
+});
+
+test.each([
+  'lib/scheduler/reviewNotice.cjs',
+  'scheduler/budget.cjs',
+  'scheduler.cjs',
+])('%s loads first in its own process', (rel) => {
+  const child = runNode(`require(${mainFile(rel)}); process.exit(0)`);
+  expect(child.status, child.stderr).toBe(0);
+  // A circular load only warns, and leaves the reader with undefined limits.
+  expect(child.stderr).not.toContain('circular dependency');
+}, 40_000);
 
 // --- holdMsFromEnv ---
 

@@ -15,7 +15,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { Readable } = require('node:stream');
 const config = require('../../../config.cjs');
-const { registerAdminRoute, createPrd, STANDARDS_PATH } = require('../prdCreate.cjs');
+const { registerAdminRoute, createPrd, createPrdBatch, STANDARDS_PATH } = require('../prdCreate.cjs');
+const { schemas } = require('../../../ipcSchemas.cjs');
 const { parsePrdFile } = require('../prdFrontmatter.cjs');
 const { normalizeMissionBrief } = require('../../scheduler/missionBrief.cjs');
 const { setMissionLoopReadyForTest, MISSION_LOOP_NOT_READY_ERROR } = require('../../scheduler/missionLoopSwitch.cjs');
@@ -284,4 +285,41 @@ test('a repeated create answers for the file already there, not for the new inpu
   expect(held.body).toMatchObject({ alreadyExisted: true, mission: true });
   const plain = await call('create-prd', prd('plain', { mission: brief(), sourcePromptId }));
   expect(plain.body).toMatchObject({ alreadyExisted: true, mission: false });
+});
+
+describe('planId and missionParent belong to createPrdBatch\'s own caller', () => {
+  const FORGED = { planId: 'pl-forged', missionParent: '1-forged' };
+  const fmOf = (f) => parsePrdFile(read(f)).frontmatter;
+  const clean = (f) => {
+    expect(read(f)).not.toContain('forged');
+    expect(fmOf(f)).not.toHaveProperty('missionParent');
+  };
+
+  test('opts carry them; the same keys on an entry are discarded', async () => {
+    const r = await createPrdBatch([prd('a', FORGED), prd('b')], remote, { planId: 'pl-real', missionParent: '9-parent' });
+    expect(r.ok).toBe(true);
+    for (const p of r.prds) expect(fmOf(p.filename)).toMatchObject({ planId: 'pl-real', missionParent: '9-parent' });
+    clean((await createPrdBatch([prd('c', FORGED)], remote)).prds[0].filename);
+    clean((await createPrd(prd('d', FORGED), remote)).filename);
+  });
+
+  test('sent over HTTP they are discarded, on an entry and beside the entries', async () => {
+    const one = await call('create-prd', prd('a', FORGED));
+    const batch = await call('create-prds', { ...FORGED, prds: [prd('b', FORGED)] });
+    expect([one.status, batch.status]).toEqual([200, 200]);
+    clean(one.body.filename);
+    clean(batch.body.prds[0].filename);
+  });
+
+  test('sent over IPC (chat:create-prd) they are discarded', () => {
+    const parsed = schemas.schedulerCreatePrd.parse(prd('a', FORGED));
+    for (const k of Object.keys(FORGED)) expect(parsed).not.toHaveProperty(k);
+  });
+
+  test('a malformed value in opts refuses the batch', async () => {
+    for (const bad of [{ planId: 'a b' }, { missionParent: 'a\ngate: none' }]) {
+      expect((await createPrdBatch([prd('a')], remote, bad)).ok).toBe(false);
+    }
+    expect(written()).toEqual([]);
+  });
 });

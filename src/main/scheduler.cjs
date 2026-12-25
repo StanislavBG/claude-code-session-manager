@@ -2637,6 +2637,7 @@ async function reconcilePass(state) {
       voiceId: p.voiceId ?? job.voiceId ?? null,
       preflight: p.preflight ?? null,
       mission: p.mission ?? null,
+      missionParent: p.missionParent ?? null,
       planReview: p.planReview ?? null,
     };
     // Fill a fix-plan row minted before its parent was known (5443).
@@ -2788,6 +2789,7 @@ async function reconcilePass(state) {
       voiceId: p.voiceId ?? inv.row?.voiceId ?? null,
       preflight: p.preflight ?? null,
       mission: p.mission ?? null,
+      missionParent: p.missionParent ?? null,
       planReview: p.planReview ?? null,
     };
     const reason = `reconcile: repaired invalid status ${JSON.stringify(oldStatus)}`;
@@ -2968,6 +2970,7 @@ async function reconcilePass(state) {
       voiceId: p.voiceId ?? null,
       preflight: p.preflight ?? null,
       mission: p.mission ?? null,
+      missionParent: p.missionParent ?? null,
       planReview: p.planReview ?? null,
       status: 'pending',
       // Enqueue time (PRD 1086/1087): the cross-project fairness tiebreak and
@@ -17470,6 +17473,7 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
             voiceId: parsed.voiceId ?? null,
             disposition: parsed.disposition ?? null,
             planId: parsed.planId ?? null,
+            missionParent: parsed.missionParent ?? null,
             mtimeMs: stat.mtimeMs,
           };
           // Flat copies only: sliced strings into the parsed file text kept

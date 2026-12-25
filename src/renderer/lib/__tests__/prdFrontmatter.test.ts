@@ -377,6 +377,20 @@ describe('prdFrontmatter mission', () => {
     expect(serializePrdFile(frontmatter, body)).toBe(file())
   })
 
+  it('missionParent follows mission, and a broken one is dropped', async () => {
+    const text = file(CRITERIA, 'mission: {"goal":"g"}', 'missionParent: 10-world', 'planReview: required')
+    const { frontmatter, body } = parsePrdFile(text)
+    expect(frontmatter.missionParent).toBe('10-world')
+    expect(serializePrdFile(frontmatter, body)).toBe(text)
+    expect(serializePrdFile({ ...frontmatter, _raw: undefined }, body)).toBe(text)
+    expect(parsePrdFile(file('missionParent: ../x')).frontmatter).not.toHaveProperty('missionParent')
+    // @ts-expect-error — CJS main module has no type declarations
+    const main = await import('../../../main/lib/prd/prdFrontmatter.cjs') as any
+    const viaMain = main.parsePrdFile(text)
+    expect(viaMain.frontmatter.missionParent).toBe('10-world')
+    expect(main.serializePrdFile(viaMain.frontmatter, viaMain.body)).toBe(text)
+  })
+
   it('a PRD without mission round-trips byte for byte', () => {
     const text = file(CRITERIA, 'planReview: required')
     const { frontmatter, body } = parsePrdFile(text)

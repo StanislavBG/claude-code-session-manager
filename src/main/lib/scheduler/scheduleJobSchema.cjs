@@ -124,6 +124,8 @@ const ScheduleJobSchema = z
     // (missionBrief.cjs owns its rules), so a bad brief never quarantines the row.
     mission: z.record(z.string(), z.unknown()).nullable().optional(),
     missionProgress: ScheduleJobMissionProgressSchema.optional(),
+    // PRD frontmatter `missionParent` — the mission row that split this one off.
+    missionParent: z.string().nullable().optional(),
     statusHistory: z.array(ScheduleJobStatusHistoryEntrySchema).optional(),
     // PRD frontmatter `fixes` — the earlier PRDs this one repairs, copied onto
     // the row at discovery by reconcile() (validationQuality.cjs reads it).

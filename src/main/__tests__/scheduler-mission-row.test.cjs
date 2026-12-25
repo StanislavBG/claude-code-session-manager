@@ -111,6 +111,48 @@ describe('reconcile copies the mission brief onto the queue row', () => {
   });
 });
 
+describe('missionParent', () => {
+  const PARENT = '9201-mission-row';
+  const rowOf = (state, slug) => state.jobs.find((j) => j.slug === slug);
+
+  test('is copied on discovery, refresh and repair, and survives a queue save; other rows hold null', async () => {
+    const child = '9211-mission-row-tree';
+    const plain = '9212-no-parent';
+    writePrd(child, [`mission: ${JSON.stringify(BRIEF)}`, `missionParent: ${PARENT}`]);
+    writePrd(plain);
+    const state = { jobs: [] };
+    await scheduler.reconcile(state);
+    expect(rowOf(state, child).missionParent).toBe(PARENT);
+    expect(rowOf(state, plain).missionParent).toBeNull();
+
+    delete rowOf(state, child).missionParent;
+    await scheduler.reconcile(state);
+    expect(rowOf(state, child).missionParent).toBe(PARENT);
+
+    const merged = queueStore.readMergedSync();
+    merged.jobs = state.jobs;
+    await queueStore.writeSplit(merged, projectCwd);
+    expect(rowOf(queueStore.readMergedSync(), child).missionParent).toBe(PARENT);
+
+    const broken = { jobs: [], invalidJobs: [{ slug: child, row: { slug: child, status: 'queued', cwd: projectCwd }, issues: 'status: invalid' }] };
+    await scheduler.reconcile(broken);
+    expect(rowOf(broken, child)).toMatchObject({ status: 'pending', missionParent: PARENT });
+  });
+
+  test('the PRD listing returns it for live and archived PRDs', async () => {
+    const archived = path.join(path.dirname(prdsDir), 'prds-archived');
+    fs.mkdirSync(archived, { recursive: true });
+    writePrd('9213-live', [`missionParent: ${PARENT}`]);
+    writePrd('9214-archived', [`missionParent: ${PARENT}`]);
+    writePrd('9215-plain');
+    fs.renameSync(path.join(prdsDir, '9214-archived.md'), path.join(archived, '9214-archived.md'));
+    const { prds } = await scheduler.remote.listPrds({ cwd: projectCwd, epicId: EPIC, fields: 'full', limit: 1000, fresh: true });
+    expect(prds.find((p) => p.slug === '9213-live')).toMatchObject({ missionParent: PARENT, archived: false });
+    expect(prds.find((p) => p.slug === '9214-archived')).toMatchObject({ missionParent: PARENT, archived: true });
+    expect(prds.find((p) => p.slug === '9215-plain').missionParent).toBeNull();
+  });
+});
+
 describe('ScheduleJobSchema', () => {
   const parse = (extra) => {
     const { ScheduleJobSchema } = require('../lib/scheduler/scheduleJobSchema.cjs');

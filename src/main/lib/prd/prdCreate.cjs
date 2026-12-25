@@ -33,7 +33,7 @@ const { bareSlug, resolveDepSlug, findNearMatches, epicOf } = require('./depSlug
 const { resolveEpicPrdWriteDir } = require('./prdLocations.cjs');
 const { isFixPlanSlug } = require('../scheduler/fixPlanSlug.cjs');
 const { isIncomplete, resolveChainTerminals, isValidPlanId, mintPlanId, resolveInheritedPlanId } = require('./prdDisposition.cjs');
-const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineList, formatMission } = require('./prdFrontmatter.cjs');
+const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineList, formatMission, isValidMissionParent } = require('./prdFrontmatter.cjs');
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
 const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
@@ -211,7 +211,7 @@ function buildPrdBody(input) {
   const {
     title, cwd, estimateMinutes, goal, acceptanceCriteria,
     implementationNotes, outOfScope, sourcePromptId, sourceTabId, tag, agentType, dependsOn, quietMachine, disposition, deliverable, artifactPaths, planId, macroId, effort, voiceId, riskTools, preflight, planReview,
-    gate, files, budgetExempt, fixes, mission,
+    gate, files, budgetExempt, fixes, mission, missionParent,
   } = input;
   // Structured criteria (prdCriteria.cjs): createPrd() normalizes once and
   // passes `criteria`; a direct caller with only string criteria gets the
@@ -288,6 +288,8 @@ function buildPrdBody(input) {
   fmLines.push(`criteria: ${serializeCriteria(criteria)}`);
   // Normalized brief as one-line JSON — validated by createPrd() via checkMission.
   if (mission) fmLines.push(`mission: ${formatMission(mission)}`);
+  // The mission that split this PRD off — from createPrdBatch's opts, never a caller input.
+  if (isValidMissionParent(missionParent)) fmLines.push(`missionParent: ${missionParent}`);
   fmLines.push('---', '');
 
   const acLines = renderCriteriaLines(criteria).join('\n');
@@ -1169,7 +1171,7 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     const inheritedPlanId = planId;
     if (!planId) planId = mintPlanId();
 
-    const body = buildPrdBody({ ...input, planId, gate: gateCommands, files: filesList });
+    const body = buildPrdBody({ ...input, planId, missionParent: undefined, gate: gateCommands, files: filesList });
 
     // Read-back check (gate-and-files-in-PRD-body unit): the whole point of a
     // declared gate is that the scheduler's own reader (resolveGate/parseChain
@@ -1319,6 +1321,11 @@ function withProjectCreateLock(cwd, task) {
  * write failure unlinks what this call already wrote. Allocated NNs are never
  * reissued (the allocator's high-water only moves up), so a rollback leaves a
  * gap, not an inconsistency.
+ *
+ * opts.planId and opts.missionParent are for the scheduler's own caller
+ * (lib/scheduler/missionChildren.cjs): the batch joins that plan and names the
+ * mission that split it off. The same keys on an entry are discarded, and the
+ * admin route's schema drops them from its envelope.
  */
 async function createPrdBatch(inputs, remote, opts = {}) {
   // status: 409 when every refusal is a conflict (e.g. cross-Epic duplicate), else 400.
@@ -1328,6 +1335,9 @@ async function createPrdBatch(inputs, remote, opts = {}) {
   });
   if (!Array.isArray(inputs) || inputs.length === 0) return fail([{ index: -1, slug: null, error: 'batch needs at least one entry' }]);
   if (inputs.length > PRD_BATCH_MAX) return fail([{ index: -1, slug: null, error: `batch has ${inputs.length} entries; the maximum is ${PRD_BATCH_MAX}` }]);
+
+  if (opts.planId != null && !isValidPlanId(opts.planId)) return fail([{ index: -1, slug: null, error: 'opts.planId is not a valid plan id' }]);
+  if (opts.missionParent != null && !isValidMissionParent(opts.missionParent)) return fail([{ index: -1, slug: null, error: 'opts.missionParent is not a valid PRD slug' }]);
 
   const envelope = {};
   for (const k of ['cwd', 'originClaudeSessionId', 'originProjectRoot', 'sourcePromptId']) {
@@ -1403,8 +1413,9 @@ async function createPrdBatch(inputs, remote, opts = {}) {
     });
   }
 
-  // One planId for the whole batch unless an entry inherits one from existing deps.
-  const planId = prepared.map((p) => p.inheritedPlanId).find(Boolean) || mintPlanId();
+  // One planId for the whole batch: the internal caller's, else one an entry
+  // inherits from existing deps, else a new one.
+  const planId = opts.planId ?? (prepared.map((p) => p.inheritedPlanId).find(Boolean) || mintPlanId());
 
   // Write phase: allocate + write in input order; unlink on any failure.
   const written = [];
@@ -1491,7 +1502,7 @@ async function createPrdBatch(inputs, remote, opts = {}) {
       try {
         nn = nns[i];
         filenameSlug = `${nn}-${p.slug}`;
-        const body = buildPrdBody({ ...p.input, dependsOn: fullDeps(p.input.dependsOn), planId, planReview: stampReview.has(i) ? 'required' : undefined, gate: p.gateCommands, files: p.filesList });
+        const body = buildPrdBody({ ...p.input, dependsOn: fullDeps(p.input.dependsOn), planId, missionParent: opts.missionParent, planReview: stampReview.has(i) ? 'required' : undefined, gate: p.gateCommands, files: p.filesList });
         // A validated preflight must reach the file (PRD 3805 ran unheld when one
         // was lost); a body without the line rolls the whole batch back.
         if (p.input.preflight && !/^preflight: /m.test(body)) throw new Error('preflight was not written to the PRD frontmatter');

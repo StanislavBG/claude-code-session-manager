@@ -86,3 +86,19 @@ test('a PRD without mission reads and writes byte for byte as before', async () 
   expect(serializePrdFile(frontmatter, body)).toBe(text);
   expect((await parseFromDisk(text)).mission).toBeNull();
 });
+
+test('missionParent round-trips right after mission, and a broken one is dropped', async () => {
+  const text = file(CRITERIA, 'mission: {"goal":"g"}', 'missionParent: 10-world', 'planReview: required');
+  const { frontmatter, body } = parsePrdFile(text);
+  expect(frontmatter.missionParent).toBe('10-world');
+  expect(serializePrdFile(frontmatter, body)).toBe(text);
+  const { _raw, ...bare } = frontmatter;
+  expect(serializePrdFile(bare, body)).toBe(text);
+  expect((await parseFromDisk(text)).missionParent).toBe('10-world');
+
+  for (const value of ['../x', 'a b', '', '[a]', '7']) {
+    const bad = file(`missionParent: ${value}`);
+    expect(parsePrdFile(bad).frontmatter).not.toHaveProperty('missionParent');
+  }
+  expect((await parseFromDisk(file())).missionParent).toBeNull();
+});

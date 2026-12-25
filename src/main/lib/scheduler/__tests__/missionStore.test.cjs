@@ -27,6 +27,16 @@ describe('missionStore', () => {
     expect(s.readMission(cwd, 'ep1', 'm1')).toBeNull();
     expect(s.readMission(cwd, 'ep1', 'nope')).toBeNull();
   });
+  it('keeps the stored splits when a write leaves them out', () => {
+    const splits = [{ requestHash: 'h', state: 'creating', children: [{ slug: 'a', share: 2 }], parentRounds: 1, slugs: [] }];
+    s.writeMission(cwd, { slug: 'm1', epicId: 'ep1', splits });
+    s.writeMission(cwd, { slug: 'm1', epicId: 'ep1', status: 'running', rounds: [{ n: 1 }] });
+    expect(s.readMission(cwd, 'ep1', 'm1')).toMatchObject({ status: 'running', rounds: [{ n: 1 }], splits });
+    s.writeMission(cwd, { slug: 'm1', epicId: 'ep1', splits: [{ ...splits[0], state: 'created' }] });
+    expect(s.readMission(cwd, 'ep1', 'm1').splits[0].state).toBe('created');
+    s.writeMission(cwd, { slug: 'm2', epicId: 'ep1' });
+    expect(s.readMission(cwd, 'ep1', 'm2')).not.toHaveProperty('splits');
+  });
   it('rejects unsafe ids', () => {
     expect(() => s.missionDir(cwd, '../x', 'm1')).toThrow();
     expect(() => s.missionDir(cwd, 'ep1', 'a/b')).toThrow();

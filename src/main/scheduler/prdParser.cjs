@@ -19,7 +19,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { splitFrontmatter, parseInlineList, parseFixes, parsePreflightValue, parseMission, PRD_EFFORT_LEVELS } = require('../lib/prd/prdFrontmatter.cjs');
+const { splitFrontmatter, parseInlineList, parseFixes, parsePreflightValue, parseMission, isValidMissionParent, PRD_EFFORT_LEVELS } = require('../lib/prd/prdFrontmatter.cjs');
 const { deriveEpicIdFromPrdPath } = require('../lib/prd/prdLocations.cjs');
 const { pickStat, sameStat } = require('../lib/prd/prdListCache.cjs');
 const { parseFilesSection } = require('../lib/prd/prdGateFiles.cjs');
@@ -165,6 +165,8 @@ async function parsePrdRaw(filePath) {
     preflight: typeof fm.preflight === 'string' ? parsePreflightValue(rawFrontmatterValue(text, 'preflight')) : null,
     // A mission PRD's brief (one-line JSON object); null when absent or broken.
     mission: typeof fm.mission === 'string' ? parseMission(rawFrontmatterValue(text, 'mission')) : null,
+    // Full slug of the mission PRD that split this one off (missionChildren.cjs).
+    missionParent: isValidMissionParent(fm.missionParent) ? fm.missionParent : null,
     planReview: typeof fm.planReview === 'string' && fm.planReview.trim().toLowerCase() === 'required' ? 'required' : null,
     // Opt-in exclusive-lease flag (PRD 1107, quietMachineLease.cjs +
     // schedulerBatch.cjs's pickNextBatch). Only a literal `true` opts in —

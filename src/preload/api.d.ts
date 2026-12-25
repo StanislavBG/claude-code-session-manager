@@ -1269,6 +1269,8 @@ export interface ScheduleJob {
   mission?: ScheduleMissionBrief | null;
   /** Where the mission's rounds stand; survives a reset while its mission record exists. */
   missionProgress?: ScheduleMissionProgress;
+  /** PRD frontmatter `missionParent`: full slug of the mission that split this one off; null on every other PRD. */
+  missionParent?: string | null;
   /** PRD frontmatter persona (queue rows carry it; absent = dev-lead). */
   agentType?: string | null;
   slug: string;
@@ -1478,6 +1480,8 @@ export interface PrdListItem {
   disposition?: 'append' | 'new-head' | null;
   /** PRD frontmatter `planId` — see ScheduleJob.planId. */
   planId?: string | null;
+  /** PRD frontmatter `missionParent` — see ScheduleJob.missionParent. */
+  missionParent?: string | null;
   /** True when this PRD's source .md was found in a `prds-archived/` dir
    *  (its scheduler job already ran to completion) rather than the live
    *  `prds/` dir. Archived PRDs have no matching queue.json job row (the

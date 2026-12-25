@@ -83,15 +83,21 @@ function splitFrontmatter(raw) {
  * JSON array of { id, statement, check: { kind, spec? } } — see parseCriteria.
  *
  * `mission` (a mission PRD's brief) is a one-line JSON object — see parseMission.
+ *
+ * `missionParent` is the full slug of the mission PRD that split this one off;
+ * only the scheduler writes it (lib/scheduler/missionChildren.cjs).
  */
 
-const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'planReview']);
-const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'planReview'];
+const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'missionParent', 'planReview']);
+const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'missionParent', 'planReview'];
 // Mirrors modelCatalog.cjs CATALOG_FLOOR.effortLevels. A closed set so the
 // value is always safe as a frontmatter line and as a --effort argv token.
 const PRD_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // Voice-library id (in-process only, like effort); the one owner is voiceLibrary.cjs.
 const { VOICE_ID_RE } = require('../demo-video-kit/voiceLibrary.cjs');
+/** A full PRD slug as `missionParent` holds it; the renderer mirrors it. */
+const MISSION_PARENT_RE = /^[A-Za-z0-9][\w.-]{0,159}$/;
+const isValidMissionParent = (v) => typeof v === 'string' && MISSION_PARENT_RE.test(v);
 const MACRO_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
@@ -330,6 +336,9 @@ function applyKey(fm, key, after) {
       if (brief) fm.mission = brief;
       return;
     }
+    case 'missionParent':
+      if (isValidMissionParent(v)) fm.missionParent = v;
+      return;
     case 'quietMachine':
       // Opt-in exclusive-lease flag (PRD 1107) — only a literal `true`
       // frontmatter value opts in; anything else (including an explicit
@@ -545,6 +554,7 @@ module.exports = {
   parseCriteria,
   parseMission,
   formatMission,
+  isValidMissionParent,
   isArtifactOnlyDeclaration,
   RECOGNIZED_KEYS,
   PRD_EFFORT_LEVELS,

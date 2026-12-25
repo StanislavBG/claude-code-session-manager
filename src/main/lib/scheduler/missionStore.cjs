@@ -58,12 +58,17 @@ function readMission(cwd, epicId, slug) {
   } catch { return null; }
 }
 
-/** writeMission(cwd, mission) — mission.json plus brief.md (when brief is text). */
+/**
+ * writeMission(cwd, mission) — mission.json plus brief.md (when brief is text).
+ * `splits` (missionChildren.cjs) is kept from the stored record when the caller
+ * leaves it out: losing it would create the children a second time.
+ */
 function writeMission(cwd, mission) {
   const { slug, epicId } = mission || {};
   const dir = missionDir(cwd, epicId, slug);
   const file = path.join(dir, 'mission.json');
   assertOpsWrite(file, WRITER);
+  const splits = mission.splits ?? readMission(cwd, epicId, slug)?.splits;
   const rec = {
     version: 1,
     slug,
@@ -76,6 +81,7 @@ function writeMission(cwd, mission) {
     bestRound: mission.bestRound ?? null,
     rounds: Array.isArray(mission.rounds) ? mission.rounds : [],
     ...(mission.note ? { note: mission.note } : {}),
+    ...(splits ? { splits } : {}),
   };
   writeJsonAtomicSync(file, rec);
   const text = typeof rec.brief === 'string' ? rec.brief : (rec.brief && typeof rec.brief.text === 'string' ? rec.brief.text : null);

@@ -64,6 +64,8 @@ export type PrdFrontmatter = {
   // A mission PRD's brief, one line of JSON on disk. Only its object shape is
   // checked here; the main process applies the brief's rules at create time.
   mission?: Record<string, unknown>
+  // Full slug of the mission PRD that split this one off; scheduler-owned.
+  missionParent?: string
   // Unrecognized keys round-trip via `extras`.
   extras?: Record<string, RawValue>
   // Original raw line per recognized key. Used to preserve quote style and
@@ -97,11 +99,12 @@ const RECOGNIZED_KEYS = new Set<keyof PrdFrontmatter>([
   'disposition',
   'planId',
   'mission',
+  'missionParent',
 ])
 
 // Emit order is stable so opening+saving without edits is byte-identical.
-// `mission` is not listed: it follows `criteria`, which this module keeps in
-// `extras`, so serializePrdFile places it there.
+// `mission` and `missionParent` are not listed: they follow `criteria`, which
+// this module keeps in `extras`, so serializePrdFile places them there.
 const EMIT_ORDER: Array<keyof PrdFrontmatter> = [
   'title',
   'cwd',
@@ -191,6 +194,13 @@ function missionLine(fm: PrdFrontmatter): string | null {
   const line = fm._raw?.mission?.line
   const before = line === undefined ? null : parseMission(line.slice(line.indexOf(':') + 1))
   return line !== undefined && before && formatMission(before) === json ? line : `mission: ${json}`
+}
+
+/** The `missionParent:` line to write, or null. */
+function missionParentLine(fm: PrdFrontmatter): string | null {
+  if (!fm.missionParent) return null
+  const cached = fm._raw?.missionParent
+  return cached?.parsed === fm.missionParent ? cached.line : `missionParent: ${fm.missionParent}`
 }
 
 function arraysEqual(a: unknown, b: unknown): boolean {
@@ -314,6 +324,10 @@ function applyKey(fm: PrdFrontmatter, key: string, after: string): void {
       if (brief) fm.mission = brief
       return
     }
+    case 'missionParent':
+      // Mirrors prdFrontmatter.cjs's MISSION_PARENT_RE.
+      if (typeof v === 'string' && /^[A-Za-z0-9][\w.-]{0,159}$/.test(v)) fm.missionParent = v
+      return
     case 'planId':
       if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v)) fm.planId = v
       return
@@ -379,19 +393,19 @@ export function serializePrdFile(fm: PrdFrontmatter, body: string): string {
     }
     out.push(`${key}: ${serializeScalar(v as string)}`)
   }
-  let mission = missionLine(fm)
+  let mission = [missionLine(fm), missionParentLine(fm)].filter((l): l is string => l !== null)
   if (fm.extras) {
     for (const k of Object.keys(fm.extras)) {
       const band = fm.extras[k]
       if (!band || !band.lines.length) continue
       out.push(band.lines.join('\n'))
-      if (k === 'criteria' && mission !== null) {
-        out.push(mission)
-        mission = null
+      if (k === 'criteria') {
+        out.push(...mission)
+        mission = []
       }
     }
   }
-  if (mission !== null) out.push(mission)
+  out.push(...mission)
 
   const fmText = out.join('\n')
   // Body is emitted verbatim — the parse regex's optional trailing `\r?\n?`

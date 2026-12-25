@@ -72,6 +72,7 @@ const { isNonClaudeAgentCli } = require('./lib/agent-cli/agentCliEvents.cjs');
 const { planAgentCliTurn } = require('./lib/agent-cli/agentCliTurn.cjs');
 const { writeNativeSession } = require('./lib/agent-cli/agentCliSessionStore.cjs');
 // Module object (not destructured) so tests can stub the append.
+const chatReportStore = require('./lib/epic/chatReportStore.cjs');
 const epicEventLog = require('./lib/epic/epicEventLog.cjs');
 const artifactStore = require('./lib/epic/artifactStore.cjs');
 const { postArtifactReadyNotice } = require('./lib/epic/artifactNotice.cjs');
@@ -318,6 +319,38 @@ function turnInstructionFor(origin, cwd, sessionId) {
     if (auto.isAutoStartedEpic(cwd, sessionId)) return auto.autoStartTurnInstruction(STOP_SENTINEL);
   }
   return STOP_SIGNAL_INSTRUCTION;
+}
+
+// First and last line of the report-notes block; promptPreamble.ts hides the block by these.
+const REPORT_NOTES_START = 'IMPORTANT: Notes on automatic reports for this session, written by the app:';
+const REPORT_NOTES_END = 'End of the automatic report notes.';
+
+function warnReportNotes(action, sessionId, err) {
+  try {
+    logs.writeLine({
+      scope: 'chatRunner',
+      level: 'warn',
+      message: `report notes ${action} failed: ${err?.message ?? err}`,
+      meta: { sessionId },
+    });
+  } catch { /* logging must never fail a turn */ }
+}
+
+/** The session's unread report notes as a prompt block ('' when none). Never throws. */
+function reportNotesFor(sessionId, prompt) {
+  try {
+    const { ids, text } = chatReportStore.notesFor(sessionId, { prompt });
+    return { ids, block: text ? `${REPORT_NOTES_START}\n${text}\n${REPORT_NOTES_END}\n\n` : '' };
+  } catch (err) {
+    warnReportNotes('read', sessionId, err);
+    return { ids: [], block: '' };
+  }
+}
+
+/** Mark notes read by a finished turn. Never throws. */
+function ackReportNotes(sessionId, ids) {
+  if (ids.length === 0) return;
+  try { chatReportStore.ackNotes(ids); } catch (err) { warnReportNotes('acknowledge', sessionId, err); }
 }
 
 // tab+prompt keys of scheduler-originated prompts awaiting their run() (consumed once).
@@ -815,6 +848,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // run settled without one.
     let terminalSent = false;
     let lineOverflowLogged = false;
+    const reportNotes = silent ? { ids: [], block: '' } : reportNotesFor(sessionId, prompt);
     const emitTerminal = (channel, payload, diag = {}) => {
       if (terminalSent) return;
       terminalSent = true;
@@ -836,6 +870,10 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
       // Silent (probe) runs still need this bookkeeping so the lane frees
       // correctly, but must never surface on the six turn-affecting channels.
       if (silent) return;
+      // Any other ending keeps the notes for the next turn.
+      if (channel === 'chat:run:complete' || channel === 'chat:run:needs-input') {
+        ackReportNotes(sessionId, reportNotes.ids);
+      }
       broadcast(channel, payload);
     };
 
@@ -885,9 +923,9 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     const childEnv = cleanChildEnv({ PATH: pathWithUserBins(), SM_CHAT_SESSION_ID: sessionId, SM_PROJECT_ROOT: cwd, ...artifactsEnv });
 
     // Prepend the stop-signal protocol instruction and the chat-mode truth
-    // instruction to every prompt
+    // instruction to every prompt, then any unread report notes
     const fullPrompt = turnInstructionFor(origin, cwd, sessionId)
-      + CHAT_MODE_TRUTH_INSTRUCTION + prompt;
+      + CHAT_MODE_TRUTH_INSTRUCTION + reportNotes.block + prompt;
 
     // sessionId is the Epic's claudeSessionId for an Epic-backed tab (see
     // comment above childEnv) — resolve that Epic's agentType persona model,

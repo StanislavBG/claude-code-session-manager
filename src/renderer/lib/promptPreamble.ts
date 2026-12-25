@@ -64,6 +64,12 @@ export const INJECTED_PROMPT_BLOCKS: InjectedBlockDef[] = [
     start: 'IMPORTANT: This session was started automatically and nobody is watching.',
     end: 'End with a short report.',
   },
+  {
+    key: 'report-notes',
+    label: 'Automatic report notes',
+    start: 'IMPORTANT: Notes on automatic reports for this session, written by the app:',
+    end: 'End of the automatic report notes.',
+  },
 ]
 
 /**

@@ -25,9 +25,11 @@
  * reuses macroLibrary's `MacroSaveSchema`.
  *
  * A save whose existing or resulting macro is shown in every project needs a
- * VERIFIED human request: body.humanRequestQuote must appear in a prompt the
- * human typed into body.originClaudeSessionId (humanPromptLedger) AND name
- * every/all projects (or, for a 'project-home' macro, Project Home). Otherwise 400, no write, no onChanged, no audit.
+ * VERIFIED human request: body.humanRequestQuote must be what the human said in
+ * body.originClaudeSessionId (typed words, a card answer, or an Approve / You
+ * decide reply; humanPromptLedger's findHumanWords), in any wording. The route
+ * proves WHO spoke and leaves the meaning to the agent; one answer may cover
+ * several saves. Otherwise 400, no write, no onChanged, no audit.
  *
  * A save whose resulting surface is 'project-video' (one project's own Video
  * tool, Project Home ▸ Video) may carry `job` (forwarded to saveMacro), always
@@ -73,38 +75,24 @@ const { usageHeldBody } = require('../scheduler/usageHoldRoute.cjs');
 const { resolveCwd } = require('./projectHomeAdminRoutes.cjs');
 const macroLibrary = require('../persona-macro/macroLibrary.cjs');
 const { appendAuditEvent } = require('../telemetry/auditLog.cjs');
-const { findHumanPromptContaining } = require('./humanPromptLedger.cjs');
+const { findHumanWords } = require('./humanPromptLedger.cjs');
 const { readActiveIndex } = require('../epic/epicMint.cjs');
 const { PRD_EFFORT_LEVELS } = require('../prd/prdFrontmatter.cjs');
 const { CallerSchema, startedByFromRequest: defaultStartedByFromRequest } = require('../epic/scriptStartedBy.cjs');
 const { normalizeExternalRef } = require('../epic/externalRef.cjs');
 const { findEpicByExternalRef, recordExternalRef, withExternalRefLock } = require('../epic/externalRefIndex.cjs');
 
-const EVERY_PROJECT_RE = /(^|[^a-z0-9])(every|all|each)\s+(of\s+)?(my\s+|the\s+|our\s+)?projects?($|[^a-z0-9])/;
-
-/** True when the quote asks for every/all projects (or "everywhere"). */
-function quoteNamesEveryProject(quote) {
-  if (typeof quote !== 'string') return false;
-  const q = quote.toLowerCase().replace(/[-_]/g, ' ');
-  return EVERY_PROJECT_RE.test(q) || /(^|[^a-z0-9])everywhere($|[^a-z0-9])/.test(q);
-}
-
-const PROJECT_HOME_RE = /(^|[^a-z0-9])project\s*home($|[^a-z0-9])/;
-
-/** True when the quote names Project Home (project home / project-home / project_home). */
-function quoteNamesProjectHome(quote) {
-  if (typeof quote !== 'string') return false;
-  const q = quote.toLowerCase().replace(/[-_]/g, ' ');
-  return PROJECT_HOME_RE.test(q);
-}
-
 const PROJECT_VIDEO_HINT =
-  "a Project Video tool (Project Home ▸ Video, this project only) needs humanRequestQuote (the human's words naming Project Home); the human can add one from Project Home ▸ Video";
-const HUMAN_HINT = "the human can set 'Show in every project' in the macro editor";
+  "a Project Video tool (Project Home ▸ Video, this project only) needs humanRequestQuote: what the human said in this chat, in any wording; the human can add one from Project Home ▸ Video";
+const HUMAN_HINT =
+  "quote what the human said in this chat, in any wording, or the human can set 'Show in every project' in the macro editor";
 const PROJECT_HOME_HINT =
-  "a Project Home tool is shown in every project's Project Home, so it needs humanRequestQuote (the human's words asking for a Project Home tool); the human can add one from Project Home ▸ Tools ▸ Add a tool";
+  "a Project Home tool is shown in every project's Project Home, so it needs humanRequestQuote: what the human said in this chat, in any wording; the human can add one from Project Home ▸ Tools ▸ Add a tool";
 
-/** Fail-closed check that a human asked for an all-projects macro (or a Project Home / Project Video tool). */
+/**
+ * Fail-closed check that the quote is what a human said in the calling chat
+ * session. Never judges the wording; the options only pick the refusal's hint.
+ */
 function verifyAllProjectsRequest(body, { projectHome = false, projectVideo = false } = {}) {
   const hint = projectVideo ? PROJECT_VIDEO_HINT : projectHome ? PROJECT_HOME_HINT : HUMAN_HINT;
   const what = projectVideo ? 'a Project Video tool' : 'a macro shown in every project';
@@ -116,12 +104,8 @@ function verifyAllProjectsRequest(body, { projectHome = false, projectVideo = fa
   if (typeof origin !== 'string' || origin.length < 1 || origin.length > 128) {
     return { ok: false, reason: `${what} needs originClaudeSessionId (1-128 chars); ${hint}` };
   }
-  if (!findHumanPromptContaining(origin, quote)) {
-    return { ok: false, reason: `humanRequestQuote was not found in a prompt the human typed in this session; ${hint}` };
-  }
-  if (!quoteNamesEveryProject(quote) && !(projectHome && quoteNamesProjectHome(quote))) {
-    const named = projectHome ? 'Project Home or every/all projects' : 'every/all projects';
-    return { ok: false, reason: `humanRequestQuote does not name ${named}; ${hint}` };
+  if (!findHumanWords(origin, quote)) {
+    return { ok: false, reason: `humanRequestQuote was not found in what the human said in this session (typed words, a card answer, or an Approve / You decide reply); ${hint}` };
   }
   return { ok: true, quote };
 }
@@ -221,7 +205,7 @@ function saveHandler(onChanged, libOpts, deps = {}) {
     const allProjects = Boolean(existing?.projects.includes(macroLibrary.ALL_PROJECTS)) || wantsAll || projectHome;
     let quote = null;
     if (allProjects || projectVideo) {
-      const v = verifyAllProjectsRequest(body, { projectHome: projectHome || projectVideo, projectVideo });
+      const v = verifyAllProjectsRequest(body, { projectHome, projectVideo });
       if (!v.ok) {
         sendJson(res, 400, { ok: false, error: v.reason });
         return;
@@ -641,6 +625,4 @@ function registerAdminRoute(adminHttp, deps = {}, opts = {}) {
 
 module.exports = {
   registerAdminRoute,
-  quoteNamesEveryProject,
-  quoteNamesProjectHome,
 };

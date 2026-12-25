@@ -456,7 +456,6 @@ test('delete: refusals return 400 with no onChanged and no audit event', async (
 // --- surface / '*' projects / verified human request ------------------------
 
 const humanLedger = require('../lib/feedback-remote/humanPromptLedger.cjs');
-const { quoteNamesEveryProject, quoteNamesProjectHome } = require('../lib/feedback-remote/macroAdminRoutes.cjs');
 
 function saveEvents(id) {
   return readTail(1_000_000)
@@ -468,26 +467,8 @@ const MAC = { label: 'Review', agentName: 'builder', tag: 'build', prompt: 'x' }
 const HUMAN_TEXT = 'please show the Review macro in every project on Project Home';
 const HUMAN_QUOTE = 'show the Review macro in every project';
 
-test('quoteNamesEveryProject matches every/all/each projects and everywhere only', () => {
-  for (const q of ['in every project', 'for all my projects', 'each of the projects', 'every-project', 'show everywhere']) {
-    expect(quoteNamesEveryProject(q)).toBe(true);
-  }
-  for (const q of ['in this project', 'all proj', 'everyprojects', '', 42]) {
-    expect(quoteNamesEveryProject(q)).toBe(false);
-  }
-});
-
 const PH_TEXT = 'Write a new Macro for Project Home - a CPU audit';
 const PH_QUOTE = 'Write a new Macro for Project Home';
-
-test('quoteNamesProjectHome matches Project Home spellings only', () => {
-  for (const q of ['Write a new Macro for Project Home', 'add a project-home tool', 'PROJECT_HOME tools']) {
-    expect(quoteNamesProjectHome(q)).toBe(true);
-  }
-  for (const q of ['home project', 'in this project', '', 42]) {
-    expect(quoteNamesProjectHome(q)).toBe(false);
-  }
-});
 
 test('surface: sessions create stays [cwd]; project-home saves store [*] and keep it on update', async () => {
   humanLedger._resetForTests();
@@ -536,7 +517,7 @@ test('project-home create with a verified Project Home quote stores [*] and writ
   humanLedger._resetForTests();
 });
 
-test('project-home create or switch is refused without a verified Project Home quote; no write, onChanged or audit', async () => {
+test('project-home create or switch is refused without a verified human quote; no write, onChanged or audit', async () => {
   humanLedger._resetForTests();
   const { cwd, adminHttp, getChangedCount } = await setupDelete();
   const origin = 'sess-ph-refuse';
@@ -549,7 +530,6 @@ test('project-home create or switch is refused without a verified Project Home q
     {},
     { humanRequestQuote: PH_QUOTE },
     { humanRequestQuote: PH_QUOTE, originClaudeSessionId: origin },
-    { humanRequestQuote: 'keep the Review macro available for this project only', originClaudeSessionId: origin },
   ];
   for (const extra of cases) {
     for (const idPart of [{}, { id }]) {
@@ -567,23 +547,6 @@ test('project-home create or switch is refused without a verified Project Home q
   const labels = list.body.macros.map((m) => m.label);
   expect(labels).not.toContain('PhRefused');
   expect(list.body.macros.find((m) => m.id === id)).toMatchObject({ surface: 'sessions', projects: [fs.realpathSync(cwd)] });
-  humanLedger._resetForTests();
-});
-
-test("sessions '*' create needs an every-project quote; a Project Home quote is refused", async () => {
-  humanLedger._resetForTests();
-  const { cwd, adminHttp, getChangedCount } = await setupDelete();
-  const origin = 'sess-sessions-star';
-  humanLedger.recordHumanPrompt(origin, PH_TEXT);
-  const res = await adminHttp.call('POST', '/admin/macros/save', {
-    body: { cwd, ...MAC, label: 'SessStar', projects: ['*'], humanRequestQuote: PH_QUOTE, originClaudeSessionId: origin },
-  });
-  expect(res.status).toBe(400);
-  expect(res.body.error).toContain('Show in every project');
-  const noQuote = await adminHttp.call('POST', '/admin/macros/save', { body: { cwd, ...MAC, label: 'SessPlain' } });
-  expect(noQuote.status).toBe(200);
-  expect(noQuote.body.macro.projects).toEqual([fs.realpathSync(cwd)]);
-  expect(getChangedCount()).toBe(1);
   humanLedger._resetForTests();
 });
 
@@ -606,7 +569,6 @@ test("'*' create is refused without a verified human request; no write, onChange
     {},
     { humanRequestQuote: HUMAN_QUOTE },
     { humanRequestQuote: HUMAN_QUOTE, originClaudeSessionId: origin },
-    { humanRequestQuote: 'keep the Review macro available for this project only', originClaudeSessionId: origin },
   ];
   for (const extra of cases) {
     const res = await adminHttp.call('POST', '/admin/macros/save', {
@@ -1125,7 +1087,7 @@ test('project-video create with a verified quote stores projects [cwd] and job; 
   humanLedger._resetForTests();
 });
 
-test('project-video save without a verified Project Home quote is a 400; no write, onChanged or audit', async () => {
+test('project-video save without a verified human quote is a 400; no write, onChanged or audit', async () => {
   humanLedger._resetForTests();
   const { cwd, adminHttp, getChangedCount } = await setupDelete();
   const origin = 'sess-pv-refuse';
@@ -1134,7 +1096,6 @@ test('project-video save without a verified Project Home quote is a 400; no writ
     {},
     { humanRequestQuote: PH_QUOTE },
     { humanRequestQuote: PH_QUOTE, originClaudeSessionId: origin },
-    { humanRequestQuote: 'keep this for this project only', originClaudeSessionId: origin },
   ]) {
     const res = await adminHttp.call('POST', '/admin/macros/save', {
       body: { cwd, ...MAC, label: 'PvRefused', surface: 'project-video', job: VIDEO_JOB, ...extra },
@@ -1201,6 +1162,95 @@ test('project-video move: this project\'s macro moves in place keeping its id; f
   for (const mid of [foreign.id, multi.id, star.id]) {
     expect(after.find((m) => m.id === mid).surface).toBe('sessions');
   }
+  humanLedger._resetForTests();
+});
+
+// --- any wording counts: the route proves WHO spoke, never judges HOW --------
+
+const CARD_Q = 'Shall I save the Review tool the way I described it above?';
+const cardReply = (sid, answer) => humanLedger.recordQuestionReply(sid, { questions: [CARD_Q], answers: [answer] });
+/** The three saves that need a human's words; `hint` is the by-hand path a refusal names. */
+const guardedSaves = () => [
+  { name: 'project-home', part: { surface: 'project-home' }, all: true, hint: 'Project Home ▸ Tools ▸ Add a tool' },
+  { name: 'project-video', part: { surface: 'project-video', job: VIDEO_JOB }, all: false, hint: 'Project Home ▸ Video' },
+  { name: "projects ['*']", part: { projects: ['*'] }, all: true, hint: "'Show in every project' in the macro editor" },
+];
+const GUARDED_NAMES = ['project-home', 'project-video', "projects ['*']"];
+const guardedSave = (name) => guardedSaves().find((g) => g.name === name);
+
+const HUMAN_CASES = [
+  ['a typed sentence naming neither Project Home nor every project', 'also in all other projects', (sid) => humanLedger.recordHumanPrompt(sid, 'yes please, also in all other projects')],
+  ["a card answered 'yes'", 'yes', (sid) => cardReply(sid, { kind: 'answer', text: 'yes' })],
+  ['an Approve click without a note', humanLedger.CHOICE_TEXT.approve, (sid) => cardReply(sid, { kind: 'approve' })],
+];
+
+test.each(GUARDED_NAMES.flatMap((n) => HUMAN_CASES.map((c) => [n, ...c])))('%s create is saved on %s', async (name, _what, quote, record) => {
+  humanLedger._resetForTests();
+  const { cwd, adminHttp, getChangedCount } = await setupDelete();
+  const g = guardedSave(name);
+  const origin = 'sess-any-wording';
+  record(origin);
+  const res = await adminHttp.call('POST', '/admin/macros/save', {
+    body: { cwd, ...MAC, ...g.part, humanRequestQuote: quote, originClaudeSessionId: origin },
+  });
+  expect(res.body.error).toBeUndefined();
+  expect(res.status).toBe(200);
+  const projects = g.all ? ['*'] : [fs.realpathSync(cwd)];
+  const list = await adminHttp.call('GET', '/admin/macros', { query: { cwd } });
+  expect(list.body.macros.find((m) => m.id === res.body.macro.id)).toMatchObject({ label: MAC.label, projects });
+  const ev = saveEvents(res.body.macro.id);
+  expect(ev).toHaveLength(1);
+  expect(ev[0]).toMatchObject({ projects, created: true, humanRequestQuote: quote, originClaudeSessionId: origin });
+  expect(getChangedCount()).toBe(1);
+  humanLedger._resetForTests();
+});
+
+test.each(GUARDED_NAMES)('%s create is refused without words the human said in this session; no write, onChanged or audit', async (name) => {
+  humanLedger._resetForTests();
+  const { cwd, adminHttp, getChangedCount } = await setupDelete();
+  const g = guardedSave(name);
+  const said = 'yes please, also in all other projects';
+  humanLedger.recordHumanPrompt('sess-said', said);
+  humanLedger.recordHumanPrompt('sess-other-words', 'have a look at the failing build please');
+  cardReply('sess-no', { kind: 'answer', text: 'no' });
+  const cases = [
+    { originClaudeSessionId: 'sess-said' },
+    { humanRequestQuote: said },
+    { humanRequestQuote: 'the human never said these words', originClaudeSessionId: 'sess-said' },
+    { humanRequestQuote: said, originClaudeSessionId: 'sess-other-words' },
+    { humanRequestQuote: 'no', originClaudeSessionId: 'sess-no' },
+    { humanRequestQuote: 'yes', originClaudeSessionId: 'sess-no' },
+    { humanRequestQuote: CARD_Q, originClaudeSessionId: 'sess-no' },
+  ];
+  const auditCount = () => readTail(10_000_000).filter((l) => l.includes(cwd) && l.includes('admin_macro_save')).length;
+  for (const extra of cases) {
+    const res = await adminHttp.call('POST', '/admin/macros/save', { body: { cwd, ...MAC, label: 'AnyRefused', ...g.part, ...extra } });
+    expect([extra, res.status, res.body.ok]).toEqual([extra, 400, false]);
+    expect(res.body.error).toContain('in any wording');
+    expect(res.body.error).toContain(g.hint);
+  }
+  expect(getChangedCount()).toBe(0);
+  expect(auditCount()).toBe(0);
+  const list = await adminHttp.call('GET', '/admin/macros', { query: { cwd } });
+  expect(list.body.macros.map((m) => m.label)).not.toContain('AnyRefused');
+  humanLedger._resetForTests();
+});
+
+test('one answer covers several saves: two macros with the same quote both succeed', async () => {
+  humanLedger._resetForTests();
+  const { cwd, adminHttp, getChangedCount } = await setupDelete();
+  const origin = 'sess-one-answer';
+  cardReply(origin, { kind: 'answer', text: 'yes' });
+  const ids = [];
+  for (const label of ['First tool', 'Second tool']) {
+    const res = await adminHttp.call('POST', '/admin/macros/save', {
+      body: { cwd, ...MAC, label, surface: 'project-home', humanRequestQuote: 'yes', originClaudeSessionId: origin },
+    });
+    expect(res.status).toBe(200);
+    ids.push(res.body.macro.id);
+  }
+  expect(new Set(ids).size).toBe(2);
+  expect(getChangedCount()).toBe(2);
   humanLedger._resetForTests();
 });
 

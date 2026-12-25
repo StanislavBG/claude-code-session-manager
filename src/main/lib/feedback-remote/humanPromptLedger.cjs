@@ -163,9 +163,9 @@ function recordQuestionReply(claudeSessionId, reply, now = Date.now()) {
 }
 
 /**
- * A typed prompt containing `quote` (>= MIN_QUOTE_CHARS). Used by the
- * auto-approve paths (crossProjectFeedback.cjs, macroAdminRoutes.cjs); every
- * settings route uses findHumanWords.
+ * A typed prompt containing `quote` (>= MIN_QUOTE_CHARS). Used only by the
+ * cross-project auto-start path (crossProjectFeedback.cjs); every other route
+ * uses findHumanWords.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]

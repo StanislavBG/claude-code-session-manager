@@ -153,8 +153,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   Tools, plus the Pages / Videos library built-ins) is part of Session Manager and shown in every project
   (`projects: ['*']`); only what it generates — pages, videos, the matrix, the Epics it opens — is per project.
   `macroLibrary.cjs` enforces it fail-closed: `widenProjectHomeScope` widens stored entries on load and `saveMacro`
-  forces `['*']` on write; `macroAdminRoutes.cjs` makes an agent's save need a verified human quote naming Project
-  Home (`quoteNamesProjectHome`). A tool every install should have ships as a built-in in `builtinMacros.cjs`
+  forces `['*']` on write; `macroAdminRoutes.cjs` makes an agent's save need the human's own words from
+  that chat, in any wording (`findHumanWords`). A tool every install should have ships as a built-in in `builtinMacros.cjs`
   (`builtin-cpu-audit`). Incident, 2026-11-07: an agent's macro_save left "CPU audit & fixes" on
   session-manager's Project Home only, missing from every other project. Project Home personas run unforked in
   every project, with no project overlay body (session-manager's project-home-builder overlay was removed on

@@ -4827,7 +4827,7 @@ function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
  * there are none; `sha: null` when git gave no answer.
  * @returns {Promise<{ branch: string, sha: string|null, subject: string } | null>}
  */
-async function unlandedJobCommits(job, cwd, dir = null) {
+async function unlandedJobCommits(job, cwd) {
   const branch = jobWorktree.branchNameFor(job.slug);
   const unknown = { branch, sha: null, subject: '' };
   try {
@@ -4835,8 +4835,6 @@ async function unlandedJobCommits(job, cwd, dir = null) {
   } catch (e) {
     return gitGaveNoAnswer(e) ? unknown : null;
   }
-  // A commit on a detached HEAD belongs on the branch first, as at a live exit.
-  if (dir && fs.existsSync(dir)) await jobWorktree.reconcileWorktreeHead({ cwd, dir, branch, key: job.slug });
   const forkSha = await jobWorktree.resolveForkSha({ cwd, branch, recorded: job.worktreeForkSha || null });
   const landed = await gitWorktree.isBranchContentLanded({ cwd, base: job.worktreeBaseBranch || 'HEAD', branch, sinceSha: forkSha || undefined });
   if (landed === true) return null;
@@ -4848,6 +4846,24 @@ async function unlandedJobCommits(job, cwd, dir = null) {
   } catch {
     return unknown;
   }
+}
+
+/** Why a run whose worktree HEAD left its job branch did not land. */
+const divergedHeadReason = ({ branch, sha, ref }) => `worktree HEAD ${sha} diverged from ${branch}; commit pinned at ${ref || 'no ref'} — never landed`;
+
+/** How a row's reason says that its job branch holds unlanded commits; keptBranchCommits reads it back. */
+const branchHoldsCommits = (branch) => `branch ${branch} holds commits that are not on the base branch`;
+
+/**
+ * What applyLimitKill wrote into the row's reason about commits kept on its job
+ * branch. Null when it says nothing; `sha: null` when git gave no answer.
+ * @returns {{ branch: string, sha: string|null } | null}
+ */
+function keptBranchCommits(job) {
+  const branch = jobWorktree.branchNameFor(job.slug);
+  const [, after] = String(job.error || '').split(branchHoldsCommits(branch));
+  if (after === undefined) return null;
+  return { branch, sha: /^, newest ([0-9a-f]{40,64})\b/.exec(after)?.[1] ?? null };
 }
 
 /**
@@ -4893,7 +4909,12 @@ async function settleBootLimitKill(job, limitKill, { isLive = null } = {}) {
     const branch = jobWorktree.branchNameFor(job.slug);
     const dir = jobWorktree.worktreeDirFor(cwd, job.slug);
     const live = isLive ? await isLive(job.slug, { worktree: dir, branch }) : false;
-    facts.unlanded = await unlandedJobCommits(job, cwd, live ? null : dir);
+    // A commit on a detached HEAD belongs on the branch first, or is pinned, as at a live exit.
+    const head = !live && fs.existsSync(dir)
+      ? await jobWorktree.reconcileWorktreeHead({ cwd, dir, branch, key: job.slug })
+      : null;
+    if (head?.action === 'diverged') facts.diverged = { branch, sha: head.finalHead, ref: head.pinnedRef };
+    facts.unlanded = await unlandedJobCommits(job, cwd);
     if (facts.unlanded && !live) {
       const res = await jobWorktree.cleanupJobWorktree({ cwd, dir, branch, keepBranch: true });
       if (res.snapshot?.sha && res.snapshot.ref) snapshot = { sha: res.snapshot.sha, ref: res.snapshot.ref };
@@ -4952,30 +4973,32 @@ function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit =
 
 /**
  * Ends a row whose run hit a limit of ours. A budget kill, a landed commit and
- * unlanded commits park it for review, as does git giving no answer about them;
- * else it fails. A mission goes back to the queue only to land its best round.
+ * unlanded commits (on the job branch or pinned) park it for review, as does git
+ * giving no answer about them; else it fails. A mission goes back to the queue
+ * only to land its best round.
  */
 function applyLimitKill(job, limitKill, killNote, confirmedLandedCommit, now) {
-  const { unlanded, landedUnknown } = limitKill;
+  const { unlanded, diverged, landedUnknown } = limitKill;
   const found = `found at app start${killNote}`;
   if (job.mission && limitKill.landsBestRound) {
     requeueMissionRow(job, `${limitKill.reason} — ${found}; re-queued to land the best round, no maker runs`, 'applyOrphanOutcome:mission-limit');
     return;
   }
   const budgetKill = !job.mission && limitKill.watchdog === 'budget';
-  const review = !job.mission && Boolean(budgetKill || confirmedLandedCommit || landedUnknown || unlanded);
+  const review = !job.mission && Boolean(budgetKill || confirmedLandedCommit || landedUnknown || unlanded || diverged);
   const reason = [
     limitKill.reason,
     review && confirmedLandedCommit && `commit ${confirmedLandedCommit} landed — verify AC before treating as done`,
     review && !confirmedLandedCommit && landedUnknown && `git did not say whether commit ${job.landedCommit} landed`,
     review && unlanded && (unlanded.sha
-      ? `branch ${unlanded.branch} holds commits that are not on the base branch, newest ${unlanded.sha} ${unlanded.subject}`.trimEnd()
-      : `git did not say whether branch ${unlanded.branch} holds commits that are not on the base branch`),
+      ? `${branchHoldsCommits(unlanded.branch)}, newest ${unlanded.sha} ${unlanded.subject}`.trimEnd()
+      : `git did not say whether ${branchHoldsCommits(unlanded.branch)}`),
+    review && diverged && divergedHeadReason(diverged),
   ].filter(Boolean).join('; ') + ` — ${found}`;
   // Stamped before transitionJob: the needs_review ledger reads them off the row.
   job.error = reason;
   if (budgetKill) job.verifierVerdict = 'budget_exceeded';
-  else if (review && unlanded) job.verifierVerdict = 'run_commit_not_landed';
+  else if (review && (unlanded || diverged)) job.verifierVerdict = 'run_commit_not_landed';
   else delete job.verifierVerdict;
   delete job.budgetKillPhase;
   if (review && confirmedLandedCommit) job.landedCommit = confirmedLandedCommit;
@@ -9375,7 +9398,39 @@ The fix-plan PRD you write for this MUST instruct its executor to, in order:
 1. Check for a salvage patch (named \`<slug>.uncommitted.patch\` in the run directory${failedJob.salvagePatch ? `, e.g. \`${failedJob.salvagePatch}\`` : ''}) and, if found, apply it to the working tree BEFORE inspecting \`git status\`/\`git diff\` in ${cwd} for uncommitted changes matching the original PRD's acceptance criteria.
 2. If the work is present (via the applied patch or already in the tree) and satisfies the acceptance criteria, run the project's verify commands and COMMIT it — do not re-implement or re-plan the PRD from scratch.
 3. Only fall back to re-implementing whatever acceptance criteria are genuinely missing after applying any salvage patch, not the whole PRD.` : '';
-  const runCommitNotLandedNote = failedJob.verifierVerdict === 'run_commit_not_landed' ? `
+  const notLanded = failedJob.verifierVerdict === 'run_commit_not_landed';
+  const kept = notLanded ? keptBranchCommits(failedJob) : null;
+  // Only the branch and the sha go into the prompt: a commit subject is not ours.
+  const offBranchSha = kept ? /worktree HEAD ([0-9a-f]{40,64}) diverged from /.exec(failedJob.error)?.[1] : null;
+  const pinnedStep = offBranchSha ? `
+
+The run also left commits off that branch, newest ${offBranchSha}. They may be another version of the same
+work, so compare them before picking either. List their pins with (if there is none, use that SHA):
+
+   git -C ${cwd} for-each-ref refs/sm-stranded/${failedJob.slug}/` : '';
+  // Bounded by the fork commit: a base rewritten since would list its own old commits as the job's.
+  const cherryArgs = [failedJob.worktreeBaseBranch || 'HEAD', kept?.branch, failedJob.worktreeForkSha].filter(Boolean).join(' ');
+  const runCommitNotLandedNote = kept ? `
+
+# Known failure class: run_commit_not_landed
+This job's verifier verdict is \`run_commit_not_landed\`: the run was stopped by a limit (idle or
+memory) before it finished, and its commits never reached the base branch. ${kept.sha
+    ? `They are on the job
+branch \`${kept.branch}\`, newest commit ${kept.sha}.`
+    : `Git gave no answer when asked, so the
+branch \`${kept.branch}\` may hold commits; check it first.`}
+The work may be partial: do not assume it is finished or that its gate ever passed.
+
+The job's worktree is gone, but the branch is kept and the git object store is shared with every new
+worktree, so a \`git cherry-pick <sha>\` works from any checkout of ${cwd}. List the commits that have not
+landed (lines marked \`+\`, oldest first) with:
+
+   git -C ${cwd} cherry -v ${cherryArgs}${pinnedStep}
+
+The fix-plan PRD you write for this MUST instruct its executor to, in order:
+1. Cherry-pick those commits onto the base branch, oldest first.
+2. Check every acceptance criterion of the original PRD against the result, and implement only what is missing or does not apply — do not re-implement or re-plan the whole PRD from scratch.
+3. Run the original PRD's gate on the result.` : notLanded ? `
 
 # Known failure class: run_commit_not_landed
 This job's verifier verdict is \`run_commit_not_landed\`: the run committed its work on a detached
@@ -15435,7 +15490,7 @@ async function reapDeadRunningJobs() {
         effectiveSuccess = false;
         notLandedInfo = {
           verdict: 'run_commit_not_landed',
-          reason: `worktree HEAD ${headReconcile.finalHead} diverged from ${branch}; commit pinned at ${headReconcile.pinnedRef || 'no ref'} — never landed`,
+          reason: divergedHeadReason({ branch, sha: headReconcile.finalHead, ref: headReconcile.pinnedRef }),
         };
       } else if (pinVerdict) {
         effectiveSuccess = false;

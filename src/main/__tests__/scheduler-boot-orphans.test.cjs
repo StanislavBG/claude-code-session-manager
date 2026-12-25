@@ -504,3 +504,47 @@ test.each([['an idle', 1], ['a memory cap', 2]])('app start: unlanded commits of
     assert.ok(await scheduler.computeLooksDone(job));
   });
 }, 60_000);
+
+test('app start: a limit-killed run whose detached HEAD diverged is parked with the pinned commit named', async () => {
+  await withProject(async (cwd) => {
+    git(['commit', '-q', '--allow-empty', '-m', 'second'], cwd);
+    const [, idle, memory] = LIMIT_KILLS.map((k) => k[1]);
+    /** Commits on a detached HEAD that does not descend from the job branch. */
+    const diverge = (killed) => {
+      git(['checkout', '-q', '--detach', 'HEAD~1'], killed.dir);
+      fs.writeFileSync(path.join(killed.dir, 'side.txt'), `${killed.row.slug}\n`);
+      git(['add', 'side.txt'], killed.dir);
+      git(['commit', '-q', '-m', `side work of ${killed.row.slug}`], killed.dir);
+      return { ...killed, side: git(['rev-parse', 'HEAD'], killed.dir).trim() };
+    };
+    const runs = {
+      '950-idle': diverge(await killedRow(cwd, '950-idle', idle)),
+      '951-memory': diverge(await killedRow(cwd, '951-memory', memory)),
+      // The detach drops this run's branch commit from HEAD: both places hold work.
+      '952-both': diverge(await killedRow(cwd, '952-both', idle, { commits: 2 })),
+      '953-mission': diverge(await killedRow(cwd, '953-mission', idle, MISSION)),
+    };
+    const rows = await boot(Object.values(runs).map((k) => k.row));
+    for (const slug of ['950-idle', '951-memory', '952-both']) {
+      const job = rows[slug];
+      const ref = `refs/sm-stranded/${slug}/${runs[slug].side}`;
+      assert.equal(job.status, 'needs_review', slug);
+      assert.equal(job.verifierVerdict, 'run_commit_not_landed');
+      assert.ok(job.error.includes(`worktree HEAD ${runs[slug].side} diverged`) && job.error.includes(ref), job.error);
+      assert.equal(git(['rev-parse', ref], cwd).trim(), runs[slug].side);
+    }
+    assert.ok(rows['952-both'].error.includes(`newest ${runs['952-both'].head}`), rows['952-both'].error);
+    assert.equal(branchTip(cwd, '952-both'), runs['952-both'].head);
+    assert.equal(rows['953-mission'].status, 'failed');
+    assert.equal(rows['953-mission'].verifierVerdict, undefined);
+
+    // The investigation reads the place off the row as the app start wrote it.
+    const promptFor = (slug) => scheduler.buildInvestigationPrompt({
+      failedJob: rows[slug], cwd, failedLogPath: '/x.log', originalBody: 'b', logTail: 'l', fixPath: '/f.md',
+    });
+    assert.match(promptFor('950-idle'), /The finished work EXISTS/);
+    const both = promptFor('952-both');
+    assert.ok(both.includes(jobWorktree.branchNameFor('952-both')) && both.includes(runs['952-both'].head));
+    assert.match(both, /for-each-ref refs\/sm-stranded\/952-both\//);
+  });
+}, 90_000);

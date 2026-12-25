@@ -174,7 +174,7 @@ describe('AgentLibrary', () => {
     for (const label of ['model', 'effort', 'runs on']) expect(runtime.textContent).toContain(label)
     expect(el.querySelector('[data-testid="agent-tools-row"]')).toBeTruthy()
     expect(el.querySelector('[data-testid="agent-overrides-row"]')).toBeNull()
-    expect((el.querySelector('[data-testid="model-select"]') as HTMLSelectElement).title).toContain("This persona's default model for its Epics")
+    expect((el.querySelector('[data-testid="model-select"]') as HTMLSelectElement).title).toContain("This agent's default model for its Epics")
   })
 
   it('clicking another persona swaps the detail pane', async () => {
@@ -365,7 +365,7 @@ describe('AgentLibrary', () => {
     expect(selects.map((s) => s.getAttribute('data-testid'))).toEqual(['model-select', 'effort-select', 'agent-persona-cli-select', 'agent-sandbox-select'])
     for (const s of selects) expect(s.title.length).toBeGreaterThan(0)
     expect(row.querySelector('[data-testid="agent-tools-choice"]')).toBeTruthy()
-    expect(row.textContent).not.toContain("This persona's default model for its Epics")
+    expect(row.textContent).not.toContain("This agent's default model for its Epics")
   })
 
   it('changing the sandbox marks the draft dirty', async () => {

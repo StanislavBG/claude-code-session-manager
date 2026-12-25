@@ -238,7 +238,7 @@ export function ModelSelect({ value, onChange }: { value: string; onChange: (v: 
   }
   const stored = value || 'inherit'
   const known = aliases.includes(stored) || pinned.includes(stored) || localIds.includes(stored)
-  const hint = "This persona's default model for its Epics — sets the --model an Epic launches with (Terminal + Chat both honor it). 'inherit' falls back to each view's own default, not this Settings page. Cheap models for read-only personas; opus for judgement calls. Pinned versions fix a concrete id; an alias floats to the latest."
+  const hint = "This agent's default model for its Epics — sets the --model an Epic launches with (Terminal + Chat both honor it). 'inherit' falls back to each view's own default, not this Settings page. Cheap models for read-only agents; opus for judgement calls. Pinned versions fix a concrete id; an alias floats to the latest."
   return (
     <CompactSelect label="model" hint={hint} testId="model-select" value={stored} onChange={onChange}>
       {!known && <option value={stored}>{stored} (current)</option>}
@@ -307,7 +307,7 @@ const CLI_ORDER: AgentCliId[] = ['codex', 'gemini', 'antigravity', 'cursor', 'op
 export function RunsOnSelect({ value, onChange }: { value: AgentCliChoice; onChange: (id: AgentCliChoice) => void }) {
   const { rows } = useAgentCliDetect()
   const byId = new Map((rows ?? []).map((r) => [r.id, r]))
-  const hint = 'Which coding-agent CLI New Session starts this persona on — override per session in New Session → advanced. On a non-Claude CLI the session has no develop loop, no Restore, and this persona\'s model/effort are not used. Macros, phone launches and scheduled PRDs always run Claude Code.'
+  const hint = 'Which coding-agent CLI New Session starts this agent on — override per session in New Session → advanced. On a non-Claude CLI the session has no develop loop, no Restore, and this agent\'s model/effort are not used. Macros, phone launches and scheduled PRDs always run Claude Code.'
   return (
     <CompactSelect label="runs on" hint={hint} testId="agent-persona-cli-select" value={value} onChange={(v) => onChange(v as AgentCliChoice)}>
       <option value="claude">Claude Code</option>
@@ -401,7 +401,7 @@ function ModelPicker({ value, onChange, label = 'model', hint, testIdPrefix = ''
   return (
     <Field
       label={label}
-      hint={hint ?? "This persona's default model for its Epics — sets the --model an Epic launches with (Terminal + Chat both honor it). 'inherit' falls back to each view's own default, not this Settings page. Cheap models for read-only personas; opus for judgement calls."}
+      hint={hint ?? "This agent's default model for its Epics — sets the --model an Epic launches with (Terminal + Chat both honor it). 'inherit' falls back to each view's own default, not this Settings page. Cheap models for read-only agents; opus for judgement calls."}
     >
       <div data-testid={`${testIdPrefix}model-row`}>
         <Choice options={aliases} value={aliasValue} onChange={onChange} mono blocked={blocked} labels={inheritLabel ? { inherit: inheritLabel } : undefined} />

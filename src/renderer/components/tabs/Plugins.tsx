@@ -370,7 +370,7 @@ export const Plugins = memo(PluginsComponent)
 const SEEDER_LABELS: Record<keyof SeedStatus, string> = {
   'dev-plugin': 'session-manager-dev plugin',
   'scheduler-mcp': 'Scheduler MCP server',
-  'agent-personas': 'Agent personas (Architect, Dev Lead)',
+  'agent-personas': 'sm agent',
 }
 
 /**

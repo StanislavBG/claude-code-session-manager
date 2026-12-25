@@ -463,7 +463,7 @@ export function AgentSheet({
             <section data-testid="agent-personality" data-busy={busy ? 'true' : undefined} className="px-[18px] py-4 rounded-[14px] bg-bg-hi border border-line">
               <div className="flex items-center gap-2">
                 <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">
-                  Personality &amp; grounding <span className="font-serif italic normal-case tracking-normal font-normal text-fg-dim">the persona body</span>
+                  Personality &amp; grounding <span className="font-serif italic normal-case tracking-normal font-normal text-fg-dim">the agent's instructions</span>
                 </span>
                 <button
                   type="button"

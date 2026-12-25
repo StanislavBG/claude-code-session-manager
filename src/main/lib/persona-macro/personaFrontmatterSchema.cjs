@@ -34,7 +34,7 @@ const ModelSchema = z
   .string({ error: 'model is required: pin a concrete model (e.g. opus, sonnet, haiku)' })
   .trim()
   .min(1, 'model is required: pin a concrete model (e.g. opus, sonnet, haiku)')
-  .refine((v) => v.toLowerCase() !== 'inherit', 'model must be a concrete model, not "inherit" (personas run headless)');
+  .refine((v) => v.toLowerCase() !== 'inherit', 'model must be a concrete model, not "inherit" (agents run headless)');
 
 /** @type {Record<string, z.ZodType>} */
 const shape = {};

@@ -166,7 +166,7 @@ describe('AgentLibrary model select', () => {
 
   it('the help text rides on the select title; the ⋯ menu shows the CLI version and Re-check forces a catalog re-read', async () => {
     const el = await mount('opus', CATALOG)
-    expect(sel(el, 'model-select').title).toContain("This persona's default model")
+    expect(sel(el, 'model-select').title).toContain("This agent's default model")
     await click(el.querySelector('[data-testid="agent-detail-more"]') as HTMLElement)
     expect(el.querySelector('[data-testid="agent-detail-catalog-info"]')!.textContent).toContain('claude 2.0.0')
     await click(el.querySelector('[data-testid="agent-detail-recheck"]') as HTMLElement)

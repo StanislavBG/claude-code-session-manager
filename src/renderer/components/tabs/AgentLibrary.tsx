@@ -82,7 +82,7 @@ function ReadOnlyView({ eyebrow, title, tagline, filterLabel, filter, onFilterCh
 function AgentLibraryComponent() {
   const [view, setView] = useState<AgentsView>('agents')
   const [listExpanded, toggleListExpanded] = useAgentsListExpanded()
-  const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agent personas'))
+  const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agents'))
   const [selectedName, setSelectedName] = useState<string | null>(null)
   // The built-in claude page. Not `selectedName === 'claude'`: a real claude.md is an ordinary persona.
   const [showClaude, setShowClaude] = useState(false)
@@ -295,7 +295,7 @@ function AgentLibraryComponent() {
       setDraft(null); setCreating(false)
       await load(obj.name)
     } catch (e) {
-      toast.error((e as Error).message || 'failed to save agent persona')
+      toast.error((e as Error).message || 'failed to save agent')
     } finally {
       setBusy(false)
     }
@@ -310,7 +310,7 @@ function AgentLibraryComponent() {
       setConfirmDelete(false); setDraft(null); setCreating(false)
       await load()
     } catch (e) {
-      toast.error((e as Error).message || 'failed to delete agent persona')
+      toast.error((e as Error).message || 'failed to delete agent')
     } finally {
       setBusy(false)
     }
@@ -325,7 +325,7 @@ function AgentLibraryComponent() {
       if (selectedName === name) { setDraft(null); setCreating(false) }
       await load()
     } catch (e) {
-      toast.error((e as Error).message || 'failed to delete agent persona')
+      toast.error((e as Error).message || 'failed to delete agent')
     } finally {
       setBusy(false)
     }
@@ -382,7 +382,7 @@ function AgentLibraryComponent() {
           </div>
         )}
         {filtered.length === 0 && !isNew ? (
-          <div className="px-3 py-1 text-xs text-fg-faint italic">no agent personas found</div>
+          <div className="px-3 py-1 text-xs text-fg-faint italic">no agents found</div>
         ) : (
           filtered.map((p) => {
             const isSelected = !isNew && p.name === saved?.name

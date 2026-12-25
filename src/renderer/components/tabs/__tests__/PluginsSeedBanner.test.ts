@@ -52,6 +52,12 @@ const SCHEDULER_MCP_EXHAUSTED: SeedStatus = {
   'agent-personas': { status: 'pending', fix: 'fix-agent-personas' },
 }
 
+const AGENT_PERSONAS_EXHAUSTED: SeedStatus = {
+  'dev-plugin': { status: 'done', fix: 'fix-dev-plugin' },
+  'scheduler-mcp': { status: 'done', fix: 'fix-scheduler-mcp' },
+  'agent-personas': { status: 'exhausted', fix: 'fix-agent-personas' },
+}
+
 const flush = () => flushAsync(4)
 
 describe('Plugins seed-status banner', () => {
@@ -109,7 +115,7 @@ describe('Plugins seed-status banner', () => {
     expect(text).toContain('claude mcp add session-manager-scheduler --scope user -- node /abs/path/scheduler-mcp-server.cjs')
     // Only the exhausted seeder gets a banner row — done/pending ones don't.
     expect(text).not.toContain('session-manager-dev plugin setup failed')
-    expect(text).not.toContain('Agent personas (Architect, Dev Lead) setup failed')
+    expect(text).not.toContain('sm agent setup failed')
 
     const dismissBtn = container.querySelector('button[aria-label="Dismiss Scheduler MCP server warning"]') as HTMLButtonElement
     expect(dismissBtn).toBeTruthy()
@@ -119,6 +125,21 @@ describe('Plugins seed-status banner', () => {
     await flush()
 
     expect(container.textContent ?? '').not.toContain('setup failed')
+    act(() => root.unmount())
+  })
+
+  it('names the sm agent when its seeder is exhausted', async () => {
+    installWindowApiMock(AGENT_PERSONAS_EXHAUSTED)
+    const { Plugins } = await import('../Plugins')
+    const root = createRoot(container)
+    act(() => {
+      root.render(createElement(Plugins))
+    })
+    await flush()
+
+    const text = container.textContent ?? ''
+    expect(text).toContain('sm agent setup failed')
+    expect(text).toContain('fix-agent-personas')
     act(() => root.unmount())
   })
 })

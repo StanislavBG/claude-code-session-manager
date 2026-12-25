@@ -26,7 +26,7 @@ const path = require('path');
  */
 async function savePersonaAndNotify(payload, emit, opts = {}) {
   const parsed = schemas.agentsSavePersona.safeParse(payload);
-  if (!parsed.success) throw new Error(`invalid persona: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`invalid agent: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   const result = await agentLibrary.savePersona({ ...parsed.data, ...(opts.globalDir ? { globalDir: opts.globalDir } : {}), ...(opts.validatePath ? { validatePath: opts.validatePath } : {}), ...(opts.writeTextAtomic ? { writeTextAtomic: opts.writeTextAtomic } : {}) });
   if (emit) emit('agents:changed', {});
   return result;
@@ -40,7 +40,7 @@ async function savePersonaAndNotify(payload, emit, opts = {}) {
 async function deletePersonaAndNotify(payload, emit, opts = {}) {
   const { name } = schemas.agentsDeletePersona.parse(payload);
   const globalDir = opts.globalDir || path.join(os.homedir(), '.claude', 'agents');
-  if (opts.requireExisting && !fs.existsSync(path.join(globalDir, `${name}.md`))) throw new Error(`unknown persona: ${name}`);
+  if (opts.requireExisting && !fs.existsSync(path.join(globalDir, `${name}.md`))) throw new Error(`unknown agent: ${name}`);
   const result = await agentLibrary.deletePersona({ name, ...(opts.globalDir ? { globalDir: opts.globalDir } : {}), ...(opts.validatePath ? { validatePath: opts.validatePath } : {}) });
   if (emit) emit('agents:changed', {});
   return result;

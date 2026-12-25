@@ -3,7 +3,7 @@
 > Single source of truth for the engineering rationale behind every scheduled PRD.
 > `scheduler_create_prd` appends a one-line pointer to this file's
 > absolute path to every PRD — never a copy — and the executor's ordered run contract lives in
-> the `dev-lead` persona it is launched as. Read a section here when a contract line needs its
+> the dev-lead mission it is launched as. Read a section here when a contract line needs its
 > reasoning; edit here once and every PRD sees it.
 
 ## Performance
@@ -63,7 +63,7 @@ a higher-priority source exists:
 
 ## Execution discipline (headless runs)
 
-Long hangs, not bad code, cause most failed runs. The PRD body carries a one-line pointer to this file, never a copy. The dev-lead persona and the scheduler's finish protocol carry the per-run rules; this file gives the reasons behind them. Run order: orient → red → build → finish protocol (review → verify the `# Gate` commands → commit exact paths → verdict line).
+Long hangs, not bad code, cause most failed runs. The PRD body carries a one-line pointer to this file, never a copy. The dev-lead mission and the scheduler's finish protocol carry the per-run rules; this file gives the reasons behind them. Run order: orient → red → build → finish protocol (review → verify the `# Gate` commands → commit exact paths → verdict line).
 
 - **Bound every command.** Wrap every test, build, dev-server, deploy, or poll command in a hard timeout, e.g. `timeout 300 <typecheck|unit>` or `curl --max-time 15`. Why: a bare `playwright test`, `vite`, `pnpm dev`, full e2e suite, or endpoint-polling publish hangs until the 4-hour watchdog kills it with SIGTERM.
 - **Verify before done.** Run the acceptance test once before declaring success. Why: a run that ends on a failing test is not done — fix it or `exit 1` with the failure instead.

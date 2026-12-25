@@ -47,8 +47,8 @@ A `task.started` with no end reads as `running` until `startedAt + timeoutSec + 
 ## Weekly consolidation Task
 
 `pipeline: memory-consolidation` (`memoryConsolidation.cjs`) runs the maintaining-md-network Weekly consolidation
-pass as `md-network-curator` (Fable, max), read-only, at most weekly per project. Its Task body holds the full
-record; the owner accepts or rejects each change via Review MD network, Mode 'Weekly consolidation'.
+pass as the `md-network-curator` mission (model and effort from `sm.md`), read-only, at most weekly per project.
+Its Task body holds the full record; the owner accepts or rejects each change via Review MD network, Mode 'Weekly consolidation'.
 
 ## Session Manager rows
 

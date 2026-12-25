@@ -277,3 +277,116 @@ describe('buildCoalescedPrompt / drain', () => {
     }
   });
 });
+
+describe('unconfirmed first sends and refusals', () => {
+  const stored = () => JSON.parse(fs.readFileSync(storeFile(), 'utf8')).entries;
+  const T0 = new Date('2026-11-24T10:00:00Z');
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** A send that records its calls and always resolves `result`. */
+  function recorder(result) {
+    const calls = [];
+    const send = async (tabId, prompt, extra) => { calls.push({ tabId, prompt, extra }); return result; };
+    return { calls, send };
+  }
+
+  it('defer with attempt.requestId stamps at once; a late ack removes only that entry', () => {
+    const m = freshModule();
+    const e = m.defer({ tabId: 't1', prompt: 'a', kind: 'job-notice', reason: 'unconfirmed-send', attempt: { requestId: 'rq-1' } });
+    m.defer({ tabId: 't1', prompt: 'b', kind: 'job-notice', hold: HOLD });
+    assert.deepEqual(e.lastAttempt, { requestId: 'rq-1', at: T0.toISOString() });
+    assert.deepEqual(stored()[0].lastAttempt, e.lastAttempt);
+    assert.equal(m.confirmLateDelivery('rq-1'), 1);
+    assert.deepEqual(stored().map((x) => x.prompt), ['b']);
+  });
+
+  it('defer with attempt.requestId: drain skips it for the grace, then resends once', async () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', reason: 'unconfirmed-send', attempt: { requestId: 'rq-1' } });
+    const { calls, send } = recorder({ disposition: 'started' });
+    vi.advanceTimersByTime(m.LAST_ATTEMPT_GRACE_MS - 1);
+    assert.deepEqual(await m.drain({ send }), []);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(await m.drain({ send }), [{ tabId: 't1', delivered: 1, dropped: 0 }]);
+    assert.equal(calls.length, 1);
+    assert.equal(m.summary().count, 0);
+  });
+
+  it('defer of a message already held stamps the existing entry and marks it unconfirmed', () => {
+    const m = freshModule();
+    const a = m.defer({ tabId: 't1', prompt: 'a', kind: 'job-notice', hold: HOLD });
+    vi.advanceTimersByTime(1000);
+    const b = m.defer({ tabId: 't1', prompt: 'a', kind: 'job-notice', reason: 'unconfirmed-send', attempt: { requestId: 'rq-2' } });
+    assert.equal(b.id, a.id);
+    const [e] = stored();
+    assert.equal(stored().length, 1);
+    assert.deepEqual(e.lastAttempt, { requestId: 'rq-2', at: new Date().toISOString() });
+    assert.ok(m.buildCoalescedPrompt([e]).includes('may be repeats'));
+  });
+
+  it('unconfirmed-send without a requestId is delivered by the next drain', async () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', reason: 'unconfirmed-send' });
+    const { calls, send } = recorder({ disposition: 'queued' });
+    assert.deepEqual(await m.drain({ send }), [{ tabId: 't1', delivered: 1, dropped: 0 }]);
+    assert.ok(!calls[0].prompt.includes('usage hold'));
+    assert.ok(calls[0].prompt.includes('could not be confirmed as delivered earlier and may be repeats'));
+  });
+
+  it('the header blames the usage hold only when it held every message', async () => {
+    const m = freshModule();
+    m.defer({ tabId: 'all-held', prompt: 'a', hold: HOLD });
+    m.defer({ tabId: 'all-held', prompt: 'b' });
+    m.defer({ tabId: 'mixed', prompt: 'a', hold: HOLD });
+    m.defer({ tabId: 'mixed', prompt: 'b', reason: 'unconfirmed-send' });
+    const { calls, send } = recorder({ disposition: 'queued' });
+    await m.drain({ send });
+    const [held, mixed] = calls.map((c) => c.prompt);
+    assert.ok(held.startsWith('The usage hold kept 2 scheduler message(s)'));
+    assert.ok(!held.includes('may be repeats'));
+    assert.ok(!mixed.includes('usage hold'));
+    assert.ok(mixed.includes('may be repeats') && mixed.includes('--- 2 of 2 ---\nb'));
+  });
+
+  const TARGET = { sessionId: 's1', cwd: '/p' };
+  for (const [reason, target, dropped] of [
+    ['completed', {}, 1],
+    ['unknown-target', TARGET, 1],
+    ['unknown-target', { sessionId: 's1' }, 0],
+    ['unknown-target', { cwd: '/p' }, 0],
+    ['terminal-attached', TARGET, 0],
+    [undefined, TARGET, 0],
+  ]) {
+    it(`refused '${reason}' with ${JSON.stringify(target)} ${dropped ? 'drops' : 'keeps'} the entry`, async () => {
+      const m = freshModule();
+      m.defer({ tabId: 't1', prompt: 'a', hold: HOLD, ...target });
+      const { send } = recorder({ disposition: 'refused', reason });
+      assert.deepEqual(await m.drain({ send }), [{ tabId: 't1', delivered: 0, dropped }]);
+      assert.equal(m.summary().count, 1 - dropped);
+    });
+  }
+
+  it('a kept refusal is stamped and not retried within the grace', async () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', hold: HOLD });
+    const { calls, send } = recorder({ disposition: 'refused', reason: 'terminal-attached' });
+    await m.drain({ send });
+    assert.deepEqual(stored()[0].lastAttempt, { at: T0.toISOString() });
+    vi.advanceTimersByTime(m.LAST_ATTEMPT_GRACE_MS - 1);
+    assert.deepEqual(await m.drain({ send }), []);
+    assert.equal(calls.length, 1);
+    vi.advanceTimersByTime(1);
+    await m.drain({ send });
+    assert.equal(calls.length, 2);
+  });
+
+  it('an unconfirmed send with no requestId gets no back-off', async () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', hold: HOLD });
+    const { calls, send } = recorder({ disposition: 'unconfirmed', reason: 'no-window' });
+    await m.drain({ send });
+    await m.drain({ send });
+    assert.equal(calls.length, 2);
+  });
+});

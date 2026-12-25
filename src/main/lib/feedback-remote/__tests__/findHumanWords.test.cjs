@@ -121,6 +121,68 @@ describe('short question quoted whole', () => {
   });
 });
 
+describe('a later plain no to the same question', () => {
+  const ASK = 'Fix the logo';
+  const PART = 'raise the usage limit for all';
+  const NO = { kind: 'answer', text: 'No.' };
+  const YES = { kind: 'answer', text: 'yes' };
+  const find = (quote) => L.findHumanWords('s1', quote, 5000);
+
+  describe.each([
+    ['approve', { kind: 'approve' }], ['delegate', { kind: 'delegate' }], ['answer', YES],
+  ])('after %s', (via, answer) => {
+    test('cancels it for a short and a long quote of the question', () => {
+      reply(answer, 1000, ASK); reply(NO, 1100, ASK);
+      expect(find(ASK)).toBeNull();
+      reply(answer, 1200); reply(NO, 1300);
+      expect(find(PART)).toBeNull();
+      expect(find(Q)).toBeNull();
+    });
+
+    test('a yes newer than the no is found', () => {
+      reply(NO, 1000, ASK); reply(answer, 1100, ASK);
+      expect(find(ASK)).toMatchObject({ via, at: 1100 });
+      reply(NO, 1200); reply(answer, 1300);
+      expect(find(PART)).toMatchObject({ via, at: 1300 });
+    });
+
+    test('a no to another question hides nothing', () => {
+      reply(answer, 1000, ASK); reply(answer, 1100); reply(NO, 1200, 'Delete the old logo files?');
+      expect(find(ASK)).toMatchObject({ via, at: 1000 });
+      expect(find(PART)).toMatchObject({ via, at: 1100 });
+    });
+
+    test('a later repeat left empty cancels nothing', () => {
+      reply(answer, 1000); reply({ kind: 'answer', text: ' ' }, 1100);
+      expect(find(PART)).toMatchObject({ via, at: 1000 });
+    });
+  });
+
+  test('every older yes is cancelled, whatever the case and spacing of the question', () => {
+    reply({ kind: 'approve' }, 1000); reply(YES, 1100); reply(NO, 1200, Q.toUpperCase().replace(' ', '  '));
+    expect(find(PART)).toBeNull();
+  });
+
+  test.each(['approve', 'delegate'])('cancels a quote of the %s button text', (kind) => {
+    reply({ kind }, 1000); reply(NO, 1100);
+    expect(find(TS_CHOICE[kind])).toBeNull();
+    expect(find(TS_CHOICE[kind].slice(0, 30))).toBeNull();
+  });
+
+  test.each(['approve', 'delegate'])('the %s button text still finds a newer press, or one on another question', (kind) => {
+    reply({ kind }, 1000, ASK); reply(NO, 1100);
+    expect(find(TS_CHOICE[kind])).toMatchObject({ via: kind, question: ASK, at: 1000 });
+    reply({ kind }, 1200);
+    expect(find(TS_CHOICE[kind])).toMatchObject({ via: kind, question: Q, at: 1200 });
+  });
+
+  test('typed words are still found', () => {
+    L.recordHumanPrompt('s1', 'please raise the usage limit for all of them', 900);
+    reply({ kind: 'approve' }, 1000); reply(NO, 1100);
+    expect(find(PART)).toMatchObject({ via: 'prompt', at: 900 });
+  });
+});
+
 describe('emoji', () => {
   const UP = '\u{1F44D}';
   const DOWN = '\u{1F44E}';

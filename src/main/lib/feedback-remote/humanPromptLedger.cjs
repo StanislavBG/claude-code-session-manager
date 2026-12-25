@@ -225,6 +225,8 @@ function stripWords(s) {
  * or the whole text of a question they answered, approved or delegated (case,
  * outer quotation marks and end punctuation ignored), and that reply must be
  * one of the RECENT_MESSAGES most recent human messages.
+ * A later plain no to the same question cancels the earlier yes, also for a
+ * quote of the button text.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
@@ -262,9 +264,16 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
       return out;
     }
 
+    /** Questions a plain no was seen for: every older reply to them is cancelled. @type {Set<string>} */
+    const refused = new Set();
     for (let i = questions.length - 1; i >= 0; i--) {
       const e = questions[i];
       const a = e.answer;
+      if (refused.has(e.norm)) continue;
+      if (a.kind === 'answer' && isBareRefusal(a.text)) {
+        refused.add(e.norm);
+        continue;
+      }
       const questionHit = long ? e.norm.includes(q) : q === stripWords(e.question) && recentAts.has(e.at);
       if (a.kind === 'approve' || a.kind === 'delegate') {
         const note = (a.note || '').trim();
@@ -277,7 +286,7 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
           at: e.at, via: a.kind, key: mk(e.at, e.question), question: e.question,
         };
       }
-      if (questionHit && a.text.trim() && !isBareRefusal(a.text)) {
+      if (questionHit && a.text.trim()) {
         return { text: a.text, at: e.at, via: 'answer', key: mk(e.at, e.question), question: e.question };
       }
     }

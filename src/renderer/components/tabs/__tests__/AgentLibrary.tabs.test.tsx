@@ -23,7 +23,7 @@ vi.mock('../editor/DocumentEditorPane', () => ({
     ]),
 }))
 
-/** AgentLibrary's Agents | Missions views. */
+/** AgentLibrary's Agents | Missions | Tools views. */
 
 const PERSONAS: AgentPersona[] = [
   {
@@ -50,12 +50,22 @@ const PERSONAS: AgentPersona[] = [
   },
 ]
 
+const MISSION = {
+  id: 'dev-lead', title: null, description: 'Executes one PRD.', tools: ['Read'], mcpServers: [], packs: [],
+  loadout: 'equipped', source: 'mission', path: '/app/dev-lead.md', body: 'Do one PRD.',
+}
+const ARMORY = {
+  builtins: [{ id: 'Read', label: 'Read', badges: [] }], bundledSkills: [], mcpServers: [], packs: [],
+  unpackedSkills: [], environments: [], errors: [],
+}
+
 function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
   const changedHandlers: Array<() => void> = []
   const api = {
     agents: {
       listPersonas: vi.fn().mockResolvedValue(personas),
-      listMissions: vi.fn().mockResolvedValue([]),
+      listMissions: vi.fn().mockResolvedValue([MISSION]),
+      armory: vi.fn().mockResolvedValue(ARMORY),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
@@ -142,12 +152,12 @@ describe('AgentLibrary views', () => {
 
   it('has the same switch in the folder card, the roster and the Missions header', async () => {
     const el = await mount()
-    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions', 'Tools'])
     await click(el, 'agent-back-to-roster')
     expect(el.querySelector('[data-testid="agent-roster"]')).not.toBeNull()
-    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions', 'Tools'])
     await clickText(el, 'Missions')
-    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions', 'Tools'])
   })
 
   it('Missions fills the page, without the list column, + New or Default configuration; Agents comes back', async () => {
@@ -190,5 +200,41 @@ describe('AgentLibrary views', () => {
     expect(document.querySelector('[data-testid="mission-detail"]')).toBeNull()
     expect(el.querySelector('[data-testid="missions-view"]')).toBeNull()
     expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('builder.md')
+  })
+
+  const openUser = (el: HTMLElement, name: string) => act(async () => {
+    el.querySelector<HTMLElement>(`[data-testid="tool-row-builtin-Read"] [data-user="${name}"]`)!.click()
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+  })
+
+  it('Tools is the third view; an agent there opens in the Agents view', async () => {
+    const el = await mount()
+    await clickText(el, 'Tools')
+    expect(el.querySelector('[data-testid="tools-view"]')).not.toBeNull()
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions', 'Tools'])
+    expect(el.querySelector('[aria-label="Filter tools"]')).not.toBeNull()
+    await openUser(el, 'debugger')
+    expect(el.querySelector('[data-testid="tools-view"]')).toBeNull()
+    expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('debugger.md')
+  })
+
+  it('claude in Tools opens the built-in claude page', async () => {
+    const el = await mount()
+    await clickText(el, 'Tools')
+    await openUser(el, 'claude')
+    expect(el.querySelector('[data-testid="claude-agent-page"]')).not.toBeNull()
+  })
+
+  it('a mission in Tools opens its detail in the Missions view, once', async () => {
+    const el = await mount()
+    await clickText(el, 'Tools')
+    await openUser(el, 'dev-lead')
+    expect(el.querySelector('[data-testid="missions-view"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="mission-instructions"]')!.textContent).toBe('Do one PRD.')
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="mission-detail-close"]')!.click() })
+    expect(document.querySelector('[data-testid="mission-detail"]')).toBeNull()
+    await clickText(el, 'Tools')
+    await clickText(el, 'Missions')
+    expect(document.querySelector('[data-testid="mission-detail"]')).toBeNull()
   })
 })

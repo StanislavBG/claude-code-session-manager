@@ -22,6 +22,8 @@ export interface MissionsViewProps {
   projects: readonly OpenProject[]
   filter: string
   onOpenAgent: (name: string) => void
+  /** Open this mission's detail once the missions are read (a link from the Tools view). */
+  initialMissionId?: string | null
 }
 
 type Selected = { kind: 'start'; entry: TagLibraryEntry } | { kind: 'job'; mission: AgentMission }
@@ -94,7 +96,7 @@ function useMissions(cwd: string | null) {
   return state
 }
 
-export function MissionsView({ projects, filter, onOpenAgent }: MissionsViewProps) {
+export function MissionsView({ projects, filter, onOpenAgent, initialMissionId = null }: MissionsViewProps) {
   const [pickedCwd, setPickedCwd] = useState<string | null>(null)
   const [selected, setSelected] = useState<Selected | null>(null)
   const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agents'))
@@ -104,6 +106,15 @@ export function MissionsView({ projects, filter, onOpenAgent }: MissionsViewProp
   const project = projects.find((p) => p.cwd === pickedCwd) ?? projects[0] ?? null
   const cwd = project?.cwd ?? null
   const { rows, rowsCwd, failed } = useMissions(cwd)
+
+  // Opened once: closing the detail or switching project must not bring it back.
+  const [pendingId, setPendingId] = useState(initialMissionId)
+  useEffect(() => {
+    if (pendingId === null || rows === null) return
+    setPendingId(null)
+    const mission = rows.find((m) => m.id === pendingId)
+    if (mission) setSelected({ kind: 'job', mission })
+  }, [pendingId, rows])
 
   const needle = filter.trim().toLowerCase()
   const workTypes = TAG_LIBRARY.filter((e) => matches(needle, e.label, agentTagDef(e.tag).description))

@@ -115,7 +115,7 @@ const CHIPS: { key: Chip; label: string }[] = [
 ]
 
 /** The views of the Agents page, in switch order. The one list: a new view is one entry here. */
-const AGENTS_VIEWS = [{ key: 'agents', label: 'Agents' }, { key: 'missions', label: 'Missions' }] as const
+const AGENTS_VIEWS = [{ key: 'agents', label: 'Agents' }, { key: 'missions', label: 'Missions' }, { key: 'tools', label: 'Tools' }] as const
 export type AgentsView = (typeof AGENTS_VIEWS)[number]['key']
 
 /** The Agents page's view switch — same segmented pill as DocumentEditorPane's Document | Markdown switch. */

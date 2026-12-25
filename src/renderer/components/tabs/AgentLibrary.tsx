@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EmptyState } from '../ui/EmptyState'
 import { Badge } from '../ui/Badge'
 import { ConfigFileCard, ConfigListRow, ConfigListToolbar } from '../claudeConfig/ConfigLayout'
@@ -7,6 +7,7 @@ import { BLANK_DRAFT, saveLoadout, toDraft, withToolEdit, type Draft, type OpenP
 import { AgentSheet, AgentWorkbench, useAgentsListExpanded } from './agents/AgentSheet'
 import { ClaudeAgentPage } from './agents/ClaudeAgentPage'
 import { MissionsView } from './agents/MissionsView'
+import { ToolsView } from './agents/ToolsView'
 import { PersonaUpgradeNotice } from './agents/PersonaUpgradeNotice'
 import { toast } from '../../state/toast'
 import type { AgentPersona, AgentPersonaSaveInput } from '../../../preload/api'
@@ -22,7 +23,7 @@ import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregat
 /**
  * Agent Library — list+sheet editor over `~/.claude/agents/*.md` personas (the sheet is ./agents/AgentSheet.tsx),
  * on the claude-config ConfigLayout kit (render 15): AGENTS FOLDER card (which also
- * carries the Agents | Missions switch — DESIGN_SPEC.md §5.3), Filter + '+ New', one row per agent (name, model, description); the detail
+ * carries the Agents | Missions | Tools switch — DESIGN_SPEC.md §5.3), Filter + '+ New', one row per agent (name, model, description); the detail
  * lives in ./agents/AgentSheet.tsx (the list column collapses to an avatar rail). Component-local fetch, real CRUD: New/Duplicate/Save/
  * Revert/Delete write straight through to disk via `window.api.agents.*`
  * (agentLibrary.cjs), scoped to the global persona directory.
@@ -50,6 +51,34 @@ function openProjectsOf(tabs: readonly { cwd: string }[]): OpenProject[] {
   return [...byCwd.values()].sort((a, b) => a.name.localeCompare(b.name) || a.cwd.localeCompare(b.cwd))
 }
 
+/** Page frame of the views that only show (Missions, Tools): heading, view switch, filter. */
+function ReadOnlyView({ eyebrow, title, tagline, filterLabel, filter, onFilterChange, view, onView, children }: {
+  eyebrow: string; title: string; tagline: string
+  filterLabel: string; filter: string; onFilterChange: (v: string) => void
+  view: AgentsView; onView: (v: AgentsView) => void
+  children: ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-6 p-6 h-full min-h-0 overflow-auto">
+      <div className="flex items-end gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="text-[10.5px] font-semibold tracking-[0.1em] text-fg-faint uppercase">{eyebrow}</div>
+          <h2 className="text-2xl font-semibold text-fg flex items-baseline gap-2.5 flex-wrap">
+            <span>{title}</span>
+            <span className="font-serif italic font-normal text-fg-dim">{tagline}</span>
+          </h2>
+        </div>
+        <AgentsViewSwitch view={view} onView={onView} />
+        <input
+          value={filter} onChange={(e) => onFilterChange(e.target.value)} placeholder="Filter" aria-label={filterLabel}
+          className="h-9 w-56 px-3 rounded-lg bg-bg-hi border border-line text-sm text-fg placeholder:text-fg-faint"
+        />
+      </div>
+      {children}
+    </div>
+  )
+}
+
 function AgentLibraryComponent() {
   const [view, setView] = useState<AgentsView>('agents')
   const [listExpanded, toggleListExpanded] = useAgentsListExpanded()
@@ -62,6 +91,10 @@ function AgentLibraryComponent() {
   const [filter, setFilter] = useState('')
   // Its own text: a missions filter must not hide agents when the view switches back.
   const [missionFilter, setMissionFilter] = useState('')
+  const [toolFilter, setToolFilter] = useState('')
+  // The mission a Tools chip asked for; a press of the view switch drops it.
+  const [linkedMission, setLinkedMission] = useState<string | null>(null)
+  const switchView = (v: AgentsView) => { setLinkedMission(null); setView(v) }
   const [draft, setDraft] = useState<Draft | null>(null)
   const [creating, setCreating] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -147,7 +180,7 @@ function AgentLibraryComponent() {
   }
 
   // The view switch lives inside the AGENTS FOLDER card while an agent is open (DESIGN_SPEC.md §5.3).
-  // The roster and the Missions view carry it in their own headers.
+  // The roster, the Missions view and the Tools view carry it in their own headers.
   const undecidedCount = (personas ?? []).filter((p) => loadoutOf(p) === 'undecided').length
   const folderCard = (
     <ConfigFileCard
@@ -156,29 +189,34 @@ function AgentLibraryComponent() {
       path="~/.claude/agents/"
       note="The actor a session opens with — “you are acting as …”"
     >
-      <AgentsViewSwitch view={view} onView={setView} className="mt-1 self-start" />
+      <AgentsViewSwitch view={view} onView={switchView} className="mt-1 self-start" />
       {undecidedCount > 0 && <span data-testid="agent-folder-undecided" className="mt-1 text-[11px] text-fg-dim">{undecidedCount} undecided</span>}
     </ConfigFileCard>
   )
+  const openAgentView = (name: string) => { pick(name); setView('agents') }
   if (view === 'missions') {
     return (
-      <div className="flex flex-col gap-6 p-6 h-full min-h-0 overflow-auto">
-        <div className="flex items-end gap-4">
-          <div className="flex-1 min-w-0">
-            <div className="text-[10.5px] font-semibold tracking-[0.1em] text-fg-faint uppercase">Missions · {TAG_LIBRARY.length} you start</div>
-            <h2 className="text-2xl font-semibold text-fg flex items-baseline gap-2.5 flex-wrap">
-              <span>Missions</span>
-              <span className="font-serif italic font-normal text-fg-dim">the job an agent is given</span>
-            </h2>
-          </div>
-          <AgentsViewSwitch view={view} onView={setView} />
-          <input
-            value={missionFilter} onChange={(e) => setMissionFilter(e.target.value)} placeholder="Filter" aria-label="Filter missions"
-            className="h-9 w-56 px-3 rounded-lg bg-bg-hi border border-line text-sm text-fg placeholder:text-fg-faint"
-          />
-        </div>
-        <MissionsView projects={openProjects} filter={missionFilter} onOpenAgent={(name) => { pick(name); setView('agents') }} />
-      </div>
+      <ReadOnlyView
+        eyebrow={`Missions · ${TAG_LIBRARY.length} you start`} title="Missions" tagline="the job an agent is given"
+        filterLabel="Filter missions" filter={missionFilter} onFilterChange={setMissionFilter} view={view} onView={switchView}
+      >
+        <MissionsView projects={openProjects} filter={missionFilter} onOpenAgent={openAgentView} initialMissionId={linkedMission} />
+      </ReadOnlyView>
+    )
+  }
+  if (view === 'tools') {
+    return (
+      <ReadOnlyView
+        eyebrow="Tools · built-in, servers and packs" title="Tools" tagline="who can use what"
+        filterLabel="Filter tools" filter={toolFilter} onFilterChange={setToolFilter} view={view} onView={switchView}
+      >
+        <ToolsView
+          filter={toolFilter}
+          onOpenAgent={openAgentView}
+          onOpenClaude={openClaude}
+          onOpenMission={(id) => { setMissionFilter(''); setLinkedMission(id); setView('missions') }}
+        />
+      </ReadOnlyView>
     )
   }
 
@@ -304,7 +342,7 @@ function AgentLibraryComponent() {
           onOpenClaude={openClaude}
           onNew={create}
           view={view}
-          onView={setView}
+          onView={switchView}
         />
       </div>
     )

@@ -461,21 +461,7 @@ async function performReboot() {
     // Flag prevents window-all-closed from calling app.quit().
     rebooting = true;
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
-    createWindow();
-    ptyManager.attachWindow(mainWindow);
-    configMgr.attachWindow(mainWindow);
-    transcripts.attachWindow(mainWindow);
-    voiceHotkey.init(mainWindow).catch((e) => {
-      logs.writeLine({ scope: 'voice-hotkey', level: 'error', message: 'reinit failed', meta: { error: e?.message } });
-    });
-    scheduler.attachWindow(mainWindow);
-    watchers.attachWindow(mainWindow);
-    pluginInstall.attachWindow(mainWindow);
-    webRemote.attachWindow(mainWindow);
-    chatRunner.attachWindow(mainWindow);
-    promptSessionEvents.attachWindow(mainWindow);
-    attachDocEditWindow(mainWindow);
-    attachProjectPagesWindow(mainWindow);
+    openMainWindow();
     rebooting = false;
     return;
   }
@@ -515,6 +501,25 @@ async function performReboot() {
   }
   runShutdownCleanup();   // app.exit bypasses will-quit
   app.exit(0);
+}
+
+/** Create the main window and hand it to every module that sends to it. */
+function openMainWindow() {
+  createWindow();
+  ptyManager.attachWindow(mainWindow);
+  configMgr.attachWindow(mainWindow);
+  transcripts.attachWindow(mainWindow);
+  voiceHotkey.init(mainWindow).catch((e) => {
+    logs.writeLine({ scope: 'voice-hotkey', level: 'error', message: 'init failed', meta: { error: e?.message } });
+  });
+  scheduler.attachWindow(mainWindow);
+  watchers.attachWindow(mainWindow);
+  pluginInstall.attachWindow(mainWindow);
+  webRemote.attachWindow(mainWindow);
+  chatRunner.attachWindow(mainWindow);
+  promptSessionEvents.attachWindow(mainWindow);
+  attachDocEditWindow(mainWindow);
+  attachProjectPagesWindow(mainWindow);
 }
 
 function createWindow() {
@@ -1648,21 +1653,7 @@ app.whenReady().then(async () => {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 
-  createWindow();
-  ptyManager.attachWindow(mainWindow);
-  configMgr.attachWindow(mainWindow);
-  transcripts.attachWindow(mainWindow);
-  voiceHotkey.init(mainWindow).catch((e) => {
-    logs.writeLine({ scope: 'voice-hotkey', level: 'error', message: 'init failed', meta: { error: e?.message } });
-  });
-  scheduler.attachWindow(mainWindow);
-  watchers.attachWindow(mainWindow);
-  pluginInstall.attachWindow(mainWindow);
-  webRemote.attachWindow(mainWindow);
-  chatRunner.attachWindow(mainWindow);
-  promptSessionEvents.attachWindow(mainWindow);
-  attachDocEditWindow(mainWindow);
-  attachProjectPagesWindow(mainWindow);
+  openMainWindow();
   // Scheduler ownership (PRD 834): exactly one instance machine-wide runs
   // scheduler mutation (boot reconciliation, ticking, sweep, supervisor) and
   // the admin API. Electron's own single-instance lock is keyed by userData
@@ -1929,7 +1920,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
 });
 
 app.on('before-quit', () => {

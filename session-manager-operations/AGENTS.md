@@ -23,19 +23,19 @@ Epic lifecycle: [`prompt-sessions/README.md#lifecycle`](prompt-sessions/README.m
 | `design-mocks` | not owned | tracked | design mock artifacts | keep | [link](design-mocks/README.md) |
 | `events` | OWNERS → event-log | runtime | per-Epic event log `<epic-id>/events.jsonl` | keep forever | none |
 | `feedback` | retired 2026-08-02 | project's own | retired; never touched (project's own) | n/a | none |
-| `feedback-inbox` | OWNERS → feedback-inbox | runtime | per-project website feedback inbox | `feedbackInboxDays`, resolved/wontfix (default 90d) | none |
+| `feedback-inbox` | OWNERS → feedback-inbox | runtime | website feedback inbox | `feedbackInboxDays`, resolved/wontfix (default 90d) | none |
 | `HUMAN_LEARN` | not owned | tracked | knowledge-base pages | keep | [link](HUMAN_LEARN/README.md) |
 | `logs` | OWNERS → logs | runtime | per-tab JSONL error log | append-only, unpruned | [link](logs/README.md) |
 | `manual` | not owned | tracked | free Field Manual source | keep | [link](manual/README.md), [2.0.0](manual/RELEASE-2.0.0.md) |
 | `md-network` | not owned | tracked | human `steering.md`; read-only for code | keep | none |
 | `memory-clusters` | OWNERS → memory-clusters | runtime | memory-cluster cache | regenerated on demand | [link](memory-clusters/README.md) |
 | `plan-records` | OWNERS → scheduler | runtime | validator + ship/deploy records, `<epic-id>/<slug>.md` | `planRecordsDays` after Epic completes (default 14d) | [link](plan-records/README.md) |
-| `project-brief` | OWNERS → project-home | tracked | synthesized per-project Brief | keep | [link](project-brief/README.md) |
+| `project-brief` | OWNERS → project-home | tracked | synthesized Brief | keep | [link](project-brief/README.md) |
 | `project-pages` | OWNERS → project-home (render route only) | tracked | Project Home library | regenerated on demand | [link](project-pages/README.md) |
 | `prompt-sessions` | OWNERS → epics | runtime | Epic (PromptSession) store | keep | [link](prompt-sessions/README.md) |
 | `reviews` | not owned | tracked | frozen review docs; `validation/<epic-id>/` = legacy plan records | keep | [link](reviews/README.md) |
-| `scheduler` | OWNERS → scheduler | runtime | PRD sources + queue/history state | keep | [link](scheduler/README.md) |
-| `tasks` | OWNERS → tasks | runtime | runtime Task ledger | `tasksDays` (default 30d) | [link](tasks/README.md) |
+| `scheduler` | OWNERS → scheduler | runtime | PRDs, queue, missions | keep; missions: `planRecordsDays` after Epic completes | [link](scheduler/README.md) |
+| `tasks` | OWNERS → tasks | runtime | Task ledger | `tasksDays` (default 30d) | [link](tasks/README.md) |
 | `ui-prefs` | OWNERS → ui-prefs | runtime | per-project UI state | keep | [link](ui-prefs/README.md) |
 | `webhooks` | OWNERS → webhooks | runtime | loopback webhook subscriptions (0600, HMAC secrets) | until removed | none |
 

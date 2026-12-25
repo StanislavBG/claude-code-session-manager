@@ -88,3 +88,43 @@ test('runBootSweep prunes completed Epics for the projects readMergedSync swept,
   expect(fs.existsSync(ops('plan-records', 'old'))).toBe(false);
   expect(fs.existsSync(ops('plan-records', 'live'))).toBe(true);
 });
+
+function missionSweep(stateExtra) {
+  const done = new Date(Date.now() - 30 * DAY).toISOString();
+  for (const id of ['old', 'busy']) {
+    fs.writeFileSync(ops('prompt-sessions', `${id}.json`), JSON.stringify({ session: { id, status: 'completed', completedAt: done } }));
+    fs.mkdirSync(ops('scheduler', 'missions', id, `1-${id}`), { recursive: true });
+    fs.writeFileSync(ops('scheduler', 'missions', id, `1-${id}`, 'mission.json'), '{"status":"running"}');
+  }
+  const state = { config: {}, jobs: [], unreadableCwds: [], ...stateExtra };
+  Object.defineProperty(state, 'sourceCwds', { value: [proj], enumerable: false });
+  vi.spyOn(queueStore, 'readMergedSync').mockReturnValue(state);
+  const result = runLogRetention.runBootSweep({ runsDir: path.join(home, 'runs') });
+  return { result, left: fs.readdirSync(ops('scheduler', 'missions')).sort() };
+}
+const row = (status, extra) => ({ slug: '1-busy', epicId: 'busy', cwd: proj, status, mission: { text: 'x' }, ...extra });
+
+test('runBootSweep removes an old mission folder', () => {
+  const { result, left } = missionSweep({ jobs: [row('completed')] });
+  expect(left).toEqual([]);
+  expect(result.planRecords).toEqual({ projects: 1, removed: 0, errors: 0, missionsRemoved: 2 });
+});
+
+test.each(['pending', 'running', 'investigating'])('runBootSweep keeps the missions of an Epic with a %s mission row', (status) => {
+  expect(missionSweep({ jobs: [row(status)] }).left).toEqual(['busy']);
+});
+
+test('an active row without a mission does not hold the folder; an invalid row of the Epic does', () => {
+  expect(missionSweep({ jobs: [row('running', { mission: null })], invalidJobs: [{ slug: 'x', row: { epicId: 'old' } }] }).left).toEqual(['old']);
+});
+
+test('unreadable rows keep every mission folder', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect(missionSweep({ unreadableCwds: [{ cwd: proj, file: 'q', error: 'torn' }] }).left).toEqual(['busy', 'old']);
+  expect(missionSweep({ unreadablePath: '/machine.json' }).left).toEqual(['busy', 'old']);
+  expect(missionSweep({ jobs: undefined }).left).toEqual(['busy', 'old']);
+});
+
+test('another project being unreadable does not hold this one', () => {
+  expect(missionSweep({ unreadableCwds: [{ cwd: '/other', file: 'q', error: 'torn' }] }).left).toEqual([]);
+});

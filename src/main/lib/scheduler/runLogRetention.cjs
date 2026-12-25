@@ -543,9 +543,34 @@ function runBootSweep(opts) {
   // Same pass, same project list: the cwds readMergedSync just swept (state.sourceCwds,
   // from queueStore's cached stateCwds) — never a fresh allProjectCwds() scan.
   const cwds = Array.isArray(state.sourceCwds) ? state.sourceCwds : [];
-  result.planRecords = runPlanRecordSweep({ cwds });
+  result.planRecords = runPlanRecordSweep({ cwds, isActiveFor: missionActivityFor(state) });
   result.artifacts = runArtifactSweep({ cwds });
   return result;
+}
+
+const ACTIVE_MISSION_STATUSES = new Set(['pending', 'running', 'investigating']);
+
+/**
+ * missionActivityFor(state) → (cwd) → isActive(epicId) for prunePlanRecords, from the
+ * queue rows: true while the Epic has a pending, running or investigating mission row.
+ * mission.json is never read for this: a cancelled mission keeps 'running' there.
+ *
+ * FAILS CLOSED: readMergedSync does not throw for a torn shard, so isActive throws when
+ * the machine state is unreadable or `cwd` is in unreadableCwds. A quarantined invalid
+ * row counts as active for the Epic it names.
+ */
+function missionActivityFor(state) {
+  const active = new Set();
+  const jobs = Array.isArray(state.jobs) ? state.jobs : null;
+  for (const j of jobs || []) {
+    if (j && j.mission && ACTIVE_MISSION_STATUSES.has(j.status)) active.add(j.epicId);
+  }
+  for (const i of state.invalidJobs || []) if (i && i.row && i.row.epicId) active.add(i.row.epicId);
+  const unreadableCwds = new Set((state.unreadableCwds || []).map((u) => u.cwd));
+  return (cwd) => (epicId) => {
+    if (!jobs || state.unreadablePath || unreadableCwds.has(cwd)) throw new Error('queue rows unreadable');
+    return active.has(epicId);
+  };
 }
 
 const INDEX_UNREADABLE = Symbol('active-index-unreadable');
@@ -612,8 +637,10 @@ function epicStatusFor(projectRoot, deps) {
 }
 
 /**
- * Prune plan-records/<epic-id>/ in every given project root with planRecordsDays from
- * opsRetentionSettings. Per-project failures are logged and skipped — never throws.
+ * Prune plan-records/<epic-id>/ and scheduler/missions/<epic-id>/ in every given project
+ * root with planRecordsDays from opsRetentionSettings. isActiveFor(cwd) → isActive(epicId);
+ * without it no mission is removed. `missionsRemoved` is in the result only when some were.
+ * Per-project failures are logged and skipped — never throws.
  * deps: { prune, readSettings, epicStatusFor, now } for tests.
  */
 function runPlanRecordSweep(opts) {
@@ -632,9 +659,12 @@ function runPlanRecordSweep(opts) {
     if (typeof cwd !== 'string' || !cwd || seen.has(cwd)) continue;
     seen.add(cwd);
     try {
-      const r = prune({ projectRoot: cwd, epicStatus: statusFor(cwd), days, now: o.now });
+      const isActive = o.isActiveFor ? o.isActiveFor(cwd) : undefined;
+      const r = prune({ projectRoot: cwd, epicStatus: statusFor(cwd), isActive, days, now: o.now });
       out.projects += 1;
       out.removed += (r && Array.isArray(r.removed)) ? r.removed.length : 0;
+      const missions = (r && Array.isArray(r.missionsRemoved)) ? r.missionsRemoved.length : 0;
+      if (missions) out.missionsRemoved = (out.missionsRemoved || 0) + missions;
     } catch (e) {
       out.errors += 1;
       console.warn(`[runLogRetention] plan-records sweep skipped ${cwd}:`, e && e.message);

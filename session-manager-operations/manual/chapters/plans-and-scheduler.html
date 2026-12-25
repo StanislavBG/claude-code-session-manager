@@ -212,6 +212,14 @@ side branch. If its change had already landed, that change stays in your project
 You then choose: cancel them too, point them at a different work order, or drop the link. Cancelled
 rows leave the queue once their Session is completed and nothing waiting depends on them.</p>
 
+<h2>When a work order stops early</h2>
+
+<p>The Scheduler fixes many stopped work orders by itself. If one stays stuck, the Session that
+planned it gets a message after about 4 hours. When nothing else in that Session can run and the
+Scheduler will not retry the work order, the message comes after about 20 minutes. It says how
+many work orders are held up. If the stopped work order left unfinished work, the message says where
+that work was saved.</p>
+
 <h2>Work that is scored in rounds</h2>
 
 <p>Most work orders run once and are checked. Work that has no yes-or-no answer, like a design,

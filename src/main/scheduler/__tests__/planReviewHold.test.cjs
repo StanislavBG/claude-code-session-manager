@@ -39,6 +39,17 @@ describe('planReviewHold rules', () => {
     expect(r.held.size).toBe(0);
     expect(r.expired).toEqual([]);
   });
+  it("a new plan does not hold the PRDs of a released plan it depends on", () => {
+    const rows = [
+      ...plan3(),
+      row('91-d', { dependsOn: ['c'] }), row('92-e', { dependsOn: ['91-d'] }),
+      row('93-validate-next', { agentType: 'validator', planReview: 'required', dependsOn: ['92-e'] }),
+    ];
+    const rec = { validate: { release: { at: '2026-01-01T00:30:00Z', reason: 'approved' } } };
+    const r = hold.computePlanReviewHolds(rows, rec, { now: NOW, holdMs: 4 * HOUR });
+    expect([...r.held.keys()].sort()).toEqual(['91-d', '92-e']);
+    expect(r.needsReview).toEqual(['93-validate-next']);
+  });
   it('release: null does not release', () => {
     const r = hold.computePlanReviewHolds(plan3(), { validate: { release: null } }, { now: NOW, holdMs: HOUR });
     expect(r.held.size).toBe(3);

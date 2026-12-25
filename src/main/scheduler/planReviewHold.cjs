@@ -187,11 +187,18 @@ function computePlanReviewHolds(rows, reviewsByValidateSlug, opts = {}) {
   const needsReview = [];
   const expired = [];
   const reviews = reviewsByValidateSlug || {};
+  const recordOf = (v) => reviews[v.slug] ?? reviews[bareSlug(v.slug)];
+  // A later plan that depends on a released plan must not hold that plan's PRDs again.
+  const releasedMembers = new Set();
+  for (const v of rows || []) {
+    if (v?.agentType !== 'validator' || !isReleased(recordOf(v))) continue;
+    for (const m of planMembers(v, rows)) releasedMembers.add(m);
+  }
   for (const v of rows || []) {
     if (!v || v.status !== 'pending' || v.agentType !== 'validator' || v.planReview !== 'required') continue;
     const members = planMembers(v, rows);
     if (!qualifiesForReview(members)) continue;
-    const record = reviews[v.slug] ?? reviews[bareSlug(v.slug)];
+    const record = recordOf(v);
     if (isReleased(record)) continue;
     const hasReview = Array.isArray(record?.reviews) && record.reviews.length > 0;
     if (!hasReview) needsReview.push(v.slug);
@@ -201,7 +208,7 @@ function computePlanReviewHolds(rows, reviewsByValidateSlug, opts = {}) {
     if (start != null && now - start > holdMs) expired.push(v.slug);
     const reason = `held: plan-review — waiting on independent review of plan ${bareSlug(v.slug)}`;
     for (const m of members) {
-      if (m.status === 'pending') held.set(m.slug, reason);
+      if (m.status === 'pending' && !releasedMembers.has(m)) held.set(m.slug, reason);
     }
   }
   return { held, needsReview, expired };

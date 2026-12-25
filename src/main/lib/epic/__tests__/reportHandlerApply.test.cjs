@@ -1,0 +1,257 @@
+'use strict';
+// Run: timeout 120 npx vitest run src/main/lib/epic/__tests__/reportHandlerApply.test.cjs
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const store = require('../chatReportStore.cjs');
+const { applyReportResult } = require('../reportHandlerApply.cjs');
+
+const HANDLER = '7-report-settled-20261224000000000';
+const REPORT = 'Plan settled.\n1 refuted: 12-old';
+
+let home;
+let prevHome;
+beforeEach(() => {
+  prevHome = process.env.SM_SCHEDULER_HOME;
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'report-apply-'));
+  process.env.SM_SCHEDULER_HOME = home;
+  store.open({ cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: REPORT, handlerSlug: HANDLER });
+});
+afterEach(() => {
+  if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
+  else process.env.SM_SCHEDULER_HOME = prevHome;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+const job = (status = 'completed') => ({ slug: HANDLER, status });
+
+function prd(slug, extra = {}) {
+  return {
+    title: `Title ${slug}`, slug, goal: 'behavior. Do it.', acceptanceCriteria: ['It works'],
+    implementationNotes: 'Notes.', gate: ['npm test'], files: ['src/a.cjs'], ...extra,
+  };
+}
+
+function result(extra = {}) {
+  return { outcome: 'handled', reason: '', summary: 'Queued a repair.', prds: [], updates: [], release: null, ...extra };
+}
+
+const RELEASE = { validateSlug: '20-validate-x', accepted: 1, rejected: [{ finding: 'f', reason: 'r' }] };
+
+const FULL = () => result({
+  prds: [prd('repair-a'), prd('repair-b')],
+  updates: [{ prd: '12-x', files: ['src/b.cjs'] }, { prd: '13-y', bodyEdits: [{ old: 'one', new: '$& two' }] }],
+  release: RELEASE,
+});
+
+/** Real store, recorded calls; `over` replaces single deps. */
+function setup(over = {}) {
+  const calls = [];
+  const rec = (name, fn) => async (...args) => { calls.push([name, ...args]); return fn(...args); };
+  const impl = {
+    createPrds: (entries) => ({ ok: true, prds: entries.map((e, i) => ({ slug: e.slug, filename: `${30 + i}-${e.slug}.md` })) }),
+    getPrd: () => ({ epicId: 'e1', body: 'only one here', status: 'pending' }),
+    updatePrd: ({ slug }) => ({ ok: true, slug }),
+    releasePlan: () => ({ ok: true }),
+    sendPrompt: () => ({ disposition: 'sent' }),
+    appendEvent: () => true,
+    ...over,
+  };
+  const deps = {
+    store: {
+      ...store,
+      markNoted: (...a) => { calls.push(['markNoted', ...a]); return store.markNoted(...a); },
+      markSent: (...a) => { calls.push(['markSent', ...a]); return store.markSent(...a); },
+    },
+  };
+  for (const [k, fn] of Object.entries(impl)) deps[k] = rec(k, fn);
+  return {
+    deps,
+    calls,
+    names: () => calls.map((c) => c[0]).filter((n) => n !== 'getPrd'),
+    of: (name) => calls.filter((c) => c[0] === name).map((c) => c.slice(1)),
+  };
+}
+
+const state = () => store.findByHandler(HANDLER).state;
+
+describe('handled result', () => {
+  it('runs every action in order, notes the summary and appends one event', async () => {
+    const t = setup();
+    const r = await applyReportResult({ job: job(), structured: FULL() }, t.deps);
+    assert.equal(r.action, 'noted');
+    assert.deepEqual(r.created, ['30-repair-a', '31-repair-b']);
+    assert.deepEqual(t.names(), ['createPrds', 'updatePrd', 'updatePrd', 'releasePlan', 'markNoted', 'appendEvent']);
+    assert.deepEqual(t.of('updatePrd'), [
+      [{ slug: '12-x', cwd: '/p', files: ['src/b.cjs'] }],
+      [{ slug: '13-y', cwd: '/p', body: 'only $& two here' }],
+    ]);
+    assert.deepEqual(t.of('releasePlan'), [[RELEASE]]);
+    assert.deepEqual(t.of('markNoted'), [[HANDLER, 'Queued a repair.']]);
+    const [[cwd, epicId, text, meta]] = t.of('appendEvent');
+    assert.deepEqual([cwd, epicId, meta.prdSlug], ['/p', 'e1', HANDLER]);
+    for (const s of ['Queued a repair.', '30-repair-a', '31-repair-b']) assert.ok(text.includes(s));
+    assert.equal(state(), 'noted');
+  });
+
+  it('puts the PRDs in the report\'s own Epic and project', async () => {
+    const t = setup();
+    await applyReportResult({ job: job(), structured: result({ prds: [prd('repair-a'), prd('repair-b')] }) }, t.deps);
+    const [[entries]] = t.of('createPrds');
+    assert.deepEqual(entries.map((e) => [e.slug, e.sourcePromptId, e.cwd]), [['repair-a', 'e1', '/p'], ['repair-b', 'e1', '/p']]);
+  });
+
+  it('skips empty prds, updates and release', async () => {
+    const t = setup();
+    await applyReportResult({ job: job(), structured: result() }, t.deps);
+    assert.deepEqual(t.names(), ['markNoted', 'appendEvent']);
+  });
+
+  it('sends a dependsOn-only update as frontmatter.dependsOn', async () => {
+    const t = setup();
+    await applyReportResult({ job: job(), structured: result({ updates: [{ prd: '12-x', dependsOn: ['11-w'] }] }) }, t.deps);
+    assert.deepEqual(t.of('updatePrd'), [[{ slug: '12-x', cwd: '/p', frontmatter: { dependsOn: ['11-w'] } }]]);
+  });
+
+  it('stays noted when the event cannot be appended', async () => {
+    const t = setup({ appendEvent: () => { throw new Error('disk'); } });
+    const r = await applyReportResult({ job: job(), structured: result() }, t.deps);
+    assert.equal(r.action, 'noted');
+    assert.equal(r.error, 'disk');
+    assert.equal(t.of('sendPrompt').length, 0);
+  });
+});
+
+describe('report goes to the chat', () => {
+  const cases = [
+    ['failed', job('failed'), FULL(), 'failed'],
+    ['needs_review', job('needs_review'), FULL(), 'needs_review'],
+    ['cancelled', job('cancelled'), FULL(), 'cancelled'],
+    ['invalid result', job(), { outcome: 'handled' }, 'missing reason'],
+    ['no result', job(), undefined, 'not an object'],
+    ['needs-chat', job(), result({ outcome: 'needs-chat', reason: 'Ask\nthe owner' }), 'Ask the owner'],
+  ];
+  it.each(cases)('%s', async (_name, j, structured, why) => {
+    const t = setup();
+    const r = await applyReportResult({ job: j, structured }, t.deps);
+    assert.equal(r.action, 'sent');
+    assert.deepEqual(t.names(), ['sendPrompt', 'markSent']);
+    const [[epicId, text, opts]] = t.of('sendPrompt');
+    assert.equal(epicId, 'e1');
+    assert.deepEqual(opts, { sessionId: 's1', cwd: '/p', origin: 'scheduler', heldKind: 'scheduler-notice' });
+    const [lead, ...rest] = text.split('\n');
+    assert.ok(lead.includes(why), lead);
+    assert.equal(rest.join('\n'), `\n${REPORT}`);
+    assert.equal(state(), 'sent');
+  });
+
+  it('counts a send kept by the usage hold as sent', async () => {
+    const t = setup({ sendPrompt: () => ({ disposition: 'held', reason: 'usage' }) });
+    const r = await applyReportResult({ job: job('failed') }, t.deps);
+    assert.equal(r.action, 'sent');
+    assert.equal(state(), 'sent');
+  });
+
+  it.each([
+    ['refused', () => ({ disposition: 'refused', reason: 'busy' })],
+    ['unconfirmed', () => ({ disposition: 'unconfirmed', reason: 'no-window' })],
+    ['throws', () => { throw new Error('boom'); }],
+  ])('leaves the entry applying when the send is not accepted: %s', async (_name, sendPrompt) => {
+    const t = setup({ sendPrompt });
+    const r = await applyReportResult({ job: job('failed') }, t.deps);
+    assert.equal(r.action, 'unsent');
+    assert.equal(state(), 'applying');
+    assert.equal(t.of('sendPrompt').length, 1);
+  });
+});
+
+describe('refused actions', () => {
+  async function refused(over, structured, { names, has, lacks = [] }) {
+    const t = setup(over);
+    const r = await applyReportResult({ job: job(), structured }, t.deps);
+    assert.equal(r.action, 'sent');
+    assert.deepEqual(t.names(), [...names, 'sendPrompt', 'markSent']);
+    const text = t.of('sendPrompt')[0][1];
+    for (const s of has) assert.ok(text.includes(s), `${s} not in:\n${text}`);
+    for (const s of lacks) assert.ok(!text.includes(s), `${s} in:\n${text}`);
+    assert.ok(text.endsWith(REPORT));
+    assert.equal(state(), 'sent');
+  }
+
+  it('create refused: nothing else runs, batch errors are quoted', () => refused(
+    { createPrds: () => ({ ok: false, errors: [{ index: 1, slug: 'repair-b', error: 'dup slug' }] }) },
+    FULL(),
+    { names: ['createPrds'], has: ['repair-b: dup slug', 'Already applied: nothing'] },
+  ));
+
+  it('update refused: the release does not run, applied work is listed', () => refused(
+    { updatePrd: ({ slug }) => (slug === '13-y' ? { ok: false, error: 'job status is "running"' } : { ok: true }) },
+    FULL(),
+    {
+      names: ['createPrds', 'updatePrd', 'updatePrd'],
+      has: ['- queued PRD 30-repair-a', '- queued PRD 31-repair-b', '- updated PRD 12-x', 'job status is "running"'],
+      lacks: ['- updated PRD 13-y'],
+    },
+  ));
+
+  it('release throws', () => refused(
+    { releasePlan: () => { throw new Error('store locked'); } },
+    FULL(),
+    { names: ['createPrds', 'updatePrd', 'updatePrd', 'releasePlan'], has: ['- updated PRD 13-y', 'store locked'] },
+  ));
+
+  it.each([
+    ['absent', 'nothing like it', 'does not occur'],
+    ['repeated', 'aa and aa', 'more than once'],
+    ['overlapping itself', 'aaa', 'more than once'],
+  ])('body edit whose old text is %s', (_name, body, why) => refused(
+    { getPrd: () => ({ epicId: 'e1', body, status: 'pending' }) },
+    result({ updates: [{ prd: '13-y', bodyEdits: [{ old: 'aa', new: 'x' }] }] }),
+    { names: [], has: [why] },
+  ));
+
+  it.each([
+    ['another Epic', () => ({ epicId: 'e2', body: 'one', status: 'pending' })],
+    ['unknown PRD', () => null],
+  ])('update and release of %s', async (_name, getPrd) => {
+    await refused({ getPrd }, result({ updates: [{ prd: '12-x', files: ['a'] }] }), { names: [], has: ['12-x'] });
+    store.open({ cwd: '/p', epicId: 'e1', sessionId: 's1', kind: 'settled', prompt: REPORT, handlerSlug: 'h2' });
+    const t = setup({ getPrd });
+    await applyReportResult({ job: { slug: 'h2', status: 'completed' }, structured: result({ release: RELEASE }) }, t.deps);
+    assert.deepEqual(t.names(), ['sendPrompt', 'markSent']);
+  });
+});
+
+describe('once only', () => {
+  it('ignores a job with no entry and a second call', async () => {
+    const t = setup();
+    assert.deepEqual(await applyReportResult({ job: { slug: 'nope', status: 'completed' }, structured: FULL() }, t.deps), { action: 'ignored' });
+    await applyReportResult({ job: job(), structured: FULL() }, t.deps);
+    const before = t.calls.length;
+    assert.deepEqual(await applyReportResult({ job: job(), structured: FULL() }, t.deps), { action: 'ignored' });
+    assert.equal(t.calls.length, before);
+  });
+
+  it('two concurrent applies create the PRDs once', async () => {
+    const t = setup();
+    const both = await Promise.all([1, 2].map(() => applyReportResult({ job: job(), structured: FULL() }, t.deps)));
+    assert.deepEqual(both.map((r) => r.action).sort(), ['ignored', 'noted']);
+    assert.equal(t.of('createPrds').length, 1);
+    assert.equal(t.of('sendPrompt').length, 0);
+  });
+
+  it('claims before the first action', async () => {
+    let seen;
+    const t = setup({ createPrds: () => { seen = state(); return { ok: true, prds: [] }; } });
+    await applyReportResult({ job: job(), structured: FULL() }, t.deps);
+    assert.equal(seen, 'applying');
+  });
+
+  it('never throws', async () => {
+    const bad = { store: { findByHandler() { throw new Error('io'); } } };
+    assert.deepEqual(await applyReportResult({ job: job() }, bad), { action: 'error', error: 'io' });
+    assert.equal((await applyReportResult()).action, 'error');
+  });
+});

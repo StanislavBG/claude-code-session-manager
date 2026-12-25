@@ -147,8 +147,8 @@ describe('report goes to the chat', () => {
     assert.equal(state(), 'sent');
   });
 
-  it('counts a send kept by the usage hold as sent', async () => {
-    const t = setup({ sendPrompt: () => ({ disposition: 'held', reason: 'usage' }) });
+  it.each(['usage', 'unconfirmed-send'])('counts a send kept for later (%s) as sent', async (reason) => {
+    const t = setup({ sendPrompt: () => ({ disposition: 'held', reason }) });
     const r = await applyReportResult({ job: job('failed') }, t.deps);
     assert.equal(r.action, 'sent');
     assert.equal(state(), 'sent');

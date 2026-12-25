@@ -117,6 +117,14 @@ test('a generic skipped row (no needsReviewAutoResolvedSkip) is never due', () =
   expect(selectDueReviewNotices([job], { now: NOW, holdMs: HOLD_MS })).toHaveLength(0);
 });
 
+test('a parked report-handler job is never due: the orphan sweep sends its report', () => {
+  const parked = parkedJob({ slug: 'report-settled-1', agentType: 'report-handler' });
+  const skipped = { ...parked, status: 'skipped', needsReviewAutoResolvedSkip: true };
+  expect(selectDueReviewNotices([parked, skipped], { now: NOW, holdMs: HOLD_MS })).toEqual([]);
+  const groups = selectDueReviewNotices([parked, parkedJob()], { now: NOW, holdMs: HOLD_MS });
+  expect(groups.map((g) => g.jobs.map((j) => j.slug))).toEqual([['job-a']]);
+});
+
 test('completed, pending and running rows are ignored even with a reviewNotice', () => {
   const jobs = ['completed', 'pending', 'running'].map((status) => parkedJob({ slug: `job-${status}`, status }));
   expect(selectDueReviewNotices(jobs, { now: NOW, holdMs: HOLD_MS })).toHaveLength(0);

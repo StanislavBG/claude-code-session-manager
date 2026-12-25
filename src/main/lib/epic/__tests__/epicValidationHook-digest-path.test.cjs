@@ -210,10 +210,10 @@ describe('runEpicSettle findings collection', () => {
     expect(text).toContain('- 1395-build-handoff — waiting on 1278-build-kickoff (another session)');
   });
 
-  it('treats a rejected send as sent', async () => {
+  it('treats a rejected send as not delivered', async () => {
     const d = deps([checkin('0001-a', 1), verdictEv('0001-a', 2)], []);
     d.sendPrompt = vi.fn(() => Promise.reject(new Error('boom')));
-    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-sent' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-undelivered' });
   });
 });
 

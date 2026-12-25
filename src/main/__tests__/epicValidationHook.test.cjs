@@ -22,6 +22,7 @@ const { notifyOriginatingTab, readValidatorGateMs, armSettleAfterValidatorBudget
 const prdCreate = require('../lib/prd/prdCreate.cjs');
 const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 const chatReportStore = require('../lib/epic/chatReportStore.cjs');
+const heldSchedulerTurns = require('../lib/scheduler/heldSchedulerTurns.cjs');
 const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
 const os = require('node:os');
 const { gateTimeoutMs } = require('../lib/scheduler/definitionOfDone.cjs');
@@ -601,13 +602,14 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   const settleWith = async ({ cold = true, events = [checkin('1-a', 1), verdict('1-a', 'verified', 2)], ...over } = {}) => {
-    const send = vi.fn(async () => ({ disposition: 'delivered' }));
+    const { answer = async () => ({ disposition: 'delivered' }), ...reportDeps } = over;
+    const send = vi.fn(answer);
     const readCacheState = vi.fn(() => ({ cold }));
     const deps = settleDeps(events, {
       readVerdictFiles: async () => [],
       sendPrompt: (epicId, prompt, extra) => sendEpicReport(
         { cwd, epicId, kind: 'settled', prompt, extra },
-        { sendPrompt: send, readCacheState, appendEvent: async () => true, ...over },
+        { sendPrompt: send, readCacheState, appendEvent: async () => true, ...reportDeps },
       ),
     });
     const res = await runEpicSettle({ cwd, epicId: EPIC }, deps);
@@ -615,11 +617,11 @@ describe('runEpicSettle with sendEpicReport', () => {
   };
   // Where the digest went. Each test asserts it itself, so lint:test-smells sees the check.
   const routeOf = ({ send, res }) => ({ res, sent: send.mock.calls, prdsCreated: createPrd.mock.calls.length });
-  const SENT_TO_CHAT = {
+  const sentToChat = (session = { sessionId: 'claude-1' }) => ({
     res: { action: 'digest-sent' },
-    sent: [[EPIC, expect.stringContaining('PLAN SETTLED'), { origin: 'scheduler', heldKind: 'settle-digest' }]],
+    sent: [[EPIC, expect.stringContaining('PLAN SETTLED'), { origin: 'scheduler', heldKind: 'settle-digest', cwd, ...session }]],
     prdsCreated: 0,
-  };
+  });
 
   test('cold chat: a fresh session gets the digest, and the same settle is not reported twice', async () => {
     const { send, readCacheState, deps, res } = await settleWith();
@@ -642,21 +644,60 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   test('warm chat: the digest goes to the chat', async () => {
-    expect(routeOf(await settleWith({ cold: false }))).toEqual(SENT_TO_CHAT);
+    expect(routeOf(await settleWith({ cold: false }))).toEqual(sentToChat());
   });
 
   test('SM_FRESH_REPORTS=0: a cold chat still gets the digest', async () => {
     vi.stubEnv('SM_FRESH_REPORTS', '0');
-    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
+    expect(routeOf(await settleWith())).toEqual(sentToChat());
   });
 
   test('busy chat, paused queue or an Epic without a session id: the digest goes to the chat', async () => {
-    expect(routeOf(await settleWith({ isBusy: (id) => id === EPIC }))).toEqual(SENT_TO_CHAT);
+    expect(routeOf(await settleWith({ isBusy: (id) => id === EPIC }))).toEqual(sentToChat());
     const machineState = schedulerPaths.machineStatePath();
     fs.writeFileSync(machineState, JSON.stringify({ paused: { reason: 'manual', since: at(1), resumeAt: null } }));
-    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
+    expect(routeOf(await settleWith())).toEqual(sentToChat());
     fs.rmSync(machineState);
     fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active' } }, events: {} }));
-    expect(routeOf(await settleWith())).toEqual(SENT_TO_CHAT);
+    expect(routeOf(await settleWith())).toEqual(sentToChat({}));
+  });
+
+  test.each([
+    ['timeout', { disposition: 'unconfirmed', reason: 'timeout', requestId: 'r1' }],
+    ['terminal-attached', { disposition: 'refused', reason: 'terminal-attached' }],
+  ])('a digest that ended as %s is kept for a retry, and the settle is not reported twice', async (_n, answer) => {
+    const { deps, res } = await settleWith({ cold: false, answer: async () => answer });
+    expect(res).toEqual({ action: 'digest-kept' });
+    const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
+    expect(text).toContain('kept for a retry');
+    expect(text).not.toContain('usage hold');
+    expect(meta).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
+    expect(heldSchedulerTurns.summary()).toEqual({ count: 1, tabs: [EPIC] });
+
+    const again = await settleWith({ cold: false, events: [
+      checkin('1-a', 1), verdict('1-a', 'verified', 2),
+      { id: 'd', kind: 'response', at: at(0), text, ...meta },
+    ] });
+    expect(again.res).toEqual({ action: 'none', reason: 'already-digested' });
+  });
+
+  test.each([
+    ['unconfirmed and could not be stored', { disposition: 'unconfirmed', reason: 'no-window' }],
+    ['refused', { disposition: 'refused', reason: 'unknown-target' }],
+  ])('a digest that was %s is recorded as not delivered, and the next settle reports it', async (_n, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(heldSchedulerTurns, 'defer').mockImplementation(() => { throw new Error('disk full'); });
+    const { deps, res } = await settleWith({ cold: false, answer: async () => answer });
+    expect(res).toEqual({ action: 'digest-undelivered' });
+    expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
+    const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
+    expect(text).toContain(`not delivered (${answer.reason})`);
+
+    const again = await settleWith({ cold: false, events: [
+      checkin('1-a', 1), verdict('1-a', 'verified', 2),
+      { id: 'd', kind: 'response', at: at(3), text, ...meta },
+    ] });
+    expect(again.res).toEqual({ action: 'digest-sent' });
+    expect(again.send.mock.calls[0][1]).toContain('Verified (1)');
   });
 });

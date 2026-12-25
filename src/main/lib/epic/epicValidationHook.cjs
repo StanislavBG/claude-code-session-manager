@@ -198,6 +198,7 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
 /**
  * runEpicSettle({ cwd, epicId }, deps) → { action, reason?, slug? }
  * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held' |
+ * 'digest-kept' (no confirmed delivery, resent later) | 'digest-undelivered' |
  * 'digest-handed-off'.
  * `checkPreflight(row)` runs one untried row's preflight and records its hold.
  */
@@ -330,10 +331,28 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
       try { (log || console).error('[epicValidationHook] readVerdictFiles failed', epicId, e); } catch { /* noop */ }
     }
     const prompt = buildSettledDigest(digestSettle, { epicId, notValidatedReason, cwd, findings });
-    // A non-promise return or a rejected send counts as sent; only an explicit
-    // 'held' disposition (usage hold kept the turn) is recorded as held. The
-    // digestKey is kept either way so a later settle does not send a second one.
-    const sent = await Promise.resolve(sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' })).catch(() => null);
+    // 'held' means the held-turn store delivers the digest later, so its digestKey
+    // is recorded and a later settle does not send a second one.
+    let sent;
+    try {
+      sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' });
+    } catch (e) {
+      sent = { disposition: 'unconfirmed', reason: e && e.message ? e.message : String(e) };
+    }
+    if (sent && (sent.disposition === 'unconfirmed' || sent.disposition === 'refused')) {
+      // Nothing keeps this digest. Without outcome 'digest' the settle window stays
+      // open, so the next settle reports the same verdicts and findings again.
+      await appendResponseEvent(cwd, epicId, `Plan digest not delivered (${sent.reason || sent.disposition})`, {});
+      return { action: 'digest-undelivered' };
+    }
+    if (sent && sent.disposition === 'held' && sent.reason === 'unconfirmed-send') {
+      await appendResponseEvent(
+        cwd, epicId,
+        'Plan digest got no confirmed delivery — it is kept for a retry',
+        { outcome: 'digest', digestKey: settle.digestKey },
+      );
+      return { action: 'digest-kept' };
+    }
     if (sent && sent.disposition === 'held') {
       await appendResponseEvent(
         cwd, epicId,

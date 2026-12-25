@@ -136,7 +136,8 @@ async function sendToChat(text, entry, deps) {
     const sent = await deps.sendPrompt(entry.epicId, text, {
       sessionId: entry.sessionId, cwd: entry.cwd, origin: 'scheduler', heldKind: 'scheduler-notice',
     });
-    // 'held' is accepted: the usage hold keeps the turn and delivers it later.
+    // 'held' is accepted: the held-turn store keeps the turn (usage hold, or a
+    // send without an answer) and delivers it later.
     if (NOT_ACCEPTED.has(sent?.disposition)) error = `${sent.disposition}: ${sent.reason ?? 'no reason given'}`;
   } catch (err) {
     error = messageOf(err);

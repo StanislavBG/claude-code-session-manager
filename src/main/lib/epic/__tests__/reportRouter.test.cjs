@@ -134,6 +134,7 @@ describe('routeReport sends to the chat', () => {
   it('the entry vanished before bind: sent, as no sweep can find it', async () => {
     const createPrd = async (input) => { store.discard(input.slug); return { ok: true, filename: `1-${input.slug}.md` }; };
     await expectSentOnly(setup({ deps: { createPrd } }));
+    assert.equal(store.findByHandler(BUILT_SLUG), null);
   });
 
   it('another report already holds the slug: sent, no PRD, that entry untouched', async () => {

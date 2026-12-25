@@ -445,8 +445,8 @@ describe('plan review harvest', () => {
       if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
       else process.env.SM_SCHEDULER_HOME = prevHome;
     });
-    const harvest = async (structured, { cold = true, planRows = rows(), ...over } = {}) => {
-      const send = vi.fn(async () => ({ disposition: 'delivered' }));
+    const harvest = async (structured, { cold = true, planRows = rows(), answer = { disposition: 'delivered' }, ...over } = {}) => {
+      const send = vi.fn(async () => answer);
       const createPrd = vi.fn(async () => ({ ok: true, filename: `${HANDLER}.md` }));
       const appendEvent = vi.fn(async () => true);
       await harvestPlanReview(reviewJob(), EPIC, null, {
@@ -463,13 +463,15 @@ describe('plan review harvest', () => {
       noted: chatReportStore.findByHandler(JOB),
       chatNotes: chatReportStore.notesFor('claude-1').text,
     });
-    const SENT_TO_CHAT = {
-      sent: [[EPIC, expect.stringContaining('PLAN REVIEWED: 12-validate (round 1)'), { origin: 'scheduler', heldKind: 'scheduler-notice' }]],
+    const sentToChat = () => ({
+      sent: [[EPIC, expect.stringContaining('PLAN REVIEWED: 12-validate (round 1)'), {
+        origin: 'scheduler', heldKind: 'scheduler-notice', cwd, sessionId: 'claude-1',
+      }]],
       prdsCreated: 0,
       handled: null,
       noted: null,
       chatNotes: '',
-    };
+    });
     const HANDED_OFF = {
       sent: [],
       prdsCreated: 1,
@@ -483,16 +485,16 @@ describe('plan review harvest', () => {
     });
 
     test.each([['amend', amendReview], ['ok', okReview]])('%s to a warm chat: sent to the chat', async (_n, review) => {
-      expect(routeOf(await harvest(review, { cold: false }))).toEqual(SENT_TO_CHAT);
+      expect(routeOf(await harvest(review, { cold: false }))).toEqual(sentToChat());
     });
 
     test.each([['amend', amendReview], ['ok', okReview]])('%s with SM_FRESH_REPORTS=0: sent to the chat', async (_n, review) => {
       vi.stubEnv('SM_FRESH_REPORTS', '0');
-      expect(routeOf(await harvest(review))).toEqual(SENT_TO_CHAT);
+      expect(routeOf(await harvest(review))).toEqual(sentToChat());
     });
 
     test('ok to a busy chat: sent to the chat', async () => {
-      expect(routeOf(await harvest(okReview, { isBusy: (id) => id === EPIC }))).toEqual(SENT_TO_CHAT);
+      expect(routeOf(await harvest(okReview, { isBusy: (id) => id === EPIC }))).toEqual(sentToChat());
     });
 
     test.each([['released by this harvest', false], ['released earlier', true]])('ok to a cold chat, %s: an event and a note, no job and no turn', async (_n, early) => {
@@ -507,13 +509,32 @@ describe('plan review harvest', () => {
       expect(chatReportStore.notesFor('claude-1').text).toContain(entry.summary);
     });
 
-    test('ok to a cold chat whose note cannot be stored: still delivered', async () => {
+    test('ok to a cold chat whose note cannot be written: delivered once, no entry left behind', async () => {
       const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const open = vi.spyOn(chatReportStore, 'open').mockImplementationOnce(() => { throw new Error('disk full'); });
+      const { chatReportsPath } = require('../lib/scheduler/schedulerPaths.cjs');
+      // A summary makes only the write of a noted entry fail; the hand-off can still be stored.
+      const rename = fs.renameSync;
+      const write = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === chatReportsPath() && fs.readFileSync(from, 'utf8').includes('"summary"')) throw new Error('disk full');
+        return rename(from, to);
+      });
       const out = await harvest(okReview);
-      open.mockRestore();
+      const failedWrites = write.mock.results.filter((r) => r.type === 'throw').length;
+      write.mockRestore();
       err.mockRestore();
+      expect(failedWrites).toBe(1);
       expect(routeOf(out)).toEqual(HANDED_OFF);
+    });
+
+    test('an unconfirmed digest is kept in the held-turn store', async () => {
+      const answer = { disposition: 'unconfirmed', reason: 'timeout', requestId: 'r1' };
+      const { send } = await harvest(amendReview, { cold: false, answer });
+      expect(send).toHaveBeenCalledTimes(1);
+      const { heldSchedulerTurnsPath } = require('../lib/scheduler/schedulerPaths.cjs');
+      expect(JSON.parse(fs.readFileSync(heldSchedulerTurnsPath(), 'utf8')).entries).toEqual([expect.objectContaining({
+        tabId: EPIC, kind: 'scheduler-notice', prompt: send.mock.calls[0][1], sessionId: 'claude-1', cwd,
+        reason: 'unconfirmed-send', lastAttempt: expect.objectContaining({ requestId: 'r1' }),
+      })]);
     });
 
     test('ok with landed findings to a cold chat: a fresh session handles it', async () => {

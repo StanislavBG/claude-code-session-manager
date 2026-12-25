@@ -134,7 +134,8 @@ function parkedAgeMs(j, now) {
  * either `skipped` with `needsReviewAutoResolvedSkip` (the ladder gave up),
  * or still `needs_review` with its notice's `firstParkedAt` at least
  * `holdMs` in the past. completed/pending/running rows, and rows whose
- * notice is already sent, are never candidates.
+ * notice is already sent, are never candidates. Neither is a report-handler
+ * job: the orphan sweep already sends its report to the chat.
  *
  * Grouping key is (cwd, reviewNotice.epicId, reviewNotice.cause) — one
  * message per distinct cause per Epic, not one per PRD. Once any row in a
@@ -148,6 +149,7 @@ function parkedAgeMs(j, now) {
 function selectDueReviewNotices(jobs = [], { now = Date.now(), holdMs = DEFAULT_HOLD_MINUTES * 60000 } = {}) {
   const isCandidate = (j) => Boolean(
     j
+    && j.agentType !== 'report-handler'
     && j.reviewNotice
     && !j.reviewNotice.sentAt
     && (j.status === 'needs_review' || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip)),

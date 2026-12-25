@@ -13,8 +13,10 @@ const os = require('node:os');
 const path = require('node:path');
 const schedulerPaths = require('../lib/scheduler/schedulerPaths.cjs');
 const store = require('../lib/epic/chatReportStore.cjs');
+const heldSchedulerTurns = require('../lib/scheduler/heldSchedulerTurns.cjs');
 const prdCreate = require('../lib/prd/prdCreate.cjs');
 const planReviewStore = require('../lib/scheduler/planReviewStore.cjs');
+const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
 const scheduler = require('../scheduler.cjs');
 
 const MIN = 60_000;
@@ -37,15 +39,21 @@ afterAll(() => {
 });
 beforeEach(() => {
   fs.rmSync(schedulerPaths.chatReportsPath(), { force: true });
+  fs.rmSync(schedulerPaths.heldSchedulerTurnsPath(), { force: true });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const openReport = (handlerSlug = SLUG) => store.open({
   cwd: CWD, epicId: EPIC, sessionId: 's1', kind: 'settled', prompt: `PLAN SETTLED ${handlerSlug}`, handlerSlug,
 });
 const row = (status, over = {}) => ({ slug: SLUG, cwd: CWD, status, agentType: 'report-handler', sourcePromptId: EPIC, ...over });
 const stateOf = (slug = SLUG) => store.findByHandler(slug).state;
+const keptTurns = () => {
+  const file = schedulerPaths.heldSchedulerTurnsPath();
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).entries : [];
+};
+const failDefer = () => vi.spyOn(heldSchedulerTurns, 'defer').mockImplementation(() => { throw new Error('disk full'); });
 const minutesFromNow = (n) => Date.now() + n * MIN;
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -204,8 +212,9 @@ describe('recoverOrphanReports', () => {
     expect(stateOf()).toBe('sent');
   });
 
-  it('a completed row whose first send was unconfirmed is sent 30 minutes after the claim', async () => {
+  it('a completed row whose send nothing kept is sent 30 minutes after the claim', async () => {
     openReport();
+    failDefer();
     await notify(row('completed'), { nonsense: true }, {
       sendPrompt: async () => ({ disposition: 'unconfirmed', reason: 'no-window' }),
     });
@@ -232,27 +241,15 @@ describe('recoverOrphanReports', () => {
     expect(stateOf()).toBe('sent');
   });
 
-  it.each([
-    ['refused', 'terminal-attached'],
-    ['unconfirmed', 'no-window'],
-  ])('a send %s as %s stays open for the next tick', async (disposition, reason) => {
+  it('a send that could not be stored stays open for the next tick', async () => {
     openReport();
-    const deps = sweepDeps([], { sendPrompt: vi.fn(async () => ({ disposition, reason })) });
+    failDefer();
+    const deps = sweepDeps([], { sendPrompt: vi.fn(async () => ({ disposition: 'unconfirmed', reason: 'no-window' })) });
     await scheduler.recoverOrphanReports(deps);
     expect(stateOf()).toBe('handling');
     expect(deps.appendEvent).not.toHaveBeenCalled();
     await scheduler.recoverOrphanReports(deps);
     expect(deps.sendPrompt).toHaveBeenCalledTimes(2);
-  });
-
-  it('a send that got no answer is not repeated for 30 minutes', async () => {
-    openReport('8-report-settled-timeout');
-    const sendPrompt = vi.fn(async () => ({ disposition: 'unconfirmed', reason: 'timeout' }));
-    await scheduler.recoverOrphanReports(sweepDeps([], { sendPrompt }));
-    await scheduler.recoverOrphanReports(sweepDeps([], { sendPrompt, now: () => minutesFromNow(12) }));
-    expect(sendPrompt).toHaveBeenCalledTimes(1);
-    await scheduler.recoverOrphanReports(sweepDeps([], { sendPrompt, now: () => minutesFromNow(42) }));
-    expect(sendPrompt).toHaveBeenCalledTimes(2);
   });
 
   it('a job that finishes during the send does not also act on the report', async () => {
@@ -270,6 +267,7 @@ describe('recoverOrphanReports', () => {
   });
 
   it('never rejects, and one failing report does not stop the next', async () => {
+    failDefer();
     openReport('1-report-settled-a');
     openReport('2-report-settled-b');
     const sendPrompt = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ disposition: 'sent' });
@@ -297,5 +295,90 @@ describe('recoverOrphanReports', () => {
       recoverOrphanReports,
     });
     expect(recoverOrphanReports).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a report send without a confirmed delivery', () => {
+  const UNANSWERED = { disposition: 'unconfirmed', reason: 'timeout', requestId: 'req-1' };
+  const direct = (sendPrompt) => scheduler.sendEpicReport({
+    cwd: CWD, epicId: EPIC, kind: 'settled', prompt: `PLAN SETTLED ${SLUG}`, extra: { origin: 'scheduler', heldKind: 'settle-digest' },
+  }, { sendPrompt, env: { SM_FRESH_REPORTS: '0' } });
+  const senders = {
+    direct,
+    fallback: async (sendPrompt) => { openReport(); await notify(row('failed'), null, { sendPrompt }); },
+    orphan: async (sendPrompt) => { openReport(); await scheduler.recoverOrphanReports(sweepDeps([], { sendPrompt })); },
+  };
+  const drain = async () => {
+    const send = vi.fn(async () => ({ disposition: 'sent' }));
+    await scheduler.drainHeldSchedulerTurns({ hold: () => null, send, audit: () => {} });
+    return send.mock.calls;
+  };
+  const answers = [
+    ['timeout', async () => UNANSWERED, { requestId: 'req-1' }],
+    ['no-window', async () => ({ disposition: 'unconfirmed', reason: 'no-window' }), null],
+    ['terminal-attached', async () => ({ disposition: 'refused', reason: 'terminal-attached' }), null],
+    ['a throw', async () => { throw new Error('boom'); }, null],
+  ];
+
+  it.each(Object.keys(senders).flatMap((site) => answers.map((a) => [site, ...a])))('%s, %s: kept for a retry', async (site, _name, answer, attempt) => {
+    const sendPrompt = vi.fn(answer);
+    const res = await senders[site](sendPrompt);
+    expect(sendPrompt).toHaveBeenCalledTimes(1);
+    const kept = keptTurns();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ tabId: EPIC, cwd: CWD, reason: 'unconfirmed-send', prompt: sendPrompt.mock.calls[0][1] });
+    expect(kept[0].lastAttempt?.requestId).toBe(attempt?.requestId);
+    expect(site === 'direct' ? res : stateOf()).toEqual(site === 'direct' ? { disposition: 'held', reason: 'unconfirmed-send' } : 'sent');
+  });
+
+  it.each(Object.keys(senders))('%s: a late answer leaves nothing to resend', async (site) => {
+    await senders[site](async () => UNANSWERED);
+    expect(heldSchedulerTurns.confirmLateDelivery('req-1')).toBe(1);
+    vi.useFakeTimers({ now: minutesFromNow(11), toFake: ['Date'] });
+    expect(await drain()).toEqual([]);
+  });
+
+  it.each(Object.keys(senders))('%s: with no answer the drain sends the report again, once', async (site) => {
+    await senders[site](async () => UNANSWERED);
+    expect(await drain()).toEqual([]);
+    vi.useFakeTimers({ now: minutesFromNow(11), toFake: ['Date'] });
+    const [[epicId, text], ...more] = await drain();
+    expect(epicId).toBe(EPIC);
+    expect(text).toContain(`PLAN SETTLED ${SLUG}`);
+    expect(more).toEqual([]);
+    expect(await drain()).toEqual([]);
+  });
+
+  it('a deferred direct report is resent with the cwd and the chat session id', async () => {
+    const cwd = fs.mkdtempSync(path.join(home, 'project-'));
+    const index = activeIndexPath(cwd);
+    fs.mkdirSync(path.dirname(index), { recursive: true });
+    fs.writeFileSync(index, JSON.stringify({ sessions: { [EPIC]: { id: EPIC, status: 'active', claudeSessionId: 'claude-1' } }, events: {} }));
+    const sendPrompt = vi.fn(async () => ({ disposition: 'unconfirmed', reason: 'no-window' }));
+    await scheduler.sendEpicReport(
+      { cwd, epicId: EPIC, kind: 'reviewed', prompt: 'PLAN REVIEWED', extra: { origin: 'scheduler' } },
+      { sendPrompt, env: { SM_FRESH_REPORTS: '0' } },
+    );
+    expect(sendPrompt.mock.calls[0][2]).toEqual({ origin: 'scheduler', cwd, sessionId: 'claude-1' });
+    const [[, text, extra]] = await drain();
+    expect(text).toContain('PLAN REVIEWED');
+    expect(extra).toMatchObject({ cwd, sessionId: 'claude-1' });
+  });
+
+  it('a done reply and any other refusal are passed through, not kept', async () => {
+    const reply = await scheduler.sendEpicReport(
+      { cwd: CWD, epicId: EPIC, kind: 'reply', prompt: 'done' },
+      { sendPrompt: async () => UNANSWERED, env: { SM_FRESH_REPORTS: '0' } },
+    );
+    expect(reply).toEqual(UNANSWERED);
+    const refusal = { disposition: 'refused', reason: 'completed' };
+    expect(await direct(async () => refusal)).toEqual(refusal);
+    expect(keptTurns()).toEqual([]);
+  });
+
+  it('when the store fails, the original result is returned', async () => {
+    failDefer();
+    expect(await direct(async () => UNANSWERED)).toEqual(UNANSWERED);
+    expect(await direct(async () => { throw new Error('boom'); })).toEqual({ disposition: 'unconfirmed', reason: 'boom' });
   });
 });

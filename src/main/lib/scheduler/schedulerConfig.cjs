@@ -10,6 +10,12 @@ const sessionSlots = require('./sessionSlots.cjs');
 // second pool — sessionSlots.acquire() in spawnJob is untouched and remains
 // the outer limit. Override with SM_PROJECT_JOB_CAP (integer, clamped to
 // [1, sessionSlots.MAX_SLOTS]).
+//
+// It limits what the picker starts. Resumes launch directly and may go
+// past it, by decision: resume recovery (one attempt per park, one per
+// pass when the CPU is busy), an approved tool confirmation and continueJob.
+// Each still needs a machine-wide slot. Waiting for a place in the project
+// could leave a parked job behind a busy queue for hours.
 const DEFAULT_PROJECT_JOB_CAP = 2;
 
 /** Per-project concurrent-job cap. `cwd` is accepted for future per-project

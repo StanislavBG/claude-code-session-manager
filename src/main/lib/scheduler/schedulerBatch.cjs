@@ -482,8 +482,8 @@ function enqueueTimestamp(job) {
  *
  * Within a project nothing changes: dependsOn gating, failed/skipped-dep
  * reasons, the per-project cap and parallelGroup-ascending ordering are all
- * pickForProject's, untouched. Because pickForProject counts a project's
- * `running` rows from the rows it is handed, each pass hands it a per-tick
+ * pickForProject's, untouched. Because pickForProject counts a project's rows
+ * in flight (countInFlight) from the rows it is handed, each pass hands it a per-tick
  * view in which the jobs already picked THIS tick are marked running — so the
  * cap holds across passes and a project is never offered a slot past it.
  * Eligible plan-reviewer rows go first WITHIN their project (a review is numbered

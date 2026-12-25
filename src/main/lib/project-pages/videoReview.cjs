@@ -12,6 +12,10 @@
  *                    auto-approval path in videoReviewIpc.cjs — both through this module
  *                    (writeDecision; single writer unchanged). Carries `by` provenance:
  *                    { via: 'human' | 'script', caller?: { pipeline?, runId?, step? } }.
+ *                    Also { decision: 'superseded', supersededBy } (writeSuperseded): a waiting
+ *                    draft replaced by another entry for the same video. Internal only: never a
+ *                    public decision, nothing is deleted, and the Video page's list
+ *                    (videoReviewIpc.cjs listReviews) leaves the entry out.
  *   script.json    — the approved video-script/v1, when the Video Studio approve carries an
  *                    edited script or a scripted press auto-approves it (writeApprovedScript,
  *                    same paths, same `by` provenance); the build pass reads it
@@ -84,9 +88,11 @@ const ms = (iso) => {
   return Number.isFinite(t) ? t : -Infinity;
 };
 
+const DECISION_STATUS = new Map([['approve', 'approved'], ['superseded', 'superseded']]);
+
 /**
  * reviewStatus({ dispatch, material, decision }) -> 'building' | 'waiting' |
- * 'approved' | 'changes-requested' | null. Pure. The newest record wins; ties
+ * 'approved' | 'changes-requested' | 'superseded' | null. Pure. The newest record wins; ties
  * go to the later lifecycle step. A 'final' dispatch never outranks a decision.
  */
 function reviewStatus(records) {
@@ -100,7 +106,7 @@ function reviewStatus(records) {
     candidates.push({
       t: ms(decision.decidedAt),
       rank: 2,
-      status: decision.decision === 'approve' ? 'approved' : 'changes-requested',
+      status: DECISION_STATUS.get(decision.decision) || 'changes-requested',
     });
   }
   if (!candidates.length) return null;
@@ -238,6 +244,27 @@ async function writeDecision(cwd, entryId, input = {}) {
   return { ok: true, path: abs, decision: record };
 }
 
+/**
+ * writeSuperseded(cwd, entryId, { supersededBy, by? }) — a waiting draft that another entry replaces.
+ *   -> { ok: true, path, decision } | { ok: false, error }
+ * Writes decision.json only; every other file of the entry stays.
+ */
+async function writeSuperseded(cwd, entryId, input = {}) {
+  if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
+  const { supersededBy } = input || {};
+  if (!validEntryId(supersededBy)) return { ok: false, error: 'invalid supersededBy' };
+  if (supersededBy === entryId) return { ok: false, error: 'an entry cannot supersede itself' };
+  const by = validBy(input.by);
+  if (!by) return { ok: false, error: BY_ERROR };
+  const dir = reviewDir(cwd, entryId);
+  const status = reviewStatus(await readRecords(dir));
+  if (status !== 'waiting') return { ok: false, error: `entry ${entryId} is not waiting for review (${status || 'no review'})` };
+  const record = { entryId, decision: 'superseded', supersededBy, by, decidedAt: nowIso() };
+  const abs = path.join(dir, 'decision.json');
+  await writeJson(abs, record);
+  return { ok: true, path: abs, decision: record };
+}
+
 const SCRIPT_CONTRACT = 'video-script/v1';
 const SCRIPT_REL = 'session-manager-operations/project-pages/videos/{id}/review/script.json';
 
@@ -353,6 +380,7 @@ module.exports = {
   recordDispatch,
   writeMaterial,
   writeDecision,
+  writeSuperseded,
   writeApprovedScript,
   validBy,
   parseApprovedScript,

@@ -337,11 +337,11 @@ async function autoApproveScripted(cwd, entryId, { caller } = {}) {
   return { ok: true, stage: result.stage || 'final', slug: result.slug };
 }
 
-/** The review list + job state the review-list channel returns (also the video.reviews agent op). */
+/** The review list + job state the review-list channel returns (also the video.reviews agent op). Superseded entries are left out. */
 async function listReviews(deps, cwd) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const reviews = await videoReview.listReviews(cwd);
-  const list = Array.isArray(reviews) ? reviews : [];
+  const list = (Array.isArray(reviews) ? reviews : []).filter((r) => r.status !== 'superseded');
   const jobs = await jobsFor(deps, cwd, list);
   return list.map((r) => {
     const job = jobOf(jobs, r);

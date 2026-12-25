@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   REVIEW_MATERIAL_REL, REVIEW_TEXT_MAX,
-  recordDispatch, writeMaterial, writeDecision, writeApprovedScript, readReview, listReviews, reviewStatus,
+  recordDispatch, writeMaterial, writeDecision, writeSuperseded, writeApprovedScript, readReview, listReviews, reviewStatus,
 } = require('../videoReview.cjs');
 
 const tmpDirs = [];
@@ -253,4 +253,68 @@ test('malformed by refused', async () => {
     expect((await writeDecision(cwd, 'vid-1', { decision: 'approve', at: 'x', by })).ok).toBe(false);
     expect((await writeApprovedScript(cwd, 'vid-1', SCRIPT_JSON, { by })).ok).toBe(false);
   }
+});
+
+test('writeSuperseded records the decision, keeps every other file, and stays readable', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  const dir = reviewDir(cwd, 'vid-1');
+  const before = fs.readdirSync(dir).map((n) => [n, fs.readFileSync(path.join(dir, n))]);
+  const by = { via: 'script', caller: { pipeline: 'demo', runId: 'r1' } };
+  const r = await writeSuperseded(cwd, 'vid-1', { supersededBy: 'vid-2', by });
+  expect(r).toEqual({
+    ok: true,
+    path: path.join(dir, 'decision.json'),
+    decision: { entryId: 'vid-1', decision: 'superseded', supersededBy: 'vid-2', by, decidedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+  });
+  expect(JSON.parse(fs.readFileSync(r.path, 'utf8'))).toEqual(r.decision);
+  for (const [name, bytes] of before) expect(fs.readFileSync(path.join(dir, name)).equals(bytes)).toBe(true);
+  expect(await readReview(cwd, 'vid-1')).toMatchObject({ status: 'superseded', decision: r.decision });
+  expect((await listReviews(cwd)).map((e) => [e.entryId, e.status])).toEqual([['vid-1', 'superseded']]);
+});
+
+test('writeSuperseded refuses bad ids, itself, a malformed by; nothing is written', async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  expect((await writeSuperseded(cwd, '../evil', { supersededBy: 'vid-2' })).error).toMatch(/invalid entryId/);
+  for (const supersededBy of [undefined, '', '../evil', 'Vid']) {
+    expect((await writeSuperseded(cwd, 'vid-1', { supersededBy })).error).toMatch(/supersededBy/);
+  }
+  expect((await writeSuperseded(cwd, 'vid-1', { supersededBy: 'vid-1' })).error).toMatch(/itself/);
+  expect((await writeSuperseded(cwd, 'vid-1', { supersededBy: 'vid-2', by: { via: 'robot' } })).error).toMatch(/by must be/);
+  expect(fs.existsSync(path.join(reviewDir(cwd, 'vid-1'), 'decision.json'))).toBe(false);
+});
+
+test('writeSuperseded refuses an entry that is not waiting', async () => {
+  const cwd = await mkTmpCwd();
+  const attempt = (id) => writeSuperseded(cwd, id, { supersededBy: 'vid-9' });
+  expect((await attempt('vid-none')).error).toMatch(/not waiting/);
+  await recordDispatch(cwd, 'vid-building', DISPATCH);
+  expect((await attempt('vid-building')).error).toMatch(/not waiting.*building/);
+  await withMaterial(cwd, 'vid-ok');
+  await writeDecision(cwd, 'vid-ok', { decision: 'approve', at: 'x' });
+  expect((await attempt('vid-ok')).error).toMatch(/not waiting.*approved/);
+  expect((await readReview(cwd, 'vid-ok')).decision.decision).toBe('approve');
+  await withMaterial(cwd, 'vid-chg');
+  await writeDecision(cwd, 'vid-chg', { decision: 'changes', note: 'x' });
+  expect((await attempt('vid-chg')).error).toMatch(/not waiting.*changes-requested/);
+  await withMaterial(cwd, 'vid-sup');
+  expect((await attempt('vid-sup')).ok).toBe(true);
+  expect((await attempt('vid-sup')).error).toMatch(/not waiting.*superseded/);
+});
+
+test("writeDecision still refuses 'superseded'", async () => {
+  const cwd = await mkTmpCwd();
+  await withMaterial(cwd);
+  expect(await writeDecision(cwd, 'vid-1', { decision: 'superseded', at: 'x', note: 'x' }))
+    .toEqual({ ok: false, error: "decision must be 'approve' or 'changes'" });
+  expect((await readReview(cwd, 'vid-1')).status).toBe('waiting');
+});
+
+test('reviewStatus: superseded only while that record is the newest', () => {
+  const decision = { decision: 'superseded', decidedAt: '2026-01-02T00:00:00.000Z' };
+  const material = { savedAt: '2026-01-01T00:00:00.000Z' };
+  expect(reviewStatus({ material, decision })).toBe('superseded');
+  expect(reviewStatus({ material: { savedAt: '2026-01-03T00:00:00.000Z' }, decision })).toBe('waiting');
+  expect(reviewStatus({ dispatch: { stage: 'review', dispatchedAt: '2026-01-03T00:00:00.000Z' }, material, decision })).toBe('building');
 });

@@ -93,12 +93,32 @@ test('review-list returns listReviews for a validatePath-checked cwd', async () 
   expect(r[0]).toMatchObject({ entryId: ENTRY, status: 'waiting' });
 });
 
+test('a superseded entry leaves review-list, stays in the store, and cannot be decided', async () => {
+  const { cwd, handlers, deps, decide } = await setup();
+  await videoReview.recordDispatch(cwd, 'vid-keep', { macroId: 'tool-v', epicId: 'e1', slug: 'short-video-build-2', stage: 'review' });
+  await videoReview.writeMaterial(cwd, 'vid-keep', { text: 'script', images: [{ bytes: PNG }] });
+  expect((await videoReview.writeSuperseded(cwd, ENTRY, { supersededBy: 'vid-keep', by: { via: 'script' } })).ok).toBe(true);
+  const listed = await handlers['project-videos:review-list']({}, { cwd });
+  expect(listed.map((e) => e.entryId)).toEqual(['vid-keep']);
+  expect((await videoReview.listReviews(cwd)).map((e) => e.entryId).sort()).toEqual([ENTRY, 'vid-keep']);
+  const files = fs.readdirSync(path.dirname(decisionPath(cwd))).sort();
+  expect(files).toEqual(['decision.json', 'dispatch.json', 'image-1.png', 'material.json']);
+  for (const p of [{ decision: 'approve' }, { decision: 'changes', note: 'x' }]) {
+    const r = await decide(p);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/not waiting for review \(superseded\)/);
+  }
+  expect(deps.createPrd).not.toHaveBeenCalled();
+  expect((await videoReview.readReview(cwd, ENTRY)).status).toBe('superseded');
+});
+
 test('schemas are strict; entryId matches ENTRY_ID_RE; note at most 2000 chars', () => {
   const ok = { cwd: '/p', entryId: 'vid-1', decision: 'approve' };
   expect(schemas.projectVideosReviewDecide.parse(ok)).toEqual(ok);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, extra: 1 }).success).toBe(false);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, entryId: '_character' }).success).toBe(false);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, decision: 'approved' }).success).toBe(false);
+  expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, decision: 'superseded' }).success).toBe(false);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, note: 'x'.repeat(2000) }).success).toBe(true);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, note: 'x'.repeat(2001) }).success).toBe(false);
   expect(schemas.projectVideosReviewList.safeParse({ cwd: '/p', x: 1 }).success).toBe(false);

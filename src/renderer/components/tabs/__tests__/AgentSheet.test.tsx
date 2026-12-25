@@ -283,15 +283,29 @@ describe('AgentSheet context section', () => {
     expect(pluginsList).not.toHaveBeenCalled()
   })
 
-  it('a failed read toasts once, even when the plugin count lands later, and keeps the rows', async () => {
-    ctxMock.mockImplementation(async (i: { agent: { name: string } }) => ctx(i.agent.name, ['Could not read a.', 'Could not read b.']))
+  it('computes once per opened agent and project, even when the plugin list lands late', async () => {
     let landPlugins!: (v: unknown[]) => void
-    pluginsList.mockImplementation(() => new Promise((r) => { landPlugins = r }))
+    const late = new Promise<unknown[]>((r) => { landPlugins = r })
+    pluginsList.mockImplementation(() => late)
+    const el = await mountSheet()
+    await pick(el, 'architect')
+    await openSection(el)
+    await act(async () => { landPlugins([{ enabled: true }]) })
+    await settle()
+    const targets = () => ctxMock.mock.calls.map((c) => [c[0].agent.name, c[0].cwd])
+    expect(targets()).toEqual([['architect', '/p/a']])
+    await act(async () => { setActiveCwd('/p/b') })
+    await settle()
+    expect(targets()).toEqual([['architect', '/p/a'], ['architect', '/p/b']])
+    await pick(el, 'builder')
+    await openSection(el)
+    expect(targets()).toEqual([['architect', '/p/a'], ['architect', '/p/b'], ['builder', '/p/b']])
+  })
+
+  it('a failed read toasts once and keeps the rows', async () => {
+    ctxMock.mockImplementation(async (i: { agent: { name: string } }) => ctx(i.agent.name, ['Could not read a.', 'Could not read b.']))
     const el = await mountSheet()
     await openSection(el)
-    await act(async () => { landPlugins([{}]) })
-    await settle()
-    expect(ctxMock.mock.calls.length).toBeGreaterThan(1)
     expect(toastError.mock.calls.map((c: unknown[]) => c[0])).toEqual(['Could not read a. Could not read b.'])
     expect(section(el)!.textContent).toContain('MCP servers')
   })

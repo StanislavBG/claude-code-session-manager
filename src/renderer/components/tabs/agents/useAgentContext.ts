@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { computeAgentContext, type AgentContext, type AgentContextRow } from '../../../lib/agentContextLayers'
 import { openClaudeConfig } from '../../../lib/openClaudeConfig'
 import { normalizeCwd } from '../../../lib/knownProjectAggregate'
-import { useExtensionCounts } from '../../../lib/useExtensionCounts'
 import { useHomeDir } from '../../../lib/useHomeDir'
 import { useSessions } from '../../../state/sessions'
 import { toast } from '../../../state/toast'
@@ -32,13 +31,10 @@ export function useAgentContext({ cwd, agentName }: { cwd: string | null; agentN
   modelName: string | null
 } {
   const home = useHomeDir()
-  const pluginCount = useExtensionCounts().plugins
   const [result, setResult] = useState<{ target: string; model: AgentContext } | null>(null)
   const [modelName, setModelName] = useState<string | null>(null)
   const reqId = useRef(0)
   const target = JSON.stringify([agentName, cwd])
-  // A late plugin count re-reads the same target; the same failure is then not toasted again.
-  const toasted = useRef<{ target: string; messages: Set<string> }>({ target, messages: new Set() })
 
   useEffect(() => {
     if (!home) return
@@ -54,26 +50,21 @@ export function useAgentContext({ cwd, agentName }: { cwd: string | null; agentN
       if (agentName === null) {
         try {
           const r = await window.api.config.readJson(`${home}/.claude/settings.json`)
-          if (r.error) throw new Error(r.error)
+          if (r.error || r.parseError) throw new Error(r.error ?? r.parseError ?? '')
           const m = (r.data as { model?: unknown } | null)?.model
           name = typeof m === 'string' && m ? m : null
         } catch { failures.unshift('Could not read ~/.claude/settings.json.') }
       }
       const agent = agentName === null ? null : { name: agentName, path: `${home}/.claude/agents/${agentName}.md` }
-      const model = await computeAgentContext({ home, cwd, agent, pluginCount, failingUserServers: failing })
+      const model = await computeAgentContext({ home, cwd, agent, failingUserServers: failing })
       if (id !== reqId.current) return
       setResult({ target, model })
       setModelName(name)
       if (model.errors.length > 0) failures.unshift(model.errors.join(' '))
-      if (toasted.current.target !== target) toasted.current = { target, messages: new Set() }
-      for (const message of failures) {
-        if (toasted.current.messages.has(message)) continue
-        toasted.current.messages.add(message)
-        toast.error(message)
-      }
+      for (const message of failures) toast.error(message)
     })()
     return () => { reqId.current++ }
-  }, [home, cwd, agentName, pluginCount, target])
+  }, [home, cwd, agentName, target])
 
   return { model: result?.target === target ? result.model : null, modelName }
 }

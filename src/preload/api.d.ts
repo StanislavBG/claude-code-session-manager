@@ -4058,9 +4058,9 @@ export interface SessionManagerAPI {
     rename: (cwd: string, kind: 'knowledge' | 'video', id: string, title: string) => Promise<{ ok: true; title: string }>;
     /** Remove exactly one library entry folder. Rejects on a bad id or missing entry. */
     delete: (cwd: string, kind: 'knowledge' | 'video', id: string) => Promise<{ ok: true }>;
-    /** List every Video tool entry with a review folder, newest record first. Read-only; rejects on an invalid cwd. */
+    /** List the Video tool entries with a review folder, newest record first, without superseded ones and cancelled ones that have no saved video. Read-only; rejects on an invalid cwd. */
     reviewList: (payload: VideoReviewListPayload) => Promise<VideoReview[]>;
-    /** The human review decision for a 'waiting' entry: 'approve' queues the final run in the building Epic, 'changes' re-runs the review stage with the note. Desktop only (never via the phone relay); one in-flight decide per entry. */
+    /** The human review decision for a 'waiting' entry: 'approve' queues the final run in the building Epic, 'changes' re-runs the review stage with the note, 'cancel' drops the draft (no job, nothing deleted). Desktop only (never via the phone relay); one in-flight decide per entry. */
     reviewDecide: (payload: VideoReviewDecidePayload) => Promise<VideoReviewDecideResult>;
     /** Re-build a finished video entry from the owner's edited script as one final run in its building Epic. Desktop only (never via the phone relay). */
     rebuildWithScript: (payload: RebuildWithScriptPayload) => Promise<RebuildWithScriptResult>;

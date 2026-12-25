@@ -314,8 +314,8 @@ records live in the entry's `review/` folder, written as writer `project-home` t
 | File | Written by | When |
 | --- | --- | --- |
 | `dispatch.json` | the app (`macroJobIpc.cjs` → `recordDispatch`) | each time the tool's job is queued: `{entryId, macroId, epicId, slug, stage, inputValues, extraInstructions, dispatchedAt}` |
-| `material.json` + `image-1.<ext>` .. `image-N.<ext>` | `project_video_review_write` → `POST /admin/project-home/videos/review/write` → `writeMaterial` | the review-stage run: text (<=32000 chars) + 1-6 PNG/JPEG/WebP images (<=2 MiB each, checked by magic bytes); refused without a `dispatch.json`; replaces the earlier material and images |
-| `decision.json` | a human decision (`project-videos:review-decide` → `writeDecision`), the scripted auto-approval (`autoApproveScripted` → `writeDecision`, `by.via: 'script'`), or a duplicate's close (`writeSuperseded`) | `approve` (with `at`) or `changes` (with `note`, human only): refused without material or when already decided; `superseded` (with `supersededBy`): only on a waiting script-started entry |
+| `material.json` + `image-1.<ext>` .. `image-N.<ext>` | `project_video_review_write` → `POST /admin/project-home/videos/review/write` → `writeMaterial` | the review-stage run: text (<=32000 chars) + 1-6 PNG/JPEG/WebP images (<=2 MiB each, checked by magic bytes); refused without a `dispatch.json`, or when the draft was cancelled after its dispatch; replaces the earlier material and images |
+| `decision.json` | a human decision (`project-videos:review-decide` → `writeDecision`), the scripted auto-approval (`autoApproveScripted` → `writeDecision`, `by.via: 'script'`), or a duplicate's close (`writeSuperseded`) | `approve` (with `at`), `changes` (with `note`, human only) or `cancel` (do not build this draft; starts no job, deletes nothing): refused without material or when already decided; `superseded` (with `supersededBy`): only on a waiting script-started entry |
 
 Material limits (`writeMaterial`): `text` is 1-32000 characters (`REVIEW_TEXT_MAX`) and `images`
 is 1-6 items (`REVIEW_IMAGES_MAX`); anything else is refused. An approval's `decision.json` keeps
@@ -326,10 +326,11 @@ is 1-6 items (`REVIEW_IMAGES_MAX`); anything else is refused. An approval's `dec
 when another entry for the same video replaces this one. No agent can decide: the review-write
 route refuses a body that carries a decision, and the app itself settles a script-started entry
 after the write (see [Scripted Demo Video press](#scripted-demo-video-press)). `reviewStatus`
-derives `building` / `waiting` / `approved` / `changes-requested` / `superseded` from the newest record; a `'final'` dispatch record never changes
+derives `building` / `waiting` / `approved` / `changes-requested` / `cancelled` / `superseded` from the newest record; a `'final'` dispatch record never changes
 the review status (it never outranks a decision), so an approved entry stays `approved` while its
 final run builds or fails. `project-videos:review-list` lists them, each with its `job` and
-`canRetry`, and leaves out superseded entries.
+`canRetry`, and leaves out superseded entries and cancelled ones without a saved video (a finished
+video whose redraft was cancelled stays listed).
 
 **Retry** (`project-videos:review-retry` → `videoReviewIpc.retry`). Offered (`canRetry`, `retryable`)
 only on an approved entry whose recorded `'final'` run's job failed, and only to a human click on that
@@ -413,6 +414,7 @@ entry yet answers 409; concurrent identical calls share one launch
 | `season-complete` | `videos/<id>/outcome.json` (`reason` = its text) |
 | `saved` | `index.html` + `meta.json` (`files.index`/`meta`/`mp4?`/`poster?`, absolute, only those that exist) |
 | `failed` + `supersededBy` | the entry was replaced: `reason` and `supersededBy` name the entry to read instead |
+| `failed`, reason `The draft was cancelled` | the owner cancelled the draft and no video is saved |
 | `awaiting_review` | `review/material.json`, not yet approved; a short state for a scripted press, so keep polling |
 | `queued` / `running` / `failed` | the job row for the final run once approved, else the ledger's slug, else the entry's own dispatch record (`reason` = its one line; a completed job with nothing saved is `failed`) |
 

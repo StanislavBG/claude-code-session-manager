@@ -290,7 +290,7 @@ async function settle(cwd, entry, deps) {
  *   ok + supersededBy    closed as a duplicate of that entry (built or cancelled)
  *   waitingFor           left waiting: that entry is the one to build
  *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason); no failure
- *   error (activeSlug)   the approval failed (something else is building)
+ *   error (activeSlug)   the approval failed (activeSlug: this same video is already building)
  *   ok: false alone      nothing to do now: not waiting, given up, or startBuild is false
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
  * deps: { route, startBuild? (false = close only), appendAuditEvent?, autoApproveScripted?,

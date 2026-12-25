@@ -637,7 +637,7 @@ function createShardScanner() {
       text = Buffer.concat(elementParts).toString('utf8');
       elementParts = [];
     }
-    text = text.trimEnd();
+    text = text.replace(/[ \t\n\r]+$/, ''); // only JSON whitespace, as JSON.parse accepts
     inElement = false;
     elementCount++;
     if (seenTexts.has(text)) { skipped++; return; }
@@ -1010,6 +1010,7 @@ module.exports = {
   bustCwdCache,
   SHARD_PLAIN_PARSE_MAX_BYTES,
   dedupeJobRows,
+  createShardScanner,
   shapeJobs,
   readMerged,
   readMergedSync,

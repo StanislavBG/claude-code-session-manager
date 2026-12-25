@@ -408,6 +408,7 @@ async function listReviews(cwd) {
 }
 
 module.exports = {
+  hasSavedVideo,
   REVIEW_MATERIAL_REL,
   REVIEW_TEXT_MAX,
   REVIEW_IMAGES_MAX,

@@ -38,7 +38,7 @@
  *       jobStatusesBySlug / now overrides for tests.
  */
 
-const fs = require('node:fs');
+const { hasSavedVideo } = require('./videoReview.cjs');
 
 const NOT_RETRYABLE_ERROR = 'only an approved entry whose final run failed can be retried';
 const IN_FLIGHT_ERROR = 'a decision or retry for this entry is already in progress';
@@ -360,12 +360,6 @@ async function autoApproveScripted(cwd, entryId, { caller, epicId } = {}) {
   });
   if (!result || result.ok !== true) return result;
   return { ok: true, stage: result.stage || 'final', slug: result.slug };
-}
-
-/** A saved video (videos/<id>/meta.json). */
-function hasSavedVideo(cwd, entryId) {
-  const { opsPath } = require('../opsOwnership.cjs');
-  return fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'));
 }
 
 /**

@@ -446,6 +446,7 @@ function consumeRelayPrompt(tabId, prompt) {
 // execution mode: this Chat tab is a one-shot headless `claude -p` run — no
 // process survives after this turn ends, so background shells, scheduled
 // wake-ups, or "I'll get back to you" plans are impossible here.
+// The app itself starts a later turn when the Epic's PRDs settle (lib/epic/epicValidationHook.cjs).
 const CHAT_MODE_TRUTH_INSTRUCTION =
   `IMPORTANT: This is a one-shot headless run. No process survives after this ` +
   `turn ends — when you stop producing output, the session is torn down and ` +
@@ -453,8 +454,11 @@ const CHAT_MODE_TRUTH_INSTRUCTION =
   `something long-running, do NOT schedule a wake-up, and do NOT say "I'll ` +
   `report back once X finishes" or "I'll keep watching and let you know" — ` +
   `there is no later turn in which that could happen, so that promise would ` +
-  `go unfulfilled and leave the user waiting with no explanation. If you need ` +
-  `to poll something, do it synchronously within this turn with a bounded ` +
+  `go unfulfilled and leave the user waiting with no explanation. The one ` +
+  `exception is this session's own scheduler PRDs: the app starts a new turn ` +
+  `here when they settle, so never wait for them in this turn. This chat holds ` +
+  `one of the run slots they need, and waiting keeps them from starting. If you ` +
+  `need to poll something else, do it synchronously within this turn with a bounded ` +
   `timeout, then report the actual result. This turn is hard-killed after ` +
   `${KILL_CEILING_MIN} minutes of wall-clock. Size every synchronous poll to ` +
   `finish inside that budget; if the work cannot fit, do the part that fits, ` +

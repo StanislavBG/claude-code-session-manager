@@ -145,3 +145,11 @@ test('composed turn prompts queue what remains instead of listing it', () => {
     expect(p).not.toContain('Make the safest reasonable choice');
   }
 });
+
+test('a chat is told never to wait for its own PRDs, and may poll only something else', () => {
+  const neverWait = CHAT_MODE_TRUTH_INSTRUCTION.indexOf('never wait for them in this turn');
+  const pollElse = CHAT_MODE_TRUTH_INSTRUCTION.indexOf('poll something else');
+  expect(neverWait).toBeGreaterThan(-1);
+  expect(CHAT_MODE_TRUTH_INSTRUCTION).toContain('one of the run slots they need');
+  expect(pollElse).toBeGreaterThan(neverWait);
+});

@@ -357,3 +357,64 @@ describe('EpicQueue — row age', () => {
     expect(tooltip).not.toContain('Last activity')
   })
 })
+
+describe('EpicQueue — context gauge', () => {
+  const mk = (id: string, status = 'active') => ({
+    id, goalText: `Epic ${id}`, cwd: '/home/bilko/Projects/alpha', claudeSessionId: `sess-${id}`,
+    status, createdAt: '2026-11-13T00:00:00.000Z', completedAt: null, tag: 'feature',
+  }) as any
+  const use = (lastContext: number | null, contextWindow: number | null = 400_000) => ({ inputTokens: 1000, outputTokens: 500, lastContext, contextWindow })
+  const mountRow = (usage: ReturnType<typeof use> | undefined, status = 'active') => {
+    const a = mk('a', status)
+    // Pinned, so a completed row is not inside its closed section.
+    const el = mount(<EpicQueue {...baseProps()} pinnedEpics={[a]} onPin={vi.fn()} snapshots={{ ...emptySnapshots, sessions: { a }, usage: usage ? { a: usage } : {} }} />)
+    const row = el.querySelector('[data-testid="epic-queue-row"]') as HTMLElement
+    const gauge = row.querySelector('[data-testid="epic-queue-row-context"]') as HTMLElement | null
+    return { el, row, gauge, fill: gauge?.firstElementChild as HTMLElement | undefined, lines: row.title.split('\n') }
+  }
+
+  it.each([
+    { tokens: 80_000, level: 'good', pct: 20, bg: 'bg-sage', line: 'Context: 20% used (80K of 400K)' },
+    { tokens: 168_000, level: 'caution', pct: 42, bg: 'bg-butter', line: 'Context: 42% used (168K of 400K)' },
+    { tokens: 340_000, level: 'high', pct: 85, bg: 'bg-delta-bad', line: 'Context: 85% used (340K of 400K) — start new work in a New Session' },
+  ])('draws the $level level, names it and explains it in the tooltip', ({ tokens, level, pct, bg, line }) => {
+    const { row, gauge, fill, lines } = mountRow(use(tokens))
+    expect(gauge!.dataset.level).toBe(level)
+    expect(gauge!.className.split(' ')).toEqual(expect.arrayContaining(['w-[3px]', 'h-3', 'shrink-0']))
+    expect(gauge!.getAttribute('aria-hidden')).toBe('true')
+    expect(fill!.style.height).toBe(`${pct}%`)
+    expect(fill!.style.minHeight).toBe('2px')
+    expect(fill!.className.split(' ')).toContain(bg)
+    expect(fill!.className.split(' ').includes('opacity-60')).toBe(level === 'good')
+    expect(row.querySelector('.sr-only')!.textContent).toBe(`, context ${pct}% used`)
+    // Just before the counts line.
+    expect(lines.slice(-2)).toEqual([line, '2k tok'])
+  })
+
+  it.each([
+    ['no usage', undefined],
+    ['no context', use(null)],
+    ['no window', use(168_000, null)],
+  ])('draws nothing and says nothing when unknown: %s', (_name, usage) => {
+    const { row, gauge } = mountRow(usage)
+    expect(gauge).toBeNull()
+    expect(row.querySelector('.sr-only')).toBeNull()
+    expect(row.title).not.toContain('Context:')
+  })
+
+  it('a completed row has no gauge but keeps the tooltip line', () => {
+    const { row, gauge, lines } = mountRow(use(168_000), 'completed')
+    expect(gauge).toBeNull()
+    expect(row.querySelector('.sr-only')).toBeNull()
+    expect(lines).toContain('Context: 42% used (168K of 400K)')
+  })
+
+  it('stays visible on hover and while the menu is open', () => {
+    const { el, gauge } = mountRow(use(168_000))
+    act(() => (el.querySelector('[data-testid="epic-queue-row-menu-trigger"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="epic-queue-row-context"]')).toBe(gauge)
+    for (let n: HTMLElement = gauge!; n.dataset.testid !== 'epic-queue-row'; n = n.parentElement!) {
+      expect(n.className).not.toMatch(/invisible|group-hover|opacity-0/)
+    }
+  })
+})

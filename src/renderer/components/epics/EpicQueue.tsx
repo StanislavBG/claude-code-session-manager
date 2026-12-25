@@ -15,13 +15,15 @@ import { usePromptSessions, type PromptSession, type PromptSessionEvent } from '
 import { useEpicTerminal } from '../../state/epicTerminal'
 import { toast } from '../../state/toast'
 import {
+  epicContextUse,
   epicDisplayStatus,
   epicQueuedDetail,
   splitTitleAndGoal,
+  type ContextUse,
   type EpicDisplayStatus,
   type EpicSnapshots,
 } from '../../lib/epicDerive'
-import { EpicInboundTag, EpicStartedByTag, WORKTREE_TONE, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
+import { CONTEXT_TONE, EpicInboundTag, EpicStartedByTag, WORKTREE_TONE, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { EmptyState } from '../ui/EmptyState'
 import { formatAgeShort, formatAgo } from '../../lib/formatTime'
@@ -270,6 +272,7 @@ function rowTooltip(
   snapshots: EpicSnapshots,
   activityMs: number,
   now: number,
+  contextUse: ContextUse | null,
 ): string {
   const label = epicStatusLabel(status)
   const detail =
@@ -293,10 +296,32 @@ function rowTooltip(
     epic.tag && `Mission: ${epicKindLabel(epic.tag)}`,
     cli && `Agent CLI: ${cli}`,
     status !== 'completed' && `Worktree: ${worktreeLine(epic.worktree)}`,
+    contextUse &&
+      `Context: ${contextUse.pct}% used (${contextUse.used} of ${contextUse.window})${
+        contextUse.level === 'high' ? ' — start new work in a New Session' : ''
+      }`,
     counts.join(' · '),
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** How full the session's context is: fill height = percentage, colour = level.
+ *  Decorative — the row's hidden text and tooltip carry the number. */
+function ContextGauge({ use }: { use: ContextUse }) {
+  return (
+    <span
+      data-testid="epic-queue-row-context"
+      data-level={use.level}
+      aria-hidden="true"
+      className="relative ml-auto shrink-0 w-[3px] h-3 rounded-full overflow-hidden bg-rule"
+    >
+      <span
+        className={`absolute inset-x-0 bottom-0 ${CONTEXT_TONE[use.level].bg} ${use.level === 'good' ? 'opacity-60' : ''}`}
+        style={{ height: `${use.pct}%`, minHeight: 2 }}
+      />
+    </span>
+  )
 }
 
 interface QueueRowProps {
@@ -445,6 +470,7 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
   // goal half is the session's whole first prompt, read in full in EpicDetail.
   const { title } = splitTitleAndGoal(epic.goalText)
   const activityMs = lastActivityMs(epic, events)
+  const contextUse = epicContextUse(snapshots.usage?.[epic.id])
 
   if (editing) {
     return <RowEditor epic={epic} onCancel={() => setEditing(false)} />
@@ -461,7 +487,7 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
         onClick={() => onSelect(epic.id)}
         data-testid="epic-queue-row"
         data-epic-id={epic.id}
-        title={rowTooltip(epic, title, status, prdCount, snapshots, activityMs, now)}
+        title={rowTooltip(epic, title, status, prdCount, snapshots, activityMs, now, contextUse)}
         className={`w-full h-7 grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-1 rounded-md pl-1 text-left border-l-2 ${
           selected ? 'bg-bg-hi border-l-accent' : 'border-l-transparent hover:bg-bg-hi/60'
         } ${pinned && onPin ? 'pr-6' : 'pr-1'}`}
@@ -472,6 +498,12 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
           {/* Inbound: another project proposed this — worth seeing before Approve & start. */}
           <EpicInboundTag origin={inboundFeedbackOrigin(epic)} small iconOnly />
           <EpicStartedByTag epic={epic} small iconOnly />
+          {contextUse && status !== 'completed' && (
+            <>
+              <span className="sr-only">, context {contextUse.pct}% used</span>
+              <ContextGauge use={contextUse} />
+            </>
+          )}
         </span>
         {/* As narrow as its text; widens to hold the two hover actions that take its place.
             A pinned row keeps its pin outside this cell, so there only the menu needs room. */}

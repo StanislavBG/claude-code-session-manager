@@ -131,6 +131,25 @@ async function assertTags(page: Page, label: string) {
   expect(bad, `${label}: clipped tags`).toEqual([])
 }
 
+/** Every row's context gauge is 3px wide and inside its row, with all three levels on the page. */
+async function assertContextGauges(page: Page, label: string) {
+  const gauges = await page.$$eval('[data-testid=epic-queue-row-context]', (els) => els.map((el) => {
+    const g = el.getBoundingClientRect()
+    const row = el.closest('[data-testid=epic-queue-row]')!
+    const r = row.getBoundingClientRect()
+    return {
+      id: row.getAttribute('data-epic-id'), level: el.getAttribute('data-level'), w: g.width,
+      inside: g.left >= r.left - 0.5 && g.right <= r.right + 0.5 && g.top >= r.top - 0.5 && g.bottom <= r.bottom + 0.5,
+    }
+  }))
+  expect(gauges, `${label}: gauges`).toHaveLength(TOTAL_ROWS)
+  for (const level of ['good', 'caution', 'high']) expect(gauges.some((g) => g.level === level), `${label}: a ${level} gauge`).toBe(true)
+  for (const g of gauges) {
+    expect(Math.abs(g.w - 3), `${label}: gauge width of ${g.id}`).toBeLessThanOrEqual(0.5)
+    expect(g.inside, `${label}: gauge of ${g.id} inside its row`).toBe(true)
+  }
+}
+
 async function assertHotkeys(page: Page, label: string) {
   const nav = (await page.getByTestId('tour-leftnav').boundingBox())!
   const chips = await page.getByTestId('hotkey-macro').all()
@@ -328,6 +347,7 @@ for (const width of WIDTHS) {
 
       await assertRows(page, width, label)
       await assertTags(page, label)
+      await assertContextGauges(page, label)
       await assertNoOverflow(page, `${label}+all rows`)
       await page.context().close()
     })

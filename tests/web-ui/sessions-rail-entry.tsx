@@ -5,6 +5,7 @@
 import { createRoot } from 'react-dom/client'
 import { AlmanacSidebar } from '../../src/renderer/components/layout/AlmanacSidebar'
 import { useChat } from '../../src/renderer/state/chat'
+import { useEpicUsage } from '../../src/renderer/state/epicUsage'
 import { useEpicsPrefs } from '../../src/renderer/state/epicsPrefs'
 import { useLayout } from '../../src/renderer/state/layout'
 import { useScheduleState } from '../../src/renderer/state/scheduleState'
@@ -94,6 +95,13 @@ usePromptSessions.setState({
 })
 useChat.setState({
   chats: Object.fromEntries(NEEDS.map((id) => [id, { turns: [], running: false, queuedPosition: 0, ticketHistory: [{ status: 'needs-input' }] } as any])),
+})
+// Context at 20%, 50% and 85% of the window in turn, so ep-both and ep-long both carry a gauge.
+useEpicUsage.setState({
+  fetch: noop,
+  usage: Object.fromEntries(EPICS.map((e, i) => [e.id, {
+    inputTokens: 1000, outputTokens: 500, lastContext: [80_000, 200_000, 340_000][i % 3], contextWindow: 400_000,
+  }])),
 })
 useScheduleState.setState({ snapshot: { jobs } as any })
 useSessions.setState({

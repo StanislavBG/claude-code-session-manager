@@ -13,13 +13,15 @@
  * Script and Build can open the script in the full-screen ScriptReview (read-only once approved).
  *
  * Stages are a stepper you can move back through; changing the Brief after a draft marks the script
- * stale (redraft or keep). One video in progress per studio view.
+ * stale (redraft or keep). One video in progress per studio view; other videos may be queued or
+ * building meanwhile (the scheduler orders them), so the studio reads only its own video's review
+ * record and that record's job, never the macro-wide job status.
  *
  * Data: the review records (`projectPages.reviewList`, reloaded on `reloadKey` and after each
  * decision) are the source of the draft, its status and the approval; decisions go through the human
  * IPC `projectPages.reviewDecide` (an edited script travels as `script`, built verbatim). The press
  * itself goes back to VideosPane (`onDraft`) so the launch stays one session mint through
- * useMacroLaunch.
+ * useMacroLaunch; the studio then follows the record that press created (`studioReview`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { smfileUrl } from '../../../../../state/editor'
@@ -40,7 +42,7 @@ import { ScriptReview } from './ScriptReview'
 import { LookStage, type SavedStyle } from './LookStage'
 import { VoiceStage } from './VoiceStage'
 import { BuildStage } from './BuildStage'
-import { briefKey, buildPhase, kindCard, scriptApproval, scriptState, studioReview, type StudioStageId } from './studioModel'
+import { briefKey, buildPhase, kindCard, scriptApproval, scriptState, studioReview, type DraftPress, type StudioStageId } from './studioModel'
 import {
   SCRIPT_STATE_LABEL,
   VIDEO_SCRIPT_CONTRACT,
@@ -74,6 +76,7 @@ export interface VideoStudioProps {
   entries: ProjectVideoEntry[]
   macro: Macro | undefined
   launching: string | null
+  /** The macro-wide Demo Video job. Not read: it may belong to another video. */
   jobStatus?: MacroJobStatus
   personaName?: string
   /** Changes whenever the Demo Video job changes; reloads the review records. */
@@ -123,15 +126,19 @@ function useReviews(cwd: string | null | undefined, reloadKey: string | undefine
   const showToast = useToast((s) => s.show)
   const [reviews, setReviews] = useState<VideoReview[]>([])
   const seq = useRef(0)
-  const reload = useCallback(async () => {
+  /** Resolves with the loaded list, or null when it could not be read. */
+  const reload = useCallback(async (): Promise<VideoReview[] | null> => {
     const mine = ++seq.current
     const list = window.api?.projectPages?.reviewList
-    if (!cwd || typeof list !== 'function') return
+    if (!cwd || typeof list !== 'function') return null
     try {
       const res = await list({ cwd })
-      if (mine === seq.current) setReviews(Array.isArray(res) ? res : [])
+      const loaded = Array.isArray(res) ? res : []
+      if (mine === seq.current) setReviews(loaded)
+      return loaded
     } catch (err) {
       if (mine === seq.current) showToast('error', `Could not load video scripts: ${errorText(err)}`)
+      return null
     }
   }, [cwd, showToast])
   useEffect(() => {
@@ -165,7 +172,6 @@ export function VideoStudio({
   entries,
   macro,
   launching,
-  jobStatus,
   personaName,
   reloadKey,
   savedStyles = NO_STYLES,
@@ -180,7 +186,8 @@ export function VideoStudio({
   const [stage, setStage] = useState<StudioStageId>(open.stage)
   const [cfg, setCfg] = useState<VideoCfg>(() => open.cfg ?? videoDefaults('demo', { hasPersona }))
   const [entryId, setEntryId] = useState<string | null>(open.entryId ?? null)
-  const [draftAt, setDraftAt] = useState<number | null>(null)
+  // This view's last Draft script press, with what to go back to if its launch fails.
+  const [press, setPress] = useState<(DraftPress & { before: { entryId: string | null; draftBrief: string | null } }) | null>(null)
   const [draftBrief, setDraftBrief] = useState<string | null>(open.entryId ? briefKey(open.cfg ?? cfg) : null)
   const [edit, setEdit] = useState<{ entryId: string; savedAt: string; script: VideoScript } | null>(null)
   const [redraftOpen, setRedraftOpen] = useState(false)
@@ -194,11 +201,25 @@ export function VideoStudio({
 
   const { reviews, reload } = useReviews(cwd, reloadKey)
   const voices = useVoiceLibrary(cwd)
-  const review = studioReview(reviews, entryId, draftAt)
+  const review = studioReview(reviews, entryId, press)
   // Once the press's record appears, the studio follows that entry by id.
   useEffect(() => {
     if (review && entryId === null) setEntryId(review.entryId)
   }, [review, entryId])
+  // The press's record is written before its launch ends: load it then (another video's job may leave
+  // `reloadKey` unchanged). No record = the launch failed, so go back to what was here before.
+  const wasLaunching = useRef(launching)
+  useEffect(() => {
+    const ended = wasLaunching.current !== null && launching === null
+    wasLaunching.current = launching
+    if (!ended || !press) return
+    void reload().then((list) => {
+      if (!list || studioReview(list, null, press)) return
+      setPress(null)
+      setEntryId(press.before.entryId)
+      setDraftBrief(press.before.draftBrief)
+    })
+  }, [launching, press, reload])
 
   const parsed = useMemo(() => parseMaterialScript(review?.material?.text), [review?.material?.text])
   const savedAt = review?.material?.savedAt ?? ''
@@ -206,10 +227,8 @@ export function VideoStudio({
   const localScript = edit && review && edit.entryId === review.entryId && edit.savedAt === savedAt ? edit.script : null
   const edited = rebuild ? !sameScript(rebuild, open.script ?? null) : localScript !== null && !sameScript(localScript, parsed?.script ?? null)
   const stale = draftBrief !== null && review?.status === 'waiting' && draftBrief !== briefKey(cfg)
-  const pending = draftAt !== null && !review
-  const sState = rebuild
-    ? edited ? 'edited' : 'ready'
-    : scriptState({ review, pending: pending || (draftAt !== null && launching !== null), edited, stale })
+  const ownState = scriptState({ review, pending: press !== null, edited, stale })
+  const sState = rebuild ? (edited ? 'edited' : 'ready') : ownState
   // An approved script reads as the approved text, unless a later draft replaced it.
   const savedScript = useMemo(() => {
     const saved = review?.script
@@ -223,15 +242,17 @@ export function VideoStudio({
   useEffect(() => {
     if (!hasScript) setFull(false)
   }, [hasScript])
-  const phase = buildPhase(review, jobStatus, entries)
+  const phase = buildPhase(review, entries)
   const images = (review?.material?.images ?? []).map((i) => ({ name: i.name, src: smfileUrl(i.path) }))
   const approval = scriptApproval(review)
   const approvedByScript = approval?.kind === 'approved-by-script' ? { pipeline: approval.pipeline } : null
   const approvedBy = approvedByScript
     ? `by script${approvedByScript.pipeline ? ` (${approvedByScript.pipeline})` : ''}`
     : review?.decision?.decision === 'approve' && review.decision.at ? `by you at ${review.decision.at}` : null
-  const jobBusy = jobStatus?.state === 'queued' || jobStatus?.state === 'running'
   const ready = canGenerate('video', 'demo', cfg)
+  // Only this video's own work blocks a draft; other videos queue beside it.
+  const ownBusy = ownState === 'drafting' || ownState === 'redraft' || review?.job?.state === 'queued' || review?.job?.state === 'running'
+  const canDraft = ready && !!macro && launching === null && !ownBusy
   const lines = useMemo(() => draftLines(cfg, savedStyles), [cfg, savedStyles])
   /** Refuse a saved:<id> pick that is no longer in the list (toast); true = the pick is usable. */
   const styleKnown = () => {
@@ -261,15 +282,22 @@ export function VideoStudio({
   }
 
   const draft = () => {
-    if (!ready || !macro || jobBusy || launching) return
+    if (!canDraft) return
     if (!styleKnown()) return
-    setDraftAt(Date.now())
+    // A redraft of a stale script rebuilds the same entry; a first draft gets a new one.
+    const replace = open.entryId ?? (review && sState === 'stale' ? review.entryId : null)
+    setPress({
+      at: Date.now(),
+      lines,
+      replaceEntryId: replace,
+      knownIds: reviews.map((r) => r.entryId),
+      before: { entryId, draftBrief },
+    })
+    // Follow the press, not the draft it replaces.
+    setEntryId(null)
     setDraftBrief(briefKey(cfg))
     setEdit(null)
     setRedraftOpen(false)
-    // A redraft of a stale script rebuilds the same entry; a first draft gets a new one.
-    const replace = review && (sState === 'stale' || open.entryId) ? review.entryId : open.entryId
-    if (!review || sState === 'stale') setEntryId(open.entryId ?? null)
     onDraft(lines, replace ?? undefined)
     setFull(false)
     setStage('script')
@@ -420,7 +448,7 @@ export function VideoStudio({
     <button
       type="button"
       data-testid="studio-draft"
-      disabled={!ready || !macro || jobBusy || launching !== null || sState === 'drafting' || sState === 'redraft'}
+      disabled={!canDraft}
       onClick={draft}
       className={STUDIO_PRIMARY}
     >
@@ -478,7 +506,7 @@ export function VideoStudio({
   let actions: ReactNode = null
   switch (stage) {
     case 'brief':
-      status = !ready ? 'Fill in the required target to draft a script.' : !macro ? 'The built-in Demo Video macro is not available for this project.' : jobBusy && sState === 'none' ? 'Another video is building — wait for it to finish.' : 'The agent drafts a script and stops for you. Nothing is built yet.'
+      status = !ready ? 'Fill in the required target to draft a script.' : !macro ? 'The built-in Demo Video macro is not available for this project.' : 'The agent drafts a script and stops for you. Nothing is built yet.'
       actions = (
         <>
           {script && next('script', 'Back to the script')}
@@ -615,9 +643,9 @@ export function VideoStudio({
         {stage === 'build' && (
           <BuildStage
             phase={phase}
-            reason={review?.job?.reason ?? (jobStatus?.state === 'failed' ? (jobStatus.reason ?? null) : null)}
+            reason={review?.job?.reason ?? null}
             images={images}
-            epicId={review?.dispatch?.epicId ?? jobStatus?.epicId ?? null}
+            epicId={review?.dispatch?.epicId ?? null}
             onOpenSession={onOpenSession}
             onRetry={review?.canRetry ? () => void retry() : undefined}
             onOpenVideo={review && onOpenEntry ? () => onOpenEntry(review.entryId) : undefined}

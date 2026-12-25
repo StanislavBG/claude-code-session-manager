@@ -1,10 +1,11 @@
 /**
  * The Video Studio's pure model: the Kind cards, which review record the studio is working on, and
- * the derived Script / Build states. No React, no preload bridge — VideoStudio and its tests read it.
+ * the derived Script / Build states — all from that one record, never from the macro-wide job, because
+ * several videos can be in the queue at once. No React, no preload bridge — VideoStudio and its tests read it.
  */
 import { VIDEO_KINDS, VIDEO_TEMPLATES, type VideoCfg, type VideoKind } from '../composerTemplates'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
-import type { MacroJobStatus, VideoReview } from '../../../../../../preload/api'
+import type { VideoReview } from '../../../../../../preload/api'
 import type { ScriptState } from './videoScript'
 
 export const DEMO_VIDEO_ID = 'builtin-demo-video'
@@ -59,19 +60,44 @@ export function briefKey(cfg: VideoCfg): string {
   return JSON.stringify([cfg.kind, cfg.target.trim(), cfg.length, cfg.mascot, cfg.focus.trim()])
 }
 
+/** One Draft script press, remembered until its review record appears. */
+export interface DraftPress {
+  /** When it was pressed (ms). */
+  at: number
+  /** The prompt lines it sent. */
+  lines: readonly string[]
+  /** The entry it rebuilds in place; null for a new video. */
+  replaceEntryId: string | null
+  /** The entries that already had a review record when it was pressed. */
+  knownIds: readonly string[]
+}
+
+const textLines = (text: string) => text.split(/\r?\n/).map((l) => l.trim())
+
+/** The pressed `Video kind:` / `Video target:` lines (each only when sent) — what tells two presses apart. */
+function identityLines(lines: readonly string[]): string[] {
+  const sent = textLines(lines.join('\n'))
+  return ['Video kind:', 'Video target:'].flatMap((key) => sent.find((l) => l.startsWith(key)) ?? [])
+}
+
 /**
- * The review record this studio view works on: the named entry's, else the newest Demo Video review
- * dispatched at or after `sinceMs` (this view's Draft script press).
+ * The review record this studio view works on: the named entry's, else the one `press` created. A
+ * press that replaces an entry follows only that entry, once it was dispatched again; any other press
+ * follows only a Demo Video review that is new since the press and carries its kind and target.
  */
-export function studioReview(reviews: readonly VideoReview[], entryId: string | null, sinceMs: number | null): VideoReview | null {
+export function studioReview(reviews: readonly VideoReview[], entryId: string | null, press: DraftPress | null): VideoReview | null {
   if (entryId) return reviews.find((r) => r.entryId === entryId) ?? null
-  if (sinceMs === null) return null
-  const mine = reviews.filter((r) => {
-    if (r.dispatch?.macroId !== DEMO_VIDEO_ID) return false
-    const t = Date.parse(r.dispatch.dispatchedAt)
-    return Number.isFinite(t) && t >= sinceMs - 2000
-  })
-  return mine[0] ?? null
+  if (!press) return null
+  const sincePress = (r: VideoReview) => Date.parse(r.dispatch?.dispatchedAt ?? '') >= press.at
+  if (press.replaceEntryId) return reviews.find((r) => r.entryId === press.replaceEntryId && sincePress(r)) ?? null
+  const wanted = identityLines(press.lines)
+  return (
+    reviews.find((r) => {
+      if (r.dispatch?.macroId !== DEMO_VIDEO_ID || press.knownIds.includes(r.entryId) || !sincePress(r)) return false
+      const sent = textLines(r.dispatch.extraInstructions)
+      return wanted.every((l) => sent.includes(l))
+    }) ?? null
+  )
 }
 
 export type ScriptApproval = { kind: 'approved-by-script'; pipeline: string | null } | { kind: 'approved-by-human' } | null
@@ -84,7 +110,7 @@ export function scriptApproval(review: VideoReview | null): ScriptApproval {
   return { kind: 'approved-by-human' }
 }
 
-/** The Script stage's state from the review record, the job, and the local edit / brief state. */
+/** The Script stage's state from the review record and the local edit / brief state. */
 export function scriptState(input: {
   review: VideoReview | null
   /** A Draft script press from this view whose review record has not appeared yet. */
@@ -114,20 +140,21 @@ export function scriptState(input: {
 
 export type BuildPhase = 'idle' | 'queued' | 'building' | 'failed' | 'saved'
 
-/** The build pass's phase: only once the script is approved. */
-export function buildPhase(
-  review: VideoReview | null,
-  job: MacroJobStatus | undefined,
-  entries: readonly ProjectVideoEntry[],
-): BuildPhase {
+/**
+ * The build pass's phase, from this entry's own review record: only once the script is approved. A
+ * final run whose queue row is not there yet is queued, unless the entry was saved after its dispatch
+ * (a rebuild starts with the old video still saved).
+ */
+export function buildPhase(review: VideoReview | null, entries: readonly ProjectVideoEntry[]): BuildPhase {
   if (!review || review.status !== 'approved' && !(review.status === 'building' && review.dispatch?.stage === 'final')) return 'idle'
   if (review.canRetry || review.job?.state === 'failed') return 'failed'
-  const state = review.job?.state ?? job?.state
-  if (state === 'queued') return 'queued'
-  if (state === 'running') return 'building'
-  if (state === 'failed') return 'failed'
-  if (entries.some((e) => e.id === review.entryId && e.meta)) return 'saved'
-  return state === 'done' ? 'saved' : 'queued'
+  if (review.job?.state === 'queued') return 'queued'
+  if (review.job?.state === 'running') return 'building'
+  if (review.job?.state === 'done') return 'saved'
+  const saved = entries.find((e) => e.id === review.entryId && e.meta)
+  if (!saved) return 'queued'
+  if (review.dispatch?.stage === 'final' && !(saved.mtimeMs >= Date.parse(review.dispatch.dispatchedAt))) return 'queued'
+  return 'saved'
 }
 
 export const BUILD_STEPS = [

@@ -6,7 +6,7 @@ import { VideoStudio, draftLines, type VideoStudioProps } from '../VideoStudio'
 import { useToast } from '../../../../../../state/toast'
 import { videoDefaults } from '../../composerTemplates'
 import { serializeScript } from '../videoScript'
-import type { Macro, VideoReview } from '../../../../../../../preload/api'
+import type { Macro, MacroJobStatus, VideoReview } from '../../../../../../../preload/api'
 
 const SCRIPT = {
   contract: 'video-script/v1',
@@ -406,5 +406,123 @@ describe('VideoStudio full screen', () => {
     await mount({ open: onBuild }, approvedReview({ decision: by() }))
     openFull()
     expect(header()).toContain('Approved by script. No one reviewed it by hand.')
+  })
+})
+
+describe('VideoStudio beside other videos', () => {
+  const macroJob = (state: MacroJobStatus['state']): MacroJobStatus => ({
+    macroId: DEMO.id, epicId: 'other-epic', slug: 'other', state, status: state, reason: state === 'failed' ? 'other video broke' : null, startedAt: null, finishedAt: null,
+  } as MacroJobStatus)
+  const runJob = (state: 'queued' | 'running') => ({ slug: 's1', state, status: state, reason: null })
+  const feature = (target: string) => ({ ...videoDefaults('demo'), kind: 'Feature' as const, target })
+  const dispatchedNow = (entryId: string, extraInstructions: string, line: string): VideoReview => ({
+    ...REVIEW,
+    entryId,
+    dispatch: { ...REVIEW.dispatch!, entryId, extraInstructions, dispatchedAt: new Date(Date.now() + 5).toISOString() },
+    material: { ...REVIEW.material!, entryId, text: JSON.stringify({ ...SCRIPT, lines: [{ ...SCRIPT.lines[0], text: line }] }) },
+  })
+  const setList = (list: VideoReview[]) => {
+    ;(window as unknown as { api: { projectPages: Record<string, unknown> } }).api.projectPages.reviewList = vi.fn(async () => list)
+  }
+  const rerender = async (props: VideoStudioProps, over: Partial<VideoStudioProps>) => {
+    act(() => root!.render(<VideoStudio {...props} {...over} />))
+    await flush()
+  }
+  const goto = (stage: string) => click(document.querySelector<HTMLElement>(`[data-testid="studio-stage"][data-stage="${stage}"]`))
+  const draftDisabled = () => (tid('studio-draft') as HTMLButtonElement).disabled
+  const scriptLines = () => tids('script-line-text').map((t) => (t as HTMLTextAreaElement).value)
+  const makeStale = () => {
+    goto('brief')
+    type(tid('studio-focus')!, 'end on the install line')
+  }
+
+  it.each(['queued', 'running'] as const)('drafts while another video is %s', async (state) => {
+    const { props } = await mount({ open: { stage: 'brief' }, jobStatus: macroJob(state) })
+    expect(document.body.textContent).not.toContain('Another video is building')
+    expect(draftDisabled()).toBe(false)
+    click(tid('studio-draft'))
+    expect(props.onDraft).toHaveBeenCalledTimes(1)
+    // Its own script is drafting now.
+    goto('brief')
+    expect(draftDisabled()).toBe(true)
+  })
+
+  it('waits while a launch is starting', async () => {
+    await mount({ open: { stage: 'brief' }, launching: DEMO.id })
+    expect(draftDisabled()).toBe(true)
+  })
+
+  it.each(['queued', 'running'] as const)('a stale draft whose own job is %s cannot be redrafted yet', async (state) => {
+    await mount({}, { ...REVIEW, job: runJob(state) })
+    makeStale()
+    expect(document.querySelector('[data-testid="studio-stage"][data-stage="script"]')?.getAttribute('data-mark')).toBe('stale')
+    expect(draftDisabled()).toBe(true)
+  })
+
+  it('a stale draft with no job of its own can be redrafted', async () => {
+    await mount({ jobStatus: macroJob('running') })
+    makeStale()
+    expect(draftDisabled()).toBe(false)
+  })
+
+  it('follows only its own press when two videos are dispatched after it', async () => {
+    const { props } = await mount({ open: { stage: 'brief', cfg: feature('Search') } })
+    click(tid('studio-draft'))
+    setList([
+      dispatchedNow('theirs', 'Video kind: Feature\nVideo target: Scheduler', 'Their line.'),
+      dispatchedNow('mine', 'Video kind: Feature\nVideo target: Search', 'My line.'),
+    ])
+    await rerender(props, { reloadKey: 'k1' })
+    expect(scriptLines()).toEqual(['My line.'])
+  })
+
+  it('a stale redraft of a new video follows the new draft of that entry, not the old one', async () => {
+    const { props } = await mount({ open: { stage: 'brief', cfg: feature('Search') } })
+    click(tid('studio-draft'))
+    const first = dispatchedNow('mine', 'Video kind: Feature\nVideo target: Search', 'Old line.')
+    setList([first])
+    await rerender(props, { reloadKey: 'k1' })
+    expect(scriptLines()).toEqual(['Old line.'])
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+    makeStale()
+    click(tid('studio-draft'))
+    expect(vi.mocked(props.onDraft).mock.calls[1][1]).toBe('mine')
+    await rerender(props, { reloadKey: 'k2' })
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('drafting')
+    expect(scriptLines()).toEqual([])
+    setList([dispatchedNow('other', 'Video kind: Feature\nVideo target: Search', 'Other line.'), dispatchedNow('mine', '', 'New line.')])
+    await rerender(props, { reloadKey: 'k3' })
+    expect(scriptLines()).toEqual(['New line.'])
+  })
+
+  it('loads the new record when the launch ends, with no reloadKey change', async () => {
+    const { props } = await mount({ open: { stage: 'brief', cfg: feature('Search') } })
+    click(tid('studio-draft'))
+    await rerender(props, { launching: DEMO.id })
+    setList([dispatchedNow('mine', 'Video kind: Feature\nVideo target: Search', 'My line.')])
+    await rerender(props, { launching: null })
+    expect(scriptLines()).toEqual(['My line.'])
+  })
+
+  it('a launch that fails gives the old draft back', async () => {
+    const old = { ...REVIEW, dispatch: { ...REVIEW.dispatch!, dispatchedAt: new Date(1000).toISOString() } }
+    const { props } = await mount({}, old)
+    makeStale()
+    click(tid('studio-draft'))
+    expect(scriptLines()).toEqual([])
+    await rerender(props, { launching: DEMO.id })
+    await rerender(props, { launching: null })
+    expect(tid('script-state')?.getAttribute('data-state')).toBe('stale')
+    expect(draftDisabled()).toBe(false)
+  })
+
+  it("never shows another video's failed job on this Build stage", async () => {
+    const approved: VideoReview = { ...REVIEW, status: 'approved', dispatch: { ...REVIEW.dispatch!, stage: 'final' } }
+    const onOpenSession = vi.fn()
+    await mount({ open: { stage: 'build', entryId: 'e1', cfg: videoDefaults('demo') }, jobStatus: macroJob('failed'), onOpenSession }, approved)
+    expect(tid('build-status')?.getAttribute('data-phase')).toBe('queued')
+    expect(document.body.textContent).not.toContain('other video broke')
+    click(tid('build-open-session'))
+    expect(onOpenSession).toHaveBeenCalledWith('ep')
   })
 })

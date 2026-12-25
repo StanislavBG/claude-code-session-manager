@@ -75,7 +75,11 @@ turn it on for you, and that project's own scripts (say, the one that publishes 
 make a Demo Video by themselves. Each one still opens a normal session you can see.</p>
 
 <p>A script's video is built without waiting for you. <strong>Review first</strong> applies only to a
-video you start yourself. If a script asks twice for the same video, only one is built.</p>
+video you start yourself.</p>
+
+<p>A script may queue several videos. It should send its own <code>externalRef</code>, a name the script
+picks, for each one. If it asks again with the same <code>externalRef</code>, only one video is built.
+If it repeats a press without one, a second video can be built.</p>
 
 <p>A session a script started is tagged <strong>Started by script</strong> in the session's header,
 with the script's name when it gave one. The Sessions list shows only a small gear mark; rest the
@@ -89,6 +93,10 @@ steps you can move back through: <strong>Brief</strong>, <strong>Script</strong>
 <strong>Look</strong>, <strong>Voice &amp; sound</strong>, <strong>Build</strong> and
 <strong>Library</strong>. In the Brief you say what the video is about; the agent then reads the
 project, drafts a script, and stops for you.</p>
+
+<p>You can start another video while others build. Each new video opens its own session, and the
+scheduler runs them as room allows. Every video that is waiting or building has its own row in the
+list.</p>
 
 <p>No video is built without an approved script. On the Script stage you read the draft, edit any
 line, hear it, ask for a redraft, or approve it. The build uses exactly the text you approved. If
@@ -106,8 +114,9 @@ approved script for reading only.</p>
 style</strong> names its look so you can pick it again for later videos; it shows only when the
 video's style is not Auto. <strong>Edit script &amp; rebuild</strong> opens that video's saved
 script, lets you change lines, and rebuilds the same video once you approve; it shows only when the
-video has a saved script. Neither button shows while a video builds, or for a video made by a
-library tool. A saved style can be deleted from the Look stage, after an inline confirm.</p>
+video has a saved script. While a video is being rebuilt, only that video is locked: its own buttons
+are hidden until it finishes, and your other videos keep theirs. Neither button shows for a video made
+by a library tool. A saved style can be deleted from the Look stage, after an inline confirm.</p>
 
 <p>A video a script started (see <strong>Scripts may run Demo Video</strong> above) approves its
 own script, so it never waits for you. It says so, too: its Script stage reads <strong>Approved by script</strong>, with the

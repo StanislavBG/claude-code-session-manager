@@ -135,13 +135,15 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   Round statuses: `scored`, `judge-failed`, `no-evidence`, `judge-pending`, `commit-missing`.
 - **Stop reasons:** `passed`, `max-rounds` (brief's `maxRounds`, hard ceiling 8), `no-gain` (`noGainRounds`, default 2, rounds
   with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence).
-  Pauses (row stays `running`, re-dispatched): `rate-limited`, `cancelled`, `not-started`.
+  Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`.
 - **Kept best round:** best = passed beats failed, then higher total, then the comparison. Each round's commit is pinned at
   `refs/sm-mission/<slug>/round-<n>`. On finish the worktree is reset to the best round (skipped, and the run fails, if the
   tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.
-- **Restart:** an unfinished row is re-queued and continues from `mission.json` with a restart prompt; a round whose commit
-  is gone is `commit-missing` (counted, never best). A person's reset archives the record so the next run starts at round 1.
-- **Cancel:** checked between rounds; the row pauses, lands nothing. **Rate limit:** a maker hit pauses the row; a judge hit
+- **Restart:** an unfinished row is re-queued and continues from `mission.json` in the stored maker session, or in a
+  fresh one with a restart prompt when that session is gone. A round whose commit is gone is `commit-missing` (counted,
+  never best); when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
+- **Cancel:** checked before and after each maker run; the row ends as cancelled, lands nothing, and only a person's reset
+  revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
   leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a
   machine-wide `rate_limit` pause and nothing lands while it holds.
 

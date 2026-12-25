@@ -65,6 +65,13 @@ export function missionLine(brief: Brief, progress: Progress): string {
   }
 }
 
+/** 'Mission loop: Round 2 of 4, best 15 of 20', or null for an ordinary job. */
+export function missionText(brief: Brief, progress: Progress): string | null {
+  if (!brief && !progress) return null
+  const text = missionLine(brief, progress)
+  return text.startsWith(MISSION_LABEL) ? text : `${MISSION_LABEL}: ${text}`
+}
+
 /** How the best round is named: it is only 'kept' once the mission ended well. */
 function bestWord(status: ScheduleMissionProgress['status']): string {
   if (status === 'running' || status === 'waiting') return 'best so far'

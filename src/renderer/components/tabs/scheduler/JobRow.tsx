@@ -5,12 +5,14 @@ import { formatTimingLabel, formatDuration, formatClock } from '../../../lib/for
 import { usePromptSessions } from '../../../state/promptSessions'
 import { setPendingPromptSessionId } from '../../../lib/promptSessionDeepLink'
 import { resolveEpicRef } from '../../../lib/epicProvenance'
+import { MISSION_LABEL, missionText } from '../../../lib/missionProgress'
 import type { BacklogEpicSection, BacklogBlocker } from '../../../lib/backlogTree'
 import { RunLogViewer } from '../plans/RunLogViewer'
 import { AlmanacIcon } from '../../layout/AlmanacIcon'
 import { toast } from '../../../state/toast'
 import { SchBadge, LeakBadge, LeftoverBadge, OverrunBadge, formatLeakedDescendants, ProjectTag, EpicTag, DetailBlock, DetailLine, prdNumber, PrdNumberBadge, verdictLabel } from './sched-primitives'
 import { DispositionControl, truncateLabel, type HeadChoice } from './DispositionControl'
+import { MissionRounds } from './MissionRounds'
 
 /**
  * EpicSectionBlock — one collapsible block per Epic in the job table, headed
@@ -151,6 +153,8 @@ function JobRowComponent({ job, eta, elapsedMs, avgDurationMs, listIndex, onFocu
       ? verdictLabel(job.verifierVerdict)
       : null
 
+  const mission = missionText(job.mission, job.missionProgress)
+
   // Progress fraction for running jobs (capped at 0.99 so it never "completes")
   const progressPct = isRunning && elapsedMs !== null
     ? Math.min(0.99, elapsedMs / avgDurationMs)
@@ -173,7 +177,7 @@ function JobRowComponent({ job, eta, elapsedMs, avgDurationMs, listIndex, onFocu
         style={backlog.depth > 0 ? { paddingLeft: 18 + backlog.depth * 20 } : undefined}
         className={`w-full text-left grid grid-cols-[116px_1fr_auto_auto] items-center gap-4 px-[18px] py-3.5 hover:bg-bg/40 focus:outline-none focus:ring-1 focus:ring-accent focus:ring-inset ${open ? 'bg-bg-elev/40' : ''}`}
         aria-expanded={open}
-        aria-label={`${prdNumber(job.slug) ? `PRD ${prdNumber(job.slug)}, ` : ''}${job.title}, ${isCancelled ? 'cancelled' : job.status}${trailingLabel ? `, ${trailingLabel}` : ''}`}
+        aria-label={`${prdNumber(job.slug) ? `PRD ${prdNumber(job.slug)}, ` : ''}${job.title}, ${isCancelled ? 'cancelled' : job.status}${trailingLabel ? `, ${trailingLabel}` : ''}${mission ? `, ${mission}` : ''}`}
         title={job.title}
       >
         <SchBadge status={job.status} cancelled={isCancelled} />
@@ -193,6 +197,7 @@ function JobRowComponent({ job, eta, elapsedMs, avgDurationMs, listIndex, onFocu
               </span>
             )}
           </div>
+          {mission && <div className="text-[12.5px] mt-0.5 text-fg-dim" data-testid="job-row-mission">{mission}</div>}
           {backlog.cycle && (
             <div className="text-[12.5px] mt-0.5 text-accent font-mono" data-testid="job-row-cycle-warning">
               ⚠ dependsOn cycle — {backlog.blockers.map((b) => b.slug).join(' ↔ ') || 'self-referencing'}
@@ -282,6 +287,14 @@ function JobRowComponent({ job, eta, elapsedMs, avgDurationMs, listIndex, onFocu
               <DetailLine k="error" v={errorText.split('\n')[0]} wrap />
             )}
           </DetailBlock>
+
+          {job.missionProgress?.rounds.some((r) => r.scores) && (
+            <DetailBlock label={MISSION_LABEL}>
+              <div className="grid gap-1">
+                <MissionRounds mission={job.mission} progress={job.missionProgress} />
+              </div>
+            </DetailBlock>
+          )}
 
           {job.statusHistory && job.statusHistory.length > 0 && (
             <DetailBlock label="History">

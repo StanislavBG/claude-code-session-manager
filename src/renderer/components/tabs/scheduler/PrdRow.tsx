@@ -4,10 +4,11 @@ import { usePromptSessions } from '../../../state/promptSessions'
 import { formatClock } from '../../../lib/formatTime'
 import { resolveEpicRef } from '../../../lib/epicProvenance'
 import { openPromptSession } from '../../../lib/epicNav'
-import { MISSION_LABEL, missionLine, missionRounds, missionScoreText } from '../../../lib/missionProgress'
+import { missionText } from '../../../lib/missionProgress'
 import { runningTrailing, type PlanRow } from '../../../lib/schedulerStages'
 import { RunLogViewer } from '../plans/RunLogViewer'
 import { DispositionControl, type HeadChoice } from './DispositionControl'
+import { MissionRounds } from './MissionRounds'
 import { verdictLabel } from './sched-primitives'
 
 /** Stable default so an omitted `headChoices` keeps its identity across renders (memo). */
@@ -51,13 +52,6 @@ function trailingClass(row: PlanRow): string {
   }
 }
 
-/** 'Mission loop: Round 2 of 4, best 15 of 20', or null for an ordinary row. */
-function missionText(row: PlanRow): string | null {
-  if (!row.mission && !row.missionProgress) return null
-  const text = missionLine(row.mission, row.missionProgress)
-  return text.startsWith(MISSION_LABEL) ? text : `${MISSION_LABEL}: ${text}`
-}
-
 function PrdRowComponent({ row, elapsedMs, listIndex, onFocused, headChoices = EMPTY_HEAD_CHOICES }: {
   row: PlanRow
   /** Live elapsed ms since startedAt, ticking once a second — `null` for every
@@ -75,7 +69,7 @@ function PrdRowComponent({ row, elapsedMs, listIndex, onFocused, headChoices = E
   const done = row.status === 'completed' || row.status === 'skipped'
   const blocked = row.rowKind === 'dep' && row.blockers.some((b) => !b.missing && b.status !== null && STUCK.has(b.status))
   const dimTitle = done || blocked
-  const mission = missionText(row)
+  const mission = missionText(row.mission, row.missionProgress)
 
   return (
     <div role="listitem" data-testid="prd-row" data-slug={row.slug} className="border-t border-rule-inner first:border-t-0">
@@ -119,7 +113,6 @@ function PrdDetail({ row, elapsedMs, headChoices }: { row: PlanRow; elapsedMs: n
 
   const line = 'font-mono text-[11.5px] text-fg-dim leading-snug break-words'
   const btn = 'text-[12px] font-semibold bg-transparent border-0 cursor-pointer p-0'
-  const rounds = missionRounds(row.mission, row.missionProgress)
   const errorText = job.error ? job.error.split('\n')[0] : null
 
   return (
@@ -132,12 +125,7 @@ function PrdDetail({ row, elapsedMs, headChoices }: { row: PlanRow; elapsedMs: n
         {job.finishedAt && ` · finished ${formatClock(Date.parse(job.finishedAt))}`}
         {elapsedMs === null && row.rowTrailing && row.rowKind === 'done' ? ` · took ${row.rowTrailing}` : ''}
       </div>
-      {rounds.map((r) => (
-        <div key={r.n} data-testid="mission-round" className={`pl-2 border-l-2 ${r.best ? 'border-sage' : 'border-rule-inner'}`}>
-          <div className={`text-[11.5px] leading-snug ${r.best ? 'font-semibold text-fg' : 'text-fg-dim'}`}>{r.heading}</div>
-          {r.scores.map((s) => <div key={s.id} className={line}>{missionScoreText(s)}</div>)}
-        </div>
-      ))}
+      <MissionRounds mission={row.mission} progress={row.missionProgress} />
       {row.cycle && (
         <div className={`${line} text-accent`} data-testid="job-row-cycle-warning">
           ⚠ dependsOn cycle — {row.blockers.map((b) => b.slug).join(' ↔ ') || 'self-referencing'}

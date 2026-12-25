@@ -147,6 +147,17 @@ function filesOverlap(aFiles, bFiles) {
 }
 
 /**
+ * How many of a project's rows are in flight: `running`, or launched (tracked)
+ * but not yet written to the queue as running. Each row counts once; a tracked
+ * row already in a final status does not count.
+ */
+function countInFlight(projectJobs, trackedSlugs) {
+  return projectJobs.filter(
+    (j) => j.status === 'running' || (j.status === 'pending' && trackedSlugs.has(j.slug)),
+  ).length;
+}
+
+/**
  * Per-project batch picker. `dependsOn` is the only ORDERING primitive;
  * files-overlap (see below) is a mutual-exclusion hold, never an order.
  *
@@ -370,17 +381,17 @@ function pickForProject(projectJobs, runningSlugsInProject, slots, heldSlugs = n
   // here even when the machine-wide pool has slots free elsewhere — see
   // schedulerConfig.cjs's projectJobCap doc for the incident this fixes.
   //
-  // Count every queue.json row already `running` for this project, not just
-  // the caller-tracked `runningSlugsInProject` — a row can be genuinely alive
-  // but still outside the tracked `running` Set during the boot-orphan grace
-  // window (see pickNextBatch's own untrackedRunning correction above), and
-  // the cap must not admit a job past it on that technicality.
+  // countInFlight counts two kinds of row. A `running` row counts even when it
+  // is not tracked (a boot orphan in its grace window may still be alive). A
+  // tracked row still `pending` counts too: it has been launched, and is only
+  // written as running a moment later, so a tick landing in between would
+  // otherwise start jobs past the cap (issue #82).
   const cap = projectJobCap(projectCwd);
-  const actualRunningInProject = projectJobs.filter((j) => j.status === 'running').length;
-  const capRemaining = Math.max(0, cap - actualRunningInProject);
+  const inFlightCount = countInFlight(projectJobs, runningSlugsInProject);
+  const capRemaining = Math.max(0, cap - inFlightCount);
   const effectiveSlots = Math.min(slots, capRemaining);
   if (effectiveSlots <= 0) {
-    const reason = `[scheduler] project-cap [${projectCwd}]: ${runningSlugsInProject.size}/${cap} ` +
+    const reason = `[scheduler] project-cap [${projectCwd}]: ${inFlightCount}/${cap} ` +
       `already running, holding ${pending.length} eligible job(s)`;
     console.log(reason);
     return { batch: [], reason, holds };
@@ -449,7 +460,7 @@ function enqueueTimestamp(job) {
  * project per pass, cycling until the pool is exhausted or a full pass adds
  * nothing. A single project can therefore never drain every free slot while
  * another project with eligible work gets none in the same tick.
- *   1. fewest jobs currently `running` in that project, ascending;
+ *   1. fewest jobs in flight in that project (countInFlight), ascending;
  *   2. tiebreak: the oldest DISPATCHABLE pending job's enqueue timestamp
  *      (enqueueTimestamp — createdAt → queuedAt → statusHistory → startedAt),
  *      ascending, unprovable ages last. Rows blocked by an unfinished
@@ -600,7 +611,7 @@ function pickNextBatch(allJobs, running, freeSlots, quietOpts = {}) {
     const runningSlugsInProject = new Set(
       projectJobs.filter((j) => running.has(j.slug)).map((j) => j.slug),
     );
-    const runningCount = projectJobs.filter((j) => j.status === 'running').length;
+    const runningCount = countInFlight(projectJobs, runningSlugsInProject);
     const satisfied = satisfiedSlugsFor(cwd);
     const oldestPendingMs = projectJobs
       .filter((j) => pickable(j) && !findBlockingDep(j, projectJobs, satisfied))

@@ -20,6 +20,7 @@
 
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { createHumanWordsOnce, HUMAN_WORDS_NOT_FOUND, REQUEST_ALREADY_USED } = require('../feedback-remote/humanWordsOnce.cjs');
 
 // POST /admin/usage-hold — sets 'pause above' and/or the pro-rate switch.
 //   body { threshold?: int 1..99, proRate?: boolean, quote, originClaudeSessionId?, callerJobSlug? }
@@ -29,7 +30,7 @@ const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
 // proves a human said the quoted words in this chat, typed or on a question
 // card (humanPromptLedger.findHumanWords, else 403 human_request_unverified);
 // what they mean is the agent's to interpret; the usage_threshold_set audit
-// event (humanText, via, question) lets a human check it. One human message
+// event (humanText, humanVia, question) lets a human check it. One human message
 // authorizes one change (409 request_already_used); a failed write frees it.
 // A blank quote, a body with neither field, a bad threshold, non-JSON or an
 // oversized body answer 400 invalid_request.
@@ -46,12 +47,6 @@ const usageHoldBodySchema = z.object({
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
 
-const HUMAN_WORDS_NOT_FOUND = 'the quoted words were not found among what the human said in this chat in the last 24 hours '
-  + '(an app restart clears that record). Any wording counts: quote their message, or their answer to a question card, '
-  + 'exactly as they gave it. If it is gone, ask your question again and quote the new answer';
-const REQUEST_ALREADY_USED = 'this human message already authorized one change; send all values in one call, '
-  + 'or ask the human a new question and quote the new answer';
-const USED_TTL_MS = 24 * 60 * 60 * 1000; // the ledger forgets a message after 24 h too
 const MAX_AUDIT_TEXT_CHARS = 2000;
 
 /**
@@ -135,8 +130,8 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
   const findHumanWords = deps.findHumanWords
     || ((/** @type {string} */ s, /** @type {string} */ q, /** @type {number} */ n) => require('../feedback-remote/humanPromptLedger.cjs').findHumanWords(s, q, n));
   const now = deps.now || Date.now;
-  /** Human messages that already authorized a change: findHumanWords key → time used. @type {Map<string, number>} */
-  const usedMessages = new Map();
+  /** Human messages that already authorized a change: keyed by findHumanWords key. */
+  const usedMessages = createHumanWordsOnce();
 
   const readHolds = () => ({
     hold: publicHold(usageHold() ?? null),
@@ -215,18 +210,16 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
       refuse('human_request_unverified', HUMAN_WORDS_NOT_FOUND);
       return;
     }
-    for (const [k, at] of usedMessages) if (t - at > USED_TTL_MS) usedMessages.delete(k);
-    if (usedMessages.has(found.key)) {
+    // Reserve with no await since the check, so a concurrent call sees it.
+    if (!usedMessages.reserve(found.key, t)) {
       sendJson(res, 409, { ok: false, error: 'request_already_used', reason: REQUEST_ALREADY_USED });
       return;
     }
-    // Reserve with no await since the check, so a concurrent call sees it.
-    usedMessages.set(found.key, t);
     let saved;
     try {
       saved = await setUsageHold(patch);
     } catch (e) {
-      usedMessages.delete(found.key);
+      usedMessages.release(found.key);
       sendJson(res, 500, { ok: false, error: 'usage_hold_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
@@ -238,7 +231,7 @@ function registerUsageHoldRoute(adminHttp, deps = {}) {
         quote,
         originClaudeSessionId,
         humanText: found.text.slice(0, MAX_AUDIT_TEXT_CHARS),
-        via: found.via,
+        humanVia: found.via,
         question: found.question ? found.question.slice(0, MAX_AUDIT_TEXT_CHARS) : null,
       });
     } catch { /* audit is best-effort, like slotsRoute */ }

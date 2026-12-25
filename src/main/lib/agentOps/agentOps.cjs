@@ -37,9 +37,9 @@
 
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { createHumanWordsOnce } = require('../feedback-remote/humanWordsOnce.cjs');
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const QUOTE_TTL_MS = 24 * 60 * 60 * 1000;
 const NAME_RE = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
 
 /** @typedef {{ name: string, kind: 'get'|'set', summary: string, args: any, humanQuote: boolean, sensitive: boolean, run: Function, succeeded: Function }} AgentOp */
@@ -138,8 +138,8 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
   const now = deps.now || Date.now;
-  /** session, op and findHumanWords key -> when it was used. @type {Map<string, number>} */
-  const usedQuotes = new Map();
+  /** Used quotes, keyed by session, op and findHumanWords key. */
+  const usedQuotes = createHumanWordsOnce();
 
   for (const kind of /** @type {const} */ (['get', 'set'])) {
     adminHttp.registerRoute('POST', `/admin/ops/${kind}`, async (/** @type {any} */ req, /** @type {any} */ res) => {
@@ -185,15 +185,13 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
             sendJson(res, 403, { ok: false, error: 'human_request_unverified', reason: HUMAN_REQUEST_UNVERIFIED_REASON });
             return;
           }
-          for (const [k, at] of usedQuotes) if (t - at > QUOTE_TTL_MS) usedQuotes.delete(k);
           // found.key names the human message, so quoting it differently cannot reuse it.
           quoteKey = `${originClaudeSessionId}\n${name}\n${found.key}`;
-          if (usedQuotes.has(quoteKey)) {
+          // Reserve synchronously (no await since the check) so a concurrent identical call sees it.
+          if (!usedQuotes.reserve(quoteKey, t)) {
             sendJson(res, 409, { ok: false, error: 'request_already_used', reason: 'this human request already authorized this op' });
             return;
           }
-          // Reserve synchronously (no await since the check) so a concurrent identical call sees it.
-          usedQuotes.set(quoteKey, t);
         }
       }
 
@@ -201,7 +199,7 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
       try {
         result = await op.run(args, { originClaudeSessionId: originClaudeSessionId || null, cwd, epicId, deps, listOps: () => listOps(reg) });
       } catch (e) {
-        if (quoteKey) usedQuotes.delete(quoteKey);
+        if (quoteKey) usedQuotes.release(quoteKey);
         sendJson(res, 500, { ok: false, error: 'op_failed', op: name, reason: e instanceof Error ? e.message : String(e), ...(e && typeof (/** @type {any} */ (e)).code === 'string' ? { code: /** @type {any} */ (e).code } : {}) });
         return;
       }
@@ -209,11 +207,11 @@ function registerAgentOpsRoutes(adminHttp, deps = {}) {
         let ok = false;
         try { ok = !!op.succeeded(result); } catch { ok = false; }
         if (!ok) {
-          if (quoteKey) usedQuotes.delete(quoteKey);
+          if (quoteKey) usedQuotes.release(quoteKey);
           sendJson(res, 200, { ok: true, op: name, result: result === undefined ? null : result });
           return;
         }
-        if (quoteKey) usedQuotes.set(quoteKey, now());
+        if (quoteKey) usedQuotes.touch(quoteKey, now());
         try { audit('agent_op', { op: name, cwd, epicId, claudeSessionId: originClaudeSessionId }); } catch { /* best-effort */ }
       }
       sendJson(res, 200, { ok: true, op: name, result: result === undefined ? null : result });

@@ -211,7 +211,7 @@ test('POST saves threshold via the setter, audits once, answers holds computed a
   expect(res.status).toBe(200);
   expect(writes).toEqual([{ threshold: 40 }]);
   expect(res.body).toEqual({ ok: true, threshold: 40, proRate: false, hold: { ...BASE_HOLD, threshold: 40 }, scriptJobHold: null, queueHold: null, limits: LIMITS });
-  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1', humanText: 'please set pause above to 40%', via: 'prompt', question: null } }]);
+  expect(audits).toEqual([{ k: 'usage_threshold_set', f: { from: 90, to: 40, proRate: false, quote: 'please set pause above to 40%', originClaudeSessionId: 'sess-1', humanText: 'please set pause above to 40%', humanVia: 'prompt', question: null } }]);
 });
 
 test('POST with only proRate saves proRate', async () => {
@@ -348,7 +348,7 @@ describe('POST /admin/usage-hold with the real humanPromptLedger', () => {
     expect(route.writes).toEqual([BOTH]);
     expect(route.audits).toEqual([{
       k: 'usage_threshold_set',
-      f: { from: 99, to: 90, proRate: true, quote: words, originClaudeSessionId: 's', humanText: words, via, question: Q },
+      f: { from: 99, to: 90, proRate: true, quote: words, originClaudeSessionId: 's', humanText: words, humanVia: via, question: Q },
     }]);
   });
 
@@ -357,7 +357,8 @@ describe('POST /admin/usage-hold with the real humanPromptLedger', () => {
     const res = await route.post({ ...BOTH, quote: Q });
     expect(res.status).toBe(200);
     expect(route.writes).toEqual([BOTH]);
-    expect(route.audits[0].f).toMatchObject({ humanText: 'yes, all of t hem', via: 'answer', question: Q });
+    expect(route.audits[0].f).not.toHaveProperty('via');
+    expect(route.audits[0].f).toMatchObject({ humanText: 'yes, all of t hem', humanVia: 'answer', question: Q });
   });
 
   test.each([
@@ -370,7 +371,7 @@ describe('POST /admin/usage-hold with the real humanPromptLedger', () => {
     const res = await route.post({ threshold: 40, quote: text });
     expect(res.status).toBe(200);
     expect(route.writes).toEqual([{ threshold: 40 }]);
-    expect(route.audits[0].f).toMatchObject({ humanText: text, via: 'prompt', question: null });
+    expect(route.audits[0].f).toMatchObject({ humanText: text, humanVia: 'prompt', question: null });
   });
 
   test.each([

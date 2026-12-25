@@ -23,7 +23,7 @@
  *          change (one message, one change; a failed write frees it).
  *     Success: sessionSlots.setCap(cap) (persists + wakes waiters), one
  *     slot_cap_changed audit event { from, to, epicId, quote, promptAt,
- *     humanText, via, question }, 200 { ok, from, to }.
+ *     humanText, humanVia, question }, 200 { ok, from, to }.
  *
  * Registered from index.cjs next to the other /admin/scheduler/ routes.
  */
@@ -31,6 +31,7 @@
 
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { createHumanWordsOnce, HUMAN_WORDS_NOT_FOUND, REQUEST_ALREADY_USED } = require('../feedback-remote/humanWordsOnce.cjs');
 
 const MAX_SLOTS_BODY_BYTES = 64 * 1024;
 
@@ -42,12 +43,6 @@ const slotsBodySchema = z.object({
   callerJobSlug: z.string().max(256).optional(),
 }).strict();
 
-const HUMAN_WORDS_NOT_FOUND = 'the quoted words were not found among what the human said in this chat in the last 24 hours '
-  + '(an app restart clears that record). Any wording counts: quote their message, or their answer to a question card, '
-  + 'exactly as they gave it. If it is gone, ask your question again and quote the new answer';
-const REQUEST_ALREADY_USED = 'this human message already authorized one change; send all values in one call, '
-  + 'or ask the human a new question and quote the new answer';
-const USED_TTL_MS = 24 * 60 * 60 * 1000; // the ledger forgets a message after 24 h too
 const MAX_AUDIT_TEXT_CHARS = 2000;
 
 /**
@@ -64,8 +59,8 @@ function registerSlotsRoute(adminHttp, deps = {}) {
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
   const now = deps.now || Date.now;
-  /** Human messages that already authorized a change: findHumanWords key → time used. @type {Map<string, number>} */
-  const usedMessages = new Map();
+  /** Human messages that already authorized a change: keyed by findHumanWords key. */
+  const usedMessages = createHumanWordsOnce();
 
   adminHttp.registerRoute('GET', '/admin/scheduler/slots', (/** @type {any} */ _req, /** @type {any} */ res) => {
     const s = slots();
@@ -118,13 +113,11 @@ function registerSlotsRoute(adminHttp, deps = {}) {
       refuse(403, 'human_request_unverified', HUMAN_WORDS_NOT_FOUND);
       return;
     }
-    for (const [k, at] of usedMessages) if (t - at > USED_TTL_MS) usedMessages.delete(k);
-    if (usedMessages.has(found.key)) {
+    // Reserve with no await since the check, so a concurrent call sees it.
+    if (!usedMessages.reserve(found.key, t)) {
       refuse(409, 'request_already_used', REQUEST_ALREADY_USED);
       return;
     }
-    // Reserve with no await since the check, so a concurrent call sees it.
-    usedMessages.set(found.key, t);
 
     let epicId = null;
     try {
@@ -138,7 +131,7 @@ function registerSlotsRoute(adminHttp, deps = {}) {
       from = s.totalSlots();
       to = s.setCap(cap);
     } catch (e) {
-      usedMessages.delete(found.key);
+      usedMessages.release(found.key);
       sendJson(res, 500, { ok: false, error: 'cap_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }
@@ -152,7 +145,7 @@ function registerSlotsRoute(adminHttp, deps = {}) {
         quote,
         promptAt,
         humanText: found.text.slice(0, MAX_AUDIT_TEXT_CHARS),
-        via: found.via,
+        humanVia: found.via,
         question: found.question ? found.question.slice(0, MAX_AUDIT_TEXT_CHARS) : null,
       });
     } catch { /* audit is best-effort, like taskSwitchRoute */ }

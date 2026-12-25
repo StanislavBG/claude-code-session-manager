@@ -124,7 +124,7 @@ describe('POST /admin/scheduler/slots', () => {
       quote: QUOTE,
       promptAt: new Date(at).toISOString(),
       humanText: `Thanks.\n${QUOTE}. thanks`,
-      via: 'prompt',
+      humanVia: 'prompt',
       question: null,
     });
   });
@@ -149,7 +149,8 @@ describe('POST /admin/scheduler/slots', () => {
     expect(res.body).toEqual({ ok: true, from: sessionSlots.DEFAULT_SLOTS, to: 14 });
     expect(sessionSlots.totalSlots()).toBe(14);
     expect(audit).toHaveBeenCalledTimes(1);
-    expect(audit.mock.calls[0][1]).toMatchObject({ humanText: 'yes', via: 'answer', question: CARD });
+    expect(audit.mock.calls[0][1]).not.toHaveProperty('via');
+    expect(audit.mock.calls[0][1]).toMatchObject({ humanText: 'yes', humanVia: 'answer', question: CARD });
   });
 
   test.each([

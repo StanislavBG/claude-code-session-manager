@@ -24,7 +24,8 @@
  * decision) are the source of the draft, its status and the approval; decisions go through the human
  * IPC `projectPages.reviewDecide` (an edited script travels as `script`, built verbatim). The press
  * itself goes back to VideosPane (`onDraft`) so the launch stays one session mint through
- * useMacroLaunch; the studio then follows the record that press created (`studioReview`).
+ * useMacroLaunch; the studio then follows the record that press created (`studioReview`). A press that
+ * started nothing (a declined cost prompt, a failed launch) puts the studio back as it was before it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { smfileUrl } from '../../../../../state/editor'
@@ -86,8 +87,11 @@ export interface VideoStudioProps {
   /** Changes whenever the Demo Video job changes; reloads the review records. */
   reloadKey?: string
   savedStyles?: readonly SavedStyle[]
-  /** Draft script: VideosPane launches builtin-demo-video with `reviewStage` and these lines; `epicId` is the replaced entry's session. */
-  onDraft: (lines: string[], replaceEntryId?: string, epicId?: string) => void
+  /**
+   * Draft script: VideosPane launches builtin-demo-video with `reviewStage` and these lines; `epicId` is
+   * the replaced entry's session. May resolve to whether the launch started; false undoes the press here.
+   */
+  onDraft: (lines: string[], replaceEntryId?: string, epicId?: string) => void | Promise<boolean>
   /** Delete a saved style (VideosPane calls stylesDelete, toasts and reloads); resolves true when deleted. */
   onDeleteStyle?: (id: string) => Promise<boolean>
   onClose: () => void
@@ -170,6 +174,13 @@ function useVoiceLibrary(cwd: string | null | undefined): VoiceLibraryEntry[] | 
   return state && state.cwd === cwd ? state.voices : null
 }
 
+type LocalEdit = { entryId: string; savedAt: string; script: VideoScript }
+
+/** A Draft script press with what to go back to when nothing starts. */
+type StudioPress = DraftPress & {
+  before: { entryId: string | null; draftBrief: string | null; edit: LocalEdit | null; redraftOpen: boolean; full: boolean; stage: StudioStageId }
+}
+
 export function VideoStudio({
   cwd,
   open,
@@ -190,10 +201,18 @@ export function VideoStudio({
   const [stage, setStage] = useState<StudioStageId>(open.stage)
   const [cfg, setCfg] = useState<VideoCfg>(() => open.cfg ?? videoDefaults('demo', { hasPersona }))
   const [entryId, setEntryId] = useState<string | null>(open.entryId ?? null)
-  // This view's last Draft script press, with what to go back to if its launch fails.
-  const [press, setPress] = useState<(DraftPress & { before: { entryId: string | null; draftBrief: string | null } }) | null>(null)
+  // This view's last Draft script press.
+  const [press, setPress] = useState<StudioPress | null>(null)
+  // The same press for async answers: one for an older press, or after unmount, finds another value here.
+  const livePress = useRef<StudioPress | null>(null)
+  useEffect(
+    () => () => {
+      livePress.current = null
+    },
+    [],
+  )
   const [draftBrief, setDraftBrief] = useState<string | null>(open.entryId ? briefKey(open.cfg ?? cfg) : null)
-  const [edit, setEdit] = useState<{ entryId: string; savedAt: string; script: VideoScript } | null>(null)
+  const [edit, setEdit] = useState<LocalEdit | null>(null)
   const [redraftOpen, setRedraftOpen] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -212,6 +231,21 @@ export function VideoStudio({
   useEffect(() => {
     if (review && entryId === null) setEntryId(review.entryId)
   }, [review, entryId])
+  /** Undo a press that started nothing; a press answered `false` also gets its script edits and stage back. */
+  const restore = useCallback((of: StudioPress, answeredFalse: boolean) => {
+    if (livePress.current !== of) return
+    const { before } = of
+    setPress(null)
+    setEntryId(before.entryId)
+    setDraftBrief(before.draftBrief)
+    if (!answeredFalse) return
+    livePress.current = null
+    setEdit(before.edit)
+    setRedraftOpen(before.redraftOpen)
+    setFull(before.full)
+    // Leave the user on a stage they moved to since the press.
+    setStage((s) => (s === 'script' ? before.stage : s))
+  }, [])
   // The press's record is written before its launch ends: load it then (another video's job may leave
   // `reloadKey` unchanged). No record = the launch failed, so go back to what was here before.
   const wasLaunching = useRef(launching)
@@ -221,11 +255,9 @@ export function VideoStudio({
     if (!ended || !press) return
     void reload().then((list) => {
       if (!list || studioReview(list, null, press)) return
-      setPress(null)
-      setEntryId(press.before.entryId)
-      setDraftBrief(press.before.draftBrief)
+      restore(press, false)
     })
-  }, [launching, press, reload])
+  }, [launching, press, reload, restore])
 
   const parsed = useMemo(() => parseMaterialScript(review?.material?.text), [review?.material?.text])
   const savedAt = review?.material?.savedAt ?? ''
@@ -292,21 +324,33 @@ export function VideoStudio({
     if (!styleKnown()) return
     // A redraft of a stale script rebuilds the same entry; a first draft gets a new one.
     const replace = open.entryId ?? (review && sState === 'stale' ? review.entryId : null)
-    setPress({
+    const pressed: StudioPress = {
       at: Date.now(),
       lines,
       replaceEntryId: replace,
       knownIds: reviews.map((r) => r.entryId),
-      before: { entryId, draftBrief },
-    })
+      before: { entryId, draftBrief, edit, redraftOpen, full, stage },
+    }
+    livePress.current = pressed
+    setPress(pressed)
     // Follow the press, not the draft it replaces.
     setEntryId(null)
     setDraftBrief(briefKey(cfg))
     setEdit(null)
     setRedraftOpen(false)
-    onDraft(lines, replace ?? undefined, (replace && review?.dispatch?.epicId) || undefined)
     setFull(false)
     setStage('script')
+    const answer = onDraft(lines, replace ?? undefined, (replace && review?.dispatch?.epicId) || undefined)
+    if (!answer) return
+    answer.then(
+      (started) => {
+        if (started === false) restore(pressed, true)
+      },
+      (err) => {
+        showToast('error', errorText(err))
+        restore(pressed, true)
+      },
+    )
   }
 
   const rebuildNow = async () => {

@@ -1320,6 +1320,7 @@ describe('VideosPane several videos at once', () => {
   const buildingRows = () => tids('project-home-building-row').map((r) => [col(r, 'title'), r.getAttribute('data-state'), tid('video-duration', r)?.textContent ?? null])
   const disabled = (id: string) => (tid(id) as HTMLButtonElement).disabled
   const failedTexts = () => tids('project-home-build-failed').map((f) => tid('project-home-job-status', f)?.textContent)
+  const failedNames = () => texts('project-home-build-failed-title')
 
   it('two running and one queued build show three rows with their own title, length, state and session; Generate stays enabled', async () => {
     reviewList.mockResolvedValue([
@@ -1368,10 +1369,71 @@ describe('VideosPane several videos at once', () => {
     expect(tids('project-home-building-row')).toHaveLength(2)
     expect(current()).toEqual(['true', null, null, null])
     click(rows()[1])
-    expect(tid('project-home-building-title')?.textContent).toBe('Tour spotlight')
+    expect(tid('project-home-building-title')?.textContent).toBe('Product tour')
     expect(tid('project-home-regenerate')).toBeNull()
     click(rows()[2])
     expect(disabled('project-home-regenerate')).toBe(false)
+  })
+
+  it('two rebuilds of one kind each show their own saved title, in the row and the panel', async () => {
+    reviewList.mockResolvedValue([
+      record('product-tour', '1-tour', ['Video kind: Project demo']),
+      record('release-notes', '2-notes', ['Video kind: Project demo']),
+    ])
+    mount({ jobStatus: withRuns(run('2-notes', 'queued', 'release-notes'), run('1-tour', 'running', 'product-tour')) })
+    await settle()
+    expect(buildingRows().map((r) => r[0])).toEqual(['Product tour', 'Release notes'])
+    click(rows()[1])
+    expect(tid('project-home-building-title')?.textContent).toBe('Release notes')
+    expect(tid('project-home-video-title')?.textContent).toBe('Release notes')
+  })
+
+  it('a rebuild of a saved entry with unreadable meta keeps the dispatch title', async () => {
+    reviewList.mockResolvedValue([record('broken', '1-b', ['Video kind: Feature', 'Video target: Search'])])
+    mount({ jobStatus: withRuns(run('1-b', 'running', 'broken')) })
+    await settle()
+    expect(buildingRows().map((r) => r[0])).toEqual(['Search spotlight'])
+  })
+
+  it.each([['the list', ENTRIES], ['the empty state', []]])('each failed row in %s starts with the name of its video', async (_where, entries) => {
+    reviewList.mockResolvedValue([
+      record('search', '3-search', ['Video kind: Feature', 'Video target: Search']),
+      record('post', '2-post', ['Video kind: Blog post', 'Video target: blog/big-launch.md']),
+    ])
+    mount({ entries, jobStatus: withRuns(run('3-search', 'failed', 'search'), run('2-post', 'failed', 'post')), onOpenSession: vi.fn() })
+    await settle()
+    expect(texts('project-home-build-failed')).toEqual([
+      'Search spotlightFailed: 3-search brokeOpen session',
+      'big launchFailed: 2-post brokeOpen session',
+    ])
+  })
+
+  it('a failed rebuild is named by its saved title', () => {
+    mount({ jobStatus: withRuns(run('1-tour', 'failed', 'product-tour')) })
+    expect(failedNames()).toEqual(['Product tour'])
+  })
+
+  it('a failed run without a review record takes the launch only when that launch can be no other run', () => {
+    const ended = { finishedAt: isoAgo(1_000) }
+    const one = run('2-b', 'failed', null, ended)
+    mount({ jobStatus: withRuns(one), lastLaunch: WHITEBOARD_LAUNCH })
+    expect(failedNames()).toEqual(['How it works, on a whiteboard'])
+    rerender({ jobStatus: withRuns(one) })
+    expect(failedNames()).toEqual(['Demo Video'])
+    rerender({ jobStatus: withRuns(one, run('1-a', 'failed', null, ended)), lastLaunch: WHITEBOARD_LAUNCH })
+    expect(failedNames()).toEqual(['Demo Video', 'Demo Video'])
+    // No recorded end: it may be older than the launch.
+    rerender({ jobStatus: withRuns(run('1-a', 'failed', null)), lastLaunch: WHITEBOARD_LAUNCH })
+    expect(failedNames()).toEqual(['Demo Video'])
+  })
+
+  it('a declined launch puts the studio back on the Brief with Draft script enabled', async () => {
+    mount({ onLaunch: vi.fn(async () => false) })
+    click(tid('project-home-generate'))
+    click(tid('studio-draft'))
+    await settle()
+    expect(tid('studio-body')?.getAttribute('data-stage')).toBe('brief')
+    expect(disabled('studio-draft')).toBe(false)
   })
 
   it('a pick of a new build survives its entry becoming known, and a press picks the newest new video', () => {

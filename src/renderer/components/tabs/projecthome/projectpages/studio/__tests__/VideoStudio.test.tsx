@@ -592,6 +592,71 @@ describe('VideoStudio beside other videos', () => {
     expect(draftDisabled()).toBe(false)
   })
 
+  /** An onDraft whose answers the test gives, one per press. */
+  const heldDraft = () => {
+    const answers: ((started: boolean) => void)[] = []
+    const onDraft = vi.fn(() => new Promise<boolean>((resolve) => { answers.push(resolve) }))
+    return { onDraft, answer: (i: number, started: boolean) => act(async () => answers[i](started)) }
+  }
+  const stageNow = () => tid('studio-body')?.getAttribute('data-stage')
+  const scriptNow = () => tid('script-state')?.getAttribute('data-state')
+
+  it('a declined draft of a new video goes back to the Brief with Draft script enabled', async () => {
+    const { onDraft, answer } = heldDraft()
+    await mount({ open: { stage: 'brief', cfg: feature('Search') }, onDraft })
+    click(tid('studio-draft'))
+    expect([stageNow(), scriptNow()]).toEqual(['script', 'drafting'])
+    await answer(0, false)
+    expect(stageNow()).toBe('brief')
+    expect(draftDisabled()).toBe(false)
+    goto('script')
+    expect(scriptNow()).toBe('none')
+  })
+
+  it.each(['the Brief', 'the Script stage', 'full screen'])('a declined redraft of a stale script from %s gives the script and its edits back', async (where) => {
+    const { onDraft, answer } = heldDraft()
+    await mount({ onDraft })
+    type(tids('script-line-text')[0], 'My edit.')
+    makeStale()
+    if (where !== 'the Brief') goto('script')
+    if (where === 'full screen') click(tid('studio-full-screen'))
+    click(tid('studio-draft'))
+    expect(scriptLines()).toEqual([])
+    await answer(0, false)
+    expect(stageNow()).toBe(where === 'the Brief' ? 'brief' : 'script')
+    expect(tid('script-review') !== null).toBe(where === 'full screen')
+    expect(draftDisabled()).toBe(false)
+    if (where === 'the Brief') goto('script')
+    expect(scriptLines().slice(0, 2)).toEqual(['My edit.', 'Every session in it.'])
+    expect(document.querySelector('[data-testid="studio-stage"][data-stage="script"]')?.getAttribute('data-mark')).toBe('stale')
+  })
+
+  it('a draft that starts keeps drafting', async () => {
+    const { onDraft, answer } = heldDraft()
+    await mount({ open: { stage: 'brief' }, onDraft })
+    click(tid('studio-draft'))
+    await answer(0, true)
+    expect([stageNow(), scriptNow()]).toEqual(['script', 'drafting'])
+  })
+
+  it('a late answer to an older press, or after the Studio closed, changes nothing', async () => {
+    const { onDraft, answer } = heldDraft()
+    const { props } = await mount({ open: { stage: 'brief' }, onDraft })
+    click(tid('studio-draft'))
+    // The launch ends with no record, so the first press is given up and a second one made.
+    await rerender(props, { launching: DEMO.id })
+    await rerender(props, { launching: null })
+    goto('brief')
+    click(tid('studio-draft'))
+    expect(onDraft).toHaveBeenCalledTimes(2)
+    await answer(0, false)
+    expect([stageNow(), scriptNow()]).toEqual(['script', 'drafting'])
+    act(() => root!.unmount())
+    root = null
+    await answer(1, false)
+    expect(tid('video-studio')).toBeNull()
+  })
+
   it("never shows another video's failed job on this Build stage", async () => {
     const approved: VideoReview = { ...REVIEW, status: 'approved', dispatch: { ...REVIEW.dispatch!, stage: 'final' } }
     const onOpenSession = vi.fn()

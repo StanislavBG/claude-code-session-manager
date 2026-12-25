@@ -19,13 +19,14 @@
  * Building (§4, render 04-video-building): the scheduler queues any number of videos, so every Demo
  * Video run queued / running (`jobStatus.runs`, `buildItems`) has its own building row (`· · ·`
  * thumbnail) — the entry's own row when the library already holds it, else a new row on top. Runs of
- * one entry share one row (the newest run). Title and length come from the entry's review dispatch,
- * else this window's launch when only one run has no review record, else the macro label. A selected
+ * one entry share one row (the newest run). The title is the saved video's own (`runTitle`); without
+ * one, title and length come from the entry's review dispatch, else this window's launch when only one
+ * run has no review record, else the macro label. A selected
  * building row shows BuildingPanel in the player's place and Open session in the title bar. A press
  * selects `BUILDING_ROW_ID`, which resolves to the newest run that is not a saved entry. Building
  * videos never disable Generate video; Regenerate… and Edit script & rebuild lock only on the video
  * that is itself building. Up to 3 failed runs nothing later replaced (`failedRuns`) keep their reason
- * rows above the list until the next launch.
+ * rows above the list, each under its video's name (`runTitle` too), until the next launch.
  *
  * Every press names its new session (`sessionTitle`: `<macro label>: <build title>`); one that
  * replaces an entry also passes that entry's Epic (`epicId`), so the rebuild joins its session.
@@ -437,6 +438,27 @@ function reviewForRun(run: MacroJobStatus, reviews: readonly VideoReview[]): Vid
   return reviews.find((r) => r.dispatch && runFeeds(run, r))
 }
 
+/** The lines a review record's dispatch sent, trimmed, without blanks. */
+function dispatchLines(review: VideoReview | undefined): string[] | undefined {
+  return review?.dispatch?.extraInstructions
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+}
+
+/** A run's video name: the saved video's title, else its dispatch lines', else this window's launch's, else the macro label. */
+function runTitle(
+  entryId: string | null,
+  entries: readonly ProjectVideoEntry[],
+  sent: readonly string[] | undefined,
+  launch: BuildLaunch | undefined,
+  label: string,
+): string {
+  const saved = entryId ? entries.find((e) => e.id === entryId)?.meta?.title : undefined
+  if (saved) return saved
+  return sent && sentValue(sent, 'Video kind') !== null ? videoBuildTitle(sent) : (launch?.title ?? label)
+}
+
 /** One video being built: what its row, title bar and BuildingPanel show. */
 interface BuildItem {
   /** Selection id: the entry id when known, else `slugRowId`. */
@@ -477,12 +499,8 @@ function buildItems(
       launch && !review && unrecorded.length === 1 && (!replaceId || (entryId ? entryId === replaceId : !newest.has(replaceId)))
         ? launch
         : undefined
-    const sent = review?.dispatch?.extraInstructions
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
+    const sent = dispatchLines(review)
     const lines = sent?.length ? sent : mine?.lines
-    const named = sentValue(sent, 'Video kind') !== null
     const known = entryId ?? (mine && replaceId && entries.some((e) => e.id === replaceId) ? replaceId : null)
     const slugRowId = `${BUILDING_ROW_ID}:${run.slug ?? ''}`
     return {
@@ -490,7 +508,7 @@ function buildItems(
       slugRowId,
       entryId: known,
       run,
-      title: sent && named ? videoBuildTitle(sent) : (mine?.title ?? label),
+      title: runTitle(known, entries, sent, mine, label),
       lengthS: sentLength(lines),
       lines,
     }
@@ -499,8 +517,17 @@ function buildItems(
 
 const FAILED_ROWS_MAX = 3
 
-/** The newest failed runs still worth a reason row: no later run of the same entry, no launch since. */
-function failedRuns(runs: readonly MacroJobStatus[], reviews: readonly VideoReview[], launch: BuildLaunch | undefined): MacroJobStatus[] {
+/** The newest failed runs still worth a reason row, each with its video's name: no later run of the same entry, no launch since. */
+function failedRuns(
+  runs: readonly MacroJobStatus[],
+  reviews: readonly VideoReview[],
+  launch: BuildLaunch | undefined,
+  entries: readonly ProjectVideoEntry[],
+  label: string,
+): { run: MacroJobStatus; title: string }[] {
+  const endedAt = (run: MacroJobStatus) => Date.parse(run.finishedAt ?? run.startedAt ?? '')
+  // The runs this window's launch could be: no review record, and not known to have ended before it.
+  const unrecorded = launch ? runs.filter((r) => !reviewForRun(r, reviews) && (isBuilding(r) || !(endedAt(r) < launch.at))) : NO_RUNS
   const entryOf = (run: MacroJobStatus) => run.entryId ?? reviewForRun(run, reviews)?.entryId ?? null
   return runs
     .filter((run) => {
@@ -509,6 +536,16 @@ function failedRuns(runs: readonly MacroJobStatus[], reviews: readonly VideoRevi
       return !entryId || !runs.some((o) => o !== run && o.state !== 'failed' && entryOf(o) === entryId && isLater(runs, o, run))
     })
     .slice(0, FAILED_ROWS_MAX)
+    .map((run) => {
+      const entryId = entryOf(run)
+      const replaceId = launch?.replaceEntryId
+      // It names a failure only when no other run could be its own and the failure is dated after it.
+      const mine =
+        launch && unrecorded.length === 1 && unrecorded[0] === run && endedAt(run) >= launch.at && (!replaceId || !entryId || entryId === replaceId)
+          ? launch
+          : undefined
+      return { run, title: runTitle(entryId, entries, dispatchLines(reviewForRun(run, reviews)), mine, label) }
+    })
 }
 
 const SESSION_TITLE_MAX = 80
@@ -745,7 +782,10 @@ export function VideosPane({
     () => buildItems(runs, reviews, lastLaunch, entries, macro?.label ?? 'New video'),
     [runs, reviews, lastLaunch, entries, macro?.label],
   )
-  const failed = useMemo(() => failedRuns(runs, reviews, lastLaunch), [runs, reviews, lastLaunch])
+  const failed = useMemo(
+    () => failedRuns(runs, reviews, lastLaunch, entries, macro?.label ?? 'New video'),
+    [runs, reviews, lastLaunch, entries, macro?.label],
+  )
   // A saved entry being rebuilt turns its own row building; any other build gets a new row on top.
   const newBuilds = builds.filter((b) => !entries.some((e) => e.id === b.id))
   const pickedBuild =
@@ -758,7 +798,7 @@ export function VideosPane({
   // Building videos lock nothing here: the scheduler queues the next one.
   const busy = !macro || launching !== null
 
-  /** Draft script: the studio's review-stage press (the script pass); the build pass follows its approval. */
+  /** Draft script: the studio's review-stage press (the script pass); the build pass follows its approval. Resolves false when nothing started. */
   const launch = (lines: string[], replaceEntryId?: string, replaceEpicId?: string) => {
     if (!macro) return
     const { fixed, focus } = splitFocus(lines)
@@ -775,7 +815,7 @@ export function VideosPane({
     })
     // The build shows in this row once its job is queued.
     select(replaceEntryId ?? BUILDING_ROW_ID)
-    onLaunch(macro, extra, undefined, {
+    return onLaunch(macro, extra, undefined, {
       reviewStage: true,
       sessionTitle: sessionTitle(macro, title),
       ...(epicId ? { epicId } : {}),
@@ -1009,8 +1049,8 @@ export function VideosPane({
               <span data-testid="project-home-videos-count">{rows.length}</span>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto p-px">
-              {failed.map((run) => (
-                <BuildFailedRow key={run.slug} status={run} onOpenSession={onOpenSession} />
+              {failed.map(({ run, title: name }) => (
+                <BuildFailedRow key={run.slug} status={run} title={name} onOpenSession={onOpenSession} />
               ))}
               {/* No cwd while a building row is selected: Rename · Delete sit under a selected, non-building row only (§1). */}
               <ProjectLibraryList
@@ -1154,8 +1194,8 @@ export function VideosPane({
           notice={
             failed.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                {failed.map((run) => (
-                  <BuildFailedRow key={run.slug} status={run} onOpenSession={onOpenSession} />
+                {failed.map(({ run, title: name }) => (
+                  <BuildFailedRow key={run.slug} status={run} title={name} onOpenSession={onOpenSession} />
                 ))}
               </div>
             )

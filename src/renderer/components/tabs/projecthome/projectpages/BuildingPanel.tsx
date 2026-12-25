@@ -10,7 +10,7 @@
  * - `BuildingMeta` + `IndeterminateBar` — a building row's accent `Queued` /
  *   `Building… started <ago>` and its 3px bar.
  * - `BuildFailedRow` / `JobStatusLine` — a failed job's reason with Open session, in the building
- *   row's place until the next launch (`failureShown`).
+ *   row's place until the next launch (`failureShown`); a video's row starts with its name.
  * - `useJobSettled` — ProjectHome's "this job just finished" signal, once per run; `settledToast` is
  *   the toast's words and `keepLaunch` whether the macro's stored launch outlives it.
  *
@@ -106,10 +106,24 @@ export function JobStatusLine({ status, onOpenSession }: { status: MacroJobStatu
   )
 }
 
-/** A failed job in the building row's place at the top of the list (DESIGN_SPEC §4). */
-export function BuildFailedRow({ status, onOpenSession }: { status: MacroJobStatus; onOpenSession?: (epicId: string) => void }) {
+/** A failed job in the building row's place at the top of the list (DESIGN_SPEC §4), under `title` when it gets one. */
+export function BuildFailedRow({
+  status,
+  title,
+  onOpenSession,
+}: {
+  status: MacroJobStatus
+  /** What failed — the video's name; without it the row shows only the reason line. */
+  title?: string
+  onOpenSession?: (epicId: string) => void
+}) {
   return (
     <div data-testid="project-home-build-failed" className="flex-none rounded-[9px] border border-rule-structural px-3 py-2.5">
+      {title && (
+        <span data-testid="project-home-build-failed-title" title={title} className="block truncate text-[13px] font-semibold text-fg">
+          {title}
+        </span>
+      )}
       <JobStatusLine status={status} onOpenSession={onOpenSession} />
     </div>
   )

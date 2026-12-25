@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import {
+  BuildFailedRow,
   BuildingPanel,
   failureShown,
   keepLaunch,
@@ -300,5 +301,21 @@ describe('settledToast', () => {
 
   it('says nothing for a failed run', () => {
     expect(text(run('a', 'failed'), [run('a', 'failed')])).toBeNull()
+  })
+})
+
+describe('BuildFailedRow', () => {
+  const failed = job({ state: 'failed', status: 'failed', reason: 'boom' })
+
+  it('starts with the title when it gets one', () => {
+    mount(<BuildFailedRow status={failed} title="Product tour" onOpenSession={vi.fn()} />)
+    expect(tid('project-home-build-failed')?.textContent).toBe('Product tourFailed: boomOpen session')
+  })
+
+  it('without a title shows only the reason line', () => {
+    mount(<BuildFailedRow status={failed} onOpenSession={vi.fn()} />)
+    expect(tid('project-home-build-failed-title')).toBeNull()
+    expect(tid('project-home-build-failed')?.textContent).toBe('Failed: boomOpen session')
+    expect(tid('project-home-build-failed')?.children).toHaveLength(1)
   })
 })

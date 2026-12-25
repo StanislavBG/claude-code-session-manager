@@ -44,6 +44,7 @@
 const path = require('node:path');
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { createHumanWordsOnce } = require('../feedback-remote/humanWordsOnce.cjs');
 
 const MAX_SWITCH_BODY_BYTES = 64 * 1024;
 
@@ -71,7 +72,6 @@ function quoteNamesTaskSwitch(quote) {
 }
 
 const NEEDS_YOU_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const USED_WORDS_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
@@ -92,8 +92,8 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
   const namesTarget = deps.quoteNamesTarget
     || ((/** @type {string} */ q, /** @type {string} */ c) => require('../feedback-remote/crossProjectFeedback.cjs').quoteNamesTarget(q, c));
   const now = deps.now || Date.now;
-  /** findHumanWords key -> when it was used: one human message changes one project. @type {Map<string, number>} */
-  const usedWords = new Map();
+  /** Keyed by findHumanWords key: one human message changes one project. */
+  const wordsOnce = createHumanWordsOnce();
   const findNeedsYouItem = deps.findNeedsYouItem
     || (async (/** @type {string} */ app, /** @type {string} */ id) => {
       const items = await require('../feedback-remote/needsYouStore.cjs').listNeedsYou({ app });
@@ -208,14 +208,10 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
     }
 
     const wordsKey = found.key;
-    if (wordsKey) {
-      for (const [k, at] of usedWords) if (t - at > USED_WORDS_TTL_MS) usedWords.delete(k);
-      if (usedWords.has(wordsKey)) {
-        refuse(409, 'request_already_used', 'these words already authorized a change of this switch; ask the human one question per project on a single card');
-        return;
-      }
-      // Reserved synchronously: there is no await between this check and the write.
-      usedWords.set(wordsKey, t);
+    // Reserved synchronously: there is no await between this check and the write.
+    if (wordsKey && !wordsOnce.reserve(wordsKey, t)) {
+      refuse(409, 'request_already_used', 'these words already authorized a change of this switch; ask the human one question per project on a single card');
+      return;
     }
 
     const promptAt = new Date(promptMs).toISOString();
@@ -227,7 +223,7 @@ function registerTaskSwitchRoute(adminHttp, deps = {}) {
         ...(needsYou ? { needsYou: { app: needsYou.app, id: needsYou.id } } : {}),
       });
     } catch (e) {
-      if (wordsKey) usedWords.delete(wordsKey);
+      if (wordsKey) wordsOnce.release(wordsKey);
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }

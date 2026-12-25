@@ -29,6 +29,7 @@
 const path = require('node:path');
 const { z } = require('zod');
 const { readBody, sendJson } = require('../feedback-remote/localAdminHttp.cjs');
+const { createHumanWordsOnce } = require('../feedback-remote/humanWordsOnce.cjs');
 
 const ROUTE_PATH = '/admin/project-home/videos/script-switch';
 const MAX_SWITCH_BODY_BYTES = 64 * 1024;
@@ -40,8 +41,6 @@ const switchBodySchema = z.object({
   cwd: z.string().min(1).optional(),
   originProjectRoot: z.string().min(1).optional(),
 }).strict();
-
-const USED_WORDS_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
@@ -60,8 +59,8 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
   const audit = deps.appendAuditEvent
     || ((/** @type {string} */ k, /** @type {any} */ f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
   const now = deps.now || Date.now;
-  /** findHumanWords key -> when it was used: one human message changes one project. @type {Map<string, number>} */
-  const usedWords = new Map();
+  /** Keyed by findHumanWords key: one human message changes one project. */
+  const wordsOnce = createHumanWordsOnce();
 
   adminHttp.registerRoute('POST', ROUTE_PATH, async (/** @type {any} */ req, /** @type {any} */ res) => {
     const bad = (/** @type {any} */ details) => sendJson(res, 400, { ok: false, error: 'invalid_request', details });
@@ -126,14 +125,10 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
     }
 
     const wordsKey = found.key;
-    if (wordsKey) {
-      for (const [k, at] of usedWords) if (t - at > USED_WORDS_TTL_MS) usedWords.delete(k);
-      if (usedWords.has(wordsKey)) {
-        refuse(409, 'request_already_used', 'these words already authorized a change of this switch; ask the human one question per project on a single card');
-        return;
-      }
-      // Reserved synchronously: there is no await between this check and the write.
-      usedWords.set(wordsKey, t);
+    // Reserved synchronously: there is no await between this check and the write.
+    if (wordsKey && !wordsOnce.reserve(wordsKey, t)) {
+      refuse(409, 'request_already_used', 'these words already authorized a change of this switch; ask the human one question per project on a single card');
+      return;
     }
 
     const promptAt = new Date(promptMs).toISOString();
@@ -142,7 +137,7 @@ function registerVideoScriptSwitchRoute(adminHttp, deps = {}) {
       const storedQuote = (found.question ? `${found.question} — Answer: ${found.text}` : found.text).slice(0, 2000);
       saved = store().setVideoScriptSwitch(target, enabled, { via: 'agent', claudeSessionId: originClaudeSessionId, quote: storedQuote, promptAt });
     } catch (e) {
-      if (wordsKey) usedWords.delete(wordsKey);
+      if (wordsKey) wordsOnce.release(wordsKey);
       sendJson(res, 500, { ok: false, error: 'switch_write_failed', details: e instanceof Error ? e.message : String(e) });
       return;
     }

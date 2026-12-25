@@ -91,8 +91,9 @@
  *     → { ok, imported, alreadyImported, rejected: [{ index, error }] }.
  *   Read and import routes take a cwd that must be a project root (400).
  *   POST /admin/tasks/switch  (taskSwitchRoute.cjs, registered from here)
- *     The agent path for the switch: sets one project's switch only on a
- *     verified verbatim quote of the human's own chat prompt naming it.
+ *     The agent path for the switch: sets one project's switch only on words
+ *     the human said in that chat, in any wording, or on an answered
+ *     Needs-you item.
  *
  * No caller environment variable ever reaches the child (buildTaskEnv adds
  * only the Task markers to process.env). Auth/loopback binding are the

@@ -47,6 +47,9 @@ function fakeRes() {
   return res;
 }
 
+/** Wait for a state the route reaches on its own time; never a fixed sleep. */
+const until = (check) => vi.waitFor(check, { timeout: 4000, interval: 5 });
+
 function okRun(over = {}) {
   return {
     status: 'ok', exitCode: 0, signal: null, stdout: '{"result":"hi"}', stderrTail: '',
@@ -210,12 +213,13 @@ describe('POST /admin/tasks', () => {
     let release;
     const gate = new Promise((r) => { release = r; });
     let n = 0;
+    let started = false;
     s = setup({
       randomUUID: () => `task-${++n}`,
-      runTask: async () => { await gate; return okRun(); },
+      runTask: async () => { started = true; await gate; return okRun(); },
     });
     const first = s.call(base({ runtime: { sessionId: SID, persistSession: true } }));
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(started).toBe(true));
     const second = await s.call(base({ runtime: { resume: SID } }));
     expect(second.status).toBe(409);
     expect(second.body.error).toBe('session_busy');
@@ -359,15 +363,17 @@ describe('POST /admin/tasks', () => {
   });
 
   test('caller disconnect aborts the run (caller_gone)', async () => {
+    let started = false;
     s = setup({
       runTask: (o) => new Promise((resolve) => {
+        started = true;
         o.signal.addEventListener('abort', () => resolve(okRun({ status: 'caller_gone', usage: null, envelope: null, stdout: '' })));
       }),
     });
     const req = fakeReq(base());
     const res = fakeRes();
     const p = s.call(null, { req, res });
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(started).toBe(true));
     res.destroyed = true;
     req.emit('close');
     await p;
@@ -376,16 +382,17 @@ describe('POST /admin/tasks', () => {
   });
 
   test('caller disconnect during the slot wait ends caller_gone with no spawn', async () => {
+    let started = false;
     s = setup({
       sessionSlots: {
-        waitForSlot: (owner, o) => new Promise((resolve) => { o.signal.addEventListener('abort', () => resolve(null)); }),
+        waitForSlot: (owner, o) => new Promise((resolve) => { started = true; o.signal.addEventListener('abort', () => resolve(null)); }),
         release: () => {}, stampPid: () => {},
       },
     });
     const req = fakeReq(base());
     const res = fakeRes();
     const p = s.call(null, { req, res });
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(started).toBe(true));
     res.emit('close');
     await p;
     expect(s.calls.runs).toHaveLength(0);
@@ -441,7 +448,7 @@ describe('POST /admin/tasks stream:true', () => {
     });
     const res = fakeRes();
     const p = s.call(null, { req: fakeReq(sbase()), res });
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(grant).toBeTypeOf('function'));
     expect(res.status).toBe(200);
     expect(res.headers['Content-Type']).toBe('application/x-ndjson');
     expect(res.writableEnded).toBe(false);
@@ -498,15 +505,17 @@ describe('POST /admin/tasks stream:true', () => {
   });
 
   test('a close during the run aborts it (caller_gone) even after the 200 head was written', async () => {
+    let started = false;
     const s = setup({
       runTask: (o) => new Promise((resolve) => {
+        started = true;
         o.signal.addEventListener('abort', () => resolve(okRun({ status: 'caller_gone', usage: null, envelope: null, stdout: '' })));
       }),
     });
     const req = fakeReq(sbase());
     const res = fakeRes();
     const p = s.call(null, { req, res });
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(started).toBe(true));
     expect(res.status).toBe(200);
     res.destroyed = true;
     res.emit('close');
@@ -516,16 +525,17 @@ describe('POST /admin/tasks stream:true', () => {
   });
 
   test('a close during the slot wait aborts it (caller_gone)', async () => {
+    let started = false;
     const s = setup({
       sessionSlots: {
-        waitForSlot: (owner, o) => new Promise((resolve) => { o.signal.addEventListener('abort', () => resolve(null)); }),
+        waitForSlot: (owner, o) => new Promise((resolve) => { started = true; o.signal.addEventListener('abort', () => resolve(null)); }),
         release: () => {}, stampPid: () => {},
       },
     });
     const req = fakeReq(sbase());
     const res = fakeRes();
     const p = s.call(null, { req, res });
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => expect(started).toBe(true));
     req.emit('close');
     await p;
     expect(s.calls.runs).toHaveLength(0);

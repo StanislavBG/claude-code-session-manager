@@ -6,7 +6,7 @@
  * `installPath` is the only input.
  */
 import { parseSkillMeta } from './skillFrontmatter'
-import { listSkillEntries } from './listSkills'
+import { listSkillEntries, type SkillListError } from './listSkills'
 
 export interface PluginSkillEntry {
   id: string
@@ -23,9 +23,15 @@ export async function resolveInstalledPluginSkillsDir(installPath: string): Prom
   return (await window.api.config.exists(skillsDir)) ? skillsDir : null
 }
 
-export async function listPluginSkills(skillsDir: string): Promise<PluginSkillEntry[]> {
-  const { entries } = await listSkillEntries(skillsDir, { nested: false })
-  return entries.map((e) => {
+export interface PluginSkillsResult {
+  entries: PluginSkillEntry[]
+  /** What could not be read: single SKILL.md files, or `skillsDir` itself. */
+  errors: SkillListError[]
+}
+
+export async function listPluginSkills(skillsDir: string): Promise<PluginSkillsResult> {
+  const { entries, errors } = await listSkillEntries(skillsDir, { nested: false })
+  const skills = entries.map((e) => {
     const meta = parseSkillMeta(e.text)
     return {
       id: e.name,
@@ -36,6 +42,17 @@ export async function listPluginSkills(skillsDir: string): Promise<PluginSkillEn
       body: meta.body,
     }
   })
+  return { entries: skills, errors }
+}
+
+/**
+ * `<n> skills could not be read`, or null with no errors. When `skillsDir` itself could not be listed the
+ * number of skills is unknown, so no count is given.
+ */
+export function skillErrorsText(errors: SkillListError[], skillsDir: string): string | null {
+  if (errors.length === 0) return null
+  if (errors.some((e) => e.path === skillsDir)) return 'skills could not be read'
+  return `${errors.length} ${errors.length === 1 ? 'skill' : 'skills'} could not be read`
 }
 
 export interface SkillEdge {

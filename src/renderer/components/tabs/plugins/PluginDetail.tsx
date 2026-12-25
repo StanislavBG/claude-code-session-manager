@@ -22,7 +22,7 @@ import { EmptyState } from '../../ui/EmptyState'
 import { shortenHome } from '../../ui/SourceChip'
 import { useConfigDirWatch } from '../../../lib/useConfigDirWatch'
 import { revealInFileExplorer } from '../../../lib/revealInFileExplorer'
-import { resolveInstalledPluginSkillsDir, listPluginSkills, type PluginSkillEntry } from '../../../lib/pluginSkills'
+import { resolveInstalledPluginSkillsDir, listPluginSkills, skillErrorsText, type PluginSkillEntry } from '../../../lib/pluginSkills'
 import {
   readMdEntries,
   readPluginManifest,
@@ -186,7 +186,9 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
         resolvePluginComponents(row.path, manifest),
         readHookItems(row.path, manifest),
       ])
-      const skillEntries = skillsDir ? await listPluginSkills(skillsDir) : []
+      const { entries: skillEntries, errors: skillErrors } = skillsDir
+        ? await listPluginSkills(skillsDir)
+        : { entries: [], errors: [] }
       const [agentEntries, commandEntries] = await Promise.all([readMdEntries(comps.agentFiles), readMdEntries(comps.commandFiles)])
       const existing = await Promise.all(
         [...new Set([...COMPONENT_WATCH_SUFFIXES.map((x) => `${row.path}/${x}`), ...comps.sourcePaths])].map(async (p) =>
@@ -210,13 +212,15 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
       setSkills(skillEntries)
       const nextWatch = existing.filter((p): p is string => p !== null)
       setWatchPaths((prev) => (prev.join('\0') === nextWatch.join('\0') ? prev : nextWatch))
+      const failed = skillsDir ? skillErrorsText(skillErrors, skillsDir) : null
+      if (failed) toast.error(`Failed to load plugin contents for ${row.name}: ${failed}`)
     } catch (err) {
       if (seq !== loadSeq.current) return
       toast.error(`Failed to load plugin contents: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
-  }, [row.path])
+  }, [row.path, row.name])
 
   useEffect(() => {
     setLoading(true)

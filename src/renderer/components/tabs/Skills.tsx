@@ -233,7 +233,7 @@ function SkillsComponent({ onAdd, scope = 'user' }: { onAdd?: () => void; scope?
   const listRootRef = useRef<HTMLDivElement>(null)
 
   // FROM PLUGINS (user scope only): enabled plugins' skills + commands, read-only.
-  const pluginEntries = usePluginSkills(home, scope === 'user')
+  const { entries: pluginEntries, listError: pluginListError } = usePluginSkills(home, scope === 'user')
   const pluginItems = useMemo(() => pluginEntries.flatMap((p) => p.items), [pluginEntries])
   const pluginItemsRef = useRef<PluginSkillItem[]>(pluginItems)
   pluginItemsRef.current = pluginItems
@@ -719,6 +719,7 @@ function SkillsComponent({ onAdd, scope = 'user' }: { onAdd?: () => void; scope?
         {scope === 'user' && listed && (
           <PluginSkillsGroup
             plugins={pluginEntries}
+            listError={pluginListError}
             needle={needle}
             selectedPath={selectedPath}
             onSelect={setSelectedPath}

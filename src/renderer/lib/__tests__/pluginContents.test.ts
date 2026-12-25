@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { listPluginSkills } from '../pluginSkills'
 import {
   inspectPluginDir,
   listPluginMcpServers,
@@ -34,7 +35,7 @@ function stubConfigApi(files: Record<string, string>) {
     return { ok: true, error: null, entries }
   })
   ;(globalThis as unknown as { window: unknown }).window = { api: { config: { exists, readJson, readText, listDir } } }
-  return { listDir }
+  return { listDir, readText }
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -62,6 +63,32 @@ describe('pluginContents', () => {
     expect(summarizePluginContents(row)).toEqual({ skills: 2, commands: 1, agents: 1, hooks: 3, mcpServers: 1 })
     expect(row.hasMcp).toBe(true)
     expect(await listPluginMcpServers(ROOT)).toEqual([{ id: 'db', name: 'db', description: 'npx' }])
+  })
+
+  it('keeps the row of a plugin with an unreadable skill, counting the readable ones and reporting nothing', async () => {
+    const { readText } = stubConfigApi({
+      [`${ROOT}/skills/alpha/SKILL.md`]: '---\nname: alpha\n---\nA\n',
+      [`${ROOT}/skills/beta/SKILL.md`]: '---\nname: beta\n---\nB\n',
+    })
+    const read = readText.getMockImplementation()!
+    const bad = `${ROOT}/skills/beta/SKILL.md`
+    readText.mockImplementation(async (p) => {
+      if (p === bad) throw new Error('EACCES')
+      return read(p)
+    })
+    const logs = [vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
+
+    const row = await inspectPluginDir({ name: 'demo', path: ROOT, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })
+
+    expect(row).toMatchObject({ name: 'demo', skills: 1 })
+    expect(row.error).toBeUndefined()
+    for (const l of logs) {
+      expect(l).not.toHaveBeenCalled()
+      l.mockRestore()
+    }
+    const listed = await listPluginSkills(`${ROOT}/skills`)
+    expect(listed.entries.map((e) => e.id)).toEqual(['alpha'])
+    expect(listed.errors).toEqual([{ path: bad, error: 'EACCES' }])
   })
 
   it.each([

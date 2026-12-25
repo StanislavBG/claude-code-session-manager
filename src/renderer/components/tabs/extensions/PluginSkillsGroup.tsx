@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { readPluginManifest, resolvePluginComponents, readMdEntries } from '../../../lib/pluginContents'
-import { resolveInstalledPluginSkillsDir, listPluginSkills } from '../../../lib/pluginSkills'
+import { resolveInstalledPluginSkillsDir, listPluginSkills, skillErrorsText } from '../../../lib/pluginSkills'
 import { useConfigDirWatch } from '../../../lib/useConfigDirWatch'
+import { toast } from '../../../state/toast'
 
 /** One skill or command an enabled plugin adds — listed and opened read-only (3a §3 FROM PLUGINS). */
 export interface PluginSkillItem {
@@ -20,6 +21,14 @@ export interface PluginSkillsEntry {
   name: string
   items: PluginSkillItem[]
   error?: string
+  /** Set when some (or all) of its skills could not be read; `detail` has one `path: error` line for each. */
+  skillErrors?: { text: string; detail: string }
+}
+
+export interface PluginSkillsState {
+  entries: PluginSkillsEntry[]
+  /** Why the latest read of the plugin list failed; `entries` are then the last ones that did load. */
+  listError: string | null
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -27,57 +36,73 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const byName = (a: PluginSkillItem, b: PluginSkillItem) => a.name.localeCompare(b.name)
 
 /** Skills (SKILL.md folders) then commands (manifest-declared + default `commands/`) of one install dir. */
-async function readPluginItems(plugin: string, installPath: string): Promise<PluginSkillItem[]> {
+async function readPluginItems(plugin: string, installPath: string): Promise<Pick<PluginSkillsEntry, 'items' | 'skillErrors'>> {
   const [skillsDir, { manifest }] = await Promise.all([
     resolveInstalledPluginSkillsDir(installPath),
     readPluginManifest(installPath),
   ])
   const [skills, comps] = await Promise.all([
-    skillsDir ? listPluginSkills(skillsDir) : Promise.resolve([]),
+    skillsDir ? listPluginSkills(skillsDir) : Promise.resolve({ entries: [], errors: [] }),
     resolvePluginComponents(installPath, manifest),
   ])
   const commands = await readMdEntries(comps.commandFiles)
-  return [
-    ...skills
+  const failed = skillsDir ? skillErrorsText(skills.errors, skillsDir) : null
+  const items = [
+    ...skills.entries
       .map((s): PluginSkillItem => ({ kind: 'skills', plugin, name: s.name ?? s.id, path: s.path, description: s.description ?? undefined }))
       .sort(byName),
     ...commands
       .map((c): PluginSkillItem => ({ kind: 'commands', plugin, name: c.name ?? c.id, path: c.id, description: c.description ?? undefined }))
       .sort(byName),
   ]
+  if (!failed) return { items }
+  return { items, skillErrors: { text: failed, detail: skills.errors.map((e) => `${e.path}: ${e.error}`).join('\n') } }
 }
 
 /**
  * The enabled plugins' skills and commands, read through pluginContents' readers. Loads once per mount
  * (while `enabled`) and again whenever config.onChanged reports a change to installed_plugins.json or the
  * user settings.json (`enabledPlugins`). A plugin whose read throws stays listed with its `error`.
+ * When the plugin list itself cannot be read, the entries already loaded stay and `listError` is set, with
+ * one toast per distinct failure until a read succeeds.
  */
-export function usePluginSkills(home: string | null, enabled: boolean): PluginSkillsEntry[] {
+export function usePluginSkills(home: string | null, enabled: boolean): PluginSkillsState {
   const [entries, setEntries] = useState<PluginSkillsEntry[]>([])
+  const [listError, setListError] = useState<string | null>(null)
+  const toastedError = useRef<string | null>(null)
   const seq = useRef(0)
 
   const load = useCallback(async () => {
     const id = ++seq.current
     if (!enabled) {
+      toastedError.current = null
       setEntries([])
+      setListError(null)
       return
     }
-    let next: PluginSkillsEntry[] = []
+    let next: PluginSkillsEntry[]
     try {
       const installed = (await window.api.plugins.list()).filter((p) => p.enabled && p.installPath)
       next = await Promise.all(
         installed.map(async (p): Promise<PluginSkillsEntry> => {
           try {
-            return { key: p.key, name: p.name, items: await readPluginItems(p.name, p.installPath as string) }
+            return { key: p.key, name: p.name, ...(await readPluginItems(p.name, p.installPath as string)) }
           } catch (e) {
             return { key: p.key, name: p.name, items: [], error: errorText(e) }
           }
         }),
       )
     } catch (e) {
-      console.warn(`[skills] could not list plugins: ${errorText(e)}`)
+      if (seq.current !== id) return
+      const error = errorText(e)
+      setListError(error)
+      if (toastedError.current !== error) toast.error(`Plugins could not be read: ${error}`)
+      toastedError.current = error
+      return
     }
     if (seq.current !== id) return
+    toastedError.current = null
+    setListError(null)
     next.sort((a, b) => a.name.localeCompare(b.name))
     setEntries(next)
   }, [enabled])
@@ -90,7 +115,7 @@ export function usePluginSkills(home: string | null, enabled: boolean): PluginSk
     () => { void load() },
   )
 
-  return entries
+  return { entries, listError }
 }
 
 /** `<n> skills · <m> commands`, zero parts omitted. */
@@ -121,6 +146,8 @@ function Chevron({ open }: { open: boolean }) {
 
 interface Props {
   plugins: PluginSkillsEntry[]
+  /** Set when the plugin list could not be read; `plugins` may still hold an earlier read. */
+  listError: string | null
   /** Lowercased filter needle ('' = no filter); matches item name/description or the plugin name. */
   needle: string
   selectedPath: string | null
@@ -128,7 +155,7 @@ interface Props {
 }
 
 /** The FROM PLUGINS list section: header + READ-ONLY badge, one expandable row per enabled plugin. */
-export function PluginSkillsGroup({ plugins, needle, selectedPath, onSelect }: Props) {
+export function PluginSkillsGroup({ plugins, listError, needle, selectedPath, onSelect }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
   const shown = plugins
@@ -168,7 +195,12 @@ export function PluginSkillsGroup({ plugins, needle, selectedPath, onSelect }: P
           READ-ONLY
         </span>
       </div>
-      {plugins.length === 0 && (
+      {listError !== null && (
+        <div data-testid="plugin-skills-list-error" title={listError} className="mx-1.5 mb-1 text-xs text-red-400">
+          Plugins could not be read
+        </div>
+      )}
+      {listError === null && plugins.length === 0 && (
         <div className="mx-1.5 mb-1 text-xs text-fg-faint">No enabled plugin adds skills or commands</div>
       )}
       {shown.map(({ p, items }) => {
@@ -182,19 +214,30 @@ export function PluginSkillsGroup({ plugins, needle, selectedPath, onSelect }: P
               data-plugin={p.name}
               aria-expanded={open}
               onClick={() => toggle(p.key)}
-              className="flex items-center gap-2 px-2.5 py-[7px] border border-transparent rounded-[7px] text-left text-[12.5px] text-fg-dim hover:bg-bg-hi"
+              className="flex flex-col gap-[2px] px-2.5 py-[7px] border border-transparent rounded-[7px] text-left text-[12.5px] text-fg-dim hover:bg-bg-hi"
             >
-              <span className="min-w-0 truncate">{p.name}</span>
-              {p.error ? (
-                <span data-testid="plugin-skills-row-error" title={p.error} className="ml-auto shrink-0 text-[11px] text-red-400">
-                  Could not read plugin
-                </span>
-              ) : (
-                <span data-testid="plugin-skills-row-counts" className="ml-auto shrink-0 font-mono text-[11px] text-fg-faint">
-                  {countsText(p.items) || 'nothing to list'}
+              <span className="w-full flex items-center gap-2">
+                <span className="min-w-0 truncate">{p.name}</span>
+                {p.error ? (
+                  <span data-testid="plugin-skills-row-error" title={p.error} className="ml-auto shrink-0 text-[11px] text-red-400">
+                    Could not read plugin
+                  </span>
+                ) : (
+                  <span data-testid="plugin-skills-row-counts" className="ml-auto shrink-0 font-mono text-[11px] text-fg-faint">
+                    {countsText(p.items) || (p.skillErrors ? '' : 'nothing to list')}
+                  </span>
+                )}
+                <Chevron open={open} />
+              </span>
+              {p.skillErrors && (
+                <span
+                  data-testid="plugin-skills-row-skill-errors"
+                  title={p.skillErrors.detail}
+                  className="text-[11px] text-red-400 first-letter:uppercase"
+                >
+                  {p.skillErrors.text}
                 </span>
               )}
-              <Chevron open={open} />
             </button>
             {open &&
               items.map((i) => {

@@ -105,7 +105,8 @@ export async function inspectPluginDir(e: DirEntry): Promise<PluginRow> {
     resolveInstalledPluginSkillsDir(e.path),
   ])
   const binCount = binList.length
-  const skills = skillsDir ? (await listPluginSkills(skillsDir)).length : 0
+  // Counts the readable skills only; the plugin's detail and the Skills tab report the unreadable ones.
+  const skills = skillsDir ? (await listPluginSkills(skillsDir)).entries.length : 0
 
   return {
     name: e.name,

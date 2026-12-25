@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { PluginDetail, pluginUpdateState, compareVersions } from '../PluginDetail'
 import type { PluginRow } from '../../../../lib/pluginContents'
+import { toast } from '../../../../state/toast'
 import { flushAsync } from '../../../../testUtils/domFlush'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -105,6 +106,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
 })
 
 async function render(row: PluginRow = makeRow()) {
@@ -161,5 +163,58 @@ describe('PluginDetail WHAT IT ADDS order', () => {
     await render()
     const names = [...container.querySelectorAll('[data-testid="plugin-adds-command"] .font-mono')].map((n) => n.textContent)
     expect(names).toEqual(['/zeta', '/alpha', '/commit', '/commit-push-pr', '/clean_gone'])
+  })
+})
+
+describe('PluginDetail skill read failures', () => {
+  /** Adds a skills folder to the installed API: `good` reads, each of `bad` fails; `folderError` fails the listing. */
+  function addSkills({ good = [], bad = [], folderError }: { good?: string[]; bad?: string[]; folderError?: string }) {
+    const { config } = (window as unknown as { api: { config: Record<string, (...a: unknown[]) => Promise<unknown>> } }).api
+    const dir = `${PATH}/skills`
+    const { exists, listDir, readText } = config
+    config.exists = async (p) => p === dir || exists(p)
+    config.listDir = async (p, o) => {
+      if (p !== dir) return listDir(p, o)
+      if (folderError) return { ok: false, error: folderError, entries: [] }
+      return {
+        ok: true,
+        error: null,
+        entries: [...good, ...bad].map((name) => ({ name, path: `${dir}/${name}`, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })),
+      }
+    }
+    config.readText = async (p) => {
+      if (good.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: true, text: md('good'), mtimeMs: 0, error: null }
+      if (bad.some((n) => p === `${dir}/${n}/SKILL.md`)) return { exists: false, text: '', mtimeMs: 0, error: 'EACCES' }
+      return readText(p)
+    }
+  }
+  const rowsOf = (kind: string) => container.querySelectorAll(`[data-testid="plugin-adds-${kind}"]`)
+
+  it('toasts once with the plugin and count, and still shows the readable items', async () => {
+    installApi('1.0.1')
+    addSkills({ good: ['good'], bad: ['x', 'y'] })
+    const err = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await render()
+    expect(err.mock.calls).toEqual([['Failed to load plugin contents for commit-commands: 2 skills could not be read']])
+    expect(rowsOf('skill')).toHaveLength(1)
+    expect(rowsOf('command')).toHaveLength(5)
+  })
+
+  it('gives no skill count when the skills folder cannot be listed', async () => {
+    installApi('1.0.1')
+    addSkills({ folderError: 'EACCES' })
+    const err = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await render()
+    expect(err.mock.calls).toEqual([['Failed to load plugin contents for commit-commands: skills could not be read']])
+    expect(rowsOf('command')).toHaveLength(5)
+  })
+
+  it('does not toast when every skill reads', async () => {
+    installApi('1.0.1')
+    addSkills({ good: ['good'] })
+    const err = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await render()
+    expect(err).not.toHaveBeenCalled()
+    expect(rowsOf('skill')).toHaveLength(1)
   })
 })

@@ -81,7 +81,7 @@ module.exports = [
   op('scheduler.set_disposition', 'set', 'Change a PRD wave disposition { slug, cwd?, disposition, dependsOn? } (as schedule:set-prd-disposition).', schemas.scheduleSetPrdDisposition.strict(), (d, a) => d.setPrdDisposition(a)),
   op('scheduler.clear_queue', 'set', 'Archive every non-running PRD and clear it from the queue (as schedule:clear-queue).', empty, (d) => d.clearQueue()),
   op('scheduler.interrupt_job', 'set', 'Interrupt a RUNNING job { slug, cwd? }; it waits for continue (remote.interruptJob).', jobRef, (d, a) => d.interruptJob(a.slug, { cwd: a.cwd, source: 'agent-op' })),
-  op('scheduler.continue_job', 'set', 'Continue an interrupted job { slug, cwd? } in the same session (remote.continueJob).', jobRef, (d, a) => d.continueJob(a.slug, { cwd: a.cwd })),
+  op('scheduler.continue_job', 'set', 'Continue an interrupted job { slug, cwd? } in the same session, except a mission job, which is queued again (remote.continueJob).', jobRef, (d, a) => d.continueJob(a.slug, { cwd: a.cwd })),
   // ── app preview ─────────────────────────────────────────────────────────
   op('preview.list', 'get', 'List running/failed app previews (as appPreview:list).', empty, (d) => d.previewList()),
   op('preview.scripts', 'get', 'List runnable npm scripts for an active Epic { cwd, epicId } (as appPreview:scripts).', schemas.appPreviewScripts.strict(), (d, a) => d.previewScripts(a)),

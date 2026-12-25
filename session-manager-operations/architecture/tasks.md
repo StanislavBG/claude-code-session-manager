@@ -106,7 +106,7 @@ re-syncs the held interactive slot, and answers `200`:
 re-stamps `changedAt` and `by`.
 
 **The human's-words rule.** `humanRequestQuote` must be found among what the human said in `originClaudeSessionId`'s chat
-in the last 24 hours (`humanPromptLedger.findHumanWords`): typed words, a card answer, or the Approve or You decide text. A quote shorter than 20 characters must be the whole message and one of the 3 most recent; a longer quote may be part of a message, or 20+ characters of the question they answered (which only points to their answer). The app proves
+in the last 24 hours (`humanPromptLedger.findHumanWords`): typed words, a card answer, or the Approve or You decide text. A quote shorter than 20 characters must be a whole message. That message, and the Approve or You decide text at any length, must be one of the 3 most recent. Any other longer quote may be part of a message, or 20+ characters of the question they answered (which only points to their answer). Once an Approve or You decide press is older than the 3 most recent, quoting 20+ characters of its question still works. The app proves
 WHO spoke; the agent interprets WHAT they meant, so no wording is required and no phrase is checked (a bare 'no' never counts;
 an app restart clears the record: `human_request_unverified`). The words must be newer than the switch's last change (else
 `409 request_older_than_switch`), and one human message changes one project once (`409 request_already_used`; ask one question per

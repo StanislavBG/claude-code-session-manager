@@ -6485,6 +6485,65 @@ async function flushDueReviewNotices({
   return reviewNoticeFlushPending;
 }
 
+// The normal park path writes its notice only after the root-cause report, so
+// a row younger than this is left to it.
+const MISSING_NOTICE_MIN_AGE_MS = 5 * 60_000;
+
+/** When this row parked (ms): its newest needs_review history entry, else finishedAt, else null. */
+function parkedAtMs(job) {
+  const hist = Array.isArray(job.statusHistory) ? job.statusHistory : [];
+  const parked = hist.findLast((h) => h?.to === 'needs_review');
+  for (const at of [parked?.at, job.finishedAt]) {
+    const ms = at ? new Date(at).getTime() : NaN;
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+/** A stopped row nobody recorded a notice for. An unknown park time counts as old enough. */
+function lacksReviewNotice(job, now) {
+  if (!job || job.status !== 'needs_review' || job.reviewNotice) return false;
+  if (job.agentType === 'report-handler' || isCancelledRow(job)) return false;
+  const parkedMs = parkedAtMs(job);
+  return parkedMs === null || now - parkedMs >= MISSING_NOTICE_MIN_AGE_MS;
+}
+
+/**
+ * recordMissingReviewNotices({ now }) → Promise<void>
+ *
+ * flushDueReviewNotices only sees rows that carry a reviewNotice, and some
+ * ways of parking a job (reapDeadRunningJobs, applyOrphanOutcome) write none.
+ * This is the one place that catches every such row, so a new way of parking
+ * needs no notice code of its own. The hold clock starts when the row parked,
+ * not now. Epics are resolved outside the mutate because that reads PRD files.
+ * Never throws: a failed pass is retried by the next one.
+ */
+async function recordMissingReviewNotices({ now = Date.now() } = {}) {
+  try {
+    const state = await readQueue();
+    if (state.unreadable) return;
+    const rows = (state.jobs || []).filter((j) => lacksReviewNotice(j, now));
+    if (rows.length === 0) return;
+    // Slugs repeat across projects, so rows are matched by project and slug.
+    const keyOf = (j) => `${j.cwd ?? ''}\u0000${j.slug}`;
+    const epicIdByRow = new Map();
+    for (const row of rows) {
+      const prd = await resolveNotifyPrd(row, prdParser.parsePrdRaw).catch(() => null);
+      epicIdByRow.set(keyOf(row), prd?.sourcePromptId || row.epicId || row.sourcePromptId || null);
+    }
+    await mutate((s) => {
+      for (const j of s.jobs) {
+        if (!epicIdByRow.has(keyOf(j)) || !lacksReviewNotice(j, now)) continue;
+        j.reviewNotice = buildReviewNotice({
+          job: j, report: null, epicId: epicIdByRow.get(keyOf(j)), now: new Date(parkedAtMs(j) ?? now).toISOString(),
+        });
+      }
+    });
+  } catch (e) {
+    console.error('[scheduler] recordMissingReviewNotices error', e);
+  }
+}
+
 /** Scan the tail of a job's log for a network-outage signal: the structured
  *  `terminal_reason":"api_error"` field alongside a network-class error
  *  string. This is NOT a real code defect — spawning an auto-fix
@@ -17586,12 +17645,12 @@ function rescheduleIntervalTick() {
         // right away instead of waiting for the next one. Fire-and-forget:
         // never blocks this tick, never throws (flushDueReviewNotices
         // catches internally).
-        flushDueReviewNotices().catch(() => {});
+        recordMissingReviewNotices().then(() => flushDueReviewNotices()).catch(() => {});
       });
-  } else if (s.jobs.some((j) => j.reviewNotice && !j.reviewNotice.sentAt
-    && (j.status === 'needs_review' || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip)))) {
+  } else if (s.jobs.some((j) => lacksReviewNotice(j, Date.now()) || (j.reviewNotice && !j.reviewNotice.sentAt
+    && (j.status === 'needs_review' || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip))))) {
     // Ladder didn't fire this tick (row ineligible for auto-resolve, or SM_NEEDS_REVIEW_AUTORESOLVE_DISABLE=1) — flush any notice whose hold already expired, reusing this tick's own snapshot for the guard so a tick with nothing unsent reads nothing extra. Status-checked so a row that healed (e.g. a human reset, or a later run that completed) with a leftover unsent notice from a past episode no longer costs a queue read every tick — resetJobFields already deletes the notice outright, but this guard stays defensive in case a notice is ever left behind some other way.
-    flushDueReviewNotices().catch(() => {});
+    recordMissingReviewNotices().then(() => flushDueReviewNotices()).catch(() => {});
   }
 }
 
@@ -19310,6 +19369,7 @@ module.exports = {
   recoverOrphanReports,
   reportHandlerActions,
   flushDueReviewNotices,
+  recordMissingReviewNotices,
   isNotifiableTerminalStatus,
   armSettleAfterValidatorBudgetKill,
   extractResultTextFromLog,

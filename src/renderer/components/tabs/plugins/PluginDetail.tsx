@@ -316,6 +316,11 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
   const installedVersion = row.manifest?.version ?? null
   const updateState = pluginUpdateState(installedVersion, latestVersion)
   const description = row.manifest?.description
+  const noDescriptionText = !row.hasManifest
+    ? 'This plugin has no manifest.'
+    : row.manifest
+      ? 'The manifest has no description.'
+      : 'The manifest could not be read.'
   const count = (k: AddedItem['kind']) => items.filter((i) => i.kind === k).length
   const kinds: Array<[AddedItem['kind'], string, string]> = [
     ['command', 'COMMAND', 'COMMANDS'],
@@ -366,7 +371,7 @@ export function PluginDetail({ row, home, busy, onToggle, onUninstall, onJump }:
       <div className="px-9 py-6 flex flex-col gap-4 max-w-[1100px]">
         <ConfigCard label="DESCRIPTION" labelNote="FROM THE PLUGIN'S MANIFEST">
           <span data-testid="plugin-description" className={description ? undefined : 'text-fg-faint'}>
-            {description ?? (row.hasManifest ? 'The manifest has no description.' : 'This plugin has no manifest.')}
+            {description ?? noDescriptionText}
           </span>
         </ConfigCard>
 

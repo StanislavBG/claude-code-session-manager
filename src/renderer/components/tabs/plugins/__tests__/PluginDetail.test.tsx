@@ -157,6 +157,19 @@ describe('PluginDetail update state', () => {
   })
 })
 
+describe('PluginDetail DESCRIPTION card', () => {
+  it.each<[string, Partial<PluginRow>, string]>([
+    ['the description', {}, 'Git workflow commands'],
+    ['a readable manifest without one', { manifest: { name: 'commit-commands' } }, 'The manifest has no description.'],
+    ['a manifest that could not be read', { manifest: null }, 'The manifest could not be read.'],
+    ['no manifest', { hasManifest: false, manifest: null }, 'This plugin has no manifest.'],
+  ])('shows the text for %s', async (_, over, expected) => {
+    installApi('1.0.1')
+    await render(makeRow(over))
+    expect(container.querySelector('[data-testid="plugin-description"]')?.textContent).toBe(expected)
+  })
+})
+
 describe('PluginDetail WHAT IT ADDS order', () => {
   it('lists manifest-declared commands in manifest order, then the folder in listing order — never alphabetical', async () => {
     installApi('1.0.1')

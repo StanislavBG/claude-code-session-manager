@@ -175,29 +175,27 @@ interface PluginMcpServer {
 const pluginCheckRequest = (p: PluginMcpServer): McpCheckRequest => ({ source: 'plugin', name: p.name, pluginKey: p.pluginKey })
 
 /**
- * The servers every enabled plugin adds, sorted by plugin then server. A plugin whose contents can't
- * be read is skipped and named in one error toast; the rest still list.
+ * The servers every enabled plugin adds, sorted by plugin then server, and the name (once each) of every
+ * plugin whose manifest or an MCP file is there but could not be read or parsed. Such a plugin still lists
+ * the servers that did read; a missing file is no failure. The caller shows the names in one error toast.
  */
-async function loadPluginMcpServers(): Promise<PluginMcpServer[]> {
+async function loadPluginMcpServers(): Promise<{ servers: PluginMcpServer[]; unreadable: string[] }> {
   const installed: InstalledPlugin[] = (await window.api.plugins?.list?.()) ?? []
   const enabled = installed.filter((p): p is InstalledPlugin & { installPath: string } => p.enabled && !!p.installPath)
-  const settled = await Promise.allSettled(enabled.map((p) => listPluginMcpServers(p.installPath)))
+  const reads = await Promise.all(enabled.map((p) => listPluginMcpServers(p.installPath)))
   const out: PluginMcpServer[] = []
-  const unreadable: string[] = []
-  settled.forEach((r, i) => {
+  const unreadable = new Set<string>()
+  reads.forEach(({ servers, errors }, i) => {
     const p = enabled[i]
-    if (r.status === 'rejected') {
-      unreadable.push(p.name)
-      return
-    }
-    for (const e of r.value) {
+    if (errors.length > 0) unreadable.add(p.name)
+    for (const e of servers) {
       const decl = e.description ?? ''
       const server: McpServer = /^[a-z][a-z0-9+.-]*:\/\//i.test(decl) ? { type: 'http', url: decl } : { command: decl || undefined }
       out.push({ id: `${p.key}/${e.name}`, pluginKey: p.key, plugin: p.name, name: e.name, server })
     }
   })
-  if (unreadable.length > 0) toast.error(`Could not read the MCP servers of plugin ${unreadable.join(', ')}`)
-  return out.sort((a, b) => a.plugin.localeCompare(b.plugin) || a.name.localeCompare(b.name))
+  out.sort((a, b) => a.plugin.localeCompare(b.plugin) || a.name.localeCompare(b.name))
+  return { servers: out, unreadable: [...unreadable] }
 }
 
 // Row line 2's origin word: Anthropic accent-dark, Community honey-dark, Local in the line's own faint.
@@ -391,8 +389,10 @@ function McpServersComponent({ onAdd, scope = 'user' }: { onAdd?: (ctx: McpAddCo
     }
     let alive = true
     loadPluginMcpServers()
-      .then((list) => {
-        if (alive) setPluginServers(list)
+      .then(({ servers, unreadable }) => {
+        if (!alive) return
+        setPluginServers(servers)
+        if (unreadable.length > 0) toast.error(`Could not read the MCP servers of plugin ${unreadable.join(', ')}`)
       })
       .catch((e: unknown) => {
         if (alive) toast.error(`Could not list plugin MCP servers: ${e instanceof Error ? e.message : String(e)}`)

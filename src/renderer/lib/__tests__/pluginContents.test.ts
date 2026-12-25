@@ -64,7 +64,7 @@ describe('pluginContents', () => {
 
     expect(summarizePluginContents(row)).toEqual({ skills: 2, commands: 1, agents: 1, hooks: 3, mcpServers: 1 })
     expect(row.hasMcp).toBe(true)
-    expect(await listPluginMcpServers(ROOT)).toEqual([{ id: 'db', name: 'db', description: 'npx' }])
+    expect(await listPluginMcpServers(ROOT)).toEqual({ servers: [{ id: 'db', name: 'db', description: 'npx' }], errors: [] })
   })
 
   it('keeps the row of a plugin with an unreadable skill, counting the readable ones and reporting nothing', async () => {
@@ -103,12 +103,13 @@ describe('pluginContents', () => {
       [`${ROOT}/.mcp.json`]: json({ mcpServers: { api: { command: 'shadowed' }, db: { command: 'npx' } } }),
     })
 
-    const servers = await listPluginMcpServers(ROOT)
+    const { servers, errors } = await listPluginMcpServers(ROOT)
 
     expect(servers).toEqual([
       { id: 'api', name: 'api', description: 'https://api.example.com/mcp' },
       { id: 'db', name: 'db', description: 'npx' },
     ])
+    expect(errors).toEqual([])
     expect(listDir).not.toHaveBeenCalled()
     const { manifest } = await readPluginManifest(ROOT)
     expect((await resolvePluginComponents(ROOT, manifest)).mcpServers).toEqual(servers)
@@ -173,6 +174,7 @@ describe('pluginContents read failures', () => {
     stubConfigApi({})
     expect(await readPluginManifest(ROOT)).toEqual({ hasManifest: false, manifest: null, errors: [] })
     expect((await resolvePluginComponents(ROOT, null)).errors).toEqual(NO_ERRORS)
+    expect(await listPluginMcpServers(ROOT)).toEqual({ servers: [], errors: [] })
   })
 
   it('keeps the list row and the MCP servers that read when others fail', async () => {
@@ -186,7 +188,24 @@ describe('pluginContents read failures', () => {
     const row = await inspectPluginDir({ name: 'demo', path: ROOT, isDirectory: true, isFile: false, mtimeMs: 0, size: 0 })
     expect(summarizePluginContents(row)).toEqual({ skills: 0, commands: 1, agents: 0, hooks: 0, mcpServers: 1 })
     expect(row).not.toHaveProperty('errors')
-    expect(await listPluginMcpServers(ROOT)).toEqual([{ id: 'db', name: 'db', description: 'npx' }])
+    expect(await listPluginMcpServers(ROOT)).toEqual({
+      servers: [{ id: 'db', name: 'db', description: 'npx' }],
+      errors: [{ path: `${ROOT}/more.json`, error: 'boom' }],
+    })
+  })
+
+  it.each(jsonFailures)('listPluginMcpServers returns the manifest and MCP files that failed with %s', async (_, fail) => {
+    const s = stubConfigApi({ [MCP]: json({ mcpServers: { db: { command: 'npx' } } }) })
+    fail(s, MANIFEST)
+    expect(await listPluginMcpServers(ROOT)).toEqual({
+      servers: [{ id: 'db', name: 'db', description: 'npx' }],
+      errors: [{ path: MANIFEST, error: 'boom' }],
+    })
+    fail(s, MCP)
+    expect(await listPluginMcpServers(ROOT)).toEqual({
+      servers: [],
+      errors: [{ path: MANIFEST, error: 'boom' }, { path: MCP, error: 'boom' }],
+    })
   })
 
   it('names each kind once, counts a path once, and gives no count for an unlistable folder', () => {

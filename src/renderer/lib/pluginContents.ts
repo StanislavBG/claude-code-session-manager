@@ -321,12 +321,14 @@ export async function resolvePluginComponents(root: string, manifest: PluginMani
 
 /**
  * The MCP servers a plugin adds, read from its install dir exactly as resolvePluginComponents reads them —
- * without listing its command/agent dirs or reading its hooks.
+ * without listing its command/agent dirs or reading its hooks — and the manifest and MCP files that could
+ * not be read.
  */
-export async function listPluginMcpServers(installPath: string): Promise<McpEntry[]> {
-  const { manifest } = await readPluginManifest(installPath)
+export async function listPluginMcpServers(installPath: string): Promise<{ servers: McpEntry[]; errors: SkillListError[] }> {
+  const { manifest, errors: manifestErrors } = await readPluginManifest(installPath)
   const mcpDecl = manifest?.mcpServers
-  return (await readMcpServers(mcpDecl, mcpServerPaths(installPath, mcpDecl))).servers
+  const { servers, errors } = await readMcpServers(mcpDecl, mcpServerPaths(installPath, mcpDecl))
+  return { servers, errors: [...manifestErrors, ...errors] }
 }
 
 /** Name + description of each `.md` component file (name defaults to the file's basename), and the files that could not be read. */

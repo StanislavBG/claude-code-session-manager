@@ -23,7 +23,7 @@ vi.mock('../editor/DocumentEditorPane', () => ({
     ]),
 }))
 
-/** AgentLibrary's Personas | Tags tabs. */
+/** AgentLibrary's Agents | Missions views. */
 
 const PERSONAS: AgentPersona[] = [
   {
@@ -55,6 +55,7 @@ function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
   const api = {
     agents: {
       listPersonas: vi.fn().mockResolvedValue(personas),
+      listMissions: vi.fn().mockResolvedValue([]),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
@@ -118,28 +119,76 @@ function clickText(el: HTMLElement, text: string) {
   })
 }
 
-describe('AgentLibrary tabs', () => {
-  it('defaults to Personas with the real persona path in the detail eyebrow', async () => {
+const switchLabels = (el: HTMLElement) =>
+  Array.from(el.querySelectorAll('[data-testid="agent-view-switch"] button')).map((b) => b.textContent)
+const click = (el: HTMLElement, testId: string) => act(async () => {
+  el.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.click()
+  await Promise.resolve()
+})
+async function type(el: HTMLElement, text: string) {
+  const input = el.querySelector<HTMLInputElement>('[aria-label="Filter missions"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+describe('AgentLibrary views', () => {
+  it('defaults to Agents with the real persona path in the detail eyebrow', async () => {
     const el = await mount()
     expect(el.querySelector('[data-agent-row="builder"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('~/.claude/agents/builder.md')
   })
 
-  it('Tags tab shows the read-only tag body without the stale Action-button hint', async () => {
+  it('has the same switch in the folder card, the roster and the Missions header', async () => {
     const el = await mount()
-    await clickText(el, 'Tags')
-    expect(el.textContent).toContain('/develop eagerness')
-    expect(el.textContent).toContain('agents carrying this tag')
-    expect(el.textContent).not.toContain('Action button')
-    expect(el.querySelector('[data-agent-row]')).toBeNull()
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
+    await click(el, 'agent-back-to-roster')
+    expect(el.querySelector('[data-testid="agent-roster"]')).not.toBeNull()
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
+    await clickText(el, 'Missions')
+    expect(switchLabels(el)).toEqual(['Agents', 'Missions'])
   })
 
-  it('clicking a persona on the Tags tab selects it on the Personas tab', async () => {
+  it('Missions fills the page, without the list column, + New or Default configuration; Agents comes back', async () => {
+    installWindowApiMock([{ ...PERSONAS[1], retire: { kind: 'retired', replacedBy: 'sm', edited: false } } as AgentPersona])
     const el = await mount()
-    await clickText(el, 'Tags')
-    await clickText(el, 'builder')
-    expect(el.querySelector('[data-agent-row="builder"]')).not.toBeNull()
+    await click(el, 'agent-back-to-roster')
     expect(el.textContent).toContain('+ New')
+    expect(el.textContent).toContain('Default configuration')
+    await clickText(el, 'Missions')
+    expect(el.querySelector('[data-testid="missions-view"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="config-file-card"]')).toBeNull()
+    expect(el.querySelector('[data-agent-row]')).toBeNull()
+    expect(el.textContent).not.toContain('+ New')
+    expect(el.textContent).not.toContain('Default configuration')
+    await clickText(el, 'Agents')
+    expect(el.querySelector('[data-testid="missions-view"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-roster"]')).not.toBeNull()
+  })
+
+  it('the Missions filter narrows the missions and leaves the agents list alone', async () => {
+    const el = await mount()
+    await clickText(el, 'Missions')
+    await type(el, 'no-such-mission')
+    expect(el.querySelector('[data-testid="mission-card-start-feature"]')).toBeNull()
+    await type(el, '')
+    expect(el.querySelector('[data-testid="mission-card-start-feature"]')).not.toBeNull()
+    await type(el, 'no-such-mission')
+    await clickText(el, 'Agents')
+    expect(el.querySelectorAll('[data-agent-row]')).toHaveLength(2)
+  })
+
+  it("clicking an agent in a mission's detail opens that agent in the Agents view", async () => {
+    const el = await mount()
+    // Leave another agent open, so landing on builder is the click's doing.
+    await act(async () => { el.querySelector<HTMLElement>('[data-agent-row="debugger"] [role="option"]')!.click() })
+    expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('debugger.md')
+    await clickText(el, 'Missions')
+    await click(el, 'mission-card-start-feature')
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="mission-agent-builder"]')!.click() })
+    expect(document.querySelector('[data-testid="mission-detail"]')).toBeNull()
+    expect(el.querySelector('[data-testid="missions-view"]')).toBeNull()
     expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('builder.md')
   })
 })

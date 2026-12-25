@@ -32,7 +32,7 @@ const VIEW_OPTIONS: ReadonlyArray<{ key: View; label: string }> = [
  * mirror of what Session Manager actually persists. Answers "where does the
  * app keep X, who is allowed to write it, and what is it joined to" — the
  * storage path and single-writer owner are first-class, not footnotes.
- * Follows TagLibrary.tsx's shape: memoized, no props, no IPC — every fact
+ * Memoized, no props, no IPC — every fact
  * shown comes from the imported entity/relation/layout data, never
  * hardcoded here.
  */

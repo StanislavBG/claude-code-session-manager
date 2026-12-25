@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EmptyState } from '../ui/EmptyState'
 import { Badge } from '../ui/Badge'
-import { ConfigFileCard, ConfigListRow, ConfigListToolbar, ConfigWorkbench } from '../claudeConfig/ConfigLayout'
-import { TagLibrary } from './TagLibrary'
-import { AgentRoster, loadoutOf, loadoutSummary, LOADOUT_DOT } from './agents/AgentRoster'
+import { ConfigFileCard, ConfigListRow, ConfigListToolbar } from '../claudeConfig/ConfigLayout'
+import { AgentRoster, AgentsViewSwitch, loadoutOf, loadoutSummary, LOADOUT_DOT, type AgentsView } from './agents/AgentRoster'
 import { BLANK_DRAFT, saveLoadout, toDraft, withToolEdit, type Draft, type OpenProject } from './agents/AgentDetail'
 import { AgentSheet, AgentWorkbench, useAgentsListExpanded } from './agents/AgentSheet'
 import { ClaudeAgentPage } from './agents/ClaudeAgentPage'
+import { MissionsView } from './agents/MissionsView'
 import { PersonaUpgradeNotice } from './agents/PersonaUpgradeNotice'
 import { toast } from '../../state/toast'
 import type { AgentPersona, AgentPersonaSaveInput } from '../../../preload/api'
@@ -14,6 +14,7 @@ import { toKnownTags, toPersonaSaveInput } from '../../lib/personaSavePayload'
 import { takePendingPersonaName } from '../../lib/agentLibraryDeepLink'
 import { useAgentPersonasState } from '../../lib/useAgentPersonas'
 import { useAgentsDirWatch } from '../../lib/useAgentsDirWatch'
+import { TAG_LIBRARY } from '../../lib/tagLibrary'
 import { useSessions } from '../../state/sessions'
 import { useConfigSearchFocus } from '../../state/configSearchFocus'
 import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregate'
@@ -21,7 +22,7 @@ import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregat
 /**
  * Agent Library — list+sheet editor over `~/.claude/agents/*.md` personas (the sheet is ./agents/AgentSheet.tsx),
  * on the claude-config ConfigLayout kit (render 15): AGENTS FOLDER card (which also
- * carries the Personas | Tags switch — DESIGN_SPEC.md §5.3), Filter + '+ New', one row per agent (name, model, description); the detail
+ * carries the Agents | Missions switch — DESIGN_SPEC.md §5.3), Filter + '+ New', one row per agent (name, model, description); the detail
  * lives in ./agents/AgentSheet.tsx (the list column collapses to an avatar rail). Component-local fetch, real CRUD: New/Duplicate/Save/
  * Revert/Delete write straight through to disk via `window.api.agents.*`
  * (agentLibrary.cjs), scoped to the global persona directory.
@@ -31,7 +32,7 @@ import { normalizeCwd, projectNameFromCwd } from '../../lib/knownProjectAggregat
  *
  * The "tags" field assigns/removes session intent tags (TAG_LIBRARY) on this
  * persona — a `tags:` frontmatter line persisted alongside `tools`/`model`.
- * The Tags tab (TagLibrary, read-only) shows the other side of that
+ * The Missions view (./agents/MissionsView.tsx, read-only) shows the other side of that
  * relationship; this editor is the only place the field is written.
  *
  * Existing `projects:`/`action:`/`actionLabel:` frontmatter (legacy persona Actions,
@@ -49,10 +50,8 @@ function openProjectsOf(tabs: readonly { cwd: string }[]): OpenProject[] {
   return [...byCwd.values()].sort((a, b) => a.name.localeCompare(b.name) || a.cwd.localeCompare(b.cwd))
 }
 
-const VIEWS = [{ key: 'personas', label: 'Personas' }, { key: 'tags', label: 'Tags' }] as const
-
 function AgentLibraryComponent() {
-  const [view, setView] = useState<'personas' | 'tags'>('personas')
+  const [view, setView] = useState<AgentsView>('agents')
   const [listExpanded, toggleListExpanded] = useAgentsListExpanded()
   const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agent personas'))
   const [selectedName, setSelectedName] = useState<string | null>(null)
@@ -61,6 +60,8 @@ function AgentLibraryComponent() {
   // A 'claude' deep link waiting for the personas: only the loaded list says whether a claude.md exists.
   const [claudeRequested, setClaudeRequested] = useState(false)
   const [filter, setFilter] = useState('')
+  // Its own text: a missions filter must not hide agents when the view switches back.
+  const [missionFilter, setMissionFilter] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [creating, setCreating] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -72,7 +73,7 @@ function AgentLibraryComponent() {
     setSelectedName(name)
   }, [])
   const openClaude = useCallback(() => {
-    setView('personas')
+    setView('agents')
     setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
     selectAgent(null)
     setShowClaude(true)
@@ -122,7 +123,7 @@ function AgentLibraryComponent() {
   }, [claudeRequested, personas, openClaude, selectAgent])
 
   // A "Search all config" pick for this tab (`agents:<name>`): once the personas have
-  // loaded, open the Personas view on that agent, clearing a filter that would hide it and
+  // loaded, open the Agents view on that agent, clearing a filter that would hide it and
   // dropping any unsaved draft / new row. A miss keeps the selection. Either way the
   // request is consumed.
   const focusTab = useConfigSearchFocus((st) => st.tab)
@@ -132,7 +133,7 @@ function AgentLibraryComponent() {
     if (focusTab !== 'agents' || !focusId || personas === null) return
     const name = focusId.startsWith('agents:') ? focusId.slice('agents:'.length) : null
     if (name && personas.some((p) => p.name === name)) {
-      setView('personas')
+      setView('agents')
       setFilter('')
       setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
       selectAgent(name)
@@ -140,8 +141,13 @@ function AgentLibraryComponent() {
     clearFocus()
   }, [focusTab, focusId, personas, clearFocus, selectAgent])
 
-  // The Personas | Tags switch lives inside the AGENTS FOLDER card (DESIGN_SPEC.md §5.3), so the
-  // card renders in both views; Tags swaps the list for nothing and the detail for TagLibrary.
+  const pick = (name: string) => {
+    setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
+    selectAgent(name)
+  }
+
+  // The view switch lives inside the AGENTS FOLDER card while an agent is open (DESIGN_SPEC.md §5.3).
+  // The roster and the Missions view carry it in their own headers.
   const undecidedCount = (personas ?? []).filter((p) => loadoutOf(p) === 'undecided').length
   const folderCard = (
     <ConfigFileCard
@@ -150,37 +156,28 @@ function AgentLibraryComponent() {
       path="~/.claude/agents/"
       note="The actor a session opens with — “you are acting as …”"
     >
-      {/* Same segmented pill as DocumentEditorPane's Document | Markdown switch. */}
-      <div
-        role="group"
-        aria-label="Agents view"
-        data-testid="agent-view-switch"
-        className="mt-1 self-start inline-flex items-center p-0.5 rounded bg-bg-hi border border-line"
-      >
-        {VIEWS.map((v) => (
-          <button
-            type="button"
-            key={v.key}
-            onClick={() => setView(v.key)}
-            aria-pressed={view === v.key}
-            className={`px-2.5 py-0.5 text-[11px] rounded transition-colors ${
-              view === v.key ? 'bg-bg text-fg font-medium shadow-sm' : 'text-fg-dim hover:text-fg'
-            }`}
-          >
-            {v.label}
-          </button>
-        ))}
-      </div>
+      <AgentsViewSwitch view={view} onView={setView} className="mt-1 self-start" />
       {undecidedCount > 0 && <span data-testid="agent-folder-undecided" className="mt-1 text-[11px] text-fg-dim">{undecidedCount} undecided</span>}
     </ConfigFileCard>
   )
-  if (view === 'tags') {
+  if (view === 'missions') {
     return (
-      <div className="flex flex-col h-full min-h-0">
-        <ConfigWorkbench
-          list={folderCard}
-          detail={<TagLibrary onOpenPersona={(name) => { selectAgent(name); setDraft(null); setCreating(false); setView('personas') }} />}
-        />
+      <div className="flex flex-col gap-6 p-6 h-full min-h-0 overflow-auto">
+        <div className="flex items-end gap-4">
+          <div className="flex-1 min-w-0">
+            <div className="text-[10.5px] font-semibold tracking-[0.1em] text-fg-faint uppercase">Missions · {TAG_LIBRARY.length} you start</div>
+            <h2 className="text-2xl font-semibold text-fg flex items-baseline gap-2.5 flex-wrap">
+              <span>Missions</span>
+              <span className="font-serif italic font-normal text-fg-dim">the job an agent is given</span>
+            </h2>
+          </div>
+          <AgentsViewSwitch view={view} onView={setView} />
+          <input
+            value={missionFilter} onChange={(e) => setMissionFilter(e.target.value)} placeholder="Filter" aria-label="Filter missions"
+            className="h-9 w-56 px-3 rounded-lg bg-bg-hi border border-line text-sm text-fg placeholder:text-fg-faint"
+          />
+        </div>
+        <MissionsView projects={openProjects} filter={missionFilter} onOpenAgent={(name) => { pick(name); setView('agents') }} />
       </div>
     )
   }
@@ -196,10 +193,6 @@ function AgentLibraryComponent() {
   const dirty = !!draft && !!saved && JSON.stringify(draft) !== JSON.stringify(toDraft(saved))
   const isNew = creating
 
-  const pick = (name: string) => {
-    setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
-    selectAgent(name)
-  }
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...(d ?? (saved ? toDraft(saved) : BLANK_DRAFT)), ...withToolEdit(patch) }))
   const create = () => { setShowClaude(false); setClaudeRequested(false); setDraft({ ...BLANK_DRAFT }); setCreating(true); setConfirmDelete(false) }
   const duplicate = () => {

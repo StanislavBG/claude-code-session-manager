@@ -26,7 +26,7 @@ async function mount(personas: AgentPersona[], filter = '') {
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => {
-    root.render(createElement(AgentRoster, { personas, filter, onFilterChange: () => {}, onOpen, onOpenClaude, onNew: () => {}, view: 'personas', onView: () => {} }))
+    root.render(createElement(AgentRoster, { personas, filter, onFilterChange: () => {}, onOpen, onOpenClaude, onNew: () => {}, view: 'agents', onView: () => {} }))
     await Promise.resolve()
   })
 }

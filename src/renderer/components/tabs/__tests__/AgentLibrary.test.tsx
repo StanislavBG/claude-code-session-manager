@@ -80,6 +80,7 @@ function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
   const api = {
     agents: {
       listPersonas: vi.fn().mockResolvedValue(personas),
+      listMissions: vi.fn().mockResolvedValue([]),
       savePersona: vi.fn().mockResolvedValue({ ok: true, path: '' }),
       deletePersona: vi.fn().mockResolvedValue({ ok: true }),
       onChanged: vi.fn((handler: () => void) => {
@@ -218,7 +219,7 @@ describe('AgentLibrary', () => {
     expect(rowNames.some((t) => t.startsWith('builder'))).toBe(false)
   })
 
-  it('re-fetches personas when agents:changed fires — Tag Library edits the same file from its own side', async () => {
+  it('re-fetches personas when agents:changed fires — another writer can change the same file', async () => {
     const { api, emitChanged } = installWindowApiMock()
     const el = await mount()
     expect(api.agents.listPersonas).toHaveBeenCalledTimes(1)
@@ -425,24 +426,27 @@ describe('AgentLibrary', () => {
     expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('builder')
   })
 
-  it('the Personas | Tags switch lives in the AGENTS FOLDER card and swaps in the Tags view', async () => {
+  it('the Agents | Missions switch lives in the AGENTS FOLDER card, swaps in Missions and swaps back', async () => {
     const el = await mount()
     const card = () => el.querySelector('[data-testid="config-file-card"]')!
     const pill = card().querySelector('[data-testid="agent-view-switch"]')!
     expect(pill.getAttribute('role')).toBe('group')
     expect(pill.className).toContain('rounded')
     expect(pill.className).toContain('bg-bg-hi')
-    const btn = (label: string) => Array.from(card().querySelectorAll('[data-testid="agent-view-switch"] button')).find((b) => b.textContent === label) as HTMLButtonElement
-    expect(btn('Personas').getAttribute('aria-pressed')).toBe('true')
-    expect(btn('Personas').className).toContain('shadow-sm')
-    expect(btn('Tags').getAttribute('aria-pressed')).toBe('false')
-    await act(async () => { btn('Tags').click(); await Promise.resolve() })
-    expect(btn('Tags').getAttribute('aria-pressed')).toBe('true')
-    expect(btn('Tags').className).toContain('shadow-sm')
-    expect(btn('Personas').getAttribute('aria-pressed')).toBe('false')
+    const btn = (label: string) => Array.from(el.querySelectorAll('[data-testid="agent-view-switch"] button')).find((b) => b.textContent === label) as HTMLButtonElement
+    expect(btn('Agents').getAttribute('aria-pressed')).toBe('true')
+    expect(btn('Agents').className).toContain('shadow-sm')
+    expect(btn('Missions').getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { btn('Missions').click(); await Promise.resolve() })
+    expect(btn('Missions').getAttribute('aria-pressed')).toBe('true')
+    expect(btn('Missions').className).toContain('shadow-sm')
+    expect(btn('Agents').getAttribute('aria-pressed')).toBe('false')
     expect(el.querySelector('[data-agent-row]')).toBeNull()
-    expect(el.querySelector('[data-testid="config-file-card"]')).toBeTruthy()
-    expect(el.textContent).toContain('agents carrying this tag')
+    expect(el.querySelector('[data-testid="missions-view"]')).toBeTruthy()
+    await act(async () => { btn('Agents').click(); await Promise.resolve() })
+    expect(el.querySelector('[data-testid="missions-view"]')).toBeNull()
+    expect(card()).toBeTruthy()
+    expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('builder')
   })
 
   it('a shadowed persona: no scope switch, no pill, the shadowed notice names the project', async () => {
@@ -540,13 +544,13 @@ describe('AgentLibrary claude page', () => {
     expect(roster(el)).toBeTruthy()
   })
 
-  it('the select event opens it, also over an open agent sheet and from the Tags view', async () => {
+  it('the select event opens it, also over an open agent sheet and from the Missions view', async () => {
     const el = await mount()
     expect(sheetTitle(el)).toContain('builder')
     await select('claude')
     expect(page(el)).toBeTruthy()
     await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '← All agents'))
-    await click(Array.from(el.querySelectorAll('[data-testid="agent-view-switch"] button')).find((b) => b.textContent === 'Tags'))
+    await click(Array.from(el.querySelectorAll('[data-testid="agent-view-switch"] button')).find((b) => b.textContent === 'Missions'))
     expect(roster(el)).toBeNull()
     await select('claude')
     expect(page(el)).toBeTruthy()

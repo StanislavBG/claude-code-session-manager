@@ -114,6 +114,29 @@ const CHIPS: { key: Chip; label: string }[] = [
   { key: 'unbound', label: 'Unbound' },
 ]
 
+/** The views of the Agents page, in switch order. The one list: a new view is one entry here. */
+const AGENTS_VIEWS = [{ key: 'agents', label: 'Agents' }, { key: 'missions', label: 'Missions' }] as const
+export type AgentsView = (typeof AGENTS_VIEWS)[number]['key']
+
+/** The Agents page's view switch — same segmented pill as DocumentEditorPane's Document | Markdown switch. */
+export function AgentsViewSwitch({ view, onView, className = '' }: { view: AgentsView; onView: (v: AgentsView) => void; className?: string }) {
+  return (
+    <div
+      role="group" aria-label="Agents view" data-testid="agent-view-switch"
+      className={`inline-flex items-center p-0.5 rounded bg-bg-hi border border-line ${className}`}
+    >
+      {AGENTS_VIEWS.map((v) => (
+        <button
+          type="button" key={v.key} onClick={() => onView(v.key)} aria-pressed={view === v.key}
+          className={`px-2.5 py-0.5 text-[11px] rounded transition-colors ${view === v.key ? 'bg-bg text-fg font-medium shadow-sm' : 'text-fg-dim hover:text-fg'}`}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export interface AgentRosterProps {
   personas: readonly AgentPersona[]
   filter: string
@@ -122,9 +145,8 @@ export interface AgentRosterProps {
   /** Open the page of the built-in claude card. */
   onOpenClaude: () => void
   onNew: () => void
-  /** Personas | Tags switch. */
-  view: 'personas' | 'tags'
-  onView: (v: 'personas' | 'tags') => void
+  view: AgentsView
+  onView: (v: AgentsView) => void
 }
 
 export function AgentRoster({ personas, filter, onFilterChange, onOpen, onOpenClaude, onNew, view, onView }: AgentRosterProps) {
@@ -199,16 +221,7 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onOpenCl
             <span className="text-[13px] font-normal text-fg-dim">The actor a session opens with — “you are acting as …”</span>
           </h2>
         </div>
-        <div role="group" aria-label="Agents view" data-testid="agent-view-switch" className="inline-flex items-center p-0.5 rounded bg-bg-hi border border-line">
-          {(['personas', 'tags'] as const).map((k) => (
-            <button
-              type="button" key={k} onClick={() => onView(k)} aria-pressed={view === k}
-              className={`px-2.5 py-0.5 text-[11px] rounded transition-colors ${view === k ? 'bg-bg text-fg font-medium shadow-sm' : 'text-fg-dim hover:text-fg'}`}
-            >
-              {k === 'personas' ? 'Personas' : 'Tags'}
-            </button>
-          ))}
-        </div>
+        <AgentsViewSwitch view={view} onView={onView} />
         <input
           value={filter} onChange={(e) => onFilterChange(e.target.value)} placeholder="Filter agents, tools, packs" aria-label="Filter agents"
           className="h-9 w-56 px-3 rounded-lg bg-bg-hi border border-line text-sm text-fg placeholder:text-fg-faint"

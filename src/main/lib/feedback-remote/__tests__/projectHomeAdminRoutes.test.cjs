@@ -198,27 +198,31 @@ test('no Project Home or macro admin route can decide, approve or retry a review
 });
 
 describe('review write auto-approves a scripted press entry', () => {
+  const videoReview = require('../../project-pages/videoReview.cjs');
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
-  async function dispatched(cwd, id) {
-    const r = await require('../../project-pages/videoReview.cjs').recordDispatch(cwd, id, { macroId: 'builtin-demo-video', stage: 'review' });
+  async function dispatched(cwd, id, extra = {}) {
+    const r = await videoReview.recordDispatch(cwd, id, { macroId: 'builtin-demo-video', stage: 'review', ...extra });
     expect(r.ok).toBe(true);
   }
-  function setupWith(runs) {
+  /** runs: the run record; sources: { epicId: saved Epic source } of the active index. */
+  function setupWith(cwd, runs, sources = {}) {
     const http = makeFakeAdminHttp();
     const autoApproveScripted = vi.fn(async () => ({ ok: true, stage: 'final', slug: 's' }));
     const audit = [];
+    const recordScriptRun = vi.fn();
     registerAdminRoute(http, {
-      findScriptRun: (_c, q) => runs[q.entryId] ?? null,
+      videoScriptPress: { listScriptRuns: () => ({ [cwd]: runs }), recordScriptRun },
+      readActiveIndex: () => ({ sessions: Object.fromEntries(Object.entries(sources).map(([id, source]) => [id, { status: 'active', source }])) }),
       autoApproveScripted,
       appendAuditEvent: (k, f) => audit.push([k, f]),
     });
-    return { http, autoApproveScripted, audit };
+    return { http, autoApproveScripted, audit, recordScriptRun };
   }
 
   test('ledger entry: auto-approved once, audited, 200 autoApproved', async () => {
     const cwd = await mkProjectCwd();
     const caller = { pipeline: 'blog' };
-    const { http, autoApproveScripted, audit } = setupWith({ 'vid-a1': { entryId: 'vid-a1', epicId: 'e1', caller } });
+    const { http, autoApproveScripted, audit } = setupWith(cwd, [{ entryId: 'vid-a1', epicId: 'e1', caller }]);
     await dispatched(cwd, 'vid-a1');
     const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-a1', text: 'draft', images: [{ base64: PNG }] } });
     expect(r.status).toBe(200);
@@ -230,7 +234,7 @@ describe('review write auto-approves a scripted press entry', () => {
 
   test('ledger entry whose approve fails: still 200 with autoApproveError', async () => {
     const cwd = await mkProjectCwd();
-    const { http, autoApproveScripted } = setupWith({ 'vid-a2': { entryId: 'vid-a2', epicId: 'e2' } });
+    const { http, autoApproveScripted } = setupWith(cwd, [{ entryId: 'vid-a2', epicId: 'e2' }]);
     autoApproveScripted.mockResolvedValueOnce({ ok: false, error: 'busy' });
     await dispatched(cwd, 'vid-a2');
     const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-a2', text: 'draft', images: [{ base64: PNG }] } });
@@ -240,11 +244,64 @@ describe('review write auto-approves a scripted press entry', () => {
 
   test('human press entry (no ledger run): untouched', async () => {
     const cwd = await mkProjectCwd();
-    const { http, autoApproveScripted, audit } = setupWith({});
+    const { http, autoApproveScripted, audit } = setupWith(cwd, []);
     await dispatched(cwd, 'vid-h1');
     const r = await http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId: 'vid-h1', text: 'draft', images: [{ base64: PNG }] } });
     expect(r.status).toBe(200);
     expect(r.body).not.toHaveProperty('autoApproved');
+    expect(autoApproveScripted).not.toHaveBeenCalled();
+    expect(audit).toEqual([]);
+  });
+
+  const scriptSource = (extra = {}) => ({
+    macroId: 'builtin-demo-video', startedBy: { kind: 'script', route: '/admin/project-home/videos/run', caller: { pipeline: 'blog' } }, ...extra,
+  });
+  const write = (http, cwd, videoId) => http.call('POST', '/admin/project-home/videos/review/write', { body: { cwd, videoId, text: 'draft', images: [{ base64: PNG }] } });
+
+  test('script-started entry missing from the run record: approved, and then recorded', async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted, audit, recordScriptRun } = setupWith(cwd, [], { e1: scriptSource({ externalRef: 'post:a' }) });
+    await dispatched(cwd, 'vid-u1', { epicId: 'e1', slug: 'demo-1', extraInstructions: 'Video kind: Blog post' });
+    const r = await write(http, cwd, 'vid-u1');
+    expect(r.status).toBe(200);
+    expect(r.body.autoApproved).toBe(true);
+    expect(autoApproveScripted).toHaveBeenCalledTimes(1);
+    expect(recordScriptRun).toHaveBeenCalledWith(cwd, {
+      entryId: 'vid-u1', epicId: 'e1', slug: 'demo-1', kind: 'Blog post', at: expect.any(String), externalRef: 'post:a', caller: { pipeline: 'blog' },
+    });
+    expect(audit).toEqual([['admin_video_script_auto_approve', expect.objectContaining({ route: '/admin/project-home/videos/review/write', entryId: 'vid-u1', epicId: 'e1', ok: true, stage: 'final' })]]);
+  });
+
+  test('duplicate of a saved video: closed, answered with supersededBy, never approved', async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted, audit } = setupWith(cwd, [], { e1: scriptSource({ externalRef: 'post:a' }), e2: scriptSource({ externalRef: 'post:a' }) });
+    await dispatched(cwd, 'vid-w', { epicId: 'e1' });
+    const dir = path.join(cwd, 'session-manager-operations', 'project-pages', 'videos', 'vid-w');
+    for (const f of ['index.html', 'meta.json']) fs.writeFileSync(path.join(dir, f), '{}');
+    await dispatched(cwd, 'vid-d', { epicId: 'e2' });
+    const r = await write(http, cwd, 'vid-d');
+    expect(r.body).toEqual({ ok: true, entryId: 'vid-d', status: 'superseded', supersededBy: 'vid-w' });
+    expect(autoApproveScripted).not.toHaveBeenCalled();
+    expect(audit.map((a) => a[1])).toEqual([expect.objectContaining({ entryId: 'vid-d', ok: true, supersededBy: 'vid-w' })]);
+  });
+
+  test('duplicate of a draft that still waits: left waiting, not approved', async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted } = setupWith(cwd, [{ entryId: 'vid-w', epicId: 'e1', externalRef: 'post:a' }], { e2: scriptSource({ externalRef: 'post:a' }) });
+    await dispatched(cwd, 'vid-w', { epicId: 'e1' });
+    await dispatched(cwd, 'vid-d', { epicId: 'e2' });
+    autoApproveScripted.mockResolvedValueOnce({ ok: false, error: 'busy', activeSlug: 'x' });
+    expect((await write(http, cwd, 'vid-w')).body.autoApproveError).toBe('busy');
+    const r = await write(http, cwd, 'vid-d');
+    expect(r.body).toEqual({ ok: true, entryId: 'vid-d', status: 'waiting', waitingFor: 'vid-w' });
+    expect(autoApproveScripted).toHaveBeenCalledTimes(1);
+  });
+
+  test("a person's Review first entry gets no approval and stays waiting", async () => {
+    const cwd = await mkProjectCwd();
+    const { http, autoApproveScripted, audit } = setupWith(cwd, [], { e1: { macroId: 'builtin-demo-video', producer: 'new-epic-ui' } });
+    await dispatched(cwd, 'vid-p', { epicId: 'e1', extraInstructions: 'Video kind: Blog post' });
+    expect((await write(http, cwd, 'vid-p')).body).toEqual({ ok: true, entryId: 'vid-p', status: 'waiting' });
     expect(autoApproveScripted).not.toHaveBeenCalled();
     expect(audit).toEqual([]);
   });

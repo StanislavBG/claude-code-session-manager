@@ -546,10 +546,11 @@ function makeMatrixHandler(run) {
 /**
  * Saves review material for one review-stage video entry. Never records a
  * decision: a body carrying any decision-shaped key is refused outright.
- * Exception: an entry the scripted-press ledger owns (POST /admin/project-home/videos/run,
- * videoScriptPress.findScriptRun) is auto-approved after the write
- * (videoReviewIpc.autoApproveScripted) so a scripted build follows with no human;
- * the answer adds autoApproved:true or autoApproveError, the write still answers 200.
+ * Exception: an entry a script started (POST /admin/project-home/videos/run,
+ * scriptedEntries.scriptedEntryOf) is settled after the write
+ * (scriptedApprovalRetry.settleScriptedEntry) so a scripted build follows with no human;
+ * the answer adds autoApproved:true, supersededBy (closed as a duplicate of that entry),
+ * waitingFor (that entry builds first) or autoApproveError; the write still answers 200.
  */
 async function reviewWriteHandler(req, res, deps = {}) {
   let raw;
@@ -616,34 +617,22 @@ async function reviewWriteHandler(req, res, deps = {}) {
 }
 
 /**
- * Auto-approves a scripted press's freshly written draft. {} for a human press's entry.
+ * Settles a script-started entry's freshly written draft. {} for a human press's entry.
  * @param {string} cwd @param {string} entryId @param {any} deps
  */
 async function maybeAutoApproveScripted(cwd, entryId, deps) {
-  const findScriptRun = deps.findScriptRun
-    || ((c, q) => require('../project-pages/videoScriptPress.cjs').findScriptRun(c, q));
-  const run = findScriptRun(cwd, { entryId });
-  if (!run) return {};
-  const autoApprove = deps.autoApproveScripted
-    || ((c, id, o) => require('../project-pages/videoReviewIpc.cjs').autoApproveScripted(c, id, o));
-  const audit = deps.appendAuditEvent
-    || ((k, f) => require('../telemetry/auditLog.cjs').appendAuditEvent(k, f));
-  const caller = run.caller;
-  let r;
   try {
-    r = await autoApprove(cwd, entryId, caller === undefined ? {} : { caller });
+    const entry = await require('../project-pages/scriptedEntries.cjs').scriptedEntryOf(cwd, entryId, deps);
+    if (!entry) return {};
+    const r = await require('../project-pages/scriptedApprovalRetry.cjs')
+      .settleScriptedEntry(cwd, entry, { ...deps, route: '/admin/project-home/videos/review/write' });
+    if (r.supersededBy) return { supersededBy: r.supersededBy };
+    if (r.ok) return { autoApproved: true };
+    if (r.waitingFor) return { waitingFor: r.waitingFor };
+    return r.error ? { autoApproveError: r.error } : {};
   } catch (e) {
-    r = { ok: false, error: e?.message ?? 'auto-approve failed' };
+    return { autoApproveError: e?.message ?? 'auto-approve failed' };
   }
-  const ok = !!(r && r.ok);
-  const error = ok ? null : String(r?.error ?? 'auto-approve failed');
-  try {
-    audit('admin_video_script_auto_approve', {
-      route: '/admin/project-home/videos/review/write', cwd, entryId, epicId: run.epicId ?? null,
-      ok, ...(error ? { error } : { stage: r.stage ?? null }), ...(caller ? { caller } : {}),
-    });
-  } catch { /* audit is best-effort */ }
-  return ok ? { autoApproved: true } : { autoApproveError: error };
 }
 
 /** Returns a refusal reason for an outcome body, or null when it is valid. */

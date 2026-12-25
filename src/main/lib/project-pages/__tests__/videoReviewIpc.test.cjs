@@ -589,14 +589,14 @@ test('autoApproveScripted: its own running review row, numbered as in the real q
 });
 
 // ── scriptedApprovalRetry ──
-const { retryScriptedApprovals, MAX_FAILURES, _resetForTests } = require('../scriptedApprovalRetry.cjs');
+const { settleScriptedEntry, retryScriptedApprovals, MAX_FAILURES, _resetForTests } = require('../scriptedApprovalRetry.cjs');
 
 function retryDeps(ctx, over = {}) {
   _resetForTests();
   return {
     videoScriptPress: {
       listScriptRuns: () => ({ [ctx.cwd]: [{ entryId: ENTRY, epicId: 'e1', caller }] }),
-      isVideoScriptSwitchOn: () => true,
+      listSwitchedOnProjects: () => [ctx.cwd],
     },
     readActiveIndex: ctx.deps.readActiveIndex,
     appendAuditEvent: vi.fn(),
@@ -621,7 +621,7 @@ test('retry: a refused approval waits while something builds, then dispatches ex
 test('retry: switch off or a completed session is left alone', async () => {
   const off = await setup();
   const press = retryDeps(off).videoScriptPress;
-  await retryScriptedApprovals(retryDeps(off, { videoScriptPress: { ...press, isVideoScriptSwitchOn: () => false } }));
+  await retryScriptedApprovals(retryDeps(off, { videoScriptPress: { ...press, listSwitchedOnProjects: () => [] } }));
   expect(off.deps.createPrd).not.toHaveBeenCalled();
   const closed = await setup({ epicStatus: 'completed' });
   expect(await retryScriptedApprovals(retryDeps(closed))).toEqual({ approved: [], failed: [] });
@@ -631,11 +631,193 @@ test('retry: switch off or a completed session is left alone', async () => {
 test('retry: one build per project per pass, and other errors stop after MAX_FAILURES', async () => {
   const ctx = await setup();
   const listScriptRuns = () => ({ [ctx.cwd]: ['vid-1', 'vid-2'].map((entryId) => ({ entryId, epicId: 'e1' })) });
-  const review = { readReview: async () => ({ status: 'waiting', dispatch: { epicId: 'e1' } }) };
-  const base = { videoScriptPress: { listScriptRuns, isVideoScriptSwitchOn: () => true }, videoReview: review };
+  const review = { listReviews: async () => ['vid-1', 'vid-2'].map((entryId) => ({ entryId, status: 'waiting', dispatch: { epicId: 'e1' } })) };
+  const base = { videoScriptPress: { listScriptRuns, listSwitchedOnProjects: () => [ctx.cwd] }, videoReview: review };
   expect(await retryScriptedApprovals(retryDeps(ctx, { ...base, autoApproveScripted: async () => ({ ok: true }) }))).toEqual({ approved: ['vid-1'], failed: [] });
   const bad = vi.fn(async () => { throw new Error('boom'); });
   const deps = retryDeps(ctx, { ...base, autoApproveScripted: bad });
   for (let i = 0; i < MAX_FAILURES + 2; i++) await retryScriptedApprovals(deps);
   expect(bad).toHaveBeenCalledTimes(MAX_FAILURES * 2);
+});
+
+// ── scriptedApprovalRetry: entries the run record misses, and duplicates ──
+const videoScriptPress = require('../videoScriptPress.cjs');
+const DEMO = 'builtin-demo-video';
+const BLOG = 'Video kind: Blog post\nVideo target: posts/a.md';
+
+/**
+ * A project whose switch is on, over the real switch and run-record files.
+ * add(id, { ref, source, extra }) makes a waiting entry with its own Epic `e-<id>`.
+ */
+async function scriptedProject() {
+  vi.stubEnv('SM_SCHEDULER_HOME', await mkTmpCwd());
+  videoScriptPress._resetForTests();
+  _resetForTests();
+  const cwd = await mkTmpCwd();
+  videoScriptPress.setVideoScriptSwitch(cwd, true, { via: 'ui' });
+  const sessions = {};
+  const readActiveIndex = () => ({ sessions });
+  const jobs = [];
+  const createPrd = vi.fn(async () => ({ ok: true }));
+  registerVideoReviewIpc({ handle: () => {} }, {
+    schemas, validatePath: (p) => p, readActiveIndex, createPrd,
+    loadJobs: async () => jobs, readHistoryTail: async () => '',
+    archivePrd: async () => ({}), listMacros: async () => [],
+    appendResponseEventWithReason: async () => ({ ok: true }),
+    checkProjectVideoToolRunnable: async () => ({ ok: true }),
+  });
+  const deps = { readActiveIndex, appendAuditEvent: vi.fn(), writeLog: vi.fn() };
+  const dispatch = async (id, { ref, source, extra = BLOG } = {}) => {
+    sessions[`e-${id}`] = {
+      status: 'active',
+      source: source || { macroId: DEMO, startedBy: { kind: 'script', route: '/admin/project-home/videos/run', caller }, ...(ref ? { externalRef: ref } : {}) },
+    };
+    expect((await videoReview.recordDispatch(cwd, id, { macroId: DEMO, epicId: `e-${id}`, slug: `draft-${id}`, stage: 'review', extraInstructions: extra })).ok).toBe(true);
+  };
+  const add = async (id, opts) => {
+    await dispatch(id, opts);
+    expect((await videoReview.writeMaterial(cwd, id, { text: SCRIPT_JSON, images: [{ bytes: PNG }] })).ok).toBe(true);
+  };
+  const review = (id) => videoReview.readReview(cwd, id);
+  const status = async (id) => (await review(id)).status;
+  /** The queue row of an approved entry's final run. */
+  const finalJob = async (id, state) => {
+    const { slug } = (await review(id)).dispatch;
+    jobs.splice(0, jobs.length, { slug, macroId: DEMO, cwd, status: state, finishedAt: new Date().toISOString() });
+  };
+  return { cwd, sessions, jobs, createPrd, deps, dispatch, add, review, status, finalJob, run: (over) => retryScriptedApprovals({ ...deps, ...over }) };
+}
+afterEach(() => { vi.unstubAllEnvs(); videoScriptPress._resetForTests(); });
+
+test('retry: an entry the run record misses is approved, then recorded', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-u', { ref: 'post:a' });
+  expect(await p.run()).toEqual({ approved: ['vid-u'], failed: [] });
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(videoScriptPress.findScriptRun(p.cwd, { entryId: 'vid-u' })).toMatchObject({
+    epicId: 'e-vid-u', slug: 'draft-vid-u', kind: 'Blog post', externalRef: 'post:a', caller,
+  });
+  expect(p.deps.appendAuditEvent).toHaveBeenCalledWith('admin_video_script_auto_approve', expect.objectContaining({ route: 'retry', entryId: 'vid-u', ok: true, stage: 'final' }));
+});
+
+test('composed: a timed-out launch, its draft written through the route, exactly one final build', async () => {
+  const p = await scriptedProject();
+  const routes = {};
+  require('../../../config.cjs').addAllowedRoot(p.cwd);
+  require('../../feedback-remote/projectHomeAdminRoutes.cjs')
+    .registerAdminRoute({ registerRoute: (m, url, fn) => { routes[url] = fn; } }, p.deps);
+  const writeDraft = async (videoId) => {
+    const raw = Buffer.from(JSON.stringify({ cwd: p.cwd, videoId, text: SCRIPT_JSON, images: [{ base64: PNG.toString('base64') }] }));
+    const req = { on(ev, cb) { if (ev === 'data') cb(raw); if (ev === 'end') cb(); return req; }, destroy() {} };
+    let body;
+    await routes['/admin/project-home/videos/review/write'](req, { writeHead() {}, end(b) { body = JSON.parse(b); } }, new URLSearchParams());
+    return body;
+  };
+  await p.dispatch('vid-late', { ref: 'post:a' });
+  await p.dispatch('vid-mine', { source: { macroId: DEMO, producer: 'new-epic-ui' } });
+  expect(videoScriptPress.findScriptRun(p.cwd, { entryId: 'vid-late' })).toBeNull();
+  expect(await writeDraft('vid-late')).toMatchObject({ ok: true, status: 'approved', autoApproved: true });
+  expect(await writeDraft('vid-mine')).toEqual({ ok: true, entryId: 'vid-mine', status: 'waiting' });
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(p.createPrd.mock.calls[0][0].goal).toContain('Replace entry: vid-late');
+  expect(await p.status('vid-mine')).toBe('waiting');
+});
+
+for (const ref of ['post:a', undefined]) {
+  const name = ref ? 'with an externalRef' : 'without an externalRef';
+
+  test(`retry ${name}: a duplicate is closed only after its winner builds`, async () => {
+    const p = await scriptedProject();
+    await p.add('vid-old', { ref });
+    await p.add('vid-new', { ref });
+    p.jobs.push({ slug: 'other-video', macroId: DEMO, cwd: p.cwd, status: 'running' });
+    expect(await p.run()).toEqual({ approved: [], failed: [] });
+    expect([await p.status('vid-old'), await p.status('vid-new')]).toEqual(['waiting', 'waiting']);
+    p.jobs.length = 0;
+    expect(await p.run()).toEqual({ approved: ['vid-new'], failed: [] });
+    expect((await p.review('vid-old')).decision).toMatchObject({ decision: 'superseded', supersededBy: 'vid-new', by: { via: 'script', caller } });
+    expect(p.createPrd).toHaveBeenCalledTimes(1);
+    expect(p.deps.appendAuditEvent.mock.calls.map((c) => c[1].supersededBy)).toEqual([undefined, 'vid-new']);
+  });
+
+  test(`retry ${name}: a winner whose final job failed hands over to the waiting duplicate`, async () => {
+    const p = await scriptedProject();
+    await p.add('vid-old', { ref });
+    await p.add('vid-new', { ref });
+    expect((await autoApproveScripted(p.cwd, 'vid-new')).ok).toBe(true);
+    await p.finalJob('vid-new', 'failed');
+    expect(await p.run()).toEqual({ approved: ['vid-old'], failed: [] });
+    expect(p.createPrd).toHaveBeenCalledTimes(2);
+  });
+
+  test(`retry ${name}: a winner whose approval keeps failing hands over, and is closed once that one builds`, async () => {
+    const p = await scriptedProject();
+    for (const id of ['vid-1', 'vid-2', 'vid-3']) await p.add(id, { ref });
+    const autoApprove = vi.fn(async (cwd, id, o) => (id === 'vid-3' ? { ok: false, error: 'boom' } : autoApproveScripted(cwd, id, o)));
+    for (let i = 0; i < MAX_FAILURES - 1; i++) expect(await p.run({ autoApproveScripted: autoApprove })).toEqual({ approved: [], failed: ['vid-3'] });
+    expect(await p.status('vid-2')).toBe('waiting');
+    await p.run({ autoApproveScripted: autoApprove });
+    await p.run({ autoApproveScripted: autoApprove });
+    expect(await Promise.all(['vid-1', 'vid-2', 'vid-3'].map(p.status))).toEqual(['superseded', 'approved', 'superseded']);
+    expect(p.createPrd).toHaveBeenCalledTimes(1);
+  });
+}
+
+test('retry: duplicates are closed while another build runs, a closed session\'s too', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-dup', { ref: 'post:a' });
+  await p.add('vid-win', { ref: 'post:a' });
+  await p.add('vid-other', { ref: 'post:b' });
+  expect((await autoApproveScripted(p.cwd, 'vid-win')).ok).toBe(true);
+  await p.finalJob('vid-win', 'running');
+  p.sessions['e-vid-dup'].status = 'completed';
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(await p.status('vid-dup')).toBe('superseded');
+  expect(await p.status('vid-other')).toBe('waiting');
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+});
+
+test('two duplicates settled at the same moment start one build', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-old', { ref: 'post:a' });
+  await p.add('vid-new', { ref: 'post:a' });
+  const settle = (entryId) => settleScriptedEntry(p.cwd, { entryId }, { ...p.deps, route: 'retry' });
+  const [won, lost] = await Promise.all([settle('vid-new'), settle('vid-old')]);
+  expect(won).toMatchObject({ ok: true, stage: 'final' });
+  expect(lost).toEqual({ ok: true, supersededBy: 'vid-new' });
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+});
+
+test('retry: different videos start one build per pass', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-a', { ref: 'post:a' });
+  await p.add('vid-b', { ref: 'post:b' });
+  expect((await p.run()).approved).toHaveLength(1);
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect((await p.run()).approved).toHaveLength(1);
+  expect(p.createPrd).toHaveBeenCalledTimes(2);
+});
+
+test('retry: a project that cannot be listed is logged and the next one is still handled', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-u');
+  const broken = await mkTmpCwd();
+  fs.mkdirSync(path.join(broken, 'session-manager-operations/project-pages'));
+  fs.writeFileSync(path.join(broken, 'session-manager-operations/project-pages/videos'), 'not a folder');
+  const press = { ...videoScriptPress, listSwitchedOnProjects: () => [broken, p.cwd] };
+  expect(await p.run({ videoScriptPress: press })).toEqual({ approved: ['vid-u'], failed: [] });
+  expect(p.deps.writeLog).toHaveBeenCalledTimes(1);
+  expect(p.deps.writeLog.mock.calls[0][0].meta.cwd).toBe(broken);
+});
+
+test('retry: switch off, or an entry a person started, stays waiting', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-mine', { source: { macroId: DEMO, producer: 'new-epic-ui' } });
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  await p.add('vid-u');
+  videoScriptPress.setVideoScriptSwitch(p.cwd, false, { via: 'ui' });
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect([await p.status('vid-mine'), await p.status('vid-u')]).toEqual(['waiting', 'waiting']);
+  expect(p.createPrd).not.toHaveBeenCalled();
 });

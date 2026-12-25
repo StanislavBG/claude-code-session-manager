@@ -22,9 +22,11 @@
  *     by.via 'agent', and only on a verified human quote.
  *   (Both land in later PRDs.) Any other write is outside the law and reads as
  *   by.via 'unknown'. The switch is a consent gate, not a sandbox.
- * The ledger's ONLY writer is the scripted-press route
- * POST /admin/project-home/videos/run; it refuses presses while the switch is
- * off and reads the ledger to answer a run's status by entry id.
+ * The ledger has two writers: the scripted-press route
+ * POST /admin/project-home/videos/run, which refuses presses while the switch
+ * is off and reads the ledger to answer a run's status by entry id; and the
+ * approval pass (scriptedApprovalRetry.cjs settleScriptedEntry), which adds an
+ * approved script-started entry the route never recorded (its launch timed out).
  *
  * Switching off keeps the entry (enabled:false + changedAt). Switch reads are
  * cached by file mtime; a missing or corrupt file reads as all-off / empty
@@ -129,6 +131,15 @@ function isVideoScriptSwitchOn(cwd) {
   }
 }
 
+/** Absolute cwds whose switch is on; [] when unreadable. Never throws. */
+function listSwitchedOnProjects() {
+  try {
+    return Object.entries(readSwitches()).filter(([, entry]) => entry.enabled).map(([cwd]) => cwd);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * One of the two sanctioned writers only (see header). Records
  * { enabled, changedAt, by }; switching off keeps the entry. An invalid `by`
@@ -207,7 +218,7 @@ function readRuns() {
 }
 
 /**
- * The scripted-press route's write (see header). Appends the run (an earlier
+ * The ledger's write (its two writers: see header). Appends the run (an earlier
  * run with the same entryId is replaced), keeps the newest
  * MAX_RUNS_PER_PROJECT for the project, and returns the stored record.
  * Throws on a malformed cwd or run before any write.
@@ -265,6 +276,7 @@ module.exports = {
   getVideoScriptSwitch,
   setVideoScriptSwitch,
   isVideoScriptSwitchOn,
+  listSwitchedOnProjects,
   recordScriptRun,
   findScriptRun,
   listScriptRuns,

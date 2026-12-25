@@ -143,3 +143,15 @@ test('ledger keeps a valid caller and fromEpicId; drops an invalid caller; legac
   vsp.recordScriptRun('/p/a', { ...base, entryId: 'c3', epicId: 'ep3' });
   expect(vsp.findScriptRun('/p/a', { entryId: 'c3' })).toEqual({ ...base, entryId: 'c3', epicId: 'ep3' });
 });
+
+test('listSwitchedOnProjects names only the projects whose switch is on, and never throws', () => {
+  expect(vsp.listSwitchedOnProjects()).toEqual([]);
+  vsp.setVideoScriptSwitch('/p/a', true, { via: 'ui' });
+  vsp.setVideoScriptSwitch('/p/b', true, AGENT_BY);
+  vsp.setVideoScriptSwitch('/p/c', true, { via: 'ui' });
+  vsp.setVideoScriptSwitch('/p/c', false, { via: 'ui' });
+  expect(vsp.listSwitchedOnProjects()).toEqual(['/p/a', '/p/b']);
+  fs.writeFileSync(videoScriptSwitchesPath(), 'not json');
+  vsp._resetForTests();
+  expect(vsp.listSwitchedOnProjects()).toEqual([]);
+});

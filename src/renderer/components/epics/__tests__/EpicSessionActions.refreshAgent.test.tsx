@@ -62,7 +62,7 @@ describe('EpicSessionActions — Update agent', () => {
     expect(btn(el)?.textContent).toBe('Update agent')
     await act(async () => { btn(el)!.click() })
     expect(refreshAgentSnapshot).toHaveBeenCalledWith({ cwd: CWD, epicId: EPIC })
-    expect(showSpy).toHaveBeenCalledWith('info', expect.stringMatching(/updated/i))
+    expect(showSpy).toHaveBeenCalledWith('info', 'Agent updated to its current version.')
     expect((usePromptSessions.getState().sessions[EPIC] as any).agentSnapshotId).toBe('new')
   })
 

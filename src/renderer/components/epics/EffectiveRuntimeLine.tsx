@@ -20,7 +20,7 @@ function epicModelSegment(model: string): ModelSegment {
   const isId = family !== null && model.startsWith('claude-')
   return {
     text: isId ? `${family} → ${model} (this session)` : `${model} · resolved by the CLI at launch (this session)`,
-    title: `This session's model was chosen on the New Session card${isId ? ` (${prettyModel(model)})` : ''} and is passed to the CLI as --model, overriding the agent persona.`,
+    title: `This session's model was chosen on the New Session card${isId ? ` (${prettyModel(model)})` : ''} and is passed to the CLI as --model, overriding the agent's own model.`,
   }
 }
 
@@ -28,8 +28,8 @@ function modelSegment(info: EffectiveModelInfo): ModelSegment {
   if (info.epicModel) return epicModelSegment(info.epicModel)
   if (info.modelSource === 'fallback') {
     return {
-      text: `${FALLBACK_DISPLAY_MODEL} · persona not found`,
-      title: `Agent "${info.agentType}" has no matching persona file — this session would launch at the fallback model (${FALLBACK_DISPLAY_MODEL}), not a real per-persona choice.`,
+      text: `${FALLBACK_DISPLAY_MODEL} · agent not found`,
+      title: `Agent "${info.agentType}" has no matching agent file — this session would launch at the fallback model (${FALLBACK_DISPLAY_MODEL}), not a model the agent chose.`,
     }
   }
 
@@ -41,14 +41,14 @@ function modelSegment(info: EffectiveModelInfo): ModelSegment {
     const concrete = prettyModel(info.resolvedModelId)
     return {
       text: `${info.resolvedModelId} → ${concrete} (pinned)`,
-      title: `This persona pins the exact model ${info.resolvedModelId} (${concrete}) — no alias for the CLI to resolve at launch.`,
+      title: `This agent pins the exact model ${info.resolvedModelId} (${concrete}) — no alias for the CLI to resolve at launch.`,
     }
   }
 
   if (!info.resolvedModelId) {
     return {
       text: `${alias} · resolved by the CLI at launch`,
-      title: 'No session using this persona has run yet, so the concrete model is unknown — the CLI resolves this alias the moment it launches.',
+      title: 'No session using this agent has run yet, so the concrete model is unknown — the CLI resolves this alias the moment it launches.',
     }
   }
 
@@ -56,12 +56,12 @@ function modelSegment(info: EffectiveModelInfo): ModelSegment {
   if (inherited) {
     return {
       text: `inherited → ${concrete} (settings default)`,
-      title: `This persona sets no model override, so it runs at the settings default — last observed running as ${concrete}.`,
+      title: `This agent sets no model override, so it runs at the settings default — last observed running as ${concrete}.`,
     }
   }
   return {
     text: `${alias} → ${concrete}`,
-    title: `Persona override "${alias}" last observed running as ${concrete}.`,
+    title: `Agent override "${alias}" last observed running as ${concrete}.`,
   }
 }
 

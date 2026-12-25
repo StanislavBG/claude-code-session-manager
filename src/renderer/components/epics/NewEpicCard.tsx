@@ -907,7 +907,7 @@ export function NewEpicCard({
                 data-testid="new-epic-executor-only-warning"
                 className="mb-2.5 rounded-md border border-honey/30 bg-honey/15 px-2.5 py-2 text-[11.5px] leading-[1.5]"
               >
-                <Badge tone="warn">Executor persona</Badge>
+                <Badge tone="warn">Executor agent</Badge>
                 <span className="ml-1.5 text-fg-dim">
                   {selectedAgent.name} executes one already-scoped PRD; for planning, pick claude; sm is for app operations.
                 </span>

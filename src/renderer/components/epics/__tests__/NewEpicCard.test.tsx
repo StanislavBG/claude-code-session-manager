@@ -367,6 +367,7 @@ describe('NewEpicCard', () => {
     await act(async () => {})
     const warn = el.querySelector('[data-testid="new-epic-executor-only-warning"]')
     expect(warn).not.toBeNull()
+    expect(warn!.textContent).toContain('Executor agent')
     expect(warn!.textContent).toContain('sm is for app operations')
     act(() => root!.unmount())
     container!.remove()

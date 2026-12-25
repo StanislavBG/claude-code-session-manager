@@ -100,7 +100,7 @@ export function EpicSessionActions({ epicId, confirmSlot = null }: EpicSessionAc
       usePromptSessions.setState((st) => ({
         sessions: { ...st.sessions, [epicId]: r.session as unknown as (typeof st.sessions)[string] },
       }))
-      show('info', r.changed ? 'Agent updated to the current persona version.' : 'Agent is already on the current persona version.')
+      show('info', r.changed ? 'Agent updated to its current version.' : 'Agent is already on its current version.')
     } catch (err) {
       show('error', err instanceof Error ? err.message : String(err))
     } finally {
@@ -196,7 +196,7 @@ export function EpicSessionActions({ epicId, confirmSlot = null }: EpicSessionAc
           type="button"
           onClick={() => void refreshAgent()}
           disabled={!epicCwd || refreshing}
-          title="Move this session onto its agent's current persona version"
+          title="Move this session onto its agent's current version"
           data-testid="epic-refresh-agent"
           className={HEADER_BTN}
         >

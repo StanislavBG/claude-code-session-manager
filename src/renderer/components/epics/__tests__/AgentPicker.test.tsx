@@ -94,7 +94,7 @@ describe('AgentPicker', () => {
   it('with allowNone orders claude, sm, then groups; hidden workers absent', () => {
     const el = mount(<AgentPicker agents={AGENTS} value="sm" onChange={() => {}} allowNone />)
     expect(opts(el)).toEqual(['new-epic-agent-none', 'new-epic-agent-sm', 'new-epic-agent-builder', 'new-epic-agent-designer'])
-    expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.textContent).toBe('claude — no persona')
+    expect(el.querySelector('[data-testid="new-epic-agent-none"]')!.textContent).toBe('claude — no agent')
   })
 
   it('lists architect and the ten former shipped agents as hidden', () => {
@@ -141,7 +141,7 @@ describe('AgentPicker', () => {
 
   it('value NO_AGENT renders the claude row', () => {
     const el = mount(<AgentPicker agents={AGENTS} value={NO_AGENT} onChange={() => {}} allowNone />)
-    expect(el.textContent).toContain('Plain Claude — no persona')
+    expect(el.textContent).toContain('Plain Claude — no agent')
     expect(el.innerHTML).toContain('rgb(138, 122, 96)')
     expect(sel(el).value).toBe(NO_AGENT)
     expect(el.querySelector('[data-testid="new-epic-agent-sm"]')!.getAttribute('data-selected')).toBe('false')

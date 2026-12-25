@@ -100,7 +100,7 @@ describe('EffectiveRuntimeLine', () => {
     expect(el.textContent).not.toContain('opus')
   })
 
-  it('fallback: dangling persona shows sonnet with a visible "persona not found" note', () => {
+  it('fallback: dangling persona shows sonnet with a visible "agent not found" note', () => {
     const el = mount(
       info({
         modelAlias: null,
@@ -110,7 +110,7 @@ describe('EffectiveRuntimeLine', () => {
       })
     )
     expect(el.textContent).toContain('sonnet')
-    expect(el.textContent?.toLowerCase()).toContain('persona not found')
+    expect(el.textContent?.toLowerCase()).toContain('agent not found')
   })
 
   it('effort-null: renders "model default" rather than blank or the literal null', () => {
@@ -154,7 +154,7 @@ describe('formatCompactRuntime', () => {
     ).toBe('architect · sonnet')
   })
 
-  it('fallback: dangling persona shows the fallback model, not "persona not found"', () => {
+  it('fallback: dangling persona shows the fallback model, not "agent not found"', () => {
     expect(formatCompactRuntime(info({ modelAlias: null, modelSource: 'fallback', resolvedModelId: null, resolvedFrom: null }))).toBe(
       'architect · sonnet',
     )

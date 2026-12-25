@@ -22,7 +22,7 @@ import type { Scope } from './scopes'
 export function formatEffortSegment(effortLevel: string | null, effortSource: EffortSource | null): string {
   if (!effortLevel || !effortSource) return 'effort — (model default)'
   if (effortSource === 'epic') return `effort ${effortLevel} (this session)`
-  if (effortSource === 'persona') return `effort ${effortLevel} (persona)`
+  if (effortSource === 'persona') return `effort ${effortLevel} (agent)`
   return `effort ${effortLevel} (${effortSource} settings.json)`
 }
 
@@ -32,13 +32,13 @@ export type EffortSource = Scope | 'epic' | 'persona'
 /** One-line explanation of which effort source won — feeds EffectiveRuntimeLine's `title`. */
 export function effortProvenanceNote(effortSource: EffortSource | null): string {
   if (effortSource === 'epic') {
-    return 'Effort was chosen for this session only and is passed to the CLI as --effort, overriding the agent persona and settings.json.'
+    return 'Effort was chosen for this session only and is passed to the CLI as --effort, overriding the agent and settings.json.'
   }
   if (effortSource === 'persona') {
-    return 'Effort comes from the agent persona and is passed to the CLI as --effort, overriding settings.json.'
+    return 'Effort comes from the agent and is passed to the CLI as --effort, overriding settings.json.'
   }
-  if (effortSource) return 'The persona sets no effort, so the settings.json effortLevel applies.'
-  return 'No effort is set by the persona or settings.json, so the model default applies.'
+  if (effortSource) return 'The agent sets no effort, so the settings.json effortLevel applies.'
+  return 'No effort is set by the agent or settings.json, so the model default applies.'
 }
 
 export type ModelSource = 'persona' | 'inherit' | 'fallback'

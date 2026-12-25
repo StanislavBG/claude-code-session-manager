@@ -40,7 +40,7 @@ export function groupAgentsByDepartment(agents: AgentPersona[]): Array<{ departm
 
 export { NO_AGENT }
 const NONE_DOT = '#8a7a60'
-const NONE_ROLE = 'Plain Claude — no persona'
+const NONE_ROLE = 'Plain Claude — no agent'
 
 /** Former shipped agents, now missions of `sm`. A copy the user edited stays on disk but is never offered. */
 export const HIDDEN_FROM_PICKER = [
@@ -137,7 +137,7 @@ export function AgentPicker({
       >
         {allowNone && (
           <option value={NO_AGENT} data-testid="new-epic-agent-none" data-selected={noneSelected ? 'true' : 'false'}>
-            claude — no persona
+            claude — no agent
           </option>
         )}
         {pinned && renderOption(pinned)}

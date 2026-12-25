@@ -546,8 +546,8 @@ A consumer loop:
 
 ## 5. Agent library
 
-Lists every name that can run a Task or a PRD: the installed agents and the missions. An outside launcher
-can start a job from the same roster with a pinned model instead of copying instructions into its own
+Lists the installed agents and the missions; their names work as `agentType` for a Task or a PRD. An outside
+launcher can start a job from the same roster with a pinned model instead of copying instructions into its own
 prompts. Code: `src/main/lib/persona-macro/agentAdminRoutes.cjs` (route), `src/main/agentLibrary.cjs`
 (`listPersonas`), `src/main/lib/persona-macro/missionLibrary.cjs` (`listMissions`),
 `src/main/lib/persona-macro/personaResolve.cjs` (`resolvePersona`, which file runs),
@@ -563,6 +563,9 @@ writes no file and no audit row.
   no `session-manager-operations/` folder is `400` with the reason.
 - Agents come from the global agent folder (`~/.claude/agents/`). A project never changes an agent; a
   same-name project file is ignored.
+- An agent file that exists only in `<cwd>/.claude/agents/` still runs in that project but
+  is missing from this list. Write it as a mission in `<cwd>/.claude/missions/` and it is on the list when
+  the caller passes `cwd`.
 - Missions shipped with the app are always listed. A project's own missions
   (`<cwd>/.claude/missions/`) are listed only when you pass `cwd`.
 - `kind` tells the two apart: `agent` is an installed agent, `mission` is a mission. Both work as `agentType`.

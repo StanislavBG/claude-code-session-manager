@@ -1,9 +1,11 @@
 /**
- * agentAdminRoutes.cjs — read-only admin HTTP route over every name that can
- * run a Task or a PRD: the installed agents (agentLibrary.cjs's listPersonas)
- * plus the missions (missionLibrary.cjs's listMissions), so an outside app on
- * this machine can launch from the same roster with a pinned model instead of
- * copying instructions into its own prompts.
+ * agentAdminRoutes.cjs — read-only admin HTTP route over the installed agents
+ * (agentLibrary.cjs's listPersonas) plus the missions (missionLibrary.cjs's
+ * listMissions), so an outside app on this machine can launch from the same
+ * roster with a pinned model instead of copying instructions into its own
+ * prompts. An agent file that exists only in <cwd>/.claude/agents/ still runs
+ * but is missing from this list; as a mission in <cwd>/.claude/missions/ it is
+ * listed when the caller passes cwd.
  *
  *   GET /admin/agents[?cwd=<abs>]
  *     → 200 { ok: true, agents } sorted by name, one row per name. Each row

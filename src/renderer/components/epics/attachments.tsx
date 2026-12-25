@@ -133,6 +133,19 @@ export function attachPastedFiles(e: React.ClipboardEvent, att: AttachmentsState
   return true
 }
 
+/** A plain-text paste this long (a crash log, say) becomes an attached file. */
+export const LONG_PASTE_MIN_CHARS = 8000
+
+/** Paste handler for long plain text: attaches it as `pasted-text.txt` instead
+ *  of inserting it. Returns true when the paste was consumed. */
+export function attachLongPastedText(e: React.ClipboardEvent, att: AttachmentsState): boolean {
+  const text = e.clipboardData?.getData('text/plain') ?? ''
+  if (text.length < LONG_PASTE_MIN_CHARS) return false
+  e.preventDefault()
+  att.add([new File([text], 'pasted-text.txt', { type: 'text/plain' })])
+  return true
+}
+
 async function fileToBase64(file: File): Promise<string> {
   const buf = await file.arrayBuffer()
   const bytes = new Uint8Array(buf)

@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { AttachButton, AttachTray, useAttachments, attachPastedFiles, pngSize } from '../attachments'
+import { AttachButton, AttachTray, useAttachments, attachPastedFiles, attachLongPastedText, LONG_PASTE_MIN_CHARS, pngSize } from '../attachments'
 import { toast } from '../../../state/toast'
 
 let container: HTMLDivElement | null = null
@@ -118,6 +118,43 @@ describe('attachPastedFiles', () => {
     expect(attachPastedFiles(e, att)).toBe(false)
     expect(added).toHaveLength(0)
     expect((e as unknown as { prevented: boolean }).prevented).toBe(false)
+  })
+})
+
+describe('attachLongPastedText', () => {
+  function paste(text: string) {
+    const added: File[] = []
+    const preventDefault = vi.fn()
+    const att = { items: [], add: (f: FileList | File[]) => added.push(...Array.from(f)), remove: () => {}, clear: () => {} }
+    const e = {
+      clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') },
+      preventDefault,
+    } as unknown as React.ClipboardEvent
+    return { consumed: attachLongPastedText(e, att), added, preventDefault }
+  }
+
+  it('turns a paste of 8,000 characters into one pasted-text.txt with exactly that text', async () => {
+    expect(LONG_PASTE_MIN_CHARS).toBe(8000)
+    const text = 'é\n' + 'x'.repeat(7998)
+    const { consumed, added, preventDefault } = paste(text)
+    expect(consumed).toBe(true)
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(added).toHaveLength(1)
+    expect(added[0].name).toBe('pasted-text.txt')
+    expect(added[0].type).toBe('text/plain')
+    const saved = await new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.readAsText(added[0])
+    })
+    expect(saved).toBe(text)
+  })
+
+  it.each([['7,999 characters', 'x'.repeat(7999)], ['empty text', '']])('leaves a paste of %s alone', (_name, text) => {
+    const { consumed, added, preventDefault } = paste(text)
+    expect(consumed).toBe(false)
+    expect(added).toHaveLength(0)
+    expect(preventDefault).not.toHaveBeenCalled()
   })
 })
 

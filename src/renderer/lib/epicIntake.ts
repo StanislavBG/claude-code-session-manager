@@ -19,6 +19,10 @@ import { agentTagDef } from './agentTagDefs'
 import { CONTEXT_INJECTIONS } from './contextInjections'
 import type { TicketTag } from './ticketDisplay'
 
+/** Longest `goalText` a session can be created with. Mirrors the `goalText` max
+ *  of the `promptSessionsCreateEpic` schema in `src/main/ipcSchemas.cjs`. */
+export const GOAL_TEXT_MAX_CHARS = 20000
+
 export interface EpicIntakeFields {
   /** Epic title — optional; becomes the session's goal line. */
   title: string

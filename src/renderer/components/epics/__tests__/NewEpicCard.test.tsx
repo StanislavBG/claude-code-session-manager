@@ -11,6 +11,7 @@ import { handleIpcSkew, __resetIpcSkewForTests } from '../../../lib/ipcSkew'
 import { useConfig } from '../../../state/config'
 import { usePendingRestore } from '../../../state/pendingRestore'
 import { agentTagDef } from '../../../lib/agentTagDefs'
+import { composeEpicIntake, GOAL_TEXT_MAX_CHARS } from '../../../lib/epicIntake'
 import { CONTEXT_INJECTIONS } from '../../../lib/contextInjections'
 import type { AgentPersona, PromptSessionsListRestorableResult, RestorableSession } from '../../../../preload/api'
 import type { MainModelHalf } from '../../../lib/effectiveModelInfo'
@@ -2603,5 +2604,93 @@ describe('NewEpicCard own-copy note', () => {
     await act(async () => settle[BETA]({ disabled: true, isolatable: false }))
     await act(async () => settle[ALPHA](ISOLATED))
     expect(note(el)).toBeNull()
+  })
+})
+
+describe('NewEpicCard long text', () => {
+  const updateSpy = vi.fn(async () => ({}))
+  const OVER = 'x'.repeat(34_512)
+  const OVER_MESSAGE = 'This prompt is 34,512 characters. A session can start with at most 20,000, so shorten it or attach the long part as a file.'
+  const q = (el: HTMLElement, id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement
+  const goalBox = (el: HTMLElement) => q(el, 'new-epic-goal') as HTMLTextAreaElement
+  const type = (el: HTMLElement, v: string) => act(() => setNativeValue(goalBox(el), v))
+  const click = async (el: HTMLElement, id: string) => {
+    act(() => { q(el, id).dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {})
+  }
+  const errors = () => useToast.getState().history.filter((t) => t.kind === 'error').map((t) => t.message)
+  const draft = () => {
+    const intake = composeEpicIntake({ title: '', goal: 'G' })
+    return { id: 'draft-long', cwd: '/home/bilko/Projects/alpha', goalText: intake.goalText, claudeSessionId: 'c-long', status: 'proposed', createdAt: new Date().toISOString(), completedAt: null, openingPrompt: intake.openingPrompt, sections: intake.sections, source: 'NewEpicCard' } as never
+  }
+  function paste(target: HTMLElement, text: string, files: File[] = []) {
+    const e = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(e, 'clipboardData', { value: { files, getData: () => text } })
+    act(() => { target.dispatchEvent(e) })
+    return e
+  }
+
+  beforeEach(() => {
+    updateSpy.mockClear()
+    usePromptSessions.setState({ updateProposedDraft: updateSpy } as never)
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('GOAL_TEXT_MAX_CHARS matches the goalText limit main enforces', async () => {
+    // @ts-ignore -- CommonJS main module, no types
+    const { schemas } = await import('../../../../main/ipcSchemas.cjs')
+    const parse = (n: number) => schemas.promptSessionsCreateEpic.safeParse({ cwd: '/p', goalText: 'x'.repeat(n) }).success
+    expect(parse(GOAL_TEXT_MAX_CHARS)).toBe(true)
+    expect(parse(GOAL_TEXT_MAX_CHARS + 1)).toBe(false)
+  })
+
+  it('a long paste in the goal becomes a tray item and leaves the goal text unchanged', () => {
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    type(el, 'Fix this crash')
+    expect(paste(goalBox(el), OVER).defaultPrevented).toBe(true)
+    expect(q(el, 'new-epic-attach-tray').textContent).toContain('pasted-text.txt')
+    expect(goalBox(el).value).toBe('Fix this crash')
+  })
+
+  it('files win over text in the goal, and the title input never attaches text', () => {
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    expect(paste(q(el, 'new-epic-title'), OVER).defaultPrevented).toBe(false)
+    expect(q(el, 'new-epic-attach-tray')).toBeNull()
+    paste(goalBox(el), OVER, [new File(['x'], 'shot.log', { type: 'text/plain' })])
+    expect(q(el, 'new-epic-attach-tray').textContent).toContain('shot.log')
+    expect(q(el, 'new-epic-attach-tray').textContent).not.toContain('pasted-text.txt')
+  })
+
+  it.each(['new-epic-create', 'new-epic-save-draft'])('over the limit, %s shows one plain toast and keeps the text', async (button) => {
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    await act(async () => {})
+    type(el, OVER)
+    await click(el, button)
+    expect(errors()).toEqual([OVER_MESSAGE])
+    expect(goalBox(el).value).toBe(OVER)
+    expect(createPromptSessionSpy).not.toHaveBeenCalled()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+
+  it('auto-save reports an over-limit draft once until it has been back under the limit', async () => {
+    vi.useFakeTimers()
+    const el = mount(<NewEpicCard draftEpic={draft()} onCreated={vi.fn()} onCancel={vi.fn()} />)
+    const pause = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    for (const extra of ['', 'a', 'ab', 'abc']) {
+      type(el, OVER + extra)
+      await pause()
+    }
+    expect(errors()).toHaveLength(1)
+    expect(errors()[0]).toContain(OVER_MESSAGE)
+    expect(updateSpy).not.toHaveBeenCalled()
+
+    // One edit back under the limit must be saved, even right after a failed save.
+    type(el, 'short again')
+    await pause()
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+
+    type(el, OVER)
+    await pause()
+    expect(errors()).toHaveLength(2)
   })
 })

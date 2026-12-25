@@ -6,8 +6,8 @@ import { compactPath } from '../../lib/compactPath'
 import { basename } from '../../lib/basename'
 import { useHomeDir } from '../../lib/useHomeDir'
 import { resolveEpicProject } from '../../lib/epicProjectScope'
-import { AttachButton, AttachTray, attachPastedFiles, resolveAttachmentPaths, useAttachments } from './attachments'
-import { composeEpicIntake } from '../../lib/epicIntake'
+import { AttachButton, AttachTray, attachLongPastedText, attachPastedFiles, resolveAttachmentPaths, useAttachments } from './attachments'
+import { composeEpicIntake, GOAL_TEXT_MAX_CHARS } from '../../lib/epicIntake'
 import { EpicRuntimeOverride } from './EpicRuntimeOverride'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
 import { EffectiveRuntimeLine } from './EffectiveRuntimeLine'
@@ -88,6 +88,9 @@ const GUARD_INSTALL_LOG_PREFIX = '[NewEpicCard.installGuard]'
 
 
 const AUTOSAVE_DEBOUNCE_MS = 800
+
+/** Marks buildIntake's over-limit Error so autosave can tell it from a failed save. */
+const GOAL_TOO_LONG = 'GoalTooLongError'
 
 /** One render's view of the form, kept in a ref so autosave never reads a stale closure. */
 interface AutosaveSnap {
@@ -198,6 +201,9 @@ export function NewEpicCard({
   // unmount cleanup reads current values, not a stale one.
   const handledRef = useRef(false)
   const lastSavedSigRef = useRef<string | null>(null)
+  const savedSigSeededRef = useRef(false)
+  // True once autosave has reported the current over-limit stretch.
+  const goalTooLongShownRef = useRef(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const snapRef = useRef<AutosaveSnap | null>(null)
   const cwdChangedFromRef = useRef<AutosaveSnap | null>(null)
@@ -569,6 +575,13 @@ export function NewEpicCard({
       inputSummary: groundingForPrompt ? summarizeGroundingBoard(groundingForPrompt, readiness) : undefined,
       contextInjections: contextInjectionsOn,
     })
+    if (intake.goalText.length > GOAL_TEXT_MAX_CHARS) {
+      const count = (n: number) => n.toLocaleString('en-US')
+      const err = new Error(`This prompt is ${count(intake.goalText.length)} characters. A session can start with at most ${count(GOAL_TEXT_MAX_CHARS)}, so shorten it or attach the long part as a file.`)
+      err.name = GOAL_TOO_LONG
+      throw err
+    }
+    goalTooLongShownRef.current = false
     const runtime = {
       model: modelOverride || undefined,
       effort: effortOverride || undefined,
@@ -705,7 +718,12 @@ export function NewEpicCard({
 
   // ---- Autosave: leaving the card never throws typed work away ----
   const sig = JSON.stringify([title, goal, tag, agentName, modelOverride, effortOverride, developLoop, savedRefs, att.items.length, injectionOverrides, restoreSession?.sessionId ?? null, agentCli, trimmedCliModel, effectivePackIds])
-  if (editDraft && lastSavedSigRef.current === null) lastSavedSigRef.current = sig
+  // Seed once: a failed autosave resets the ref to null, and re-seeding then would
+  // mark the next edit as already saved.
+  if (editDraft && !savedSigSeededRef.current) {
+    savedSigSeededRef.current = true
+    lastSavedSigRef.current = sig
+  }
   const snap: AutosaveSnap = {
     cwd: effectiveCwd,
     sig,
@@ -736,6 +754,10 @@ export function NewEpicCard({
         await s.run()
       } catch (err) {
         if (lastSavedSigRef.current === s.sig) lastSavedSigRef.current = null
+        if (err instanceof Error && err.name === GOAL_TOO_LONG) {
+          if (goalTooLongShownRef.current) return
+          goalTooLongShownRef.current = true
+        }
         toast.error(`Could not auto-save draft "${s.title.trim() || 'Untitled session'}": ${err instanceof Error ? err.message : String(err)}`)
       }
     })()
@@ -1074,7 +1096,7 @@ export function NewEpicCard({
               rows={3}
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              onPaste={(e) => attachPastedFiles(e, att)}
+              onPaste={(e) => attachPastedFiles(e, att) || attachLongPastedText(e, att)}
               placeholder={restoreSession ? RESTORE_GOAL_PLACEHOLDER : GOAL_PLACEHOLDER}
               className="mb-3 w-full resize-y appearance-none rounded-[10px] border border-line bg-bg px-[13px] py-[11px] text-[13px] leading-[1.55] text-fg outline-none"
             />

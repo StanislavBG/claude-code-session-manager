@@ -218,6 +218,62 @@ describe('EpicDetail (PRD 827)', () => {
     expect(done.querySelector('[data-testid="epic-preview-run"]')).toBeNull()
   })
 
+  describe('Mark completed checks for a waiting video script', () => {
+    async function openWith(rows: (epicId: string) => unknown[]) {
+      const { useEpicTerminal } = await import('../../../state/epicTerminal')
+      const { api } = installWindowApiMock()
+      const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Video\n\nMake it.', 'feature')
+      const session = usePromptSessions.getState().approveProposed(proposed.id)!
+      const reviewList = vi.fn().mockResolvedValue(rows(session.id))
+      Object.assign(api, { projectPages: { reviewList } })
+      const markCompleted = vi.fn().mockResolvedValue(undefined)
+      const original = usePromptSessions.getState().markCompleted
+      usePromptSessions.setState({ markCompleted })
+      restore = () => usePromptSessions.setState({ markCompleted: original })
+      useEpicTerminal.getState().setAttached(session.id, true)
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(reviewList).not.toHaveBeenCalled()
+      const button = el.querySelector('[data-testid="epic-mark-completed"]') as HTMLButtonElement
+      act(() => button.click())
+      expect(button.disabled).toBe(true)
+      await flushAsync()
+      expect(reviewList).toHaveBeenCalledWith({ cwd: '/tmp/proj' })
+      return { session, markCompleted, button, attached: () => useEpicTerminal.getState().attached[session.id] }
+    }
+    let restore = () => {}
+    afterEach(() => restore())
+    const byId = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+    const waiting = (epicId: string) => [{ entryId: 'v1', status: 'waiting', dispatch: { epicId } }]
+
+    it('warns first; "Keep session open" changes nothing, "Complete anyway" completes', async () => {
+      const { session, markCompleted, button, attached } = await openWith(waiting)
+      expect(byId('complete-session-draft-warning')).not.toBeNull()
+      expect(markCompleted).not.toHaveBeenCalled()
+
+      act(() => byId('complete-session-keep')!.click())
+      expect(byId('complete-session-draft-warning')).toBeNull()
+      expect(markCompleted).not.toHaveBeenCalled()
+      expect(attached()).toBe(true)
+      expect(usePromptSessions.getState().sessions[session.id].status).toBe('active')
+
+      act(() => button.click())
+      await flushAsync()
+      act(() => byId('complete-session-anyway')!.click())
+      await flushAsync()
+      expect(markCompleted).toHaveBeenCalledTimes(1)
+      expect(markCompleted).toHaveBeenCalledWith(session.id, 'EpicDetail')
+      expect(attached()).toBeFalsy()
+    })
+
+    it('completes with no extra click when only another session has a waiting script', async () => {
+      const { session, markCompleted, attached } = await openWith(() => waiting('another-session'))
+      expect(byId('complete-session-draft-warning')).toBeNull()
+      expect(markCompleted).toHaveBeenCalledTimes(1)
+      expect(markCompleted).toHaveBeenCalledWith(session.id, 'EpicDetail')
+      expect(attached()).toBeFalsy()
+    })
+  })
+
   it('shows Update agent in the header actions, and Purge only once completed, with its confirm on a separate header row', async () => {
     const { api } = installWindowApiMock()
     const purge = vi.fn().mockResolvedValue({ ok: true, dryRun: true, removed: [], artifacts: [], counts: {}, total: 0 })

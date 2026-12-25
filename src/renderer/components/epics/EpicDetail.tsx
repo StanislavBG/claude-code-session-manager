@@ -10,6 +10,7 @@ import { useEpicTerminal, isWebRemote, WEB_TERMINAL_TOOLTIP, type EpicTerminalMo
 import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
 import { EpicSessionActions } from './EpicSessionActions'
+import { useCompleteSession } from './useCompleteSession'
 import { EpicChangesView } from './EpicChangesView'
 import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type ContextUse, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
 import { CONTEXT_TONE, epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
@@ -797,6 +798,20 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
   const [view, setView] = useState<ViewKey>('discussion')
   const prds = useScheduledPrds(cwd)
   const [markingCompleted, setMarkingCompleted] = useState(false)
+  const completeNow = () => {
+    setMarkingCompleted(true)
+    // markCompleted kills the Epic's PTY and chat run; drop the terminal
+    // attachment with it so a completed Epic can't leave chat.ts's send()
+    // guard latched on a session that no longer exists.
+    setAttached(epicId, false)
+    setMode(epicId, 'chat')
+    // markCompleted toasts and rolls its own state back on a rejected write —
+    // nothing further to handle here beyond releasing the busy flag.
+    void markCompleted(epicId, 'EpicDetail')
+      .catch(() => {})
+      .finally(() => setMarkingCompleted(false))
+  }
+  const completeSession = useCompleteSession({ cwd, epicId, complete: completeNow })
   const [goalExpanded, setGoalExpanded] = useState(false)
   // Header row the Purge confirm panel is portaled into (state, not a ref, so the portal re-renders once it mounts).
   const [purgeConfirmSlot, setPurgeConfirmSlot] = useState<HTMLDivElement | null>(null)
@@ -1034,20 +1049,6 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
     { key: 'changes', label: 'Changes' },
   ]
 
-  const onMarkCompleted = () => {
-    setMarkingCompleted(true)
-    // markCompleted kills the Epic's PTY and chat run; drop the terminal
-    // attachment with it so a completed Epic can't leave chat.ts's send()
-    // guard latched on a session that no longer exists.
-    setAttached(epicId, false)
-    setMode(epicId, 'chat')
-    // markCompleted toasts and rolls its own state back on a rejected write —
-    // nothing further to handle here beyond releasing the busy flag.
-    void markCompleted(epicId, 'EpicDetail')
-      .catch(() => {})
-      .finally(() => setMarkingCompleted(false))
-  }
-
   // Mutual exclusion: a chatRunner run in flight (or queued behind one) for
   // this Epic must finish before Terminal mode can attach the same
   // claudeSessionId — otherwise a headless resume and an interactive resume
@@ -1219,8 +1220,8 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 {promptSession.status === 'active' && !webRemote && <EpicAppPreview epicId={epicId} cwd={cwd} />}
                 <button
                   type="button"
-                  onClick={onMarkCompleted}
-                  disabled={markingCompleted || mode === 'terminal'}
+                  onClick={completeSession.request}
+                  disabled={completeSession.busy || markingCompleted || mode === 'terminal'}
                   title={mode === 'terminal' ? 'Switch back to Chat before marking this session completed — it would kill the live Terminal session.' : undefined}
                   data-testid="epic-mark-completed"
                   className="rounded-md border border-line bg-bg-hi px-2 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi disabled:opacity-50"
@@ -1265,6 +1266,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           </div>
         )}
       </header>
+      {completeSession.dialog}
 
       {mode === 'terminal' ? (
         <div className="min-h-0 flex-1" data-testid="epic-terminal-pane-wrap">

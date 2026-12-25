@@ -172,6 +172,59 @@ describe('EpicQueue row menu', () => {
     expect(markCompleted).toHaveBeenCalledWith(epic.id, 'EpicQueue row menu')
   })
 
+  describe('Mark completed checks for a waiting video script', () => {
+    const byId = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+
+    async function markFromMenu(draftEpicId: string) {
+      const markCompleted = vi.spyOn(usePromptSessions.getState(), 'markCompleted').mockResolvedValue(undefined)
+      const reviewList = vi.fn().mockResolvedValue([
+        { entryId: 'v1', status: 'waiting', dispatch: { epicId: draftEpicId } },
+      ])
+      ;(window as any).api = { ...(window as any).api, projectPages: { reviewList }, logs: { write: vi.fn() } }
+      const onSelect = vi.fn()
+      const el = mount(createElement(EpicQueue, baseProps(makeEpic(), { onSelect })))
+      const mark = async () => {
+        clickMenuItem(openMenu(el), 'Mark completed')
+        await flushAsync()
+      }
+      openMenu(el)
+      expect(reviewList).not.toHaveBeenCalled()
+      act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      await mark()
+      expect(reviewList).toHaveBeenCalledTimes(1)
+      expect(reviewList).toHaveBeenCalledWith({ cwd: '/proj' })
+      return { el, markCompleted, onSelect, mark }
+    }
+    afterEach(() => {
+      delete (window as any).api.projectPages
+    })
+
+    it('keeps the warning up after the menu closes, and completes only on "Complete anyway"', async () => {
+      const { el, markCompleted, onSelect, mark } = await markFromMenu('epic-1')
+      expect(el.querySelector('[data-testid="epic-queue-row-menu"]')).toBeNull()
+      expect(byId('complete-session-draft-warning')).not.toBeNull()
+
+      act(() => byId('complete-session-draft-warning')!.click())
+      expect(byId('complete-session-draft-warning')).not.toBeNull()
+      act(() => byId('complete-session-keep')!.click())
+      expect(byId('complete-session-draft-warning')).toBeNull()
+      expect(markCompleted).not.toHaveBeenCalled()
+
+      await mark()
+      act(() => byId('complete-session-anyway')!.click())
+      expect(markCompleted).toHaveBeenCalledTimes(1)
+      expect(markCompleted).toHaveBeenCalledWith('epic-1', 'EpicQueue row menu')
+      expect(onSelect).not.toHaveBeenCalled()
+    })
+
+    it('completes with no extra click when only another session has a waiting script', async () => {
+      const { markCompleted } = await markFromMenu('another-session')
+      expect(byId('complete-session-draft-warning')).toBeNull()
+      expect(markCompleted).toHaveBeenCalledTimes(1)
+      expect(markCompleted).toHaveBeenCalledWith('epic-1', 'EpicQueue row menu')
+    })
+  })
+
   it('Resume in terminal selects the epic and switches EpicTerminal mode to terminal', () => {
     const setMode = vi.spyOn(useEpicTerminal.getState(), 'setMode')
     const epic = makeEpic({ status: 'active' })

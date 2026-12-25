@@ -24,6 +24,7 @@ import {
   type EpicSnapshots,
 } from '../../lib/epicDerive'
 import { CONTEXT_TONE, EpicInboundTag, EpicStartedByTag, WORKTREE_TONE, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
+import { useCompleteSession } from './useCompleteSession'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { EmptyState } from '../ui/EmptyState'
 import { formatAgeShort, formatAgo } from '../../lib/formatTime'
@@ -349,6 +350,7 @@ function useRowMenuItems(
   status: EpicDisplayStatus,
   onSelect: (id: string) => void,
   onEdit: () => void,
+  onMarkCompleted: () => void,
 ): MenuItem[] {
   const items: MenuItem[] = [
     {
@@ -373,10 +375,7 @@ function useRowMenuItems(
     if (status !== 'completed') {
       items.push({
         label: 'Mark completed',
-        // markCompleted toasts and rolls its own state back on a rejected write.
-        onSelect: () => {
-          usePromptSessions.getState().markCompleted(epic.id, 'EpicQueue row menu').catch(() => {})
-        },
+        onSelect: onMarkCompleted,
       })
     }
   }
@@ -440,7 +439,16 @@ function RowMenuButton({
   className: string
 }) {
   const btnRef = useRef<HTMLButtonElement | null>(null)
-  const items = useRowMenuItems(epic, status, onSelect, onEdit)
+  // Held here, not in RowMenu: the menu unmounts before its item's action runs.
+  const { request, dialog } = useCompleteSession({
+    cwd: epic.cwd,
+    epicId: epic.id,
+    // markCompleted toasts and rolls its own state back on a rejected write.
+    complete: () => {
+      usePromptSessions.getState().markCompleted(epic.id, 'EpicQueue row menu').catch(() => {})
+    },
+  })
+  const items = useRowMenuItems(epic, status, onSelect, onEdit, request)
   return (
     <>
       <button
@@ -459,6 +467,7 @@ function RowMenuButton({
         <DotsIcon />
       </button>
       {open && btnRef.current && <RowMenu anchor={btnRef.current} items={items} onClose={() => setOpen(false)} />}
+      {dialog}
     </>
   )
 }

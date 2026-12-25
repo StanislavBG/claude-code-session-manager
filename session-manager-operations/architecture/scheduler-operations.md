@@ -505,7 +505,15 @@ normal wait if shorter) for a row that is the only thing holding up its session
 (`standstill.cjs`); a row the scheduler will still retry by itself (rung 4 or 6)
 keeps the long wait. A not-yet-due row joins a due group only once it has sat
 for 30 minutes itself (`SWEEP_MIN_AGE_MINUTES`), so the ladder's early rungs get
-a fair chance first; two rows on the 20 minute wait go out together at once. `scheduler.cjs`'s `flushDueReviewNotices` is the sole sender; it
+a fair chance first; two rows on the 20 minute wait go out together at once.
+
+`flushDueReviewNotices` runs from the 10 minute interval pass
+(`REVERIFY_INTERVAL_MS`), so a notice goes out up to 10 minutes after its wait
+ends (20 to 30 minutes for a standstill). That pass first runs
+`recordMissingReviewNotices`, which records a notice for a `needs_review` row
+that has none after 5 minutes, dated from when it was parked, so parks made
+while recovering from a restart are reported too. `scheduler.cjs`'s
+`flushDueReviewNotices` is the sole sender; it
 groups every row sharing the same cause into one plain-language message that carries, per PRD,
 its title, goal line, the reason it stopped and an `Answer needed:` line (so the Epic can answer
 without opening the Scheduler), delivers it to the authoring Epic whatever that Epic's status

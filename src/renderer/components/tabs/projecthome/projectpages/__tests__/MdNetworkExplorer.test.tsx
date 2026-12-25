@@ -161,7 +161,7 @@ describe('MdNetworkExplorer', () => {
     expect(node('README.md')?.getAttribute('data-state')).toBe('idle')
   })
 
-  it('shows the Graph | List toggle only with renderDocs, and Docs swaps the canvas', () => {
+  it('shows the Graph | List toggle only with renderDocs, and List swaps the canvas', () => {
     render()
     expect(q('md-explorer-view-docs')).toBeNull()
     act(() => root.unmount())

@@ -603,7 +603,7 @@ describe('ToolsPane Review MD network explorer', () => {
     expect(b('md-explorer')).toBeNull()
     click(q('md-link-map-expand'))
     expect(b('md-explorer')).not.toBeNull()
-    expect(b('md-explorer-inspector')!.textContent).toContain('Click a doc on the map')
+    expect(b('project-home-review-inspector-hint')!.textContent).toBe('Click a doc on the map, or pick one in List, to preview it.')
     expect(b('md-doc-preview')).toBeNull()
     click(b('md-explorer-close'))
     expect(b('md-explorer')).toBeNull()
@@ -635,7 +635,7 @@ describe('ToolsPane Review MD network explorer', () => {
     expect(b('md-doc-preview-path')!.textContent).toBe('src/CLAUDE.md')
   })
 
-  it('the Docs view shows the census table; picking a row previews it and marks it selected', async () => {
+  it('the List view shows the census table; picking a row previews it and marks it selected', async () => {
     mdNetwork.mockResolvedValue(NET)
     render({ macros: [REVIEW] })
     await settle()

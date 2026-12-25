@@ -356,7 +356,7 @@ function ExplorerFallbackInspector({ network, id, select }: { network: MdNetwork
   if (id === null) {
     return (
       <p data-testid="project-home-review-inspector-hint" className="m-0 text-[12.5px] text-fg-faint">
-        Click a doc on the map, or pick one in Docs, to preview it.
+        Click a doc on the map, or pick one in List, to preview it.
       </p>
     )
   }

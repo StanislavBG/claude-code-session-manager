@@ -61,6 +61,16 @@ describe('webRemote wiring', () => {
     expect(main).toContain('webRemote.registerRemoteHandlers()')
     expect(main).toContain('webRemote.init()')
     expect(main).toContain('webRemote.destroy()')
-    expect(main.match(/webRemote\.attachWindow\(mainWindow\)/g)?.length).toBe(2)
+    // Boot, dev restart and reopen all go through openMainWindow(), so no window opens without the attach.
+    const start = main.indexOf('function openMainWindow() {')
+    expect(start).toBeGreaterThan(-1)
+    const openMainWindow = main.slice(start, main.indexOf('\n}', start))
+    const attach = /webRemote\.attachWindow\(mainWindow\)/g
+    expect(main.match(attach)).toHaveLength(1)
+    expect(openMainWindow.match(attach)).toHaveLength(1)
+    // The definition and the one call inside openMainWindow().
+    expect(main.match(/\bcreateWindow\(\)/g)).toHaveLength(2)
+    expect(main).toContain('function createWindow() {')
+    expect(openMainWindow).toContain('  createWindow();')
   })
 })

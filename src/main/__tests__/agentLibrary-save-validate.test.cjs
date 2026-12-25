@@ -28,7 +28,7 @@ const base = { description: 'd', tools: ['Read'], body: 'You are p.', validatePa
 
 test('a missing model is rejected, naming model, and no file is written', async () => {
   const globalDir = await mkTmp();
-  await expect(savePersona({ ...base, name: 'p', globalDir })).rejects.toThrow(/model/);
+  await expect(savePersona({ ...base, name: 'p', globalDir })).rejects.toThrow(/^invalid agent frontmatter for p: .*model/);
   expect(writes).toEqual([]);
   await expect(fsp.access(path.join(globalDir, 'p.md'))).rejects.toThrow();
 });

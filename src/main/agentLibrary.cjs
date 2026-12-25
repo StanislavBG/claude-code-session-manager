@@ -194,7 +194,7 @@ function assertValidPersonaText(name, text, preservedLines) {
   }
   const result = validatePersonaFrontmatter(fm);
   if (!result.ok) {
-    throw new Error(`invalid persona frontmatter for ${name}: ${result.errors.join('; ')}`);
+    throw new Error(`invalid agent frontmatter for ${name}: ${result.errors.join('; ')}`);
   }
 }
 

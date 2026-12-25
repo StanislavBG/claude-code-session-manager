@@ -72,7 +72,7 @@ function installWindowApiMock(opts: { mergeToMain?: ReturnType<typeof vi.fn> } =
     },
     pty: {
       kill: vi.fn(),
-      spawn: vi.fn().mockResolvedValue({ pid: 1, cwd: '/tmp/proj', reattached: false }),
+      spawn: vi.fn().mockResolvedValue({ pid: 1, cwd: '/tmp/proj', reattached: true }),
       write: vi.fn(),
       resize: vi.fn(),
       onData: vi.fn(() => () => {}),

@@ -1322,7 +1322,7 @@ test('project-video save by sm is checked on its mission; an update keeps, repla
   // Another agent drops the stored mission, so the new agent itself is checked.
   const swapped = await save({ id, agentName: 'pv-scoped' });
   expect(swapped.status).toBe(400);
-  expect(swapped.body.error).toContain("Persona 'pv-scoped'");
+  expect(swapped.body.error).toContain("Agent 'pv-scoped'");
   expect(calls[calls.length - 1].mission).toBeUndefined();
 
   writePersona(cwd, 'pv-good', `Read, ${WRITE}, ${REVIEW}`);

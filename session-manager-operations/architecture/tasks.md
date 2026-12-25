@@ -81,7 +81,7 @@ Body (strict, at most **64 KiB**):
 | Field | Rule |
 | --- | --- |
 | `enabled` | boolean, required |
-| `humanRequestQuote` | 1–2000 chars; quotes what the human said in that chat (typed words, a card answer, or the Approve or You decide text), or at least 20 characters of the question they answered, which only points to their answer; a plain no never counts. Send exactly one of this or `needsYou` (both or neither = `400`) |
+| `humanRequestQuote` | 1–2000 chars; words the human said in that chat, as [the human's-words rule](#post-admintasksswitch--set-the-switch-on-the-humans-words) below defines them. Send exactly one of this or `needsYou` (both or neither = `400`) |
 | `needsYou` | `{ app, id }` (app 1–40, id 1–128 chars); an answered Needs-you item, instead of `humanRequestQuote` |
 | `originClaudeSessionId` | 1–128 chars, required |
 | `cwd` | optional; must be a project root. Absent = the calling session's own project |
@@ -105,12 +105,37 @@ re-syncs the held interactive slot, and answers `200`:
 `previous.by` is `null` when the project had no entry. Setting the value the switch already has still
 re-stamps `changedAt` and `by`.
 
-**The human's-words rule.** `humanRequestQuote` must be found among what the human said in `originClaudeSessionId`'s chat
-in the last 24 hours (`humanPromptLedger.findHumanWords`): typed words, a card answer, or the Approve or You decide text. A quote shorter than 20 characters must be a whole message. That message, and the Approve or You decide text at any length, must be one of the 3 most recent. Any other longer quote may be part of a message, or 20+ characters of the question they answered (which only points to their answer). Once an Approve or You decide press is older than the 3 most recent, quoting 20+ characters of its question still works. The app proves
-WHO spoke; the agent interprets WHAT they meant, so no wording is required and no phrase is checked (a bare 'no' never counts;
-an app restart clears the record: `human_request_unverified`). The words must be newer than the switch's last change (else
-`409 request_older_than_switch`), and one human message changes one project once (`409 request_already_used`; ask one question per
-project). A question answer is stored as `<question> — Answer: <answer>`; the audit event carries `humanText`, `humanVia` and
+**The human's-words rule.** `humanRequestQuote` must be found among what the human said in `originClaudeSessionId`'s
+chat in the last 24 hours (`findHumanWords` in `src/main/lib/feedback-remote/humanPromptLedger.cjs`). The app proves WHO
+spoke; the agent interprets WHAT they meant. No wording is required and no phrase is checked.
+
+What counts as the human's words:
+
+- **Typed words**: a message the human typed in the chat.
+- **A card answer**: their answer to a question card.
+- **Approve or You decide on a question card**: the text of that button, plus any note typed with it.
+- **Approve & start on another project's request**: the owner's press counts as their answer to that request's Ask (or to
+  the first line of its title when it has no Ask). A comment typed with the press counts as typed words. Nothing else of
+  the request's text counts. An automatic approval records nothing. `noteChatRunOrigin` in `src/main/chatRunner.cjs`
+  records the press.
+
+How a quote is matched:
+
+- **20 characters or more**: it may be part of a message, or part of a question or Ask the human answered. Quoting the
+  question or Ask only points to their answer.
+- **Shorter than 20 characters**: it must be a whole message, or the whole text of a question or Ask the human answered.
+  That message or answer must be one of the 3 most recent.
+- **The Approve or You decide text**, at any length: that press must be one of the 3 most recent. After that, quoting 20
+  or more characters of its question or Ask still works.
+- **A bare 'no'** never counts.
+- **An app restart** clears the record (`403 human_request_unverified`).
+
+Limits on the change itself:
+
+- The words must be newer than the switch's last change (else `409 request_older_than_switch`).
+- One human message changes one project once (else `409 request_already_used`). Ask one question per project.
+
+A question answer is stored as `<question> — Answer: <answer>`. The audit event carries `humanText`, `humanVia` and
 `question` so a human can check it.
 
 **Needs-you path.** The body cites `needsYou: { app, id }` instead of `humanRequestQuote`. The item counts only when the human

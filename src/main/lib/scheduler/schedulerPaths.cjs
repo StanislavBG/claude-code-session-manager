@@ -115,6 +115,8 @@ function ambientSettingsPath() { return assertNotLiveRoot(path.join(schedulerHom
 function ambientAuditPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'ambient-audit.jsonl'), 'ambientAuditPath'); }
 /** Machine-level scheduler chat turns the usage hold kept, delivered later per tab (heldSchedulerTurns.cjs). */
 function heldSchedulerTurnsPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'held-scheduler-turns.json'), 'heldSchedulerTurnsPath'); }
+/** Machine-level automatic reports given to a report-handler job instead of the Epic chat (epic/chatReportStore.cjs). */
+function chatReportsPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'chat-reports.json'), 'chatReportsPath'); }
 /** Machine-level per-project 'Scripts may run Demo Video' switches, keyed by abs cwd (project-pages/videoScriptPress.cjs). */
 function videoScriptSwitchesPath() { return assertNotLiveRoot(path.join(schedulerHome(), 'video-script-switches.json'), 'videoScriptSwitchesPath'); }
 /** Machine-level ledger of scripted Demo Video presses (entryId -> epicId, slug, externalRef) (project-pages/videoScriptPress.cjs). */
@@ -218,6 +220,7 @@ module.exports = {
   ambientSettingsPath,
   ambientAuditPath,
   heldSchedulerTurnsPath,
+  chatReportsPath,
   videoScriptSwitchesPath,
   videoScriptRunsPath,
   externalRefIndexPath,

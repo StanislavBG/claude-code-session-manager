@@ -229,7 +229,7 @@ test('runEpicSettle: createPrd ok:false or throwing falls back to ONE digest wit
     const text = deps.sendPrompt.mock.calls[0][1];
     expect(text).toContain('Not validated (1)');
     expect(text).toContain('500-a');
-    expect(text).toContain('the validator persona could not be queued');
+    expect(text).toContain('the validator could not be queued: ');
     expect(deps.appendResponseEvent).toHaveBeenCalledWith(
       '/c', EPIC, expect.stringContaining('1 not validated'), expect.objectContaining({ outcome: 'digest' }),
     );

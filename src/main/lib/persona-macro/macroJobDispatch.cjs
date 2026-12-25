@@ -207,10 +207,10 @@ async function dispatchMacroJob(
     goal += `\n\nReview stage: save the review material for entry ${entryId} with one project_video_review_write call (images and short text), then end; do not build or save the video in this run.`;
   }
 
-  const saveTool = stage === 'review' ? 'the project_video_review_write tool' : 'the save tool your persona names';
-  const workAs = macro.mission
-    ? `Work on the ${macro.mission} mission (your system prompt)`
-    : `Work as the ${macro.agentName} persona (your system prompt)`;
+  const { workAs, instructions } = macro.mission
+    ? { workAs: `Work on the ${macro.mission} mission (your system prompt)`, instructions: 'mission' }
+    : { workAs: `Work as the ${macro.agentName} agent (your system prompt)`, instructions: 'agent file' };
+  const saveTool = stage === 'review' ? 'the project_video_review_write tool' : `the save tool your ${instructions} names`;
   const input = {
     title: `${macro.label}: ${stage === 'review' ? 'review material' : 'background build'}`,
     slug,

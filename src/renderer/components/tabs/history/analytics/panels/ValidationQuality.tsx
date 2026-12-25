@@ -27,7 +27,7 @@ export const MISS_KIND_MEANINGS: Readonly<Record<string, string>> = Object.freez
 })
 
 export const APPROVAL_LINE =
-  'Proposed for a human to approve: add it to standards.md or the validator persona through /develop.'
+  'Proposed for a human to approve: add it to standards.md or the validator mission through /develop.'
 
 const pctText = (n: number | null) => (n == null ? EM_DASH : `${n}%`)
 

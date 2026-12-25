@@ -316,7 +316,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
           res = { ok: false, error: e && e.message ? e.message : String(e) };
         }
         if (res && res.ok) return { action: 'sweep-queued', slug: input.slug, carried: carried.length };
-        notValidatedReason = `the validator persona could not be queued: ${(res && res.error) || 'unknown error'}`;
+        notValidatedReason = `the validator could not be queued: ${(res && res.error) || 'unknown error'}`;
       } else {
         notValidatedReason = 'a sweep validator already ran and did not check them';
       }

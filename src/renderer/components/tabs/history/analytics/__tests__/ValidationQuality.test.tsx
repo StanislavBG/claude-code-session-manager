@@ -95,6 +95,7 @@ describe('ValidationQuality', () => {
     expect(qa('val-q-reason').length).toBe(5)
     expect(q('val-q-proposal')!.textContent).toContain('Every AC names a test.')
     expect(block.textContent).toContain(APPROVAL_LINE)
+    expect(block.textContent).toContain('add it to standards.md or the validator mission through /develop')
     expect(q('val-q-week-empty')).toBeNull()
   })
 

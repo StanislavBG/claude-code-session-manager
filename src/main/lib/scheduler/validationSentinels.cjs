@@ -3,7 +3,7 @@
 /**
  * validationSentinels.cjs — parses the `VALIDATION: <slug> VERIFIED` /
  * `VALIDATION: <slug> REFUTED — <reason>` lines a plan-level validator job
- * (persona `validator`, PRD 1405) emits, one per PRD it checked, at the end
+ * (mission `validator`, PRD 1405) emits, one per PRD it checked, at the end
  * of its run. Pure text-in/array-out; no filesystem or scheduler knowledge.
  */
 

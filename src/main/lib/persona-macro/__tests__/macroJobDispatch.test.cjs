@@ -384,7 +384,7 @@ test('built-in press input is unchanged and the result adds entryId/stage', asyn
     macroId: 'builtin-demo-video', sourcePromptId: 'epic-1', disposition: 'new-head',
     goal: `${macro.prompt}\n\nAdditional instructions: Video style: Fun\nReplace entry: vid-x1\n\nEntry id: vid-x1. Save with videoId = vid-x1.`,
     acceptanceCriteria: [
-      `${p} is written during this run by the save tool your persona names, never by hand.`,
+      `${p} is written during this run by the save tool your mission names, never by hand.`,
       'Nothing in the repository is committed. No commit is the expected result: once the gate is green, end with SCHEDULER_VERDICT: PASS, never FAIL for the missing commit.',
       `A saved outcome is a passing result with no video: when a kind playbook says to stop with an outcome, ${OUT('vid-x1')} written during this run by project_video_outcome_write passes the gate in place of ${p}; save no video or review material and end with SCHEDULER_VERDICT: PASS.`,
     ],
@@ -676,8 +676,10 @@ test('agentType is the mission when one is set, else the agent; the notes name i
     const withMission = (await runTool(tool(job, { agentName: 'sm', mission: 'demo-video-builder' }))).i;
     expect(withMission.agentType).toBe('demo-video-builder');
     expect(withMission.implementationNotes).toContain('Work on the demo-video-builder mission (your system prompt)');
+    expect(withMission.acceptanceCriteria[0]).toContain('by the save tool your mission names, never by hand');
     const without = (await runTool(tool(job))).i;
     expect(without.agentType).toBe('video-maker');
-    expect(without.implementationNotes).toContain('Work as the video-maker persona (your system prompt)');
+    expect(without.implementationNotes).toContain('Work as the video-maker agent (your system prompt)');
+    expect(without.acceptanceCriteria[0]).toContain('by the save tool your agent file names, never by hand');
   }
 });

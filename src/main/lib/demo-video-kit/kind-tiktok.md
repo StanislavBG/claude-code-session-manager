@@ -61,10 +61,10 @@ Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the miss
   frames from sampleFrames and `lengthS`. The hook, cadence, payoff, loop, safe-zone and
   post-caption checks must all pass before you save.
 - sound.cjs: mix the narration over the music bed; the bed is ducked under speech and the mix is
-  normalised to -14 LUFS. When the project has a saved character with a command voice, speak its
-  lines with `node character.cjs speak spec.json` first. Pass `projectRoot` (`$SM_PROJECT_ROOT`) in
-  its spec: a cue or the spec's `bed` may name one of the persona's own `sounds`, and an unknown name
-  fails the run; never swap in another sound.
+  normalised to -14 LUFS. Speak every narration line, whatever its voice, with
+  `node character.cjs speak spec.json` first. Pass `projectRoot` (`$SM_PROJECT_ROOT`) in the
+  sound.cjs spec too: a cue or that spec's `bed` may name one of the persona's own `sounds`, and an
+  unknown name fails the run; never swap in another sound.
 - export.cjs: `node export.cjs spec.json` with `{ htmlPath, lengthS, audioPath, outDir }` writes
   `video.mp4` (1080x1920, H.264/AAC) and `poster.png` in `outDir`. It must exit 0.
 

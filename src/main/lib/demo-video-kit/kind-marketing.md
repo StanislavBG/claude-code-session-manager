@@ -116,7 +116,7 @@ Run the kit from `~/.claude/session-manager/demo-video-kit/` exactly as the miss
   All must pass before you save.
 - sound.cjs: `mix({ narrationWav, cues, style, lengthS, out })` lays the narration over the music
   bed. The bed is ducked under speech, stays audible between lines, and the mix is normalised to
-  -14 LUFS. When the project has a saved character with a command voice, speak its lines with
+  -14 LUFS. Speak every narration line, whatever its voice, with
   `node character.cjs speak spec.json` first.
 - export.cjs: `node export.cjs spec.json` with `{ htmlPath, lengthS, audioPath, outDir }` writes
   `video.mp4` (1920x1080, H.264/AAC) and `poster.png` in `outDir`. It must exit 0. The poster is

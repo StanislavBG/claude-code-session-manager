@@ -106,6 +106,15 @@ test('kind-real-content.md: page-load-failed skips only that page; a clip whose 
   expect(md).toMatch(/`clickUrl` leaves the target origin/);
 });
 
+test('both kind playbooks speak every narration line, whatever its voice, through character.cjs', () => {
+  for (const read of [readTiktok, readMarketing]) {
+    const md = read().replace(/\s+/g, ' ');
+    const soundBullet = md.match(/- sound\.cjs: .*?(?= - export\.cjs: )/)?.[0];
+    expect(soundBullet).toContain('Speak every narration line, whatever its voice, with `node character.cjs speak spec.json` first.');
+    expect(md).not.toContain('with a command voice, speak its lines');
+  }
+});
+
 test("every kit playbook says persona only for the project's saved character; the builder's rules are the mission", () => {
   const SAVED_CHARACTER = /\b(?:project persona|persona look|persona's voice|persona's own)\b/gi;
   const files = fs.readdirSync(KIT_DIR).filter((f) => f.endsWith('.md'));

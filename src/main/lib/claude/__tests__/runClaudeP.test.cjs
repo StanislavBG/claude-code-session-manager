@@ -356,3 +356,29 @@ test('cwd: child runs there; relative or missing cwd resolves ok:false and spawn
     expect(fs.existsSync(f)).toBe(false);
   }
 });
+
+test('denyRead: Read, Grep and Glob rules per folder join the credential rules; nothing else changes', async () => {
+  const plain = await captureArgv({});
+  const argv = await captureArgv({ denyRead: ['/a/proj', '/b/wt/'] });
+  const at = argv.indexOf('--settings') + 1;
+  const before = JSON.parse(plain[at]).permissions.deny;
+  const after = JSON.parse(argv[at]).permissions.deny;
+  const rules = ['/a/proj', '/b/wt'].flatMap((d) => ['Read', 'Grep', 'Glob'].flatMap((t) => [`${t}(/${d})`, `${t}(/${d}/**)`]));
+  expect(after).toEqual([...before, ...rules]);
+  expect(argv.filter((_, i) => i !== at)).toEqual(plain.filter((_, i) => i !== at));
+});
+
+test('denyRead absent, null or empty: same argv, no Grep or Glob rule', async () => {
+  const plain = await captureArgv({});
+  expect(plain[plain.indexOf('--settings') + 1]).not.toMatch(/Grep|Glob/);
+  expect(await captureArgv({ denyRead: null })).toEqual(plain);
+  expect(await captureArgv({ denyRead: [] })).toEqual(plain);
+});
+
+test('denyRead that is not a list of absolute folders is refused, never dropped', async () => {
+  for (const denyRead of [['relative/dir'], [null], '/a/proj']) {
+    const res = await runClaudeP('p', { timeoutMs: 5000, denyRead });
+    expect(res).toMatchObject({ ok: false });
+    expect(res.error).toMatch(/denyRead/);
+  }
+});

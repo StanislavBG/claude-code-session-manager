@@ -4,6 +4,8 @@
  * missionJudge.cjs — judges one mission round (or compares two) in a fresh
  * `claude -p` session that sees a neutral temp copy of the judge folder: no
  * history, no code, no project CLAUDE.md, no path that names an epic or round.
+ * The maker wrote that evidence and it may point elsewhere, so deny rules keep
+ * the judge out of the project, the worktrees, ~/.claude and the scheduler home.
  *
  * SLOT: no slot of its own. The caller (the round loop) holds the job's session
  * slot while the judge runs and the maker has already ended, so the project law
@@ -18,6 +20,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { scoreRound } = require('./missionRounds.cjs');
+const schedulerPaths = require('./schedulerPaths.cjs');
 
 const TIMEOUT_MS = 15 * 60 * 1000;
 const TOOLS = 'Read,Grep,Glob';
@@ -66,14 +69,33 @@ function loadJudgeMission(deps) {
 
 function isLater(res) {
   if (res?.ok) return false;
-  return NOT_RETRIED.test(`${res?.error || ''}\n${res?.out || ''}\n${String(res?.err || '').slice(-2000)}`) && res?.error !== 'timeout';
+  // The CLI echoes our own deny rules as warnings; a folder name in one is not an error.
+  const err = String(res?.err || '').replace(/^Permission deny rule .*$/gm, '');
+  return NOT_RETRIED.test(`${res?.error || ''}\n${res?.out || ''}\n${err.slice(-2000)}`) && res?.error !== 'timeout';
 }
 
-/** Copy `src` into a fresh neutral temp folder; run `fn(copy)`; always remove it. */
-async function withTempCopy(src, fn) {
+/** Every folder the judge may not read, as given and as its real path. */
+function deniedFolders(projectCwd) {
+  const given = [
+    projectCwd,
+    schedulerPaths.worktreeRoot('job'),
+    schedulerPaths.worktreeRoot('epic'),
+    schedulerPaths.claudeHome(),
+    schedulerPaths.schedulerHome(),
+  ];
+  return [...new Set(given.flatMap((d) => [d, schedulerPaths.realpathDeepest(d)]))];
+}
+
+/**
+ * Copy `src` into a fresh neutral temp folder; run `fn(copy)`; always remove it.
+ * Refuses when the copy would sit in a `denied` folder: the judge could not read it.
+ */
+async function withTempCopy(src, denied, fn) {
   let root = null;
   try {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'review-'));
+    const inside = denied.find((d) => schedulerPaths.isUnder(root, d));
+    if (inside) return { ok: false, error: `judge not run: its temp copy would be inside a folder the judge must not read (${inside})` };
     fs.cpSync(src, root, { recursive: true });
     return await fn(root);
   } finally {
@@ -101,12 +123,12 @@ function comparePrompt(brief) {
   ].join('\n');
 }
 
-async function callOnce({ prompt, mission, schema, step, projectCwd, cwd, deps }) {
+async function callOnce({ prompt, mission, schema, step, projectCwd, cwd, denyRead, deps }) {
   const run = deps.runClaudeP || require('../claude/runClaudeP.cjs').runClaudeP;
   const model = mission.fm?.model || 'sonnet';
   const res = await run(prompt, {
     cwd, model, systemPrompt: mission.body, tools: TOOLS, jsonSchema: schema,
-    timeoutMs: TIMEOUT_MS, env: 'clean', ledger: { cwd: projectCwd, step },
+    timeoutMs: TIMEOUT_MS, env: 'clean', ledger: { cwd: projectCwd, step }, denyRead,
   });
   return { res, model };
 }
@@ -115,10 +137,11 @@ async function runMissionJudge({ brief, judgeDir, projectCwd, deps = {} }) {
   const mission = loadJudgeMission(deps);
   if (!mission) return { ok: false, error: 'judge mission not found' };
   try {
-    return await withTempCopy(judgeDir, async (cwd) => {
+    const denyRead = deniedFolders(projectCwd);
+    return await withTempCopy(judgeDir, denyRead, async (cwd) => {
       let error = 'judge failed';
       for (let attempt = 0; attempt < 2; attempt++) {
-        const { res, model } = await callOnce({ prompt: judgePrompt(brief), mission, schema: judgeSchemaFor(brief), step: 'mission-judge', projectCwd, cwd, deps });
+        const { res, model } = await callOnce({ prompt: judgePrompt(brief), mission, schema: judgeSchemaFor(brief), step: 'mission-judge', projectCwd, cwd, denyRead, deps });
         if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
         if (res?.ok) {
           const scored = scoreRound(brief, res.structured);
@@ -142,8 +165,9 @@ async function runMissionCompare({ brief, compareDir, projectCwd, order, deps = 
   if (!mission) return { ok: false, error: 'judge mission not found' };
   if (!Array.isArray(order) || order.length !== 2) return { ok: false, error: 'order must name x and y' };
   try {
-    return await withTempCopy(compareDir, async (cwd) => {
-      const { res, model } = await callOnce({ prompt: comparePrompt(brief), mission, schema: compareSchema(), step: 'mission-compare', projectCwd, cwd, deps });
+    const denyRead = deniedFolders(projectCwd);
+    return await withTempCopy(compareDir, denyRead, async (cwd) => {
+      const { res, model } = await callOnce({ prompt: comparePrompt(brief), mission, schema: compareSchema(), step: 'mission-compare', projectCwd, cwd, denyRead, deps });
       if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
       const pick = res?.structured?.closer;
       if (!res?.ok || (pick !== 'x' && pick !== 'y')) return { ok: false, error: res?.error || 'comparison gave no answer' };

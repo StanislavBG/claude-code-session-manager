@@ -205,6 +205,8 @@ function machineStateLogCwd() {
 }
 
 module.exports = {
+  isUnder,
+  realpathDeepest,
   assertNotLiveRoot,
   claudeHome,
   claudeProjectsDir,

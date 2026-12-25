@@ -66,10 +66,16 @@ function endStatusOf(res) {
  *   Ledger failures are warned once per process and never change the result.
  * - env: 'clean' → cleanChildEnv({ PATH: pathWithUserBins() }) + SM_KG_INTERNAL=1
  *   instead of inheriting process.env.
+ * - denyRead: absolute folders the run may not read → Read/Grep/Glob deny rules in
+ *   --settings, beside the credential rules. A list that is not all absolute paths
+ *   resolves ok:false: a folder is never silently left readable.
  * - deps.taskLedger: test seam (default ../tasks/taskLedger.cjs).
  * - deps.smOwnLedgerCwd: test seam () => string|null (default ./smOwnLedger.cjs).
  */
-async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, cwd = null, jsonSchema = null, deps = {} } = {}) {
+async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, systemPrompt = null, tools = '', ledger = null, env = null, cwd = null, jsonSchema = null, denyRead = null, deps = {} } = {}) {
+  if (denyRead != null && !(Array.isArray(denyRead) && denyRead.every((p) => typeof p === 'string' && path.isAbsolute(p)))) {
+    return { ok: false, error: 'denyRead must be a list of absolute folders' };
+  }
   if (cwd != null) {
     let okDir = false;
     try { okDir = typeof cwd === 'string' && path.isAbsolute(cwd) && fs.statSync(cwd).isDirectory(); } catch { okDir = false; }
@@ -101,7 +107,7 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
       if (!row) taskLedger = null;
     } catch (e) { warnLedgerOnce(e); taskLedger = null; }
   }
-  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema: hasSchema ? jsonSchema : null });
+  const res = await spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema: hasSchema ? jsonSchema : null, denyRead });
   if (hasSchema) res.structured = null;
   if (json && typeof res.out === 'string') {
     try {
@@ -130,13 +136,13 @@ async function runClaudeP(prompt, { model = 'sonnet', timeoutMs = 180_000, syste
   return json ? { ...pub, costUsd: costUsd ?? null, usage: usage ?? null, ...extra } : { ...pub, ...extra };
 }
 
-function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema }) {
+function spawnOnce(prompt, { model, timeoutMs, systemPrompt, tools, json, env, cwd, jsonSchema, denyRead }) {
   return new Promise((resolve) => {
     let bin;
     try { bin = resolveClaudeBin(); } catch (e) { resolve({ ok: false, error: `claude not found: ${e?.message}`, spawnFailed: true }); return; }
     // No spawn cwd is set, so the child inherits process.cwd() — the sandbox roots there.
     const sandboxDir = cwd || process.cwd();
-    const sandbox = buildJobSandboxSettings({ agentType: 'aux', worktreeDir: sandboxDir, projectRoot: sandboxDir, homeDir: os.homedir(), tmpDir: os.tmpdir(), deps: { available: false, missing: [] } });
+    const sandbox = buildJobSandboxSettings({ agentType: 'aux', worktreeDir: sandboxDir, projectRoot: sandboxDir, homeDir: os.homedir(), tmpDir: os.tmpdir(), denyRead, deps: { available: false, missing: [] } });
     const args = [
       '-p',
       '--model', model,

@@ -1,9 +1,10 @@
 'use strict';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { judgeSchemaFor, runMissionJudge, runMissionCompare } = require('../missionJudge.cjs');
+const schedulerPaths = require('../schedulerPaths.cjs');
 
 const brief = { qualities: [{ id: 'look', pass: 7 }, { id: 'feel', pass: 6 }], maxRounds: 3, noGainRounds: 2 };
 const good = { scores: [{ quality: 'look', score: 7.5 }, { quality: 'feel', score: 6 }], fixes: ['a', 'b'], note: 'n' };
@@ -104,5 +105,64 @@ describe('missionJudge', () => {
     const bad = fake([{ ok: false, error: 'x' }]);
     const c = await runMissionCompare({ brief, compareDir: mkDir(), projectCwd: '/p', order: ['new', 'best'], deps: deps(bad) });
     expect(c.ok).toBe(false);
+  });
+
+  const calls = {
+    judge: (projectCwd, d) => runMissionJudge({ brief, judgeDir: mkDir(), projectCwd, deps: d }),
+    compare: (projectCwd, d) => runMissionCompare({ brief, compareDir: mkDir(), projectCwd, order: ['new', 'best'], deps: d }),
+  };
+  const answer = { ok: true, structured: { ...good, closer: 'x' } };
+
+  for (const [name, call] of Object.entries(calls)) {
+    it(`${name}: denies the project, worktrees, ~/.claude and scheduler home, as given and real`, async () => {
+      const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mj-deny-')));
+      const real = path.join(base, 'real');
+      const link = path.join(base, 'link');
+      fs.mkdirSync(real);
+      fs.symlinkSync(real, link);
+      const prev = process.env.SM_SCHEDULER_HOME;
+      const home = path.join(base, 'home-link');
+      fs.mkdirSync(path.join(base, 'home-real'));
+      fs.symlinkSync(path.join(base, 'home-real'), home);
+      process.env.SM_SCHEDULER_HOME = home;
+      try {
+        const f = fake([answer]);
+        expect((await call(link, deps(f))).ok).toBe(true);
+        const { denyRead } = f.seen[0].opts;
+        for (const d of [link, real, home, path.join(base, 'home-real'), schedulerPaths.worktreeRoot('job'), schedulerPaths.worktreeRoot('epic'), schedulerPaths.claudeHome()]) {
+          expect(denyRead).toContain(d);
+        }
+        expect(new Set(denyRead).size).toBe(denyRead.length);
+      } finally {
+        if (prev === undefined) delete process.env.SM_SCHEDULER_HOME; else process.env.SM_SCHEDULER_HOME = prev;
+      }
+    });
+
+    it(`${name}: refuses when the temp copy would be inside a denied folder, and leaves nothing behind`, async () => {
+      const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mj-tmp-')), 'link');
+      fs.symlinkSync(os.tmpdir(), link);
+      const f = fake([answer]);
+      const mk = vi.spyOn(fs, 'mkdtempSync');
+      try {
+        for (const projectCwd of [os.tmpdir(), link]) {
+          const r = await call(projectCwd, deps(f));
+          expect(r.ok).toBe(false);
+          expect(r.error).toMatch(/inside a folder the judge must not read/);
+          expect(r.error).toContain(projectCwd);
+        }
+        const copies = mk.mock.results.map((m) => m.value).filter((d) => path.basename(d).startsWith('review-'));
+        expect(copies).toHaveLength(2);
+        for (const d of copies) expect(fs.existsSync(d)).toBe(false);
+      } finally { mk.mockRestore(); }
+      expect(f.seen).toHaveLength(0);
+    });
+  }
+
+  it('a folder name echoed in a CLI rule warning is not read as a sign-in or limit error', async () => {
+    const err = 'Permission deny rule (/t/s.json): Glob(//p/authentication/**) is not matched by file permission checks\n';
+    const f = fake([{ ok: false, error: 'exit 1', err }]);
+    const r = await runMissionJudge({ brief, judgeDir: mkDir(), projectCwd: '/p/authentication', deps: deps(f) });
+    expect(r.ok).toBe(false);
+    expect(r.retryLater).toBeUndefined();
   });
 });

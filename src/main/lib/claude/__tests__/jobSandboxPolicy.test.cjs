@@ -70,6 +70,17 @@ describe('deny rules', () => {
   });
 });
 
+describe('denyRead', () => {
+  it('denies the folders to the read tools, and to Bash under the OS sandbox', () => {
+    const rules = ['Read', 'Grep', 'Glob'].flatMap((t) => [`${t}(//x/y)`, `${t}(//x/y/**)`]);
+    const soft = buildJobSandboxSettings({ ...BASE, agentType: 'claude', deps: OK_DEPS, denyRead: ['/x/y'] });
+    assert.deepEqual(soft.settings.permissions.deny, [...expectedDeny(), ...rules]);
+    const hard = buildJobSandboxSettings({ ...BASE, agentType: 'validator', environment: envFor('validator'), deps: OK_DEPS, denyRead: ['/x/y'] });
+    for (const r of rules) assert.ok(hard.settings.permissions.deny.includes(r), r);
+    assert.ok(hard.settings.sandbox.filesystem.denyRead.includes('/x/y'));
+  });
+});
+
 describe('os-sandbox profiles', () => {
   for (const agentType of ['validator', 'dev-lead']) {
     it(`${agentType} gets the OS sandbox`, () => {

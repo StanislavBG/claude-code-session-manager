@@ -165,10 +165,34 @@ function sandboxDependencies({ platform, which }) {
   return { available: missing.length === 0, missing };
 }
 
+/** @param {string} abs @param {string[]} tools */
+function pathDenyRules(abs, tools) {
+  const p = `/${abs.replace(/^\/+/, '')}`;
+  return tools.flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`]);
+}
+
 /** @param {string} abs */
 function denyRulesFor(abs) {
-  const p = `/${abs.replace(/^\/+/, '')}`;
-  return [`Read(/${p})`, `Read(/${p}/**)`, `Edit(/${p})`, `Edit(/${p}/**)`];
+  return pathDenyRules(abs, ['Read', 'Edit']);
+}
+
+/**
+ * A caller's extra unreadable folders. The Read rules do the work: CLI 2.1.357
+ * warns at start that a Glob path rule is not matched by file permission checks
+ * and that Read rules cover all file-reading tools. Never drop the Read form.
+ * @param {string} abs
+ */
+function readDenyRulesFor(abs) {
+  return pathDenyRules(path.resolve(abs), ['Read', 'Grep', 'Glob']);
+}
+
+/** @param {unknown} v @returns {string[]} */
+function requireDenyRead(v) {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.some((p) => typeof p !== 'string' || !path.isAbsolute(p))) {
+    throw new TypeError(`buildJobSandboxSettings: denyRead must be a list of absolute folders (got ${JSON.stringify(v)})`);
+  }
+  return v;
 }
 
 /**
@@ -247,6 +271,7 @@ function requireAbs(args, field) {
  *   tmpDir: string,
  *   artifactsDir?: string|null,
  *   launchDir?: string|null,
+ *   denyRead?: string[]|null,
  *   gitCommonDir?: string|null,
  *   deps?: { available: boolean, missing?: string[] }|null,
  *   mode?: 'report'|'enforce'|string|null,
@@ -277,7 +302,8 @@ function buildJobSandboxSettings(args) {
   const secretRel = [...new Set([...baseRel, ...credentialFilePaths(profile)])];
   const secretAbs = secretRel.map((p) => path.join(homeDir, p));
   const envDirs = environmentDirs({ projectRoot, worktreeDir, launchDir, homeDir });
-  const deny = [...secretAbs.flatMap(denyRulesFor), ...envDirs.flatMap(envWriteDenyRulesFor)];
+  const denyRead = requireDenyRead(raw.denyRead);
+  const deny = [...secretAbs.flatMap(denyRulesFor), ...envDirs.flatMap(envWriteDenyRulesFor), ...denyRead.flatMap(readDenyRulesFor)];
 
   /** @type {WouldBlock[]} */
   const wouldBlock = [];
@@ -344,7 +370,7 @@ function buildJobSandboxSettings(args) {
           ...(artifactsDir ? [artifactsDir] : []),
           ...(gitDir && gitDir !== projectGit ? [gitDir] : []),
         ],
-        denyRead: secretAbs,
+        denyRead: [...secretAbs, ...denyRead],
         // Bash writes into the environment-profile dirs: `sandbox.filesystem.denyWrite`
         // (confirmed in the native binary of Claude Code 2.1.332 next to allowWrite/denyRead).
         denyWrite: [...envDirs, ...gitProtected],

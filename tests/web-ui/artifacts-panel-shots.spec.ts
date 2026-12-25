@@ -79,12 +79,12 @@ function serve(r: Route) {
   return fx ? r.fulfill(fx) : r.fulfill({ status: 404, body: '' })
 }
 
-async function open(scheme: Scheme, width = 1440, height = 900): Promise<Page> {
+async function open(scheme: Scheme, width = 1440, height = 900, panelWidth?: number): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, timezoneId: 'America/Los_Angeles', locale: 'en-US' })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(`${width}/${scheme}: ${e.message}`))
   await page.route('http://fx.test/**', serve)
-  await page.goto('http://fx.test/')
+  await page.goto(`http://fx.test/${panelWidth ? `#width=${panelWidth}` : ''}`)
   await page.addScriptTag({ content: bundle })
   await expect(page.getByTestId('artifact-strip-count')).toHaveText('25')
   await expect(page.getByTestId('epic-detail')).toBeVisible()
@@ -127,12 +127,26 @@ async function settle(page: Page, name: string, scheme: Scheme) {
     const panel = document.querySelector('[data-testid=side-panel]')
     const edge = panel?.getBoundingClientRect()
     for (const el of all('[data-testid=side-panel] button, [data-testid=side-panel] input')) {
+      if (el.closest('[data-testid=artifact-kinds]')) continue // that line scrolls sideways; measured below
       const r = el.getBoundingClientRect()
       if (r.right > edge!.right + 0.5 || r.left < edge!.left - 0.5) sideways.push(`${el.getAttribute('data-testid') ?? el.textContent} is outside the panel`)
+    }
+    // The kind chips: one row, at most 28px tall, the picked chip wholly inside the line.
+    const kinds: string[] = []
+    for (const line of all('[data-testid=artifact-kinds]')) {
+      const box = line.getBoundingClientRect()
+      const chips = Array.from(line.querySelectorAll('button')).map((el) => ({ on: el.getAttribute('aria-pressed') === 'true', r: el.getBoundingClientRect() }))
+      if (box.height > 28) kinds.push(`the line is ${box.height}px tall`)
+      if (new Set(chips.map((c) => c.r.top)).size !== 1) kinds.push('the chips wrap')
+      if (box.right > edge!.right + 0.5 || box.left < edge!.left - 0.5) kinds.push('the line is outside the panel')
+      const on = chips.filter((c) => c.on)
+      if (on.length !== 1) kinds.push(`${on.length} picked chips`)
+      for (const { r } of on) if (r.left < box.left - 0.5 || r.right > box.right + 0.5) kinds.push('the picked chip is cut off')
     }
     const width = (sel: string) => all(sel)[0]?.getBoundingClientRect().width ?? null
     return {
       sideways,
+      kinds,
       rows: all('[data-testid=artifact-row]').map((el) => el.getBoundingClientRect().height),
       strip: width('[data-testid=artifact-strip]'),
       conversation: width('[data-testid=epic-detail]'),
@@ -142,6 +156,7 @@ async function settle(page: Page, name: string, scheme: Scheme) {
   })
   const label = `${name}/${scheme}`
   expect(m.sideways, `${label}: sideways overflow`).toEqual([])
+  expect(m.kinds, `${label}: kind chips`).toEqual([])
   if (m.rows.length) expect(Math.max(...m.rows), `${label}: tallest row`).toBeLessThanOrEqual(28)
   if (m.strip !== null) expect(m.strip, `${label}: strip width`).toBeLessThanOrEqual(32)
   if (m.expanded || m.window < NARROW) expect(m.conversation, `${label}: the panel covers the conversation`).toBeNull()
@@ -151,6 +166,37 @@ async function settle(page: Page, name: string, scheme: Scheme) {
   await page.screenshot({ path: file })
   expect(fs.statSync(file).size, `${label}: PNG is trivial`).toBeGreaterThan(10_000)
   return m
+}
+
+/** Reach the last chip by wheel, pick it, then wheel back to the first. */
+async function walkKinds(page: Page, label: string) {
+  const kinds = page.getByTestId('artifact-kinds')
+  const chips = kinds.getByRole('button')
+  const inside = (which: 'first' | 'last') => kinds.evaluate((line, w) => {
+    const box = line.getBoundingClientRect()
+    const all = line.querySelectorAll('button')
+    const r = all[w === 'first' ? 0 : all.length - 1].getBoundingClientRect()
+    return r.left >= box.left - 0.5 && r.right <= box.right + 0.5
+  }, which)
+  await kinds.hover()
+  await page.mouse.wheel(0, 1000)
+  await expect.poll(() => inside('last'), { message: `${label}: wheel reaches the last chip` }).toBe(true)
+  await chips.last().click()
+  await expect(chips.last()).toHaveAttribute('aria-pressed', 'true')
+  await page.mouse.wheel(0, -1000)
+  await expect.poll(() => inside('first'), { message: `${label}: wheel returns to the first chip` }).toBe(true)
+}
+
+/** The first row inside the rows' box, and whether the rows overflow it. */
+const topRow = (page: Page) => page.getByTestId('artifact-rows').evaluate((list) => {
+  const top = list.getBoundingClientRect().top
+  const all = Array.from(list.querySelectorAll('[data-testid=artifact-row]'))
+  return { index: all.findIndex((el) => el.getBoundingClientRect().top >= top - 0.5), overflows: list.scrollHeight > list.clientHeight, scrollTop: list.scrollTop }
+})
+const scrollRows = async (page: Page, top: number) => {
+  await page.getByTestId('artifact-rows').evaluate((el, t) => { el.scrollTop = t }, top)
+  await expect.poll(async () => (await topRow(page)).scrollTop).toBe(top)
+  await page.waitForTimeout(50) // its scroll event has run
 }
 
 /** Each opens its file from the list and proves the content loaded. */
@@ -240,4 +286,81 @@ for (const scheme of SCHEMES) {
     await settle(page, 'list-1000', scheme)
     await page.context().close()
   })
+
+  for (const width of [320, 416, 560]) {
+    test(`Artifacts panel ${scheme}: ${width}px wide`, async () => {
+      const page = await open(scheme, 1440, 900, width)
+      await openList(page)
+      expect((await page.getByTestId('side-panel').boundingBox())!.width).toBe(width)
+      await page.getByTestId('artifact-scope-project').click()
+      await settle(page, `list-${width}`, scheme)
+      await walkKinds(page, `${width}`)
+
+      // Back shows the hidden list again: same chip in view, same offset.
+      const kinds = page.getByTestId('artifact-kinds')
+      await scrollRows(page, 140)
+      const openAt = rows(page).nth((await topRow(page)).index + 3)
+      const title = (await openAt.getByTestId('artifact-row-title').textContent())!
+      await openAt.click()
+      await expect(page.getByTestId('artifact-explorer-title')).toHaveText(title)
+      await page.getByRole('button', { name: 'Back', exact: true }).click()
+      expect((await topRow(page)).scrollTop, 'Back keeps the offset').toBe(140)
+      await expect(page.getByTestId('artifact-scope-project')).toHaveAttribute('aria-pressed', 'true')
+      await settle(page, `list-${width}-last-chip`, scheme)
+
+      // A search from a scrolled list starts at its first match.
+      await kinds.getByRole('button', { name: /^All/ }).click()
+      await scrollRows(page, 900)
+      await page.getByLabel('Search artifacts').fill('report')
+      await expect(kinds.getByRole('button', { name: 'All 48', exact: true })).toBeVisible()
+      await expect(kinds.getByRole('button', { name: 'Audio 0', exact: true })).toHaveCount(1)
+      expect(await topRow(page), 'the first match is the first visible row').toEqual({ index: 0, overflows: true, scrollTop: 0 })
+
+      // The open-file bar.
+      await rows(page).nth(5).click()
+      const bar = page.getByTestId('artifact-explorer-bar')
+      await expect(bar).toBeVisible()
+      const m = await bar.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const kids = Array.from(el.children).map((k) => k.getBoundingClientRect())
+        return {
+          height: box.height,
+          outside: kids.filter((r) => r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom).length,
+          overlaps: kids.filter((r, i) => i > 0 && r.left < kids[i - 1].right - 0.5).length,
+          title: el.querySelector('[data-testid=artifact-explorer-title]')!.getBoundingClientRect().width,
+        }
+      })
+      expect(m).toMatchObject({ outside: 0, overlaps: 0 })
+      expect(m.height, 'one line').toBeLessThanOrEqual(32)
+      expect(m.title, 'title width').toBeGreaterThanOrEqual(width === 560 ? 240 : 100)
+      await settle(page, `file-${width}`, scheme)
+
+      // Every bar button by keyboard, in order, then by mouse.
+      const names = ['Back', 'Previous', 'Next', 'Open in File Explorer', 'Open folder']
+      const button = (name: string) => bar.getByRole('button', { name, exact: true })
+      await button('Back').focus()
+      for (const [i, name] of names.entries()) {
+        if (i > 0) await page.keyboard.press('Tab')
+        await expect(button(name)).toBeFocused()
+        await expect(button(name)).toHaveAttribute('title', name)
+        await button(name).click({ trial: true }) // nothing covers it
+      }
+      await button('Next').click()
+      await expect(page.getByTestId('artifact-explorer-position')).toHaveText('7 of 48')
+      await button('Previous').focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByTestId('artifact-explorer-position')).toHaveText('6 of 48')
+      await button('Back').focus()
+      await page.keyboard.press('Enter')
+      await expect(rows(page).first()).toBeVisible()
+
+      await page.getByLabel('Search artifacts').fill('')
+      await page.getByTestId('side-panel-expand').click()
+      await walkKinds(page, `expanded from ${width}`)
+      await rows(page).first().click()
+      await settle(page, `expanded-from-${width}`, scheme)
+      await walkKinds(page, `beside a file, from ${width}`)
+      await page.context().close()
+    })
+  }
 }

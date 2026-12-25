@@ -150,4 +150,91 @@ describe('ArtifactExplorer', () => {
     expect(q('artifact-explorer-stale')).not.toBeNull()
     expect(q('artifact-list')).not.toBeNull()
   })
+
+  const settleRefresh = (n: number, error: string | null = null) => act(() => {
+    hook.state = { ...hook.state, error }
+    hook.refresh.mock.calls[n][0]()
+  })
+
+  it('reopening a missing file waits for its own refresh, not the last one', () => {
+    mount({ selectedKey: 'e1/gone.md' })
+    settleRefresh(0)
+    expect(q('artifact-explorer-gone')).not.toBeNull()
+    mount({ selectedKey: null })
+    mount({ selectedKey: 'e1/gone.md' })
+    expect(hook.refresh).toHaveBeenCalledTimes(2)
+    expect(q('artifact-explorer-gone')).toBeNull()
+    expect(q('artifact-explorer-loading')).not.toBeNull()
+    settleRefresh(1)
+    expect(q('artifact-explorer-gone')!.textContent).toContain('no longer listed')
+  })
+
+  it('a refresh left behind by Back does not settle the reopened file', () => {
+    mount({ selectedKey: 'e1/gone.md' })
+    mount({ selectedKey: null })
+    mount({ selectedKey: 'e1/gone.md' })
+    settleRefresh(0)
+    expect(q('artifact-explorer-gone')).toBeNull()
+    expect(q('artifact-explorer-loading')).not.toBeNull()
+    settleRefresh(1)
+    expect(q('artifact-explorer-gone')).not.toBeNull()
+  })
+
+  it.each([['a listed project', ROWS], ['an empty list', []]])('a failed check says so and offers Retry and Back (%s)', (_n, artifacts) => {
+    hook.state = { artifacts, loaded: true, error: null }
+    mount({ selectedKey: 'e1/gone.md' })
+    settleRefresh(0, 'boom')
+    expect(q('artifact-explorer-gone')).toBeNull()
+    expect(q('artifact-explorer-unchecked')!.textContent).toContain('Couldn’t check for this file')
+    expect(container.textContent).not.toContain('no longer listed')
+    click('artifact-explorer-back')
+    expect(onSelect).toHaveBeenCalledWith(null)
+    click('artifact-explorer-retry')
+    expect(hook.refresh).toHaveBeenCalledTimes(2)
+    expect(q('artifact-explorer-loading')).not.toBeNull()
+    settleRefresh(1)
+    expect(q('artifact-explorer-gone')).not.toBeNull()
+  })
+
+  const rowsBox = () => q('artifact-rows')!
+  const scrollRows = (top: number) => act(() => {
+    rowsBox().scrollTop = top
+    rowsBox().dispatchEvent(new Event('scroll'))
+  })
+  const chip = (label: string) => [...q('artifact-kinds')!.querySelectorAll('button')].find((b) => b.textContent!.startsWith(label))!
+  const type = (value: string) => act(() => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  it('Back finds the same chip, scope, search and scroll offset', () => {
+    mount()
+    click('artifact-scope-project')
+    act(() => chip('HTML').click())
+    type('md')
+    scrollRows(90)
+    mount({ selectedKey: 'e2/z.md' })
+    rowsBox().scrollTop = 0 // a hidden element loses its offset
+    mount({ selectedKey: null })
+    expect(q('artifact-scope-project')!.getAttribute('aria-pressed')).toBe('true')
+    expect(chip('HTML').getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('md')
+    expect(rowsBox().scrollTop).toBe(90)
+  })
+
+  it('a new search, chip or scope starts the rows at the top', () => {
+    mount()
+    for (const change of [() => type('md'), () => act(() => chip('HTML').click()), () => click('artifact-scope-project')]) {
+      scrollRows(90)
+      change()
+      expect(rowsBox().scrollTop).toBe(0)
+    }
+  })
+
+  it('names every bar button and gives it the same tooltip', () => {
+    mount({ selectedKey: 'e1/b.md' })
+    const named = [...q('artifact-explorer-bar')!.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.title])
+    expect(named).toEqual(['Back', 'Previous', 'Next', 'Open in File Explorer', 'Open folder'].map((n) => [n, n]))
+  })
 })

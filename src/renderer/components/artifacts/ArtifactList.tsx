@@ -161,23 +161,23 @@ export function ArtifactList({
 
   const scoped = useMemo(() => inScope(artifacts, sessionId, scope), [artifacts, sessionId, scope])
 
-  const kindOptions = useMemo(() => {
-    const counts = new Map<ArtifactKind, number>()
-    for (const a of scoped) {
-      const { kind } = kindOf(a)
-      counts.set(kind, (counts.get(kind) ?? 0) + 1)
-    }
-    return [
-      { value: 'all' as const, label: 'All', count: scoped.length },
-      ...KINDS.flatMap(({ kind, label }) => {
-        const count = counts.get(kind)
-        return count ? [{ value: kind, label, count }] : []
-      }),
-    ]
-  }, [scoped])
-
   const kind = effectiveKind(scoped, pickedKind)
   const needle = query.trim().toLowerCase()
+
+  // The scope decides which chips show; the search only changes their counts.
+  const kindOptions = useMemo(() => {
+    const present = new Set(scoped.map((a) => kindOf(a).kind))
+    const matches = matchRows(scoped, 'all', needle)
+    const counts = new Map<ArtifactKind, number>()
+    for (const a of matches) {
+      const { kind: k } = kindOf(a)
+      counts.set(k, (counts.get(k) ?? 0) + 1)
+    }
+    return [
+      { value: 'all' as const, label: 'All', count: matches.length },
+      ...KINDS.filter((k) => present.has(k.kind)).map((k) => ({ value: k.kind, label: k.label, count: counts.get(k.kind) ?? 0 })),
+    ]
+  }, [scoped, needle])
 
   const { groups, total } = useMemo(() => {
     const matches = matchRows(scoped, kind, needle)
@@ -275,7 +275,7 @@ export function ArtifactList({
                 className="w-full h-7 px-2 rounded-md bg-bg-hi border border-line text-[12px] text-fg placeholder:text-fg-faint outline-none focus:border-accent"
               />
               <div data-testid="artifact-kinds">
-                <FilterPills options={kindOptions} value={kind} onChange={setPickedKind} pillPadding="px-2 py-0" />
+                <FilterPills options={kindOptions} value={kind} onChange={setPickedKind} pillPadding="px-2 py-0" singleLine />
               </div>
             </>
           )}

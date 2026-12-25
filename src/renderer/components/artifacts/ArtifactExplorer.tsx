@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { artifactPath, useArtifacts } from '../../lib/useArtifacts'
 import { revealInFileExplorer } from '../../lib/revealInFileExplorer'
 import { toast } from '../../state/toast'
 import { ArtifactList, artifactKey, visibleArtifacts, type ArtifactScope, type KindPick } from './ArtifactList'
+import { AlmanacIcon, type AlmanacIconName } from '../layout/AlmanacIcon'
 import { ArtifactViewer } from './ArtifactViewer'
 
 /**
@@ -20,7 +21,26 @@ interface Props {
   live?: boolean
 }
 
-const BTN = 'shrink-0 px-1.5 h-6 text-[12px] text-fg-dim hover:text-fg disabled:opacity-40 disabled:hover:text-fg-dim'
+const LINK = 'font-semibold text-accent hover:underline'
+
+/** One icon-only bar button; its label is both the accessible name and the tooltip. */
+function BarButton({ testId, label, icon, iconClass, disabled, onClick }: {
+  testId: string; label: string; icon: AlmanacIconName; iconClass?: string; disabled?: boolean; onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-fg-dim hover:text-fg hover:bg-bg-hi disabled:opacity-40 disabled:hover:text-fg-dim disabled:hover:bg-transparent"
+    >
+      <AlmanacIcon name={icon} size={14} className={iconClass} />
+    </button>
+  )
+}
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -45,6 +65,8 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
   const [pickedKind, setPickedKind] = useState<KindPick>('all')
   const [settledKey, setSettledKey] = useState<string | null>(null)
   const refreshedFor = useRef<string | null>(null)
+  /** The current missing-file check; an older one that settles late is ignored. */
+  const checkSeq = useRef(0)
   const listWrap = useRef<HTMLDivElement>(null)
   const savedScroll = useRef(0)
 
@@ -58,13 +80,24 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
   )
   const index = selectedKey ? order.findIndex((a) => artifactKey(a) === selectedKey) : -1
 
+  // Every open starts over, also a second open of the same file. Must stay above the check below.
+  useEffect(() => {
+    checkSeq.current += 1
+    refreshedFor.current = null
+    setSettledKey(null)
+  }, [cwd, selectedKey])
+
+  const check = useCallback((key: string) => {
+    const seq = ++checkSeq.current
+    refreshedFor.current = key
+    setSettledKey(null)
+    refresh(() => { if (checkSeq.current === seq) setSettledKey(key) })
+  }, [refresh])
+
   const missing = !!selectedKey && loaded && !selected
   useEffect(() => {
-    if (!missing || !selectedKey || refreshedFor.current === selectedKey) return
-    refreshedFor.current = selectedKey
-    refresh(() => setSettledKey(selectedKey))
-  }, [missing, selectedKey, refresh])
-  useEffect(() => { if (!selectedKey) refreshedFor.current = null }, [selectedKey])
+    if (missing && selectedKey && refreshedFor.current !== selectedKey) check(selectedKey)
+  }, [missing, selectedKey, cwd, check])
 
   const listHidden = !expanded && !!selectedKey
   // A hidden list can lose its scroll offset; put it back when it shows again.
@@ -73,17 +106,29 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
     if (!listHidden && rows) rows.scrollTop = savedScroll.current
   }, [listHidden])
 
+  // Another search, chip or scope starts at its first row; mount and Back change none of them.
+  const view = JSON.stringify([query, pickedKind, scope])
+  const lastView = useRef(view)
+  useLayoutEffect(() => {
+    if (lastView.current === view) return
+    lastView.current = view
+    savedScroll.current = 0
+    const rows = listWrap.current?.querySelector<HTMLElement>('[data-testid="artifact-rows"]')
+    if (rows) rows.scrollTop = 0
+  }, [view])
+
   const go = (delta: number) => {
     const next = order[index + delta]
     if (next) onSelect(artifactKey(next))
   }
 
   if (!loaded) return <div data-testid="artifact-explorer-loading" className="p-3 text-[12px] text-fg-faint">Loading…</div>
-  if (error && artifacts.length === 0) {
+  const noList = !!error && artifacts.length === 0
+  if (noList && !selectedKey) {
     return (
       <div data-testid="artifact-explorer-error" className="p-3 text-[12px] text-fg-dim flex flex-col gap-2 items-start">
         <span>{error}</span>
-        <button type="button" data-testid="artifact-explorer-retry" onClick={() => refresh()} className="font-semibold text-accent hover:underline">Retry</button>
+        <button type="button" data-testid="artifact-explorer-retry" onClick={() => refresh()} className={LINK}>Retry</button>
       </div>
     )
   }
@@ -120,16 +165,16 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
       const nav = index >= 0
       detail = (
         <div data-testid="artifact-explorer-detail" className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <div data-testid="artifact-explorer-bar" className="shrink-0 h-8 flex items-center gap-1 px-2 border-b border-line">
-            <button type="button" data-testid="artifact-explorer-back" onClick={() => onSelect(null)} className={BTN}>Back</button>
-            <span data-testid="artifact-explorer-title" title={selected.name} className="flex-1 min-w-0 truncate text-[12px] font-semibold text-fg">
+          <div data-testid="artifact-explorer-bar" className="shrink-0 h-8 flex items-center px-1 border-b border-line">
+            <BarButton testId="artifact-explorer-back" label="Back" icon="arrowleft" onClick={() => onSelect(null)} />
+            <span data-testid="artifact-explorer-title" title={selected.name} className="flex-1 min-w-0 mx-1 truncate text-[12px] font-semibold text-fg">
               {selected.title || selected.name}
             </span>
-            <button type="button" data-testid="artifact-explorer-prev" disabled={!nav || index === 0} onClick={() => go(-1)} className={BTN}>Previous</button>
-            <button type="button" data-testid="artifact-explorer-next" disabled={!nav || index === order.length - 1} onClick={() => go(1)} className={BTN}>Next</button>
-            {nav && <span data-testid="artifact-explorer-position" className="shrink-0 font-mono text-[10px] text-fg-faint">{index + 1} of {order.length}</span>}
-            <button type="button" data-testid="artifact-explorer-reveal" onClick={() => revealInFileExplorer(path)} className={BTN}>Open in File Explorer</button>
-            <button type="button" data-testid="artifact-explorer-folder" onClick={() => openFolder(path)} className={BTN}>Open folder</button>
+            <BarButton testId="artifact-explorer-prev" label="Previous" icon="caret" iconClass="rotate-180" disabled={!nav || index === 0} onClick={() => go(-1)} />
+            <BarButton testId="artifact-explorer-next" label="Next" icon="caret" disabled={!nav || index === order.length - 1} onClick={() => go(1)} />
+            {nav && <span data-testid="artifact-explorer-position" className="shrink-0 px-1 whitespace-nowrap font-mono text-[10px] text-fg-faint">{index + 1} of {order.length}</span>}
+            <BarButton testId="artifact-explorer-reveal" label="Open in File Explorer" icon="quick-open" onClick={() => revealInFileExplorer(path)} />
+            <BarButton testId="artifact-explorer-folder" label="Open folder" icon="folder" onClick={() => openFolder(path)} />
           </div>
           <div className="flex-1 min-h-0">
             <ArtifactViewer key={selectedKey} path={path} name={selected.name} size={selected.size} />
@@ -138,11 +183,21 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
       )
     } else if (settledKey !== selectedKey) {
       detail = <div data-testid="artifact-explorer-loading" className="flex-1 p-3 text-[12px] text-fg-faint">Loading…</div>
+    } else if (error) {
+      detail = (
+        <div data-testid="artifact-explorer-unchecked" className="flex-1 p-3 text-[12px] text-fg-dim flex flex-col gap-2 items-start">
+          <span>Couldn’t check for this file: {error}</span>
+          <div className="flex gap-3">
+            <button type="button" data-testid="artifact-explorer-retry" onClick={() => check(selectedKey)} className={LINK}>Retry</button>
+            <button type="button" data-testid="artifact-explorer-back" onClick={() => onSelect(null)} className={LINK}>Back</button>
+          </div>
+        </div>
+      )
     } else {
       detail = (
         <div data-testid="artifact-explorer-gone" className="flex-1 p-3 text-[12px] text-fg-dim flex flex-col gap-2 items-start">
           <span>This file is no longer listed.</span>
-          <button type="button" data-testid="artifact-explorer-back" onClick={() => onSelect(null)} className="font-semibold text-accent hover:underline">Back</button>
+          <button type="button" data-testid="artifact-explorer-back" onClick={() => onSelect(null)} className={LINK}>Back</button>
         </div>
       )
     }
@@ -150,13 +205,13 @@ export function ArtifactExplorer({ cwd, sessionId, selectedKey, onSelect, expand
 
   return (
     <div data-testid="artifact-explorer" className="h-full min-h-0 flex flex-col">
-      {error && (
+      {error && !noList && (
         <div data-testid="artifact-explorer-stale" className="shrink-0 px-3 py-1 text-[11.5px] text-fg-faint border-b border-line">
           Couldn’t refresh: {error}. Showing the last list.
         </div>
       )}
       <div className="flex-1 min-h-0 flex">
-        {list}
+        {!noList && list}
         {detail}
       </div>
     </div>

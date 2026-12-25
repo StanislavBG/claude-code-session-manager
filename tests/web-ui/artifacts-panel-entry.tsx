@@ -66,7 +66,9 @@ const chat = {
 // Seeded before the first render; every hydrate is a no-op so nothing overwrites the fixture.
 const noop = async () => {}
 useEpicsPrefs.setState({ hydrate: noop })
-useUiChromePrefs.setState({ hydrate: noop, hydrated: true, sidebarWidth: 252 })
+// `#width=320` opens the panel at that width; without it the default applies.
+const panelWidth = Number(/width=(\d+)/.exec(location.hash)?.[1])
+useUiChromePrefs.setState({ hydrate: noop, hydrated: true, sidebarWidth: 252, ...(panelWidth ? { rightPanelWidth: panelWidth } : {}) })
 usePromptSessions.setState({ hydrate: noop, hydrateArchived: noop, events: {}, sessions: Object.fromEntries(EPICS.map((e) => [e.id, e])) })
 useChat.setState({ chats: { [epicId(0)]: chat }, hydratedTabs: { [epicId(0)]: true } })
 useSessions.setState({

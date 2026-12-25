@@ -178,6 +178,20 @@ describe('kinds and search (ac-4)', () => {
     expect(titles()).toEqual(['Clip', 'Tour'])
   })
 
+  it('counts the search matches per chip, and keeps every chip of the scope at 0', () => {
+    mount({ artifacts: [...list, entry({ name: 'x.md', title: 'Else', ownerId: 'e2' })] })
+    const counts = () => chips().map((c) => c.textContent)
+    search('report')
+    expect(counts()).toEqual(['All 2', 'HTML and docs 1', 'Video 1'])
+    click(chip('Video'))
+    search('weekly')
+    expect(counts()).toEqual(['All 1', 'HTML and docs 1', 'Video 0'])
+    expect(chip('Video')!.getAttribute('aria-pressed')).toBe('true')
+    expect(one('artifact-empty-match')).not.toBeNull()
+    search('')
+    expect(counts()).toEqual(['All 3', 'HTML and docs 1', 'Video 2'])
+  })
+
   it('drops a kind filter that the new scope has no rows for', () => {
     mount({ artifacts: [entry(), entry({ name: 'v.mp4', title: 'V', kind: 'video', ownerId: 'e2' })], scope: 'project' })
     click(chip('Video'))

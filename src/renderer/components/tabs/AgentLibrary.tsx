@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EmptyState } from '../ui/EmptyState'
 import { Badge } from '../ui/Badge'
 import { ConfigFileCard, ConfigListRow, ConfigListToolbar, ConfigWorkbench } from '../claudeConfig/ConfigLayout'
@@ -6,6 +6,7 @@ import { TagLibrary } from './TagLibrary'
 import { AgentRoster, loadoutOf, loadoutSummary, LOADOUT_DOT } from './agents/AgentRoster'
 import { BLANK_DRAFT, saveLoadout, toDraft, withToolEdit, type Draft, type OpenProject } from './agents/AgentDetail'
 import { AgentSheet, AgentWorkbench, useAgentsListExpanded } from './agents/AgentSheet'
+import { ClaudeAgentPage } from './agents/ClaudeAgentPage'
 import { PersonaUpgradeNotice } from './agents/PersonaUpgradeNotice'
 import { toast } from '../../state/toast'
 import type { AgentPersona, AgentPersonaSaveInput } from '../../../preload/api'
@@ -55,12 +56,27 @@ function AgentLibraryComponent() {
   const [listExpanded, toggleListExpanded] = useAgentsListExpanded()
   const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agent personas'))
   const [selectedName, setSelectedName] = useState<string | null>(null)
+  // The built-in claude page. Not `selectedName === 'claude'`: a real claude.md is an ordinary persona.
+  const [showClaude, setShowClaude] = useState(false)
+  // A 'claude' deep link waiting for the personas: only the loaded list says whether a claude.md exists.
+  const [claudeRequested, setClaudeRequested] = useState(false)
   const [filter, setFilter] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [creating, setCreating] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [rowConfirmDelete, setRowConfirmDelete] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Every way of choosing an agent goes through here, so none can leave the claude page on top.
+  const selectAgent = useCallback((name: string | null) => {
+    setShowClaude(false); setClaudeRequested(false)
+    setSelectedName(name)
+  }, [])
+  const openClaude = useCallback(() => {
+    setView('personas')
+    setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
+    selectAgent(null)
+    setShowClaude(true)
+  }, [selectAgent])
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
   // Every open project, from the tab list — this Home-face page never reads which tab is active.
@@ -72,7 +88,7 @@ function AgentLibraryComponent() {
   // (Mount + agents:changed refresh live in useAgentPersonasState.)
   const load = async (selectAfter?: string) => {
     const list = await refresh()
-    if (list && selectAfter) setSelectedName(selectAfter)
+    if (list && selectAfter) selectAgent(selectAfter)
   }
 
   // agents:changed only fires as a write-echo from this app's OWN save/delete
@@ -90,11 +106,20 @@ function AgentLibraryComponent() {
   // Library was already open.
   useEffect(() => {
     const pendingName = takePendingPersonaName()
-    if (pendingName) setSelectedName(pendingName)
-    const h = (e: Event) => setSelectedName((e as CustomEvent<string>).detail)
+    const request = (name: string) => { if (name === 'claude') setClaudeRequested(true); else selectAgent(name) }
+    if (pendingName) request(pendingName)
+    const h = (e: Event) => request((e as CustomEvent<string>).detail)
     window.addEventListener('sm:select-persona', h)
     return () => window.removeEventListener('sm:select-persona', h)
-  }, [])
+  }, [selectAgent])
+
+  // Resolve a waiting 'claude' link: a real claude.md wins, else the built-in page. Declared before
+  // the config-search effect so an explicit pick landing in the same commit wins.
+  useEffect(() => {
+    if (!claudeRequested || personas === null) return
+    openClaude()
+    if (personas.some((p) => p.name === 'claude')) selectAgent('claude')
+  }, [claudeRequested, personas, openClaude, selectAgent])
 
   // A "Search all config" pick for this tab (`agents:<name>`): once the personas have
   // loaded, open the Personas view on that agent, clearing a filter that would hide it and
@@ -110,10 +135,10 @@ function AgentLibraryComponent() {
       setView('personas')
       setFilter('')
       setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
-      setSelectedName(name)
+      selectAgent(name)
     }
     clearFocus()
-  }, [focusTab, focusId, personas, clearFocus])
+  }, [focusTab, focusId, personas, clearFocus, selectAgent])
 
   // The Personas | Tags switch lives inside the AGENTS FOLDER card (DESIGN_SPEC.md §5.3), so the
   // card renders in both views; Tags swaps the list for nothing and the detail for TagLibrary.
@@ -154,7 +179,7 @@ function AgentLibraryComponent() {
       <div className="flex flex-col h-full min-h-0">
         <ConfigWorkbench
           list={folderCard}
-          detail={<TagLibrary onOpenPersona={(name) => { setSelectedName(name); setDraft(null); setCreating(false); setView('personas') }} />}
+          detail={<TagLibrary onOpenPersona={(name) => { selectAgent(name); setDraft(null); setCreating(false); setView('personas') }} />}
         />
       </div>
     )
@@ -173,10 +198,10 @@ function AgentLibraryComponent() {
 
   const pick = (name: string) => {
     setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
-    setSelectedName(name)
+    selectAgent(name)
   }
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...(d ?? (saved ? toDraft(saved) : BLANK_DRAFT)), ...withToolEdit(patch) }))
-  const create = () => { setDraft({ ...BLANK_DRAFT }); setCreating(true); setConfirmDelete(false) }
+  const create = () => { setShowClaude(false); setClaudeRequested(false); setDraft({ ...BLANK_DRAFT }); setCreating(true); setConfirmDelete(false) }
   const duplicate = () => {
     if (!obj) return
     setDraft({ ...obj, name: obj.name + '-copy' })
@@ -266,6 +291,14 @@ function AgentLibraryComponent() {
     }
   }
 
+  if (showClaude) {
+    return (
+      <div className="h-full min-h-0 overflow-auto p-6">
+        <ClaudeAgentPage projects={openProjects} onBack={() => selectAgent(null)} />
+      </div>
+    )
+  }
+
   // No agent selected (and not authoring a new one) = the roster landing.
   if (!selectedName && !creating) {
     return (
@@ -275,6 +308,7 @@ function AgentLibraryComponent() {
           filter={filter}
           onFilterChange={setFilter}
           onOpen={(name) => pick(name)}
+          onOpenClaude={openClaude}
           onNew={create}
           view={view}
           onView={setView}
@@ -289,7 +323,7 @@ function AgentLibraryComponent() {
       <button
         type="button"
         data-testid="agent-back-to-roster"
-        onClick={() => { setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null); setSelectedName(null) }}
+        onClick={() => { setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null); selectAgent(null) }}
         className="self-start text-[11px] text-fg-dim hover:text-fg"
       >
         ← All agents

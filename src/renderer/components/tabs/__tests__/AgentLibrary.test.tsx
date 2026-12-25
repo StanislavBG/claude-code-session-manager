@@ -6,6 +6,7 @@ import { act } from 'react-dom/test-utils'
 import { AgentLibrary } from '../AgentLibrary'
 import type { AgentPersona } from '../../../../preload/api'
 import { useConfigSearchFocus } from '../../../state/configSearchFocus'
+import { setPendingPersonaName } from '../../../lib/agentLibraryDeepLink'
 
 // The real pane mounts Tiptap/Monaco; the stub keeps the contract this page relies on:
 // controlled body text, Document mode by default, and the status bar's Save/Revert.
@@ -106,7 +107,7 @@ function installWindowApiMock(personas: AgentPersona[] = PERSONAS) {
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 
-async function mount() {
+async function mountRoster() {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -115,12 +116,17 @@ async function mount() {
     await Promise.resolve()
     await Promise.resolve()
   })
+  return container
+}
+
+async function mount() {
+  await mountRoster()
   // The roster is the landing; open the first persona's sheet like the old auto-selection did.
   await act(async () => {
     container!.querySelector<HTMLElement>('[data-testid="agent-card"]')?.click()
     await Promise.resolve()
   })
-  return container
+  return container!
 }
 
 beforeEach(() => {
@@ -509,5 +515,119 @@ describe('AgentLibrary config-search focus', () => {
     })
     expect(selectedRow(el)).toBe('debugger')
     expect(useConfigSearchFocus.getState()).toMatchObject({ tab: null, id: null })
+  })
+})
+
+describe('AgentLibrary claude page', () => {
+  const CLAUDE_FILE: AgentPersona = { ...PERSONAS[1], name: 'claude', path: '/home/bilko/.claude/agents/claude.md', body: 'My own claude.' }
+  const page = (el: HTMLElement) => el.querySelector('[data-testid="claude-agent-page"]')
+  const roster = (el: HTMLElement) => el.querySelector('[data-testid="agent-roster"]')
+  const sheetTitle = (el: HTMLElement) => el.querySelector('[data-testid="config-detail-header"]')?.textContent ?? ''
+  const click = (node: Element | null | undefined) => act(async () => { (node as HTMLElement).click(); await Promise.resolve() })
+  const select = (name: string) => act(async () => { window.dispatchEvent(new CustomEvent('sm:select-persona', { detail: name })); await Promise.resolve() })
+  const openPage = async () => {
+    const el = await mountRoster()
+    await click(el.querySelector('[data-testid="claude-agent-card"]'))
+    expect(page(el)).toBeTruthy()
+    return el
+  }
+
+  it('opens from the card and goes back to the roster', async () => {
+    const el = await openPage()
+    expect(roster(el)).toBeNull()
+    await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '← All agents'))
+    expect(page(el)).toBeNull()
+    expect(roster(el)).toBeTruthy()
+  })
+
+  it('the select event opens it, also over an open agent sheet and from the Tags view', async () => {
+    const el = await mount()
+    expect(sheetTitle(el)).toContain('builder')
+    await select('claude')
+    expect(page(el)).toBeTruthy()
+    await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '← All agents'))
+    await click(Array.from(el.querySelectorAll('[data-testid="agent-view-switch"] button')).find((b) => b.textContent === 'Tags'))
+    expect(roster(el)).toBeNull()
+    await select('claude')
+    expect(page(el)).toBeTruthy()
+  })
+
+  it('a deep-link event for another agent closes it and shows that agent', async () => {
+    const el = await openPage()
+    await select('debugger')
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('debugger')
+  })
+
+  it('a config search pick closes it and shows that agent; a miss leaves it open', async () => {
+    const el = await openPage()
+    await act(async () => { useConfigSearchFocus.getState().set('agents', 'agents:no-such-agent'); await Promise.resolve() })
+    expect(page(el)).toBeTruthy()
+    await act(async () => { useConfigSearchFocus.getState().set('agents', 'agents:debugger'); await Promise.resolve() })
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('debugger')
+  })
+
+  it('+ New after visiting it shows the new-agent sheet, and claude drops that draft', async () => {
+    const el = await openPage()
+    await click(Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '← All agents'))
+    const newBtn = () => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === '+ New')
+    await click(newBtn())
+    expect(page(el)).toBeNull()
+    expect(el.querySelector('[data-agent-row-new]')).toBeTruthy()
+    await select('claude')
+    expect(page(el)).toBeTruthy()
+    await select('debugger')
+    expect(el.querySelector('[data-agent-row-new]')).toBeNull()
+    expect(sheetTitle(el)).toContain('debugger')
+  })
+
+  it('a pending persona name taken at mount opens that agent, or the claude page for claude', async () => {
+    setPendingPersonaName('debugger')
+    let el = await mountRoster()
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('debugger')
+    act(() => root!.unmount()); container!.remove()
+    setPendingPersonaName('claude')
+    el = await mountRoster()
+    expect(page(el)).toBeTruthy()
+  })
+
+  it('a claude deep link waits for the personas: the page opens without a claude.md', async () => {
+    const { api } = installWindowApiMock()
+    let resolve!: (l: AgentPersona[]) => void
+    api.agents.listPersonas.mockReturnValue(new Promise<AgentPersona[]>((r) => { resolve = r }))
+    const el = await mountRoster()
+    await select('claude')
+    expect(page(el)).toBeNull()
+    await act(async () => { resolve(PERSONAS); await Promise.resolve() })
+    expect(page(el)).toBeTruthy()
+  })
+
+  it('a later choice made before the personas load replaces a waiting claude link', async () => {
+    const { api } = installWindowApiMock()
+    let resolve!: (l: AgentPersona[]) => void
+    api.agents.listPersonas.mockReturnValue(new Promise<AgentPersona[]>((r) => { resolve = r }))
+    const el = await mountRoster()
+    await select('claude')
+    await select('debugger')
+    await act(async () => { resolve(PERSONAS); await Promise.resolve() })
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('debugger')
+  })
+
+  it('a real claude.md wins the deep link and opens its own sheet from its own card', async () => {
+    installWindowApiMock([...PERSONAS, CLAUDE_FILE])
+    const el = await mountRoster()
+    expect(el.querySelector('[data-testid="claude-agent-card"]')).toBeTruthy()
+    await click(el.querySelector('[data-testid="agent-card"][data-agent-row="claude"]'))
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('claude.md')
+    await click(el.querySelector('[data-testid="agent-back-to-roster"]'))
+    await click(el.querySelector('[data-testid="claude-agent-card"]'))
+    expect(page(el)).toBeTruthy()
+    await select('claude')
+    expect(page(el)).toBeNull()
+    expect(sheetTitle(el)).toContain('claude.md')
   })
 })

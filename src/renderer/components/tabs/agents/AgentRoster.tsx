@@ -100,6 +100,12 @@ function Pips({ value }: { value: string | null }) {
   )
 }
 
+// Plain claude has no file, so it is no persona: never counted, never "undecided".
+const CLAUDE_NAME = 'claude'
+const CLAUDE_LINE = 'Built in — your general agent'
+
+const CARD = 'relative text-left flex flex-col gap-2 p-3.5 pt-4 rounded-2xl bg-bg-hi border overflow-hidden hover:border-fg-faint focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
+
 const CHIPS: { key: Chip; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'undecided', label: 'Undecided' },
@@ -113,13 +119,15 @@ export interface AgentRosterProps {
   filter: string
   onFilterChange: (v: string) => void
   onOpen: (name: string) => void
+  /** Open the page of the built-in claude card. */
+  onOpenClaude: () => void
   onNew: () => void
   /** Personas | Tags switch. */
   view: 'personas' | 'tags'
   onView: (v: 'personas' | 'tags') => void
 }
 
-export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, view, onView }: AgentRosterProps) {
+export function AgentRoster({ personas, filter, onFilterChange, onOpen, onOpenClaude, onNew, view, onView }: AgentRosterProps) {
   const [chip, setChip] = useState<Chip>('all')
   const [armory, setArmory] = useState<Armory | null>(null)
   useEffect(() => {
@@ -144,15 +152,20 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, v
     [personas, chip, needle],
   )
 
+  const claudeShown = chip === 'all' && (!needle || CLAUDE_NAME.includes(needle) || CLAUDE_LINE.toLowerCase().includes(needle))
+  // Focus index of the first persona card: the claude card, when shown, takes 0.
+  const offset = claudeShown ? 1 : 0
+
   const cards = useRef<(HTMLButtonElement | null)[]>([])
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const move = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' ? COLUMNS : e.key === 'ArrowUp' ? -COLUMNS : 0
     if (move) {
       e.preventDefault()
-      cards.current[Math.min(shown.length - 1, Math.max(0, i + move))]?.focus()
+      cards.current[Math.min(shown.length + offset - 1, Math.max(0, i + move))]?.focus()
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      onOpen(shown[i].name)
+      if (i < offset) onOpenClaude()
+      else onOpen(shown[i - offset].name)
     }
   }
 
@@ -249,10 +262,34 @@ export function AgentRoster({ personas, filter, onFilterChange, onOpen, onNew, v
         </div>
       )}
 
-      {shown.length === 0 ? (
+      {shown.length === 0 && !claudeShown ? (
         <div className="text-sm text-fg-faint italic">no agents match</div>
       ) : (
         <div role="listbox" aria-label="Agents" className="grid gap-3" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+          {claudeShown && (
+            <button
+              type="button" role="option" aria-selected={false} data-testid="claude-agent-card"
+              ref={(el) => { cards.current[0] = el }}
+              onClick={onOpenClaude}
+              onKeyDown={(e) => onKey(e, 0)}
+              className={`${CARD} border-line`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center font-serif text-lg font-semibold text-white"
+                  style={{ background: avatarColor(null) }}
+                >
+                  C
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-[13px] font-semibold text-fg truncate">{CLAUDE_NAME}</span>
+                  <span className="block font-serif italic text-xs text-fg-dim truncate">{CLAUDE_LINE}</span>
+                </span>
+              </div>
+              <div className="text-xs text-fg">Everything allowed</div>
+              <div className="mt-auto pt-2 text-[11px] text-fg-faint">Uses your own Claude settings.</div>
+            </button>
+          )}
           {shown.map((p, i) => {
             const state = loadoutOf(p)
             const servers = serversOf(p)
@@ -264,11 +301,11 @@ const note = bad.length ? `${bad[0]} is failing — check it in MCP` : null
               <button
                 type="button" role="option" aria-selected={false} key={p.name}
                 data-agent-row={p.name} data-testid="agent-card" data-loadout={state}
-                ref={(el) => { cards.current[i] = el }}
+                ref={(el) => { cards.current[i + offset] = el }}
                 onClick={() => onOpen(p.name)}
-                onKeyDown={(e) => onKey(e, i)}
+                onKeyDown={(e) => onKey(e, i + offset)}
                 style={state === 'undecided' ? { borderColor: HONEY } : undefined}
-                className={`relative text-left flex flex-col gap-2 p-3.5 pt-4 rounded-2xl bg-bg-hi border overflow-hidden hover:border-fg-faint ${state === 'undecided' ? 'border-dashed' : 'border-line'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent`}
+                className={`${CARD} ${state === 'undecided' ? 'border-dashed' : 'border-line'}`}
               >
                 {state === 'unbound' && (
                   <span

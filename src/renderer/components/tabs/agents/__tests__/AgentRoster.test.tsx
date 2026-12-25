@@ -17,22 +17,23 @@ const mk = (name: string, loadout?: string): AgentPersona =>
 let container: HTMLDivElement
 let root: Root
 const onOpen = vi.fn()
+const onOpenClaude = vi.fn()
 
 const reset = vi.fn()
-async function mount(personas: AgentPersona[]) {
+async function mount(personas: AgentPersona[], filter = '') {
   ;(window as unknown as { api: unknown }).api = { agents: { armory: vi.fn().mockResolvedValue({ mcpServers: [] }), resetDefaultConfig: reset } }
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => {
-    root.render(createElement(AgentRoster, { personas, filter: '', onFilterChange: () => {}, onOpen, onNew: () => {}, view: 'personas', onView: () => {} }))
+    root.render(createElement(AgentRoster, { personas, filter, onFilterChange: () => {}, onOpen, onOpenClaude, onNew: () => {}, view: 'personas', onView: () => {} }))
     await Promise.resolve()
   })
 }
 const click = (el: Element | null) => act(async () => { (el as HTMLElement).click() })
 const names = () => [...container.querySelectorAll('[data-testid="agent-card"]')].map((c) => c.getAttribute('data-agent-row'))
 
-beforeEach(() => onOpen.mockClear())
+beforeEach(() => { onOpen.mockClear(); onOpenClaude.mockClear() })
 afterEach(() => { act(() => root.unmount()); container.remove(); delete (window as unknown as { api?: unknown }).api })
 
 const SET = [mk('zed', 'equipped'), mk('amy', 'bare'), mk('mid', 'undecided'), mk('bob', 'unbound'), mk('ann', 'undecided'), mk('eve', 'equipped')]
@@ -148,5 +149,70 @@ describe('AgentRoster', () => {
     expect(sp).toHaveBeenCalledTimes(1)
     expect(q('agent-roster-default-config-confirm')).toBeNull()
     sp.mockRestore()
+  })
+
+  describe('claude card', () => {
+    const key = (el: Element, k: string) => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
+
+    it('is the first card, built in, with no menu or edit control, and is not counted', async () => {
+      await mount(SET)
+      const card = q('claude-agent-card')!
+      expect(container.querySelector('[role="listbox"]')!.firstElementChild).toBe(card)
+      for (const t of ['claude', 'Built in — your general agent', 'Everything allowed', 'Uses your own Claude settings.']) expect(card.textContent).toContain(t)
+      expect(card.querySelector('[data-testid="agent-card-menu"], button, input')).toBeNull()
+      expect(q('roster-chip-all')!.textContent).toBe('All 6')
+      expect(q('roster-kicker')!.textContent).toContain('6 personas')
+      expect(q('roster-banner')!.textContent).toContain('2 agents have')
+    })
+
+    it('shows under All only', async () => {
+      await mount(SET)
+      for (const c of ['undecided', 'equipped', 'bare', 'unbound']) {
+        await click(q(`roster-chip-${c}`))
+        expect(q('claude-agent-card')).toBeNull()
+      }
+      await click(q('roster-chip-all'))
+      expect(q('claude-agent-card')).toBeTruthy()
+    })
+
+    it('follows the text filter; "no agents match" needs it hidden too', async () => {
+      await mount(SET, 'CLAU')
+      expect(q('claude-agent-card')).toBeTruthy()
+      expect(names()).toEqual([])
+      expect(container.textContent).not.toContain('no agents match')
+      act(() => root.unmount()); container.remove()
+      await mount(SET, 'zed')
+      expect(q('claude-agent-card')).toBeNull()
+      expect(names()).toEqual(['zed'])
+      await key(container.querySelector('[data-agent-row="zed"]')!, 'Enter')
+      expect(onOpen).toHaveBeenCalledWith('zed')
+      act(() => root.unmount()); container.remove()
+      await mount(SET, 'nothing-here')
+      expect(container.textContent).toContain('no agents match')
+    })
+
+    it('click and Enter open it; arrows move between it and the agent cards', async () => {
+      await mount(SET)
+      const card = q('claude-agent-card') as HTMLElement
+      await click(card)
+      await key(card, 'Enter')
+      expect(onOpenClaude).toHaveBeenCalledTimes(2)
+      expect(onOpen).not.toHaveBeenCalled()
+      card.focus()
+      await key(card, 'ArrowRight')
+      const first = container.querySelector('[data-agent-row="ann"]')!
+      expect(document.activeElement).toBe(first)
+      await key(first, 'ArrowLeft')
+      expect(document.activeElement).toBe(card)
+    })
+
+    it('a claude.md persona keeps its own card', async () => {
+      await mount([mk('claude', 'bare')])
+      expect(q('claude-agent-card')).toBeTruthy()
+      expect(names()).toEqual(['claude'])
+      await click(container.querySelector('[data-agent-row="claude"]'))
+      expect(onOpen).toHaveBeenCalledWith('claude')
+      expect(onOpenClaude).not.toHaveBeenCalled()
+    })
   })
 })

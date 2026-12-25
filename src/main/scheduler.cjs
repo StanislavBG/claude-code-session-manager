@@ -5239,6 +5239,7 @@ function defaultScheduleSettle({ cwd, epicId }) {
       }
     },
     readGateMs: readValidatorGateMs,
+    checkPreflight: (row) => settlePreflightCheck(row, cwd),
     jobBudget: { factor: budget.JOB_BUDGET_FACTOR, ceilingMs: budget.JOB_BUDGET_CEILING_MS },
     sendPrompt: (tabId, prompt, extra) => sendEpicReport({
       cwd, epicId: tabId, kind: 'settled', prompt, extra: { ...(extra || {}), origin: 'scheduler' },
@@ -10339,14 +10340,48 @@ function computePreflightHolds(jobs, now = Date.now()) {
   return held;
 }
 
+// Preflight checks running now, by project + slug. Dispatch and the settle run
+// can reach the same row together; the second caller joins the first check.
+const preflightChecksInFlight = new Map();
+const preflightCheckKey = (job, defaultCwd) => `${job.cwd || defaultCwd}::${job.slug}`;
+
 /**
  * Run job.preflight (cwd = the job's project cwd, no shell) and record the
  * outcome on the queue row. Returns 'held' when the job must not launch
- * (check failed, or the hold is not yet due), else 'pass'.
+ * (check failed, or the hold is not yet due), else 'pass'. The first hold also
+ * schedules a settle run for the row's Epic: it may be the last thing the Epic
+ * was waiting to learn.
  */
-async function runPreflightGate(job, defaultCwd, { now = Date.now } = {}) {
+function runPreflightGate(job, defaultCwd, opts = {}) {
+  const key = preflightCheckKey(job, defaultCwd);
+  const running = preflightChecksInFlight.get(key);
+  if (running) return running;
+  const check = runPreflightGateOnce(job, defaultCwd, opts)
+    .finally(() => { preflightChecksInFlight.delete(key); });
+  preflightChecksInFlight.set(key, check);
+  return check;
+}
+
+/**
+ * The settle run's preflight check for one untried row: the dispatch gate, but
+ * only for a row dispatch could still pick. A row that has moved on, is being
+ * launched, or waits on its plan review is left alone.
+ */
+async function settlePreflightCheck(row, cwd) {
+  const projectCwd = row.cwd || cwd;
+  const fresh = (await readQueue()).jobs.find((j) => j.slug === row.slug && (j.cwd || cwd) === projectCwd);
+  if (!fresh || fresh.status !== 'pending' || typeof fresh.preflight !== 'string' || !fresh.preflight.trim()) return 'held';
+  if (isPlanReviewHeldRow(fresh)) return 'held';
+  if (runningSet.has(fresh.slug) && !preflightChecksInFlight.has(preflightCheckKey(fresh, cwd))) return 'held';
+  return runPreflightGate(fresh, cwd);
+}
+
+async function runPreflightGateOnce(job, defaultCwd, { now = Date.now, scheduleSettle = defaultScheduleSettle } = {}) {
   const command = job.preflight.trim();
-  const prevHold = job.preflightHold || null;
+  // Dispatch may carry a row read before the settle run set its hold.
+  const prevHold = job.preflightHold
+    || (await readQueue()).jobs.find((x) => x.slug === job.slug)?.preflightHold
+    || null;
   const dueAt = prevHold ? Date.parse(prevHold.nextAt ?? '') : NaN;
   if (Number.isFinite(dueAt) && dueAt > now()) return 'held';
   const result = await preflightCheck.runPreflight({ command, cwd: job.cwd || defaultCwd });
@@ -10375,6 +10410,15 @@ async function runPreflightGate(job, defaultCwd, { now = Date.now } = {}) {
   auditPreflightHold(job.slug, command, result, hold);
   await broadcast({ flush: true });
   await sendPreflightHoldNotice(job, hold, projectRows);
+  const epicId = job.epicId || job.sourcePromptId;
+  const settleCwd = job.cwd || defaultCwd;
+  if (hold.attempts === 1 && epicId && settleCwd) {
+    try {
+      scheduleSettle({ cwd: settleCwd, epicId });
+    } catch (e) {
+      console.error('[scheduler] settle after preflight hold failed', job.slug, e);
+    }
+  }
   return 'held';
 }
 
@@ -18475,6 +18519,7 @@ module.exports = {
   computeInterruptHolds,
   buildInterruptContinuePreamble,
   runPreflightGate,
+  settlePreflightCheck,
   handleLaunchFailure,
   applyLaunchFailure,
   setPaused,

@@ -63,6 +63,8 @@ function mkProject(rows) {
   fs.writeFileSync(queuePath(projectCwd), JSON.stringify({
     jobs: rows.map((r) => ({ status: 'pending', cwd: projectCwd, agentType: 'dev-lead', ...r })),
   }, null, 2));
+  // A queue read in an earlier test caches the project list for 120 s.
+  require('../lib/scheduler/queueStore.cjs').bustCwdCache();
   return projectCwd;
 }
 
@@ -186,6 +188,68 @@ test('a hold that is not yet due is skipped by spawnJob without re-running the p
     const r = await sched.runPreflightGate({ slug, cwd: projectCwd, preflight: markerCmd, preflightHold: hold }, projectCwd);
     expect(r).toBe('held');
     expect(fs.existsSync(path.join(projectCwd, 'preflight-ran.marker'))).toBe(false);
+  } finally {
+    fs.rmSync(projectCwd, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('the first hold schedules one settle run for the Epic; a re-check of the same hold does not', async () => {
+  const slug = uniq('settle');
+  const preflight = 'node -e "process.exit(3)"';
+  const projectCwd = mkProject([{ slug, preflight, epicId: 'epic-settle' }]);
+  const settles = [];
+  const opts = { scheduleSettle: (a) => { settles.push(a); throw new Error('must not break the gate'); } };
+  try {
+    expect(await sched.runPreflightGate({ slug, cwd: projectCwd, preflight, epicId: 'epic-settle' }, projectCwd, opts)).toBe('held');
+    expect(settles).toEqual([{ cwd: projectCwd, epicId: 'epic-settle' }]);
+
+    const row = readRow(projectCwd, slug);
+    const due = { ...row, preflightHold: { ...row.preflightHold, nextAt: new Date(Date.now() - 1000).toISOString() } };
+    expect(await sched.runPreflightGate(due, projectCwd, opts)).toBe('held');
+    expect(readRow(projectCwd, slug).preflightHold.attempts).toBe(2);
+    expect(settles).toHaveLength(1);
+
+    // A row known only by its authoring Epic settles that Epic.
+    const other = uniq('settle-src');
+    await sched.runPreflightGate({ slug: other, cwd: projectCwd, preflight, sourcePromptId: 'epic-src' }, projectCwd, opts);
+    expect(settles[1]).toEqual({ cwd: projectCwd, epicId: 'epic-src' });
+  } finally {
+    fs.rmSync(projectCwd, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('the settle check and dispatch share one check: one run, one hold, one audit line, one notice', async () => {
+  const slug = uniq('shared');
+  const preflight = `node -e "require('fs').appendFileSync('checks.log','x');process.exit(3)"`;
+  const row = { slug, preflight, epicId: 'epic-shared' };
+  const projectCwd = mkProject([row]);
+  const job = () => ({ ...row, cwd: projectCwd, status: 'pending' });
+  const notices = [];
+  sched._setPreflightHoldNoticeSenderForTests(async (...a) => { notices.push(a); return { ok: true }; });
+  try {
+    const both = await Promise.all([sched.settlePreflightCheck(job(), projectCwd), sched.runPreflightGate(job(), projectCwd)]);
+    expect(both).toEqual(['held', 'held']);
+    // Dispatch with a row snapshot taken before the hold landed: not due, not repeated.
+    expect(await sched.runPreflightGate(job(), projectCwd)).toBe('held');
+    expect(fs.readFileSync(path.join(projectCwd, 'checks.log'), 'utf8')).toBe('x');
+    expect(readRow(projectCwd, slug).preflightHold.attempts).toBe(1);
+    expect(auditEvents('preflight_hold').filter((e) => JSON.stringify(e).includes(slug))).toHaveLength(1);
+    expect(notices).toHaveLength(1);
+  } finally {
+    sched._setPreflightHoldNoticeSenderForTests(null);
+    require('../lib/epic/epicValidationHook.cjs').__resetSettleForTests();
+    fs.rmSync(projectCwd, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('the settle check leaves a plan-review hold alone', async () => {
+  const slug = uniq('review');
+  const heldReason = 'held: plan-review waiting';
+  const projectCwd = mkProject([{ slug, preflight: 'node -e "process.exit(0)"', heldReason }]);
+  try {
+    expect(await sched.settlePreflightCheck(readRow(projectCwd, slug), projectCwd)).toBe('held');
+    expect(readRow(projectCwd, slug).heldReason).toBe(heldReason);
+    expect(readRow(projectCwd, slug).preflightHold).toBeUndefined();
   } finally {
     fs.rmSync(projectCwd, { recursive: true, force: true });
   }

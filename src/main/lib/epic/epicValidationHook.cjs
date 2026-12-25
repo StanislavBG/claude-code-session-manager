@@ -199,6 +199,7 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * runEpicSettle({ cwd, epicId }, deps) → { action, reason?, slug? }
  * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held' |
  * 'digest-handed-off'.
+ * `checkPreflight(row)` runs one untried row's preflight and records its hold.
  */
 async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
   const {
@@ -208,6 +209,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     createPrd,
     resolveBaseSha = async () => null,
     readGateMs = async () => new Map(),
+    checkPreflight,
     jobBudget,
     sendPrompt,
     appendResponseEvent,
@@ -219,14 +221,33 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     if (process.env.SM_EPIC_VALIDATION_DISABLE === '1') return { action: 'none', reason: 'disabled' };
     if (!cwd || !epicId) return { action: 'none', reason: 'missing-args' };
 
-    const index = readActiveIndex(cwd);
-    const session = index && index.sessions && index.sessions[epicId];
-    if (!session || session.status !== 'active') return { action: 'none', reason: 'epic-not-active' };
-
-    const events = (index.events && index.events[epicId]) || [];
-    const jobs = (await loadJobs()) || [];
-    const history = (await loadHistory()) || [];
-    const settle = evaluateEpicSettle({ epicId, cwd, events, jobs, now: now() });
+    const readState = async () => {
+      const index = readActiveIndex(cwd);
+      const session = index && index.sessions && index.sessions[epicId];
+      if (!session || session.status !== 'active') return null;
+      const events = (index.events && index.events[epicId]) || [];
+      const jobs = (await loadJobs()) || [];
+      const history = (await loadHistory()) || [];
+      return { events, jobs, history, settle: evaluateEpicSettle({ epicId, cwd, events, jobs, now: now() }) };
+    };
+    let state = await readState();
+    if (!state) return { action: 'none', reason: 'epic-not-active' };
+    if (!state.settle.settled && state.settle.untried.length && typeof checkPreflight === 'function') {
+      // Run the checks dispatch has not reached yet, then judge once more. The
+      // checks can take minutes, so the Epic's events are read again too.
+      const { jobs, settle: { untried } } = state;
+      for (const slug of untried) {
+        try {
+          await checkPreflight(jobs.find((r) => _rowInEpic(r, epicId) && String(r.slug) === slug));
+        } catch (e) {
+          try { (log || console).error('[epicValidationHook] preflight check failed', epicId, slug, e); } catch { /* noop */ }
+          return { action: 'none', reason: 'not-settled' };
+        }
+      }
+      state = await readState();
+      if (!state) return { action: 'none', reason: 'epic-not-active' };
+    }
+    const { events, jobs, history, settle } = state;
     if (!settle.settled) return { action: 'none', reason: 'not-settled' };
     if (!settle.hasContent) return { action: 'none', reason: 'no-content' };
 

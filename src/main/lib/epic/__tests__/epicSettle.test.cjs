@@ -222,6 +222,26 @@ test('a row waiting on another Epic\'s unfinished row is held; cross-cwd rows ar
   expect(run([], crossCwd).settled).toBe(false);
 });
 
+test('untried lists pending preflight rows never checked whose dependencies are all finished', () => {
+  const jobs = [
+    { slug: '1-done', status: 'completed', epicId: 'e1' },
+    { slug: '2-skipped', status: 'skipped', epicId: 'e1' },
+    { slug: '9-free', status: 'pending', epicId: 'e1', preflight: 'check-b' },
+    { slug: '3-ready', status: 'pending', epicId: 'e1', preflight: 'check-a', dependsOn: ['done', '2-skipped', 'missing-dep'] },
+    { slug: '4-blocked', status: 'pending', epicId: 'e1', preflight: 'check-a', dependsOn: ['ready'] },
+    { slug: '5-held', status: 'pending', epicId: 'e1', preflight: 'check-a', preflightHold: { nextAt: 'x' } },
+    { slug: '6-plain', status: 'pending', epicId: 'e1', preflight: '  ' },
+    { slug: '7-running', status: 'running', epicId: 'e1', preflight: 'check-a' },
+    { slug: '8-other', status: 'pending', epicId: 'e2', preflight: 'check-a' },
+    { slug: '10-cross', status: 'pending', epicId: 'e1', preflight: 'check-a', dependsOn: ['other'] },
+  ];
+  const r = run([], jobs);
+  expect(r.untried).toEqual(['3-ready', '9-free']);
+  expect(r.settled).toBe(false);
+  expect(r.held.map((h) => h.slug)).toEqual(['10-cross', '5-held']);
+  expect(run([]).untried).toEqual([]);
+});
+
 test('dependency cycles among pending rows are not held', () => {
   const jobs = [
     { slug: '1-a', status: 'pending', epicId: 'e1', dependsOn: ['b'] },

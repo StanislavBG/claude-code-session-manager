@@ -502,6 +502,80 @@ test('runEpicSettle: one macro row + one ordinary uncovered row still sweeps the
   expect(deps.createPrd.mock.calls[0][0].dependsOn).toEqual(['o']);
 });
 
+// ─── settle checks preconditions that dispatch never got to ─────────────────
+
+describe('runEpicSettle with untried preflight rows', () => {
+  const EVENTS = [
+    checkin('600-a', 1), verdict('600-a', 'verified', 2),
+    checkin('601-b', 1), verdict('601-b', 'verified', 2),
+  ];
+  // The 2026-12-24 incident: three unmet preconditions still waiting for a
+  // job slot, and two validators waiting on them.
+  const mkRows = () => [
+    ...['610-live-a', '611-live-b', '612-live-c'].map((slug) => ({ slug, epicId: EPIC, cwd: '/c', status: 'pending', preflight: 'node check.js' })),
+    { slug: '613-validate-ab', epicId: EPIC, cwd: '/c', status: 'pending', dependsOn: ['live-a', 'live-b'] },
+    { slug: '614-validate-c', epicId: EPIC, cwd: '/c', status: 'pending', dependsOn: ['live-c'] },
+  ];
+  const mk = (verdictOf, over = {}) => {
+    const rows = mkRows();
+    const active = { now: 0, max: 0 };
+    const checkPreflight = vi.fn(async (row) => {
+      active.max = Math.max(active.max, ++active.now);
+      await Promise.resolve();
+      active.now--;
+      if (verdictOf(row.slug) === 'pass') return 'pass';
+      const stored = rows.find((r) => r.slug === row.slug);
+      stored.preflightHold = { attempts: 1, nextAt: at(70) };
+      stored.heldReason = 'waiting on precondition: node check.js exited 1';
+      return 'held';
+    });
+    const deps = settleDeps(EVENTS, {
+      loadJobs: vi.fn(async () => rows.map((r) => ({ ...r }))), readVerdictFiles: async () => [], checkPreflight, ...over,
+    });
+    return { deps, checkPreflight, active };
+  };
+
+  test('all red: checks in order, one at a time, then one digest listing all five rows as held', async () => {
+    const { deps, checkPreflight, active } = mk(() => 'held');
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'digest-sent' });
+    expect(checkPreflight.mock.calls.map(([r]) => r.slug)).toEqual(['610-live-a', '611-live-b', '612-live-c']);
+    expect(active.max).toBe(1);
+    expect(deps.loadJobs).toHaveBeenCalledTimes(2);
+    expect(deps.sendPrompt).toHaveBeenCalledTimes(1);
+    const text = deps.sendPrompt.mock.calls[0][1];
+    expect(text).toContain('Verified (2)');
+    expect(text).toContain('5 PRD(s) are held');
+    for (const r of mkRows()) expect(text).toContain(`- ${r.slug}`);
+  });
+
+  test('one green: not-settled, nothing sent, no second round of checks', async () => {
+    const { deps, checkPreflight } = mk((slug) => (slug === '611-live-b' ? 'pass' : 'held'));
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'not-settled' });
+    expect(checkPreflight).toHaveBeenCalledTimes(3);
+    expect(deps.loadJobs).toHaveBeenCalledTimes(2);
+    expect(deps.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  test('a throwing check: not-settled, logged, never an exception', async () => {
+    const { deps } = mk(() => 'held', { checkPreflight: vi.fn(async () => { throw new Error('boom'); }) });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'not-settled' });
+    expect(deps.log.error).toHaveBeenCalled();
+    expect(deps.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  test('a digest recorded while the checks ran is not sent again', async () => {
+    const events = [...EVENTS];
+    const first = mk(() => 'held', { readActiveIndex: () => settleIndex([...events]) });
+    const check = first.deps.checkPreflight;
+    first.deps.checkPreflight = async (row) => {
+      if (events.length === EVENTS.length) events.push({ id: 'd', kind: 'response', at: at(5), outcome: 'digest', digestKey: 'k', text: 'x' });
+      return check(row);
+    };
+    expect((await runEpicSettle({ cwd: '/c', epicId: EPIC }, first.deps)).action).toBe('none');
+    expect(first.deps.sendPrompt).not.toHaveBeenCalled();
+  });
+});
+
 // ─── digest routing: a cold chat's digest goes to a fresh session ───────────
 
 describe('runEpicSettle with sendEpicReport', () => {

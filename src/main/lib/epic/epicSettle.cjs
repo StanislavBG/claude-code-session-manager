@@ -106,6 +106,17 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   const settled = !epicRows.some(
     (r) => r.status === 'running' || (r.status === 'pending' && !heldSet.has(String(r.slug))),
   );
+  // Rows whose preflight nothing has run yet: dispatch checks a row only once it
+  // gets a job slot, so until then the row looks runnable, not held.
+  const untried = epicRows
+    .filter((r) => r.status === 'pending' && !r.preflightHold
+      && typeof r.preflight === 'string' && r.preflight.trim()
+      && (Array.isArray(r.dependsOn) ? r.dependsOn : []).every((d) => {
+        const dep = byBare.get(bareSlug(String(d)));
+        return !dep || isFinished(dep);
+      }))
+    .map((r) => String(r.slug))
+    .sort();
   const cancelled = epicRows
     .filter(isCancelledRow)
     .map((r) => String(r.slug))
@@ -176,7 +187,7 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
     .slice(0, 16);
   const hasContent = [uncovered, verified, refuted, failed, parked, cancelled].some((l) => l.length > 0);
 
-  return { settled, held, uncovered, verified, refuted, failed, parked, cancelled, digestKey, hasContent };
+  return { settled, held, untried, uncovered, verified, refuted, failed, parked, cancelled, digestKey, hasContent };
 }
 
 module.exports = { evaluateEpicSettle, DEFAULT_SETTLE_HORIZON_MS };

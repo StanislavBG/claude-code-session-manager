@@ -11,8 +11,8 @@ import { EpicTerminalPane } from './EpicTerminalPane'
 import { EpicAppPreview } from './EpicAppPreview'
 import { EpicSessionActions } from './EpicSessionActions'
 import { EpicChangesView } from './EpicChangesView'
-import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
-import { epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
+import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type ContextUse, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
+import { CONTEXT_TONE, epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
 import { formatEffectiveRuntimeLine, formatCompactRuntime } from './EffectiveRuntimeLine'
@@ -671,7 +671,7 @@ function DetailTabs({
 }
 
 /** Session facts moved out of the header into Activity ▸ About this session. */
-function EpicAboutChips({ promptSession, context, contextLarge }: { promptSession: PromptSession; context?: string | null; contextLarge?: boolean }) {
+function EpicAboutChips({ promptSession, context, contextUse }: { promptSession: PromptSession; context?: string | null; contextUse?: ContextUse | null }) {
   const { cwd } = promptSession
   const agentType = promptSession.agentType
   const developLoopOff = promptSession.developLoop === false
@@ -712,14 +712,14 @@ function EpicAboutChips({ promptSession, context, contextLarge }: { promptSessio
       {context && (
         <span
           data-testid="epic-detail-context"
-          className={contextLarge ? AMBER_TEXT : undefined}
+          className={contextUse ? CONTEXT_TONE[contextUse.level].text : undefined}
           title={
-            contextLarge
-              ? `Context ${context} tokens — every turn re-reads this much; start new work as a New Session`
+            contextUse
+              ? `Context ${contextUse.used} of ${contextUse.window} tokens — re-read by every turn${contextUse.level === 'high' ? '; new work is better in a New Session' : ''}`
               : `Context ${context} tokens — re-read by every turn`
           }
         >
-          {`context ${context}`}
+          {contextUse ? `context ${contextUse.pct}%` : `context ${context}`}
         </span>
       )}
     </div>
@@ -1641,7 +1641,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         turns={turns}
         liveToolUses={chat?.liveToolUses}
         running={chat?.running}
-        about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextLarge={stats?.contextLarge} />}
+        about={<EpicAboutChips promptSession={promptSession} context={stats?.context} contextUse={stats?.contextUse} />}
       />
     </section>
   )

@@ -8,7 +8,7 @@ import { useState } from 'react'
 import type { PromptSession } from '../../state/promptSessions'
 import { toAimSections } from '../../lib/epicIntake'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
-import type { EpicDisplayStatus } from '../../lib/epicDerive'
+import type { ContextLevel, EpicDisplayStatus } from '../../lib/epicDerive'
 import { inboundFeedbackOrigin, type InboundFeedbackOrigin, type inboundSeriesSiblings } from '../../lib/epicOrigin'
 
 // ─── EpicStatusChip ──────────────────────────────────────────────────────────
@@ -100,6 +100,13 @@ const KIND_DOT: Record<NonNullable<PromptSession['tag']>, string> = {
   'project-home-builder': 'bg-honey',
   art: 'bg-butter',
   portfolio: 'bg-butter',
+}
+
+/** Tone per context level: `text` for a readout, `bg` for a solid gauge. */
+export const CONTEXT_TONE: Record<ContextLevel, { text: string; bg: string }> = {
+  good:    { text: 'text-sage-dark',  bg: 'bg-sage' },
+  caution: { text: 'text-honey-dark', bg: 'bg-butter' },
+  high:    { text: 'text-delta-bad',  bg: 'bg-delta-bad' },
 }
 
 /** Solid dot color for a kind, e.g. the tag-grouped Epic queue section header. */

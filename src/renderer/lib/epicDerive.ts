@@ -211,12 +211,42 @@ export interface EpicStats {
   /** Compact size of the Epic's current context (`lastContext`, e.g. "412K"),
    *  or null when unknown. */
   context: string | null
-  /** True when lastContext is at or above EPIC_CONTEXT_WARN_TOKENS. */
-  contextLarge: boolean
+  /** The same context as a share of the session's window, or null when either
+   *  number is unknown. */
+  contextUse: ContextUse | null
 }
 
-/** Context size at which every further turn is costly enough that new work belongs in a New Session. */
-export const EPIC_CONTEXT_WARN_TOKENS = 200_000
+/** 'high' = new work belongs in a New Session. */
+export type ContextLevel = 'good' | 'caution' | 'high'
+
+export interface ContextUse {
+  /** Whole number, capped at 100. */
+  pct: number
+  level: ContextLevel
+  /** Compact token counts, e.g. '168K' of '400K'. */
+  used: string
+  window: string
+}
+
+const CONTEXT_CAUTION_PCT = 33
+const CONTEXT_HIGH_PCT = 70
+
+const formatContextTokens = (n: number) => formatCompactCount(n, { suffixCase: 'upper' })
+
+/**
+ * How full a session's context window is, or null when either number is
+ * unknown. The level comes from the rounded pct, so it always agrees with the
+ * number on screen. Builds a fresh object: call it in render, never in a
+ * zustand selector.
+ */
+export function epicContextUse(usage: EpicUsage | undefined): ContextUse | null {
+  const used = usage?.lastContext ?? 0
+  const window = usage?.contextWindow ?? 0
+  if (!(used > 0 && window > 0)) return null
+  const pct = Math.min(100, Math.round((100 * used) / window))
+  const level = pct >= CONTEXT_HIGH_PCT ? 'high' : pct >= CONTEXT_CAUTION_PCT ? 'caution' : 'good'
+  return { pct, level, used: formatContextTokens(used), window: formatContextTokens(window) }
+}
 
 /**
  * `{ turns, toolCalls, tokens }` derived from useChat's turns + the batched
@@ -233,7 +263,6 @@ export function epicStats(epicId: string, snapshots: EpicSnapshots): EpicStats |
   const totalTokens = usage ? usage.inputTokens + usage.outputTokens : 0
   const tokens = totalTokens > 0 ? formatCompactCount(totalTokens) : null
   const lastContext = typeof usage?.lastContext === 'number' && usage.lastContext > 0 ? usage.lastContext : null
-  const context = lastContext !== null ? formatCompactCount(lastContext, { suffixCase: 'upper' }) : null
-  const contextLarge = lastContext !== null && lastContext >= EPIC_CONTEXT_WARN_TOKENS
-  return { turns: turns.length, toolCalls, tokens, context, contextLarge }
+  const context = lastContext !== null ? formatContextTokens(lastContext) : null
+  return { turns: turns.length, toolCalls, tokens, context, contextUse: epicContextUse(usage) }
 }

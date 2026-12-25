@@ -1657,6 +1657,50 @@ describe('EpicDetail (PRD 827)', () => {
       expect(about.querySelector('[data-testid="epic-develop-loop-off-chip"]')).not.toBeNull()
       expect(about.querySelector('[data-testid="epic-worktree-chip"]')).not.toBeNull()
     })
+
+    async function contextChip(usage?: { lastContext: number | null; contextWindow?: number | null }) {
+      installWindowApiMock()
+      const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      const session = usePromptSessions.getState().approveProposed(proposed.id)!
+      useChat.setState({
+        chats: {
+          [session.id]: { turns: [], running: false, queuedPosition: 0, started: false, stream: '', liveToolUses: [], queue: [], activeTicket: null, ticketHistory: [] },
+        },
+      })
+      if (usage) useEpicUsage.setState({ usage: { [session.id]: { inputTokens: 1, outputTokens: 1, ...usage } } })
+      const el = mount(withPanel(session))
+      await act(async () => { await flushAsync() })
+      act(() => (el.querySelector('[data-testid="epic-activity-open"]') as HTMLButtonElement).click())
+      await act(async () => { await flushAsync() })
+      expect(el.querySelector('[data-testid="chat-activity-about"]')).not.toBeNull()
+      return el.querySelector('[data-testid="epic-detail-context"]')
+    }
+
+    it('context chip shows the percentage with a tone, and points to a New Session only at level high', async () => {
+      const high = (await contextChip({ lastContext: 300_000, contextWindow: 400_000 }))!
+      expect(high.textContent).toBe('context 75%')
+      expect(high.className).toBe('text-delta-bad')
+      expect(high.getAttribute('title')).toContain('300K of 400K')
+      expect(high.getAttribute('title')).toContain('new work is better in a New Session')
+      act(() => root?.unmount())
+      container?.remove()
+
+      const caution = (await contextChip({ lastContext: 168_000, contextWindow: 400_000 }))!
+      expect(caution.textContent).toBe('context 42%')
+      expect(caution.className).toBe('text-honey-dark')
+      expect(caution.getAttribute('title')).toContain('168K of 400K')
+      expect(caution.getAttribute('title')).not.toContain('New Session')
+    })
+
+    it('context chip falls back to the token count with no tone when the window is unknown', async () => {
+      const chip = (await contextChip({ lastContext: 168_000 }))!
+      expect(chip.textContent).toBe('context 168K')
+      expect(chip.className).toBe('')
+    })
+
+    it('renders no context chip without a token count', async () => {
+      expect(await contextChip({ lastContext: null, contextWindow: 400_000 })).toBeNull()
+    })
   })
 
   describe('Epic-intake AIM card (PRD session-chat-conversion-into-simplified-chat)', () => {

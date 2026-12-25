@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { EPIC_CONTEXT_WARN_TOKENS, epicDisplayStatus, epicPrds, epicQueuedDetail, epicStats, type EpicSnapshots } from '../epicDerive'
+import { epicContextUse, epicDisplayStatus, epicPrds, epicQueuedDetail, epicStats, type EpicSnapshots } from '../epicDerive'
 import type { PromptSession, PromptSessionEvent } from '../../state/promptSessions'
 import type { TabChat } from '../../state/chat'
 import type { ScheduleJob, PrdListItem } from '../../../preload/api'
@@ -376,7 +376,7 @@ describe('epicDerive.epicStats', () => {
         }),
       },
     })
-    expect(epicStats('epic-1', snapshots)).toEqual({ turns: 3, toolCalls: 3, tokens: null, context: null, contextLarge: false })
+    expect(epicStats('epic-1', snapshots)).toEqual({ turns: 3, toolCalls: 3, tokens: null, context: null, contextUse: null })
   })
 
   it('formats tokens as k/M and omits them when no usage is recorded', () => {
@@ -399,22 +399,48 @@ describe('epicDerive.epicStats', () => {
 
     const nullCtx = makeSnapshots({ chats, usage: { 'epic-1': { inputTokens: 1, outputTokens: 1, lastContext: null, calls: 0 } } })
     expect(epicStats('epic-1', nullCtx)?.context).toBeNull()
-    expect(epicStats('epic-1', nullCtx)?.contextLarge).toBe(false)
+    expect(epicStats('epic-1', nullCtx)?.contextUse).toBeNull()
 
     const noField = makeSnapshots({ chats, usage: { 'epic-1': { inputTokens: 1, outputTokens: 1 } } })
     expect(epicStats('epic-1', noField)?.context).toBeNull()
     expect(epicStats('epic-1', makeSnapshots({ chats }))?.context).toBeNull()
   })
 
-  it('marks contextLarge at or above EPIC_CONTEXT_WARN_TOKENS only', () => {
-    expect(EPIC_CONTEXT_WARN_TOKENS).toBe(200_000)
-    const chats = { 'epic-1': makeChat({ turns: [{ id: 't1', role: 'user' as const, text: 'hi', at: 0 }] }) }
-    const at = (lastContext: number) =>
-      epicStats('epic-1', makeSnapshots({ chats, usage: { 'epic-1': { inputTokens: 1, outputTokens: 1, lastContext, calls: 1 } } }))
-    expect(at(EPIC_CONTEXT_WARN_TOKENS - 1)?.contextLarge).toBe(false)
-    expect(at(EPIC_CONTEXT_WARN_TOKENS)?.contextLarge).toBe(true)
-    expect(at(EPIC_CONTEXT_WARN_TOKENS)?.context).toBe('200K')
-    expect(at(EPIC_CONTEXT_WARN_TOKENS + 1)?.contextLarge).toBe(true)
+  it('carries contextUse when the window is known, and keeps context alone when it is not', () => {
+    const chats = { 'epic-1': makeChat() }
+    const stats = (contextWindow?: number | null) =>
+      epicStats('epic-1', makeSnapshots({ chats, usage: { 'epic-1': { inputTokens: 1, outputTokens: 1, lastContext: 168_000, contextWindow } } }))
+    expect(stats(400_000)?.contextUse).toEqual({ pct: 42, level: 'caution', used: '168K', window: '400K' })
+    expect(stats()).toMatchObject({ context: '168K', contextUse: null })
+  })
+})
+
+describe('epicDerive.epicContextUse', () => {
+  const use = (lastContext?: number | null, contextWindow?: number | null) =>
+    epicContextUse({ inputTokens: 1, outputTokens: 1, lastContext, contextWindow })
+
+  it.each([
+    [32_000, 32, 'good'],
+    // The level follows the rounded pct the person sees.
+    [32_499, 32, 'good'],
+    [32_500, 33, 'caution'],
+    [33_000, 33, 'caution'],
+    [69_000, 69, 'caution'],
+    [69_500, 70, 'high'],
+    [70_000, 70, 'high'],
+    [130_000, 100, 'high'],
+  ])('%i of 100K tokens: pct %i, level %s', (lastContext, pct, level) => {
+    expect(use(lastContext, 100_000)).toMatchObject({ pct, level })
+  })
+
+  it('is null when either number is missing, null or not above 0', () => {
+    expect(epicContextUse(undefined)).toBeNull()
+    expect(use(168_000)).toBeNull()
+    expect(use(168_000, null)).toBeNull()
+    expect(use(168_000, 0)).toBeNull()
+    expect(use(undefined, 400_000)).toBeNull()
+    expect(use(null, 400_000)).toBeNull()
+    expect(use(0, 400_000)).toBeNull()
   })
 })
 

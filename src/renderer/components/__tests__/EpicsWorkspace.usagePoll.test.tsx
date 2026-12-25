@@ -94,3 +94,71 @@ describe('EpicsWorkspace usage poll gating (real panel focus)', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('EpicsWorkspace usage poll scope', () => {
+  const idsOf = (calls: unknown[][]) => calls.flatMap(([rows]) => (rows as { id: string }[]).map((r) => r.id))
+  const readsOf = (id: string) => idsOf(fetchSpy.mock.calls).filter((x) => x === id).length
+  const select = (id: string) => act(async () => { useSessionSelection.getState().select(CWD, id) })
+  let openId: string
+
+  beforeEach(async () => {
+    const { sessions } = usePromptSessions.getState()
+    const seed = Object.values(sessions)[0]
+    openId = seed.id
+    const done = (id: string) => ({ ...seed, id, claudeSessionId: `sess-${id}`, status: 'completed' as const, completedAt: new Date().toISOString() })
+    usePromptSessions.setState({ sessions: { ...sessions, 'done-a': done('done-a'), 'done-b': done('done-b') } })
+    await select(openId)
+  })
+
+  it('polls only the open sessions plus the selected one', async () => {
+    await render()
+    fetchSpy.mockClear()
+    await advance(30_000)
+    expect(idsOf(fetchSpy.mock.calls)).toEqual([openId])
+
+    await select('done-a')
+    fetchSpy.mockClear()
+    await advance(30_000)
+    expect(idsOf(fetchSpy.mock.calls).sort()).toEqual([openId, 'done-a'].sort())
+  })
+
+  it('reads each other completed session once per mount', async () => {
+    await render()
+    expect(readsOf('done-a')).toBe(1)
+    expect(readsOf('done-b')).toBe(1)
+
+    await advance(60_000)
+    await act(async () => { useLayout.setState({ focusedPanelId: 'scheduler' }) })
+    await act(async () => { useLayout.setState({ focusedPanelId: 'terminal' }) })
+    await select('done-a')
+    await select(openId)
+    expect(readsOf('done-b')).toBe(1)
+  })
+
+  it('does not read a completed session again when it stops being the selected one', async () => {
+    await select('done-a')
+    await render()
+    expect(readsOf('done-a')).toBe(1)
+    await select(openId)
+    expect(readsOf('done-a')).toBe(1)
+  })
+
+  it('reads a session once more when it completes, then stops polling it', async () => {
+    await select('done-a')
+    await render()
+    fetchSpy.mockClear()
+    await act(async () => {
+      usePromptSessions.setState((s) => ({ sessions: { ...s.sessions, [openId]: { ...s.sessions[openId], status: 'completed' } } }))
+    })
+    expect(readsOf(openId)).toBe(1)
+    await advance(60_000)
+    expect(readsOf(openId)).toBe(1)
+  })
+
+  it('makes no fetch call when there are no sessions', async () => {
+    usePromptSessions.setState({ sessions: {} })
+    await render()
+    await advance(30_000)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})

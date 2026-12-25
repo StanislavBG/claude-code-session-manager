@@ -155,26 +155,46 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
   }, [sessions])
 
   const fetchUsage = useEpicUsage((s) => s.fetch)
-  // Batched token-usage refresh — one call per distinct cwd among the
-  // visible Epics, never per row. Re-runs when the visible Epic set changes
-  // or the selected Epic changes (its transcript is the one most likely to
-  // have grown), plus a ≥30s interval to pick up usage from a run in flight.
-  // Gated on panel focus + document visibility: dockview keeps the panel
-  // mounted while hidden and the main-side fetch parses transcripts. Regaining
-  // focus re-runs the effect, which loads immediately.
-  const epicUsageKey = epics.map((e) => e.id).join('\n')
+  // Batched token-usage refresh, split in two because the main process caches
+  // only 200 transcripts: polling every completed session would re-read
+  // hundreds of files in full each tick.
+  //  - The poll: sessions that are not completed, plus the selected one. Loads
+  //    at once, then every 30s. Its key carries the status, so a session that
+  //    completes while selected is read one last time.
+  //  - The completed rest: each read once per mount, tracked in a ref.
+  // Both are gated on panel focus + document visibility: dockview keeps the
+  // panel mounted while hidden and the main-side fetch parses transcripts.
+  // Regaining focus re-runs the poll effect, which loads immediately.
+  const polledEpics = epics.filter((e) => e.status !== 'completed' || e.id === selectedId)
+  const polledKey = polledEpics.map((e) => `${e.id}:${e.status}`).join('\n')
+  const completedEpics = epics.filter((e) => e.status === 'completed')
+  const completedKey = completedEpics.map((e) => e.id).join('\n')
+  const completedReadRef = useRef(new Set<string>())
   // EpicsWorkspace lives only in the 'terminal' panel, whose content has no
   // PanelFocusProvider — resolve against the panel id explicitly.
   const panelFocused = usePanelFocus(TERMINAL_PANEL_ID)
   const docVisible = useDocumentVisible()
   const onScreen = panelFocused && docVisible
   useEffect(() => {
-    if (!onScreen || !epics.length) return
-    const rows = epics.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId }))
+    if (!onScreen || !polledEpics.length) return
+    // Runs before the effect below, so a selected completed session is not
+    // read twice, now or when it is deselected.
+    for (const e of polledEpics) if (e.status === 'completed') completedReadRef.current.add(e.id)
+    const rows = polledEpics.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId }))
     void fetchUsage(rows)
     const t = setInterval(() => void fetchUsage(rows), 30_000)
     return () => clearInterval(t)
-  }, [epicUsageKey, selectedId, onScreen])
+  }, [polledKey, selectedId, onScreen])
+  useEffect(() => {
+    const read = completedReadRef.current
+    // A reopened session grows again: forget it, so its next completion is read.
+    for (const e of epics) if (e.status !== 'completed') read.delete(e.id)
+    if (!onScreen) return
+    const unread = completedEpics.filter((e) => !read.has(e.id))
+    if (!unread.length) return
+    for (const e of unread) read.add(e.id)
+    void fetchUsage(unread.map((e) => ({ id: e.id, cwd: e.cwd, claudeSessionId: e.claudeSessionId })))
+  }, [completedKey, onScreen])
   const selectedEpic = selectedId ? (sessions[selectedId] ?? null) : null
 
   // Start Project dialog's "Continue a session" parks a pick for a project; when

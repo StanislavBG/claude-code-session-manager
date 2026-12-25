@@ -59,7 +59,8 @@ async function writeRecord(cwd, record) {
 }
 
 /**
- * Append one review round; the record's `round` becomes the saved round.
+ * Save one review round; the record's `round` becomes the saved round. A round saved
+ * again (a repeated harvest) replaces its earlier entry.
  * `landed` names the slugs in `review.prds` that had already completed.
  */
 async function savePlanReviewResult({
@@ -67,8 +68,9 @@ async function savePlanReviewResult({
 } = {}) {
   assertSafe(epicId, validateSlug);
   const prior = readPlanReview(cwd, epicId, validateSlug);
-  const reviews = prior && Array.isArray(prior.reviews) ? prior.reviews.slice() : [];
-  const n = Number.isFinite(round) ? round : reviews.length + 1;
+  const saved = prior && Array.isArray(prior.reviews) ? prior.reviews : [];
+  const n = Number.isFinite(round) ? round : saved.length + 1;
+  const reviews = saved.filter((r) => r?.round !== n);
   reviews.push({ round: n, at: new Date().toISOString(), reviewer, runId, model, review, landed });
   const record = {
     ...(prior || {}),

@@ -188,7 +188,8 @@ describe('drainHeldSchedulerTurns: a kept report', () => {
 
 describe('recoverOrphanReports: a pending report-handler and the usage hold', () => {
   const SLUG = '7-report-settled-1';
-  const T0 = Date.now();
+  // The scheduler remembers when a hold ended, so each test runs a day after the one before.
+  let T0 = Date.now();
   const sweep = async (minute, hold) => {
     const sendPrompt = vi.fn(async () => ({ disposition: 'sent' }));
     await scheduler.recoverOrphanReports({
@@ -200,6 +201,7 @@ describe('recoverOrphanReports: a pending report-handler and the usage hold', ()
     return sendPrompt.mock.calls.length;
   };
   beforeEach(() => {
+    T0 += 24 * 60 * MIN;
     reportStore.open({ cwd, epicId: EPIC, sessionId: 's1', kind: 'settled', prompt: 'PLAN SETTLED A', handlerSlug: SLUG });
   });
 

@@ -3992,8 +3992,8 @@ function noteUsageHold(inForce, now) {
 }
 
 /**
- * Slugs whose job can still deliver a result: running, or pending under 60 minutes. A usage
- * hold stops the chat as well, so its time does not count: `holdEndedAt` as noteUsageHold returns it.
+ * Slugs whose job can still deliver a result: running, or pending under 60 minutes. Time in a
+ * usage hold of the queue does not count: `holdEndedAt` as noteUsageHold returns it.
  */
 function liveReportHandlerSlugs(rows, now, holdEndedAt = -Infinity) {
   const isRecent = (ms) => now - ms < REPORT_HANDLER_PENDING_MS;
@@ -4033,7 +4033,8 @@ async function returnOrphanReport(entry, row, deps) {
 async function sweepOrphanReports(deps) {
   const store = deps.store ?? chatReportStore;
   const now = (deps.now ?? Date.now)();
-  const hold = deps.hold ?? (() => currentProRatedHold(lastSeenConfig));
+  // The queue's hold, not the chat's: a report-handler is a job, and only that hold keeps it waiting.
+  const hold = deps.hold ?? (() => currentAutoDispatchHold(lastSeenConfig));
   const holdEndedAt = noteUsageHold(Boolean(hold()), now);
   const isFinalizing = deps.isFinalizing ?? ((slug) => runningSet.has(slug));
   const readRows = deps.readRows ?? (async () => (await readQueue()).jobs || []);

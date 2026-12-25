@@ -34,6 +34,15 @@ describe('planReviewStore', () => {
     assert.equal(readPlanReviewFiles(cwd, base.epicId).length, 1);
   });
 
+  it('a round saved again replaces its earlier entry', async () => {
+    await save(1);
+    await save(2);
+    const rec = await savePlanReviewResult({
+      cwd, ...base, round: 2, reviewer: 'r', runId: 'run-again', model: 'm', review: {},
+    });
+    assert.deepEqual(rec.reviews.map((r) => [r.round, r.runId]), [[1, 'run1'], [2, 'run-again']]);
+  });
+
   it('names the landed slugs on the round', async () => {
     await save(1);
     const rec = await savePlanReviewResult({

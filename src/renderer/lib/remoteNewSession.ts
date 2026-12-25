@@ -1,5 +1,6 @@
 /**
- * Renderer listener for phone-initiated "start a Session" requests. Main has
+ * Renderer listener for main's "start a Session" requests: a paired phone (no
+ * `via`), a script, or a person approving a video script whose session is closed. Main has
  * already validated the payload; this just runs it through launchSession, the
  * same path a desktop macro press takes. Separate from state/chat.ts because
  * launchSession imports useChat (registering there would be an import cycle).
@@ -21,8 +22,11 @@ function report(result: ChatExternalNewSessionResult): void {
 export function registerRemoteNewSession(): () => void {
   return window.api.chat.onExternalNewSession(async ({ cwd, agentName, tag, title, prompt, macroId, externalRef, requestId, via, startedBy, effort, reviewStage, mintOnly }) => {
     const isScript = via === 'script'
+    // A person approved a video script whose own session is closed.
+    const isPerson = via === 'person'
+    const label = isScript ? 'Script' : isPerson ? 'Video' : 'Phone'
     // Main queues the build itself, so the macro's job settings do not matter here.
-    const mint = mintOnly === true && isScript
+    const mint = mintOnly === true && (isScript || isPerson)
     try {
       let agentDescription: string | undefined
       try {
@@ -46,9 +50,9 @@ export function registerRemoteNewSession(): () => void {
       const forwardReview = reviewStage === true && isScript && isJob
       const { epicId, entryId, slug, stage } = await launchSession({
         cwd, agentName, tag, title, goal: prompt, agentDescription,
-        source: isScript ? `Script ${agentName}` : 'WebRemote ' + agentName,
-        // A script-typed prompt must never enter humanPromptLedger as a verified human quote.
-        ...(isScript ? { origin: 'external' as const } : {}),
+        source: `${isScript || isPerson ? label : 'WebRemote'} ${agentName}`,
+        // A script-typed or app-composed prompt must never enter humanPromptLedger as a verified human quote.
+        ...(isScript || isPerson ? { origin: 'external' as const } : {}),
         ...(macroId ? { macroId } : {}),
         ...(typeof externalRef === 'string' && externalRef ? { externalRef } : {}),
         ...(mint ? { run: 'none' as const } : isJob ? { run: 'job' as const } : {}),
@@ -69,7 +73,6 @@ export function registerRemoteNewSession(): () => void {
       const msg = err instanceof Error ? err.message : String(err)
       // main's chatExternalNewSessionResult caps error at 500; an over-long report is rejected and the caller times out.
       if (requestId) report({ requestId, ok: false, error: msg.slice(0, 500) })
-      const label = isScript ? 'Script' : 'Phone'
       toast.error(`${label} session start failed: ${msg}`)
       window.api?.logs?.write('webRemote', 'warn', `${label.toLowerCase()} session start failed for ${agentName} in ${cwd}: ${msg}`)
     }

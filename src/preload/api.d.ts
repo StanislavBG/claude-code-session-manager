@@ -4226,7 +4226,7 @@ export interface SessionManagerAPI {
     reportExternalSendResult: (result: ChatExternalSendResult) => Promise<void>;
     /** Reports the minted epicId (or an error) for an external new-session that carried a requestId back to main. */
     reportExternalNewSessionResult: (result: ChatExternalNewSessionResult) => Promise<void>;
-    /** Fires when a paired phone asks main to start a new Session (payload pre-validated in main). */
+    /** Fires when main asks for a new Session: a paired phone, a script or a person's video approval (payload pre-validated in main). */
     onExternalNewSession: (
       handler: (e: {
         cwd: string;
@@ -4239,7 +4239,9 @@ export interface SessionManagerAPI {
         externalRef?: string;
         /** Set when main awaits the result; echo it back via `reportExternalNewSessionResult`. */
         requestId?: string;
-        via?: 'script';
+        /** Who asked: 'script' = a script press; 'person' = a person approved a video script whose
+         *  own session is closed. Absent = a paired phone. */
+        via?: 'script' | 'person';
         /** Set by main only for via 'script' (epic/scriptStartedBy.cjs); never on a human press. */
         startedBy?: {
           kind: 'script';
@@ -4250,7 +4252,7 @@ export interface SessionManagerAPI {
         effort?: string;
         /** Scripted job press: build a review cut first. */
         reviewStage?: boolean;
-        /** Script press only: create and approve the session, start nothing; main queues the build. */
+        /** Via 'script' or 'person' only: create and approve the session, start nothing; main queues the build. */
         mintOnly?: boolean;
       }) => void,
     ) => () => void;

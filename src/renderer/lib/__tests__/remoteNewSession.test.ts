@@ -9,7 +9,7 @@ import { registerRemoteNewSession } from '../remoteNewSession'
 
 const payload: {
   cwd: string; agentName: string; tag: string; title: string; prompt: string; macroId?: string; externalRef?: string
-  requestId?: string; via?: 'script'; startedBy?: { kind: 'script'; route: string }; effort?: string; reviewStage?: boolean; mintOnly?: boolean
+  requestId?: string; via?: 'script' | 'person'; startedBy?: { kind: 'script'; route: string }; effort?: string; reviewStage?: boolean; mintOnly?: boolean
 } = {
   cwd: '/p', agentName: 'dev-lead', tag: 'feature', title: 'T', prompt: 'do it',
 }
@@ -207,7 +207,35 @@ describe('registerRemoteNewSession', () => {
     expect(reportResult).toHaveBeenCalledWith({ requestId: 'r6', ok: true, epicId: 'e6' })
   })
 
-  it("mintOnly without via 'script' is ignored", async () => {
+  it("a person's mintOnly approval creates the session with run 'none' and source 'Video <agent>', ignoring startedBy", async () => {
+    launchSession.mockResolvedValue({ epicId: 'e8', claudeSessionId: 's' })
+    macrosList.mockResolvedValue([{ id: 'm1', job: { estimateMinutes: 5, artifactPaths: [] } }])
+    registerRemoteNewSession()
+    await fire({
+      ...payload, via: 'person', mintOnly: true, macroId: 'm1', externalRef: 'ext-8', requestId: 'r8',
+      reviewStage: true, startedBy: { kind: 'script', route: '/r' },
+    })
+    // Exact match: no startedBy, no reviewStage.
+    expect(launchSession.mock.calls).toEqual([[{
+      cwd: '/p', agentName: 'dev-lead', tag: 'feature', title: 'T', goal: 'do it', agentDescription: 'builds',
+      source: 'Video dev-lead', origin: 'external', macroId: 'm1', externalRef: 'ext-8', run: 'none',
+    }]])
+    expect(launchSession.mock.calls[0][0]).not.toHaveProperty('startedBy')
+    expect(macrosList).not.toHaveBeenCalled()
+    expect(reportResult).toHaveBeenCalledWith({ requestId: 'r8', ok: true, epicId: 'e8' })
+  })
+
+  it("reports a person's failed launch and words the toast + log for a video", async () => {
+    launchSession.mockRejectedValue(new Error('boom'))
+    registerRemoteNewSession()
+    await fire({ ...payload, via: 'person', mintOnly: true, macroId: 'm1', requestId: 'r10' })
+    expect(macrosList).not.toHaveBeenCalled()
+    expect(reportResult).toHaveBeenCalledWith({ requestId: 'r10', ok: false, error: 'boom' })
+    expect(toastError).toHaveBeenCalledWith('Video session start failed: boom')
+    expect(logWrite).toHaveBeenCalledWith('webRemote', 'warn', 'video session start failed for dev-lead in /p: boom')
+  })
+
+  it("mintOnly without via is ignored", async () => {
     launchSession.mockResolvedValue({ epicId: 'e', claudeSessionId: 's' })
     macrosList.mockResolvedValue([{ id: 'm1', job: { estimateMinutes: 5, artifactPaths: [] } }])
     registerRemoteNewSession()

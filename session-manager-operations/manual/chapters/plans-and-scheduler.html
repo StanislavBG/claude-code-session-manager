@@ -158,6 +158,16 @@ can no longer be edited, so the planning session can queue a fix instead.</p>
 <aside class="manual-note"><strong>Good to know:</strong> to turn plan review off entirely, start
 the app with <code>SM_PLAN_REVIEW=0</code>. Plans then dispatch with no hold.</aside>
 
+<h2>When a report reaches a quiet Session</h2>
+
+<p>Say a plan report, or another project's finished reply, reaches a long Session that has been
+idle for over an hour. A short, fresh session handles it instead. You see a line in your Session
+saying a fresh session is handling the report, then another with its result.</p>
+
+<p>Why not wake your Session? Reloading a long Session costs far more than reading a short report.
+Your Session still wakes when its history is needed, or when the fresh session can't finish the
+job. Questions and blocked replies always go to your Session itself.</p>
+
 <h2>Taking the wheel: pace, pause, and cancel</h2>
 
 <p>Every Claude Code job on your machine — Scheduler work and Chat alike — draws from one shared

@@ -118,9 +118,9 @@ test('agent-personas: every PERSONAS name seeded, attempts 1 → done', () => {
   expect(getSeedStatus()['agent-personas'].status).toBe('done');
 });
 
-test('agent-personas: fix text mentions the Agent Library, not the old skip wording', () => {
+test('agent-personas: fix text points at the Agents page, not the old skip wording', () => {
   const { fix } = getSeedStatus()['agent-personas'];
-  expect(fix).toContain('Agent Library');
+  expect(fix).toContain('on the Agents page');
   expect(fix.match(/src\/seed\/agents\/[a-z-]+\.md/g)).toEqual(['src/seed/agents/sm.md']);
   expect(fix).not.toContain('skip any that already exist there');
 });

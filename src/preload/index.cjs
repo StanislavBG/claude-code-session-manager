@@ -157,7 +157,7 @@ contextBridge.exposeInMainWorld('api', {
     listMissions: (payload) => ipcRenderer.invoke('agents:list-missions', payload),
     contextStart: (payload) => ipcRenderer.invoke('agents:context-start', payload),
     // Fired after any save/delete so every mounted
-    // subscriber (Agent Library, Tag Library) re-fetches the same file.
+    // subscriber (the shared persona list, the gear panel) re-fetches the same file.
     onChanged: (handler) => {
       const listener = () => handler();
       ipcRenderer.on('agents:changed', listener);

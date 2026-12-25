@@ -2,7 +2,7 @@
 
 /**
  * agentLibrary.cjs — read-only enumeration of agent personas for the
- * "Agent Library" nav page (Home face only).
+ * "Agents" nav page (Home face only).
  *
  * Global agent definitions live at `~/.claude/agents/*.md`. Per Claude Code's
  * own precedence rules, a project can overlay a same-named agent at
@@ -80,8 +80,8 @@ function decodeLine(s) {
  * Serializes a persona's frontmatter + body back to `.md` file text.
  * `tags` is a Claude-Code-agnostic extension of the frontmatter (Claude Code
  * itself never reads it) — the Epic intent tags (tagLibrary.ts's TAG_LIBRARY)
- * this persona is associated with, so Agent Library and Tag Library can each
- * assign/remove the relationship from either side. Stored the same
+ * this persona is associated with: assigned/removed on the agent's sheet (the
+ * Agents page's Agents view), only read by its Missions view. Stored the same
  * comma-list way as `tools` for one parser to cover both.
  *
  * `projects` / `action` / `actionLabel` are the same kind of extension, for
@@ -94,8 +94,8 @@ function decodeLine(s) {
  *
  * `seedVersion` is seedAgentPersonas.cjs's bundled-persona stamp — an
  * integer, present only on an app-shipped persona. Written through
- * unchanged (not Claude-Code-visible either) so a save from the Agent
- * Library editor never erases the stamp a hand-edit should keep intact.
+ * unchanged (not Claude-Code-visible either) so a save from the
+ * Agents page editor never erases the stamp a hand-edit should keep intact.
  *
  * `agentCli` / `agentCliModel` are this app's extension too: the persona's
  * default agent CLI (and its model) for New Session — Claude Code ignores them.
@@ -103,7 +103,7 @@ function decodeLine(s) {
  * `mcpServers` / `packs` are the persona's declared capabilities (comma
  * lists): the exact MCP servers and context packs a scheduler job running as
  * this persona loads (personaToolScope.cjs passes them under
- * --strict-mcp-config; an unknown name parks the job). The Agent Library form
+ * --strict-mcp-config; an unknown name parks the job). The Agents page form
  * has no field for them, so savePersona carries the file's values over.
  *
  * `environment` names the persona's declared environment profile
@@ -234,7 +234,7 @@ async function savePersona({
   }
   const target = validatePath(path.join(globalDir, `${name}.md`));
   // A caller that omits seedVersion/title/projects/action/actionLabel (the
-  // Agent Library form has no seedVersion field) must not erase what the
+  // Agents page form has no seedVersion field) must not erase what the
   // existing file holds — carry each undefined one over. An explicit value,
   // including `projects: []`, still wins. `effort` is deliberately not
   // carried: omitted means "write no effort line".

@@ -139,6 +139,11 @@ test('armLaunchBlock: first failure opens with the kind backoff, a mitigation en
   expect(b.probing).toBeNull();
 });
 
+test('armLaunchBlock: the model-not-found hint points at the Agents page', () => {
+  const b = lf.armLaunchBlock(null, { kind: 'model_not_found', httpStatus: 404, message: 'm', now: T0 });
+  expect(b.hint).toContain("Fix the persona's `model:` on the Agents page");
+});
+
 test('armLaunchBlock: repeated same-kind failures escalate, cap at 60 min, then exhaust (until=null)', () => {
   let b = null;
   const seen = [];

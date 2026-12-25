@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * agentsIpc.cjs — registers the `agents:*` IPC handlers (Agent Library CRUD + persona/model/effort
+ * agentsIpc.cjs — registers the `agents:*` IPC handlers (Agents page CRUD + persona/model/effort
  * resolvers). Every handler that takes a payload parses it through ipcSchemas.cjs's
  * `validated(...)` before agentLibrary (or a resolver) sees it.
  */
@@ -50,14 +50,14 @@ async function deletePersonaAndNotify(payload, emit, opts = {}) {
  * @param {{ ipcMain: any, getWindow: () => any }} opts
  */
 function registerAgentsHandlers({ ipcMain, getWindow }) {
-  // Agent Library nav page (Home face only) — its one read: every global
+  // Agents nav page (Home face only) — its one read: every global
   // `~/.claude/agents/*.md` persona, each with `shadowedIn` = open projects
   // carrying an IGNORED same-name `<cwd>/.claude/agents/<name>.md`.
   ipcMain.handle('agents:list-personas', () => agentLibrary.listPersonas());
-  // Agent Library CRUD over global personas only: `agents:save-persona` writes,
+  // Agents page CRUD over global personas only: `agents:save-persona` writes,
   // `agents:delete-persona` removes. Each mutation broadcasts `agents:changed`
-  // so Agent Library and Tag Library — two independently-mounted panels, each
-  // with its own `listPersonas()` snapshot — both refresh off the one file.
+  // so every independently-mounted subscriber (the shared persona list, the
+  // gear panel), each with its own snapshot, refreshes off the one file.
   function broadcastAgentsChanged() {
     sendIfAlive(getWindow(), 'agents:changed', {});
   }

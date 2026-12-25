@@ -249,3 +249,28 @@ test('dependency cycles among pending rows are not held', () => {
   ];
   expect(run([], jobs).settled).toBe(false);
 });
+
+const digest = (min) => ({ kind: 'response', at: at(min), outcome: 'digest', digestKey: 'k' });
+const parkedRow = (extra = {}) => ({ slug: '60-stuck', status: 'needs_review', epicId: 'e1', ...extra });
+const parkedAt = (min) => ({ at: at(min), from: 'running', to: 'needs_review' });
+
+test.each([
+  ['parked after the newest digest', { statusHistory: [parkedAt(5), parkedAt(25)] }, true],
+  ['parked before the newest digest', { statusHistory: [parkedAt(15)] }, false],
+  ['no readable time', {}, true],
+  ['unreadable times', { statusHistory: [{ to: 'needs_review' }], finishedAt: 'x' }, true],
+  ['history without the current status falls back to finishedAt', { statusHistory: [{ at: at(25), to: 'running' }], finishedAt: at(15) }, false],
+  ['cancelledAt comes before finishedAt', { cancelledAt: at(25), finishedAt: at(15) }, true],
+  ['cancelled before the newest digest', { cancelledAt: at(15), finishedAt: at(25) }, false],
+])('a stopped row after a digest: %s', (_name, extra, hasContent) => {
+  const r = run([digest(10), digest(20)], [parkedRow(extra)]);
+  expect(r.hasContent).toBe(hasContent);
+  expect([...r.parked, ...r.cancelled]).toEqual(['60-stuck']);
+});
+
+test('a digest older than the settle horizon still covers rows parked before it', () => {
+  const old = (h) => new Date(NOW - h * 3600_000).toISOString();
+  const row = parkedRow({ finishedAt: old(31) });
+  expect(run([{ ...digest(0), at: old(30) }], [row]).hasContent).toBe(false);
+  expect(run([], [row]).hasContent).toBe(true);
+});

@@ -161,7 +161,7 @@ describe('runEpicSettle findings collection', () => {
     /** @type {any[]} */
     const events = [];
     const d = deps(events, []);
-    // A parked row is not windowed by the digest event, so the second settle
+    // A parked row with no readable time counts as new, so the second settle
     // sees the same unchanged settle (same digestKey).
     d.loadJobs = vi.fn(async () => [{ slug: '0003-parked', status: 'needs_review', epicId: EPIC, cwd: '/c' }]);
     d.sendPrompt = vi.fn(async () => ({ disposition: 'held' }));
@@ -208,6 +208,26 @@ describe('runEpicSettle findings collection', () => {
     expect(text).toContain('REFUTED (1):\n- page-order-wire — red gate');
     expect(text).toContain('- 1388-evaluator-live-check — waiting on precondition: grep');
     expect(text).toContain('- 1395-build-handoff — waiting on 1278-build-kickoff (another session)');
+  });
+
+  it.each([
+    ['needs_review', { slug: '0003-stopped', status: 'needs_review', statusHistory: [{ at: at(3), from: 'running', to: 'needs_review' }] }],
+    ['cancelled', { slug: '0003-stopped', status: 'failed', cancelledAt: at(3) }],
+  ])('sends one digest for a verified PRD, a preflight-held PRD and a %s row', async (_name, stopped) => {
+    const events = [checkin('0001-a', 1), verdictEv('0001-a', 2)];
+    const d = deps(events, []);
+    d.loadJobs = vi.fn(async () => [
+      { slug: '0002-live-check', status: 'pending', epicId: EPIC, cwd: '/c', preflightHold: { nextAt: 'x' }, heldReason: 'waiting on precondition: grep' },
+      { ...stopped, epicId: EPIC, cwd: '/c' },
+    ]);
+    d.appendResponseEvent = vi.fn(async (_cwd, _epic, text, extra) => {
+      events.push({ id: 'dg', kind: 'response', at: at(9), text, ...extra });
+      return true;
+    });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-sent' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'none', reason: 'no-content' });
+    expect(d.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(d.sendPrompt.mock.calls[0][1]).toContain('0003-stopped');
   });
 
   it('treats a rejected send as not delivered', async () => {

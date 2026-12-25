@@ -35,6 +35,13 @@ const isReviewerCheckin = (e, bare) =>
   isReportHandler(e.agentType, bare) ||
   (e.agentType == null && (bare.startsWith('validate-') || bare.startsWith('plan-review-')));
 
+/** When a row entered its current status (ms), or NaN when no time is readable. */
+const enteredStatusAt = (row) => {
+  const hist = Array.isArray(row.statusHistory) ? row.statusHistory : [];
+  const entry = hist.findLast((h) => h && h.to === row.status);
+  return [entry && entry.at, row.cancelledAt, row.finishedAt].map(ts).find(Number.isFinite) ?? NaN;
+};
+
 /**
  * @param {{ epicId: string, cwd?: string|null, events?: any[], jobs?: any[], now?: number, horizonMs?: number }} args
  */
@@ -127,13 +134,14 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
     .map((r) => String(r.slug))
     .sort();
 
-  let windowStart = nowMs - horizon;
+  let newestDigestAt = -Infinity;
   for (const e of evs) {
     if (e.outcome === 'digest') {
       const t = ts(e.at);
-      if (t > windowStart) windowStart = t;
+      if (t > newestDigestAt) newestDigestAt = t;
     }
   }
+  const windowStart = Math.max(nowMs - horizon, newestDigestAt);
 
   const checkins = new Map(); // bare -> { event, t }
   const verdicts = new Map();
@@ -185,7 +193,12 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
     .update(JSON.stringify({ verified, refuted, failed, parked, cancelled, uncovered: uncovered.map((u) => u.slug), held: held.map((h) => h.slug) }))
     .digest('hex')
     .slice(0, 16);
-  const hasContent = [uncovered, verified, refuted, failed, parked, cancelled].some((l) => l.length > 0);
+  // Parked and cancelled rows stay in the queue after a digest named them, so only
+  // one stopped since the newest digest is news. No readable time counts as new.
+  const newlyStopped = epicRows.some(
+    (r) => (r.status === 'needs_review' || isCancelledRow(r)) && !(enteredStatusAt(r) <= newestDigestAt),
+  );
+  const hasContent = newlyStopped || [uncovered, verified, refuted, failed].some((l) => l.length > 0);
 
   return { settled, held, untried, uncovered, verified, refuted, failed, parked, cancelled, digestKey, hasContent };
 }

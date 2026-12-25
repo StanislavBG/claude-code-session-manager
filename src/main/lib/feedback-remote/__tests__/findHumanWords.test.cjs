@@ -71,6 +71,56 @@ describe('recency', () => {
   });
 });
 
+describe('short question quoted whole', () => {
+  const ASK = 'Fix the logo';
+  const laterMessages = (n) => { for (let i = 1; i <= n; i++) L.recordHumanPrompt('s1', `later message number ${i}`, 1000 + i * 10); };
+
+  test.each([
+    ['Approve', { kind: 'approve' }, 'approve'],
+    ['Approve with a note', { kind: 'approve', note: 'only the header' }, 'approve'],
+    ['You decide', { kind: 'delegate' }, 'delegate'],
+    ['a typed card answer', { kind: 'answer', text: 'yes' }, 'answer'],
+  ])('%s: found, ignoring case, outer quotes and end punctuation', (_name, answer, via) => {
+    reply(answer, 1000, ASK);
+    laterMessages(2);
+    for (const quote of [ASK, 'fix the LOGO', '"Fix the logo"', '\u201CFix the logo.\u201D', 'Fix the logo?!']) {
+      expect(L.findHumanWords('s1', quote, 5000)).toMatchObject({ via, question: ASK, at: 1000 });
+    }
+  });
+
+  test('end punctuation of the question itself is ignored', () => {
+    reply({ kind: 'approve' }, 1000, 'Fix the logo?');
+    expect(L.findHumanWords('s1', ASK, 2000)).toMatchObject({ via: 'approve', question: 'Fix the logo?' });
+  });
+
+  test.each([
+    ['approve', { kind: 'approve' }], ['delegate', { kind: 'delegate' }], ['answer', { kind: 'answer', text: 'yes' }],
+  ])('%s: a part, or a reply older than the 3 most recent, is not found', (_name, answer) => {
+    reply(answer, 1000, ASK);
+    for (const part of ['the logo', 'Fix', 'Fix the log']) expect(L.findHumanWords('s1', part, 2000)).toBeNull();
+    laterMessages(3);
+    expect(L.findHumanWords('s1', ASK, 5000)).toBeNull();
+  });
+
+  test('a short part of a long question is not found', () => {
+    reply({ kind: 'approve' }, 1000);
+    expect(L.findHumanWords('s1', 'usage limit', 2000)).toBeNull();
+  });
+
+  test('a refused or unanswered question is not found', () => {
+    L.recordHumanPrompt('s1', 'hello there', 900);
+    expect(L.findHumanWords('s1', ASK, 2000)).toBeNull();
+    reply({ kind: 'answer', text: 'No.' }, 1000, ASK);
+    expect(L.findHumanWords('s1', ASK, 2000)).toBeNull();
+  });
+
+  test('a long question quote still counts past the 3 most recent', () => {
+    reply({ kind: 'approve' }, 1000);
+    laterMessages(3);
+    expect(L.findHumanWords('s1', 'raise the usage limit for all', 5000)).toMatchObject({ via: 'approve', question: Q });
+  });
+});
+
 describe('emoji', () => {
   const UP = '\u{1F44D}';
   const DOWN = '\u{1F44E}';

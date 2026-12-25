@@ -220,6 +220,11 @@ function stripWords(s) {
 /**
  * Find what the human really said, at any length. Proves WHO spoke; the agent
  * interprets WHAT they meant. Never throws.
+ * A quote of MIN_QUOTE_CHARS or more may be part of a typed message or of a
+ * question the human answered. A shorter one must be the whole typed message,
+ * or the whole text of a question they answered, approved or delegated (case,
+ * outer quotation marks and end punctuation ignored), and that reply must be
+ * one of the RECENT_MESSAGES most recent human messages.
  * @param {unknown} claudeSessionId
  * @param {unknown} quote
  * @param {number} [now]
@@ -260,19 +265,19 @@ function findHumanWords(claudeSessionId, quote, now = Date.now()) {
     for (let i = questions.length - 1; i >= 0; i--) {
       const e = questions[i];
       const a = e.answer;
+      const questionHit = long ? e.norm.includes(q) : q === stripWords(e.question) && recentAts.has(e.at);
       if (a.kind === 'approve' || a.kind === 'delegate') {
         const note = (a.note || '').trim();
         const btn = choiceNorm[a.kind];
         const withNote = note ? stripWords(`${CHOICE_TEXT[a.kind]} My note: ${note}`) : null;
         const buttonHit = q === btn || (long && btn.includes(q)) || (withNote !== null && q === withNote);
-        const questionHit = long && e.norm.includes(q);
         if (!(buttonHit && recentAts.has(e.at)) && !questionHit) continue;
         return {
           text: note ? `${CHOICE_TEXT[a.kind]} My note: ${note}` : CHOICE_TEXT[a.kind],
           at: e.at, via: a.kind, key: mk(e.at, e.question), question: e.question,
         };
       }
-      if (long && e.norm.includes(q) && a.text.trim() && !isBareRefusal(a.text)) {
+      if (questionHit && a.text.trim() && !isBareRefusal(a.text)) {
         return { text: a.text, at: e.at, via: 'answer', key: mk(e.at, e.question), question: e.question };
       }
     }

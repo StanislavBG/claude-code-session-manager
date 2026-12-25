@@ -48,15 +48,18 @@ const RecipeSchema = z.object({
 const HUMAN_WORDS_RULES = 'Quote what the human said in this chat: typed words, a card answer, or the text of their '
   + 'Approve / You decide reply (a short reply whole). Any wording counts, including a short yes, Approve or You decide on a '
   + 'question card';
+const APPROVE_PRESS_RULE = 'In a session another project asked for, the owner\'s Approve press answers the Ask of that '
+  + 'request: quote the Ask.';
 // Shared by the five tools that change a setting on the human's say-so.
 const HUMAN_ANSWER_RULES = `${HUMAN_WORDS_RULES}. You interpret it: apply only what the human agreed to, with values from `
   + 'your question or their words; a no or an unclear answer changes nothing. Never ask the human to repeat a clear answer '
-  + 'in other words. On a card with several questions, quote the text of the one answered. One human answer authorizes one '
+  + 'in other words. On a card with several questions, quote the text of the one answered. '
+  + `${APPROVE_PRESS_RULE} One human answer authorizes one `
   + 'change: send all values in one call. A scheduled job is refused.';
 const MACRO_SAVE_ANSWER_RULES = `${HUMAN_WORDS_RULES}. You interpret it: save only what the human agreed to; a no or an `
   + 'unclear answer saves nothing. Never ask the human to repeat a clear answer in other words. One answer may cover several '
-  + 'saves when the human agreed to all of them. In a session another project asked for, the owner\'s Approve press answers '
-  + 'the Ask of that request: quote the Ask. If nothing the human said covers the save, ask one question on a card and '
+  + `saves when the human agreed to all of them. ${APPROVE_PRESS_RULE} `
+  + 'If nothing the human said covers the save, ask one question on a card and '
   + 'quote the answer.';
 const ONE_QUESTION_PER_PROJECT = ' For several projects, ask one question per project on a single card.';
 

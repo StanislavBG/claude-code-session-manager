@@ -947,6 +947,30 @@ describe.each(['usage_hold_set', 'scheduler_slots_set', 'task_switch_set', 'vide
   });
 });
 
+describe.each([
+  ['usage_hold_set', 'quote', /Any wording counts$/],
+  ['scheduler_slots_set', 'quote', /Any wording counts$/],
+  ['task_switch_set', 'humanRequestQuote', /Any wording counts\. Give this OR needsYouApp\+needsYouId, never both\.$/],
+  ['video_script_switch_set', 'humanRequestQuote', /Any wording counts$/],
+  ['sm_set', 'humanRequestQuote', /Any wording counts\. Omit only when ops\.list shows humanQuote:false$/],
+  ['macro_save', 'humanRequestQuote', /^With projects \["\*"\] or surface 'project-home' \/ 'project-video': quote .*Any wording counts\.$/],
+])('%s names the owner\'s Approve press', (name, param, ending) => {
+  const tool = TOOLS.find((t) => t.name === name);
+
+  test('the description has the Approve press rule exactly once', () => {
+    const rule = 'In a session another project asked for, the owner\'s Approve press answers the Ask of that request: quote the Ask.';
+    expect(tool.description.split(rule)).toHaveLength(2);
+  });
+
+  test('the quote parameter lists every kind of words and keeps its own ending', () => {
+    const text = tool.inputSchema.properties[param].description;
+    expect(text).toContain('uote what the human said in this chat: typed words, a card answer (a short yes counts), '
+      + 'the Approve / You decide text, the text of the question they answered, or the Ask of another project\'s request '
+      + 'they approved. Any wording counts');
+    expect(text).toMatch(ending);
+  });
+});
+
 describe('macro_save human answer rules', () => {
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'macro_save');
   const tool = TOOLS.find((t) => t.name === 'macro_save');
@@ -987,8 +1011,9 @@ describe('macro_save human answer rules', () => {
       + '(a short reply whole). Any wording counts, including a short yes, Approve or You decide on a question card. You '
       + 'interpret it: apply only what the human agreed to, with values from your question or their words; a no or an unclear '
       + 'answer changes nothing. Never ask the human to repeat a clear answer in other words. On a card with several questions, '
-      + 'quote the text of the one answered. One human answer authorizes one change: send all values in one call. A scheduled '
-      + 'job is refused.');
+      + 'quote the text of the one answered. In a session another project asked for, the owner\'s Approve press answers the Ask '
+      + 'of that request: quote the Ask. One human answer authorizes one change: send all values in one call. A scheduled job '
+      + 'is refused.');
   });
 });
 

@@ -705,6 +705,11 @@ const CREATE_PRD_ITEM_SCHEMA = {
   required: ['title', 'goal', 'acceptanceCriteria', 'implementationNotes', 'gate', 'files'],
 };
 
+// Shared by the quote parameter of the six tools that need the human's words.
+const HUMAN_QUOTE_PARAM = 'what the human said in this chat: typed words, a card answer (a short yes counts), '
+  + 'the Approve / You decide text, the text of the question they answered, or the Ask of another project\'s request '
+  + 'they approved. Any wording counts';
+
 const TOOLS = [
   {
     name: 'scheduler_reset_job',
@@ -880,7 +885,7 @@ const TOOLS = [
       properties: {
         op: { type: 'string', description: "Change op name, e.g. 'epic.complete' (see ops.list)" },
         args: { type: 'object', description: "The op's arguments (see ops.list)" },
-        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts. Omit only when ops.list shows humanQuote:false" },
+        humanRequestQuote: { type: 'string', description: `Quote ${HUMAN_QUOTE_PARAM}. Omit only when ops.list shows humanQuote:false` },
       },
       required: ['op'],
     },
@@ -892,7 +897,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Tasks' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts. Give this OR needsYouApp+needsYouId, never both." },
+        humanRequestQuote: { type: 'string', description: `Quote ${HUMAN_QUOTE_PARAM}. Give this OR needsYouApp+needsYouId, never both.` },
         needsYouApp: { type: 'string', description: "With needsYouId: the app of a Needs you item the human answered in Session Manager (posted via POST /admin/needs-you) whose title names the switch and the project; any answer wording counts" },
         needsYouId: { type: 'string', description: 'With needsYouApp: the id of that answered Needs you item' },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },
@@ -907,7 +912,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         enabled: { type: 'boolean', description: "true turns 'Scripts may run Demo Video' on, false turns it off" },
-        humanRequestQuote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
+        humanRequestQuote: { type: 'string', description: `Quote ${HUMAN_QUOTE_PARAM}` },
         cwd: { type: 'string', description: "Optional: absolute project root whose switch to set; defaults to this session's project" },
       },
       required: ['enabled', 'humanRequestQuote'],
@@ -931,7 +936,7 @@ const TOOLS = [
       properties: {
         threshold: { type: 'integer', minimum: 1, maximum: 99, description: "The new 'pause above' percent (integer 1-99)" },
         proRate: { type: 'boolean', description: 'Turn pro-rating of the threshold over the usage window on or off' },
-        quote: { type: 'string', minLength: 1, description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
+        quote: { type: 'string', minLength: 1, description: `Quote ${HUMAN_QUOTE_PARAM}` },
       },
       required: ['quote'],
       anyOf: [{ required: ['threshold'] }, { required: ['proRate'] }],
@@ -944,7 +949,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         cap: { type: 'integer', description: 'The new machine-wide limit on parallel claude sessions (an integer between the min and max scheduler_slots_get reports)' },
-        quote: { type: 'string', description: "Quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts" },
+        quote: { type: 'string', description: `Quote ${HUMAN_QUOTE_PARAM}` },
       },
       required: ['cap', 'quote'],
     },
@@ -1363,7 +1368,7 @@ const TOOLS = [
         voiceId: { type: ['string', 'null'], description: "Optional, only with surface 'project-home' or 'project-video': the tool's default library voice id (e.g. \"narrator-1\", /^[a-z0-9][a-z0-9_-]{0,63}$/), so one character sounds the same in every video tool. A Project Video job gets it as SM_VOICE_ID unless the press picks another voice. Omit on update to keep it; pass null to remove it." },
         mission: { type: ['string', 'null'], description: "Optional, only with surface 'project-video' and agentName `sm`: the id of the mission that carries the job's instructions and tools — a shipped one (e.g. \"demo-video-builder\") or a file in the project's .claude/missions/<id>.md. Its tools must include mcp__session-manager-scheduler__project_video_write. Omit on update to keep it; pass null to remove it." },
         projects: { type: 'array', items: { type: 'string' }, description: 'Optional: only ["*"] is accepted, to show the macro in every project. Needs humanRequestQuote and a Session Manager chat session.' },
-        humanRequestQuote: { type: 'string', description: "With projects [\"*\"] or surface 'project-home' / 'project-video': quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts." },
+        humanRequestQuote: { type: 'string', description: `With projects ["*"] or surface 'project-home' / 'project-video': quote ${HUMAN_QUOTE_PARAM}.` },
         inputs: {
           type: 'array',
           description: 'Optional input fields the human fills in before the macro runs. Prompt placeholders are written as {{name}}. Omit on update to keep the existing inputs; pass [] to clear them.',

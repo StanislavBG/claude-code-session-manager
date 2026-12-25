@@ -1686,12 +1686,59 @@ function requestExternalNewSession(payload) {
 // once the renderer reports which Epic it minted. Never rejects.
 const EXTERNAL_NEW_SESSION_TIMEOUT_MS = 30000;
 const pendingExternalNewSessions = new Map(); // requestId -> { resolve, timer }
+// The renderer still finishes a launch that timed out; a caller that passed
+// onLateResult hears about it for this long after the timeout.
+const EXTERNAL_NEW_SESSION_LATE_WINDOW_MS = 15 * 60 * 1000;
+const lateExternalNewSessions = new Map(); // requestId -> { onLateResult, timer }
+
+/** Maps a renderer report to the result shape callers see, on time or late. */
+function externalNewSessionResult({ ok, epicId, error, entryId, slug, stage }) {
+  if (!ok || !epicId) {
+    return { ok: false, reason: 'launch-failed', error: error || 'renderer could not start the session' };
+  }
+  return {
+    ok: true,
+    epicId,
+    ...(entryId !== undefined ? { entryId } : {}),
+    ...(slug !== undefined ? { slug } : {}),
+    ...(stage !== undefined ? { stage } : {}),
+  };
+}
+
+function rememberLateNewSession(requestId, onLateResult, lateWindowMs) {
+  const timer = setTimeout(() => {
+    settleLateNewSession(requestId, {
+      ok: false,
+      reason: 'timeout',
+      error: 'renderer did not report the new session before the late window ended',
+    });
+  }, lateWindowMs);
+  timer.unref?.();
+  lateExternalNewSessions.set(requestId, { onLateResult, timer });
+}
+
+/** Hands the caller its one late result. A callback that throws or rejects is logged, never rethrown. */
+function settleLateNewSession(requestId, result) {
+  const late = lateExternalNewSessions.get(requestId);
+  if (!late) return;
+  clearTimeout(late.timer);
+  lateExternalNewSessions.delete(requestId);
+  Promise.resolve()
+    .then(() => late.onLateResult(result))
+    .catch((err) => { console.error('[chatRunner] onLateResult failed:', err); });
+}
 
 /**
  * Every payload key (incl. a boolean `reviewStage`) is broadcast unchanged.
+ * The promise still resolves `timeout` at EXTERNAL_NEW_SESSION_TIMEOUT_MS. With
+ * `onLateResult`, that timed-out launch then gets exactly one call: the late report
+ * (same shape as below), or `timeout` when `lateWindowMs` ends with no report.
+ * It is never called when the launch answered in time or no window was open.
+ * @param {object} payload
+ * @param {{ onLateResult?: (result: object) => void | Promise<void>, lateWindowMs?: number }} [opts]
  * @returns {Promise<{ ok: true, epicId: string, entryId?: string, slug?: string, stage?: 'review'|'final'|null } | { ok: false, reason: 'no-window'|'timeout'|'launch-failed', error: string }>}
  */
-function startExternalNewSession(payload) {
+function startExternalNewSession(payload, { onLateResult, lateWindowMs = EXTERNAL_NEW_SESSION_LATE_WINDOW_MS } = {}) {
   if (!hasLiveWindow()) {
     return Promise.resolve({ ok: false, reason: 'no-window', error: 'Session Manager window is not open' });
   }
@@ -1699,6 +1746,7 @@ function startExternalNewSession(payload) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       pendingExternalNewSessions.delete(requestId);
+      if (typeof onLateResult === 'function') rememberLateNewSession(requestId, onLateResult, lateWindowMs);
       resolve({ ok: false, reason: 'timeout', error: 'renderer did not report the new session in time' });
     }, EXTERNAL_NEW_SESSION_TIMEOUT_MS);
     timer.unref?.();
@@ -1707,20 +1755,17 @@ function startExternalNewSession(payload) {
   });
 }
 
-function settleExternalNewSession({ requestId, ok, epicId, error, entryId, slug, stage }) {
+function settleExternalNewSession(report) {
+  const { requestId } = report;
+  const result = externalNewSessionResult(report);
   const entry = pendingExternalNewSessions.get(requestId);
-  if (!entry) return;
+  if (!entry) {
+    settleLateNewSession(requestId, result);
+    return;
+  }
   clearTimeout(entry.timer);
   pendingExternalNewSessions.delete(requestId);
-  if (ok && epicId) {
-    entry.resolve({
-      ok: true,
-      epicId,
-      ...(entryId !== undefined ? { entryId } : {}),
-      ...(slug !== undefined ? { slug } : {}),
-      ...(stage !== undefined ? { stage } : {}),
-    });
-  } else entry.resolve({ ok: false, reason: 'launch-failed', error: error || 'renderer could not start the session' });
+  entry.resolve(result);
 }
 
 // Read-only: is a chat turn for this tab running, being dispatched, parked
@@ -2069,6 +2114,7 @@ module.exports = {
   settleExternalNewSession,
   isTabBusy,
   EXTERNAL_NEW_SESSION_TIMEOUT_MS,
+  EXTERNAL_NEW_SESSION_LATE_WINDOW_MS,
   registerAdminRoute,
   // test-only: the chat turn-end artifact ingest (chatRunnerArtifactNotice.test.cjs)
   __ingestChatArtifacts: ingestChatArtifacts,

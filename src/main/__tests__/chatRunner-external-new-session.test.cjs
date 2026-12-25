@@ -83,6 +83,85 @@ test('timeout resolves timeout and later reports are ignored', async () => {
   await report({ requestId, ok: true, epicId: 'epic-late' });
 });
 
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** Starts a launch, lets it time out, and returns its requestId. */
+async function timeOut(opts) {
+  const p = cr.startExternalNewSession(payload, opts);
+  const { requestId } = sent[sent.length - 1].payload;
+  await vi.advanceTimersByTimeAsync(cr.EXTERNAL_NEW_SESSION_TIMEOUT_MS);
+  await expect(p).resolves.toMatchObject({ ok: false, reason: 'timeout' });
+  return requestId;
+}
+
+test('late report at 160 s reaches onLateResult exactly once', async () => {
+  expect(cr.EXTERNAL_NEW_SESSION_LATE_WINDOW_MS).toBe(900000);
+  const onLateResult = vi.fn();
+  const requestId = await timeOut({ onLateResult });
+  expect(onLateResult).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(130000);
+  const result = { ok: true, epicId: 'epic-late', entryId: 'e-1', slug: 'late', stage: 'review' };
+  await report({ requestId, ...result });
+  await report({ requestId, ...result });
+  await vi.advanceTimersByTimeAsync(cr.EXTERNAL_NEW_SESSION_LATE_WINDOW_MS);
+  expect(onLateResult.mock.calls).toEqual([[result]]);
+});
+
+test('late failure report reaches onLateResult as launch-failed', async () => {
+  const onLateResult = vi.fn();
+  const requestId = await timeOut({ onLateResult });
+  await report({ requestId, ok: false, error: 'boom' });
+  expect(onLateResult.mock.calls).toEqual([[{ ok: false, reason: 'launch-failed', error: 'boom' }]]);
+});
+
+test.each([[undefined, 900000], [5000, 5000]])('late window (lateWindowMs %s) expiry reports timeout once; later reports are ignored', async (lateWindowMs, windowMs) => {
+  const onLateResult = vi.fn();
+  const requestId = await timeOut({ onLateResult, lateWindowMs });
+  await vi.advanceTimersByTimeAsync(windowMs - 1);
+  expect(onLateResult).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await report({ requestId, ok: true, epicId: 'too-late' });
+  expect(onLateResult.mock.calls).toEqual([[{ ok: false, reason: 'timeout', error: expect.any(String) }]]);
+});
+
+test('onLateResult is never called for an on-time report or with no window', async () => {
+  const onLateResult = vi.fn();
+  const p = cr.startExternalNewSession(payload, { onLateResult });
+  const { requestId } = sent[0].payload;
+  await report({ requestId, ok: true, epicId: 'epic-abc' });
+  await expect(p).resolves.toEqual({ ok: true, epicId: 'epic-abc' });
+  await report({ requestId, ok: true, epicId: 'epic-abc' });
+  cr.attachWindow(null);
+  await cr.startExternalNewSession(payload, { onLateResult });
+  await vi.advanceTimersByTimeAsync(cr.EXTERNAL_NEW_SESSION_TIMEOUT_MS + cr.EXTERNAL_NEW_SESSION_LATE_WINDOW_MS);
+  expect(onLateResult).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['throws', () => { throw new Error('cb broke'); }],
+  ['rejects', () => Promise.reject(new Error('cb broke'))],
+])('an onLateResult that %s is logged, never thrown into the IPC handler', async (_name, impl) => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const onLateResult = vi.fn(impl);
+    const requestId = await timeOut({ onLateResult });
+    await expect(report({ requestId, ok: true, epicId: 'epic-late' })).resolves.toBeUndefined();
+    await flush();
+    expect(onLateResult).toHaveBeenCalledTimes(1);
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(errorLog.mock.calls[0][1]).toMatchObject({ message: 'cb broke' });
+  } finally {
+    errorLog.mockRestore();
+  }
+});
+
+test('with no options a timed-out launch keeps no late timer', async () => {
+  const before = vi.getTimerCount();
+  const requestId = await timeOut();
+  expect(vi.getTimerCount()).toBe(before);
+  await report({ requestId, ok: true, epicId: 'epic-late' });
+});
+
 test('isTabBusy is false for an unknown tab', () => {
   expect(cr.isTabBusy('no-such-tab')).toBe(false);
 });

@@ -49,8 +49,6 @@ const LAUNCH_WAITS = new Set(['no-window', 'timeout']);
 const failures = new Map();
 /** abs cwd -> tail of its settle queue: one at a time, so two duplicates cannot both win. */
 const settling = new Map();
-/** abs cwd + entryId with a session launch still unanswered (its late result clears it). */
-const launching = new Set();
 /** Rebuild Epic ids already counted as never approved. */
 const countedStuck = new Set();
 /** abs cwd -> the last ids autoApprovingIds found, its answer while a lookup fails. */
@@ -141,25 +139,6 @@ async function chooseFor(cwd, self, entries, lookup) {
   return { build: candidates.find((e) => e.entryId === winner?.entryId) || newest(candidates) };
 }
 
-/** The builtin-demo-video press that opens a session for `entry` and queues nothing. */
-function rebuildPayload(cwd, entry) {
-  const macro = require('../persona-macro/builtinMacros.cjs').BUILTIN_MACROS.find((m) => m.id === MACRO_ID);
-  const { replaceEntryInstructions } = require('./videoReviewIpc.cjs');
-  const { buildStartedBy } = require('../epic/scriptStartedBy.cjs');
-  return {
-    cwd,
-    agentName: macro.agentName,
-    tag: macro.tag,
-    title: macro.label,
-    prompt: `${macro.prompt}\n\nAdditional instructions: ${replaceEntryInstructions(entry.dispatch?.extraInstructions, entry.entryId)}`,
-    macroId: MACRO_ID,
-    via: 'script',
-    mintOnly: true,
-    startedBy: buildStartedBy({ route: require('./videoScriptRunRoute.cjs').ROUTE_PATH, caller: entry.caller }),
-    externalRef: `rebuild:${entry.entryId}`,
-  };
-}
-
 /**
  * The session to build `entry` in, its own being closed: its active rebuild Epic, else a new one.
  * -> { epicId } | { waiting: reason } (a later pass tries again, no failure) | { error }.
@@ -167,42 +146,35 @@ function rebuildPayload(cwd, entry) {
 async function freshEpicFor(cwd, entry, press, deps) {
   if (!press.isVideoScriptSwitchOn(cwd)) return { waiting: 'switch-off' };
   const readActiveIndex = deps.readActiveIndex || require('../epic/epicMint.cjs').readActiveIndex;
-  const rebuilds = Object.entries(readActiveIndex(cwd)?.sessions || {})
-    .filter(([, s]) => s?.source?.externalRef === `rebuild:${entry.entryId}`);
-  const active = rebuilds.find(([, s]) => s.status === 'active');
-  if (active) return { epicId: active[0] };
+  const fresh = require('./freshVideoSession.cjs');
+  const { activeEpicId, proposed } = fresh.rebuildSessionsOf(cwd, entry.entryId, readActiveIndex);
+  if (activeEpicId) return { epicId: activeEpicId };
 
-  const launchKey = `${path.resolve(cwd)}\0${entry.entryId}`;
-  if (launching.has(launchKey)) return { waiting: 'launch-unanswered' };
+  if (fresh.isLaunching(cwd, entry.entryId)) return { waiting: 'launch-unanswered' };
   const now = (deps.now || Date.now)();
-  const proposed = rebuilds.filter(([, s]) => s.status === 'proposed');
-  if (proposed.some(([, s]) => now - ms(s.createdAt) < PROPOSED_MS)) return { waiting: 'not-approved-yet' };
-  for (const [epicId, s] of proposed) {
+  if (proposed.some((s) => now - ms(s.createdAt) < PROPOSED_MS)) return { waiting: 'not-approved-yet' };
+  for (const { epicId, createdAt } of proposed) {
     // One left from before this draft was saved says nothing about it.
-    if (countedStuck.has(epicId) || Date.parse(s.createdAt) < ms(entry.savedAt)) continue;
+    if (countedStuck.has(epicId) || Date.parse(createdAt) < ms(entry.savedAt)) continue;
     countedStuck.add(epicId);
     countFailure(cwd, entry, deps);
     logError(deps, 'session opened to build a scripted entry was never approved', { cwd, entryId: entry.entryId, epicId });
   }
   if (gaveUp(cwd, entry)) return { waiting: 'given-up' };
 
-  const launch = deps.startExternalNewSession || ((p, o) => require('../../chatRunner.cjs').startExternalNewSession(p, o));
-  const payload = rebuildPayload(cwd, entry);
-  const onLateResult = (late) => {
-    launching.delete(launchKey);
-    if (!late?.ok && !LAUNCH_WAITS.has(late?.reason)) countFailure(cwd, entry, deps);
-  };
-  launching.add(launchKey);
-  let result;
-  try {
-    result = await launch(payload, { onLateResult });
-  } catch (e) {
-    result = { ok: false, error: e?.message };
-  }
-  if (result?.reason !== 'timeout') launching.delete(launchKey);
-  if (result?.ok && result.epicId) return { epicId: result.epicId };
-  if (LAUNCH_WAITS.has(result?.reason)) return { waiting: result.reason };
-  return { error: String(result?.error || 'the session could not be opened') };
+  const macro = require('../persona-macro/builtinMacros.cjs').BUILTIN_MACROS.find((m) => m.id === MACRO_ID);
+  const { buildStartedBy } = require('../epic/scriptStartedBy.cjs');
+  return fresh.openFreshVideoSession(cwd, {
+    entryId: entry.entryId,
+    macro,
+    extraInstructions: entry.dispatch?.extraInstructions,
+    startedBy: buildStartedBy({ route: require('./videoScriptRunRoute.cjs').ROUTE_PATH, caller: entry.caller }),
+  }, {
+    startExternalNewSession: deps.startExternalNewSession,
+    onLateResult: (late) => {
+      if (!late?.ok && !LAUNCH_WAITS.has(late?.reason)) countFailure(cwd, entry, deps);
+    },
+  });
 }
 
 /** Points the run record at the Epic that builds the entry now; the rest of the record, its externalRef included, stays. */
@@ -393,4 +365,4 @@ async function autoApprovingIds(cwd, reviews, deps = {}) {
   }
 }
 
-module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck, lastAutoIds]) c.clear(); } };
+module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { require('./freshVideoSession.cjs')._resetForTests(); for (const c of [failures, countedStuck, lastAutoIds]) c.clear(); } };

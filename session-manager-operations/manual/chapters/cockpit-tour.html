@@ -79,7 +79,10 @@ video you start yourself.</p>
 
 <p>A script may queue several videos. It should send its own <code>externalRef</code>, a name the script
 picks, for each one. If it asks again with the same <code>externalRef</code>, only one video is built.
-If it repeats a press without one, a second video can be built.</p>
+If it repeats a press without one, a second video can be built. If you cancel the draft of a video a
+script started, the script is told that the video failed, with the reason
+<strong>The draft was cancelled</strong>. Asking again with the same <code>externalRef</code> does not
+build it again.</p>
 
 <p>A session a script started is tagged <strong>Started by script</strong> in the session's header,
 with the script's name when it gave one. The Sessions list shows only a small gear mark; rest the
@@ -103,6 +106,10 @@ line, hear it, ask for a redraft, or approve it. The build uses exactly the text
 you change the Brief after a draft, the script is marked out of date: redraft it, or keep it and
 approve as is. Look picks a visual style from real thumbnails, and Voice &amp; sound picks the
 narrator; set them before or after the script.</p>
+
+<p>If you do not want a script that waits for your OK, press <strong>Cancel draft</strong> in the
+Videos list or on the Script stage, then <strong>Yes, cancel draft</strong>. That script is not built,
+and if the video already has a finished version, that version stays.</p>
 
 <p>For more room to read, press <strong>Full screen</strong> on the Script stage. The storyboard sits
 on the left and the script on the right. You can edit lines there, press <strong>Ask for a

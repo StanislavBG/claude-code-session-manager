@@ -112,7 +112,7 @@
     {
       "slug": "local-models",
       "title": "Local models (Ollama, Gemma)",
-      "blurb": "Install Ollama, download Gemma, pick it for a session or a persona, and learn what each warning means and what local models can't do well.",
+      "blurb": "Install Ollama, download Gemma, pick it for a session or for an agent of your own, and learn what each warning means and what local models can't do well.",
       "part": "Make it yours",
       "free": true,
       "file": "local-models.html"

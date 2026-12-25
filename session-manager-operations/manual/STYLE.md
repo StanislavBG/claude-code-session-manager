@@ -181,10 +181,9 @@ written here. A term that couldn't be verified against real source was dropped, 
 | Active | A Session that is running: it's authoring work orders and the Scheduler is reporting back into it. | — |
 | Completed | A finished Session, archived with its full history. | — |
 | Approve & start | The button that turns a Proposed Session into an Active one and sends its first instruction. | Approve & start |
-| Agent | Which member of your agency works this Session — the "who." | Agent |
-| Agents page | Where you browse, edit, and create the agent personas available on your machine (its Personas tab). | Agents |
+| Agent | Who works this Session — the "who." Session Manager comes with one, sm. | Agent |
+| Agents page | Where you browse, edit, and create agents. Its views are Agents, Missions, and Tools. | Agents |
 | Mission | What kind of work this Session is — the "how." It shapes how eagerly the agency queues follow-up work. | Mission |
-| Tags | The Agents page's read-only list of Missions and the agents connected to each; you connect an agent to a Mission on the agent itself. | Tags |
 | Dev-lead | The name for sm on its building Mission, not a separate agent — takes a single, already-scoped piece of work and builds exactly that. | — |
 | Validator | The name for sm on its checking Mission, not a separate agent, and always a separate run from the one that built the work — checks finished work against what was promised before it counts as done. | — |
 | Scheduler | The agency's work calendar — lines up work orders and runs them, including while you're away. | Scheduler |

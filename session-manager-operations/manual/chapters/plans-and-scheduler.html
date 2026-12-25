@@ -224,9 +224,10 @@ that work was saved.</p>
 <h2>Work that is scored in rounds</h2>
 
 <p>Most work orders run once and are checked. Work that has no yes-or-no answer, like a design,
-can instead be a <strong>mission loop</strong>: one agent makes it, another scores it, and the
-first improves it round by round. It stops when every score is high enough, or when more rounds
-stop helping. The best round is kept, not the last.</p>
+can instead be a <strong>mission loop</strong>. sm makes the work on one Mission. A separate run
+of sm scores it on another Mission, without seeing how it was made. Then sm improves the work,
+round by round. It stops when every score is high enough, or when more rounds stop helping.
+The best round is kept, not the last.</p>
 
 <p>On the Scheduler, each score runs from 1 to 10 for one quality you asked for.</p>
 

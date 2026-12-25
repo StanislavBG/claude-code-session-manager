@@ -492,10 +492,13 @@ not reset it, so the clock survives one more lap — it is still the same
 unresolved episode. The authoring Epic gets exactly ONE message per (project,
 Epic, cause) group, sent only when the ladder gives up on a row (an
 auto-resolve skip, rung 6) or the row has sat `needs_review` with no
-resolution for `SM_REVIEW_NOTICE_HOLD_MINUTES` (default 240 minutes) — a
-not-yet-due row only joins that group once it has sat for at least 30 minutes
-itself (`SWEEP_MIN_AGE_MINUTES`), so the ladder's early rungs get a fair
-chance first. `scheduler.cjs`'s `flushDueReviewNotices` is the sole sender; it
+resolution for its wait. The normal wait is `SM_REVIEW_NOTICE_HOLD_MINUTES`
+(default 240 minutes). It is 20 minutes (`STANDSTILL_HOLD_MINUTES`, or the
+normal wait if shorter) for a row that is the only thing holding up its session
+(`standstill.cjs`); a row the scheduler will still retry by itself (rung 4 or 6)
+keeps the long wait. A not-yet-due row joins a due group only once it has sat
+for 30 minutes itself (`SWEEP_MIN_AGE_MINUTES`), so the ladder's early rungs get
+a fair chance first; two rows on the 20 minute wait go out together at once. `scheduler.cjs`'s `flushDueReviewNotices` is the sole sender; it
 groups every row sharing the same cause into one plain-language message that carries, per PRD,
 its title, goal line, the reason it stopped and an `Answer needed:` line (so the Epic can answer
 without opening the Scheduler), delivers it to the authoring Epic whatever that Epic's status

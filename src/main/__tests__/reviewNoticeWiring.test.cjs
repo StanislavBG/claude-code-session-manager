@@ -172,6 +172,25 @@ test('a needs_review row under the default 240-minute hold is left alone', async
   expect(job.reviewNotice.sentAt).toBeNull();
 });
 
+test('a 20 minute old stop that holds up its whole session sends exactly one message', async () => {
+  const job = parkedJob({
+    epicId: 'epic-1',
+    verifierVerdict: 'budget_exceeded',
+    reviewNotice: {
+      ...parkedJob().reviewNotice, cause: 'budget_exceeded', firstParkedAt: new Date(NOW - 20 * MIN_MS).toISOString(),
+    },
+  });
+  const waiting = { slug: 'job-b', cwd: PROJECT_CWD, epicId: 'epic-1', status: 'pending', dependsOn: ['job-a'] };
+  mockQueueStore([job, waiting]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW });
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW + MIN_MS });
+
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(job.reviewNotice.sentAt).toBe(new Date(NOW).toISOString());
+});
+
 // --- no resend ---
 
 test('a parked-at-pickup row (stored notice) is sent once after the hold, and not again', async () => {

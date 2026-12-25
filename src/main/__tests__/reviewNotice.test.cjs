@@ -9,9 +9,10 @@
 
 'use strict';
 
-import { test, expect } from 'vitest';
+import { test, expect, vi, afterEach } from 'vitest';
 const {
   DEFAULT_HOLD_MINUTES,
+  STANDSTILL_HOLD_MINUTES,
   buildReviewNotice,
   selectDueReviewNotices,
   formatReviewNotice,
@@ -191,6 +192,94 @@ test('rows with a different cwd, epicId, or cause never merge into the same grou
 test('holdMs defaults to DEFAULT_HOLD_MINUTES when not passed', () => {
   const job = parkedJob({ reviewNotice: { ...parkedJob().reviewNotice, firstParkedAt: new Date(NOW - DEFAULT_HOLD_MINUTES * 60000 - 1000).toISOString() } });
   expect(selectDueReviewNotices([job], { now: NOW })).toHaveLength(1);
+});
+
+// --- the short hold: a stopped job that holds up its whole session ---
+
+afterEach(() => { vi.unstubAllEnvs(); });
+
+/** One session: `stop-a` parked `minutes` ago, one pending job behind it. */
+function standstill(minutes, overrides = {}) {
+  return [stoppedRow('1-stop-a', minutes, overrides), pendingRow('2-next', ['1-stop-a'])];
+}
+function stoppedRow(slug, minutes, overrides = {}) {
+  return {
+    slug, cwd: '/proj', epicId: 'epic-1', status: 'needs_review', verifierVerdict: 'budget_exceeded', runId: `run-${slug}`,
+    reviewNotice: {
+      summary: 'stopped', reportPath: null, cause: 'budget_exceeded', epicId: 'epic-1',
+      firstParkedAt: new Date(NOW - minutes * 60000).toISOString(), sentAt: null,
+    },
+    ...overrides,
+  };
+}
+function pendingRow(slug, dependsOn = []) {
+  return { slug, cwd: '/proj', epicId: 'epic-1', status: 'pending', dependsOn };
+}
+const dueSlugs = (jobs, holdMs = HOLD_MS) => selectDueReviewNotices(jobs, { now: NOW, holdMs })
+  .map((g) => g.jobs.map((j) => j.slug));
+
+test('a budget_exceeded stop that holds up its whole session is due at 20 minutes, not at 19', () => {
+  expect(STANDSTILL_HOLD_MINUTES).toBe(20);
+  expect(dueSlugs(standstill(19))).toEqual([]);
+  expect(dueSlugs(standstill(20))).toEqual([['1-stop-a']]);
+});
+
+test.each([
+  ['a pending job that can still run', pendingRow('3-free')],
+  ['a running job', { ...pendingRow('3-live'), status: 'running' }],
+])('with %s in the session, the normal hold applies', (_label, extra) => {
+  expect(dueSlugs([...standstill(20), extra])).toEqual([]);
+  expect(dueSlugs([...standstill(239), extra])).toEqual([]);
+  expect(dueSlugs([...standstill(240), extra])).toEqual([['1-stop-a']]);
+});
+
+test('a hold shorter than 20 minutes applies to every row', () => {
+  const free = pendingRow('3-free');
+  const hold = 5 * 60000;
+  expect(dueSlugs(standstill(4), hold)).toEqual([]);
+  expect(dueSlugs(standstill(5), hold)).toEqual([['1-stop-a']]);
+  expect(dueSlugs([...standstill(4), free], hold)).toEqual([]);
+  expect(dueSlugs([...standstill(5), free], hold)).toEqual([['1-stop-a']]);
+});
+
+test.each([
+  ['silent_no_op', 'SM_NEEDS_REVIEW_AUTORESOLVE_DISABLE', { runId: undefined }],
+  ['sentinel_fail', 'SM_AUTOFIX_DISABLE', {}],
+])('a %s standstill the scheduler still retries keeps the normal hold, unless %s=1', (verifierVerdict, killSwitch, extra) => {
+  vi.stubEnv('SM_NEEDS_REVIEW_AUTORESOLVE_DISABLE', '');
+  vi.stubEnv('SM_AUTOFIX_DISABLE', '');
+  const row = { verifierVerdict, ...extra };
+  expect(dueSlugs(standstill(20, row))).toEqual([]);
+  expect(dueSlugs(standstill(240, row))).toEqual([['1-stop-a']]);
+  vi.stubEnv(killSwitch, '1');
+  expect(dueSlugs(standstill(20, row))).toEqual([['1-stop-a']]);
+});
+
+test('a standstill row whose automatic requeues are spent gets the short hold', () => {
+  const row = { verifierVerdict: 'silent_no_op', runId: undefined };
+  expect(dueSlugs(standstill(20, { ...row, exhaustedResolveAttempts: 2 }))).toEqual([]);
+  expect(dueSlugs(standstill(20, { ...row, exhaustedResolveAttempts: 3 }))).toEqual([['1-stop-a']]);
+});
+
+test('a same-named row in another project does not change which hold applies', () => {
+  const other = { ...pendingRow('99-fix-stop-a'), cwd: '/other' };
+  vi.stubEnv('SM_AUTOFIX_DISABLE', '');
+  expect(dueSlugs([...standstill(20, { verifierVerdict: 'sentinel_fail' }), other])).toEqual([]);
+});
+
+test('a second short-hold row joins at once; any other row still needs 30 minutes to sweep in', () => {
+  const both = [...standstill(20), stoppedRow('4-stop-b', 1), pendingRow('5-after-b', ['4-stop-b'])];
+  expect(dueSlugs(both)).toEqual([['1-stop-a', '4-stop-b']]);
+
+  // Nothing waits on 4-stop-b here, so it is not part of the standstill.
+  const plain = (minutes) => [...standstill(20), stoppedRow('4-stop-b', minutes)];
+  expect(dueSlugs(plain(29))).toEqual([['1-stop-a']]);
+  expect(dueSlugs(plain(30))).toEqual([['1-stop-a', '4-stop-b']]);
+});
+
+test('a short-hold row does not skip the sweep-in wait when only a normal row is due', () => {
+  const skipped = stoppedRow('9-gave-up', 1, { status: 'skipped', needsReviewAutoResolvedSkip: true });
+  expect(dueSlugs([...standstill(10), skipped])).toEqual([['9-gave-up']]);
 });
 
 // --- formatReviewNotice ---

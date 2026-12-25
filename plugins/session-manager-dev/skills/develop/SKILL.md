@@ -318,7 +318,9 @@ The scheduler heals most parks itself:
 2. Stray-checkout parks (the main checkout was on another branch) are re-landed onto the base
    branch ref without touching the checkout.
 3. needs_review notices are held and grouped per Epic and cause. One notice is sent only when
-   the ladder gives up or the hold time ends (default 4 hours, `SM_REVIEW_NOTICE_HOLD_MINUTES`).
+   the ladder gives up or the hold time ends: 4 hours by default (`SM_REVIEW_NOTICE_HOLD_MINUTES`),
+   or 20 minutes when the stopped job is all that holds up its session. A job the scheduler will
+   still retry by itself keeps the long hold.
 
 Rules:
 

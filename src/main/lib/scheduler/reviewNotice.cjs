@@ -14,6 +14,10 @@
  * nothing yet. Send ONE message, grouped by (cwd, Epic, cause), only once the
  * ladder gives up on a row (an auto-resolve skip) or the row has sat
  * `needs_review` past a hold window (selectDueReviewNotices + holdMsFromEnv).
+ * There are two hold windows. The normal one is long (4 hours by default).
+ * A row that is the only thing holding up its session (standstill.cjs), and
+ * that the scheduler will not retry by itself, waits STANDSTILL_HOLD_MINUTES:
+ * nothing else in that session can go on, so a long silence only costs time.
  * scheduler.cjs's flushDueReviewNotices is the only caller that actually
  * sends — this module stays fs/network-free so it is unit-testable without
  * touching queue.json or the Epic event store.
@@ -31,12 +35,17 @@
  * is waiting. And a row that is not yet due on its own only joins a due
  * group — "sweeps in" — once it has sat for SWEEP_MIN_AGE_MINUTES, so a row
  * that parked seconds ago is never announced before the ladder's early rungs
- * get a chance to run.
+ * get a chance to run. The one exception: a short-hold row joins a group that
+ * another short-hold row made due at once, since no retry is coming for it.
  */
 
 // Default hold before an un-resolved needs_review park gets its own grouped
 // notice, in minutes. Overridable via SM_REVIEW_NOTICE_HOLD_MINUTES.
 const DEFAULT_HOLD_MINUTES = 240;
+
+// The short hold, for a row that holds up its whole session and gets no more
+// automatic retry. SM_REVIEW_NOTICE_HOLD_MINUTES caps this one too.
+const STANDSTILL_HOLD_MINUTES = 20;
 
 // Same dependsOn slug-matching rule schedulerBatch.cjs's findBlockingDep uses
 // at run time (exact slug first, else bare-name after stripping one leading
@@ -44,6 +53,8 @@ const DEFAULT_HOLD_MINUTES = 240;
 // wording can never disagree with what actually holds a dependent `pending`
 // row in the real queue.
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
+const { findStandstillStops } = require('./standstill.cjs');
+const reviewLadder = require('../../scheduler/reviewLadder.cjs');
 
 const oneLine = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 const clip = (v, max) => (v.length > max ? `${v.slice(0, max - 1)}…` : v);
@@ -128,12 +139,45 @@ function parkedAgeMs(j, now) {
 }
 
 /**
+ * The rows that get the short hold: standstill rows, minus the ones the
+ * scheduler will still retry by itself (a rung-6 requeue after 30 minutes, or
+ * an auto-fix investigation still waiting for its turn). Asking for a reset
+ * that is about to happen anyway would be a false alarm. Slugs repeat across
+ * projects, so the ladder's rules see one project's rows at a time. The two
+ * auto-fix stubs keep this free of disk reads.
+ */
+function selectShortHoldRows(jobs) {
+  const standstill = findStandstillStops(jobs);
+  if (standstill.size === 0) return standstill;
+  const requeueOn = !reviewLadder.needsReviewAutoResolveDisabled();
+  const autoFixOn = process.env.SM_AUTOFIX_DISABLE !== '1';
+  const out = new Set();
+  for (const cwd of new Set([...standstill].map((j) => j.cwd))) {
+    const projectRows = jobs.filter((j) => j && j.cwd === cwd);
+    const autoFix = new Set(autoFixOn
+      ? reviewLadder.selectAutoFixTargets(projectRows, { fixSlugExists: () => false, resolveJobRunId: () => null })
+      : []);
+    for (const row of projectRows) {
+      if (!standstill.has(row) || autoFix.has(row)) continue;
+      const willRequeue = requeueOn
+        && (row.exhaustedResolveAttempts ?? 0) <= reviewLadder.NEEDS_REVIEW_RESOLVE_CAP
+        && reviewLadder.isEligibleForNeedsReviewAutoResolve(row, projectRows);
+      if (!willRequeue) out.add(row);
+    }
+  }
+  return out;
+}
+
+/**
  * selectDueReviewNotices(jobs, { now, holdMs }) → [{ cwd, epicId, cause, jobs }]
  *
  * A row is a candidate when it carries an unsent `reviewNotice` and is
  * either `skipped` with `needsReviewAutoResolvedSkip` (the ladder gave up),
  * or still `needs_review` with its notice's `firstParkedAt` at least
- * `holdMs` in the past. completed/pending/running rows, and rows whose
+ * `holdMs` in the past — or STANDSTILL_HOLD_MINUTES, if shorter, for a row in
+ * selectShortHoldRows. The clock is always firstParkedAt, so a job that
+ * stopped hours ago is due on the first tick after its session comes to a
+ * standstill. `jobs` must be the full queue for that check. completed/pending/running rows, and rows whose
  * notice is already sent, are never candidates. Neither is a report-handler
  * job: the orphan sweep already sends its report to the chat.
  *
@@ -143,8 +187,9 @@ function parkedAgeMs(j, now) {
  * into the SAME group even if it individually hasn't reached its own due
  * condition yet, so a cause that affects several PRDs is reported once —
  * except a swept-in `needs_review` row must itself be at least
- * SWEEP_MIN_AGE_MINUTES old (parkedAgeMs); a row due on its own skips that
- * check entirely.
+ * SWEEP_MIN_AGE_MINUTES old (parkedAgeMs). A row due on its own skips that
+ * check entirely, and so does a short-hold row when another short-hold row
+ * made the group due.
  */
 function selectDueReviewNotices(jobs = [], { now = Date.now(), holdMs = DEFAULT_HOLD_MINUTES * 60000 } = {}) {
   const isCandidate = (j) => Boolean(
@@ -154,6 +199,12 @@ function selectDueReviewNotices(jobs = [], { now = Date.now(), holdMs = DEFAULT_
     && !j.reviewNotice.sentAt
     && (j.status === 'needs_review' || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip)),
   );
+  const list = Array.isArray(jobs) ? jobs : [];
+  // The standstill scan reads the whole queue, so skip it when no row could need it.
+  const shortHold = list.some((j) => isCandidate(j) && j.status === 'needs_review' && parkedAgeMs(j, now) < holdMs)
+    ? selectShortHoldRows(list)
+    : new Set();
+  const shortHoldMs = Math.min(holdMs, STANDSTILL_HOLD_MINUTES * 60000);
   const isDue = (j) => {
     if (j.status === 'skipped' && j.needsReviewAutoResolvedSkip) return true;
     if (j.status !== 'needs_review') return false;
@@ -161,14 +212,16 @@ function selectDueReviewNotices(jobs = [], { now = Date.now(), holdMs = DEFAULT_
     if (!firstParkedAt) return false;
     const parkedMs = Date.parse(firstParkedAt);
     if (!Number.isFinite(parkedMs)) return false;
-    return now - parkedMs >= holdMs;
+    return now - parkedMs >= (shortHold.has(j) ? shortHoldMs : holdMs);
   };
   const keyOf = (j) => `${j.cwd ?? ''}\u0000${j.reviewNotice.epicId ?? ''}\u0000${j.reviewNotice.cause ?? ''}`;
 
-  const list = Array.isArray(jobs) ? jobs : [];
   const dueKeys = new Set();
+  const shortHoldDueKeys = new Set();
   for (const j of list) {
-    if (isCandidate(j) && isDue(j)) dueKeys.add(keyOf(j));
+    if (!isCandidate(j) || !isDue(j)) continue;
+    dueKeys.add(keyOf(j));
+    if (shortHold.has(j)) shortHoldDueKeys.add(keyOf(j));
   }
   if (dueKeys.size === 0) return [];
 
@@ -180,7 +233,8 @@ function selectDueReviewNotices(jobs = [], { now = Date.now(), holdMs = DEFAULT_
     if (!dueKeys.has(key)) continue;
     // Not due on its own, and too young to sweep in — leave it for a later
     // pass, once either its own hold expires or it ages past the sweep gate.
-    if (!isDue(j) && parkedAgeMs(j, now) < sweepMinAgeMs) continue;
+    const joinsAtOnce = shortHold.has(j) && shortHoldDueKeys.has(key);
+    if (!isDue(j) && !joinsAtOnce && parkedAgeMs(j, now) < sweepMinAgeMs) continue;
     if (!groupsByKey.has(key)) {
       groupsByKey.set(key, { cwd: j.cwd ?? null, epicId: j.reviewNotice.epicId ?? null, cause: j.reviewNotice.cause ?? null, jobs: [] });
     }
@@ -349,6 +403,7 @@ function preflightHoldNoticeKey(slug, since) {
 
 module.exports = {
   DEFAULT_HOLD_MINUTES,
+  STANDSTILL_HOLD_MINUTES,
   buildReviewNotice,
   selectDueReviewNotices,
   formatReviewNotice,

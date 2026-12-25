@@ -136,3 +136,27 @@ test('listShippedMissions returns the sorted ids that resolve', () => {
   expect(listShippedMissions(deps)).toEqual(['alpha', 'zeta']);
   expect(listShippedMissions({ ...deps, missionsDir: path.join(missionsDir, 'gone') })).toEqual([]);
 });
+
+test('listMissions: shipped list, project list, shadowed id, malformed file, bad name', () => {
+  const { cwd, missionsDir, projectMissions, deps } = setup();
+  const M2 = '---\nname: Local\ndescription: d\ntools: Read, Bash\nmcpServers: a, b\npacks: p\n---\nbody\n';
+  fs.writeFileSync(path.join(missionsDir, 'zeta.md'), MISSION);
+  fs.writeFileSync(path.join(missionsDir, 'alpha.md'), MISSION);
+  for (const n of ['zlocal.md', 'blocal.md', 'alpha.md']) fs.writeFileSync(path.join(projectMissions, n), M2);
+  fs.writeFileSync(path.join(projectMissions, 'broken.md'), UNCLOSED);
+  fs.writeFileSync(path.join(projectMissions, 'Bad.md'), M2);
+  fs.writeFileSync(path.join(projectMissions, 'sm.md'), M2);
+  const rows = require('../missionLibrary.cjs').listMissions({ cwd }, deps);
+  expect(rows.map((r) => r.id)).toEqual(['alpha', 'zeta', 'blocal', 'zlocal']);
+  expect(rows[0]).toMatchObject({ source: 'mission', tools: ['Read', 'Bash'], packs: ['session-manager-dev'], mcpServers: [], description: null });
+  expect(rows[2]).toMatchObject({ source: 'project-mission', title: 'Local', description: 'd', mcpServers: ['a', 'b'], body: 'body\n' });
+});
+
+test('listMissions: no cwd or missing folder gives shipped only', () => {
+  const { cwd, missionsDir, deps } = setup();
+  fs.writeFileSync(path.join(missionsDir, 'alpha.md'), MISSION);
+  const { listMissions } = require('../missionLibrary.cjs');
+  expect(listMissions({}, deps).map((r) => r.id)).toEqual(['alpha']);
+  expect(listMissions({ cwd: path.join(cwd, 'nope') }, deps).map((r) => r.id)).toEqual(['alpha']);
+  expect(listMissions({ cwd }, { ...deps, validatePath: () => { throw new Error('x'); } }).map((r) => r.id)).toEqual(['alpha']);
+});

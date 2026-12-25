@@ -140,7 +140,60 @@ function listShippedMissions(deps = {}) {
   }
 }
 
+/** @param {string} id @param {Mission} m */
+function missionRow(id, m) {
+  // Lazy: agentLibrary.cjs pulls in a large graph; the parsers live there only.
+  const { parseTools, parseCapabilityList } = require('../../agentLibrary.cjs');
+  const str = (/** @type {unknown} */ v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return {
+    id,
+    title: str(m.fm.title) || str(m.fm.name),
+    description: str(m.fm.description),
+    tools: parseTools(m.fm.tools),
+    mcpServers: parseCapabilityList(m.fm.mcpServers),
+    packs: parseCapabilityList(m.fm.packs),
+    loadout: m.loadout,
+    source: m.source,
+    path: m.path,
+    body: m.body,
+  };
+}
+
+/**
+ * Every shipped mission, then the missions of one project; each group sorted by id.
+ * A project mission sharing a shipped id is left out (the shipped one wins at run time).
+ * Never throws.
+ * @param {{ cwd?: string }} [opts] @param {MissionDeps} [deps]
+ */
+function listMissions({ cwd } = {}, deps = {}) {
+  const rows = [];
+  const shipped = listShippedMissions(deps);
+  for (const id of shipped) {
+    const m = resolveShippedMission(id, deps);
+    if (m) rows.push(missionRow(id, m));
+  }
+  if (!cwd) return rows;
+  let names = [];
+  try {
+    const validatePath = deps.validatePath || configMgr.validatePath;
+    names = fs.readdirSync(validatePath(path.join(cwd, '.claude', 'missions')));
+  } catch {
+    return rows;
+  }
+  const ids = names
+    .filter((n) => typeof n === 'string' && n.endsWith('.md'))
+    .map((n) => n.slice(0, -'.md'.length))
+    .filter((id) => isMissionId(id) && !shipped.includes(id))
+    .sort();
+  for (const id of ids) {
+    const m = resolveProjectMission(cwd, id, deps);
+    if (m) rows.push(missionRow(id, m));
+  }
+  return rows;
+}
+
 module.exports = {
+  listMissions,
   MISSION_ID_RE,
   RESERVED_MISSION_IDS,
   shippedMissionsDir,

@@ -287,6 +287,7 @@ const { loadCraftNotes } = require('./lib/scheduler/missionCraft.cjs');
 const { runMissionLoop, bestMissionRound } = require('./lib/scheduler/missionLoop.cjs');
 const { readSplitRequest, planSplit } = require('./lib/scheduler/missionSplit.cjs');
 const { createMissionChildren } = require('./lib/scheduler/missionChildren.cjs');
+const { hasNetworkErrorText } = require('./lib/scheduler/networkErrorDetect.cjs');
 const { runMissionJudge, runMissionCompare } = require('./lib/scheduler/missionJudge.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
@@ -6561,11 +6562,7 @@ function detectNetworkErrorInLog(logPath) {
     const text = readTail(logPath, 16384);
     if (!text) return false;
     if (!/"terminal_reason":"api_error"/.test(text)) return false;
-    return /ENOTFOUND/.test(text)
-      || /ECONNREFUSED/.test(text)
-      || /ETIMEDOUT/.test(text)
-      || /EAI_AGAIN/.test(text)
-      || /network is unreachable/i.test(text);
+    return hasNetworkErrorText(text);
   } catch {
     return false;
   }
@@ -11414,6 +11411,8 @@ async function cancelMissionChildren(parents) {
  * The run result the rest of spawnJob sees for a mission. The last maker run
  * speaks for the mission only when it was rate limited; its own exit code,
  * watchdog kill or refusal says nothing about the round that is kept.
+ * `missionInterrupted`: an outage or outside kill paused it, so the ordinary
+ * transient retry (classifyFailureOutcome) sends the row back to the queue.
  */
 function missionRunResult(result, lastRun, { cancelled, halted }) {
   const run = lastRun || {};
@@ -11424,7 +11423,20 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
   if (cancelled || halted) return { ...base, error: cancelled ? 'cancelled' : 'queue halted' };
   if (result.stopReason === 'rate-limited') return { ...base, exitCode: run.exitCode || 1, rateLimited: true };
   if (result.ok) return { ...base, exitCode: 0, sandboxLimit: null };
-  return { ...base, error: result.error || 'mission failed', networkError: run.networkError === true };
+  const { interrupted } = result;
+  if (interrupted) {
+    return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, sandboxLimit: null, error: result.error, missionInterrupted: true };
+  }
+  return { ...base, error: result.error || 'mission failed' };
+}
+
+/** Whether a maker killed with 143/137 died from outside, by the ordinary retry rule. Our own limits are not outside. */
+function isTransientMakerKill(run) {
+  if (['budget', 'idle-tail', 'deadman'].includes(run.killedByWatchdog)) return false;
+  return classifyFailureOutcome({
+    exitCode: run.exitCode, networkError: false, durationMs: run.durationMs, transientRetries: 0, newlyDirtyCount: 0,
+    launchError: run.launchError, environmentLimit: run.sandboxLimit,
+  }).action === 'retry';
 }
 
 /**
@@ -11614,6 +11626,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         runId: path.basename(runDir),
         notesPath: path.join(missionFiles, 'notes.md'),
         onProgress: () => stampProgress(),
+        isTransientKill: isTransientMakerKill,
         split: {
           clear: () => fs.rmSync(path.join(missionFiles, 'split.json'), { recursive: true, force: true }),
           take() {
@@ -12612,7 +12625,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // Verified SHA twin of sigtermCommitFound's boolean — stamped as the row's
     // landedCommit by both the budget-kill and the SIGTERM-with-commit parks.
     let sigtermLandedCommitEvidence = null;
-    if (res.exitCode === 143 && !res.rateLimited) {
+    // A paused mission landed nothing: its rounds are stored, a moved HEAD is another job's.
+    if (res.exitCode === 143 && !res.rateLimited && !job.mission) {
       ({ committedDuringRun: sigtermCommitFound, landedCommitEvidence: sigtermLandedCommitEvidence } =
         await resolveFailedRunCommit(commitCreditInputs));
     }
@@ -13345,7 +13359,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       const maybeTransient = (ec === 143 || ec === 137) || res.networkError === true;
       // newlyDirtyAll was computed once, above, right after the try/finally —
       // reused here rather than re-querying git status a third time.
-      const newlyDirtyCount = maybeTransient ? (newlyDirtyAll || []).length : 0;
+      // A paused mission goes on from a stored commit in a new checkout, so no dirt is in its way.
+      const newlyDirtyCount = maybeTransient && !res.missionInterrupted ? (newlyDirtyAll || []).length : 0;
       const dirtySample = maybeTransient ? (newlyDirtyAll || []).slice(0, 3).join(', ') : '';
       const decision = classifyFailureOutcome({
         exitCode: ec,
@@ -19397,6 +19412,7 @@ module.exports = {
   detectNetworkErrorInLog,
   detectRateLimitInLog,
   classifyFailureOutcome,
+  isTransientMakerKill,
   commitGuardVerdict,
   findSatisfyingCommitOnMain,
   leftoverFieldsFrom,

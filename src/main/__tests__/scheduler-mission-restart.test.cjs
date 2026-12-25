@@ -19,6 +19,8 @@ const EPIC = 'mission-epic';
 const MAKER_MARK = 'MISSION-RESTART-MAKER-6524';
 const PASS_LINE = 'done\nSCHEDULER_VERDICT: PASS';
 const LIMIT = { commit: false, exit: 1, text: "You've hit your limit · resets 3pm" };
+// What the CLI prints when it cannot reach the API.
+const OFFLINE = { commit: false, exit: 1, text: 'API Error: Unable to connect to API (ENOTFOUND)', terminal: 'api_error' };
 const ENV_KEYS = ['HOME', 'SM_CLAUDE_BIN', 'SM_JOB_SANDBOX', 'SM_JOB_WORKTREE_DISABLE', 'SM_AUTOFIX_DISABLE'];
 
 const savedEnv = {};
@@ -62,8 +64,9 @@ afterAll(() => {
 
 /**
  * The stub reads `script`: makers[i] = { commit, evidence, exit, text, notes, lost },
- * judges[i] = score | 'broken' | 'limit', compares[i] = 'x' | 'y'. `lost` answers
- * as the CLI does for a session it no longer has. `hold` makes the first judge
+ * judges[i] = score | 'broken' | 'limit' | 'offline', compares[i] = 'x' | 'y'. `lost`
+ * answers as the CLI does for a session it no longer has. `dirty` leaves an uncommitted
+ * file, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason. `hold` makes the first judge
  * wait for a file, so a test can act while a round is being judged.
  */
 function writeStub(dir) {
@@ -90,6 +93,7 @@ function writeStub(dir) {
         while (!fs.existsSync(path.join(dir, 'go'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
       }
       if (score === 'limit') { process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: "You've hit your limit · resets 3pm" }) + '\\n'); process.exit(1); }
+      if (score === 'offline') { process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'API Error: Unable to connect to API (ENOTFOUND)' }) + '\\n'); process.exit(1); }
       if (score === 'broken') { process.stderr.write('judge broke'); process.exit(1); }
       answer({ scores: [{ quality: 'craft', score }], fixes: ['Fix the sky.'] });
     } else if (prompt.includes(${JSON.stringify(MAKER_MARK)}) || argv.includes('--resume')) {
@@ -100,6 +104,8 @@ function writeStub(dir) {
         process.exit(1);
       }
       if (m.notes) fs.writeFileSync(path.join('.sm-mission', 'notes.md'), m.notes);
+      if (m.dirty) fs.writeFileSync('half-done.txt', 'half\\n');
+      if (m.mainDirty) fs.writeFileSync(m.mainDirty, 'someone else\\n');
       if (m.commit) {
         fs.writeFileSync('work.txt', 'round ' + (i + 1) + '\\n');
         fs.writeFileSync('round-' + (i + 1) + '.txt', 'x\\n');
@@ -107,7 +113,7 @@ function writeStub(dir) {
         runGit(['commit', '-q', '-m', 'round ' + (i + 1)]);
       }
       if (m.evidence && process.env.SM_MISSION_EVIDENCE_DIR) fs.writeFileSync(path.join(process.env.SM_MISSION_EVIDENCE_DIR, 'shot-' + (i + 1) + '.txt'), 'shot');
-      process.stdout.write(JSON.stringify({ type: 'result', subtype: m.exit ? 'error_during_execution' : 'success', is_error: m.exit !== 0, num_turns: m.usage === 0 ? 0 : 5, usage: { output_tokens: m.usage === 0 ? 0 : 50 }, result: m.text }) + '\\n');
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: m.exit ? 'error_during_execution' : 'success', is_error: m.exit !== 0, num_turns: m.usage === 0 ? 0 : 5, usage: { output_tokens: m.usage === 0 ? 0 : 50 }, result: m.text, ...(m.terminal ? { terminal_reason: m.terminal } : {}) }) + '\\n');
       process.exit(m.exit);
     } else {
       next('other');
@@ -437,6 +443,72 @@ test('the launch itself fails on a restart: the job waits and the mission goes o
   row = await again();
   expect(resumed(calls('maker')[3])).toBe(sessionOf(calls('maker')[0]));
   expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 2 });
+}, 60_000);
+
+test.each([
+  ['a network error', OFFLINE],
+  ['an outside kill', { commit: false, exit: 143 }],
+])('%s in round 2: the job waits and goes on at round 2, whatever is left uncommitted', async (_name, failure) => {
+  await start({ makers: [{}, { ...failure, dirty: true, mainDirty: path.join(env.cwd, 'elsewhere.txt') }], judges: [5, 9] });
+  let row = await readRow();
+  expect(row).toMatchObject({ status: 'pending', transientRetries: 1, missionProgress: { status: 'running' } });
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'interrupted', rounds: [{ n: 1, total: 5 }] });
+  expect(fs.readFileSync(path.join(env.runDir, `${env.slug}.uncommitted.patch`), 'utf8')).toContain('half-done.txt');
+  expect(mainHead()).toBe(env.base);
+
+  row = await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(3);
+  expect(resumed(makers[2])).toBe(sessionOf(makers[0]));
+  expect(makers[2].head).toBe(makers[1].head);
+  expect(makers[2].files).not.toContain('half-done.txt');
+  expect(row.status).toBe('completed');
+  expect(row.missionProgress).toMatchObject({ status: 'passed', round: 2, bestRound: 2, rounds: [{ n: 1, total: 5 }, { n: 2, total: 9 }] });
+}, 60_000);
+
+test('a kill after the maker committed: the job waits, that commit is no round', async () => {
+  await start({ makers: [{}, { exit: 143 }], judges: [5, 9] });
+  expect(await readRow()).toMatchObject({ status: 'pending', transientRetries: 1 });
+  expect(record().rounds).toHaveLength(1);
+  const row = await again();
+  expect(calls('maker')[2].head).toBe(calls('maker')[1].head);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { bestRound: 2 } });
+}, 60_000);
+
+test('only a kill from outside is transient: the job\'s own limits and a sandbox refusal are not', () => {
+  const run = { exitCode: 143, durationMs: 1000 };
+  expect(scheduler.isTransientMakerKill(run)).toBe(true);
+  expect(scheduler.isTransientMakerKill({ ...run, exitCode: 137, error: 'memory cap' })).toBe(true);
+  for (const killedByWatchdog of ['budget', 'idle-tail', 'deadman']) expect(scheduler.isTransientMakerKill({ ...run, killedByWatchdog })).toBe(false);
+  expect(scheduler.isTransientMakerKill({ ...run, durationMs: 21 * 60_000 })).toBe(false);
+  expect(scheduler.isTransientMakerKill({ ...run, sandboxLimit: { kind: 'x' } })).toBe(false);
+});
+
+test('a network error in a judge: the round waits and is judged first, with no new maker', async () => {
+  await start({ judges: ['offline', 9] });
+  expect(await readRow()).toMatchObject({ status: 'pending', transientRetries: 1 });
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'interrupted', rounds: [{ n: 1, status: 'judge-pending' }] });
+  const row = await again();
+  expect(calls('maker')).toHaveLength(1);
+  expect(calls('judge')).toHaveLength(2);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { status: 'passed', bestRound: 1 } });
+}, 60_000);
+
+test('the retry cap ends the job, and a later automatic reset goes on from the stored rounds', async () => {
+  await start({ makers: [{}, OFFLINE, OFFLINE, { ...OFFLINE, dirty: true }], judges: [5, 9] });
+  expect((await again()).transientRetries).toBe(2);
+  let row = await again();
+  expect(row.status).toBe('failed');
+  expect(row.error).toMatch(/exhausted retry cap/);
+  expect(record()).toMatchObject({ status: 'running', rounds: [{ n: 1, total: 5 }] });
+  // The 10-minute pass picks this row: it did not end as 'fail-dirty'.
+  const { selectFailedAutoResetTargets } = require('../scheduler/reviewLadder.cjs');
+  expect(selectFailedAutoResetTargets([row], Date.now() + 1000, 0)).toHaveLength(1);
+  await scheduler.writeQueue({ jobs: [row], config: {}, paused: { reason: 'manual', since: new Date().toISOString() } });
+  await scheduler._mutateForTests((s) => { scheduler.resetJobFields(own(s), null, { source: 'autoResetFailed' }); });
+  row = await again();
+  expect(calls('maker')).toHaveLength(5);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { status: 'passed', bestRound: 2 } });
 }, 60_000);
 
 /** The state an app restart leaves: a running row, and round 2 half done in the old checkout. */

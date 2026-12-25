@@ -174,6 +174,45 @@ describe('runMissionLoop', () => {
     expect(r).toMatchObject({ ok: true, stopReason: 'maker-failed' });
   });
 
+  it.each([
+    ['a network error', { exitCode: 1, networkError: true }, { networkError: true }],
+    ['an outside SIGTERM', { exitCode: 143 }, { networkError: false, exitCode: 143 }],
+    ['an outside SIGKILL', { exitCode: 137, error: 'out of memory' }, { networkError: false, exitCode: 137 }],
+  ])('a maker ended by %s pauses the mission, and the next dispatch goes on', async (_name, run, interrupted) => {
+    const env = setup({ judges: [scored(4)], makers: [{}, { run }] });
+    env.opts.isTransientKill = () => true;
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'interrupted', land: false, interrupted });
+    expect(last(env)).toMatchObject({ status: 'running', stopReason: 'interrupted', sessionId: 's1' });
+    expect(last(env).rounds.map((x) => x.n)).toEqual([1]);
+    expect(env.resets).toEqual([]);
+
+    const env2 = setup({ state: last(env), judges: [scored(9, true)] });
+    expect(await runMissionLoop(env2.opts)).toMatchObject({ ok: true, status: 'passed' });
+    expect(env2.makerCalls).toBe(1);
+    expect(last(env2).rounds.map((x) => x.n)).toEqual([1, 2]);
+  });
+
+  it('a kill the retry rule does not call transient, or an ordinary failure, still ends the mission', async () => {
+    for (const exitCode of [143, 137, 2]) {
+      const env = setup({ judges: [scored(4)], makers: [{}, { run: { exitCode } }] });
+      // Only a kill is asked about: an ordinary exit code is never a pause.
+      env.opts.isTransientKill = () => exitCode === 2;
+      expect(await runMissionLoop(env.opts)).toMatchObject({ ok: true, status: 'stopped', stopReason: 'maker-failed' });
+    }
+  });
+
+  it('a judge ended by a network error keeps its round, judged first next dispatch', async () => {
+    const env = setup({ judges: [scored(4), { ok: false, networkError: true, error: 'ENOTFOUND' }] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'interrupted', land: false, interrupted: { networkError: true }, error: 'ENOTFOUND' });
+    expect(last(env)).toMatchObject({ status: 'running', stopReason: 'interrupted', rounds: [{ n: 1, status: 'scored' }, { n: 2, status: 'judge-pending' }] });
+
+    const env2 = setup({ state: last(env), judges: [scored(9, true)] });
+    expect(await runMissionLoop(env2.opts)).toMatchObject({ ok: true, status: 'passed' });
+    expect(env2.makerCalls).toBe(0);
+  });
+
   it('a dirty tree at reset is not reset', async () => {
     const env = setup({ judges: [scored(6), scored(5), scored(5)] });
     env.clean = false;

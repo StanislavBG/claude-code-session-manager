@@ -10,6 +10,9 @@
  * 'commit-missing' (set by the scheduler on a restart: counted, never the best).
  * `state` = the stored record a restart goes on from. A run with `notStarted`
  * never got a turn, so it does not use up a round.
+ * An outage or an outside kill pauses the mission as 'interrupted'. The result's
+ * `interrupted` ({ networkError, exitCode? }) is what the scheduler's retry rule reads;
+ * `opts.isTransientKill(run)` = that rule's answer for an exit 143 or 137.
  *
  * Splits: a maker may leave a request to hand parts of its work to child missions.
  * `opts.split` = { clear(), take() -> null | { request } | { error },
@@ -27,6 +30,7 @@
 const fs = require('node:fs');
 const { bestRound, nextStep, needsComparison } = require('./missionRounds.cjs');
 
+const KILL_CODES = new Set([143, 137]);
 const errText = (e) => (e && e.message ? e.message : String(e));
 
 /** The rounds after the latest split; all of them without one. */
@@ -95,9 +99,9 @@ async function runMissionLoop(opts) {
   };
 
   // Not finished: the record stays 'running' so the next dispatch goes on.
-  const pause = (stopReason, error) => {
+  const pause = (stopReason, error, extra = {}) => {
     save('running', stopReason);
-    return { ok: false, status: 'running', stopReason, bestRound: best(), lastRun, error, land: false };
+    return { ok: false, status: 'running', stopReason, bestRound: best(), lastRun, error, land: false, ...extra };
   };
 
   // Settles the split the newest round asked for. Returns a result that ends this dispatch, or null to go on.
@@ -175,6 +179,10 @@ async function runMissionLoop(opts) {
       log(`judge rate limited on round ${round.n}; it is judged first next dispatch`);
       return pause('rate-limited', res.error || 'judge rate limited');
     }
+    if (res?.networkError) {
+      log(`network error while round ${round.n} was judged; it is judged first next dispatch`);
+      return pause('interrupted', res.error || 'judge network error', { interrupted: { networkError: true } });
+    }
     if (!res?.ok) {
       round.status = 'judge-failed';
       round.error = res?.error || 'judge failed';
@@ -228,6 +236,12 @@ async function runMissionLoop(opts) {
     if (run?.sessionId) sessionId = run.sessionId;
     if (run?.rateLimited) return pause('rate-limited', 'rate limited');
     if (await cancelled()) return pause('cancelled', 'cancelled');
+    if (run?.networkError) {
+      return pause('interrupted', `network error in the maker run of round ${n}`, { interrupted: { networkError: true } });
+    }
+    if (KILL_CODES.has(run?.exitCode) && opts.isTransientKill?.(run)) {
+      return pause('interrupted', run.error || `maker run of round ${n} was killed (exit ${run.exitCode})`, { interrupted: { networkError: false, exitCode: run.exitCode } });
+    }
     if (!run || run.exitCode !== 0 || run.error) {
       return finish('maker-failed', `maker run failed: ${run?.error || `exit ${run?.exitCode}`}`);
     }

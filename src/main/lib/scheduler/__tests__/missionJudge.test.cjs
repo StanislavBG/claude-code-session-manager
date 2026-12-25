@@ -75,6 +75,25 @@ describe('missionJudge', () => {
     expect(f.seen).toHaveLength(1);
   });
 
+  it.each(['out', 'err'])('a network error in res.%s is told apart and not retried', async (field) => {
+    const f = fake([{ ok: false, code: 1, [field]: 'API Error: Unable to connect to API (ENOTFOUND)' }]);
+    const r = await runMissionJudge({ brief, judgeDir: mkDir(), projectCwd: '/p', deps: deps(f) });
+    expect(r).toMatchObject({ ok: false, networkError: true });
+    expect(r.retryLater).toBeUndefined();
+    expect(r.error).toMatch(/network/);
+    expect(f.seen).toHaveLength(1);
+  });
+
+  it('a timeout or a bad answer is no network error, whatever the output says', async () => {
+    for (const res of [{ ok: false, error: 'timeout', err: 'ETIMEDOUT' }, { ok: true, out: 'ECONNREFUSED', structured: null }]) {
+      const f = fake([res]);
+      const r = await runMissionJudge({ brief, judgeDir: mkDir(), projectCwd: '/p', deps: deps(f) });
+      expect(r.ok).toBe(false);
+      expect(r.networkError).toBeUndefined();
+      expect(f.seen).toHaveLength(2);
+    }
+  });
+
   it('a stopped judge or comparison reads as cancelled and is not retried', async () => {
     const stop = new AbortController();
     const seen = [];

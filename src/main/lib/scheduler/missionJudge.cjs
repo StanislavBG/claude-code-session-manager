@@ -13,7 +13,7 @@
  * explicit: the model the judge mission resolves to (sm's model), else 'sonnet'.
  *
  * Never throws. Results: { ok: true, scored, fixes, note, costUsd, model } /
- * { ok: false, error, retryLater?, cancelled? }. `signal` (AbortSignal) stops a
+ * { ok: false, error, retryLater?, networkError?, cancelled? }. `signal` (AbortSignal) stops a
  * running judge with its children: that reads as cancelled, never as a failure.
  */
 
@@ -21,6 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { scoreRound } = require('./missionRounds.cjs');
+const { hasNetworkErrorText } = require('./networkErrorDetect.cjs');
 const schedulerPaths = require('./schedulerPaths.cjs');
 
 const TIMEOUT_MS = 15 * 60 * 1000;
@@ -69,11 +70,20 @@ function loadJudgeMission(deps) {
   } catch { return null; }
 }
 
+/** What a failed run printed. The CLI echoes our own deny rules as warnings; a folder name in one is not an error. */
+function printed(res) {
+  const err = String(res?.err || '').replace(/^Permission deny rule .*$/gm, '');
+  return `${res?.out || ''}\n${err.slice(-2000)}`;
+}
+
 function isLater(res) {
   if (res?.ok) return false;
-  // The CLI echoes our own deny rules as warnings; a folder name in one is not an error.
-  const err = String(res?.err || '').replace(/^Permission deny rule .*$/gm, '');
-  return NOT_RETRIED.test(`${res?.error || ''}\n${res?.out || ''}\n${err.slice(-2000)}`) && res?.error !== 'timeout';
+  return NOT_RETRIED.test(`${res?.error || ''}\n${printed(res)}`) && res?.error !== 'timeout';
+}
+
+/** The run could not reach the network. A non-zero exit has no res.error, so its output is read. */
+function isNetworkError(res) {
+  return !res?.ok && res?.error !== 'timeout' && hasNetworkErrorText(printed(res));
 }
 
 /** Every folder the judge may not read, as given and as its real path. */
@@ -146,6 +156,7 @@ async function runMissionJudge({ brief, judgeDir, projectCwd, signal = null, dep
         const { res, model } = await callOnce({ prompt: judgePrompt(brief), mission, schema: judgeSchemaFor(brief), step: 'mission-judge', projectCwd, cwd, denyRead, signal, deps });
         if (res?.cancelled || signal?.aborted) return CANCELLED;
         if (isLater(res)) return { ok: false, retryLater: true, error: res.error || 'rate limited' };
+        if (isNetworkError(res)) return { ok: false, networkError: true, error: 'judge run failed: network error' };
         if (res?.ok) {
           const scored = scoreRound(brief, res.structured);
           if (!scored.error) {

@@ -1101,17 +1101,31 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // actually starts a brand-new CLI session (--session-id) — never for a
     // --resume turn, and never twice if the flag-swap retry re-spawns.
     let sessionOpenTracked = false;
-    const doKill = (sig) => {
-      if (killed) return;
-      killed = true;
+    // `killed` means "this turn was cancelled", never "the process is gone": a CLI can
+    // ignore SIGTERM. `child` is the live attempt, back to null once it emits 'close'.
+    const signalChild = (sig) => {
       if (!child) return;
+      if (child.exitCode != null || child.signalCode != null) {
+        // Exited, but a descendant still holds its pipes open. The leader's pid may be
+        // reused by now, so signal the group only — never killTree's bare-pid fallback.
+        // win32 has no group to reach through an exited root.
+        if (process.platform !== 'win32' && child.pid) {
+          try { process.kill(-child.pid, sig); } catch { /* group already gone */ }
+        }
+        return;
+      }
       // Group kill on POSIX / taskkill /T on win32 (requires detachedSpawnOpts at spawn)
       if (!killTree(child.pid, sig)) { try { child.kill(sig); } catch { /* already dead */ } }
     };
 
+    let forceKillTimer = null;
     const cancelFn = () => {
-      doKill('SIGTERM');
-      setTimeout(() => doKill('SIGKILL'), 5000).unref?.();
+      if (killed) return;
+      killed = true;
+      if (!child) return; // not spawned yet: the start path below sees `killed` and never spawns
+      signalChild('SIGTERM');
+      forceKillTimer = setTimeout(() => signalChild('SIGKILL'), 5000);
+      forceKillTimer.unref?.();
     };
 
     // donePromise is attached by the caller (run()/pump()) right after this
@@ -1397,6 +1411,9 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     // firing first and dropping the real chat:run:complete behind the
     // terminalSent latch.
     thisChild.on('close', (code, signal) => {
+      // Nothing is left to signal, and the pid may be reused from here on.
+      child = null;
+      clearTimeout(forceKillTimer);
       // Flush any partial line that didn't end with \n
       if (lineBuffer.trim()) handleLine(lineBuffer.trim());
       if (agentPlan) {

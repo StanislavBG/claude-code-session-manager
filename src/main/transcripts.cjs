@@ -38,6 +38,7 @@ function attachWindow(w) {
 
 const { encodeCwd } = require('./lib/util/encodeCwd.cjs');
 const { LRUCache } = require('./lib/util/lruCache.cjs');
+const contextWindow = require('./lib/claude/contextWindow.cjs');
 const { classifyLine } = require('./lib/classifyTranscriptLine.cjs');
 const { resolveEpicTranscriptPath } = require('./lib/epic/epicTranscriptPath.cjs');
 const agentCliSessionStore = require('./lib/agent-cli/agentCliSessionStore.cjs');
@@ -477,17 +478,21 @@ const USAGE_CACHE_MAX = 200;
 const USAGE_RECENT_IDS_MAX = 64;
 
 /**
- * LRU<filePath, { ino, size, mtimeMs, readOffset, usage, recentIds, newestId }>. `readOffset`
+ * LRU<filePath, { ino, size, mtimeMs, readOffset, usage, recentIds, newestId, lastModel }>. `readOffset`
  * is the byte just past the last complete (newline-terminated) line already
  * summed, so the next call only parses [readOffset, size). `recentIds` is an
  * array of [message.id, { inputTokens, outputTokens }] (oldest first, at most
  * USAGE_RECENT_IDS_MAX) — the values already counted for that id, so a message
  * whose lines straddle two reads is still counted once. `newestId` is the
- * message.id of the newest counted call (null if it had none), so a later line
- * of that call can raise `usage.lastContext` while a late repeat of an older
- * id cannot. `usage` = { inputTokens, outputTokens, lastContext, calls }:
- * lastContext is input + cache-read + cache-creation tokens of the newest
- * counted call (null before any), calls the number of counted calls.
+ * message.id of the newest main-chain call (null if it had none, or after a
+ * compaction), so a later line of that call can raise `usage.lastContext` while
+ * a late repeat of an older id cannot. `lastModel` is the newest main-chain
+ * model id (null before any); the window itself is never cached, because it
+ * depends on settings that can change. `usage` = { inputTokens, outputTokens,
+ * lastContext, calls }: lastContext is input + cache-read + cache-creation
+ * tokens of the newest main-chain call, or a later compaction's postTokens
+ * (null before any call, or when that compaction recorded none); calls is the
+ * number of counted calls, sidechain and synthetic rows included.
  */
 const usageCache = new LRUCache(USAGE_CACHE_MAX);
 
@@ -499,20 +504,24 @@ const usageCache = new LRUCache(USAGE_CACHE_MAX);
  * only the new bytes are read (positional fd.read) and a trailing partial line
  * waits until completed; truncation / inode change → full re-parse.
  * Cost per call: O(appended bytes) time and space; O(file) only on cold/reset.
+ * Returns the model with the usage: usageCache may evict this entry before a
+ * large batch settles, so a caller must not look the model up there afterwards.
+ * @param {string} filePath
+ * @returns {Promise<{ usage: { inputTokens: number, outputTokens: number, lastContext: number | null, calls: number }, lastModel: string | null } | null>}
  */
-async function usageForOne(filePath) {
+async function readUsageAndModel(filePath) {
   const stat = await fsp.stat(filePath).catch(() => null);
   if (!stat) return null;
   const cached = usageCache.get(filePath);
   const canTail = !!cached && cached.ino === stat.ino && stat.size >= cached.readOffset;
   if (canTail && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
-    return cached.usage;
+    return { usage: cached.usage, lastModel: cached.lastModel };
   }
   if (stat.size > MAX_USAGE_FILE_BYTES) {
     logs.writeLine({
       level: 'warn',
       scope: 'transcripts',
-      message: 'usageForOne: transcript too large, skipping',
+      message: 'readUsageAndModel: transcript too large, skipping',
       meta: { filePath, size: stat.size },
     });
     return null;
@@ -522,8 +531,8 @@ async function usageForOne(filePath) {
   let outputTokens = canTail ? cached.usage.outputTokens : 0;
   let calls = canTail ? cached.usage.calls : 0;
   let lastContext = canTail ? cached.usage.lastContext : null;
-  // message.id of the newest counted call (null when that call had no id).
   let newestId = canTail ? cached.newestId : null;
+  let lastModel = canTail ? cached.lastModel : null;
   /** @type {Map<string, { inputTokens: number, outputTokens: number, context: number }>} */
   const recent = new Map(canTail && cached.recentIds ? cached.recentIds : []);
   const want = stat.size - start;
@@ -557,6 +566,15 @@ async function usageForOne(filePath) {
     } catch {
       continue;
     }
+    if (obj?.type === 'system' && obj.subtype === 'compact_boundary' && obj.isSidechain !== true) {
+      const post = obj.compactMetadata?.postTokens;
+      lastContext = Number.isFinite(post) && post > 0 ? post : null;
+      // A late repeat of a call from before the compaction must not restore its size.
+      newestId = null;
+    }
+    // Subagent rows and the CLI's own error rows say nothing about the main chat's context.
+    const model = obj?.message?.model;
+    const main = obj?.isSidechain !== true && model !== '<synthetic>';
     const events = classifyLine(obj);
     for (const ev of events) {
       if (ev.kind !== 'usage') continue;
@@ -574,8 +592,11 @@ async function usageForOne(filePath) {
         inputTokens += inTok;
         outputTokens += outTok;
         calls += 1;
-        lastContext = ctx;
-        newestId = null;
+        if (main) {
+          lastContext = ctx;
+          newestId = null;
+          if (typeof model === 'string' && model) lastModel = model;
+        }
         continue;
       }
       const prev = recent.get(id);
@@ -586,15 +607,18 @@ async function usageForOne(filePath) {
         inputTokens += nextIn - prev.inputTokens;
         outputTokens += nextOut - prev.outputTokens;
         // A later line of an older call never moves lastContext off the newest call.
-        if (id === newestId) lastContext = nextCtx;
+        if (main && id === newestId) lastContext = nextCtx;
         recent.delete(id);
         recent.set(id, { inputTokens: nextIn, outputTokens: nextOut, context: nextCtx });
       } else {
         inputTokens += inTok;
         outputTokens += outTok;
         calls += 1;
-        lastContext = ctx;
-        newestId = id;
+        if (main) {
+          lastContext = ctx;
+          newestId = id;
+          if (typeof model === 'string' && model) lastModel = model;
+        }
         recent.set(id, { inputTokens: inTok, outputTokens: outTok, context: ctx });
         if (recent.size > USAGE_RECENT_IDS_MAX) {
           recent.delete(recent.keys().next().value);
@@ -611,8 +635,25 @@ async function usageForOne(filePath) {
     usage,
     recentIds: [...recent],
     newestId,
+    lastModel,
   });
-  return usage;
+  return { usage, lastModel };
+}
+
+/** @param {string} filePath */
+async function usageForOne(filePath) {
+  return (await readUsageAndModel(filePath))?.usage ?? null;
+}
+
+/**
+ * Transcripts record the model without its [1m] tag, so a context larger than
+ * the untagged window means the session ran with the tag.
+ */
+function windowForUsage(lastModel, lastContext, settings) {
+  const size = contextWindow.contextWindowFor(lastModel, settings);
+  if (size === null || lastContext === null || lastContext <= size) return size;
+  if (lastModel.toLowerCase().includes('[1m]')) return size;
+  return contextWindow.contextWindowFor(`${lastModel}[1m]`, settings);
 }
 
 /**
@@ -620,13 +661,20 @@ async function usageForOne(filePath) {
  * visible set of Epics rather than a per-row round trip. Returns a map keyed
  * by sessionId; a session with no transcript file yet (or one over the size
  * cap) maps to null so callers can omit it rather than showing "0".
+ * `contextWindow` is the window of the newest main-chain model, null when no
+ * model id was seen or it is not a Claude model.
  */
 async function usageFor(cwd, sessionIds) {
   const out = {};
+  const settings = contextWindow.readCompactWindowSettings();
   await Promise.all(
     sessionIds.map(async (sessionId) => {
       const filePath = transcriptPath(cwd, sessionId);
-      out[sessionId] = await usageForOne(filePath);
+      const read = await readUsageAndModel(filePath);
+      out[sessionId] = read && {
+        ...read.usage,
+        contextWindow: windowForUsage(read.lastModel, read.usage.lastContext, settings),
+      };
     }),
   );
   return out;

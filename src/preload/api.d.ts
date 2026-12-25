@@ -3513,9 +3513,13 @@ export interface SessionManagerAPI {
     /** Batched token-usage totals, one map entry per requested sessionId. A
      *  session with no transcript file yet (or one over the main-process size
      *  cap) maps to null. `lastContext` = input + cache-read + cache-creation
-     *  tokens of the newest model call (null when there is none); `calls` =
-     *  number of model calls, each message.id counted once. */
-    usageFor: (cwd: string, sessionIds: string[]) => Promise<Record<string, { inputTokens: number; outputTokens: number; lastContext: number | null; calls: number } | null>>;
+     *  tokens of the newest main-chat model call, or the size a later
+     *  compaction left (null when neither is known); subagent and synthetic
+     *  rows never set it. `calls` = number of model calls, each message.id
+     *  counted once. `contextWindow` = the window, in tokens, of the newest
+     *  main-chat model (null when no model id was seen or it is not a Claude
+     *  model). */
+    usageFor: (cwd: string, sessionIds: string[]) => Promise<Record<string, { inputTokens: number; outputTokens: number; lastContext: number | null; calls: number; contextWindow: number | null } | null>>;
     /** Fires once per main-process flush with the ORDERED batch of events that
      *  flush produced (never one call per event) — see transcripts.cjs's
      *  doFlush / MAX_EVENTS_PER_BATCH. */

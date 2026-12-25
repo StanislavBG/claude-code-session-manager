@@ -39,7 +39,7 @@ function validatorEstimateMinutes(gateMsValues, { factor } = {}) {
   return Math.max(MIN_VALIDATOR_ESTIMATE_MINUTES, Math.ceil((sum + VALIDATOR_OVERHEAD_MS) / 60_000 / f));
 }
 
-const PERSONA_LINE = 'Work as the validator persona — the procedure is your system prompt.';
+const MISSION_LINE = 'Work as the validator mission — the procedure is your system prompt.';
 
 /** True for `validate-sweep-…`, with or without a leading `NN-` prefix. */
 function isSweepValidatorSlug(slug) {
@@ -99,7 +99,7 @@ function buildSweepValidatorInput({ epicId, cwd, uncovered, baseSha, now, jobBud
     goal: `validate. Sweep validator queued by the scheduler when this Epic settled with completed PRDs no validator had checked: ${names.join(', ')}.`,
     acceptanceCriteria,
     implementationNotes: [
-      PERSONA_LINE,
+      MISSION_LINE,
       base,
       'Created automatically by the scheduler; no human or planner wrote this PRD.',
     ].join('\n'),

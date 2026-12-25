@@ -3562,17 +3562,17 @@ export interface SessionManagerAPI {
     takeBundledPersona: (p: { name: string }) => Promise<{ backupPath: string; seedVersion: number }>;
     /** Hides the upgrade notice for this bundled version. */
     dismissPersonaUpgrade: (p: { name: string; bundledVersion: number }) => Promise<{ ok: true }>;
-    /** Backs up + removes a retired/optional persona. */
+    /** Backs up + removes a retired persona. */
     retirePersona: (p: { name: string }) => Promise<{ backupPath: string }>;
     /** Keep mine — hides the retire notice for this persona. */
     dismissPersonaRetire: (p: { name: string }) => Promise<{ ok: true }>;
-    /** Retires every unedited retired/optional persona (default-configuration clean-up). */
+    /** Retires every unedited retired persona (default-configuration clean-up). */
     resetDefaultConfig: () => Promise<{ removed: string[]; kept: Array<{ name: string; reason: 'edited' | 'dismissed' | 'replacement_missing' | 'error' }> }>;
     /** Raw persona `.md` text for the New Epic AIM composer (epicIntake.ts's `agentBody`),
      *  resolved via personaResolve (global persona; a same-name project file is ignored) for `cwd` — unlike
      *  `listPersonas` above, which only reads the global directory. Null when neither
      *  location has the file. */
-    getPersonaBody: (payload: { cwd: string; name: string }) => Promise<{ path: string; text: string; source?: 'global' | 'project'; shadowedProjectPath?: string | null } | null>;
+    getPersonaBody: (payload: { cwd: string; name: string }) => Promise<{ path: string; text: string; source?: 'mission' | 'global' | 'project-mission' | 'project'; shadowedProjectPath?: string | null } | null>;
     /** "What will this Epic actually run as?" — persona alias, its source, and evidence-based concrete model id (scheduler run log or
      *  session transcript). Never throws on the main side; a dangling
      *  agentType or missing evidence degrades individual fields to null. Pair

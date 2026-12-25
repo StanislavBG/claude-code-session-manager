@@ -13,7 +13,7 @@ const { opsPath } = require('../opsOwnership.cjs');
 const REPORT_KINDS = ['settled', 'reviewed', 'reply'];
 const SLUG_RE = new RegExp(`^(?:\\d+-)?report-(?:${REPORT_KINDS.join('|')})-\\d{17}$`);
 
-const PERSONA_LINE = 'Work as the report-handler persona — the procedure is your system prompt.';
+const MISSION_LINE = 'Work as the report-handler mission — the procedure is your system prompt.';
 const REPORT_START = '<<< REPORT >>>';
 const REPORT_END = '<<< END OF REPORT >>>';
 
@@ -60,7 +60,7 @@ function buildReportHandlerInput({ epicId, cwd, kind, report, epicGoal, contextD
   const stamp = new Date(now).toISOString().replace(/\D/g, '').slice(0, 17);
 
   const lines = [
-    PERSONA_LINE,
+    MISSION_LINE,
     'You do not see the Epic\'s chat. All you need from it is below; lines that start with "> " are quoted text.',
     `Epic: ${epicId}`,
     `Report kind: ${kind}`,

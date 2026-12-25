@@ -44,6 +44,7 @@ describe('buildReportHandlerInput', () => {
       expect(input.slug).toMatch(PRD_CREATE_SLUG_RE);
       expect(isReportHandlerSlug(input.slug)).toBe(true);
       expect(isReportHandlerSlug(`6588-${input.slug}`)).toBe(true);
+      expect(input.implementationNotes).toContain('Work as the report-handler mission — the procedure is your system prompt.');
       expect(input.implementationNotes).not.toContain('Earlier report');
       expectNoneGate(input);
     });

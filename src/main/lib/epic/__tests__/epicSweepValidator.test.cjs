@@ -60,7 +60,7 @@ test('builds the input shape', () => {
   expect(input.acceptanceCriteria[2]).toContain('Do not git add or commit it');
   expect(input.acceptanceCriteria[2]).not.toContain('committed at');
   expect(input.acceptanceCriteria[2]).toContain('git rev-parse --show-toplevel');
-  expect(input.implementationNotes).toContain('Work as the validator persona — the procedure is your system prompt.');
+  expect(input.implementationNotes).toContain('Work as the validator mission — the procedure is your system prompt.');
   expect(input.implementationNotes).toContain('Base: abc123');
 });
 

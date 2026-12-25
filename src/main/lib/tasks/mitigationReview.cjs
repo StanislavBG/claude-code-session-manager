@@ -10,7 +10,7 @@
  *
  * For every project whose human switch 'Scripts may run Tasks' is ON and that
  * carries the registry file, an hourly tick:
- *   1. resolves the default executor model id — the dev-lead persona's model
+ *   1. resolves the default executor model id — the dev-lead mission's model, which is sm's
  *      (global-first), else the Settings model, else agentModelResolve's
  *      FALLBACK_MODEL; an alias is mapped to the newest concrete id of its
  *      family that modelCatalog found in the CLI binary;

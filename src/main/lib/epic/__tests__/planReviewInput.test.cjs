@@ -33,6 +33,7 @@ describe('planReviewInput', () => {
     expect(JSON.stringify(input)).not.toContain('Record written at');
     expect(input.implementationNotes).toContain('Deliverable: the structured output object (PLAN_REVIEW_SCHEMA) only. Write no file; the scheduler saves the review.');
     const n = input.implementationNotes;
+    expect(n).toContain('Work as the plan-reviewer mission — the procedure is your system prompt.');
     expect(n).toContain(fx.epicGoal);
     expect(n).toContain('Base: abc1234');
     expect(n).toContain('Structural pre-check:');

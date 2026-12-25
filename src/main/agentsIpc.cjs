@@ -134,7 +134,7 @@ async function dismissPersonaUpgradeAndNotify(name, bundledVersion, emit) {
 }
 
 /**
- * agents:retire-persona body — back up + remove a retired/optional persona, then one `agents:changed`.
+ * agents:retire-persona body — back up + remove a retired persona, then one `agents:changed`.
  * @param {string} name @param {(ch: string, p: any) => void} [emit] @returns {Promise<{ backupPath: string }>}
  */
 async function retirePersonaAndNotify(name, emit) {
@@ -154,7 +154,7 @@ async function dismissPersonaRetireAndNotify(name, emit) {
 }
 
 /**
- * agents:reset-default-config body — retire every unedited retired/optional persona, then one `agents:changed`.
+ * agents:reset-default-config body — retire every unedited retired persona, then one `agents:changed`.
  * @param {(ch: string, p: any) => void} [emit]
  */
 async function resetDefaultConfigAndNotify(emit) {

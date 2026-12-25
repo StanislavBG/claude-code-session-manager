@@ -126,7 +126,7 @@ const overrides: Record<string, Record<string, unknown>> = { projectPages, voice
 const ns = (name: string) => new Proxy(overrides[name] ?? {}, { get: (t, p: string) => (p in t ? t[p] : noop(p)) })
 ;(window as unknown as { api: unknown }).api = new Proxy({}, { get: (_t, p: string) => ns(p) })
 
-const MACRO = { id: 'builtin-demo-video', label: 'Demo Video', agentName: 'demo-video-builder' } as Macro
+const MACRO = { id: 'builtin-demo-video', label: 'Demo Video', agentName: 'sm', mission: 'demo-video-builder' } as Macro
 const job: MacroJobStatus | undefined =
   reviewMode === 'building'
     ? { macroId: MACRO.id, epicId: 'epic-123', slug: 'demo-video-2', state: 'running', status: 'running', startedAt: iso(2), finishedAt: null }

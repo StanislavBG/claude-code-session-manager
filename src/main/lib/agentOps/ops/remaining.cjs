@@ -87,7 +87,7 @@ module.exports = [
   }),
   defineOp({
     name: 'persona.retire', kind: 'set',
-    summary: 'Back up + remove a retired/optional persona (as agents:retire-persona).',
+    summary: 'Back up + remove a retired persona (as agents:retire-persona).',
     args: schemas.agentsRetirePersona,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).retirePersona(a.name, emitter(ctx))),
   }),
@@ -99,7 +99,7 @@ module.exports = [
   }),
   defineOp({
     name: 'persona.reset_default_config', kind: 'set',
-    summary: 'Retire every unedited retired/optional persona (as agents:reset-default-config).',
+    summary: 'Retire every unedited retired persona (as agents:reset-default-config).',
     args: schemas.agentsResetDefaultConfig,
     run: async (/** @type {any} */ _a, /** @type {any} */ ctx) => okOrThrow(await impl(ctx).resetDefaultConfig(emitter(ctx))),
   }),

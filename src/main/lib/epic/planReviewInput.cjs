@@ -8,7 +8,7 @@
 
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
 
-const PERSONA_LINE = 'Work as the plan-reviewer persona — the procedure is your system prompt.';
+const MISSION_LINE = 'Work as the plan-reviewer mission — the procedure is your system prompt.';
 
 /** @param {any} m */
 function isDocMember(m) {
@@ -76,7 +76,7 @@ function buildPlanReviewInput({ epicId, cwd, epicGoal, validateSlug, members, ba
   acceptanceCriteria.push(`Return the review as the structured output object only; write no file — the scheduler saves the record (${validateSlug}.plan-review.json) from it`);
 
   const lines = [
-    PERSONA_LINE,
+    MISSION_LINE,
     `Epic goal: ${epicGoal || 'unknown'}`,
     baseSha ? `Base: ${baseSha}` : 'Base: unknown',
     'Deliverable: the structured output object (PLAN_REVIEW_SCHEMA) only. Write no file; the scheduler saves the review.',

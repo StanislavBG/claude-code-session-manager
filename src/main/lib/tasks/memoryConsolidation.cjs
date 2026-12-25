@@ -9,7 +9,7 @@
  * through the existing Task start path — POST /admin/tasks on the app's own
  * loopback admin server (switch check, persona → pinned --model/--effort,
  * slot cap, ledger). The Task runs the maintaining-md-network "Weekly
- * consolidation" pass as persona md-network-curator (Fable, max):
+ * consolidation" pass as the md-network-curator mission, with sm's model and effort:
  *   - window = [previous counted run's start, now); first run: last 7 days,
  *   - inputs = this project's transcripts and the PRD jobs' Lessons blocks in
  *     the window (weeklyConsolidationInputs.cjs), the memoryStale candidates,

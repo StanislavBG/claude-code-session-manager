@@ -307,7 +307,7 @@ test("writeDecision still refuses 'superseded'", async () => {
   const cwd = await mkTmpCwd();
   await withMaterial(cwd);
   expect(await writeDecision(cwd, 'vid-1', { decision: 'superseded', at: 'x', note: 'x' }))
-    .toEqual({ ok: false, error: "decision must be 'approve' or 'changes'" });
+    .toEqual({ ok: false, error: "decision must be 'approve', 'changes' or 'cancel'" });
   expect((await readReview(cwd, 'vid-1')).status).toBe('waiting');
 });
 
@@ -315,6 +315,32 @@ test('reviewStatus: superseded only while that record is the newest', () => {
   const decision = { decision: 'superseded', decidedAt: '2026-01-02T00:00:00.000Z' };
   const material = { savedAt: '2026-01-01T00:00:00.000Z' };
   expect(reviewStatus({ material, decision })).toBe('superseded');
+  expect(reviewStatus({ material: { savedAt: '2026-01-03T00:00:00.000Z' }, decision })).toBe('waiting');
+  expect(reviewStatus({ dispatch: { stage: 'review', dispatchedAt: '2026-01-03T00:00:00.000Z' }, material, decision })).toBe('building');
+});
+
+test('cancel: records the choice without note or at; material is refused until a new dispatch', async () => {
+  const cwd = await mkTmpCwd();
+  await recordDispatch(cwd, 'vid-1', DISPATCH);
+  expect((await writeDecision(cwd, 'vid-1', { decision: 'cancel' })).error).toMatch(/no material/);
+  await withMaterial(cwd);
+  const r = await writeDecision(cwd, 'vid-1', { decision: 'cancel', note: 'x', at: 'x' });
+  expect(r.decision).toEqual({ entryId: 'vid-1', decision: 'cancel', by: { via: 'human' }, decidedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+  expect((await readReview(cwd, 'vid-1')).status).toBe('cancelled');
+  expect((await writeDecision(cwd, 'vid-1', { decision: 'cancel' })).error).toBe('already decided');
+  const late = { text: 'late', images: [{ bytes: JPG }] };
+  expect(await writeMaterial(cwd, 'vid-1', late)).toEqual({ ok: false, error: 'this draft was cancelled' });
+  expect(fs.readdirSync(reviewDir(cwd, 'vid-1')).sort()).toEqual(['decision.json', 'dispatch.json', 'image-1.png', 'material.json']);
+  await recordDispatch(cwd, 'vid-1', DISPATCH);
+  expect((await readReview(cwd, 'vid-1')).status).toBe('building');
+  expect((await writeMaterial(cwd, 'vid-1', late)).ok).toBe(true);
+  expect((await readReview(cwd, 'vid-1')).status).toBe('waiting');
+});
+
+test('reviewStatus: cancelled only while the cancel is the newest record', () => {
+  const decision = { decision: 'cancel', decidedAt: '2026-01-02T00:00:00.000Z' };
+  const material = { savedAt: '2026-01-01T00:00:00.000Z' };
+  expect(reviewStatus({ material, decision })).toBe('cancelled');
   expect(reviewStatus({ material: { savedAt: '2026-01-03T00:00:00.000Z' }, decision })).toBe('waiting');
   expect(reviewStatus({ dispatch: { stage: 'review', dispatchedAt: '2026-01-03T00:00:00.000Z' }, material, decision })).toBe('building');
 });

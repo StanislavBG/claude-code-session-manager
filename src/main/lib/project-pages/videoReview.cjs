@@ -12,6 +12,8 @@
  *                    auto-approval path in videoReviewIpc.cjs — both through this module
  *                    (writeDecision; single writer unchanged). Carries `by` provenance:
  *                    { via: 'human' | 'script', caller?: { pipeline?, runId?, step? } }.
+ *                    { decision: 'cancel' } is the owner's "do not build this draft": no note, no at,
+ *                    nothing deleted; writeMaterial then refuses until a newer dispatch.
  *                    Also { decision: 'superseded', supersededBy } (writeSuperseded): a waiting
  *                    draft replaced by another entry for the same video. Internal only: never a
  *                    public decision, nothing is deleted, and the Video page's list
@@ -40,7 +42,7 @@ const REVIEW_IMAGE_BYTES_MAX = 2 * 1024 * 1024;
 const NOTE_MAX = 2000;
 const AT_MAX = 40;
 const STAGE_MAX = 40;
-const DECISIONS = Object.freeze(['approve', 'changes']);
+const DECISIONS = Object.freeze(['approve', 'changes', 'cancel']);
 const IMAGE_NAME_RE = /^image-\d+\.(png|jpg|webp)$/;
 
 /** Strictly increasing ISO stamps, so records written in the same ms still order. */
@@ -88,12 +90,12 @@ const ms = (iso) => {
   return Number.isFinite(t) ? t : -Infinity;
 };
 
-const DECISION_STATUS = new Map([['approve', 'approved'], ['superseded', 'superseded']]);
+const DECISION_STATUS = new Map([['approve', 'approved'], ['cancel', 'cancelled'], ['superseded', 'superseded']]);
 
 /**
  * reviewStatus({ dispatch, material, decision }) -> 'building' | 'waiting' |
- * 'approved' | 'changes-requested' | 'superseded' | null. Pure. The newest record wins; ties
- * go to the later lifecycle step. A 'final' dispatch never outranks a decision.
+ * 'approved' | 'changes-requested' | 'cancelled' | 'superseded' | null. Pure. The newest record
+ * wins; ties go to the later lifecycle step. A 'final' dispatch never outranks a decision.
  */
 function reviewStatus(records) {
   const { dispatch = null, material = null, decision = null } = records || {};
@@ -138,7 +140,8 @@ async function recordDispatch(cwd, entryId, input = {}) {
 /**
  * writeMaterial(cwd, entryId, { text, images: [{ bytes: Buffer }] })
  *   -> { ok: true, path, material } | { ok: false, error }
- * Replaces the previous material and images. Refused without dispatch.json.
+ * Replaces the previous material and images. Refused without dispatch.json, and while a
+ * cancel is newer than the dispatch: the review job may still run after the cancel.
  */
 async function writeMaterial(cwd, entryId, input = {}) {
   if (!validEntryId(entryId)) return { ok: false, error: 'invalid entryId' };
@@ -159,8 +162,11 @@ async function writeMaterial(cwd, entryId, input = {}) {
     exts.push(ext);
   }
   const dir = reviewDir(cwd, entryId);
-  const dispatch = await readJsonOr(path.join(dir, 'dispatch.json'), null);
+  const { dispatch, decision } = await readRecords(dir);
   if (!dispatch) return { ok: false, error: 'no dispatch for this entry' };
+  if (decision && decision.decision === 'cancel' && ms(decision.decidedAt) > ms(dispatch.dispatchedAt)) {
+    return { ok: false, error: 'this draft was cancelled' };
+  }
 
   const names = exts.map((ext, i) => `image-${i + 1}.${ext}`);
   for (let i = 0; i < names.length; i++) {
@@ -215,6 +221,7 @@ function validBy(by) {
 
 /**
  * writeDecision(cwd, entryId, { decision, note, at, by? }) — the human decision.
+ * 'changes' takes a note, 'approve' an at, 'cancel' neither.
  *   -> { ok: true, path, decision } | { ok: false, error }
  */
 async function writeDecision(cwd, entryId, input = {}) {
@@ -222,13 +229,13 @@ async function writeDecision(cwd, entryId, input = {}) {
   const { decision, note, at } = input || {};
   const by = validBy(input && input.by);
   if (!by) return { ok: false, error: BY_ERROR };
-  if (!DECISIONS.includes(decision)) return { ok: false, error: "decision must be 'approve' or 'changes'" };
+  if (!DECISIONS.includes(decision)) return { ok: false, error: "decision must be 'approve', 'changes' or 'cancel'" };
   const record = { entryId, decision, by };
   if (decision === 'changes') {
     const n = typeof note === 'string' ? note.replace(/\s*[\r\n]+\s*/g, ' ').trim() : '';
     if (n.length < 1 || n.length > NOTE_MAX) return { ok: false, error: `note must be 1-${NOTE_MAX} chars` };
     record.note = n;
-  } else {
+  } else if (decision === 'approve') {
     if (typeof at !== 'string' || at.length < 1 || at.length > AT_MAX || /[\r\n]/.test(at)) {
       return { ok: false, error: `at must be a 1-${AT_MAX} char single line` };
     }

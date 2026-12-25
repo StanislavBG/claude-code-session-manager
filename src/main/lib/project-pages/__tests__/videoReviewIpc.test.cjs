@@ -112,9 +112,70 @@ test('a superseded entry leaves review-list, stays in the store, and cannot be d
   expect((await videoReview.readReview(cwd, ENTRY)).status).toBe('superseded');
 });
 
+// ── cancel
+const entryDir = (cwd) => path.join(cwd, 'session-manager-operations', 'project-pages', 'videos', ENTRY);
+const filesOf = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true })
+  .filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort()
+  .map((f) => [f, fs.readFileSync(path.join(dir, f), 'base64')]));
+
+test('cancel writes decision.json only: no run, every other file unchanged, a saved video included', async () => {
+  const { cwd, deps, decide } = await setup();
+  fs.writeFileSync(path.join(entryDir(cwd), 'index.html'), '<p>v</p>');
+  fs.writeFileSync(path.join(entryDir(cwd), 'meta.json'), '{}');
+  const before = filesOf(entryDir(cwd));
+  const r = await decide({ decision: 'cancel' });
+  const decision = { entryId: ENTRY, decision: 'cancel', by: { via: 'human' }, decidedAt: expect.any(String) };
+  expect(r).toEqual({ ok: true, decision });
+  const { [path.join('review', 'decision.json')]: written, ...rest } = filesOf(entryDir(cwd));
+  expect(JSON.parse(Buffer.from(written, 'base64'))).toEqual(r.decision);
+  expect(rest).toEqual(before);
+  expect(deps.createPrd).not.toHaveBeenCalled();
+  expect(deps.appendResponseEventWithReason).not.toHaveBeenCalled();
+});
+
+test('cancel works with a closed session and without dispatch.json', async () => {
+  const closed = await setup({ epicStatus: 'completed' });
+  expect((await closed.decide({ decision: 'cancel' })).ok).toBe(true);
+  const bare = await setup();
+  fs.rmSync(path.join(entryDir(bare.cwd), 'review', 'dispatch.json'));
+  expect((await bare.decide({ decision: 'cancel' })).ok).toBe(true);
+  expect((await videoReview.readReview(bare.cwd, ENTRY)).status).toBe('cancelled');
+});
+
+test('cancel is refused when the entry is not waiting or a decide is in flight', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const { cwd, decide, retry } = await setup({ createPrd: vi.fn(async () => { await gate; return { ok: true }; }) });
+  const first = decide({ decision: 'approve' });
+  expect(await decide({ decision: 'cancel' })).toEqual({ ok: false, error: 'a decision or retry for this entry is already in progress' });
+  release();
+  expect((await first).ok).toBe(true);
+  expect(await decide({ decision: 'cancel' })).toEqual({ ok: false, error: `entry ${ENTRY} is not waiting for review (approved)` });
+  expect((await videoReview.readReview(cwd, ENTRY)).status).toBe('approved');
+  const again = await setup();
+  expect((await again.decide({ decision: 'cancel' })).ok).toBe(true);
+  for (const p of [{ decision: 'cancel' }, { decision: 'approve' }]) {
+    expect(await again.decide(p)).toEqual({ ok: false, error: `entry ${ENTRY} is not waiting for review (cancelled)` });
+  }
+  expect(await retry()).toEqual({ ok: false, error: NOT_RETRYABLE_ERROR });
+});
+
+test('review-list and video.reviews: a cancelled entry is left out, unless it has a saved video', async () => {
+  const { cwd, handlers, decide } = await setup();
+  require('../../../config.cjs').addAllowedRoot(cwd);
+  const op = require('../../agentOps/ops/media.cjs').find((o) => o.name === 'video.reviews');
+  const lists = async () => [await handlers['project-videos:review-list']({}, { cwd }), await op.run({ cwd }, {})];
+  expect((await decide({ decision: 'cancel' })).ok).toBe(true);
+  expect(await lists()).toEqual([[], []]);
+  expect(await videoReview.listReviews(cwd)).toHaveLength(1);
+  fs.writeFileSync(path.join(entryDir(cwd), 'meta.json'), '{}');
+  for (const list of await lists()) expect(list).toMatchObject([{ entryId: ENTRY, status: 'cancelled', canRetry: false }]);
+});
+
 test('schemas are strict; entryId matches ENTRY_ID_RE; note at most 2000 chars', () => {
   const ok = { cwd: '/p', entryId: 'vid-1', decision: 'approve' };
   expect(schemas.projectVideosReviewDecide.parse(ok)).toEqual(ok);
+  expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, decision: 'cancel' }).success).toBe(true);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, extra: 1 }).success).toBe(false);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, entryId: '_character' }).success).toBe(false);
   expect(schemas.projectVideosReviewDecide.safeParse({ ...ok, decision: 'approved' }).success).toBe(false);
@@ -746,6 +807,28 @@ for (const ref of ['post:a', undefined]) {
     expect((await p.review('vid-old')).decision).toMatchObject({ decision: 'superseded', supersededBy: 'vid-new', by: { via: 'script', caller } });
     expect(p.createPrd).toHaveBeenCalledTimes(1);
     expect(p.deps.appendAuditEvent.mock.calls.map((c) => c[1].supersededBy)).toEqual([undefined, 'vid-new']);
+  });
+
+  test(`retry ${name}: a cancelled draft is never approved, and its waiting duplicates are closed, a closed session's too`, async () => {
+    const p = await scriptedProject();
+    for (const id of ['vid-1', 'vid-2', 'vid-3']) await p.add(id, { ref });
+    p.sessions['e-vid-1'].status = 'completed';
+    expect((await p.handlers['project-videos:review-decide']({}, { cwd: p.cwd, entryId: 'vid-3', decision: 'cancel' })).ok).toBe(true);
+    for (let i = 0; i < 2; i++) expect(await p.run()).toEqual({ approved: [], failed: [] });
+    expect(await Promise.all(['vid-1', 'vid-2', 'vid-3'].map(p.status))).toEqual(['superseded', 'superseded', 'cancelled']);
+    expect((await p.review('vid-2')).decision).toMatchObject({ supersededBy: 'vid-3', by: { via: 'script', caller } });
+    expect(p.createPrd).not.toHaveBeenCalled();
+    if (ref) expect((await require('../scriptedEntries.cjs').findScriptedByRef(p.cwd, ref, p.deps)).entry.entryId).toBe('vid-3');
+  });
+
+  test(`retry ${name}: a draft saved after the cancel is ${ref ? 'closed' : 'a new request and is built'}`, async () => {
+    const p = await scriptedProject();
+    await p.add('vid-old', { ref });
+    expect((await videoReview.writeDecision(p.cwd, 'vid-old', { decision: 'cancel' })).ok).toBe(true);
+    await p.add('vid-later', { ref });
+    expect((await p.run()).approved).toEqual(ref ? [] : ['vid-later']);
+    expect(await p.status('vid-later')).toBe(ref ? 'superseded' : 'approved');
+    expect(await p.status('vid-old')).toBe('cancelled');
   });
 
   test(`retry ${name}: a winner whose final job failed hands over to the waiting duplicate`, async () => {

@@ -79,7 +79,7 @@ const SPECS = [
   ['video.reviews', 'get', 'videoReviews', s.projectVideosReviewList, 'List Project Video review entries with job state + canRetry.'],
   ['video.styles', 'get', 'stylesList', s.projectVideosStylesList, 'List saved video styles for a project.'],
   ['video.script_switch', 'get', 'scriptSwitch', s.videosScriptSwitchGet, "Read 'Scripts may run Demo Video' (set it with the video_script_switch_set tool)."],
-  ['video.review_decide', 'set', 'videoDecide', s.projectVideosReviewDecide, 'Approve or ask for changes on a video review entry.', false],
+  ['video.review_decide', 'set', 'videoDecide', s.projectVideosReviewDecide, 'Approve, ask for changes on, or cancel a video review entry. Cancel starts no job, deletes nothing and needs no human quote.', false],
   ['video.review_retry', 'set', 'videoRetry', s.projectVideosReviewRetry, 'Retry an approved entry whose final run failed.', false],
   ['video.styles_save', 'set', 'stylesSave', s.projectVideosStylesSave, 'Save a video style from a reference entry.', false],
   ['voice.approve', 'set', 'voiceApprove', s.voicesApprove, 'Approve a library voice for this project.', false],

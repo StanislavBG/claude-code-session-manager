@@ -16,12 +16,14 @@
  *              build-pass `style` / `voice` picks, which replace the recorded press's lines.
  *   changes  — re-runs the review stage with the owner's note, then writes
  *              decision.json with the note.
+ *   cancel   — writes decision.json only: no run, nothing deleted. Works when the
+ *              Epic is closed or dispatch.json is missing.
  *
  *   retry    — an approved entry whose final run failed: re-dispatches the
  *              final stage with the recorded approval `at` and inputs; writes
  *              no decision; archives the old failed slug (best effort).
  *
- * A decision is written only after an ok dispatch. One decide/retry per entry
+ * An approve or changes decision is written only after an ok dispatch. One decide/retry per entry
  * at a time (module-level in-flight set), so a double click dispatches one run.
  * review-list adds each entry's `job` (jobStatusesBySlug for dispatch.slug, or
  * null) and `canRetry` (retryable()).
@@ -166,6 +168,11 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
     if (!rev || rev.status !== 'waiting') {
       return { ok: false, error: `entry ${entryId} is not waiting for review (${rev ? rev.status : 'no review'})` };
     }
+    if (decision === 'cancel') {
+      const cancelled = await videoReview.writeDecision(cwd, entryId, { decision: 'cancel', ...(by ? { by } : {}) });
+      if (!cancelled || cancelled.ok !== true) return { ok: false, error: (cancelled && cancelled.error) || 'the decision was not recorded' };
+      return { ok: true, decision: cancelled.decision };
+    }
     const dispatch = rev.dispatch && epicId ? { ...rev.dispatch, epicId } : rev.dispatch;
     if (!dispatch || typeof dispatch.macroId !== 'string' || !dispatch.macroId) {
       return { ok: false, error: `entry ${entryId} has no recorded tool run` };
@@ -258,8 +265,7 @@ async function rebuildWithScript(deps, { cwd, entryId, script, style, voice, sav
   if (inFlight.has(key)) return { ok: false, error: IN_FLIGHT_ERROR };
   inFlight.add(key);
   try {
-    const { opsPath } = require('../opsOwnership.cjs');
-    if (!fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'))) {
+    if (!hasSavedVideo(cwd, entryId)) {
       return { ok: false, error: `entry ${entryId} is not a finished video` };
     }
     const rev = await videoReview.readReview(cwd, entryId);
@@ -341,11 +347,22 @@ async function autoApproveScripted(cwd, entryId, { caller, epicId } = {}) {
   return { ok: true, stage: result.stage || 'final', slug: result.slug };
 }
 
-/** The review list + job state the review-list channel returns (also the video.reviews agent op). Superseded entries are left out. */
+/** A saved video (videos/<id>/meta.json). */
+function hasSavedVideo(cwd, entryId) {
+  const { opsPath } = require('../opsOwnership.cjs');
+  return fs.existsSync(opsPath(cwd, 'project-pages', 'videos', entryId, 'meta.json'));
+}
+
+/**
+ * The review list + job state the review-list channel returns (also the video.reviews agent op).
+ * Superseded entries are left out, and so is a cancelled one without a saved video. A cancelled entry
+ * with one stays: the Video page finds a video's tool, script and Regenerate target only here.
+ */
 async function listReviews(deps, cwd) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const reviews = await videoReview.listReviews(cwd);
-  const list = (Array.isArray(reviews) ? reviews : []).filter((r) => r.status !== 'superseded');
+  const list = (Array.isArray(reviews) ? reviews : [])
+    .filter((r) => r.status !== 'superseded' && (r.status !== 'cancelled' || hasSavedVideo(cwd, r.entryId)));
   const jobs = await jobsFor(deps, cwd, list);
   return list.map((r) => {
     const job = jobOf(jobs, r);

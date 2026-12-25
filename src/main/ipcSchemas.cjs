@@ -1194,7 +1194,7 @@ const projectVideosRebuildWithScript = z.object({
 const projectVideosReviewDecide = z.object({
   cwd: z.string().min(1).max(4096),
   entryId,
-  decision: z.enum(['approve', 'changes']),
+  decision: z.enum(['approve', 'changes', 'cancel']),
   note: z.string().max(2000).optional(),
   // Video Studio approve only: the owner's edited video-script/v1 JSON (built verbatim), and the
   // build-pass Look / Voice picks made after the draft.

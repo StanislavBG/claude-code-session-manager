@@ -51,7 +51,7 @@ function entry(id, { min = -30, status = 'waiting', supersededBy, saved = false,
     extraInstructions: lines.join('\n'), dispatchedAt: at(min - 5),
   });
   if (status !== 'building') write(path.join(dir, 'review', 'material.json'), { entryId: id, text: 't', images: [], savedAt: at(min) });
-  const decision = { approved: 'approve', 'changes-requested': 'changes', superseded: 'superseded' }[status];
+  const decision = { approved: 'approve', 'changes-requested': 'changes', superseded: 'superseded', cancelled: 'cancel' }[status];
   if (decision) write(path.join(dir, 'review', 'decision.json'), { entryId: id, decision, supersededBy, decidedAt: at(min + 1) });
   if (saved) {
     write(path.join(dir, 'index.html'), '<p>v</p>');
@@ -245,6 +245,14 @@ describe('findScriptedByRef', () => {
     scripted('vid-x', { ref: 'loop', status: 'superseded', supersededBy: 'vid-y' });
     scripted('vid-y', { ref: 'loop', status: 'superseded', supersededBy: 'vid-x' });
     expect(await findScriptedByRef(cwd, 'loop', deps)).toBeNull();
+  });
+
+  test('a cancelled entry is still the hit for its ref, its superseded duplicate resolves to it, and it never wins', async () => {
+    scripted('vid-cancel', { ref: 'r', min: -30, status: 'cancelled' });
+    expect((await findScriptedByRef(cwd, 'r', deps)).entry).toMatchObject({ entryId: 'vid-cancel', status: 'cancelled' });
+    scripted('vid-dup', { ref: 'r', min: -10, status: 'superseded', supersededBy: 'vid-cancel' });
+    expect(await refId('r')).toBe('vid-cancel');
+    expect(await winnerId('vid-dup')).toBeNull();
   });
 
   test('a run record with no folder is found', async () => {

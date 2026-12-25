@@ -17,6 +17,10 @@
  * then it stays waiting, so it can take over when the winner's final job
  * failed or its approval failed MAX_FAILURES times in this process.
  *
+ * A cancel by the owner covers the video, not just the entry: a waiting
+ * duplicate of a cancelled entry is closed too, never approved. Without an
+ * externalRef, a draft saved after the cancel is a new request and is built.
+ *
  * Every waiting video of a project is approved in the same pass; the scheduler
  * queues the builds. "Already building" (this same video) just waits for a
  * later pass and is no failure.
@@ -86,40 +90,43 @@ async function failedFinalIds(cwd) {
 }
 
 /**
- * The other entries for the same video: `built` (approved or saved) and
- * `waiting`. scriptedEntries groups entries without an externalRef only while
- * they wait, so an approved one counts here only when it was approved after
- * this draft was saved: the two were waiting side by side.
+ * The other entries for the same video: `built` (approved or saved),
+ * `cancelled` and `waiting`. scriptedEntries groups entries without an externalRef only while
+ * they wait, so an approved or cancelled one counts here only when that was decided
+ * after this draft was saved: the two were waiting side by side.
  */
 async function groupFor(cwd, self, entries, videoReview) {
   const { sameRefless } = require('./scriptedEntries.cjs');
   const built = [];
+  const cancelled = [];
   const waiting = [];
   for (const e of entries) {
     if (e.entryId === self.entryId) continue;
     const same = self.externalRef ? e.externalRef === self.externalRef : !e.externalRef && sameRefless(self, e);
     if (!same || e.status === 'superseded') continue;
-    if (e.status === 'approved' || isSaved(cwd, e.entryId)) {
+    const isCancelled = e.status === 'cancelled';
+    if (isCancelled || e.status === 'approved' || isSaved(cwd, e.entryId)) {
       if (!self.externalRef) {
         const decision = (await videoReview.readReview(cwd, e.entryId))?.decision;
-        if (decision?.decision !== 'approve' || !(ms(decision.decidedAt) > ms(self.savedAt))) continue;
+        if (decision?.decision !== (isCancelled ? 'cancel' : 'approve') || !(ms(decision.decidedAt) > ms(self.savedAt))) continue;
       }
-      built.push(e);
+      (isCancelled ? cancelled : built).push(e);
     } else if (e.status === 'waiting') waiting.push(e);
   }
-  return { built, waiting };
+  return { built, cancelled, waiting };
 }
 
 /** -> { closeFor: entry } (a duplicate of it) | { build: entry | null } (null = every member was given up). */
 async function chooseFor(cwd, self, entries, lookup) {
   if (isSaved(cwd, self.entryId)) return { build: gaveUp(cwd, self) ? null : self }; // a rebuild of its own video
-  const { built, waiting } = await groupFor(cwd, self, entries, lookup.videoReview);
+  const { built, cancelled, waiting } = await groupFor(cwd, self, entries, lookup.videoReview);
   let standing = built.filter((e) => isSaved(cwd, e.entryId));
   if (!standing.length && built.length) {
     const failed = await failedFinalIds(cwd);
     standing = built.filter((e) => !failed.has(e.entryId));
   }
   if (standing.length) return { closeFor: newest(standing) };
+  if (cancelled.length) return { closeFor: newest(cancelled) };
   const candidates = [self, ...waiting].filter((e) => !gaveUp(cwd, e));
   // A failed approved winner hands over to the newest waiting entry, like one that was given up.
   const winner = built.length ? null : await require('./scriptedEntries.cjs').winnerOf(cwd, self, lookup);
@@ -280,7 +287,7 @@ async function settle(cwd, entry, deps) {
 /**
  * settleScriptedEntry(cwd, entry, deps) -> { ok, stage?, slug?, supersededBy?, waitingFor?, waiting?, error?, activeSlug? }
  *   ok + stage/slug      approved, its final build is queued
- *   ok + supersededBy    closed as a duplicate of that entry
+ *   ok + supersededBy    closed as a duplicate of that entry (built or cancelled)
  *   waitingFor           left waiting: that entry is the one to build
  *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason); no failure
  *   error (activeSlug)   the approval failed (something else is building)

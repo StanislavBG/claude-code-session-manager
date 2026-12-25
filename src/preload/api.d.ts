@@ -2368,8 +2368,8 @@ export interface ProjectPagesGetResult {
 // Mirrors src/main/lib/project-pages/videoReview.cjs (readReview / listReviews) and
 // src/main/lib/project-pages/videoReviewIpc.cjs (project-videos:review-list / review-decide / review-retry).
 
-/** Lifecycle of one Video tool entry's human review step. */
-export type VideoReviewStatus = 'building' | 'waiting' | 'approved' | 'changes-requested';
+/** Lifecycle of one Video tool entry's human review step. 'cancelled' is listed only for an entry that has a saved video. */
+export type VideoReviewStatus = 'building' | 'waiting' | 'approved' | 'changes-requested' | 'cancelled';
 
 /** dispatch.json — the tool run that is building (or last built) the entry. */
 export interface VideoReviewDispatch {
@@ -2401,7 +2401,7 @@ export interface VideoReviewMaterial {
 /** decision.json — the human decision (written only by review-decide). */
 export interface VideoReviewDecision {
   entryId: string;
-  decision: 'approve' | 'changes';
+  decision: 'approve' | 'changes' | 'cancel';
   /** Present when decision === 'changes'. */
   note?: string;
   /** Local-time stamp ('2026-11-22 13:05 PST'), present when decision === 'approve'. */
@@ -2476,7 +2476,8 @@ export interface VideoReviewListPayload {
 export interface VideoReviewDecidePayload {
   cwd: string;
   entryId: string;
-  decision: 'approve' | 'changes';
+  /** 'cancel' records the choice only: no run starts and nothing is deleted. */
+  decision: 'approve' | 'changes' | 'cancel';
   /** Required (non-blank, at most 2000 chars) when decision === 'changes'. */
   note?: string;
   /** Approve only (Video Studio): the owner's edited `video-script/v1` JSON, saved as review/script.json and built verbatim. */
@@ -2490,7 +2491,9 @@ export interface VideoReviewDecidePayload {
 }
 
 export type VideoReviewDecideResult =
-  | { ok: true; slug: string; stage: string; decision: VideoReviewDecision }
+  | { ok: true; slug: string; stage: string; decision: VideoReviewDecision & { decision: 'approve' | 'changes' } }
+  /** A cancel starts no run, so it has no slug or stage. */
+  | { ok: true; slug?: undefined; stage?: undefined; decision: VideoReviewDecision & { decision: 'cancel' } }
   | { ok: false; error: string };
 
 /** Re-build a finished video from an edited `video-script/v1` (one final run, replacing the entry). */

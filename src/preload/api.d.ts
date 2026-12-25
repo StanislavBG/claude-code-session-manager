@@ -385,6 +385,8 @@ export interface MacroJobRun {
   state: MacroJobState;
   /** Raw queue status; 'awaiting_review' when the run's entry waits on the human. */
   status: 'awaiting_review' | (string & {});
+  /** Set only while status is 'awaiting_review': true when the app approves this draft itself, so nobody is asked. */
+  autoApproves?: boolean;
   reason: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -397,6 +399,8 @@ export interface MacroJobStatus {
   state: MacroJobState;
   /** Raw queue status; a project Video tool whose entry waits on the human reports 'awaiting_review'. */
   status: 'awaiting_review' | (string & {});
+  /** Set only while status is 'awaiting_review': true when the app approves this draft itself, so nobody is asked. */
+  autoApproves?: boolean;
   reason?: string | null;
   /** Project Video tool only: the video entry this run feeds (null when none matched). */
   entryId?: string | null;
@@ -2443,6 +2447,8 @@ export interface VideoReview {
   job: VideoReviewJob | null;
   /** True only for an approved entry whose recorded final-stage run ended failed (retryable()). */
   canRetry: boolean;
+  /** True only for a waiting script-started draft the app approves itself (scriptedApprovalRetry.autoApprovingIds); reviewList always sets it. */
+  autoApproves?: boolean;
   /** The saved review/script.json (the approved `video-script/v1`), or null/absent when none was saved. */
   script?: VideoReviewScript | null;
 }

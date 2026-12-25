@@ -32,7 +32,8 @@
  * Every press runs the review stage (reviewStage: true — no video without a
  * script) and its prompt names 'Script format: video-script/v1'; body
  * reviewFirst is still accepted and ignored. The review-write route
- * auto-approves the draft for a ledger-owned entry (projectHomeAdminRoutes.cjs).
+ * auto-approves the draft of any script-started entry (scriptedEntries.cjs), in
+ * the run record or not (projectHomeAdminRoutes.cjs).
  * Success: 200 { ok, entryId, epicId, slug, stage }, the run recorded with
  * videoScriptPress.recordScriptRun and one 'admin_video_script_run' audit
  * event. A launch failure, or a result without entryId, is 503. So is a launch

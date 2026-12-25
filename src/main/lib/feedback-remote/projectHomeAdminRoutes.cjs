@@ -415,8 +415,8 @@ function newVideoId() {
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ findScriptRun?: Function, autoApproveScripted?: Function, appendAuditEvent?: Function }} [deps]
- *   injected for tests; defaults are videoScriptPress / videoReviewIpc / auditLog.
+ * @param {{ autoApproveScripted?: Function, appendAuditEvent?: Function }} [deps]
+ *   injected for tests; defaults are videoReviewIpc / auditLog.
  */
 function registerAdminRoute(adminHttp, deps = {}) {
   // POST /admin/project-home/pages/write {cwd, pageId, title, topic?, html}

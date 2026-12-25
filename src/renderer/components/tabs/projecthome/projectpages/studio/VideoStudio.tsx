@@ -39,7 +39,7 @@ import {
 } from '../composerTemplates'
 import type { ProjectVideoEntry } from '../../../../../lib/projectPages/useProjectPagesOutput'
 import type { Macro, MacroJobStatus, VideoReview, VoiceLibraryEntry } from '../../../../../../preload/api'
-import { CancelDraftButton } from '../VideoReviewPanel'
+import { AUTO_APPROVES_TEXT, CancelDraftButton } from '../VideoReviewPanel'
 import { StudioShell, STUDIO_PRIMARY, STUDIO_SECONDARY, STUDIO_LABEL, type StageMark, type StudioStage } from './StudioShell'
 import { BriefStage, lengthLabel } from './BriefStage'
 import { ScriptStage } from './ScriptStage'
@@ -501,7 +501,9 @@ export function VideoStudio({
         : phase !== 'idle'
           ? { text: 'Building', tone: 'neutral' }
           : sState === 'ready' || sState === 'edited'
-            ? { text: 'Script waiting for your OK', tone: 'accent' }
+            ? review?.autoApproves
+              ? { text: AUTO_APPROVES_TEXT, tone: 'neutral' }
+              : { text: 'Script waiting for your OK', tone: 'accent' }
             : sState === 'stale'
               ? { text: 'Script is stale', tone: 'warn' }
               : { text: SCRIPT_STATE_LABEL[sState], tone: 'neutral' }

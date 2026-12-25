@@ -89,7 +89,7 @@ test('review-list returns listReviews for a validatePath-checked cwd', async () 
   const { cwd, handlers, deps } = await setup();
   const r = await handlers['project-videos:review-list']({}, { cwd });
   expect(deps.validatePath).toHaveBeenCalledWith(cwd);
-  expect(r).toEqual((await videoReview.listReviews(cwd)).map((e) => ({ ...e, job: null, canRetry: false })));
+  expect(r).toEqual((await videoReview.listReviews(cwd)).map((e) => ({ ...e, job: null, canRetry: false, autoApproves: false })));
   expect(r[0]).toMatchObject({ entryId: ENTRY, status: 'waiting' });
 });
 
@@ -1185,4 +1185,75 @@ test('closed session: the default launcher passes the payload and onLateResult t
   } finally {
     spy.mockRestore();
   }
+});
+
+// ── autoApproves: which waiting drafts the app approves itself ──
+const { listReviews: listWithJobs } = require('../videoReviewIpc.cjs');
+
+/** entryId -> autoApproves, from the review-list channel. */
+const autoOf = async (p) => Object.fromEntries((await p.handlers['project-videos:review-list']({}, { cwd: p.cwd })).map((r) => [r.entryId, r.autoApproves]));
+
+test('autoApproves: only a waiting script-started draft; the job status carries the same answer', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-script', { ref: 'post:a' });
+  // The job status reads the Epic index from disk, which this project keeps in memory: list the run instead.
+  videoScriptPress.recordScriptRun(p.cwd, { entryId: 'vid-script', epicId: 'e-vid-script', slug: 'draft-vid-script', kind: 'Blog post', at: new Date().toISOString() });
+  await p.add('vid-mine', { source: { macroId: DEMO, producer: 'new-epic-ui' } });
+  await p.dispatch('vid-drafting', { ref: 'post:b' });
+  expect(await autoOf(p)).toEqual({ 'vid-script': true, 'vid-mine': false, 'vid-drafting': false });
+
+  const statuses = async () => {
+    const [st] = await require('../../persona-macro/macroJobStatus.cjs').macroJobStatuses({ cwd: p.cwd }, {
+      loadJobs: async () => ['vid-script', 'vid-mine'].map((id) => ({ slug: `draft-${id}`, macroId: DEMO, cwd: p.cwd, status: 'completed' })),
+      readHistoryTail: async () => '',
+    });
+    return Object.fromEntries(st.runs.map((r) => [r.entryId, [r.status, r.autoApproves]]));
+  };
+  expect(await statuses()).toEqual({ 'vid-script': ['awaiting_review', true], 'vid-mine': ['awaiting_review', false] });
+  videoScriptPress.setVideoScriptSwitch(p.cwd, false, { via: 'ui' });
+  expect(await statuses()).toEqual({ 'vid-script': ['awaiting_review', false], 'vid-mine': ['awaiting_review', false] });
+  expect(await autoOf(p)).toEqual({ 'vid-script': false, 'vid-mine': false, 'vid-drafting': false });
+});
+
+test('autoApproves: false once approval gave up, true again for a new draft, false once approved', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-g', { ref: 'post:a' });
+  const bad = { autoApproveScripted: async () => ({ ok: false, error: 'boom' }) };
+  for (let i = 0; i < MAX_FAILURES - 1; i++) await p.run(bad);
+  expect(await autoOf(p)).toEqual({ 'vid-g': true });
+  await p.run(bad);
+  expect(await autoOf(p)).toEqual({ 'vid-g': false });
+  await new Promise((r) => setTimeout(r, 5));
+  await p.add('vid-g', { ref: 'post:a' });
+  expect(await autoOf(p)).toEqual({ 'vid-g': true });
+  expect((await p.run()).approved).toEqual(['vid-g']);
+  expect(await autoOf(p)).toEqual({ 'vid-g': false });
+});
+
+test('autoApproves: a failing script-started lookup still lists the drafts, false, with one log line', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-x', { ref: 'post:a' });
+  await p.add('vid-y', { ref: 'post:b' });
+  const writeLog = vi.fn();
+  const list = await listWithJobs({ loadJobs: async () => [], readActiveIndex: () => { throw new Error('unreadable'); }, writeLog }, p.cwd);
+  expect(list.map((r) => [r.entryId, r.autoApproves]).sort()).toEqual([['vid-x', false], ['vid-y', false]]);
+  expect(writeLog).toHaveBeenCalledTimes(1);
+});
+
+test('autoApproves: nothing is looked up with the switch off or nothing waiting; the reviews are read once', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-x', { ref: 'post:a' });
+  const listed = await videoReview.listReviews(p.cwd);
+  const readActiveIndex = vi.fn(p.deps.readActiveIndex);
+  const listReviews = vi.fn(async () => listed);
+  const deps = { loadJobs: async () => [], readActiveIndex, videoReview: { listReviews } };
+  expect((await listWithJobs(deps, p.cwd))[0].autoApproves).toBe(true);
+  expect(readActiveIndex).toHaveBeenCalledTimes(1);
+  expect(listReviews).toHaveBeenCalledTimes(1);
+  listReviews.mockResolvedValue(listed.map((r) => ({ ...r, status: 'approved' })));
+  await listWithJobs(deps, p.cwd);
+  listReviews.mockResolvedValue(listed);
+  videoScriptPress.setVideoScriptSwitch(p.cwd, false, { via: 'ui' });
+  expect((await listWithJobs(deps, p.cwd))[0].autoApproves).toBe(false);
+  expect(readActiveIndex).toHaveBeenCalledTimes(1);
 });

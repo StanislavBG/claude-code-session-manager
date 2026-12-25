@@ -30,7 +30,8 @@
  * An approve, changes or rebuild decision is written only after an ok dispatch. One decide/retry per entry
  * at a time (module-level in-flight set), so a double click dispatches one run.
  * review-list adds each entry's `job` (jobStatusesBySlug for dispatch.slug, or
- * null) and `canRetry` (retryable()).
+ * null), `canRetry` (retryable()) and `autoApproves` (scriptedApprovalRetry.autoApprovingIds:
+ * the app approves this waiting draft itself).
  *
  * deps: the same deps registerMacroJobIpc gets ({ schemas, validatePath,
  *       readActiveIndex, createPrd, loadJobs, archivePrd, ... }), plus
@@ -373,9 +374,10 @@ async function listReviews(deps, cwd) {
   const list = (Array.isArray(reviews) ? reviews : [])
     .filter((r) => r.status !== 'superseded' && (r.status !== 'cancelled' || hasSavedVideo(cwd, r.entryId)));
   const jobs = await jobsFor(deps, cwd, list);
+  const autoIds = await require('./scriptedApprovalRetry.cjs').autoApprovingIds(cwd, list, deps);
   return list.map((r) => {
     const job = jobOf(jobs, r);
-    return { ...r, job, canRetry: retryable(r, job) };
+    return { ...r, job, canRetry: retryable(r, job), autoApproves: autoIds.has(r.entryId) };
   });
 }
 

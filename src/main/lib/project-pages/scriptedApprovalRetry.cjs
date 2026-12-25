@@ -10,6 +10,8 @@
  *   - retryScriptedApprovals (index.cjs: 30 s after boot, then every 5 min),
  *     for every waiting script-started entry of each project whose 'Scripts
  *     may run Demo Video' switch is on.
+ * autoApprovingIds answers which waiting entries that will happen to, for the
+ * review list and the job status.
  *
  * Several entries for one video build once: the winner is approved, and a
  * duplicate is closed (videoReview.writeSuperseded) only when another entry of
@@ -355,4 +357,28 @@ async function retryScriptedApprovals(deps = {}) {
   return out;
 }
 
-module.exports = { settleScriptedEntry, retryScriptedApprovals, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck]) c.clear(); } };
+/**
+ * autoApprovingIds(cwd, reviews, deps?) -> Set of the entry ids among `reviews` (videoReview.listReviews
+ * records the caller already read) that the app approves without a person: waiting, script-started, the
+ * project's switch on and not given up. Reads nothing more when nothing waits or the switch is off.
+ * Never throws: a failed lookup logs one line and answers an empty set.
+ * deps: { videoScriptPress?, readActiveIndex?, writeLog? }.
+ */
+async function autoApprovingIds(cwd, reviews, deps = {}) {
+  try {
+    if (!reviews.some((r) => r.status === 'waiting')) return new Set();
+    const press = deps.videoScriptPress || require('./videoScriptPress.cjs');
+    if (!press.isVideoScriptSwitchOn(cwd)) return new Set();
+    const entries = await require('./scriptedEntries.cjs').listScriptedEntries(cwd, {
+      videoScriptPress: press,
+      readActiveIndex: deps.readActiveIndex,
+      videoReview: { listReviews: async () => reviews },
+    });
+    return new Set(entries.filter((e) => e.status === 'waiting' && !gaveUp(cwd, e)).map((e) => e.entryId));
+  } catch (e) {
+    logError(deps, 'script-started entries could not be listed for the review list', { cwd, error: e?.message });
+    return new Set();
+  }
+}
+
+module.exports = { settleScriptedEntry, retryScriptedApprovals, autoApprovingIds, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck]) c.clear(); } };

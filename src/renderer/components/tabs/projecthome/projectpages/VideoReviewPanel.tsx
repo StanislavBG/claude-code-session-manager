@@ -252,10 +252,14 @@ export interface VideoReviewPanelProps {
   /**
    * Demo Video scripts are decided in the Video Studio: with this set, a waiting or retryable
    * builtin-demo-video review shows a compact `Script waiting for your OK` / `Build failed` row with
-   * an open button, and Cancel draft while it waits, instead of the Approve / Retry card.
+   * an open button, and Cancel draft while it waits, instead of the Approve / Retry card. A draft
+   * the app approves itself (`autoApproves`) says so instead of asking.
    */
   onOpenStudio?: (entryId: string) => void
 }
+
+/** Shown for a waiting draft the app approves itself (VideoReview.autoApproves). */
+export const AUTO_APPROVES_TEXT = 'Script ready, building starts by itself'
 
 const STUDIO_MACRO_ID = 'builtin-demo-video'
 
@@ -272,12 +276,13 @@ function StudioRow({
 }) {
   const failed = review.canRetry
   const building = !failed && review.status !== 'waiting'
-  const head = failed ? 'Build failed' : building ? (review.dispatch?.stage === 'final' ? 'Building from the approved script' : 'Drafting the script') : 'Script waiting for your OK'
+  const needsOk = !failed && !building && !review.autoApproves
+  const head = failed ? 'Build failed' : building ? (review.dispatch?.stage === 'final' ? 'Building from the approved script' : 'Drafting the script') : needsOk ? 'Script waiting for your OK' : AUTO_APPROVES_TEXT
   return (
     <section
       data-testid="video-studio-row"
       data-entry={review.entryId}
-      className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-bg-hi px-4 py-2.5 ${failed ? 'border-red-400' : building ? 'border-rule-structural' : 'border-accent'}`}
+      className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-bg-hi px-4 py-2.5 ${failed ? 'border-red-400' : needsOk ? 'border-accent' : 'border-rule-structural'}`}
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[13.5px] font-semibold text-fg">{head}</span>

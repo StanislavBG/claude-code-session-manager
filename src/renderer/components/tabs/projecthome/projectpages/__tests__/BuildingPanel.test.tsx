@@ -284,6 +284,12 @@ describe('settledToast', () => {
     expect(text(r, [r], {})).toBe('Demo Video: waiting for your OK in Project Home ▸ Video')
   })
 
+  it('asks for no OK when the draft approves itself', () => {
+    const r = run('a', 'done', { entryId: 'vid-a', status: 'awaiting_review', finishedAt: at(5) })
+    expect(text({ ...r, autoApproves: true }, [r], { savedTitle: 'Saved title' })).toBeNull()
+    expect(text({ ...r, autoApproves: false }, [r], {})).toBe('Demo Video: waiting for your OK in Project Home ▸ Video')
+  })
+
   it('stays quiet for a review run whose entry already has its final run queued or running', () => {
     const r = run('a-review', 'done', { entryId: 'vid-a', finishedAt: at(5) })
     expect(text(r, [run('a-final', 'queued', { entryId: 'vid-a' }), r])).toBeNull()

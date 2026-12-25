@@ -190,6 +190,23 @@ describe('macroJobStatuses — runs of the macros that make videos', () => {
     expect([running.status, running.runs[0].status]).toEqual(['running', 'running']);
   });
 
+  it('autoApproves is set only on runs shown awaiting_review, from one lookup', async () => {
+    const calls = [];
+    const listed = ['a', 'b'].map((s) => ({ entryId: `vid-${s}`, status: 'waiting', dispatch: { slug: s, stage: 'review' } }));
+    const deps = {
+      macros: [TOOL], listReviews: async () => listed,
+      autoApprovingIds: async (cwd, reviews) => { calls.push([cwd, reviews]); return new Set(['vid-a']); },
+    };
+    const live = (macroId) => ['a', 'b'].map((s) => row(`1-${s}`, 'completed', { macroId, artifactPaths: material(`vid-${s}`) }));
+    const st = await run([...live(VIDEO), row('9-c', 'running')], deps);
+    expect(st.runs.map((r) => [r.slug, r.autoApproves]).sort()).toEqual([['1-a', true], ['1-b', false], ['9-c', undefined]]);
+    expect(calls).toEqual([[CWD, listed]]);
+    expect(await run([live('t1')[0]], deps)).toMatchObject({ entryId: 'vid-a', status: 'awaiting_review', autoApproves: true });
+    calls.length = 0;
+    await run([row('9-c', 'running')], deps);
+    expect(calls).toEqual([]);
+  });
+
   it('a page macro has no runs', async () => {
     const pages = [{ id: 'page', job: { entryKind: 'knowledge' } }];
     const st = await run([row('1-p', 'running', { macroId: 'page' })], { builtins: pages });

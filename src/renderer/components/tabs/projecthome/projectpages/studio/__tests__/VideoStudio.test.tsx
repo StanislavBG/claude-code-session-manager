@@ -83,6 +83,19 @@ describe('VideoStudio script stage', () => {
     expect(tid('studio-pill')?.textContent).toBe('Script waiting for your OK')
   })
 
+  it('a script that approves itself says so in a neutral pill, and can still be approved by hand', async () => {
+    await mount()
+    const accent = tid('studio-pill')!.className
+    act(() => root!.unmount())
+    container!.remove()
+    const { reviewDecide } = await mount({}, { ...REVIEW, autoApproves: true })
+    expect(tid('studio-pill')?.textContent).toBe('Script ready, building starts by itself')
+    expect(tid('studio-pill')!.className).not.toBe(accent)
+    click(tid('studio-approve'))
+    await flush()
+    expect(reviewDecide).toHaveBeenCalledTimes(1)
+  })
+
   it('an unedited approve sends no script, only the build-pass picks', async () => {
     const { reviewDecide } = await mount()
     click(tid('studio-approve'))

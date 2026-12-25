@@ -9,6 +9,8 @@
  * dispatch.json, matched by slug); a completed review-stage run whose entry is
  * waiting on the human reports status 'awaiting_review'. For every macro that
  * makes videos, one whose draft was cancelled reports status 'cancelled' (state stays 'done').
+ * A status or run shown 'awaiting_review' also carries autoApproves: true when the
+ * app approves that draft itself (scriptedApprovalRetry.autoApprovingIds).
  * A macro that makes videos (a tool, or a built-in with job.entryKind 'video')
  * also carries `runs`: every queued or running job, then its newest finished ones.
  *
@@ -141,6 +143,10 @@ function defaultListReviews(cwd) {
   return require('../project-pages/videoReview.cjs').listReviews(cwd);
 }
 
+function defaultAutoApprovingIds(cwd, reviews) {
+  return require('../project-pages/scriptedApprovalRetry.cjs').autoApprovingIds(cwd, reviews);
+}
+
 function defaultReadHistoryTail(cwd) {
   const { projectHistoryPath } = require('../scheduler/queueStore.cjs');
   return readTail(projectHistoryPath(cwd), HISTORY_TAIL_BYTES);
@@ -148,7 +154,7 @@ function defaultReadHistoryTail(cwd) {
 
 async function macroJobStatuses(
   { cwd } = {},
-  { loadJobs, readHistoryTail = defaultReadHistoryTail, builtins = BUILTIN_MACROS, macros = [], listReviews = defaultListReviews } = {},
+  { loadJobs, readHistoryTail = defaultReadHistoryTail, builtins = BUILTIN_MACROS, macros = [], listReviews = defaultListReviews, autoApprovingIds = defaultAutoApprovingIds } = {},
 ) {
   const jobBuiltins = (builtins || []).filter((m) => m && m.job && m.id);
   const builtinIds = new Set(jobBuiltins.map((m) => m.id));
@@ -201,6 +207,11 @@ async function macroJobStatuses(
       st.runs = runRows(mine, past).map((r) => toRun(r, known));
     }
     out.push(st);
+  }
+  const waiting = out.flatMap((st) => [st, ...(st.runs || [])]).filter((s) => s.status === AWAITING_REVIEW);
+  if (waiting.length) {
+    const autoIds = await autoApprovingIds(cwd, await loadReviews());
+    for (const s of waiting) s.autoApproves = autoIds.has(s.entryId);
   }
   return out;
 }

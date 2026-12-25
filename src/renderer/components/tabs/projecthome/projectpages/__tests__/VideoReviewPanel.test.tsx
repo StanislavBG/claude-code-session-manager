@@ -222,6 +222,17 @@ describe('VideoReviewPanel', () => {
       ['card', WAITING, 'video-review-card'],
       ['studio row', demo('demo-ep', 'waiting'), 'video-studio-row'],
     ]
+    it.each([[true, 'Script ready, building starts by itself'], [false, 'Script waiting for your OK']])('studio row, autoApproves %s: %s', async (autoApproves, head) => {
+      reviewList.mockResolvedValue([demo('demo-ep', 'waiting', { autoApproves })])
+      await mount({ onOpenStudio: vi.fn() })
+      const row = tid('video-studio-row')!
+      expect(row.querySelector('span span')?.textContent).toBe(head)
+      expect(row.classList.contains('border-accent')).toBe(!autoApproves)
+      expect(row.classList.contains('border-rule-structural')).toBe(autoApproves)
+      expect(tid('video-studio-open')?.textContent).toBe('Open the script')
+      expect(tid('video-draft-cancel')).not.toBeNull()
+    })
+
     const askAndConfirm = async () => {
       await click(tid('video-draft-cancel'))
       await click(tid('video-draft-cancel-yes'))

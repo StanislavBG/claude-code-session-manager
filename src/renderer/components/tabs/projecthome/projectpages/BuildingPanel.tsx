@@ -296,10 +296,10 @@ export function keepLaunch(status: MacroJobStatus | undefined): boolean {
 
 /**
  * The toast for a job `useJobSettled` reported, or null for none: a failure shows in the pane, a
- * cancelled draft was already answered where it was cancelled, and a
- * finished run whose entry has another run queued or running (a review run, then its final run) is
- * not the end of that video. A macro keeps one launch, so its title names the video only while no
- * other video was in play since that launch.
+ * cancelled draft was already answered where it was cancelled, a draft the app approves itself
+ * needs nobody's OK, and a finished run whose entry has another run queued or running (a review
+ * run, then its final run) is not the end of that video. A macro keeps one launch, so its title
+ * names the video only while no other video was in play since that launch.
  */
 export function settledToast({
   status,
@@ -318,6 +318,7 @@ export function settledToast({
   savedTitle: string | undefined
 }): string | null {
   if (status.state !== 'done' || status.status === 'cancelled') return null
+  if (status.status === 'awaiting_review' && status.autoApproves) return null
   if (status.entryId && runs?.some((r) => r.slug !== status.slug && r.entryId === status.entryId && isBuilding(r))) return null
   let title = savedTitle
   if (!title && launch) {

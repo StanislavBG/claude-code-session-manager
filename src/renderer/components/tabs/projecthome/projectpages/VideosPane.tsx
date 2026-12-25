@@ -770,7 +770,7 @@ export function VideosPane({
         .sort()
         .map((id) => {
           const runs = statusRuns(badgeJobStatus[id])
-          return `${id}:${runs.map((s) => `${s.slug ?? ''}:${s.state}:${s.status ?? ''}:${s.entryId ?? ''}`).join(',')}`
+          return `${id}:${runs.map((s) => `${s.slug ?? ''}:${s.state}:${s.status ?? ''}:${s.entryId ?? ''}:${s.autoApproves ?? ''}`).join(',')}`
         })
         .join('|'),
     [badgeJobStatus],

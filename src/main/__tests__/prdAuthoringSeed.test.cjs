@@ -40,11 +40,15 @@ describe('seedAuthoringGuide', () => {
 
 describe('shipped PRD_AUTHORING.md', () => {
   const body = fs.readFileSync(path.join(__dirname, '..', 'templates', 'PRD_AUTHORING.md'), 'utf8');
-  it('carries the v42 stamp', () => {
-    expect(body.split('\n')[0]).toBe('<!-- PRD_AUTHORING.md v42 -->');
+  it('carries the v43 stamp', () => {
+    expect(body.split('\n')[0]).toBe('<!-- PRD_AUTHORING.md v43 -->');
   });
   it('has the Job sandbox limits section and a §14 pointer', () => {
     expect(body).toContain('### Job sandbox limits');
     expect(body).toContain('(#job-sandbox-limits)');
+  });
+  it('exempts a mission loop from the §8 size limits', () => {
+    const sec8 = body.slice(body.indexOf('## §8'), body.indexOf('## §9'));
+    expect(sec8).toMatch(/Exception: .*mission loop/);
   });
 });

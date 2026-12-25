@@ -6,6 +6,8 @@ description: >-
   session-manager scheduler, then track them to a validated finish and report back. Use when
   the user says "/develop" or asks for code to be built, fixed or refactored as scheduled PRDs
   rather than inline — features, bug fixes, refactors, follow-up fix waves.
+  Also use when the user asks for visual or written work to be made in rounds until it looks or
+  reads right — a 3D model, an animation, a film, a page design, a piece of writing.
 ---
 
 # /develop — plan, queue, track to done
@@ -162,8 +164,9 @@ three failure modes have different fixes:
    An http criterion may sit on a judged PRD or on the validate PRD itself; both are run from the host at validator dispatch and stored in that PRD's outcome checks.
    What http cannot express (auth, POST, UI) the architect checks at PLAN SETTLED from the Epic.
 10. **Show the plan once**: the plan goal line, the stage view (for example `Stage 1: A ∥ B →
-    Stage 2: C → validate`), and a table (#, PRD, files, gate, dependsOn) — not PRD
-    drafts. Queue at once when the Epic is `feature`, `bug` or `art` and scope is clear; otherwise ask
+    Stage 2: C → validate`), and a table (#, PRD, Shape, files, gate, dependsOn) — not PRD
+    drafts. Shape is `task` or `mission loop` with a reason of a few words, for every piece (see
+    Task or mission loop). Why: the person sees the choice before the work runs. Queue at once when the Epic is `feature`, `bug` or `art` and scope is clear; otherwise ask
     one approval question, once.
 11. Before queueing, run `git -C "$SM_PROJECT_ROOT" rev-parse HEAD` and keep the SHA.
     **Walk the pre-queue checklist** (last section of PRD_AUTHORING.md), then queue the whole
@@ -178,6 +181,42 @@ three failure modes have different fixes:
     warning only if you changed a PRD because of it.
 13. **Never stop for review after queueing.** Why: the plan reviewer reviews before dispatch and the validator after.
 
+### Task or mission loop
+
+Every piece of a plan has one of two shapes. This holds in any session that uses this skill, with
+or without an agent. **Task**: a command can prove it. It is one ordinary PRD, run once.
+**Mission loop**: someone has to look at the result. One session works on it in rounds and a
+separate judge scores each round against a brief you write for that piece.
+A mission loop is not the Mission picked in New Session nor an instruction file such as dev-lead, and "task" here means one ordinary PRD, not the app's Tasks.
+
+1. **Defaults.** 3D, animation, film, how a page looks, and writing are a mission loop by default.
+   Everything else is a task by default, and so is a small visual change with one clearly right
+   result (a wrong colour, a label). Planning against the default needs a stated reason. Why: a
+   green test says nothing about a look, and rounds are wasted where a command settles it.
+2. **Split a mixed feature.** Tasks for the plumbing, plus one mission loop for the look, which
+   `dependsOn` them. Why: rounds spent on plumbing are not spent on the look.
+3. **Brief** (the `mission` field; omit `agentType`): `outcome` (what should exist, not how to
+   build it), `qualities` (1–6, each `id`, `name`, `guide`, whole-number `pass`), and optionally
+   `references` (repo-relative files, committed), `limits`, `tools` (hints; they grant nothing),
+   `maxRounds` (default 4, at most 8) and `noGainRounds` (default 2).
+4. **Write each `guide` so a stranger can score with it.** Scores run from 1 to 10 in whole or
+   half points. Say what 5, 7, 8 and 10 look like, give the same reference every round, and put a
+   measured number in the evidence when one exists. Why: the judge sees only the brief, the
+   references and the evidence, so "looks good" gets a different score every round.
+   Example: outcome "a plush fox whose face matches the photo", reference `refs/fox.jpg`,
+   qualities `face` and `silhouette`, pass 8 each. Guide for `face`: "5: reads as some animal.
+   7: a fox, but eye spacing or muzzle is visibly off. 8: same fox at a glance, small
+   differences side by side. 10: no difference found side by side."
+5. **The project's own tests go in the PRD's `gate`**, never in a quality. Why: a command proves
+   them; a judge would only guess.
+6. **Size.** Step 7's limits (3 files, 15 minutes) do not apply to a mission loop. Why: `maxRounds` bounds it.
+7. **When it is not available.** A mission loop needs the `mission` field in the create tool. If
+   the field is missing or the tool refuses it because the app cannot run one, plan the piece as
+   tasks and give that reason in the Shape column. A refused brief is an input error: fix it.
+8. **Below its pass mark**, a stopped mission loop comes back as `REFUTED` with its scores.
+   Re-plan it (the brief, the references or the split); never re-run it unchanged. Why: the same
+   brief already ran out of rounds or of gains.
+
 ### PRD fields
 
 | Field | Rule |
@@ -191,6 +230,7 @@ three failure modes have different fixes:
 | `disposition` | Only when the API asks. `append` waits behind the Epic's unfinished PRDs; `new-head` may run now, so only when no files are shared. |
 | `slug` | Optional kebab-case without an `NN-` prefix. The API picks the number. |
 | `tag`, `agentType` | Omit (mission `dev-lead` default), except on the validate PRD (`validator`). |
+| `mission` | Only for a mission loop: its brief (see Task or mission loop). |
 | `quietMachine` | Only for timing measurements. |
 
 Never pass `parallelGroup`; it is ignored. The API writes the frontmatter, `# Files` and

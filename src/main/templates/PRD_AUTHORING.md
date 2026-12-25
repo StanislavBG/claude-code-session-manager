@@ -1,4 +1,4 @@
-<!-- PRD_AUTHORING.md v42 -->
+<!-- PRD_AUTHORING.md v43 -->
 # PRD Authoring Guide — Scheduler Safety Rules
 
 Rule: every PRD you queue follows the rules below.
@@ -172,6 +172,8 @@ Why: the CLI sandbox protects `.claude/` config dirs even inside the worktree wr
 
 Rule: one PRD is ≤10 wall-clock minutes of work. If you project more than 15, split it into sequential PRDs and link them with `dependsOn`.
 Why: 2026-09 data put wall p50 at 7.8 min, with 60% of runs ≤10 min — authored estimates ran 4× too high.
+
+Exception: a mission loop (a PRD with the `mission` field, for a piece someone has to look at) is exempt from these time limits and from /develop's 3-file limit. Its size is bounded by the brief's `maxRounds` instead. Do not split one look into several PRDs to fit; do keep the plumbing out of it, as ordinary PRDs. Why: one session has to keep improving the same piece, round after round. When to choose one and how to write its brief: the /develop skill, section "Task or mission loop".
 
 e2e and publish work is the long tail: shard test suites to one spec per PRD. Never run a full suite, or an endpoint-polling publish, in a single PRD (see §1/§3). A gate scopes to the PRD's own test files (`npx vitest run <path>`), never `npm test`, `npm run test:unit` or a bare `vitest run`; `scheduler_create_prd(s)` and `scheduler_update_prd` warn on that shape for non-validator PRDs. Why: PRD 5384 (2026-12-05) ran full suites in gate, criteria and validator at once, pinned 14 cores and held the machine's queue.
 

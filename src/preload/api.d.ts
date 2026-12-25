@@ -1239,7 +1239,8 @@ export interface ScheduleMissionBrief {
 }
 
 export interface ScheduleMissionProgress {
-  status: 'running' | 'passed' | 'stopped' | 'failed';
+  /** 'waiting' = the mission split; it goes on once its child mission loops have ended. */
+  status: 'running' | 'waiting' | 'passed' | 'stopped' | 'failed';
   round: number;
   maxRounds: number;
   bestRound: number | null;

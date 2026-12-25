@@ -62,6 +62,7 @@ function readMission(cwd, epicId, slug) {
  * writeMission(cwd, mission) — mission.json plus brief.md (when brief is text).
  * `splits` (missionChildren.cjs) is kept from the stored record when the caller
  * leaves it out: losing it would create the children a second time.
+ * The split fields (missionLoop.cjs) are written only when set.
  */
 function writeMission(cwd, mission) {
   const { slug, epicId } = mission || {};
@@ -82,6 +83,12 @@ function writeMission(cwd, mission) {
     rounds: Array.isArray(mission.rounds) ? mission.rounds : [],
     ...(mission.note ? { note: mission.note } : {}),
     ...(splits ? { splits } : {}),
+    ...(mission.roundBudget ? { roundBudget: mission.roundBudget } : {}),
+    ...(mission.roundsSpent ? { roundsSpent: mission.roundsSpent } : {}),
+    ...(Number.isInteger(mission.roundLimit) ? { roundLimit: mission.roundLimit } : {}),
+    ...(mission.pendingSplit ? { pendingSplit: mission.pendingSplit } : {}),
+    ...(mission.splitNote ? { splitNote: mission.splitNote } : {}),
+    ...(mission.waits?.length ? { waits: mission.waits } : {}),
   };
   writeJsonAtomicSync(file, rec);
   const text = typeof rec.brief === 'string' ? rec.brief : (rec.brief && typeof rec.brief.text === 'string' ? rec.brief.text : null);

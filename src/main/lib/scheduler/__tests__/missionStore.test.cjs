@@ -37,6 +37,16 @@ describe('missionStore', () => {
     s.writeMission(cwd, { slug: 'm2', epicId: 'ep1' });
     expect(s.readMission(cwd, 'ep1', 'm2')).not.toHaveProperty('splits');
   });
+  it('round-trips the split fields, and leaves unset ones out', () => {
+    const fields = {
+      roundBudget: 12, roundsSpent: 2, roundLimit: 0, pendingSplit: { n: 1, request: { children: [] } }, splitNote: 'no',
+      waits: [{ state: 'waiting', afterRound: 1, slugs: ['m1-a'] }],
+    };
+    s.writeMission(cwd, { slug: 'm1', epicId: 'ep1', rounds: [{ n: 1, forkSha: 'abc' }], ...fields });
+    expect(s.readMission(cwd, 'ep1', 'm1')).toMatchObject({ rounds: [{ n: 1, forkSha: 'abc' }], ...fields });
+    s.writeMission(cwd, { slug: 'm1', epicId: 'ep1', pendingSplit: null, splitNote: null, waits: [] });
+    for (const f of Object.keys(fields)) expect(s.readMission(cwd, 'ep1', 'm1')).not.toHaveProperty(f);
+  });
   it('rejects unsafe ids', () => {
     expect(() => s.missionDir(cwd, '../x', 'm1')).toThrow();
     expect(() => s.missionDir(cwd, 'ep1', 'a/b')).toThrow();

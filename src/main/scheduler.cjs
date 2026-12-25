@@ -51,7 +51,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { startDispatchLoop } = require('./lib/scheduler/dispatchLoop.cjs');
 const schedulerPaths = require('./lib/scheduler/schedulerPaths.cjs');
 const { VOICE_ID_RE } = require('./lib/demo-video-kit/voiceLibrary.cjs');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { buildJobSandboxSettings, environmentDirs, sandboxDependencies, sandboxChildEnv, jobEnvironmentName, environmentHookEnv, wouldBlockRecord } = require('./lib/claude/jobSandboxPolicy.cjs');
 const { prepareDenyWriteDirs, sweepSandboxPlaceholders } = require('./lib/claude/sandboxPlaceholders.cjs');
@@ -278,11 +278,12 @@ const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
 const missionStore = require('./lib/scheduler/missionStore.cjs');
 const { missionDir } = missionStore;
-const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt } = require('./lib/scheduler/missionPrompts.cjs');
+const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection } = require('./lib/scheduler/missionPrompts.cjs');
 const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
 const { loadCraftNotes } = require('./lib/scheduler/missionCraft.cjs');
-const { runMissionLoop } = require('./lib/scheduler/missionLoop.cjs');
-const { bestRound: bestMissionRound } = require('./lib/scheduler/missionRounds.cjs');
+const { runMissionLoop, bestMissionRound } = require('./lib/scheduler/missionLoop.cjs');
+const { readSplitRequest, planSplit } = require('./lib/scheduler/missionSplit.cjs');
+const { createMissionChildren } = require('./lib/scheduler/missionChildren.cjs');
 const { runMissionJudge, runMissionCompare } = require('./lib/scheduler/missionJudge.cjs');
 const needsYouStore = require('./lib/feedback-remote/needsYouStore.cjs');
 const { withTimeout } = require('./lib/util/withTimeout.cjs');
@@ -10735,6 +10736,13 @@ function missionGit({ worktree, projectCwd, carriedPaths }) {
         ? await jobWorktree.unchangedCarriedPaths({ cwd: projectCwd, dir: worktree.dir, paths: carriedPaths }) : []);
       return dirty.every((p) => same.has(p));
     },
+    /** Merges `sha` into HEAD. False when that failed: the merge is undone, HEAD stays. */
+    merge: async (sha) => {
+      const as = ['-c', 'user.name=Session Manager Scheduler', '-c', 'user.email=scheduler@session-manager.local'];
+      if (await ok([...as, 'merge', '--no-edit', '--no-verify', '-m', 'merge the base branch after the child mission loops', sha])) return true;
+      await ok(['merge', '--abort']);
+      return false;
+    },
     // The branch is what gets integrated, so it follows even a detached HEAD.
     resetTo: async (sha) => {
       await run(['reset', '--hard', sha]);
@@ -10798,7 +10806,7 @@ async function planMissionRestart({ stored, git, landedCommit }) {
   for (const r of old) rounds.push(r.sha && !await git.hasCommit(r.sha) ? { ...r, status: 'commit-missing' } : { ...r });
   const alive = (r) => Boolean(r?.sha) && r.status !== 'commit-missing';
 
-  const storedBest = bestMissionRound(old);
+  const storedBest = bestMissionRound(old, stored.waits);
   let landedAs = null;
   if (storedBest) {
     const kept = rounds.find((r) => r.n === storedBest.n);
@@ -10807,10 +10815,293 @@ async function planMissionRestart({ stored, git, landedCommit }) {
     else if (ended && landedCommit) landedAs = await git.landedAs(landedCommit);
   }
   if (landedAs) return { ended: true, rounds: old, best: storedBest, landedAs };
-  if (ended) return { ended: true, rounds, best: bestMissionRound(rounds), landedAs: null };
+  if (ended) return { ended: true, rounds, best: bestMissionRound(rounds, stored.waits), landedAs: null };
   const standOn = rounds.filter(alive).at(-1) ?? null;
   if (!standOn && rounds.some((r) => r.sha)) return { startOver: true };
   return { rounds, standOn };
+}
+
+const MISSION_TREE_ROUNDS_MAX = 16;
+const MISSION_LINK_ATTEMPTS = 3;
+
+/** Rounds a mission and its children may run together: the budget its record starts with. */
+const missionTreeRounds = (maxRounds) => Math.min(MISSION_TREE_ROUNDS_MAX, 2 * maxRounds);
+
+/** Rounds given to the children this record split off. */
+function missionChildShares(record) {
+  let sum = 0;
+  for (const s of record?.splits ?? []) {
+    if (s.state === 'failed') continue;
+    const gone = new Set((s.notCreated ?? []).map((c) => c.slug));
+    for (const c of s.children) if (!gone.has(`${bareSlug(record.slug)}-${c.slug}`)) sum += c.share;
+  }
+  return sum;
+}
+
+/**
+ * Settles one split request of a mission round: checks it against the whole tree
+ * and creates the children. The same request of the same round always gives the same
+ * answer, so a dispatch after a crash asks again and adopts what exists.
+ * Throws when it cannot tell whether children exist; the loop then asks again later.
+ */
+async function applyMissionSplit({ job, projectCwd, store, n, request, rounds, roundLimit }) {
+  const { slug, epicId } = job;
+  const requestHash = createHash('sha256').update(JSON.stringify({ n, request })).digest('hex');
+  const record = () => missionStore.readMission(projectCwd, epicId, slug);
+  const entry = () => (record()?.splits ?? []).find((s) => s.requestHash === requestHash);
+  const listPrds = (q) => remote.listPrds(q);
+  let split;
+  if (!entry()) {
+    let kids;
+    try {
+      const { prds } = await listPrds({ cwd: projectCwd, epicId, fields: 'full', limit: Number.MAX_SAFE_INTEGER, fresh: true });
+      kids = prds.filter((p) => p.missionParent === slug);
+    } catch (e) { return { ok: false, reason: `the PRDs of this project could not be read: ${e?.message ?? e}` }; }
+    const rec = record();
+    split = planSplit({
+      parent: { slug, files: job.files?.length ? job.files : undefined, maxRounds: roundLimit, roundsRun: rounds.length },
+      request,
+      tree: {
+        level: job.missionParent ? 2 : 1,
+        childCount: kids.length,
+        childSlugs: kids.map((p) => bareSlug(p.slug).slice(bareSlug(slug).length + 1)),
+        roundsUsed: rounds.length + (rec?.roundsSpent ?? 0) + missionChildShares(rec),
+        roundBudget: rec?.roundBudget ?? 0,
+      },
+    });
+    if (!split.ok) return split;
+  }
+  let riskTools = null;
+  const prdPath = await resolveVerifyPrdPath(job);
+  if (prdPath) riskTools = parsePrdFile(await fsp.readFile(prdPath, 'utf8')).frontmatter.riskTools ?? null;
+  const res = await createMissionChildren({
+    parent: { cwd: projectCwd, epicId, slug, agentType: job.agentType ?? null, planId: job.planId ?? null, riskTools, effort: job.effort ?? null },
+    split, requestHash, store, listPrds,
+    createBatch: (inputs, opts) => prdCreate.createPrdBatch(inputs, remote, opts),
+    audit: (kind, fields) => appendAuditEvent(kind, fields),
+  });
+  if (!res.ok) {
+    if (entry()?.state === 'creating') throw new Error(res.reason);
+    return res;
+  }
+  const children = res.children.map((c) => {
+    const bare = `${bareSlug(slug)}-${c.slug}`;
+    const full = res.slugs.find((s) => bareSlug(s) === bare);
+    const why = res.notCreated.find((x) => x.slug === bare)?.reason;
+    return { slug: full ?? bare, title: c.title, ...(full ? {} : { notCreated: why || 'not created' }) };
+  });
+  return { ok: true, requestHash, slugs: res.slugs, children, parentRounds: res.parentRounds };
+}
+
+/** The mission's record and its newest wait, when that is still open; else null. */
+function openMissionWait(row) {
+  if (!row?.mission) return null;
+  let record = null;
+  try { record = missionStore.readMission(row.cwd || DEFAULT_PROJECT_CWD, row.epicId, row.slug); } catch { return null; }
+  const wait = record?.waits?.at(-1);
+  return record?.status === 'running' && wait?.state === 'waiting' ? { record, wait } : null;
+}
+
+/**
+ * Missions that wait for their children: slug → heldReason. The record decides, so
+ * the hold covers the time before dependsOn is written and survives a restart; it
+ * ends when settleMissionWaits has closed the wait.
+ */
+function computeMissionWaitHolds(jobs) {
+  const held = new Map();
+  for (const j of jobs || []) {
+    if (j?.status !== 'pending') continue;
+    const open = openMissionWait(j);
+    if (open) held.set(j.slug, open.wait.reason || `waiting for child mission loops: ${open.wait.slugs.join(', ')}`);
+  }
+  return held;
+}
+
+/** True when the ladder or the retry code will still act on this ended row by itself. */
+function hasAutomaticRetryLeft(row, projectJobs) {
+  // At the end of time every age threshold is met, so only the caps decide.
+  const end = Number.MAX_SAFE_INTEGER;
+  if (row.status === 'failed') {
+    return !reviewLadder.failedAutoResetDisabled() && reviewLadder.selectFailedAutoResetTargets([row], end, 0).length > 0;
+  }
+  return Boolean(reviewLadder.selectMechanicalRecoveryTarget(row) || reviewLadder.selectResumeRecoveryTarget(row))
+    || (!reviewLadder.needsReviewAutoResolveDisabled()
+      && reviewLadder.selectExhaustedNeedsReviewTargets(projectJobs, end, 0).some((t) => t.slug === row.slug));
+}
+
+/**
+ * How a child of a waiting mission ended: 'completed', 'skipped', 'cancelled',
+ * 'failed', 'needs_review' or 'vanished'; null while it can still finish or its
+ * state cannot be read.
+ */
+async function missionChildOutcome(slug, parent, jobs) {
+  const cwd = parent.cwd || DEFAULT_PROJECT_CWD;
+  const project = jobs.filter((j) => (j.cwd || DEFAULT_PROJECT_CWD) === cwd);
+  const row = project.find((j) => j.slug === slug);
+  if (row) {
+    if (row.status === 'completed' || row.status === 'skipped') return row.status;
+    if (isCancelledRow(row)) return 'cancelled';
+    // Still in runningSet: its own run may be about to retry it.
+    if ((row.status !== 'failed' && row.status !== 'needs_review') || runningSet.has(slug)) return null;
+    return hasAutomaticRetryLeft(row, project) ? null : row.status;
+  }
+  const satisfied = (await budget.computeDepHistorySatisfaction({ jobs: [{ cwd }] })).get(cwd);
+  if (!(satisfied instanceof Set)) return null;
+  if (satisfied.has(slug)) return 'completed';
+  const { prds } = await remote.listPrds({ cwd, epicId: parent.epicId, fields: 'full', limit: Number.MAX_SAFE_INTEGER, fresh: true });
+  // Not even the parent's own PRD is visible: the folder could not be read.
+  if (!prds.some((p) => p.slug === parent.slug)) return null;
+  const past = (await queueHistory.historyTerminalBySlug()).get(slug)?.status;
+  if (past && past !== 'completed') return past;
+  return prds.some((p) => p.slug === slug) ? null : 'vanished';
+}
+
+/** What the parent is told about one child. */
+function missionChildReport(child, status, parent, jobs) {
+  if (child.notCreated) return { slug: child.slug, title: child.title, status: 'not created', error: String(child.notCreated).slice(0, 300) };
+  const record = missionStore.readMission(parent.cwd || DEFAULT_PROJECT_CWD, parent.epicId, child.slug);
+  const best = record?.rounds?.find((r) => r.n === record.bestRound);
+  const error = status === 'completed' ? null : jobs.find((j) => j.slug === child.slug)?.error;
+  return {
+    slug: child.slug, title: child.title, status,
+    ...(best ? { keptRound: best.n, scores: best.scores, total: best.total } : {}),
+    ...(error ? { error: String(error).slice(0, 300) } : {}),
+  };
+}
+
+/** Rewrites a pending mission's dependsOn: the PRD file first (reconcile copies it over the row), then the row. Throws. */
+async function setMissionDeps(row, change) {
+  const cwd = row.cwd || DEFAULT_PROJECT_CWD;
+  const prd = await remote.getPrdParsed(row.slug, cwd);
+  if (!prd.ok) throw new Error(prd.error);
+  const before = prd.frontmatter.dependsOn ?? [];
+  const dependsOn = change(before);
+  if (dependsOn.join() !== before.join()) {
+    const res = await remote.updatePrd({ slug: row.slug, cwd, frontmatter: { dependsOn } });
+    if (!res.ok) throw new Error(res.error);
+  }
+  row.dependsOn = dependsOn;
+  await mutate((s) => {
+    const live = s.jobs.find((x) => x.slug === row.slug && x.cwd === row.cwd);
+    if (live) live.dependsOn = dependsOn;
+  });
+}
+
+/** One waiting row: link its children, or close the wait once they have all ended. */
+async function settleMissionWait(row, jobs) {
+  const cwd = row.cwd || DEFAULT_PROJECT_CWD;
+  const open = openMissionWait(row);
+  // A mission that a person reset while it waited has no record, but still names its children.
+  const slugs = open ? open.wait.slugs
+    : missionRecordExists(row) ? []
+      : (row.dependsOn ?? []).filter((d) => jobs.some((j) => j.slug === d && j.missionParent === row.slug));
+  if (!slugs.length) return;
+  const onRow = async (change) => {
+    change(row);
+    await mutate((s) => {
+      const live = s.jobs.find((x) => x.slug === row.slug && x.cwd === row.cwd);
+      if (live?.status === 'pending') change(live);
+    });
+    await broadcast({ flush: true });
+  };
+  const saveWait = (fields) => {
+    Object.assign(open.wait, fields);
+    missionStore.writeMission(cwd, open.record);
+  };
+  let what = 'checked';
+  try {
+    if (open && row.missionProgress && row.missionProgress.status !== 'waiting') await onRow((r) => { r.missionProgress = { ...r.missionProgress, status: 'waiting', stopReason: null }; });
+    const ended = new Map();
+    for (const s of slugs) ended.set(s, await missionChildOutcome(s, row, jobs));
+    if (open && !open.wait.linked) {
+      what = 'added to dependsOn';
+      await setMissionDeps(row, (deps) => [...new Set([...deps, ...slugs.filter((s) => ended.get(s) !== 'vanished')])]);
+      saveWait({ linked: true, failures: 0, reason: null });
+      await onRow((r) => { r.heldReason = `waiting for child mission loops: ${slugs.join(', ')}`; });
+    }
+    if (slugs.some((s) => !ended.get(s))) return;
+    what = 'removed from dependsOn';
+    await setMissionDeps(row, (deps) => deps.filter((d) => !ended.has(d) || ended.get(d) === 'completed'));
+    if (!open) return;
+    const outcomes = open.wait.children.map((c) => missionChildReport(c, ended.get(c.slug), row, jobs));
+    saveWait({ state: 'done', endedAt: new Date().toISOString(), failures: 0, reason: null, outcomes });
+    await onRow((r) => {
+      delete r.heldReason;
+      if (r.missionProgress) r.missionProgress = { ...r.missionProgress, status: 'running', stopReason: null };
+    });
+    console.log(`[scheduler] ${row.slug}: mission: its children have ended (${outcomes.map((o) => `${o.slug} ${o.status}`).join(', ')}), it goes on`);
+  } catch (e) {
+    const reason = `child mission loops ${slugs.join(', ')} could not be ${what}: ${e?.message ?? e}`;
+    console.warn(`[scheduler] ${row.slug}: ${reason}`);
+    if (!open) return;
+    const failures = (open.wait.failures ?? 0) + 1;
+    const failed = failures >= MISSION_LINK_ATTEMPTS;
+    // The wait stays open: a later reset of the row tries again, still without a maker round.
+    saveWait({ failures: failed ? 0 : failures, reason });
+    await onRow((r) => {
+      if (!failed) { r.heldReason = reason; return; }
+      if (!transitionJob(r, 'failed', { reason, source: 'settleMissionWaits' })) return;
+      delete r.heldReason;
+      r.error = reason;
+      r.finishedAt = new Date().toISOString();
+      if (r.missionProgress) r.missionProgress = { ...r.missionProgress, status: 'failed', stopReason: 'children-not-linked' };
+    });
+  }
+}
+
+let missionWaitTail = Promise.resolve();
+
+/**
+ * Moves every waiting mission of `state` one step on: writes its children into
+ * dependsOn, and lets it go on when all of them have ended. Changes the rows of
+ * `state` and of the queue alike. One pass at a time; never throws.
+ */
+function settleMissionWaits(state) {
+  missionWaitTail = missionWaitTail.then(async () => {
+    for (const row of state.jobs || []) {
+      if (row?.status !== 'pending' || !row.mission) continue;
+      try { await settleMissionWait(row, state.jobs); } catch (e) {
+        console.warn(`[scheduler] ${row.slug}: mission wait not settled: ${e?.message ?? e}`);
+      }
+    }
+  });
+  return missionWaitTail;
+}
+
+/** After a mission split: frees its row for the wait. Its children need the slot. */
+async function parkWaitingMission(job, runId) {
+  await mutate((s) => {
+    const row = s.jobs.find((x) => x.slug === job.slug);
+    if (!row || row.status !== 'running' || (row.runId ?? null) !== (runId ?? null)) return;
+    if (!requeueMissionRow(row, 'waiting for child mission loops', 'spawnJob:mission-wait')) return;
+    row.error = null;
+  });
+  await broadcast({ flush: true });
+  const { jobs } = await readQueue();
+  await settleMissionWaits({ jobs: jobs.filter((j) => j.slug === job.slug || j.cwd === job.cwd) });
+}
+
+/** Cancels the pending and running children of cancelled missions. @returns {Promise<string[]>} */
+async function cancelMissionChildren(parents) {
+  const cancelled = [];
+  for (const p of parents) {
+    if (!p?.mission) continue;
+    const known = missionRecordExists(p)
+      ? (missionStore.readMission(p.cwd || DEFAULT_PROJECT_CWD, p.epicId, p.slug)?.splits ?? []).flatMap((s) => s.slugs) : [];
+    let { jobs } = await readQueue();
+    if (known.some((slug) => !jobs.some((j) => j.slug === slug))) {
+      // A child written a moment ago has no row yet.
+      await remote.requestReconcile();
+      ({ jobs } = await readQueue());
+    }
+    for (const j of jobs) {
+      if (j.missionParent !== p.slug || j.cwd !== p.cwd || (j.status !== 'pending' && j.status !== 'running')) continue;
+      const res = await remote.cancelJob(j.slug, { cwd: j.cwd, dependents: { action: 'cascade' } });
+      if (res.ok) cancelled.push(j.slug);
+      else console.warn(`[scheduler] ${j.slug}: child of the cancelled mission ${p.slug} not cancelled: ${res.error}`);
+    }
+  }
+  return cancelled;
 }
 
 /**
@@ -10836,9 +11127,10 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
  * the job's one slot covers both. Never throws.
  *
  * A record from an earlier dispatch decides where it starts (planMissionRestart).
- * @returns {Promise<{ res: any, land: boolean, halted: boolean, landedAs?: string|null }>} `land` =
+ * @returns {Promise<{ res: any, land: boolean, halted: boolean, landedAs?: string|null, waiting?: boolean }>} `land` =
  *   the branch stands on the best round and may be integrated; `landedAs` = the
- *   best round is on the base branch already, as this commit.
+ *   best round is on the base branch already, as this commit; `waiting` = it split
+ *   and goes on once its children have ended.
  */
 async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun }) {
   const { slug, epicId } = job;
@@ -10857,7 +11149,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   let hadTurn = false;
 
   const stampProgress = async (status) => {
-    const progress = missionProgressFrom(record, { maxRounds, round, status });
+    const progress = missionProgressFrom(record, { maxRounds: record.roundLimit ?? maxRounds, round, status });
     await mutate((s) => {
       const row = s.jobs.find((x) => x.slug === slug);
       if (row && (row.runId ?? null) === (runId ?? null)) row.missionProgress = progress;
@@ -10925,7 +11217,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
       log(`${best ? `round ${best.n} is the result` : 'no result'} (${reason})${landedAs ? `, on the base branch as ${landedAs}` : ''}; no maker runs`);
       if (best && !landedAs) {
         await git.resetTo(best.sha);
-        await useForkSha(stored.forkSha);
+        await useForkSha(best.forkSha ?? stored.forkSha);
       }
       const status = best ? (best.passed ? 'passed' : 'stopped') : 'failed';
       store.writeMission(projectCwd, { ...stored, rounds: plan.rounds, status, stopReason: reason, bestRound: best?.n ?? null });
@@ -10936,10 +11228,30 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
     } else {
       let state;
       let lead = '';
+      // Said once, before the first prompt of this dispatch.
+      let wakeLead = '';
+      const roundBudget = stored?.roundBudget ?? missionTreeRounds(brief.maxRounds);
       if (plan && !plan.startOver) {
-        state = { brief, sessionId: stored.sessionId ?? null, forkSha: stored.forkSha, rounds: plan.rounds, note: stored.note };
+        const { sessionId = null, forkSha, note, roundsSpent, roundLimit, waits, pendingSplit, splitNote } = stored;
+        state = { brief, sessionId, forkSha, rounds: plan.rounds, note, roundBudget, roundsSpent, roundLimit, waits, pendingSplit, splitNote };
         round = plan.rounds.at(-1).n;
-        if (plan.standOn) {
+        const wait = waits?.at(-1);
+        // Until a round after the split has a commit, the base branch is not in this mission's work yet.
+        const waking = wait && !plan.rounds.some((r) => r.n > wait.afterRound && r.sha && r.status !== 'commit-missing');
+        if (waking) {
+          const base = worktree.forkSha || await git.head();
+          let ownWork = null;
+          if (plan.standOn) {
+            await git.resetTo(plan.standOn.sha);
+            if (!await git.merge(base)) {
+              await git.resetTo(base);
+              ownWork = { round: plan.standOn.n, sha: plan.standOn.sha };
+              log(`the base branch does not merge into round ${plan.standOn.n}; starting from the base tip`);
+            }
+          }
+          state.forkSha = base;
+          wakeLead = buildWakeSection({ children: wait.outcomes ?? [], ownWork });
+        } else if (plan.standOn) {
           await git.resetTo(plan.standOn.sha);
           await useForkSha(stored.forkSha);
         } else state.forkSha = worktree.forkSha;
@@ -10950,34 +11262,43 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         // An earlier dispatch's evidence must not reach this one's judge.
         const oldRounds = path.join(dir, 'rounds');
         if (fs.existsSync(oldRounds)) fs.renameSync(oldRounds, path.join(dir, `rounds-before-${Date.now()}`));
+        const lost = plan?.startOver ? stored.rounds.length : 0;
+        const roundsSpent = (stored?.roundsSpent ?? 0) + lost;
+        // Rounds of lost commits stay spent, so starting over cannot pass the tree's budget.
+        const roundLimit = lost
+          ? Math.max(0, Math.min((stored.roundLimit ?? maxRounds) - (stored.waits?.length ? lost : 0), roundBudget - roundsSpent - missionChildShares(stored)))
+          : stored?.roundLimit;
         const note = plan?.startOver ? `started over at ${new Date().toISOString()}: no commit of the ${stored.rounds.length} stored round(s) exists any more` : stored?.note;
         if (plan?.startOver) log(note);
-        state = { brief, sessionId: null, forkSha: worktree.forkSha || await git.head(), rounds: [], note };
+        state = { brief, sessionId: null, forkSha: worktree.forkSha || await git.head(), rounds: [], note, roundBudget, roundsSpent, roundLimit };
       }
-      store.writeMission(projectCwd, { slug, epicId, ...state, status: 'running', stopReason: null, bestRound: bestMissionRound(state.rounds)?.n ?? null });
+      store.writeMission(projectCwd, { slug, epicId, ...state, status: 'running', stopReason: null, bestRound: bestMissionRound(state.rounds, state.waits)?.n ?? null });
       // Copied before round 1 and kept, so a restart does not need the originals.
       if (!state.rounds.length) {
         const refs = missionStore.copyReferences({ cwd: projectCwd, epicId, slug, references: brief.references });
         if (refs.error) throw new Error(refs.error);
       }
 
-      const makeRound = async (n, rounds, best) => {
+      const makeRound = async ({ round: n, rounds, best, roundLimit, splitNote }) => {
         if (!rounds.length) return launch(n, null);
+        const before = lead + wakeLead + (splitNote ? buildSplitRefusedSection(splitNote) : '');
+        wakeLead = '';
         const parts = {
           brief: normalized.value,
           rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.status === 'scored' ? r.scores : null })),
           best: best ? { total: best.total, round: best.n } : null,
           evidenceDir,
+          roundLimit,
         };
         const sessionId = lastRun?.sessionId ?? state.sessionId;
         if (sessionId) {
-          const run = await launch(n, { missionRound: n, sessionId, prompt: lead + buildNextRoundPrompt(parts) });
+          const run = await launch(n, { missionRound: n, sessionId, prompt: before + buildNextRoundPrompt(parts) });
           if (!isLostSession(run, path.join(runDir, `${slug}.log`)) || await isCancelled()) return run;
           log(`session ${sessionId} is gone; round ${n} starts a new one`);
           rotateMissionRoundFiles(runDir, slug, `${n}-lost-session`);
         }
         const notes = missionStore.readNotes({ cwd: projectCwd, epicId, slug });
-        return launch(n, { missionRestart: true, missionRound: n, prompt: lead + buildRestartPrompt({ ...parts, notes, craft: loadMissionCraft(normalized.value, projectCwd, log) }) });
+        return launch(n, { missionRestart: true, missionRound: n, prompt: before + buildRestartPrompt({ ...parts, notes, craft: loadMissionCraft(normalized.value, projectCwd, log) }) });
       };
 
       result = await runMissionLoop({
@@ -10985,8 +11306,18 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         runId: path.basename(runDir),
         notesPath: path.join(missionFiles, 'notes.md'),
         onProgress: () => stampProgress(),
-        runMaker: async ({ round: n, rounds, best }) => {
-          const run = await makeRound(n, rounds, best);
+        split: {
+          clear: () => fs.rmSync(path.join(missionFiles, 'split.json'), { recursive: true, force: true }),
+          take() {
+            const asked = readSplitRequest(worktree.dir);
+            this.clear();
+            return asked;
+          },
+          apply: (asked) => applyMissionSplit({ job, projectCwd, store, ...asked }),
+        },
+        runMaker: async (next) => {
+          const { rounds } = next;
+          const run = await makeRound(next);
           // The PRD left the queue: with rounds done, the mission ends on its best one.
           if (run.skipped && rounds.length) return { ...run, exitCode: 1, error: run.note || 'the PRD is no longer there' };
           if (!hadTurn && (run.personaRefusal || run.launchFailure || run.skipped)) {
@@ -11008,6 +11339,8 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         return { res: notStarted, land: false, halted: false };
       }
     }
+    // After a split the kept round may be older than the merge, with a fork of its own.
+    if (result.ok && !landedAs && result.bestRound.forkSha) await useForkSha(result.bestRound.forkSha);
     if (result.ok) showBestMissionRound(runDir, slug, result.bestRound, round);
   } catch (e) {
     log(`failed: ${e?.stack || e}`);
@@ -11018,13 +11351,17 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   const queue = await readQueue().catch(() => null);
   const halted = !cancelled && queue?.paused?.reason === 'rate_limit';
   const land = result.land === true && !cancelled && !halted;
+  const waiting = result.status === 'waiting' && !cancelled;
   try {
-    await stampProgress(result.status);
+    await stampProgress(result.status === 'waiting' && cancelled ? 'failed' : result.status);
   } catch (e) { log(`progress not stamped: ${e?.message ?? e}`); }
   if (!land) {
     try { await pinRounds(); } catch (e) { log(`rounds not pinned: ${e?.message ?? e}`); }
   }
-  return { res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted, landedAs: land ? landedAs : null };
+  // The cancel may have come while the children were being written.
+  const row = queue?.jobs.find((x) => x.slug === slug);
+  if (cancelled && isCancelledRow(row)) await cancelMissionChildren([row]).catch((e) => log(`children not cancelled: ${e?.message ?? e}`));
+  return { waiting, res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted, landedAs: land ? landedAs : null };
 }
 
 async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = null, siblingJobs = null) {
@@ -11056,6 +11393,11 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
   // silently.
   const quietLeaseAcquired = job.quietMachine === true && quietMachineLease.acquire(job.slug);
   try {
+    // A mission whose children have not ended runs no round, whoever dispatches it.
+    if (openMissionWait(job)) {
+      console.log(`[scheduler] ${job.slug}: deferring — waiting for its child mission loops`);
+      return;
+    }
     // Preflight hold (preflightCheck.cjs): a PRD whose work needs an external
     // precondition a person controls declares one cheap command. Checked
     // BEFORE the worktree is created and before the 'running' transition, so
@@ -11482,6 +11824,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // A mission's branch lands only on its loop's word; an unexpected throw lands nothing.
     let missionLand = false;
     let missionHalted = false;
+    let missionWaiting = false;
     let missionLandedAs = null;
     try {
       const launchRun = (target) => executeJob(job, runDir, defaultCwd, async (pid, sessionId, cwd) => {
@@ -11515,7 +11858,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       if (job.mission) {
         missionsInFlight.add(job.slug);
         try {
-          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
+          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null, waiting: missionWaiting = false } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun }));
         } finally {
           missionsInFlight.delete(job.slug);
           missionsReset.delete(job.slug);
@@ -11713,6 +12056,12 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       await setPaused('rate_limit', resetIso, { observedAt, force: forceHardPause });
     } else {
       consecutiveRapidRateLimitsBySlug.delete(job.slug);
+    }
+
+    // A split is no result: nothing to verify, nothing failed.
+    if (missionWaiting) {
+      await parkWaitingMission(job, runId);
+      return;
     }
 
     // Stale queue entry: the PRD was archived (already shipped) or is gone
@@ -13450,10 +13799,13 @@ async function tickBody(gen, { bypassLoadGate, lastResort, human = false }) {
     const freeSlots = degradedConcurrencyCapValue != null
       ? Math.max(0, Math.min(sessionSlots.availableFor('job'), degradedConcurrencyCapValue - runningSet.size))
       : sessionSlots.availableFor('job');
+    await settleMissionWaits(state);
+    if (stale()) return STALE_TICK;
     const heldSlugs = await computeLaunchHolds(state);
     for (const [slug, why] of computePreflightHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     for (const [slug, why] of computeInterruptHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     for (const [slug, why] of computeMissionWorktreeHolds()) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
+    for (const [slug, why] of computeMissionWaitHolds(state.jobs)) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
     if (planReviewHold.planReviewEnabled()) {
       const prHeld = await applyPlanReviewHolds(state, { blockedSlugs: heldSlugs });
       for (const [slug, why] of prHeld) if (!heldSlugs.has(slug)) heldSlugs.set(slug, why);
@@ -13794,7 +14146,7 @@ async function runQueueStarvationWatchdog(state, {
   // never fire. Rows held by an open launch breaker or the quietMachine lease
   // can't launch however often we tick, so they're passed in as `heldSlugs`
   // and read as 'blocked' (needs a human) rather than a false 'starved'.
-  const heldSlugs = new Set([...(await computeLaunchHolds(state)).keys(), ...computeMissionWorktreeHolds().keys()]);
+  const heldSlugs = new Set([...(await computeLaunchHolds(state)).keys(), ...computeMissionWorktreeHolds().keys(), ...computeMissionWaitHolds(state?.jobs).keys()]);
   if (quietMachineLease.isHeld()) {
     for (const j of state?.jobs ?? []) if (j?.status === 'pending' && j.quietMachine === true) heldSlugs.add(j.slug);
   }
@@ -18196,6 +18548,7 @@ const remote = {
       ? `cancelled via admin API, but landedCommit ${confirmedLandedCommit} resolves — verify before treating as done`
       : 'cancelled via admin API';
     const cancelledAt = new Date().toISOString();
+    const endWait = (j) => { if (j.missionProgress?.status === 'waiting') j.missionProgress = { ...j.missionProgress, status: 'failed' }; };
     await mutate((s) => {
       // Dependents first (same mutate, so the target never lands cancelled
       // while its dependents still point at it).
@@ -18208,6 +18561,7 @@ const remote = {
         d.finishedAt = new Date().toISOString();
         d.exitCode = d.exitCode ?? null;
         delete d.runtime;
+        endWait(d);
       }
       // Mirror the rewritten dependsOn onto the rows now; reconcile() would
       // refresh it from the PRD file on its next pass anyway.
@@ -18228,11 +18582,16 @@ const remote = {
       j.exitCode = j.exitCode ?? null;
       if (confirmedLandedCommit) j.verifierVerdict = 'cancelled_with_landed_commit';
       delete j.runtime;
+      endWait(j);
     });
     // Stamped before SIGTERM so finalizeJobWorktree (run on executor exit) sees it.
     if (wasRunning && pid) killOrphanClaudePid(pid);
     await broadcast({ flush: true });
     const result = { ok: true, slug, status: targetStatus, wasRunning, cwd: job.cwd ?? null, cancelledAt };
+    // The parents are cancelled by now, so no pending dependent keeps a child from being cancelled.
+    const ended = new Set([slug, ...cascadeEdits.map((e) => e.slug)]);
+    const children = await cancelMissionChildren(state.jobs.filter((j) => ended.has(j.slug) && j.cwd === job.cwd));
+    if (children.length) result.children = children;
     if (depPlan) {
       appendAuditEvent('job_cancel_dependents', {
         slug, cwd: job.cwd ?? null, action: depPlan.action, to: depPlan.to ?? null, dependents: depPlan.dependents,
@@ -18795,6 +19154,8 @@ module.exports = {
   rotateMissionRoundFiles,
   runMissionRounds,
   computeMissionWorktreeHolds,
+  computeMissionWaitHolds,
+  settleMissionWaits,
   applyPersonaRefusalPark,
   killOrphanClaudePid,
   prdArchivedSkipResult,

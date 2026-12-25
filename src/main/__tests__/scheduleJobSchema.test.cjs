@@ -125,3 +125,9 @@ test('a fully valid row round-trips through shapeJobs unchanged', () => {
   expect(jobs).toEqual([job]);
   expect(errorSpy).not.toHaveBeenCalled();
 });
+
+test('a mission row that waits for its children is valid; an unknown progress status is not', () => {
+  const row = (status) => validJob({ missionProgress: { status, round: 1, maxRounds: 4, bestRound: 1, stopReason: 'split', rounds: [] } });
+  expect(ScheduleJobSchema.safeParse(row('waiting')).success).toBe(true);
+  expect(ScheduleJobSchema.safeParse(row('sleeping')).success).toBe(false);
+});

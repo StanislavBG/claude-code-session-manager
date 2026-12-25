@@ -1,6 +1,6 @@
 'use strict';
 import { describe, it, expect } from 'vitest';
-const { runMissionLoop } = require('../missionLoop.cjs');
+const { runMissionLoop, bestMissionRound } = require('../missionLoop.cjs');
 
 const brief = { qualities: [{ id: 'a', pass: 8 }], maxRounds: 4, noGainRounds: 2 };
 const scored = (total, passed = false) => ({ ok: true, scored: { scores: { a: total }, total, passed }, fixes: [] });
@@ -219,5 +219,124 @@ describe('runMissionLoop', () => {
     expect(env.makerCalls).toBe(1);
     expect(r).toMatchObject({ ok: true, stopReason: 'max-rounds' });
     expect(r.bestRound.n).toBe(3);
+  });
+});
+
+describe('splits', () => {
+  const request = { children: [{ slug: 'tree' }] };
+  const created = (parentRounds) => ({ ok: true, requestHash: 'h', slugs: ['m-tree'], children: [{ slug: 'm-tree', title: 'Tree' }], parentRounds });
+  /** `asks` = { round: what take() returns }, `answers` = what apply() returns in turn. */
+  function splitting(o) {
+    const env = setup(o);
+    const answers = [...(o.answers || [])];
+    Object.assign(env, { applied: [], made: [], steps: [] });
+    const make = env.opts.runMaker;
+    env.opts.runMaker = (a) => { env.made.push(a); env.steps.push('make'); return make(a); };
+    env.opts.split = {
+      clear: () => { env.steps.push('clear'); },
+      take: () => { env.steps.push('take'); return o.asks?.[env.made.at(-1).round] ?? null; },
+      apply: async (a) => {
+        env.applied.push(a);
+        const res = answers.shift();
+        if (res instanceof Error) throw res;
+        return res;
+      },
+    };
+    return env;
+  }
+  /** The record as the scheduler hands it back once the children have ended. */
+  const woken = (env) => {
+    const rec = last(env);
+    return { ...rec, forkSha: 'merged', waits: rec.waits.map((w) => ({ ...w, state: 'done' })) };
+  };
+  const old = (n, total, more = {}) => ({ n, status: 'scored', sha: `sha${n}`, scores: { a: total }, total, passed: false, forkSha: 'base', ...more });
+
+  it('an allowed split ends the dispatch as waiting, with the round stored and pinned and nothing to land', async () => {
+    const env = splitting({ state: { forkSha: 'base', rounds: [] }, judges: [scored(5)], asks: { 1: { request } }, answers: [created(2)] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'waiting', land: false, bestRound: { n: 1 } });
+    expect(env.applied).toMatchObject([{ n: 1, request, roundLimit: 4, rounds: [{ n: 1, status: 'scored' }] }]);
+    expect(env.pins).toEqual([['refs/sm-mission/m/round-1', 'sha1']]);
+    expect(env.resets).toEqual([]);
+    expect(last(env)).toMatchObject({
+      status: 'running', roundLimit: 3, pendingSplit: null, rounds: [{ n: 1, forkSha: 'base' }],
+      waits: [{ state: 'waiting', afterRound: 1, requestHash: 'h', slugs: ['m-tree'], linked: false }],
+    });
+  });
+
+  it('a split after a stalled round: a round still runs after the wake, then the new limit ends it', async () => {
+    const env = splitting({ judges: [scored(6), scored(5), scored(5)], asks: { 3: { request } }, answers: [created(1)] });
+    expect((await runMissionLoop(env.opts)).status).toBe('waiting');
+    const env2 = splitting({ state: woken(env), judges: [scored(4)] });
+    const r = await runMissionLoop(env2.opts);
+    expect(env2.made.map((m) => [m.round, m.roundLimit])).toEqual([[4, 4]]);
+    // Round 1 scored higher, but on a tree without the children's work.
+    expect(r).toMatchObject({ ok: true, stopReason: 'max-rounds', bestRound: { n: 4, forkSha: 'merged' } });
+  });
+
+  it('no gain and ties count only the rounds after the split', async () => {
+    const state = { roundLimit: 7, rounds: [old(1, 6), old(2, 5), old(3, 5)], waits: [{ state: 'done', afterRound: 3, slugs: [] }] };
+    const env = splitting({ state, judges: [scored(6), scored(5), scored(5)] });
+    const r = await runMissionLoop(env.opts);
+    expect(env.compares).toEqual([]);
+    expect(r).toMatchObject({ stopReason: 'no-gain', bestRound: { n: 4 } });
+  });
+
+  it('the best round falls back to before the split only when none was scored after it', () => {
+    const waits = [{ afterRound: 1 }, { afterRound: 2 }];
+    const lost = { n: 3, status: 'no-evidence', sha: null };
+    expect(bestMissionRound([old(1, 9), old(2, 4), lost], waits).n).toBe(2);
+    expect(bestMissionRound([old(1, 9), old(2, 4), old(3, 1)], waits).n).toBe(3);
+    expect(bestMissionRound([old(1, 9), { ...lost, n: 2 }, lost], waits).n).toBe(1);
+    expect(bestMissionRound([old(1, 9), old(2, 4)], []).n).toBe(1);
+  });
+
+  it.each([
+    ['refused', { request }, [{ ok: false, reason: 'too many' }], 1],
+    ['unreadable', { error: 'too many' }, [], 0],
+  ])('a %s split costs no round and its reason reaches the next maker once', async (_n, ask, answers, applied) => {
+    const env = splitting({ judges: [scored(4), scored(5), scored(9, true)], asks: { 1: ask }, answers });
+    expect((await runMissionLoop(env.opts)).status).toBe('passed');
+    expect(env.applied).toHaveLength(applied);
+    expect(env.made.map((m) => [m.splitNote, m.roundLimit])).toEqual([[null, 4], ['too many', 4], [null, 4]]);
+    // The file is deleted before every round and read after it.
+    expect(env.steps.slice(0, 6)).toEqual(['clear', 'make', 'take', 'clear', 'make', 'take']);
+  });
+
+  it.each([
+    ['passing', { judges: [scored(9, true)], asks: { 1: { request } } }, 'passed'],
+    ['judge-failed', { judges: [{ ok: false, error: 'bad' }], asks: { 1: { request } } }, 'judge-failed'],
+    ['last', { judges: [scored(1), scored(2), scored(3), scored(4)], asks: { 4: { request } } }, 'max-rounds'],
+  ])('a split of a %s round is ignored', async (_n, o, stopReason) => {
+    const env = splitting(o);
+    expect((await runMissionLoop(env.opts)).stopReason).toBe(stopReason);
+    expect(env.applied).toEqual([]);
+  });
+
+  it('a split of a no-evidence round is allowed, also after a second one in a row', async () => {
+    const env = splitting({ evidence: { 1: 0, 2: 0 }, asks: { 2: { request } }, answers: [created(1)] });
+    expect((await runMissionLoop(env.opts)).status).toBe('waiting');
+    expect(last(env)).toMatchObject({ roundLimit: 3, rounds: [{ n: 1 }, { n: 2, status: 'no-evidence' }] });
+  });
+
+  it('a rate limited judge keeps the request; it is applied after the judging, with no maker run', async () => {
+    const env = splitting({ judges: [{ ok: false, retryLater: true, error: 'limit' }], asks: { 1: { request } } });
+    await runMissionLoop(env.opts);
+    expect(env.applied).toEqual([]);
+    expect(last(env).pendingSplit).toEqual({ n: 1, request });
+    const env2 = splitting({ state: last(env), judges: [scored(5)], answers: [created(2)] });
+    expect((await runMissionLoop(env2.opts)).status).toBe('waiting');
+    expect(env2.made).toEqual([]);
+    expect(env2.applied).toMatchObject([{ n: 1, rounds: [{ status: 'scored' }] }]);
+  });
+
+  it('an unsettled split is asked again on the next dispatch, before any maker run', async () => {
+    const env = splitting({ judges: [scored(5)], asks: { 1: { request } }, answers: [new Error('disk full')] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'split-unfinished', land: false });
+    expect(r.error).toContain('disk full');
+    const env2 = splitting({ state: last(env), answers: [created(2)] });
+    expect((await runMissionLoop(env2.opts)).status).toBe('waiting');
+    expect(env2.made).toEqual([]);
   });
 });

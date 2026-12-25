@@ -57,7 +57,7 @@ const ScheduleJobStatusHistoryEntrySchema = z
 // Where a mission row's rounds stand. Rows end up in history.jsonl, so this
 // holds numbers only; the judge's fixes stay in the mission record.
 const ScheduleJobMissionProgressSchema = z.object({
-  status: z.enum(['running', 'passed', 'stopped', 'failed']),
+  status: z.enum(['running', 'waiting', 'passed', 'stopped', 'failed']),
   round: z.number(),
   maxRounds: z.number(),
   bestRound: z.number().nullable(),

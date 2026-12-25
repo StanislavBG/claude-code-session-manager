@@ -45,6 +45,8 @@ export function missionLine(brief: Brief, progress: Progress): string {
   if (!progress) return 'Waiting for round 1'
   const { status, round, maxRounds, bestRound } = progress
   switch (status) {
+    case 'waiting':
+      return 'Waiting for child mission loops'
     case 'passed':
       return `Passed in round ${bestRound ?? round}`
     case 'stopped':
@@ -65,7 +67,7 @@ export function missionLine(brief: Brief, progress: Progress): string {
 
 /** How the best round is named: it is only 'kept' once the mission ended well. */
 function bestWord(status: ScheduleMissionProgress['status']): string {
-  if (status === 'running') return 'best so far'
+  if (status === 'running' || status === 'waiting') return 'best so far'
   return status === 'failed' ? 'best, not kept' : 'kept'
 }
 

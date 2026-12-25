@@ -38,6 +38,11 @@ describe('missionLine', () => {
     expect(missionLine(BRIEF, progress({ bestRound: null, rounds: [{ n: 1 }] }))).toBe('Round 2 of 4')
   })
 
+  it('waits for its child mission loops', () => {
+    expect(missionLine(BRIEF, progress({ status: 'waiting' }))).toBe('Waiting for child mission loops')
+    expect(missionRounds(BRIEF, progress({ status: 'waiting' }))[0].heading).toBe('Round 1, 15 of 20, best so far')
+  })
+
   it('says how the mission ended', () => {
     expect(missionLine(BRIEF, progress({ status: 'passed', round: 3, bestRound: 3 }))).toBe('Passed in round 3')
     expect(missionLine(BRIEF, progress({ status: 'stopped', round: 4, bestRound: 2 }))).toBe('Stopped after round 4, kept round 2')

@@ -10,12 +10,38 @@
  * 'commit-missing' (set by the scheduler on a restart: counted, never the best).
  * `state` = the stored record a restart goes on from. A run with `notStarted`
  * never got a turn, so it does not use up a round.
+ *
+ * Splits: a maker may leave a request to hand parts of its work to child missions.
+ * `opts.split` = { clear(), take() -> null | { request } | { error },
+ *   apply({ n, request, rounds, roundLimit }) -> { ok: true, requestHash, slugs,
+ *   children, parentRounds } | { ok: false, reason } }; a throw from apply means
+ * "not settled, ask again next dispatch". The loop then ends as 'waiting'. Record:
+ *   pendingSplit { n, request | error }  asked in round n, not handled yet
+ *   splitNote                            why the last request was refused, for the next prompt
+ *   roundLimit                           total rounds allowed; the brief's maxRounds until a split
+ *   waits [{ state: 'waiting' | 'done', afterRound, requestHash, slugs, children, ... }]
+ *     one per split, newest last; 'waiting' on the newest is the waiting marker.
+ * After a split only the rounds that follow it count for the stop rules and the best.
  */
 
 const fs = require('node:fs');
 const { bestRound, nextStep, needsComparison } = require('./missionRounds.cjs');
 
 const errText = (e) => (e && e.message ? e.message : String(e));
+
+/** The rounds after the latest split; all of them without one. */
+function roundsSinceSplit(rounds, waits) {
+  const from = waits?.at(-1)?.afterRound ?? 0;
+  return from ? rounds.filter((r) => r.n > from) : rounds;
+}
+
+/** The best round after the latest split; when none was scored there, the best one before it. */
+function bestMissionRound(rounds, waits = []) {
+  const best = bestRound(roundsSinceSplit(rounds, waits));
+  if (best || !waits?.length) return best;
+  const { afterRound } = waits.at(-1);
+  return bestMissionRound(rounds.filter((r) => r.n <= afterRound), waits.slice(0, -1));
+}
 
 function emptyDir(dir) {
   if (typeof dir !== 'string' || !dir) return;
@@ -31,21 +57,36 @@ async function runMissionLoop(opts) {
   const rounds = Array.isArray(state?.rounds) ? state.rounds.map((r) => ({ ...r })) : [];
   let sessionId = state?.sessionId ?? null;
   let lastRun = null;
+  const waits = Array.isArray(state?.waits) ? state.waits.map((w) => ({ ...w })) : [];
+  let roundLimit = state?.roundLimit ?? brief.maxRounds;
+  let pendingSplit = state?.pendingSplit ?? null;
+  let splitNote = state?.splitNote ?? null;
+  const best = () => bestMissionRound(rounds, waits);
+
+  /** nextStep over the rounds since the split; the round limit counts all rounds. */
+  const step = () => {
+    const next = nextStep({ ...brief, maxRounds: Infinity }, roundsSinceSplit(rounds, waits));
+    if (next.reason !== 'passed' && rounds.length >= roundLimit) return { action: 'stop', reason: 'max-rounds' };
+    return next;
+  };
 
   const save = (status, stopReason = null) => {
-    const best = bestRound(rounds);
     try {
       store.writeMission(projectCwd, {
         slug: job.slug, epicId: job.epicId, brief: state?.brief ?? brief, sessionId,
-        forkSha: state?.forkSha ?? null, status, stopReason, bestRound: best ? best.n : null,
+        forkSha: state?.forkSha ?? null, status, stopReason, bestRound: best()?.n ?? null,
         rounds: rounds.map((r) => ({ ...r })), note: state?.note ?? null,
+        roundBudget: state?.roundBudget, roundsSpent: state?.roundsSpent, roundLimit, pendingSplit, splitNote, waits,
       });
     } catch (e) { log(`mission record not written: ${errText(e)}`); }
   };
 
   // The pin comes first: a stored round's commit must outlive the worktree and its branch.
-  const storeRound = async (round) => {
+  const storeRound = async (round, asked) => {
     if (opts.runId) round.runId = opts.runId;
+    if (state?.forkSha) round.forkSha = state.forkSha;
+    pendingSplit = asked ? { n: round.n, ...asked } : null;
+    splitNote = null;
     if (round.sha) {
       try { await git.pin(`refs/sm-mission/${job.slug}/round-${round.n}`, round.sha); } catch (e) { log(`pin of round ${round.n} failed: ${errText(e)}`); }
     }
@@ -56,37 +97,67 @@ async function runMissionLoop(opts) {
   // Not finished: the record stays 'running' so the next dispatch goes on.
   const pause = (stopReason, error) => {
     save('running', stopReason);
-    return { ok: false, status: 'running', stopReason, bestRound: bestRound(rounds), lastRun, error, land: false };
+    return { ok: false, status: 'running', stopReason, bestRound: best(), lastRun, error, land: false };
   };
 
+  // Settles the split the newest round asked for. Returns a result that ends this dispatch, or null to go on.
+  async function trySplit() {
+    const round = rounds.at(-1);
+    if (!pendingSplit || !round) return null;
+    const drop = (note = null) => { pendingSplit = null; splitNote = note; save('running'); return null; };
+    const { n, request, error } = pendingSplit;
+    const counts = n === round.n && (round.status === 'scored' || round.status === 'no-evidence');
+    if (!counts || round.passed || rounds.length >= roundLimit) return drop();
+    if (error) return drop(error);
+    if (await cancelled()) return pause('cancelled', 'cancelled');
+    let res;
+    try { res = await opts.split.apply({ n, request, rounds: rounds.map((r) => ({ ...r })), roundLimit }); } catch (e) {
+      return pause('split-unfinished', `the split of round ${n} is not settled: ${errText(e)}`);
+    }
+    if (!res.ok) {
+      log(`split refused after round ${n}: ${res.reason}`);
+      return drop(res.reason);
+    }
+    waits.push({
+      state: 'waiting', since: new Date().toISOString(), afterRound: n, requestHash: res.requestHash,
+      slugs: res.slugs, children: res.children, linked: false, failures: 0,
+    });
+    roundLimit = rounds.length + res.parentRounds;
+    pendingSplit = null;
+    splitNote = null;
+    save('running');
+    log(`split after round ${n}: waiting for ${res.slugs.join(', ')}; ${res.parentRounds} round(s) left after that`);
+    return { ok: false, status: 'waiting', stopReason: 'split', bestRound: best(), lastRun, land: false };
+  }
+
   async function finish(stopReason, failure) {
-    const best = bestRound(rounds);
+    const kept = best();
     let land = false;
     let error;
-    if (best) {
+    if (kept) {
       let head = null;
       try { head = await git.head(); } catch (e) { error = `cannot read HEAD: ${errText(e)}`; }
-      if (!error && head !== best.sha) {
+      if (!error && head !== kept.sha) {
         let clean = false;
         try { clean = Boolean(await git.isClean()); } catch { clean = false; }
         if (!clean) {
           error = 'work tree has uncommitted changes; left as it is, not reset to the best round';
           log(error);
         } else {
-          try { await git.resetTo(best.sha); } catch (e) { error = `reset to best round failed: ${errText(e)}`; }
+          try { await git.resetTo(kept.sha); } catch (e) { error = `reset to best round failed: ${errText(e)}`; }
         }
       }
       land = !error;
     }
-    let ok = Boolean(best) && !error;
-    let status = best?.passed && ok ? 'passed' : 'stopped';
-    if (!best) {
+    let ok = Boolean(kept) && !error;
+    let status = kept?.passed && ok ? 'passed' : 'stopped';
+    if (!kept) {
       ok = false;
       error = failure || `mission ended with no scored round (${stopReason})`;
       status = 'failed';
     } else if (error) status = 'failed';
     save(status, stopReason);
-    return { ok, status, stopReason, bestRound: best, lastRun, error, land: ok && land };
+    return { ok, status, stopReason, bestRound: kept, lastRun, error, land: ok && land };
   }
 
   // Judge round n (record already holds it as 'judge-pending'). Returns a final result or null to go on.
@@ -104,9 +175,9 @@ async function runMissionLoop(opts) {
       return finish('judge-failed', round.error);
     }
     Object.assign(round, { status: 'scored', ...res.scored, fixes: res.fixes || [] });
-    if (needsComparison(brief, rounds)) {
-      const idx = rounds.indexOf(round);
-      const before = bestRound(rounds.slice(0, idx));
+    const since = roundsSinceSplit(rounds, waits);
+    if (needsComparison(brief, since)) {
+      const before = bestRound(since.slice(0, since.indexOf(round)));
       const done = rounds.filter((r) => r.beatsBest !== undefined).length;
       const order = done % 2 === 0 ? ['new', 'best'] : ['best', 'new'];
       try {
@@ -116,7 +187,7 @@ async function runMissionLoop(opts) {
       } catch (e) { log(`comparison failed: ${errText(e)}`); }
     }
     save('running');
-    await progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: bestRound(rounds)?.n ?? null });
+    await progress({ round: round.n, rounds: rounds.length, total: round.total ?? null, passed: Boolean(round.passed), best: best()?.n ?? null });
     return null;
   }
 
@@ -126,9 +197,11 @@ async function runMissionLoop(opts) {
     const res = await judgeRound(pending);
     if (res) return res;
   }
-  if (rounds.length > 0 && nextStep(brief, rounds).action === 'stop') {
-    return finish(nextStep(brief, rounds).reason);
-  }
+  // A request kept from an earlier dispatch comes before any stop rule.
+  const kept = await trySplit();
+  if (kept) return kept;
+  const first = step();
+  if (first.action === 'stop') return finish(first.reason);
 
   for (;;) {
     if (await cancelled()) return pause('cancelled', 'cancelled');
@@ -136,9 +209,10 @@ async function runMissionLoop(opts) {
     let headBefore = rounds.at(-1)?.sha ?? state?.forkSha ?? null;
     let run;
     try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
+    try { opts.split?.clear(); } catch (e) { log(`old split request not deleted: ${errText(e)}`); }
     try { headBefore = await git.head(); } catch { /* keep the stored value */ }
     try {
-      run = await opts.runMaker({ round: n, rounds: rounds.map((r) => ({ ...r })), best: bestRound(rounds) });
+      run = await opts.runMaker({ round: n, rounds: rounds.map((r) => ({ ...r })), best: best(), roundLimit, splitNote });
     } catch (e) { run = { exitCode: 1, error: errText(e) }; }
     lastRun = run;
     if (run?.notStarted) return pause('not-started', run.error || 'the maker never started');
@@ -151,6 +225,9 @@ async function runMissionLoop(opts) {
 
     try { store.saveNotes({ cwd: projectCwd, epicId: job.epicId, slug: job.slug, n, notesFile: notesPath }); } catch (e) { log(`notes not saved: ${errText(e)}`); }
 
+    let asked = null;
+    try { asked = opts.split?.take() ?? null; } catch (e) { log(`split request not read: ${errText(e)}`); }
+
     let sha = null;
     try { sha = await git.head(); } catch { /* none */ }
     const committed = Boolean(sha) && sha !== headBefore;
@@ -160,20 +237,22 @@ async function runMissionLoop(opts) {
     }
     if (!committed || files === 0) {
       const round = { n, status: 'no-evidence', sha: committed ? sha : null };
-      const twice = rounds.at(-1)?.status === 'no-evidence';
-      await storeRound(round);
-      await progress({ round: n, rounds: rounds.length, total: null, passed: false, best: bestRound(rounds)?.n ?? null });
+      const twice = roundsSinceSplit(rounds, waits).at(-1)?.status === 'no-evidence';
+      await storeRound(round, asked);
+      await progress({ round: n, rounds: rounds.length, total: null, passed: false, best: best()?.n ?? null });
+      const res = await trySplit();
+      if (res) return res;
       if (twice) return finish('no-evidence', 'two rounds in a row left no commit or no evidence');
     } else {
       const round = { n, status: 'judge-pending', sha };
-      await storeRound(round);
-      const res = await judgeRound(round);
+      await storeRound(round, asked);
+      const res = await judgeRound(round) ?? await trySplit();
       if (res) return res;
     }
-    const step = nextStep(brief, rounds);
-    if (step.action === 'stop') return finish(step.reason);
+    const next = step();
+    if (next.action === 'stop') return finish(next.reason);
     if (await cancelled()) return pause('cancelled', 'cancelled');
   }
 }
 
-module.exports = { runMissionLoop };
+module.exports = { runMissionLoop, bestMissionRound, roundsSinceSplit };

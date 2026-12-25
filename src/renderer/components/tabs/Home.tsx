@@ -19,6 +19,7 @@ import { buildNeedsYouRows, type NeedsYouRow } from '../../lib/homeNeedsYou'
 import { useOutsideNeedsYou } from '../../lib/useOutsideNeedsYou'
 import { usePanelFocus } from '../../lib/panelFocus'
 import { useDashboardRefresh } from '../../lib/useDashboardRefresh'
+import { useChatPanelStore } from '../../state/chatPanel'
 import { setPendingPromptSessionId } from '../../lib/promptSessionDeepLink'
 import { useSessionSlots } from '../../lib/useSessionSlots'
 import { guildRooms } from '../../lib/guildRooms'
@@ -125,6 +126,7 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
   // request EpicsWorkspace consumes, then show the workspace on 'terminal'.
   const openNewSessionCard = (tab: { id: string; cwd: string }) => {
     useLayout.getState().requestNewSession(tab.cwd)
+    useChatPanelStore.getState().stepAside()
     useSessions.getState().setActive(tab.id)
     useLayout.getState().setEpicsWorkspaceOpen(true)
     onNavigate?.('terminal')

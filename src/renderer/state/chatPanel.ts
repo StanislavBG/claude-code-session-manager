@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isNarrowViewport } from '../lib/useNarrowViewport'
 
 /**
  * The right-hand panel's state. File tabs, active tab and selected artifact are
@@ -32,6 +33,8 @@ interface ChatPanelStore {
   open: boolean
   expanded: boolean
   scopes: Record<string, ChatPanelScope>
+  /** Playback position in seconds, by scope and then media URL. */
+  mediaTimes: Record<string, Record<string, number>>
   /** Open the panel on a file tab, adding it if needed. */
   openItem: (scopeId: string, item: ChatPanelItem) => void
   /** Open the panel on a tab that already exists. */
@@ -40,6 +43,10 @@ interface ChatPanelStore {
   closeItem: (scopeId: string, id: string, fixedTabBefore: string | null) => void
   selectArtifact: (scopeId: string, key: string | null) => void
   setExpanded: (expanded: boolean) => void
+  setMediaTime: (scopeId: string, src: string, seconds: number) => void
+  /** The user picked a session or New Session: uncover it. Restores an expanded
+   *  panel; below 1100px, where any open panel covers the session, closes it. */
+  stepAside: () => void
   /** Hides the panel; every scope keeps its tabs. */
   close: () => void
 }
@@ -63,6 +70,7 @@ export const useChatPanelStore = create<ChatPanelStore>((set) => ({
   open: false,
   expanded: false,
   scopes: {},
+  mediaTimes: {},
   openItem: (scopeId, item) =>
     set((s) => ({
       open: true,
@@ -81,5 +89,13 @@ export const useChatPanelStore = create<ChatPanelStore>((set) => ({
     }),
   selectArtifact: (scopeId, key) => set((s) => patchScope(s, scopeId, { selectedArtifact: key })),
   setExpanded: (expanded) => set({ expanded }),
+  setMediaTime: (scopeId, src, seconds) =>
+    set((s) => ({ mediaTimes: { ...s.mediaTimes, [scopeId]: { ...s.mediaTimes[scopeId], [src]: seconds } } })),
+  stepAside: () =>
+    set((s) => {
+      if (!s.open) return s
+      if (isNarrowViewport()) return { open: false, expanded: false }
+      return s.expanded ? { expanded: false } : s
+    }),
   close: () => set({ open: false, expanded: false }),
 }))

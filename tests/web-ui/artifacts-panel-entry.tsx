@@ -4,6 +4,7 @@
 import { createRoot } from 'react-dom/client'
 import { AlmanacSidebar } from '../../src/renderer/components/layout/AlmanacSidebar'
 import { EpicsWorkspace } from '../../src/renderer/components/epics/EpicsWorkspace'
+import { useChatPanelStore } from '../../src/renderer/state/chatPanel'
 import { useChat, type ChatTurn, type TabChat } from '../../src/renderer/state/chat'
 import { useEpicsPrefs } from '../../src/renderer/state/epicsPrefs'
 import { useLayout } from '../../src/renderer/state/layout'
@@ -80,6 +81,9 @@ useSessions.setState({
 })
 useLayout.setState({ navFace: 'project', epicsWorkspaceOpen: true, focusedPanelId: 'terminal' })
 useSessionSelection.setState({ selectedByCwd: { [CWD]: epicId(0) } })
+// Lets the spec open file tabs, which otherwise come from cards in the chat.
+;(window as any).openFileTab = (label: string, kind: 'image' | 'video' | 'doc') =>
+  useChatPanelStore.getState().openItem(epicId(0), { id: label, label, kind, path: `${CWD}/${label}` })
 
 function fallback(target: any, path: string): any {
   return new Proxy(target, {

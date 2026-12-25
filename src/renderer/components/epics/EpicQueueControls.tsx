@@ -128,6 +128,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.isContentEditable
 }
 
+function inSidePanel(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-testid="side-panel"]') !== null
+}
+
 function isCommandPaletteOpen(): boolean {
   return document.querySelector('[data-testid="command-palette-backdrop"]') !== null
 }
@@ -225,6 +229,8 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   useEffect(() => {
     if (!keyboardActive) return
     const handler = (e: KeyboardEvent) => {
+      // Something nearer already used the key, or it belongs to the right-hand panel.
+      if (e.defaultPrevented || inSidePanel(e.target)) return
       if (isTypingTarget(e.target) || isCommandPaletteOpen() || isModalOpen()) return
       if (e.key !== 'j' && e.key !== 'k' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       if (flatOrder.length === 0) return

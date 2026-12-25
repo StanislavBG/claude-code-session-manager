@@ -12,7 +12,7 @@ import type { AppPreviewScript } from '../../../preload/api'
  */
 
 const BTN =
-  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
+  'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
 const SECONDARY = `${BTN} bg-bg-hi text-fg-dim border-line hover:text-fg`
 
 interface Picker {

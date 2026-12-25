@@ -172,7 +172,7 @@ describe('SidePanel', () => {
     })
     it('re-caps when the parent resizes, and keeps the saved width', () => {
       let fire = () => {}
-      vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { fire = cb } observe() {} disconnect() {} })
+      vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { const before = fire; fire = () => { before?.(); cb() } } observe() {} disconnect() {} })
       const spy = stubParent(1200)
       mount()
       expect(width()).toBe('560px')

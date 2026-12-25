@@ -11,10 +11,14 @@
  * covers that case from the consumer's mount effect.
  */
 
+import { useChatPanelStore } from '../state/chatPanel'
+
 let pending: string | null = null
 
+/** Every caller is a user asking to see a session, so the right-hand panel steps aside. */
 export function setPendingPromptSessionId(id: string): void {
   pending = id
+  useChatPanelStore.getState().stepAside()
   window.dispatchEvent(new CustomEvent('sm:select-prompt-session', { detail: id }))
 }
 

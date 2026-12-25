@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Modal } from './ui/Modal'
 import { useToast } from '../state/toast'
 import { openOrStartProject, openProjectAt, startNewProject } from '../lib/createPickedSession'
+import { useChatPanelStore } from '../state/chatPanel'
 import { usePendingRestore } from '../state/pendingRestore'
 import { restorableSessionLabel, restorableSessionMeta } from './epics/RestoreSessionPanel'
 import type { RecentRestorableSession } from '../../preload/api'
@@ -83,6 +84,7 @@ export function StartProjectDialog({ open, onClose, onOpened, defaultParentDir }
 
   const continueSession = (row: RecentRestorableSession) => {
     usePendingRestore.getState().set({ cwd: row.cwd, session: row })
+    useChatPanelStore.getState().stepAside()
     openProjectAt(row.cwd)
     onOpened()
   }

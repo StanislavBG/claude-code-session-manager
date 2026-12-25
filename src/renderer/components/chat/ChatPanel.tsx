@@ -14,11 +14,13 @@ import { ArtifactExplorer } from '../artifacts/ArtifactExplorer'
 import { artifactKey } from '../artifacts/ArtifactList'
 import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { SidePanel, type SidePanelTab } from '../ui/SidePanel'
+import { PanelMedia } from './PanelMedia'
 import { ToolTable, toolRowsFromTraces } from './ToolTable'
 import { ACTIVITY_TAB, ARTIFACTS_TAB, selectPanelScope, useChatPanelStore, type ChatPanelItem } from '../../state/chatPanel'
 import { usePromptSessions } from '../../state/promptSessions'
 import { smfileUrl } from '../../state/editor'
 import { isWebRemote } from '../../state/epicTerminal'
+import { useNarrowViewport } from '../../lib/useNarrowViewport'
 import { useArtifacts } from '../../lib/useArtifacts'
 import { readLinkifiedFileText } from '../../lib/handleChatLinkClick'
 import { renderChatMarkdown } from '../../lib/renderChatMarkdown'
@@ -271,7 +273,7 @@ export function ChatPanelActivity(props: ActivityProps) {
 interface HostProps {
   linkRoot: string
   fallbacks?: string[]
-  /** False stops the artifact poll, e.g. while the workspace is out of sight. */
+  /** False while the workspace is out of sight: stops the artifact poll and pauses media. */
   live?: boolean
 }
 
@@ -286,6 +288,11 @@ function OpenPanel({ ctx, linkRoot, fallbacks = [], live = true }: HostProps & {
   const { scopeId, sessionId, cwd, api, setActivitySlot } = ctx
   const { items, activeId: pickedId, selectedArtifact } = useChatPanelStore(selectPanelScope(scopeId))
   const expanded = useChatPanelStore((s) => s.expanded)
+  const narrow = useNarrowViewport()
+  const bodyRef = useRef<HTMLDivElement>(null)
+  // For a click that hides or removes its own button: focus would drop to the
+  // page, and the arrow keys would then move the session list.
+  const focusPanel = () => bodyRef.current?.closest<HTMLElement>('[data-testid="side-panel"]')?.focus({ preventScroll: true })
   const { openTab, closeItem, selectArtifact, setExpanded } = useChatPanelStore.getState()
 
   const fixed = fixedTabs(sessionId)
@@ -294,59 +301,49 @@ function OpenPanel({ ctx, linkRoot, fallbacks = [], live = true }: HostProps & {
   const activeId = (tabs.find((t) => t.id === pickedId) ?? tabs[0]).id
   const item = items.find((i) => i.id === activeId)
   const onArtifacts = activeId === ARTIFACTS_TAB
+  // Below 1100px there is no room for list and file; `expanded` is kept for when the window widens.
+  const sideBySide = expanded && !narrow
   return (
     <SidePanel
       tabs={tabs}
       activeId={activeId}
       onSelect={(id) => openTab(scopeId, id)}
-      onCloseTab={(id) => closeItem(scopeId, id, fixed[fixed.length - 1]?.id ?? null)}
+      onCloseTab={(id) => { focusPanel(); closeItem(scopeId, id, fixed[fixed.length - 1]?.id ?? null) }}
       onClose={api.close}
       expanded={expanded}
       onExpandedChange={setExpanded}
       flushBody={onArtifacts}
     >
+      <div ref={bodyRef} hidden />
       {/* Stays mounted behind the other tabs, so search and the open file survive. */}
       {fixed.some((t) => t.id === ARTIFACTS_TAB) && (
-        <div className={onArtifacts ? 'h-full min-h-0' : 'hidden'}>
+        <PanelMedia key={scopeId} scopeId={scopeId} visible={live && onArtifacts} className={onArtifacts ? 'h-full min-h-0' : 'hidden'}>
           <ArtifactExplorer
-            key={scopeId}
             cwd={cwd}
             sessionId={sessionId}
             selectedKey={selectedArtifact}
-            onSelect={(key) => selectArtifact(scopeId, key)}
-            expanded={expanded}
+            onSelect={(key) => {
+              if (!key || (!selectedArtifact && !sideBySide)) focusPanel()
+              selectArtifact(scopeId, key)
+            }}
+            expanded={sideBySide}
             live={live && onArtifacts}
           />
-        </div>
+        </PanelMedia>
       )}
       {activeId === ACTIVITY_TAB ? (
         <div ref={setActivitySlot} />
       ) : !item ? null : item.kind === 'image' ? (
         <ImageBody key={item.id} path={item.path} label={item.label} />
       ) : item.kind === 'video' ? (
-        <VideoBody key={item.id} path={item.path} />
+        <PanelMedia key={`${scopeId}\n${item.id}`} scopeId={scopeId} visible={live}>
+          <VideoBody path={item.path} />
+        </PanelMedia>
       ) : (
         <DocBody key={item.id} path={item.path} linkRoot={linkRoot} fallbacks={fallbacks} />
       )}
     </SidePanel>
   )
-}
-
-const NARROW_QUERY = '(max-width: 1099px)'
-
-function useNarrowViewport(): boolean {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY).matches : false,
-  )
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const mql = window.matchMedia(NARROW_QUERY)
-    const onChange = () => setNarrow(mql.matches)
-    onChange()
-    mql.addEventListener?.('change', onChange)
-    return () => mql.removeEventListener?.('change', onChange)
-  }, [])
-  return narrow
 }
 
 /** The closed panel: a slim strip on the right edge with the session's artifact count. */

@@ -6,6 +6,7 @@
 import { useCallback } from 'react'
 import { useEpicListData, useEpicSync } from '../../lib/useEpicList'
 import { useSessionSelection } from '../../state/sessionSelection'
+import { useChatPanelStore } from '../../state/chatPanel'
 import { SessionActionsBar } from '../epics/SessionActionsBar'
 import { EpicQueueControls } from '../epics/EpicQueueControls'
 
@@ -18,12 +19,14 @@ export function SidebarSessions({ cwd, active, onOpenSessions }: { cwd: string; 
   const handleSelect = useCallback(
     (id: string) => {
       useSessionSelection.getState().select(cwd, id)
+      useChatPanelStore.getState().stepAside()
       onOpenSessions()
     },
     [cwd, onOpenSessions],
   )
   const handleNew = useCallback(() => {
     useSessionSelection.getState().openNew(cwd)
+    useChatPanelStore.getState().stepAside()
     onOpenSessions()
   }, [cwd, onOpenSessions])
 

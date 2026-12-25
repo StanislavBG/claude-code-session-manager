@@ -76,7 +76,17 @@ function serve(r: Route) {
     return r.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>${css}</style></head><body class="bg-bg"><div id="root"></div></body></html>` })
   }
   const fx = FIXTURES[path.extname(pathname)]
-  return fx ? r.fulfill(fx) : r.fulfill({ status: 404, body: '' })
+  if (!fx) return r.fulfill({ status: 404, body: '' })
+  // Byte ranges, as the app's smfile handler serves them: without them Chromium cannot seek.
+  const range = /^bytes=(\d+)-(\d*)$/.exec(r.request().headers().range ?? '')
+  if (!range) return r.fulfill(fx)
+  const all = Buffer.from(fx.body)
+  const from = Number(range[1])
+  const to = range[2] ? Math.min(Number(range[2]), all.length - 1) : all.length - 1
+  return r.fulfill({
+    status: 206, contentType: fx.contentType, body: all.subarray(from, to + 1),
+    headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${all.length}` },
+  })
 }
 
 async function open(scheme: Scheme, width = 1440, height = 900, panelWidth?: number): Promise<Page> {
@@ -110,9 +120,9 @@ const visibleRows = (page: Page) => page.getByTestId('artifact-rows').evaluate((
 })
 
 /** The checks every scene shares, then its PNG. */
-async function settle(page: Page, name: string, scheme: Scheme) {
+async function settle(page: Page, name: string, scheme: Scheme, { tabsScroll = false } = {}) {
   await page.waitForTimeout(300) // fonts and transitions settle
-  const m = await page.evaluate(() => {
+  const m = await page.evaluate((tabsMayScroll) => {
     const shown = (el: Element) => el.getClientRects().length > 0
     const all = (sel: string) => Array.from(document.querySelectorAll(sel)).filter(shown)
     const doc = document.documentElement
@@ -128,6 +138,7 @@ async function settle(page: Page, name: string, scheme: Scheme) {
     const edge = panel?.getBoundingClientRect()
     for (const el of all('[data-testid=side-panel] button, [data-testid=side-panel] input')) {
       if (el.closest('[data-testid=artifact-kinds]')) continue // that line scrolls sideways; measured below
+      if (tabsMayScroll && el.closest('[role=tablist]')) continue
       const r = el.getBoundingClientRect()
       if (r.right > edge!.right + 0.5 || r.left < edge!.left - 0.5) sideways.push(`${el.getAttribute('data-testid') ?? el.textContent} is outside the panel`)
     }
@@ -153,7 +164,7 @@ async function settle(page: Page, name: string, scheme: Scheme) {
       expanded: !!document.querySelector('[data-testid=side-panel-expand][aria-label="Restore panel"]'),
       window: window.innerWidth,
     }
-  })
+  }, tabsScroll)
   const label = `${name}/${scheme}`
   expect(m.sideways, `${label}: sideways overflow`).toEqual([])
   expect(m.kinds, `${label}: kind chips`).toEqual([])
@@ -363,4 +374,133 @@ for (const scheme of SCHEMES) {
       await page.context().close()
     })
   }
+  for (const width of [320, 560]) {
+    test(`Artifacts panel ${scheme}: slim tab row at ${width}px`, async () => {
+      const page = await open(scheme, 1440, 900, width)
+      await openList(page)
+      const tabRow = page.getByTestId('side-panel').locator('> div', { has: page.getByRole('tablist') }).first()
+      const check = async (label: string) => {
+        const height = (await tabRow.boundingBox())!.height
+        expect(height, `${label}: tab row height`).toBeLessThanOrEqual(38)
+        for (const id of ['side-panel-expand', 'side-panel-close']) await page.getByTestId(id).click({ trial: true })
+        const small = await tabRow.evaluate((el) => Array.from(el.querySelectorAll('button')).filter((b) => {
+          const r = b.getBoundingClientRect()
+          return parseFloat(getComputedStyle(b).fontSize) < 12 || r.height < 24 || r.width < 16
+        }).map((b) => b.textContent))
+        expect(small, `${label}: too small to read or hit`).toEqual([])
+      }
+      await check('fixed tabs')
+      await page.getByTestId('side-panel-tab-activity').click()
+      await page.getByTestId('side-panel-tab-artifacts').click()
+
+      const long = 'a-long-file-name-that-does-not-fit-the-tab-row.png'
+      await page.evaluate((name) => { for (const n of ['one.png', 'two.png', name]) (window as any).openFileTab(n, 'image') }, long)
+      const tabs = page.getByTestId('side-panel').getByRole('tablist')
+      const inView = (id: string) => tabs.evaluate((line, tab) => {
+        const box = line.getBoundingClientRect()
+        const r = line.querySelector(`[data-testid="side-panel-tab-${tab}"]`)!.getBoundingClientRect()
+        return r.left >= box.left - 0.5 && r.left < box.right - 20
+      }, id)
+      await expect(page.getByTestId(`side-panel-tab-${long}`)).toHaveAttribute('aria-selected', 'true')
+      await expect.poll(() => inView(long), { message: 'the opened tab is in view' }).toBe(true)
+      await check('long file tabs')
+      await settle(page, `tabs-${width}`, scheme, { tabsScroll: true })
+      await tabs.hover()
+      await page.mouse.wheel(0, -2000)
+      await expect.poll(() => inView('artifacts'), { message: 'the wheel reaches the first tab' }).toBe(true)
+      await page.getByTestId('side-panel-tab-artifacts').click()
+      await expect(rows(page).first()).toBeVisible()
+      await page.context().close()
+    })
+  }
+
+  test(`Artifacts panel ${scheme}: header actions on one line beside a 560px panel`, async () => {
+    const page = await open(scheme, 1440, 900, 560)
+    await openList(page)
+    expect((await page.getByTestId('side-panel').boundingBox())!.width).toBe(560)
+    for (const level of ['summary', 'brief', 'standard', 'detail', 'raw']) {
+      await page.getByTestId('chat-detail-menu').click()
+      await page.getByTestId(`chat-detail-${level}`).click()
+      const m = await page.getByTestId('epic-detail-actions').evaluate((el) => {
+        const mid = (e: Element) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2 }
+        const mids = Array.from(el.children).map(mid)
+        return { count: mids.length, spread: Math.max(...mids) - Math.min(...mids) }
+      })
+      expect(m.count, 'Activity, Chat|Terminal, Run preview, Mark completed, Update agent, Detail').toBe(6)
+      expect(m.spread, `${level}: one line`).toBeLessThanOrEqual(2)
+    }
+    await settle(page, 'header-560', scheme)
+    await page.context().close()
+  })
+
+  test(`Artifacts panel ${scheme}: a video out of sight pauses and keeps its place`, async () => {
+    const page = await open(scheme)
+    await openList(page)
+    await FILES.video(page)
+    const video = page.locator('[data-testid=side-panel] video:visible')
+    const state = () => video.evaluate((el: HTMLVideoElement) => ({ paused: el.paused, at: el.currentTime }))
+    const play = () => video.evaluate(async (el: HTMLVideoElement) => {
+      el.muted = true
+      el.playbackRate = 0.1
+      await el.play()
+      const from = el.currentTime
+      while (el.currentTime <= from) await new Promise((r) => setTimeout(r, 20))
+    })
+    /** Leaves, comes back: paused, and no further back or forward than where it was left. */
+    const leaveAndReturn = async (label: string, leave: () => Promise<void>, back: () => Promise<void>) => {
+      await play()
+      const from = (await state()).at
+      await leave()
+      await page.waitForTimeout(400)
+      await back()
+      await expect.poll(async () => (await state()).at, { message: `${label}: position` }).toBeGreaterThanOrEqual(from)
+      const now = await state()
+      expect(now.paused, `${label}: paused`).toBe(true)
+      expect(now.at, `${label}: did not play on`).toBeLessThan(from + 0.1)
+      await page.waitForTimeout(200)
+      expect(await state(), `${label}: stays paused`).toEqual(now)
+    }
+    const tab = (id: string) => () => page.getByTestId(`side-panel-tab-${id}`).click()
+    await leaveAndReturn('artifact, tab', tab('activity'), tab('artifacts'))
+    await leaveAndReturn('artifact, close', () => page.getByTestId('side-panel-close').click(), () => page.getByTestId('artifact-strip').click())
+
+    const file = () => page.evaluate(() => (window as any).openFileTab('clip.webm', 'video'))
+    await file()
+    await leaveAndReturn('file tab, tab', tab('activity'), tab('clip.webm'))
+    await leaveAndReturn('file tab, close', () => page.getByTestId('side-panel-close').click(), file)
+    await page.context().close()
+  })
+
+  test(`Artifacts panel ${scheme}: expanded, then narrow, then a picked session`, async () => {
+    const page = await open(scheme)
+    await openList(page)
+    await FILES.markdown(page)
+    // The click hid the row; the arrow keys still belong to the panel.
+    await page.waitForTimeout(100)
+    const other = page.locator('[data-testid=epic-queue-row][data-epic-id=ep-01]')
+    const title = page.getByTestId('epic-detail').locator('h1')
+    const before = await title.textContent()
+    for (const key of ['ArrowDown', 'j', 'ArrowUp', 'k']) await page.keyboard.press(key)
+    expect(await title.textContent()).toBe(before)
+    await page.getByTestId('side-panel-expand').click()
+    const list = page.getByTestId('artifact-explorer-list')
+    await expect(list).toBeVisible()
+    await page.setViewportSize({ width: 1000, height: 800 })
+    await expect(list).toBeHidden()
+    await expect(page.getByTestId('artifact-explorer-detail')).toBeVisible()
+    await settle(page, 'file-expanded-then-1000', scheme)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(list).toBeVisible()
+
+    await other.click()
+    await expect(page.getByTestId('epic-detail')).toBeVisible()
+    await expect(title).toHaveText(/Session 1 with/)
+    await expect(page.getByTestId('side-panel-expand')).toHaveAttribute('aria-label', 'Expand panel')
+    await page.setViewportSize({ width: 1000, height: 800 })
+    await expect(page.getByTestId('epic-detail')).toBeHidden()
+    await other.click() // already selected
+    await expect(page.getByTestId('side-panel')).toHaveCount(0)
+    await expect(page.getByTestId('epic-detail')).toBeVisible()
+    await page.context().close()
+  })
 }

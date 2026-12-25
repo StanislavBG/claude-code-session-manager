@@ -15,6 +15,8 @@ import {
   RIGHT_PANEL_WIDTH_DEFAULT, RIGHT_PANEL_WIDTH_MAX, RIGHT_PANEL_WIDTH_MIN,
   clampRightPanelWidth, useUiChromePrefs,
 } from '../../state/uiChromePrefs'
+import { useNarrowViewport } from '../../lib/useNarrowViewport'
+import { useSidewaysLine } from '../../lib/useSidewaysLine'
 
 export interface SidePanelTab {
   id: string
@@ -40,26 +42,9 @@ interface Props {
   flushBody?: boolean
 }
 
-const NARROW_QUERY = '(max-width: 1099px)'
 /** Room always left for the panel's sibling. */
 const SIBLING_MIN = 360
 const KEY_STEP = 16
-
-function useNarrow(): boolean {
-  const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(NARROW_QUERY)
-    : null
-  const [narrow, setNarrow] = useState(() => mql?.matches ?? false)
-  useEffect(() => {
-    if (!mql) return
-    const onChange = () => setNarrow(mql.matches)
-    onChange()
-    mql.addEventListener?.('change', onChange)
-    return () => mql.removeEventListener?.('change', onChange)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  return narrow
-}
 
 /** Live clientWidth of the element's parent; 0 while unknown. */
 function useParentWidth(ref: RefObject<HTMLElement | null>): number {
@@ -81,9 +66,11 @@ export function SidePanel({
   tabs, activeId, onSelect, onClose, onCloseTab, children,
   width = RIGHT_PANEL_WIDTH_DEFAULT, expanded = false, onExpandedChange, flushBody = false,
 }: Props) {
-  const narrow = useNarrow()
+  const narrow = useNarrowViewport()
   const asideRef = useRef<HTMLElement>(null)
   const parentWidth = useParentWidth(asideRef)
+  const tabLineRef = useRef<HTMLDivElement>(null)
+  useSidewaysLine(tabLineRef, '[aria-selected="true"]', JSON.stringify([activeId, tabs.map((t) => t.label)]))
   const hydrated = useUiChromePrefs((s) => s.hydrated)
   const savedWidth = useUiChromePrefs((s) => s.rightPanelWidth)
   const setSavedWidth = useUiChromePrefs((s) => s.setRightPanelWidth)
@@ -146,9 +133,11 @@ export function SidePanel({
     <aside
       ref={asideRef}
       data-testid="side-panel"
+      // Focusable by click only: keys pressed after a click on plain content belong to the panel.
+      tabIndex={-1}
       onKeyDown={onKeyDown}
       style={narrow ? { width: '100%' } : expanded ? { flex: '1 1 100%', minWidth: 0 } : { width: `${shownWidth}px` }}
-      className="relative flex flex-col h-full min-h-0 shrink-0 border-l border-line bg-hi"
+      className="relative flex flex-col h-full min-h-0 shrink-0 border-l border-line bg-hi outline-none"
     >
       {resizable && (
         <div
@@ -169,8 +158,8 @@ export function SidePanel({
           className="absolute top-0 left-0 h-full w-1.5 z-10 cursor-col-resize select-none touch-none outline-none hover:bg-accent/40 focus-visible:bg-accent/60 active:bg-accent/60 transition-colors"
         />
       )}
-      <div className="flex items-center gap-1 px-3 py-2.5 border-b border-line">
-        <div role="tablist" className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
+      <div className="flex items-center gap-1 px-2 py-1 border-b border-line">
+        <div ref={tabLineRef} role="tablist" className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar">
           {tabs.map((t) => {
             const on = t.id === activeId
             return (
@@ -181,7 +170,7 @@ export function SidePanel({
                   aria-selected={on}
                   data-testid={`side-panel-tab-${t.id}`}
                   onClick={() => onSelect(t.id)}
-                  className={`px-3 py-1 rounded-lg text-[13px] font-medium whitespace-nowrap ${
+                  className={`px-2.5 py-1 rounded-md text-[12.5px] leading-[18px] font-medium whitespace-nowrap ${
                     on ? 'bg-fg text-bg' : 'text-fg-dim hover:text-fg'
                   }`}
                 >
@@ -193,7 +182,7 @@ export function SidePanel({
                     aria-label={`Close ${t.label}`}
                     data-testid={`side-panel-tab-close-${t.id}`}
                     onClick={() => onCloseTab(t.id)}
-                    className="px-1.5 py-1 rounded-lg text-[13px] text-fg-dim hover:text-fg"
+                    className="px-1.5 py-1 rounded-md text-[13px] leading-[18px] text-fg-dim hover:text-fg"
                   >
                     ×
                   </button>
@@ -208,7 +197,7 @@ export function SidePanel({
             aria-label={expanded ? 'Restore panel' : 'Expand panel'}
             data-testid="side-panel-expand"
             onClick={() => onExpandedChange(!expanded)}
-            className="px-2 py-1 rounded-lg text-[13px] text-fg-dim hover:text-fg"
+            className="px-2 py-1 rounded-md text-[12.5px] leading-[18px] text-fg-dim hover:text-fg"
           >
             {expanded ? 'Restore' : 'Expand'}
           </button>
@@ -218,7 +207,7 @@ export function SidePanel({
           aria-label="Close panel"
           data-testid="side-panel-close"
           onClick={onClose}
-          className="px-2 py-1 rounded-lg text-fg-dim hover:text-fg"
+          className="px-2 py-1 rounded-md text-[14px] leading-[18px] text-fg-dim hover:text-fg"
         >
           ×
         </button>

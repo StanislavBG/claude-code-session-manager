@@ -1156,13 +1156,13 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
               </div>
             )}
           </div>
-          <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5" data-testid="epic-detail-actions">
+          <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-0.5" data-testid="epic-detail-actions">
             {onOpenActivity && (
               <button
                 type="button"
                 onClick={onOpenActivity}
                 data-testid="epic-activity-open"
-                className="rounded-md px-3 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi"
+                className="rounded-md px-2 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi"
               >
                 Activity
               </button>
@@ -1177,7 +1177,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   onClick={() => onModeChange('chat')}
                   aria-pressed={mode === 'chat'}
                   data-testid="epic-mode-chat"
-                  className={`rounded px-2.5 py-1 text-xs font-semibold ${mode === 'chat' ? 'bg-bg text-fg shadow-sm' : 'text-fg-faint hover:text-fg-dim'}`}
+                  className={`rounded px-2 py-1 text-xs font-semibold ${mode === 'chat' ? 'bg-bg text-fg shadow-sm' : 'text-fg-faint hover:text-fg-dim'}`}
                 >
                   Chat
                 </button>
@@ -1188,7 +1188,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   disabled={Boolean(terminalDisabledReason)}
                   title={terminalDisabledReason ?? 'Switch to an interactive terminal for this session'}
                   data-testid="epic-mode-terminal"
-                  className={`rounded px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${mode === 'terminal' ? 'bg-bg text-fg shadow-sm' : 'text-fg-faint hover:text-fg-dim'}`}
+                  className={`rounded px-2 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${mode === 'terminal' ? 'bg-bg text-fg shadow-sm' : 'text-fg-faint hover:text-fg-dim'}`}
                 >
                   Terminal
                 </button>
@@ -1210,7 +1210,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                 disabled={resuming}
                 title="Reopen this session and continue the same conversation"
                 data-testid="epic-resume"
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md bg-accent px-2 py-1.5 text-xs font-semibold text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {resuming ? 'Resuming…' : 'Resume'}
               </button>
@@ -1223,7 +1223,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
                   disabled={markingCompleted || mode === 'terminal'}
                   title={mode === 'terminal' ? 'Switch back to Chat before marking this session completed — it would kill the live Terminal session.' : undefined}
                   data-testid="epic-mark-completed"
-                  className="rounded-md border border-line bg-bg-hi px-3 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi disabled:opacity-50"
+                  className="rounded-md border border-line bg-bg-hi px-2 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi disabled:opacity-50"
                 >
                   {markingCompleted ? 'Marking…' : 'Mark completed'}
                 </button>

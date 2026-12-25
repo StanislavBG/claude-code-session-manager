@@ -14,7 +14,7 @@ import { usePromptSessions } from '../../state/promptSessions'
 
 /** Same look as the header's "Mark completed" button. */
 const HEADER_BTN =
-  'rounded-md border border-line bg-bg-hi px-3 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi disabled:cursor-not-allowed disabled:opacity-50'
+  'rounded-md border border-line bg-bg-hi px-2 py-1.5 text-xs font-semibold text-fg-dim hover:bg-hi disabled:cursor-not-allowed disabled:opacity-50'
 const BTN =
   'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
 const SECONDARY = `${BTN} bg-bg-hi text-fg-dim border-line hover:text-fg`

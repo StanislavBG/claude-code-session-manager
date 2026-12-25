@@ -18,7 +18,7 @@ describe('DetailMenu', () => {
   it('opens a menu of five radio items with the current one checked, default tag and footer', () => {
     render(createElement(DetailMenu, { value: 'detail', onChange: () => {} }))
     const btn = q('chat-detail-menu')!
-    expect(btn.textContent).toContain('Detail')
+    expect(btn.getAttribute('aria-label')).toMatch(/^Detail: /)
     expect(btn.textContent).toContain('⌄')
     expect(btn.textContent).not.toContain('\u25BE')
     expect(q('chat-detail-menu-chevron')!.className).toContain('text-fg-faint')
@@ -99,7 +99,7 @@ describe('DetailMenu trigger width', () => {
     })
     expect(classes[0]).toMatch(/\bmin-w-\[\d+px\]/)
     expect(classes[0]).toContain('whitespace-nowrap')
-    for (const c of ['border', 'border-line', 'rounded-full', 'bg-bg-hi', 'px-3']) expect(classes[0].split(' ')).toContain(c)
+    for (const c of ['border', 'border-line', 'rounded-full', 'bg-bg-hi', 'px-2']) expect(classes[0].split(' ')).toContain(c)
     expect(new Set(classes).size).toBe(1)
   })
 

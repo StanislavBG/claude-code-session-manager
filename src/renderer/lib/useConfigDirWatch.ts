@@ -22,7 +22,7 @@ function normalizeConfigPath(p: string): string {
  * and calls `onChange` whenever a `config:changed` event lands for one of
  * them. Mirrors `useScopedConfigFiles.ts`'s watch-on-mount/unwatch-on-unmount
  * shape, for callers that re-list a directory or re-read a single file
- * (Agent/Tag Library, Skills, Plugins) rather than caching file content in
+ * (Agents, Skills, Plugins) rather than caching file content in
  * the `useConfig` store.
  */
 export function useConfigDirWatch(

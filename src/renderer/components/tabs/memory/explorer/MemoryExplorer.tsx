@@ -492,7 +492,7 @@ function ExplorerBody({ scope, cwd, onScope, onAgents }: BodyProps) {
     if (noMemory) {
       empty = {
         title: `${scopeName} has no persistent memory`,
-        body: 'Add `memory: project` (or user/local) to its frontmatter in the Agent Library to turn it on.',
+        body: 'Add `memory: project` (or user/local) to its frontmatter on the Agents page to turn it on.',
         action: 'Back to workspace',
         onAction: () => onScope({ kind: 'workspace' }),
       }

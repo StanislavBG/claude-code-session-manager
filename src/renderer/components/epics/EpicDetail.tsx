@@ -690,7 +690,7 @@ function EpicAboutChips({ promptSession, context, contextLarge }: { promptSessio
         <button
           type="button"
           onClick={() => openAgentLibrary(agentType)}
-          title={`Agent: ${agentType}${runtimeInfo && !nonClaudeCli ? ` — ${formatEffectiveRuntimeLine(runtimeInfo).text}` : ''} — click to open in Agent Library`}
+          title={`Agent: ${agentType}${runtimeInfo && !nonClaudeCli ? ` — ${formatEffectiveRuntimeLine(runtimeInfo).text}` : ''} — click to open on the Agents page`}
           data-testid="epic-agent-tag"
           className="hover:text-fg"
         >

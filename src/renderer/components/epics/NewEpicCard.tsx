@@ -113,7 +113,7 @@ interface AutosaveSnap {
 /**
  * Centered New Epic creation card — replaces ProjectsLanding's "New starting
  * prompt" form, rendered in the right pane (not a modal). Two independent
- * selections ground the session: AGENT (who runs it — Agent Library, left
+ * selections ground the session: AGENT (who runs it — the Agents page, left
  * column) and MISSION (what it's for — Missions, right column), never one
  * conflated picker. An "advanced" toggle flips the card to a read-only
  * grounding board (lib/groundingBoard.ts) showing the real System/Project/
@@ -162,7 +162,7 @@ export function NewEpicCard({
   // sm is the operator agent, never the default.
   const [agentName, setAgentName] = useState(seed?.agentName ?? NO_AGENT)
   const [savedDefault, setSavedDefault] = useState<string | null>(null)
-  const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load Agent Library'))
+  const { personas: agents } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agents'))
   // Tracks whether the human has clicked an Agent chip, so the async
   // default (set once listPersonas() / the project default-agent read resolves) never clobbers
   // a manual pick made before or after that resolution.
@@ -957,7 +957,7 @@ export function NewEpicCard({
                 <div className="min-w-0">
                   <div
                     className="mb-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-fg-faint"
-                    title="Who runs this session — from the Agent Library (~/.claude/agents)."
+                    title="Who runs this session — from the Agents page (~/.claude/agents)."
                   >
                     Agent
                   </div>

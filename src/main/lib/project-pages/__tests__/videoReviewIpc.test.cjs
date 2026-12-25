@@ -659,7 +659,8 @@ async function scriptedProject() {
   const readActiveIndex = () => ({ sessions });
   const jobs = [];
   const createPrd = vi.fn(async () => ({ ok: true }));
-  registerVideoReviewIpc({ handle: () => {} }, {
+  const handlers = {};
+  registerVideoReviewIpc({ handle: (ch, fn) => { handlers[ch] = fn; } }, {
     schemas, validatePath: (p) => p, readActiveIndex, createPrd,
     loadJobs: async () => jobs, readHistoryTail: async () => '',
     archivePrd: async () => ({}), listMacros: async () => [],
@@ -685,7 +686,7 @@ async function scriptedProject() {
     const { slug } = (await review(id)).dispatch;
     jobs.splice(0, jobs.length, { slug, macroId: DEMO, cwd, status: state, finishedAt: new Date().toISOString() });
   };
-  return { cwd, sessions, jobs, createPrd, deps, dispatch, add, review, status, finalJob, run: (over) => retryScriptedApprovals({ ...deps, ...over }) };
+  return { cwd, sessions, jobs, handlers, createPrd, deps, dispatch, add, review, status, finalJob, run: (over) => retryScriptedApprovals({ ...deps, ...over }) };
 }
 afterEach(() => { vi.unstubAllEnvs(); videoScriptPress._resetForTests(); });
 
@@ -820,4 +821,179 @@ test('retry: switch off, or an entry a person started, stays waiting', async () 
   expect(await p.run()).toEqual({ approved: [], failed: [] });
   expect([await p.status('vid-mine'), await p.status('vid-u')]).toEqual(['waiting', 'waiting']);
   expect(p.createPrd).not.toHaveBeenCalled();
+});
+
+// ── a closed session's entry is built in a fresh one ──
+test('autoApproveScripted: epicId names an active Epic to build in; a human decide ignores one', async () => {
+  const p = await scriptedProject();
+  await p.add('vid-c', { ref: 'post:a' });
+  p.sessions['e-vid-c'].status = 'completed';
+  p.sessions.fresh = { status: 'proposed' };
+  expect(await autoApproveScripted(p.cwd, 'vid-c', { caller })).toEqual({ ok: false, error: INACTIVE_ERROR });
+  expect(await autoApproveScripted(p.cwd, 'vid-c', { caller, epicId: 'fresh' })).toEqual({ ok: false, error: INACTIVE_ERROR });
+  p.sessions.fresh.status = 'active';
+  const human = p.handlers['project-videos:review-decide'];
+  const press = { cwd: p.cwd, entryId: 'vid-c', decision: 'approve' };
+  expect(await human({}, press)).toEqual({ ok: false, error: INACTIVE_ERROR });
+  const smuggled = await human({}, { ...press, epicId: 'fresh' }).catch((e) => e);
+  expect(smuggled.ok).not.toBe(true);
+  expect(p.createPrd).not.toHaveBeenCalled();
+  expect(await autoApproveScripted(p.cwd, 'vid-c', { caller, epicId: 'fresh' })).toMatchObject({ ok: true, stage: 'final' });
+  expect((await p.review('vid-c')).dispatch.epicId).toBe('fresh');
+  const { goal } = p.createPrd.mock.calls[0][0];
+  expect(goal).toContain('Replace entry: vid-c');
+  expect(goal).toContain('Approved script: session-manager-operations/project-pages/videos/vid-c/review/script.json');
+});
+
+/** A scriptedProject with closed-Epic entries and a launcher that opens an Epic as the window would. */
+async function closedProject(...ids) {
+  const p = await scriptedProject();
+  for (const id of ids) {
+    await p.add(id, { ref: `post:${id}` });
+    delete p.sessions[`e-${id}`];
+    videoScriptPress.recordScriptRun(p.cwd, { entryId: id, epicId: `e-${id}`, slug: `run-${id}`, kind: 'Blog post', at: '2026-12-20T00:00:00.000Z', externalRef: `post:${id}`, caller });
+  }
+  let n = 0;
+  const open = (payload, status = 'active', createdAt = new Date().toISOString()) => {
+    n += 1;
+    p.sessions[`fresh-${n}`] = { status, createdAt, source: { macroId: payload.macroId, startedBy: payload.startedBy, externalRef: payload.externalRef } };
+    return `fresh-${n}`;
+  };
+  const launch = vi.fn(async (payload) => ({ ok: true, epicId: open(payload) }));
+  return { ...p, open, launch, run: (over) => p.run({ startExternalNewSession: launch, ...over }) };
+}
+
+test('closed session: built once in a fresh one, same entry id and original externalRef', async () => {
+  const p = await closedProject('vid-c');
+  expect(await p.run()).toEqual({ approved: ['vid-c'], failed: [] });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+  const [payload, opts] = p.launch.mock.calls[0];
+  expect(payload).toMatchObject({
+    cwd: p.cwd, macroId: DEMO, agentName: 'sm', tag: 'project-home-builder', title: 'Demo Video',
+    via: 'script', mintOnly: true, externalRef: 'rebuild:vid-c',
+    startedBy: { kind: 'script', route: '/admin/project-home/videos/run', caller },
+  });
+  expect(payload).not.toHaveProperty('reviewStage');
+  expect(payload.prompt.endsWith(`\n\nAdditional instructions: ${BLOG}\nReplace entry: vid-c`)).toBe(true);
+  expect(opts.onLateResult).toBeTypeOf('function');
+  expect(p.createPrd).toHaveBeenCalledTimes(1);
+  expect(p.createPrd.mock.calls[0][0].goal).toContain('Replace entry: vid-c');
+  expect((await p.review('vid-c')).dispatch).toMatchObject({ epicId: 'fresh-1', stage: 'final' });
+  expect(videoScriptPress.findScriptRun(p.cwd, { entryId: 'vid-c' })).toEqual({
+    entryId: 'vid-c', epicId: 'fresh-1', slug: 'run-vid-c', kind: 'Blog post', at: '2026-12-20T00:00:00.000Z', externalRef: 'post:vid-c', caller,
+  });
+  expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+});
+
+test('closed session: an entry the run record misses is recorded with its original externalRef', async () => {
+  const p = await closedProject();
+  await p.add('vid-u', { ref: 'post:u' });
+  p.sessions['e-vid-u'].status = 'completed';
+  expect((await p.run()).approved).toEqual(['vid-u']);
+  expect(videoScriptPress.findScriptRun(p.cwd, { entryId: 'vid-u' })).toMatchObject({ epicId: 'fresh-1', externalRef: 'post:u' });
+});
+
+test('closed sessions: two entries are built one per pass', async () => {
+  const p = await closedProject('vid-a', 'vid-b');
+  for (const n of [1, 2]) {
+    expect((await p.run()).approved).toHaveLength(1);
+    expect(p.launch).toHaveBeenCalledTimes(n);
+    expect(p.createPrd).toHaveBeenCalledTimes(n);
+  }
+});
+
+test('closed session: a failed dispatch reuses the active rebuild session, after a restart too', async () => {
+  const p = await closedProject('vid-c');
+  p.createPrd.mockImplementationOnce(async () => ({ ok: false, error: 'boom' }));
+  expect(await p.run()).toEqual({ approved: [], failed: ['vid-c'] });
+  _resetForTests();
+  expect(await p.run()).toEqual({ approved: ['vid-c'], failed: [] });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+  expect((await p.review('vid-c')).dispatch.epicId).toBe('fresh-1');
+});
+
+test('closed session: a rebuild session stuck as proposed is a failure, replaced up to MAX_FAILURES', async () => {
+  const p = await closedProject('vid-c');
+  const saved = Date.parse((await p.review('vid-c')).material.savedAt);
+  let now = saved + 1000;
+  p.launch.mockImplementation(async (payload) => {
+    p.open(payload, 'proposed', new Date(now).toISOString());
+    return { ok: false, reason: 'no-window', error: 'closed' };
+  });
+  const run = () => p.run({ now: () => now });
+  for (let i = 1; i <= MAX_FAILURES; i++) {
+    await run();
+    now += 14 * 60000;
+    await run();
+    expect(p.launch).toHaveBeenCalledTimes(i);
+    now += 60000;
+  }
+  for (let i = 0; i < 2; i++) await run();
+  _resetForTests(); // the stuck sessions themselves are the count after a restart
+  await run();
+  expect(p.launch).toHaveBeenCalledTimes(MAX_FAILURES);
+  expect(p.createPrd).not.toHaveBeenCalled();
+});
+
+test('closed session: a timed-out launch is waited for, never doubled and never a failure', async () => {
+  const p = await closedProject('vid-c', 'vid-d');
+  p.launch.mockImplementation(async () => ({ ok: false, reason: 'timeout', error: 'late' }));
+  for (let i = 0; i < MAX_FAILURES + 2; i++) expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+  const [payload, { onLateResult }] = p.launch.mock.calls[0];
+  // An old proposed session is not a failure while its launch is unanswered.
+  const epicId = p.open(payload, 'proposed', new Date(Date.now() + 1000).toISOString());
+  await p.run({ now: () => Date.now() + 20 * 60000 });
+  expect(p.launch).toHaveBeenCalledTimes(1);
+  p.sessions[epicId].status = 'active';
+  onLateResult({ ok: true, epicId });
+  expect((await p.run()).approved).toEqual([payload.externalRef.slice('rebuild:'.length)]);
+  expect(p.launch).toHaveBeenCalledTimes(1);
+});
+
+test('closed session: no-window never counts, any other launch failure does', async () => {
+  const p = await closedProject('vid-c');
+  p.launch.mockImplementation(async () => ({ ok: false, reason: 'no-window', error: 'x' }));
+  for (let i = 0; i < MAX_FAILURES + 1; i++) expect(await p.run()).toEqual({ approved: [], failed: [] });
+  expect(p.launch).toHaveBeenCalledTimes(MAX_FAILURES + 1);
+  p.launch.mockClear();
+  p.launch.mockImplementationOnce(async () => { throw new Error('boom'); });
+  p.launch.mockImplementation(async () => ({ ok: false, reason: 'launch-failed', error: 'x' }));
+  for (let i = 0; i < MAX_FAILURES + 2; i++) await p.run();
+  expect(p.launch).toHaveBeenCalledTimes(MAX_FAILURES);
+});
+
+test('closed session: nothing opens while a video builds, the queue is unreadable, or the switch is off', async () => {
+  const p = await closedProject('vid-c');
+  const quiet = { approved: [], failed: [] };
+  for (const status of ['pending', 'held', 'running']) {
+    p.jobs.splice(0, p.jobs.length, { slug: 'other', macroId: DEMO, cwd: p.cwd, status });
+    expect(await p.run()).toEqual(quiet);
+  }
+  p.jobs.length = 0;
+  for (let i = 0; i <= MAX_FAILURES; i++) {
+    expect(await p.run({ loadJobs: async () => { throw new Error('unreadable'); } })).toEqual(quiet);
+    expect(await p.run({ loadJobs: 'missing' })).toEqual(quiet);
+  }
+  videoScriptPress.setVideoScriptSwitch(p.cwd, false, { via: 'ui' });
+  expect(await p.run()).toEqual(quiet);
+  // The review-write route settles without the pass's own switch check.
+  expect(await settleScriptedEntry(p.cwd, { entryId: 'vid-c' }, { ...p.deps, startExternalNewSession: p.launch }))
+    .toEqual({ ok: false, waiting: 'switch-off' });
+  expect(p.launch).not.toHaveBeenCalled();
+  videoScriptPress.setVideoScriptSwitch(p.cwd, true, { via: 'ui' });
+  expect((await p.run()).approved).toEqual(['vid-c']);
+});
+
+test('closed session: the default launcher passes the payload and onLateResult to chatRunner', async () => {
+  const p = await closedProject('vid-c');
+  const chatRunner = require('../../../chatRunner.cjs');
+  const spy = vi.spyOn(chatRunner, 'startExternalNewSession').mockImplementation(p.launch);
+  try {
+    expect((await p.run({ startExternalNewSession: undefined })).approved).toEqual(['vid-c']);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ externalRef: 'rebuild:vid-c' }), { onLateResult: expect.any(Function) });
+  } finally {
+    spy.mockRestore();
+  }
 });

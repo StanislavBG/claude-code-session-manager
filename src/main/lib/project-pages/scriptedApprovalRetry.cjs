@@ -20,6 +20,11 @@
  * At most one build starts per project per pass: the queue row appears only
  * on the next reconcile, so a second press in the same pass would not see the
  * first. "Already building" just waits for a later pass and is no failure.
+ *
+ * An entry whose Epic was completed is built in a fresh session (freshEpicFor),
+ * opened through the renderer's New Session path and marked with externalRef
+ * 'rebuild:<entryId>', so a later pass or an app restart finds and reuses it.
+ * The entry id and its recorded externalRef stay the same.
  */
 
 const fs = require('node:fs');
@@ -27,15 +32,29 @@ const path = require('node:path');
 const { opsPath } = require('../opsOwnership.cjs');
 
 const MAX_FAILURES = 3;
+const MACRO_ID = 'builtin-demo-video';
+/** A rebuild Epic still proposed after this long was never approved. */
+const PROPOSED_MS = 15 * 60 * 1000;
+const BUILDING = new Set(['pending', 'held', 'running']);
+/** Launch answers that say nothing about the entry: try again on a later pass. */
+const LAUNCH_WAITS = new Set(['no-window', 'timeout']);
 
 /** failureKey -> failed approvals other than "already building", this process. */
 const failures = new Map();
 /** abs cwd -> tail of its settle queue: one at a time, so two duplicates cannot both win. */
 const settling = new Map();
+/** abs cwds with a session launch still unanswered (its late result clears it). */
+const launching = new Set();
+/** Rebuild Epic ids already counted as never approved. */
+const countedStuck = new Set();
 let running = false;
 
 /** A new draft (new savedAt) starts with a clean count. */
 const failureKey = (cwd, entry) => `${path.resolve(cwd)}\0${entry.entryId}\0${entry.savedAt}`;
+const countFailure = (cwd, entry) => {
+  const key = failureKey(cwd, entry);
+  failures.set(key, (failures.get(key) || 0) + 1);
+};
 const gaveUp = (cwd, entry) => (failures.get(failureKey(cwd, entry)) || 0) >= MAX_FAILURES;
 
 const ms = (iso) => {
@@ -109,6 +128,98 @@ async function chooseFor(cwd, self, entries, lookup) {
   return { build: candidates.find((e) => e.entryId === winner?.entryId) || newest(candidates) };
 }
 
+/** The builtin-demo-video press that opens a session for `entry` and queues nothing. */
+function rebuildPayload(cwd, entry) {
+  const macro = require('../persona-macro/builtinMacros.cjs').BUILTIN_MACROS.find((m) => m.id === MACRO_ID);
+  const { replaceEntryInstructions } = require('./videoReviewIpc.cjs');
+  const { buildStartedBy } = require('../epic/scriptStartedBy.cjs');
+  return {
+    cwd,
+    agentName: macro.agentName,
+    tag: macro.tag,
+    title: macro.label,
+    prompt: `${macro.prompt}\n\nAdditional instructions: ${replaceEntryInstructions(entry.dispatch?.extraInstructions, entry.entryId)}`,
+    macroId: MACRO_ID,
+    via: 'script',
+    mintOnly: true,
+    startedBy: buildStartedBy({ route: require('./videoScriptRunRoute.cjs').ROUTE_PATH, caller: entry.caller }),
+    externalRef: `rebuild:${entry.entryId}`,
+  };
+}
+
+/** Whether a Demo Video job of this project is queued or running; null when the queue cannot be read. */
+async function demoVideoBuilding(cwd, deps) {
+  const loadJobs = deps.loadJobs || require('./videoReviewIpc.cjs').getRegisteredDeps()?.loadJobs;
+  if (typeof loadJobs !== 'function') return null;
+  try {
+    return ((await loadJobs()) || []).some((r) => r?.macroId === MACRO_ID && (!r.cwd || r.cwd === cwd) && BUILDING.has(r.status));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The session to build `entry` in, its own being closed: its active rebuild Epic, else a new one.
+ * -> { epicId } | { waiting: reason } (a later pass tries again, no failure) | { error }.
+ */
+async function freshEpicFor(cwd, entry, press, deps) {
+  if (!press.isVideoScriptSwitchOn(cwd)) return { waiting: 'switch-off' };
+  const readActiveIndex = deps.readActiveIndex || require('../epic/epicMint.cjs').readActiveIndex;
+  const rebuilds = Object.entries(readActiveIndex(cwd)?.sessions || {})
+    .filter(([, s]) => s?.source?.externalRef === `rebuild:${entry.entryId}`);
+  const active = rebuilds.find(([, s]) => s.status === 'active');
+  if (active) return { epicId: active[0] };
+
+  const launchKey = path.resolve(cwd);
+  if (launching.has(launchKey)) return { waiting: 'launch-unanswered' };
+  const now = (deps.now || Date.now)();
+  const proposed = rebuilds.filter(([, s]) => s.status === 'proposed');
+  if (proposed.some(([, s]) => now - ms(s.createdAt) < PROPOSED_MS)) return { waiting: 'not-approved-yet' };
+  for (const [epicId, s] of proposed) {
+    // One left from before this draft was saved says nothing about it.
+    if (countedStuck.has(epicId) || Date.parse(s.createdAt) < ms(entry.savedAt)) continue;
+    countedStuck.add(epicId);
+    countFailure(cwd, entry);
+    logError(deps, 'session opened to build a scripted entry was never approved', { cwd, entryId: entry.entryId, epicId });
+  }
+  if (gaveUp(cwd, entry)) return { waiting: 'given-up' };
+
+  const building = await demoVideoBuilding(cwd, deps);
+  if (building !== false) return { waiting: building ? 'building' : 'queue-unreadable' };
+
+  const launch = deps.startExternalNewSession || ((p, o) => require('../../chatRunner.cjs').startExternalNewSession(p, o));
+  const payload = rebuildPayload(cwd, entry);
+  const onLateResult = (late) => {
+    launching.delete(launchKey);
+    if (!late?.ok && !LAUNCH_WAITS.has(late?.reason)) countFailure(cwd, entry);
+  };
+  launching.add(launchKey);
+  let result;
+  try {
+    result = await launch(payload, { onLateResult });
+  } catch (e) {
+    result = { ok: false, error: e?.message };
+  }
+  if (result?.reason !== 'timeout') launching.delete(launchKey);
+  if (result?.ok && result.epicId) return { epicId: result.epicId };
+  if (LAUNCH_WAITS.has(result?.reason)) return { waiting: result.reason };
+  return { error: String(result?.error || 'the session could not be opened') };
+}
+
+/** Points the run record at the Epic that builds the entry now; the rest of the record, its externalRef included, stays. */
+function moveRun(cwd, entry, epicId, press, deps) {
+  const run = entry.recorded ? press.findScriptRun(cwd, { entryId: entry.entryId }) : null;
+  if (!run) {
+    recordRun(cwd, { ...entry, epicId, recorded: false }, press, deps);
+    return;
+  }
+  try {
+    press.recordScriptRun(cwd, { ...run, epicId });
+  } catch (e) {
+    logError(deps, 'run record not moved to the new session', { cwd, entryId: entry.entryId, epicId, error: e?.message });
+  }
+}
+
 /** After an approval: the status route knows an entry only through the run record. */
 function recordRun(cwd, entry, press, deps) {
   if (entry.recorded) return;
@@ -141,6 +252,7 @@ async function settle(cwd, entry, deps) {
   if (!closeFor && deps.startBuild === false) return { ok: false };
 
   const { entryId, caller } = self;
+  let { epicId } = self;
   let r;
   try {
     if (closeFor) {
@@ -149,7 +261,13 @@ async function settle(cwd, entry, deps) {
       r = closed.ok ? { ok: true, supersededBy: closeFor.entryId } : { ok: false, error: closed.error };
     } else {
       const autoApprove = deps.autoApproveScripted || require('./videoReviewIpc.cjs').autoApproveScripted;
-      const a = await autoApprove(cwd, entryId, caller ? { caller } : {});
+      let a = await autoApprove(cwd, entryId, caller ? { caller } : {});
+      if (!a?.ok && a?.error === require('./videoReviewIpc.cjs').INACTIVE_ERROR && self.dispatch?.macroId === MACRO_ID) {
+        const fresh = await freshEpicFor(cwd, self, press, deps);
+        if (fresh.waiting) return { ok: false, waiting: fresh.waiting };
+        if (fresh.epicId) epicId = fresh.epicId;
+        a = fresh.epicId ? await autoApprove(cwd, entryId, { ...(caller ? { caller } : {}), epicId }) : { ok: false, error: fresh.error };
+      }
       r = a?.ok
         ? { ok: true, stage: a.stage ?? null, slug: a.slug }
         : { ok: false, error: String(a?.error ?? 'auto-approve failed'), ...(a?.activeSlug ? { activeSlug: a.activeSlug } : {}) };
@@ -158,16 +276,16 @@ async function settle(cwd, entry, deps) {
     r = { ok: false, error: e?.message ?? 'auto-approve failed' };
   }
 
-  if (!closeFor && r.ok) recordRun(cwd, self, press, deps);
-  if (!closeFor && !r.ok && !r.activeSlug) {
-    const key = failureKey(cwd, self);
-    failures.set(key, (failures.get(key) || 0) + 1);
+  if (!closeFor && r.ok) {
+    if (epicId === self.epicId) recordRun(cwd, self, press, deps);
+    else moveRun(cwd, self, epicId, press, deps);
   }
+  if (!closeFor && !r.ok && !r.activeSlug) countFailure(cwd, self);
   if (r.activeSlug && deps.route === 'retry') return r; // tried again every pass: not worth an audit line each time
   try {
     const audit = deps.appendAuditEvent || require('../telemetry/auditLog.cjs').appendAuditEvent;
     audit('admin_video_script_auto_approve', {
-      route: deps.route, cwd, entryId, epicId: self.epicId ?? null, ok: r.ok,
+      route: deps.route, cwd, entryId, epicId: epicId ?? null, ok: r.ok,
       ...(!r.ok ? { error: r.error } : closeFor ? { supersededBy: r.supersededBy } : { stage: r.stage }),
       ...(caller ? { caller } : {}),
     });
@@ -176,15 +294,17 @@ async function settle(cwd, entry, deps) {
 }
 
 /**
- * settleScriptedEntry(cwd, entry, deps) -> { ok, stage?, slug?, supersededBy?, waitingFor?, error?, activeSlug? }
+ * settleScriptedEntry(cwd, entry, deps) -> { ok, stage?, slug?, supersededBy?, waitingFor?, waiting?, error?, activeSlug? }
  *   ok + stage/slug      approved, its final build is queued
  *   ok + supersededBy    closed as a duplicate of that entry
  *   waitingFor           left waiting: that entry is the one to build
+ *   waiting              its session is closed and no fresh one can be used yet (freshEpicFor's reason); no failure
  *   error (activeSlug)   the approval failed (something else is building)
  *   ok: false alone      nothing to do now: not waiting, given up, or startBuild is false
  * `entry` is a scriptedEntries.cjs entry; its state is read again here.
  * deps: { route, startBuild? (false = close only), appendAuditEvent?, autoApproveScripted?,
- *   videoReview?, videoScriptPress?, readActiveIndex?, writeLog? }. Throws when the entries cannot be listed.
+ *   videoReview?, videoScriptPress?, readActiveIndex?, writeLog?,
+ *   startExternalNewSession?, loadJobs?, now? }. Throws when the entries cannot be listed.
  */
 function settleScriptedEntry(cwd, entry, deps = {}) {
   const key = path.resolve(cwd);
@@ -194,7 +314,7 @@ function settleScriptedEntry(cwd, entry, deps = {}) {
   return result;
 }
 
-/** One project's pass. Entries whose Epic is no longer active are closed as duplicates but never approved. */
+/** One project's pass. A closed Epic's entry is built only when it is a Demo Video (freshEpicFor); else it can only be closed as a duplicate. */
 async function retryProject(cwd, out, deps) {
   const readActiveIndex = deps.readActiveIndex || require('../epic/epicMint.cjs').readActiveIndex;
   const entries = await require('./scriptedEntries.cjs').listScriptedEntries(cwd, deps);
@@ -204,7 +324,8 @@ async function retryProject(cwd, out, deps) {
     const left = [];
     for (const entry of open) {
       try {
-        const startBuild = mayStart && epicActive(readActiveIndex, cwd, entry.dispatch?.epicId);
+        const startBuild = mayStart
+          && (entry.dispatch?.macroId === MACRO_ID || epicActive(readActiveIndex, cwd, entry.dispatch?.epicId));
         const r = await settleScriptedEntry(cwd, entry, { ...deps, route: 'retry', startBuild });
         if (!r.ok) left.push(entry);
         if (r.activeSlug || (r.ok && !r.supersededBy)) mayStart = false;
@@ -244,4 +365,4 @@ async function retryScriptedApprovals(deps = {}) {
   return out;
 }
 
-module.exports = { settleScriptedEntry, retryScriptedApprovals, MAX_FAILURES, _resetForTests: () => failures.clear() };
+module.exports = { settleScriptedEntry, retryScriptedApprovals, MAX_FAILURES, _resetForTests: () => { for (const c of [failures, launching, countedStuck]) c.clear(); } };

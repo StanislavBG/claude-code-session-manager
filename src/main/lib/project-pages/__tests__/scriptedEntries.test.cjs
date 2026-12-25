@@ -149,6 +149,17 @@ describe('scriptedEntryOf', () => {
   });
 });
 
+test('an entry rebuilt in a fresh session keeps its recorded externalRef and its group', async () => {
+  entry('vid-a', { status: 'approved' });
+  openEpic('epic-vid-a', scriptSource({ externalRef: 'rebuild:vid-a' }));
+  record('vid-a', { externalRef: 'post:a' });
+  scripted('vid-b', { ref: 'post:a', min: -1 });
+  expect((await scriptedEntryOf(cwd, 'vid-a', deps)).externalRef).toBe('post:a');
+  expect(await winnerId('vid-b')).toBe('vid-a');
+  expect(await refId('post:a')).toBe('vid-a');
+  expect(await findScriptedByRef(cwd, 'rebuild:vid-a', deps)).toBeNull();
+});
+
 describe('winnerOf', () => {
   test('same ref: a saved or approved entry beats a newer recorded waiting one', async () => {
     scripted('vid-saved', { ref: 'r', min: -50, saved: true });

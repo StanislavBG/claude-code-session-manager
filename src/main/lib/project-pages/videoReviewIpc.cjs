@@ -148,8 +148,11 @@ function buildPassInstructions(extra, { style, voice, scriptRel, savedStyleRel }
   return lines.join('\n').trim();
 }
 
-/** decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated. */
-async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by, ignoreOwnReviewRow }) {
+/**
+ * decide(deps, { cwd, entryId, decision, note, script, style, voice }) — `cwd` already validated.
+ * `epicId` (autoApproveScripted only; never from the renderer IPC) runs in that Epic, not the recorded one.
+ */
+async function decide(deps, { cwd, entryId, decision, note, script, style, voice, savedStyle, by, ignoreOwnReviewRow, epicId }) {
   const videoReview = deps.videoReview || defaultVideoReview();
   const runToolJob = deps.runToolJob || defaultRunToolJob();
   const key = `${cwd}\0${entryId}`;
@@ -163,7 +166,7 @@ async function decide(deps, { cwd, entryId, decision, note, script, style, voice
     if (!rev || rev.status !== 'waiting') {
       return { ok: false, error: `entry ${entryId} is not waiting for review (${rev ? rev.status : 'no review'})` };
     }
-    const dispatch = rev.dispatch;
+    const dispatch = rev.dispatch && epicId ? { ...rev.dispatch, epicId } : rev.dispatch;
     if (!dispatch || typeof dispatch.macroId !== 'string' || !dispatch.macroId) {
       return { ok: false, error: `entry ${entryId} has no recorded tool run` };
     }
@@ -315,12 +318,13 @@ async function retry(deps, { cwd, entryId }) {
 let registeredDeps = null;
 
 /**
- * autoApproveScripted(cwd, entryId, { caller }) -> { ok: true, stage: 'final', slug } | { ok: false, error }.
+ * autoApproveScripted(cwd, entryId, { caller, epicId }) -> { ok: true, stage: 'final', slug } | { ok: false, error }.
  * A scripted press's auto-approval: the drafted material text is the approved script when it parses
  * as video-script/v1 (else the material is approved verbatim, no script.json). Same lock, refusals
  * and dispatch as a human approve (decide()), recorded as by { via: 'script', caller }.
+ * `epicId` runs the final build in that active Epic instead of the recorded one.
  */
-async function autoApproveScripted(cwd, entryId, { caller } = {}) {
+async function autoApproveScripted(cwd, entryId, { caller, epicId } = {}) {
   const deps = registeredDeps;
   if (!deps) return { ok: false, error: 'video review IPC is not registered' };
   const videoReview = deps.videoReview || defaultVideoReview();
@@ -330,7 +334,7 @@ async function autoApproveScripted(cwd, entryId, { caller } = {}) {
   const parsed = videoReview.parseApprovedScript(text);
   const by = caller === undefined ? { via: 'script' } : { via: 'script', caller };
   const result = await decide(deps, {
-    cwd, entryId, decision: 'approve', by, ignoreOwnReviewRow: true,
+    cwd, entryId, decision: 'approve', by, ignoreOwnReviewRow: true, epicId,
     script: parsed && parsed.ok ? text : undefined,
   });
   if (!result || result.ok !== true) return result;

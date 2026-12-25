@@ -390,4 +390,6 @@ module.exports = {
   isConcreteModelId,
   computeEffortEnvReachable,
   KNOWN_MODEL_ALIASES,
+  readHead,
+  parseJsonLines,
 };

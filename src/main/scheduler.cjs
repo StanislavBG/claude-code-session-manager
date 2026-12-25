@@ -4793,7 +4793,35 @@ function isBootRowAlive(j, {
 }
 
 /**
- * applyOrphanOutcome(job, outcome, killNote?, confirmedLandedCommit?) → void
+ * How a boot-orphaned row's run ended, from its log and its meta file.
+ * `limitKill` is set when the scheduler itself stopped the run (budget, idle,
+ * memory cap): `reason` is what the meta file says, or names the watchdog. As at
+ * a live exit, a rate limit outranks any such stop, and a network outage pauses
+ * a mission.
+ * @returns {{ outcome: string, limitKill: { exitCode: number, reason: string } | null }}
+ */
+function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
+  if (!job.runId) return { outcome: 'unknown', limitKill: null };
+  const base = path.join(runsDir, job.runId, job.slug);
+  let outcome = classifyRunOutcome(`${base}.log`);
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(`${base}.meta.json`, 'utf8')); } catch { /* no/torn meta — keep the log outcome */ }
+  const killed = isKillExitCode(meta?.exitCode);
+  // A run that wrote its exit marker is finalized from it when the log tail alone
+  // can't say (killed/torn tail). A kill code says nothing about the work.
+  if ((outcome === 'unknown' || outcome === 'no_result') && !killed && typeof meta?.exitCode === 'number') {
+    outcome = meta.exitCode === 0 ? 'success' : 'failed';
+  }
+  const outage = meta?.rateLimited === true || outcome === 'rate_limited'
+    || (meta?.networkError === true && isUnfinishedMission(job));
+  const limitKill = killed && !outage && isOwnLimitKill({ killedByWatchdog: meta.killedByWatchdog, memoryCap: meta.memoryCapKill })
+    ? { exitCode: meta.exitCode, reason: meta.budgetKillReason || meta.error || `stopped by the scheduler (${meta.killedByWatchdog || 'memory cap'})` }
+    : null;
+  return { outcome, limitKill };
+}
+
+/**
+ * applyOrphanOutcome(job, outcome, killNote?, confirmedLandedCommit?, uncommittedSnapshot?, limitKill?) → void
  *
  * Mutates `job` in place to finalize a boot-orphaned 'running' job given its
  * classified run outcome: success finalizes only with landed-commit evidence
@@ -4819,13 +4847,27 @@ function isBootRowAlive(j, {
  * (PRD 2893). It is stamped on the row on every branch; a 'success' with no
  * landed commit whose only output is that snapshot parks needs_review rather
  * than re-queuing — a re-run would start from a clean tree and hide the work.
+ *
+ * `limitKill` (readBootRunOutcome) fails the row, a mission's too: a run stopped
+ * for its own limit was not cut off by the restart. A mission's stored rounds
+ * stay for a later reset. Landed-commit evidence goes first.
  */
-function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit = null, uncommittedSnapshot = null) {
+function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit = null, uncommittedSnapshot = null, limitKill = null) {
   const now = new Date().toISOString();
   const snap = uncommittedSnapshot && uncommittedSnapshot.sha && uncommittedSnapshot.ref
     ? { sha: uncommittedSnapshot.sha, ref: uncommittedSnapshot.ref }
     : null;
-  applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now);
+  if (limitKill && !confirmedLandedCommit) {
+    const reason = `${limitKill.reason} — found at app start${killNote}`;
+    transitionJob(job, 'failed', { reason, source: 'applyOrphanOutcome:limit' });
+    job.exitCode = limitKill.exitCode;
+    job.error = reason;
+    job.finishedAt = now;
+    if (job.missionProgress) job.missionProgress = { ...job.missionProgress, status: 'failed' };
+    delete job.runtime;
+  } else {
+    applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now);
+  }
   // Stamped after the branch so a reset (resetJobFields) can never drop it.
   if (snap) job.uncommittedSnapshot = snap;
 }
@@ -6587,6 +6629,15 @@ const TRANSIENT_RETRY_CAP = 2;
 // 128 + signal number: what a shell reports for a child killed by that signal.
 const KILL_SIGNAL_EXIT_CODES = Object.freeze({ SIGTERM: 143, SIGKILL: 137 });
 
+function isKillExitCode(exitCode) {
+  return Object.values(KILL_SIGNAL_EXIT_CODES).includes(exitCode);
+}
+
+/** True when the scheduler itself stopped the run: one of its watchdogs, or the job's memory cap. */
+function isOwnLimitKill({ killedByWatchdog, memoryCap }) {
+  return Boolean(killedByWatchdog || memoryCap);
+}
+
 /**
  * Classify a failed job's outcome as one of: retry it (transient, bounded),
  * fail it without auto-fix (transient but unsafe to retry, or the retry cap
@@ -6607,8 +6658,8 @@ function classifyFailureOutcome({ exitCode, networkError, durationMs, transientR
   if (launchError) return { action: 'fail-launch', launchError };
   // The job sandbox refused the run: not a code bug, and an investigation would hit the same wall.
   if (environmentLimit) return { action: 'fail-environment', environmentLimit };
-  const signalTransient = (exitCode === 143 || exitCode === 137) && durationMs < IDLE_OUTPUT_KILL_MS
-    && !killedByWatchdog && !memoryCapReason;
+  const signalTransient = isKillExitCode(exitCode) && durationMs < IDLE_OUTPUT_KILL_MS
+    && !isOwnLimitKill({ killedByWatchdog, memoryCap: memoryCapReason });
   const networkTransient = networkError === true;
   // Git gave no answer about a mission's stored commits, so no maker was started.
   const transient = signalTransient || networkTransient || gitUnknown === true;
@@ -17916,18 +17967,7 @@ async function init() {
     const bootOutcomes = new Map();
     for (const j of bootSnap.jobs) {
       if (!immediateSlugs.includes(j.slug)) continue;
-      const logPath = j.runId ? path.join(schedulerPaths.runsDir(), j.runId, `${j.slug}.log`) : null;
-      let outcome = logPath ? classifyRunOutcome(logPath) : 'unknown';
-      // A row whose run already wrote its exit marker (meta.json) is finalized
-      // from that meta when the log tail alone can't say (killed/torn tail).
-      if (outcome === 'unknown' || outcome === 'no_result') {
-        let meta = null;
-        try { meta = j.runId ? JSON.parse(fs.readFileSync(path.join(schedulerPaths.runsDir(), j.runId, `${j.slug}.meta.json`), 'utf8')) : null; } catch { /* no/torn meta — keep the log outcome */ }
-        // A kill code says nothing about the work: the row is re-queued (capped) as any cut-off run.
-        const killed = Object.values(KILL_SIGNAL_EXIT_CODES).includes(meta?.exitCode);
-        if (!killed && typeof meta?.exitCode === 'number') outcome = meta.exitCode === 0 ? 'success' : 'failed';
-      }
-      bootOutcomes.set(j.slug, outcome);
+      bootOutcomes.set(j.slug, readBootRunOutcome(j));
     }
     // Same evidence-before-failure gate reapDeadRunningJobs applies, resolved
     // BEFORE mutate() for the same reason (git spawn work must never run
@@ -17945,10 +17985,10 @@ async function init() {
     await mutate((state) => {
       for (const j of state.jobs) {
         if (j.status !== 'running' || !immediateSlugs.includes(j.slug)) continue;
-        const outcome = bootOutcomes.get(j.slug) ?? 'unknown';
+        const { outcome, limitKill } = bootOutcomes.get(j.slug) ?? { outcome: 'unknown', limitKill: null };
         const pid = j.runtime?.pid;
         const killNote = pid ? ` (orphan pid=${pid}: dead)` : '';
-        applyOrphanOutcome(j, outcome, killNote, bootLandedCommitEvidence.get(j.slug) || null, bootSnapshotFor(j));
+        applyOrphanOutcome(j, outcome, killNote, bootLandedCommitEvidence.get(j.slug) || null, bootSnapshotFor(j), limitKill);
         if (j.status === 'completed') bootReconciledCompletions.push({ slug: j.slug, cwd: j.cwd });
         console.log(`[scheduler] boot reconcile: slug=${j.slug} outcome=${outcome} → status=${j.status}`);
       }
@@ -19497,6 +19537,7 @@ module.exports = {
   buildScheduleStatePayload,
   refreshNextReset,
   partitionBootOrphans,
+  readBootRunOutcome,
   applyOrphanOutcome,
   registerAdminRoutes,
   notifyOriginatingTab,

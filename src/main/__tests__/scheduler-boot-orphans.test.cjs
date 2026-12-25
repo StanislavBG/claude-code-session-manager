@@ -7,6 +7,8 @@
  * Covers:
  *   - a proven-alive row is ADOPTED (left running, never signalled) and only
  *     proven-dead / exited rows are finalized (partitionBootOrphans)
+ *   - a run the scheduler stopped itself (budget, idle, memory cap) fails; an
+ *     outside kill re-queues (readBootRunOutcome + applyOrphanOutcome)
  *   - the ORPHAN_REQUEUE_CAP re-queue/exhaustion boundary (applyOrphanOutcome)
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/scheduler-boot-orphans.test.cjs
@@ -25,6 +27,7 @@ const {
 } = require('../lib/scheduler/jobSupervisorRecord.cjs');
 const {
   partitionBootOrphans,
+  readBootRunOutcome,
   applyOrphanOutcome,
 } = require('../scheduler.cjs');
 const { ORPHAN_REQUEUE_CAP } = require('../lib/scheduler/reaperHelpers.cjs');
@@ -232,4 +235,83 @@ test('applyOrphanOutcome: no_result + snapshot re-queues and keeps uncommittedSn
   assert.equal(job.status, 'pending');
   assert.equal(job.orphanRetries, 1);
   assert.deepEqual(job.uncommittedSnapshot, SNAP);
+});
+
+/** Boot-reconciles a running row from real run files, as init() does. */
+function bootReconcile(meta, { row = {}, landed = null, log = '' } = {}) {
+  return withRunsDir((runsDir) => {
+    fs.mkdirSync(path.join(runsDir, 'run-k'));
+    fs.writeFileSync(path.join(runsDir, 'run-k', 'k.log'), log);
+    fs.writeFileSync(path.join(runsDir, 'run-k', 'k.meta.json'), JSON.stringify({ slug: 'k', ...meta }));
+    const job = { slug: 'k', status: 'running', runId: 'run-k', runtime: { pid: 1 }, ...row };
+    const { outcome, limitKill } = readBootRunOutcome(job, runsDir);
+    applyOrphanOutcome(job, outcome, '', landed, null, limitKill);
+    return job;
+  });
+}
+
+const BUDGET_REASON = 'wall-clock budget exceeded: ran 90m against a 90m budget (estimateMinutes=30)';
+const MEMORY_REASON = 'job hit its 4 GB memory cap (oom_kill=1)';
+const LIMIT_KILLS = [
+  ['budget', { exitCode: 143, killedByWatchdog: 'budget', budgetKillReason: BUDGET_REASON }, BUDGET_REASON],
+  ['idle', { exitCode: 143, killedByWatchdog: 'idle-tail', budgetKillReason: null }, 'idle-tail'],
+  ['memory cap', { exitCode: 137, killedByWatchdog: null, error: MEMORY_REASON, memoryCapKill: { oomKills: 1, memoryMaxMb: 4096 } }, MEMORY_REASON],
+];
+const OUTSIDE_KILLS = [143, 137].map((exitCode) => ({ exitCode, killedByWatchdog: null, budgetKillReason: null }));
+const MISSION = { mission: { goal: 'g' } };
+const SUCCESS_LOG = `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false })}\n`;
+
+test.each(LIMIT_KILLS)('boot: a run stopped by our own %s limit fails with its reason, not re-queued', (_name, meta, reason) => {
+  // A budget kill after a printed success is still a budget kill.
+  for (const opts of [{}, { row: MISSION }, { log: SUCCESS_LOG }]) {
+    const job = bootReconcile(meta, opts);
+    assert.equal(job.status, 'failed');
+    assert.ok(job.error.includes(reason), job.error);
+    assert.equal(job.exitCode, meta.exitCode);
+    assert.equal(job.orphanRetries, undefined);
+    assert.ok(job.finishedAt);
+    assert.equal(job.runtime, undefined);
+  }
+});
+
+test('boot: a mission loop stopped by our own limit no longer shows a round in progress', () => {
+  const missionProgress = { status: 'running', round: 2, maxRounds: 4, bestRound: 1, stopReason: null, rounds: [{ n: 1 }] };
+  const job = bootReconcile(LIMIT_KILLS[0][1], { row: { ...MISSION, missionProgress } });
+  assert.deepEqual(job.missionProgress, { ...missionProgress, status: 'failed' });
+});
+
+test('boot: a run killed from outside is re-queued under the cap, ordinary job and mission loop', () => {
+  for (const meta of OUTSIDE_KILLS) {
+    const job = bootReconcile(meta);
+    assert.equal(job.status, 'pending');
+    assert.equal(job.orphanRetries, 1);
+    assert.equal(bootReconcile(meta, { row: { orphanRetries: ORPHAN_REQUEUE_CAP } }).status, 'failed');
+    assert.equal(bootReconcile(meta, { row: MISSION }).status, 'pending');
+  }
+});
+
+test("boot: a watchdog stop during a rate limit, or a mission's during an outage, is re-queued, as at a live exit", () => {
+  const idle = LIMIT_KILLS[1][1];
+  const budget = LIMIT_KILLS[0][1];
+  const rejectedLog = `${JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } })}\n`;
+  const outageLog = `${JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'api_error', result: 'getaddrinfo ENOTFOUND api.anthropic.com' })}\n`;
+  for (const row of [{}, MISSION]) {
+    assert.equal(bootReconcile({ ...idle, rateLimited: true }, { row }).status, 'pending');
+    assert.equal(bootReconcile(idle, { row, log: rejectedLog }).status, 'pending');
+    assert.equal(bootReconcile({ ...budget, rateLimited: true }, { row }).status, 'pending');
+  }
+  for (const meta of [idle, budget]) {
+    assert.equal(bootReconcile({ ...meta, networkError: true }, { log: outageLog }).status, 'failed');
+    assert.equal(bootReconcile({ ...meta, networkError: true }, { row: MISSION, log: outageLog }).status, 'pending');
+  }
+});
+
+test('boot: landed-commit evidence decides the same way for our own limits and an outside kill', () => {
+  for (const meta of [...LIMIT_KILLS.map((k) => k[1]), ...OUTSIDE_KILLS]) {
+    assert.equal(bootReconcile(meta, { landed: 'abc123' }).status, 'pending');
+    const capped = bootReconcile(meta, { landed: 'abc123', row: { orphanRetries: ORPHAN_REQUEUE_CAP } });
+    assert.equal(capped.status, 'completed');
+    assert.equal(capped.landedCommit, 'abc123');
+    assert.equal(bootReconcile(meta, { landed: 'abc123', log: SUCCESS_LOG }).status, 'completed');
+  }
 });

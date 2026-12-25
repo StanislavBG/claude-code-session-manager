@@ -26,6 +26,7 @@ function setList(fn: unknown) {
   ;(window as any).api = { projectPages: { reviewList: fn }, logs: { write: vi.fn() } }
 }
 const tid = (t: string) => document.querySelector(`[data-testid="${t}"]`) as HTMLElement | null
+const warningText = () => tid('complete-session-draft-warning')?.querySelector('p')?.textContent
 async function flush() {
   await act(async () => { await Promise.resolve(); await Promise.resolve() })
 }
@@ -62,17 +63,34 @@ describe('useCompleteSession', () => {
     act(() => api.request())
     await flush()
     expect(document.body.textContent).toContain('A video script is still waiting')
-    expect(document.body.textContent).toContain('2 video scripts')
-    expect(document.body.textContent).toContain('Project Home, Video')
+    expect(warningText()).toBe(
+      '2 video scripts are still waiting for approval. They stay in Project Home, Video, where they can still be approved.',
+    )
     act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(complete).not.toHaveBeenCalled()
-    if (tid('complete-session-keep')) act(() => tid('complete-session-keep')!.click())
-    expect(complete).not.toHaveBeenCalled()
     expect(tid('complete-session-draft-warning')).toBeNull()
+    expect(complete).not.toHaveBeenCalled()
+
+    act(() => api.request())
+    await flush()
+    expect(tid('complete-session-draft-warning')).not.toBeNull()
+    act(() => tid('complete-session-keep')!.click())
+    expect(tid('complete-session-draft-warning')).toBeNull()
+    expect(complete).not.toHaveBeenCalled()
+
     act(() => api.request())
     await flush()
     act(() => tid('complete-session-anyway')!.click())
     expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns in the singular for one waiting script', async () => {
+    setList(vi.fn().mockResolvedValue([draft()]))
+    mount(vi.fn())
+    act(() => api.request())
+    await flush()
+    expect(warningText()).toBe(
+      '1 video script is still waiting for approval. It stays in Project Home, Video, where it can still be approved.',
+    )
   })
 
   it('ac-4: missing, rejecting and slow reviewList still complete once', async () => {

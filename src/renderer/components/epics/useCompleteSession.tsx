@@ -106,8 +106,9 @@ export function useCompleteSession({ cwd, epicId, complete }: UseCompleteSession
         <Modal open onClose={close} title="A video script is still waiting">
           <div data-testid="complete-session-draft-warning" className="flex flex-col gap-3 text-[12px] text-fg">
             <p>
-              {waiting === 1 ? '1 video script is' : `${waiting} video scripts are`} still waiting for approval. They stay
-              in Project Home, Video where they can still be approved.
+              {waiting === 1
+                ? '1 video script is still waiting for approval. It stays in Project Home, Video, where it can still be approved.'
+                : `${waiting} video scripts are still waiting for approval. They stay in Project Home, Video, where they can still be approved.`}
             </p>
             <div className="flex items-center justify-end gap-1.5">
               <button type="button" data-testid="complete-session-keep" className={BTN} onClick={close}>

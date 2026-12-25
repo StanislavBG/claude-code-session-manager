@@ -61,14 +61,14 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   `~/.claude/agents/*.md`), `tag` (Mission — what the Epic is for) and `agentCli` (which CLI runs it; absent =
   Claude Code, see [Agent CLI](#agent-cli)) are separate axes on `PromptSession`. Actor and Mission may each be
   None (see [Plain sessions](#plain-sessions)). The `tag` taxonomy is a closed union.
-- **Both libraries live on one page, Agents (`AgentLibrary.tsx`, NavKey `agent-library`).** Its Personas tab is a
-  full CRUD editor (`agentLibrary.cjs`'s `savePersona`/`deletePersona`/`removeOverride`) — don't describe it as
-  read-only. Its Tags tab (`TagLibrary.tsx`) IS read-only: the closed taxonomy, each tag's opening framing, and
-  the personas that carry it; a persona link there opens that persona on the Personas tab.
+- **An agent is what a run can reach; a mission is the job.** Add an agent only when its access differs.
+  `claude` is built in and allowed everything. `bilko-outreach` and `bilko-host-publisher` stay agents for that reason.
+- **The Agents page (`AgentLibrary.tsx`, NavKey `agent-library`) has three views: Agents, Missions, Tools.**
+  Missions are listed read-only in the Missions view (the closed taxonomy and each tag's opening framing).
+  A mission is set per agent on the agent's sheet. Views: [page-claude-config.md](page-stewards/page-claude-config.md#agents-page).
 - **Tags are edited only on the persona.** Persona↔tag membership is many-to-many with one source of truth: each
-  persona's `tags:` frontmatter (`AgentPersona.tags`), set in the persona editor's `tags` field and written
-  through `savePersona`. The Tags tab only reads it back and never writes a persona file, so no second editor
-  can drift from the first.
+  persona's `tags:` frontmatter (`AgentPersona.tags`), written through `savePersona`. The Missions view only reads
+  it back, so no second editor can drift from the first.
 - **Field names reuse existing vocabulary.** `tag` is the field `lib/tagLibrary.ts`'s `TAG_LIBRARY` and
   `lib/agentTagDefs.ts` already describe — every "what does this tag mean" string reads through
   `agentTagDef(tag).description`, never a second copy. `agentType` matches Claude Code's own `agent_type` hook
@@ -254,9 +254,7 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   session's cwd, so it and `CLAUDE.local.md` are edited on the Project face's Claude config page (CLAUDE.md tab,
   Project / Local). Don't re-add the switcher.
 - **The Agents page (`AgentLibrary.tsx`) is Home-face too, so for the same reason it never reads the active
-  tab.** A persona's project override names its project explicitly from a picker of every open project (one per
-  unique tab cwd), written via `agents.savePersona` with `projectCwd` and dropped via
-  `agents.removeOverride({ name, projectCwd })`; no project is preselected or special.
+  tab.** A project never changes an agent ([Agent ∪ Project](#agent--tag-and-the-aim-prompt)).
 - **The System Prompt screen is a document set** rendered through `components/tabs/editor/DocumentEditorPane.tsx`:
   the root file plus every `@`-import in a selection-only left rail. Imports are editable through the same
   dirty-tracked store and SaveBar as the root (they are part of the prompt the CLI loads); only an unresolved import

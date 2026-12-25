@@ -42,8 +42,7 @@ Reads (and writes, through the same paths):
 - MCP — Home: `~/.claude.json` `mcpServers`. Project: `<cwd>/.mcp.json`.
 - Skills — `~/.claude/skills/` or `<cwd>/.claude/skills/` plus `.claude/commands/*.md`.
 - Plugins (Home) — `~/.claude/plugins/installed_plugins.json` and `~/.claude/settings.json` `enabledPlugins`.
-- Agents (Home) — `~/.claude/agents/*.md` via `agents:list-personas` in `src/main/agentLibrary.cjs`, plus project
-  overlays `<cwd>/.claude/agents/<name>.md` for open project tabs.
+- Agents (Home) — `~/.claude/agents/*.md` via `agents:list-personas` in `src/main/agentLibrary.cjs`.
 - Memory (Project) — the folder main resolves for the project (`memory.list`'s `dir`), never a renderer guess.
 
 ## Page invariants
@@ -52,8 +51,7 @@ Reads (and writes, through the same paths):
   route here only through `NAV_KEY_ALIASES` / `resolveNavAlias` in `navGroups.ts`; `openPanel('settings', '<view>')`
   becomes hint `settings:<view>` and is forwarded to the Settings tab. Never re-add a sidebar row for a tab.
 - Home edits only `~/.claude`; it never derives a project from the active top tab. Project files are edited only on
-  the Project face. An Agents overlay's project is only the one chosen in that tab's project picker, sent as
-  `projectCwd` (`session-manager-operations/architecture/domain-model.md`).
+  the Project face. A project never changes an agent ([domain-model.md](../domain-model.md#agent--tag-and-the-aim-prompt)).
 - Each tab keeps one IPC surface per feature; rail counts read through the same `window.api` readers the tab
   bodies use (`useExtensionCounts`, `useAgentPersonasState`, `useProjectConfigCounts`), never a parallel method.
 - CLAUDE.md draft and disk text live in the shared config store `src/renderer/state/config.ts`; save never forces,
@@ -71,15 +69,23 @@ Reads (and writes, through the same paths):
   never on mount. Plugin-provided skills, commands and MCP servers are read-only in Skills and MCP.
 - The Add drawer (`Library.tsx` libraries in `HomeSessionDrawer`) installs from a catalog into the same files the
   tab edits, at the tab's scope.
-- Agents is a full CRUD editor over the real persona files. Global and overlay merge only in `resolveMergedPersona`
-  (`src/main/lib/persona-macro/personaMerge.cjs`); writes go through `agents.savePersona` / `deletePersona` /
-  `removeOverride`, serialized by `serializePersona`. Saving preserves the seeder's frontmatter keys (`seedVersion`,
-  `name`; `src/main/seedAgentPersonas.cjs`). Live refresh uses `agents:changed` plus
-  `src/renderer/lib/useAgentsDirWatch.ts`. Model/effort options come from `window.api.models.catalog`
-  (`src/renderer/lib/useModelCatalog.ts`) and `src/renderer/lib/effortSupport.ts`; `agentRuntimeOptions.ts` is
-  only the catalog-null fallback. `tags` accept only `TAG_LIBRARY` values (`src/renderer/lib/tagLibrary.ts`,
-  enforced by `src/main/lib/persona-macro/agentPersonaSchema.cjs`). Legacy `projects:`/`action:`/`actionLabel:`
-  keys pass through untouched.
+<a id="agents-page"></a>
+- Agents has three views: Agents, Missions, Tools. The word "Tags" is not shown.
+  Agents = the roster (`AgentRoster.tsx`) with a pinned `claude` card first, then file-based agents (CRUD over the
+  real persona files via `agents.savePersona` / `deletePersona`, serialized by `serializePersona`).
+  Missions (`MissionsView.tsx`) are read-only here; a mission is set per agent on its sheet. Tools (`ToolsView.tsx`)
+  lists MCP servers, built-in tools and packs with who can use each (`toolUsers.ts`).
+  What an agent is: [domain-model.md](../domain-model.md#agent--tag-and-the-aim-prompt).
+- The `claude` page (`ClaudeAgentPage.tsx`) is for monitoring: no limits, no edit, no delete. It shows four context
+  layers (`agentContextLayers.ts`; size measured by `contextStart.cjs`, never estimated). A row shows a short
+  status and links to the page that owns the setting (`openClaudeConfig.ts`); it never repeats the setting and never
+  writes `~/.claude`. Spec: `session-manager-operations/design-mocks/agents-missions-tools/DESIGN_SPEC.md`.
+- Saving preserves the seeder's frontmatter keys (`seedVersion`, `name`; `src/main/seedAgentPersonas.cjs`). Live
+  refresh uses `agents:changed` plus `src/renderer/lib/useAgentsDirWatch.ts`. Model/effort options come from
+  `window.api.models.catalog` (`src/renderer/lib/useModelCatalog.ts`) and `src/renderer/lib/effortSupport.ts`;
+  `agentRuntimeOptions.ts` is only the catalog-null fallback. `tags` accept only `TAG_LIBRARY` values
+  (`src/renderer/lib/tagLibrary.ts`, enforced by `src/main/lib/persona-macro/agentPersonaSchema.cjs`). Legacy
+  `projects:`/`action:`/`actionLabel:` keys pass through untouched.
 
 ## Boundaries
 

@@ -4827,7 +4827,7 @@ function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit =
 
 function applyOrphanOutcomeInner(job, outcome, killNote, confirmedLandedCommit, snap, now) {
   if (isUnfinishedMission(job)) {
-    requeueMissionRow(job, `app restarted during a mission round, re-queued${killNote}`, 'applyOrphanOutcome:mission');
+    requeueMissionRow(job, `app restarted during a mission loop round, re-queued${killNote}`, 'applyOrphanOutcome:mission');
     return;
   }
   // A reported 'success' completes only on landed-commit evidence, or for a
@@ -5503,7 +5503,8 @@ async function cancelledReviewMessage(job, prd, label) {
 
 /**
  * What to say about a finished draft no person has to approve: a Demo Video
- * entry a script started. null for any other entry, or when the lookup
+ * entry a script started. While the project's script switch is off nothing
+ * approves it, so the text says it waits for that switch. null for any other entry, or when the lookup
  * throws; the caller then asks for the approval. Never rejects.
  */
 async function scriptedReviewMessage(cwd, prd, label) {
@@ -5514,6 +5515,10 @@ async function scriptedReviewMessage(cwd, prd, label) {
     const entry = await require('./lib/project-pages/scriptedEntries.cjs').scriptedEntryOf(cwd, entryId);
     if (!entry) return null;
     let what = 'the script is saved and will be approved automatically';
+    const settled = entry.status === 'approved' || entry.status === 'superseded';
+    if (!settled && !require('./lib/project-pages/videoScriptPress.cjs').isVideoScriptSwitchOn(cwd)) {
+      return `DONE — ${label}: the script is saved. The draft waits until 'Scripts may run Demo Video' is turned on for this project in Project Home ▸ Video.`;
+    }
     if (entry.status === 'approved') {
       what = 'the script was approved automatically and the video is building';
     } else if (entry.status === 'superseded') {
@@ -8065,7 +8070,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     try {
       missionEvidenceDir = prepareMissionEvidenceDir(checkoutTop);
     } catch (e) {
-      const errMsg = `mission evidence folder not created: ${e?.message ?? e}`;
+      const errMsg = `mission loop evidence folder not created: ${e?.message ?? e}`;
       safeLog(`[scheduler] ${errMsg}\n`);
       closeFd();
       config.writeJsonSync(metaPath, { slug: job.slug, cwd, sessionId, exitCode: -1, error: errMsg, startedAt, finishedAt: Date.now(), durationMs: 0, ...SCHEDULER_META_IDENTITY, ...setupMeta });
@@ -10963,7 +10968,7 @@ function computeMissionWorktreeHolds(now = Date.now()) {
 }
 
 async function holdMissionWithoutWorktree(job, why) {
-  const reason = `mission not started: it needs its own worktree and could not get one (${why || 'unknown reason'})`;
+  const reason = `mission loop not started: it needs its own worktree and could not get one (${why || 'unknown reason'})`;
   console.log(`[scheduler] ${job.slug}: deferring — ${reason}`);
   missionWorktreeHolds.set(job.slug, { reason, until: Date.now() + MISSION_WORKTREE_RETRY_MS });
   await mutate((s) => {
@@ -11446,7 +11451,7 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
   if (interrupted) {
     return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, gitUnknown: interrupted.gitUnknown === true, sandboxLimit: null, error: result.error, missionInterrupted: true };
   }
-  return { ...base, error: result.error || 'mission failed' };
+  return { ...base, error: result.error || 'mission loop failed' };
 }
 
 /** Whether a maker killed with 143/137 died from outside, by the ordinary retry rule. Our own limits are not outside. */
@@ -11530,7 +11535,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   let result;
   try {
     const normalized = normalizeMissionBrief(job.mission);
-    if (!normalized.ok) throw new Error(`mission brief not valid: ${normalized.error}`);
+    if (!normalized.ok) throw new Error(`mission loop brief not valid: ${normalized.error}`);
     const brief = { ...normalized.value, text: renderMissionBrief(normalized.value) };
     maxRounds = brief.maxRounds;
     const dir = missionDir(projectCwd, epicId, slug);
@@ -11572,7 +11577,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
       store.writeMission(projectCwd, { ...stored, rounds: plan.rounds, status, stopReason: reason, bestRound: best?.n ?? null });
       result = {
         ok: Boolean(best), status, stopReason: reason, bestRound: best, land: Boolean(best),
-        error: best ? undefined : stored.roundLimit === 0 ? usedUp : `mission ended with no result to land (${reason})${lastRound?.error ? `: ${lastRound.error}` : ''}`,
+        error: best ? undefined : stored.roundLimit === 0 ? usedUp : `mission loop ended with no result to land (${reason})${lastRound?.error ? `: ${lastRound.error}` : ''}`,
       };
     } else {
       let state;
@@ -13572,7 +13577,7 @@ function spawnResumeRecovery(job, resumeTarget) { return trackInFlight(spawnResu
 async function spawnResumeRecoveryUntracked(job, resumeTarget) {
   // A resume runs in place, where a mission may never run. Still one attempt per park.
   if (isUnfinishedMission(job)) {
-    await requeueMission(job, 'mission left uncommitted work, re-queued', 'spawnResumeRecovery:mission', (row) => { row.resumeRecoveryAttempted = true; });
+    await requeueMission(job, 'mission loop left uncommitted work, re-queued', 'spawnResumeRecovery:mission', (row) => { row.resumeRecoveryAttempted = true; });
     return;
   }
   // No queue rows in scope here (unlike tickQueue's own dispatch loop) — read
@@ -13831,7 +13836,7 @@ async function applyToolConfirmationAnswer(request, approved, row) {
   if (!resume) return;
   if (row.mission) {
     // Never resumed in place. An ended mission stays ended.
-    if (isUnfinishedMission(row)) await requeueMission(row, 'tool confirmation approved, mission re-queued', 'processToolConfirmationAnswers:mission');
+    if (isUnfinishedMission(row)) await requeueMission(row, 'tool confirmation approved, mission loop re-queued', 'processToolConfirmationAnswers:mission');
     return;
   }
   const priorStatus = row.status;
@@ -15081,7 +15086,7 @@ async function reapDeadRunningJobs() {
         for (const { slug, runId, outcome } of deadMissions) {
           const row = s.jobs.find((x) => x.slug === slug);
           if (!row || row.status !== 'running' || (row.runId ?? null) !== runId) continue;
-          if (!requeueMissionRow(row, `reaped: the mission's maker is gone (outcome=${outcome}), re-queued`, 'reapDeadRunningJobs:mission')) continue;
+          if (!requeueMissionRow(row, `reaped: the mission loop's maker is gone (outcome=${outcome}), re-queued`, 'reapDeadRunningJobs:mission')) continue;
           runningSet.delete(slug);
           if (row.quietMachine === true) quietMachineLease.release(slug);
           console.log(`[scheduler] reaped mission slug=${slug} outcome=${outcome} — back to pending, nothing landed`);
@@ -15953,7 +15958,7 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
       ? `needs_review auto-resolve: guard verdict '${j.verifierVerdict}' with no completion evidence yet — `
         + `requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
       : isUnfinishedMission(j)
-      ? `needs_review auto-resolve: mission parked on '${j.verifierVerdict ?? 'unknown'}', no fix PRD — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
+      ? `needs_review auto-resolve: mission loop parked on '${j.verifierVerdict ?? 'unknown'}', no fix PRD — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
       : `needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`;
     transitionJob(j, 'pending', { reason, source: 'needsReviewAutoResolve' });
     appendAuditEvent('needs_review_auto_resolved', { slug: j.slug, cwd: j.cwd ?? null, outcome: 'requeued', attempt });
@@ -19034,7 +19039,7 @@ const remote = {
       appendAuditEvent('job_continued', { slug, cwd: job.cwd ?? null, requeued: true });
       return {
         ok: true, slug, sessionId, resume: false,
-        ...(typeof opts.message === 'string' && opts.message ? { note: 'a mission is queued again, not resumed: the message was not passed on' } : {}),
+        ...(typeof opts.message === 'string' && opts.message ? { note: 'a mission loop is queued again, not resumed: the message was not passed on' } : {}),
       };
     }
     if (sessionSlots.availableFor('job') < 1) return { ok: false, error: 'no session slot free right now — try again when a job finishes' };

@@ -176,7 +176,7 @@ async function runMissionLoop(opts) {
     let status = kept?.passed && ok ? 'passed' : 'stopped';
     if (!kept) {
       ok = false;
-      error = failure || `mission ended with no scored round (${stopReason})`;
+      error = failure || `mission loop ended with no scored round (${stopReason})`;
       status = 'failed';
     } else if (error) status = 'failed';
     save(status, stopReason);

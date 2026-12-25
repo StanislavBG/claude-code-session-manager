@@ -114,6 +114,13 @@ describe('runMissionLoop', () => {
     expect(r.error).toBe('bad');
   });
 
+  it('rounds used up with no scored round: the error names the mission loop', async () => {
+    const env = setup({ evidence: { 1: 0 } });
+    env.opts.brief = { ...brief, maxRounds: 1 };
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'failed', error: 'mission loop ended with no scored round (max-rounds)' });
+  });
+
   it('a rate limited judge keeps the round and is judged first next dispatch', async () => {
     const env = setup({ judges: [{ ok: false, retryLater: true, error: 'limit' }] });
     const r = await runMissionLoop(env.opts);

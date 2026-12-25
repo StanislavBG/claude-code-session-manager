@@ -286,6 +286,7 @@ test('adopted maker: left alone while it lives, back to pending when it exits wi
   await scheduler.reapDeadRunningJobs();
   const after = await readRow();
   expectWaitingAgain(after);
+  expect(after.statusHistory.at(-1).reason).toContain("the mission loop's maker is gone");
   expect(after.adoptedAtBoot).toBe(undefined);
   expect(branch()).toBeTruthy();
 }, 60_000);
@@ -313,6 +314,7 @@ test('maker already dead at boot: pending again for every outcome, the orphan ca
       const job = { slug: 'm', status: 'running', mission: {}, orphanRetries, landedCommit: 'abc', runtime: { pid: 1 } };
       scheduler.applyOrphanOutcome(job, outcome, '', 'abc', { sha: 's', ref: 'r' });
       expect(job.status).toBe('pending');
+      expect(job.statusHistory.at(-1).reason).toContain('during a mission loop round');
       expect(job.orphanRetries).toBe(orphanRetries);
       expect(job.runtime).toBe(undefined);
       expect(job.uncommittedSnapshot).toEqual({ sha: 's', ref: 'r' });
@@ -347,6 +349,7 @@ test('resume-recovery: a mission is queued again once, and never resumed', async
   await scheduler.spawnResumeRecovery(row, reviewLadder.selectResumeRecoveryTarget(row));
   const after = await readRow();
   expect(after.status).toBe('pending');
+  expect(after.statusHistory.at(-1).reason).toBe('mission loop left uncommitted work, re-queued');
   expect(spawned).toEqual([]);
   // Parked the same way again: the one attempt is spent, and the main tree's files are not the mission's.
   const again = { ...after, ...parked };
@@ -361,7 +364,9 @@ test('an approved tool confirmation queues the mission again instead of resuming
   const row = await seed({ status: 'failed', sessionId: 'sess-1' });
   vi.spyOn(toolClearance, 'answerConfirmation').mockImplementation(({ request }, { resume }) => resume({ sessionId: request.sessionId }));
   await scheduler._applyToolConfirmationAnswerForTests({ jobSlug: env.slug, tool: 'Bash', argsDigest: 'd', cwd: env.cwd, epicId: EPIC }, true, row);
-  expect((await readRow()).status).toBe('pending');
+  const after = await readRow();
+  expect(after.status).toBe('pending');
+  expect(after.statusHistory.at(-1).reason).toBe('tool confirmation approved, mission loop re-queued');
   expect(spawned).toEqual([]);
 }, 60_000);
 
@@ -377,7 +382,7 @@ test('review ladder: no fix PRD for a mission, a bounded re-queue instead', asyn
   expect(reviewLadder.isEligibleForNeedsReviewAutoResolve({ ...row, mission: null }, [])).toBe(false);
   expect(scheduler.applyNeedsReviewAutoResolve(row, [row])).toBe('requeued');
   expect(row.status).toBe('pending');
-  expect(row.statusHistory.at(-1).reason).toMatch(/mission/);
+  expect(row.statusHistory.at(-1).reason).toContain('mission loop parked on');
 });
 
 test('a mission stopped below its pass mark is completed with its scores, even when its maker said FAIL', async () => {

@@ -780,9 +780,18 @@ describe("transcript", () => {
         });
       });
 
-      test('still waiting (path only in files) → will be approved automatically', async () => {
-        expect(await notice(project(), { files: [REL] })).toEqual({
+      test('still waiting (path only in files), switch on → will be approved automatically', async () => {
+        const cwd = project();
+        require('../lib/project-pages/videoScriptPress.cjs').setVideoScriptSwitch(cwd, true, { via: 'ui' });
+        expect(await notice(cwd, { files: [REL] })).toEqual({
           text: 'DONE — Demo Video: the script is saved and will be approved automatically. Nobody needs to do anything.',
+          notice: 'build-done',
+        });
+      });
+
+      test('still waiting, switch off → says the draft waits for the switch', async () => {
+        expect(await notice(project(), { files: [REL] })).toEqual({
+          text: "DONE — Demo Video: the script is saved. The draft waits until 'Scripts may run Demo Video' is turned on for this project in Project Home ▸ Video.",
           notice: 'build-done',
         });
       });

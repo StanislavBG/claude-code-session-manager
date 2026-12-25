@@ -326,7 +326,7 @@ test('no worktree: the mission stays pending and says why, and the picker leaves
   await start({}, { repo: false });
   const row = await readRow();
   expect(row.status).toBe('pending');
-  expect(row.heldReason).toMatch(/needs its own worktree/);
+  expect(row.heldReason).toMatch(/^mission loop not started: it needs its own worktree/);
   expect(calls('maker')).toHaveLength(0);
   expect(scheduler.computeMissionWorktreeHolds().get(env.slug)).toBe(row.heldReason);
   expect(scheduler.computeMissionWorktreeHolds(Date.now() + 120_000).has(env.slug)).toBe(false);

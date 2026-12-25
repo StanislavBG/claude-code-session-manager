@@ -438,7 +438,9 @@ test('macro_save schema declares surface project-video and a job object', async 
   expect(props.surface.enum).toContain('project-video');
   expect(props.surface.description).toContain("THIS project's Project Home ▸ Video only");
   expect(props.surface.description).toContain('Demo Video');
-  expect(props.surface.description).toContain('humanRequestQuote naming Project Home');
+  expect(props.surface.description).toContain("A 'project-home' or 'project-video' save needs humanRequestQuote and a Session Manager chat session.");
+  expect(props.humanRequestQuote.description).toContain('Any wording counts');
+  expect(JSON.stringify(props)).not.toContain('naming Project Home');
   expect(props.job.type).toBe('object');
   expect(Object.keys(props.job.properties)).toEqual(['estimateMinutes', 'repoPaths', 'review']);
 });

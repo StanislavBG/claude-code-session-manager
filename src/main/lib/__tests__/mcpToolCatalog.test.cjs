@@ -947,6 +947,51 @@ describe.each(['usage_hold_set', 'scheduler_slots_set', 'task_switch_set', 'vide
   });
 });
 
+describe('macro_save human answer rules', () => {
+  const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'macro_save');
+  const tool = TOOLS.find((t) => t.name === 'macro_save');
+  const recipe = MCP_RECIPES.find((r) => r.id === 'add-project-video-tool');
+  const text = composeDescription(entry);
+
+  test('any wording counts and a clear answer is never asked for again', () => {
+    for (const s of [
+      'Any wording counts, including a short yes, Approve or You decide on a question card',
+      'Never ask the human to repeat a clear answer in other words',
+      'One answer may cover several saves',
+      'ask one question on a card and quote the answer',
+    ]) expect(text).toContain(s);
+    expect(tool.inputSchema.properties.humanRequestQuote.description).toContain('Any wording counts');
+    expect(recipe.steps.find((s) => s.includes('Call macro_save'))).toContain('in any wording');
+  });
+
+  test('the rules end with the Approve press of another project\'s request', () => {
+    expect(entry.whenToUse.endsWith('In a session another project asked for, the owner\'s Approve press answers the Ask of that '
+      + 'request: quote the Ask. If nothing the human said covers the save, ask one question on a card and quote the answer.')).toBe(true);
+  });
+
+  test('no text asks for words that name Project Home or every project', () => {
+    const all = JSON.stringify([entry, tool, recipe]);
+    for (const s of ['naming Project Home', '(or every project)', 'that ask for every/all projects']) expect(all).not.toContain(s);
+  });
+
+  test('still says which saves need the quote and where they are refused', () => {
+    expect(entry.whenToUse).toContain('a project-home, a project-video and a projects ["*"] save need `humanRequestQuote`');
+    expect(entry.whenToUse).toContain('always saved for every project');
+    expect(entry.purpose).toContain('A project-video save always needs `humanRequestQuote`.');
+    expect(entry.whenNotToUse).toContain('refused in a scheduled job or outside a Session Manager chat session');
+  });
+
+  test('the shared opening leaves the settings tools\' rules as they were', () => {
+    expect(TOOLS.find((t) => t.name === 'usage_hold_set').description).toContain(
+      'Quote what the human said in this chat: typed words, a card answer, or the text of their Approve / You decide reply '
+      + '(a short reply whole). Any wording counts, including a short yes, Approve or You decide on a question card. You '
+      + 'interpret it: apply only what the human agreed to, with values from your question or their words; a no or an unclear '
+      + 'answer changes nothing. Never ask the human to repeat a clear answer in other words. On a card with several questions, '
+      + 'quote the text of the one answered. One human answer authorizes one change: send all values in one call. A scheduled '
+      + 'job is refused.');
+  });
+});
+
 test('desktop group keeps only the desktop_stop safety tool; status and run_task are ops', () => {
   expect(MCP_TOOL_CATALOG.filter((e) => e.group === 'desktop').map((e) => e.name)).toEqual(['desktop_stop']);
   const stop = MCP_TOOL_CATALOG.find((e) => e.name === 'desktop_stop');

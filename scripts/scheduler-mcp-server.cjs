@@ -1349,7 +1349,7 @@ const TOOLS = [
         agentName: { type: 'string', description: 'Agent that runs the macro: normally `sm`, the one agent. What makes a run special is its instructions and tools, which a mission carries (see `mission`).' },
         tag: { type: 'string', description: 'Mission tag for the macro.' },
         prompt: { type: 'string', description: 'The opening prompt the macro sends. Write input placeholders as {{name}}; each is filled from the matching entry in `inputs` when the macro is pressed.' },
-        surface: { type: 'string', enum: ['sessions', 'project-home', 'project-video'], description: "Where the macro shows: 'sessions' = Sessions HOT KEYS strip; 'project-home' = a tool in Project Home ▸ Tools, shown in every project (only what it generates is per project); 'project-video' = a tool in THIS project's Project Home ▸ Video only, beside Demo Video, that may carry job. A 'project-home' or 'project-video' save needs humanRequestQuote naming Project Home and a Session Manager chat session." },
+        surface: { type: 'string', enum: ['sessions', 'project-home', 'project-video'], description: "Where the macro shows: 'sessions' = Sessions HOT KEYS strip; 'project-home' = a tool in Project Home ▸ Tools, shown in every project (only what it generates is per project); 'project-video' = a tool in THIS project's Project Home ▸ Video only, beside Demo Video, that may carry job. A 'project-home' or 'project-video' save needs humanRequestQuote and a Session Manager chat session." },
         job: {
           type: 'object',
           description: "Only with surface 'project-video': the tool runs as a background job. Omit on update to keep the stored job; pass null to remove it.",
@@ -1363,7 +1363,7 @@ const TOOLS = [
         voiceId: { type: ['string', 'null'], description: "Optional, only with surface 'project-home' or 'project-video': the tool's default library voice id (e.g. \"narrator-1\", /^[a-z0-9][a-z0-9_-]{0,63}$/), so one character sounds the same in every video tool. A Project Video job gets it as SM_VOICE_ID unless the press picks another voice. Omit on update to keep it; pass null to remove it." },
         mission: { type: ['string', 'null'], description: "Optional, only with surface 'project-video' and agentName `sm`: the id of the mission that carries the job's instructions and tools — a shipped one (e.g. \"demo-video-builder\") or a file in the project's .claude/missions/<id>.md. Its tools must include mcp__session-manager-scheduler__project_video_write. Omit on update to keep it; pass null to remove it." },
         projects: { type: 'array', items: { type: 'string' }, description: 'Optional: only ["*"] is accepted, to show the macro in every project. Needs humanRequestQuote and a Session Manager chat session.' },
-        humanRequestQuote: { type: 'string', description: "With projects [\"*\"] or surface 'project-home' / 'project-video': the exact words the human typed in this chat asking for every project or naming Project Home." },
+        humanRequestQuote: { type: 'string', description: "With projects [\"*\"] or surface 'project-home' / 'project-video': quote what the human said in this chat: typed words, a card answer (a short yes counts), the Approve / You decide text, or the text of the question they answered. Any wording counts." },
         inputs: {
           type: 'array',
           description: 'Optional input fields the human fills in before the macro runs. Prompt placeholders are written as {{name}}. Omit on update to keep the existing inputs; pass [] to clear them.',

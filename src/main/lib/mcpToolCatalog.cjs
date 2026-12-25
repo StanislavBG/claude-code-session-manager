@@ -44,14 +44,20 @@ const RecipeSchema = z.object({
   steps: z.array(z.string().min(1)).min(1),
 });
 
-// Shared by the five tools that change a setting on the human's say-so. The app
-// proves WHO spoke (humanPromptLedger.findHumanWords); the agent reads WHAT they meant.
-const HUMAN_ANSWER_RULES = 'Quote what the human said in this chat: typed words, a card answer, or the text of their '
+// The app proves WHO spoke (humanPromptLedger.findHumanWords); the agent reads WHAT they meant.
+const HUMAN_WORDS_RULES = 'Quote what the human said in this chat: typed words, a card answer, or the text of their '
   + 'Approve / You decide reply (a short reply whole). Any wording counts, including a short yes, Approve or You decide on a '
-  + 'question card. You interpret it: apply only what the human agreed to, with values from your question or their words; a '
-  + 'no or an unclear answer changes nothing. Never ask the human to repeat a clear answer in other words. On a card with '
-  + 'several questions, quote the text of the one answered. One human answer authorizes one change: send all values in '
-  + 'one call. A scheduled job is refused.';
+  + 'question card';
+// Shared by the five tools that change a setting on the human's say-so.
+const HUMAN_ANSWER_RULES = `${HUMAN_WORDS_RULES}. You interpret it: apply only what the human agreed to, with values from `
+  + 'your question or their words; a no or an unclear answer changes nothing. Never ask the human to repeat a clear answer '
+  + 'in other words. On a card with several questions, quote the text of the one answered. One human answer authorizes one '
+  + 'change: send all values in one call. A scheduled job is refused.';
+const MACRO_SAVE_ANSWER_RULES = `${HUMAN_WORDS_RULES}. You interpret it: save only what the human agreed to; a no or an `
+  + 'unclear answer saves nothing. Never ask the human to repeat a clear answer in other words. One answer may cover several '
+  + 'saves when the human agreed to all of them. In a session another project asked for, the owner\'s Approve press answers '
+  + 'the Ask of that request: quote the Ask. If nothing the human said covers the save, ask one question on a card and '
+  + 'quote the answer.';
 const ONE_QUESTION_PER_PROJECT = ' For several projects, ask one question per project on a single card.';
 
 const MCP_TOOL_CATALOG = [
@@ -900,7 +906,7 @@ const MCP_TOOL_CATALOG = [
       + "'project-video' = this project's own Video tool in Project Home ▸ Video only, beside Demo Video (never in Sessions HOT KEYS, "
       + 'Project Home ▸ Tools, the phone remote or other projects); it carries `job` { estimateMinutes 5-60 (the run budget is 3x, capped at 180 minutes), '
       + 'repoPaths (optional: a committing run that must land a commit under those paths), review (optional: a review stage a human approves first) }. '
-      + 'A project-video save always needs `humanRequestQuote`, the human\'s words naming Project Home. '
+      + 'A project-video save always needs `humanRequestQuote`. '
       + 'agentName is normally `sm`, the one agent; a mission carries the instructions and tools. '
       + 'A project-video tool names a `mission`: a shipped one, or a file in this project\'s .claude/missions/. '
       + 'The save is refused unless that mission exists and its `tools` include mcp__session-manager-scheduler__project_video_write '
@@ -909,17 +915,16 @@ const MCP_TOOL_CATALOG = [
     whenToUse: 'Pass `id` to update an existing macro already visible to this project; omit `id` to create a new '
       + 'one scoped to this project. Use for things like a "Publish git + npm" macro a human will press '
       + 'repeatedly, when they have asked for that macro to exist. A surface \'project-home\' macro is a Project Home '
-      + 'tool and is always saved for every project; pass `humanRequestQuote` with the human\'s words naming Project Home '
-      + '(or every project).',
+      + 'tool and is always saved for every project; a project-home, a project-video and a projects ["*"] save need '
+      + `\`humanRequestQuote\`. ${MACRO_SAVE_ANSWER_RULES}`,
     whenNotToUse: 'WHEN NOT TO USE IT: macros are scoped to the caller\'s own project — this call is refused if '
       + '`id` resolves to a macro not visible to this project. Built-in macros (`id` starting with `builtin-`) '
       + "cannot be edited through this route. A macro is a HUMAN's one-click button, not a task runner — never "
       + 'create or update one unless the human has actually asked for that macro to exist. '
       + 'To remove a macro use macro_delete; never rewrite it into a placeholder. '
-      + 'Never pass `projects` unless the human asked for every project in this chat; quote their words in `humanRequestQuote`. '
-      + 'Never save a surface \'project-home\' macro unless the human asked in this chat for a Project Home tool — it is '
-      + 'always saved for every project, needs `humanRequestQuote` naming Project Home (or every project), and is refused '
-      + 'in a scheduled job or outside a Session Manager chat session.',
+      + 'Never pass `projects` unless the human asked for or agreed to every project in this chat. '
+      + 'Never save a surface \'project-home\' macro unless the human asked for or agreed to a Project Home tool in this '
+      + 'chat — it is always saved for every project, needs `humanRequestQuote`, and is refused in a scheduled job or outside a Session Manager chat session.',
     exampleArgs: {
       cwd: '/home/bilko/Projects/session-manager',
       label: 'Publish git + npm',
@@ -933,10 +938,10 @@ const MCP_TOOL_CATALOG = [
       + "`surface` is optional: 'sessions' = Sessions HOT KEYS strip, 'project-home' = a tool in Project Home ▸ Tools, "
       + "'project-video' = this project's own tool in Project Home ▸ Video (saved for this project only; `projects` is ignored). "
       + "A surface 'project-home' macro is always saved for every project (only what it generates is per project); it "
-      + 'needs `humanRequestQuote` naming Project Home (or every project) and is refused in a scheduled job or outside '
+      + 'needs `humanRequestQuote` and is refused in a scheduled job or outside '
       + 'a Session Manager chat session. '
-      + '`projects: ["*"]` shows the macro in every project; it needs `humanRequestQuote`, the words the human typed in '
-      + 'this chat that ask for every/all projects, and is refused in a scheduled job or outside a Session Manager session. '
+      + '`projects: ["*"]` shows the macro in every project; it needs `humanRequestQuote` and is refused '
+      + 'in a scheduled job or outside a Session Manager session. '
       + "Without `projects`, a 'sessions' macro stays scoped to this project. "
       + '`inputs` is an optional array of { name, label, default, required, options } fields the human fills in '
       + 'when pressing the macro; reference each in the prompt as {{name}}. Omitting `inputs` on update keeps '
@@ -1291,8 +1296,8 @@ const MCP_RECIPES = [
     title: 'Add a project video tool',
     steps: [
       'First the mission — it carries the tool\'s instructions and tools, and agentName `sm` runs it. A project-video macro_save is refused unless both hold: (1) `mission` is a shipped mission or a file in this project\'s .claude/missions/<id>.md (a shipped id wins, so give yours a new one); (2) its `tools` include mcp__session-manager-scheduler__project_video_write, plus mcp__session-manager-scheduler__project_video_review_write for a review tool, because a headless job may call only the MCP tools its mission lists. Write or fix that mission file before macro_save.',
-      'Only when the human asked in this chat for a video tool in Project Home. It shows in this project\'s Project Home ▸ Video only, beside Demo Video — never in Sessions HOT KEYS, Tools, the phone remote or other projects.',
-      'Call macro_save with surface \'project-video\', agentName `sm`, `mission` (that mission\'s id), tag, prompt, job { estimateMinutes 5-60 (budget 3x, capped at 180 minutes), repoPaths (optional: a committing run), review (optional: a review stage) } and humanRequestQuote — the human\'s words naming Project Home.',
+      'Only when the human asked for or agreed to a video tool in this chat. It shows in this project\'s Project Home ▸ Video only, beside Demo Video — never in Sessions HOT KEYS, Tools, the phone remote or other projects.',
+      'Call macro_save with surface \'project-video\', agentName `sm`, `mission` (that mission\'s id), tag, prompt, job { estimateMinutes 5-60 (budget 3x, capped at 180 minutes), repoPaths (optional: a committing run), review (optional: a review stage) } and humanRequestQuote — what the human said in this chat, in any wording (a short yes or an Approve on a question card counts).',
       'Each press runs as a scheduled job. The run saves its video with project_video_write (kind e.g. \'episode\'; 9:16 via <meta name="sm-demo-aspect" content="9:16">) using the videoId from the PRD\'s \'Entry id\' line — never a new id.',
       'A review tool\'s first run calls project_video_review_write (text up to 32000 characters — a whole script fits — plus 1-6 images) and ends. The next run carries \'Review: approved…\' (build the final video) or \'Review: changes requested…\' (redo the review material with that note).',
       'If an approved final run fails, the owner presses Retry in Project Home ▸ Video; the next run carries the same \'Review: approved by the owner at <time>\' and \'Replace entry: <id>\' lines, so the final stage must start from the approved material (files its review stage committed, or the saved review material), not from the review run\'s context. No agent, script or MCP call can retry.',

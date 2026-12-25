@@ -60,7 +60,7 @@ function register(extra = {}) {
     listJobRows: async () => rows,
     isTabBusy: () => false,
     appendAuditEvent: (k, f) => audit.push([k, f]),
-    startExternalNewSession: async (p) => { launches.push(p); return launchImpl(p); },
+    startExternalNewSession: async (p, opts) => { launches.push(p); return launchImpl(p, opts); },
     ...extra,
   });
   handler = handlers.get(ROUTE);
@@ -74,6 +74,27 @@ async function call(body) {
 
 function switchOn() {
   videoScriptPress.setVideoScriptSwitch(cwd, true, { via: 'ui' });
+}
+
+function putJson(rel, value) {
+  const f = path.join(cwd, 'session-manager-operations', rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify(value));
+}
+
+const scriptSource = (extra = {}) => ({
+  producer: 'new-epic-ui', macroId: 'builtin-demo-video', startedBy: { kind: 'script', route: '/admin/project-home/videos/run' }, ...extra,
+});
+
+/** A script-started entry with no run record: its dispatch and its Epic's own file. */
+function putUnrecorded(id, source = {}) {
+  putJson(`project-pages/videos/${id}/review/dispatch.json`, {
+    entryId: id, macroId: 'builtin-demo-video', epicId: `epic-${id}`, slug: `slug-${id}`, stage: 'review',
+    inputValues: {}, extraInstructions: 'Video kind: Project demo', dispatchedAt: new Date().toISOString(),
+  });
+  putJson(`prompt-sessions/epic-${id}.json`, {
+    id: `epic-${id}`, cwd, status: 'active', createdAt: new Date().toISOString(), source: scriptSource(source),
+  });
 }
 
 beforeEach(() => {
@@ -307,6 +328,106 @@ describe(ROUTE, () => {
     expect(audit).toEqual([]);
     expect(videoScriptPress.findScriptRun(cwd, { externalRef: 'ref-f' })).toBeNull();
   });
+
+  describe('a launch that answers after the timeout', () => {
+    const TIMEOUT = { ok: false, reason: 'timeout', error: 'renderer did not report the new session in time' };
+    const LATE_OK = { ok: true, epicId: 'epic-late', entryId: 'vid-late', slug: 'slug-late', stage: 'review' };
+    const caller = { pipeline: 'blog' };
+    let late;
+
+    beforeEach(() => {
+      switchOn();
+      const onTime = launchImpl;
+      launchImpl = async (_p, opts) => { late = opts.onLateResult; launchImpl = onTime; return TIMEOUT; };
+    });
+
+    test('late ok: recorded and audited with late: true; the second press returns that entry', async () => {
+      const first = await call({ cwd, kind: 'Project demo', externalRef: 'ref-l', caller });
+      expect(first.status).toBe(503);
+      expect(first.body.error).toContain('timed out');
+      expect(audit).toEqual([]);
+      await late(LATE_OK);
+      expect(videoScriptPress.findScriptRun(cwd, { entryId: 'vid-late' })).toMatchObject({
+        entryId: 'vid-late', epicId: 'epic-late', slug: 'slug-late', kind: 'Project demo', externalRef: 'ref-l', caller, at: expect.any(String),
+      });
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toEqual(['admin_video_script_run', expect.objectContaining({ entryId: 'vid-late', epicId: 'epic-late', externalRef: 'ref-l', caller, late: true })]);
+      const second = await call({ cwd, kind: 'Project demo', externalRef: 'ref-l' });
+      expect(second.status).toBe(200);
+      expect(second.body).toEqual({ ok: true, existing: true, entryId: 'vid-late', epicId: 'epic-late', slug: 'slug-late', alreadyRunning: false, externalRef: 'ref-l' });
+      expect(launches).toHaveLength(1);
+    });
+
+    test.each([[{}], [{ externalRef: 'ref-l' }]])('a second press %j while the late result is pending: 409', async (extra) => {
+      await call({ cwd, kind: 'Project demo', ...extra });
+      const second = await call({ cwd, kind: 'Project demo', ...extra });
+      expect(second.status).toBe(409);
+      expect(second.body).toEqual({ ok: false, error: 'already_building', activeSlug: null });
+      expect(launches).toHaveLength(1);
+      await late(TIMEOUT);
+    });
+
+    test.each([
+      ['late failure', { ok: false, reason: 'launch-failed', error: 'boom' }],
+      ['expiry', TIMEOUT],
+    ])('%s: nothing recorded, the next press launches', async (_name, result) => {
+      await call({ cwd, kind: 'Project demo' });
+      await late(result);
+      expect(audit).toEqual([]);
+      const second = await call({ cwd, kind: 'Project demo' });
+      expect(second.status).toBe(200);
+      expect(launches).toHaveLength(2);
+      expect(audit).toHaveLength(1);
+      expect(audit[0][1]).not.toHaveProperty('late');
+    });
+
+    test('a late result that lands before the timeout is returned does not leave the project stuck', async () => {
+      const onTime = async () => ({ ...LATE_OK, entryId: 'vid-2' });
+      launchImpl = async (_p, opts) => { opts.onLateResult(LATE_OK); launchImpl = onTime; return TIMEOUT; };
+      expect((await call({ cwd, kind: 'Project demo' })).status).toBe(503);
+      expect(videoScriptPress.findScriptRun(cwd, { entryId: 'vid-late' })).not.toBeNull();
+      expect((await call({ cwd, kind: 'Project demo' })).status).toBe(200);
+    });
+
+    test('a late ok that lands while a second press is looking the ref up: no second launch', async () => {
+      await call({ cwd, kind: 'Project demo' });
+      register({ findScriptedByRef: async () => { await late(LATE_OK); return null; } });
+      const second = await call({ cwd, kind: 'Project demo', externalRef: 'ref-l' });
+      expect(second.status).toBe(409);
+      expect(launches).toHaveLength(1);
+    });
+  });
+
+  test('externalRef: an entry the run record does not list is found through its Epic', async () => {
+    switchOn();
+    putUnrecorded('vid-e', { externalRef: 'ref-e' });
+    expect(videoScriptPress.findScriptRun(cwd, { externalRef: 'ref-e' })).toBeNull();
+    const res = await call({ cwd, kind: 'Project demo', externalRef: 'ref-e' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, existing: true, entryId: 'vid-e', epicId: 'epic-vid-e', slug: 'slug-vid-e', alreadyRunning: false, externalRef: 'ref-e' });
+    expect(launches).toEqual([]);
+  });
+
+  test('externalRef: a young script-started Epic with no entry yet: 409', async () => {
+    switchOn();
+    putJson('prompt-sessions/active-index.json', {
+      sessions: { 'epic-p': { id: 'epic-p', cwd, status: 'active', createdAt: new Date().toISOString(), source: scriptSource({ externalRef: 'ref-p' }) } },
+      events: {},
+    });
+    const res = await call({ cwd, kind: 'Project demo', externalRef: 'ref-p' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ ok: false, error: 'already_building', activeSlug: null });
+    expect(launches).toEqual([]);
+  });
+
+  test('externalRef: a lookup that throws: 503 one-line error', async () => {
+    switchOn();
+    register({ findScriptedByRef: async () => { throw new Error('index\nunreadable'); } });
+    const res = await call({ cwd, kind: 'Project demo', externalRef: 'ref-t' });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toContain('index unreadable');
+    expect(launches).toEqual([]);
+  });
 });
 
 describe('GET /admin/project-home/videos/status', () => {
@@ -423,6 +544,22 @@ describe('GET /admin/project-home/videos/status', () => {
     expect((await status('vid-f')).body).toMatchObject({ state: 'running', slug: 'slug-review' });
     rows = [{ cwd, slug: '77-slug-final', status: 'failed', error: 'boom' }];
     expect((await status('vid-f')).body).toMatchObject({ state: 'failed', reason: 'boom' });
+  });
+
+  test('superseded: failed, naming the replacing entry, never awaiting_review', async () => {
+    ledger('vid-old', 'slug-old');
+    put('vid-old', 'review/material.json', JSON.stringify({ savedAt: '2026-01-01T00:00:00Z' }));
+    put('vid-old', 'review/decision.json', JSON.stringify({ decision: 'superseded', supersededBy: 'vid-new', decidedAt: '2026-01-01T00:02:00Z' }));
+    const res = await status('vid-old');
+    expect(res.body).toMatchObject({ state: 'failed', supersededBy: 'vid-new', slug: 'slug-old', files: null });
+    expect(res.body.reason).toContain('vid-new');
+  });
+
+  test('an unrecorded scripted entry whose draft job failed: failed with its reason', async () => {
+    putUnrecorded('vid-n');
+    rows = [{ cwd, slug: 'slug-vid-n', status: 'failed', error: 'draft crashed' }];
+    const res = await status('vid-n');
+    expect(res.body).toMatchObject({ state: 'failed', reason: 'draft crashed', epicId: 'epic-vid-n', slug: 'slug-vid-n' });
   });
 
   test('queued: ledger run with a pending row', async () => {

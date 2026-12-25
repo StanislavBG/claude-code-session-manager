@@ -19,18 +19,23 @@
  *      switch is off (videoScriptPress.isVideoScriptSwitchOn);
  *   3. 400 — the press choices (videoPressLines.parseScriptPress), a voiceId
  *      not in voiceLibrary.listVoices(cwd), or a bad externalRef;
- *   4. with externalRef: a ledger run with the same cwd + ref answers
- *      200 { ok, existing:true, entryId, epicId } (concurrent identical calls
- *      share one launch under withExternalRefLock);
+ *   4. with externalRef: scriptedEntries.findScriptedByRef looks in the run
+ *      record and in the Epics. An entry answers 200 { ok, existing:true,
+ *      entryId, epicId }, an Epic that has no entry yet 409 already_building, a
+ *      failed lookup 503 (concurrent identical calls share one launch under
+ *      withExternalRefLock);
  *   5. 409 already_building — a pending/held/running builtin-demo-video job
- *      row for the cwd (deps.listJobRows), or a launch in flight here.
+ *      row for the cwd (deps.listJobRows), or a launch in flight here. A launch
+ *      that timed out stays in flight until its late result or its expiry.
  * Every press runs the review stage (reviewStage: true — no video without a
  * script) and its prompt names 'Script format: video-script/v1'; body
  * reviewFirst is still accepted and ignored. The review-write route
  * auto-approves the draft for a ledger-owned entry (projectHomeAdminRoutes.cjs).
  * Success: 200 { ok, entryId, epicId, slug, stage }, the run recorded with
  * videoScriptPress.recordScriptRun and one 'admin_video_script_run' audit
- * event. A launch failure, or a result without entryId, is 503.
+ * event. A launch failure, or a result without entryId, is 503. So is a launch
+ * that times out, but its late ok result is still recorded, with late: true in
+ * the audit event.
  *
  *   GET /admin/project-home/videos/status?cwd=&id=
  *
@@ -39,10 +44,13 @@
  * project's session-manager-operations/project-pages/videos/<id>/. State, in
  * order: outcome.json -> 'season-complete' (reason = its text); index.html +
  * meta.json -> 'saved' (files {index, meta, mp4?, poster?}, absolute, only
- * those that exist); review/material.json not yet approved ->
- * 'awaiting_review'; else the job row (macroJobStatus.jobStatusesBySlug, slug
- * of the final run once approved, else from the videoScriptPress ledger) -> 'queued' | 'running' | 'failed' (reason = its one-line reason;
- * a completed row with nothing saved is 'failed'). An id with neither a
+ * those that exist); a superseded decision -> 'failed' (reason names the
+ * replacing entry, also in supersededBy); review/material.json not yet approved
+ * -> 'awaiting_review'; else the job row (macroJobStatus.jobStatusesBySlug, slug
+ * of the final run once approved, else from the videoScriptPress ledger, else
+ * from scriptedEntries.scriptedEntryOf) -> 'queued' | 'running' | 'failed'
+ * (reason = its one-line reason; a completed row with nothing saved is
+ * 'failed'). An id with neither a
  * ledger run nor an entry folder is 404 { ok:false, error:'not found' }.
  * Registered by adminRouteRegistry.cjs.
  */
@@ -66,7 +74,7 @@ const ALLOWED_KEYS = new Set(['cwd', 'externalRef', 'caller', ...PRESS_KEYS]);
 const SCRIPT_FORMAT_LINE = 'Script format: video-script/v1';
 const SWITCH_REASON = "the 'Scripts may run Demo Video' switch is off for this project; a human turns it on in Project Home > Video";
 
-/** cwd -> launch promise; one scripted launch per project at a time. */
+/** cwd -> the launch's own token; one scripted launch per project at a time. */
 const inFlight = new Map();
 
 function oneLine(s) {
@@ -82,7 +90,8 @@ function launchError(result) {
 
 /**
  * @param {{ registerRoute: Function }} adminHttp
- * @param {{ startExternalNewSession?: (p: object) => Promise<any>, isTabBusy?: (id: string) => boolean,
+ * @param {{ startExternalNewSession?: (p: object, opts?: { onLateResult?: (result: any) => void }) => Promise<any>,
+ *   findScriptedByRef?: (cwd: string, externalRef: string, deps?: object) => Promise<any>, isTabBusy?: (id: string) => boolean,
  *   listJobRows?: () => Promise<any[]>, resolveCwd?: (c: unknown) => any, videoScriptPress?: any,
  *   listVoices?: (cwd: string) => { voices: Array<{ id: string }> }, builtinMacros?: any[],
  *   appendAuditEvent?: Function, withExternalRefLock?: Function, now?: () => number,
@@ -102,6 +111,9 @@ function registerAdminRoute(adminHttp, deps = {}) {
   const isTabBusy = deps.isTabBusy || (() => false);
   const listJobRows = deps.listJobRows || (async () => []);
   const now = deps.now || Date.now;
+  const findScriptedByRef = deps.findScriptedByRef
+    || ((/** @type {string} */ c, /** @type {string} */ ref) => require('./scriptedEntries.cjs')
+      .findScriptedByRef(c, ref, { videoScriptPress: store(), now }));
 
   adminHttp.registerRoute('POST', ROUTE_PATH, async (/** @type {any} */ req, /** @type {any} */ res) => {
     const bad = (/** @type {string} */ error) => sendJson(res, 400, { ok: false, error: oneLine(error) });
@@ -170,8 +182,18 @@ function registerAdminRoute(adminHttp, deps = {}) {
     }
 
     const press = async () => {
+      // Read before the lookup: a late result landing while the lookup reads
+      // clears inFlight, and the lookup may already have missed its record.
+      const wasInFlight = inFlight.has(cwd);
       if (externalRef !== undefined) {
-        const found = store().findScriptRun(cwd, { externalRef });
+        let hit;
+        try {
+          hit = await findScriptedByRef(cwd, externalRef);
+        } catch (e) {
+          sendJson(res, 503, { ok: false, error: oneLine(`could not look up externalRef: ${e instanceof Error ? e.message : String(e)}`) });
+          return;
+        }
+        const found = hit?.entry;
         if (found) {
           sendJson(res, 200, {
             ok: true, existing: true, entryId: found.entryId, epicId: found.epicId,
@@ -179,8 +201,12 @@ function registerAdminRoute(adminHttp, deps = {}) {
           });
           return;
         }
+        if (hit?.pendingEpicId) {
+          sendJson(res, 409, { ok: false, error: 'already_building', activeSlug: null });
+          return;
+        }
       }
-      if (inFlight.has(cwd)) {
+      if (wasInFlight || inFlight.has(cwd)) {
         sendJson(res, 409, { ok: false, error: 'already_building', activeSlug: null });
         return;
       }
@@ -212,54 +238,65 @@ function registerAdminRoute(adminHttp, deps = {}) {
         reviewStage: true,
         ...(externalRef !== undefined ? { externalRef } : {}),
       };
-      const launch = (async () => {
+
+      /** Records and audits a usable launch result; null when it is not one. */
+      const recordRun = (/** @type {any} */ result, { late = false } = {}) => {
+        if (!result || !result.ok || typeof result.entryId !== 'string' || !result.entryId || !result.epicId) return null;
+        const slug = typeof result.slug === 'string' && result.slug ? result.slug : null;
+        const stage = result.stage ?? null;
+        let recorded = true;
         try {
-          return await deps.startExternalNewSession?.(payload);
+          store().recordScriptRun(cwd, {
+            entryId: result.entryId,
+            epicId: result.epicId,
+            slug: slug || result.entryId,
+            kind: cfg.kind,
+            at: new Date(now()).toISOString(),
+            ...(externalRef !== undefined ? { externalRef } : {}),
+            ...(caller ? { caller } : {}),
+            ...(startedBy.fromEpicId ? { fromEpicId: startedBy.fromEpicId } : {}),
+          });
         } catch (e) {
-          return { ok: false, reason: 'launch-failed', error: e instanceof Error ? e.message : 'launch failed' };
+          recorded = false;
+          console.warn('[videoScriptRunRoute] could not record the scripted run:', e instanceof Error ? e.message : e);
         }
-      })();
-      inFlight.set(cwd, launch);
+        try {
+          audit('admin_video_script_run', {
+            route: ROUTE_PATH, cwd, macroId: MACRO_ID, kind: cfg.kind,
+            entryId: result.entryId, epicId: result.epicId, slug, stage,
+            ...(externalRef !== undefined ? { externalRef } : {}),
+            ...(caller ? { caller } : {}),
+            ...(startedBy.fromEpicId ? { fromEpicId: startedBy.fromEpicId } : {}),
+            ...(late ? { late: true } : {}),
+          });
+        } catch { /* audit is best-effort */ }
+        return { slug, stage, recorded };
+      };
+
+      const token = {};
+      const clearInFlight = () => { if (inFlight.get(cwd) === token) inFlight.delete(cwd); };
+      let lateSettled = false;
+      const onLateResult = (/** @type {any} */ lateResult) => {
+        lateSettled = true;
+        try { recordRun(lateResult, { late: true }); } finally { clearInFlight(); }
+      };
+      inFlight.set(cwd, token);
       let result;
       try {
-        result = await launch;
-      } finally {
-        inFlight.delete(cwd);
+        result = await deps.startExternalNewSession?.(payload, { onLateResult });
+      } catch (e) {
+        result = { ok: false, reason: 'launch-failed', error: e instanceof Error ? e.message : 'launch failed' };
       }
-      if (!result || !result.ok || typeof result.entryId !== 'string' || !result.entryId || !result.epicId) {
+      // A timed-out launch may still start: onLateResult frees the project.
+      if (result?.reason !== 'timeout' || lateSettled) clearInFlight();
+      const run = recordRun(result);
+      if (!run) {
         sendJson(res, 503, { ok: false, error: launchError(result) });
         return;
       }
-      const slug = typeof result.slug === 'string' && result.slug ? result.slug : null;
-      const stage = result.stage ?? null;
-      let recorded = true;
-      try {
-        store().recordScriptRun(cwd, {
-          entryId: result.entryId,
-          epicId: result.epicId,
-          slug: slug || result.entryId,
-          kind: cfg.kind,
-          at: new Date(now()).toISOString(),
-          ...(externalRef !== undefined ? { externalRef } : {}),
-          ...(caller ? { caller } : {}),
-          ...(startedBy.fromEpicId ? { fromEpicId: startedBy.fromEpicId } : {}),
-        });
-      } catch (e) {
-        recorded = false;
-        console.warn('[videoScriptRunRoute] could not record the scripted run:', e instanceof Error ? e.message : e);
-      }
-      try {
-        audit('admin_video_script_run', {
-          route: ROUTE_PATH, cwd, macroId: MACRO_ID, kind: cfg.kind,
-          entryId: result.entryId, epicId: result.epicId, slug, stage,
-          ...(externalRef !== undefined ? { externalRef } : {}),
-          ...(caller ? { caller } : {}),
-          ...(startedBy.fromEpicId ? { fromEpicId: startedBy.fromEpicId } : {}),
-        });
-      } catch { /* audit is best-effort */ }
       sendJson(res, 200, {
-        ok: true, entryId: result.entryId, epicId: result.epicId, slug, stage,
-        ...(recorded ? {} : { runRecorded: false }),
+        ok: true, entryId: result.entryId, epicId: result.epicId, slug: run.slug, stage: run.stage,
+        ...(run.recorded ? {} : { runRecorded: false }),
       });
     };
 
@@ -321,6 +358,7 @@ function outcomeText(file, id) {
 
 /**
  * One run's status, or null when the id has no ledger run and no entry folder.
+ * An entry the ledger missed takes its epicId and slug from scriptedEntryOf.
  * Read-only. `id` must already match STATUS_ID_RE.
  * @param {string} cwd
  * @param {string} id
@@ -331,9 +369,10 @@ async function readRunStatus(cwd, id, io) {
   if (!STATUS_ID_RE.test(id)) throw new Error('bad entry id');
   const { opsPath } = require('../opsOwnership.cjs');
   const dir = opsPath(cwd, 'project-pages', 'videos', id);
-  const run = io.findScriptRun(cwd, { entryId: id });
+  const recorded = io.findScriptRun(cwd, { entryId: id });
   const hasDir = isDir(dir);
-  if (!run && !hasDir) return null;
+  if (!recorded && !hasDir) return null;
+  const run = recorded || await require('./scriptedEntries.cjs').scriptedEntryOf(cwd, id);
   const slug = run && typeof run.slug === 'string' && run.slug ? run.slug : null;
   const base = { entryId: id, epicId: (run && run.epicId) || null, slug };
 
@@ -355,9 +394,14 @@ async function readRunStatus(cwd, id, io) {
     return { ...base, state: 'saved', reason: null, files };
   }
 
+  const review = hasDir ? await require('./videoReview.cjs').readReview(cwd, id) : null;
+  if (review?.status === 'superseded') {
+    const supersededBy = review.decision.supersededBy;
+    return { ...base, state: 'failed', reason: `Replaced by ${supersededBy}, another entry for the same video`, supersededBy, files: null };
+  }
+
   let jobSlug = slug;
   if (isFile(path.join(dir, 'review', 'material.json'))) {
-    const review = await require('./videoReview.cjs').readReview(cwd, id);
     const finalSlug = review && review.status === 'approved' && review.dispatch && review.dispatch.stage === 'final'
       ? review.dispatch.slug : null;
     if (!finalSlug) return { ...base, state: 'awaiting_review', reason: null, files: null };

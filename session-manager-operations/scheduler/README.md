@@ -29,9 +29,9 @@ session-manager-operations/scheduler/
   state/queue.json                       — this project's job rows ({ jobs: [...] })
   state/queue.json.corrupt-<ts>          — a torn/unparseable queue.json snapshot preserved at the
                                             moment a read or write raced and lost, named by the
-                                            timestamp it was detected. Rare forensic artifacts, not
-                                            routine output — keep indefinitely; nothing prunes
-                                            these automatically today.
+                                            timestamp it was detected. Kept for diagnosis: the app
+                                            keeps the two newest copies per project and
+                                            deletes older ones when it starts.
   state/history.jsonl                    — this project's run history (append-only JSON lines)
 ```
 

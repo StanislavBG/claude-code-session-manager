@@ -6588,17 +6588,18 @@ const TRANSIENT_RETRY_CAP = 2;
  * transient (PRD 543/545 incident) — same bounded-retry treatment, not a
  * second parallel classifier.
  */
-function classifyFailureOutcome({ exitCode, networkError, durationMs, transientRetries, newlyDirtyCount, launchError, environmentLimit }) {
+function classifyFailureOutcome({ exitCode, networkError, durationMs, transientRetries, newlyDirtyCount, launchError, environmentLimit, gitUnknown }) {
   // The run never started (argv too large): not transient, not investigable.
   if (launchError) return { action: 'fail-launch', launchError };
   // The job sandbox refused the run: not a code bug, and an investigation would hit the same wall.
   if (environmentLimit) return { action: 'fail-environment', environmentLimit };
   const signalTransient = (exitCode === 143 || exitCode === 137) && durationMs < IDLE_OUTPUT_KILL_MS;
   const networkTransient = networkError === true;
-  const transient = signalTransient || networkTransient;
+  // Git gave no answer about a mission's stored commits, so no maker was started.
+  const transient = signalTransient || networkTransient || gitUnknown === true;
   if (!transient) return { action: 'investigate' };
 
-  const transientKind = networkTransient ? 'network' : `exit=${exitCode}`;
+  const transientKind = gitUnknown ? 'git' : networkTransient ? 'network' : `exit=${exitCode}`;
   const retries = transientRetries ?? 0;
   // A transient failure can still leave partial work on disk (the 543
   // ENOTFOUND run wrote its renderer, then died before committing). Requeuing
@@ -11016,7 +11017,12 @@ function missionGit({ worktree, projectCwd, carriedPaths }) {
   const run = (args) => execGitAt(worktree.dir, args, { timeout: 60_000 });
   const ok = (args) => run(args).then(() => true, () => false);
   return {
-    hasCommit: (sha) => ok(['cat-file', '-e', `${sha}^{commit}`]),
+    /**
+     * 'present', 'missing' or 'unknown'. Only an exit code of git itself says a commit
+     * is missing; a timeout kill or a spawn error has none.
+     */
+    hasCommit: (sha) => run(['cat-file', '-e', `${sha}^{commit}`])
+      .then(() => 'present', (e) => (Number.isInteger(e?.code) ? 'missing' : 'unknown')),
     /**
      * The commit on the base branch that shows `sha` has landed, or null. The new
      * worktree forks from the base tip. A landing on a base that moved replays the
@@ -11099,14 +11105,19 @@ function isLostSession(run, logPath) {
  * `ended`: no maker may run; `best` (if any) is the result, `landedAs` its commit on
  * the base branch when it is there already. Else go on: `standOn` = the round whose
  * commit the worktree gets (none: no stored round ever had one). `startOver`: every
- * stored commit is gone.
+ * stored commit is gone. `unknown`: git did not say whether the commit of that round
+ * exists, so nothing can be decided now.
  */
 async function planMissionRestart({ stored, git, landedCommit }) {
   const ended = ['passed', 'stopped', 'failed'].includes(stored?.status);
   const old = Array.isArray(stored?.rounds) ? stored.rounds : [];
   if (!stored || (!ended && !old.length)) return null;
   const rounds = [];
-  for (const r of old) rounds.push(r.sha && !await git.hasCommit(r.sha) ? { ...r, status: 'commit-missing' } : { ...r });
+  for (const r of old) {
+    const found = r.sha ? await git.hasCommit(r.sha) : 'present';
+    if (found === 'unknown') return { unknown: r.n };
+    rounds.push(found === 'missing' ? { ...r, status: 'commit-missing' } : { ...r });
+  }
   const alive = (r) => Boolean(r?.sha) && r.status !== 'commit-missing';
 
   const storedBest = bestMissionRound(old, stored.waits);
@@ -11127,8 +11138,11 @@ async function planMissionRestart({ stored, git, landedCommit }) {
 const MISSION_TREE_ROUNDS_MAX = 16;
 const MISSION_LINK_ATTEMPTS = 3;
 
-/** Rounds a mission and its children may run together: the budget its record starts with. */
-const missionTreeRounds = (maxRounds) => Math.min(MISSION_TREE_ROUNDS_MAX, 2 * maxRounds);
+/**
+ * The round budget of a mission's record. A top mission shares it with its children;
+ * a child gets only its own maxRounds, the share its parent was charged for.
+ */
+const missionTreeRounds = (job, maxRounds) => (job.missionParent ? maxRounds : Math.min(MISSION_TREE_ROUNDS_MAX, 2 * maxRounds));
 
 /** Rounds given to the children this record split off. */
 function missionChildShares(record) {
@@ -11411,7 +11425,7 @@ async function cancelMissionChildren(parents) {
  * The run result the rest of spawnJob sees for a mission. The last maker run
  * speaks for the mission only when it was rate limited; its own exit code,
  * watchdog kill or refusal says nothing about the round that is kept.
- * `missionInterrupted`: an outage or outside kill paused it, so the ordinary
+ * `missionInterrupted`: an outage, an outside kill or a silent git paused it, so the ordinary
  * transient retry (classifyFailureOutcome) sends the row back to the queue.
  */
 function missionRunResult(result, lastRun, { cancelled, halted }) {
@@ -11425,7 +11439,7 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
   if (result.ok) return { ...base, exitCode: 0, sandboxLimit: null };
   const { interrupted } = result;
   if (interrupted) {
-    return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, sandboxLimit: null, error: result.error, missionInterrupted: true };
+    return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, gitUnknown: interrupted.gitUnknown === true, sandboxLimit: null, error: result.error, missionInterrupted: true };
   }
   return { ...base, error: result.error || 'mission failed' };
 }
@@ -11527,8 +11541,18 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
     const stored = missionStore.readMission(projectCwd, epicId, slug);
     const plan = await planMissionRestart({ stored, git, landedCommit: job.landedCommit ?? null });
     const evidenceDir = path.join(missionFiles, 'evidence');
+    const roundBudget = (!job.missionParent && stored?.roundBudget) || missionTreeRounds(job, maxRounds);
+    const usedUp = `its ${job.missionParent ? 'share' : 'budget'} of ${roundBudget} rounds is used up by rounds whose commits no longer exist`;
 
-    if (plan?.ended) {
+    if (plan?.unknown) {
+      round = stored.rounds.at(-1).n;
+      record = stored;
+      // A record that has ended keeps its end; the next dispatch lands it.
+      if (stored.status === 'running') store.writeMission(projectCwd, { ...stored, stopReason: 'interrupted' });
+      const error = `git did not say whether the commit of round ${plan.unknown} exists`;
+      log(`${error}; no maker runs, trying again later`);
+      result = { ok: false, status: 'running', stopReason: 'interrupted', error, land: false, interrupted: { networkError: false, gitUnknown: true } };
+    } else if (plan?.ended) {
       const { best } = plan;
       const lastRound = plan.rounds.at(-1);
       round = lastRound?.n ?? 0;
@@ -11543,14 +11567,12 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
       store.writeMission(projectCwd, { ...stored, rounds: plan.rounds, status, stopReason: reason, bestRound: best?.n ?? null });
       result = {
         ok: Boolean(best), status, stopReason: reason, bestRound: best, land: Boolean(best),
-        error: best ? undefined : `mission ended with no result to land (${reason})${lastRound?.error ? `: ${lastRound.error}` : ''}`,
+        error: best ? undefined : stored.roundLimit === 0 ? usedUp : `mission ended with no result to land (${reason})${lastRound?.error ? `: ${lastRound.error}` : ''}`,
       };
     } else {
       let state;
-      let lead = '';
       // Said once, before the first prompt of this dispatch.
-      let wakeLead = '';
-      const roundBudget = stored?.roundBudget ?? missionTreeRounds(brief.maxRounds);
+      let lead = '';
       if (plan && !plan.startOver) {
         const { sessionId = null, forkSha, note, roundsSpent, roundLimit, waits, pendingSplit, splitNote } = stored;
         state = { brief, sessionId, forkSha, rounds: plan.rounds, note, roundBudget, roundsSpent, roundLimit, waits, pendingSplit, splitNote };
@@ -11570,13 +11592,13 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
             }
           }
           state.forkSha = base;
-          wakeLead = buildWakeSection({ children: wait.outcomes ?? [], ownWork });
+          lead = buildWakeSection({ children: wait.outcomes ?? [], ownWork });
         } else if (plan.standOn) {
           await git.resetTo(plan.standOn.sha);
           await useForkSha(stored.forkSha);
         } else state.forkSha = worktree.forkSha;
         const gone = plan.rounds.filter((r) => r.status === 'commit-missing').map((r) => r.n);
-        if (gone.length) lead = `Note: the commit of round ${gone.join(', ')} no longer exists. Your work tree stands on round ${plan.standOn.n}.\n\n`;
+        if (gone.length) lead = `Note: the commit of round ${gone.join(', ')} no longer exists. Your work tree stands on round ${plan.standOn.n}.\n\n${lead}`;
         log(`going on after round ${round}${plan.standOn ? `, on the commit of round ${plan.standOn.n}` : ''}`);
       } else {
         // An earlier dispatch's evidence must not reach this one's judge.
@@ -11601,8 +11623,8 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
 
       const makeRound = async ({ round: n, rounds, best, roundLimit, splitNote }) => {
         if (!rounds.length) return launch(n, null);
-        const before = lead + wakeLead + (splitNote ? buildSplitRefusedSection(splitNote) : '');
-        wakeLead = '';
+        const before = lead + (splitNote ? buildSplitRefusedSection(splitNote) : '');
+        lead = '';
         const parts = {
           brief: normalized.value,
           rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.status === 'scored' ? r.scores : null })),
@@ -11655,6 +11677,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
           return runMissionCompare({ brief, compareDir, projectCwd, order, signal });
         },
       });
+      if (state.roundLimit === 0 && !result.ok) result.error = usedUp;
       if (notStarted) {
         await pinRounds().catch((e) => log(`rounds not pinned: ${e?.message ?? e}`));
         return { res: notStarted, land: false, halted: false };
@@ -13370,6 +13393,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         newlyDirtyCount,
         launchError: res.launchError,
         environmentLimit: failedJobSnapshot.environmentLimit,
+        gitUnknown: res.gitUnknown,
       });
 
       if (decision.action === 'fail-launch') {

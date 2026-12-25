@@ -545,6 +545,48 @@ test('a level 2 mission cannot split', async () => {
   expect(calls('maker')[1].prompt).toContain('a level 2 mission cannot split');
 }, 60_000);
 
+/** Makes the commits of all stored rounds unreadable, as if git had dropped them. */
+function loseCommits() {
+  for (const { n, sha } of record().rounds) {
+    git(env.cwd, 'update-ref', '-d', `refs/sm-mission/${env.slug}/round-${n}`);
+    fs.rmSync(path.join(env.cwd, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+    expect(() => execFileSync('git', ['cat-file', '-e', sha], { cwd: env.cwd, stdio: 'ignore' })).toThrow();
+  }
+}
+const AS_CHILD = { fm: ['missionParent: 10-world'], row: { missionParent: '10-world' } };
+
+test('a child with a share of 4 that loses 3 rounds and starts over runs one more, not four', async () => {
+  await start({ makers: [{}, {}, {}, LIMIT], judges: [4, 5, 6, 5, 6, 7, 7.5] }, { maxRounds: 4, ...AS_CHILD });
+  expect(record()).toMatchObject({ roundBudget: 4, rounds: [{ n: 1 }, { n: 2 }, { n: 3 }] });
+  loseCommits();
+  const row = await again();
+  // 3 rounds, the run that hit the usage limit, and the last round of the share.
+  expect(calls('maker')).toHaveLength(5);
+  expect(record()).toMatchObject({ roundBudget: 4, roundsSpent: 3, roundLimit: 1, rounds: [{ n: 1 }] });
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { stopReason: 'max-rounds' } });
+}, 60_000);
+
+test('a child whose lost rounds used up its share fails and says so, and no maker runs', async () => {
+  await start({ judges: [4, 'limit'] }, { maxRounds: 2, ...AS_CHILD });
+  expect(record().rounds).toMatchObject([{ status: 'scored' }, { status: 'judge-pending' }]);
+  loseCommits();
+  let row = await again();
+  expect(row.status).toBe('failed');
+  expect(row.error).toMatch(/share of 2 rounds is used up/);
+  // The same answer when the ladder sends the row back.
+  await scheduler.writeQueue({ jobs: [{ ...row, status: 'pending', runId: null }], config: {}, paused: PAUSED });
+  row = await again();
+  expect(row.status).toBe('failed');
+  expect(row.error).toMatch(/share of 2 rounds is used up/);
+  expect(calls('maker')).toHaveLength(2);
+  expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+test.each([[3, 6], [8, 16]])('a top mission with maxRounds %i has a tree budget of %i', async (maxRounds, budget) => {
+  await start({ judges: [9] }, { maxRounds });
+  expect(record().roundBudget).toBe(budget);
+}, 60_000);
+
 test('cancelling a waiting parent cancels its pending and running children, not the finished ones', async () => {
   await start({ makers: [{ split: askFor('tree', 'rock', 'lake') }], judges: [5] }, { maxRounds: 8 });
   const [a, b, c] = await kids();

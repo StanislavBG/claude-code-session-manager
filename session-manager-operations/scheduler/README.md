@@ -135,13 +135,13 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   Round statuses: `scored`, `judge-failed`, `no-evidence`, `judge-pending`, `commit-missing`.
 - **Stop reasons:** `passed`, `max-rounds` (brief's `maxRounds`, hard ceiling 8), `no-gain` (`noGainRounds`, default 2, rounds
   with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence).
-  Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`.
+  Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`, `interrupted`.
 - **Kept best round:** best = passed beats failed, then higher total, then the comparison. Each round's commit is pinned at
   `refs/sm-mission/<slug>/round-<n>`. On finish the worktree is reset to the best round (skipped, and the run fails, if the
   tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.
 - **Restart:** an unfinished row is re-queued and continues from `mission.json` in the stored maker session, or in a
   fresh one with a restart prompt when that session is gone. A round whose commit is gone is `commit-missing` (counted,
-  never best); when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
+  never best); when git gives no answer (timeout, spawn error) nothing is marked and the row is tried again; when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
 - **Cancel:** checked before and after each maker run; the row ends as cancelled, lands nothing, and only a person's reset
   revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
   leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a
@@ -150,6 +150,8 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   The round is judged first; then the children are created once, as mission-loop PRDs in the same Epic (`missionChildren.cjs`),
   with no plan review of their own. They start from the base branch, where the parent's rounds have not landed. Limits: 2 levels,
   5 children per parent over all splits, and one round budget for parent and children (twice the brief's `maxRounds`, at most 16).
+  A child's own budget is its share (its brief's `maxRounds`); rounds whose commits were lost stay counted.
+  A child reset by a person gets a new share that the parent does not count.
 - **Ignored or refused split:** ignored, with only the round's result counting, when the round passed, the parent has no round
   left or judging failed. Refused when the file is invalid or breaks a limit, or when no child could be created: the next maker
   prompt gives the reason and the parent goes on. When only some children could be created, the parent waits for those and is

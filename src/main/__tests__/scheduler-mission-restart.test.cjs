@@ -314,6 +314,77 @@ test('a missing commit: back to the newest round that still has one, the round c
   expect(row.missionProgress).toMatchObject({ stopReason: 'max-rounds', bestRound: 3 });
 }, 60_000);
 
+test('the note about a missing commit is in the first prompt of the dispatch only', async () => {
+  await start({ makers: [{}, {}, LIMIT], judges: [5, 7, 6, 6.5] }, { maxRounds: 4 });
+  loseCommit(2);
+  await again();
+  const makers = calls('maker');
+  expect(makers).toHaveLength(5);
+  expect(makers[3].prompt).toContain('no longer exists');
+  expect(makers[4].prompt).not.toContain('no longer exists');
+}, 60_000);
+
+/** While `fn` runs, git gives no answer about commit `sha`. */
+async function withSilentGit(sha, error, fn) {
+  const gitExec = require('../lib/git/gitExec.cjs');
+  const real = gitExec.execGit;
+  let asked = 0;
+  gitExec.execGit = (cwd, args, opts) => {
+    if (args[0] !== 'cat-file' || args[2] !== `${sha}^{commit}`) return real(cwd, args, opts);
+    asked += 1;
+    return Promise.reject(Object.assign(new Error('git gave no answer'), error));
+  };
+  try { await fn(); } finally { gitExec.execGit = real; }
+  expect(asked).toBeGreaterThan(0);
+}
+
+test.each([
+  ['a timeout', { code: null, killed: true, signal: 'SIGTERM' }],
+  ['a spawn error', { code: 'EAGAIN' }],
+])('git does not say whether a commit exists (%s): the job waits, and nothing is marked missing', async (_name, error) => {
+  await start({ makers: [{}, {}, LIMIT], judges: [5, 6, 9] });
+  const { rounds } = record();
+  await withSilentGit(rounds[1].sha, error, async () => {
+    const row = await again();
+    expect(row).toMatchObject({ status: 'pending', transientRetries: 1, missionProgress: { status: 'running', stopReason: 'interrupted' } });
+  });
+  expect(calls('maker')).toHaveLength(3);
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'interrupted' });
+  expect(record().rounds).toEqual(rounds);
+  expect((await scheduler.readQueue()).paused).toBe(null);
+
+  const row = await again();
+  expect(calls('maker')[3].head).toBe(rounds[1].sha);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { status: 'passed', bestRound: 3 } });
+}, 60_000);
+
+test('git stays silent: the retry cap ends the job, the record still goes on', async () => {
+  await start({ makers: [{}, LIMIT], judges: [5, 9] });
+  const { rounds } = record();
+  await withSilentGit(rounds[0].sha, { code: null, killed: true }, async () => {
+    await again();
+    await again();
+    const row = await again();
+    expect(row.status).toBe('failed');
+    expect(row.error).toMatch(/transient failure \(git\) exhausted retry cap/);
+  });
+  expect(calls('maker')).toHaveLength(2);
+  expect(record()).toMatchObject({ status: 'running', rounds });
+}, 60_000);
+
+test('an ended record that git gives no answer about keeps its end and lands on the next try', async () => {
+  await endUnlanded({ judges: [9] });
+  const before = record();
+  await withSilentGit(before.rounds[0].sha, { code: null, killed: true }, async () => {
+    expect(await again()).toMatchObject({ status: 'pending', transientRetries: 1 });
+  });
+  expect(record()).toEqual(before);
+  const row = await again();
+  expect(calls('maker')).toHaveLength(1);
+  expect(row.status).toBe('completed');
+  expect(onMain('work.txt')).toBe('round 1');
+}, 60_000);
+
 test('no stored commit is left: the mission starts over and the record says so', async () => {
   await start({ makers: [{}, LIMIT], judges: [5, 9] });
   loseCommit(1);

@@ -145,7 +145,11 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.
 - **Restart:** an unfinished row is re-queued and continues from `mission.json` in the stored maker session, or in a
   fresh one with a restart prompt when that session is gone. A round whose commit is gone is `commit-missing` (counted,
-  never best); when git gives no answer (timeout, spawn error) nothing is marked and the row is tried again; when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
+  never best); when git gives no answer (timeout, spawn error) about a commit or its landing, nothing is marked or landed and the row is tried again; when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.
+- **Outside kill:** a maker killed from outside, by exit 143/137 or a raw SIGTERM/SIGKILL, pauses the loop as `interrupted` under the
+  ordinary retry cap. The job's own watchdogs and its memory cap are not outside kills.
+- **Interrupt and reset:** both stop a running judge or comparison at once, as a cancel does. After an interrupt the round is
+  `judge-pending` and goes first on continue; after a reset the old run writes nothing more.
 - **Cancel:** stops a running maker or judge at once (a judged round stays `judge-pending`); the row ends as cancelled, lands
   nothing, the branch sweep never merges its branch, also once the row is gone, and only a person's reset revives it. **Rate limit:** a maker hit sends the row back to `pending`; a judge hit does too and
   leaves the round `judge-pending`, judged first on the next dispatch with no new maker run; the queue halts on a

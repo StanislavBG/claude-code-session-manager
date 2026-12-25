@@ -66,7 +66,8 @@ afterAll(() => {
  * The stub reads `script`: makers[i] = { commit, evidence, exit, text, notes, lost },
  * judges[i] = score | 'broken' | 'limit' | 'offline', compares[i] = 'x' | 'y'. `lost`
  * answers as the CLI does for a session it no longer has. `dirty` leaves an uncommitted
- * file, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason. `hold` makes the first judge
+ * file, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason, `signal` = the
+ * maker kills itself with it. `hold` makes the first judge
  * wait for a file, so a test can act while a round is being judged.
  */
 function writeStub(dir) {
@@ -113,6 +114,10 @@ function writeStub(dir) {
         runGit(['commit', '-q', '-m', 'round ' + (i + 1)]);
       }
       if (m.evidence && process.env.SM_MISSION_EVIDENCE_DIR) fs.writeFileSync(path.join(process.env.SM_MISSION_EVIDENCE_DIR, 'shot-' + (i + 1) + '.txt'), 'shot');
+      if (m.signal) {
+        process.kill(process.pid, m.signal);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+      }
       process.stdout.write(JSON.stringify({ type: 'result', subtype: m.exit ? 'error_during_execution' : 'success', is_error: m.exit !== 0, num_turns: m.usage === 0 ? 0 : 5, usage: { output_tokens: m.usage === 0 ? 0 : 50 }, result: m.text, ...(m.terminal ? { terminal_reason: m.terminal } : {}) }) + '\\n');
       process.exit(m.exit);
     } else {
@@ -324,13 +329,13 @@ test('the note about a missing commit is in the first prompt of the dispatch onl
   expect(makers[4].prompt).not.toContain('no longer exists');
 }, 60_000);
 
-/** While `fn` runs, git gives no answer about commit `sha`. */
-async function withSilentGit(sha, error, fn) {
+/** While `fn` runs, git gives no answer about commit `sha`, or to the calls `match` picks. */
+async function withSilentGit(sha, error, fn, match = (args) => args[0] === 'cat-file' && args[2] === `${sha}^{commit}`) {
   const gitExec = require('../lib/git/gitExec.cjs');
   const real = gitExec.execGit;
   let asked = 0;
   gitExec.execGit = (cwd, args, opts) => {
-    if (args[0] !== 'cat-file' || args[2] !== `${sha}^{commit}`) return real(cwd, args, opts);
+    if (!match(args)) return real(cwd, args, opts);
     asked += 1;
     return Promise.reject(Object.assign(new Error('git gave no answer'), error));
   };
@@ -450,6 +455,32 @@ test.each(['merged', 'replayed'])('an ended record that has landed (%s): complet
   expect(pins()).toEqual([]);
 }, 60_000);
 
+test.each([
+  ['merge-base', 'a timeout', { code: null, killed: true, signal: 'SIGTERM' }],
+  ['cherry', 'a spawn error', { code: 'EAGAIN' }],
+])('git does not say whether a landed round has landed (%s, %s): the job waits, nothing lands or is marked', async (command, _name, error) => {
+  await endUnlanded({ judges: [9] });
+  const [{ sha }] = record().rounds;
+  if (command === 'cherry') {
+    fs.writeFileSync(path.join(env.cwd, 'other.txt'), 'x\n');
+    git(env.cwd, 'add', 'other.txt');
+    git(env.cwd, 'commit', '-q', '-m', 'other work');
+    git(env.cwd, 'cherry-pick', sha);
+  } else git(env.cwd, 'merge', '-q', '--ff-only', sha);
+  const head = mainHead();
+  const before = record();
+  await withSilentGit(sha, error, async () => {
+    expect(await again()).toMatchObject({ status: 'pending', transientRetries: 1 });
+  }, (args) => args[0] === command && args.includes(sha));
+  expect(record()).toEqual(before);
+  expect(mainHead()).toBe(head);
+  expect(pins()).toHaveLength(1);
+
+  expect((await again()).status).toBe('completed');
+  expect(calls('maker')).toHaveLength(1);
+  expect(mainHead()).toBe(head);
+}, 60_000);
+
 test('an ended record with no result fails the job again without a maker', async () => {
   await start({ judges: ['broken', 'broken'] });
   expect(record()).toMatchObject({ status: 'failed', stopReason: 'judge-failed' });
@@ -519,6 +550,8 @@ test('the launch itself fails on a restart: the job waits and the mission goes o
 test.each([
   ['a network error', OFFLINE],
   ['an outside kill', { commit: false, exit: 143 }],
+  ['a raw SIGKILL', { commit: false, signal: 'SIGKILL' }],
+  ['a raw SIGTERM', { commit: false, signal: 'SIGTERM' }],
 ])('%s in round 2: the job waits and goes on at round 2, whatever is left uncommitted', async (_name, failure) => {
   await start({ makers: [{}, { ...failure, dirty: true, mainDirty: path.join(env.cwd, 'elsewhere.txt') }], judges: [5, 9] });
   let row = await readRow();
@@ -549,8 +582,9 @@ test('a kill after the maker committed: the job waits, that commit is no round',
 test('only a kill from outside is transient: the job\'s own limits and a sandbox refusal are not', () => {
   const run = { exitCode: 143, durationMs: 1000 };
   expect(scheduler.isTransientMakerKill(run)).toBe(true);
-  expect(scheduler.isTransientMakerKill({ ...run, exitCode: 137, error: 'memory cap' })).toBe(true);
-  for (const killedByWatchdog of ['budget', 'idle-tail', 'deadman']) expect(scheduler.isTransientMakerKill({ ...run, killedByWatchdog })).toBe(false);
+  expect(scheduler.isTransientMakerKill({ ...run, exitCode: 137 })).toBe(true);
+  expect(scheduler.isTransientMakerKill({ ...run, exitCode: 137, memoryCapReason: 'job hit its memory cap' })).toBe(false);
+  for (const killedByWatchdog of ['budget', 'idle-tail', 'deadman', 'result-tail']) expect(scheduler.isTransientMakerKill({ ...run, killedByWatchdog })).toBe(false);
   expect(scheduler.isTransientMakerKill({ ...run, durationMs: 21 * 60_000 })).toBe(false);
   expect(scheduler.isTransientMakerKill({ ...run, sandboxLimit: { kind: 'x' } })).toBe(false);
 });

@@ -4535,7 +4535,10 @@ function archiveMissionRecord(job) {
   const cwd = job.cwd || DEFAULT_PROJECT_CWD;
   const archived = `${slug}-reset-${Date.now()}`;
   fs.renameSync(missionDir(cwd, epicId, slug), missionDir(cwd, epicId, archived));
-  if (missionsInFlight.has(slug)) missionsReset.add(slug);
+  if (missionsInFlight.has(slug)) {
+    missionsReset.add(slug);
+    missionsInFlight.get(slug).abort();
+  }
   try {
     const git = (args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000, input, stdio: ['pipe', 'pipe', 'pipe'] });
     const pins = git(['for-each-ref', '--format=%(refname) %(objectname)', `refs/sm-mission/${slug}/`]).split('\n').filter(Boolean).map((l) => l.split(' '));
@@ -6581,6 +6584,9 @@ function detectNetworkErrorInLog(logPath) {
 // poll-hang in PRD_AUTHORING.md for why an unbounded retry is a real hazard).
 const TRANSIENT_RETRY_CAP = 2;
 
+// 128 + signal number: what a shell reports for a child killed by that signal.
+const KILL_SIGNAL_EXIT_CODES = Object.freeze({ SIGTERM: 143, SIGKILL: 137 });
+
 /**
  * Classify a failed job's outcome as one of: retry it (transient, bounded),
  * fail it without auto-fix (transient but unsafe to retry, or the retry cap
@@ -6590,17 +6596,19 @@ const TRANSIENT_RETRY_CAP = 2;
  *
  * A 143/137 exit within the idle-watchdog window is a signal-kill transient
  * (external kill, not a real failure — see the call site's long-form
- * rationale). A `terminal_reason:"api_error"` + network-class error
+ * rationale), unless one of our own watchdogs (`killedByWatchdog`) or the job's
+ * memory cap (`memoryCapReason`) killed it. A `terminal_reason:"api_error"` + network-class error
  * (ENOTFOUND etc., detected by detectNetworkErrorInLog) is an outage
  * transient (PRD 543/545 incident) — same bounded-retry treatment, not a
  * second parallel classifier.
  */
-function classifyFailureOutcome({ exitCode, networkError, durationMs, transientRetries, newlyDirtyCount, launchError, environmentLimit, gitUnknown }) {
+function classifyFailureOutcome({ exitCode, networkError, durationMs, transientRetries, newlyDirtyCount, launchError, environmentLimit, gitUnknown, killedByWatchdog, memoryCapReason }) {
   // The run never started (argv too large): not transient, not investigable.
   if (launchError) return { action: 'fail-launch', launchError };
   // The job sandbox refused the run: not a code bug, and an investigation would hit the same wall.
   if (environmentLimit) return { action: 'fail-environment', environmentLimit };
-  const signalTransient = (exitCode === 143 || exitCode === 137) && durationMs < IDLE_OUTPUT_KILL_MS;
+  const signalTransient = (exitCode === 143 || exitCode === 137) && durationMs < IDLE_OUTPUT_KILL_MS
+    && !killedByWatchdog && !memoryCapReason;
   const networkTransient = networkError === true;
   // Git gave no answer about a mission's stored commits, so no maker was started.
   const transient = signalTransient || networkTransient || gitUnknown === true;
@@ -8925,9 +8933,9 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         // cleanup hung. Map the kill exit code to 0 so the job is marked
         // completed, not failed.
         // Node's child.on('exit') reports either code (normal) or signal (killed);
-        // when killed by signal, code is null. We also check 143 (128+SIGTERM)
-        // and 137 (128+SIGKILL) in case the process exited via signal-as-code.
-        let effectiveCode = exitCode;
+        // when killed by signal, code is null and is stored as 143 (128+SIGTERM)
+        // or 137 (128+SIGKILL), the codes of a process that exits via signal-as-code.
+        let effectiveCode = exitCode ?? KILL_SIGNAL_EXIT_CODES[signal] ?? null;
         const killedBySignal = signal === 'SIGTERM' || signal === 'SIGKILL' || exitCode === 143 || exitCode === 137 || exitCode === null;
         // A run that ended by itself reports its last result, even one printed
         // after the last poll. A killed run keeps what the watchdog last saw:
@@ -11027,23 +11035,30 @@ function missionProgressFrom(record, { maxRounds, round, status = record.status 
 function missionGit({ worktree, projectCwd, carriedPaths }) {
   const run = (args) => execGitAt(worktree.dir, args, { timeout: 60_000 });
   const ok = (args) => run(args).then(() => true, () => false);
+  // Only git itself exits with a number; a timeout kill or a spawn error has none.
+  const noAnswer = (e) => (Number.isInteger(e?.code) ? false : 'unknown');
   return {
     /**
      * 'present', 'missing' or 'unknown'. Only an exit code of git itself says a commit
-     * is missing; a timeout kill or a spawn error has none.
+     * is missing.
      */
     hasCommit: (sha) => run(['cat-file', '-e', `${sha}^{commit}`])
-      .then(() => 'present', (e) => (Number.isInteger(e?.code) ? 'missing' : 'unknown')),
+      .then(() => 'present', (e) => noAnswer(e) || 'missing'),
     /**
-     * The commit on the base branch that shows `sha` has landed, or null. The new
+     * The commit on the base branch that shows `sha` has landed, null when it has not,
+     * or 'unknown' when git gave no answer (as in hasCommit). The new
      * worktree forks from the base tip. A landing on a base that moved replays the
      * commits, so equal patches count too.
      */
     landedAs: async (sha) => {
       const base = worktree.forkSha;
       if (!base) return null;
-      if (await ok(['merge-base', '--is-ancestor', sha, base])) return sha;
-      const marks = String(await run(['cherry', base, sha]).catch(() => '')).split('\n').filter(Boolean);
+      const isAncestor = await run(['merge-base', '--is-ancestor', sha, base]).then(() => true, noAnswer);
+      if (isAncestor === 'unknown') return 'unknown';
+      if (isAncestor) return sha;
+      const cherry = await run(['cherry', base, sha]).catch(noAnswer);
+      if (cherry === 'unknown') return 'unknown';
+      const marks = String(cherry || '').split('\n').filter(Boolean);
       return marks.length > 0 && marks.every((l) => l.startsWith('-')) ? base : null;
     },
     head: async () => String(await run(['rev-parse', 'HEAD'])).trim(),
@@ -11117,8 +11132,8 @@ function isLostSession(run, logPath) {
  * `ended`: no maker may run; `best` (if any) is the result, `landedAs` its commit on
  * the base branch when it is there already. Else go on: `standOn` = the round whose
  * commit the worktree gets (none: no stored round ever had one). `startOver`: every
- * stored commit is gone. `unknown`: git did not say whether the commit of that round
- * exists, so nothing can be decided now.
+ * stored commit is gone. `unknown`: what git did not say, in words, so nothing can be
+ * decided now.
  */
 async function planMissionRestart({ stored, git, landedCommit }) {
   const ended = ['passed', 'stopped', 'failed'].includes(stored?.status);
@@ -11127,7 +11142,7 @@ async function planMissionRestart({ stored, git, landedCommit }) {
   const rounds = [];
   for (const r of old) {
     const found = r.sha ? await git.hasCommit(r.sha) : 'present';
-    if (found === 'unknown') return { unknown: r.n };
+    if (found === 'unknown') return { unknown: `whether the commit of round ${r.n} exists` };
     rounds.push(found === 'missing' ? { ...r, status: 'commit-missing' } : { ...r });
   }
   const alive = (r) => Boolean(r?.sha) && r.status !== 'commit-missing';
@@ -11140,6 +11155,7 @@ async function planMissionRestart({ stored, git, landedCommit }) {
     // Its pins go once it has landed, so its own commit may be gone by now.
     else if (ended && landedCommit) landedAs = await git.landedAs(landedCommit);
   }
+  if (landedAs === 'unknown') return { unknown: `whether round ${storedBest.n} has landed` };
   if (landedAs) return { ended: true, rounds: old, best: storedBest, landedAs };
   if (ended) return { ended: true, rounds, best: bestMissionRound(rounds, stored.waits), landedAs: null };
   const standOn = rounds.filter(alive).at(-1) ?? null;
@@ -11458,10 +11474,10 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
 
 /** Whether a maker killed with 143/137 died from outside, by the ordinary retry rule. Our own limits are not outside. */
 function isTransientMakerKill(run) {
-  if (['budget', 'idle-tail', 'deadman'].includes(run.killedByWatchdog)) return false;
   return classifyFailureOutcome({
     exitCode: run.exitCode, networkError: false, durationMs: run.durationMs, transientRetries: 0, newlyDirtyCount: 0,
     launchError: run.launchError, environmentLimit: run.sandboxLimit,
+    killedByWatchdog: run.killedByWatchdog, memoryCapReason: run.memoryCapReason,
   }).action === 'retry';
 }
 
@@ -11470,7 +11486,8 @@ function isTransientMakerKill(run) {
  * ends it. Holds no slot of its own: the maker has ended while a judge runs, so
  * the job's one slot covers both. Never throws.
  *
- * `signal` aborts when a person cancels the job; it stops a judge that is running.
+ * `signal` aborts when a person cancels, interrupts or resets the job; it stops a judge
+ * that is running. Which of the three it was, the row says.
  *
  * A record from an earlier dispatch decides where it starts (planMissionRestart).
  * @returns {Promise<{ res: any, land: boolean, halted: boolean, landedAs?: string|null, waiting?: boolean }>} `land` =
@@ -11561,7 +11578,7 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
       record = stored;
       // A record that has ended keeps its end; the next dispatch lands it.
       if (stored.status === 'running') store.writeMission(projectCwd, { ...stored, stopReason: 'interrupted' });
-      const error = `git did not say whether the commit of round ${plan.unknown} exists`;
+      const error = `git did not say ${plan.unknown}`;
       log(`${error}; no maker runs, trying again later`);
       result = { ok: false, status: 'running', stopReason: 'interrupted', error, land: false, interrupted: { networkError: false, gitUnknown: true } };
     } else if (plan?.ended) {
@@ -13381,9 +13398,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     if (actuallyFailed && failedJobSnapshot) {
       // Transient-failure detector. A 143/137 exit is ALWAYS a signal kill — the
       // agent never self-exits with those — so the only question is WHO killed it.
-      // The scheduler's own intentional kills before the idle watchdog are the
-      // result-tail post-success kill (which maps back to exit 0, so it never
-      // reaches here) and the rare supervisor kill-agent. The idle-output
+      // A raw signal (exit event with code null) is stored as the same codes.
+      // The scheduler's own kills are named by res.killedByWatchdog and
+      // res.memoryCapReason and are never retried here; a result-tail kill
+      // after a success maps back to exit 0 and never gets this far. The idle-output
       // watchdog only fires at IDLE_OUTPUT_KILL_MS (20 min) of stalled output,
       // and the deadman at 4 h. THEREFORE any 143/137 with a run shorter than the
       // idle threshold is an EXTERNAL/transient kill — an app restart (incl. our
@@ -13410,6 +13428,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         launchError: res.launchError,
         environmentLimit: failedJobSnapshot.environmentLimit,
         gitUnknown: res.gitUnknown,
+        killedByWatchdog: res.killedByWatchdog,
+        memoryCapReason: res.memoryCapReason,
       });
 
       if (decision.action === 'fail-launch') {
@@ -17903,7 +17923,9 @@ async function init() {
       if (outcome === 'unknown' || outcome === 'no_result') {
         let meta = null;
         try { meta = j.runId ? JSON.parse(fs.readFileSync(path.join(schedulerPaths.runsDir(), j.runId, `${j.slug}.meta.json`), 'utf8')) : null; } catch { /* no/torn meta — keep the log outcome */ }
-        if (meta && typeof meta.exitCode === 'number') outcome = meta.exitCode === 0 ? 'success' : 'failed';
+        // A kill code says nothing about the work: the row is re-queued (capped) as any cut-off run.
+        const killed = Object.values(KILL_SIGNAL_EXIT_CODES).includes(meta?.exitCode);
+        if (!killed && typeof meta?.exitCode === 'number') outcome = meta.exitCode === 0 ? 'success' : 'failed';
       }
       bootOutcomes.set(j.slug, outcome);
     }
@@ -19003,6 +19025,9 @@ const remote = {
     // Stamped before SIGTERM so finalizeJobWorktree (run on executor exit)
     // keeps the work on the job branch instead of integrating it.
     if (pid) killOrphanClaudePid(pid);
+    // As in cancelJob: a round being judged has no maker. The row decides that this is
+    // an interrupt and no cancel; the abort only stops the judge.
+    missionsInFlight.get(slug)?.abort();
     emitJobEvent({ ...job, epicId: job.epicId || job.sourcePromptId }, {
       kind: 'human.interrupt',
       slug,

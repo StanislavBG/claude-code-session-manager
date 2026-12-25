@@ -75,6 +75,7 @@ function writeStub(dir, sleeper) {
     const prompt = readPrompt();
     const schema = argv.includes('--json-schema') ? argv[argv.indexOf('--json-schema') + 1] : '';
     const kind = schema.includes('closer') ? 'compare' : schema.includes('fixes') ? 'judge' : prompt.includes(${JSON.stringify(MAKER_MARK)}) || argv.includes('--resume') ? 'maker' : 'other';
+    fs.appendFileSync(path.join(dir, 'kinds.txt'), kind + '\\n');
     if (kind === ${JSON.stringify(sleeper)}) {
       const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 40000)'], { stdio: 'ignore' });
       fs.writeFileSync(path.join(dir, 'tmp'), JSON.stringify([process.pid, child.pid]));
@@ -175,6 +176,69 @@ for (const [sleeper, scoredRounds, pendingRound] of [['judge', 0, 1], ['compare'
     await sweep([]);
     expect(mainHead()).toBe(env.base);
     expect(git(env.cwd, 'branch', '--list', branchName())).toBeTruthy();
+  }, 60_000);
+}
+
+/** Starts a mission and resolves while its judge or comparison sleeps. */
+async function startAsleep(sleeper) {
+  process.env.SM_CLAUDE_BIN = writeStub(env.dir, sleeper);
+  const mission = { outcome: 'A poster.', references: [], maxRounds: 4, qualities: [{ id: 'craft', name: 'Craft', guide: 'Clean.', pass: 8 }] };
+  const row = await queue({ status: 'pending', mission });
+  const done = scheduler.spawnJob({ ...row }, env.runId, env.runDir, env.cwd);
+  const file = path.join(env.dir, 'sleeping.json');
+  await until(() => fs.existsSync(file), `the ${sleeper}`, 30_000);
+  const pids = JSON.parse(fs.readFileSync(file, 'utf8'));
+  expect(pids.every(alive)).toBe(true);
+  return { pids, done };
+}
+
+/** A manual pause, so nothing is dispatched after the action under test. */
+const pauseQueue = () => scheduler._mutateForTests((s) => { s.paused = { reason: 'manual', since: new Date().toISOString() }; });
+
+for (const [sleeper, pendingRound] of [['judge', 1], ['compare', 2]]) {
+  test(`interrupt while the ${sleeper} runs: it and its child die within 10 s, the row is not cancelled, the round is judged first later`, async () => {
+    const { pids, done } = await startAsleep(sleeper);
+    await pauseQueue();
+    expect(await scheduler.remote.interruptJob(env.slug, { cwd: env.cwd })).toMatchObject({ ok: true });
+    await until(() => !pids.some(alive), 'the processes to end', 10_000);
+    await done;
+
+    const row = await readRow();
+    expect(row).toMatchObject({ status: 'pending', interrupted: { runId: env.runId } });
+    expect(row.cancelledAt).toBe(undefined);
+    const record = missionStore.readMission(env.cwd, EPIC, env.slug);
+    expect(record.status).toBe('running');
+    expect(record.rounds.at(-1)).toMatchObject({ n: pendingRound, status: 'judge-pending' });
+    expect(mainHead()).toBe(env.base);
+
+    // Goes on: a judge is the first process, on the stored round.
+    const calls = path.join(env.dir, 'kinds.txt');
+    process.env.SM_CLAUDE_BIN = writeStub(env.dir, 'nobody');
+    expect((await scheduler.remote.continueJob(env.slug, { cwd: env.cwd })).ok).toBe(true);
+    fs.rmSync(calls, { force: true });
+    const next = await readRow();
+    expect(next.interrupted).toBe(undefined);
+    await scheduler.writeQueue({ jobs: [next], config: {}, paused: null });
+    await scheduler.spawnJob({ ...next }, `${env.runId}-b`, `${env.runDir}-b`, env.cwd);
+    expect(fs.readFileSync(calls, 'utf8').split('\n')[0]).toBe('judge');
+  }, 90_000);
+
+  test(`forced reset while the ${sleeper} runs: it and its child die within 10 s, the archived record stays as it was`, async () => {
+    const { pids, done } = await startAsleep(sleeper);
+    await pauseQueue();
+    expect((await scheduler.remote.resetJob(env.slug, { cwd: env.cwd, force: true })).ok).toBe(true);
+    const missions = path.dirname(missionStore.missionDir(env.cwd, EPIC, env.slug));
+    const [archived, ...rest] = fs.readdirSync(missions);
+    expect(rest).toEqual([]);
+    const file = path.join(missions, archived, 'mission.json');
+    const before = [fs.readFileSync(file, 'utf8'), fs.statSync(file).mtimeMs];
+    await until(() => !pids.some(alive), 'the processes to end', 10_000);
+    await done;
+    expect([fs.readFileSync(file, 'utf8'), fs.statSync(file).mtimeMs]).toEqual(before);
+    expect(fs.readdirSync(missions)).toEqual([archived]);
+    const row = await readRow();
+    expect(row.status).toBe('pending');
+    expect(row.missionProgress).toBe(undefined);
   }, 60_000);
 }
 

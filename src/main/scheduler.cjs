@@ -80,6 +80,7 @@ const { finalizeReasonFor } = require('./lib/scheduler/finalizeReason.cjs');
 const { shouldRunFlatSweep, FLAT_SWEEP_INTERVAL_MS } = require('./lib/scheduler/flatSweepThrottle.cjs');
 const { appendError } = require('./lib/telemetry/opsErrorLog.cjs');
 const { createSingleFlight, listKeyFor, flatString, flattenPrdEntry } = require('./lib/prd/listPrdsSingleFlight.cjs');
+const { createPrdListCache } = require('./lib/prd/prdListCache.cjs');
 const { readTail } = require('./lib/util/fileTail.cjs');
 const {
   claudePidAlive, classifyRunOutcome, resolveReapGateOutcome, ORPHAN_REQUEUE_CAP, selectReapableJobs,
@@ -17069,6 +17070,11 @@ function normalizeListCwd(cwd) {
   return resolveProjectContext({ cwd: expandHome(cwd) }).cwd || cwd;
 }
 
+// Parsed rows by file path; every listing still stats every file, and parses
+// only those whose stat changed (prdListCache.cjs).
+let prdListCache = createPrdListCache();
+function _resetPrdListCacheForTests() { prdListCache = createPrdListCache(); }
+
 async function listPrdsInternal({ cwd: rawCwd } = {}) {
   ensureDirs();
   const cwd = normalizeListCwd(rawCwd);
@@ -17100,37 +17106,43 @@ async function listPrdsInternal({ cwd: rawCwd } = {}) {
     for (const filePath of files) {
       const name = path.basename(filePath);
       try {
-        const parsed = await parsePrd(filePath);
+        // Stat before the parse: an edit landing in between is a miss next time.
+        const stat = await fsp.stat(filePath);
+        let entry = prdListCache.get(filePath, stat);
+        if (!entry) {
+          const parsed = await parsePrd(filePath);
+          entry = {
+            slug: parsed.slug,
+            parallelGroup: parsed.parallelGroup,
+            title: parsed.title,
+            cwd: parsed.cwd || '',
+            estimateMinutes: parsed.estimateMinutes,
+            sourcePromptId: parsed.sourcePromptId,
+            epicId: parsed.epicId ?? null,
+            dependsOn: parsed.dependsOn ?? null,
+            agentType: parsed.agentType ?? null,
+            macroId: parsed.macroId ?? null,
+            deliverable: parsed.deliverable ?? null,
+            artifactPaths: parsed.artifactPaths ?? null,
+            effort: parsed.effort ?? null,
+            voiceId: parsed.voiceId ?? null,
+            disposition: parsed.disposition ?? null,
+            planId: parsed.planId ?? null,
+            mtimeMs: stat.mtimeMs,
+          };
+          // Flat copies only: sliced strings into the parsed file text kept
+          // every scanned PRD body alive (2026-11-08 heap snapshot, PRD 3063).
+          flattenPrdEntry(entry);
+          prdListCache.set(filePath, stat, entry);
+        }
         // A slug can't be both live and archived at once, but a duplicate
         // slug found in two archive dirs (shouldn't happen — archiving is
         // a single rename — but is cheap to guard) is skipped rather than
         // double-counted.
-        if (seenSlugs.has(parsed.slug)) continue;
-        seenSlugs.add(parsed.slug);
-        const stat = await fsp.stat(filePath);
-        const entry = {
-          slug: parsed.slug,
-          parallelGroup: parsed.parallelGroup,
-          title: parsed.title,
-          cwd: parsed.cwd || '',
-          estimateMinutes: parsed.estimateMinutes,
-          sourcePromptId: parsed.sourcePromptId,
-          epicId: parsed.epicId ?? null,
-          dependsOn: parsed.dependsOn ?? null,
-          agentType: parsed.agentType ?? null,
-          macroId: parsed.macroId ?? null,
-          deliverable: parsed.deliverable ?? null,
-          artifactPaths: parsed.artifactPaths ?? null,
-          effort: parsed.effort ?? null,
-          voiceId: parsed.voiceId ?? null,
-          disposition: parsed.disposition ?? null,
-          planId: parsed.planId ?? null,
-          mtimeMs: stat.mtimeMs,
-          archived,
-        };
-        // Flat copies only: sliced strings into the parsed file text kept
-        // every scanned PRD body alive (2026-11-08 heap snapshot, PRD 3063).
-        flattenPrdEntry(entry);
+        if (seenSlugs.has(entry.slug)) continue;
+        seenSlugs.add(entry.slug);
+        // From the directory, not the file, so never part of the cached entry.
+        entry.archived = archived;
         out.push(entry);
       } catch (e) {
         logs.writeLine({ level: 'warn', scope: 'scheduler', message: 'list-prds: skipping unparseable file', meta: { name, error: e?.message } });
@@ -18434,6 +18446,7 @@ module.exports = {
   spawnJob,
   listPrdsInternal,
   listPrdsShared,
+  _resetPrdListCacheForTests,
   heartbeatTick,
   appendHeartbeat,
   QUARANTINE_ESCALATE_MS,

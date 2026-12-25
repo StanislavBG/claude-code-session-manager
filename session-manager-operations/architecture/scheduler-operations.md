@@ -312,6 +312,9 @@ handles it.
   (`heldSchedulerTurns.cjs`), then its already-sent mark is written (the `digest` event or `digestSent`),
   then it is sent, then the entry is removed. An app stop or an unconfirmed send leaves the entry for a
   resend. If nothing holds the report any more, an event says so; a `reviewed` mark is then removed.
+- **Kept reports.** After a usage hold or an app stop the drain routes a kept report like a new one, unless it
+  may have run, a job already gave it back, or its chat must get another message: then the chat gets all in
+  one turn. A usage hold, and the 60 minutes after it, do not count as pending time for a waiting job.
 - **Store.** `chat-reports.json` in the scheduler home, written only by `chatReportStore.cjs`: the
   original report, its job slug, state and outcome. Settled entries are dropped after 14 days.
 - **Kill switch.** `SM_FRESH_REPORTS=0` sends every report to the chat.

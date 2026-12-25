@@ -12,6 +12,8 @@
  *   result (cancel() when the caller did not send it).
  * - A resend: drain() does the same for each tab in turn, with all the tab's waiting
  *   messages as one coalesced prompt, oldest first.
+ * - Before a drain the caller may give entries of due() to someone else: take() removes
+ *   one, restore() puts it back.
  * - defer() only stores: a message the usage hold stopped, or one whose first send, made
  *   without begin, got no answer (reason 'unconfirmed-send').
  *
@@ -185,6 +187,24 @@ function cancel(id) {
   if (left.length === entries.length) return false;
   writeEntries(left);
   return true;
+}
+
+/**
+ * Remove an entry that someone else now holds. False, and nothing changes, when it is gone
+ * or may have run: a direct send can have marked it since the caller read it.
+ */
+function take(id) {
+  const entry = readEntries().find((e) => e.id === id);
+  if (!entry || mayHaveRun(entry)) return false;
+  return cancel(id);
+}
+
+/** Put a taken entry back as it was, unless the same message is stored again by now. */
+function restore(entry) {
+  const entries = readEntries();
+  if (findSame(entries, entry.tabId, entry.kind, entry.prompt)) return;
+  entries.push(entry);
+  writeEntries(entries);
 }
 
 /**
@@ -391,15 +411,20 @@ async function sendBatch(tabId, batch, send) {
   return { delivered: accepted ? batch.length : 0, dropped: final ? batch.length : 0 };
 }
 
-async function drainOnce({ send, isStillNeeded }) {
+/** What a drain would send now: tab id → its entries, oldest first. Read-only copies. */
+function due() {
   const now = Date.now();
-  const entries = readEntries().filter((e) => !inAttemptGrace(e, now));
   /** @type {Map<string, any[]>} */
   const groups = new Map();
-  for (const e of entries.sort(byHeldAt)) {
+  for (const e of readEntries().filter((x) => !inAttemptGrace(x, now)).sort(byHeldAt)) {
     if (!groups.has(e.tabId)) groups.set(e.tabId, []);
     groups.get(e.tabId).push(e);
   }
+  return groups;
+}
+
+async function drainOnce({ send, isStillNeeded }) {
+  const groups = due();
   const results = [];
   for (const [tabId, group] of groups) {
     const sendIds = new Set();
@@ -437,6 +462,10 @@ module.exports = {
   begin,
   finish,
   cancel,
+  take,
+  restore,
+  mayHaveRun,
+  due,
   defer,
   entriesFor,
   summary,

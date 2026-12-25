@@ -118,6 +118,11 @@ function findOpenForSession(sessionId) {
   return readEntries().filter((e) => e.sessionId === sessionId && isOpen(e)).pop() ?? null;
 }
 
+/** True when `text`, a message to the Epic's chat, carries a report that a job already gave back. */
+function wasReturned(epicId, text) {
+  return readEntries().some((e) => e.state === 'sent' && e.epicId === epicId && text.includes(e.prompt));
+}
+
 /** 'handling' → 'applying', before the handler's actions are applied. */
 function claim(handlerSlug) {
   return transition(handlerSlug, (e) => e.state === 'handling', {
@@ -214,6 +219,7 @@ module.exports = {
   discard,
   findByHandler,
   findOpenForSession,
+  wasReturned,
   claim,
   markSent,
   markNoted,

@@ -3860,16 +3860,92 @@ function drainDeferredInvestigation() {
   }
 }
 
+/** The drain in progress, or null. It covers the hand-offs and the sends. */
+let heldTurnDrain = null;
+
+/** What routeReport needs from the scheduler. */
+function reportRouteDeps() {
+  return {
+    isBusy: isTabBusy,
+    isQueuePaused: async () => Boolean((await readQueue()).paused),
+    // Scheduler-internal mint: the handler's slug is timestamped, so the
+    // cross-Epic duplicate guard is skipped.
+    createPrd: (input) => prdCreate.createPrd(input, remote, { internalMint: true }),
+  };
+}
+
+/** True for a kept report that neither its chat nor an earlier report-handler job can have acted on. */
+function isUntouchedReport(entry) {
+  return Boolean(entry.reportKind && entry.sessionId && entry.cwd)
+    && !heldSchedulerTurns.mayHaveRun(entry)
+    && !chatReportStore.wasReturned(entry.tabId, entry.prompt);
+}
+
+/**
+ * Route one kept report. True when a report-handler job has it; otherwise the entry is in
+ * the held store as before, for the drain to send.
+ */
+async function handOffHeldReport(entry, send, routeDeps) {
+  const { tabId: epicId, cwd, sessionId, prompt, reportKind: kind } = entry;
+  let taken = false;
+  const putBack = async () => {
+    if (!taken) return { disposition: 'held' };
+    try {
+      heldSchedulerTurns.restore(entry);
+      return { disposition: 'held' };
+    } catch (e) {
+      console.error('[scheduler] kept report not stored again; sending it now', epicId, e?.message ?? e);
+      return send(epicId, prompt, { origin: 'scheduler', heldKind: entry.kind, sessionId, cwd });
+    }
+  };
+  const result = await routeReport({ cwd, epicId, sessionId, kind, prompt, send: putBack }, {
+    ...routeDeps,
+    onTaken: () => {
+      taken = heldSchedulerTurns.take(entry.id);
+      if (!taken) throw new Error('the kept report was sent or removed meanwhile');
+    },
+  });
+  return result?.disposition === 'handed-off';
+}
+
+/**
+ * Before a drain: give the kept reports of each idle chat to report-handler jobs. A chat
+ * that must get any other message gets its reports too, as it is loaded anyway.
+ */
+async function handOffHeldReports({ send, isStillNeeded, routeDeps }) {
+  for (const [tabId, entries] of heldSchedulerTurns.due()) {
+    try {
+      const reports = entries.filter(isUntouchedReport);
+      if (!reports.length) continue;
+      const others = entries.filter((e) => !reports.includes(e));
+      const needed = await Promise.all(others.map(isStillNeeded));
+      if (needed.some((n) => n !== false)) continue;
+      for (const entry of reports) {
+        // The chat gets this one, so it gets the rest as well.
+        if (!await handOffHeldReport(entry, send, routeDeps)) break;
+      }
+    } catch (e) {
+      console.error('[scheduler] kept reports not handed off; the chat gets them', tabId, e?.message ?? e);
+    }
+  }
+}
+
 /**
  * drainHeldSchedulerTurns(deps?) → Promise<Array<{ tabId, delivered, dropped }>>
  *
  * Deliver the scheduler chat turns the usage hold kept (heldSchedulerTurns.cjs)
- * once no hold is in force — each tab's held messages as one turn. An
+ * once no hold is in force — each tab's held messages as one turn. Reports of an
+ * idle chat go to report-handler jobs first (handOffHeldReports). An
  * auto-start follow-up is dropped when its session no longer needs a plan.
- * Every tab the drain touched is audited. Single-flight lives in the store.
- * Never rejects. Deps are injectable for tests.
+ * Every tab the drain touched is audited. Single-flight.
+ * Never rejects. Deps are injectable for tests; `route` overrides routeReport's.
  */
-async function drainHeldSchedulerTurns(deps = {}) {
+function drainHeldSchedulerTurns(deps = {}) {
+  heldTurnDrain ??= drainHeldTurnsOnce(deps).finally(() => { heldTurnDrain = null; });
+  return heldTurnDrain;
+}
+
+async function drainHeldTurnsOnce(deps) {
   const hold = deps.hold ?? (() => currentProRatedHold(lastSeenConfig));
   const send = deps.send ?? enqueueExternalPrompt;
   const needsPlan = deps.needsPlan ?? autoStartedSession.autoStartNeedsPlan;
@@ -3880,6 +3956,7 @@ async function drainHeldSchedulerTurns(deps = {}) {
     const isStillNeeded = (entry) => (entry && entry.kind === 'auto-start-follow-up'
       ? needsPlan(entry.cwd, entry.sessionId)
       : true);
+    await handOffHeldReports({ send, isStillNeeded, routeDeps: { ...reportRouteDeps(), ...deps.route } });
     const results = await heldSchedulerTurns.drain({ send, isStillNeeded });
     for (const r of results || []) {
       try {
@@ -3904,11 +3981,25 @@ function pendingSinceMs(row) {
   return Date.parse(last?.at ?? row.queuedAt ?? '');
 }
 
-/** Slugs whose job can still deliver a result: running, or pending under 60 minutes. */
-function liveReportHandlerSlugs(rows, now) {
+/** The usage hold as the sweeps saw it. Memory only: after a restart only a row's own pending time counts. */
+const usageHoldSeen = { inForce: false, endedAt: -Infinity };
+
+/** Record whether a usage hold is in force; returns when the last one ended, Infinity during one. */
+function noteUsageHold(inForce, now) {
+  if (usageHoldSeen.inForce && !inForce) usageHoldSeen.endedAt = now;
+  usageHoldSeen.inForce = inForce;
+  return inForce ? Infinity : usageHoldSeen.endedAt;
+}
+
+/**
+ * Slugs whose job can still deliver a result: running, or pending under 60 minutes. A usage
+ * hold stops the chat as well, so its time does not count: `holdEndedAt` as noteUsageHold returns it.
+ */
+function liveReportHandlerSlugs(rows, now, holdEndedAt = -Infinity) {
+  const isRecent = (ms) => now - ms < REPORT_HANDLER_PENDING_MS;
   return rows
     .filter((r) => r.status === 'running'
-      || (r.status === 'pending' && now - pendingSinceMs(r) < REPORT_HANDLER_PENDING_MS))
+      || (r.status === 'pending' && (isRecent(pendingSinceMs(r)) || isRecent(holdEndedAt))))
     .map((r) => r.slug);
 }
 
@@ -3942,6 +4033,8 @@ async function returnOrphanReport(entry, row, deps) {
 async function sweepOrphanReports(deps) {
   const store = deps.store ?? chatReportStore;
   const now = (deps.now ?? Date.now)();
+  const hold = deps.hold ?? (() => currentProRatedHold(lastSeenConfig));
+  const holdEndedAt = noteUsageHold(Boolean(hold()), now);
   const isFinalizing = deps.isFinalizing ?? ((slug) => runningSet.has(slug));
   const readRows = deps.readRows ?? (async () => (await readQueue()).jobs || []);
   const sendDeps = {
@@ -3956,7 +4049,7 @@ async function sweepOrphanReports(deps) {
   store.prune({ now });
   if (!store.orphans({ now }).length) return; // The usual case: no queue read.
   const rows = await readRows();
-  for (const entry of store.orphans({ liveSlugs: liveReportHandlerSlugs(rows, now), now })) {
+  for (const entry of store.orphans({ liveSlugs: liveReportHandlerSlugs(rows, now, holdEndedAt), now })) {
     const slug = entry.handlerSlug;
     // A row turns terminal a moment before its result is harvested.
     if (isFinalizing(slug)) continue;
@@ -5291,11 +5384,7 @@ async function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt
       return sendPrompt(epicId, prompt, sendExtra);
     },
   }, {
-    isBusy: isTabBusy,
-    isQueuePaused: async () => Boolean((await readQueue()).paused),
-    // Scheduler-internal mint: the handler's slug is timestamped, so the
-    // cross-Epic duplicate guard is skipped.
-    createPrd: (input) => prdCreate.createPrd(input, remote, { internalMint: true }),
+    ...reportRouteDeps(),
     ...deps,
     onTaken: () => turn?.release(),
   });

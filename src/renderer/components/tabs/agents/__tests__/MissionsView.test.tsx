@@ -35,9 +35,9 @@ let root: Root
 const onOpenAgent = vi.fn()
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
-async function render(filter = '', projects = [A, B]) {
+async function render(filter = '', projects = [A, B], onJobCount?: (n: number | null) => void) {
   await act(async () => {
-    root.render(<MissionsView projects={projects} filter={filter} onOpenAgent={onOpenAgent} />)
+    root.render(<MissionsView projects={projects} filter={filter} onOpenAgent={onOpenAgent} onJobCount={onJobCount} />)
     await flush()
   })
 }
@@ -168,6 +168,19 @@ describe('MissionsView', () => {
     expect(useToast.getState().toasts.some((t) => t.kind === 'error' && t.message.includes('disk gone'))).toBe(true)
     expect(q('mission-card-start-feature')).not.toBeNull()
     expect(text('missions-group-project')).not.toContain('No missions in this project yet.')
+  })
+
+  it('reports how many shipped missions there are, whatever the filter; null until they are read', async () => {
+    const onJobCount = vi.fn()
+    await render('zzz', [A, B], onJobCount)
+    expect(onJobCount.mock.calls).toEqual([[null], [2]])
+  })
+
+  it('reports no count when the read fails', async () => {
+    listMissions.mockRejectedValue(new Error('disk gone'))
+    const onJobCount = vi.fn()
+    await render('', [A, B], onJobCount)
+    expect(onJobCount.mock.calls).toEqual([[null]])
   })
 
   it("never says 'tag'", async () => {

@@ -94,6 +94,8 @@ function AgentLibraryComponent() {
   const [toolFilter, setToolFilter] = useState('')
   // The mission a Tools chip asked for; a press of the view switch drops it.
   const [linkedMission, setLinkedMission] = useState<string | null>(null)
+  // Shipped missions, as MissionsView read them; null = not known, so the header leaves it out.
+  const [jobCount, setJobCount] = useState<number | null>(null)
   const switchView = (v: AgentsView) => { setLinkedMission(null); setView(v) }
   const [draft, setDraft] = useState<Draft | null>(null)
   const [creating, setCreating] = useState(false)
@@ -113,7 +115,8 @@ function AgentLibraryComponent() {
   }, [selectAgent])
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
-  // Every open project, from the tab list — this Home-face page never reads which tab is active.
+  // Every open project, from the tab list. The claude page and the agent sheet use the active tab's
+  // project only to pick what to show.
   // The selector returns the store's own array; the derived list is built in useMemo, never in it.
   const tabs = useSessions((s) => s.tabs)
   const openProjects = useMemo(() => openProjectsOf(tabs), [tabs])
@@ -140,7 +143,13 @@ function AgentLibraryComponent() {
   // Library was already open.
   useEffect(() => {
     const pendingName = takePendingPersonaName()
-    const request = (name: string) => { if (name === 'claude') setClaudeRequested(true); else selectAgent(name) }
+    const request = (name: string) => {
+      if (name === 'claude') { setClaudeRequested(true); return }
+      // The link can arrive while Missions or Tools is open, or over an unsaved draft.
+      setView('agents')
+      setDraft(null); setCreating(false); setConfirmDelete(false); setRowConfirmDelete(null)
+      selectAgent(name)
+    }
     if (pendingName) request(pendingName)
     const h = (e: Event) => request((e as CustomEvent<string>).detail)
     window.addEventListener('sm:select-persona', h)
@@ -197,10 +206,10 @@ function AgentLibraryComponent() {
   if (view === 'missions') {
     return (
       <ReadOnlyView
-        eyebrow={`Missions · ${TAG_LIBRARY.length} you start`} title="Missions" tagline="the job an agent is given"
+        eyebrow={`Missions · ${TAG_LIBRARY.length} you start${jobCount === null ? '' : ` · ${jobCount} run as jobs`}`} title="Missions" tagline="the job an agent is given"
         filterLabel="Filter missions" filter={missionFilter} onFilterChange={setMissionFilter} view={view} onView={switchView}
       >
-        <MissionsView projects={openProjects} filter={missionFilter} onOpenAgent={openAgentView} initialMissionId={linkedMission} />
+        <MissionsView projects={openProjects} filter={missionFilter} onOpenAgent={openAgentView} initialMissionId={linkedMission} onJobCount={setJobCount} />
       </ReadOnlyView>
     )
   }

@@ -24,6 +24,8 @@ export interface MissionsViewProps {
   onOpenAgent: (name: string) => void
   /** Open this mission's detail once the missions are read (a link from the Tools view). */
   initialMissionId?: string | null
+  /** Told how many missions ship with the app (never the filtered number); null while unknown. Pass a stable function. */
+  onJobCount?: (n: number | null) => void
 }
 
 type Selected = { kind: 'start'; entry: TagLibraryEntry } | { kind: 'job'; mission: AgentMission }
@@ -96,7 +98,7 @@ function useMissions(cwd: string | null) {
   return state
 }
 
-export function MissionsView({ projects, filter, onOpenAgent, initialMissionId = null }: MissionsViewProps) {
+export function MissionsView({ projects, filter, onOpenAgent, initialMissionId = null, onJobCount }: MissionsViewProps) {
   const [pickedCwd, setPickedCwd] = useState<string | null>(null)
   const [selected, setSelected] = useState<Selected | null>(null)
   const { personas, refresh } = useAgentPersonasState((e) => toast.error(e.message || 'failed to load agents'))
@@ -119,6 +121,8 @@ export function MissionsView({ projects, filter, onOpenAgent, initialMissionId =
   const needle = filter.trim().toLowerCase()
   const workTypes = TAG_LIBRARY.filter((e) => matches(needle, e.label, agentTagDef(e.tag).description))
   const jobs = useMemo(() => rows?.filter((m) => m.source === 'mission') ?? null, [rows])
+  const jobCount = jobs?.length ?? null
+  useEffect(() => { onJobCount?.(jobCount) }, [jobCount, onJobCount])
   const own = useMemo(
     () => (rowsCwd === cwd ? rows?.filter((m) => m.source === 'project-mission') ?? null : null),
     [rows, rowsCwd, cwd],

@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { AgentLibrary } from '../AgentLibrary'
+import { TAG_LIBRARY } from '../../../lib/tagLibrary'
 import type { AgentPersona } from '../../../../preload/api'
 
 // The real pane mounts Tiptap/Monaco; the stub keeps the contract this page relies on:
@@ -236,5 +237,45 @@ describe('AgentLibrary views', () => {
     await clickText(el, 'Tools')
     await clickText(el, 'Missions')
     expect(document.querySelector('[data-testid="mission-detail"]')).toBeNull()
+  })
+
+  const eyebrow = `Missions · ${TAG_LIBRARY.length} you start`
+
+  it('the Missions header counts the shipped missions, unfiltered, from one read', async () => {
+    const { api } = installWindowApiMock()
+    api.agents.listMissions.mockResolvedValue([MISSION, { ...MISSION, id: 'judge' }, { ...MISSION, id: 'own-job', source: 'project-mission' }])
+    const el = await mount()
+    await clickText(el, 'Missions')
+    expect(el.textContent).toContain(`${eyebrow} · 2 run as jobs`)
+    await type(el, 'no-such-mission')
+    expect(el.textContent).toContain(`${eyebrow} · 2 run as jobs`)
+    expect(api.agents.listMissions).toHaveBeenCalledTimes(1)
+  })
+
+  it('the Missions header leaves the job count out while the missions load and when the read fails', async () => {
+    const { api } = installWindowApiMock()
+    let fail: (e: Error) => void = () => {}
+    api.agents.listMissions.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const el = await mount()
+    await clickText(el, 'Missions')
+    expect(el.textContent).toContain(eyebrow)
+    expect(el.textContent).not.toContain('run as jobs')
+    await act(async () => { fail(new Error('disk gone')); for (let i = 0; i < 5; i++) await Promise.resolve() })
+    expect(el.textContent).toContain('Could not load missions.')
+    expect(el.textContent).toContain(eyebrow)
+    expect(el.textContent).not.toContain('run as jobs')
+  })
+
+  it.each([['Missions', 'missions-view'], ['Tools', 'tools-view']])('sm:select-persona sent in the %s view opens that agent in the Agents view', async (label, testId) => {
+    const el = await mount()
+    // An unsaved new agent must not cover the one the link names.
+    await clickText(el, '+ New')
+    expect(el.querySelector('[data-agent-row-new]')).not.toBeNull()
+    await clickText(el, label)
+    expect(el.querySelector(`[data-testid="${testId}"]`)).not.toBeNull()
+    await act(async () => { window.dispatchEvent(new CustomEvent('sm:select-persona', { detail: 'debugger' })) })
+    expect(el.querySelector(`[data-testid="${testId}"]`)).toBeNull()
+    expect(el.querySelector('[data-agent-row-new]')).toBeNull()
+    expect(el.querySelector('[data-testid="config-detail-header"]')!.textContent).toContain('debugger.md')
   })
 })

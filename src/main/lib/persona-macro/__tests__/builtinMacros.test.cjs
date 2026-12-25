@@ -27,10 +27,10 @@ function frontmatter(doc) {
   return fm;
 }
 
-test('builtin demo-video macro is v15 with the character + styles + length prompt', () => {
+test('builtin demo-video macro is v16 with the character + styles + length prompt', () => {
   const macro = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
-  expect(macro.builtinVersion).toBe(15);
-  expect(macro.priorPrompts).toHaveLength(14);
+  expect(macro.builtinVersion).toBe(16);
+  expect(macro.priorPrompts).toHaveLength(15);
   expect(macro.builtinVersion).toBe(macro.priorPrompts.length + 1);
   for (const t of ['project_video_write', 'Video kind:', 'Video target:', 'Entry id']) expect(macro.prompt).toContain(t);
   expect(macro.prompt).toContain('Video length: N');
@@ -182,8 +182,8 @@ test('built-in macros declare a frozen background job', () => {
   expect(home.prompt).toContain('project_page_write');
   expect(home.prompt).toContain("'Page:");
   expect(home.prompt).toContain("'Entry id'");
-  expect(demo.builtinVersion).toBe(15);
-  expect(demo.priorPrompts).toHaveLength(14);
+  expect(demo.builtinVersion).toBe(16);
+  expect(demo.priorPrompts).toHaveLength(15);
 });
 
 // The Project Home Generate composer always sends these lines (design-mocks/project-home-v2/DESIGN_SPEC.md
@@ -191,6 +191,14 @@ test('built-in macros declare a frozen background job', () => {
 const sha256 = (s) => require('node:crypto').createHash('sha256').update(s).digest('hex');
 // A bump only adds: every sentence and ';' clause of the previous prompt survives verbatim.
 const priorClauses = (s) => s.split(/(?<=[.;])\s+/).map((c) => c.replace(/[.;]$/, ''));
+
+// The v16 rewording: the builder's own rules are its mission; persona means only the saved character.
+const V16_REWORDS = [
+  ['skip the character wherever the persona uses one', 'skip the character wherever the mission uses one'],
+  ['the pacing and fun dynamic elements per the persona', 'the pacing and fun dynamic elements per the mission'],
+  ['per the audio policy in the persona', 'per the audio policy in the mission'],
+];
+const missionWording = (s) => V16_REWORDS.reduce((out, [from, to]) => out.replace(from, to), s);
 
 test('Project Home v3 honours the Audience, Length and Read from lines and keeps every v2 clause', () => {
   const home = BUILTIN_MACROS.find((m) => m.id === 'builtin-project-home');
@@ -209,14 +217,15 @@ test('Project Home v3 honours the Audience, Length and Read from lines and keeps
 
 test('Demo Video v7+ honours Video kind/style/length and Character on|off lines and keeps every v6 clause', () => {
   const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
-  expect(demo.builtinVersion).toBe(15);
-  expect(demo.priorPrompts).toHaveLength(14);
+  expect(demo.builtinVersion).toBe(16);
+  expect(demo.priorPrompts).toHaveLength(15);
   // priorPrompts[5] is the shipped v6 prompt, byte for byte; v7 kept every v6 clause
   expect(sha256(demo.priorPrompts[5])).toBe('5b6696fc59a315f04158e191b48b8cdf375b5deaafd87f9d99fed523661ccc49');
-  // v12 replaced only the Kokoro narration sentence with the kit speak path (see the v12 test)
+  // v12 replaced only the Kokoro narration sentence with the kit speak path (see the v12 test);
+  // v16 names the mission instead of the persona (see the v16 test)
   for (const clause of priorClauses(demo.priorPrompts[5]).slice(1)) {
     if (clause.startsWith('Narrate with Kokoro (kokoro-onnx)')) continue;
-    expect(demo.prompt).toContain(clause);
+    expect(demo.prompt).toContain(missionWording(clause));
   }
   for (const t of ['Character: off', 'Video style: Auto', "'Video kind: Project demo'", "'Video length: 30'", "'Character: on'", 'type-led', 'meta.character', 'additional instructions', "'Entry id'"]) {
     expect(demo.prompt).toContain(t);
@@ -319,11 +328,26 @@ const V15_LIVE = "recorded from the live site at the 'Video target:' URL, includ
 test('Demo Video v15 changes only the Real content live-site phrase of v14 (sign-in pages)', () => {
   const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
   const v14 = demo.priorPrompts[13];
-  expect(demo.priorPrompts.at(-1)).toBe(v14);
+  const v15 = demo.priorPrompts[14];
   expect(v14.split(V14_LIVE)).toHaveLength(2);
-  expect(demo.prompt).toBe(v14.replace(V14_LIVE, V15_LIVE));
+  expect(v15).toBe(v14.replace(V14_LIVE, V15_LIVE));
   expect(demo.prompt).not.toContain('live public site');
   expect(demo.prompt).toContain('sign-in');
+});
+
+test('Demo Video v16 changes only the three builder-rule phrases of v15 from persona to mission', () => {
+  const demo = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
+  const v15 = demo.priorPrompts.at(-1);
+  // the last prior prompt is the shipped v15 prompt, byte for byte
+  expect(sha256(v15)).toBe('49e0da90ffdd1d172ceb4abb63bd23b79a9b7981d67a82c799694a99ba6e2d8d');
+  for (const [from] of V16_REWORDS) expect(v15.split(from)).toHaveLength(2);
+  expect(demo.prompt).toBe(missionWording(v15));
+});
+
+test("the current Demo Video prompt says persona only for the project's saved character", () => {
+  const { prompt } = BUILTIN_MACROS.find((m) => m.id === 'builtin-demo-video');
+  const rest = prompt.replace(/\b(?:saved persona|project persona|persona voice)\b/gi, '');
+  expect(rest.match(/.{0,40}\bpersona\b/gi)).toBeNull();
 });
 
 test('demo-video-builder persona: Real content is not target-optional (no target = save nothing)', () => {
@@ -360,7 +384,7 @@ test('builtin-review-md-network is a job-less project-home macro with scope + mo
   const beforeMissions = ({ mission, ...m }) => ({ ...m, agentName: mission || m.agentName });
   const sha = (id) => crypto.createHash('sha256').update(JSON.stringify(beforeMissions(BUILTIN_MACROS.find((m) => m.id === id)))).digest('hex');
   expect(sha('builtin-project-home')).toBe('86684a527edca103fb7ae9612d412b86d5d4f546b122e6cc900fa9e6d2492113');
-  expect(sha('builtin-demo-video')).toBe('ef7f5860334089504189f31b5c2ca51065a76d25943a9897c94bdff9de313afd');
+  expect(sha('builtin-demo-video')).toBe('0eddd835609ef2b19b84e3555284b90af62e0cedde4ca09cc8158a6285b8fb96');
   expect(sha('builtin-review-md-network')).toBe('f1397877706d2d40ca388e38ab3eb42470fa171e979801db2af654bc6d1ef26d');
 
   const b = BUILTIN_MACROS.find((m) => m.id === 'builtin-review-md-network');

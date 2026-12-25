@@ -63,6 +63,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   None (see [Plain sessions](#plain-sessions)). The `tag` taxonomy is a closed union.
 - **An agent is what a run can reach; a mission is the job.** Add an agent only when its access differs.
   `claude` is built in and allowed everything. `bilko-outreach` and `bilko-host-publisher` stay agents for that reason.
+- **Words:** text that people or calling agents read says agent or mission; persona is the internal name for either
+  file and stays in code names, refusal codes, op names, log lines and these docs, and for a project's saved video character.
 - **The Agents page (`AgentLibrary.tsx`, NavKey `agent-library`) has three views: Agents, Missions, Tools.**
   Missions are listed read-only in the Missions view (the closed taxonomy and each tag's opening framing).
   A mission is set per agent on the agent's sheet. Views: [page-claude-config.md](page-stewards/page-claude-config.md#agents-page).

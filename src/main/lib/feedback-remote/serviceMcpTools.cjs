@@ -117,7 +117,7 @@ const FEEDBACK_OPEN_SESSION_INPUT_SCHEMA = {
       type: 'string',
       description: 'Optional: your own Epic/session id, so a receipt is chained onto your session and the receiving human can see which session is asking. Auto-filled from this process when omitted.',
     },
-    agentType: { type: 'string', description: "Optional persona for the receiving session. Defaults to no agent (plain claude)." },
+    agentType: { type: 'string', description: "Optional agent for the receiving session. Defaults to none (plain Claude)." },
     referencePaths: {
       type: 'array', items: { type: 'string' },
       description: 'Optional absolute paths worth reading, appended as Reference lines',

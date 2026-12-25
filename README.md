@@ -25,7 +25,7 @@
 
 ## Features
 
-A **session** (in code: an Epic) is one unit of work. A **Mission** is the kind of work. A **persona** is an agent's role file. A **worktree** is a copy of the repo on its own git branch. A **PRD** is a written work order that the scheduler runs.
+A **session** (in code: an Epic) is one unit of work. A **Mission** is the kind of work. An **agent** is what a run can reach, such as tools and MCP servers. A mission is the job it does. A **worktree** is a copy of the repo on its own git branch. A **PRD** is a written work order that the scheduler runs.
 
 ### Sessions
 
@@ -64,7 +64,7 @@ A **session** (in code: an Epic) is one unit of work. A **Mission** is the kind 
 
 | Feature | What it does | Where |
 | --- | --- | --- |
-| Agents library | Lists the personas on this machine. You can edit them. | Agents |
+| Agents library | Lists the agents on this machine. You can edit them. | Agents |
 | Macros | A macro saves an agent, a Mission and a prompt. One press starts one new session. | Sessions |
 | Context packs | A pack adds a plugin and rules to one session. | New session form |
 
@@ -158,7 +158,7 @@ Rules the server enforces:
 
 ### Headless jobs
 
-Each PRD job runs as the PRD's persona (`dev-lead` by default) in its own worktree, then commits. Its last line is a verdict such as `SCHEDULER_VERDICT: PASS`.
+Each PRD job runs `sm` on the PRD's mission (`dev-lead` by default) in its own worktree, then commits. Its last line is a verdict such as `SCHEDULER_VERDICT: PASS`.
 
 ### Scripts
 
@@ -195,10 +195,10 @@ claude plugin install session-manager-dev@session-manager
 | `apple-swift-core` | Swift 6 and SwiftUI rules for iOS apps. | `swift-concurrency`, `swiftui-state-and-navigation` |
 <!-- /list:packs -->
 
-### Agent personas
+### Agents
 
 <!-- list:personas -->
-| Persona | Role |
+| Agent | Role |
 | --- | --- |
 | `sm` | Session Manager's operator: runs the app for you and leads development. |
 <!-- /list:personas -->
@@ -230,7 +230,7 @@ The app installs one agent, `sm`. Missions give it a job; none sets a model.
 | --- | --- | --- |
 | MCP server entry | `~/.claude.json` | `SM_SEED_SCHEDULER_MCP_DISABLE=1` |
 | Plugin | `~/.claude/plugins/` | `SM_SEED_DEV_PLUGIN_DISABLE=1` |
-| Personas | `~/.claude/agents/`. Old copies are backed up to `~/.claude/session-manager/persona-backups/`. Files you edited are left alone. | `SM_SEED_AGENT_PERSONAS_DISABLE=1` |
+| Agents | `~/.claude/agents/`. Old copies are backed up to `~/.claude/session-manager/persona-backups/`. Files you edited are left alone. | `SM_SEED_AGENT_PERSONAS_DISABLE=1` |
 | Demo video kit | `~/.claude/session-manager/demo-video-kit/` | `SM_SEED_DEMO_VIDEO_KIT_DISABLE=1` |
 | Guard hook shims | `~/.claude/session-manager/hooks/`. A project uses them once you accept its setup banner. | Do not accept the banner. |
 
@@ -308,7 +308,7 @@ Your prompts go only to the agent CLI you chose. The app itself talks to:
 
 Setup and the checks to run (`typecheck`, `lint`, `test:unit`) are in [CONTRIBUTING.md](https://github.com/StanislavBG/claude-code-session-manager/blob/main/CONTRIBUTING.md). Read it before you open a PR. The Electron tests run with `npm run test:e2e`. Report security bugs as told in [SECURITY.md](https://github.com/StanislavBG/claude-code-session-manager/blob/main/SECURITY.md), not in a public issue. Read [PRD_AUTHORING.md](https://github.com/StanislavBG/claude-code-session-manager/blob/main/src/main/templates/PRD_AUTHORING.md) before you write a PRD.
 
-Run `npm run readme:build` after you change MCP tools, skills, packs, personas or `engines`. `npm run lint` fails if this page is out of date.
+Run `npm run readme:build` after you change MCP tools, skills, packs, agents or `engines`. `npm run lint` fails if this page is out of date.
 
 ## Links
 

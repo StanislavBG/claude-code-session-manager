@@ -24,9 +24,9 @@ function mcpReachWarnings(input, deps) {
     const out = [];
     for (const name of personaServers) {
       if (Object.prototype.hasOwnProperty.call(credentialed || {}, name)) {
-        out.push(`persona MCP server \`${name}\` is credential-bearing (${credentialed[name]}) — the job will park capability_credentialed. Move the secret to a vault ref (environment profile) or drop the server from the persona.`);
+        out.push(`MCP server of the mission or agent \`${name}\` is credential-bearing (${credentialed[name]}) — the job will park capability_credentialed. Move the secret to a vault ref (environment profile) or drop the server from the mission or agent.`);
       } else if (!Object.prototype.hasOwnProperty.call(known || {}, name)) {
-        out.push(`persona MCP server \`${name}\` is not defined in ~/.claude.json, <cwd>/.mcp.json or the local project scope for this cwd — the job will park capability_unknown. Define the server there or remove it from the persona's tools/mcpServers.`);
+        out.push(`MCP server of the mission or agent \`${name}\` is not defined in ~/.claude.json, <cwd>/.mcp.json or the local project scope for this cwd — the job will park capability_unknown. Define the server there or remove it from its tools/mcpServers.`);
       }
     }
     const seen = new Set();
@@ -35,7 +35,7 @@ function mcpReachWarnings(input, deps) {
       const m = typeof rule === 'string' ? RISK_MCP_RE.exec(rule) : null;
       if (!m || seen.has(m[1]) || personaServers.includes(m[1])) continue;
       seen.add(m[1]);
-      out.push(`riskTools clears \`${rule}\` but the persona never loads MCP server \`${m[1]}\` — the tool is cleared yet unreachable. Add it to the persona's tools or mcpServers.`);
+      out.push(`riskTools clears \`${rule}\` but the mission or agent never loads MCP server \`${m[1]}\` — the tool is cleared yet unreachable. Add it to its tools or mcpServers.`);
     }
     return out;
   } catch {

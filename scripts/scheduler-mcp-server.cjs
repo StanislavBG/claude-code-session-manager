@@ -638,7 +638,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
   properties: {
     title: { type: 'string', description: 'One-line human-readable title' },
     cwd: { type: 'string', description: 'Absolute path to the target project (where claude -p will run). Optional inside an Epic session — the server resolves the real project from the calling session (originClaudeSessionId/sourcePromptId) when omitted.' },
-    estimateMinutes: { type: 'number', description: 'Optional; normally omit. An omitted estimate falls back to the executing persona\'s defaultEstimateMinutes, then to the 45-minute kill-budget floor. Pass one only for work that legitimately needs longer (budget = 3x the estimate, capped at 180 minutes).' },
+    estimateMinutes: { type: 'number', description: 'Optional; normally omit. An omitted estimate falls back to the executing mission\'s or agent\'s defaultEstimateMinutes, then to the 45-minute kill-budget floor. Pass one only for work that legitimately needs longer (budget = 3x the estimate, capped at 180 minutes).' },
     goal: { type: 'string', description: '2-4 sentences: what the executor will build and why' },
     acceptanceCriteria: {
       type: 'array',
@@ -836,7 +836,7 @@ const TOOLS = [
         pipeline: { type: 'string', description: "Optional: only Tasks whose caller.pipeline equals this" },
         runId: { type: 'string', description: "Optional: only Tasks whose caller.runId equals this" },
         step: { type: 'string', description: "Optional: only Tasks whose caller.step equals this" },
-        agent: { type: 'string', description: 'Optional: only Tasks run as this agent persona' },
+        agent: { type: 'string', description: 'Optional: only Tasks run as this agent' },
         status: { type: 'string', description: 'Optional: only Tasks with this status (ok, error, timeout, ...)' },
         source: { type: 'string', enum: ['sm', 'direct'], description: 'Optional: "sm" = run by Session Manager, "direct" = imported call that ran without it' },
         provider: { type: 'string', description: "Optional: provider of the model, e.g. 'anthropic' or 'google'; missing on a row = 'anthropic'" },
@@ -985,7 +985,7 @@ const TOOLS = [
             sourcePromptId: { type: 'string' },
             sourceTabId: { type: 'string' },
             tag: { type: 'string', enum: PRD_WORK_TYPES },
-            agentType: { type: 'string', description: 'WHO executes this PRD (persona name) — patchable after creation too, see scheduler_create_prd' },
+            agentType: { type: 'string', description: 'WHO executes this PRD a mission id or an agent name — patchable after creation too, see scheduler_create_prd' },
             quietMachine: { type: 'boolean', description: 'Optional: the exclusive machine-wide quiet lease flag (see scheduler_create_prd) — patchable after creation too' },
             dependsOn: { type: 'array', items: { type: 'string' }, description: 'Optional: replaces the dependsOn list; an explicit empty array CLEARS it — see scheduler_create_prd' },
             disposition: { type: 'string', enum: ['append', 'new-head'], description: 'Optional: patches the recorded wave-authoring decision — see scheduler_create_prd' },
@@ -1612,7 +1612,7 @@ function jobToolScopeRefusal(toolName) {
   const text = scope.malformed
     ? `refused: ${toolName} was not run because SM_SCHEDULER_JOB_MCP_TOOLS is malformed (expected a JSON array of tool-name strings). `
       + 'Say in your final result that the tool scope is malformed and stop.'
-    : `refused: ${toolName} is outside the tool scope of headless scheduled job '${process.env.SM_SCHEDULER_JOB_SLUG || '(unknown)'}' — its persona does not list it. `
+    : `refused: ${toolName} is outside the tool scope of headless scheduled job '${process.env.SM_SCHEDULER_JOB_SLUG || '(unknown)'}' — its mission or agent does not list it. `
       + "Starting this server yourself does not widen a job's scope. Say in your final result which tool was missing and stop.";
   return { content: [{ type: 'text', text }], isError: true };
 }

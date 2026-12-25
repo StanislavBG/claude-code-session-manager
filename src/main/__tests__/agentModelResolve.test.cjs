@@ -217,10 +217,10 @@ test("resolvePrdPersonaForSpawn resolves an absent agentType as 'dev-lead' (no s
 test('resolvePrdPersonaForSpawn returns the persona tools frontmatter as a parsed list, MCP names unchanged', async () => {
   const result = await resolvePrdPersonaForSpawn({
     cwd: '/irrelevant',
-    agentType: 'blender-artist',
+    agentType: 'my-artist',
     deps: {
       getPersonaBody: async () => ({
-        path: '/x/blender-artist.md',
+        path: '/x/my-artist.md',
         text: '---\nmodel: opus\ntools: Read, Bash, mcp__blender__execute_blender_code_for_cli\n---\nBody.',
       }),
     },

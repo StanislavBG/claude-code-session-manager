@@ -61,6 +61,8 @@ shape.environment = z
 // unmanaged line), but prdAgentType.cjs's readPersonaDefaultEstimateMinutes
 // reads it at dispatch, so a dispatch-time validation must admit it.
 shape.defaultEstimateMinutes = FmValue.optional();
+// Craft note ids. Never refused here: agentModelResolve.cjs logs an id that does not load.
+shape.craft = FmValue.optional();
 
 // Loadout encodings (personaLoadout.cjs): `[]` / an empty line = Bare, `*` = Unbound;
 // `*` stands alone — mixed with other tools the decision is ambiguous.

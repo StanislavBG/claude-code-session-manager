@@ -16,7 +16,7 @@ const { personaFileExists, resolvePersonaPaths } = require('../epic/epicMint.cjs
 const { listPersonas, installBundledOnMiss } = require('../../agentLibrary.cjs');
 const { splitFrontmatter } = require('./prdFrontmatter.cjs');
 const {
-  listShippedMissions, resolveShippedMission, resolveProjectMission,
+  listShippedMissions, resolveShippedMission, resolveProjectMission, retiredMissionHint,
 } = require('../persona-macro/missionLibrary.cjs');
 const fs = require('node:fs');
 
@@ -80,6 +80,9 @@ async function assertAgentTypeWritable(cwd, agentType, deps = {}) {
   // First use of a bundled opt-in persona (forma-artist, …): install, re-check.
   if (!deps.personaExists && installBundledOnMiss(agentType, deps)
     && checkPersonaExists(cwd, agentType, deps)) return;
+
+  const retired = retiredMissionHint(agentType);
+  if (retired) throw new Error(`agentType '${agentType}' does not resolve (persona_missing): ${retired}`);
 
   const load = deps.listPersonas || listPersonas;
   let available = [];

@@ -163,7 +163,7 @@ test('buildClaudeSpawnArgs: no toolScope → no --agents/--agent and argv equals
   }
 });
 
-test('buildClaudeSpawnArgs: blender-artist-style scope → --agent name + --agents JSON with persona tools plus floor', () => {
+test('buildClaudeSpawnArgs: persona scope with an MCP tool → --agent name + --agents JSON with persona tools plus floor', () => {
   const personaTools = ['Read', 'Bash', 'Edit', 'Write', 'mcp__blender__execute_blender_code_for_cli'];
   const toolScope = buildPersonaToolScope(personaTools, { disallowed: HEADLESS_DISALLOWED_TOOLS });
   for (const resume of [true, false]) {

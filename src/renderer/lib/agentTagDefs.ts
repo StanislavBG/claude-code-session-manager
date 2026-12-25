@@ -61,18 +61,20 @@ export const AGENT_TAG_DEFS: Record<TicketTag, AgentTagDef> = {
   },
   art: {
     description:
-      'Plans 3D art / animation work (modeling, rigging, animation) and queues it via /develop on the forma-artist mission.',
+      'Plans 3D art / animation work (modeling, rigging, animation) and queues it via /develop, with a mission loop for the look of an asset.',
     initialPromptTemplate:
       'You are planning 3D art / animation work (modeling, rigging, skinning, shape keys, ' +
       "animation cycles). Treat the goal below as the full objective — establish scope against the " +
       "project's CLAUDE.md (which names the asset sources, export pipeline and engine), then " +
-      'decompose and queue the work as scheduled PRDs via the /develop skill with agentType ' +
-      'forma-artist, rather than editing assets inline in this conversation. The forma-artist mission works ' +
-      'through Forma for geometry, Jolteon for rendering and BoneDry for rigging and animation; ' +
-      'the committed Forma/Jolteon/BoneDry scripts are the source of truth and exported assets are ' +
-      "derived. The project's .mcp.json must declare the forma, jolteon and bonedry MCP servers. " +
-      'Use the legacy blender-artist mission (agentType blender-artist) only for an asset whose source of truth is still a ' +
-      '.blend file the project has not ported.',
+      'decompose and queue the work as scheduled PRDs via the /develop skill, rather than editing ' +
+      'assets inline in this conversation. Use a mission loop for the look of an asset: one maker ' +
+      'works in rounds and a separate judge scores each round. Normally the general maker does it: ' +
+      "omit agentType and put craft: ['game-3d-assets'] in the brief, which gives it the 3D craft " +
+      'notes. When the work needs the Forma tools (Forma for geometry, Jolteon for rendering, ' +
+      'BoneDry for rigging and animation), make forma-artist the maker: agentType forma-artist plus ' +
+      'the mission field, with no craft entry because forma-artist already carries those notes. The ' +
+      "project's .mcp.json must then declare the forma, jolteon and bonedry MCP servers. " +
+      'Work a command can prove, such as an export step, stays an ordinary PRD.',
   },
   portfolio: {
     description: 'Reviews the whole project portfolio and routes decided changes to the owning projects — never builds or queues PRDs itself.',

@@ -32,6 +32,7 @@ const os = require('node:os');
 const { splitFrontmatter } = require('../prd/prdFrontmatter.cjs');
 const { readActiveIndex } = require('../epic/epicMint.cjs');
 const { resolvePersona, PERSONA_NAME_RE } = require('../persona-macro/personaResolve.cjs');
+const { retiredMissionHint } = require('../persona-macro/missionLibrary.cjs');
 const { readSettingsModel } = require('./modelCatalog.cjs');
 const configMgr = require('../../config.cjs');
 const { SHIPPED_PERSONA_SEEDS } = require('../persona-macro/shippedPersonaSeeds.cjs');
@@ -213,6 +214,35 @@ function buildPersonaBodyText(rawBody, personaPath, { uncapped = false } = {}) {
   return `${truncated}\n\n[Truncated — ${pathLabel} exceeds ${AGENT_BODY_CHAR_CAP} characters; see the file for the full body.]`;
 }
 
+const loggedCraftMisses = new Set();
+
+/**
+ * The craft notes a `craft:` frontmatter line names, as prompt text ('' without
+ * any). A note that does not load is logged once and left out.
+ */
+function craftNotesText(raw, { cwd, name, deps }) {
+  const ids = require('../../agentLibrary.cjs').parseCapabilityList(raw);
+  if (!ids.length) return '';
+  const texts = [];
+  for (const note of require('../scheduler/missionCraft.cjs').loadCraftNotes(ids, { cwd }, { validatePath: deps.validatePath })) {
+    if (!note.error) { texts.push(note.text); continue; }
+    const key = `${cwd}::${name}::${note.id}`;
+    if (loggedCraftMisses.has(key)) continue;
+    loggedCraftMisses.add(key);
+    try {
+      const appendError = deps.appendError || require('../telemetry/opsErrorLog.cjs').appendError;
+      appendError({
+        cwd,
+        scope: 'agentModelResolve',
+        level: 'warn',
+        message: `craft note "${note.id}" named by agentType '${name}' not loaded: ${note.error}`,
+        meta: { agentType: name, craft: note.id },
+      });
+    } catch { /* logging must never break a spawn */ }
+  }
+  return texts.join('\n\n');
+}
+
 /** The persona a PRD with no `agentType` runs as — same default prdAgentType.cjs documents. */
 const DEFAULT_PRD_AGENT_TYPE = 'dev-lead';
 
@@ -254,6 +284,8 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
       const reportOnce = deps.reportDanglingAgentTypeOnce || require('../prd/prdAgentType.cjs').reportDanglingAgentTypeOnce;
       reportOnce(cwd, name, deps);
     } catch { /* the read-time log must never change the result */ }
+    const retired = retiredMissionHint(name);
+    if (retired) return refuse('persona_missing', `agentType '${name}' does not resolve: ${retired}`);
     return refuse('persona_missing', `agentType '${name}' does not resolve to a readable persona file — ${PERSONA_LOOKUP_PLACES}`);
   }
   try {
@@ -270,7 +302,9 @@ async function resolvePrdPersonaForSpawn({ cwd, agentType, deps = {} } = {}) {
     const digest = shippedBodyHash(body);
     const uncapped = persona.source === 'mission'
       || (SHIPPED_PERSONA_SEEDS[name] || []).some((e) => e.bodySha256 === digest);
-    const systemPrompt = buildPersonaBodyText(body, persona.path, { uncapped });
+    // Notes come after the cap: they have their own, and must not be cut with a long body.
+    const systemPrompt = [buildPersonaBodyText(body, persona.path, { uncapped }), craftNotesText(fm.craft, { cwd, name, deps })]
+      .filter(Boolean).join('\n\n') || null;
     const parseTools = deps.parseTools || require('../../agentLibrary.cjs').parseTools;
     const list = parseTools(typeof fm.tools === 'string' ? fm.tools : '');
     const { loadoutState } = require('../persona-macro/personaLoadout.cjs');

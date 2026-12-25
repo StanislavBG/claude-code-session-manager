@@ -5,10 +5,10 @@ const path = require('node:path');
 const { resolveShippedMission, shippedMissionsDir } = require('../missionLibrary.cjs');
 const { validatePersonaFrontmatter } = require('../personaFrontmatterSchema.cjs');
 
-const IDS = ['blender-artist', 'competitive-analyst', 'demo-video-builder', 'dev-lead', 'forma-artist',
+const IDS = ['competitive-analyst', 'demo-video-builder', 'dev-lead', 'forma-artist',
   'judge', 'maker', 'md-network-curator', 'plan-reviewer', 'project-home-builder', 'report-handler', 'validator'];
 
-test('missions folder holds exactly the twelve files', () => {
+test('missions folder holds exactly the eleven files', () => {
   expect(fs.readdirSync(shippedMissionsDir()).filter((f) => f.endsWith('.md')).sort()).toEqual(IDS.map((i) => `${i}.md`));
 });
 

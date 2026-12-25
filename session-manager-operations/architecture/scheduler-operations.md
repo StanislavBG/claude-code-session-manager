@@ -706,7 +706,6 @@ line (`WebFetch`/`WebSearch` = web; a release persona = npm registry; else none)
 
 | Persona | Level today | Next-stage network |
 | --- | --- | --- |
-| `blender-artist` | `tool-rules` | none |
 | `competitive-analyst` | `tool-rules` | web |
 | `demo-video-builder` | `tool-rules` | none |
 | `dev-lead` | `os-sandbox` when available | npm registry; api.github.com is allowed from the first release after 0.143.0 (commit e4a4bef7) |

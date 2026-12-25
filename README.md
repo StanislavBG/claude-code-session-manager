@@ -212,8 +212,7 @@ The app installs one agent, `sm`. Missions give it a job; none sets a model.
 - `demo-video-builder`: makes a demo video.
 - `project-home-builder`: writes a Project Home page.
 - `md-network-curator`: proposes doc cleanups each week.
-- `forma-artist`: makes 3D art.
-- `blender-artist`: older 3D art flow.
+- `forma-artist`: makes 3D art with the Forma, Jolteon and BoneDry tools.
 
 ## Install
 

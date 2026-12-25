@@ -457,12 +457,6 @@ test('the project-home-builder mission ends a no-commit scheduled build with PAS
   }
 });
 
-test('the blender-artist mission carries no machine-specific path or project name', () => {
-  const raw = missionRaw('blender-artist');
-  expect(raw).not.toContain('/home/');
-  expect(raw.toLowerCase()).not.toContain('bilko');
-});
-
 // --- forma-artist ---------------------------------------------------------
 
 const FORMA_TOOLS = ['forma', 'jolteon', 'bonedry'].flatMap((s) => ['eval', 'inspect', 'tx', 'export'].map((t) => `mcp__${s}__${t}`));
@@ -476,6 +470,9 @@ test('the forma-artist mission carries all twelve tools, no blender tool, and ha
   expect(fm.mcpServers).toBe('forma, jolteon, bonedry');
   expect(fm.tools).not.toContain('mcp__blender__');
   expect(fm.tags).toBe('art');
+  expect(fm.craft).toBe('game-3d-assets');
+  expect(raw).toContain('src/seed/craft/game-3d-assets.md');
+  expect(raw).not.toContain('blender-artist');
   expect(raw).not.toContain('/home/');
   expect(raw.toLowerCase()).not.toContain('bilko');
 });

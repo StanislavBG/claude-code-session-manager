@@ -46,16 +46,18 @@ describe('AGENT_TAG_DEFS project-home-builder template', () => {
 })
 
 describe('AGENT_TAG_DEFS art template', () => {
-  it('references /develop, names forma-artist with scripts as the source of truth, and blender-artist as legacy for .blend assets', () => {
-    const template = AGENT_TAG_DEFS.art.initialPromptTemplate
+  it('plans the look as a mission loop, on the craft notes or with forma-artist as its maker', () => {
+    const { initialPromptTemplate: template, description } = AGENT_TAG_DEFS.art
     expect(template).toContain('/develop')
-    expect(template).toContain('forma-artist')
-    expect(template).toContain('blender-artist')
-    expect(template).toContain('.blend')
-    expect(template).toContain('legacy')
-    expect(template).toContain('with agentType forma-artist')
-    expect(template).toContain('forma-artist mission')
-    expect(AGENT_TAG_DEFS.art.description).not.toContain('persona')
+    expect(template).toContain("craft: ['game-3d-assets']")
+    expect(template).toContain('agentType forma-artist plus the mission field')
+    expect(template).toContain('no craft entry')
+    for (const text of [template, description]) {
+      expect(text).toContain('mission loop')
+      expect(text).not.toMatch(/mission(?! loop| field)/)
+      expect(text).not.toContain('blender-artist')
+      expect(text).not.toContain('persona')
+    }
   })
 })
 

@@ -11,6 +11,8 @@
  *     a mission file is ignored.
  *   - Shipped missions live in `src/seed/missions/<id>.md`, project missions in
  *     `<cwd>/.claude/missions/<id>.md`. A missing folder means no missions.
+ *   - A `craft:` line names craft notes; agentModelResolve.cjs adds them to the
+ *     prompt when a job starts.
  *   - The ids `sm` and `claude` are reserved: they never name a mission.
  *   - A caller that injects `globalDir` without `missionsDir` sees no shipped
  *     missions (same rule as agentLibrary.cjs `installBundledOnMiss`).
@@ -34,6 +36,14 @@ const { loadoutState } = require('./personaLoadout.cjs');
 
 const MISSION_ID_RE = /^[a-z][a-z0-9-]*$/;
 const RESERVED_MISSION_IDS = Object.freeze(['sm', 'claude']);
+
+/** Missions the app no longer ships, and what to use instead. */
+const RETIRED_MISSIONS = new Map([
+  ['blender-artist', 'the app no longer ships this mission. Use a mission loop with the craft notes game-3d-assets, or forma-artist for the Forma tools'],
+]);
+
+/** What to use instead of a mission the app no longer ships, else null. @param {string} id */
+const retiredMissionHint = (id) => RETIRED_MISSIONS.get(id) || null;
 
 const SEED_DIR = path.join(__dirname, '..', '..', '..', 'seed');
 const BUNDLED_SM = path.join(SEED_DIR, 'agents', 'sm.md');
@@ -196,6 +206,7 @@ module.exports = {
   listMissions,
   MISSION_ID_RE,
   RESERVED_MISSION_IDS,
+  retiredMissionHint,
   shippedMissionsDir,
   listShippedMissions,
   resolveShippedMission,

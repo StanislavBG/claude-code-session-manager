@@ -83,9 +83,9 @@ export const TAG_LIBRARY: TagLibraryEntry[] = [
     tag: 'art',
     label: '3D Art',
     description:
-      '3D modeling, rigging and animation work (Forma, Jolteon, BoneDry; legacy Blender assets too). Decomposition into PRDs run on an art mission is the expected next step, same as feature/bug.',
+      '3D modeling, rigging and animation work for games. Decomposition into PRDs is the expected next step, same as feature/bug, with a mission loop for the look of an asset.',
     developEagerness: 'expected-default',
-    developsVia: '/develop (PRDs run on an art mission: agentType forma-artist, or blender-artist for legacy .blend assets)',
+    developsVia: "/develop (a mission loop for the look of an asset: craft: ['game-3d-assets'] in the brief, or agentType forma-artist plus the mission field, no craft entry, when the Forma tools are needed)",
     requiresDevelopLoop: true,
   },
   {

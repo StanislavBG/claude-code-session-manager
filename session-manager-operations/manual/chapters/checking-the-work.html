@@ -12,7 +12,7 @@ come out reading just as smooth and certain as a right one.</p>
 
 <p>This isn't a flaw you can nag away. It's how the technology works, for every agent, on every
 job. So your agency doesn't lean on any one agent trusting itself — it builds the checking in as a
-separate step, done by someone other than whoever wrote the code.</p>
+separate step, done by a different run from the one that wrote the code.</p>
 
 <aside class="manual-analogy"><strong>Think of it like this:</strong> a contractor who's sure the
 wiring is right still gets it inspected. Confidence was never the test. A second, independent look
@@ -20,8 +20,8 @@ is.</aside>
 
 <h2>The checklist, written before the work starts</h2>
 
-<p>Every work order carries a checklist, written by the planning session (/develop) before a dev-lead touches any
-code. That order matters. Writing the checklist first means "done" was defined by the goal, not
+<p>Every work order carries a checklist, written by the planning session (/develop) before a dev-lead
+(sm, the app's own agent, on its building Mission) touches any code. That order matters. Writing the checklist first means "done" was defined by the goal, not
 guessed backward from whatever got built.</p>
 
 <p>A good checklist item is something a dev-lead can check on its own, with no screen to look at
@@ -38,10 +38,11 @@ watching. A dev-lead runs the tests its checklist names before calling a work or
 try by eye. They can't catch everything, though. A test only checks what it was written to check —
 which is one reason your agency doesn't stop at "the tests passed."</p>
 
-<h2>The validator's second look</h2>
+<h2>A second look from a separate run</h2>
 
-<p>Once every work order in a plan has landed, the validator — your agency's quality control —
-reviews the whole plan, one time. It doesn't take any dev-lead's word for it. It re-runs each work
+<p>Once every work order in a plan has landed, the validator (sm on its checking
+Mission) reviews the whole plan, one time. It is always a separate run, and it doesn't take the
+builder's word for anything. It re-runs each work
 order's own checklist commands itself, then reads the actual result against what the work order
 promised.</p>
 
@@ -74,9 +75,9 @@ Scheduler marks the work order Needs review. That is not a question for you. It 
 own repair state, and it works through the fix itself:</p>
 
 <ol class="manual-flow">
-  <li><strong>The Scheduler</strong> retries the fold-in, or asks the same dev-lead to finish its
-  work.</li>
-  <li><strong>A fresh agent</strong> looks for the cause and writes a small fix work order.</li>
+  <li><strong>The Scheduler</strong> retries the fold-in, or asks the same dev-lead run to finish
+  its work.</li>
+  <li><strong>A fresh run</strong> looks for the cause and writes a small fix work order.</li>
   <li><strong>Still stuck?</strong> The work order goes back in the queue up to two more times.</li>
   <li><strong>Out of tries,</strong> it is skipped, and its Session gets one short message.</li>
 </ol>
@@ -91,7 +92,7 @@ chat. Those questions show up in the Needs you list on Home.</p>
 <aside class="manual-warning"><strong>Watch out:</strong> "the tests pass" is not the same as
 "done." Tests only check what someone thought to write a test for. A work order can pass every
 test it names and still miss the point of what you actually asked for — that's exactly the gap the
-validator, and you, are there to catch.</aside>
+validator's check, and your own look, are there to catch.</aside>
 
 <h2>You are the final judge</h2>
 
@@ -107,7 +108,7 @@ deciding the job is actually done.</p>
   <h2>What you learned</h2>
   <ul>
     <li>An agent can sound certain and still be wrong — checking is a separate step, done by
-    someone else.</li>
+    a separate run.</li>
     <li>A work order's checklist is written before the work starts, so "done" means the goal, not
     whatever got built.</li>
     <li>Tests are automatic checks a dev-lead runs itself, but they only catch what they were

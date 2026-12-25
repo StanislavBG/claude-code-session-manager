@@ -22,7 +22,7 @@ change — helps more than naming a technique.</p>
 <h3>3. Plan with /develop before anyone builds</h3>
 <p><a href="#meet-your-agency">Running /develop in any session turns a big idea into small, well-defined work
 orders</a> before any code gets written. Skipping that step to save time usually costs more of
-it later, once a dev-lead hits a decision only the plan should have made.</p>
+it later, once a dev-lead (sm, the app's own agent, on its building Mission) hits a decision only the plan should have made.</p>
 
 <h3>4. Keep work orders small</h3>
 <p>A <a href="#plans-and-scheduler">work order</a> with one clear goal is easy to check and easy
@@ -39,7 +39,7 @@ can't take its next step. A Needs review work order is different: the Scheduler 
 you can leave it alone.</p>
 
 <h3>6. Check the result yourself</h3>
-<p>Checklists, tests, and the validator filter out the obvious misses, but
+<p>Checklists, tests, and the validator (sm on its checking Mission) filter out the obvious misses, but
 <a href="#checking-the-work">whether the finished work solves your actual problem is still your
 call</a>. A verified verdict is strong evidence. It isn't a substitute for looking at what
 changed.</p>
@@ -102,8 +102,8 @@ Scheduler runs is refused your secret files. That covers your npm token, your SS
 your GitHub and cloud logins, and your Claude Code login file. The job's tools for reading and
 editing files are blocked from them.</p>
 <p>That first fence is a rule about tools, not a locked room. A job that writes a small script
-could still get around it. So two roles get a stronger fence: the validator and the dev-leads.
-They run inside an OS sandbox, a wall built by your computer's own operating system.</p>
+could still get around it. So two Missions get a stronger fence: checking and building.
+Their runs happen inside an OS sandbox, a wall built by your computer's own operating system.</p>
 <p>Inside that wall, a job can only write to its own copy of your project, your project's git
 history, its own temp folder, and a few cache folders. The validator can't reach the internet
 at all. A dev-lead can reach only the npm registry, where code packages come from.</p>

@@ -29,18 +29,21 @@ those words tell a struggling reader that they are the problem.
 - **Active voice.** "The Scheduler runs your work order," not "Your work order is run by the
   Scheduler."
 - **Everyday analogies — the agency metaphor.** This manual explains Session Manager as your own
-  small agency of AI agents:
+  small agency. It has one agent, sm, that takes on different Missions:
   - **You** are the client and the director — you decide what gets built and approve the work.
-  - **The architect** is the project lead — it plans, breaks work into pieces, and tracks it to
-    done.
-  - **Dev-leads** are the builders — each one takes a single, already-scoped piece of work and
-    builds it.
-  - **The validator** is quality control — it checks finished work against what was promised.
+  - **sm** is the agency's one agent — it does the work, one Mission at a time.
+  - **sm's Missions** are the kinds of work it takes on, each background one in a run of its own:
+    - **Planning** — breaks an idea into work orders and tracks them to done.
+    - **Building** — takes a single, already-scoped work order and builds it. A run on this
+      Mission is called a dev-lead.
+    - **Checking** — a separate run compares finished work against what was promised. A run on
+      this Mission is called the validator.
   - **The Scheduler** is the work calendar — it lines up work orders and runs them in the
     background, even while you're away.
 
-  Reach for this metaphor whenever a chapter introduces one of these roles, rather than inventing
-  a new one per chapter.
+  Reach for this metaphor whenever a chapter introduces one of these parts, rather than inventing
+  a new one per chapter. Explain "dev-lead" or "validator" as sm on that Mission at its first
+  mention in a chapter, and never call either one an agent, persona, role, worker or person.
 - **Explain every technical term on first use**, in the same sentence or the one after it — or
   link it to `#glossary` if a full explanation would derail the paragraph. Never assume a term
   from an earlier chapter is still fresh; a reader may start anywhere.
@@ -115,7 +118,7 @@ screenshot:
 ```html
 <ol class="manual-flow">
   <li><strong>You</strong> approve a Session.</li>
-  <li><strong>The architect</strong> plans and queues the work.</li>
+  <li><strong>/develop</strong> plans and queues the work.</li>
   <li><strong>The Scheduler</strong> runs it in the background.</li>
 </ol>
 ```
@@ -182,15 +185,14 @@ written here. A term that couldn't be verified against real source was dropped, 
 | Agents page | Where you browse, edit, and create the agent personas available on your machine (its Personas tab). | Agents |
 | Mission | What kind of work this Session is — the "how." It shapes how eagerly the agency queues follow-up work. | Mission |
 | Tags | The Agents page's read-only list of Missions and the agents connected to each; you connect an agent to a Mission on the agent itself. | Tags |
-| Architect | The agency's project lead — plans the work, breaks it into pieces, and tracks it to done. | — |
-| Dev-lead | One of the agency's builders — takes a single, already-scoped piece of work and builds exactly that. | — |
-| Validator | The agency's quality control — checks finished work against what was promised before it counts as done. | — |
+| Dev-lead | The name for sm on its building Mission, not a separate agent — takes a single, already-scoped piece of work and builds exactly that. | — |
+| Validator | The name for sm on its checking Mission, not a separate agent, and always a separate run from the one that built the work — checks finished work against what was promised before it counts as done. | — |
 | Scheduler | The agency's work calendar — lines up work orders and runs them, including while you're away. | Scheduler |
 | Work order (PRD) | One scheduled piece of work the Scheduler runs on its own, with everything it needs to finish written down. | PRD |
 | Queue | The list of work orders that are waiting, running, or finished. | — |
 | Needs review | A work order whose run ended but didn't check out; the Scheduler repairs it itself, so nothing is needed from you. | Needs review |
 | Being fixed | The Scheduler's count of Needs review work orders it is repairing. | Being fixed |
-| Needs you | Things that really want your attention: an open question from the architect, a Session to approve, a failed work order. | Needs you |
+| Needs you | Things that really want your attention: an open question from a session, a Session to approve, a failed work order. | Needs you |
 | Tool risk | One risk mark per tool; background work may not use an irreversible, money or public tool its work order doesn't clear. | Tool risk |
 | House rules | This manual's word for the standing instructions, settings, and permissions you give every Session. | — |
 | System Prompt | The house rules every Session reads before anything else — your standing instructions file. | CLAUDE.md |

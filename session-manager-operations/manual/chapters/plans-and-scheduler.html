@@ -8,8 +8,8 @@ what to run and when, and how you step in.</p>
 <h2>A work order is a written contract</h2>
 
 <p>When you run /develop in any session, it doesn't just start typing. It writes a work
-order first — a short, plain document with four parts, so a dev-lead can pick it up later and know
-exactly what to do.</p>
+order first — a short, plain document with four parts, so a dev-lead (sm, the app's own agent, on its
+building Mission) can pick it up later and know exactly what to do.</p>
 
 <table class="manual-table">
   <thead><tr><th>Part</th><th>What it holds</th></tr></thead>
@@ -75,7 +75,7 @@ other's changes. When one finishes cleanly, its result is folded back into your 
 didn't agree with its report. Maybe its tests failed, or its changes couldn't be folded in
 yet.</p>
 
-<p>The Scheduler retries the fold-in, asks the same dev-lead to finish, or sends a fresh agent to
+<p>The Scheduler retries the fold-in, asks the same dev-lead run to finish, or starts a fresh run to
 find the cause and fix it. These work orders sit under <strong>Being fixed</strong>. The
 <strong>Needs you</strong> count beside it leaves them out and counts only work that wants your
 eyes, such as a failed work order.</p>
@@ -106,7 +106,7 @@ goes back on hold instead of into Needs review.</aside>
 
 <h2>A second opinion before a big plan runs</h2>
 
-<p>A plan written by one agent can carry that agent's blind spots. So a bigger plan gets an
+<p>A plan written by one session can carry that session's blind spots. So a bigger plan gets an
 independent review before any of its work orders start. A plan is held for review when it has
 three or more work orders, or when any one of them depends on another in the same plan. A
 single work order, or two with no link between them, skips the review and runs as usual.</p>
@@ -116,8 +116,9 @@ plan-review</code>. No agent works on them yet.</p>
 
 <h3>Who reviews</h3>
 
-<p>The reviewer is a different persona, <strong>plan-reviewer</strong>, and it never runs on the same
-model family as the agent that wrote the plan. It is read-only: it edits no work order and no code,
+<p>The reviewer is sm on its plan review Mission, in a run of its own called
+<strong>plan-reviewer</strong>. It never runs on the same model family as the session that wrote the
+plan. It is read-only: it edits no work order and no code,
 and it queues nothing. It reads every work order in the plan, checks each against a fixed
 checklist, and marks each one <code>ok</code>, <code>amend</code>, or <code>block</code>. Each
 finding comes with a concrete suggested edit.</p>

@@ -12,13 +12,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // over a stub window.api shaped like the character-sheet design's sample data (12 personas: 3 undecided,
 // 7 equipped, 1 bare, 1 unbound; an armory with built-ins, 3 MCP servers, 2 packs, risk marks) and writes
 // one PNG per frame x scheme at the design's page-area size (1592x1040):
-//   roster, sheet, sheet-list-expanded, armory-drag, mcp-powers, undecided, shadowed-notice  -> <frame>-light.png / -dark.png
+//   roster, sheet, sheet-list-expanded, armory-drag, mcp-powers, undecided, shadowed-notice,
+//   claude-card, claude-page, missions, tools  -> <frame>-light.png / -dark.png
 //
 // REFERENCE: session-manager-operations/design-mocks/agent-character-sheet/renders/ (light, 1592x1040):
 //   roster=1a-roster  sheet=1b-sheet-workbench  armory-drag=1e-armory-mid-drag  mcp-powers=1f-mcp-powers
 //   undecided=1g-undecided-first-run
 // Since the simplified sheet, shots 1b, 1e and 1g intentionally differ from their reference renders by
 // decision: one This agent card (no separate loadout choice) and the Root card top-right.
+// REFERENCE for the last four: session-manager-operations/design-mocks/agents-missions-tools/renders/ (light):
+//   claude-card=agents  claude-page=claude  missions=missions  tools=tools
+// Those renders are 1328 px wide (these shots are 1592), so compare them for layout and copy, not pixels.
+// Rules and row lists: that folder's DESIGN_SPEC.md; its names and numbers are samples.
 // HOW TO COMPARE: run this spec, open each light PNG beside its reference render (same size) and check
 // layout, labels, counts and states against DESIGN_SPEC.md (deliberate deviations listed there); dark is
 // checked for legibility only. Output folder: ./shotsOutDir.ts (default test-results/agent-sheet/,
@@ -53,6 +58,11 @@ const openSheet = (name: string) => async (page: Page) => {
   const gear = await top('agent-floor-row'); const pers = await top('agent-personality')
   if (!(gear.y < pers.y)) throw new Error('gear must sit above personality (centre column)')
 }
+
+const MISSIONS_TOOLS_RENDERS = 'session-manager-operations/design-mocks/agents-missions-tools/renders'
+
+const switchView = (page: Page, label: 'Missions' | 'Tools') =>
+  page.getByTestId('agent-view-switch').getByRole('button', { name: label, exact: true }).click()
 
 const FRAMES: Frame[] = [
   { name: 'roster', testid: 'agent-roster', reference: '1a-roster.png', setUp: async (page) => { await page.getByTestId('agent-card').first().waitFor() } },
@@ -108,6 +118,22 @@ const FRAMES: Frame[] = [
     await expect(page.getByTestId('agent-row-upgrade-architect')).toBeVisible()
     await page.getByTestId('persona-upgrade-notice').locator('summary').click()
     await expect(page.locator('[data-testid="persona-upgrade-notice"] [data-diff="add"]').first()).toBeVisible() } },
+  // Plain claude: the pinned first roster card, then its read-only page with the context structure.
+  { name: 'claude-card', testid: 'agent-roster', reference: `${MISSIONS_TOOLS_RENDERS}/agents.png`, setUp: async (page) => { await page.getByTestId('claude-agent-card').waitFor() } },
+  { name: 'claude-page', testid: 'agent-roster', reference: `${MISSIONS_TOOLS_RENDERS}/claude.png`, setUp: async (page) => {
+    await page.getByTestId('claude-agent-card').click()
+    await page.getByTestId('claude-agent-page').waitFor()
+    await page.getByTestId('context-structure').waitFor()
+    await page.getByTestId('context-bar').waitFor() } },
+  // Both views carry their testid while still loading: also wait for a row that needs the data.
+  { name: 'missions', testid: 'agent-roster', reference: `${MISSIONS_TOOLS_RENDERS}/missions.png`, setUp: async (page) => {
+    await switchView(page, 'Missions')
+    await page.getByTestId('missions-view').waitFor()
+    await page.getByTestId('mission-card-job-dev-lead').waitFor() } },
+  { name: 'tools', testid: 'agent-roster', reference: `${MISSIONS_TOOLS_RENDERS}/tools.png`, setUp: async (page) => {
+    await switchView(page, 'Tools')
+    await page.getByTestId('tools-view').waitFor()
+    await page.getByTestId('tools-section-servers').waitFor() } },
 ]
 
 let browser: Browser

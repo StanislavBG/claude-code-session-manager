@@ -12,11 +12,12 @@ describe('mcpReachWarnings', () => {
   it('warns for an undefined server', () => {
     const w = mcpReachWarnings(input(), { resolve, readPersonaServers: () => ['nope'] });
     expect(w).toHaveLength(1);
-    expect(w[0]).toContain('nope');
+    expect(w[0].startsWith('MCP server `nope` of the mission or agent is not defined in')).toBe(true);
     expect(w[0]).toContain('capability_unknown');
   });
   it('warns for a credentialed server', () => {
     const w = mcpReachWarnings(input(), { resolve, readPersonaServers: () => ['cred'] });
+    expect(w[0].startsWith('MCP server `cred` of the mission or agent is credential-bearing')).toBe(true);
     expect(w[0]).toContain('capability_credentialed');
   });
   it('warns when a riskTools server is not in the persona', () => {

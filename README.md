@@ -25,7 +25,7 @@
 
 ## Features
 
-A **session** (in code: an Epic) is one unit of work. A **Mission** is the kind of work. An **agent** is what a run can reach, such as tools and MCP servers. A mission is the job it does. A **worktree** is a copy of the repo on its own git branch. A **PRD** is a written work order that the scheduler runs.
+A **session** (in code: an Epic) is one unit of work. An **agent** is what a run can reach, such as tools and MCP servers. A **mission** is the job it does: the kind of work and its instructions. A **worktree** is a copy of the repo on its own git branch. A **PRD** is a written work order that the scheduler runs.
 
 ### Sessions
 

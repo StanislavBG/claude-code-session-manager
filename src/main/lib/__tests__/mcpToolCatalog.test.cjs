@@ -617,6 +617,12 @@ test('scheduler_update_prd frontmatter patch accepts riskTools (array of strings
   expect(rt.description).toMatch(/scheduler_create_prd/);
 });
 
+test('scheduler_update_prd frontmatter patch says what agentType names', () => {
+  const update = TOOLS.find((t) => t.name === 'scheduler_update_prd');
+  const { description } = update.inputSchema.properties.frontmatter.properties.agentType;
+  expect(description.startsWith('WHO executes this PRD: a mission id or an agent name')).toBe(true);
+});
+
 test('video kinds, exports and persona: project_video_write, project_character_write and session_manager_help name them', () => {
   const textOf = (n) => composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === n));
   const video = textOf('project_video_write');

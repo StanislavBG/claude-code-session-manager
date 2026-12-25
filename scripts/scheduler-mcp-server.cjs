@@ -985,7 +985,7 @@ const TOOLS = [
             sourcePromptId: { type: 'string' },
             sourceTabId: { type: 'string' },
             tag: { type: 'string', enum: PRD_WORK_TYPES },
-            agentType: { type: 'string', description: 'WHO executes this PRD a mission id or an agent name — patchable after creation too, see scheduler_create_prd' },
+            agentType: { type: 'string', description: 'WHO executes this PRD: a mission id or an agent name — patchable after creation too, see scheduler_create_prd' },
             quietMachine: { type: 'boolean', description: 'Optional: the exclusive machine-wide quiet lease flag (see scheduler_create_prd) — patchable after creation too' },
             dependsOn: { type: 'array', items: { type: 'string' }, description: 'Optional: replaces the dependsOn list; an explicit empty array CLEARS it — see scheduler_create_prd' },
             disposition: { type: 'string', enum: ['append', 'new-head'], description: 'Optional: patches the recorded wave-authoring decision — see scheduler_create_prd' },

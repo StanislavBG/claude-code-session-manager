@@ -24,9 +24,9 @@ function mcpReachWarnings(input, deps) {
     const out = [];
     for (const name of personaServers) {
       if (Object.prototype.hasOwnProperty.call(credentialed || {}, name)) {
-        out.push(`MCP server of the mission or agent \`${name}\` is credential-bearing (${credentialed[name]}) — the job will park capability_credentialed. Move the secret to a vault ref (environment profile) or drop the server from the mission or agent.`);
+        out.push(`MCP server \`${name}\` of the mission or agent is credential-bearing (${credentialed[name]}) — the job will park capability_credentialed. Move the secret to a vault ref (environment profile) or drop the server from the mission or agent.`);
       } else if (!Object.prototype.hasOwnProperty.call(known || {}, name)) {
-        out.push(`MCP server of the mission or agent \`${name}\` is not defined in ~/.claude.json, <cwd>/.mcp.json or the local project scope for this cwd — the job will park capability_unknown. Define the server there or remove it from its tools/mcpServers.`);
+        out.push(`MCP server \`${name}\` of the mission or agent is not defined in ~/.claude.json, <cwd>/.mcp.json or the local project scope for this cwd — the job will park capability_unknown. Define the server there or remove it from its tools/mcpServers.`);
       }
     }
     const seen = new Set();

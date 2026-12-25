@@ -4,6 +4,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { AgentLibrary } from '../../AgentLibrary'
+import { changedFields } from '../AgentSheet'
+import { toDraft } from '../AgentDetail'
 import { useSessions } from '../../../../state/sessions'
 import { __resetModelCatalogForTests } from '../../../../lib/useModelCatalog'
 import type { AgentPersona } from '../../../../../preload/api'
@@ -76,6 +78,23 @@ describe('AgentSheet header summary', () => {
   it('Equipped counts tools, servers and packs', async () => {
     const el = await mount(persona('equipped', ['Read', 'Grep', 'mcp__blender__a', 'mcp__blender__b'], { packs: ['p1'] }))
     expect(badge(el)).toBe('Equipped · 2 tools · 1 server · 1 pack')
+  })
+})
+
+describe('AgentSheet missions wording', () => {
+  it('says missions, never tags, in the details section', async () => {
+    const el = await mount(persona('bare', []))
+    const details = el.querySelector('[data-testid="agent-details"]')!
+    const text = details.textContent!
+    expect(text).toContain('edit name · colour · missions')
+    expect(text).toContain('no missions')
+    expect(text).toContain('Missions this agent is offered in New Session. See them all under Missions.')
+    expect([...details.querySelectorAll('*')].some((n) => n.children.length === 0 && n.textContent === 'missions')).toBe(true)
+    expect(el.textContent).not.toMatch(/\btags\b/i)
+  })
+  it('names a changed mission list "missions" in the unsaved-changes labels', () => {
+    const saved = persona('bare', [])
+    expect(changedFields({ ...toDraft(saved), tags: ['bug'] }, saved, false)).toEqual(['missions'])
   })
 })
 

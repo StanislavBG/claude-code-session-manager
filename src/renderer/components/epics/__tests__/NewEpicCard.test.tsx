@@ -351,6 +351,11 @@ describe('NewEpicCard', () => {
     expect(el.querySelector('[data-testid="new-epic-agent-debugger"]')).not.toBeNull()
   })
 
+  it('the Mission control title points at the Agents page, under Missions', () => {
+    const el = mount(<NewEpicCard onCreated={vi.fn()} onCancel={vi.fn()} />)
+    expect(el.querySelector('[title="The session\'s mission. See them all on the Agents page, under Missions. Sets how eagerly /develop fires."]')?.textContent).toBe('Mission')
+  })
+
   it('warns inline when the selected Actor is executorOnly, and not for sm', async () => {
     const base = { description: 'x', tools: [], model: null, effort: null, color: null, tags: [], projects: [], action: null, actionLabel: null, path: '', body: '', shadowedIn: [] }
     listPersonasSpy.mockResolvedValue([

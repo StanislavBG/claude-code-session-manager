@@ -27,7 +27,7 @@ import { loadoutOf, type LoadoutState } from './AgentRoster'
 /**
  * Agent character sheet — frame 1b "workbench" (DESIGN_SPEC.md): a collapsible agent list column (a
  * 64 px avatar rail by default, the 316 px list when expanded — deviation 1), and the sheet itself:
- * header (avatar, name, loadout badge + counts, `edited`, class line + tags,
+ * header (avatar, name, loadout badge + counts, `edited`, class line + missions,
  * Duplicate, ⋯), DESCRIPTION, STATS, PERSONALITY & GROUNDING preview (Open editor = the shared
  * DocumentEditorPane, full screen), the Gear (GearPanel) card in the centre column, a right column with the machine-wide RootRulesCard, and the bottom save bar. Save / revert / delete /
  * duplicate go through the same AgentLibrary handlers and IPC calls as before.
@@ -196,7 +196,7 @@ function AgentContextSection({ name, onClaude }: { name: string; onClaude: boole
 
 const FIELD_LABELS: Array<[keyof Draft, string]> = [
   ['name', 'name'], ['description', 'description'], ['tools', 'tools'], ['model', 'model'], ['effort', 'effort'],
-  ['color', 'colour'], ['tags', 'tags'], ['body', 'personality'], ['agentCli', 'runs on'], ['agentCliModel', 'CLI model'], ['environment', 'sandbox'],
+  ['color', 'colour'], ['tags', 'missions'], ['body', 'personality'], ['agentCli', 'runs on'], ['agentCliModel', 'CLI model'], ['environment', 'sandbox'],
 ]
 
 /** Changed field labels of the draft against the saved persona (a new draft: every field is new). */
@@ -309,10 +309,10 @@ export function AgentSheet({
             </div>
         <details data-testid="agent-details" open={isNew || undefined} className="group mt-1">
           <summary className="cursor-pointer select-none flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-faint">
-            <span>edit name · colour · tags</span>
+            <span>edit name · colour · missions</span>
             <span className="normal-case tracking-normal font-normal font-mono text-fg-dim flex items-center gap-1.5">
               {obj.color && <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: COLOR_SWATCH[obj.color] }} />}
-              {obj.color || 'no colour'} · {obj.tags.length ? obj.tags.map((t) => `#${t}`).join(' ') : 'no tags'}
+              {obj.color || 'no colour'} · {obj.tags.length ? obj.tags.map((t) => `#${t}`).join(' ') : 'no missions'}
             </span>
           </summary>
           <div className="flex flex-col gap-3 pt-3">
@@ -348,7 +348,7 @@ export function AgentSheet({
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <RowLabel>tags</RowLabel>
+              <RowLabel>missions</RowLabel>
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap gap-1.5">
                   {TAG_LIBRARY.map((t) => {
@@ -369,7 +369,7 @@ export function AgentSheet({
                   })}
                 </div>
                 <div className="text-[11px] text-fg-faint mt-1 leading-snug">
-                  Session mission tags this persona is associated with — shown as the default agent on the Tags tab.
+                  Missions this agent is offered in New Session. See them all under Missions.
                 </div>
               </div>
             </div>

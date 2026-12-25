@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { TOUR_STEPS } from '../tourSteps'
+import { getNavItemsForFace } from '../navGroups'
 
 const RENDERER_ROOT = join(__dirname, '..', '..')
 
@@ -67,6 +68,16 @@ describe('TOUR_STEPS', () => {
     expect(body).not.toMatch(/\bEpics?\b/)
     // The footer carries no model pill (that moved to Agent Library).
     expect(body).not.toMatch(/restart-app/)
+  })
+
+  it('the sidebar step names Home rows that exist, not retired ones', () => {
+    const body = TOUR_STEPS.find((s) => s.id === 'leftnav')!.body
+    const homeLabels = getNavItemsForFace('home').map((i) => i.label)
+    for (const label of ['Guild Hall', 'History', 'Claude config']) {
+      expect(homeLabels).toContain(label)
+      expect(body).toContain(label)
+    }
+    expect(body).not.toMatch(/Dashboard|Settings|Skills|Agent Library|Tag Library/)
   })
 
   it('voice step is centered with no target (no Home-shell voice control)', () => {

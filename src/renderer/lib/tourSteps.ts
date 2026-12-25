@@ -57,7 +57,7 @@ export const TOUR_STEPS: ReadonlyArray<TourStep> = [
   {
     id: 'leftnav',
     title: 'The sidebar follows the tab',
-    body: 'On Home it shows machine-wide screens — Dashboard, History, Settings, Skills, Agent Library, Tag Library. On a project tab it swaps to that project: Project Home, Sessions, Scheduler, Memory.',
+    body: 'On Home it shows machine-wide screens — Guild Hall, History, Claude config. On a project tab it swaps to that project: Project Home, Sessions, Scheduler, Memory.',
     target: '[data-testid="tour-leftnav"]',
     position: 'right',
   },

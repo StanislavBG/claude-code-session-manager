@@ -114,7 +114,7 @@ interface AutosaveSnap {
  * Centered New Epic creation card — replaces ProjectsLanding's "New starting
  * prompt" form, rendered in the right pane (not a modal). Two independent
  * selections ground the session: AGENT (who runs it — Agent Library, left
- * column) and MISSION (what it's for — Tag Library, right column), never one
+ * column) and MISSION (what it's for — Missions, right column), never one
  * conflated picker. An "advanced" toggle flips the card to a read-only
  * grounding board (lib/groundingBoard.ts) showing the real System/Project/
  * Local context this Epic's session will load. Design:
@@ -992,7 +992,7 @@ export function NewEpicCard({
                 <div className="min-w-0">
                   <div
                     className="mb-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-fg-faint"
-                    title="The session's mission — from the Tag Library. Sets how eagerly /develop fires."
+                    title="The session's mission. See them all on the Agents page, under Missions. Sets how eagerly /develop fires."
                   >
                     Mission
                   </div>
@@ -1264,7 +1264,7 @@ export function NewEpicCard({
               {/* Agent has no effect on /develop today — only the Mission tag does
                   (tagLibrary.ts's developEagerness/developsVia). Stated here,
                   explicitly, so it's obvious at Epic-creation time rather than only
-                  discoverable in the separate Tag Library nav tab. */}
+                  discoverable on the Agents page, under Missions. */}
               <div className="mt-1.5 border-t border-rule pt-1.5 font-mono text-[11px] text-fg-faint">
                 /develop:{' '}
                 {!developLoop ? (

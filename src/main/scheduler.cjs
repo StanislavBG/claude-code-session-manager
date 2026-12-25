@@ -152,6 +152,8 @@ const { identity: procIdentityOf, isDifferentProcess } = require('./lib/process/
 const jobLeftovers = require('./lib/scheduler/jobLeftovers.cjs');
 const planReviewHold = require('./scheduler/planReviewHold.cjs');
 const planReviewStore = require('./lib/scheduler/planReviewStore.cjs');
+const chatReportStore = require('./lib/epic/chatReportStore.cjs');
+const { applyReportResult } = require('./lib/epic/reportHandlerApply.cjs');
 const { buildPlanReviewInput, planReviewScopeFromPrd, clipObjective } = require('./lib/epic/planReviewInput.cjs');
 const { harvestPlanRecords, saveValidatorVerdicts } = require('./lib/scheduler/planRecordHarvest.cjs');
 const artifactStore = require('./lib/epic/artifactStore.cjs');
@@ -1886,6 +1888,10 @@ function heartbeatTick(deps = {}) {
   // Deliver held scheduler turns once the hold has cleared (no-op while held).
   guard('held-scheduler-turns-drain', () => {
     const run = deps.drainHeldSchedulerTurns ?? drainHeldSchedulerTurns;
+    Promise.resolve(run()).catch(() => {});
+  });
+  guard('orphan-reports', () => {
+    const run = deps.recoverOrphanReports ?? recoverOrphanReports;
     Promise.resolve(run()).catch(() => {});
   });
   return entry;
@@ -3878,6 +3884,117 @@ async function drainHeldSchedulerTurns(deps = {}) {
   }
 }
 
+const REPORT_HANDLER_PENDING_MS = 60 * 60 * 1000;
+const REPORT_RESEND_WAIT_MS = 30 * 60 * 1000;
+const REPORT_ACCEPTED = new Set(['sent', 'queued', 'held']);
+const REPORT_UNDELIVERABLE = new Set(['completed', 'unknown-target']);
+// handlerSlug -> when a send got no answer. It may still arrive, so it is not
+// repeated on every tick.
+const reportSendTimeouts = new Map();
+/** The sweep in progress, or null. harvestReportHandler waits for it. */
+let orphanReportSweep = null;
+
+/** Ms when the row last became pending; NaN when no stamp is readable. */
+function pendingSinceMs(row) {
+  const history = Array.isArray(row.statusHistory) ? row.statusHistory : [];
+  const last = history.filter((h) => h?.to === 'pending').pop();
+  return Date.parse(last?.at ?? row.queuedAt ?? '');
+}
+
+/** Slugs whose job can still deliver a result: running, or pending under 60 minutes. */
+function liveReportHandlerSlugs(rows, now) {
+  return rows
+    .filter((r) => r.status === 'running'
+      || (r.status === 'pending' && now - pendingSinceMs(r) < REPORT_HANDLER_PENDING_MS))
+    .map((r) => r.slug);
+}
+
+function orphanReportText(entry) {
+  const lead = `The fresh session handling this automatic report (job ${entry.handlerSlug}) ended without a result.`;
+  const warning = entry.actionsMayBeApplied
+    ? ' Some of its actions may already be applied, so check the queue first.'
+    : '';
+  return `${lead}${warning}\n\n${entry.prompt}`;
+}
+
+/** Stop a job that has not started. A refused cancel is logged; the report is sent anyway. */
+async function cancelPendingHandler(row, cancelRow) {
+  try {
+    const res = await cancelRow(row);
+    if (res?.ok !== true) console.error('[scheduler] orphan report: cancel refused', row.slug, res?.error);
+  } catch (e) {
+    console.error('[scheduler] orphan report: cancel failed', row.slug, e?.message ?? e);
+  }
+}
+
+async function returnOrphanReport(entry, row, deps) {
+  const { store, now } = deps;
+  if (row?.status === 'pending') await cancelPendingHandler(row, deps.cancelRow);
+  // The job may have settled its report while earlier ones were being sent.
+  if (store.findByHandler(entry.handlerSlug)?.state !== entry.state) return;
+  const sent = await deps.sendPrompt(entry.epicId, orphanReportText(entry), {
+    sessionId: entry.sessionId, cwd: entry.cwd, origin: 'scheduler', heldKind: 'scheduler-notice',
+  });
+  if (REPORT_ACCEPTED.has(sent?.disposition)) {
+    store.markSent(entry.handlerSlug);
+    reportSendTimeouts.delete(entry.handlerSlug);
+  } else if (sent?.disposition === 'refused' && REPORT_UNDELIVERABLE.has(sent.reason)) {
+    store.markSent(entry.handlerSlug);
+    await deps.appendEvent(
+      entry.cwd,
+      entry.epicId,
+      `Automatic report (${entry.kind}) from job ${entry.handlerSlug} could not reach this chat (${sent.reason}). It will not be sent again.`,
+      { prdSlug: entry.handlerSlug },
+    );
+  } else if (sent?.reason === 'timeout') {
+    reportSendTimeouts.set(entry.handlerSlug, now);
+  }
+}
+
+async function sweepOrphanReports(deps) {
+  const store = deps.store ?? chatReportStore;
+  const now = (deps.now ?? Date.now)();
+  const isFinalizing = deps.isFinalizing ?? ((slug) => runningSet.has(slug));
+  const readRows = deps.readRows ?? (async () => (await readQueue()).jobs || []);
+  const sendDeps = {
+    store,
+    now,
+    // 'clear' frees a later handler that waits for this one.
+    cancelRow: deps.cancelRow
+      ?? ((row) => remote.cancelJob(row.slug, { cwd: row.cwd, dependents: { action: 'clear' } })),
+    sendPrompt: deps.sendPrompt ?? enqueueExternalPrompt,
+    appendEvent: deps.appendEvent ?? appendResponseEventIfKnown,
+  };
+  store.prune({ now });
+  if (!store.orphans({ now }).length) return; // The usual case: no queue read.
+  const rows = await readRows();
+  for (const entry of store.orphans({ liveSlugs: liveReportHandlerSlugs(rows, now), now })) {
+    const slug = entry.handlerSlug;
+    // A row turns terminal a moment before its result is harvested.
+    if (isFinalizing(slug) || now - (reportSendTimeouts.get(slug) ?? -Infinity) < REPORT_RESEND_WAIT_MS) continue;
+    try {
+      await returnOrphanReport(entry, rows.find((r) => r.slug === slug), sendDeps);
+    } catch (e) {
+      console.error('[scheduler] orphan report not returned', slug, e?.message ?? e);
+    }
+  }
+}
+
+/**
+ * recoverOrphanReports(deps?) → Promise<void>
+ *
+ * Send back to its chat every automatic report whose report-handler job is gone
+ * (parked, cancelled, archived, lost in a crash, never started) or stopped
+ * half-way. A send that is not accepted leaves the report open for a later tick.
+ * Single-flight. Never rejects. Deps are injectable for tests.
+ */
+function recoverOrphanReports(deps = {}) {
+  orphanReportSweep ??= sweepOrphanReports(deps)
+    .catch((e) => { console.error('[scheduler] recoverOrphanReports error', e?.message ?? e); })
+    .finally(() => { orphanReportSweep = null; });
+  return orphanReportSweep;
+}
+
 let cancelToken = { cancelled: false };
 // Last memory-gate observation; included in snapshot for renderer visibility.
 let lastMemGate = null;
@@ -5459,6 +5576,9 @@ async function notifyOriginatingTab(job, {
     if (job.agentType === 'plan-reviewer' && (job.status === 'completed' || job.status === 'failed' || job.status === 'needs_review')) {
       await harvestPlanReview(job, epicId, logPath, { readStructured: readStructuredFromLog, readModel: readModelFromLog, sendPrompt, rows: planReviewRows, store: planReviewStoreImpl });
     }
+    if (job.agentType === 'report-handler' && isNotifiableTerminalStatus(job.status)) {
+      await harvestReportHandler(job, logPath, { readStructured: readStructuredFromLog, sendPrompt, appendEvent: appendResponseEvent });
+    }
     if (epicId) {
       // PRD 986: the check-in event is born validation:'unvalidated' — never
       // 'verified' — regardless of the job's self-reported outcome. The
@@ -5513,6 +5633,47 @@ async function notifyOriginatingTab(job, {
     sendPrompt(targetTabId, message, { origin: 'scheduler', heldKind: 'job-notice' });
   } catch (e) {
     console.error('[scheduler] notifyOriginatingTab error', job?.slug, e);
+  }
+}
+
+/**
+ * The queue actions a report-handler result may ask for, bound to the report's
+ * project and Epic.
+ */
+function reportHandlerActions({ cwd, epicId }, readRows = async () => (await readQueue()).jobs || []) {
+  return {
+    // No internalMint: these PRDs are model-written, so the cross-Epic duplicate
+    // guard and every authoring check apply.
+    createPrds: (entries) => prdCreate.createPrdBatch(entries, remote),
+    getPrd: async (slug) => {
+      const prd = await remote.getPrdParsed(slug, cwd);
+      if (!prd.ok) return null;
+      return { epicId: prd.frontmatter.sourcePromptId || prd.frontmatter.epicId, body: prd.body };
+    },
+    updatePrd: (args) => remote.updatePrd(args),
+    releasePlan: async ({ validateSlug, accepted, rejected }) => {
+      const row = (await readRows()).find((r) => r.slug === validateSlug && r.cwd === cwd);
+      if (row?.agentType !== 'validator' || (row.sourcePromptId || row.epicId) !== epicId) {
+        throw new Error(`${validateSlug} is not a validator job of this Epic`);
+      }
+      return planReviewStore.recordPlanRelease({ cwd, epicId, validateSlug, by: 'planner', accepted, rejected });
+    },
+  };
+}
+
+/** Apply the result of a finished report-handler job. Never throws. */
+async function harvestReportHandler(job, logPath, { readStructured, sendPrompt, appendEvent }) {
+  // A sweep may be sending this very report: let it settle first.
+  if (orphanReportSweep) await orphanReportSweep;
+  try {
+    const entry = chatReportStore.findByHandler(job.slug);
+    if (!entry) return;
+    const res = await applyReportResult({ job, structured: readStructured(logPath) }, {
+      store: chatReportStore, ...reportHandlerActions(entry), sendPrompt, appendEvent,
+    });
+    if (res.error) console.error(`[scheduler] harvestReportHandler: ${job.slug} ${res.action} — ${res.error}`);
+  } catch (e) {
+    console.error('[scheduler] harvestReportHandler error', job?.slug, e);
   }
 }
 
@@ -16728,6 +16889,7 @@ async function init() {
     // Once after boot reconciliation: deliver any turns held across a restart
     // whose hold has since cleared (never rejects).
     drainHeldSchedulerTurns();
+    recoverOrphanReports();
   } catch (e) {
     console.error('[scheduler] boot phase failed — starting timers anyway:', e?.message);
     try {
@@ -18173,6 +18335,9 @@ module.exports = {
   registerAdminRoutes,
   notifyOriginatingTab,
   drainHeldSchedulerTurns,
+  liveReportHandlerSlugs,
+  recoverOrphanReports,
+  reportHandlerActions,
   flushDueReviewNotices,
   isNotifiableTerminalStatus,
   armSettleAfterValidatorBudgetKill,

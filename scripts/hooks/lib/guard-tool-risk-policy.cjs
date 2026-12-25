@@ -288,7 +288,7 @@ function environmentWebToolDenial(payload, env, deps) {
       : `environment '${envId}' does not allow ${toolName}`;
     return [
       `Blocked: ${toolName} — ${why}.`,
-      `A persona that needs the open web declares \`environment: open-web\` in its frontmatter.`,
+      `A mission or agent that needs the open web declares \`environment: open-web\` in its frontmatter.`,
       'Do not work around this refusal (no curl, wget or other tool for the same fetch); stop and report that this step needs the open web.',
     ].join(' ');
   } catch (e) {

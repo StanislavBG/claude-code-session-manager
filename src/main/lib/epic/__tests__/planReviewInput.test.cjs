@@ -103,7 +103,7 @@ describe('clipObjective', () => {
     expect(r.cut).toBe(true);
     const [body, marker] = [r.text.slice(0, r.shown), r.text.slice(r.shown + 1)];
     expect(lines).toContain(body.split('\n').pop());
-    expect(marker).toBe(`[Epic opening prompt cut at ${r.shown} of ${r.total} characters. Full text: /ops/prompt-sessions/index.json sessions["e1"].openingPrompt; persona: /p/bilko-ceo.md]`);
+    expect(marker).toBe(`[Epic opening prompt cut at ${r.shown} of ${r.total} characters. Full text: /ops/prompt-sessions/index.json sessions["e1"].openingPrompt; agent file: /p/bilko-ceo.md]`);
   });
   it('leaves an under-cap prompt unchanged', () => {
     expect(clipObjective('short', 2000, src)).toEqual({ text: 'short', cut: false, shown: 5, total: 5 });
@@ -117,7 +117,7 @@ describe('clipObjective', () => {
   });
   it('omits persona clause without personaPath', () => {
     const r = clipObjective('x '.repeat(2000), 2000, { indexPath: '/i.json', epicId: 'e' });
-    expect(r.text).not.toContain('persona:');
+    expect(r.text).not.toContain('agent file:');
     expect(r.text.endsWith('.openingPrompt]')).toBe(true);
   });
   it('keeps at least cap/2 after a short sentence then a long line', () => {

@@ -32,7 +32,7 @@ describe('readEpicGoalForPlanReview', () => {
     expect(lines).toContain(parts[parts.length - 1]);
     expect(marker).toContain(t.indexPath);
     expect(marker).toContain('sessions["e1"]');
-    expect(marker).toContain(`persona: ${persona}`);
+    expect(marker).toContain(`agent file: ${persona}`);
     expect(marker.startsWith('[Epic opening prompt cut at')).toBe(true);
   });
 
@@ -43,7 +43,7 @@ describe('readEpicGoalForPlanReview', () => {
     fs.writeFileSync(path.join(t.projectDir, 'dev-lead.md'), '# p');
     const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
     expect(out).toContain('[Epic opening prompt cut at');
-    expect(out).not.toContain('persona:');
+    expect(out).not.toContain('agent file:');
   });
 
   it('prefers the global persona over the project one', () => {
@@ -52,7 +52,7 @@ describe('readEpicGoalForPlanReview', () => {
     fs.writeFileSync(glob, 'g');
     fs.writeFileSync(path.join(t.projectDir, 'dev-lead.md'), 'p');
     const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
-    expect(out).toContain(`persona: ${glob}]`);
+    expect(out).toContain(`agent file: ${glob}]`);
   });
 
   it('falls back to a project-only persona', () => {
@@ -60,7 +60,7 @@ describe('readEpicGoalForPlanReview', () => {
     const proj = path.join(t.projectDir, 'dev-lead.md');
     fs.writeFileSync(proj, 'p');
     const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
-    expect(out).toContain(`persona: ${proj}]`);
+    expect(out).toContain(`agent file: ${proj}]`);
   });
 
   it('returns a short prompt whole with no marker', () => {
@@ -74,7 +74,7 @@ describe('readEpicGoalForPlanReview', () => {
     fs.writeFileSync(path.join(t.cwd, 'x.md'), 'x');
     const out = readEpicGoalForPlanReview(t.cwd, 'e1', { projectDir: t.projectDir, globalDir: t.globalDir });
     expect(out).toContain('[Epic opening prompt cut at');
-    expect(out).not.toContain('persona:');
+    expect(out).not.toContain('agent file:');
   });
 
   it('returns the title only when there is no openingPrompt', () => {

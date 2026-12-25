@@ -130,6 +130,7 @@ describe('web tools denied/allowed by environment (guard-tool-risk)', () => {
     expect(denied(out)).toBe(true);
     expect(out.hookSpecificOutput.permissionDecisionReason).toMatch(/environment 'headless-default' does not allow WebFetch/);
     expect(out.hookSpecificOutput.permissionDecisionReason).toMatch(/environment: open-web/);
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain('A mission or agent that needs the open web declares');
     expect(records).toEqual([{
       kind: 'environment_would_block', slug: '3805-job', persona: 'dev-lead', environment: 'headless-default',
       what: 'webfetch_not_allowed', detail: 'https://example.com/a', mode: 'enforce',

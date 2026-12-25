@@ -178,7 +178,7 @@ function clipObjective(text, cap, sources = {}) {
   const shown = kept.length;
   let marker = `[${sources.label || 'Epic opening prompt'} cut at ${shown} of ${total} characters`;
   if (sources.indexPath && sources.epicId) marker += `. Full text: ${sources.indexPath} sessions["${sources.epicId}"].openingPrompt${sources.storedOrderNote || ''}`;
-  if (sources.personaPath) marker += `; persona: ${sources.personaPath}`;
+  if (sources.personaPath) marker += `; agent file: ${sources.personaPath}`;
   marker += ']';
   return { text: `${kept}\n${marker}`, cut: true, shown, total };
 }

@@ -6,6 +6,7 @@ import { ProjectFeedbackInbox, reporterLabel } from '../ProjectFeedbackInbox'
 import { useSiteFeedback } from '../../../../state/siteFeedback'
 import { usePromptSessions } from '../../../../state/promptSessions'
 import { useToast } from '../../../../state/toast'
+import { GOAL_TEXT_MAX_CHARS } from '../../../../lib/epicIntake'
 
 vi.mock('../../../../lib/launchSession', () => ({ resolvePersonaBody: vi.fn(async () => null) }))
 import type {
@@ -426,6 +427,41 @@ describe('ProjectFeedbackInbox Open as Epic', () => {
     act(() => openBtn(el).click())
     await flush()
     expect(createPromptSession).toHaveBeenCalledTimes(1)
+  })
+
+  describe('with a report too long for the goal', () => {
+    const saveBinary = vi.fn()
+    beforeEach(() => {
+      saveBinary.mockReset().mockResolvedValue({ ok: true })
+      ;(window as unknown as { api: Record<string, unknown> }).api.files = { saveBinary }
+      const console = Array.from({ length: 20 }, (_, i) => ({
+        level: 'error' as const, message: `Error ${i}`, timestamp: '2026-11-23T00:00:00Z', count: 1, stack: 's'.repeat(2000),
+      }))
+      sf.inboxGet.mockResolvedValueOnce({ ok: true, item: detail('FB-NEW01', report({ console })) })
+    })
+
+    it('creates one session whose goal names the saved report', async () => {
+      const el = await mount()
+      await openRow(el, 'FB-NEW01')
+      act(() => openBtn(el).click())
+      await flush()
+      expect(createPromptSession).toHaveBeenCalledTimes(1)
+      const goalText = String(createPromptSession.mock.calls[0][1])
+      expect(goalText.length).toBeLessThanOrEqual(GOAL_TEXT_MAX_CHARS)
+      expect(goalText).toContain(`Attached: ${saveBinary.mock.calls[0][0]}`)
+      expect(sf.inboxLinkEpic).toHaveBeenCalledWith({ cwd: CWD, hostId: 'FB-NEW01', epicId: 'epic-1' })
+    })
+
+    it('shows a failed save once, creates no session and links nothing', async () => {
+      saveBinary.mockResolvedValueOnce({ ok: false, error: 'disk full' })
+      const el = await mount()
+      await openRow(el, 'FB-NEW01')
+      act(() => openBtn(el).click())
+      await flush()
+      expect(show.mock.calls).toEqual([['error', 'Could not save "website-report.txt": disk full']])
+      expect(createPromptSession).not.toHaveBeenCalled()
+      expect(sf.inboxLinkEpic).not.toHaveBeenCalled()
+    })
   })
 
   it('is disabled when the report already has a linked Epic', async () => {

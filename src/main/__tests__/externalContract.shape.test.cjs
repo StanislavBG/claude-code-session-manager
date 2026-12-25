@@ -351,9 +351,11 @@ test('an event-mode epic_cross_project_reply row carries only listed keys and ex
 
 // ── agent keys from a real GET /admin/agents answer with a cwd ──
 
-test('the keys of an agent from GET /admin/agents with a cwd equal agentFields', async () => {
+test('the keys of an agent row and a mission row from GET /admin/agents with a cwd equal agentFields', async () => {
   const { registerAdminRoute } = require('../lib/persona-macro/agentAdminRoutes.cjs');
   const handlers = new Map();
+  /** @type {any[]} */
+  let missions = [];
   // A full listPersonas row: body and override details must not reach the answer.
   const row = {
     name: 'dev-lead', description: 'd', tools: ['Read'], model: 'opus', effort: 'high', color: 'blue', tags: ['feature'],
@@ -362,23 +364,38 @@ test('the keys of an agent from GET /admin/agents with a cwd equal agentFields',
   };
   registerAdminRoute({ registerRoute: (m, p, h) => { handlers.set(`${m} ${p}`, h); } }, {
     listPersonas: async () => [row],
+    listMissions: () => missions,
+    resolvePersona: () => ({ fm: { model: 'opus', effort: 'high' }, body: 'BODY', path: '/app/builder.md', source: 'mission' }),
     resolveEffectiveModelInfo: async () => ({
       resolvedModelId: 'claude-opus-x', modelAlias: 'opus', modelSource: 'persona', personaEffort: 'high', personaEffortSource: 'persona',
     }),
   });
   const cwd = await mkTmp('sm-contract-agents-cwd-');
   fs.mkdirSync(path.join(cwd, 'session-manager-operations'), { recursive: true });
-  const res = {
-    statusCode: 0, body: '',
-    writeHead(code) { this.statusCode = code; return this; },
-    end(chunk) { if (chunk) this.body += String(chunk); },
+  const get = async () => {
+    const res = {
+      statusCode: 0, body: '',
+      writeHead(code) { this.statusCode = code; return this; },
+      end(chunk) { if (chunk) this.body += String(chunk); },
+    };
+    await handlers.get('GET /admin/agents')({}, res, new URLSearchParams({ cwd }));
+    expect(res.statusCode).toBe(200);
+    return JSON.parse(res.body).agents;
   };
-  await handlers.get('GET /admin/agents')({}, res, new URLSearchParams({ cwd }));
-  expect(res.statusCode).toBe(200);
-  const { agents } = JSON.parse(res.body);
+  const agents = await get();
   expect(agents).toHaveLength(1);
   expect(Object.keys(agents[0]).sort()).toEqual([...CONTRACT.agentFields].sort());
-  expect(Object.keys(agents[0].resolved).sort()).toEqual(['effort', 'effortSource', 'modelAlias', 'modelId', 'modelSource']);
+  const resolvedKeys = ['effort', 'effortSource', 'modelAlias', 'modelId', 'modelSource'];
+  expect(Object.keys(agents[0].resolved).sort()).toEqual(resolvedKeys);
+
+  missions = [{
+    id: 'builder', title: 'B', description: 'd', tools: ['Read'], mcpServers: [], packs: [], loadout: 'equipped',
+    source: 'mission', path: '/app/builder.md', body: 'BODY',
+  }];
+  const mission = (await get()).find((a) => a.name === 'builder');
+  expect(mission.kind).toBe('mission');
+  expect(Object.keys(mission).sort()).toEqual([...CONTRACT.agentFields].sort());
+  expect(Object.keys(mission.resolved).sort()).toEqual(resolvedKeys);
 });
 
 // ── Needs you item keys + needs_you_answered keys from the real store and IPC ──

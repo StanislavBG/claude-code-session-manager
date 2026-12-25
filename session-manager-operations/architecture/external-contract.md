@@ -546,9 +546,11 @@ A consumer loop:
 
 ## 5. Agent library
 
-Lists this machine's agent personas, so an outside launcher can start a job from the same roster with a
-pinned model instead of copying persona text into its own prompts. Code:
-`src/main/lib/persona-macro/agentAdminRoutes.cjs` (route), `src/main/agentLibrary.cjs` (`listPersonas`),
+Lists every name that can run a Task or a PRD: the installed agents and the missions. An outside launcher
+can start a job from the same roster with a pinned model instead of copying instructions into its own
+prompts. Code: `src/main/lib/persona-macro/agentAdminRoutes.cjs` (route), `src/main/agentLibrary.cjs`
+(`listPersonas`), `src/main/lib/persona-macro/missionLibrary.cjs` (`listMissions`),
+`src/main/lib/persona-macro/personaResolve.cjs` (`resolvePersona`, which file runs),
 `src/main/lib/claude/effectiveModelInfo.cjs` (`resolveEffectiveModelInfo`, the `resolved` values). The read
 writes no file and no audit row.
 
@@ -556,37 +558,49 @@ writes no file and no audit row.
 | --- | --- | --- | --- |
 | `GET /admin/agents` | `agent_list` | `cwd?` (absolute project path) | `{ ok: true, agents }`, sorted by `name` |
 
-- No argument is required. Without `cwd`, no agent has a `resolved` key.
+- No argument is required. Without `cwd`, no row has a `resolved` key.
 - A bad query is `400 { ok: false, error: "invalid query", details }`. A `cwd` that is not absolute or has
   no `session-manager-operations/` folder is `400` with the reason.
-- The list is the global persona folder (`~/.claude/agents/`). A project never changes an agent; a
+- Agents come from the global agent folder (`~/.claude/agents/`). A project never changes an agent; a
   same-name project file is ignored.
+- Missions shipped with the app are always listed. A project's own missions
+  (`<cwd>/.claude/missions/`) are listed only when you pass `cwd`.
+- `kind` tells the two apart: `agent` is an installed agent, `mission` is a mission. Both work as `agentType`.
+- Each name has one row. When a name exists twice, the row shows the file that would run: a shipped mission
+  replaces an installed agent, and an installed agent hides a project's mission.
+- A mission has no model or effort of its own. It runs with the values of the agent `sm`, and its row shows
+  those.
+- An app without this change lists installed agents only and sends no `kind`.
+- If you want installed agents only, drop the rows whose `kind` is `mission`.
 
 ### The agent
 
-These are the persona file's frontmatter fields, plus `path` and `resolved`. The persona body (its prompt
-text) is never in the answer.
+These are the file's frontmatter fields, plus `kind`, `path` and `resolved`. A mission row has the same
+fields as an agent row. The body (the instructions) is never in the answer.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name` | string | The persona's name. Use it as `agentType`. Falls back to the file name. |
+| `kind` | string | `agent` or `mission`. |
 | `title` | string or null | A short display title. |
 | `description` | string or null | One line on what the persona is for. |
-| `model` | string or null | The model the frontmatter pins: an alias (`opus`), a full id, or `inherit`. |
-| `effort` | string or null | The effort level the frontmatter pins. |
+| `model` | string or null | The model the frontmatter pins: an alias (`opus`), a full id, or `inherit`. For a mission: the model of `sm`. |
+| `effort` | string or null | The effort level the frontmatter pins. For a mission: the effort of `sm`. |
 | `tags` | string[] | Mission tags the persona fits. Empty when none are set. |
 | `tools` | string[] | Tools the persona may use. Empty when the frontmatter lists none. |
 | `executorOnly` | boolean | `true` when the persona only executes one scoped PRD. The app warns when one is picked to lead an Epic. |
-| `agentCli` | string or null | Another agent CLI the persona runs on. `null` means Claude Code. |
+| `agentCli` | string or null | Another agent CLI the persona runs on. `null` means Claude Code. Always `null` for a mission. |
 | `agentCliModel` | string or null | The model for that other CLI. `null` when `agentCli` is `null`. |
-| `seedVersion` | number or null | The version stamp of a persona Session Manager seeds. `null` when the file has none. |
-| `path` | string or null | Absolute path of the persona file in the global folder. |
+| `seedVersion` | number or null | The version stamp of a persona Session Manager seeds. `null` when the file has none, and for every mission. |
+| `path` | string or null | Absolute path of the agent or mission file. For a shipped mission it changes with each release (see below). |
 | `resolved` | object or null | Present only when you passed `cwd`. See below. |
 
 ### `resolved`
 
 What the persona resolves to when it runs in the project `cwd`. That takes in the project's Claude settings;
 a project file never changes the persona.
+All mission rows carry the same `resolved`, because every mission runs with the model and effort of `sm`.
+Their `modelId` is the one on the `sm` row when `sm` has the same `modelAlias` and a known id.
 
 | Field | Meaning |
 | --- | --- |
@@ -601,7 +615,7 @@ the resolver never throws, so expect an object; still handle `null`.
 
 ### Launching from an outside app
 
-1. Call `GET /admin/agents?cwd=<project>` and pick an agent by `name`.
+1. Call `GET /admin/agents?cwd=<project>` and pick an agent or mission by `name`.
 2. Read the file at `path` for the prompt text (skip this when `path` is `null`). Strip the frontmatter (the block between the first two
    `---` lines); the rest is the body.
 3. Pin the model, in this order. Never start a session without a model.
@@ -611,8 +625,9 @@ the resolver never throws, so expect an object; still handle `null`.
       agent has no model to pin.
 4. Pass `resolved.effort` as the effort when it is not `null`.
 
-`path` is the agent's file: the global one, or the project's for a project-only agent. A project never
-changes an agent; a same-name project file is ignored.
+`path` is the file that would run: the global agent file, the shipped mission file, or the project's
+mission file. The `path` of a shipped mission lies inside the installed app and changes with each release.
+Read it fresh from this list each time; do not store it.
 
 ## 6. Needs you
 

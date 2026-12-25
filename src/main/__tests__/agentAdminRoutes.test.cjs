@@ -1,6 +1,7 @@
 /**
  * agentAdminRoutes.test.cjs — the read-only persona roster route
- * GET /admin/agents, with injected listPersonas + resolver functions.
+ * GET /admin/agents, with injected listPersonas + resolver functions. The
+ * mission tests use the real listMissions + resolvePersona on temporary folders.
  * Follows epicAdminRoutes.test.cjs: a fake adminHttp captures handlers and a
  * fake response object records the answer.
  *
@@ -15,6 +16,8 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { registerAdminRoute } = require('../lib/persona-macro/agentAdminRoutes.cjs');
+const missionLibrary = require('../lib/persona-macro/missionLibrary.cjs');
+const personaResolve = require('../lib/persona-macro/personaResolve.cjs');
 const { schemas } = require('../ipcSchemas.cjs');
 
 const tmpDirs = [];
@@ -82,7 +85,7 @@ async function project() {
 
 function setup(deps) {
   const http = fakeAdminHttp();
-  registerAdminRoute(http, deps);
+  registerAdminRoute(http, { listMissions: () => [], ...deps });
   return http;
 }
 
@@ -94,7 +97,7 @@ async function call(http, params) {
   return res;
 }
 
-const PUBLIC_KEYS = ['agentCli', 'agentCliModel', 'description', 'effort', 'executorOnly', 'model', 'name', 'path', 'seedVersion', 'tags', 'title', 'tools'];
+const PUBLIC_KEYS = ['agentCli', 'agentCliModel', 'description', 'effort', 'executorOnly', 'kind', 'model', 'name', 'path', 'seedVersion', 'tags', 'title', 'tools'];
 
 test('the query schema is exported', () => {
   expect(schemas.adminListAgentsQuery).toBeDefined();
@@ -120,6 +123,7 @@ test('without cwd: 200, sorted by name, public fields only, no resolved key', as
   for (const a of body.agents) {
     expect(Object.keys(a).sort()).toEqual(PUBLIC_KEYS);
     expect('resolved' in a).toBe(false);
+    expect(a.kind).toBe('agent');
   }
   expect(body.agents[0]).toMatchObject({ title: 'Title alpha', model: 'opus', effort: 'high', seedVersion: 3, path: '/home/x/.claude/agents/alpha.md' });
   expect(res.body).not.toContain('SECRET BODY');
@@ -151,6 +155,7 @@ test('with cwd: each agent carries resolved; a throwing resolution gives resolve
   expect(agents[0].resolved).toEqual({ modelId: 'claude-alpha', modelAlias: 'opus', modelSource: 'persona', effort: 'medium', effortSource: 'persona' });
   expect(agents[1].resolved).toEqual({ modelId: 'claude-beta', modelAlias: 'opus', modelSource: 'persona', effort: 'medium', effortSource: 'persona' });
   expect(agents[2].resolved).toBeNull();
+  expect(agents.map((a) => a.kind)).toEqual(['agent', 'agent', 'agent']);
   expect(seen.map((s) => s[0]).every((c) => c === cwd)).toBe(true);
   expect(seen.map((s) => s[1]).sort()).toEqual(['alpha', 'beta', 'broken']);
   expect(res.body).not.toContain('SECRET BODY');
@@ -201,4 +206,136 @@ test('a cwd with no session-manager-operations folder answers 400 naming the rea
   const res = await call(http, { cwd });
   expect(res.statusCode).toBe(400);
   expect(res.json).toEqual({ ok: false, error: 'cwd has no session-manager-operations folder' });
+});
+
+// ── missions: real listMissions + resolvePersona on temporary folders ──
+
+function writeMd(dir, name, fmLines, body) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, ['---', `name: ${name}`, ...fmLines, '---', '', body, ''].join('\n'));
+  return file;
+}
+
+/** Temporary installed-agent, shipped-mission and project folders, plus the real functions bound to them. */
+async function missionWorld() {
+  const globalDir = await mkTmp('sm-agent-routes-global-');
+  const missionsDir = await mkTmp('sm-agent-routes-missions-');
+  const cwd = await project();
+  writeMd(globalDir, 'sm', ['model: opus', 'effort: medium'], 'SM BODY');
+  const lib = { globalDir, missionsDir, validatePath: (p) => p };
+  return {
+    globalDir,
+    missionsDir,
+    cwd,
+    projectMissionsDir: path.join(cwd, '.claude', 'missions'),
+    deps: {
+      listMissions: (o) => missionLibrary.listMissions(o, lib),
+      resolvePersona: (c, n) => personaResolve.resolvePersona(c, n, lib),
+    },
+  };
+}
+
+const info = (over = {}) => ({
+  modelAlias: 'opus', modelSource: 'persona', resolvedModelId: null, personaEffort: 'medium', personaEffortSource: 'persona', ...over,
+});
+
+test('a shipped mission is listed without cwd, with sm\'s model and effort and no instructions', async () => {
+  const w = await missionWorld();
+  const file = writeMd(w.missionsDir, 'builder', ['title: Builds', 'description: builds things', 'tools: Read, Bash', 'tags: feature, bug', 'model: haiku'], 'MISSION SECRET');
+  writeMd(w.missionsDir, 'worker', ['executorOnly: true'], 'MISSION SECRET');
+  const http = setup({ ...w.deps, listPersonas: async () => [persona('sm'), persona('alpha')] });
+  const res = await call(http, {});
+  expect(res.statusCode).toBe(200);
+  const { agents } = res.json;
+  expect(agents.map((a) => [a.name, a.kind])).toEqual([['alpha', 'agent'], ['builder', 'mission'], ['sm', 'agent'], ['worker', 'mission']]);
+  expect(agents[1]).toEqual({
+    name: 'builder', kind: 'mission', title: 'Builds', description: 'builds things', model: 'opus', effort: 'medium',
+    tags: ['feature', 'bug'], tools: ['Read', 'Bash'], executorOnly: false, agentCli: null, agentCliModel: null,
+    seedVersion: null, path: file,
+  });
+  expect(agents[3].executorOnly).toBe(true);
+  expect(res.body).not.toContain('MISSION SECRET');
+});
+
+test('a project mission is listed only with cwd', async () => {
+  const w = await missionWorld();
+  const file = writeMd(w.projectMissionsDir, 'local-job', ['title: Local'], 'PROJECT SECRET');
+  const http = setup({ ...w.deps, listPersonas: async () => [persona('sm')], resolveEffectiveModelInfo: async () => info() });
+  expect((await call(http, {})).json.agents.map((a) => a.name)).toEqual(['sm']);
+  const res = await call(http, { cwd: w.cwd });
+  const { agents } = res.json;
+  expect(agents.map((a) => a.name)).toEqual(['local-job', 'sm']);
+  expect(agents[0]).toMatchObject({ kind: 'mission', path: file, executorOnly: false, model: 'opus', effort: 'medium' });
+  expect(res.body).not.toContain('PROJECT SECRET');
+});
+
+test('a shipped mission replaces an installed agent of the same name', async () => {
+  const w = await missionWorld();
+  writeMd(w.globalDir, 'dev-lead', ['model: sonnet'], 'OLD');
+  const file = writeMd(w.missionsDir, 'dev-lead', [], 'NEW');
+  const http = setup({ ...w.deps, listPersonas: async () => [persona('dev-lead', { model: 'sonnet' }), persona('sm')] });
+  const { agents } = (await call(http, {})).json;
+  expect(agents.map((a) => a.name)).toEqual(['dev-lead', 'sm']);
+  expect(agents[0]).toMatchObject({ kind: 'mission', model: 'opus', path: file, seedVersion: null });
+});
+
+test('an installed agent hides a project mission of the same name', async () => {
+  const w = await missionWorld();
+  const file = writeMd(w.globalDir, 'helper', ['model: sonnet'], 'AGENT');
+  writeMd(w.projectMissionsDir, 'helper', [], 'MISSION');
+  const seen = [];
+  const http = setup({
+    ...w.deps,
+    listPersonas: async () => [persona('helper', { path: file })],
+    resolveEffectiveModelInfo: async ({ agentType }) => { seen.push(agentType); return info(); },
+  });
+  const { agents } = (await call(http, { cwd: w.cwd })).json;
+  expect(agents).toHaveLength(1);
+  expect(agents[0]).toMatchObject({ name: 'helper', kind: 'agent', path: file });
+  // No mission is listed, so there is no extra resolver call.
+  expect(seen).toEqual(['helper']);
+});
+
+/** Three missions beside sm; `answer(agentType)` is the resolver. Returns the mission rows and the resolver calls. */
+async function resolveThree(answer) {
+  const w = await missionWorld();
+  writeMd(w.missionsDir, 'one', [], 'x');
+  writeMd(w.missionsDir, 'two', [], 'x');
+  writeMd(w.projectMissionsDir, 'three', [], 'x');
+  const seen = [];
+  const http = setup({
+    ...w.deps,
+    listPersonas: async () => [persona('sm')],
+    resolveEffectiveModelInfo: async ({ agentType }) => { seen.push(agentType); return answer(agentType); },
+  });
+  const res = await call(http, { cwd: w.cwd });
+  expect(res.statusCode).toBe(200);
+  const missions = res.json.agents.filter((a) => a.kind === 'mission');
+  expect(missions.map((a) => a.name)).toEqual(['one', 'three', 'two']);
+  return { missions, seen };
+}
+
+test('mission rows carry sm\'s modelId after exactly one extra resolver call', async () => {
+  const { missions, seen } = await resolveThree((t) => info({ resolvedModelId: t === 'sm' ? 'claude-sm-id' : 'claude-own-id' }));
+  expect(seen).toHaveLength(2);
+  expect(seen.filter((t) => t === 'sm')).toHaveLength(1);
+  for (const m of missions) {
+    expect(m.resolved).toEqual({ modelId: 'claude-sm-id', modelAlias: 'opus', modelSource: 'persona', effort: 'medium', effortSource: 'persona' });
+  }
+});
+
+test('mission rows keep the call\'s own modelId when sm has another alias or no id, else null', async () => {
+  const other = await resolveThree((t) => (t === 'sm' ? info({ modelAlias: 'sonnet', resolvedModelId: 'claude-sm-id' }) : info({ resolvedModelId: 'claude-own-id' })));
+  expect(other.missions.map((m) => m.resolved.modelId)).toEqual(['claude-own-id', 'claude-own-id', 'claude-own-id']);
+  const noId = await resolveThree((t) => info({ resolvedModelId: t === 'sm' ? null : 'claude-own-id' }));
+  expect(noId.missions[0].resolved.modelId).toBe('claude-own-id');
+  const none = await resolveThree(() => info());
+  expect(none.missions[0].resolved.modelId).toBeNull();
+});
+
+test('a throwing mission resolution gives every mission resolved: null and still 200', async () => {
+  const { missions, seen } = await resolveThree((t) => { if (t !== 'sm') throw new Error('boom'); return info(); });
+  expect(missions.map((m) => m.resolved)).toEqual([null, null, null]);
+  expect(seen).toHaveLength(2);
 });
